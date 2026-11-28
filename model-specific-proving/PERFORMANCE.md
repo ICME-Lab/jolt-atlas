@@ -1935,3 +1935,9 @@ CLIの指定をFlashProveと同じ0始まり・終端を含まない位置範囲
 入力長Nを固定して検査位置数Rだけを増やす場合、層の順伝播の寸法は同じ。Top::selectは対象の各位置で全語彙との内積を計算し、全R×V個の積和をi128のraw配列に保持する。Top::recordは各logitの上下限との差を2個の証人列として記録し、BitZのコミットとopeningの対象にする。候補の公開量はR×Kだが、比較を証明する費用は全語彙Vに依存する。rows_per_block=4では対象行を最大4位置ずつに分割する。範囲の開始位置とグループ境界によって細かな差が出る。
 
 語彙数151,936の場合、raw配列は対象4位置で9.27 MiB、128位置で296.75 MiB、512位置で1,187 MiB、1,024位置で2,374 MiB。これはraw配列単体の正確な要素数からの容量で、プロセスのピークではない。上下限の差の列には実データの幅でパックした保存領域とBitZ作業領域が加わる。Top-Kの帰着先の主張数も増え、最終正規化の重み作成に追加費用がある。検査位置を変えた現行版の時間・ピーク・証明サイズの比較は未計測。
+
+### FlashProve出力ヘッドの実装との相違
+
+公開コミット9e2bdd8ff5bf9c62f18263d7dac189b0400b260cの `prover/head/forward.cuh`、`rows.cuh`、`verifier/src/vf_output_head_check.inc` を読んだ。HeadForward::forwardは語彙のスライスを3回走査して、最大値、cost、marginを作る。各走査でlogitを再計算し、R×Vの生logit全体を保持しない。k_head_chosenは検査対象トークンを入力のtok[t+1]から直接取り、末尾位置だけ次トークンyを使う。Atlasの現在のTop-8候補リストの証明とは出力条件が異なる。
+
+HeadForward::forwardのGEMM、kernel grid、セル配列は固定Tに対応する。k_head_marginsは全T位置の配列を埋め、範囲外のmargin digitとlookup keyをゼロにする。検証器はphiC[t]を対象外でゼロにし、選択範囲をSumcheckの公開係数へ反映する。固定Tで検査範囲を広げても証明の寸法は同じだが、全T位置分の配列費用をもとから負担する。Atlasは対象位置を最大4位置ずつ処理し、比較の証人を対象位置数に応じて追加するため、FlashProveの追加費用の小ささは範囲指定の変更だけでは得られない。 [prover](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/head/forward.cuh#L665-L721) · [行方向の係数](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/head/rows.cuh) · [verifier](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/verifier/src/vf_output_head_check.inc#L175-L188)

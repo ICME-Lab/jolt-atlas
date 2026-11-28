@@ -119,7 +119,7 @@ pub(crate) fn finish_reads(
         .try_for_each(|b| lookup_batch(io, b, requests))
 }
 
-pub(crate) fn lookup_batch(
+fn lookup_batch(
     io: &mut Channel<'_, '_>,
     batch: &[TableRead<'_>],
     requests: &mut Requests,
@@ -223,7 +223,7 @@ pub(crate) fn lookup_batch(
     Ok(())
 }
 
-pub(crate) fn lookup_digits(
+fn lookup_digits(
     io: &mut Channel<'_, '_>,
     reads: &[TableRead<'_>],
     mix: &[F],

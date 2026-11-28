@@ -134,7 +134,7 @@ pub(crate) struct Plan {
     pub(crate) roots: usize,
 }
 
-pub(crate) fn bins(slots: &[Storage], mut indices: Vec<usize>) -> Vec<Vec<usize>> {
+fn bins(slots: &[Storage], mut indices: Vec<usize>) -> Vec<Vec<usize>> {
     let size = |i: usize| {
         let slot = &slots[i];
         (1usize << slot.shape.vars().max(ROW_BITS)) * slot.width.bits()
@@ -248,7 +248,7 @@ pub(crate) struct Query<'a> {
     pub(crate) weighted: bool,
 }
 
-pub(crate) fn bitplanes(
+fn bitplanes(
     out: &mut [&mut [F128]],
     from: usize,
     words: usize,
@@ -398,11 +398,7 @@ impl Group {
             .collect();
         Ok((sum, queries))
     }
-    pub(crate) fn linear(
-        &self,
-        terms: &[Query<'_>],
-        end: SingleReduction<F>,
-    ) -> Result<LinearClaim<Scalar>> {
+    fn linear(&self, terms: &[Query<'_>], end: SingleReduction<F>) -> Result<LinearClaim<Scalar>> {
         let mut col = vec![F::zero(); self.params.shape().columns()];
         for q in terms {
             let scale = q.scale * same_point(&q.row, &end.challenges);

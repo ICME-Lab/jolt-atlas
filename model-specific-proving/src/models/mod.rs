@@ -63,7 +63,7 @@ pub(crate) fn present<S: Transcript, T>(
     }
 }
 
-pub(crate) fn integers(t: &mut impl Transcript, x: &[i32]) {
+fn integers(t: &mut impl Transcript, x: &[i32]) {
     t.append(&(x.len() as u64));
     let mut bytes = [0u8; 4096];
     for chunk in x.chunks(1024) {
@@ -267,7 +267,7 @@ impl<'a> Model<'a> {
     pub fn is_decoder(&self) -> bool {
         self.decoder
     }
-    pub(crate) fn require_decoder(&self) -> Result<()> {
+    fn require_decoder(&self) -> Result<()> {
         self.decoder.then_some(()).ok_or("Top-K requires decoder")
     }
     pub fn cls<'b>(&self, output: &'b [i32]) -> Result<&'b [i32]> {
@@ -323,12 +323,7 @@ impl<'a> Model<'a> {
     ) -> Result<Normalized> {
         Normalized::record(a, self.shape, self.bits, p, x)
     }
-    pub(crate) fn forward_layer(
-        &self,
-        i: usize,
-        a: &mut Advice,
-        x: Option<&[i32]>,
-    ) -> Result<LayerTrace> {
+    fn forward_layer(&self, i: usize, a: &mut Advice, x: Option<&[i32]>) -> Result<LayerTrace> {
         let p = &self.layers[i];
         let pre = |a: &mut Advice, n, x: Option<&[i32]>| {
             self.decoder.then(|| self.normalize(a, n, x)).transpose()
@@ -351,12 +346,7 @@ impl<'a> Model<'a> {
             after_mlp,
         })
     }
-    pub(crate) fn forward(
-        &self,
-        ids: &[usize],
-        segments: Option<&[usize]>,
-        prove: bool,
-    ) -> Result<Run> {
+    fn forward(&self, ids: &[usize], segments: Option<&[usize]>, prove: bool) -> Result<Run> {
         let input = self.input(ids, segments)?;
         let _span = tracing::info_span!("atlas forward").entered();
         let mut advice = Advice::new(prove)?;
@@ -668,7 +658,7 @@ impl<'a> Reverse<'a> {
     }
 }
 
-pub(crate) fn lookup_window(
+fn lookup_window(
     plan: &Plan,
     a: &Advice,
     (i, key, reads, mut requests): Job<'_>,
@@ -905,38 +895,31 @@ pub(crate) mod qwen2;
 pub(crate) mod qwen3;
 
 #[cfg(feature = "safetensors-weights")]
-mod definitions {
-    use super::*;
-    #[derive(Copy, Clone, PartialEq, Eq)]
-    pub(crate) enum Family {
-        Gpt,
-        Bert,
-        Qwen2,
-        Qwen3,
-    }
-
-    pub(crate) struct Names {
-        pub(crate) prefix: &'static str,
-        pub(crate) embeddings: [&'static str; 3],
-        pub(crate) head: &'static str,
-        pub(crate) blocks: &'static str,
-        pub(crate) qkv: [&'static str; 3],
-        pub(crate) output: &'static str,
-        pub(crate) feed: [&'static str; 2],
-        pub(crate) norm: [&'static str; 2],
-    }
-
-    pub(crate) struct Definition {
-        pub(crate) family: Family,
-        pub(crate) names: Names,
-        pub(crate) activation: &'static str,
-        pub(crate) epsilon_key: &'static str,
-        pub(crate) normalization: NormalizationKind,
-        pub(crate) mask: SoftmaxMask,
-        pub(crate) encoder: bool,
-        pub(crate) gated: bool,
-        pub(crate) head_normalization: bool,
-    }
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(crate) enum Family {
+    Gpt,
+    Bert,
+    Qwen2,
+    Qwen3,
 }
+
 #[cfg(feature = "safetensors-weights")]
-pub(crate) use definitions::*;
+pub(crate) struct Definition {
+    pub(crate) family: Family,
+    pub(crate) prefix: &'static str,
+    pub(crate) embeddings: [&'static str; 3],
+    pub(crate) head: &'static str,
+    pub(crate) blocks: &'static str,
+    pub(crate) qkv: [&'static str; 3],
+    pub(crate) output: &'static str,
+    pub(crate) feed: [&'static str; 2],
+    pub(crate) norm: [&'static str; 2],
+
+    pub(crate) activation: &'static str,
+    pub(crate) epsilon_key: &'static str,
+    pub(crate) normalization: NormalizationKind,
+    pub(crate) mask: SoftmaxMask,
+    pub(crate) encoder: bool,
+    pub(crate) gated: bool,
+    pub(crate) head_normalization: bool,
+}

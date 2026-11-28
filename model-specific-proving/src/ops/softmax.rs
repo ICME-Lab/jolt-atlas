@@ -21,7 +21,7 @@ pub(crate) struct Tile {
 }
 
 impl Tile {
-    pub(crate) fn visit(self, n: usize, mask: SoftmaxMask, dst: &mut Vec<Self>) {
+    fn visit(self, n: usize, mask: SoftmaxMask, dst: &mut Vec<Self>) {
         let Self { row, col, size } = self;
         let causal = mask == SoftmaxMask::Causal;
         if row >= n || col >= n || causal && col >= row + size {

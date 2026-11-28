@@ -4,7 +4,7 @@ use crate::*;
 pub struct F(pub(crate) u128);
 
 #[inline]
-pub(crate) fn canonical(x: u128) -> u128 {
+fn canonical(x: u128) -> u128 {
     if x >= MODULUS {
         x - MODULUS
     } else {

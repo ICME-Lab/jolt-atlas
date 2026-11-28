@@ -79,7 +79,7 @@ impl Residual {
     }
 }
 
-pub(crate) fn residual_add(a: &[i32], b: &[i32]) -> Result<Vec<i32>> {
+fn residual_add(a: &[i32], b: &[i32]) -> Result<Vec<i32>> {
     if a.len() != b.len() {
         return Err("invalid residual lengths");
     }

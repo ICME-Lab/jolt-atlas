@@ -26,11 +26,11 @@ pub(crate) struct TopBounds {
     pub(crate) gaps: [Slot; 2],
 }
 
-pub(crate) fn rank(x: &Candidate) -> (i64, usize) {
+fn rank(x: &Candidate) -> (i64, usize) {
     (-i64::from(x.logit), x.id)
 }
 
-pub(crate) fn aligned(mut range: Range<usize>, max: usize) -> impl Iterator<Item = (usize, usize)> {
+fn aligned(mut range: Range<usize>, max: usize) -> impl Iterator<Item = (usize, usize)> {
     std::iter::from_fn(move || {
         if range.is_empty() {
             return None;
@@ -99,7 +99,7 @@ impl<'a> Top<'a> {
         }
         Ok((candidates, raw))
     }
-    pub(crate) fn limits(&self, row: &[Candidate], i: usize) -> [i128; 2] {
+    fn limits(&self, row: &[Candidate], i: usize) -> [i128; 2] {
         let scale = 1i128 << self.bits;
         if let Some(c) = row.iter().find(|c| c.id == i) {
             let x = scale * i128::from(c.logit);

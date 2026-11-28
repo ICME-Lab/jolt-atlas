@@ -110,7 +110,7 @@ impl ModelWeights {
             _ => return Err("unsupported model type".into()),
         };
         let family = definition.family;
-        let names = &definition.names;
+        let names = definition;
         let act = definition.activation;
         let epsilon_key = definition.epsilon_key;
         let gpt = family == Gpt;

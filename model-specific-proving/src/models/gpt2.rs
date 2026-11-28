@@ -1,6 +1,7 @@
 use super::*;
 
-const NAMES: Names = Names {
+pub(crate) const DEFINITION: Definition = Definition {
+    family: Family::Gpt,
     prefix: "transformer.",
     embeddings: ["wte", "wpe", ""],
     head: "ln_f",
@@ -9,10 +10,6 @@ const NAMES: Names = Names {
     output: "attn.c_proj",
     feed: ["mlp.c_fc", "mlp.c_proj"],
     norm: ["ln_1", "ln_2"],
-};
-pub(crate) const DEFINITION: Definition = Definition {
-    family: Family::Gpt,
-    names: NAMES,
     activation: "gelu_new",
     epsilon_key: "layer_norm_epsilon",
     normalization: NormalizationKind::Layer,

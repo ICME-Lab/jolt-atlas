@@ -21,7 +21,7 @@ pub(crate) enum Column<'a> {
     Digit(usize, usize, Vec<F>, ReadCell<'a, usize>),
 }
 
-pub(crate) fn bind(values: &mut Vec<F>, r: F, parallel: bool) {
+fn bind(values: &mut Vec<F>, r: F, parallel: bool) {
     let n = values.len() / 2;
     let (a, b) = values.split_at_mut(n);
     let fold = |(x, y): (&mut F, &F)| *x += r * (*y - *x);

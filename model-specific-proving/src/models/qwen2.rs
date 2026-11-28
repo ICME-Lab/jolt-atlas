@@ -1,6 +1,7 @@
 use super::*;
 
-const NAMES: Names = Names {
+pub(crate) const DEFINITION: Definition = Definition {
+    family: Family::Qwen2,
     prefix: "model.",
     embeddings: ["embed_tokens", "", ""],
     head: "norm",
@@ -9,10 +10,6 @@ const NAMES: Names = Names {
     output: "self_attn.o_proj",
     feed: ["mlp.up_proj", "mlp.down_proj"],
     norm: ["input_layernorm", "post_attention_layernorm"],
-};
-pub(crate) const DEFINITION: Definition = Definition {
-    family: Family::Qwen2,
-    names: NAMES,
     activation: "silu",
     epsilon_key: "rms_norm_eps",
     normalization: NormalizationKind::Rms,

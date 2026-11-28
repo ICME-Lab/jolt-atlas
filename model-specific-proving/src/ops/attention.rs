@@ -95,7 +95,7 @@ pub(crate) struct AttentionTrace {
     pub(crate) output: Rounded,
 }
 
-pub(crate) fn join_heads(shape: Shape, heads: &[Head], channels: usize) -> Option<Vec<i32>> {
+fn join_heads(shape: Shape, heads: &[Head], channels: usize) -> Option<Vec<i32>> {
     heads.first()?.product.values()?;
     let mut joined = Vec::with_capacity(shape.cells());
     for row in 0..shape.rows {
@@ -107,7 +107,7 @@ pub(crate) fn join_heads(shape: Shape, heads: &[Head], channels: usize) -> Optio
 }
 
 impl HeadInput {
-    pub(crate) fn normal(&self) -> Option<&[i32]> {
+    fn normal(&self) -> Option<&[i32]> {
         self.norm
             .as_ref()
             .map_or(self.projection.values(), Normalized::values)
@@ -144,14 +144,14 @@ pub(crate) struct AttentionPlan<'a> {
 }
 
 impl<'a> AttentionPlan<'a> {
-    pub(crate) fn factors(self) -> (i32, u32) {
+    fn factors(self) -> (i32, u32) {
         let shift = self.p.factor.trailing_zeros().min(self.bits * 2);
         (self.p.factor >> shift, self.bits * 2 - shift)
     }
     pub(crate) fn norm(self, i: usize) -> Option<NormalizationParameters<'a>> {
         self.norm.map(|n| n[i])
     }
-    pub(crate) fn scores_fit(self) -> bool {
+    fn scores_fit(self) -> bool {
         let scale = 1u128 << self.bits;
         let rotation = self.p.rotary.map(|r| {
             r.cos

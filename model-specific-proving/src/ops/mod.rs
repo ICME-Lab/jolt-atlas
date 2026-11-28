@@ -1,15 +1,11 @@
-pub(crate) mod metal;
-pub mod projection;
-pub use projection::*;
-pub mod normalization;
-pub use normalization::*;
 pub mod attention;
-pub use attention::*;
-pub mod softmax;
-pub use softmax::*;
+pub(crate) mod metal;
 pub mod mlp;
-pub use mlp::*;
+pub mod normalization;
+pub mod projection;
 pub mod residual;
-pub use residual::*;
+pub mod softmax;
 pub mod top_k;
-pub use top_k::*;
+pub use {
+    attention::*, mlp::*, normalization::*, projection::*, residual::*, softmax::*, top_k::*,
+};

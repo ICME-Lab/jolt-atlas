@@ -1,6 +1,7 @@
 use super::*;
 
-const NAMES: Names = Names {
+pub(crate) const DEFINITION: Definition = Definition {
+    family: Family::Bert,
     prefix: "bert.",
     embeddings: [
         "embeddings.word_embeddings",
@@ -17,10 +18,6 @@ const NAMES: Names = Names {
     output: "attention.output.dense",
     feed: ["intermediate.dense", "output.dense"],
     norm: ["attention.output.LayerNorm", "output.LayerNorm"],
-};
-pub(crate) const DEFINITION: Definition = Definition {
-    family: Family::Bert,
-    names: NAMES,
     activation: "gelu",
     epsilon_key: "layer_norm_eps",
     normalization: NormalizationKind::Layer,

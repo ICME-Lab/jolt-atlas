@@ -22,7 +22,7 @@ impl Width {
             0
         }
     }
-    pub(crate) fn with_bits(self, n: usize) -> Self {
+    fn with_bits(self, n: usize) -> Self {
         if self.signed() {
             Self::Signed(n as u8)
         } else {

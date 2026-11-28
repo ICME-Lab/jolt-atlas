@@ -131,13 +131,7 @@ impl Normalized {
     pub(crate) fn values(&self) -> Option<&[i32]> {
         self.values.as_deref()
     }
-    pub(crate) fn cell(
-        &self,
-        p: NormalizationParameters<'_>,
-        x: &[i32],
-        i: usize,
-        j: usize,
-    ) -> i128 {
+    fn cell(&self, p: NormalizationParameters<'_>, x: &[i32], i: usize, j: usize) -> i128 {
         let q = i128::from(self.quotients.as_ref().unwrap()[i]);
         let s = self.rows.as_ref().unwrap()[i / self.shape.cols];
         let x = i128::from(x[i]);
@@ -309,7 +303,7 @@ impl Normalized {
     }
 }
 
-pub(crate) fn claim_weight(s: Shape, qs: &[Evaluation], mix: &[F]) -> Column<'static> {
+fn claim_weight(s: Shape, qs: &[Evaluation], mix: &[F]) -> Column<'static> {
     let n = s.len();
     let Some(q) = qs.first() else {
         return Column::repeat(n, n, vec![F::zero()]);

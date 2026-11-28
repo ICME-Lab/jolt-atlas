@@ -1917,3 +1917,11 @@ Attention全体のrows × rowsに適用していたBitZ列上限検査を削除�
 活性化表の加算範囲検査はi32入力から到達する区間だけに適用する。1要素の活性化表は構築時に拒否する。rope_parametersを含むQwen設定は未対応としてロード時に拒否し、トップレベルrope_thetaで代用しない。
 
 safetensors-weights有効のテスト25件が成功した。本体とCLIは5,830行。性能測定は行っていない。
+
+## プロンプト長と生成部分の証明対象
+
+CLIはdecoderのプロンプト長を `--prompt-tokens P` で明示する。入力はプロンプトと保存済み生成列を連結したN個のトークン。1 ≤ P < Nを要求し、Top-Kの対象位置を0始まりのP−1からN−2までにする。生成部分N−P個の各トークンを予測する候補を証明する。実際の生成トークンがgreedyやsamplingの規則に従っているかの照合は、このCLIには追加していない。従来の最後4位置固定の計測値は、生成部分全体のTop-Kを含む計測として扱わない。変更後の性能は未計測。
+
+FlashProveは要求に検査位置の範囲r:eを持つ。プロンプトP個と返信R個ではr=P−1、e=P+R−1とし、各位置tの検査対象は次のトークンt+1。exact-match方針は対象の返信トークンが整数モデルの最大logitのトークンであることを検査する。clipped-gap方針は別の許容条件であり、greedy一致と区別する。 [要求と検証条件](https://github.com/anthropics/FlashProve/blob/main/guide/verify-a-proof.md) · [出力ヘッドの仕様](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-4-output-head.md)
+
+FlashProveの代表的な公表値111.23 prefillトークン/秒は、H100・24要求のバッチ・1,024トークンのプロンプトで各要求の次の1トークンを証明する条件。返信全体の別計測はプロンプト524個、保存済み返信31〜500個と埋め合わせを合わせて1,024位置とし、clipped-gap方針で108.67トークン/秒、同じ要求で返信位置を検査しない場合108.73トークン/秒。後者の比較からAtlasのTop-K追加費用を推測しない。FlashProveでは範囲r:eを変えても出力ヘッドの配列長とラウンド順は変わらないことが仕様に記載されている。 [性能条件](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md) · [範囲が入る評価重み](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-4-output-head.md)

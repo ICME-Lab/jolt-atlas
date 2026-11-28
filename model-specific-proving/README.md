@@ -84,11 +84,20 @@ for the first two BitZ GKR leaf rounds on large groups. The
 ```sh
 cargo run --release --manifest-path model-specific-proving/Cargo.toml \
   --features safetensors-weights --bin prove-model -- \
-  models/gpt2-tiny 14 17 42
+  models/gpt2-tiny 14 --prompt-tokens 1 17 42
 ```
 
-The CLI proves and returns the Top-8 candidates for up to the last four
-positions of a decoder input. For an encoder, it returns the output tensor.
+For a decoder, pass the prompt followed by the stored completion, and specify
+the prompt length with `--prompt-tokens`. Both parts must contain at least one
+token. For P prompt tokens and N total tokens, the CLI proves and returns the
+Top-8 candidates at zero-based positions P-1 through N-2. These are the
+predictions for every completion token, in order. The example above has one
+prompt token and one completion token, so it returns one candidate list.
+
+The caller must check each completion token against its predicted candidates
+using the intended selection rule. The CLI verifies candidate IDs, logits, and
+ranking; it does not enforce greedy selection or a sampling rule for the supplied
+completion. For an encoder, omit `--prompt-tokens`; the CLI returns the output tensor.
 `Model::prove_top_k_to` and `Model::prove_to` write their proofs to an empty,
 seekable file. Use `Model::verify_top_k_from` or `Model::verify_from` with the
 same inputs and the public output. The prover stores large layer traces and

@@ -5,13 +5,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [model, bits, ids @ ..] = &args[..] else {
         return Err(
-            "usage: prove-model MODEL_DIR FRACTIONAL_BITS [--prompt-tokens COUNT] TOKEN_ID..."
-                .into(),
+            "usage: prove-model MODEL_DIR FRACTIONAL_BITS [--check-range R:E] TOKEN_ID...".into(),
         );
     };
-    let (prompt, ids) = match ids {
-        [flag, count, rest @ ..] if flag == "--prompt-tokens" => {
-            (Some(count.parse::<usize>()?), rest)
+    let (positions, ids) = match ids {
+        [flag, range, rest @ ..] if flag == "--check-range" => {
+            let (start, end) = range.split_once(':').ok_or("invalid check range")?;
+            let start = start.parse::<usize>().map_err(|_| "invalid check range")?;
+            let end = end.parse::<usize>().map_err(|_| "invalid check range")?;
+            (Some(start..end), rest)
         }
         _ => (None, ids),
     };
@@ -22,14 +24,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut proof = tempfile::tempfile()?;
     let mut stdout = std::io::stdout().lock();
     if model.is_decoder() {
-        let prompt = prompt.ok_or("decoder requires --prompt-tokens COUNT")?;
-        if prompt == 0 || prompt >= tokens.len() {
-            return Err(
-                "prompt must be nonempty and followed by at least one generated token".into(),
-            );
+        let positions = positions.ok_or("decoder requires --check-range R:E")?;
+        if positions.is_empty() || positions.end > tokens.len() {
+            return Err("check range must satisfy 0 <= R < E <= input length".into());
         }
         let cfg = TopKConfig {
-            positions: prompt - 1..tokens.len() - 1,
+            positions,
             k: 8.min(vocab),
             rows_per_block: 4,
             vocab_per_block: 1 << 14,
@@ -38,8 +38,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         model.verify_top_k_from(&tokens, &cfg, &output, proof)?;
         serde_json::to_writer(&mut stdout, &output)?;
     } else {
-        if prompt.is_some() {
-            return Err("--prompt-tokens applies to decoder models".into());
+        if positions.is_some() {
+            return Err("--check-range applies to decoder models".into());
         }
         let output = model.prove_to(&tokens, None, &mut proof)?;
         model.verify_from(&tokens, None, &output, proof)?;

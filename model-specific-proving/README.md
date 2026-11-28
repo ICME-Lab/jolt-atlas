@@ -84,20 +84,23 @@ for the first two BitZ GKR leaf rounds on large groups. The
 ```sh
 cargo run --release --manifest-path model-specific-proving/Cargo.toml \
   --features safetensors-weights --bin prove-model -- \
-  models/gpt2-tiny 14 --prompt-tokens 1 17 42
+  models/gpt2-tiny 14 --check-range 0:1 17 42
 ```
 
-For a decoder, pass the prompt followed by the stored completion, and specify
-the prompt length with `--prompt-tokens`. Both parts must contain at least one
-token. For P prompt tokens and N total tokens, the CLI proves and returns the
-Top-8 candidates at zero-based positions P-1 through N-2. These are the
-predictions for every completion token, in order. The example above has one
-prompt token and one completion token, so it returns one candidate list.
+For a decoder, specify the prediction positions with `--check-range R:E`.
+Positions are zero-based, R is included, and E is excluded. Require
+0 ≤ R < E ≤ N, where N is the input length. The CLI returns a Top-8 list
+for each selected position t, predicting the token after t.
+
+For P prompt tokens followed by R stored completion tokens, use the range
+P-1:P+R-1. For example, 10 prompt tokens and 5 completion tokens use
+`--check-range 9:14`. To prove the next-token candidates after a prompt of
+N tokens, use N-1:N; a 10-token prompt uses `--check-range 9:10`.
 
 The caller must check each completion token against its predicted candidates
 using the intended selection rule. The CLI verifies candidate IDs, logits, and
 ranking; it does not enforce greedy selection or a sampling rule for the supplied
-completion. For an encoder, omit `--prompt-tokens`; the CLI returns the output tensor.
+completion. For an encoder, omit `--check-range`; the CLI returns the output tensor.
 `Model::prove_top_k_to` and `Model::prove_to` write their proofs to an empty,
 seekable file. Use `Model::verify_top_k_from` or `Model::verify_from` with the
 same inputs and the public output. The prover stores large layer traces and

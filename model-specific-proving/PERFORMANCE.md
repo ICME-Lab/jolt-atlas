@@ -1925,3 +1925,7 @@ CLIはdecoderのプロンプト長を `--prompt-tokens P` で明示する。入�
 FlashProveは要求に検査位置の範囲r:eを持つ。プロンプトP個と返信R個ではr=P−1、e=P+R−1とし、各位置tの検査対象は次のトークンt+1。exact-match方針は対象の返信トークンが整数モデルの最大logitのトークンであることを検査する。clipped-gap方針は別の許容条件であり、greedy一致と区別する。 [要求と検証条件](https://github.com/anthropics/FlashProve/blob/main/guide/verify-a-proof.md) · [出力ヘッドの仕様](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-4-output-head.md)
 
 FlashProveの代表的な公表値111.23 prefillトークン/秒は、H100・24要求のバッチ・1,024トークンのプロンプトで各要求の次の1トークンを証明する条件。返信全体の別計測はプロンプト524個、保存済み返信31〜500個と埋め合わせを合わせて1,024位置とし、clipped-gap方針で108.67トークン/秒、同じ要求で返信位置を検査しない場合108.73トークン/秒。後者の比較からAtlasのTop-K追加費用を推測しない。FlashProveでは範囲r:eを変えても出力ヘッドの配列長とラウンド順は変わらないことが仕様に記載されている。 [性能条件](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md) · [範囲が入る評価重み](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-4-output-head.md)
+
+### 検査範囲r:eの明示指定
+
+CLIの指定をFlashProveと同じ0始まり・終端を含まない位置範囲に統一し、`--check-range R:E` を使う。プロンプトP個と返信R個ならP−1:P+R−1。入力N個に対する次の1トークンの候補ならN−1:Nを指定する。従来の `--prompt-tokens` は置き換えた。AtlasのこのAPIの公開出力は各対象位置のTop-8候補で、FlashProveのexact-matchのように実際の返信トークンとのgreedy一致を検査する処理は別に必要。

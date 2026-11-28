@@ -1,8 +1,11 @@
 pub mod archive;
+pub mod field;
 pub mod lookup;
 pub mod pcs;
+pub mod polynomial;
 pub mod sumcheck;
 pub mod transcript;
 pub mod witness;
+pub(crate) use polynomial::*;
 pub(crate) use {archive::*, lookup::*, pcs::*, transcript::*};
-pub use {sumcheck::*, witness::*};
+pub use {field::*, sumcheck::*, witness::*};

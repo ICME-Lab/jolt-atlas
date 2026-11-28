@@ -279,3 +279,51 @@ impl Input {
         project(x, Shape::new(self.rows, self.width)?, self.bits, p)
     }
 }
+
+pub(crate) fn magnitude(x: &[i32]) -> u128 {
+    u128::from(x.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0))
+}
+
+pub(crate) fn dot_i32(a: &[i32], b: &[i32], narrow: bool) -> i128 {
+    if !narrow {
+        return a
+            .iter()
+            .zip(b)
+            .map(|(&x, &y)| i128::from(x) * i128::from(y))
+            .sum();
+    }
+    let a = a.as_chunks::<4>();
+    let b = b.as_chunks::<4>();
+    let mut sum = [0i64; 4];
+    for (x, y) in a.0.iter().zip(b.0) {
+        for i in 0..4 {
+            sum[i] += i64::from(x[i]) * i64::from(y[i]);
+        }
+    }
+    let tail: i64 =
+        a.1.iter()
+            .zip(b.1)
+            .map(|(&x, &y)| i64::from(x) * i64::from(y))
+            .sum();
+    i128::from(sum.into_iter().sum::<i64>() + tail)
+}
+
+pub(crate) fn dot_two(a: &[i32], b: &[i32], weight: &[i32]) -> [i128; 2] {
+    let [a, b, w] = [a, b, weight].map(|v| v.as_chunks::<4>());
+    let mut sums = [[0i64; 4]; 2];
+    for ((x, y), z) in a.0.iter().zip(b.0).zip(w.0) {
+        for i in 0..4 {
+            let z = i64::from(z[i]);
+            sums[0][i] += i64::from(x[i]) * z;
+            sums[1][i] += i64::from(y[i]) * z;
+        }
+    }
+    std::array::from_fn(|i| {
+        let tail: i64 = [a.1, b.1][i]
+            .iter()
+            .zip(w.1)
+            .map(|(&x, &y)| i64::from(x) * i64::from(y))
+            .sum();
+        i128::from(sums[i].into_iter().sum::<i64>() + tail)
+    })
+}

@@ -42,18 +42,14 @@ const MASK: u128 = (1 << 119) - 1;
 const WINDOW: usize = 4;
 type Scalar = world_field::Fq<MODULUS>;
 
-pub mod field;
 pub mod models;
 pub mod ops;
 pub mod protocols;
-pub mod tensor;
 
-pub use field::*;
 pub use models::*;
 use ops::metal;
 pub use ops::*;
 pub use protocols::*;
-pub(crate) use tensor::*;
 
 #[cfg(test)]
 mod tests;

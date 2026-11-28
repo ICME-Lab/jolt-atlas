@@ -106,4 +106,6 @@ one group at a time. Provision disk space for the temporary data and the proof.
   Attention, MLP, normalization, Softmax, Top-K, and Metal projection.
 - `protocols/` holds Sumcheck, lookup, witness storage, BitZ commitments and
   openings, transcripts, and proof archives.
-- `field.rs` and `tensor.rs` hold arithmetic shared by execution and proofs.
+- `protocols/field.rs` and `protocols/polynomial.rs` hold finite-field
+  arithmetic, padded tensor shapes, and multilinear evaluation. Integer dot
+  products live with projection in `ops/projection.rs`.

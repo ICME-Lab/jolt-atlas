@@ -2,7 +2,7 @@
 
 use std::{io::Cursor, path::Path};
 
-use model_specific_proving::{protocol::TopKConfig, weights::ModelWeights};
+use model_specific_proving::{ops::TopKConfig, weights::ModelWeights};
 
 #[test]
 fn proves_gpt2_tiny_with_world_bitz() {

@@ -1,12 +1,11 @@
 use std::io::Cursor;
 
 use model_specific_proving::{
-    layers::{
-        Activation, Attention, Mlp, NormalizationKind, NormalizationParameters, Projection,
-        SoftmaxMask, SoftmaxTables,
-    },
     models::{Architecture, Layer, Model, PublicEmbeddings},
-    protocol::{Candidate, TopKConfig},
+    ops::{
+        Activation, Attention, Candidate, Mlp, NormalizationKind, NormalizationParameters,
+        Projection, SoftmaxMask, SoftmaxTables, TopKConfig,
+    },
 };
 
 fn fixture(decoder: bool, rows: usize, layers: usize, gated: bool) -> Model<'static> {

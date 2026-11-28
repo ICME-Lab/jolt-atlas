@@ -66,7 +66,7 @@ requests for witness data such as remainders and one-hot vectors.
 
 ## Implementation size
 
-The crate has about 5,500 lines of Rust source excluding tests and vendored dependencies, including
+The crate has about 6,200 lines of Rust source excluding tests and vendored dependencies, including
 model execution, model definitions, and proof generation and verification.
 The existing Atlas codebase has about 84,000 lines of
 Rust across its broader ONNX pipeline and supporting code. The direct approach
@@ -94,3 +94,17 @@ seekable file. Use `Model::verify_top_k_from` or `Model::verify_from` with the
 same inputs and the public output. The prover stores large layer traces and
 packed witness columns in temporary files. Both sides handle the BitZ proofs
 one group at a time. Provision disk space for the temporary data and the proof.
+
+## Source layout
+
+- `models/` holds the shared execution and proof flow in `mod.rs` and the
+  GPT-2, BERT, Qwen2, and Qwen3 definitions in their named files. These definitions
+  select normalization, attention masks, gated MLPs, head normalization, and
+  checkpoint weight names.
+- `ops/` holds each operation's execution and proof together, including
+  Attention, MLP, normalization, Softmax, Top-K, and Metal projection.
+- `protocols/` holds Sumcheck, lookup, witness storage, BitZ commitments and
+  openings, transcripts, and proof archives.
+- `field.rs` and `tensor.rs` hold arithmetic shared by execution and proofs.
+  `weights.rs` reads checkpoint configuration and Safetensors using the model
+  definitions.

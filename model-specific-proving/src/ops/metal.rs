@@ -1,4 +1,4 @@
-use super::{projection_shape, Projection, Shape};
+use crate::{projection_shape, Projection, Shape};
 use rayon::prelude::*;
 
 type Witness = (Vec<i32>, Vec<u32>);

@@ -47,8 +47,6 @@ pub mod models;
 pub mod ops;
 pub mod protocols;
 pub mod tensor;
-#[cfg(feature = "safetensors-weights")]
-pub mod weights;
 
 pub use field::*;
 pub use models::*;

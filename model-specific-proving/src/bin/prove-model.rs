@@ -1,4 +1,4 @@
-use model_specific_proving::{ops::TopKConfig, weights::ModelWeights};
+use model_specific_proving::{models::ModelWeights, ops::TopKConfig};
 use std::path::Path;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

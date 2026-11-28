@@ -100,11 +100,10 @@ one group at a time. Provision disk space for the temporary data and the proof.
 - `models/` holds the shared execution and proof flow in `mod.rs` and the
   GPT-2, BERT, Qwen2, and Qwen3 definitions in their named files. These definitions
   select normalization, attention masks, gated MLPs, head normalization, and
-  checkpoint weight names.
+  checkpoint weight names. Checkpoint loading and model construction also live
+  in `models/mod.rs`.
 - `ops/` holds each operation's execution and proof together, including
   Attention, MLP, normalization, Softmax, Top-K, and Metal projection.
 - `protocols/` holds Sumcheck, lookup, witness storage, BitZ commitments and
   openings, transcripts, and proof archives.
 - `field.rs` and `tensor.rs` hold arithmetic shared by execution and proofs.
-  `weights.rs` reads checkpoint configuration and Safetensors using the model
-  definitions.

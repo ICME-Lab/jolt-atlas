@@ -211,3 +211,8 @@ fn activates_gate_before_multiplying_by_up_projection() {
     assert_eq!(output[0].iter().find(|c| c.id == 0).unwrap().logit, -9);
     model.verify_top_k_from(&[0], &cfg, &output, proof).unwrap();
 }
+
+#[test]
+fn accepts_tiled_attention_beyond_dense_column_limit() {
+    let _ = fixture(true, 16385, 1, false);
+}

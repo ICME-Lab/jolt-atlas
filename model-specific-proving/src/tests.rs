@@ -250,12 +250,18 @@ fn lookup_identity_uses_table_contents() {
 
 #[test]
 fn independent_coefficient_separates_softmax_residual() {
-    let error = F::from_u64(7);
-    // The old equation accepts equal nonzero residuals for every row point.
-    assert_eq!(error - error, F::zero());
-    let residual = |rho: F| error - rho * error;
-    assert_ne!(residual(F::from_u64(2)), F::zero());
-    assert_ne!(residual(F::from_u64(2)), residual(F::from_u64(3)));
+    let z = F::zero();
+    let o = F::one();
+    // Output residual -7 and row residual +7 cancel at rho=1.
+    let mut v = [z; 11];
+    v[1] = o;
+    v[2] = F::from_u64(7);
+    v[8] = -F::from_u64(7);
+    v[10] = o;
+    let evaluate = |rho| softmax_relation(&v, &[z, z, z, rho], o, o, o, z, z);
+    assert_eq!(evaluate(o), z);
+    assert_ne!(evaluate(F::from_u64(2)), z);
+    assert_ne!(evaluate(F::from_u64(2)), evaluate(F::from_u64(3)));
 }
 
 #[test]
@@ -265,4 +271,61 @@ fn rejects_footer_width_count_before_decoding() {
     proof.extend_from_slice(&u64::MAX.to_le_bytes());
     let mut advice = Advice::new(false).unwrap();
     assert!(footer(std::io::Cursor::new(proof), &mut advice).is_err());
+}
+
+#[test]
+fn activation_checks_only_reachable_entries() {
+    assert!(ActivationTable::new(Activation {
+        lower: i32::MAX,
+        correction: &[0, 1, 0, 0],
+    })
+    .is_ok());
+    assert!(ActivationTable::new(Activation {
+        lower: 0,
+        correction: &[0],
+    })
+    .is_err());
+    assert!(ActivationTable::new(Activation {
+        lower: i32::MAX - 1,
+        correction: &[0, 2, 0, 0],
+    })
+    .is_err());
+}
+
+#[test]
+fn footer_reads_metadata_once() {
+    struct Once {
+        file: std::io::Cursor<Vec<u8>>,
+        seen: Vec<bool>,
+    }
+    impl Read for Once {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let at = self.file.position() as usize;
+            let n = self.file.read(out)?;
+            if self.seen[at..at + n].iter().any(|&v| v) {
+                return Err(std::io::Error::other("metadata reread"));
+            }
+            self.seen[at..at + n].fill(true);
+            Ok(n)
+        }
+    }
+    impl Seek for Once {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.file.seek(to)
+        }
+    }
+    let mut file = std::io::Cursor::new(Vec::new());
+    Archive::new(&mut file)
+        .unwrap()
+        .end(&Header {
+            widths: vec![],
+            messages: Messages::default(),
+            transcript: vec![],
+            roots: vec![],
+        })
+        .unwrap();
+    let seen = vec![false; file.get_ref().len()];
+    let mut advice = Advice::new(false).unwrap();
+    advice.layers = vec![0, 0];
+    assert!(footer(Once { file, seen }, &mut advice).is_ok());
 }

@@ -2719,6 +2719,17 @@ struct SoftTrace {
     stats: [Slot; 3],
 }
 
+fn softmax_relation(v: &[F], a: &[F], last: F, radix: F, limit: F, zero_p: F, zero_t: F) -> F {
+    let one = F::one();
+    let &[i, p, t, overflow, below, above, mask, first, pv, spot, stat] = v else {
+        unreachable!()
+    };
+
+    let clamp = a[0] * overflow * (last - i) + (one - mask) * (a[1] * i + a[2] * overflow);
+    let sums = first * (below - limit - radix * (above + limit + one)) + t + mask * zero_t;
+    pv * (p + mask * zero_p) + spot * clamp + a[3] * stat * sums
+}
+
 impl<'a> Softmax<'a> {
     fn new(rows: usize, mask: SoftmaxMask, t: SoftmaxTables<'a>) -> Result<Self> {
         let shape = Shape::new(rows, rows)?;
@@ -2953,14 +2964,7 @@ impl<'a> Softmax<'a> {
         let last = F::from_u64(table.len() as u64 - 1);
         let zero_p = F::from_i32(self.tables.probabilities[0]);
         let zero_t = F::from_i32(self.tables.sums[0]) + radix * (limit + one);
-        let relation = |v: &[F]| {
-            let &[i, p, t, overflow, below, above, mask, first, pv, spot, stat] = v else {
-                unreachable!()
-            };
-            let clamp = a[0] * overflow * (last - i) + (one - mask) * (a[1] * i + a[2] * overflow);
-            let sums = first * (below - limit - radix * (above + limit + one)) + t + mask * zero_t;
-            pv * (p + mask * zero_p) + spot * clamp + a[3] * stat * sums
-        };
+        let relation = |v: &[F]| softmax_relation(v, a, last, radix, limit, zero_p, zero_t);
         let mut stats = basis(stat);
         stats[s.rows..].fill(F::zero());
         let stat_column = |i: usize| {
@@ -3136,12 +3140,17 @@ impl<'a> ActivationTable<'a> {
         // Each entry covers one integer, except the clamped endpoints.
         // The last entry also covers i32::MAX.
         if p.correction.iter().enumerate().any(|(i, &c)| {
+            let lower = if i == 0 {
+                i64::from(i32::MIN)
+            } else {
+                i64::from(p.lower) + i as i64
+            };
             let upper = if i + 1 == p.correction.len() {
                 i64::from(i32::MAX)
             } else {
                 (i64::from(p.lower) + i as i64).min(i64::from(i32::MAX))
             };
-            upper.max(0) + i64::from(c) > i64::from(i32::MAX)
+            lower <= upper && upper.max(0) + i64::from(c) > i64::from(i32::MAX)
         }) {
             return Err("activation exceeds i32");
         }
@@ -3156,7 +3165,7 @@ impl<'a> ActivationTable<'a> {
         } else {
             p.correction
         };
-        if !values.len().is_power_of_two() {
+        if values.len() < 2 || !values.len().is_power_of_two() {
             return Err("invalid activation table");
         }
         Ok(Self {
@@ -4173,9 +4182,16 @@ fn footer(mut r: impl Read + Seek, advice: &mut Advice) -> Result<(Header, Take<
     if size - n > bound {
         return Err("proof metadata exceeds model limit");
     }
-    r.seek(SeekFrom::Start(n)).map_err(|_| FILE_IO)?;
-    let mut metadata = (&mut r).take(size - n);
-    let header = decode(&mut metadata)?;
+    let consumed = 8 + widths.len() as u64;
+    let remaining = (size - n).checked_sub(consumed).ok_or(WIRE)?;
+    let mut metadata = (&mut r).take(remaining);
+    let (messages, transcript, roots) = decode(&mut metadata)?;
+    let header = Header {
+        widths,
+        messages,
+        transcript,
+        roots,
+    };
     (metadata.limit() == 0)
         .then_some(())
         .ok_or("extra proof metadata")?;
@@ -4539,7 +4555,6 @@ impl<'a> Model<'a> {
         for layer in &model.layers {
             if Shape::new(rows, layer.mlp.up.bias.len())?.vars() > 28
                 || Shape::new(rows, layer.attention.output.bias.len())?.vars() > 28
-                || Shape::new(rows, rows)?.vars() > 28
             {
                 return Err("sequence length exceeds BitZ witness column limit");
             }
@@ -5495,6 +5510,7 @@ pub mod weights {
                 }
                 _ => {
                     config["rope_scaling"].is_null()
+                        && config.get("rope_parameters").is_none()
                         && !on("use_sliding_window")
                         && config.get("layer_types").is_none_or(|v| {
                             v.as_array().is_some_and(|types| {

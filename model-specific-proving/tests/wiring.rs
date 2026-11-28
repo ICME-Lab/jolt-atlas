@@ -60,6 +60,13 @@ fn rejects_unsupported_checkpoint_settings() {
             serde_json::json!(["sliding_attention"]),
         ),
         ("bge-tiny", "is_decoder", serde_json::json!(true)),
+        (
+            "qwen3-tiny",
+            "rope_parameters",
+            serde_json::json!({
+                "rope_type": "linear", "factor": 8.0, "rope_theta": 1000000.0
+            }),
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let source = model(name);

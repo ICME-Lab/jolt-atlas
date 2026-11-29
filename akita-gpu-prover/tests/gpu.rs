@@ -2248,3 +2248,1193 @@ fn quotient_lift_preserves_the_ordinary_polynomial_identity_without_host_witness
         }
     }
 }
+
+#[test]
+fn native_recursive_layout_rejects_missing_segments_before_gpu_assembly() {
+    use akita_params::{
+        RelationRowGeometry, WitnessLayout, WitnessQuotientRowLayout, WitnessUnitLayout,
+    };
+    let gpu = Gpu::new().unwrap();
+    let row = RelationRowGeometry::native(4).unwrap();
+    let layout = WitnessLayout::new_for_test(
+        vec![WitnessUnitLayout::new_for_test(
+            0,
+            0,
+            0,
+            2,
+            0..12,
+            12..20,
+            row,
+            20..32,
+        )],
+        vec![WitnessQuotientRowLayout::new_for_test(row, 32..40)],
+        2,
+    );
+    let values: Vec<i8> = (0..64).map(|i| i as i8 - 32).collect();
+    let source = gpu.digits(&values).unwrap();
+    let mut parts = [
+        DigitPart {
+            source: &source,
+            range: 8..20,
+            destination: 0,
+        },
+        DigitPart {
+            source: &source,
+            range: 4..12,
+            destination: 12,
+        },
+        DigitPart {
+            source: &source,
+            range: 28..40,
+            destination: 20,
+        },
+        DigitPart {
+            source: &source,
+            range: 48..56,
+            destination: 32,
+        },
+    ];
+    let witness = gpu.assemble_witness(&layout, 64, &parts).unwrap();
+    assert_eq!(witness.allocated_bytes(), 64);
+    let mut expected: Vec<_> = parts
+        .iter()
+        .flat_map(|p| {
+            values[p.range.clone()]
+                .iter()
+                .map(|&x| F::from_i64(i64::from(x)))
+        })
+        .collect();
+    expected.resize(64, F::zero());
+    assert_eq!(gpu.public_values(&witness).unwrap(), expected);
+    assert!(gpu.assemble_witness(&layout, 64, &parts[..3]).is_err());
+    assert!(gpu.assemble_witness(&layout, 32, &parts).is_err());
+    parts[0].destination = 1;
+    assert!(gpu.assemble_witness(&layout, 64, &parts).is_err());
+}
+
+#[test]
+fn zero_extended_fields_fold_only_their_live_prefix_including_an_odd_length() {
+    let gpu = Gpu::new().unwrap();
+    let values: Vec<_> = (0..37).map(|i| value(i + 5609)).collect();
+    let prefix = gpu.fields(&values).unwrap();
+    let extended = gpu.zero_extend(&prefix, 1024).unwrap();
+    assert_eq!(extended.allocated_bytes(), 37 * 16);
+    let point: Vec<_> = (0..10).map(|i| value(i + 5701)).collect();
+    let mut dense = values;
+    dense.resize(1024, F::zero());
+    let eq: Vec<_> = (0..1024).map(|i| eq_at(&point, i)).collect();
+    check(
+        &gpu,
+        vec![extended, gpu.equality(&point).unwrap()],
+        &[dense, eq],
+        &[Term::new(F::one(), &[0, 0, 1]).unwrap()],
+        false,
+    );
+}
+
+#[test]
+fn physical_response_norm_and_native_range_leaf_share_one_gpu_sumcheck() {
+    use akita_challenges::SparseChallenge;
+    use akita_gpu_prover::{OpeningParameters, ResponseParameters};
+    let gpu = Gpu::new().unwrap();
+    let addresses: Vec<_> = (0..32).map(|i| ((i * 11 + 7) % 17) as u8).collect();
+    let source = gpu.one_hot(&addresses).unwrap();
+    let challenges: Vec<_> = (0..4)
+        .map(|b| SparseChallenge {
+            positions: vec![0, b + 1].into(),
+            coeffs: vec![1, -2].into(),
+        })
+        .collect();
+    let response = gpu
+        .fold_response(
+            &source,
+            &challenges,
+            ResponseParameters {
+                opening: OpeningParameters {
+                    degree: 16,
+                    positions: 8,
+                    bits: 3,
+                    depth: 4,
+                },
+                coefficient_cap: 12,
+                norm_cap: 1 << 20,
+            },
+        )
+        .unwrap();
+    let virtual_response = gpu
+        .zero_extend(&response.values, response.digits.len())
+        .unwrap();
+    assert_eq!(virtual_response.allocated_bytes(), 128 * 16);
+    let tau: Vec<_> = (0..9).map(|i| value(i + 5801)).collect();
+    let plan = akita_params::DigitRangePlan::new(8).unwrap();
+    let gamma = value(5903);
+    let claim = gamma * F::from_u128(response.norm);
+    let (reduction, values) = prove_prepared(
+        gpu.digit_range_norm(
+            &response.digits,
+            &virtual_response,
+            plan,
+            &tau,
+            &[F::one()],
+            gamma,
+        )
+        .unwrap(),
+        claim,
+    );
+    let equality = tau
+        .iter()
+        .zip(&reduction.challenges)
+        .map(|(&a, &b)| (F::one() - a) * (F::one() - b) + a * b)
+        .product::<F>();
+    let polynomial = plan.leaf_coeffs::<F>();
+    assert_eq!(
+        reduction.output_claim,
+        equality * plan.evaluate_leaf_polynomial(&polynomial[0], values[0])
+            + gamma * values[2] * values[2]
+    );
+    let mut wrong = gpu
+        .digit_range_norm(
+            &response.digits,
+            &virtual_response,
+            plan,
+            &tau,
+            &[F::one()],
+            gamma,
+        )
+        .unwrap();
+    assert!(wrong.prove_round(None, 0, claim + gamma).is_err());
+}
+
+#[test]
+fn physical_response_evaluations_reduce_to_canonical_z_digits_on_gpu() {
+    use akita_gpu_prover::OpeningParameters;
+    use akita_params::{RelationRowGeometry, WitnessLayout, WitnessUnitLayout};
+    let gpu = Gpu::new().unwrap();
+    let row = RelationRowGeometry::native(4).unwrap();
+    let layout = WitnessLayout::new_for_test(
+        vec![
+            WitnessUnitLayout::new_for_test(0, 0, 0, 1, 0..24, 24..28, row, 28..32),
+            WitnessUnitLayout::new_for_test(0, 1, 1, 1, 32..56, 56..60, row, 60..64),
+        ],
+        vec![],
+        1,
+    );
+    let p = OpeningParameters {
+        degree: 4,
+        positions: 2,
+        bits: 3,
+        depth: 3,
+    };
+    let mut digits = vec![0i8; 512];
+    for z in [0..24, 32..56] {
+        for i in z {
+            digits[i] = (i * 11 % 8) as i8 - 4;
+        }
+    }
+    let source = gpu.digits(&digits).unwrap();
+    let point: Vec<_> = (0..9).map(|i| value(i + 6007)).collect();
+    let weights = gpu.response_weights(&layout, p, &point).unwrap();
+    assert!(weights.allocated_bytes() < 512 * 16);
+    let mut response = vec![0i64; 512];
+    let mut public = vec![F::zero(); 512];
+    for (unit, start) in [0usize, 32].into_iter().enumerate() {
+        for r in 0..2 {
+            for c in 0..4 {
+                for d in 0..3 {
+                    let at = start + (r * 3 + d) * 4 + c;
+                    let physical = unit * 8 + r * 4 + c;
+                    response[physical] += i64::from(digits[at]) * (1i64 << (3 * d));
+                    public[at] = eq_at(&point, physical) * F::from_u64(1u64 << (3 * d));
+                }
+            }
+        }
+    }
+    assert_eq!(gpu.public_values(&weights).unwrap(), public);
+    let claim = evaluate(
+        &response.iter().map(|&x| F::from_i64(x)).collect::<Vec<_>>(),
+        &point,
+    );
+    let (reduction, values) = prove_prepared(
+        Sumcheck::new(
+            &gpu,
+            vec![source, weights],
+            vec![Term::new(F::one(), &[0, 1]).unwrap()],
+        )
+        .unwrap(),
+        claim,
+    );
+    assert_eq!(values[1], evaluate(&public, &reduction.challenges));
+    assert_eq!(reduction.output_claim, values[0] * values[1]);
+}
+
+#[test]
+fn packed_opening_uses_native_axes_including_short_blocks_and_opening_role_projection() {
+    use akita_gpu_prover::OpeningParameters;
+    use akita_params::{BasisMode, SubringCoefficientPackingGeometry};
+    use akita_types::{PreparedSubringCoefficientPackingPoint, SubringCoefficientPackingTables};
+    let gpu = Gpu::new().unwrap();
+    for (degree, subring, opening_degree, positions, live) in [
+        (256usize, 64usize, 64usize, 8usize, 32usize),
+        (128, 64, 64, 8, 4),
+        (128, 128, 64, 8, 16),
+        (128, 64, 64, 8, 13),
+        (128, 64, 64, 8, 33),
+    ] {
+        let n = degree * live;
+        let point: Vec<_> = (0..n.next_power_of_two().ilog2())
+            .map(|i| value(i as usize + 6203))
+            .collect();
+        let geometry = SubringCoefficientPackingGeometry::try_new(1, degree, subring).unwrap();
+        let tables = SubringCoefficientPackingTables::new(
+            PreparedSubringCoefficientPackingPoint::new(
+                geometry,
+                BasisMode::Lagrange,
+                live,
+                positions,
+                n.next_power_of_two().ilog2() as usize,
+                &point,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let p = OpeningParameters {
+            degree,
+            positions,
+            bits: 4,
+            depth: 33,
+        };
+        let stride = degree / subring;
+        for onehot in [false, true] {
+            if onehot && !n.is_power_of_two() {
+                continue;
+            }
+            let values: Vec<_> = (0..n)
+                .map(|i| {
+                    if onehot {
+                        i64::from((i / 16 * 11 % 17) == i % 16)
+                    } else {
+                        (i * 7 % 255) as i64 - 127
+                    }
+                })
+                .collect();
+            let source = if onehot {
+                gpu.one_hot(&(0..n / 16).map(|r| (r * 11 % 17) as u8).collect::<Vec<_>>())
+                    .unwrap()
+            } else {
+                gpu.digits(&values.iter().map(|&x| x as i8).collect::<Vec<_>>())
+                    .unwrap()
+            };
+            let trace = gpu
+                .prepare_packed_opening(&source, &point, p, subring, opening_degree)
+                .unwrap();
+            let blocks = live.div_ceil(positions);
+            let mut want = vec![F::zero(); blocks * subring];
+            for (i, &value) in values.iter().enumerate() {
+                let position = i / degree;
+                let coefficient = i % degree;
+                want[(position / positions) * subring + coefficient / stride] += F::from_i64(value)
+                    * tables.packing_weights()[coefficient % stride]
+                    * tables.position_weights()[position % positions];
+            }
+            assert_eq!(gpu.public_values(&trace.rows).unwrap(), want);
+            assert_eq!(
+                trace.evaluation,
+                evaluate(
+                    &values.iter().map(|&x| F::from_i64(x)).collect::<Vec<_>>(),
+                    &point
+                )
+            );
+            let digits = gpu.public_values(&trace.digits).unwrap();
+            for (i, &value) in want.iter().enumerate() {
+                let mut reconstructed = F::zero();
+                let mut radix = F::one();
+                for d in 0..p.depth {
+                    reconstructed += digits
+                        [(i / opening_degree * p.depth + d) * opening_degree + i % opening_degree]
+                        * radix;
+                    radix *= F::from_u64(16);
+                }
+                assert_eq!(reconstructed, value);
+            }
+        }
+    }
+}
+
+#[test]
+fn historical_k16_w8r2_schedule_is_admitted_from_the_pinned_native_catalog() {
+    use akita_gpu_prover::AkitaPlan;
+    for variables in [16usize, 20] {
+        let plan = AkitaPlan::standard(variables, 1).unwrap();
+        let root = &plan.schedule().root.params;
+        assert_eq!(root.witness_chunk.num_chunks, 8);
+        assert_eq!(root.witness_chunk.num_activated_levels, 2);
+        assert!(matches!(
+            root.opening_method(),
+            akita_params::OpeningMethod::SubringCoefficientPacking { .. }
+        ));
+        assert_eq!(plan.descriptor().max_num_vars, variables);
+        assert_eq!(plan.descriptor().max_num_batched_polys, 1);
+        assert_eq!(
+            plan.descriptor().num_field_elements,
+            akita_params::setup_matrix_capacity_for_schedule(plan.schedule())
+                .unwrap()
+                .num_field_elements
+        );
+        assert_eq!(
+            akita_config::unit_onehot_source_chunk_size::<akita_gpu_prover::AkitaConfig>().unwrap(),
+            16
+        );
+    }
+    assert!(AkitaPlan::standard(51, 1).is_err());
+}
+
+#[test]
+fn sliced_b_commitment_preserves_native_polynomial_padding_for_unequal_slices() {
+    use akita_params::{CommitmentSliceCount, CommitmentSliceGeometry};
+    let gpu = Gpu::new().unwrap();
+    let (inner_degree, degree, rank, depth, blocks, polys) =
+        (16usize, 4usize, 2usize, 3usize, 5usize, 2usize);
+    let geometry = CommitmentSliceGeometry::try_new(
+        CommitmentSliceCount::TWO,
+        blocks,
+        polys,
+        rank,
+        depth,
+        inner_degree,
+        degree,
+    )
+    .unwrap();
+    assert_ne!(
+        geometry.block_ranges()[0].len(),
+        geometry.block_ranges()[1].len()
+    );
+    let block_bytes = geometry.ring_elements_per_block_per_polynomial() * degree;
+    let values: Vec<i8> = (0..geometry.logical_input_width() * degree)
+        .map(|i| (i * 7 % 17) as i8 - 8)
+        .collect();
+    let source = gpu.digits(&values).unwrap();
+    let rows = 3;
+    let cols = geometry.physical_input_width();
+    let matrix: Vec<_> = (0..rows * cols * degree).map(|i| value(i + 6401)).collect();
+    let key = gpu.ring_key(&matrix, rows, cols, degree).unwrap();
+    gpu.reset_metrics();
+    let commitment = gpu.sliced_outer_commit(&key, &source, &geometry).unwrap();
+    assert_eq!(
+        (
+            gpu.metrics().submissions,
+            gpu.metrics().dispatches,
+            gpu.metrics().host_inspected_bytes
+        ),
+        (1, 5, 0)
+    );
+    let mut expected = vec![];
+    for range in geometry.block_ranges() {
+        for poly in 0..polys {
+            expected.extend_from_slice(
+                &values[(poly * blocks + range.start) * block_bytes
+                    ..(poly * blocks + range.end) * block_bytes],
+            );
+            expected.resize(
+                expected.len() + (geometry.max_blocks_per_slice() - range.len()) * block_bytes,
+                0,
+            );
+        }
+    }
+    assert_eq!(
+        gpu.public_values(&commitment.input).unwrap(),
+        expected
+            .iter()
+            .map(|&x| F::from_i64(i64::from(x)))
+            .collect::<Vec<_>>()
+    );
+    let mut root = vec![F::zero(); geometry.slice_count().get() * rows * degree];
+    for slice in 0..geometry.slice_count().get() {
+        for row in 0..rows {
+            for col in 0..cols {
+                for i in 0..degree {
+                    for j in 0..degree {
+                        let term = matrix[(row * cols + col) * degree + i]
+                            * F::from_i64(i64::from(expected[(slice * cols + col) * degree + j]));
+                        let at = (slice * rows + row) * degree + (i + j) % degree;
+                        root[at] += if i + j >= degree { -term } else { term };
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(gpu.public_values(&commitment.root).unwrap(), root);
+    assert!(gpu
+        .sliced_outer_commit(
+            &key,
+            &gpu.digits(&values[..values.len() - 4]).unwrap(),
+            &geometry
+        )
+        .is_err());
+}
+
+#[test]
+fn native_negative_binary_compression_stays_bit_packed_through_the_gpu_ring_product() {
+    use akita_params::{CompressionMapPlan, PackedNegativeBinary, SisModulusProfileId};
+    let gpu = Gpu::new().unwrap();
+    let values: Vec<_> = (0..16)
+        .map(|i| {
+            if i == 0 {
+                F::zero()
+            } else if i == 1 {
+                -F::one()
+            } else {
+                value(i + 6607)
+            }
+        })
+        .collect();
+    let map =
+        CompressionMapPlan::new(SisModulusProfileId::Q128OffsetA7F7, values.len(), 32, 1).unwrap();
+    let native = PackedNegativeBinary::from_coefficients(map, &values).unwrap();
+    let expanded: Vec<i8> = native
+        .expand_rows::<32>()
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .collect();
+    let matrix: Vec<_> = (0..map.input_width() * 32)
+        .map(|i| value(i + 6703))
+        .collect();
+    let key = gpu.ring_key(&matrix, 1, map.input_width(), 32).unwrap();
+    let source = gpu.fields(&values).unwrap();
+    gpu.reset_metrics();
+    let compressed = gpu.compress_map(&source, &key, map).unwrap();
+    assert_eq!(
+        (
+            gpu.metrics().submissions,
+            gpu.metrics().dispatches,
+            gpu.metrics().host_inspected_bytes
+        ),
+        (1, 5, 0)
+    );
+    assert_eq!(
+        compressed.digits.allocated_bytes(),
+        map.packed_digit_bytes()
+    );
+    assert_eq!(
+        gpu.public_values(&compressed.digits).unwrap(),
+        expanded
+            .iter()
+            .map(|&d| F::from_i64(i64::from(d)))
+            .collect::<Vec<_>>()
+    );
+    let reference = gpu
+        .inner_commit(&key, &gpu.digits(&expanded).unwrap())
+        .unwrap();
+    assert_eq!(
+        gpu.public_values(&compressed.image).unwrap(),
+        gpu.public_values(&reference).unwrap()
+    );
+    let assembled = gpu
+        .assemble_digits(
+            expanded.len() + 8,
+            &[DigitPart {
+                source: &compressed.digits,
+                range: 3..expanded.len() - 3,
+                destination: 5,
+            }],
+        )
+        .unwrap();
+    let mut want = vec![F::zero(); expanded.len() + 8];
+    for (j, &digit) in expanded[3..expanded.len() - 3].iter().enumerate() {
+        want[5 + j] = F::from_i64(i64::from(digit));
+    }
+    assert_eq!(gpu.public_values(&assembled).unwrap(), want);
+}
+
+#[test]
+fn the_native_compression_ladder_keeps_its_bits_and_quotients_on_gpu() {
+    use akita_gpu_prover::AkitaPlan;
+    use akita_params::{CompressionChainPlan, PackedNegativeBinary, SisModulusProfileId};
+    let gpu = Gpu::new().unwrap();
+    let public = AkitaPlan::standard(16, 1).unwrap();
+    let values: Vec<_> = (0..64).map(|i| value(i + 6803)).collect();
+    let plan = CompressionChainPlan::for_complete_source(
+        SisModulusProfileId::Q128OffsetA7F7,
+        values.len(),
+    )
+    .unwrap();
+    let keys = gpu.compression_keys(&plan, public.descriptor()).unwrap();
+    let source = gpu.fields(&values).unwrap();
+    gpu.reset_metrics();
+    let trace = gpu.compression_chain(&source, &plan, &keys).unwrap();
+    assert_eq!(gpu.metrics().host_inspected_bytes, 0);
+    assert_eq!(trace.stages.len(), plan.maps().len());
+    assert_eq!(trace.terminal.len(), plan.terminal_coefficients());
+    let mut reference = values;
+    for (map, stage) in plan.maps().iter().zip(&trace.stages) {
+        let native = PackedNegativeBinary::from_coefficients(*map, &reference).unwrap();
+        let digits: Vec<i8> = native
+            .bytes()
+            .iter()
+            .flat_map(|&word| (0..8).map(move |j| if (word >> j) & 1 != 0 { -1 } else { 0 }))
+            .take(map.padded_digit_count())
+            .collect();
+        assert_eq!(stage.digits.allocated_bytes(), native.bytes().len());
+        assert_eq!(
+            gpu.public_values(&stage.digits).unwrap(),
+            digits
+                .iter()
+                .map(|&d| F::from_i64(i64::from(d)))
+                .collect::<Vec<_>>()
+        );
+        let matrix = akita_types::derive_public_matrix_prefix::<F>(
+            map.input_width() * map.ring_dimension(),
+            &public.descriptor().setup_seed,
+        );
+        let d = map.ring_dimension();
+        let mut full = vec![F::zero(); 2 * d];
+        for c in 0..map.input_width() {
+            for i in 0..d {
+                for j in 0..d {
+                    full[i + j] += matrix.as_field_slice()[c * d + i]
+                        * F::from_i64(i64::from(digits[c * d + j]));
+                }
+            }
+        }
+        assert_eq!(
+            gpu.public_values(&stage.quotient).unwrap(),
+            full[d..].to_vec()
+        );
+        reference = (0..d).map(|j| full[j] - full[d + j]).collect();
+    }
+    assert_eq!(gpu.public_values(&trace.terminal).unwrap(), reference);
+}
+
+#[test]
+fn native_stage1_stream_replays_grinding_and_rejects_modified_messages() {
+    use akita_params::{
+        ChallengeFieldOrder, DigitRangePlan, GrindingPlan, GrindingRun, GrindingSite,
+        SumcheckProtocol,
+    };
+    use akita_types::{GrindingReplay, GrindingSumcheckVerifier, ProverGrinding, VerifierGrinding};
+    let gpu = Gpu::new().unwrap();
+    let rounds = 9;
+    let order =
+        ChallengeFieldOrder::from_field(128, 1, (-F::one()).to_canonical_u128() + 1).unwrap();
+    for basis in [4, 8, 16, 32, 64] {
+        let range = DigitRangePlan::new(basis).unwrap();
+        // This is only a Stage-1 fragment. Full PCS uses its admitted schedule's plan.
+        let mut runs = Vec::new();
+        for (stage, shape) in range.stage_shapes(rounds).iter().enumerate() {
+            for round in 0..rounds {
+                runs.push(
+                    GrindingRun::proof_of_work(
+                        GrindingSite::SumcheckRound {
+                            protocol: SumcheckProtocol::Stage1,
+                            level: 0,
+                            stage: stage as u32,
+                            round: round as u32,
+                        },
+                        (shape.sumcheck_proof.1 + 1) as u64,
+                        order,
+                    )
+                    .unwrap(),
+                );
+            }
+            if shape.child_claims > 0 {
+                runs.push(
+                    GrindingRun::proof_of_work(
+                        GrindingSite::Stage1InterstageBatch {
+                            level: 0,
+                            stage: stage as u32,
+                        },
+                        shape.child_claims as u64,
+                        order,
+                    )
+                    .unwrap(),
+                );
+            }
+        }
+        let plan = GrindingPlan::new(runs, order).unwrap();
+        let digits: Vec<_> = (0..1 << rounds)
+            .map(|i| (i % basis) as i8 - (basis / 2) as i8)
+            .collect();
+        let images: Vec<_> = digits
+            .iter()
+            .map(|&d| {
+                let d = i64::from(d);
+                F::from_i64(d * (d + 1))
+            })
+            .collect();
+        let tau: Vec<_> = (0..rounds).map(|i| value(i + 7001)).collect();
+        let mut prover = akita_transcript::new_prover_channel(b"metal-native-stage1");
+        let mut grinding = ProverGrinding::new(&mut prover, &plan);
+        let reduction = gpu
+            .prove_stage1(
+                &gpu.digits(&digits).unwrap(),
+                range,
+                &tau,
+                None,
+                &mut grinding,
+                0,
+            )
+            .unwrap();
+        grinding.finish().unwrap();
+        let proof = prover.narg_string().to_vec();
+        let replay = |bytes: &[u8]| -> Result<(), akita_error::AkitaError> {
+            let mut verifier =
+                akita_transcript::new_verifier_channel(b"metal-native-stage1", bytes);
+            let mut grinding = VerifierGrinding::new(&mut verifier, &plan);
+            let mut equality = tau.clone();
+            let mut weights = vec![F::one()];
+            let mut claim = F::zero();
+            for (stage, shape) in range.stage_shapes(rounds).iter().enumerate() {
+                let mut channel = GrindingSumcheckVerifier::<F, F>::new(
+                    &mut grinding,
+                    SumcheckProtocol::Stage1,
+                    0,
+                    stage as u32,
+                );
+                let result = akita_sumcheck::verify_eq_factored_sumcheck_rounds::<F, F, _>(
+                    &equality,
+                    claim,
+                    akita_sumcheck::SumcheckShape::new(rounds, shape.sumcheck_proof.1)?,
+                    &mut channel,
+                    0,
+                )?;
+                if shape.child_claims > 0 {
+                    let mut children = vec![F::zero(); shape.child_claims];
+                    akita_types::stage1_child_claims::<F, F, _>(
+                        &mut grinding,
+                        0,
+                        stage as u32,
+                        &mut children,
+                    )?;
+                    let expected = children
+                        .chunks(range.product_stage_arities()[stage])
+                        .zip(&weights)
+                        .map(|(c, &w)| w * c.iter().copied().product::<F>())
+                        .sum::<F>();
+                    if result.output_claim != expected {
+                        return Err(akita_error::AkitaError::InvalidProof);
+                    }
+                    let gamma = grinding.grinded_ext_challenge::<F>(
+                        GrindingSite::Stage1InterstageBatch {
+                            level: 0,
+                            stage: stage as u32,
+                        },
+                    )?;
+                    weights = range.interstage_batch_weights(gamma, children.len());
+                    claim = range.batch_claims(&weights, &children)?;
+                } else {
+                    let image = akita_types::stage1_range_image::<F, F, _>(
+                        &mut grinding,
+                        0,
+                        stage as u32,
+                        F::zero(),
+                    )?;
+                    let coefficients =
+                        range.batch_leaf_polynomials(&weights, &range.leaf_coeffs::<F>())?;
+                    if result.output_claim != range.evaluate_leaf_polynomial(&coefficients, image)
+                        || image != evaluate(&images, &result.challenges)
+                        || image != reduction.range_image
+                        || result.challenges != reduction.point
+                    {
+                        return Err(akita_error::AkitaError::InvalidProof);
+                    }
+                }
+                equality = result.challenges;
+            }
+            grinding.finish()?.check_eof(verifier)?;
+            Ok(())
+        };
+        replay(&proof).unwrap();
+        let mut modified = proof.clone();
+        modified[0] ^= 1;
+        assert!(replay(&modified).is_err());
+        assert!(replay(&proof[..proof.len() - 1]).is_err());
+        let mut trailing = proof;
+        trailing.push(0);
+        assert!(replay(&trailing).is_err());
+    }
+}
+
+#[test]
+fn admitted_schedule_drives_each_recursive_witness_layout() {
+    use akita_gpu_prover::AkitaPlan;
+    for variables in [16, 20] {
+        let public = AkitaPlan::standard(variables, 1).unwrap();
+        for level in 0..public.schedule().num_fold_levels() - 1 {
+            let plan = public.relation_plan(level).unwrap();
+            plan.witness_layout().validate_internal_ranges().unwrap();
+            println!(
+                "nv={variables} level={level} live={} domain={} compression={}",
+                plan.digit_witness_domain().live_len(),
+                plan.digit_witness_domain().domain_len(),
+                plan.witness_layout().compression_layers().len()
+            );
+            let fold = if level == 0 {
+                &public.schedule().root
+            } else {
+                &public.schedule().recursive_folds[level - 1]
+            };
+            assert_eq!(
+                plan.digit_witness_domain().live_len(),
+                fold.output_witness_len
+            );
+            if let Some(physical) =
+                akita_types::PhysicalResponsePlan::new(&fold.params, &plan).unwrap()
+            {
+                assert_eq!(physical.domain(), plan.digit_witness_domain());
+            }
+        }
+        assert!(public
+            .relation_plan(public.schedule().num_fold_levels() - 1)
+            .is_err());
+    }
+}
+
+#[test]
+fn native_stage2_authenticates_the_range_image_and_compression_digit_constraints() {
+    use akita_gpu_prover::{Stage1Reduction, Stage2Statement};
+    use akita_params::{
+        ChallengeFieldOrder, GrindingPlan, GrindingRun, GrindingSite, SumcheckProtocol,
+    };
+    use akita_types::{GrindingSumcheckVerifier, ProverGrinding, VerifierGrinding};
+    let native = akita_gpu_prover::AkitaPlan::standard(16, 1).unwrap();
+    let relation = native.relation_plan(3).unwrap();
+    let layout = relation.witness_layout();
+    let gpu = Gpu::new().unwrap();
+    let rounds = relation.digit_witness_domain().num_vars();
+    let n = 1 << rounds;
+    let support = akita_types::NegativeBinarySupport::new(layout, n).unwrap();
+    assert!(!support.intervals().is_empty());
+    let mut digits: Vec<i8> = (0..n).map(|i| (i * 11 % 8) as i8 - 4).collect();
+    for interval in support.intervals() {
+        for i in interval.clone() {
+            digits[i] = -((i % 2) as i8);
+        }
+    }
+    let values: Vec<_> = digits.iter().map(|&d| F::from_i64(i64::from(d))).collect();
+    let weights: Vec<_> = (0..n).map(|i| value(i + 7307)).collect();
+    let tau: Vec<_> = (0..rounds).map(|i| value(i + 7403)).collect();
+    let order =
+        ChallengeFieldOrder::from_field(128, 1, (-F::one()).to_canonical_u128() + 1).unwrap();
+    let plan = GrindingPlan::new(
+        (0..rounds)
+            .map(|round| {
+                GrindingRun::proof_of_work(
+                    GrindingSite::SumcheckRound {
+                        protocol: SumcheckProtocol::Stage2,
+                        level: 3,
+                        stage: 0,
+                        round: round as u32,
+                    },
+                    4,
+                    order,
+                )
+                .unwrap()
+            })
+            .collect(),
+        order,
+    )
+    .unwrap();
+    let stage1 = Stage1Reduction {
+        point: tau.clone(),
+        range_image: (0..n)
+            .map(|i| eq_at(&tau, i) * values[i] * (values[i] + F::one()))
+            .sum(),
+        virtual_response: None,
+    };
+    let gamma = value(7507);
+    let binary = value(7603);
+    let linear_claim = values.iter().zip(&weights).map(|(&a, &b)| a * b).sum();
+    let mut state = akita_transcript::new_prover_channel(b"metal-native-stage2");
+    let mut grinding = ProverGrinding::new(&mut state, &plan);
+    let reduction = gpu
+        .prove_stage2(
+            &gpu.digits(&digits).unwrap(),
+            &gpu.fields(&weights).unwrap(),
+            &stage1,
+            Stage2Statement {
+                range_batching: gamma,
+                linear_claim,
+                binary: Some((layout, binary)),
+            },
+            &mut grinding,
+            3,
+        )
+        .unwrap();
+    grinding.finish().unwrap();
+    let proof = state.narg_string();
+    let mut state = akita_transcript::new_verifier_channel(b"metal-native-stage2", proof);
+    let mut grinding = VerifierGrinding::new(&mut state, &plan);
+    let mut channel =
+        GrindingSumcheckVerifier::<F, F>::new(&mut grinding, SumcheckProtocol::Stage2, 3, 0);
+    let replay = akita_sumcheck::verify_sumcheck_rounds::<F, F, _>(
+        &mut channel,
+        0,
+        gamma * stage1.range_image + linear_claim,
+        akita_sumcheck::SumcheckShape::new(rounds, 3).unwrap(),
+    )
+    .unwrap();
+    let w = akita_types::stage2_w_eval::<F, F, _>(&mut grinding, 3, F::zero()).unwrap();
+    assert_eq!(w, evaluate(&values, &replay.challenges));
+    assert_eq!(w, reduction.witness_evaluation);
+    assert_eq!(reduction.point, replay.challenges);
+    let eq = tau
+        .iter()
+        .zip(&replay.challenges)
+        .map(|(&a, &b)| (F::one() - a) * (F::one() - b) + a * b)
+        .product::<F>();
+    assert_eq!(
+        replay.output_claim,
+        gamma * eq * w * (w + F::one())
+            + w * evaluate(&weights, &replay.challenges)
+            + binary
+                * support
+                    .evaluate_restricted_equality_at_point(&tau, &replay.challenges)
+                    .unwrap()
+                * w
+                * (w + F::one())
+    );
+    grinding.finish().unwrap().check_eof(state).unwrap();
+}
+
+#[test]
+fn native_direct_l2_stage1_uses_its_scheduled_domain_and_message_order() {
+    use akita_gpu_prover::{AkitaPlan, PhysicalNorm};
+    use akita_params::{
+        ChallengeFieldOrder, GrindingPlan, GrindingRun, GrindingSite, InnerCommitSecurityRoute,
+        PhysicalL2NormProofShape, SumcheckProtocol,
+    };
+    use akita_types::{GrindingReplay, GrindingSumcheckVerifier, ProverGrinding, VerifierGrinding};
+    let public = AkitaPlan::standard(16, 1).unwrap();
+    let mut candidates = Vec::new();
+    for (index, fold) in public.schedule().recursive_folds.iter().enumerate() {
+        let relation = public.relation_plan(index + 1).unwrap();
+        if let Some(physical) =
+            akita_types::PhysicalResponsePlan::new(&fold.params, &relation).unwrap()
+        {
+            if matches!(physical.shape(), PhysicalL2NormProofShape::Direct { .. }) {
+                let InnerCommitSecurityRoute::L2 {
+                    response_l2_sq_cap: cap,
+                    ..
+                } = fold.params.inner().matrix.security_route()
+                else {
+                    unreachable!()
+                };
+                candidates.push((index + 1, relation, physical, cap));
+            }
+        }
+    }
+    candidates.sort_by_key(|(_, relation, _, _)| relation.digit_witness_domain().domain_len());
+    let (level, relation, physical, cap) = candidates
+        .first()
+        .expect("catalog contains direct L2 folds");
+    let level = *level as u32;
+    let range = relation.digit_range_plan();
+    let rounds = physical.domain().num_vars();
+    let order =
+        ChallengeFieldOrder::from_field(128, 1, (-F::one()).to_canonical_u128() + 1).unwrap();
+    let mut runs = Vec::new();
+    for (stage, &arity) in range.product_stage_arities().iter().enumerate() {
+        for round in 0..rounds {
+            runs.push(
+                GrindingRun::proof_of_work(
+                    GrindingSite::SumcheckRound {
+                        protocol: SumcheckProtocol::Stage1,
+                        level,
+                        stage: stage as u32,
+                        round: round as u32,
+                    },
+                    (arity + 1) as u64,
+                    order,
+                )
+                .unwrap(),
+            );
+        }
+        runs.push(
+            GrindingRun::proof_of_work(
+                GrindingSite::Stage1InterstageBatch {
+                    level,
+                    stage: stage as u32,
+                },
+                8,
+                order,
+            )
+            .unwrap(),
+        );
+    }
+    runs.push(GrindingRun::proof_of_work(GrindingSite::L2NormMerge { level }, 2, order).unwrap());
+    for round in 0..rounds {
+        runs.push(
+            GrindingRun::proof_of_work(
+                GrindingSite::SumcheckRound {
+                    protocol: SumcheckProtocol::PhysicalL2,
+                    level,
+                    stage: 0,
+                    round: round as u32,
+                },
+                (range.leaf_degree() + 2) as u64,
+                order,
+            )
+            .unwrap(),
+        );
+    }
+    let plan = GrindingPlan::new(runs, order).unwrap();
+    let gpu = Gpu::new().unwrap();
+    let tau: Vec<_> = (0..rounds).map(|i| value(i + 7901)).collect();
+    let mut digits = vec![0i8; physical.domain().domain_len()];
+    // Place a nonzero valid digit into the first actual Z coefficient.
+    let z = relation.witness_layout().units()[0].z_range().start;
+    digits[z] = 1;
+    let integers = physical
+        .materialize_virtual_integers(physical.domain().live_len(), |offset, out| {
+            for (o, &d) in out.iter_mut().zip(&digits[offset..]) {
+                *o = d;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let norm: u128 = integers[0].iter().map(|v| v.unsigned_abs().pow(2)).sum();
+    let response = gpu
+        .fields(
+            &integers[0]
+                .iter()
+                .map(|&v| F::from_i128(v))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    let response = gpu.zero_extend(&response, digits.len()).unwrap();
+    let mut state = akita_transcript::new_prover_channel(b"metal-native-direct-norm");
+    let mut grinding = ProverGrinding::new(&mut state, &plan);
+    let reduction = gpu
+        .prove_stage1(
+            &gpu.digits(&digits).unwrap(),
+            range,
+            &tau,
+            Some(PhysicalNorm {
+                plan: physical,
+                response: &response,
+                claim: norm,
+                cap: *cap,
+            }),
+            &mut grinding,
+            level,
+        )
+        .unwrap();
+    grinding.finish().unwrap();
+    let proof = state.narg_string();
+    let mut state = akita_transcript::new_verifier_channel(b"metal-native-direct-norm", proof);
+    let mut grinding = VerifierGrinding::new(&mut state, &plan);
+    let mut equality = tau;
+    let mut claim = F::zero();
+    let mut weights = vec![F::one()];
+    for (stage, &arity) in range.product_stage_arities().iter().enumerate() {
+        let mut channel = GrindingSumcheckVerifier::<F, F>::new(
+            &mut grinding,
+            SumcheckProtocol::Stage1,
+            level,
+            stage as u32,
+        );
+        let replay = akita_sumcheck::verify_eq_factored_sumcheck_rounds::<F, F, _>(
+            &equality,
+            claim,
+            akita_sumcheck::SumcheckShape::new(rounds, arity).unwrap(),
+            &mut channel,
+            0,
+        )
+        .unwrap();
+        let mut children = vec![F::zero(); weights.len() * arity];
+        akita_types::stage1_child_claims::<F, F, _>(
+            &mut grinding,
+            level,
+            stage as u32,
+            &mut children,
+        )
+        .unwrap();
+        assert_eq!(
+            replay.output_claim,
+            children
+                .chunks(arity)
+                .zip(&weights)
+                .map(|(c, &w)| w * c.iter().copied().product::<F>())
+                .sum()
+        );
+        let gamma = grinding
+            .grinded_ext_challenge::<F>(GrindingSite::Stage1InterstageBatch {
+                level,
+                stage: stage as u32,
+            })
+            .unwrap();
+        weights = range.interstage_batch_weights(gamma, children.len());
+        claim = range.batch_claims(&weights, &children).unwrap();
+        equality = replay.challenges;
+    }
+    let decoded_norm = akita_types::l2_prefix::<F, F, _>(&mut grinding, level, 0, &mut []).unwrap();
+    assert_eq!(decoded_norm, norm);
+    let gamma = grinding
+        .grinded_ext_challenge::<F>(GrindingSite::L2NormMerge { level })
+        .unwrap();
+    let mut channel = GrindingSumcheckVerifier::<F, F>::new(
+        &mut grinding,
+        SumcheckProtocol::PhysicalL2,
+        level,
+        0,
+    );
+    let replay = akita_sumcheck::verify_sumcheck_rounds::<F, F, _>(
+        &mut channel,
+        0,
+        claim + gamma * F::from_u128(norm),
+        akita_sumcheck::SumcheckShape::new(rounds, range.leaf_degree() + 1).unwrap(),
+    )
+    .unwrap();
+    let mut virtuals = [F::zero()];
+    akita_types::l2_virtual_evaluations::<F, F, _>(&mut grinding, level, &mut virtuals).unwrap();
+    let image = akita_types::stage1_range_image::<F, F, _>(
+        &mut grinding,
+        level,
+        range.product_stage_arities().len() as u32,
+        F::zero(),
+    )
+    .unwrap();
+    let eq = equality
+        .iter()
+        .zip(&replay.challenges)
+        .map(|(&a, &b)| (F::one() - a) * (F::one() - b) + a * b)
+        .product::<F>();
+    let coefficients = range
+        .batch_leaf_polynomials(&weights, &range.leaf_coeffs::<F>())
+        .unwrap();
+    assert_eq!(
+        replay.output_claim,
+        eq * range.evaluate_leaf_polynomial(&coefficients, image)
+            + gamma * virtuals[0] * virtuals[0]
+    );
+    assert_eq!(replay.challenges, reduction.point);
+    let reference: Vec<_> = integers[0].iter().map(|&v| F::from_i128(v)).collect();
+    assert_eq!(virtuals[0], evaluate(&reference, &replay.challenges));
+    assert_eq!(Some(virtuals[0]), reduction.virtual_response);
+    assert_eq!(image, reduction.range_image);
+    grinding.finish().unwrap().check_eof(state).unwrap();
+}
+
+#[test]
+fn admitted_root_runs_a_t_digits_sliced_b_and_compression_without_host_witnesses() {
+    let gpu = Gpu::new().unwrap();
+    let plan = akita_gpu_prover::AkitaPlan::standard(16, 1).unwrap();
+    let lp = &plan.schedule().root.params;
+    let profile = lp.final_group().profile;
+    println!(
+        "root_relation={:?} A={}x{} D={} B={}x{} D={}",
+        lp.ring_relation_mode,
+        lp.inner().matrix.output_rank(),
+        lp.inner_width(),
+        lp.d_a(),
+        lp.outer().matrix.output_rank(),
+        lp.outer().matrix.input_width(),
+        lp.outer().matrix.ring_dimension()
+    );
+    let keys = gpu.root_keys(&plan).unwrap();
+    let mut addresses = vec![16u8; 4096];
+    addresses[0] = 2;
+    addresses[4095] = 9;
+    let source = gpu.one_hot(&addresses).unwrap();
+    gpu.reset_metrics();
+    let root = gpu.commit_root(&keys, &source).unwrap();
+    assert_eq!(gpu.metrics().host_inspected_bytes, 4);
+    let d = lp.d_a();
+    let m = lp.inner_width();
+    let rank = lp.inner().matrix.output_rank();
+    let matrix =
+        akita_types::derive_public_matrix_prefix::<F>(rank * m * d, &plan.descriptor().setup_seed);
+    let mut expected = vec![F::zero(); root.images.len()];
+    for index in [2, 4095 * 16 + 9] {
+        let block = index / (m * d);
+        let column = index / d % m;
+        let coefficient = index % d;
+        for row in 0..rank {
+            for j in 0..d {
+                let a = matrix.as_field_slice()[(row * m + column) * d + j];
+                expected[(block * rank + row) * d + (j + coefficient) % d] +=
+                    if j + coefficient < d { a } else { -a };
+            }
+        }
+    }
+    assert_eq!(gpu.public_values(&root.images).unwrap(), expected);
+    let compression = profile.try_outer_compression_plan().unwrap().unwrap();
+    assert_eq!(root.outer.root.len(), compression.source_coefficients());
+    assert_eq!(root.compression.stages.len(), compression.maps().len());
+    assert_eq!(
+        root.compression.terminal.len(),
+        compression.terminal_coefficients()
+    );
+    assert!(gpu
+        .commit_root(&keys, &gpu.digits(&[0; 32]).unwrap())
+        .is_err());
+}
+
+#[test]
+fn t_images_and_z_source_use_the_same_native_subring_embedding() {
+    use akita_challenges::{Challenges, SparseChallenge};
+    use akita_gpu_prover::{OpeningParameters, ResponseParameters};
+    let gpu = Gpu::new().unwrap();
+    let (degree, subring, blocks, rows) = (128, 64, 3, 4);
+    let challenges = Challenges::from_sparse(
+        (0..blocks)
+            .map(|b| SparseChallenge {
+                positions: vec![0, 11 + b as u32, 63].into(),
+                coeffs: vec![1, -2, 1].into(),
+            })
+            .collect(),
+        blocks,
+        1,
+    )
+    .unwrap();
+    let values: Vec<_> = (0..blocks * rows * degree)
+        .map(|i| value(i + 8209))
+        .collect();
+    let source = gpu.fields(&values).unwrap();
+    gpu.reset_metrics();
+    let got = gpu
+        .fold_images(&source, &challenges, subring, degree, rows)
+        .unwrap();
+    assert_eq!(gpu.metrics().host_inspected_bytes, 0);
+    let mut expected = vec![F::zero(); degree * rows];
+    let embedded = challenges
+        .embed_subring_positions(subring, 2, degree)
+        .unwrap();
+    for (block, challenge) in embedded.as_slice().iter().enumerate() {
+        for row in 0..rows {
+            for j in 0..degree {
+                for (&position, &coefficient) in challenge.positions.iter().zip(&challenge.coeffs) {
+                    let at = j + position as usize;
+                    let term = values[(block * rows + row) * degree + j]
+                        * F::from_i64(i64::from(coefficient));
+                    expected[row * degree + at % degree] += if at < degree { term } else { -term };
+                }
+            }
+        }
+    }
+    assert_eq!(gpu.public_values(&got).unwrap(), expected);
+    let digits: Vec<_> = (0..values.len()).map(|i| (i % 8) as i8 - 4).collect();
+    let p = ResponseParameters {
+        opening: OpeningParameters {
+            degree,
+            positions: rows,
+            bits: 4,
+            depth: 3,
+        },
+        coefficient_cap: 128,
+        norm_cap: 1 << 32,
+    };
+    let source = gpu.digits(&digits).unwrap();
+    let z = gpu
+        .fold_subring_response(&source, &challenges, subring, p)
+        .unwrap();
+    let direct = gpu.fold_response(&source, embedded.as_slice(), p).unwrap();
+    assert_eq!(
+        gpu.public_values(&z.values).unwrap(),
+        gpu.public_values(&direct.values).unwrap()
+    );
+    assert_eq!(z.norm, direct.norm);
+    assert!(gpu
+        .fold_images(&gpu.fields(&values).unwrap(), &challenges, 0, degree, rows)
+        .is_err());
+}

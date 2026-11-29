@@ -6,6 +6,7 @@
 
 use std::{cell::Cell, fmt, ops::Range, rc::Rc, time::Instant};
 
+use akita_types::GrindingReplay;
 use bytemuck::{NoUninit, Pod, Zeroable};
 use jolt_field::{Field, One, Ring, Zero};
 use jolt_metal::{
@@ -24,6 +25,7 @@ pub enum Error {
     Metal(MetalError),
     Shape(&'static str),
     Arithmetic(&'static str),
+    Protocol(String),
     Sumcheck(SumcheckError<F>),
 }
 impl fmt::Display for Error {
@@ -41,6 +43,15 @@ impl From<SumcheckError<F>> for Error {
     fn from(e: SumcheckError<F>) -> Self {
         Self::Sumcheck(e)
     }
+}
+
+impl From<akita_error::AkitaError> for Error {
+    fn from(e: akita_error::AkitaError) -> Self {
+        Self::Protocol(e.to_string())
+    }
+}
+fn native_error(e: Error) -> akita_error::AkitaError {
+    akita_error::AkitaError::InvalidInput(e.to_string())
 }
 
 const THREADS: usize = 128;
@@ -86,6 +97,9 @@ const KERNELS: &[&str] = &[
     "head_slice",
     "head_store",
     "fold_response",
+    "fold_images",
+    "slice_outer_digits",
+    "negative_binary",
 ];
 
 /// An input representation. `base_round` is the number of already bound bits.
@@ -444,15 +458,17 @@ impl Gpu {
             .enumerate()
             .filter_map(|(i, c)| {
                 let extra = round - c.meta.base_round as usize;
-                let compact = matches!(c.meta.kind, 1 | 2 | 4);
+                let compact = matches!(c.meta.kind, 1 | 2 | 4 | 31 | 32);
                 let periodic = matches!(c.meta.kind, 21..=23);
                 let deferred_row = c.meta.kind == 19 && round < (c.meta.period.ilog2() as usize);
-                let fixed = matches!(c.meta.kind, 3 | 8 | 9 | 15 | 24 | 27)
+                let fixed = matches!(c.meta.kind, 3 | 8 | 9 | 15 | 24 | 27 | 33)
                     || (periodic && c.meta.period == 1);
                 (!fixed && !deferred_row && extra != 0 && (!compact || extra >= 4)).then(|| {
                     (
                         i,
-                        if periodic {
+                        if c.meta.kind == 29 {
+                            (c.meta.period as usize).div_ceil(1usize << extra)
+                        } else if periodic {
                             (c.meta.period as usize >> extra).max(1)
                         } else {
                             domain
@@ -479,15 +495,22 @@ impl Gpu {
         let mut offset = 0;
         for &(i, len) in &jobs {
             let periodic = matches!(columns[i].meta.kind, 21..=23);
+            let prefix = columns[i].meta.kind == 29;
             folded[i] = Column {
                 words: storage.as_ref().unwrap().clone(),
                 device: self.identity.clone(),
                 meta: Meta {
-                    kind: if periodic { 21 } else { 0 },
+                    kind: if prefix {
+                        29
+                    } else if periodic {
+                        21
+                    } else {
+                        0
+                    },
                     len: domain as u32,
                     base_round: round as u32,
                     reserved: offset as u32,
-                    period: if periodic { len as u32 } else { 0 },
+                    period: if periodic || prefix { len as u32 } else { 0 },
                 },
             };
             offset += len;
@@ -555,7 +578,7 @@ impl Gpu {
                 .len()
                 .checked_sub(c.meta.base_round as usize)
                 .ok_or(Error::Shape("fold goes backwards"))?;
-            if (!(matches!(c.meta.kind, 3 | 8 | 9 | 15 | 19 | 24 | 27)
+            if (!(matches!(c.meta.kind, 3 | 8 | 9 | 15 | 19 | 24 | 27 | 33)
                 || (matches!(c.meta.kind, 21..=23) && c.meta.period == 1))
                 && extra > 4)
                 || c.len() != 1usize << extra
@@ -781,6 +804,93 @@ impl Gpu {
             norm,
         })
     }
+    /// Embed native subring challenges before folding a compact source in A.
+    pub fn fold_subring_response(
+        &self,
+        source: &Column,
+        challenges: &akita_challenges::Challenges,
+        subring: usize,
+        p: ResponseParameters,
+    ) -> Result<FoldResponse> {
+        let embedded = challenges.embed_subring_positions(
+            subring,
+            p.opening
+                .degree
+                .checked_div(subring)
+                .ok_or(Error::Shape("empty challenge subring"))?,
+            p.opening.degree,
+        )?;
+        self.fold_response(source, embedded.as_slice(), p)
+    }
+    /// Fold A images with the same embedded challenges as the source response.
+    /// These are field polynomials; integer norm checks belong to Z, not T.
+    pub fn fold_images(
+        &self,
+        source: &Column,
+        challenges: &akita_challenges::Challenges,
+        subring: usize,
+        degree: usize,
+        rows: usize,
+    ) -> Result<Column> {
+        self.same(source)?;
+        let embedded = challenges.embed_subring_positions(
+            subring,
+            degree
+                .checked_div(subring)
+                .ok_or(Error::Shape("empty challenge subring"))?,
+            degree,
+        )?;
+        let span = degree
+            .checked_mul(rows)
+            .filter(|&n| n != 0)
+            .ok_or(Error::Shape("image fold extent overflow"))?;
+        if source.meta.kind != 0
+            || source.meta.base_round != 0
+            || embedded.as_slice().len().checked_mul(span) != Some(source.len())
+        {
+            return Err(Error::Shape("image fold differs from challenge geometry"));
+        }
+        let mut offsets = vec![0u32];
+        let mut terms = Vec::new();
+        for challenge in embedded.as_slice() {
+            challenge.validate_dyn(degree)?;
+            terms.extend(
+                challenge
+                    .positions
+                    .iter()
+                    .zip(&challenge.coeffs)
+                    .map(|(&position, &coefficient)| [position, i32::from(coefficient) as u32]),
+            );
+            offsets.push(Self::size(terms.len())?);
+        }
+        let offsets = DeviceBuffer::from_slice(&self.device, &offsets)?;
+        let terms = DeviceBuffer::from_slice(&self.device, &terms)?;
+        let output = self.column(
+            DeviceBuffer::<u32>::zeroed(&self.device, span * 4)?,
+            0,
+            span,
+            0,
+        )?;
+        self.dispatch(
+            "fold_images",
+            &[
+                Binding::buffer(source.words.as_ref()),
+                Binding::buffer(output.words.as_ref()),
+                Binding::buffer(&offsets),
+                Binding::buffer(&terms),
+                Binding::value(&source.meta),
+                Binding::value(&[
+                    degree as u32,
+                    rows as u32,
+                    embedded.as_slice().len() as u32,
+                    0,
+                ]),
+            ],
+            span,
+            THREADS,
+        )?;
+        Ok(output)
+    }
     /// Akita's canonical Stage-1 range topology, including its product stages.
     /// Public factorization comes from DigitRangePlan; every node is evaluated
     /// directly from packed signed digits until its first random fold.
@@ -838,6 +948,398 @@ impl Gpu {
             (vec![self.range_image(digits)?], terms)
         };
         EqSumcheck::new(Sumcheck::new(self, columns, terms)?, tau)
+    }
+    /// The MLE of eq(tau,i) restricted to native negative-binary addresses.
+    /// This is not eq(tau,x) times a separately extended support mask.
+    pub fn restricted_equality(
+        &self,
+        layout: &akita_params::WitnessLayout,
+        tau: &[F],
+    ) -> Result<Column> {
+        let len = 1usize
+            .checked_shl(tau.len() as u32)
+            .ok_or(Error::Shape("restricted equality domain overflow"))?;
+        let support = akita_types::NegativeBinarySupport::new(layout, len)?;
+        let mut words = vec![0u32; 4];
+        for interval in support.intervals() {
+            let mut start = interval.start;
+            while start < interval.end {
+                let remaining = interval.end - start;
+                let bits = remaining.ilog2().min(if start == 0 {
+                    tau.len() as u32
+                } else {
+                    start.trailing_zeros()
+                });
+                words.extend([Self::size(start)?, bits]);
+                start += 1usize << bits;
+            }
+        }
+        words[0] = ((words.len() - 4) / 2) as u32;
+        if !words.len().is_multiple_of(4) {
+            words.extend([0, 0]);
+        }
+        let offset = words.len() / 4;
+        words.extend_from_slice(bytemuck::cast_slice(tau));
+        let mut column =
+            self.column(DeviceBuffer::from_slice(&self.device, &words)?, 33, len, 0)?;
+        column.meta.reserved = offset as u32;
+        Ok(column)
+    }
+    /// Native Stage-2 fused range-image/linear/compression equation. The caller
+    /// supplies transcript-bound public relation weights (including opening and
+    /// physical-L2 weights); their verifier reconstruction remains mandatory.
+    pub fn prove_stage2(
+        &self,
+        digits: &Column,
+        linear_weights: &Column,
+        stage1: &Stage1Reduction,
+        statement: Stage2Statement<'_>,
+        grinding: &mut akita_types::ProverGrinding<'_>,
+        level: u32,
+    ) -> Result<Stage2Reduction> {
+        if digits.meta.kind != 1
+            || digits.meta.base_round != 0
+            || digits.len() != linear_weights.len()
+            || stage1.point.len() != digits.len().ilog2() as usize
+        {
+            return Err(Error::Shape("invalid native Stage-2 witness domain"));
+        }
+        let mut columns = vec![
+            digits.clone(),
+            self.equality(&stage1.point)?,
+            linear_weights.clone(),
+        ];
+        let mut terms = vec![
+            Term::new(statement.range_batching, &[0, 0, 1])?,
+            Term::new(statement.range_batching, &[0, 1])?,
+            Term::new(F::one(), &[0, 2])?,
+        ];
+        if let Some((layout, gamma)) = statement.binary {
+            columns.push(self.restricted_equality(layout, &stage1.point)?);
+            terms.extend([Term::new(gamma, &[0, 0, 3])?, Term::new(gamma, &[0, 3])?]);
+        }
+        let mut kernel = Sumcheck::new(self, columns, terms)?;
+        let input = statement.range_batching * stage1.range_image + statement.linear_claim;
+        let (point, output) = kernel.prove_native(
+            input,
+            grinding,
+            akita_params::SumcheckProtocol::Stage2,
+            level,
+            0,
+        )?;
+        let values = kernel.terminal_values()?;
+        if kernel.terminal_expression()? != output {
+            return Err(Error::Arithmetic("native Stage-2 terminal differs"));
+        }
+        akita_types::stage2_w_eval::<F, F, _>(grinding, level, values[0])?;
+        Ok(Stage2Reduction {
+            point,
+            witness_evaluation: values[0],
+        })
+    }
+    /// Zero suffixes share the physical prefix allocation. Folding retains
+    /// only the live prefix instead of allocating a full padded field table.
+    pub fn zero_extend(&self, source: &Column, len: usize) -> Result<Column> {
+        self.same(source)?;
+        if source.meta.kind != 0 || source.meta.base_round != 0 || len < source.len() {
+            return Err(Error::Shape("invalid zero-extended field table"));
+        }
+        let mut view = source.clone();
+        view.meta.kind = 29;
+        view.meta.period = source.len() as u32;
+        view.meta.len = Self::size(len)?;
+        Ok(view)
+    }
+    /// Native direct physical-L2 equation fused with the final range leaf.
+    /// Stage 2 must still bind the virtual response to its Z digit addresses.
+    /// The protocol caller binds the norm claim before sampling norm_merge.
+    pub fn digit_range_norm<'a>(
+        &'a self,
+        digits: &Column,
+        response: &Column,
+        plan: akita_params::DigitRangePlan,
+        tau: &[F],
+        weights: &[F],
+        norm_merge: F,
+    ) -> Result<Sumcheck<'a>> {
+        self.same(response)?;
+        if response.len() != digits.len()
+            || response.meta.base_round != 0
+            || !matches!(response.meta.kind, 0 | 29)
+        {
+            return Err(Error::Shape(
+                "physical response domain differs from range domain",
+            ));
+        }
+        let mut kernel = self
+            .digit_range_stage(
+                digits,
+                plan,
+                plan.product_stage_arities().len(),
+                tau,
+                weights,
+            )?
+            .kernel;
+        // EqSumcheck omits the current equality factor. This is the native
+        // standard fused range/norm sumcheck, so its degree includes it.
+        kernel.degree += 1;
+        let index = kernel.columns.len();
+        kernel.columns.push(response.clone());
+        kernel.terms.push(Term::new(norm_merge, &[index, index])?);
+        kernel.term_buffer = DeviceBuffer::from_slice(&self.device, &kernel.terms)?;
+        Ok(kernel)
+    }
+    /// Public linear weights that bind a direct physical response evaluation
+    /// back to its Z digit slots. Only split equality factors and native
+    /// segment descriptors are uploaded, never an expanded weight vector.
+    pub fn response_weights(
+        &self,
+        layout: &akita_params::WitnessLayout,
+        p: OpeningParameters,
+        point: &[F],
+    ) -> Result<Column> {
+        layout
+            .validate_internal_ranges()
+            .map_err(|_| Error::Shape("invalid response witness layout"))?;
+        if point.len() > 30
+            || !(4..=1024).contains(&p.degree)
+            || !p.degree.is_power_of_two()
+            || !(2..=8).contains(&p.bits)
+            || p.depth == 0
+            || p.depth > 129
+            || layout.live_coeff_len() > 1usize << point.len()
+        {
+            return Err(Error::Shape("invalid physical response weights"));
+        }
+        let mut words = vec![0u32; 8];
+        let mut physical = 0usize;
+        let stride = p.depth * p.degree;
+        for unit in layout.units() {
+            let z = unit.z_range();
+            if unit.group_index() != 0 || !z.len().is_multiple_of(stride) {
+                return Err(Error::Shape("response Z is not a scalar digit grid"));
+            }
+            words.extend([z.start as u32, z.len() as u32, physical as u32, 0]);
+            physical += z.len() / p.depth;
+        }
+        if physical == 0 || physical > 1usize << point.len() {
+            return Err(Error::Shape("physical response exceeds evaluation domain"));
+        }
+        let split = point.len().min(7);
+        let low: Vec<_> = point[..split].iter().rev().copied().collect();
+        let high: Vec<_> = point[split..].iter().rev().copied().collect();
+        let mut factors = jolt_poly::EqPolynomial::<F>::evals(&low, None);
+        factors.extend(jolt_poly::EqPolynomial::<F>::evals(&high, None));
+        let mut power = F::one();
+        let base = F::from_u64(1u64 << p.bits);
+        for _ in 0..p.depth {
+            factors.push(power);
+            power *= base;
+        }
+        words[..8].copy_from_slice(&[
+            layout.units().len() as u32,
+            p.degree as u32,
+            p.depth as u32,
+            1u32 << split,
+            1u32 << (point.len() - split),
+            0,
+            0,
+            0,
+        ]);
+        let offset = words.len() / 4;
+        words.extend_from_slice(bytemuck::cast_slice(&factors));
+        let mut column = self.column(
+            DeviceBuffer::from_slice(&self.device, &words)?,
+            30,
+            1usize << point.len(),
+            0,
+        )?;
+        column.meta.reserved = offset as u32;
+        Ok(column)
+    }
+    /// Canonical degree-one subring coefficient packing required by Akita's
+    /// leading folds. Public axis splits are supplied by Akita, not inferred
+    /// from model tensor dimensions. Partial coordinates are then decomposed
+    /// at the independently scheduled opening-ring degree.
+    pub fn prepare_packed_opening(
+        &self,
+        source: &Column,
+        point: &[F],
+        p: OpeningParameters,
+        subring: usize,
+        opening_degree: usize,
+    ) -> Result<OpeningTrace> {
+        self.same(source)?;
+        if !matches!(source.meta.kind, 1 | 2)
+            || source.meta.base_round != 0
+            || !p.degree.is_power_of_two()
+            || !(4..=1024).contains(&p.degree)
+            || (source.meta.kind == 2 && source.len() < p.degree)
+            || !p.positions.is_power_of_two()
+            || !opening_degree.is_power_of_two()
+            || opening_degree < 4
+            || !subring.is_multiple_of(opening_degree)
+        {
+            return Err(Error::Shape(
+                "invalid packed opening source or role projection",
+            ));
+        }
+        let geometry =
+            akita_params::SubringCoefficientPackingGeometry::try_new(1, p.degree, subring)
+                .map_err(|e| Error::Protocol(e.to_string()))?;
+        let prepared = akita_types::PreparedSubringCoefficientPackingPoint::new(
+            geometry,
+            akita_params::BasisMode::Lagrange,
+            source.len().div_ceil(p.degree),
+            p.positions,
+            source.len().next_power_of_two().ilog2() as usize,
+            point,
+        )
+        .map_err(|e| Error::Protocol(e.to_string()))?;
+        let span = p
+            .positions
+            .checked_mul(p.degree)
+            .ok_or(Error::Shape("packed opening extent overflow"))?;
+        let padded = self.extend_compact(source, source.len().max(span).next_power_of_two())?;
+        let positions = self.contract(&padded, p.degree, prepared.position_point())?;
+        let mut rows = self.contract(&positions, 1, prepared.packing_point())?;
+        let folded = self.contract(&rows, subring, prepared.block_point())?;
+        rows.meta.len = Self::size(prepared.num_live_blocks() * subring)?;
+        let value = self.contract(&folded, 1, prepared.tail_point())?;
+        let evaluation = self.public_values(&value)?[0];
+        let digits = self.digit_planes(&rows, p.bits, p.depth, opening_degree)?;
+        Ok(OpeningTrace {
+            rows,
+            folded,
+            evaluation,
+            digits,
+        })
+    }
+    fn extend_compact(&self, source: &Column, len: usize) -> Result<Column> {
+        self.same(source)?;
+        if !matches!(source.meta.kind, 1 | 2) || source.meta.base_round != 0 || len < source.len() {
+            return Err(Error::Shape("invalid compact zero padding"));
+        }
+        if len == source.len() {
+            return Ok(source.clone());
+        }
+        let mut view = source.clone();
+        view.meta.kind = 31;
+        view.meta.reserved = source.meta.kind;
+        view.meta.period = source.len() as u32;
+        view.meta.len = Self::size(len)?;
+        Ok(view)
+    }
+    /// Native Stage-1 message order and grinding, executed by GPU kernels.
+    /// Final evaluations remain obligations consumed by Stage 2, not trusted
+    /// assertions. The caller must supply the admitted grinding context.
+    pub fn prove_stage1(
+        &self,
+        digits: &Column,
+        plan: akita_params::DigitRangePlan,
+        tau: &[F],
+        physical: Option<PhysicalNorm<'_>>,
+        grinding: &mut akita_types::ProverGrinding<'_>,
+        level: u32,
+    ) -> Result<Stage1Reduction> {
+        let mut equality = tau.to_vec();
+        let mut weights = vec![F::one()];
+        let mut claim = F::zero();
+        for (stage, &arity) in plan.product_stage_arities().iter().enumerate() {
+            let mut kernel = self.digit_range_stage(digits, plan, stage, &equality, &weights)?;
+            let (_, output) = kernel.prove_native(claim, grinding, level, stage as u32)?;
+            let mut children = kernel.terminal_values()?;
+            let expected = children
+                .chunks(arity)
+                .zip(&weights)
+                .map(|(c, &w)| w * c.iter().copied().product::<F>())
+                .sum::<F>();
+            if output != expected {
+                return Err(Error::Arithmetic("native range product terminal differs"));
+            }
+            akita_types::stage1_child_claims::<F, F, _>(
+                grinding,
+                level,
+                stage as u32,
+                &mut children,
+            )?;
+            let gamma = grinding.grinded_ext_challenge::<F>(
+                akita_params::GrindingSite::Stage1InterstageBatch {
+                    level,
+                    stage: stage as u32,
+                },
+            )?;
+            weights = plan.interstage_batch_weights(gamma, children.len());
+            claim = plan.batch_claims(&weights, &children)?;
+            equality = kernel.kernel.point.clone();
+        }
+        let stage = plan.product_stage_arities().len() as u32;
+        let coefficients = plan.batch_leaf_polynomials(&weights, &plan.leaf_coeffs::<F>())?;
+        let (point, range_image, virtual_response) = if let Some(norm) = physical {
+            if !matches!(
+                norm.plan.shape(),
+                akita_params::PhysicalL2NormProofShape::Direct { .. }
+            ) || norm.plan.domain().num_vars() != tau.len()
+                || norm.claim > norm.cap
+                || norm.claim > (-F::one()).to_canonical_u128()
+                || norm.response.meta.kind != 29
+                || norm.response.meta.period as usize != norm.plan.shape().physical_response_len()
+            {
+                return Err(Error::Shape(
+                    "physical L2 input differs from native direct plan",
+                ));
+            }
+            norm.plan.shape().validate_integer_soundness(
+                akita_params::SisModulusProfileId::Q128OffsetA7F7,
+                norm.plan.fold_basis(),
+                norm.plan.fold_digit_count(),
+            )?;
+            akita_types::l2_prefix::<F, F, _>(grinding, level, norm.claim, &mut [])?;
+            let gamma = grinding
+                .grinded_ext_challenge::<F>(akita_params::GrindingSite::L2NormMerge { level })?;
+            let mut kernel =
+                self.digit_range_norm(digits, norm.response, plan, &equality, &weights, gamma)?;
+            let (point, output) = kernel.prove_native(
+                claim + gamma * F::from_u128(norm.claim),
+                grinding,
+                akita_params::SumcheckProtocol::PhysicalL2,
+                level,
+                0,
+            )?;
+            let values = kernel.terminal_values()?;
+            let range_image = values[0];
+            let mut virtuals = [values[2]];
+            let equality_value = equality
+                .iter()
+                .zip(&point)
+                .map(|(&a, &b)| (F::one() - a) * (F::one() - b) + a * b)
+                .product::<F>();
+            if output
+                != equality_value * plan.evaluate_leaf_polynomial(&coefficients, range_image)
+                    + gamma * virtuals[0] * virtuals[0]
+            {
+                return Err(Error::Arithmetic(
+                    "native fused range/norm terminal differs",
+                ));
+            }
+            akita_types::l2_virtual_evaluations::<F, F, _>(grinding, level, &mut virtuals)?;
+            (point, range_image, Some(virtuals[0]))
+        } else {
+            let mut kernel =
+                self.digit_range_stage(digits, plan, stage as usize, &equality, &weights)?;
+            let (point, output) = kernel.prove_native(claim, grinding, level, stage)?;
+            let range_image = kernel.terminal_values()?[0];
+            if output != plan.evaluate_leaf_polynomial(&coefficients, range_image) {
+                return Err(Error::Arithmetic("native range leaf terminal differs"));
+            }
+            (point, range_image, None)
+        };
+        akita_types::stage1_range_image::<F, F, _>(grinding, level, stage, range_image)?;
+        Ok(Stage1Reduction {
+            point,
+            range_image,
+            virtual_response,
+        })
     }
     /// Balanced digit planes [ring][digit][coefficient], matching the
     /// mathematical Akita witness order rather than value-major GPU storage.
@@ -913,6 +1415,71 @@ impl Gpu {
         Ok(())
     }
 
+    /// Freeze A/B and compression transforms from the admitted root descriptor.
+    /// Preparing public keys is separate from timed private-witness execution.
+    pub fn root_keys(&self, plan: &AkitaPlan) -> Result<RootKeys> {
+        let lp = &plan.schedule.root.params;
+        let profile = lp.final_group().profile;
+        let slices = lp.validate_commitment_request(0, profile.group.num_polynomials())?;
+        if lp.inner().digits.num_digits != 1 || !lp.payload_mode.is_compressed() {
+            return Err(Error::Shape(
+                "K16 root requires one source digit and compressed payload",
+            ));
+        }
+        let make_key = |rows: usize, columns: usize, degree: usize| -> Result<RingKey> {
+            let fields = rows
+                .checked_mul(columns)
+                .and_then(|n| n.checked_mul(degree))
+                .ok_or(Error::Shape("root key extent overflow"))?;
+            if fields > plan.descriptor.num_field_elements {
+                return Err(Error::Shape("root key exceeds admitted setup"));
+            }
+            let public =
+                akita_types::derive_public_matrix_prefix::<F>(fields, &plan.descriptor.setup_seed);
+            self.ring_key(public.as_field_slice(), rows, columns, degree)
+        };
+        let inner = lp.inner().matrix;
+        let outer = lp.outer().matrix;
+        let compression = profile
+            .try_outer_compression_plan()?
+            .ok_or(Error::Shape("native root compression plan missing"))?;
+        Ok(RootKeys {
+            inner: make_key(
+                inner.output_rank(),
+                inner.input_width(),
+                inner.ring_dimension(),
+            )?,
+            outer: make_key(
+                outer.output_rank(),
+                outer.input_width(),
+                outer.ring_dimension(),
+            )?,
+            compression_keys: self.compression_keys(&compression, &plan.descriptor)?,
+            compression,
+            slices,
+            len: (1usize << profile.group.num_vars()) * profile.group.num_polynomials(),
+            bits: lp.outer().digits.log_basis,
+            depth: lp.outer().digits.num_digits,
+        })
+    }
+    /// Complete compressed root commitment: native A, T digits, sliced B and
+    /// the canonical compression ladder. Every private array stays on Metal.
+    pub fn commit_root(&self, keys: &RootKeys, source: &Column) -> Result<RootCommitment> {
+        if source.meta.kind != 2 || source.len() != keys.len || source.meta.base_round != 0 {
+            return Err(Error::Shape("source differs from admitted K16 root"));
+        }
+        let images = self.inner_commit(&keys.inner, source)?;
+        let digits = self.digit_planes(&images, keys.bits, keys.depth, keys.outer.degree)?;
+        let outer = self.sliced_outer_commit(&keys.outer, &digits, &keys.slices)?;
+        let compression =
+            self.compression_chain(&outer.root, &keys.compression, &keys.compression_keys)?;
+        Ok(RootCommitment {
+            images,
+            digits,
+            outer,
+            compression,
+        })
+    }
     /// Both Ajtai stages for one polynomial, possibly multiple outer slices.
     /// State stays on GPU; only explicit public_values() exposes the public commitment.
     pub fn commit(
@@ -2635,7 +3202,7 @@ impl Gpu {
         Ok(self.reduce(&partials, blocks, 1)?[0])
     }
     /// Explicitly export public values, such as the short inner commitment.
-    /// Private Sumcheck paths do not call this method.
+    /// Proving paths export only their required scalars, not witness arrays.
     pub fn public_values(&self, values: &Column) -> Result<Vec<F>> {
         self.same(values)?;
         if values.meta.base_round != 0 {
@@ -2710,6 +3277,40 @@ impl Gpu {
     /// Assemble response/opening/commitment digit intervals on the device.
     /// This copies according to a caller-provided public layout; native Akita
     /// integration must supply and authenticate the actual scheduled layout.
+    /// Fill every non-padding segment of the native recursive layout. A
+    /// quotient, compression span or Z/E/T segment cannot be silently omitted.
+    pub fn assemble_witness(
+        &self,
+        layout: &akita_params::WitnessLayout,
+        domain_len: usize,
+        parts: &[DigitPart<'_>],
+    ) -> Result<Column> {
+        layout
+            .validate_internal_ranges()
+            .map_err(|_| Error::Shape("invalid native witness partition"))?;
+        if domain_len < layout.live_coeff_len() {
+            return Err(Error::Shape("native witness exceeds commitment domain"));
+        }
+        let mut ranges = Vec::new();
+        for unit in layout.units() {
+            ranges.extend([unit.z_range(), unit.e_range(), unit.t_range()]);
+        }
+        ranges.extend(layout.r_rows().iter().map(|row| row.range()));
+        for layer in layout.compression_layers() {
+            ranges.extend(layer.f_spans().iter().map(|(_, span)| span.range()));
+            ranges.push(layer.h_span().range());
+        }
+        ranges.retain(|r| !r.is_empty());
+        ranges.sort_unstable_by_key(|r| r.start);
+        if ranges.len() != parts.len()
+            || ranges.iter().zip(parts).any(|(range, part)| {
+                range.start != part.destination || range.len() != part.range.len()
+            })
+        {
+            return Err(Error::Shape("native witness segment missing or misplaced"));
+        }
+        self.assemble_digits(domain_len, parts)
+    }
     pub fn assemble_digits(&self, len: usize, parts: &[DigitPart<'_>]) -> Result<Column> {
         Self::size(len)?;
         let mut previous_end = 0;
@@ -2726,7 +3327,7 @@ impl Gpu {
                 .checked_add(count)
                 .ok_or(Error::Shape("digit destination overflow"))?;
             if count == 0
-                || part.source.meta.kind != 1
+                || !matches!(part.source.meta.kind, 1 | 32)
                 || part.source.meta.base_round != 0
                 || part.range.end > part.source.len()
                 || part.destination < previous_end
@@ -2740,6 +3341,7 @@ impl Gpu {
                 part.destination as u32,
                 count as u32,
                 (part.destination / 4) as u32,
+                part.source.meta.kind,
             ]);
         }
         let output = DeviceBuffer::<u32>::zeroed(&self.device, len.div_ceil(4))?;
@@ -2826,6 +3428,27 @@ impl<'a> Sumcheck<'a> {
             pending: false,
             gram: None,
         })
+    }
+    pub fn prove_native(
+        &mut self,
+        claim: F,
+        grinding: &mut akita_types::ProverGrinding<'_>,
+        protocol: akita_params::SumcheckProtocol,
+        level: u32,
+        stage: u32,
+    ) -> Result<(Vec<F>, F)> {
+        let shape = akita_sumcheck::SumcheckShape::new(self.num_rounds_value(), self.degree)?;
+        let mut channel =
+            akita_types::GrindingSumcheckProver::<F, F>::new(grinding, protocol, level, stage);
+        Ok(akita_sumcheck::prove_sumcheck::<F, F, _, _>(
+            &mut NativeRounds {
+                kernel: self,
+                claim,
+            },
+            &mut channel,
+            shape,
+            0,
+        )?)
     }
     pub fn degree(&self) -> usize {
         self.degree
@@ -3010,6 +3633,30 @@ impl<'a> EqSumcheck<'a> {
             tau: tau.to_vec(),
             equality,
         })
+    }
+    pub fn prove_native(
+        &mut self,
+        claim: F,
+        grinding: &mut akita_types::ProverGrinding<'_>,
+        level: u32,
+        stage: u32,
+    ) -> Result<(Vec<F>, F)> {
+        let shape = akita_sumcheck::SumcheckShape::new(self.num_rounds(), self.degree())?;
+        let mut channel = akita_types::GrindingSumcheckProver::<F, F>::new(
+            grinding,
+            akita_params::SumcheckProtocol::Stage1,
+            level,
+            stage,
+        );
+        Ok(akita_sumcheck::prove_eq_factored_sumcheck::<F, F, _, _>(
+            &mut NativeEqRounds {
+                kernel: self,
+                claim,
+            },
+            &mut channel,
+            shape,
+            0,
+        )?)
     }
     pub fn num_rounds(&self) -> usize {
         self.tau.len()
@@ -3267,10 +3914,245 @@ impl Gpu {
             quotient,
         })
     }
+    /// Apply the native B slice layout, including per-polynomial zero padding,
+    /// before all slices share one batched commitment submission.
+    pub fn sliced_outer_commit(
+        &self,
+        key: &RingKey,
+        digits: &Column,
+        geometry: &akita_params::CommitmentSliceGeometry,
+    ) -> Result<OuterCommitment> {
+        self.same(digits)?;
+        let size = geometry
+            .physical_input_width()
+            .checked_mul(key.degree)
+            .and_then(|n| n.checked_mul(geometry.slice_count().get()))
+            .ok_or(Error::Shape("B slice extent overflow"))?;
+        if !Rc::ptr_eq(&self.identity, &key.owner)
+            || digits.meta.kind != 1
+            || digits.meta.base_round != 0
+            || key.degree < 4
+            || geometry.physical_input_width() != key.columns
+            || geometry.logical_input_width().checked_mul(key.degree) != Some(digits.len())
+            || geometry
+                .complete_source_coefficients(1)
+                .map_err(|e| Error::Protocol(e.to_string()))?
+                != geometry.slice_count().get() * key.degree
+        {
+            return Err(Error::Shape(
+                "B slices disagree with the native commitment geometry",
+            ));
+        }
+        Self::size(size)?;
+        let input = self.column(
+            DeviceBuffer::<u32>::zeroed(&self.device, size.div_ceil(4))?,
+            1,
+            size,
+            0,
+        )?;
+        let ranges: Vec<_> = geometry
+            .block_ranges()
+            .iter()
+            .map(|r| [r.start as u32, r.len() as u32])
+            .collect();
+        let ranges = DeviceBuffer::from_slice(&self.device, &ranges)?;
+        let params = [
+            (geometry.ring_elements_per_block_per_polynomial() * key.degree) as u32,
+            geometry.max_blocks_per_slice() as u32,
+            geometry.num_live_blocks() as u32,
+            geometry.num_polynomials() as u32,
+            size as u32,
+        ];
+        let work = self.commit_work(key, &input)?;
+        let mut batch = Batch::new(&self.device)?;
+        unsafe {
+            // Each output word belongs to one padded polynomial block. Native
+            // role-ring widths make block and slice boundaries word aligned.
+            batch.dispatch_unchecked(
+                self.library.pipeline("slice_outer_digits")?,
+                &[
+                    Binding::buffer(digits.words.as_ref()),
+                    Binding::buffer(input.words.as_ref()),
+                    Binding::buffer(&ranges),
+                    Binding::value(&params),
+                ],
+                Grid::linear(size / 4, THREADS),
+            )?;
+        }
+        self.encode_commit(key, &input, &work, &mut batch)?;
+        self.submit(batch, 5)?;
+        Ok(OuterCommitment {
+            input,
+            root: work.output,
+        })
+    }
+    fn binary_work(
+        &self,
+        source: &Column,
+        map: akita_params::CompressionMapPlan,
+    ) -> Result<(Column, [u32; 4])> {
+        self.same(source)?;
+        if source.meta.kind != 0
+            || source.meta.base_round != 0
+            || source.len() != map.input_coefficients()
+            || map.modulus_profile() != akita_params::SisModulusProfileId::Q128OffsetA7F7
+        {
+            return Err(Error::Shape(
+                "negative-binary source differs from native compression map",
+            ));
+        }
+        let len = map.padded_digit_count();
+        Self::size(len)?;
+        let output = self.column(
+            DeviceBuffer::<u32>::zeroed(&self.device, len.div_ceil(32))?,
+            32,
+            len,
+            0,
+        )?;
+        Ok((
+            output,
+            [
+                source.len() as u32,
+                map.real_digit_count() as u32,
+                len as u32,
+                0,
+            ],
+        ))
+    }
+    fn encode_binary<'a>(
+        &'a self,
+        source: &'a Column,
+        output: &'a Column,
+        params: &'a [u32; 4],
+        batch: &mut Batch<'a>,
+    ) -> Result<()> {
+        unsafe {
+            // Each thread owns one packed 32-bit word; padding bits are zero.
+            batch.dispatch_unchecked(
+                self.library.pipeline("negative_binary")?,
+                &[
+                    Binding::buffer(source.words.as_ref()),
+                    Binding::buffer(output.words.as_ref()),
+                    Binding::value(&source.meta),
+                    Binding::value(params),
+                ],
+                Grid::linear(output.len().div_ceil(32), THREADS),
+            )?;
+        }
+        Ok(())
+    }
+    pub fn negative_binary(
+        &self,
+        source: &Column,
+        map: akita_params::CompressionMapPlan,
+    ) -> Result<Column> {
+        let (output, params) = self.binary_work(source, map)?;
+        let mut batch = Batch::new(&self.device)?;
+        self.encode_binary(source, &output, &params, &mut batch)?;
+        self.submit(batch, 1)?;
+        Ok(output)
+    }
+    /// Native negative-binary compression, retaining one bit per logical
+    /// coefficient. Conversion and the ring product share one submission.
+    pub fn compress_map(
+        &self,
+        source: &Column,
+        key: &RingKey,
+        map: akita_params::CompressionMapPlan,
+    ) -> Result<CompressedMap> {
+        if key.degree != map.ring_dimension()
+            || key.columns != map.input_width()
+            || key.rows != map.output_rank()
+        {
+            return Err(Error::Shape(
+                "compression key differs from native SIS geometry",
+            ));
+        }
+        let (digits, params) = self.binary_work(source, map)?;
+        let work = self.commit_work(key, &digits)?;
+        let mut batch = Batch::new(&self.device)?;
+        self.encode_binary(source, &digits, &params, &mut batch)?;
+        self.encode_commit(key, &digits, &work, &mut batch)?;
+        self.submit(batch, 5)?;
+        Ok(CompressedMap {
+            digits,
+            image: work.output,
+        })
+    }
+    /// Prepare reusable public compression transforms from the same native
+    /// seed as A/B/D. No model or PCS witness is read on the CPU.
+    pub fn compression_keys(
+        &self,
+        plan: &akita_params::CompressionChainPlan,
+        setup: &akita_types::AkitaSetupDescriptor,
+    ) -> Result<Vec<RelationKey>> {
+        if plan.modulus_profile() != akita_params::SisModulusProfileId::Q128OffsetA7F7 {
+            return Err(Error::Shape("compression field differs from Akita setup"));
+        }
+        plan.maps()
+            .iter()
+            .map(|map| {
+                let count = map
+                    .input_width()
+                    .checked_mul(map.output_rank())
+                    .and_then(|n| n.checked_mul(map.ring_dimension()))
+                    .ok_or(Error::Shape("compression setup extent overflow"))?;
+                if count > setup.num_field_elements {
+                    return Err(Error::Shape(
+                        "compression key exceeds native setup capacity",
+                    ));
+                }
+                let matrix =
+                    akita_types::derive_public_matrix_prefix::<F>(count, &setup.setup_seed);
+                self.relation_key(
+                    matrix.as_field_slice(),
+                    map.output_rank(),
+                    map.input_width(),
+                    map.ring_dimension(),
+                )
+            })
+            .collect()
+    }
+    /// Execute the canonical compression ladder with its quotient witnesses.
+    /// Retain packed F/H bits and the small quotient rows, not every image.
+    pub fn compression_chain(
+        &self,
+        source: &Column,
+        plan: &akita_params::CompressionChainPlan,
+        keys: &[RelationKey],
+    ) -> Result<CompressionTrace> {
+        self.same(source)?;
+        if source.len() != plan.source_coefficients() || keys.len() != plan.maps().len() {
+            return Err(Error::Shape("compression chain disagrees with native plan"));
+        }
+        let mut image = source.clone();
+        let mut stages = Vec::with_capacity(keys.len());
+        for (&map, key) in plan.maps().iter().zip(keys) {
+            if key.commitment.degree != map.ring_dimension()
+                || key.commitment.rows != map.output_rank()
+                || key.commitment.columns != map.input_width()
+            {
+                return Err(Error::Shape(
+                    "compression transform differs from native map",
+                ));
+            }
+            let digits = self.negative_binary(&image, map)?;
+            let product = self.relation_product(key, &digits)?;
+            stages.push(CompressionStage {
+                digits,
+                quotient: product.quotient,
+            });
+            image = product.reduced;
+        }
+        Ok(CompressionTrace {
+            stages,
+            terminal: image,
+        })
+    }
     fn commit_work(&self, key: &RingKey, digits: &Column) -> Result<CommitWork> {
         self.same(digits)?;
         if !Rc::ptr_eq(&self.identity, &key.owner)
-            || !matches!(digits.meta.kind, 1 | 2)
+            || !matches!(digits.meta.kind, 1 | 2 | 31 | 32)
             || !digits.len().is_multiple_of(key.columns * key.degree)
             || digits.meta.base_round != 0
         {
@@ -3701,5 +4583,267 @@ pub struct RelationProduct {
 impl RelationKey {
     pub fn commitment_key(&self) -> &RingKey {
         &self.commitment
+    }
+}
+
+/// The shipped K=16, eight-chunk/two-level family. Artifact admission remains
+/// Akita's responsibility; kernels do not synthesize their own SIS parameters.
+pub struct AkitaPlan {
+    catalog: akita_config::TrustedScheduleCatalog<AkitaConfig>,
+    schedule: akita_params::FoldSchedule,
+    descriptor: akita_types::AkitaSetupDescriptor,
+}
+impl AkitaPlan {
+    pub fn standard(variables: usize, polynomials: usize) -> Result<Self> {
+        let chunking = akita_params::ChunkedWitnessCfg {
+            num_chunks: 8,
+            num_activated_levels: 2,
+        };
+        let catalog = akita_config::TrustedScheduleCatalog::from_artifact_bytes(
+            include_bytes!("../parameters/jolt-fp128-onehot-k16-w8r2.aks"),
+            chunking,
+        )
+        .map_err(|e| Error::Protocol(e.to_string()))?;
+        let key = akita_params::ScheduleLookupKey::single(
+            akita_params::PolynomialGroupLayout::new(variables, polynomials),
+        );
+        let schedule = catalog
+            .resolve_key(&key)
+            .map_err(|e| Error::Protocol(e.to_string()))?
+            .schedule()
+            .clone();
+        let capacity = akita_params::setup_matrix_capacity_for_schedule(&schedule)
+            .map_err(|e| Error::Protocol(e.to_string()))?;
+        let descriptor = akita_types::AkitaSetupDescriptor {
+            max_num_vars: variables,
+            max_num_batched_polys: polynomials,
+            num_field_elements: capacity.num_field_elements,
+            setup_seed: akita_types::sample_akita_setup_seed(),
+        };
+        Ok(Self {
+            catalog,
+            schedule,
+            descriptor,
+        })
+    }
+    pub fn schedule(&self) -> &akita_params::FoldSchedule {
+        &self.schedule
+    }
+    /// Resolve recursive address/layout metadata only from the admitted schedule.
+    /// The terminal suffix has no Stage-1/2 relation and is intentionally excluded.
+    pub fn relation_plan(&self, level: usize) -> Result<akita_types::RelationRangeImagePlan> {
+        use akita_params::{
+            DigitRangePlan, RelationQuotientPlan, RelationWitnessGeometry, WitnessLayout,
+        };
+        let fold = if level == 0 {
+            &self.schedule.root
+        } else {
+            self.schedule
+                .recursive_folds
+                .get(level - 1)
+                .ok_or(Error::Shape("relation level exceeds nonterminal schedule"))?
+        };
+        let lp = &fold.params;
+        let outgoing_degree = self.schedule.recursive_folds.get(level).map_or(
+            self.schedule.terminal.inner.matrix.ring_dimension(),
+            |next| next.params.d_a(),
+        );
+        let opening = lp.opening_layout_for_final_group(lp.final_group().profile.group)?;
+        let geometry = RelationWitnessGeometry::for_level(lp, &opening, 1)?;
+        let layout = WitnessLayout::new(
+            lp,
+            &opening,
+            &geometry,
+            if level < 2 { 8 } else { 1 },
+            RelationQuotientPlan::for_field_bits(lp, 128)?,
+        )?;
+        let address =
+            lp.relation_address_geometry(&opening, 1, outgoing_degree, layout.live_coeff_len())?;
+        Ok(akita_types::RelationRangeImagePlan::new(
+            geometry,
+            address,
+            DigitRangePlan::new(1usize << lp.open().digits.log_basis)?,
+            layout,
+            &opening,
+        )?)
+    }
+    pub fn descriptor(&self) -> &akita_types::AkitaSetupDescriptor {
+        &self.descriptor
+    }
+    pub fn catalog(&self) -> &akita_config::TrustedScheduleCatalog<AkitaConfig> {
+        &self.catalog
+    }
+}
+
+/// Bind the historical Jolt catalog identity to Akita's unchanged fp128 K=16
+/// security policy, including recursive setup offloading. No CPU backend is
+/// used. Artifact admission checks the complete policy against this config.
+#[derive(Clone, Copy)]
+pub struct AkitaConfig;
+impl akita_config::CommitmentConfig for AkitaConfig {
+    type Field = F;
+    type ExtField = F;
+    const RING_DIMENSION_SCHEDULE: akita_schedules::RingDimensionSchedule=<akita_config::proof_optimized::fp128::OneHot as akita_config::CommitmentConfig>::RING_DIMENSION_SCHEDULE;
+    fn schedule_family_name() -> &'static str {
+        "jolt-fp128-onehot-k16"
+    }
+    fn decomposition() -> akita_params::DecompositionParams {
+        <akita_config::proof_optimized::fp128::OneHot as akita_config::CommitmentConfig>::decomposition()
+    }
+    fn ring_challenge_config(
+        d: usize,
+    ) -> std::result::Result<akita_challenges::SparseChallengeConfig, akita_error::AkitaError> {
+        <akita_config::proof_optimized::fp128::OneHot as akita_config::CommitmentConfig>::ring_challenge_config(d)
+    }
+    fn sis_modulus_profile() -> akita_params::SisModulusProfileId {
+        <akita_config::proof_optimized::fp128::OneHot as akita_config::CommitmentConfig>::sis_modulus_profile()
+    }
+    fn opening_basis_range() -> (u32, u32) {
+        <akita_config::proof_optimized::fp128::OneHot as akita_config::CommitmentConfig>::opening_basis_range()
+    }
+    fn inner_basis_range() -> (u32, u32) {
+        <akita_config::proof_optimized::fp128::OneHot as akita_config::CommitmentConfig>::inner_basis_range()
+    }
+    fn committed_source_class() -> akita_params::sis::CommittedSourceClass {
+        <akita_config::proof_optimized::fp128::OneHot as akita_config::CommitmentConfig>::committed_source_class()
+    }
+    fn recursive_setup_planning() -> bool {
+        true
+    }
+}
+
+pub struct RootKeys {
+    inner: RingKey,
+    outer: RingKey,
+    compression_keys: Vec<RelationKey>,
+    compression: akita_params::CompressionChainPlan,
+    slices: akita_params::CommitmentSliceGeometry,
+    len: usize,
+    bits: u32,
+    depth: usize,
+}
+pub struct RootCommitment {
+    pub images: Column,
+    pub digits: Column,
+    pub outer: OuterCommitment,
+    pub compression: CompressionTrace,
+}
+pub struct OuterCommitment {
+    pub input: Column,
+    pub root: Column,
+}
+
+pub struct CompressedMap {
+    pub digits: Column,
+    pub image: Column,
+}
+
+pub struct CompressionStage {
+    pub digits: Column,
+    pub quotient: Column,
+}
+pub struct CompressionTrace {
+    pub stages: Vec<CompressionStage>,
+    pub terminal: Column,
+}
+
+pub struct PhysicalNorm<'a> {
+    pub plan: &'a akita_types::PhysicalResponsePlan,
+    pub response: &'a Column,
+    pub claim: u128,
+    pub cap: u128,
+}
+pub struct Stage1Reduction {
+    pub point: Vec<F>,
+    pub range_image: F,
+    pub virtual_response: Option<F>,
+}
+pub struct Stage2Statement<'a> {
+    pub range_batching: F,
+    /// Sum of the independent relation, opening and physical-L2 claims.
+    pub linear_claim: F,
+    pub binary: Option<(&'a akita_params::WitnessLayout, F)>,
+}
+pub struct Stage2Reduction {
+    pub point: Vec<F>,
+    pub witness_evaluation: F,
+}
+struct NativeRounds<'a, 'b> {
+    kernel: &'a mut Sumcheck<'b>,
+    claim: F,
+}
+impl akita_sumcheck::SumcheckKernel<F> for NativeRounds<'_, '_> {
+    fn num_rounds(&self) -> usize {
+        self.kernel.num_rounds_value()
+    }
+    fn degree_bound(&self) -> usize {
+        self.kernel.degree()
+    }
+    fn input_claim(&self) -> F {
+        self.claim
+    }
+    fn round_polynomial(
+        &mut self,
+        round: usize,
+        claim: F,
+    ) -> std::result::Result<UnivariatePoly<F>, akita_error::AkitaError> {
+        self.kernel
+            .prove_round(None, round, claim)
+            .map_err(native_error)
+    }
+    fn bind_challenge(
+        &mut self,
+        round: usize,
+        challenge: F,
+    ) -> std::result::Result<(), akita_error::AkitaError> {
+        if round != self.kernel.point.len() {
+            return Err(akita_error::AkitaError::InvalidProof);
+        }
+        self.kernel.bind_challenge(challenge).map_err(native_error)
+    }
+    fn finish(&mut self) -> std::result::Result<(), akita_error::AkitaError> {
+        if self.kernel.pending || self.kernel.point.len() != self.kernel.num_rounds_value() {
+            return Err(akita_error::AkitaError::InvalidProof);
+        }
+        Ok(())
+    }
+}
+struct NativeEqRounds<'a, 'b> {
+    kernel: &'a mut EqSumcheck<'b>,
+    claim: F,
+}
+impl akita_sumcheck::EqFactoredSumcheckKernel<F> for NativeEqRounds<'_, '_> {
+    fn num_rounds(&self) -> usize {
+        self.kernel.num_rounds()
+    }
+    fn degree_bound(&self) -> usize {
+        self.kernel.degree()
+    }
+    fn input_claim(&self) -> F {
+        self.claim
+    }
+    fn current_tau(&self) -> F {
+        self.kernel.current_tau()
+    }
+    fn round_polynomial(
+        &mut self,
+        round: usize,
+        claim: F,
+    ) -> std::result::Result<jolt_poly::OmittedConstantPoly<F>, akita_error::AkitaError> {
+        self.kernel
+            .round_polynomial(round, claim)
+            .map_err(native_error)
+    }
+    fn bind_challenge(
+        &mut self,
+        round: usize,
+        challenge: F,
+    ) -> std::result::Result<(), akita_error::AkitaError> {
+        self.kernel
+            .bind_challenge(round, challenge)
+            .map_err(native_error)
+    }
+    fn finish(&mut self) -> std::result::Result<(), akita_error::AkitaError> {
+        self.kernel.finish().map_err(native_error)
     }
 }

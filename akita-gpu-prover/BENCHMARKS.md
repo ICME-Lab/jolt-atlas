@@ -169,3 +169,27 @@ query tiles and nontrivial RoPE constants. Every tile, layer boundary and final
 normalization is compared with independent scalar integer execution. This tests
 GQA routing, tile/head ordering and model composition, not real checkpoint
 quality or a completed model proof. No model throughput is reported for it.
+
+## Admitted K=16 root commitment
+
+This measurement uses the actual Jolt `(8, 2)` catalog selected by
+`AkitaPlan::standard`, one polynomial, and the native public setup seed. It
+covers A, balanced T digits, sliced B and the complete compression ladder,
+including ordinary-polynomial quotient witnesses. It is a root commitment
+component, not recursive opening or model proving time. Sizes and ranks differ
+from the synthetic four-row inner-commitment measurements above, so the times
+must not be compared as before/after speedups.
+
+| Logical entries | Root commitment wall ms | GPU ms | Public-key preparation ms | Retained result bytes |
+|---:|---:|---:|---:|---:|
+| 65,536 | 7.139 | 5.506 | 12.646 | 114,176 |
+| 1,048,576 | 22.576 | 20.682 | 15.562 | 853,504 |
+
+One warm-up and three samples; median selected by wall time. Key preparation
+and source upload are excluded from root wall time and key preparation is shown
+separately. The root path uses seven submissions and 30 dispatches. Host
+inspection is a four-byte carry/error flag, not private witness arrays. Source
+storage is 4,096 and 65,536 bytes respectively. Retained bytes include A images,
+T digits, padded B inputs and images, compression bits/quotients and the terminal.
+They exclude temporary buffers and public keys and are not peak memory or proof
+size. Raw results: `measurements/admitted-root.csv`.

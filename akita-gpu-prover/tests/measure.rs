@@ -468,3 +468,56 @@ fn measure_opening_preparation() {
     }
     fs::write(format!("{directory}/opening-preparation.csv"), csv).unwrap();
 }
+
+#[test]
+#[ignore = "explicit admitted root-commitment benchmark on the local Metal device"]
+fn measure_admitted_root() {
+    let directory = std::env::var("AKITA_GPU_MEASURE_DIR").expect("set AKITA_GPU_MEASURE_DIR");
+    fs::create_dir_all(&directory).unwrap();
+    let gpu = Gpu::new().unwrap();
+    let mut csv = String::from("case,elements,wall_ms,public_keys_ms,gpu_ms,submit_wait_ms,submissions,dispatches,host_inspected_bytes,source_bytes,retained_result_bytes\n");
+    for variables in [16, 20] {
+        let n = 1 << variables;
+        let plan = akita_gpu_prover::AkitaPlan::standard(variables, 1).unwrap();
+        let start = Instant::now();
+        let keys = gpu.root_keys(&plan).unwrap();
+        let setup = start.elapsed().as_secs_f64();
+        let source = gpu
+            .one_hot(
+                &(0..n / 16)
+                    .map(|i| ((i * 13 + 7) % 16) as u8)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        let mut samples = Vec::new();
+        for repetition in 0..4 {
+            gpu.reset_metrics();
+            let start = Instant::now();
+            let root = gpu.commit_root(&keys, &source).unwrap();
+            let wall = start.elapsed().as_secs_f64();
+            let bytes = root.images.allocated_bytes()
+                + root.digits.allocated_bytes()
+                + root.outer.root.allocated_bytes()
+                + root.outer.input.allocated_bytes()
+                + root.compression.terminal.allocated_bytes()
+                + root
+                    .compression
+                    .stages
+                    .iter()
+                    .map(|s| s.digits.allocated_bytes() + s.quotient.allocated_bytes())
+                    .sum::<usize>();
+            std::hint::black_box(root);
+            if repetition > 0 {
+                samples.push(Sample {
+                    wall,
+                    prepare: setup,
+                    metrics: gpu.metrics(),
+                    bytes: source.allocated_bytes(),
+                    proof_bytes: bytes,
+                });
+            }
+        }
+        row(&mut csv, "native_k16_w8r2_root", n, samples);
+    }
+    fs::write(format!("{directory}/admitted-root.csv"), csv).unwrap();
+}

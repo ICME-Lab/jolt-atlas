@@ -2,14 +2,15 @@
 
 Rust implementation is confined to `src/lib.rs`; MSL is in `src/prover.metal`.
 Tests are separate. Neither model-specific proving crate is a dependency, and
-no implementation source from either crate is copied or included. Akita supplies
-its public range topology and sparse challenge representation, not CPU private
-witness computation. Jolt supplies
+no implementation source from either crate is copied or included. Akita supplies public schedule/layout metadata, seeded matrix derivation,
+range topology, challenge representation and native Sumcheck/grinding channels.
+It supplies no CPU private-witness computation. Jolt supplies
 field arithmetic, the Metal runtime, transcript and Sumcheck protocol primitives.
 
 ## Complete target
 
-Keep the admitted K=16 catalog and `(8, 2)` chunk geometry from Akita revision
+Keep the Jolt K=16 catalog and `(8, 2)` chunk geometry from Jolt revision
+5022101f9a38cff9c9b26289f0c27b124d0602d0, admitted with Akita revision
 5668262bcc0e8ddef005051fa66ad84255431294. Preserve its verifier equations,
 Fiat-Shamir order, norm bounds, opening conventions and recursive witness layout.
 An application model runs and proves on GPU; layer boundaries remain Sumcheck
@@ -58,8 +59,8 @@ Reference revision: `9e2bdd8ff5bf9c62f18263d7dac189b0400b260c`.
 Read the corresponding source before extending each computational component.
 Its hash-based PCS and field parameters are not substituted for Akita's.
 Existing Akita prover backend interfaces do not determine this crate's storage
-or execution architecture. Compatibility adapters live only in tests; Akita's
-unmodified Sumcheck driver/verifier is a check on equations and message format.
+or execution architecture. Small borrowed Sumcheck adapters connect GPU kernels to native Akita drivers.
+No handle registry, CPU backend or unsafe Send/Sync wrapper is introduced.
 Full PCS transcript integration remains unfinished.
 
 | Component here | FlashProve source | Application and boundary |
@@ -139,9 +140,9 @@ their distribution, entropy, retry policy or admitted bounds.
 `digit_range_stage` gets the product arities and leaf coefficients from Akita's
 `DigitRangePlan`. Product nodes share the digit buffer and evaluate only on
 access, then materialize their reduced suffix after a random fold. All canonical
-bases replay against the existing Akita Sumcheck verifier in tests. The tests
-exercise arithmetic stages, not the complete scheduled grinding protocol or
-physical-L2 range/norm fusion.
+bases replay against the existing Akita Sumcheck verifier in tests. Native Stage-1 stream tests replay all product/leaf messages and grinding,
+including a nonzero direct physical-L2 case from the catalog. These are protocol
+fragments with explicit test grinding plans, not a complete PCS security test.
 
 `relation_product` constructs the exact quotient Q in
 `A(X) w(X) = reduced(X) + (X^D + 1) Q(X)` using
@@ -151,7 +152,41 @@ as an Ajtai commitment key. Both products and the quotient use a single ordered
 command buffer. This supplies a necessary witness component; it does not yet
 construct every native compression/role-projection row or prove Stage 2.
 
-A complete model proof remains gated on the native recursive witness layout,
-Stage-1 physical-L2 fusion, Stage-2/3 transcript integration, admitted setup,
-terminal encoding and authenticated model lookups. No intermediate model tensor
-commitment or CPU private-witness fallback has been added to bypass that work.
+## Scheduled GPU integration
+
+`AkitaPlan::standard` admits the exact Jolt catalog and `relation_plan` derives
+all nonterminal layouts, quotient plans and outgoing ring dimensions from it.
+`root_keys` expands only public matrix prefixes. `commit_root` keeps A images,
+balanced T digits, native unequal B slices, packed negative-binary digits and
+compression quotient rows on GPU. The compressed terminal is not a full opening.
+
+`prepare_packed_opening` uses native public axis splitting, then performs the
+position, coefficient-packing, block and tail contractions on Metal. Native
+opening-ring projection is explicit; full-block evaluation-trace preparation
+is not substituted for this mandatory root/first-fold path.
+
+`prove_stage1` follows native product messages, interstage challenges, optional
+integer norm prefix, norm-merge challenge, fused norm Sumcheck, virtual values
+and final range image. Stage 2 must still bind the exposed physical response to
+its Z digit addresses. `response_weights` provides compact public segment/radix
+factors for that reduction, while zero-extended responses retain only their live
+physical prefix during folding.
+
+`prove_stage2` fuses range-image reconstruction with public linear weights and
+negative-binary constraints. `restricted_equality` implements the single MLE of
+`eq(tau,i)` restricted to native compression intervals. Multiplying a separately
+extended equality polynomial and support indicator would give a different
+polynomial and is not used. Dyadic interval descriptors and the public point
+replace a full field table; every random-point evaluation remains analytic.
+The caller must construct the full transcript-bound relation/opening/setup
+weights; accepting arbitrary caller weights is not PCS verification.
+
+`fold_subring_response` and `fold_images` use native subring challenge embedding
+before Z and T folding. Challenge generation, commitment binding and scheduled
+rejection sampling still belong to the unfinished complete protocol controller.
+
+A complete model proof remains gated on recursive Z/E/T and quotient assembly,
+full Stage-2 weights, Stage-3 setup accumulation, recursive transcript/terminal
+encoding, unmodified whole-PCS verifier acceptance and authenticated model lookups.
+No intermediate model tensor commitment or CPU private-witness fallback has been
+added to bypass that work.

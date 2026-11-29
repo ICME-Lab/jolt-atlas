@@ -34,6 +34,30 @@ inline F original(device const uint* data, Meta m, uint i) {
     }
     if(m.kind==25) return F::from_i64(int(data[(i/(2*m.period))*m.period+i%m.period]));
     if(m.kind==26) return F::from_i64(int(data[i^m.period]));
+    if(m.kind==33) {
+        bool live=false;
+        for(uint k=0;k<data[0];++k) {uint start=data[4+2*k],bits=data[5+2*k];live=live || (i>=start && i-start<(1u<<bits));}
+        if(!live) return F::zero();
+        F v=F::one();for(uint j=0;(1u<<j)<m.len;++j) {F tau=field_at(data,m.reserved+j);v=v*((i&(1u<<j)) ? tau : F::one()-tau);}return v;
+    }
+    if(m.kind==32) return -F::from_u64((data[i/32]>>(i%32))&1u);
+    if(m.kind==31) {
+        if(i>=m.period) return F::zero();
+        if(m.reserved==1) return F::from_i64(digit_at(data,i));
+        uint row=i/16;return F::from_u64(uint(((data[row/4]>>(8*(row%4)))&255)==i%16));
+    }
+    if(m.kind==30) {
+        uint degree=data[1],depth=data[2],lo=data[3],hi=data[4];
+        for(uint s=0;s<data[0];++s) {
+            uint start=data[8+4*s],len=data[9+4*s];
+            if(i>=start && i-start<len) {
+                uint local=i-start,digit=(local/degree)%depth,physical=data[10+4*s]+(local/(degree*depth))*degree+local%degree;
+                return field_at(data,m.reserved+physical%lo)*field_at(data,m.reserved+lo+physical/lo)*field_at(data,m.reserved+lo+hi+digit);
+            }
+        }
+        return F::zero();
+    }
+    if(m.kind==29) return i<m.period ? field_at(data,i+m.reserved) : F::zero();
     if(m.kind==28) {
         long d=digit_at(data,i);F y=F::from_i64(d*(d+1)),product=F::one();uint start=m.reserved&65535,count=m.reserved>>16;
         for(uint k=start;k<start+count;++k) product=product*(y-F::from_u64(ulong(k)*(k+1)));
@@ -61,6 +85,19 @@ inline F original(device const uint* data, Meta m, uint i) {
     return v;
 }
 inline F sample(device const uint* data, Meta m, uint index, device const F* challenges, uint round) {
+    if(m.kind==33) {
+        F sum=F::zero();
+        for(uint k=0;k<data[0];++k) {
+            uint start=data[4+2*k],free_bits=data[5+2*k];F term=F::one();
+            for(uint j=0;(1u<<j)<m.len;++j) {
+                F tau=field_at(data,m.reserved+j);
+                if(j<round) {F r=challenges[j];term=term*(j<free_bits ? (F::one()-tau)*(F::one()-r)+tau*r : (start&(1u<<j)) ? tau*r : (F::one()-tau)*(F::one()-r));}
+                else {bool bit=(index>>(j-round))&1; if(j>=free_bits && bit!=bool(start&(1u<<j))) {term=F::zero();break;}term=term*(bit ? tau : F::one()-tau);}
+            }
+            sum=sum+term;
+        }
+        return sum;
+    }
     if(m.kind==27) {uint j=m.reserved;F x=j<round ? challenges[j] : F::from_u64((index>>(j-round))&1);return x+x-F::one();}
     if(m.kind==24) {
         uint key_bits=ctz(m.period),row_bits=ctz(m.len/m.period);F equal=F::one(),less=F::zero();
@@ -313,7 +350,10 @@ kernel void commit_ntt(device const uint* input [[buffer(0)]],device const uint*
     for(uint col=from;col<end;++col) {
         for(uint k=0;k<2;++k) {
             uint i=2*t+k,rev=reverse_bits(i)>>(32-ctz(n)),index=(block*p.columns+col)*n+rev,value;
-            if(source.kind==1) {int d=digit_at(input,index);value=d<0 ? q-uint(-d) : uint(d);}
+            uint kind=source.kind==31 ? source.reserved : source.kind;
+            if(source.kind==31 && index>=source.period) value=0;
+            else if(kind==32) value=((input[index/32]>>(index%32))&1u) ? q-1 : 0;
+            else if(kind==1) {int d=digit_at(input,index);value=d<0 ? q-uint(-d) : uint(d);}
             else {uint row=index/16;value=uint(((input[row/4]>>(8*(row%4)))&255)==index%16);}
             data[i]=uint(ulong(value)*roots[root_offset+rev]%q);
         }
@@ -405,7 +445,8 @@ kernel void response_norm_reduce(device const ulong2* in [[buffer(0)]], device u
     }
     if(t==0) out[0]=scratch[0];
 }
-kernel void copy_digits(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], constant uint4& p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+struct CopyDigits {uint x,y,z,w,kind;};
+kernel void copy_digits(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], constant CopyDigits& p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
     uint count=((p.y%4)+p.z+3)/4;
     if(i>=count) return;
     uint word=p.w+i, value=out[word];
@@ -413,7 +454,7 @@ kernel void copy_digits(device const uint* in [[buffer(0)]], device uint* out [[
         uint position=4*word+byte;
         if(position>=p.y && position-p.y<p.z) {
             uint source=p.x+position-p.y;
-            uint bits=(in[source/4]>>(8*(source%4)))&255u;
+            uint bits=p.kind==32 ? (((in[source/32]>>(source%32))&1u) ? 255u : 0u) : (in[source/4]>>(8*(source%4)))&255u;
             value=(value&~(255u<<(8*byte)))|(bits<<(8*byte));
         }
     }
@@ -678,4 +719,26 @@ kernel void fold_response(device const uint* source [[buffer(0)]],device uint* o
     ulong magnitude=sum<0 ? ulong(-sum) : ulong(sum),cap=ulong(p.cap_low)|(ulong(p.cap_high)<<32);
     if(magnitude>cap) atomic_fetch_or_explicit(failure,1u,memory_order_relaxed);
     put_field(output,i,F::from_i64(sum));
+}
+
+struct OuterSlices {uint block_bytes,max_blocks,live_blocks,polynomials,bytes;};
+kernel void slice_outer_digits(device const uint* source [[buffer(0)]],device uint* output [[buffer(1)]],device const uint2* ranges [[buffer(2)]],constant OuterSlices& p [[buffer(3)]],uint word [[thread_position_in_grid]]) {
+    uint i=word*4;if(i>=p.bytes) return;uint span=p.max_blocks*p.block_bytes,slice=i/(span*p.polynomials),local=i%(span*p.polynomials),poly=local/span,block=(local%span)/p.block_bytes;
+    uint2 range=ranges[slice];output[word]=block<range.y ? source[((poly*p.live_blocks+range.x+block)*p.block_bytes+local%p.block_bytes)/4] : 0;
+}
+
+kernel void negative_binary(device const uint* source [[buffer(0)]],device uint* output [[buffer(1)]],constant Meta& meta [[buffer(2)]],constant uint4& p [[buffer(3)]],uint word [[thread_position_in_grid]]) {
+    if(word*32>=p.z) return;uint packed=0;
+    for(uint b=0;b<32;++b) {uint i=word*32+b;if(i<p.y) {uint bit=i/p.x;F magnitude=-original(source,meta,i%p.x);packed|=((magnitude.limb[bit/32]>>(bit%32))&1u)<<b;}}
+    output[word]=packed;
+}
+
+// Native T response: challenges lie in a subring embedded by the Rust driver.
+kernel void fold_images(device const uint* source [[buffer(0)]],device uint* output [[buffer(1)]],device const uint* offsets [[buffer(2)]],device const uint2* terms [[buffer(3)]],constant Meta& meta [[buffer(4)]],constant uint4& p [[buffer(5)]],uint i [[thread_position_in_grid]]) {
+    if(i>=p.x*p.y) return;uint row=i/p.x,coefficient=i%p.x;F sum=F::zero();
+    for(uint block=0;block<p.z;++block) for(uint j=offsets[block];j<offsets[block+1];++j) {
+        uint2 term=terms[j];uint at=(block*p.y+row)*p.x+(coefficient+p.x-term.x)%p.x;
+        F product=original(source,meta,at)*F::from_i64(int(term.y));sum=sum+(coefficient<term.x ? -product : product);
+    }
+    put_field(output,i,sum);
 }

@@ -22,13 +22,24 @@ protocol primitives. There is no CPU proving fallback.
   relations. Table membership still needs an authenticated lookup argument.
 - Compact one-hot range witnesses and randomized reconstruction, row-sum,
   Booleanity and partial-nibble constraints, still awaiting PCS authentication.
-- Base-field Lagrange source-opening preparation, native-order E digit planes,
-  sparse ring response generation and exact coefficient/norm admission on GPU.
-  These are preparation kernels, not a complete opening proof.
-- Canonical Akita Stage-1 range-tree kernels for bases 4, 8, 16, 32 and 64,
-  using Akita's public `DigitRangePlan` and virtual polynomial nodes.
+- Both base-field evaluation-trace and native subring coefficient-packing
+  opening preparation, including short live blocks and independently scheduled
+  opening-ring dimensions. E rows and native digit planes stay on GPU.
+- Native subring challenge embedding for Z and T responses. Sparse folding,
+  exact integer coefficient/norm checks and digit decomposition execute on GPU.
+- Canonical Stage-1 range trees for bases 4, 8, 16, 32 and 64, native message
+  ordering and grinding, and fused direct physical-L2/range-leaf Sumcheck.
+- Stage-2 fused range-image, linear-relation and negative-binary checks with
+  native messages/grinding. Public relation weights still require integration
+  with the complete recursive verifier context. Restricted equality weights
+  are evaluated analytically; no padded field table is allocated for them.
 - Ordinary-product quotient witnesses from cyclic and negacyclic transforms,
   with both products and quotient computation in one command buffer.
+- Admission of the historical Jolt K=16 `(8, 2)` catalog, schedule-derived
+  recursive witness layouts and seeded public A/B/compression keys.
+- Complete compressed root commitment, including A, balanced T digits, sliced B
+  and the native negative-binary compression ladder. Compression digits remain
+  bit-packed; polynomial quotient witnesses remain on GPU.
 - Batched inner and outer Ajtai stages with native-order digit decomposition
   in one command buffer.
 - GPU-owned columns: fields, packed signed digits, K=16 one-hot addresses and
@@ -37,9 +48,9 @@ protocol primitives. There is no CPU proving fallback.
   evaluation from compact inputs through the first four binding rounds. Pending
   folds and next-round polynomial accumulation share one shader pass.
 - Normalized equality-factored Sumcheck without division by equality factors.
-  Akita protocol compatibility is exercised by test-only adapters and the
-  unmodified Akita Sumcheck verifier; production uses Akita's public range plan and sparse challenge data types,
-  without its CPU backend or generic prover backend interface.
+  Native Akita Sumcheck drivers and grinding channels are used in production.
+  Tests replay with the unmodified Sumcheck verifier. Neither Akita's CPU
+  backend nor its generic prover backend interface is a dependency.
 - An optional exact Gram calculation serving up to three quadratic rounds.
   Direct and Gram paths produce the same round messages. This is an arithmetic
   facility, not a measured claim that Gram is faster on Metal.
@@ -67,20 +78,19 @@ An inner Ajtai commitment is only one component of Akita. A successful standalon
 Sumcheck also does not authenticate its terminal evaluations against a PCS.
 The remaining integration is:
 
-- Catalog/setup-derived commitment geometry, including source encodings and
-  the admitted basis/chunk parameters. The implemented opening preparation
-  currently covers full-block base-field Lagrange evaluation-trace geometry.
-- Recursive response construction, scheduled norm-cap admission, the complete
-  native witness layout and its authenticated GPU-to-GPU successor handoff.
-- Native Akita Stage 1/2/3 plans and transcript sequencing, using the GPU
-  arithmetic instead of CPU private-witness kernels.
+- Complete recursive Z/E/T assembly, all A/opening/compression quotient rows
+  and authenticated GPU-to-GPU successor handoff. Layout validation and the
+  individual arithmetic paths are implemented; the full controller is not.
+- Full Stage-2 relation/opening/setup weight construction and optional Stage-3
+  setup accumulation, bound to the same native transcript and schedule.
 - Terminal proof encoding and acceptance by the unmodified Akita verifier.
 - Authenticated lookup arguments, full model proof/verification orchestration
   and their native Akita openings. Existing reverse arithmetic kernels alone
   do not close these obligations.
 
-The historical K=16 `(8, 2)` schedule is the integration target described in
-`DESIGN.md`; it is not yet selected by an executable full-prover entry point.
+The historical K=16 `(8, 2)` schedule is selected by `AkitaPlan::standard` and
+used by `root_keys`, `commit_root` and `relation_plan`. There is not yet an
+executable complete-prover entry point.
 Zero knowledge and performance improvements are not claimed.
 
 ## Tests
@@ -99,3 +109,13 @@ Non-macOS targets have no GPU tests and cannot construct a working `Gpu`.
 
 Component results and their limits are recorded in [BENCHMARKS.md](BENCHMARKS.md).
 FlashProve source references and differences are recorded in [DESIGN.md](DESIGN.md).
+
+## Public catalog provenance
+
+`parameters/jolt-fp128-onehot-k16-w8r2.aks` is the unchanged public catalog from
+`crates/jolt-akita/schedules/` at Jolt revision
+`5022101f9a38cff9c9b26289f0c27b124d0602d0`.
+SHA-256: `1e957465e0ea5e7f4949f14afab4f3403500d81a1c1c3ea5a01a593928640ac3`.
+It is admitted by `TrustedScheduleCatalog` with the matching configuration
+family, security policy and chunking. It is not the smaller Akita test-fixture
+catalog and is never silently replaced with a fallback schedule.

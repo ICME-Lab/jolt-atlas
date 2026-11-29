@@ -1,0 +1,3 @@
+case,elements,wall_ms,public_keys_ms,gpu_ms,submit_wait_ms,submissions,dispatches,host_inspected_bytes,source_bytes,retained_result_bytes
+native_k16_w8r2_root,65536,7.139125,12.646125,5.506374,6.756042,7,30,4,4096,114176
+native_k16_w8r2_root,1048576,22.576375,15.562375,20.681833,22.086122,7,30,4,65536,853504

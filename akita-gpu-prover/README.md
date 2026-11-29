@@ -37,9 +37,10 @@ protocol primitives. There is no CPU proving fallback.
   with both products and quotient computation in one command buffer.
 - Admission of the historical Jolt K=16 `(8, 2)` catalog, schedule-derived
   recursive witness layouts and seeded public A/B/compression keys.
-- Complete compressed root commitment, including A, balanced T digits, sliced B
-  and the native negative-binary compression ladder. Compression digits remain
-  bit-packed; polynomial quotient witnesses remain on GPU.
+- Scheduled root and recursive commitments, including A, balanced T digits,
+  sliced B and the native negative-binary compression ladder when scheduled.
+  Recursive short blocks are zero-extended virtually. Raw later folds do not
+  run compression. Compression digits remain bit-packed.
 - Batched inner and outer Ajtai stages with native-order digit decomposition
   in one command buffer.
 - GPU-owned columns: fields, packed signed digits, K=16 one-hot addresses and
@@ -89,7 +90,7 @@ The remaining integration is:
   do not close these obligations.
 
 The historical K=16 `(8, 2)` schedule is selected by `AkitaPlan::standard` and
-used by `root_keys`, `commit_root` and `relation_plan`. There is not yet an
+used by `commitment_keys`, `commit_witness` and `relation_plan`. There is not yet an
 executable complete-prover entry point.
 Zero knowledge and performance improvements are not claimed.
 

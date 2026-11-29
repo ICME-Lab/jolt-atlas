@@ -156,7 +156,8 @@ construct every native compression/role-projection row or prove Stage 2.
 
 `AkitaPlan::standard` admits the exact Jolt catalog and `relation_plan` derives
 all nonterminal layouts, quotient plans and outgoing ring dimensions from it.
-`root_keys` expands only public matrix prefixes. `commit_root` keeps A images,
+`commitment_keys` expands only public matrix prefixes for the selected fold.
+`commit_witness` keeps A images,
 balanced T digits, native unequal B slices, packed negative-binary digits and
 compression quotient rows on GPU. The compressed terminal is not a full opening.
 
@@ -190,3 +191,15 @@ full Stage-2 weights, Stage-3 setup accumulation, recursive transcript/terminal
 encoding, unmodified whole-PCS verifier acceptance and authenticated model lookups.
 No intermediate model tensor commitment or CPU private-witness fallback has been
 added to bypass that work.
+
+Recursive commitments use each fold's exact live input length. A short final
+block shares the compact input allocation and contributes virtual zeros; it is
+not expanded or uploaded again. Compression runs only for scheduled compressed
+payloads. Later raw payloads use the same A/B pipeline without the compression
+ladder. Tests cover every recursive fold in the catalog, including both payload
+modes and non-power-of-two live inputs.
+
+The B gadget splits each A image into B-ring coefficient chunks before balanced
+decomposition. This matches Akita's `opaque/owned_prefix/streaming.rs` B-input
+construction and the B-stride checks in `witness_build/relation_quotient.rs`.
+It is not the different digit-major ordering at the larger A-ring degree.

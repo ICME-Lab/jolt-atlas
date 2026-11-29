@@ -1415,24 +1415,26 @@ impl Gpu {
         Ok(())
     }
 
-    /// Freeze A/B and compression transforms from the admitted root descriptor.
-    /// Preparing public keys is separate from timed private-witness execution.
-    pub fn root_keys(&self, plan: &AkitaPlan) -> Result<RootKeys> {
-        let lp = &plan.schedule.root.params;
+    /// Freeze this fold's A/B and optional compression transforms from the
+    /// admitted descriptor. Public setup is separate from private execution.
+    pub fn commitment_keys(&self, plan: &AkitaPlan, level: usize) -> Result<CommitmentKeys> {
+        let fold = plan.fold(level)?;
+        let lp = &fold.params;
         let profile = lp.final_group().profile;
-        let slices = lp.validate_commitment_request(0, profile.group.num_polynomials())?;
-        if lp.inner().digits.num_digits != 1 || !lp.payload_mode.is_compressed() {
+        let polynomials = profile.group.num_polynomials();
+        let slices = lp.validate_commitment_request(level, polynomials)?;
+        if lp.inner().digits.num_digits != 1 {
             return Err(Error::Shape(
-                "K16 root requires one source digit and compressed payload",
+                "scheduled witness must already be in signed digits",
             ));
         }
         let make_key = |rows: usize, columns: usize, degree: usize| -> Result<RingKey> {
             let fields = rows
                 .checked_mul(columns)
                 .and_then(|n| n.checked_mul(degree))
-                .ok_or(Error::Shape("root key extent overflow"))?;
+                .ok_or(Error::Shape("key extent overflow"))?;
             if fields > plan.descriptor.num_field_elements {
-                return Err(Error::Shape("root key exceeds admitted setup"));
+                return Err(Error::Shape("key exceeds admitted setup"));
             }
             let public =
                 akita_types::derive_public_matrix_prefix::<F>(fields, &plan.descriptor.setup_seed);
@@ -1440,10 +1442,26 @@ impl Gpu {
         };
         let inner = lp.inner().matrix;
         let outer = lp.outer().matrix;
-        let compression = profile
-            .try_outer_compression_plan()?
-            .ok_or(Error::Shape("native root compression plan missing"))?;
-        Ok(RootKeys {
+        let compression = if lp.payload_mode.is_compressed() {
+            let chain = profile
+                .try_outer_compression_plan()?
+                .ok_or(Error::Shape("native compression plan missing"))?;
+            let keys = self.compression_keys(&chain, &plan.descriptor)?;
+            Some((chain, keys))
+        } else {
+            None
+        };
+        let len = if level == 0 {
+            (1usize << profile.group.num_vars()) * polynomials
+        } else {
+            fold.input_witness_len
+        };
+        let padded_len =
+            lp.blocks().live_blocks * inner.input_width() * inner.ring_dimension() * polynomials;
+        if padded_len < len || (polynomials > 1 && padded_len != len) {
+            return Err(Error::Shape("unsupported per-polynomial source padding"));
+        }
+        Ok(CommitmentKeys {
             inner: make_key(
                 inner.output_rank(),
                 inner.input_width(),
@@ -1454,26 +1472,36 @@ impl Gpu {
                 outer.input_width(),
                 outer.ring_dimension(),
             )?,
-            compression_keys: self.compression_keys(&compression, &plan.descriptor)?,
             compression,
             slices,
-            len: (1usize << profile.group.num_vars()) * profile.group.num_polynomials(),
+            len,
+            padded_len,
+            kind: if level == 0 { 2 } else { 1 },
             bits: lp.outer().digits.log_basis,
             depth: lp.outer().digits.num_digits,
         })
     }
-    /// Complete compressed root commitment: native A, T digits, sliced B and
-    /// the canonical compression ladder. Every private array stays on Metal.
-    pub fn commit_root(&self, keys: &RootKeys, source: &Column) -> Result<RootCommitment> {
-        if source.meta.kind != 2 || source.len() != keys.len || source.meta.base_round != 0 {
-            return Err(Error::Shape("source differs from admitted K16 root"));
+    /// Scheduled A, T digits, sliced B and optional compressed payload. A
+    /// recursive witness's short last block is zero-extended without a copy.
+    pub fn commit_witness(
+        &self,
+        keys: &CommitmentKeys,
+        source: &Column,
+    ) -> Result<CommittedWitness> {
+        if source.meta.kind != keys.kind || source.len() != keys.len || source.meta.base_round != 0
+        {
+            return Err(Error::Shape("source differs from admitted commitment"));
         }
-        let images = self.inner_commit(&keys.inner, source)?;
+        let padded = self.extend_compact(source, keys.padded_len)?;
+        let images = self.inner_commit(&keys.inner, &padded)?;
         let digits = self.digit_planes(&images, keys.bits, keys.depth, keys.outer.degree)?;
         let outer = self.sliced_outer_commit(&keys.outer, &digits, &keys.slices)?;
-        let compression =
-            self.compression_chain(&outer.root, &keys.compression, &keys.compression_keys)?;
-        Ok(RootCommitment {
+        let compression = keys
+            .compression
+            .as_ref()
+            .map(|(plan, transforms)| self.compression_chain(&outer.root, plan, transforms))
+            .transpose()?;
+        Ok(CommittedWitness {
             images,
             digits,
             outer,
@@ -4629,20 +4657,23 @@ impl AkitaPlan {
     pub fn schedule(&self) -> &akita_params::FoldSchedule {
         &self.schedule
     }
+    fn fold(&self, level: usize) -> Result<&akita_params::FoldParams> {
+        if level == 0 {
+            Ok(&self.schedule.root)
+        } else {
+            self.schedule
+                .recursive_folds
+                .get(level - 1)
+                .ok_or(Error::Shape("level exceeds nonterminal schedule"))
+        }
+    }
     /// Resolve recursive address/layout metadata only from the admitted schedule.
     /// The terminal suffix has no Stage-1/2 relation and is intentionally excluded.
     pub fn relation_plan(&self, level: usize) -> Result<akita_types::RelationRangeImagePlan> {
         use akita_params::{
             DigitRangePlan, RelationQuotientPlan, RelationWitnessGeometry, WitnessLayout,
         };
-        let fold = if level == 0 {
-            &self.schedule.root
-        } else {
-            self.schedule
-                .recursive_folds
-                .get(level - 1)
-                .ok_or(Error::Shape("relation level exceeds nonterminal schedule"))?
-        };
+        let fold = self.fold(level)?;
         let lp = &fold.params;
         let outgoing_degree = self.schedule.recursive_folds.get(level).map_or(
             self.schedule.terminal.inner.matrix.ring_dimension(),
@@ -4712,21 +4743,22 @@ impl akita_config::CommitmentConfig for AkitaConfig {
     }
 }
 
-pub struct RootKeys {
+pub struct CommitmentKeys {
     inner: RingKey,
     outer: RingKey,
-    compression_keys: Vec<RelationKey>,
-    compression: akita_params::CompressionChainPlan,
+    compression: Option<(akita_params::CompressionChainPlan, Vec<RelationKey>)>,
     slices: akita_params::CommitmentSliceGeometry,
     len: usize,
+    padded_len: usize,
+    kind: u32,
     bits: u32,
     depth: usize,
 }
-pub struct RootCommitment {
+pub struct CommittedWitness {
     pub images: Column,
     pub digits: Column,
     pub outer: OuterCommitment,
-    pub compression: CompressionTrace,
+    pub compression: Option<CompressionTrace>,
 }
 pub struct OuterCommitment {
     pub input: Column,

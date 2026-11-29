@@ -480,7 +480,7 @@ fn measure_admitted_root() {
         let n = 1 << variables;
         let plan = akita_gpu_prover::AkitaPlan::standard(variables, 1).unwrap();
         let start = Instant::now();
-        let keys = gpu.root_keys(&plan).unwrap();
+        let keys = gpu.commitment_keys(&plan, 0).unwrap();
         let setup = start.elapsed().as_secs_f64();
         let source = gpu
             .one_hot(
@@ -493,15 +493,22 @@ fn measure_admitted_root() {
         for repetition in 0..4 {
             gpu.reset_metrics();
             let start = Instant::now();
-            let root = gpu.commit_root(&keys, &source).unwrap();
+            let root = gpu.commit_witness(&keys, &source).unwrap();
             let wall = start.elapsed().as_secs_f64();
             let bytes = root.images.allocated_bytes()
                 + root.digits.allocated_bytes()
                 + root.outer.root.allocated_bytes()
                 + root.outer.input.allocated_bytes()
-                + root.compression.terminal.allocated_bytes()
                 + root
                     .compression
+                    .as_ref()
+                    .unwrap()
+                    .terminal
+                    .allocated_bytes()
+                + root
+                    .compression
+                    .as_ref()
+                    .unwrap()
                     .stages
                     .iter()
                     .map(|s| s.digits.allocated_bytes() + s.quotient.allocated_bytes())

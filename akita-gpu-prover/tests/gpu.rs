@@ -2990,7 +2990,7 @@ fn admitted_schedule_drives_each_recursive_witness_layout() {
 }
 
 #[test]
-fn native_stage2_authenticates_the_range_image_and_compression_digit_constraints() {
+fn native_stage2_reduction_matches_range_and_compression_equations() {
     use akita_gpu_prover::{Stage1Reduction, Stage2Statement};
     use akita_params::{
         ChallengeFieldOrder, GrindingPlan, GrindingRun, GrindingSite, SumcheckProtocol,
@@ -3331,13 +3331,13 @@ fn admitted_root_runs_a_t_digits_sliced_b_and_compression_without_host_witnesses
         lp.outer().matrix.input_width(),
         lp.outer().matrix.ring_dimension()
     );
-    let keys = gpu.root_keys(&plan).unwrap();
+    let keys = gpu.commitment_keys(&plan, 0).unwrap();
     let mut addresses = vec![16u8; 4096];
     addresses[0] = 2;
     addresses[4095] = 9;
     let source = gpu.one_hot(&addresses).unwrap();
     gpu.reset_metrics();
-    let root = gpu.commit_root(&keys, &source).unwrap();
+    let root = gpu.commit_witness(&keys, &source).unwrap();
     assert_eq!(gpu.metrics().host_inspected_bytes, 4);
     let d = lp.d_a();
     let m = lp.inner_width();
@@ -3360,13 +3360,16 @@ fn admitted_root_runs_a_t_digits_sliced_b_and_compression_without_host_witnesses
     assert_eq!(gpu.public_values(&root.images).unwrap(), expected);
     let compression = profile.try_outer_compression_plan().unwrap().unwrap();
     assert_eq!(root.outer.root.len(), compression.source_coefficients());
-    assert_eq!(root.compression.stages.len(), compression.maps().len());
     assert_eq!(
-        root.compression.terminal.len(),
+        root.compression.as_ref().unwrap().stages.len(),
+        compression.maps().len()
+    );
+    assert_eq!(
+        root.compression.as_ref().unwrap().terminal.len(),
         compression.terminal_coefficients()
     );
     assert!(gpu
-        .commit_root(&keys, &gpu.digits(&[0; 32]).unwrap())
+        .commit_witness(&keys, &gpu.digits(&[0; 32]).unwrap())
         .is_err());
 }
 
@@ -3437,4 +3440,67 @@ fn t_images_and_z_source_use_the_same_native_subring_embedding() {
     assert!(gpu
         .fold_images(&gpu.fields(&values).unwrap(), &challenges, 0, degree, rows)
         .is_err());
+}
+
+#[test]
+fn recursive_commitments_use_exact_live_lengths_and_the_scheduled_payload_mode() {
+    let gpu = Gpu::new().unwrap();
+    let plan = akita_gpu_prover::AkitaPlan::standard(16, 1).unwrap();
+    let mut saw_short_block = false;
+    let mut saw_raw = false;
+    let mut saw_compressed = false;
+    for (index, fold) in plan.schedule().recursive_folds.iter().enumerate() {
+        let level = index + 1;
+        let lp = &fold.params;
+        let keys = gpu.commitment_keys(&plan, level).unwrap();
+        let mut digits = vec![0i8; fold.input_witness_len];
+        digits[0] = -1;
+        let last = digits.len() - 1;
+        digits[last] = 1;
+        let source = gpu.digits(&digits).unwrap();
+        gpu.reset_metrics();
+        let committed = gpu.commit_witness(&keys, &source).unwrap();
+        assert_eq!(gpu.metrics().host_inspected_bytes, 4);
+        assert_eq!(
+            committed.compression.is_some(),
+            lp.payload_mode.is_compressed()
+        );
+        saw_raw |= committed.compression.is_none();
+        saw_compressed |= committed.compression.is_some();
+        let d = lp.d_a();
+        let m = lp.inner_width();
+        let rank = lp.inner().matrix.output_rank();
+        saw_short_block |= !digits.len().is_multiple_of(m * d);
+        let public = akita_types::derive_public_matrix_prefix::<F>(
+            rank * m * d,
+            &plan.descriptor().setup_seed,
+        );
+        let mut expected = vec![F::zero(); committed.images.len()];
+        for (at, sign) in [(0, -F::one()), (last, F::one())] {
+            let block = at / (m * d);
+            let column = at / d % m;
+            let coefficient = at % d;
+            for row in 0..rank {
+                for j in 0..d {
+                    let term = sign * public.as_field_slice()[(row * m + column) * d + j];
+                    expected[(block * rank + row) * d + (j + coefficient) % d] +=
+                        if j + coefficient < d { term } else { -term };
+                }
+            }
+        }
+        assert_eq!(gpu.public_values(&committed.images).unwrap(), expected);
+        let geometry = lp.validate_commitment_request(level, 1).unwrap();
+        assert_eq!(
+            committed.outer.root.len(),
+            geometry
+                .complete_source_coefficients(lp.outer().matrix.output_rank())
+                .unwrap()
+        );
+        let mut bad = digits;
+        bad.push(0);
+        assert!(gpu
+            .commit_witness(&keys, &gpu.digits(&bad).unwrap())
+            .is_err());
+    }
+    assert!(saw_short_block && saw_raw && saw_compressed);
 }

@@ -185,6 +185,9 @@ kernel void ntt(device const uint* in [[buffer(0)]], device uint* out [[buffer(1
         } else if(p.z==1) {
             int digit=digit_at(in,index);
             value=digit<0 ? q-uint(-digit) : uint(digit);
+        } else if(p.z==3) {
+            uint row=index/16;
+            value=uint(((in[row/4]>>(8*(row%4)))&255)==index%16);
         } else value=in[prime*p.y*n+index];
         data[i]=p.w ? value : uint(ulong(value)*roots[root_offset+rev]%q);
     }
@@ -239,4 +242,59 @@ kernel void linear_map(device const uint* a [[buffer(0)]], device const uint* b 
 }
 kernel void public_values(device const uint* in [[buffer(0)]], device F* out [[buffer(1)]], constant Meta& meta [[buffer(2)]], constant uint& n [[buffer(3)]], uint i [[thread_position_in_grid]]) {
     if(i<n) out[i]=original(in,meta,i);
+}
+inline ulong2 norm_add(ulong2 a, ulong2 b, device atomic_uint* failure) {
+    ulong lo=a.x+b.x, hi=a.y+b.y;
+    bool overflow=hi<a.y;
+    ulong carry=ulong(lo<a.x), final_hi=hi+carry;
+    if(overflow || final_hi<hi) atomic_store_explicit(failure,1u,memory_order_relaxed);
+    return ulong2(lo,final_hi);
+}
+kernel void response_norm(device const uint* in [[buffer(0)]], device ulong2* out [[buffer(1)]], device atomic_uint* failure [[buffer(2)]], constant uint& n [[buffer(3)]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+    uint i=group*TG+t;
+    ulong2 squared=ulong2(0);
+    if(i<n) {
+        uint4 v=centered(field_at(in,i));
+        if(int(v.w)<0) {
+            v=~v; ulong carry=1;
+            for(uint j=0;j<4;++j) {carry+=v[j];v[j]=uint(carry);carry>>=32;}
+        }
+        if(v.z!=0 || v.w!=0) atomic_store_explicit(failure,1u,memory_order_relaxed);
+        else {
+            ulong x=ulong(v.x)|(ulong(v.y)<<32);
+            squared=ulong2(x*x,mulhi(x,x));
+        }
+    }
+    threadgroup ulong2 scratch[128];scratch[t]=squared;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint s=TG/2;s;s/=2) {
+        if(t<s) scratch[t]=norm_add(scratch[t],scratch[t+s],failure);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(t==0) out[group]=scratch[0];
+}
+kernel void response_norm_reduce(device const ulong2* in [[buffer(0)]], device ulong2* out [[buffer(1)]], device atomic_uint* failure [[buffer(2)]], constant uint& n [[buffer(3)]], uint t [[thread_index_in_threadgroup]]) {
+    ulong2 sum=ulong2(0);
+    for(uint i=t;i<n;i+=TG) sum=norm_add(sum,in[i],failure);
+    threadgroup ulong2 scratch[128];scratch[t]=sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint s=TG/2;s;s/=2) {
+        if(t<s) scratch[t]=norm_add(scratch[t],scratch[t+s],failure);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(t==0) out[0]=scratch[0];
+}
+kernel void copy_digits(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], constant uint4& p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    uint count=((p.y%4)+p.z+3)/4;
+    if(i>=count) return;
+    uint word=p.w+i, value=out[word];
+    for(uint byte=0;byte<4;++byte) {
+        uint position=4*word+byte;
+        if(position>=p.y && position-p.y<p.z) {
+            uint source=p.x+position-p.y;
+            uint bits=(in[source/4]>>(8*(source%4)))&255u;
+            value=(value&~(255u<<(8*byte)))|(bits<<(8*byte));
+        }
+    }
+    out[word]=value;
 }

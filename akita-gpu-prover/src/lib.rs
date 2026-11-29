@@ -4,7 +4,7 @@
 //! protocol messages may live on the host; witness arrays stay in Metal buffers.
 //! These kernels are not, by themselves, a complete Akita PCS implementation.
 
-use std::{fmt, rc::Rc};
+use std::{fmt, ops::Range, rc::Rc};
 
 use bytemuck::{NoUninit, Pod, Zeroable};
 use jolt_field::{One, Ring, Zero};
@@ -62,6 +62,9 @@ const KERNELS: &[&str] = &[
     "linear_map",
     "digit_norm",
     "public_values",
+    "response_norm",
+    "response_norm_reduce",
+    "copy_digits",
 ];
 
 /// An input representation. `base_round` is the number of already bound bits.
@@ -82,6 +85,12 @@ pub struct Column {
     device: Rc<Identity>,
 }
 struct Identity;
+/// One scheduled interval in a recursive digit witness. Unfilled intervals are zero.
+pub struct DigitPart<'a> {
+    pub source: &'a Column,
+    pub range: Range<usize>,
+    pub destination: usize,
+}
 impl Column {
     pub fn len(&self) -> usize {
         self.meta.len as usize
@@ -483,6 +492,112 @@ impl Gpu {
         )?;
         Ok(output.read()?.to_vec())
     }
+
+    /// Exact integer L2 norm of centered field representatives. Rejects a norm
+    /// exceeding u128 rather than reducing it modulo F. No response is read back.
+    pub fn response_norm(&self, values: &Column) -> Result<u128> {
+        self.same(values)?;
+        if values.meta.kind != 0 || values.meta.base_round != 0 {
+            return Err(Error::Shape("response norm requires unbound field values"));
+        }
+        let blocks = values.len().div_ceil(THREADS);
+        let partials = DeviceBuffer::<[u64; 2]>::zeroed(&self.device, blocks)?;
+        let mut output = DeviceBuffer::<[u64; 2]>::zeroed(&self.device, 1)?;
+        let mut failure = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
+        let count = values.len() as u32;
+        let rows = blocks as u32;
+        let mut batch = Batch::new(&self.device)?;
+        // A thread owns each partial. Both reduction levels detect 128-bit
+        // overflow; a coefficient wider than u64 cannot have a u128 square.
+        unsafe {
+            batch.dispatch_unchecked(
+                self.library.pipeline("response_norm")?,
+                &[
+                    Binding::buffer(values.words.as_ref()),
+                    Binding::buffer(&partials),
+                    Binding::buffer(&failure),
+                    Binding::value(&count),
+                ],
+                Grid::linear(blocks * THREADS, THREADS),
+            )?;
+            batch.dispatch_unchecked(
+                self.library.pipeline("response_norm_reduce")?,
+                &[
+                    Binding::buffer(&partials),
+                    Binding::buffer(&output),
+                    Binding::buffer(&failure),
+                    Binding::value(&rows),
+                ],
+                Grid::linear(THREADS, THREADS),
+            )?;
+        }
+        batch.commit_and_wait()?;
+        if failure.read()?[0] != 0 {
+            return Err(Error::Arithmetic("integer response norm exceeds u128"));
+        }
+        let [lo, hi] = output.read()?[0];
+        Ok(u128::from(lo) | u128::from(hi) << 64)
+    }
+
+    /// Assemble response/opening/commitment digit intervals on the device.
+    /// This copies according to a caller-provided public layout; native Akita
+    /// integration must supply and authenticate the actual scheduled layout.
+    pub fn assemble_digits(&self, len: usize, parts: &[DigitPart<'_>]) -> Result<Column> {
+        Self::size(len)?;
+        let mut previous_end = 0;
+        let mut parameters = Vec::with_capacity(parts.len());
+        for part in parts {
+            self.same(part.source)?;
+            let count = part
+                .range
+                .end
+                .checked_sub(part.range.start)
+                .ok_or(Error::Shape("reversed digit interval"))?;
+            let end = part
+                .destination
+                .checked_add(count)
+                .ok_or(Error::Shape("digit destination overflow"))?;
+            if count == 0
+                || part.source.meta.kind != 1
+                || part.source.meta.base_round != 0
+                || part.range.end > part.source.len()
+                || part.destination < previous_end
+                || end > len
+            {
+                return Err(Error::Shape("invalid or overlapping digit intervals"));
+            }
+            previous_end = end;
+            parameters.push([
+                part.range.start as u32,
+                part.destination as u32,
+                count as u32,
+                (part.destination / 4) as u32,
+            ]);
+        }
+        let output = DeviceBuffer::<u32>::zeroed(&self.device, len.div_ceil(4))?;
+        if parts.is_empty() {
+            return self.column(output, 1, len, 0);
+        }
+        let mut batch = Batch::new(&self.device)?;
+        for (part, p) in parts.iter().zip(&parameters) {
+            let words = ((part.destination % 4) + (part.range.end - part.range.start)).div_ceil(4);
+            // Each dispatch writes distinct packed words. Dispatch order preserves
+            // bytes shared by adjacent unaligned intervals in different parts.
+            unsafe {
+                batch.dispatch_unchecked(
+                    self.library.pipeline("copy_digits")?,
+                    &[
+                        Binding::buffer(part.source.words.as_ref()),
+                        Binding::buffer(&output),
+                        Binding::value(p),
+                    ],
+                    Grid::linear(words, THREADS),
+                )?;
+            }
+        }
+        batch.commit_and_wait()?;
+        self.column(output, 1, len, 0)
+    }
 }
 
 /// GPU Sumcheck for a public sum of products. Source order binds low index bits first.
@@ -831,12 +946,13 @@ impl Gpu {
             owner: self.identity.clone(),
         })
     }
-    /// Exact inner Ajtai commitment A*w in F[X]/(X^D+1), for packed signed digits.
+    /// Exact inner Ajtai commitment A*w in F[X]/(X^D+1), for packed signed digits
+    /// or K=16 one-hot addresses. Neither source is expanded on the CPU.
     /// A CRT result is centered before reduction, including negative convolutions.
-    pub fn commit_digits(&self, key: &RingKey, digits: &Column) -> Result<Column> {
+    pub fn inner_commit(&self, key: &RingKey, digits: &Column) -> Result<Column> {
         self.same(digits)?;
         if !Rc::ptr_eq(&self.identity, &key.owner)
-            || digits.meta.kind != 1
+            || !matches!(digits.meta.kind, 1 | 2)
             || digits.len() != key.columns * key.degree
             || digits.meta.base_round != 0
         {
@@ -847,7 +963,12 @@ impl Gpu {
         let pointwise = DeviceBuffer::<u32>::zeroed(&self.device, 6 * key.rows * n)?;
         let residues = DeviceBuffer::<u32>::zeroed(&self.device, 6 * key.rows * n)?;
         let output = DeviceBuffer::<u32>::zeroed(&self.device, key.rows * n * 4)?;
-        let forward = [n as u32, key.columns as u32, 1, 0];
+        let forward = [
+            n as u32,
+            key.columns as u32,
+            if digits.meta.kind == 1 { 1 } else { 3 },
+            0,
+        ];
         let inverse = [n as u32, key.rows as u32, 2, 1];
         let dot = [n as u32, key.rows as u32, key.columns as u32, 0];
         let count = (key.rows * n) as u32;

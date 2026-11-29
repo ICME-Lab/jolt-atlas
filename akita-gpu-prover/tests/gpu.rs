@@ -1,6 +1,6 @@
 #![cfg(target_os = "macos")]
 
-use akita_gpu_prover::{Column, Error, Gpu, Sumcheck, Term, F};
+use akita_gpu_prover::{Column, DigitPart, Error, Gpu, Sumcheck, Term, F};
 use jolt_field::{One, Ring, Zero};
 use jolt_sumcheck::{prove_single, verify_single, ProveRounds, SingleFormat, SingleInstance};
 use jolt_transcript::{protocol_tag, prover_transcript, verifier_transcript, Keccak};
@@ -192,7 +192,7 @@ fn crt_ntt_commitments_match_independent_negacyclic_convolution() {
         let key = gpu.ring_key(&matrix, rows, cols, degree).unwrap();
         let source = gpu.digits(&digits).unwrap();
         for _ in 0..2 {
-            let actual = gpu.commit_digits(&key, &source).unwrap();
+            let actual = gpu.inner_commit(&key, &source).unwrap();
             let got = gpu.public_values(&actual).unwrap();
             let mut expected = vec![F::zero(); rows * degree];
             for r in 0..rows {
@@ -292,4 +292,109 @@ fn virtual_range_image_needs_no_expanded_witness() {
         &terms,
         false,
     );
+}
+
+#[test]
+fn response_norm_is_an_integer_and_never_wraps_modulo_the_field() {
+    let gpu = Gpu::new().unwrap();
+    let values = [F::from_i64(i64::MIN), F::from_i64(i64::MAX), F::one()];
+    let expected = (1u128 << 126) + (i64::MAX as u128).pow(2) + 1;
+    assert_eq!(
+        gpu.response_norm(&gpu.fields(&values).unwrap()).unwrap(),
+        expected
+    );
+    let large = F::from_u128(u128::from(u64::MAX));
+    assert_eq!(
+        gpu.response_norm(&gpu.fields(&[-large]).unwrap()).unwrap(),
+        u128::from(u64::MAX).pow(2)
+    );
+    assert!(gpu
+        .response_norm(&gpu.fields(&[large, large]).unwrap())
+        .is_err());
+    assert!(gpu
+        .response_norm(&gpu.fields(&[F::from_u128(1u128 << 64)]).unwrap())
+        .is_err());
+    let many: Vec<_> = (0..513).map(|i| F::from_i64(i - 256)).collect();
+    let exact = (0..513i128)
+        .map(|i| ((i - 256) * (i - 256)) as u128)
+        .sum::<u128>();
+    assert_eq!(
+        gpu.response_norm(&gpu.fields(&many).unwrap()).unwrap(),
+        exact
+    );
+}
+
+#[test]
+fn one_hot_commit_and_gpu_generated_digits_feed_commitment_kernels() {
+    let gpu = Gpu::new().unwrap();
+    let addresses: Vec<_> = (0..64).map(|i| (i % 17) as u8).collect();
+    let explicit: Vec<_> = (0..1024)
+        .map(|i| i8::from(addresses[i / 16] as usize == i % 16))
+        .collect();
+    let matrix: Vec<_> = (0..2 * 2 * 512).map(value).collect();
+    let key = gpu.ring_key(&matrix, 2, 2, 512).unwrap();
+    let packed = gpu.one_hot(&addresses).unwrap();
+    let digits = gpu.digits(&explicit).unwrap();
+    assert_eq!(packed.allocated_bytes(), 64);
+    let got = gpu.inner_commit(&key, &packed).unwrap();
+    let reference = gpu.inner_commit(&key, &digits).unwrap();
+    assert_eq!(
+        gpu.public_values(&got).unwrap(),
+        gpu.public_values(&reference).unwrap()
+    );
+
+    let response: Vec<_> = (0..32).map(|i| F::from_i64(i - 16)).collect();
+    let response = gpu.fields(&response).unwrap();
+    let generated = gpu.decompose(&response, 4, 4).unwrap();
+    let next_matrix: Vec<_> = (0..128).map(|i| value(i + 712)).collect();
+    let next_key = gpu.ring_key(&next_matrix, 1, 8, 16).unwrap();
+    let committed = gpu.inner_commit(&next_key, &generated).unwrap();
+    assert_eq!(committed.len(), 16);
+    // The generated source remains a packed GPU allocation, not a readback.
+    assert_eq!(generated.allocated_bytes(), 128);
+}
+
+#[test]
+fn recursive_digit_regions_are_assembled_without_a_host_readback() {
+    let gpu = Gpu::new().unwrap();
+    let a = gpu.digits(&[-4, -3, -2, -1, 0, 1, 2, 3, 4]).unwrap();
+    let b = gpu.digits(&[7, 6, 5, 4, 3, 2, 1, 0]).unwrap();
+    for destination in [7, 9] {
+        let parts = [
+            DigitPart {
+                source: &a,
+                range: 2..9,
+                destination: 0,
+            },
+            DigitPart {
+                source: &b,
+                range: 0..8,
+                destination,
+            },
+        ];
+        let assembled = gpu.assemble_digits(25, &parts).unwrap();
+        let mut reference = [0i64; 25];
+        reference[..7].copy_from_slice(&[-2, -1, 0, 1, 2, 3, 4]);
+        reference[destination..destination + 8].copy_from_slice(&[7, 6, 5, 4, 3, 2, 1, 0]);
+        assert_eq!(
+            gpu.public_values(&assembled).unwrap(),
+            reference
+                .iter()
+                .map(|&v| F::from_i64(v))
+                .collect::<Vec<_>>()
+        );
+    }
+    let invalid = [
+        DigitPart {
+            source: &a,
+            range: 0..5,
+            destination: 0,
+        },
+        DigitPart {
+            source: &b,
+            range: 0..5,
+            destination: 4,
+        },
+    ];
+    assert!(gpu.assemble_digits(16, &invalid).is_err());
 }

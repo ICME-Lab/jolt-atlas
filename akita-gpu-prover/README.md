@@ -22,6 +22,11 @@ protocol primitives. There is no CPU proving fallback.
   transforms are reusable. The admitted dimensions bound reconstruction error
   to zero, rather than treating residues as an approximation.
 - Device-side linear combinations and exact norms of packed signed digits.
+- Exact centered-response integer norms with overflow rejection, without
+  reducing the norm modulo the field. One-hot sources also feed the NTT inner
+  commitment directly. GPU-generated digits can feed a subsequent commitment.
+- Assembly of scheduled digit intervals into the next GPU source, including
+  unaligned boundaries and zero padding, without a host witness readback.
 
 The field is Akita's `Prime128OffsetA7F7`, not FP119. Sumcheck binds low index
 bits first. Index order must be connected explicitly to the Akita opening
@@ -35,8 +40,8 @@ Sumcheck also does not authenticate its terminal evaluations against a PCS.
 The remaining integration is:
 
 - Full inner/outer commitment material and source-opening preparation.
-- Recursive response construction, norm admission, scheduled witness layout
-  and GPU-to-GPU successor handoff.
+- Recursive response construction, scheduled norm-cap admission, the complete
+  native witness layout and its authenticated GPU-to-GPU successor handoff.
 - Native Akita Stage 1/2/3 plans and transcript sequencing, using the GPU
   arithmetic instead of CPU private-witness kernels.
 - Terminal proof encoding and acceptance by the unmodified Akita verifier.

@@ -1,0 +1,242 @@
+#include <metal_stdlib>
+using namespace metal;
+using F = jolt::Fp128<0xffffa7f7u>;
+constant uint TG = 128;
+struct Meta { uint kind, len, base_round, reserved; };
+struct Params { uint len, round, columns, terms, degree; uint extra[3]; };
+struct Term { F coefficient; uint factors[5]; uint degree; uint reserved[2]; };
+struct Scales { F a, b; };
+
+inline F field_at(device const uint* data, uint i) {
+    return F{uint4(data[4*i], data[4*i+1], data[4*i+2], data[4*i+3])};
+}
+inline void put_field(device uint* data, uint i, F v) {
+    for (uint j=0; j<4; ++j) data[4*i+j] = v.limb[j];
+}
+inline int digit_at(device const uint* data, uint i) {
+    return int(char((data[i/4] >> (8*(i%4))) & 255));
+}
+inline F original(device const uint* data, Meta m, uint i) {
+    if (i >= m.len) return F::zero();
+    if (m.kind == 0) return field_at(data, i);
+    if (m.kind == 1) return F::from_i64(digit_at(data, i));
+    if (m.kind == 2) {
+        uint row = i/16;
+        uint a = (data[row/4] >> (8*(row%4))) & 255;
+        return F::from_u64(uint(a == i%16));
+    }
+    if (m.kind == 4) { long d=digit_at(data,i); return F::from_i64(d*(d+1)); }
+    F v = F::one();
+    for (uint j=0; (1u<<j)<m.len; ++j) {
+        F r = field_at(data, j);
+        v = v * ((i & (1u<<j)) ? r : F::one()-r);
+    }
+    return v;
+}
+inline F sample(device const uint* data, Meta m, uint index, device const F* challenges, uint round) {
+    if (m.kind == 3) {
+        F v = F::one();
+        for (uint j=0; (1u<<j)<m.len; ++j) {
+            F p = field_at(data,j);
+            F x = j<round ? challenges[j] : F::from_u64((index>>(j-round))&1);
+            v = v * ((F::one()-p)*(F::one()-x) + p*x);
+        }
+        return v;
+    }
+    uint extra = round-m.base_round;
+    F value = F::zero();
+    for (uint low=0; low<(1u<<extra); ++low) {
+        F w=F::one();
+        for (uint j=0; j<extra; ++j) w=w*((low&(1u<<j)) ? challenges[m.base_round+j] : F::one()-challenges[m.base_round+j]);
+        value=value+w*original(data,m,(index<<extra)|low);
+    }
+    return value;
+}
+#define INPUTS device const uint* c0 [[buffer(0)]], device const uint* c1 [[buffer(1)]], device const uint* c2 [[buffer(2)]], device const uint* c3 [[buffer(3)]], device const uint* c4 [[buffer(4)]], device const uint* c5 [[buffer(5)]], device const uint* c6 [[buffer(6)]], device const uint* c7 [[buffer(7)]]
+#define POINTERS device const uint* columns[8] = {c0,c1,c2,c3,c4,c5,c6,c7}
+
+kernel void round_sum(INPUTS, device const Meta* meta [[buffer(8)]], device const Term* terms [[buffer(9)]], device const F* challenges [[buffer(10)]], device F* out [[buffer(11)]], constant Params& p [[buffer(12)]], uint i [[thread_position_in_grid]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+    POINTERS;
+    F total[6]; for (uint j=0;j<6;++j) total[j]=F::zero();
+    if (i<p.len) {
+        F lo[8], delta[8];
+        for(uint c=0;c<p.columns;++c) {
+            lo[c]=sample(columns[c],meta[c],2*i,challenges,p.round);
+            delta[c]=sample(columns[c],meta[c],2*i+1,challenges,p.round)-lo[c];
+        }
+        for(uint k=0;k<p.terms;++k) {
+            F q[6]; for(uint j=0;j<6;++j) q[j]=F::zero(); q[0]=terms[k].coefficient;
+            for(uint f=0;f<terms[k].degree;++f) {
+                uint c=terms[k].factors[f];
+                for(int j=int(f)+1;j>=0;--j) q[j]=q[j]*lo[c]+(j>0 ? q[j-1]*delta[c] : F::zero());
+            }
+            for(uint j=0;j<=p.degree;++j) total[j]=total[j]+q[j];
+        }
+    }
+    threadgroup F scratch[128*6];
+    for(uint j=0;j<=p.degree;++j) scratch[j*TG+t]=total[j];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint step=TG/2;step;step/=2) {
+        if(t<step) for(uint j=0;j<=p.degree;++j) scratch[j*TG+t]=scratch[j*TG+t]+scratch[j*TG+t+step];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(t==0) for(uint j=0;j<=p.degree;++j) out[group*(p.degree+1)+j]=scratch[j*TG];
+}
+kernel void reduce(device const F* in [[buffer(0)]], device F* out [[buffer(1)]], constant uint2& p [[buffer(2)]], uint t [[thread_index_in_threadgroup]], uint c [[threadgroup_position_in_grid]]) {
+    F value=F::zero(); for(uint i=t;i<p.x;i+=TG) value=value+in[i*p.y+c];
+    threadgroup F scratch[128]; scratch[t]=value;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint s=TG/2;s;s/=2) {
+        if(t<s) scratch[t]=scratch[t]+scratch[t+s];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(t==0) out[c]=scratch[0];
+}
+kernel void bind_columns(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], constant Meta& m [[buffer(2)]], device const F* point [[buffer(3)]], constant uint2& p [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+    if(i<p.x) put_field(out,i,sample(in,m,i,point,p.y));
+}
+kernel void end_values(INPUTS, device const Meta* meta [[buffer(8)]], device const F* point [[buffer(9)]], device F* out [[buffer(10)]], constant uint2& p [[buffer(11)]], uint i [[thread_position_in_grid]]) {
+    POINTERS; if(i<p.x) out[i]=sample(columns[i],meta[i],0,point,p.y);
+}
+kernel void gram(INPUTS, device const Meta* meta [[buffer(8)]], device const Term* terms [[buffer(9)]], device const F* point [[buffer(10)]], device F* out [[buffer(11)]], constant Params& p [[buffer(12)]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+    POINTERS;
+    uint width=1u<<p.degree, entry=group% (width*width), tile=group/(width*width);
+    uint high=tile*TG+t;
+    F sum=F::zero();
+    if(high<p.len) for(uint k=0;k<p.terms;++k) {
+        uint a=terms[k].factors[0], b=terms[k].factors[1];
+        sum=sum+terms[k].coefficient * sample(columns[a],meta[a],high*width+entry/width,point,p.round)
+            * sample(columns[b],meta[b],high*width+entry%width,point,p.round);
+    }
+    threadgroup F scratch[128]; scratch[t]=sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint s=TG/2;s;s/=2) {
+        if(t<s) scratch[t]=scratch[t]+scratch[t+s];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(t==0) out[tile*width*width+entry]=scratch[0];
+}
+
+inline uint4 centered(F value) {
+    uint4 h=uint4(0x80002c04u,0xffffffffu,0xffffffffu,0x7fffffffu);
+    bool negative=false;
+    for(int j=3;j>=0;--j) { if(value.limb[j]!=h[j]) {negative=value.limb[j]>h[j];break;} }
+    if(!negative) return value.limb;
+    uint4 result=value.limb;
+    ulong carry=0xffffa7f7ul;
+    for(uint j=0;j<4;++j) { carry+=result[j]; result[j]=uint(carry); carry>>=32; }
+    return result;
+}
+inline int take_digit(thread uint4& value, uint bits) {
+    uint base=1u<<bits;
+    int digit=int(value.x&(base-1));
+    bool carry=digit>=int(base/2);
+    digit-=carry ? int(base) : 0;
+    value=uint4((value.x>>bits)|(value.y<<(32-bits)),(value.y>>bits)|(value.z<<(32-bits)),(value.z>>bits)|(value.w<<(32-bits)),uint(int(value.w)>>bits));
+    ulong c=uint(carry);
+    for(uint j=0;j<4;++j) { c+=value[j]; value[j]=uint(c); c>>=32; }
+    return digit;
+}
+kernel void decompose(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], device atomic_uint* failure [[buffer(2)]], constant uint4& p [[buffer(3)]], uint word [[thread_position_in_grid]]) {
+    if(word>=(p.w+3)/4) return;
+    uint packed=0;
+    for(uint b=0;b<4;++b) {
+        uint index=4*word+b;
+        if(index>=p.w) break;
+        uint cell=index/p.z, position=index%p.z;
+        uint4 value=centered(field_at(in,cell));
+        int digit=0;
+        for(uint j=0;j<=position;++j) digit=take_digit(value,p.y);
+        packed|=(uint(digit)&255u)<<(8*b);
+        if(position+1==p.z && any(value!=uint4(0))) atomic_store_explicit(failure,1u,memory_order_relaxed);
+    }
+    out[word]=packed;
+}
+kernel void recompose(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], constant uint4& p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    if(i>=p.x) return;
+    F value=F::zero(), base=F::from_u64(1ul<<p.y);
+    for(uint j=p.z;j>0;--j) value=value*base+F::from_i64(digit_at(in,i*p.z+j-1));
+    put_field(out,i,value);
+}
+kernel void digit_norm(device const uint* in [[buffer(0)]], device F* out [[buffer(1)]], constant uint& n [[buffer(2)]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+    uint i=group*TG+t;
+    long digit=i<n ? digit_at(in,i) : 0;
+    threadgroup F scratch[128]; scratch[t]=F::from_u64(ulong(digit*digit));
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint s=TG/2;s;s/=2) {
+        if(t<s) scratch[t]=scratch[t]+scratch[t+s];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(t==0) out[group]=scratch[0];
+}
+
+kernel void ntt(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], device const uint* params [[buffer(2)]], device const uint* roots [[buffer(3)]], constant uint4& p [[buffer(4)]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+    uint n=p.x, prime=group/p.y, poly=group%p.y, q=params[4*prime];
+    uint root_offset=prime*4*n;
+    threadgroup uint data[1024];
+    for(uint k=0;k<2;++k) {
+        uint i=2*t+k;
+        uint rev=reverse_bits(i)>>(32-ctz(n));
+        uint index=poly*n+rev;
+        uint value=0;
+        if(p.z==0) {
+            F f=field_at(in,index);
+            for(int j=3;j>=0;--j) value=uint((ulong(value)*params[4*prime+1]+f.limb[j])%q);
+        } else if(p.z==1) {
+            int digit=digit_at(in,index);
+            value=digit<0 ? q-uint(-digit) : uint(digit);
+        } else value=in[prime*p.y*n+index];
+        data[i]=p.w ? value : uint(ulong(value)*roots[root_offset+rev]%q);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint omega_offset=root_offset+(p.w ? 3*n : 2*n);
+    for(uint span=1;span<n;span*=2) {
+        uint j=t%span, a=(t/span)*(2*span)+j;
+        uint u=data[a], v=uint(ulong(data[a+span])*roots[omega_offset+j*n/(2*span)]%q);
+        uint sum=u+v;
+        data[a]=sum>=q ? sum-q : sum;
+        data[a+span]=u>=v ? u-v : u+q-v;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    for(uint k=0;k<2;++k) {
+        uint i=2*t+k;
+        uint value=data[i];
+        if(p.w) value=uint(ulong(value)*params[4*prime+2]%q), value=uint(ulong(value)*roots[root_offset+n+i]%q);
+        out[(prime*p.y+poly)*n+i]=value;
+    }
+}
+kernel void ntt_dot(device const uint* key [[buffer(0)]], device const uint* witness [[buffer(1)]], device uint* out [[buffer(2)]], device const uint* params [[buffer(3)]], constant uint4& p [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+    if(i>=6*p.x*p.y) return;
+    uint prime=i/(p.x*p.y), row=(i/p.x)%p.y, coefficient=i%p.x, q=params[4*prime];
+    ulong sum=0;
+    for(uint c=0;c<p.z;++c) {
+        sum+=ulong(key[((prime*p.y+row)*p.z+c)*p.x+coefficient])*witness[(prime*p.z+c)*p.x+coefficient];
+        if((c&7)==7) sum%=q;
+    }
+    out[i]=uint(sum%q);
+}
+kernel void crt(device const uint* residues [[buffer(0)]], device uint* out [[buffer(1)]], device const uint* params [[buffer(2)]], device const uint* inverse [[buffer(3)]], device const F* products [[buffer(4)]], constant uint& n [[buffer(5)]], uint i [[thread_position_in_grid]]) {
+    if(i>=n) return;
+    uint digits[6]; F value=F::zero();
+    for(uint k=0;k<6;++k) {
+        uint q=params[4*k], x=residues[k*n+i];
+        for(uint j=0;j<k;++j) {
+            uint d=digits[j]%q;
+            x=uint(ulong(x>=d ? x-d : x+q-d)*inverse[k*6+j]%q);
+        }
+        digits[k]=x; value=value+mul_u64(products[k],x);
+    }
+    bool negative=false;
+    for(int k=5;k>=0;--k) {
+        uint span=(params[4*k]-1)/2;
+        if(digits[k]!=span) { negative=digits[k]>span; break; }
+    }
+    if(negative) value=value-products[6];
+    put_field(out,i,value);
+}
+kernel void linear_map(device const uint* a [[buffer(0)]], device const uint* b [[buffer(1)]], device uint* out [[buffer(2)]], constant Meta& ma [[buffer(3)]], constant Meta& mb [[buffer(4)]], constant Scales& scale [[buffer(5)]], constant uint2& p [[buffer(6)]], uint i [[thread_position_in_grid]]) {
+    if(i<p.x) put_field(out,i,original(a,ma,i)*scale.a+original(b,mb,i)*scale.b);
+}
+kernel void public_values(device const uint* in [[buffer(0)]], device F* out [[buffer(1)]], constant Meta& meta [[buffer(2)]], constant uint& n [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+    if(i<n) out[i]=original(in,meta,i);
+}

@@ -1,4 +1,4 @@
-use model_specific_proving::{models::ModelWeights, ops::TopKConfig};
+use model_specific_proving::{models::ModelWeights, ops::GreedyConfig};
 use std::path::Path;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -20,7 +20,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tokens: Vec<usize> = ids.iter().map(|id| id.parse()).collect::<Result<_, _>>()?;
     let weights = ModelWeights::from_safetensors(Path::new(model), bits.parse()?)?;
     let model = weights.model(tokens.len())?;
-    let vocab = model.vocab_size();
     let mut proof = tempfile::tempfile()?;
     let mut stdout = std::io::stdout().lock();
     if model.is_decoder() {
@@ -28,14 +27,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if positions.is_empty() || positions.end > tokens.len() {
             return Err("check range must satisfy 0 <= R < E <= input length".into());
         }
-        let cfg = TopKConfig {
-            positions,
-            k: 8.min(vocab),
-            rows_per_block: 4,
-            vocab_per_block: 1 << 14,
-        };
-        let output = model.prove_top_k_to(&tokens, &cfg, &mut proof)?;
-        model.verify_top_k_from(&tokens, &cfg, &output, proof)?;
+        let cfg = GreedyConfig { positions };
+        let output = model.prove_greedy_to(&tokens, &cfg, &mut proof)?;
+        model.verify_greedy_from(&tokens, &cfg, output, proof)?;
         serde_json::to_writer(&mut stdout, &output)?;
     } else {
         if positions.is_some() {

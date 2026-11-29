@@ -59,7 +59,7 @@ pub(crate) struct LayerTrace {
 #[derive(Clone, Copy)]
 pub(crate) enum Target<'a> {
     Hidden(&'a [i32]),
-    Top(&'a TopKConfig, &'a [Vec<Candidate>]),
+    Greedy(&'a GreedyConfig, Option<usize>),
 }
 pub(crate) struct Statement<'a> {
     pub(crate) ids: &'a [usize],
@@ -102,11 +102,11 @@ impl<'a> Statement<'a> {
             target: Target::Hidden(output),
         }
     }
-    pub(crate) fn top(ids: &'a [usize], cfg: &'a TopKConfig, output: &'a [Vec<Candidate>]) -> Self {
+    pub(crate) fn greedy(ids: &'a [usize], cfg: &'a GreedyConfig, output: Option<usize>) -> Self {
         Self {
             ids,
             segments: None,
-            target: Target::Top(cfg, output),
+            target: Target::Greedy(cfg, output),
         }
     }
     pub(crate) fn append(&self, t: &mut impl Transcript, key: &Digest, widths: &[u8]) {
@@ -124,18 +124,9 @@ impl<'a> Statement<'a> {
                 t.append(&0u64);
                 integers(t, v);
             }
-            Target::Top(cfg, candidates) => {
-                t.append(&[
-                    1,
-                    cfg.positions.start as u64,
-                    cfg.positions.end as u64,
-                    cfg.k as u64,
-                    cfg.rows_per_block as u64,
-                    cfg.vocab_per_block as u64,
-                ]);
-                for c in candidates.iter().flatten() {
-                    t.append(&[c.id as u64, c.logit as u64]);
-                }
+            Target::Greedy(cfg, next) => {
+                t.append(&[1, cfg.positions.start as u64, cfg.positions.end as u64]);
+                present(t, next, |t, id| t.append(&(id as u64)));
             }
         }
         t.append_bytes(widths);
@@ -283,7 +274,9 @@ impl<'a> Model<'a> {
         self.decoder
     }
     fn require_decoder(&self) -> Result<()> {
-        self.decoder.then_some(()).ok_or("Top-K requires decoder")
+        self.decoder
+            .then_some(())
+            .ok_or("greedy output requires decoder")
     }
     pub fn cls<'b>(&self, output: &'b [i32]) -> Result<&'b [i32]> {
         if self.decoder || output.len() != self.shape.cells() {
@@ -453,8 +446,8 @@ impl<'a> Model<'a> {
             map,
         })
     }
-    pub(crate) fn top<'b>(&'b self, c: &'b TopKConfig) -> Result<Top<'b>> {
-        Top::new(c, self.shape, self.embedding.tokens, self.bits)
+    pub(crate) fn greedy<'b>(&'b self, c: &'b GreedyConfig) -> Result<Greedy<'b>> {
+        Greedy::new(c, self.shape, self.embedding.tokens)
     }
     pub fn prove_to(
         &self,
@@ -463,7 +456,7 @@ impl<'a> Model<'a> {
         file: impl Write + Seek + Send,
     ) -> Result<Vec<i32>> {
         if self.decoder {
-            return Err("decoder requires Top-K");
+            return Err("decoder requires greedy output");
         }
         let mut run = self.forward(ids, segments, true)?;
         let last = run.layers.len() - 1;
@@ -472,21 +465,20 @@ impl<'a> Model<'a> {
         self.write(stmt, &mut run, &[], Archive::new(file)?)?;
         Ok(output)
     }
-    pub fn prove_top_k_to(
+    pub fn prove_greedy_to(
         &self,
         ids: &[usize],
-        cfg: &TopKConfig,
+        cfg: &GreedyConfig,
         file: impl Write + Seek + Send,
-    ) -> Result<Vec<Vec<Candidate>>> {
+    ) -> Result<Option<usize>> {
         self.require_decoder()?;
         let file = Archive::new(file)?;
-        let top = self.top(cfg)?;
+        let head = self.greedy(cfg)?;
         let mut run = self.forward(ids, None, true)?;
-        let (result, raw) = top.select(run.norm.values().unwrap())?;
-        let bounds = top.record(&mut run.advice, &result, Some(&raw))?;
-        drop(raw);
-        self.write(Statement::top(ids, cfg, &result), &mut run, &bounds, file)?;
-        Ok(result)
+        let output = head.next(run.norm.values().unwrap());
+        let bounds = head.record(&mut run.advice, ids, output, run.norm.values())?;
+        self.write(Statement::greedy(ids, cfg, output), &mut run, &bounds, file)?;
+        Ok(output)
     }
     pub fn verify_from(
         &self,
@@ -498,15 +490,15 @@ impl<'a> Model<'a> {
         self.cls(output)?;
         self.verify(Statement::hidden(ids, segments, output), file)
     }
-    pub fn verify_top_k_from(
+    pub fn verify_greedy_from(
         &self,
         ids: &[usize],
-        cfg: &TopKConfig,
-        output: &[Vec<Candidate>],
+        cfg: &GreedyConfig,
+        next: Option<usize>,
         file: impl Read + Seek,
     ) -> Result<()> {
         self.require_decoder()?;
-        self.verify(Statement::top(ids, cfg, output), file)
+        self.verify(Statement::greedy(ids, cfg, next), file)
     }
 }
 
@@ -525,12 +517,12 @@ impl<'a> Reverse<'a> {
     pub(crate) fn new(
         m: &'a Model<'a>,
         run: &'a Run,
-        target: Target<'_>,
-        bounds: &[TopBounds],
+        stmt: &Statement<'_>,
+        bounds: &[Margins],
         io: &mut Channel<'_, '_>,
     ) -> Result<Self> {
         let mut requests = Vec::new();
-        let claims = match target {
+        let claims = match stmt.target {
             Target::Hidden(x) => {
                 let point = io.draw(m.shape.vars())?;
                 vec![Evaluation {
@@ -538,10 +530,14 @@ impl<'a> Reverse<'a> {
                     point,
                 }]
             }
-            Target::Top(cfg, top) => {
-                m.top(cfg)?
-                    .reverse(io, &mut requests, bounds, top, run.norm.values())?
-            }
+            Target::Greedy(cfg, next) => m.greedy(cfg)?.reverse(
+                io,
+                &mut requests,
+                bounds,
+                stmt.ids,
+                next,
+                run.norm.values(),
+            )?,
         };
         let last = run.output(run.layers.len() - 1, m.decoder)?;
         let mut walk = Self {
@@ -720,7 +716,7 @@ impl Model<'_> {
         &self,
         stmt: Statement<'_>,
         run: &mut Run,
-        bounds: &[TopBounds],
+        bounds: &[Margins],
         mut file: Archive<impl Write + Seek + Send>,
     ) -> Result<()> {
         let tag = protocol_tag(TRANSFORMER);
@@ -760,7 +756,7 @@ impl Model<'_> {
         let mut m = Messages::default();
         let mut io = Channel::Send(&mut t, &mut m, advice);
         let _span = tracing::info_span!("atlas reduce").entered();
-        let mut reverse = Reverse::new(self, run, stmt.target, bounds, &mut io)?;
+        let mut reverse = Reverse::new(self, run, &stmt, bounds, &mut io)?;
         let mut roots_after = Vec::with_capacity(plan.windows.len());
         let mut append = |io: &mut Channel<'_, '_>, (proof, root)| {
             if let Channel::Send(_, m, _) = io {
@@ -841,7 +837,10 @@ impl Model<'_> {
     pub(crate) fn verify(&self, stmt: Statement<'_>, file: impl Read + Seek) -> Result<()> {
         let mut run = self.forward(stmt.ids, stmt.segments, false)?;
         let bounds = match stmt.target {
-            Target::Top(cfg, out) => self.top(cfg)?.record(&mut run.advice, out, None)?,
+            Target::Greedy(cfg, next) => {
+                self.greedy(cfg)?
+                    .record(&mut run.advice, stmt.ids, next, None)?
+            }
             _ => Vec::new(),
         };
         let (header, mut proofs) = footer(file, &mut run.advice)?;
@@ -857,7 +856,7 @@ impl Model<'_> {
         }
         let messages = &header.messages;
         let mut io = Channel::Check(&mut t, messages.0.cursor(&messages.1, &messages.2));
-        let mut reverse = Reverse::new(self, &run, stmt.target, &bounds, &mut io)?;
+        let mut reverse = Reverse::new(self, &run, &stmt, &bounds, &mut io)?;
         let mut after = Vec::with_capacity(plan.windows.len());
         let lookup = protocol_tag(LOOKUP);
         let pcs = protocol_tag(OPENING);

@@ -89,23 +89,42 @@ cargo run --release --manifest-path model-specific-proving/Cargo.toml \
 
 For a decoder, specify the prediction positions with `--check-range R:E`.
 Positions are zero-based, R is included, and E is excluded. Require
-0 ≤ R < E ≤ N, where N is the input length. The CLI returns a Top-8 list
-for each selected position t, predicting the token after t.
+0 ≤ R < E ≤ N, where N is the input length. At each selected position t,
+the proof checks that the following token is the greedy choice. Equal scores
+choose the smallest token ID.
 
 For P prompt tokens followed by R stored completion tokens, use the range
 P-1:P+R-1. For example, 10 prompt tokens and 5 completion tokens use
-`--check-range 9:14`. To prove the next-token candidates after a prompt of
-N tokens, use N-1:N; a 10-token prompt uses `--check-range 9:10`.
+`--check-range 9:14`. The completion must follow the integer model's greedy
+choices, or proving fails. The CLI prints JSON `null` when all checked tokens
+come from the supplied sequence.
 
-The caller must check each completion token against its predicted candidates
-using the intended selection rule. The CLI verifies candidate IDs, logits, and
-ranking; it does not enforce greedy selection or a sampling rule for the supplied
-completion. For an encoder, omit `--check-range`; the CLI returns the output tensor.
-`Model::prove_top_k_to` and `Model::prove_to` write their proofs to an empty,
-seekable file. Use `Model::verify_top_k_from` or `Model::verify_from` with the
-same inputs and the public output. The prover stores large layer traces and
-packed witness columns in temporary files. Both sides handle the BitZ proofs
-one group at a time. Provision disk space for the temporary data and the proof.
+To prove the next token after a prompt of N tokens, use N-1:N; a 10-token
+prompt uses `--check-range 9:10`. The prover selects that next token and the
+CLI prints its ID. A range ending at N can check a stored completion and
+the next token together.
+
+The score is the exact integer dot product of the final normalized state and
+the output weight row, before rescaling. The public input binds the stored
+reply tokens; the transcript binds the checked range and the next token,
+when present. A nonnegative margin against every vocabulary entry proves
+the greedy choice and the tie rule.
+
+Vocabulary comparisons are recorded in tiles of at most 32 positions by
+16,384 entries. Each tile has one packed margin column. Full logits are
+computed per tile and discarded after packing. A single Sumcheck batches
+the margin evaluations at a shared row/vocabulary point and returns one
+evaluation claim on the final normalized hidden state. That claim continues
+through the model's existing Sumcheck chain.
+
+For an encoder, omit `--check-range`; the CLI returns the output tensor.
+`Model::prove_greedy_to` and `Model::prove_to` write proofs to an empty,
+seekable file. Use `Model::verify_greedy_from` or `Model::verify_from` with the
+same inputs, checked range, and public output. Decoder output is an optional
+next-token ID; completion tokens are already in the public input. The prover
+stores large layer traces and packed witness columns in temporary files.
+Both sides handle the BitZ proofs one group at a time. Provision disk space
+for the temporary data and the proof.
 
 ## Source layout
 
@@ -115,7 +134,7 @@ one group at a time. Provision disk space for the temporary data and the proof.
   checkpoint weight names. Checkpoint loading and model construction also live
   in `models/mod.rs`.
 - `ops/` holds each operation's execution and proof together, including
-  Attention, MLP, normalization, Softmax, Top-K, and Metal projection.
+  Attention, MLP, normalization, Softmax, greedy output, and Metal projection.
 - `protocols/` holds Sumcheck, lookup, witness storage, BitZ commitments and
   openings, transcripts, and proof archives.
 - `protocols/field.rs` and `protocols/polynomial.rs` hold finite-field

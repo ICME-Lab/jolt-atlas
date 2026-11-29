@@ -1,9 +1,9 @@
 use crate::*;
 
-pub(crate) const MAGIC: [u8; 8] = *b"ATLASBW2";
+pub(crate) const MAGIC: [u8; 8] = *b"ATLASBG1";
 pub(crate) const WIRE: &str = "invalid proof record";
 pub(crate) const FILE_IO: &str = "proof file operation failed";
-pub(crate) const TRANSFORMER: &[u8] = b"atlas/window-bitz/v2";
+pub(crate) const TRANSFORMER: &[u8] = b"atlas/window-bitz/greedy/v1";
 pub(crate) const LOOKUP: &[u8] = b"atlas/lookup-window/v1";
 pub(crate) const OPENING: &[u8] = b"atlas/bitz-window/v1";
 

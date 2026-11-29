@@ -54,7 +54,7 @@ impl EarlyCommit {
         }
         advice.seal()?;
         let first = ((end - 1) / WINDOW) * WINDOW;
-        // The first window is committed after the final normalization and Top-K.
+        // The first window is committed after the final normalization and greedy margins.
         if first != 0 {
             let view = Advice {
                 maps: advice.maps.clone(),

@@ -329,3 +329,77 @@ fn footer_reads_metadata_once() {
     advice.layers = vec![0, 0];
     assert!(footer(Once { file, seen }, &mut advice).is_ok());
 }
+
+#[test]
+fn greedy_batch_matches_direct_integer_comparisons() {
+    let shape = Shape::new(35, 3).unwrap();
+    let weights = [4, -2, 3, 4, -2, 3, -1, 5, 2, 7, 1, -4, 0, 0, 0];
+    let values = [3, -1, 2, -2, 5, 1, 4, 3, -7, 1, 1, 1, -4, 2, 3].repeat(7);
+    let cfg = GreedyConfig { positions: 3..35 };
+    let head = Greedy::new(&cfg, shape, &weights).unwrap();
+    let winners: Vec<_> = values
+        .chunks_exact(3)
+        .map(|row| {
+            let scores: Vec<i128> = weights
+                .chunks_exact(3)
+                .map(|w| {
+                    row.iter()
+                        .zip(w)
+                        .map(|(&a, &b)| i128::from(a) * i128::from(b))
+                        .sum()
+                })
+                .collect();
+            (0..scores.len())
+                .max_by_key(|&i| (scores[i], std::cmp::Reverse(i)))
+                .unwrap()
+        })
+        .collect();
+    let mut ids = vec![0];
+    ids.extend_from_slice(&winners[..34]);
+    let next = Some(winners[34]);
+    let mut advice = Advice::new(true).unwrap();
+    let margins = head.record(&mut advice, &ids, next, Some(&values)).unwrap();
+    advice.cut();
+    advice.seal().unwrap();
+    let tag = protocol_tag(b"greedy batch regression");
+    let mut prover = prover_transcript::<Keccak>(&tag, b"");
+    let mut messages = Messages::default();
+    let mut io = Channel::Send(&mut prover, &mut messages, &advice);
+    let mut requests = Vec::new();
+    let claims = head
+        .reverse(&mut io, &mut requests, &margins, &ids, next, Some(&values))
+        .unwrap();
+    assert_eq!(claims.len(), 1);
+    assert_eq!(claims[0].value, shape.eval(&values, &claims[0].point));
+    assert!(head
+        .record(
+            &mut Advice::new(true).unwrap(),
+            &ids,
+            Some((winners[34] + 1) % 5),
+            Some(&values)
+        )
+        .is_err());
+    let mut forged_reader = verifier_transcript::<Keccak>(&tag, b"", prover.narg_string());
+    let mut forged = Channel::Check(
+        &mut forged_reader,
+        messages.0.cursor(&messages.1, &messages.2),
+    );
+    assert!(head
+        .reverse(
+            &mut forged,
+            &mut Vec::new(),
+            &margins,
+            &ids,
+            Some((winners[34] + 1) % 5),
+            None
+        )
+        .is_err());
+    let mut verifier = verifier_transcript::<Keccak>(&tag, b"", prover.narg_string());
+    let mut io = Channel::Check(&mut verifier, messages.0.cursor(&messages.1, &messages.2));
+    let checked = head
+        .reverse(&mut io, &mut Vec::new(), &margins, &ids, next, None)
+        .unwrap();
+    assert_eq!(checked[0].point, claims[0].point);
+    assert_eq!(checked[0].value, claims[0].value);
+    io.used().unwrap();
+}

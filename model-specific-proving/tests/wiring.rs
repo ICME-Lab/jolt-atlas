@@ -1,6 +1,6 @@
 #![cfg(feature = "safetensors-weights")]
 
-use model_specific_proving::{models::ModelWeights, ops::TopKConfig};
+use model_specific_proving::{models::ModelWeights, ops::GreedyConfig};
 use std::{io::Cursor, path::PathBuf};
 
 fn model(name: &str) -> PathBuf {
@@ -14,17 +14,11 @@ fn proves_qwen3_with_head_normalization() {
     let weights = ModelWeights::from_safetensors(&model("qwen3-tiny"), 14).unwrap();
     let tokens = [17, 42, 23, 61];
     let decoder = weights.model(tokens.len()).unwrap();
-    let cfg = TopKConfig {
-        positions: 0..4,
-        k: 4,
-        rows_per_block: 4,
-        vocab_per_block: 256,
-    };
+    let cfg = GreedyConfig { positions: 3..4 };
     let mut proof = Cursor::new(Vec::new());
-    let output = decoder.prove_top_k_to(&tokens, &cfg, &mut proof).unwrap();
-    assert_eq!(output.len(), tokens.len());
+    let next = decoder.prove_greedy_to(&tokens, &cfg, &mut proof).unwrap();
     decoder
-        .verify_top_k_from(&tokens, &cfg, &output, proof)
+        .verify_greedy_from(&tokens, &cfg, next, proof)
         .unwrap();
 }
 

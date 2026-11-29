@@ -1,29 +1,48 @@
 #![cfg(feature = "safetensors-weights")]
 
-use std::{path::Path, process::Command};
+use model_specific_proving::{models::ModelWeights, ops::GreedyConfig};
+use std::{io::Cursor, path::Path, process::Command};
 
 #[test]
 fn checked_range_selects_prediction_positions() {
     let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../models/qwen3-tiny");
+    let weights = ModelWeights::from_safetensors(&model, 14).unwrap();
+    let mut tokens = vec![17];
+    for _ in 0..3 {
+        let n = tokens.len();
+        let m = weights.model(n).unwrap();
+        let next = m
+            .prove_greedy_to(
+                &tokens,
+                &GreedyConfig {
+                    positions: n - 1..n,
+                },
+                Cursor::new(Vec::new()),
+            )
+            .unwrap()
+            .unwrap();
+        tokens.push(next);
+    }
     let run = |range: Option<&str>| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_prove-model"));
         command.arg(&model).arg("14");
         if let Some(range) = range {
             command.args(["--check-range", range]);
         }
-        command.args(["17", "42", "23", "61"]).output().unwrap()
+        command
+            .args(tokens.iter().map(usize::to_string))
+            .output()
+            .unwrap()
     };
-    for (range, positions) in [("0:3", 3), ("2:3", 1), ("3:4", 1), ("0:4", 4)] {
+    for (range, has_next) in [("0:3", false), ("2:3", false), ("3:4", true), ("0:4", true)] {
         let result = run(Some(range));
         assert!(
             result.status.success(),
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
-        let candidates: Vec<Vec<serde_json::Value>> =
-            serde_json::from_slice(&result.stdout).unwrap();
-        assert_eq!(candidates.len(), positions);
-        assert!(candidates.iter().all(|row| row.len() == 8));
+        let next: Option<usize> = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(next.is_some(), has_next);
     }
     for range in [
         None,

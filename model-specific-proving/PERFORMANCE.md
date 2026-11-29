@@ -1941,3 +1941,11 @@ CLIの指定をFlashProveと同じ0始まり・終端を含まない位置範囲
 公開コミット9e2bdd8ff5bf9c62f18263d7dac189b0400b260cの `prover/head/forward.cuh`、`rows.cuh`、`verifier/src/vf_output_head_check.inc` を読んだ。HeadForward::forwardは語彙のスライスを3回走査して、最大値、cost、marginを作る。各走査でlogitを再計算し、R×Vの生logit全体を保持しない。k_head_chosenは検査対象トークンを入力のtok[t+1]から直接取り、末尾位置だけ次トークンyを使う。Atlasの現在のTop-8候補リストの証明とは出力条件が異なる。
 
 HeadForward::forwardのGEMM、kernel grid、セル配列は固定Tに対応する。k_head_marginsは全T位置の配列を埋め、範囲外のmargin digitとlookup keyをゼロにする。検証器はphiC[t]を対象外でゼロにし、選択範囲をSumcheckの公開係数へ反映する。固定Tで検査範囲を広げても証明の寸法は同じだが、全T位置分の配列費用をもとから負担する。Atlasは対象位置を最大4位置ずつ処理し、比較の証人を対象位置数に応じて追加するため、FlashProveの追加費用の小ささは範囲指定の変更だけでは得られない。 [prover](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/head/forward.cuh#L665-L721) · [行方向の係数](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/head/rows.cuh) · [verifier](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/verifier/src/vf_output_head_check.inc#L175-L188)
+
+## FlashProveを参考にしたgreedy出力の証明
+
+Top-8候補の証明を置き換え、検査範囲の各位置tで実際の次トークンtokens[t+1]を直接検査する。末尾位置では公開のnext tokenを使う。比較スコアは最終正規化出力と出力重みの丸め前の整数積和であり、同点は最小IDを選ぶ。旧Top-Kは丸め後のlogit順位だったため、丸めで同点になる場合の選択条件が変わる。生成列はこの整数greedy規則に一致する必要がある。
+
+各語彙vに対しD[t,v]=<h[t],W[selected[t]]−W[v]>−[v<selected[t]]を非負のBitZ証人として記録する。最大32位置×16,384語彙の区画で積和を計算して破棄し、全位置×全語彙のi128配列は作らない。区画の比較値は共通の行・語彙評価点でまとめる。公開重みを語彙方向に折り畳み、全対象位置のDの評価と同点補正の和を一つの次数3のSumcheckでhの評価へ帰着する。中間隠れ状態への新規コミットは追加しない。
+
+既存のSumcheck chainとBitZを用いた実装で、FlashProveのCUDA・PCS・clipped-gap方針の移植ではない。比較証人は検査位置に応じて作り、FlashProveの固定T全体の配列は採用していない。各区画の一時配列は最大8 MiBだが、圧縮済み比較証人の総保存量は対象位置数×語彙数に依存する。証明形式とトランスクリプト識別子を更新した。旧Top-K証明は再生成が必要。性能は未計測で、過去の最後4位置Top-8の約5分という値を新方式の実測として扱わない。

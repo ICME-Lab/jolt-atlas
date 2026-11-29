@@ -4,7 +4,7 @@
 //! protocol messages may live on the host; witness arrays stay in Metal buffers.
 //! These kernels are not, by themselves, a complete Akita PCS implementation.
 
-use std::{fmt, ops::Range, rc::Rc};
+use std::{cell::Cell, fmt, ops::Range, rc::Rc, time::Instant};
 
 use bytemuck::{NoUninit, Pod, Zeroable};
 use jolt_field::{One, Ring, Zero};
@@ -163,6 +163,17 @@ pub struct Gpu {
     device: Device,
     library: ShaderLibrary,
     identity: Rc<Identity>,
+    metrics: Cell<GpuMetrics>,
+}
+/// Actual command-buffer timestamps and host synchronization. Source preparation
+/// is included only in the caller's wall clock, not in GPU execution time.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GpuMetrics {
+    pub submissions: u64,
+    pub dispatches: u64,
+    pub gpu_seconds: f64,
+    pub submit_wait_seconds: f64,
+    pub host_inspected_bytes: u64,
 }
 impl Gpu {
     pub fn new() -> Result<Self> {
@@ -180,10 +191,33 @@ impl Gpu {
             device,
             library,
             identity: Rc::new(Identity),
+            metrics: Cell::new(GpuMetrics::default()),
         })
     }
     pub fn name(&self) -> &str {
         self.device.name()
+    }
+    pub fn metrics(&self) -> GpuMetrics {
+        self.metrics.get()
+    }
+    pub fn reset_metrics(&self) {
+        self.metrics.set(GpuMetrics::default());
+    }
+    fn inspected(&self, bytes: usize) {
+        let mut m = self.metrics.get();
+        m.host_inspected_bytes += bytes as u64;
+        self.metrics.set(m);
+    }
+    fn submit(&self, batch: Batch<'_>, dispatches: usize) -> Result<()> {
+        let start = Instant::now();
+        let gpu_time = batch.commit_and_wait()?;
+        let mut m = self.metrics.get();
+        m.submissions += 1;
+        m.dispatches += dispatches as u64;
+        m.gpu_seconds += gpu_time.as_secs_f64();
+        m.submit_wait_seconds += start.elapsed().as_secs_f64();
+        self.metrics.set(m);
+        Ok(())
     }
 
     fn same(&self, column: &Column) -> Result<()> {
@@ -236,7 +270,7 @@ impl Gpu {
                 Grid::linear(threads, group),
             )?;
         }
-        batch.commit_and_wait()?;
+        self.submit(batch, 1)?;
         Ok(())
     }
     pub fn fields(&self, values: &[F]) -> Result<Column> {
@@ -336,7 +370,9 @@ impl Gpu {
             components * THREADS,
             THREADS,
         )?;
-        Ok(output.read()?.to_vec())
+        let values = output.read()?.to_vec();
+        self.inspected(values.len() * 16);
+        Ok(values)
     }
     fn fold_column(&self, column: &Column, point: &[F]) -> Result<Column> {
         self.same(column)?;
@@ -366,6 +402,107 @@ impl Gpu {
         )?;
         self.column(output, 0, len, point.len())
     }
+    // Reference: FlashProve 9e2bdd8, prover/hiding/token_sumcheck.cuh:173-209.
+    // Keep pending folds and the next sums in one submission. Akita retains its
+    // CPU transcript; Metal uses command-buffer barriers instead of CUDA's
+    // resident-grid synchronization. No future challenge is predicted.
+    fn fused_round(
+        &self,
+        columns: &[Column],
+        terms: &DeviceBuffer<Term>,
+        point: &[F],
+        degree: usize,
+        domain: usize,
+        equality: Option<usize>,
+    ) -> Result<(Vec<Column>, Vec<F>)> {
+        let round = point.len();
+        let jobs: Vec<u32> = columns
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| {
+                let extra = round - c.meta.base_round as usize;
+                let compact = matches!(c.meta.kind, 1 | 2 | 4);
+                (c.meta.kind != 3 && extra != 0 && (!compact || extra >= 4)).then_some(i as u32)
+            })
+            .collect();
+        let storage_len = jobs
+            .len()
+            .checked_mul(domain)
+            .and_then(|x| x.checked_mul(4))
+            .filter(|&n| n <= u32::MAX as usize)
+            .ok_or(Error::Shape("folded workspace overflow"))?;
+        let storage = if jobs.is_empty() {
+            None
+        } else {
+            Some(Rc::new(DeviceBuffer::<u32>::zeroed(
+                &self.device,
+                storage_len,
+            )?))
+        };
+        let mut folded = columns.to_vec();
+        for (j, &i) in jobs.iter().enumerate() {
+            folded[i as usize] = Column {
+                words: storage.as_ref().unwrap().clone(),
+                device: self.identity.clone(),
+                meta: Meta {
+                    kind: 0,
+                    len: domain as u32,
+                    base_round: round as u32,
+                    reserved: (j * domain) as u32,
+                },
+            };
+        }
+        let before = self.metadata(columns)?;
+        let challenges = self.point(point)?;
+        let mask = jobs.iter().fold(0u32, |mask, &i| mask | (1 << i));
+        let dummy = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
+        let destination = storage.as_deref().unwrap_or(&dummy);
+        let len = domain / 2;
+        let blocks = len.div_ceil(THREADS);
+        let partials = DeviceBuffer::<F>::zeroed(&self.device, blocks * (degree + 1))?;
+        let mut output = DeviceBuffer::<F>::zeroed(&self.device, degree + 1)?;
+        let params = Params {
+            len: len as u32,
+            round: round as u32,
+            columns: columns.len() as u32,
+            terms: terms.len() as u32,
+            degree: degree as u32,
+            extra: [equality.map_or(0, |i| i as u32 + 1), mask, 0],
+        };
+        let reduction = [blocks as u32, (degree + 1) as u32];
+        let mut batch = Batch::new(&self.device)?;
+        // The same thread computes bound pairs, writes the next state and
+        // accumulates its round polynomial; no second pass reads folded data.
+        unsafe {
+            let mut args = self.input_bindings(columns);
+            args.extend([
+                Binding::buffer(&before),
+                Binding::buffer(terms),
+                Binding::buffer(&challenges),
+                Binding::buffer(&partials),
+                Binding::value(&params),
+                Binding::buffer(destination),
+            ]);
+            batch.dispatch_unchecked(
+                self.library.pipeline("round_sum")?,
+                &args,
+                Grid::linear(blocks * THREADS, THREADS),
+            )?;
+            batch.dispatch_unchecked(
+                self.library.pipeline("reduce")?,
+                &[
+                    Binding::buffer(&partials),
+                    Binding::buffer(&output),
+                    Binding::value(&reduction),
+                ],
+                Grid::linear((degree + 1) * THREADS, THREADS),
+            )?;
+        }
+        self.submit(batch, 2)?;
+        let q = output.read()?.to_vec();
+        self.inspected(q.len() * 16);
+        Ok((folded, q))
+    }
     /// Reads only one final evaluation per column. This is not a PCS opening.
     pub fn evaluations(&self, columns: &[Column], point: &[F]) -> Result<Vec<F>> {
         if columns.is_empty() || columns.len() > COLUMNS {
@@ -392,7 +529,9 @@ impl Gpu {
             Binding::value(&p),
         ]);
         self.dispatch("end_values", &bindings, columns.len(), THREADS)?;
-        Ok(output.read()?.to_vec())
+        let values = output.read()?.to_vec();
+        self.inspected(values.len() * 16);
+        Ok(values)
     }
 
     /// Balanced base-2^bits digits, value-major. Fails if the requested depth loses a carry.
@@ -420,6 +559,7 @@ impl Gpu {
             len.div_ceil(4),
             THREADS,
         )?;
+        self.inspected(4);
         if failure.read()?[0] != 0 {
             return Err(Error::Arithmetic("balanced decomposition exceeds depth"));
         }
@@ -490,7 +630,9 @@ impl Gpu {
             values.len(),
             THREADS,
         )?;
-        Ok(output.read()?.to_vec())
+        let values = output.read()?.to_vec();
+        self.inspected(values.len() * 16);
+        Ok(values)
     }
 
     /// Exact integer L2 norm of centered field representatives. Rejects a norm
@@ -531,11 +673,13 @@ impl Gpu {
                 Grid::linear(THREADS, THREADS),
             )?;
         }
-        batch.commit_and_wait()?;
+        self.submit(batch, 2)?;
+        self.inspected(4);
         if failure.read()?[0] != 0 {
             return Err(Error::Arithmetic("integer response norm exceeds u128"));
         }
         let [lo, hi] = output.read()?[0];
+        self.inspected(16);
         Ok(u128::from(lo) | u128::from(hi) << 64)
     }
 
@@ -595,7 +739,7 @@ impl Gpu {
                 )?;
             }
         }
-        batch.commit_and_wait()?;
+        self.submit(batch, parts.len())?;
         self.column(output, 1, len, 0)
     }
 }
@@ -681,6 +825,13 @@ impl<'a> Sumcheck<'a> {
                 "Gram folding requires a fresh quadratic block",
             ));
         }
+        if !self.point.is_empty() {
+            for c in &mut self.columns {
+                if c.meta.kind != 3 && c.meta.base_round as usize != self.point.len() {
+                    *c = self.gpu.fold_column(c, &self.point)?;
+                }
+            }
+        }
         let width = 1usize << variables;
         let high_len = self.original_len >> (self.point.len() + variables);
         let blocks = high_len.div_ceil(THREADS);
@@ -708,7 +859,7 @@ impl<'a> Sumcheck<'a> {
         self.gram = Some((self.gpu.reduce(&partials, blocks, width * width)?, width));
         Ok(())
     }
-    fn bind(&mut self, challenge: F) -> Result<()> {
+    pub fn bind_challenge(&mut self, challenge: F) -> Result<()> {
         if !self.pending {
             return Err(Error::Shape("no pending Sumcheck round"));
         }
@@ -728,16 +879,6 @@ impl<'a> Sumcheck<'a> {
                     }
                 }
                 self.gram = Some((folded, next));
-            }
-        }
-        let finished = self.point.len() == self.num_rounds_value();
-        if self.gram.is_none() {
-            for c in &mut self.columns {
-                let extra = self.point.len() - c.meta.base_round as usize;
-                let compact = matches!(c.meta.kind, 1 | 2 | 4);
-                if c.meta.kind != 3 && (!compact || extra >= 4 || finished) {
-                    *c = self.gpu.fold_column(c, &self.point)?;
-                }
             }
         }
         self.pending = false;
@@ -770,7 +911,7 @@ impl ProveRounds<F, Error> for Sumcheck<'_> {
         previous_claim: F,
     ) -> Result<UnivariatePoly<F>> {
         if let Some(r) = bind {
-            self.bind(r)?;
+            self.bind_challenge(r)?;
         }
         if self.pending || round != self.point.len() || round >= self.num_rounds_value() {
             return Err(Error::Shape("out-of-order Sumcheck round"));
@@ -787,30 +928,16 @@ impl ProveRounds<F, Error> for Sumcheck<'_> {
             }
             q
         } else {
-            let len = self.original_len >> (round + 1);
-            let blocks = len.div_ceil(THREADS);
-            let partials = DeviceBuffer::<F>::zeroed(&self.gpu.device, blocks * (self.degree + 1))?;
-            let meta = self.gpu.metadata(&self.columns)?;
-            let point = self.gpu.point(&self.point)?;
-            let p = Params {
-                len: len as u32,
-                round: round as u32,
-                columns: self.columns.len() as u32,
-                terms: self.terms.len() as u32,
-                degree: self.degree as u32,
-                extra: [0; 3],
-            };
-            let mut bindings = self.gpu.input_bindings(&self.columns);
-            bindings.extend([
-                Binding::buffer(&meta),
-                Binding::buffer(&self.term_buffer),
-                Binding::buffer(&point),
-                Binding::buffer(&partials),
-                Binding::value(&p),
-            ]);
-            self.gpu
-                .dispatch("round_sum", &bindings, blocks * THREADS, THREADS)?;
-            self.gpu.reduce(&partials, blocks, self.degree + 1)?
+            let (columns, q) = self.gpu.fused_round(
+                &self.columns,
+                &self.term_buffer,
+                &self.point,
+                self.degree,
+                self.original_len >> round,
+                None,
+            )?;
+            self.columns = columns;
+            q
         };
         let sum = coefficients.iter().copied().sum::<F>() + coefficients[0];
         if sum != previous_claim {
@@ -820,11 +947,101 @@ impl ProveRounds<F, Error> for Sumcheck<'_> {
         Ok(UnivariatePoly::new(coefficients))
     }
     fn finish_rounds(&mut self, bind: F) -> Result<()> {
-        self.bind(bind)?;
+        self.bind_challenge(bind)?;
         if self.point.len() != self.num_rounds_value() {
             return Err(Error::Shape("Sumcheck finished early"));
         }
         Ok(())
+    }
+}
+
+/// Normalized eq(tau,x) * P(x), used by Akita's range checks. Only the inner
+/// polynomial is transmitted. Following FlashProve token_sumcheck.cuh:35-49,
+/// already-bound and current equality factors are omitted, never divided out.
+pub struct EqSumcheck<'a> {
+    kernel: Sumcheck<'a>,
+    tau: Vec<F>,
+    equality: usize,
+}
+impl<'a> EqSumcheck<'a> {
+    pub fn new(mut kernel: Sumcheck<'a>, tau: &[F]) -> Result<Self> {
+        if !kernel.point.is_empty()
+            || kernel.pending
+            || kernel.gram.is_some()
+            || tau.len() != kernel.num_rounds_value()
+            || kernel.columns.len() == COLUMNS
+            || kernel.degree == 5
+        {
+            return Err(Error::Shape("invalid normalized equality Sumcheck"));
+        }
+        let equality = kernel.columns.len();
+        kernel.columns.push(kernel.gpu.equality(tau)?);
+        for term in &mut kernel.terms {
+            term.factors[term.degree as usize] = equality as u32;
+            term.degree += 1;
+        }
+        kernel.term_buffer = DeviceBuffer::from_slice(&kernel.gpu.device, &kernel.terms)?;
+        Ok(Self {
+            kernel,
+            tau: tau.to_vec(),
+            equality,
+        })
+    }
+    pub fn num_rounds(&self) -> usize {
+        self.tau.len()
+    }
+    pub fn degree(&self) -> usize {
+        self.kernel.degree
+    }
+    pub fn current_tau(&self) -> F {
+        self.tau
+            .get(self.kernel.point.len())
+            .copied()
+            .unwrap_or(F::zero())
+    }
+    pub fn round_polynomial(
+        &mut self,
+        round: usize,
+        claim: F,
+    ) -> Result<jolt_poly::OmittedConstantPoly<F>> {
+        let k = &mut self.kernel;
+        if k.pending || round != k.point.len() || round >= self.tau.len() {
+            return Err(Error::Shape("out-of-order normalized round"));
+        }
+        let (columns, q) = k.gpu.fused_round(
+            &k.columns,
+            &k.term_buffer,
+            &k.point,
+            k.degree,
+            k.original_len >> round,
+            Some(self.equality),
+        )?;
+        if q[0] + self.tau[round] * q[1..].iter().copied().sum::<F>() != claim {
+            return Err(Error::Arithmetic("normalized input claim does not hold"));
+        }
+        k.columns = columns;
+        k.pending = true;
+        Ok(jolt_poly::OmittedConstantPoly::from_q_coefficients(q))
+    }
+    pub fn bind_challenge(&mut self, round: usize, challenge: F) -> Result<()> {
+        if round != self.kernel.point.len() {
+            return Err(Error::Shape("out-of-order normalized challenge"));
+        }
+        self.kernel.bind_challenge(challenge)
+    }
+    pub fn finish(&self) -> Result<()> {
+        if self.kernel.pending || self.kernel.point.len() != self.tau.len() {
+            return Err(Error::Shape("normalized Sumcheck not finished"));
+        }
+        Ok(())
+    }
+    pub fn terminal_expression(&self) -> Result<F> {
+        let mut values = self.kernel.terminal_values()?;
+        values[self.equality] = F::one();
+        self.kernel
+            .terms
+            .iter()
+            .try_fold(F::zero(), |sum, t| Ok(sum + t.evaluate(&values)?))
     }
 }
 
@@ -1022,7 +1239,7 @@ impl Gpu {
                 Grid::linear(key.rows * n, THREADS),
             )?;
         }
-        batch.commit_and_wait()?;
+        self.submit(batch, 4)?;
         self.column(output, 0, key.rows * n, 0)
     }
     /// Device-side linear combination; can connect residual/fanout evaluations

@@ -398,3 +398,272 @@ fn recursive_digit_regions_are_assembled_without_a_host_readback() {
     ];
     assert!(gpu.assemble_digits(16, &invalid).is_err());
 }
+
+// These channels exercise the unmodified Akita proof-stream driver. They do
+// not claim to supply the PCS schedule's grinding or authenticate end values.
+struct NativeProver(akita_transcript::ProverChannel);
+struct NativeVerifier<'a>(akita_transcript::VerifierChannel<'a>);
+fn site(
+    invocation: u32,
+    round: u32,
+    role: akita_sumcheck::SumcheckRole,
+) -> akita_transcript::ProtocolSiteId {
+    akita_transcript::ProtocolSiteId {
+        family: akita_transcript::SITE_FAMILY_SUMCHECK,
+        invocation,
+        round,
+        detail: role as u32,
+        ..Default::default()
+    }
+}
+impl akita_sumcheck::SumcheckProverChannel<F> for NativeProver {
+    fn state_mut(&mut self) -> &mut akita_transcript::ProverChannel {
+        &mut self.0
+    }
+    fn sumcheck_site(
+        &self,
+        i: u32,
+        r: u32,
+        s: akita_sumcheck::SumcheckRole,
+    ) -> akita_transcript::ProtocolSiteId {
+        site(i, r, s)
+    }
+    fn round_challenge(&mut self, i: u32, r: u32) -> Result<F, akita_error::AkitaError> {
+        akita_transcript::ext_challenge::<F, _>(
+            &mut self.0,
+            site(i, r, akita_sumcheck::SumcheckRole::Challenge),
+        )
+    }
+}
+impl<'a> akita_sumcheck::SumcheckVerifierChannel<'a, F> for NativeVerifier<'a> {
+    fn state_mut(&mut self) -> &mut akita_transcript::VerifierChannel<'a> {
+        &mut self.0
+    }
+    fn sumcheck_site(
+        &self,
+        i: u32,
+        r: u32,
+        s: akita_sumcheck::SumcheckRole,
+    ) -> akita_transcript::ProtocolSiteId {
+        site(i, r, s)
+    }
+    fn round_challenge(&mut self, i: u32, r: u32) -> Result<F, akita_error::AkitaError> {
+        akita_transcript::ext_challenge::<F, _>(
+            &mut self.0,
+            site(i, r, akita_sumcheck::SumcheckRole::Challenge),
+        )
+    }
+}
+#[test]
+fn native_akita_driver_accepts_gpu_rounds_and_rejects_altered_proof() {
+    use akita_gpu_prover::EqSumcheck;
+    let gpu = Gpu::new().unwrap();
+    let digits: Vec<_> = (0..512).map(|i| (i % 16) as i8 - 8).collect();
+    let dense: Vec<_> = digits.iter().map(|&x| F::from_i64(i64::from(x))).collect();
+    let make = || {
+        Sumcheck::new(
+            &gpu,
+            vec![gpu.digits(&digits).unwrap()],
+            vec![Term::new(F::one(), &[0, 0]).unwrap()],
+        )
+        .unwrap()
+    };
+    let claim = dense.iter().map(|&x| x * x).sum();
+    let mut kernel = NativeSumcheck {
+        kernel: make(),
+        claim,
+    };
+    let shape = akita_sumcheck::SumcheckShape::new(9, 2).unwrap();
+    let mut prover = NativeProver(akita_transcript::new_prover_channel(b"gpu-native-standard"));
+    let (point, claim) =
+        akita_sumcheck::prove_sumcheck::<F, F, _, _>(&mut kernel, &mut prover, shape, 3).unwrap();
+    assert_eq!(claim, evaluate(&dense, &point) * evaluate(&dense, &point));
+    let proof = prover.0.narg_string();
+    let mut verifier = NativeVerifier(akita_transcript::new_verifier_channel(
+        b"gpu-native-standard",
+        proof,
+    ));
+    let result = akita_sumcheck::verify_sumcheck_rounds::<F, F, _>(
+        &mut verifier,
+        3,
+        dense.iter().map(|&x| x * x).sum(),
+        shape,
+    )
+    .unwrap();
+    assert_eq!(result.challenges, point);
+    assert_eq!(result.output_claim, claim);
+    verifier.0.check_eof().unwrap();
+    for tau in [
+        (0..9).map(value).collect::<Vec<_>>(),
+        vec![F::zero(); 9],
+        vec![F::one(); 9],
+    ] {
+        let claim = (0..512).map(|i| dense[i] * dense[i] * eq_at(&tau, i)).sum();
+        let mut kernel = NativeEq {
+            kernel: EqSumcheck::new(make(), &tau).unwrap(),
+            claim,
+        };
+        let mut prover = NativeProver(akita_transcript::new_prover_channel(b"gpu-native-eq"));
+        let (point, output) = akita_sumcheck::prove_eq_factored_sumcheck::<F, F, _, _>(
+            &mut kernel,
+            &mut prover,
+            shape,
+            4,
+        )
+        .unwrap();
+        assert_eq!(output, kernel.kernel.terminal_expression().unwrap());
+        let expected = |point: &[F]| Ok(evaluate(&dense, point) * evaluate(&dense, point));
+        let proof = prover.0.narg_string();
+        let mut verifier = NativeVerifier(akita_transcript::new_verifier_channel(
+            b"gpu-native-eq",
+            proof,
+        ));
+        assert_eq!(
+            akita_sumcheck::verify_eq_factored_sumcheck::<F, F, _, _>(
+                &tau,
+                claim,
+                shape,
+                &mut verifier,
+                4,
+                expected
+            )
+            .unwrap(),
+            point
+        );
+        verifier.0.check_eof().unwrap();
+        let mut altered = proof.to_vec();
+        altered[0] ^= 1;
+        let mut verifier = NativeVerifier(akita_transcript::new_verifier_channel(
+            b"gpu-native-eq",
+            &altered,
+        ));
+        assert!(akita_sumcheck::verify_eq_factored_sumcheck::<F, F, _, _>(
+            &tau,
+            claim,
+            shape,
+            &mut verifier,
+            4,
+            expected
+        )
+        .is_err());
+        let mut wrong = NativeEq {
+            kernel: EqSumcheck::new(make(), &tau).unwrap(),
+            claim: claim + F::one(),
+        };
+        let mut prover = NativeProver(akita_transcript::new_prover_channel(b"gpu-native-eq"));
+        assert!(akita_sumcheck::prove_eq_factored_sumcheck::<F, F, _, _>(
+            &mut wrong,
+            &mut prover,
+            shape,
+            4
+        )
+        .is_err());
+    }
+}
+
+#[test]
+fn normalized_quartic_survives_a_zero_bound_equality_factor() {
+    use akita_gpu_prover::EqSumcheck;
+    let gpu = Gpu::new().unwrap();
+    let digits: Vec<_> = (0..512).map(|i| (i % 8) as i8 - 4).collect();
+    let dense: Vec<_> = digits.iter().map(|&x| F::from_i64(i64::from(x))).collect();
+    let mut tau: Vec<_> = (0..9).map(value).collect();
+    tau[0] = F::zero();
+    let terms = vec![
+        Term::new(F::one(), &[0, 0, 0, 0]).unwrap(),
+        Term::new(F::one(), &[0]).unwrap(),
+    ];
+    let polynomial = |x: F| x * x * x * x + x;
+    let mut claim = (0..512)
+        .map(|i| polynomial(dense[i]) * eq_at(&tau, i))
+        .sum();
+    let kernel = Sumcheck::new(&gpu, vec![gpu.digits(&digits).unwrap()], terms).unwrap();
+    let mut kernel = EqSumcheck::new(kernel, &tau).unwrap();
+    let mut point = vec![];
+    for (round, &t) in tau.iter().enumerate() {
+        let q = kernel.round_polynomial(round, claim).unwrap();
+        let r = if round == 0 {
+            F::one()
+        } else {
+            value(round + 23)
+        };
+        // eq(tau[0],r[0]) = 0. Later normalized claims still have meaning.
+        claim = q.evaluate_from_claim(claim, t, r);
+        kernel.bind_challenge(round, r).unwrap();
+        point.push(r);
+    }
+    kernel.finish().unwrap();
+    assert_eq!(claim, polynomial(evaluate(&dense, &point)));
+    assert_eq!(claim, kernel.terminal_expression().unwrap());
+}
+
+// Compatibility exists only in tests; production does not depend on Akita's
+// backend interfaces or concrete prover implementation.
+fn native_error(e: Error) -> akita_error::AkitaError {
+    akita_error::AkitaError::InvalidInput(e.to_string())
+}
+struct NativeSumcheck<'a> {
+    kernel: Sumcheck<'a>,
+    claim: F,
+}
+impl akita_sumcheck::SumcheckKernel<F> for NativeSumcheck<'_> {
+    fn num_rounds(&self) -> usize {
+        self.kernel.num_rounds()
+    }
+    fn degree_bound(&self) -> usize {
+        self.kernel.degree()
+    }
+    fn input_claim(&self) -> F {
+        self.claim
+    }
+    fn round_polynomial(
+        &mut self,
+        r: usize,
+        c: F,
+    ) -> Result<jolt_poly::UnivariatePoly<F>, akita_error::AkitaError> {
+        self.kernel.prove_round(None, r, c).map_err(native_error)
+    }
+    fn bind_challenge(&mut self, r: usize, c: F) -> Result<(), akita_error::AkitaError> {
+        if r != self.kernel.point().len() {
+            return Err(akita_error::AkitaError::InvalidProof);
+        }
+        self.kernel.bind_challenge(c).map_err(native_error)
+    }
+    fn finish(&mut self) -> Result<(), akita_error::AkitaError> {
+        self.kernel
+            .terminal_values()
+            .map(|_| ())
+            .map_err(native_error)
+    }
+}
+struct NativeEq<'a> {
+    kernel: akita_gpu_prover::EqSumcheck<'a>,
+    claim: F,
+}
+impl akita_sumcheck::EqFactoredSumcheckKernel<F> for NativeEq<'_> {
+    fn num_rounds(&self) -> usize {
+        self.kernel.num_rounds()
+    }
+    fn degree_bound(&self) -> usize {
+        self.kernel.degree()
+    }
+    fn input_claim(&self) -> F {
+        self.claim
+    }
+    fn current_tau(&self) -> F {
+        self.kernel.current_tau()
+    }
+    fn round_polynomial(
+        &mut self,
+        r: usize,
+        c: F,
+    ) -> Result<jolt_poly::OmittedConstantPoly<F>, akita_error::AkitaError> {
+        self.kernel.round_polynomial(r, c).map_err(native_error)
+    }
+    fn bind_challenge(&mut self, r: usize, c: F) -> Result<(), akita_error::AkitaError> {
+        self.kernel.bind_challenge(r, c).map_err(native_error)
+    }
+    fn finish(&mut self) -> Result<(), akita_error::AkitaError> {
+        self.kernel.finish().map_err(native_error)
+    }
+}

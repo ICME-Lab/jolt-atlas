@@ -49,3 +49,23 @@ polynomial relation; altered claims must fail. Full completion additionally
 requires an unmodified Akita verifier to accept a complete GPU-generated PCS
 proof, followed by model-level proof/verify. Timing is separate from correctness;
 no speedup is inferred from running a kernel on GPU.
+
+## FlashProve references
+
+Reference revision: `9e2bdd8ff5bf9c62f18263d7dac189b0400b260c`.
+Read the corresponding source before extending each computational component.
+Its hash-based PCS and field parameters are not substituted for Akita's.
+Existing Akita prover backend interfaces do not determine this crate's storage
+or execution architecture. Compatibility adapters live only in tests; Akita's
+unmodified Sumcheck driver/verifier is a check on equations and message format.
+Full PCS transcript integration remains unfinished.
+
+| Component here | FlashProve source | Application and boundary |
+|---|---|---|
+| `Gpu::fused_round`, `round_sum` | [token_sumcheck.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh) (`tsc_pairs`, `k_tsc_resident`) | Compute pending folds and next polynomial from the same loaded values. Metal reduction remains a second ordered dispatch. CPU transcript still synchronizes once per round; no CUDA resident grid or GPU transcript is claimed. |
+| `EqSumcheck` | Same source (`tsc_round`, normalized inner polynomial) | Omit current/past equality factors without division. Akita's omitted-constant representation is preserved; zero equality factors are explicitly tested. |
+| `prepare_gram` | [fold.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/fold.cuh) (Gram matrix and host rounds) | A small matrix serves several sequential challenges. Current exact field arithmetic is slower on large inputs, so this remains optional. |
+| Packed digits and deferred folding | [products.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/products.cuh) | Keep small integers compact until necessary. No Tensor Core implementation or equivalent Metal matrix acceleration is claimed. |
+
+[Component measurements](BENCHMARKS.md) include unsuccessful Gram results and
+raw CSVs, so later changes need not rediscover that tradeoff.

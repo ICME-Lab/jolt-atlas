@@ -3,15 +3,74 @@
 version = 4
 
 [[package]]
+name = "akita-algebra"
+version = "0.1.0"
+source = "git+https://github.com/GUJustin/akita.git?rev=5668262bcc0e8ddef005051fa66ad84255431294#5668262bcc0e8ddef005051fa66ad84255431294"
+dependencies = [
+ "akita-error",
+ "akita-serialization",
+ "jolt-field",
+ "jolt-poly",
+ "rand_core",
+ "tracing",
+]
+
+[[package]]
+name = "akita-error"
+version = "0.1.0"
+source = "git+https://github.com/GUJustin/akita.git?rev=5668262bcc0e8ddef005051fa66ad84255431294#5668262bcc0e8ddef005051fa66ad84255431294"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "akita-gpu-prover"
 version = "0.1.0"
 dependencies = [
+ "akita-error",
+ "akita-sumcheck",
+ "akita-transcript",
  "bytemuck",
  "jolt-field",
  "jolt-metal",
  "jolt-poly",
  "jolt-sumcheck",
  "jolt-transcript",
+]
+
+[[package]]
+name = "akita-serialization"
+version = "0.1.0"
+source = "git+https://github.com/GUJustin/akita.git?rev=5668262bcc0e8ddef005051fa66ad84255431294#5668262bcc0e8ddef005051fa66ad84255431294"
+dependencies = [
+ "jolt-field",
+ "jolt-poly",
+ "thiserror",
+]
+
+[[package]]
+name = "akita-sumcheck"
+version = "0.1.0"
+source = "git+https://github.com/GUJustin/akita.git?rev=5668262bcc0e8ddef005051fa66ad84255431294#5668262bcc0e8ddef005051fa66ad84255431294"
+dependencies = [
+ "akita-algebra",
+ "akita-error",
+ "akita-serialization",
+ "akita-transcript",
+ "jolt-field",
+ "jolt-poly",
+]
+
+[[package]]
+name = "akita-transcript"
+version = "0.1.0"
+source = "git+https://github.com/GUJustin/akita.git?rev=5668262bcc0e8ddef005051fa66ad84255431294#5668262bcc0e8ddef005051fa66ad84255431294"
+dependencies = [
+ "akita-error",
+ "jolt-field",
+ "jolt-transcript",
+ "sha3",
+ "spongefish",
 ]
 
 [[package]]
@@ -130,6 +189,17 @@ checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
 name = "getrandom"
+version = "0.2.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "wasi",
+]
+
+[[package]]
+name = "getrandom"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
@@ -217,7 +287,7 @@ name = "jolt-transcript"
 version = "0.1.0"
 source = "git+https://github.com/ClankPan/jolt.git?rev=5022101f9a38cff9c9b26289f0c27b124d0602d0#5022101f9a38cff9c9b26289f0c27b124d0602d0"
 dependencies = [
- "getrandom",
+ "getrandom 0.4.3",
  "jolt-field",
  "sha3",
  "shake",
@@ -326,6 +396,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "once_cell"
+version = "1.21.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -360,6 +436,9 @@ name = "rand_core"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
+dependencies = [
+ "getrandom 0.2.17",
+]
 
 [[package]]
 name = "rustversion"
@@ -438,7 +517,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "62560b5029264a655fc461a0ecadc4d24862799190897d3225b3272b7a3f13b7"
 dependencies = [
  "digest",
- "getrandom",
+ "getrandom 0.4.3",
  "keccak",
  "zeroize",
 ]
@@ -512,6 +591,9 @@ name = "tracing-core"
 version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
+dependencies = [
+ "once_cell",
+]
 
 [[package]]
 name = "typenum"
@@ -524,6 +606,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "wasi"
+version = "0.11.1+wasi-snapshot-preview1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasm-bindgen"

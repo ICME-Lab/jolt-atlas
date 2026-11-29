@@ -1,0 +1,191 @@
+#![cfg(target_os = "macos")]
+
+use akita_gpu_prover::{Gpu, GpuMetrics, Sumcheck, Term, F};
+use jolt_field::{One, Ring};
+use jolt_sumcheck::{prove_single, verify_single, ProveRounds, SingleFormat, SingleInstance};
+use jolt_transcript::{protocol_tag, prover_transcript, verifier_transcript, Keccak};
+use std::{fs, time::Instant};
+
+fn field(i: usize) -> F {
+    F::from_u128((i as u128 + 1).wrapping_mul(0x913745890fd3213456789abcdefu128))
+}
+fn equality(point: &[F], index: usize) -> F {
+    point
+        .iter()
+        .enumerate()
+        .map(|(j, &r)| {
+            if index & (1 << j) == 0 {
+                F::one() - r
+            } else {
+                r
+            }
+        })
+        .product()
+}
+#[derive(Clone)]
+struct Sample {
+    wall: f64,
+    prepare: f64,
+    metrics: GpuMetrics,
+    bytes: usize,
+    proof_bytes: usize,
+}
+fn row(csv: &mut String, name: &str, n: usize, mut samples: Vec<Sample>) {
+    samples.sort_by(|a, b| a.wall.total_cmp(&b.wall));
+    let m = &samples[samples.len() / 2];
+    let line = format!(
+        "{name},{n},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{}\n",
+        m.wall * 1000.,
+        m.prepare * 1000.,
+        m.metrics.gpu_seconds * 1000.,
+        m.metrics.submit_wait_seconds * 1000.,
+        m.metrics.submissions,
+        m.metrics.dispatches,
+        m.metrics.host_inspected_bytes,
+        m.bytes,
+        m.proof_bytes
+    );
+    print!("{line}");
+    csv.push_str(&line);
+}
+
+/// Component measurements, never a claim about full PCS or model proving time.
+#[test]
+#[ignore = "explicit component benchmark on the local Metal device"]
+fn measure_components() {
+    let directory = std::env::var("AKITA_GPU_MEASURE_DIR").expect("set AKITA_GPU_MEASURE_DIR");
+    fs::create_dir_all(&directory).unwrap();
+    let start = Instant::now();
+    let gpu = Gpu::new().unwrap();
+    let init = start.elapsed().as_secs_f64();
+    eprintln!(
+        "device={} initialize_ms={:.3} repetitions=3 median_by_wall=true",
+        gpu.name(),
+        init * 1000.
+    );
+    let mut csv=String::from("case,elements,wall_ms,source_prepare_ms,gpu_ms,submit_wait_ms,submissions,dispatches,host_inspected_bytes,source_bytes,payload_bytes\n");
+    for log in [14usize, 18, 20] {
+        let n = 1 << log;
+        let digits: Vec<_> = (0..n).map(|i| (i % 8) as i8 - 4).collect();
+        let dense: Vec<_> = digits.iter().map(|&d| F::from_i64(i64::from(d))).collect();
+        let point: Vec<_> = (0..log).map(field).collect();
+        let sum = (0..8)
+            .map(|i| F::from_i64(i as i64 - 4) * equality(&point[..3], i))
+            .sum::<F>();
+        let addresses: Vec<_> = (0..n / 16).map(|i| ((i * 13 + 7) % 16) as u8).collect();
+        for (name, mode, use_gram) in [
+            ("field_direct", 0, false),
+            ("field_gram3", 0, true),
+            ("digits_direct", 1, false),
+            ("digits_gram3", 1, true),
+            ("onehot_direct", 2, false),
+            ("onehot_gram3", 2, true),
+        ] {
+            let mut samples = Vec::new();
+            for repetition in 0..4 {
+                gpu.reset_metrics();
+                let start = Instant::now();
+                let source = match mode {
+                    0 => gpu.fields(&dense),
+                    1 => gpu.digits(&digits),
+                    _ => gpu.one_hot(&addresses),
+                }
+                .unwrap();
+                let bytes = source.allocated_bytes();
+                let columns = if mode == 2 {
+                    vec![source.clone()]
+                } else {
+                    vec![source, gpu.equality(&point).unwrap()]
+                };
+                let prepare = start.elapsed().as_secs_f64();
+                let terms =
+                    vec![Term::new(F::one(), if mode == 2 { &[0, 0] } else { &[0, 1] }).unwrap()];
+                let mut kernel = Sumcheck::new(&gpu, columns, terms).unwrap();
+                if use_gram {
+                    kernel.prepare_gram(3).unwrap();
+                }
+                let instance = SingleInstance {
+                    input_claim: if mode == 2 {
+                        F::from_u64((n / 16) as u64)
+                    } else {
+                        sum
+                    },
+                    rounds: kernel.num_rounds(),
+                    degree: kernel.degree(),
+                    format: SingleFormat::Compressed,
+                };
+                let tag = protocol_tag(b"akita-gpu-component-bench/v1");
+                let statement = [31u8; 32];
+                let mut transcript = prover_transcript::<Keccak>(&tag, &statement);
+                let (proof, reduced) =
+                    prove_single(&mut kernel, &instance, &mut transcript).unwrap();
+                assert_eq!(kernel.terminal_expression().unwrap(), reduced.output_claim);
+                let wall = start.elapsed().as_secs_f64();
+                let metrics = gpu.metrics();
+                let narg = transcript.narg_string();
+                let mut verifier = verifier_transcript::<Keccak>(&tag, &statement, narg);
+                assert_eq!(
+                    verify_single(&instance, &proof, &mut verifier).unwrap(),
+                    reduced
+                );
+                if repetition != 0 {
+                    samples.push(Sample {
+                        wall,
+                        prepare,
+                        metrics,
+                        bytes,
+                        proof_bytes: proof.rounds.iter().map(|r| r.len() * 16).sum::<usize>()
+                            + proof.pow_nonces.len() * 8,
+                    });
+                }
+            }
+            row(&mut csv, name, n, samples);
+        }
+    }
+    for columns in [8usize, 32, 128] {
+        let (degree, rows) = (512, 4);
+        let matrix: Vec<_> = (0..rows * columns * degree).map(field).collect();
+        gpu.reset_metrics();
+        let start = Instant::now();
+        let key = gpu.ring_key(&matrix, rows, columns, degree).unwrap();
+        let setup_wall = start.elapsed().as_secs_f64();
+        row(
+            &mut csv,
+            "public_key_prepare",
+            matrix.len(),
+            vec![Sample {
+                wall: setup_wall,
+                prepare: setup_wall,
+                metrics: gpu.metrics(),
+                bytes: matrix.len() * 16,
+                proof_bytes: 0,
+            }],
+        );
+        let digits: Vec<_> = (0..columns * degree)
+            .map(|i| ((i * 17) % 128) as i8 - 64)
+            .collect();
+        let mut samples = Vec::new();
+        for repetition in 0..4 {
+            gpu.reset_metrics();
+            let start = Instant::now();
+            let source = gpu.digits(&digits).unwrap();
+            let prepare = start.elapsed().as_secs_f64();
+            let committed = gpu.inner_commit(&key, &source).unwrap();
+            let public = gpu.public_values(&committed).unwrap();
+            assert_eq!(public.len(), rows * degree);
+            let wall = start.elapsed().as_secs_f64();
+            if repetition != 0 {
+                samples.push(Sample {
+                    wall,
+                    prepare,
+                    metrics: gpu.metrics(),
+                    bytes: source.allocated_bytes(),
+                    proof_bytes: public.len() * 16,
+                });
+            }
+        }
+        row(&mut csv, "inner_commit", columns * degree, samples);
+    }
+    fs::write(format!("{directory}/components.csv"), csv).unwrap();
+    fs::write(format!("{directory}/metadata.txt"),format!("device={}\ninitialize_ms={:.6}\nrepetitions=3\nstatistic=median by wall time\nfull_akita_opening=false\n",gpu.name(),init*1000.)).unwrap();
+}

@@ -18,7 +18,7 @@ inline int digit_at(device const uint* data, uint i) {
 }
 inline F original(device const uint* data, Meta m, uint i) {
     if (i >= m.len) return F::zero();
-    if (m.kind == 0) return field_at(data, i);
+    if (m.kind == 0) return field_at(data, i+m.reserved);
     if (m.kind == 1) return F::from_i64(digit_at(data, i));
     if (m.kind == 2) {
         uint row = i/16;
@@ -54,15 +54,29 @@ inline F sample(device const uint* data, Meta m, uint index, device const F* cha
 }
 #define INPUTS device const uint* c0 [[buffer(0)]], device const uint* c1 [[buffer(1)]], device const uint* c2 [[buffer(2)]], device const uint* c3 [[buffer(3)]], device const uint* c4 [[buffer(4)]], device const uint* c5 [[buffer(5)]], device const uint* c6 [[buffer(6)]], device const uint* c7 [[buffer(7)]]
 #define POINTERS device const uint* columns[8] = {c0,c1,c2,c3,c4,c5,c6,c7}
-
-kernel void round_sum(INPUTS, device const Meta* meta [[buffer(8)]], device const Term* terms [[buffer(9)]], device const F* challenges [[buffer(10)]], device F* out [[buffer(11)]], constant Params& p [[buffer(12)]], uint i [[thread_position_in_grid]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+// FlashProve token_sumcheck.cuh: tsc_pairs combines pending folding and
+// the next sums. Each thread writes its own pair into a distinct allocation.
+kernel void round_sum(INPUTS, device const Meta* meta [[buffer(8)]], device const Term* terms [[buffer(9)]], device const F* challenges [[buffer(10)]], device F* out [[buffer(11)]], constant Params& p [[buffer(12)]], device uint* folded [[buffer(13)]], uint i [[thread_position_in_grid]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
     POINTERS;
     F total[6]; for (uint j=0;j<6;++j) total[j]=F::zero();
     if (i<p.len) {
-        F lo[8], delta[8];
+        F lo[8], delta[8]; F weight=F::one();
         for(uint c=0;c<p.columns;++c) {
+            if(p.extra[0]==c+1) {
+                // Remaining Boolean equality only; no prefix factor or division.
+                for(uint j=p.round+1;(1u<<j)<meta[c].len;++j) {
+                    F tau=field_at(columns[c],j);
+                    weight=weight*((i&(1u<<(j-p.round-1))) ? tau : F::one()-tau);
+                }
+                lo[c]=F::one();delta[c]=F::zero();continue;
+            }
             lo[c]=sample(columns[c],meta[c],2*i,challenges,p.round);
-            delta[c]=sample(columns[c],meta[c],2*i+1,challenges,p.round)-lo[c];
+            F hi=sample(columns[c],meta[c],2*i+1,challenges,p.round);
+            delta[c]=hi-lo[c];
+            if(p.extra[1]&(1u<<c)) {
+                uint offset=popcount(p.extra[1]&((1u<<c)-1))*2*p.len;
+                put_field(folded,offset+2*i,lo[c]);put_field(folded,offset+2*i+1,hi);
+            }
         }
         for(uint k=0;k<p.terms;++k) {
             F q[6]; for(uint j=0;j<6;++j) q[j]=F::zero(); q[0]=terms[k].coefficient;
@@ -70,7 +84,7 @@ kernel void round_sum(INPUTS, device const Meta* meta [[buffer(8)]], device cons
                 uint c=terms[k].factors[f];
                 for(int j=int(f)+1;j>=0;--j) q[j]=q[j]*lo[c]+(j>0 ? q[j-1]*delta[c] : F::zero());
             }
-            for(uint j=0;j<=p.degree;++j) total[j]=total[j]+q[j];
+            for(uint j=0;j<=p.degree;++j) total[j]=total[j]+weight*q[j];
         }
     }
     threadgroup F scratch[128*6];

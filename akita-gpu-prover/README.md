@@ -11,7 +11,11 @@ protocol primitives. There is no CPU proving fallback.
 - GPU-owned columns: fields, packed signed digits, K=16 one-hot addresses and
   factored equality polynomials. One-hot addresses occupy one byte per row.
 - GPU Sumcheck over sums of products of up to five factors, including direct
-  evaluation from compact inputs through the first four binding rounds.
+  evaluation from compact inputs through the first four binding rounds. Pending
+  folds and next-round polynomial accumulation share one shader pass.
+- Normalized equality-factored Sumcheck without division by equality factors.
+  Akita protocol compatibility is exercised by test-only adapters and the
+  unmodified Akita Sumcheck verifier; production has no Akita crate dependency.
 - An optional exact Gram calculation serving up to three quadratic rounds.
   Direct and Gram paths produce the same round messages. This is an arithmetic
   facility, not a measured claim that Gram is faster on Metal.
@@ -64,3 +68,6 @@ CPU polynomial evaluations. CRT/NTT results are compared with independent exact
 negacyclic convolutions, including negative coefficients. Tests also cover
 compact inputs, virtual range images, balanced-digit overflow and false sums.
 Non-macOS targets have no GPU tests and cannot construct a working `Gpu`.
+
+Component results and their limits are recorded in [BENCHMARKS.md](BENCHMARKS.md).
+FlashProve source references and differences are recorded in [DESIGN.md](DESIGN.md).

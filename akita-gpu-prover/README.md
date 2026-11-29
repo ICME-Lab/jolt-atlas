@@ -8,6 +8,13 @@ protocol primitives. There is no CPU proving fallback.
 
 ## Implemented
 
+- Fixed-point GPU projections, plain/gated MLP execution and their reverse
+  arithmetic reductions. Exact SIMD-group matrix multiplication reconstructs
+  into signed 128-bit integers before rescaling.
+- Compact one-hot range witnesses and randomized reconstruction, row-sum,
+  Booleanity and partial-nibble constraints, still awaiting PCS authentication.
+- Batched inner and outer Ajtai stages with native-order digit decomposition
+  in one command buffer.
 - GPU-owned columns: fields, packed signed digits, K=16 one-hot addresses and
   factored equality polynomials. One-hot addresses occupy one byte per row.
 - GPU Sumcheck over sums of products of up to five factors, including direct
@@ -43,13 +50,14 @@ An inner Ajtai commitment is only one component of Akita. A successful standalon
 Sumcheck also does not authenticate its terminal evaluations against a PCS.
 The remaining integration is:
 
-- Full inner/outer commitment material and source-opening preparation.
+- Catalog/setup-derived commitment geometry and source-opening preparation.
 - Recursive response construction, scheduled norm-cap admission, the complete
   native witness layout and its authenticated GPU-to-GPU successor handoff.
 - Native Akita Stage 1/2/3 plans and transcript sequencing, using the GPU
   arithmetic instead of CPU private-witness kernels.
 - Terminal proof encoding and acceptance by the unmodified Akita verifier.
-- Model execution, chained model proofs and their native Akita openings.
+- Transformer normalization, Attention, authenticated lookup arguments, full
+  model proof/verification orchestration and their native Akita openings.
 
 The historical K=16 `(8, 2)` schedule is the integration target described in
 `DESIGN.md`; it is not yet selected by an executable full-prover entry point.

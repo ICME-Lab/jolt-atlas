@@ -189,3 +189,133 @@ fn measure_components() {
     fs::write(format!("{directory}/components.csv"), csv).unwrap();
     fs::write(format!("{directory}/metadata.txt"),format!("device={}\ninitialize_ms={:.6}\nrepetitions=3\nstatistic=median by wall time\nfull_akita_opening=false\n",gpu.name(),init*1000.)).unwrap();
 }
+
+#[test]
+#[ignore = "explicit model arithmetic benchmark; not a complete model proof"]
+fn measure_model_arithmetic() {
+    use akita_gpu_prover::{Affine, MlpWeights};
+    let directory = std::env::var("AKITA_GPU_MEASURE_DIR").expect("set AKITA_GPU_MEASURE_DIR");
+    fs::create_dir_all(&directory).unwrap();
+    let gpu = Gpu::new().unwrap();
+    // Public Qwen3-0.6B widths, synthetic weights. No claim of inference quality
+    // or full-model performance follows from this component measurement.
+    let (width, hidden, bits) = (1024, 3072, 16);
+    let weights = |out: usize, inner: usize, seed: usize| Affine {
+        weights: gpu
+            .integers(
+                &(0..out * inner)
+                    .map(|i| (((i * seed + 19) % 255) as i32) - 127)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        bias: gpu.integers(&vec![0; out]).unwrap(),
+    };
+    let model = MlpWeights {
+        up: weights(hidden, width, 13),
+        gate: Some(weights(hidden, width, 17)),
+        down: weights(width, hidden, 23),
+        table: gpu.integers(&vec![0; 2048]).unwrap(),
+        lower: -1024,
+    };
+    let mut csv=String::from("case,elements,wall_ms,source_prepare_ms,gpu_ms,submit_wait_ms,submissions,dispatches,host_inspected_bytes,source_bytes,payload_bytes\n");
+    for rows in [64usize, 256] {
+        let input = gpu
+            .integers(
+                &(0..rows * width)
+                    .map(|i| ((i * 97 % 131071) as i32) - 65535)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        let mut samples = vec![];
+        for repetition in 0..4 {
+            gpu.reset_metrics();
+            let start = Instant::now();
+            let trace = gpu.mlp(&input, rows, bits, &model).unwrap();
+            let wall = start.elapsed().as_secs_f64();
+            if repetition != 0 {
+                samples.push(Sample {
+                    wall,
+                    prepare: 0.,
+                    metrics: gpu.metrics(),
+                    bytes: input.allocated_bytes(),
+                    proof_bytes: 0,
+                });
+            }
+            drop(trace);
+        }
+        row(&mut csv, "gated_mlp_forward", rows, samples);
+        let trace = gpu.mlp(&input, rows, bits, &model).unwrap();
+        let point: Vec<_> = (0..(rows * width).ilog2())
+            .map(|i| field(i as usize + 701))
+            .collect();
+        let claim = gpu
+            .public_values(&gpu.contract(&trace.output.output, 1, &point).unwrap())
+            .unwrap()[0];
+        let mut samples = vec![];
+        for repetition in 0..4 {
+            gpu.reset_metrics();
+            let start = Instant::now();
+            let product = trace.product.as_ref().unwrap();
+            let mut prepared = gpu
+                .projection_sumcheck(
+                    &product.output,
+                    &model.down.weights,
+                    &model.down.bias,
+                    &trace.output,
+                    &point,
+                    claim,
+                )
+                .unwrap();
+            let prepare = start.elapsed().as_secs_f64();
+            let instance = SingleInstance {
+                input_claim: prepared.claim,
+                rounds: prepared.kernel.num_rounds(),
+                degree: 2,
+                format: SingleFormat::Compressed,
+            };
+            let tag = protocol_tag(b"model-projection-component");
+            let statement = [61u8; 32];
+            let mut prover = prover_transcript::<Keccak>(&tag, &statement);
+            let (proof, result) =
+                prove_single(&mut prepared.kernel, &instance, &mut prover).unwrap();
+            assert_eq!(
+                prepared.kernel.terminal_expression().unwrap(),
+                result.output_claim
+            );
+            let wall = start.elapsed().as_secs_f64();
+            if repetition != 0 {
+                samples.push(Sample {
+                    wall,
+                    prepare,
+                    metrics: gpu.metrics(),
+                    bytes: product.output.allocated_bytes(),
+                    proof_bytes: proof.rounds.iter().map(|r| r.len() * 16).sum::<usize>()
+                        + proof.pow_nonces.len() * 8,
+                });
+            }
+        }
+        row(&mut csv, "down_projection_reverse", rows, samples);
+        gpu.reset_metrics();
+        let start = Instant::now();
+        let range = gpu
+            .range_onehot(
+                &gpu.pad(&trace.output.output, rows, width).unwrap(),
+                32,
+                true,
+            )
+            .unwrap();
+        row(
+            &mut csv,
+            "output_range_addresses",
+            rows,
+            vec![Sample {
+                wall: start.elapsed().as_secs_f64(),
+                prepare: 0.,
+                metrics: gpu.metrics(),
+                bytes: range.onehot.allocated_bytes(),
+                proof_bytes: 0,
+            }],
+        );
+    }
+    fs::write(format!("{directory}/model-arithmetic.csv"), csv).unwrap();
+}

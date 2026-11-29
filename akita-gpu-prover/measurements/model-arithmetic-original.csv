@@ -1,0 +1,7 @@
+case,elements,wall_ms,source_prepare_ms,gpu_ms,submit_wait_ms,submissions,dispatches,host_inspected_bytes,source_bytes,payload_bytes
+gated_mlp_forward,64,44.153625,0.000000,41.790125,42.942623,5,5,20,262144,0
+down_projection_reverse,64,287.788333,284.918791,282.529792,286.121499,21,33,640,786432,480
+output_range_addresses,64,0.222042,0.000000,0.020292,0.161875,1,1,4,524288,0
+gated_mlp_forward,256,169.659292,0.000000,163.068583,165.222458,5,5,20,1048576,0
+down_projection_reverse,256,1247.719250,1244.740542,1241.233459,1245.712462,21,33,640,3145728,480
+output_range_addresses,256,0.468792,0.000000,0.070667,0.303250,1,1,4,2097152,0

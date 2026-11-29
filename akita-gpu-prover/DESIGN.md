@@ -69,3 +69,35 @@ Full PCS transcript integration remains unfinished.
 
 [Component measurements](BENCHMARKS.md) include unsuccessful Gram results and
 raw CSVs, so later changes need not rediscover that tradeoff.
+
+## Model path under construction
+
+Matrix projection, plain/gated MLP execution, reverse projection, combined
+activation/clamp reductions and radix-16 range reconstruction now run from
+resident model tensors. Model-private integers are not uploaded as field arrays.
+Sign, absolute-value and clamp helpers are views of the same input allocation.
+Canonical padding is performed on GPU, including non-power-of-two feature widths.
+Up/gate fanout can be consumed by one mixed projection Sumcheck, with no new
+intermediate commitment. Model claims must be transcript-bound before mixing.
+
+The range relation independently mixes reconstruction, one-hot row sums,
+Booleanity and a public high-nibble predicate. It supports widths through 96 bits;
+no claim of 128-bit integer range semantics is made. Only packed one-hot addresses
+are application commitment inputs. Terminal one-hot evaluations still require
+PCS authentication. Constructing a valid range witness on GPU alone is not a
+range proof.
+
+Both Ajtai commitment stages and native-order digit planes can execute in one
+command buffer, retaining only the public result and a checked carry flag on the
+host. This still does not implement the recursive opening protocol. Independent
+CPU convolution tests check the equations; they do not certify a schedule's SIS
+parameters or transcript.
+
+FlashProve `products.cuh` supplies the small-digit/exact-reconstruction approach,
+not a copied kernel. Its CUDA integer Tensor Cores are replaced with bounded
+exact float32 sums on Metal. FlashProve `engine_gpu.cuh` and `fold.cuh` motivate
+resident data and reuse of coefficient forms; Jolt's EqPolynomial computes the
+small public factors in the current implementation. FlashProve's
+`hiding/lookup_tie.cuh` has also been read: its multiplicity/product-tree argument
+requires commitment binding before its challenges. A standalone product tree or
+activation-table read is not substituted for that authenticated argument.

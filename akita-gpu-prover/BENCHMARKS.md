@@ -76,3 +76,38 @@ CARGO_TARGET_DIR="$PWD/model-specific-proving/target" \
 cargo test --offline --manifest-path akita-gpu-prover/Cargo.toml \
   --test measure -- --ignored --nocapture
 ```
+
+## Model arithmetic and reverse projection
+
+The MLP component uses Qwen3-0.6B's public widths (1024 input/output, 3072
+intermediate), with synthetic integer weights and a synthetic correction table.
+It is not a checkpoint inference or a full Transformer proof. Setup/upload of
+public weights and generation of the output evaluation claim are excluded.
+
+| Component | Token rows | Original wall ms | Split-contraction wall ms |
+|---|---:|---:|---:|
+| Gated MLP execution | 64 | 44.154 | 44.102 |
+| Down projection reverse reduction and Sumcheck | 64 | 287.788 | 6.533 |
+| Gated MLP execution | 256 | 169.659 | 169.079 |
+| Down projection reverse reduction and Sumcheck | 256 | 1247.719 | 6.867 |
+
+The expensive original implementation regenerated each equality weight for each
+feature and reduced the entire axis serially within one GPU thread. The replacement
+uses Jolt's public equality evaluator for two factors, processes 128-wide partial
+sums in parallel, applies the high factor once per partial and combines them on
+GPU. Integer operands use Jolt's narrow field multiply. At 256 rows the current
+preparation takes 4.105 ms; the whole reverse-projection component takes 6.867 ms.
+There is no implication that the complete model became 182 times faster.
+
+Matrix execution uses balanced byte decomposition with Metal mixed half-input,
+float-accumulator SIMD-group multiplication. Each slab has 128 integer terms of
+magnitude at most 128^2, so partial sums stay within float32's exact integer range.
+Every slab is reconstructed into signed 128-bit integers before rescaling.
+Zero digit planes are skipped uniformly within a SIMD group. Full-i32 cancellation
+and non-aligned shapes are checked against independent i128 arithmetic.
+
+Raw results are `measurements/model-arithmetic-original.csv` and
+`measurements/model-arithmetic-split.csv`. These were measured before replacing
+activation helper arrays with virtual views. They include neither authenticated
+lookup proofs, complete range/PCS openings, Attention, nor normalization. These
+missing parts must be included before assessing whole-model speed and memory.

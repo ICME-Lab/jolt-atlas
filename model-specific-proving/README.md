@@ -138,10 +138,11 @@ Each baseline proves the complete model with one checked reply token.
 
 | Total tokens N | Baseline seconds B_N | Baseline tokens/s | Extra seconds per reply c_N |
 |---:|---:|---:|---:|
-| 128 | 39.43 | 3.25 | 0.0288 |
-| 256 | 62.81 | 4.08 | 0.0267 |
-| 512 | 130.86 | 3.91 | 0.0301 |
-| 1024 | 307.91 | 3.33 | 0.0271 |
+| 128 | 36.29 | 3.53 | 0.0268 |
+| 256 | 60.17 | 4.25 | 0.0264 |
+| 512 | 124.06 | 4.13 | 0.0263 |
+| 1024 | 291.69 | 3.51 | 0.0258 |
+| 2048 | 777.51 | 2.63 | 0.0255 |
 
 For a measured power-of-two N and prompt length P, set R=N-P.
 
@@ -157,7 +158,7 @@ R=4, N/8 and N/2. Their addition to full-model time is an estimate that
 has not been validated with end-to-end multi-reply proofs. Each measurement
 was run once. Do not extrapolate the table to unmeasured total lengths.
 
-For N=1024 and P=512, the estimate is 321.76 seconds, or 3.18 tokens/s.
+For N=1024 and P=512, the estimate is 304.87 seconds, or 3.36 tokens/s.
 These are proof-throughput figures for a supplied token sequence, not
 language-model generation or decode throughput. See `PERFORMANCE.md` for
 raw measurements and fitting errors.

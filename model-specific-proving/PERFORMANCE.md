@@ -2291,3 +2291,370 @@ Full/Causalの各マスクについて、飽和の有無と非2冪の3位置を�
 結果は `~/.codex/measurements/model-specific-proving/実行日時/` に保存する。`results.json`、`status.json`、全体ログ、各処理ログ、資源使用の時系列、実行時のコードのコミットとプローブを保存する。ビルド時だけ内部テストモジュールを追加し、終了後に元のソースへ戻す。Ctrl+Cでは子プロセスも停止する。資源停止はRSS 13 GiB超、スワップ増加4 GiB超、空き容量3 GiB未満、各処理60分超。停止理由を表示する。スクリプトの用意のみ行い、再計測はまだ開始していない。
 
 一括計測が中断した場合は `python3 model-specific-proving/scripts/measure.py --resume` で、入力と結果が保存された直近の実行から再開する。成功済み条件と入力・出力部分の準備データを引き継ぎ、未完了の条件だけ実行する。結果は新しい日時のディレクトリへ保存し、以前のログは変更しない。2026-11-29のストレージ停止後の残件は、2,048の全体証明・検証、出力部分の準備、返信数4・256・1,024の測定。再開スクリプトは用意のみで、計測は開始していない。
+
+## 重複保存削除後の128〜2,048トークンの再計測
+
+2026-11-29。Qwen3-0.6B全28層、M3 Pro 18 GiB、11スレッド、固定小数点14 bit、FP119、PCS 512行。各条件1回。全体の測定は返信1トークン込みで、Trace・証明生成・ファイル書き出しを含み、モデル読込・準備・検証は生成時間に含めない。各条件で生成後の検証に成功。128〜1,024は `20261129-114642`、2,048は再開した `20261129-120618` の結果。
+
+| 総トークン数 | 証明生成 秒 | TPS | 検証 秒 | peak footprint GiB | 証明 GiB | 返信追加の推定 秒/token |
+|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 36.2888 | 3.5273 | 3.6464 | 3.0748 | 0.1777 | 0.0268 |
+| 256 | 60.1674 | 4.2548 | 6.2557 | 3.0908 | 0.3739 | 0.0264 |
+| 512 | 124.0643 | 4.1269 | 11.8118 | 3.1628 | 0.8139 | 0.0263 |
+| 1024 | 291.6889 | 3.5106 | 25.4643 | 4.0219 | 1.9236 | 0.0258 |
+| 2048 | 777.5060 | 2.6341 | 60.8241 | 4.9951 | 5.1030 | 0.0255 |
+
+返信追加係数は出力部分のR=4とR=N/2の差分から計算した。全体で複数返信を証明した時間ではない。推定式は B_N+c_N(R−1)。
+
+2,048の実測でプロセスのpeak memory footprintは5,363,459,072バイト（5.00 GiB）、maximum RSSは13,071,499,264バイト（12.17 GiB）。両者は異なる指標。システムのスワップは計測中216.94 MiBのままで増加なし。この18 GiBマシンで実際に完走した。ディスク空き容量のサンプリングは開始89.200 GiB、最小60.835 GiBで、差は28.365 GiB。他プロセスの影響を含み得るため、厳密な一時ファイル総容量ではない。証明ファイルは5,479,308,371バイト（約5.10 GiB）。
+
+1,024から2,048で生成時間は2.67倍、footprintは1.24倍。時間の増加と同じ比率ではRAMが増えていない。2,048の区間合計はTrace60.34秒、初回コミット残り23.93秒、Attention逆順238.77秒、MLP逆順50.15秒、Lookup180.32秒、opening641.34秒。並行する区間と入れ子の区間があるので合算不可。openingの内側にあるGKRの計時合計は570.73秒。
+
+原ログ・資源推移・全測定値は `~/.codex/measurements/model-specific-proving/20261129-120618/` に保存。以下にも集計元を保存する。
+
+<details>
+<summary>成功した条件の測定値</summary>
+
+```json
+[
+  {
+    "name": "check-preparation",
+    "status": "OK",
+    "seconds": 10.262599999999999,
+    "output": [
+      "PREPARATION_MATCH rows=2 layers=28",
+      "          3314696192  maximum resident set size",
+      "          3159516416  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "prepare-128",
+    "status": "OK",
+    "seconds": 10.276580458000002,
+    "output": [
+      "PREPARED n=128 generated=1969 seconds=7.205118",
+      "          3222765568  maximum resident set size",
+      "          3176571840  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "full-128",
+    "status": "OK",
+    "seconds": 49.011278875,
+    "output": [
+      "FULL n=128 prompt=127 reply=1 prove=36.288785 verify=3.646358 bytes=190813791",
+      "          5531385856  maximum resident set size",
+      "          3301536576  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "prepare-head-128",
+    "status": "OK",
+    "seconds": 12.32639725,
+    "output": [
+      "          3305570304  maximum resident set size",
+      "          4607304768  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-128-4",
+    "status": "OK",
+    "seconds": 9.257498917000007,
+    "output": [
+      "RESULT rows=4 record=0.045249 commit=0.006268 reduce=0.108127 open=0.175743 prove=0.335395 verify=0.106251 bytes=1320341 slots=36 roots=1",
+      "          3201794048  maximum resident set size",
+      "          3155567424  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-128-16",
+    "status": "OK",
+    "seconds": 10.304272416000003,
+    "output": [
+      "RESULT rows=16 record=0.170151 commit=0.023995 reduce=0.122190 open=0.601296 prove=0.917644 verify=0.134352 bytes=4534129 slots=60 roots=1",
+      "          3273359360  maximum resident set size",
+      "          3218809920  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-128-64",
+    "status": "OK",
+    "seconds": 11.345923291999995,
+    "output": [
+      "RESULT rows=64 record=0.632278 commit=0.072267 reduce=0.166488 open=1.073927 prove=1.944973 verify=0.195625 bytes=11167995 slots=84 roots=2",
+      "          3577118720  maximum resident set size",
+      "          3309740544  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "prepare-256",
+    "status": "OK",
+    "seconds": 11.301183624999993,
+    "output": [
+      "PREPARED n=256 generated=13042 seconds=8.151351",
+      "          3201794048  maximum resident set size",
+      "          3155567424  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "full-256",
+    "status": "OK",
+    "seconds": 75.50497908399998,
+    "output": [
+      "FULL n=256 prompt=255 reply=1 prove=60.167373 verify=6.255650 bytes=401496659",
+      "          7175536640  maximum resident set size",
+      "          3318677440  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "prepare-head-256",
+    "status": "OK",
+    "seconds": 14.399092333999988,
+    "output": [
+      "          3376332800  maximum resident set size",
+      "          4598572160  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-256-4",
+    "status": "OK",
+    "seconds": 9.243875583000005,
+    "output": [
+      "RESULT rows=4 record=0.044857 commit=0.006016 reduce=0.112354 open=0.177961 prove=0.341196 verify=0.107471 bytes=1319573 slots=36 roots=1",
+      "          3256320000  maximum resident set size",
+      "          3210142720  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-256-32",
+    "status": "OK",
+    "seconds": 10.291689292000001,
+    "output": [
+      "RESULT rows=32 record=0.322862 commit=0.043459 reduce=0.145376 open=0.928307 prove=1.440017 verify=0.171991 bytes=8764126 slots=72 roots=1",
+      "          3201794048  maximum resident set size",
+      "          3155583872  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-256-128",
+    "status": "OK",
+    "seconds": 12.469582166999999,
+    "output": [
+      "RESULT rows=128 record=1.253490 commit=0.131551 reduce=0.230586 open=2.004326 prove=3.619965 verify=0.292097 bytes=22054007 slots=108 roots=3",
+      "          3891822592  maximum resident set size",
+      "          3520177600  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "prepare-512",
+    "status": "OK",
+    "seconds": 14.386500500000011,
+    "output": [
+      "PREPARED n=512 generated=34784 seconds=10.631006",
+      "          3256320000  maximum resident set size",
+      "          3210142720  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "full-512",
+    "status": "OK",
+    "seconds": 144.38623304200001,
+    "output": [
+      "FULL n=512 prompt=511 reply=1 prove=124.064318 verify=11.811846 bytes=873948674",
+      "         10487414784  maximum resident set size",
+      "          3395983680  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "prepare-head-512",
+    "status": "OK",
+    "seconds": 19.627176916999986,
+    "output": [
+      "          3549429760  maximum resident set size",
+      "          4636386816  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-512-4",
+    "status": "OK",
+    "seconds": 9.287075540999979,
+    "output": [
+      "RESULT rows=4 record=0.044051 commit=0.005501 reduce=0.120681 open=0.178805 prove=0.349050 verify=0.109494 bytes=1319637 slots=36 roots=1",
+      "          3256320000  maximum resident set size",
+      "          3210159168  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-512-64",
+    "status": "OK",
+    "seconds": 11.408968375000029,
+    "output": [
+      "RESULT rows=64 record=0.634513 commit=0.072562 reduce=0.175776 open=1.107314 prove=1.990186 verify=0.198758 bytes=11168668 slots=84 roots=2",
+      "          3578413056  maximum resident set size",
+      "          3336135872  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-512-256",
+    "status": "OK",
+    "seconds": 16.78765737499998,
+    "output": [
+      "RESULT rows=256 record=2.500191 commit=0.247260 reduce=0.352923 open=3.881665 prove=6.982057 verify=0.488111 bytes=43809083 slots=156 roots=5",
+      "          4404477952  maximum resident set size",
+      "          3757025024  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "prepare-1024",
+    "status": "OK",
+    "seconds": 20.668725542000004,
+    "output": [
+      "PREPARED n=1024 generated=6529 seconds=16.816876",
+      "          3260514304  maximum resident set size",
+      "          3214337024  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "full-1024",
+    "status": "OK",
+    "seconds": 326.03092258400005,
+    "output": [
+      "FULL n=1024 prompt=1023 reply=1 prove=291.688918 verify=25.464342 bytes=2065496019",
+      "         13261651968  maximum resident set size",
+      "          4318510784  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "prepare-head-1024",
+    "status": "OK",
+    "seconds": 31.057870250000065,
+    "output": [
+      "          3708239872  maximum resident set size",
+      "          4573881984  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-1024-4",
+    "status": "OK",
+    "seconds": 9.279840834000083,
+    "output": [
+      "RESULT rows=4 record=0.044505 commit=0.006087 reduce=0.128097 open=0.185209 prove=0.363920 verify=0.111453 bytes=1319285 slots=36 roots=1",
+      "          3277553664  maximum resident set size",
+      "          3223004224  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-1024-128",
+    "status": "OK",
+    "seconds": 12.545269334000068,
+    "output": [
+      "RESULT rows=128 record=1.251786 commit=0.129311 reduce=0.247405 open=1.996308 prove=3.624834 verify=0.297987 bytes=22055701 slots=108 roots=3",
+      "          4023140352  maximum resident set size",
+      "          3539789248  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "head-1024-512",
+    "status": "OK",
+    "seconds": 23.345130874999995,
+    "output": [
+      "RESULT rows=512 record=4.985114 commit=0.491120 reduce=0.604276 open=7.386228 prove=13.466763 verify=0.880807 bytes=87614699 slots=252 roots=10",
+      "          4725276672  maximum resident set size",
+      "          3603359744  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "prepare-2048",
+    "status": "OK",
+    "seconds": 43.57165670799998,
+    "output": [
+      "PREPARED n=2048 generated=6529 seconds=39.667136",
+      "          3343859712  maximum resident set size",
+      "          3137954752  peak memory footprint"
+    ],
+    "source_run": "/Users/clankpan/.codex/measurements/model-specific-proving/20261129-114642"
+  },
+  {
+    "name": "build",
+    "status": "OK",
+    "seconds": 8.293524332999999,
+    "output": []
+  },
+  {
+    "name": "full-2048",
+    "status": "OK",
+    "seconds": 848.2569429590001,
+    "output": [
+      "FULL n=2048 prompt=2047 reply=1 prove=777.505975 verify=60.824108 bytes=5479308371",
+      "         13071499264  maximum resident set size",
+      "          5363459072  peak memory footprint"
+    ]
+  },
+  {
+    "name": "prepare-head-2048",
+    "status": "OK",
+    "seconds": 63.30505604099994,
+    "output": [
+      "          3915874304  maximum resident set size",
+      "          4572391552  peak memory footprint"
+    ]
+  },
+  {
+    "name": "head-2048-4",
+    "status": "OK",
+    "seconds": 9.28987379099999,
+    "output": [
+      "RESULT rows=4 record=0.045108 commit=0.006356 reduce=0.146714 open=0.177945 prove=0.376154 verify=0.117452 bytes=1320404 slots=36 roots=1",
+      "          3252125696  maximum resident set size",
+      "          3205948416  peak memory footprint"
+    ]
+  },
+  {
+    "name": "head-2048-256",
+    "status": "OK",
+    "seconds": 16.772705166999913,
+    "output": [
+      "RESULT rows=256 record=2.495129 commit=0.247135 reduce=0.389335 open=3.853863 prove=6.985498 verify=0.497897 bytes=43804314 slots=156 roots=5",
+      "          4496080896  maximum resident set size",
+      "          3730712384  peak memory footprint"
+    ]
+  },
+  {
+    "name": "head-2048-1024",
+    "status": "OK",
+    "seconds": 37.17042233300003,
+    "output": [
+      "RESULT rows=1024 record=9.951066 commit=0.975593 reduce=1.098616 open=14.365187 prove=26.390499 verify=1.666524 bytes=175220341 slots=444 roots=20",
+      "          5137498112  maximum resident set size",
+      "          3598789248  peak memory footprint"
+    ]
+  }
+]
+```
+
+</details>

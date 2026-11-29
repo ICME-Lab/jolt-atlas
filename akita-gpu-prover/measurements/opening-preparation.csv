@@ -1,0 +1,5 @@
+case,elements,wall_ms,source_prepare_ms,gpu_ms,submit_wait_ms,submissions,dispatches,host_inspected_bytes,source_bytes,retained_result_bytes
+onehot_opening_preparation,262144,2.017250,0.000000,0.997250,1.859585,5,8,20,16384,108544
+onehot_response_preparation,262144,0.980750,0.000000,0.221458,0.747583,3,4,28,16384,1572864
+onehot_opening_preparation,1048576,2.617959,0.000000,1.535917,2.433667,5,8,20,65536,409600
+onehot_response_preparation,1048576,1.341375,0.000000,0.496750,1.113417,3,4,28,65536,1572864

@@ -57,7 +57,8 @@ const KERNELS: &[&str] = &[
     "decompose",
     "recompose",
     "ntt",
-    "ntt_dot",
+    "commit_ntt",
+    "commit_reduce",
     "crt",
     "linear_map",
     "digit_norm",
@@ -73,6 +74,18 @@ const KERNELS: &[&str] = &[
     "combine_integer",
     "range_onehot",
     "pad_matrix",
+    "norm_statistics",
+    "normalize_integer",
+    "copy_model_rows",
+    "transpose_integer",
+    "softmax_integer",
+    "softmax_lookup",
+    "softmax_excess",
+    "rotary_integer",
+    "embedding_integer",
+    "head_slice",
+    "head_store",
+    "fold_response",
 ];
 
 /// An input representation. `base_round` is the number of already bound bits.
@@ -83,6 +96,7 @@ struct Meta {
     len: u32,
     base_round: u32,
     reserved: u32,
+    period: u32,
 }
 
 /// A private GPU column. Cloning shares immutable storage, never host arrays.
@@ -258,6 +272,7 @@ impl Gpu {
                 len: Self::size(len)?,
                 base_round: round as u32,
                 reserved: 0,
+                period: 0,
             },
         })
     }
@@ -424,20 +439,32 @@ impl Gpu {
         equality: Option<usize>,
     ) -> Result<(Vec<Column>, Vec<F>)> {
         let round = point.len();
-        let jobs: Vec<u32> = columns
+        let jobs: Vec<(usize, usize)> = columns
             .iter()
             .enumerate()
             .filter_map(|(i, c)| {
                 let extra = round - c.meta.base_round as usize;
                 let compact = matches!(c.meta.kind, 1 | 2 | 4);
-                (!matches!(c.meta.kind, 3 | 8 | 9 | 15) && extra != 0 && (!compact || extra >= 4))
-                    .then_some(i as u32)
+                let periodic = matches!(c.meta.kind, 21..=23);
+                let deferred_row = c.meta.kind == 19 && round < (c.meta.period.ilog2() as usize);
+                let fixed = matches!(c.meta.kind, 3 | 8 | 9 | 15 | 24 | 27)
+                    || (periodic && c.meta.period == 1);
+                (!fixed && !deferred_row && extra != 0 && (!compact || extra >= 4)).then(|| {
+                    (
+                        i,
+                        if periodic {
+                            (c.meta.period as usize >> extra).max(1)
+                        } else {
+                            domain
+                        },
+                    )
+                })
             })
             .collect();
         let storage_len = jobs
-            .len()
-            .checked_mul(domain)
-            .and_then(|x| x.checked_mul(4))
+            .iter()
+            .try_fold(0usize, |sum, &(_, len)| sum.checked_add(len))
+            .and_then(|n| n.checked_mul(4))
             .filter(|&n| n <= u32::MAX as usize)
             .ok_or(Error::Shape("folded workspace overflow"))?;
         let storage = if jobs.is_empty() {
@@ -449,21 +476,26 @@ impl Gpu {
             )?))
         };
         let mut folded = columns.to_vec();
-        for (j, &i) in jobs.iter().enumerate() {
-            folded[i as usize] = Column {
+        let mut offset = 0;
+        for &(i, len) in &jobs {
+            let periodic = matches!(columns[i].meta.kind, 21..=23);
+            folded[i] = Column {
                 words: storage.as_ref().unwrap().clone(),
                 device: self.identity.clone(),
                 meta: Meta {
-                    kind: 0,
+                    kind: if periodic { 21 } else { 0 },
                     len: domain as u32,
                     base_round: round as u32,
-                    reserved: (j * domain) as u32,
+                    reserved: offset as u32,
+                    period: if periodic { len as u32 } else { 0 },
                 },
             };
+            offset += len;
         }
         let before = self.metadata(columns)?;
+        let after = self.metadata(&folded)?;
         let challenges = self.point(point)?;
-        let mask = jobs.iter().fold(0u32, |mask, &i| mask | (1 << i));
+        let mask = jobs.iter().fold(0u32, |mask, &(i, _)| mask | (1 << i));
         let dummy = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
         let destination = storage.as_deref().unwrap_or(&dummy);
         let len = domain / 2;
@@ -491,6 +523,7 @@ impl Gpu {
                 Binding::buffer(&partials),
                 Binding::value(&params),
                 Binding::buffer(destination),
+                Binding::buffer(&after),
             ]);
             batch.dispatch_unchecked(
                 self.library.pipeline("round_sum")?,
@@ -522,7 +555,11 @@ impl Gpu {
                 .len()
                 .checked_sub(c.meta.base_round as usize)
                 .ok_or(Error::Shape("fold goes backwards"))?;
-            if (!matches!(c.meta.kind, 3 | 8 | 9 | 15) && extra > 4) || c.len() != 1usize << extra {
+            if (!(matches!(c.meta.kind, 3 | 8 | 9 | 15 | 19 | 24 | 27)
+                || (matches!(c.meta.kind, 21..=23) && c.meta.period == 1))
+                && extra > 4)
+                || c.len() != 1usize << extra
+            {
                 return Err(Error::Shape("columns not reduced to terminal size"));
             }
         }
@@ -618,6 +655,190 @@ impl Gpu {
         self.column(output, 0, len, 0)
     }
 
+    /// Prepare the base-field Lagrange opening used by Akita's evaluation-trace
+    /// path. Source layout is [block][position][ring coefficient], low bits
+    /// first. This creates E rows and their native digit planes on GPU, not an
+    /// authenticated opening proof. Geometry and digit parameters must come
+    /// from the admitted public schedule.
+    pub fn prepare_opening(
+        &self,
+        source: &Column,
+        point: &[F],
+        p: OpeningParameters,
+    ) -> Result<OpeningTrace> {
+        self.same(source)?;
+        let span = p
+            .degree
+            .checked_mul(p.positions)
+            .ok_or(Error::Shape("opening extent overflow"))?;
+        if !matches!(source.meta.kind, 1 | 2)
+            || source.meta.base_round != 0
+            || !source.len().is_power_of_two()
+            || point.len() != source.len().ilog2() as usize
+            || !p.degree.is_power_of_two()
+            || !(4..=1024).contains(&p.degree)
+            || !p.positions.is_power_of_two()
+            || span > source.len()
+        {
+            return Err(Error::Shape("invalid evaluation-trace opening geometry"));
+        }
+        let alpha = p.degree.ilog2() as usize;
+        let split = alpha + p.positions.ilog2() as usize;
+        let rows = self.contract(source, p.degree, &point[alpha..split])?;
+        let folded = self.contract(&rows, p.degree, &point[split..])?;
+        let value = self.contract(&folded, 1, &point[..alpha])?;
+        let evaluation = self.public_values(&value)?[0];
+        let digits = self.digit_planes(&rows, p.bits, p.depth, p.degree)?;
+        Ok(OpeningTrace {
+            rows,
+            folded,
+            evaluation,
+            digits,
+        })
+    }
+    /// Sparse public ring challenges act on compact sources directly. Exact
+    /// integer response bounds are checked before digit decomposition. The
+    /// protocol caller owns challenge sampling, retry order and transcript.
+    pub fn fold_response(
+        &self,
+        source: &Column,
+        challenges: &[akita_challenges::SparseChallenge],
+        p: ResponseParameters,
+    ) -> Result<FoldResponse> {
+        self.same(source)?;
+        let g = p.opening;
+        let span = g
+            .degree
+            .checked_mul(g.positions)
+            .filter(|&n| n != 0)
+            .ok_or(Error::Shape("response extent overflow"))?;
+        if !matches!(source.meta.kind, 1 | 2)
+            || source.meta.base_round != 0
+            || !(4..=1024).contains(&g.degree)
+            || !g.degree.is_power_of_two()
+            || !g.positions.is_power_of_two()
+            || !source.len().is_multiple_of(span)
+            || challenges.len() != source.len() / span
+            || challenges.is_empty()
+            || p.coefficient_cap > i64::MAX as u64
+        {
+            return Err(Error::Shape("invalid sparse response geometry"));
+        }
+        let mut offsets = vec![0u32];
+        let mut terms = Vec::new();
+        let mut bound = 0u128;
+        for challenge in challenges {
+            challenge
+                .validate_dyn(g.degree)
+                .map_err(|_| Error::Shape("invalid sparse ring challenge"))?;
+            for (&at, &coefficient) in challenge.positions.iter().zip(&challenge.coeffs) {
+                bound += u128::from(coefficient.unsigned_abs()) * 128;
+                terms.push([at, i32::from(coefficient) as u32]);
+            }
+            offsets.push(Self::size(terms.len())?);
+        }
+        if bound > i64::MAX as u128 {
+            return Err(Error::Shape("sparse response exceeds exact accumulator"));
+        }
+        let offsets = DeviceBuffer::from_slice(&self.device, &offsets)?;
+        let terms = DeviceBuffer::from_slice(&self.device, &terms)?;
+        let output = DeviceBuffer::<u32>::zeroed(&self.device, span * 4)?;
+        let mut failure = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
+        let params = [
+            g.degree as u32,
+            g.positions as u32,
+            challenges.len() as u32,
+            p.coefficient_cap as u32,
+            (p.coefficient_cap >> 32) as u32,
+        ];
+        self.dispatch(
+            "fold_response",
+            &[
+                Binding::buffer(source.words.as_ref()),
+                Binding::buffer(&output),
+                Binding::buffer(&offsets),
+                Binding::buffer(&terms),
+                Binding::buffer(&failure),
+                Binding::value(&source.meta),
+                Binding::value(&params),
+            ],
+            span,
+            THREADS,
+        )?;
+        self.inspected(4);
+        if failure.read()?[0] != 0 {
+            return Err(Error::Arithmetic("fold response exceeds coefficient cap"));
+        }
+        let values = self.column(output, 0, span, 0)?;
+        let norm = self.response_norm(&values)?;
+        if norm > p.norm_cap {
+            return Err(Error::Arithmetic("fold response exceeds norm cap"));
+        }
+        let digits = self.digit_planes(&values, g.bits, g.depth, g.degree)?;
+        Ok(FoldResponse {
+            values,
+            digits,
+            norm,
+        })
+    }
+    /// Akita's canonical Stage-1 range topology, including its product stages.
+    /// Public factorization comes from DigitRangePlan; every node is evaluated
+    /// directly from packed signed digits until its first random fold.
+    pub fn digit_range_stage<'a>(
+        &'a self,
+        digits: &Column,
+        plan: akita_params::DigitRangePlan,
+        stage: usize,
+        tau: &[F],
+        weights: &[F],
+    ) -> Result<EqSumcheck<'a>> {
+        self.same(digits)?;
+        let arities = plan.product_stage_arities();
+        if digits.meta.kind != 1
+            || digits.meta.base_round != 0
+            || !digits.len().is_power_of_two()
+            || tau.len() != digits.len().ilog2() as usize
+            || stage > arities.len()
+        {
+            return Err(Error::Shape("invalid native digit-range stage"));
+        }
+        let parents = arities[..stage].iter().product::<usize>();
+        if weights.len() != parents {
+            return Err(Error::Shape(
+                "digit-range batch width differs from native plan",
+            ));
+        }
+        let (columns, terms) = if stage < arities.len() {
+            let arity = arities[stage];
+            let children = parents * arity;
+            let roots = plan.basis() / 2 / children;
+            let columns = (0..children)
+                .map(|child| {
+                    let mut view = digits.clone();
+                    view.meta.kind = 28;
+                    view.meta.reserved = ((roots as u32) << 16) | (child * roots) as u32;
+                    view
+                })
+                .collect();
+            let terms = weights
+                .iter()
+                .enumerate()
+                .map(|(i, &w)| Term::new(w, &(i * arity..(i + 1) * arity).collect::<Vec<_>>()))
+                .collect::<Result<_>>()?;
+            (columns, terms)
+        } else {
+            let coefficients = plan
+                .batch_leaf_polynomials(weights, &plan.leaf_coeffs::<F>())
+                .map_err(|_| Error::Shape("invalid native range leaf"))?;
+            let terms = coefficients
+                .into_iter()
+                .enumerate()
+                .map(|(power, c)| Term::new(c, &vec![0; power]))
+                .collect::<Result<_>>()?;
+            (vec![self.range_image(digits)?], terms)
+        };
+        EqSumcheck::new(Sumcheck::new(self, columns, terms)?, tau)
+    }
     /// Balanced digit planes [ring][digit][coefficient], matching the
     /// mathematical Akita witness order rather than value-major GPU storage.
     pub fn digit_planes(
@@ -735,12 +956,28 @@ impl Gpu {
         rows: usize,
         bits: u32,
     ) -> Result<Projected> {
+        if bits > 30 {
+            return Err(Error::Shape("invalid fractional precision"));
+        }
+        self.project_scaled(input, weights, bias, rows, [bits, 1])
+    }
+    pub fn project_scaled(
+        &self,
+        input: &Column,
+        weights: &Column,
+        bias: &Column,
+        rows: usize,
+        scale: [u32; 2],
+    ) -> Result<Projected> {
+        let [bits, factor] = scale;
         self.same(input)?;
         self.same(weights)?;
         self.same(bias)?;
         if rows == 0
             || !input.len().is_multiple_of(rows)
-            || bits > 30
+            || bits > 62
+            || factor == 0
+            || factor > i32::MAX as u32
             || [input, weights, bias]
                 .iter()
                 .any(|c| c.meta.kind != 5 || c.meta.base_round != 0)
@@ -757,9 +994,11 @@ impl Gpu {
             .ok_or(Error::Shape("projection extent overflow"))?;
         Self::size(len)?;
         let output = DeviceBuffer::<u32>::zeroed(&self.device, len)?;
-        let remainder = DeviceBuffer::<u32>::zeroed(&self.device, len)?;
+        let rem_kind = if bits <= 32 { 6 } else { 0 };
+        let remainder =
+            DeviceBuffer::<u32>::zeroed(&self.device, len * if rem_kind == 0 { 4 } else { 1 })?;
         let mut failure = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
-        let params = [rows as u32, width as u32, out as u32, bits];
+        let params = [rows as u32, width as u32, out as u32, bits, factor, 0];
         self.dispatch(
             "project_matrix",
             &[
@@ -780,10 +1019,11 @@ impl Gpu {
         }
         Ok(Projected {
             output: self.column(output, 5, len, 0)?,
-            remainder: self.column(remainder, 6, len, 0)?,
+            remainder: self.column(remainder, rem_kind, len, 0)?,
             rows,
             width: out,
             bits,
+            factor,
         })
     }
     /// Reduce an output evaluation through an exact matrix multiplication.
@@ -800,7 +1040,7 @@ impl Gpu {
     ) -> Result<ProjectionSumcheck<'a>> {
         if trace.rows == 0
             || trace.width == 0
-            || trace.bits > 30
+            || trace.bits > 62
             || !input.len().is_multiple_of(trace.rows)
         {
             return Err(Error::Shape("invalid projection trace"));
@@ -841,7 +1081,11 @@ impl Gpu {
         let public = self.public_values(&b)?[0] * row_mask;
         let remainder = self.public_values(&rem)?[0];
         let claim = F::from_u64(1u64 << trace.bits) * (output_claim - public) + remainder;
-        let kernel = Sumcheck::new(self, vec![x, w], vec![Term::new(F::one(), &[0, 1])?])?;
+        let kernel = Sumcheck::new(
+            self,
+            vec![x, w],
+            vec![Term::new(F::from_u64(u64::from(trace.factor)), &[0, 1])?],
+        )?;
         Ok(ProjectionSumcheck {
             kernel,
             claim,
@@ -957,6 +1201,7 @@ impl Gpu {
             rows: 1,
             width: n,
             bits: bits.unwrap_or(0),
+            factor: 1,
         })
     }
     /// Public table reads and range witnesses remain obligations, not trusted
@@ -1041,8 +1286,8 @@ impl Gpu {
         let weights = self.linear(
             &left.kernel.columns[1],
             &right.kernel.columns[1],
-            mix[0],
-            mix[1],
+            mix[0] * F::from_u64(u64::from(a.trace.factor)),
+            mix[1] * F::from_u64(u64::from(b.trace.factor)),
         )?;
         let kernel = Sumcheck::new(
             self,
@@ -1099,7 +1344,7 @@ impl Gpu {
         if !(1..=96).contains(&bits)
             || source.meta.base_round != 0
             || !source.len().is_power_of_two()
-            || !(matches!(source.meta.kind, 0 | 5 | 6)
+            || !(matches!(source.meta.kind, 0 | 5 | 6 | 20)
                 || (10..=14).contains(&(source.meta.kind & 255)))
         {
             return Err(Error::Shape("invalid integer range witness"));
@@ -1228,7 +1473,7 @@ impl Gpu {
     pub fn pad(&self, source: &Column, rows: usize, cols: usize) -> Result<Column> {
         self.same(source)?;
         if rows.checked_mul(cols) != Some(source.len())
-            || !(matches!(source.meta.kind, 0 | 5 | 6)
+            || !(matches!(source.meta.kind, 0 | 5 | 6 | 20)
                 || (10..=14).contains(&(source.meta.kind & 255)))
             || source.meta.base_round != 0
         {
@@ -1284,6 +1529,1029 @@ impl Gpu {
         Self::size(len)?;
         let params = [rows as u32, cols as u32, stride.ilog2(), height.ilog2()];
         self.column(DeviceBuffer::from_slice(&self.device, &params)?, 9, len, 0)
+    }
+    /// LayerNorm/RMSNorm with exact integer statistics and floor divisions.
+    /// The normalization denominator is floor(sqrt(variance + epsilon)).
+    pub fn normalize(
+        &self,
+        input: &Column,
+        rows: usize,
+        bits: u32,
+        p: &Normalization,
+    ) -> Result<Normalized> {
+        self.same(input)?;
+        self.same(&p.gain)?;
+        self.same(&p.bias)?;
+        let width = p.gain.len();
+        if rows == 0
+            || rows.checked_mul(width) != Some(input.len())
+            || p.bias.len() != width
+            || bits > 30
+            || p.epsilon == 0
+            || p.epsilon > i64::MAX as u64
+            || [input, &p.gain, &p.bias]
+                .iter()
+                .any(|c| c.meta.kind != 5 || c.meta.base_round != 0)
+        {
+            return Err(Error::Shape("invalid normalization parameters"));
+        }
+        let n = input.len();
+        let stats_len = rows
+            .checked_mul(9)
+            .ok_or(Error::Shape("normalization statistics overflow"))?;
+        Self::size(stats_len)?;
+        let statistics = self.column(
+            DeviceBuffer::<u32>::zeroed(&self.device, stats_len * 4)?,
+            0,
+            stats_len,
+            0,
+        )?;
+        let output = self.column(DeviceBuffer::<u32>::zeroed(&self.device, n)?, 5, n, 0)?;
+        let quotient = self.column(DeviceBuffer::<u32>::zeroed(&self.device, n * 4)?, 0, n, 0)?;
+        let division_remainder =
+            self.column(DeviceBuffer::<u32>::zeroed(&self.device, n * 4)?, 0, n, 0)?;
+        let scale_remainder =
+            self.column(DeviceBuffer::<u32>::zeroed(&self.device, n)?, 6, n, 0)?;
+        let mut failure = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
+        let params = [
+            rows as u32,
+            width as u32,
+            bits,
+            u32::from(p.centered),
+            p.epsilon as u32,
+            (p.epsilon >> 32) as u32,
+            0,
+            0,
+        ];
+        let mut batch = Batch::new(&self.device)?;
+        unsafe {
+            // One group per row reduces sums and exact squared magnitudes.
+            batch.dispatch_unchecked(
+                self.library.pipeline("norm_statistics")?,
+                &[
+                    Binding::buffer(input.words.as_ref()),
+                    Binding::buffer(statistics.words.as_ref()),
+                    Binding::value(&params),
+                ],
+                Grid::linear(rows * THREADS, THREADS),
+            )?;
+            batch.dispatch_unchecked(
+                self.library.pipeline("normalize_integer")?,
+                &[
+                    Binding::buffer(input.words.as_ref()),
+                    Binding::buffer(p.gain.words.as_ref()),
+                    Binding::buffer(p.bias.words.as_ref()),
+                    Binding::buffer(statistics.words.as_ref()),
+                    Binding::buffer(output.words.as_ref()),
+                    Binding::buffer(quotient.words.as_ref()),
+                    Binding::buffer(division_remainder.words.as_ref()),
+                    Binding::buffer(scale_remainder.words.as_ref()),
+                    Binding::buffer(&failure),
+                    Binding::value(&params),
+                ],
+                Grid::linear(n, THREADS),
+            )?;
+        }
+        self.submit(batch, 2)?;
+        self.inspected(4);
+        if failure.read()?[0] != 0 {
+            return Err(Error::Arithmetic("normalization exceeds i32"));
+        }
+        Ok(Normalized {
+            output,
+            quotient,
+            division_remainder,
+            scale_remainder,
+            statistics,
+            rows,
+            width,
+            bits,
+        })
+    }
+    /// A narrow row statistic is constant along the low feature variables.
+    pub fn repeat_rows(&self, values: &Column, width: usize) -> Result<Column> {
+        self.same(values)?;
+        if values.meta.kind != 0
+            || values.meta.base_round != 0
+            || values.meta.reserved != 0
+            || !width.is_power_of_two()
+        {
+            return Err(Error::Shape("invalid repeated row statistics"));
+        }
+        let mut view = values.clone();
+        view.meta.len = Self::size(
+            values
+                .len()
+                .checked_mul(width)
+                .ok_or(Error::Shape("row broadcast overflow"))?,
+        )?;
+        view.meta.kind = 19;
+        view.meta.period = width as u32;
+        Ok(view)
+    }
+    /// A feature vector is shared by all token rows. Only its unique prefix
+    /// is folded, retaining a single scalar after feature variables are bound.
+    pub fn repeat_columns(&self, values: &Column, rows: usize) -> Result<Column> {
+        self.same(values)?;
+        if !matches!(values.meta.kind, 0 | 5 | 6)
+            || values.meta.base_round != 0
+            || values.meta.reserved != 0
+            || !values.len().is_power_of_two()
+            || !rows.is_power_of_two()
+        {
+            return Err(Error::Shape("invalid repeated feature values"));
+        }
+        let mut view = values.clone();
+        view.meta.len = Self::size(
+            values
+                .len()
+                .checked_mul(rows)
+                .ok_or(Error::Shape("feature broadcast overflow"))?,
+        )?;
+        view.meta.period = values.len() as u32;
+        view.meta.kind = if values.meta.kind == 0 {
+            21
+        } else if values.meta.kind == 5 {
+            22
+        } else {
+            23
+        };
+        Ok(view)
+    }
+    pub fn normalization_statistic(&self, trace: &Normalized, column: usize) -> Result<Column> {
+        if column >= 9 || trace.rows.checked_mul(9) != Some(trace.statistics.len()) {
+            return Err(Error::Shape("invalid row statistic"));
+        }
+        let mut view = self.pad(&trace.statistics, trace.rows, 9)?;
+        view.meta.kind = 20;
+        view.meta.len = trace.rows.next_power_of_two() as u32;
+        view.meta.period = 16;
+        view.meta.reserved = column as u32;
+        Ok(view)
+    }
+    fn repeated_statistic(&self, trace: &Normalized, column: usize) -> Result<Column> {
+        let mut view = self.normalization_statistic(trace, column)?;
+        view.meta.kind = 19;
+        view.meta.reserved = (view.meta.period << 16) | column as u32;
+        view.meta.period = trace.width.next_power_of_two() as u32;
+        view.meta.len = Self::size(
+            trace
+                .rows
+                .next_power_of_two()
+                .checked_mul(view.meta.period as usize)
+                .ok_or(Error::Shape("normalization broadcast overflow"))?,
+        )?;
+        Ok(view)
+    }
+    /// Reverse output scaling and division through the same resident tensor.
+    /// Quotient, remainder and statistics claims must close through range
+    /// witnesses; this arithmetic reduction alone does not authenticate them.
+    pub fn normalization_sumcheck<'a>(
+        &'a self,
+        input: &Column,
+        trace: &Normalized,
+        p: &Normalization,
+        point: &[F],
+        spot: &[F],
+        mix: F,
+    ) -> Result<Sumcheck<'a>> {
+        let cols = trace.width;
+        let rows = trace.rows;
+        if !rows.is_power_of_two()
+            || point.len() != rows.ilog2() as usize + cols.next_power_of_two().ilog2() as usize
+            || spot.len() != point.len()
+            || input.len() != rows * cols
+            || trace.bits > 30
+        {
+            return Err(Error::Shape("invalid normalization reverse shape"));
+        }
+        let pad = |c: &Column| self.pad(c, rows, cols);
+        let gain = self.repeat_columns(&self.pad(&p.gain, 1, cols)?, rows)?;
+        let bias = self.repeat_columns(&self.pad(&p.bias, 1, cols)?, rows)?;
+        let columns = vec![
+            pad(input)?,
+            pad(&trace.quotient)?,
+            gain,
+            bias,
+            pad(&trace.scale_remainder)?,
+            self.repeated_statistic(trace, 3)?,
+            self.repeated_statistic(trace, 6)?,
+            pad(&trace.division_remainder)?,
+            self.equality(point)?,
+            self.equality(spot)?,
+            self.shape_mask(rows, cols)?,
+        ];
+        let scale = F::from_u64(1u64 << trace.bits);
+        let inverse = scale
+            .inverse()
+            .ok_or(Error::Arithmetic("invalid normalization scale"))?;
+        let terms = vec![
+            Term::new(inverse, &[1, 2, 8])?,
+            Term::new(-inverse, &[4, 8])?,
+            Term::new(F::one(), &[3, 8, 10])?,
+            Term::new(mix * scale, &[0, 9])?,
+            Term::new(-mix * scale, &[6, 9, 10])?,
+            Term::new(-mix, &[1, 5, 9])?,
+            Term::new(-mix, &[7, 9])?,
+        ];
+        Sumcheck::new(self, columns, terms)
+    }
+    /// Row mean/variance and floor-sqrt identities are independent equations,
+    /// mixed after their one-hot witness commitments. All row/cell statistics
+    /// are broadcasts rather than expanded private tensors.
+    pub fn normalization_moments<'a>(
+        &'a self,
+        input: &Column,
+        trace: &Normalized,
+        p: &Normalization,
+        row_point: &[F],
+        mix: [F; 2],
+    ) -> Result<Sumcheck<'a>> {
+        let (rows, cols) = (trace.rows, trace.width);
+        let stride = cols.next_power_of_two();
+        if !rows.is_power_of_two()
+            || row_point.len() != rows.ilog2() as usize
+            || input.len() != rows * cols
+        {
+            return Err(Error::Shape("invalid normalization moments"));
+        }
+        let half = F::from_u64(2)
+            .inverse()
+            .ok_or(Error::Arithmetic("field has no half"))?;
+        let mut all = vec![half; stride.ilog2() as usize];
+        all.extend_from_slice(row_point);
+        let mut first = vec![F::zero(); stride.ilog2() as usize];
+        first.extend_from_slice(row_point);
+        let columns = vec![
+            self.pad(input, rows, cols)?,
+            self.repeated_statistic(trace, 6)?,
+            self.repeated_statistic(trace, 0)?,
+            self.repeated_statistic(trace, 1)?,
+            self.repeated_statistic(trace, 7)?,
+            self.repeated_statistic(trace, 3)?,
+            self.repeated_statistic(trace, 4)?,
+            self.shape_mask(rows, cols)?,
+            self.equality(&all)?,
+            self.equality(&first)?,
+        ];
+        let s = F::from_u64(stride as u64);
+        let n = F::from_u64(cols as u64);
+        let mut terms = vec![
+            Term::new(s, &[0, 0, 7, 8])?,
+            Term::new(-(s + s), &[0, 1, 7, 8])?,
+            Term::new(s, &[1, 1, 7, 8])?,
+            Term::new(-n, &[2, 9])?,
+            Term::new(n * F::from_u64(p.epsilon), &[9])?,
+            Term::new(-F::one(), &[3, 9])?,
+            Term::new(mix[1], &[2, 9])?,
+            Term::new(-mix[1], &[5, 5, 9])?,
+            Term::new(-mix[1], &[6, 9])?,
+        ];
+        if p.centered {
+            terms.extend([
+                Term::new(mix[0] * s, &[0, 7, 8])?,
+                Term::new(-mix[0] * n, &[1, 9])?,
+                Term::new(-mix[0], &[4, 9])?,
+            ]);
+        } else {
+            terms.push(Term::new(mix[0], &[1, 9])?);
+        }
+        Sumcheck::new(self, columns, terms)
+    }
+    pub fn model_rows(
+        &self,
+        source: &Column,
+        start: usize,
+        rows: usize,
+        width: usize,
+    ) -> Result<Column> {
+        self.same(source)?;
+        let begin = start
+            .checked_mul(width)
+            .ok_or(Error::Shape("model slice overflow"))?;
+        let len = rows
+            .checked_mul(width)
+            .ok_or(Error::Shape("model slice overflow"))?;
+        if source.meta.kind != 5
+            || source.meta.base_round != 0
+            || begin.checked_add(len).is_none_or(|end| end > source.len())
+        {
+            return Err(Error::Shape("invalid model row slice"));
+        }
+        if begin == 0 {
+            let mut view = source.clone();
+            view.meta.len = Self::size(len)?;
+            return Ok(view);
+        }
+        Self::size(len)?;
+        let output = DeviceBuffer::<u32>::zeroed(&self.device, len)?;
+        let params = [begin as u32, len as u32];
+        self.dispatch(
+            "copy_model_rows",
+            &[
+                Binding::buffer(source.words.as_ref()),
+                Binding::buffer(&output),
+                Binding::value(&params),
+            ],
+            len,
+            THREADS,
+        )?;
+        self.column(output, 5, len, 0)
+    }
+    pub fn transpose(&self, source: &Column, rows: usize, width: usize) -> Result<Column> {
+        self.same(source)?;
+        if source.meta.kind != 5
+            || source.meta.base_round != 0
+            || rows.checked_mul(width) != Some(source.len())
+        {
+            return Err(Error::Shape("invalid integer transpose"));
+        }
+        let output = DeviceBuffer::<u32>::zeroed(&self.device, source.len())?;
+        let params = [rows as u32, width as u32];
+        self.dispatch(
+            "transpose_integer",
+            &[
+                Binding::buffer(source.words.as_ref()),
+                Binding::buffer(&output),
+                Binding::value(&params),
+            ],
+            source.len(),
+            THREADS,
+        )?;
+        self.column(output, 5, source.len(), 0)
+    }
+    pub fn softmax_tables(
+        &self,
+        probabilities: &[i32],
+        sums: &[i32],
+        limit: i32,
+    ) -> Result<SoftmaxTables> {
+        let n = sums.len();
+        if n < 2
+            || !n.is_power_of_two()
+            || probabilities.len() != n
+            || !(1..i32::MAX).contains(&limit)
+            || sums.iter().chain(probabilities).any(|&v| v < 0)
+            || sums.windows(2).any(|v| v[0] < v[1])
+            || sums[n - 2] != sums[n - 1]
+        {
+            return Err(Error::Shape("invalid Softmax tables"));
+        }
+        let previous: Vec<_> = (0..n)
+            .map(|i| if i == 0 { limit + 1 } else { sums[i - 1] })
+            .collect();
+        Ok(SoftmaxTables {
+            probabilities: self.integers(probabilities)?,
+            sums: self.integers(sums)?,
+            previous: self.integers(&previous)?,
+            limit,
+            last_sum: sums[n - 1],
+        })
+    }
+    pub fn softmax(
+        &self,
+        scores: &Column,
+        rows: usize,
+        keys: usize,
+        start: usize,
+        causal: bool,
+        tables: &SoftmaxTables,
+    ) -> Result<SoftmaxTrace> {
+        self.same(scores)?;
+        self.same(&tables.sums)?;
+        self.same(&tables.probabilities)?;
+        if !rows.is_power_of_two()
+            || rows.checked_mul(keys) != Some(scores.len())
+            || scores.meta.kind != 5
+            || (causal && (!start.is_multiple_of(rows) || start + rows != keys))
+            || keys as u128 * tables.last_sum as u128 > tables.limit as u128
+        {
+            return Err(Error::Shape("invalid Softmax tile"));
+        }
+        let n = scores.len();
+        let probabilities = self.column(DeviceBuffer::<u32>::zeroed(&self.device, n)?, 5, n, 0)?;
+        let addresses = self.column(DeviceBuffer::<u32>::zeroed(&self.device, n)?, 6, n, 0)?;
+        let statistics = self.column(
+            DeviceBuffer::<u32>::zeroed(&self.device, rows * 3 * 4)?,
+            0,
+            rows * 3,
+            0,
+        )?;
+        let params = [
+            rows as u32,
+            keys as u32,
+            start as u32,
+            tables.sums.len() as u32,
+            tables.limit as u32,
+            u32::from(causal),
+            0,
+            0,
+        ];
+        self.dispatch(
+            "softmax_integer",
+            &[
+                Binding::buffer(scores.words.as_ref()),
+                Binding::buffer(tables.probabilities.words.as_ref()),
+                Binding::buffer(tables.sums.words.as_ref()),
+                Binding::buffer(probabilities.words.as_ref()),
+                Binding::buffer(addresses.words.as_ref()),
+                Binding::buffer(statistics.words.as_ref()),
+                Binding::value(&params),
+            ],
+            rows * THREADS,
+            THREADS,
+        )?;
+        Ok(SoftmaxTrace {
+            scores: scores.clone(),
+            probabilities,
+            addresses,
+            statistics,
+            rows,
+            keys,
+            start,
+            causal,
+        })
+    }
+    /// FlashProve attn/forward_kernels.cuh processes query chunks against their
+    /// shared key/value prefix. A causal tile retains at most rows*prefix scores,
+    /// rather than a full attention matrix for all query tokens and heads.
+    pub fn attention_tile(
+        &self,
+        q: &Column,
+        k: &Column,
+        v: &Column,
+        p: AttentionParameters,
+        tables: &SoftmaxTables,
+    ) -> Result<AttentionTrace> {
+        if p.query_start
+            .checked_add(p.query_rows)
+            .is_none_or(|n| n > p.tokens)
+            || q.len() != p.tokens * p.channels
+            || k.len() != q.len()
+            || v.len() != p.tokens * p.value_width
+            || p.bits > 30
+        {
+            return Err(Error::Shape("invalid attention geometry"));
+        }
+        let keys = if p.causal {
+            p.query_start + p.query_rows
+        } else {
+            p.tokens
+        };
+        let query = self.model_rows(q, p.query_start, p.query_rows, p.channels)?;
+        let key = self.model_rows(k, 0, keys, p.channels)?;
+        let value = self.model_rows(v, 0, keys, p.value_width)?;
+        let zero = self.integers(&vec![0; keys])?;
+        let score = self.project_scaled(
+            &query,
+            &key,
+            &zero,
+            p.query_rows,
+            [p.score_shift, p.score_factor],
+        )?;
+        let softmax = self.softmax(
+            &score.output,
+            p.query_rows,
+            keys,
+            p.query_start,
+            p.causal,
+            tables,
+        )?;
+        let transposed = self.transpose(&value, keys, p.value_width)?;
+        let output = self.project(
+            &softmax.probabilities,
+            &transposed,
+            &self.integers(&vec![0; p.value_width])?,
+            p.query_rows,
+            p.bits,
+        )?;
+        Ok(AttentionTrace {
+            query,
+            key,
+            value,
+            score,
+            softmax,
+            transposed,
+            output,
+        })
+    }
+    fn broadcast_statistic(
+        &self,
+        values: &Column,
+        rows: usize,
+        fields: usize,
+        width: usize,
+        column: usize,
+    ) -> Result<Column> {
+        if column >= fields
+            || rows.checked_mul(fields) != Some(values.len())
+            || !width.is_power_of_two()
+        {
+            return Err(Error::Shape("invalid broadcast statistic"));
+        }
+        let mut view = self.pad(values, rows, fields)?;
+        view.meta.kind = 19;
+        view.meta.period = width as u32;
+        view.meta.reserved = ((fields.next_power_of_two() as u32) << 16) | column as u32;
+        view.meta.len = Self::size(
+            rows.next_power_of_two()
+                .checked_mul(width)
+                .ok_or(Error::Shape("statistic broadcast overflow"))?,
+        )?;
+        Ok(view)
+    }
+    pub fn softmax_witness(
+        &self,
+        trace: &SoftmaxTrace,
+        tables: &SoftmaxTables,
+    ) -> Result<SoftmaxWitness> {
+        self.same(&trace.scores)?;
+        self.same(&trace.addresses)?;
+        self.same(&trace.statistics)?;
+        self.same(&tables.sums)?;
+        if !trace.rows.is_power_of_two()
+            || trace.rows.checked_mul(trace.keys) != Some(trace.scores.len())
+            || trace.addresses.len() != trace.scores.len()
+            || trace.rows.checked_mul(3) != Some(trace.statistics.len())
+            || trace.scores.meta.kind != 5
+            || trace.addresses.meta.kind != 6
+            || trace.statistics.meta.kind != 0
+        {
+            return Err(Error::Shape("invalid Softmax witness sources"));
+        }
+        let index = self.pad(&trace.addresses, trace.rows, trace.keys)?;
+        let n = index.len();
+        let make = |kind, mult| {
+            self.column(
+                DeviceBuffer::<u32>::zeroed(&self.device, n * mult)?,
+                kind,
+                n,
+                0,
+            )
+        };
+        let probability = make(5, 1)?;
+        let current = make(5, 1)?;
+        let previous = make(5, 1)?;
+        let excess = make(0, 4)?;
+        let lookup = [n as u32, tables.sums.len() as u32];
+        let params = [
+            trace.rows as u32,
+            trace.keys as u32,
+            trace.start as u32,
+            trace.keys.next_power_of_two() as u32,
+            u32::from(trace.causal),
+            0,
+            0,
+            0,
+        ];
+        let mut batch = Batch::new(&self.device)?;
+        unsafe {
+            batch.dispatch_unchecked(
+                self.library.pipeline("softmax_lookup")?,
+                &[
+                    Binding::buffer(index.words.as_ref()),
+                    Binding::buffer(tables.probabilities.words.as_ref()),
+                    Binding::buffer(tables.sums.words.as_ref()),
+                    Binding::buffer(tables.previous.words.as_ref()),
+                    Binding::buffer(probability.words.as_ref()),
+                    Binding::buffer(current.words.as_ref()),
+                    Binding::buffer(previous.words.as_ref()),
+                    Binding::value(&lookup),
+                ],
+                Grid::linear(n, THREADS),
+            )?;
+            batch.dispatch_unchecked(
+                self.library.pipeline("softmax_excess")?,
+                &[
+                    Binding::buffer(trace.scores.words.as_ref()),
+                    Binding::buffer(trace.addresses.words.as_ref()),
+                    Binding::buffer(trace.statistics.words.as_ref()),
+                    Binding::buffer(excess.words.as_ref()),
+                    Binding::value(&params),
+                ],
+                Grid::linear(n, THREADS),
+            )?;
+        }
+        self.submit(batch, 2)?;
+        Ok(SoftmaxWitness {
+            index,
+            probability,
+            current,
+            previous,
+            excess,
+        })
+    }
+    pub fn softmax_sumcheck<'a>(
+        &'a self,
+        trace: &SoftmaxTrace,
+        w: &SoftmaxWitness,
+        tables: &SoftmaxTables,
+        point: &[F],
+        spot: &[F],
+        mix: [F; 4],
+    ) -> Result<Sumcheck<'a>> {
+        let stride = trace.keys.next_power_of_two();
+        let n = trace.rows * stride;
+        let key_bits = stride.ilog2() as usize;
+        if !trace.rows.is_power_of_two()
+            || point.len() != n.ilog2() as usize
+            || spot.len() != point.len()
+            || w.index.len() != n
+        {
+            return Err(Error::Shape("invalid Softmax reduction"));
+        }
+        let shift = self.broadcast_statistic(&trace.statistics, trace.rows, 3, stride, 0)?;
+        let mut below = self.broadcast_statistic(&trace.statistics, trace.rows, 3, 1, 1)?;
+        let above = self.broadcast_statistic(&trace.statistics, trace.rows, 3, 1, 2)?;
+        below = self.linear(&below, &above, mix[2], -mix[3])?;
+        let combined = self.repeat_rows(&below, stride)?;
+        let mask = if trace.causal {
+            let mut mask = self.column(DeviceBuffer::<u32>::zeroed(&self.device, 1)?, 24, n, 0)?;
+            mask.meta.reserved = trace.start as u32;
+            mask.meta.period = stride as u32;
+            mask
+        } else {
+            self.shape_mask(trace.rows, trace.keys)?
+        };
+        let half = F::from_u64(2)
+            .inverse()
+            .ok_or(Error::Arithmetic("field has no half"))?;
+        let mut rows = vec![half; key_bits];
+        rows.extend_from_slice(&spot[key_bits..]);
+        let columns = vec![
+            w.index.clone(),
+            w.probability.clone(),
+            w.current.clone(),
+            w.previous.clone(),
+            self.pad(&trace.scores, trace.rows, trace.keys)?,
+            shift,
+            combined,
+            w.excess.clone(),
+            mask,
+            self.equality(point)?,
+            self.equality(spot)?,
+            self.equality(&rows)?,
+        ];
+        let last = F::from_u64((tables.sums.len() - 1) as u64);
+        let limit = F::from_i64(i64::from(tables.limit));
+        let width = F::from_u64(stride as u64);
+        let terms = vec![
+            Term::new(F::one(), &[1, 8, 9])?,
+            Term::new(mix[0], &[5, 8, 10])?,
+            Term::new(-mix[0], &[4, 8, 10])?,
+            Term::new(-mix[0], &[0, 8, 10])?,
+            Term::new(-mix[0], &[7, 10])?,
+            Term::new(mix[1] * last, &[7, 10])?,
+            Term::new(-mix[1], &[0, 7, 10])?,
+            Term::new(mix[2] * width, &[2, 8, 11])?,
+            Term::new(mix[3] * width, &[3, 8, 11])?,
+            Term::new(F::one(), &[6, 11])?,
+            Term::new(-mix[2] * limit - mix[3] * (limit + F::one()), &[11])?,
+        ];
+        Sumcheck::new(self, columns, terms)
+    }
+    /// Public embedding lookup. The verifier can reconstruct this model input
+    /// from the same token IDs and public table; no vocabulary commitment.
+    pub fn embedding(&self, table: &Column, tokens: &[u32], width: usize) -> Result<Column> {
+        self.same(table)?;
+        if width == 0
+            || table.meta.kind != 5
+            || table.meta.base_round != 0
+            || !table.len().is_multiple_of(width)
+            || tokens.iter().any(|&t| t as usize >= table.len() / width)
+        {
+            return Err(Error::Shape("invalid public embedding lookup"));
+        }
+        let len = tokens
+            .len()
+            .checked_mul(width)
+            .ok_or(Error::Shape("embedding extent overflow"))?;
+        Self::size(len)?;
+        let ids = DeviceBuffer::from_slice(&self.device, tokens)?;
+        let output = DeviceBuffer::<u32>::zeroed(&self.device, len)?;
+        let params = [tokens.len() as u32, width as u32];
+        self.dispatch(
+            "embedding_integer",
+            &[
+                Binding::buffer(table.words.as_ref()),
+                Binding::buffer(&ids),
+                Binding::buffer(&output),
+                Binding::value(&params),
+            ],
+            len,
+            THREADS,
+        )?;
+        self.column(output, 5, len, 0)
+    }
+    pub fn rotary(
+        &self,
+        input: &Column,
+        cos: &Column,
+        sin: &Column,
+        rows: usize,
+        bits: u32,
+    ) -> Result<Rotated> {
+        self.same(input)?;
+        self.same(cos)?;
+        self.same(sin)?;
+        if rows == 0
+            || !input.len().is_multiple_of(rows)
+            || bits > 30
+            || [input, cos, sin]
+                .iter()
+                .any(|c| c.meta.kind != 5 || c.meta.base_round != 0)
+        {
+            return Err(Error::Shape("invalid rotary input"));
+        }
+        let width = input.len() / rows;
+        if width < 2
+            || !width.is_power_of_two()
+            || cos.len() != input.len() / 2
+            || sin.len() != cos.len()
+        {
+            return Err(Error::Shape("invalid rotary tables"));
+        }
+        let n = input.len();
+        let output = DeviceBuffer::<u32>::zeroed(&self.device, n)?;
+        let rem = DeviceBuffer::<u32>::zeroed(&self.device, n)?;
+        let mut failure = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
+        let params = [rows as u32, width as u32, bits, 0];
+        self.dispatch(
+            "rotary_integer",
+            &[
+                Binding::buffer(input.words.as_ref()),
+                Binding::buffer(cos.words.as_ref()),
+                Binding::buffer(sin.words.as_ref()),
+                Binding::buffer(&output),
+                Binding::buffer(&rem),
+                Binding::buffer(&failure),
+                Binding::value(&params),
+            ],
+            n,
+            THREADS,
+        )?;
+        self.inspected(4);
+        if failure.read()?[0] != 0 {
+            return Err(Error::Arithmetic("rotary output exceeds i32"));
+        }
+        Ok(Rotated {
+            input: input.clone(),
+            cos: cos.clone(),
+            sin: sin.clone(),
+            output: Projected {
+                output: self.column(output, 5, n, 0)?,
+                remainder: self.column(rem, 6, n, 0)?,
+                rows,
+                width,
+                bits,
+                factor: 1,
+            },
+        })
+    }
+    fn head_slice(
+        &self,
+        source: &Column,
+        rows: usize,
+        heads: usize,
+        head: usize,
+        width: usize,
+    ) -> Result<Column> {
+        self.same(source)?;
+        let stride = heads
+            .checked_mul(width)
+            .ok_or(Error::Shape("head extent overflow"))?;
+        if head >= heads
+            || rows.checked_mul(stride) != Some(source.len())
+            || source.meta.kind != 5
+            || source.meta.base_round != 0
+        {
+            return Err(Error::Shape("invalid head slice"));
+        }
+        let n = Self::size(
+            rows.checked_mul(width)
+                .ok_or(Error::Shape("head extent overflow"))?,
+        )?;
+        let output = DeviceBuffer::<u32>::zeroed(&self.device, n as usize)?;
+        self.dispatch(
+            "head_slice",
+            &[
+                Binding::buffer(source.words.as_ref()),
+                Binding::buffer(&output),
+                Binding::value(&[n, stride as u32, width as u32, (head * width) as u32]),
+            ],
+            n as usize,
+            THREADS,
+        )?;
+        self.column(output, 5, n as usize, 0)
+    }
+    /// Literal Qwen3 flow. Trace consumers may write records immediately; this
+    /// function retains only the current layer and one Attention query tile.
+    /// This executes the model; authenticated reverse proving is separate.
+    pub fn qwen3(
+        &self,
+        model: &Qwen3,
+        tokens: &[u32],
+        trace: &mut impl Qwen3Recorder,
+    ) -> Result<Normalized> {
+        let p = &model.parameters;
+        let rows = tokens.len();
+        let q_width = p
+            .query_heads
+            .checked_mul(p.head_width)
+            .ok_or(Error::Shape("Qwen head extent overflow"))?;
+        let kv_width = p
+            .kv_heads
+            .checked_mul(p.head_width)
+            .ok_or(Error::Shape("Qwen head extent overflow"))?;
+        if !rows.is_power_of_two()
+            || p.hidden == 0
+            || p.kv_heads == 0
+            || p.query_heads == 0
+            || !p.query_heads.is_multiple_of(p.kv_heads)
+            || !p.head_width.is_power_of_two()
+            || p.head_width < 2
+            || !p.query_rows.is_power_of_two()
+            || p.bits > 30
+            || p.score_shift > 62
+            || p.score_factor == 0
+            || model.layers.is_empty()
+            || !model.embedding.len().is_multiple_of(p.hidden)
+            || model.final_norm.gain.len() != p.hidden
+            || model.final_norm.centered
+            || rows.checked_mul(p.head_width / 2) != Some(model.cosine.len())
+            || model.sine.len() != model.cosine.len()
+        {
+            return Err(Error::Shape("invalid Qwen3 parameters"));
+        }
+        for w in &model.layers {
+            if w.input_norm.gain.len() != p.hidden
+                || w.post_norm.gain.len() != p.hidden
+                || w.query_norm.gain.len() != p.head_width
+                || w.key_norm.gain.len() != p.head_width
+                || [&w.input_norm, &w.post_norm, &w.query_norm, &w.key_norm]
+                    .iter()
+                    .any(|n| n.centered)
+                || w.query.bias.len() != q_width
+                || w.key.bias.len() != kv_width
+                || w.value.bias.len() != kv_width
+                || w.output.bias.len() != p.hidden
+                || w.mlp.down.bias.len() != p.hidden
+                || w.mlp.gate.is_none()
+            {
+                return Err(Error::Shape("Qwen3 layer disagrees with model geometry"));
+            }
+        }
+        let mut input = self.embedding(&model.embedding, tokens, p.hidden)?;
+        for (layer, w) in model.layers.iter().enumerate() {
+            let normalized = self.normalize(&input, rows, p.bits, &w.input_norm)?;
+            let project =
+                |a: &Affine| self.project(&normalized.output, &a.weights, &a.bias, rows, p.bits);
+            let query = project(&w.query)?;
+            let key = project(&w.key)?;
+            let value = project(&w.value)?;
+            let n = Self::size(
+                rows.checked_mul(q_width)
+                    .ok_or(Error::Shape("Qwen attention extent overflow"))?,
+            )?;
+            let joined = self.column(
+                DeviceBuffer::<u32>::zeroed(&self.device, n as usize)?,
+                5,
+                n as usize,
+                0,
+            )?;
+            let mut keys = Vec::with_capacity(p.kv_heads);
+            let mut queries = Vec::with_capacity(p.query_heads);
+            for kv in 0..p.kv_heads {
+                let k = self.head_slice(&key.output, rows, p.kv_heads, kv, p.head_width)?;
+                let k_norm = self.normalize(&k, rows, p.bits, &w.key_norm)?;
+                let rotated =
+                    self.rotary(&k_norm.output, &model.cosine, &model.sine, rows, p.bits)?;
+                let v = self.head_slice(&value.output, rows, p.kv_heads, kv, p.head_width)?;
+                for h in kv * (p.query_heads / p.kv_heads)..(kv + 1) * (p.query_heads / p.kv_heads)
+                {
+                    let q = self.head_slice(&query.output, rows, p.query_heads, h, p.head_width)?;
+                    let q_norm = self.normalize(&q, rows, p.bits, &w.query_norm)?;
+                    let q_rotated =
+                        self.rotary(&q_norm.output, &model.cosine, &model.sine, rows, p.bits)?;
+                    let tile = p.query_rows.min(rows);
+                    for start in (0..rows).step_by(tile) {
+                        let attention = self.attention_tile(
+                            &q_rotated.output.output,
+                            &rotated.output.output,
+                            &v,
+                            AttentionParameters {
+                                tokens: rows,
+                                query_start: start,
+                                query_rows: tile,
+                                channels: p.head_width,
+                                value_width: p.head_width,
+                                bits: p.bits,
+                                score_shift: p.score_shift,
+                                score_factor: p.score_factor,
+                                causal: true,
+                            },
+                            &model.softmax,
+                        )?;
+                        self.dispatch(
+                            "head_store",
+                            &[
+                                Binding::buffer(attention.output.output.words.as_ref()),
+                                Binding::buffer(joined.words.as_ref()),
+                                Binding::value(&[
+                                    tile as u32,
+                                    q_width as u32,
+                                    p.head_width as u32,
+                                    (h * p.head_width) as u32,
+                                    start as u32,
+                                ]),
+                            ],
+                            tile * p.head_width,
+                            THREADS,
+                        )?;
+                        trace.attention(layer, h, start, attention)?;
+                    }
+                    queries.push(Qwen3Head {
+                        normalized: q_norm,
+                        rotated: q_rotated,
+                    });
+                }
+                keys.push(Qwen3Head {
+                    normalized: k_norm,
+                    rotated,
+                });
+            }
+            let projected =
+                self.project(&joined, &w.output.weights, &w.output.bias, rows, p.bits)?;
+            let residual = self.combine(&input, &projected.output, None)?;
+            let post = self.normalize(&residual.output, rows, p.bits, &w.post_norm)?;
+            let mlp = self.mlp(&post.output, rows, p.bits, &w.mlp)?;
+            let output = self.combine(&residual.output, &mlp.output.output, None)?;
+            let next = output.output.clone();
+            trace.layer(
+                layer,
+                Qwen3LayerTrace {
+                    input,
+                    normalized,
+                    query,
+                    key,
+                    value,
+                    queries,
+                    keys,
+                    joined,
+                    projected,
+                    residual,
+                    post,
+                    mlp,
+                    output,
+                },
+            )?;
+            input = next;
+        }
+        self.normalize(&input, rows, p.bits, &model.final_norm)
+    }
+    pub fn rotary_sumcheck<'a>(
+        &'a self,
+        trace: &Rotated,
+        point: &[F],
+        output_claim: F,
+    ) -> Result<RotarySumcheck<'a>> {
+        let n = trace.input.len();
+        let width = trace.output.width;
+        if !n.is_power_of_two() || point.len() != n.ilog2() as usize {
+            return Err(Error::Shape("invalid rotary evaluation point"));
+        }
+        let view = |source: &Column, kind| {
+            let mut c = source.clone();
+            c.meta.kind = kind;
+            c.meta.len = n as u32;
+            c.meta.period = (width / 2) as u32;
+            c
+        };
+        let mut sign = self.column(DeviceBuffer::<u32>::zeroed(&self.device, 1)?, 27, n, 0)?;
+        sign.meta.reserved = width.ilog2() - 1;
+        let columns = vec![
+            trace.input.clone(),
+            view(&trace.input, 26),
+            view(&trace.cos, 25),
+            view(&trace.sin, 25),
+            sign,
+            self.equality(point)?,
+        ];
+        let rem = self.public_values(&self.contract(&trace.output.remainder, 1, point)?)?[0];
+        let kernel = Sumcheck::new(
+            self,
+            columns,
+            vec![
+                Term::new(F::one(), &[0, 2, 5])?,
+                Term::new(F::one(), &[1, 3, 4, 5])?,
+            ],
+        )?;
+        Ok(RotarySumcheck {
+            kernel,
+            claim: F::from_u64(1u64 << trace.output.bits) * output_claim + rem,
+            remainder: rem,
+            flipped_bit: width.ilog2() as usize - 1,
+        })
     }
     /// Balanced base-2^bits digits, value-major. Fails if the requested depth loses a carry.
     pub fn decompose(&self, values: &Column, bits: u32, depth: usize) -> Result<Column> {
@@ -1791,6 +3059,11 @@ impl<'a> EqSumcheck<'a> {
         }
         Ok(())
     }
+    pub fn terminal_values(&self) -> Result<Vec<F>> {
+        let mut values = self.kernel.terminal_values()?;
+        values.truncate(self.equality);
+        Ok(values)
+    }
     pub fn terminal_expression(&self) -> Result<F> {
         let mut values = self.kernel.terminal_values()?;
         values[self.equality] = F::one();
@@ -1834,6 +3107,31 @@ impl Gpu {
         columns: usize,
         degree: usize,
     ) -> Result<RingKey> {
+        self.ring_key_mode(matrix, rows, columns, degree, false)
+    }
+    /// Both reductions of the same ordinary polynomial product are needed
+    /// for Akita's quotient-lift relation. Only the public matrix is prepared
+    /// on the host; products and quotients stay on the device.
+    pub fn relation_key(
+        &self,
+        matrix: &[F],
+        rows: usize,
+        columns: usize,
+        degree: usize,
+    ) -> Result<RelationKey> {
+        Ok(RelationKey {
+            commitment: self.ring_key(matrix, rows, columns, degree)?,
+            cyclic: self.ring_key_mode(matrix, rows, columns, degree, true)?,
+        })
+    }
+    fn ring_key_mode(
+        &self,
+        matrix: &[F],
+        rows: usize,
+        columns: usize,
+        degree: usize,
+        cyclic: bool,
+    ) -> Result<RingKey> {
         if rows == 0
             || columns == 0
             || !degree.is_power_of_two()
@@ -1870,8 +3168,8 @@ impl Gpu {
                 0,
             ]);
             for base in [
-                root,
-                inv_root,
+                if cyclic { 1 } else { root },
+                if cyclic { 1 } else { inv_root },
                 mod_pow(u64::from(root), 2, p64),
                 mod_pow(u64::from(inv_root), 2, p64),
             ] {
@@ -1929,6 +3227,46 @@ impl Gpu {
         self.submit(batch, 4)?;
         Ok(work.output)
     }
+    pub fn relation_product(&self, key: &RelationKey, source: &Column) -> Result<RelationProduct> {
+        let negative = self.commit_work(&key.commitment, source)?;
+        let cyclic = self.commit_work(&key.cyclic, source)?;
+        let quotient = self.column(
+            DeviceBuffer::<u32>::zeroed(&self.device, negative.result_len * 4)?,
+            0,
+            negative.result_len,
+            0,
+        )?;
+        let half = F::from_u64(2)
+            .inverse()
+            .ok_or(Error::Arithmetic("field has no half"))?;
+        let scales = Scales { a: half, b: -half };
+        let params = [negative.result_len as u32, 0];
+        let mut batch = Batch::new(&self.device)?;
+        self.encode_commit(&key.commitment, source, &negative, &mut batch)?;
+        self.encode_commit(&key.cyclic, source, &cyclic, &mut batch)?;
+        unsafe {
+            // Pointwise writes are disjoint. Both earlier reductions are
+            // complete in this ordered command buffer before their use.
+            batch.dispatch_unchecked(
+                self.library.pipeline("linear_map")?,
+                &[
+                    Binding::buffer(cyclic.output.words.as_ref()),
+                    Binding::buffer(negative.output.words.as_ref()),
+                    Binding::buffer(quotient.words.as_ref()),
+                    Binding::value(&cyclic.output.meta),
+                    Binding::value(&negative.output.meta),
+                    Binding::value(&scales),
+                    Binding::value(&params),
+                ],
+                Grid::linear(negative.result_len, THREADS),
+            )?;
+        }
+        self.submit(batch, 9)?;
+        Ok(RelationProduct {
+            reduced: negative.output,
+            quotient,
+        })
+    }
     fn commit_work(&self, key: &RingKey, digits: &Column) -> Result<CommitWork> {
         self.same(digits)?;
         if !Rc::ptr_eq(&self.identity, &key.owner)
@@ -1955,22 +3293,32 @@ impl Gpu {
                 .checked_mul(6)
                 .ok_or(Error::Shape("commitment residues overflow"))?,
         )?;
-        let w = DeviceBuffer::<u32>::zeroed(&self.device, 6 * digits.len())?;
+        let row_tiles = key.rows.div_ceil(4);
+        // Avoid serializing a small root into six long-running FFT groups.
+        // Large batches retain wide column tiles and small scratch space.
+        let base = 6 * batches * row_tiles;
+        let parallel_columns = 96usize.div_ceil(base).min(key.columns).max(1);
+        let tile = (key.columns / parallel_columns).clamp(1, 32);
+        let tiles = key.columns.div_ceil(tile);
+        let partial_len = result_len
+            .checked_mul(6)
+            .and_then(|n| n.checked_mul(tiles))
+            .ok_or(Error::Shape("commitment partial overflow"))?;
+        Self::size(partial_len)?;
+        let w = DeviceBuffer::<u32>::zeroed(&self.device, partial_len)?;
         let pointwise = DeviceBuffer::<u32>::zeroed(&self.device, 6 * result_len)?;
         let output = DeviceBuffer::<u32>::zeroed(&self.device, result_len * 4)?;
         let forward = [
             n as u32,
-            (batches * key.columns) as u32,
-            if digits.meta.kind == 1 { 1 } else { 3 },
-            0,
-        ];
-        let inverse = [n as u32, (batches * key.rows) as u32, 2, 1];
-        let dot = [
-            n as u32,
             key.rows as u32,
             key.columns as u32,
             batches as u32,
+            tile as u32,
+            tiles as u32,
+            row_tiles as u32,
+            0,
         ];
+        let inverse = [n as u32, (batches * key.rows) as u32, 2, 1];
         let count = result_len as u32;
         Ok(CommitWork {
             w,
@@ -1978,7 +3326,6 @@ impl Gpu {
             output: self.column(output, 0, result_len, 0)?,
             forward,
             inverse,
-            dot,
             count,
             result_len,
             batches,
@@ -1998,24 +3345,28 @@ impl Gpu {
         // memory. The four dispatches share only producer/consumer buffers.
         unsafe {
             batch.dispatch_unchecked(
-                self.library.pipeline("ntt")?,
+                self.library.pipeline("commit_ntt")?,
                 &[
                     Binding::buffer(digits.words.as_ref()),
+                    Binding::buffer(&key.transformed),
                     Binding::buffer(&work.w),
                     Binding::buffer(&key.parameters),
                     Binding::buffer(&key.twiddles),
+                    Binding::value(&digits.meta),
                     Binding::value(&work.forward),
                 ],
-                Grid::linear(6 * batches * key.columns * n / 2, n / 2),
+                Grid::linear(
+                    6 * batches * work.forward[5] as usize * work.forward[6] as usize * n / 2,
+                    n / 2,
+                ),
             )?;
             batch.dispatch_unchecked(
-                self.library.pipeline("ntt_dot")?,
+                self.library.pipeline("commit_reduce")?,
                 &[
-                    Binding::buffer(&key.transformed),
                     Binding::buffer(&work.w),
                     Binding::buffer(&work.pointwise),
                     Binding::buffer(&key.parameters),
-                    Binding::value(&work.dot),
+                    Binding::value(&work.forward),
                 ],
                 Grid::linear(6 * result_len, THREADS),
             )?;
@@ -2082,6 +3433,7 @@ pub struct Commitment {
     pub root: Column,
 }
 pub struct Projected {
+    pub factor: u32,
     pub output: Column,
     pub remainder: Column,
     pub rows: usize,
@@ -2143,9 +3495,8 @@ struct CommitWork {
     w: DeviceBuffer<u32>,
     pointwise: DeviceBuffer<u32>,
     output: Column,
-    forward: [u32; 4],
+    forward: [u32; 8],
     inverse: [u32; 4],
-    dot: [u32; 4],
     count: u32,
     result_len: usize,
     batches: usize,
@@ -2168,4 +3519,187 @@ pub struct ProjectionPair<'a> {
     pub claim: F,
     pub remainders: [F; 2],
     pub token_point: Vec<F>,
+}
+
+pub struct Normalization {
+    pub gain: Column,
+    pub bias: Column,
+    pub epsilon: u64,
+    pub centered: bool,
+}
+pub struct Normalized {
+    pub output: Column,
+    pub quotient: Column,
+    pub division_remainder: Column,
+    pub scale_remainder: Column,
+    pub statistics: Column,
+    pub rows: usize,
+    pub width: usize,
+    pub bits: u32,
+}
+
+pub struct SoftmaxTables {
+    probabilities: Column,
+    sums: Column,
+    previous: Column,
+    limit: i32,
+    last_sum: i32,
+}
+pub struct SoftmaxTrace {
+    pub scores: Column,
+    pub probabilities: Column,
+    pub addresses: Column,
+    pub statistics: Column,
+    pub rows: usize,
+    pub keys: usize,
+    pub start: usize,
+    pub causal: bool,
+}
+pub struct SoftmaxWitness {
+    pub index: Column,
+    pub probability: Column,
+    pub current: Column,
+    pub previous: Column,
+    pub excess: Column,
+}
+#[derive(Clone, Copy)]
+pub struct AttentionParameters {
+    pub tokens: usize,
+    pub query_start: usize,
+    pub query_rows: usize,
+    pub channels: usize,
+    pub value_width: usize,
+    pub bits: u32,
+    pub score_shift: u32,
+    pub score_factor: u32,
+    pub causal: bool,
+}
+pub struct AttentionTrace {
+    pub query: Column,
+    pub key: Column,
+    pub value: Column,
+    pub score: Projected,
+    pub softmax: SoftmaxTrace,
+    pub transposed: Column,
+    pub output: Projected,
+}
+
+pub struct Rotated {
+    pub input: Column,
+    pub cos: Column,
+    pub sin: Column,
+    pub output: Projected,
+}
+pub struct RotarySumcheck<'a> {
+    pub kernel: Sumcheck<'a>,
+    pub claim: F,
+    pub remainder: F,
+    pub flipped_bit: usize,
+}
+
+/// Public geometry, independent of a particular token count. Fixed-point
+/// scales are explicit; they are not inferred from floating-point weights.
+pub struct Qwen3Parameters {
+    pub hidden: usize,
+    pub query_heads: usize,
+    pub kv_heads: usize,
+    pub head_width: usize,
+    pub query_rows: usize,
+    pub bits: u32,
+    pub score_shift: u32,
+    pub score_factor: u32,
+}
+pub struct Qwen3 {
+    pub parameters: Qwen3Parameters,
+    pub embedding: Column,
+    pub layers: Vec<Qwen3Layer>,
+    pub final_norm: Normalization,
+    pub cosine: Column,
+    pub sine: Column,
+    pub softmax: SoftmaxTables,
+}
+pub struct Qwen3Layer {
+    pub input_norm: Normalization,
+    pub query: Affine,
+    pub key: Affine,
+    pub value: Affine,
+    pub query_norm: Normalization,
+    pub key_norm: Normalization,
+    pub output: Affine,
+    pub post_norm: Normalization,
+    pub mlp: MlpWeights,
+}
+pub struct Qwen3Head {
+    pub normalized: Normalized,
+    pub rotated: Rotated,
+}
+pub struct Qwen3LayerTrace {
+    pub input: Column,
+    pub normalized: Normalized,
+    pub query: Projected,
+    pub key: Projected,
+    pub value: Projected,
+    pub queries: Vec<Qwen3Head>,
+    pub keys: Vec<Qwen3Head>,
+    pub joined: Column,
+    pub projected: Projected,
+    pub residual: Projected,
+    pub post: Normalized,
+    pub mlp: MlpTrace,
+    pub output: Projected,
+}
+/// Consume records in execution order, without requiring all layers' tensors
+/// to remain resident. A consumer that retains records owns that memory cost.
+/// No record is a commitment or an authenticated evaluation claim.
+pub trait Qwen3Recorder {
+    fn attention(
+        &mut self,
+        layer: usize,
+        head: usize,
+        start: usize,
+        trace: AttentionTrace,
+    ) -> Result<()>;
+    fn layer(&mut self, layer: usize, trace: Qwen3LayerTrace) -> Result<()>;
+}
+
+#[derive(Clone, Copy)]
+pub struct OpeningParameters {
+    pub degree: usize,
+    pub positions: usize,
+    pub bits: u32,
+    pub depth: usize,
+}
+pub struct OpeningTrace {
+    pub rows: Column,
+    pub folded: Column,
+    pub evaluation: F,
+    pub digits: Column,
+}
+#[derive(Clone, Copy)]
+pub struct ResponseParameters {
+    pub opening: OpeningParameters,
+    pub coefficient_cap: u64,
+    pub norm_cap: u128,
+}
+pub struct FoldResponse {
+    pub values: Column,
+    pub digits: Column,
+    pub norm: u128,
+}
+
+/// The cyclic transform is private so it cannot accidentally be used as an
+/// Ajtai commitment key. The commitment field is always negacyclic.
+pub struct RelationKey {
+    commitment: RingKey,
+    cyclic: RingKey,
+}
+pub struct RelationProduct {
+    pub reduced: Column,
+    pub quotient: Column,
+}
+
+impl RelationKey {
+    pub fn commitment_key(&self) -> &RingKey {
+        &self.commitment
+    }
 }

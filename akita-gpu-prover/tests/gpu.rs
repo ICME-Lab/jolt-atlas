@@ -1106,3 +1106,1145 @@ fn real_model_widths_have_canonical_padding_in_reverse_relations() {
         false,
     );
 }
+
+#[test]
+fn integer_normalization_matches_exact_reference_including_negative_means() {
+    use akita_gpu_prover::Normalization;
+    let gpu = Gpu::new().unwrap();
+    let (rows, bits, eps) = (3, 16, 7u64);
+    for width in [7usize, 128, 1024] {
+        for centered in [false, true] {
+            let input: Vec<i32> = (0..rows * width)
+                .map(|i| {
+                    if i < width {
+                        -(i as i32 % 31) - 10
+                    } else if i % 2 == 0 {
+                        i32::MIN + 3
+                    } else {
+                        i32::MAX - 5
+                    }
+                })
+                .collect();
+            let gain: Vec<i32> = (0..width).map(|i| 65536 + i as i32 % 17).collect();
+            let bias = vec![-3; width];
+            let trace = gpu
+                .normalize(
+                    &gpu.integers(&input).unwrap(),
+                    rows,
+                    bits,
+                    &Normalization {
+                        gain: gpu.integers(&gain).unwrap(),
+                        bias: gpu.integers(&bias).unwrap(),
+                        epsilon: eps,
+                        centered,
+                    },
+                )
+                .unwrap();
+            let mut y = vec![];
+            let mut q = vec![];
+            let mut dr = vec![];
+            let mut sr = vec![];
+            let mut stats = vec![];
+            for row in input.chunks_exact(width) {
+                let n = width as i128;
+                let sum = if centered {
+                    row.iter().map(|&x| i128::from(x)).sum()
+                } else {
+                    0
+                };
+                let mean = sum.div_euclid(n);
+                let mr = sum.rem_euclid(n);
+                let square = row
+                    .iter()
+                    .map(|&x| (i128::from(x) - mean).pow(2))
+                    .sum::<i128>();
+                let var = square / n + i128::from(eps);
+                let vr = square % n;
+                let root = var.isqrt();
+                let error = var - root * root;
+                stats.extend(
+                    [
+                        var,
+                        vr,
+                        n - 1 - vr,
+                        root,
+                        error,
+                        2 * root - error,
+                        mean,
+                        mr,
+                        n - 1 - mr,
+                    ]
+                    .map(F::from_i128),
+                );
+                for (i, &x) in row.iter().enumerate() {
+                    let raw = (i128::from(x) - mean) << bits;
+                    let quotient = raw.div_euclid(root);
+                    let product = quotient * i128::from(gain[i]);
+                    y.push(F::from_i128((product >> bits) + i128::from(bias[i])));
+                    q.push(F::from_i128(quotient));
+                    dr.push(F::from_i128(raw - quotient * root));
+                    sr.push(F::from_i128(product & ((1 << bits) - 1)));
+                }
+            }
+            assert_eq!(gpu.public_values(&trace.output).unwrap(), y);
+            assert_eq!(gpu.public_values(&trace.quotient).unwrap(), q);
+            assert_eq!(gpu.public_values(&trace.division_remainder).unwrap(), dr);
+            assert_eq!(gpu.public_values(&trace.scale_remainder).unwrap(), sr);
+            assert_eq!(gpu.public_values(&trace.statistics).unwrap(), stats);
+        }
+    }
+}
+#[test]
+fn wide_integer_ranges_and_partial_nibbles_reject_invalid_onehot_addresses() {
+    use akita_gpu_prover::RangeWitness;
+    let gpu = Gpu::new().unwrap();
+    for bits in [33u32, 63, 64, 65, 96] {
+        let bound = 1i128 << (bits - 1);
+        let values = [-bound, -bound + 1, -1, 0, 1, 7, bound - 2, bound - 1].map(F::from_i128);
+        let source = gpu.fields(&values).unwrap();
+        let witness = gpu.range_onehot(&source, bits, true).unwrap();
+        let point: Vec<_> = (0..3).map(|i| value(i + 3119)).collect();
+        let spot: Vec<_> = (0..witness.onehot.len().ilog2())
+            .map(|i| value(i as usize + 3251))
+            .collect();
+        let prepared = gpu
+            .range_sumcheck(
+                &witness,
+                &point,
+                evaluate(&values, &point),
+                &spot,
+                [value(3319), value(3371), value(3407)],
+            )
+            .unwrap();
+        prove_prepared(prepared.kernel, prepared.claim);
+    }
+    let bad = RangeWitness {
+        onehot: gpu.one_hot(&[8]).unwrap(),
+        bits: 1,
+        signed: false,
+        cells: 1,
+        chunks: 1,
+    };
+    let spot: Vec<_> = (0..4).map(|i| value(i + 3491)).collect();
+    let mut prepared = gpu
+        .range_sumcheck(
+            &bad,
+            &[],
+            F::from_u64(8),
+            &spot,
+            [value(3527), value(3557), value(3583)],
+        )
+        .unwrap();
+    assert!(prepared
+        .kernel
+        .prove_round(None, 0, prepared.claim)
+        .is_err());
+}
+
+#[test]
+fn repeated_features_and_row_statistics_fold_only_their_unique_storage() {
+    let gpu = Gpu::new().unwrap();
+    let (rows, width) = (32, 8);
+    let features: Vec<_> = (0..width).map(|i| i as i32 - 4).collect();
+    let stats: Vec<_> = (0..rows).map(|i| value(i + 3701)).collect();
+    let feature = gpu
+        .repeat_columns(&gpu.integers(&features).unwrap(), rows)
+        .unwrap();
+    let stat = gpu
+        .repeat_rows(&gpu.fields(&stats).unwrap(), width)
+        .unwrap();
+    assert_eq!(feature.allocated_bytes(), width * 4);
+    assert_eq!(stat.allocated_bytes(), rows * 16);
+    let point: Vec<_> = (0..8).map(|i| value(i + 3803)).collect();
+    let reference = vec![
+        (0..rows * width)
+            .map(|i| F::from_i64(i64::from(features[i % width])))
+            .collect(),
+        (0..rows * width).map(|i| stats[i / width]).collect(),
+        (0..rows * width).map(|i| eq_at(&point, i)).collect(),
+    ];
+    check(
+        &gpu,
+        vec![feature, stat, gpu.equality(&point).unwrap()],
+        &reference,
+        &[
+            Term::new(F::one(), &[0, 1]).unwrap(),
+            Term::new(F::one(), &[0, 0, 2]).unwrap(),
+        ],
+        false,
+    );
+    let constant = gpu
+        .repeat_columns(&gpu.integers(&[-7]).unwrap(), 256)
+        .unwrap();
+    check(
+        &gpu,
+        vec![constant],
+        &[vec![F::from_i64(-7); 256]],
+        &[Term::new(F::one(), &[0, 0]).unwrap()],
+        false,
+    );
+}
+
+#[test]
+fn normalization_reverse_proves_cell_and_row_identities_without_broadcast_arrays() {
+    use akita_gpu_prover::Normalization;
+    let gpu = Gpu::new().unwrap();
+    let (rows, width, bits) = (4, 7, 16);
+    let input = gpu
+        .integers(
+            &(0..rows * width)
+                .map(|i| (i as i32 * 17 % 73) - 51)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    for centered in [false, true] {
+        let p = Normalization {
+            gain: gpu.integers(&vec![65536; width]).unwrap(),
+            bias: gpu.integers(&vec![-1; width]).unwrap(),
+            epsilon: 7,
+            centered,
+        };
+        let mut trace = gpu.normalize(&input, rows, bits, &p).unwrap();
+        let point: Vec<_> = (0..5).map(|i| value(i + 3911)).collect();
+        let spot: Vec<_> = (0..5).map(|i| value(i + 4001)).collect();
+        let y = gpu.pad(&trace.output, rows, width).unwrap();
+        let claim = gpu
+            .public_values(&gpu.contract(&y, 1, &point).unwrap())
+            .unwrap()[0];
+        prove_prepared(
+            gpu.normalization_sumcheck(&input, &trace, &p, &point, &spot, value(4093))
+                .unwrap(),
+            claim,
+        );
+        let row_point: Vec<_> = (0..2).map(|i| value(i + 4201)).collect();
+        prove_prepared(
+            gpu.normalization_moments(&input, &trace, &p, &row_point, [value(4217), value(4253)])
+                .unwrap(),
+            F::zero(),
+        );
+        let root = gpu.normalization_statistic(&trace, 3).unwrap();
+        let root_range = gpu.range_onehot(&root, 33, false).unwrap();
+        assert!(root_range.onehot.allocated_bytes() < 1024);
+        let mut stats = gpu.public_values(&trace.statistics).unwrap();
+        stats[0] += F::one();
+        trace.statistics = gpu.fields(&stats).unwrap();
+        let mut bad = gpu
+            .normalization_moments(&input, &trace, &p, &row_point, [value(4217), value(4253)])
+            .unwrap();
+        assert!(bad.prove_round(None, 0, F::zero()).is_err());
+    }
+}
+#[test]
+fn two_projection_claims_share_one_input_sumcheck_without_intermediate_commitment() {
+    use akita_gpu_prover::ProjectionClaim;
+    let gpu = Gpu::new().unwrap();
+    let (rows, width, bits) = (3, 7, 4);
+    let x = gpu
+        .integers(&(0..rows * width).map(|i| i as i32 - 9).collect::<Vec<_>>())
+        .unwrap();
+    let a = gpu
+        .integers(
+            &(0..5 * width)
+                .map(|i| (i % 11) as i32 - 5)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    let b = gpu
+        .integers(
+            &(0..11 * width)
+                .map(|i| (i % 7) as i32 - 3)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    let ba = gpu.integers(&[0; 5]).unwrap();
+    let bb = gpu.integers(&[0; 11]).unwrap();
+    let ta = gpu.project(&x, &a, &ba, rows, bits).unwrap();
+    let tb = gpu.project(&x, &b, &bb, rows, bits).unwrap();
+    let token: Vec<_> = (0..2).map(|i| value(i + 4307)).collect();
+    let pa = [
+        (0..3).map(|i| value(i + 4357)).collect::<Vec<_>>(),
+        token.clone(),
+    ]
+    .concat();
+    let pb = [
+        (0..4).map(|i| value(i + 4397)).collect::<Vec<_>>(),
+        token.clone(),
+    ]
+    .concat();
+    let evaluate = |trace: &akita_gpu_prover::Projected, point: &[F]| {
+        gpu.public_values(
+            &gpu.contract(
+                &gpu.pad(&trace.output, rows, trace.width).unwrap(),
+                1,
+                point,
+            )
+            .unwrap(),
+        )
+        .unwrap()[0]
+    };
+    let prepared = gpu
+        .projection_pair(
+            &x,
+            ProjectionClaim {
+                weights: &a,
+                bias: &ba,
+                trace: &ta,
+                point: &pa,
+                value: evaluate(&ta, &pa),
+            },
+            ProjectionClaim {
+                weights: &b,
+                bias: &bb,
+                trace: &tb,
+                point: &pb,
+                value: evaluate(&tb, &pb),
+            },
+            [value(4421), value(4447)],
+        )
+        .unwrap();
+    let (reduced, values) = prove_prepared(prepared.kernel, prepared.claim);
+    let input_point = [reduced.challenges, token].concat();
+    assert_eq!(
+        values[0],
+        gpu.public_values(
+            &gpu.contract(&gpu.pad(&x, rows, width).unwrap(), 1, &input_point)
+                .unwrap()
+        )
+        .unwrap()[0]
+    );
+}
+
+#[test]
+fn causal_attention_tile_preserves_exact_scores_softmax_and_weighted_values() {
+    use akita_gpu_prover::AttentionParameters;
+    let gpu = Gpu::new().unwrap();
+    let (tokens, start, rows, channels, values) = (32, 16, 8, 7, 5);
+    let q: Vec<i32> = (0..tokens * channels)
+        .map(|i| (i * 7 % 31) as i32 - 15)
+        .collect();
+    let k: Vec<i32> = (0..tokens * channels)
+        .map(|i| (i * 11 % 37) as i32 - 18)
+        .collect();
+    let v: Vec<i32> = (0..tokens * values)
+        .map(|i| (i * 17 % 41) as i32 - 20)
+        .collect();
+    let sums = [64, 48, 36, 27, 20, 15, 11, 8, 6, 4, 3, 2, 1, 0, 0, 0];
+    let tables = gpu.softmax_tables(&sums, &sums, 64).unwrap();
+    let mut trace = gpu
+        .attention_tile(
+            &gpu.integers(&q).unwrap(),
+            &gpu.integers(&k).unwrap(),
+            &gpu.integers(&v).unwrap(),
+            AttentionParameters {
+                tokens,
+                query_start: start,
+                query_rows: rows,
+                channels,
+                value_width: values,
+                bits: 6,
+                score_shift: 5,
+                score_factor: 3,
+                causal: true,
+            },
+            &tables,
+        )
+        .unwrap();
+    let keys = start + rows;
+    let mut score = vec![];
+    let mut probabilities = vec![];
+    let mut addresses = vec![];
+    let mut stats = vec![];
+    let mut expected = vec![];
+    for local in 0..rows {
+        let global = start + local;
+        let row: Vec<_> = (0..keys)
+            .map(|key| {
+                (((0..channels)
+                    .map(|d| {
+                        i128::from(q[global * channels + d]) * i128::from(k[key * channels + d])
+                    })
+                    .sum::<i128>()
+                    * 3)
+                    >> 5) as i32
+            })
+            .collect();
+        let (mut lo, mut hi) = (
+            i64::from(*row[..=global].iter().max().unwrap()),
+            i64::from(*row[..=global].iter().max().unwrap()) + 15,
+        );
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let sum = row[..=global]
+                .iter()
+                .map(|&x| i64::from(sums[(mid - i64::from(x)).min(15) as usize]))
+                .sum::<i64>();
+            if sum <= 64 {
+                hi = mid
+            } else {
+                lo = mid + 1
+            }
+        }
+        let mut p = vec![0i32; keys];
+        let mut current = 0i64;
+        let mut previous = 0i64;
+        for key in 0..keys {
+            let diff = lo - i64::from(row[key]);
+            let index = if key <= global {
+                diff.min(15) as usize
+            } else {
+                0
+            };
+            addresses.push(F::from_u64(index as u64));
+            if key <= global {
+                p[key] = sums[index];
+                current += i64::from(sums[index]);
+                previous += if diff == 0 {
+                    65
+                } else {
+                    i64::from(sums[(diff - 1).min(15) as usize])
+                };
+            }
+        }
+        stats.extend([
+            F::from_i64(lo),
+            F::from_i64(64 - current),
+            F::from_i64(previous - 65),
+        ]);
+        for d in 0..values {
+            expected.push(F::from_i64(
+                (0..keys)
+                    .map(|key| i64::from(p[key]) * i64::from(v[key * values + d]))
+                    .sum::<i64>()
+                    >> 6,
+            ));
+        }
+        score.extend(row.into_iter().map(|x| F::from_i64(i64::from(x))));
+        probabilities.extend(p.into_iter().map(|x| F::from_i64(i64::from(x))));
+    }
+    assert_eq!(gpu.public_values(&trace.score.output).unwrap(), score);
+    assert_eq!(
+        gpu.public_values(&trace.softmax.probabilities).unwrap(),
+        probabilities
+    );
+    assert_eq!(
+        gpu.public_values(&trace.softmax.addresses).unwrap(),
+        addresses
+    );
+    assert_eq!(gpu.public_values(&trace.softmax.statistics).unwrap(), stats);
+    assert_eq!(gpu.public_values(&trace.output.output).unwrap(), expected);
+    let point: Vec<_> = (0..8).map(|i| value(i + 4517)).collect();
+    let spot: Vec<_> = (0..8).map(|i| value(i + 4603)).collect();
+    let mix = [value(4651), value(4663), value(4679), value(4691)];
+    let padded = gpu.pad(&trace.softmax.probabilities, rows, keys).unwrap();
+    let claim = gpu
+        .public_values(&gpu.contract(&padded, 1, &point).unwrap())
+        .unwrap()[0];
+    let witness = gpu.softmax_witness(&trace.softmax, &tables).unwrap();
+    prove_prepared(
+        gpu.softmax_sumcheck(&trace.softmax, &witness, &tables, &point, &spot, mix)
+            .unwrap(),
+        claim,
+    );
+    let excess = gpu.range_onehot(&witness.excess, 33, false).unwrap();
+    assert_eq!(excess.onehot.allocated_bytes(), witness.excess.len() * 16);
+    let mut changed = stats;
+    changed[1] += F::one();
+    trace.softmax.statistics = gpu.fields(&changed).unwrap();
+    let mut bad = gpu
+        .softmax_sumcheck(&trace.softmax, &witness, &tables, &point, &spot, mix)
+        .unwrap();
+    assert!(bad.prove_round(None, 0, claim).is_err());
+}
+#[test]
+fn scaled_projection_keeps_wide_remainders_exact() {
+    let gpu = Gpu::new().unwrap();
+    let (rows, width, outputs, shift, factor) = (3, 257, 9, 37, 181);
+    let x: Vec<i32> = (0..rows * width)
+        .map(|i| (value(i + 53).to_canonical_u128() as i32) >> 13)
+        .collect();
+    let w: Vec<i32> = (0..outputs * width)
+        .map(|i| (value(i + 71).to_canonical_u128() as i32) >> 13)
+        .collect();
+    let b: Vec<i32> = (0..outputs).map(|i| i as i32 - 4).collect();
+    let trace = gpu
+        .project_scaled(
+            &gpu.integers(&x).unwrap(),
+            &gpu.integers(&w).unwrap(),
+            &gpu.integers(&b).unwrap(),
+            rows,
+            [shift, factor],
+        )
+        .unwrap();
+    let mut output = vec![];
+    let mut remainder = vec![];
+    for row in 0..rows {
+        for out in 0..outputs {
+            let raw = (0..width)
+                .map(|i| i128::from(x[row * width + i]) * i128::from(w[out * width + i]))
+                .sum::<i128>()
+                * i128::from(factor)
+                + (i128::from(b[out]) << shift);
+            output.push(F::from_i128(raw >> shift));
+            remainder.push(F::from_i128(raw & ((1i128 << shift) - 1)));
+        }
+    }
+    assert_eq!(gpu.public_values(&trace.output).unwrap(), output);
+    assert_eq!(gpu.public_values(&trace.remainder).unwrap(), remainder);
+}
+
+#[test]
+fn fused_commit_handles_multiple_column_and_output_row_tiles() {
+    let gpu = Gpu::new().unwrap();
+    let (degree, rows, columns, blocks) = (16, 7, 35, 3);
+    let matrix: Vec<_> = (0..rows * columns * degree)
+        .map(|i| value(i + 4733))
+        .collect();
+    let digits: Vec<i8> = (0..blocks * columns * degree)
+        .map(|i| ((i * 71) % 256) as u8 as i8)
+        .collect();
+    let key = gpu.ring_key(&matrix, rows, columns, degree).unwrap();
+    assert_eq!(
+        gpu.public_values(
+            &gpu.inner_commit(&key, &gpu.digits(&digits).unwrap())
+                .unwrap()
+        )
+        .unwrap(),
+        ring_reference(&matrix, &digits, degree, rows, columns)
+    );
+}
+#[test]
+fn public_embedding_and_rotary_reverse_need_no_intermediate_commitment() {
+    let gpu = Gpu::new().unwrap();
+    let (rows, width, bits) = (4, 8, 5);
+    let table: Vec<i32> = (0..17 * width).map(|i| i as i32 - 64).collect();
+    let tokens = [0u32, 16, 7, 3];
+    let input = gpu
+        .embedding(&gpu.integers(&table).unwrap(), &tokens, width)
+        .unwrap();
+    let reference: Vec<i32> = tokens
+        .iter()
+        .flat_map(|&t| {
+            table[t as usize * width..(t as usize + 1) * width]
+                .iter()
+                .copied()
+        })
+        .collect();
+    assert_eq!(
+        gpu.public_values(&input).unwrap(),
+        reference
+            .iter()
+            .map(|&x| F::from_i64(i64::from(x)))
+            .collect::<Vec<_>>()
+    );
+    let cos: Vec<i32> = (0..rows * width / 2).map(|i| 32 - i as i32 % 5).collect();
+    let sin: Vec<i32> = (0..rows * width / 2).map(|i| i as i32 % 7 - 3).collect();
+    let trace = gpu
+        .rotary(
+            &input,
+            &gpu.integers(&cos).unwrap(),
+            &gpu.integers(&sin).unwrap(),
+            rows,
+            bits,
+        )
+        .unwrap();
+    let expected: Vec<F> = (0..rows * width)
+        .map(|i| {
+            let at = (i / width) * (width / 2) + i % (width / 2);
+            let sign = if i % width < width / 2 { -1 } else { 1 };
+            F::from_i128(
+                (i128::from(reference[i]) * i128::from(cos[at])
+                    + sign * i128::from(reference[i ^ (width / 2)]) * i128::from(sin[at]))
+                    >> bits,
+            )
+        })
+        .collect();
+    assert_eq!(gpu.public_values(&trace.output.output).unwrap(), expected);
+    let point: Vec<_> = (0..5).map(|i| value(i + 4801)).collect();
+    let prepared = gpu
+        .rotary_sumcheck(&trace, &point, evaluate(&expected, &point))
+        .unwrap();
+    let bit = prepared.flipped_bit;
+    let (result, terminal) = prove_prepared(prepared.kernel, prepared.claim);
+    let mut flipped = result.challenges;
+    flipped[bit] = F::one() - flipped[bit];
+    assert_eq!(
+        terminal[1],
+        evaluate(
+            &reference
+                .iter()
+                .map(|&x| F::from_i64(i64::from(x)))
+                .collect::<Vec<_>>(),
+            &flipped
+        )
+    );
+}
+
+#[test]
+fn literal_qwen3_streams_two_gqa_layers_and_matches_independent_integer_execution() {
+    use akita_gpu_prover::{
+        Affine, AttentionTrace, MlpWeights, Normalization, Qwen3, Qwen3Layer, Qwen3LayerTrace,
+        Qwen3Parameters, Qwen3Recorder,
+    };
+    fn weights(outputs: usize, inputs: usize, seed: usize) -> Vec<i32> {
+        (0..outputs * inputs)
+            .map(|i| ((i * 7 + seed * 11) % 13) as i32 - 6)
+            .collect()
+    }
+    fn project(x: &[i32], rows: usize, inputs: usize, outputs: usize, seed: usize) -> Vec<i32> {
+        let w = weights(outputs, inputs, seed);
+        (0..rows * outputs)
+            .map(|i| {
+                ((0..inputs)
+                    .map(|j| {
+                        i64::from(x[(i / outputs) * inputs + j])
+                            * i64::from(w[(i % outputs) * inputs + j])
+                    })
+                    .sum::<i64>()
+                    >> 4) as i32
+            })
+            .collect()
+    }
+    fn norm(x: &[i32], width: usize) -> Vec<i32> {
+        x.chunks(width)
+            .flat_map(|row| {
+                let variance = row
+                    .iter()
+                    .map(|&x| i64::from(x) * i64::from(x))
+                    .sum::<i64>()
+                    / width as i64
+                    + 4;
+                let mut root = 0;
+                while (root + 1) * (root + 1) <= variance {
+                    root += 1;
+                }
+                row.iter()
+                    .map(move |&v| (i64::from(v) * 16).div_euclid(root) as i32)
+            })
+            .collect()
+    }
+    fn head(x: &[i32], h: usize, heads: usize) -> Vec<i32> {
+        x.chunks(heads * 2)
+            .flat_map(|r| r[h * 2..h * 2 + 2].iter().copied())
+            .collect()
+    }
+    fn rotary(x: &[i32]) -> Vec<i32> {
+        let c = [16, 8, 0, -8];
+        let s = [0, 8, 16, 8];
+        x.chunks(2)
+            .enumerate()
+            .flat_map(|(i, r)| {
+                [
+                    (r[0] * c[i] - r[1] * s[i]) >> 4,
+                    (r[1] * c[i] + r[0] * s[i]) >> 4,
+                ]
+            })
+            .collect()
+    }
+    let gpu = Gpu::new().unwrap();
+    let affine = |outputs, inputs, seed| Affine {
+        weights: gpu.integers(&weights(outputs, inputs, seed)).unwrap(),
+        bias: gpu.integers(&vec![0; outputs]).unwrap(),
+    };
+    let normalization = |width| Normalization {
+        gain: gpu.integers(&vec![16; width]).unwrap(),
+        bias: gpu.integers(&vec![0; width]).unwrap(),
+        epsilon: 4,
+        centered: false,
+    };
+    let embedding: Vec<i32> = (0..16).map(|i| (i * 19 % 61) - 30).collect();
+    let table = [16, 12, 8, 4, 2, 1, 0, 0];
+    let layers = (0..2)
+        .map(|layer| {
+            let s = layer * 7;
+            Qwen3Layer {
+                input_norm: normalization(4),
+                query: affine(8, 4, s),
+                key: affine(4, 4, s + 1),
+                value: affine(4, 4, s + 2),
+                query_norm: normalization(2),
+                key_norm: normalization(2),
+                output: affine(4, 8, s + 3),
+                post_norm: normalization(4),
+                mlp: MlpWeights {
+                    up: affine(6, 4, s + 4),
+                    gate: Some(affine(6, 4, s + 5)),
+                    down: affine(4, 6, s + 6),
+                    table: gpu.integers(&[0; 8]).unwrap(),
+                    lower: -4,
+                },
+            }
+        })
+        .collect();
+    let mut model = Qwen3 {
+        parameters: Qwen3Parameters {
+            hidden: 4,
+            query_heads: 4,
+            kv_heads: 2,
+            head_width: 2,
+            query_rows: 2,
+            bits: 4,
+            score_shift: 5,
+            score_factor: 1,
+        },
+        embedding: gpu.integers(&embedding).unwrap(),
+        layers,
+        final_norm: normalization(4),
+        cosine: gpu.integers(&[16, 8, 0, -8]).unwrap(),
+        sine: gpu.integers(&[0, 8, 16, 8]).unwrap(),
+        softmax: gpu.softmax_tables(&table, &table, 16).unwrap(),
+    };
+    let tokens = [0, 2, 3, 1];
+    let mut input: Vec<_> = tokens
+        .iter()
+        .flat_map(|&t| {
+            embedding[t as usize * 4..t as usize * 4 + 4]
+                .iter()
+                .copied()
+        })
+        .collect();
+    let mut expected = vec![];
+    for layer in 0..2 {
+        let s = layer * 7;
+        let normalized = norm(&input, 4);
+        let q = project(&normalized, 4, 4, 8, s);
+        let k = project(&normalized, 4, 4, 4, s + 1);
+        let v = project(&normalized, 4, 4, 4, s + 2);
+        let mut joined = vec![0; 32];
+        for h in 0..4 {
+            let q = rotary(&norm(&head(&q, h, 4), 2));
+            let k = rotary(&norm(&head(&k, h / 2, 2), 2));
+            let v = head(&v, h / 2, 2);
+            for row in 0..4 {
+                let scores: Vec<i32> = (0..=row)
+                    .map(|j| {
+                        ((i64::from(q[row * 2]) * i64::from(k[j * 2])
+                            + i64::from(q[row * 2 + 1]) * i64::from(k[j * 2 + 1]))
+                            >> 5) as i32
+                    })
+                    .collect();
+                let mut shift = *scores.iter().max().unwrap();
+                while scores
+                    .iter()
+                    .map(|&s| table[(shift - s).min(7) as usize])
+                    .sum::<i32>()
+                    > 16
+                {
+                    shift += 1;
+                }
+                for d in 0..2 {
+                    joined[row * 8 + h * 2 + d] = (scores
+                        .iter()
+                        .enumerate()
+                        .map(|(j, &score)| {
+                            i64::from(table[(shift - score).min(7) as usize])
+                                * i64::from(v[j * 2 + d])
+                        })
+                        .sum::<i64>()
+                        >> 4) as i32;
+                }
+            }
+        }
+        let out = project(&joined, 4, 8, 4, s + 3);
+        let residual: Vec<_> = input.iter().zip(out).map(|(&a, b)| a + b).collect();
+        let post = norm(&residual, 4);
+        let up = project(&post, 4, 4, 6, s + 4);
+        let gate = project(&post, 4, 4, 6, s + 5);
+        let product: Vec<_> = up
+            .iter()
+            .zip(gate)
+            .map(|(&a, b)| ((i64::from(a) * i64::from(b.max(0))) >> 4) as i32)
+            .collect();
+        let down = project(&product, 4, 6, 4, s + 6);
+        let output: Vec<_> = residual.iter().zip(down).map(|(&a, b)| a + b).collect();
+        expected.push((input, joined, output.clone()));
+        input = output;
+    }
+    struct Recorder<'a> {
+        gpu: &'a Gpu,
+        expected: &'a [(Vec<i32>, Vec<i32>, Vec<i32>)],
+        tiles: usize,
+        layers: usize,
+    }
+    impl Qwen3Recorder for Recorder<'_> {
+        fn attention(
+            &mut self,
+            layer: usize,
+            head: usize,
+            start: usize,
+            trace: AttentionTrace,
+        ) -> akita_gpu_prover::Result<()> {
+            let values = self.gpu.public_values(&trace.output.output)?;
+            let expected = &self.expected[layer].1;
+            let want: Vec<_> = (start..start + 2)
+                .flat_map(|r| {
+                    (0..2).map(move |d| F::from_i64(i64::from(expected[r * 8 + head * 2 + d])))
+                })
+                .collect();
+            assert_eq!(values, want);
+            self.tiles += 1;
+            Ok(())
+        }
+        fn layer(&mut self, layer: usize, trace: Qwen3LayerTrace) -> akita_gpu_prover::Result<()> {
+            for (got, want) in [
+                (&trace.input, &self.expected[layer].0),
+                (&trace.joined, &self.expected[layer].1),
+                (&trace.output.output, &self.expected[layer].2),
+            ] {
+                assert_eq!(
+                    self.gpu.public_values(got)?,
+                    want.iter()
+                        .map(|&x| F::from_i64(i64::from(x)))
+                        .collect::<Vec<_>>()
+                );
+            }
+            self.layers += 1;
+            Ok(())
+        }
+    }
+    let mut recorder = Recorder {
+        gpu: &gpu,
+        expected: &expected,
+        tiles: 0,
+        layers: 0,
+    };
+    let result = gpu.qwen3(&model, &tokens, &mut recorder).unwrap();
+    assert_eq!(
+        gpu.public_values(&result.output).unwrap(),
+        norm(&input, 4)
+            .iter()
+            .map(|&x| F::from_i64(i64::from(x)))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!((recorder.layers, recorder.tiles), (2, 16));
+    model.parameters.query_heads = 3;
+    assert!(gpu.qwen3(&model, &tokens, &mut recorder).is_err());
+}
+
+#[test]
+fn compact_source_openings_match_native_lagrange_geometry_and_digit_order() {
+    use akita_gpu_prover::OpeningParameters;
+    use akita_params::{ring_opening_point_from_field, BasisMode};
+    let gpu = Gpu::new().unwrap();
+    let (degree, positions, blocks) = (16usize, 8usize, 4usize);
+    let p = OpeningParameters {
+        degree,
+        positions,
+        bits: 8,
+        depth: 17,
+    };
+    let n = degree * positions * blocks;
+    let point: Vec<_> = (0..n.ilog2()).map(|i| value(i as usize + 4903)).collect();
+    let alpha = degree.ilog2() as usize;
+    let split = alpha + positions.ilog2() as usize;
+    let native =
+        ring_opening_point_from_field(&point[alpha..], positions, blocks, BasisMode::Lagrange)
+            .unwrap();
+    for onehot in [false, true] {
+        let values: Vec<_> = (0..n)
+            .map(|i| {
+                if onehot {
+                    F::from_u64(u64::from((i / 16 * 7 % 17) == i % 16))
+                } else {
+                    F::from_i64((i * 13 % 255) as i64 - 127)
+                }
+            })
+            .collect();
+        let source = if onehot {
+            gpu.one_hot(&(0..n / 16).map(|r| (r * 7 % 17) as u8).collect::<Vec<_>>())
+                .unwrap()
+        } else {
+            gpu.digits(
+                &(0..n)
+                    .map(|i| ((i * 13 % 255) as i16 - 127) as i8)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap()
+        };
+        let prepared = gpu.prepare_opening(&source, &point, p).unwrap();
+        let want: Vec<_> = (0..blocks * degree)
+            .map(|i| {
+                (0..positions)
+                    .map(|position| {
+                        values[(i / degree * positions + position) * degree + i % degree]
+                            * native.position_weights[position]
+                    })
+                    .sum::<F>()
+            })
+            .collect();
+        assert_eq!(gpu.public_values(&prepared.rows).unwrap(), want);
+        let folded: Vec<_> = (0..degree)
+            .map(|c| {
+                (0..blocks)
+                    .map(|b| want[b * degree + c] * native.live_block_weights[b])
+                    .sum::<F>()
+            })
+            .collect();
+        assert_eq!(gpu.public_values(&prepared.folded).unwrap(), folded);
+        assert_eq!(prepared.evaluation, evaluate(&values, &point));
+        assert_eq!(prepared.evaluation, evaluate(&folded, &point[..alpha]));
+        assert_eq!(point.len() - split, blocks.ilog2() as usize);
+        let digits = gpu.public_values(&prepared.digits).unwrap();
+        for (i, &v) in want.iter().enumerate() {
+            let mut recovered = F::zero();
+            let mut power = F::one();
+            for d in 0..p.depth {
+                recovered += digits[(i / degree * p.depth + d) * degree + i % degree] * power;
+                power *= F::from_u64(256);
+            }
+            assert_eq!(recovered, v);
+        }
+        assert!(gpu
+            .prepare_opening(&source, &point[..point.len() - 1], p)
+            .is_err());
+    }
+}
+
+#[test]
+fn native_sparse_ring_challenges_fold_compact_sources_with_exact_norm_admission() {
+    use akita_challenges::SparseChallenge;
+    use akita_gpu_prover::{OpeningParameters, ResponseParameters};
+    let gpu = Gpu::new().unwrap();
+    let (degree, positions, blocks) = (16usize, 8usize, 4usize);
+    let challenges: Vec<_> = (0..blocks)
+        .map(|b| SparseChallenge {
+            positions: vec![0, (b + 1) as u32, 15].into(),
+            coeffs: vec![1, -2, 3].into(),
+        })
+        .collect();
+    for onehot in [false, true] {
+        let n = degree * positions * blocks;
+        let values: Vec<i64> = (0..n)
+            .map(|i| {
+                if onehot {
+                    i64::from((i / 16 * 7 % 17) == i % 16)
+                } else {
+                    (i * 11 % 256) as i64 - 128
+                }
+            })
+            .collect();
+        let source = if onehot {
+            gpu.one_hot(&(0..n / 16).map(|r| (r * 7 % 17) as u8).collect::<Vec<_>>())
+                .unwrap()
+        } else {
+            gpu.digits(&values.iter().map(|&x| x as i8).collect::<Vec<_>>())
+                .unwrap()
+        };
+        let mut want = vec![0i64; positions * degree];
+        for (b, challenge) in challenges.iter().enumerate() {
+            for position in 0..positions {
+                for c in 0..degree {
+                    for (&shift, &coefficient) in challenge.positions.iter().zip(&challenge.coeffs)
+                    {
+                        let index = c + shift as usize;
+                        want[position * degree + index % degree] += values
+                            [(b * positions + position) * degree + c]
+                            * i64::from(coefficient)
+                            * if index >= degree { -1 } else { 1 };
+                    }
+                }
+            }
+        }
+        let norm = want.iter().map(|&v| (v as i128 * v as i128) as u128).sum();
+        let p = ResponseParameters {
+            opening: OpeningParameters {
+                degree,
+                positions,
+                bits: 8,
+                depth: 2,
+            },
+            coefficient_cap: 4096,
+            norm_cap: norm,
+        };
+        let response = gpu.fold_response(&source, &challenges, p).unwrap();
+        assert_eq!(response.norm, norm);
+        assert_eq!(
+            gpu.public_values(&response.values).unwrap(),
+            want.iter().map(|&x| F::from_i64(x)).collect::<Vec<_>>()
+        );
+        assert!(gpu
+            .fold_response(
+                &source,
+                &challenges,
+                ResponseParameters {
+                    norm_cap: norm - 1,
+                    ..p
+                }
+            )
+            .is_err());
+        assert!(gpu
+            .fold_response(
+                &source,
+                &challenges,
+                ResponseParameters {
+                    coefficient_cap: 0,
+                    ..p
+                }
+            )
+            .is_err());
+        let mut bad = challenges.clone();
+        bad[0].positions[1] = 0;
+        assert!(gpu.fold_response(&source, &bad, p).is_err());
+    }
+}
+
+#[test]
+fn native_digit_range_tree_uses_compact_nodes_and_replays_every_sumcheck_stage() {
+    use akita_params::DigitRangePlan;
+    let gpu = Gpu::new().unwrap();
+    for basis in [4, 8, 16, 32, 64] {
+        let plan = DigitRangePlan::new(basis).unwrap();
+        let digits: Vec<_> = (0..512)
+            .map(|i| (i % basis) as i8 - (basis / 2) as i8)
+            .collect();
+        let source = gpu.digits(&digits).unwrap();
+        let mut tau: Vec<_> = (0..9).map(|i| value(i + 5101)).collect();
+        let mut weights = vec![F::one()];
+        let mut claim = F::zero();
+        for stage in 0..plan.stage_count() {
+            let kernel = gpu
+                .digit_range_stage(&source, plan, stage, &tau, &weights)
+                .unwrap();
+            let shape = akita_sumcheck::SumcheckShape::new(9, kernel.degree()).unwrap();
+            let mut kernel = NativeEq { kernel, claim };
+            let mut prover = NativeProver(akita_transcript::new_prover_channel(
+                b"gpu-native-range-tree",
+            ));
+            let (point, output) = akita_sumcheck::prove_eq_factored_sumcheck::<F, F, _, _>(
+                &mut kernel,
+                &mut prover,
+                shape,
+                stage as u32,
+            )
+            .unwrap();
+            let child = kernel.kernel.terminal_values().unwrap();
+            let expected = if stage < plan.product_stage_arities().len() {
+                child
+                    .chunks(plan.product_stage_arities()[stage])
+                    .zip(&weights)
+                    .map(|(children, &weight)| weight * children.iter().copied().product::<F>())
+                    .sum::<F>()
+            } else {
+                let coefficients = plan
+                    .batch_leaf_polynomials(&weights, &plan.leaf_coeffs::<F>())
+                    .unwrap();
+                let dense: Vec<_> = digits
+                    .iter()
+                    .map(|&d| {
+                        let d = i64::from(d);
+                        F::from_i64(d * (d + 1))
+                    })
+                    .collect();
+                assert_eq!(child[0], evaluate(&dense, &point));
+                plan.evaluate_leaf_polynomial(&coefficients, child[0])
+            };
+            assert_eq!(output, expected);
+            let bytes = prover.0.narg_string();
+            let mut verifier = NativeVerifier(akita_transcript::new_verifier_channel(
+                b"gpu-native-range-tree",
+                bytes,
+            ));
+            assert_eq!(
+                akita_sumcheck::verify_eq_factored_sumcheck::<F, F, _, _>(
+                    &tau,
+                    claim,
+                    shape,
+                    &mut verifier,
+                    stage as u32,
+                    |_| Ok(expected)
+                )
+                .unwrap(),
+                point
+            );
+            verifier.0.check_eof().unwrap();
+            weights = plan.interstage_batch_weights(value(stage + 5203), child.len());
+            claim = plan.batch_claims(&weights, &child).unwrap();
+            tau = point;
+        }
+        let mut bad = digits;
+        bad[0] = (basis / 2) as i8;
+        let mut kernel = gpu
+            .digit_range_stage(&gpu.digits(&bad).unwrap(), plan, 0, &tau, &[F::one()])
+            .unwrap();
+        assert!(kernel.round_polynomial(0, F::zero()).is_err());
+    }
+}
+
+#[test]
+fn quotient_lift_preserves_the_ordinary_polynomial_identity_without_host_witnesses() {
+    let gpu = Gpu::new().unwrap();
+    let (degree, rows, columns, blocks) = (16usize, 3usize, 5usize, 2usize);
+    let matrix: Vec<_> = (0..rows * columns * degree)
+        .map(|i| value(i + 5407))
+        .collect();
+    let key = gpu.relation_key(&matrix, rows, columns, degree).unwrap();
+    for onehot in [false, true] {
+        let n = blocks * columns * degree;
+        let values: Vec<_> = (0..n)
+            .map(|i| {
+                if onehot {
+                    i64::from((i / 16 * 11 % 17) == i % 16)
+                } else {
+                    (i * 7 % 255) as i64 - 127
+                }
+            })
+            .collect();
+        let source = if onehot {
+            gpu.one_hot(&(0..n / 16).map(|r| (r * 11 % 17) as u8).collect::<Vec<_>>())
+                .unwrap()
+        } else {
+            gpu.digits(&values.iter().map(|&x| x as i8).collect::<Vec<_>>())
+                .unwrap()
+        };
+        gpu.reset_metrics();
+        let product = gpu.relation_product(&key, &source).unwrap();
+        assert_eq!(
+            (
+                gpu.metrics().submissions,
+                gpu.metrics().dispatches,
+                gpu.metrics().host_inspected_bytes
+            ),
+            (1, 9, 0)
+        );
+        let reduced = gpu.public_values(&product.reduced).unwrap();
+        let quotient = gpu.public_values(&product.quotient).unwrap();
+        let z = value(5501);
+        let polynomial = |coefficients: &[F]| {
+            coefficients
+                .iter()
+                .rev()
+                .fold(F::zero(), |acc, &c| acc * z + c)
+        };
+        for block in 0..blocks {
+            for row in 0..rows {
+                let mut full = vec![F::zero(); 2 * degree];
+                let mut lhs = F::zero();
+                for col in 0..columns {
+                    let a =
+                        &matrix[(row * columns + col) * degree..(row * columns + col + 1) * degree];
+                    let x: Vec<_> = values
+                        [(block * columns + col) * degree..(block * columns + col + 1) * degree]
+                        .iter()
+                        .map(|&x| F::from_i64(x))
+                        .collect();
+                    lhs += polynomial(a) * polynomial(&x);
+                    for i in 0..degree {
+                        for j in 0..degree {
+                            full[i + j] += a[i] * x[j];
+                        }
+                    }
+                }
+                let at = (block * rows + row) * degree;
+                for j in 0..degree {
+                    assert_eq!(quotient[at + j], full[degree + j]);
+                    assert_eq!(reduced[at + j], full[j] - full[degree + j]);
+                }
+                assert_eq!(
+                    lhs,
+                    polynomial(&reduced[at..at + degree])
+                        + ((0..degree).fold(F::one(), |p, _| p * z) + F::one())
+                            * polynomial(&quotient[at..at + degree])
+                );
+            }
+        }
+    }
+}

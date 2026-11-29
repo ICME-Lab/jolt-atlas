@@ -111,3 +111,61 @@ Raw results are `measurements/model-arithmetic-original.csv` and
 activation helper arrays with virtual views. They include neither authenticated
 lookup proofs, complete range/PCS openings, Attention, nor normalization. These
 missing parts must be included before assessing whole-model speed and memory.
+
+## Opening/response preparation (2026-11-30)
+
+These are required preparation components, not complete PCS openings. Source
+construction and public parameter preparation are outside the measured interval.
+The resident source has K=16, D=512 and 128 positions per block. Opening digits
+use 4 bits and depth 33; response digits use 4 bits and depth 8. Parameters here
+exercise the kernels and are not a claim that a complete catalog row was used.
+One warm-up plus three samples; medians are selected by wall time.
+
+| Logical one-hot entries | Opening preparation wall ms | GPU ms | Response preparation wall ms | GPU ms |
+|---:|---:|---:|---:|---:|
+| 262,144 | 2.017 | 0.997 | 0.981 | 0.221 |
+| 1,048,576 | 2.618 | 1.536 | 1.341 | 0.497 |
+
+Opening preparation includes per-block E folds, block contraction, scalar
+extraction and native digit planes. Response preparation includes sparse ring
+folding, coefficient-cap checks, exact integer norm reduction and digit planes.
+The host inspects 20 and 28 bytes respectively, not private witness arrays.
+For 1,048,576 logical entries the packed source is 65,536 bytes; retained
+opening results are 409,600 bytes and retained response results 1,572,864 bytes.
+These counts exclude temporary buffers and are not peak RAM or proof sizes.
+Raw results: `measurements/opening-preparation.csv`.
+
+## Compact commitment FFT scratch
+
+The current implementation fuses source FFT and a tile of matrix products,
+retaining only the reduced products in device memory. It no longer allocates
+six residues for every logical one-hot entry. For a column tile of 32 and four
+matrix rows, the partial-product buffer is one eighth of that former witness
+FFT buffer. Other buffers remain; this is not an eightfold peak-memory claim.
+
+The initial fixed tile of 32 reduced GPU parallelism for small batches and
+regressed their latency. That attempt is kept in
+`measurements/components-fused-commit.csv`. Public geometry now determines a
+smaller tile when there are too few independent blocks. Results below use
+D=512, four matrix rows and 128 columns; they include source creation and
+readback of public inner-commitment results, with reused public keys.
+
+| Logical entries | Signed digits wall ms | One-hot wall ms | One-hot source bytes |
+|---:|---:|---:|---:|
+| 65,536 | 2.470 | 2.073 | 4,096 |
+| 262,144 | 8.214 | 6.577 | 16,384 |
+| 1,048,576 | 30.314 | 23.735 | 65,536 |
+| 4,194,304 | 115.956 | 91.922 | 262,144 |
+
+These are inner commitments, not model proving times. The tile rule is a
+geometry-based heuristic; no universally optimal schedule is claimed.
+Raw results: `measurements/commit-batches.csv`.
+
+## Integrated model correctness
+
+A literal two-layer Qwen3-shaped test uses four query heads, two K/V heads,
+head width two, hidden width four, a non-power-of-two MLP width of six, causal
+query tiles and nontrivial RoPE constants. Every tile, layer boundary and final
+normalization is compared with independent scalar integer execution. This tests
+GQA routing, tile/head ordering and model composition, not real checkpoint
+quality or a completed model proof. No model throughput is reported for it.

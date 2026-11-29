@@ -16,6 +16,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "akita-challenges"
+version = "0.1.0"
+source = "git+https://github.com/GUJustin/akita.git?rev=5668262bcc0e8ddef005051fa66ad84255431294#5668262bcc0e8ddef005051fa66ad84255431294"
+dependencies = [
+ "akita-error",
+ "akita-transcript",
+ "jolt-field",
+ "serde",
+ "smallvec",
+]
+
+[[package]]
 name = "akita-error"
 version = "0.1.0"
 source = "git+https://github.com/GUJustin/akita.git?rev=5668262bcc0e8ddef005051fa66ad84255431294#5668262bcc0e8ddef005051fa66ad84255431294"
@@ -27,7 +39,9 @@ dependencies = [
 name = "akita-gpu-prover"
 version = "0.1.0"
 dependencies = [
+ "akita-challenges",
  "akita-error",
+ "akita-params",
  "akita-sumcheck",
  "akita-transcript",
  "bytemuck",
@@ -36,6 +50,23 @@ dependencies = [
  "jolt-poly",
  "jolt-sumcheck",
  "jolt-transcript",
+]
+
+[[package]]
+name = "akita-params"
+version = "0.1.0"
+source = "git+https://github.com/GUJustin/akita.git?rev=5668262bcc0e8ddef005051fa66ad84255431294#5668262bcc0e8ddef005051fa66ad84255431294"
+dependencies = [
+ "akita-algebra",
+ "akita-challenges",
+ "akita-error",
+ "akita-serialization",
+ "akita-sumcheck",
+ "akita-transcript",
+ "jolt-field",
+ "jolt-transcript",
+ "serde",
+ "sha3",
 ]
 
 [[package]]
@@ -503,6 +534,12 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "smallvec"
+version = "1.16.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "sponge-cursor"

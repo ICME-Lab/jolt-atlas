@@ -3,7 +3,7 @@
 using namespace metal;
 using F = jolt::Fp128<0xffffa7f7u>;
 constant uint TG = 128;
-struct Meta { uint kind, len, base_round, reserved; };
+struct Meta { uint kind, len, base_round, reserved, period; };
 struct Params { uint len, round, columns, terms, degree; uint extra[3]; };
 struct Term { F coefficient; uint factors[5]; uint degree; uint reserved[2]; };
 struct Scales { F a, b; };
@@ -20,6 +20,11 @@ inline int digit_at(device const uint* data, uint i) {
 inline F field_power2(uint bit) {uint4 v=uint4(0);v[bit/32]=1u<<(bit%32);return F{v};}
 inline F original(device const uint* data, Meta m, uint i) {
     if (i >= m.len) return F::zero();
+    if(m.kind==19) return field_at(data,(i/m.period)*max(m.reserved>>16,1u)+(m.reserved&65535));
+    if(m.kind==20) return field_at(data,i*m.period+m.reserved);
+    if(m.kind==21) return field_at(data,i%m.period+m.reserved);
+    if(m.kind==22) return F::from_i64(int(data[i%m.period]));
+    if(m.kind==23) return F::from_u64(data[i%m.period]);
     if (m.kind == 0) return field_at(data, i+m.reserved);
     uint kind=m.kind&255u;
     if(kind>=10 && kind<=14) {
@@ -27,6 +32,15 @@ inline F original(device const uint* data, Meta m, uint i) {
         long v=kind==10 ? long(x>=0) : kind==11 ? (x<0 ? -x : x) : kind==12 ? clamp(x-lower,0l,last) : kind==13 ? max(lower-x,0l) : max(x-lower-last,0l);
         return F::from_i64(v);
     }
+    if(m.kind==25) return F::from_i64(int(data[(i/(2*m.period))*m.period+i%m.period]));
+    if(m.kind==26) return F::from_i64(int(data[i^m.period]));
+    if(m.kind==28) {
+        long d=digit_at(data,i);F y=F::from_i64(d*(d+1)),product=F::one();uint start=m.reserved&65535,count=m.reserved>>16;
+        for(uint k=start;k<start+count;++k) product=product*(y-F::from_u64(ulong(k)*(k+1)));
+        return product;
+    }
+    if(m.kind==27) return (i&(1u<<m.reserved)) ? F::one() : -F::one();
+    if(m.kind==24) return F::from_u64(uint(i%m.period<=m.reserved+i/m.period));
     if (m.kind == 9) { uint stride=1u<<data[2]; return F::from_u64(uint(i/stride<data[0] && i%stride<data[1])); }
     if (m.kind == 8) return mul_u64(field_power2(4*((i/16)%m.reserved)),ulong(i%16));
     if (m.kind == 15) {uint bits=m.reserved&255,chunks=m.reserved>>8;return F::from_u64(uint((i/16)%chunks==(bits-1)/4 && i%16>=(1u<<(bits%4))));}
@@ -47,6 +61,24 @@ inline F original(device const uint* data, Meta m, uint i) {
     return v;
 }
 inline F sample(device const uint* data, Meta m, uint index, device const F* challenges, uint round) {
+    if(m.kind==27) {uint j=m.reserved;F x=j<round ? challenges[j] : F::from_u64((index>>(j-round))&1);return x+x-F::one();}
+    if(m.kind==24) {
+        uint key_bits=ctz(m.period),row_bits=ctz(m.len/m.period);F equal=F::one(),less=F::zero();
+        for(int k=int(key_bits)-1;k>=0;--k) {
+            uint j=uint(k),r=key_bits+j;F key=j<round ? challenges[j] : F::from_u64((index>>(j-round))&1);
+            F row=j<row_bits ? (r<round ? challenges[r] : F::from_u64((index>>(r-round))&1)) : F::from_u64((m.reserved>>j)&1);
+            less=less+equal*row*(F::one()-key);equal=equal*((F::one()-row)*(F::one()-key)+row*key);
+        }
+        return less+equal;
+    }
+    if(m.kind==19) {
+        uint bits=ctz(m.period);
+        if(round<=bits) return field_at(data,(index>>(bits-round))*max(m.reserved>>16,1u)+(m.reserved&65535));
+        uint extra=round-bits;F sum=F::zero();
+        for(uint i=0;i<(1u<<extra);++i) {F w=F::one();for(uint j=0;j<extra;++j) w=w*((i&(1u<<j)) ? challenges[bits+j] : F::one()-challenges[bits+j]);sum=sum+w*field_at(data,(((index<<extra)|i)*max(m.reserved>>16,1u))+(m.reserved&65535));}
+        return sum;
+    }
+    if((m.kind==21 || m.kind==22 || m.kind==23) && m.period==1) return original(data,m,0);
     if(m.kind==9) {
         F mask=F::one();uint start=0;
         for(uint axis=0;axis<2;++axis) {
@@ -102,7 +134,7 @@ inline F sample(device const uint* data, Meta m, uint index, device const F* cha
 #define POINTERS device const uint* columns[12] = {c0,c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11}
 // FlashProve token_sumcheck.cuh: tsc_pairs combines pending folding and
 // the next sums. Each thread writes its own pair into a distinct allocation.
-kernel void round_sum(INPUTS, device const Meta* meta [[buffer(12)]], device const Term* terms [[buffer(13)]], device const F* challenges [[buffer(14)]], device F* out [[buffer(15)]], constant Params& p [[buffer(16)]], device uint* folded [[buffer(17)]], uint i [[thread_position_in_grid]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+kernel void round_sum(INPUTS, device const Meta* meta [[buffer(12)]], device const Term* terms [[buffer(13)]], device const F* challenges [[buffer(14)]], device F* out [[buffer(15)]], constant Params& p [[buffer(16)]], device uint* folded [[buffer(17)]], device const Meta* after [[buffer(18)]], uint i [[thread_position_in_grid]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
     POINTERS;
     F total[6]; for (uint j=0;j<6;++j) total[j]=F::zero();
     if (i<p.len) {
@@ -120,8 +152,9 @@ kernel void round_sum(INPUTS, device const Meta* meta [[buffer(12)]], device con
             F hi=sample(columns[c],meta[c],2*i+1,challenges,p.round);
             delta[c]=hi-lo[c];
             if(p.extra[1]&(1u<<c)) {
-                uint offset=popcount(p.extra[1]&((1u<<c)-1))*2*p.len;
-                put_field(folded,offset+2*i,lo[c]);put_field(folded,offset+2*i+1,hi);
+                uint count=after[c].period ? after[c].period : 2*p.len,offset=after[c].reserved;
+                if(2*i<count) put_field(folded,offset+2*i,lo[c]);
+                if(2*i+1<count) put_field(folded,offset+2*i+1,hi);
             }
         }
         for(uint k=0;k<p.terms;++k) {
@@ -268,15 +301,43 @@ kernel void ntt(device const uint* in [[buffer(0)]], device uint* out [[buffer(1
         out[(prime*p.y+poly)*n+i]=value;
     }
 }
-kernel void ntt_dot(device const uint* key [[buffer(0)]], device const uint* witness [[buffer(1)]], device uint* out [[buffer(2)]], device const uint* params [[buffer(3)]], constant uint4& p [[buffer(4)]], uint i [[thread_position_in_grid]]) {
-    if(i>=6*p.x*p.y*p.w) return;
-    uint prime=i/(p.x*p.y*p.w), batch=(i/(p.x*p.y))%p.w, row=(i/p.x)%p.y, coefficient=i%p.x, q=params[4*prime];
-    ulong sum=0;
-    for(uint c=0;c<p.z;++c) {
-        sum+=ulong(key[((prime*p.y+row)*p.z+c)*p.x+coefficient])*witness[((prime*p.w+batch)*p.z+c)*p.x+coefficient];
-        if((c&7)==7) sum%=q;
+// Fuse a column tile's source transforms with all four public matrix rows.
+// Witness FFTs stay in threadgroup memory; only reduced matrix products leave
+// the group. This never allocates six expanded one-hot/source arrays.
+struct CommitParams {uint degree,rows,columns,batches,tile,tiles,row_tiles,pad;};
+kernel void commit_ntt(device const uint* input [[buffer(0)]],device const uint* key [[buffer(1)]],device uint* out [[buffer(2)]],device const uint* params [[buffer(3)]],device const uint* roots [[buffer(4)]],constant Meta& source [[buffer(5)]],constant CommitParams& p [[buffer(6)]],uint t [[thread_index_in_threadgroup]],uint group [[threadgroup_position_in_grid]]) {
+    uint row_tile=group%p.row_tiles;group/=p.row_tiles;uint tile=group%p.tiles;group/=p.tiles;
+    uint block=group%p.batches,prime=group/p.batches,n=p.degree,q=params[4*prime],root_offset=prime*4*n;
+    ulong sum[8];for(uint j=0;j<8;++j) sum[j]=0;
+    threadgroup uint data[1024];uint from=tile*p.tile,end=min(from+p.tile,p.columns);
+    for(uint col=from;col<end;++col) {
+        for(uint k=0;k<2;++k) {
+            uint i=2*t+k,rev=reverse_bits(i)>>(32-ctz(n)),index=(block*p.columns+col)*n+rev,value;
+            if(source.kind==1) {int d=digit_at(input,index);value=d<0 ? q-uint(-d) : uint(d);}
+            else {uint row=index/16;value=uint(((input[row/4]>>(8*(row%4)))&255)==index%16);}
+            data[i]=uint(ulong(value)*roots[root_offset+rev]%q);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint span=1;span<n;span*=2) {
+            uint j=t%span,a=(t/span)*(2*span)+j,u=data[a],v=uint(ulong(data[a+span])*roots[root_offset+2*n+j*n/(2*span)]%q),s=u+v;
+            data[a]=s>=q ? s-q : s;data[a+span]=u>=v ? u-v : u+q-v;threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+        for(uint row=0;row<4;++row) if(row_tile*4+row<p.rows) for(uint k=0;k<2;++k) {
+            uint frequency=2*t+k,at=(((prime*p.rows+row_tile*4+row)*p.columns+col)*n+frequency);
+            sum[2*row+k]+=ulong(key[at])*data[frequency];if(((col-from)&7)==7) sum[2*row+k]%=q;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    out[i]=uint(sum%q);
+    for(uint row=0;row<4;++row) if(row_tile*4+row<p.rows) for(uint k=0;k<2;++k) {
+        uint at=((((prime*p.batches+block)*p.tiles+tile)*p.rows+row_tile*4+row)*n+2*t+k);
+        out[at]=uint(sum[2*row+k]%q);
+    }
+}
+kernel void commit_reduce(device const uint* in [[buffer(0)]],device uint* out [[buffer(1)]],device const uint* primes [[buffer(2)]],constant CommitParams& p [[buffer(3)]],uint i [[thread_position_in_grid]]) {
+    if(i>=6*p.batches*p.rows*p.degree) return;
+    uint frequency=i%p.degree,row=(i/p.degree)%p.rows,block=(i/(p.degree*p.rows))%p.batches,prime=i/(p.degree*p.rows*p.batches);
+    ulong sum=0;for(uint tile=0;tile<p.tiles;++tile) sum+=in[((((prime*p.batches+block)*p.tiles+tile)*p.rows+row)*p.degree+frequency)];
+    out[i]=uint(sum%primes[4*prime]);
 }
 kernel void crt(device const uint* residues [[buffer(0)]], device uint* out [[buffer(1)]], device const uint* params [[buffer(2)]], device const uint* inverse [[buffer(3)]], device const F* products [[buffer(4)]], constant uint& n [[buffer(5)]], uint i [[thread_position_in_grid]]) {
     if(i>=n) return;
@@ -414,23 +475,25 @@ inline uint4 add_shifted(uint4 total,int value,uint shift) {
     return total;
 }
 inline void finish_projection(uint4 sum,int bias,uint bits,device uint* out,device uint* rem,device atomic_uint* failure,uint i) {
-    sum=add_signed64(sum,long(bias)*long(1ul<<bits));
-    uint low=bits==0 ? sum.x : (sum.x>>bits)|(sum.y<<(32-bits));
-    uint sign=int(low)<0 ? 0xffffffffu : 0;
-    bool ok=sum.z==sign && sum.w==sign && (bits==0 ? sum.y==sign : uint(int(sum.y)>>bits)==sign);
-    if(!ok) atomic_store_explicit(failure,1u,memory_order_relaxed);
-    out[i]=low;rem[i]=bits==0 ? 0 : sum.x&((1u<<bits)-1);
+    sum=add_shifted(sum,bias,bits);uint4 shifted;uint words=bits/32,sub=bits%32,extension=int(sum.w)<0 ? 0xffffffffu : 0;
+    for(uint j=0;j<4;++j) {uint index=j+words,lo=index<4 ? sum[index] : extension,hi=index+1<4 ? sum[index+1] : extension;shifted[j]=sub ? (lo>>sub)|(hi<<(32-sub)) : lo;}
+    uint sign=int(shifted.x)<0 ? 0xffffffffu : 0;
+    if(shifted.y!=sign || shifted.z!=sign || shifted.w!=sign) atomic_store_explicit(failure,1u,memory_order_relaxed);
+    out[i]=shifted.x;ulong remainder=(ulong(sum.x)|(ulong(sum.y)<<32))&((1ul<<bits)-1);
+    if(bits<=32) rem[i]=uint(remainder);else put_field(rem,i,F::from_u64(remainder));
 }
-kernel void project_matrix(device const uint* x [[buffer(0)]],device const uint* w [[buffer(1)]],device const uint* bias [[buffer(2)]],device uint* out [[buffer(3)]],device uint* rem [[buffer(4)]],device atomic_uint* failure [[buffer(5)]],constant uint4& p [[buffer(6)]],uint lane [[thread_index_in_threadgroup]],uint group [[threadgroup_position_in_grid]]) {
-    uint tiles=(p.z+7)/8,row0=(group/tiles)*8,col0=(group%tiles)*8;
+struct ProjectionParams {uint rows,width,outputs,bits,factor,causal;};
+inline uint4 multiply_small(uint4 value,uint factor) {ulong carry=0;for(uint j=0;j<4;++j) {carry+=ulong(value[j])*factor;value[j]=uint(carry);carry>>=32;}return value;}
+kernel void project_matrix(device const uint* x [[buffer(0)]],device const uint* w [[buffer(1)]],device const uint* bias [[buffer(2)]],device uint* out [[buffer(3)]],device uint* rem [[buffer(4)]],device atomic_uint* failure [[buffer(5)]],constant ProjectionParams& p [[buffer(6)]],uint lane [[thread_index_in_threadgroup]],uint group [[threadgroup_position_in_grid]]) {
+    uint tiles=(p.outputs+7)/8,row0=(group/tiles)*8,col0=(group%tiles)*8;
     threadgroup half left[4*8*128],right[4*8*128];
     threadgroup float partial[64];uint4 totals[2]={uint4(0),uint4(0)};
-    for(uint from=0;from<p.y;from+=128) {
+    for(uint from=0;from<p.width;from+=128) {
         uint live_left=0,live_right=0;
         for(uint i=lane;i<8*128;i+=32) {
             uint row=i/128,k=from+i%128;
-            long a=row0+row<p.x && k<p.y ? long(int(x[(row0+row)*p.y+k])) : 0;
-            long b=col0+row<p.z && k<p.y ? long(int(w[(col0+row)*p.y+k])) : 0;
+            long a=row0+row<p.rows && k<p.width ? long(int(x[(row0+row)*p.width+k])) : 0;
+            long b=col0+row<p.outputs && k<p.width ? long(int(w[(col0+row)*p.width+k])) : 0;
             for(uint d=0;d<4;++d) {
                 int av=d==3 ? int(a) : int((a+128)&255)-128;
                 int bv=d==3 ? int(b) : int((b+128)&255)-128;
@@ -459,7 +522,7 @@ kernel void project_matrix(device const uint* x [[buffer(0)]],device const uint*
     }
     for(uint j=0;j<2;++j) {
         uint at=lane+32*j,row=row0+at/8,col=col0+at%8;
-        if(row<p.x && col<p.z) finish_projection(totals[j],int(bias[col]),p.w,out,rem,failure,row*p.z+col);
+        if(row<p.rows && col<p.outputs) finish_projection(multiply_small(totals[j],p.factor),int(bias[col]),p.bits,out,rem,failure,row*p.outputs+col);
     }
 }
 
@@ -505,4 +568,114 @@ kernel void pad_matrix(device const uint* in [[buffer(0)]],device uint* out [[bu
     uint row=i/p.z,col=i%p.z;bool live=row<p.x && col<p.y;
     if(meta.kind!=5 && meta.kind!=6) put_field(out,i,live ? original(in,meta,row*p.y+col) : F::zero());
     else out[i]=live ? in[row*p.y+col] : 0;
+}
+
+struct NormParams {uint rows,width,bits,centered,epsilon_low,epsilon_high,pad0,pad1;};
+inline uint4 div_small(uint4 value,uint divisor,thread uint& remainder) {
+    ulong r=0;for(int j=3;j>=0;--j) {ulong v=(r<<32)|value[j];value[j]=uint(v/divisor);r=v%divisor;}
+    remainder=uint(r);return value;
+}
+inline uint4 square_u64(ulong value) {ulong lo=value*value,hi=mulhi(value,value);return uint4(uint(lo),uint(lo>>32),uint(hi),uint(hi>>32));}
+inline bool less_equal(uint4 a,uint4 b) {for(int j=3;j>=0;--j) if(a[j]!=b[j]) return a[j]<b[j];return true;}
+inline ulong sqrt_variance(uint4 value) {
+    ulong root=0;for(int j=32;j>=0;--j) {ulong candidate=root|(1ul<<uint(j));if(less_equal(square_u64(candidate),value)) root=candidate;}
+    return root;
+}
+kernel void norm_statistics(device const uint* input [[buffer(0)]],device uint* statistics [[buffer(1)]],constant NormParams& p [[buffer(2)]],uint t [[thread_index_in_threadgroup]],uint row [[threadgroup_position_in_grid]]) {
+    threadgroup long sums[128];threadgroup F squares[128];threadgroup long mean;
+    long sum=0;for(uint k=t;k<p.width;k+=TG) sum+=long(int(input[row*p.width+k]));
+    sums[t]=sum;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint s=TG/2;s;s/=2) {if(t<s) sums[t]+=sums[t+s];threadgroup_barrier(mem_flags::mem_threadgroup);}
+    if(t==0) {
+        long value=p.centered ? sums[0] : 0;mean=value/long(p.width);long rem=value%long(p.width);
+        if(rem<0) {--mean;rem+=p.width;}
+        put_field(statistics,row*9+6,F::from_i64(mean));put_field(statistics,row*9+7,F::from_i64(rem));
+        put_field(statistics,row*9+8,F::from_i64(long(p.width)-1-rem));
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    F square=F::zero();for(uint k=t;k<p.width;k+=TG) {long x=long(int(input[row*p.width+k]))-mean;ulong a=x<0 ? ulong(-x) : ulong(x);square=square+F{square_u64(a)};}
+    squares[t]=square;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint s=TG/2;s;s/=2) {if(t<s) squares[t]=squares[t]+squares[t+s];threadgroup_barrier(mem_flags::mem_threadgroup);}
+    if(t==0) {
+        uint rem;F variance=F{div_small(squares[0].limb,p.width,rem)}+F::from_u64(ulong(p.epsilon_low)|(ulong(p.epsilon_high)<<32));
+        ulong root=sqrt_variance(variance.limb);F error=variance-F{square_u64(root)};
+        put_field(statistics,row*9,variance);put_field(statistics,row*9+1,F::from_u64(rem));
+        put_field(statistics,row*9+2,F::from_u64(p.width-1-rem));put_field(statistics,row*9+3,F::from_u64(root));
+        put_field(statistics,row*9+4,error);put_field(statistics,row*9+5,F::from_u64(2*root)-error);
+    }
+}
+inline uint4 signed_product64_32(long a,int b) {
+    bool negative=(a<0)!=(b<0);ulong x=a<0 ? ulong(-a) : ulong(a),y=b<0 ? ulong(-long(b)) : ulong(b);
+    ulong lo=x*y,hi=mulhi(x,y);uint4 out=uint4(uint(lo),uint(lo>>32),uint(hi),uint(hi>>32));
+    if(negative) {out=~out;ulong c=1;for(uint j=0;j<4;++j) {c+=out[j];out[j]=uint(c);c>>=32;}}
+    return out;
+}
+kernel void normalize_integer(device const uint* input [[buffer(0)]],device const uint* gain [[buffer(1)]],device const uint* bias [[buffer(2)]],device const uint* statistics [[buffer(3)]],device uint* output [[buffer(4)]],device uint* quotient [[buffer(5)]],device uint* division_rem [[buffer(6)]],device uint* scale_rem [[buffer(7)]],device atomic_uint* failure [[buffer(8)]],constant NormParams& p [[buffer(9)]],uint i [[thread_position_in_grid]]) {
+    if(i>=p.rows*p.width) return;uint row=i/p.width,col=i%p.width;
+    long mean=int(centered(field_at(statistics,row*9+6)).x);F r=field_at(statistics,row*9+3);long root=long(ulong(r.limb.x)|(ulong(r.limb.y)<<32));
+    long raw=(long(int(input[i]))-mean)*long(1ul<<p.bits),q=raw/root,rem=raw%root;
+    if(rem<0) {--q;rem+=root;}
+    put_field(quotient,i,F::from_i64(q));put_field(division_rem,i,F::from_i64(rem));
+    finish_projection(signed_product64_32(q,int(gain[col])),int(bias[col]),p.bits,output,scale_rem,failure,i);
+}
+
+kernel void copy_model_rows(device const uint* in [[buffer(0)]],device uint* out [[buffer(1)]],constant uint2& p [[buffer(2)]],uint i [[thread_position_in_grid]]) {if(i<p.y) out[i]=in[p.x+i];}
+kernel void transpose_integer(device const uint* in [[buffer(0)]],device uint* out [[buffer(1)]],constant uint2& p [[buffer(2)]],uint i [[thread_position_in_grid]]) {if(i<p.x*p.y) out[i]=in[(i%p.x)*p.y+i/p.x];}
+struct SoftParams {uint rows,keys,start,table_len,limit,causal,pad0,pad1;};
+kernel void softmax_integer(device const uint* score [[buffer(0)]],device const uint* probability_table [[buffer(1)]],device const uint* sum_table [[buffer(2)]],device uint* probability [[buffer(3)]],device uint* address [[buffer(4)]],device uint* statistics [[buffer(5)]],constant SoftParams& p [[buffer(6)]],uint t [[thread_index_in_threadgroup]],uint row [[threadgroup_position_in_grid]]) {
+    uint live=p.causal ? min(p.keys,p.start+row+1) : p.keys;threadgroup int maximum[128];threadgroup ulong sums[128],earlier[128];
+    int m=int(0x80000000u);for(uint j=t;j<live;j+=TG) m=max(m,int(score[row*p.keys+j]));maximum[t]=m;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint s=TG/2;s;s/=2) {if(t<s) maximum[t]=max(maximum[t],maximum[t+s]);threadgroup_barrier(mem_flags::mem_threadgroup);}
+    long low=maximum[0],high=low+long(p.table_len-1);
+    while(low<high) {
+        long mid=low+(high-low)/2;ulong sum=0;
+        for(uint j=t;j<live;j+=TG) sum+=sum_table[min(ulong(mid-long(int(score[row*p.keys+j]))),ulong(p.table_len-1))];
+        sums[t]=sum;threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint s=TG/2;s;s/=2) {if(t<s) sums[t]+=sums[t+s];threadgroup_barrier(mem_flags::mem_threadgroup);}
+        if(sums[0]<=p.limit) high=mid;else low=mid+1;threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    ulong current=0,previous=0;
+    for(uint j=t;j<p.keys;j+=TG) {
+        uint at=row*p.keys+j;if(j>=live) {probability[at]=0;address[at]=0;continue;}
+        long difference=low-long(int(score[at]));uint code=uint(min(difference,long(p.table_len-1)));
+        probability[at]=probability_table[code];address[at]=code;current+=sum_table[code];
+        previous+=difference==0 ? ulong(p.limit)+1 : sum_table[min(ulong(difference-1),ulong(p.table_len-1))];
+    }
+    sums[t]=current;earlier[t]=previous;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint s=TG/2;s;s/=2) {if(t<s) {sums[t]+=sums[t+s];earlier[t]+=earlier[t+s];}threadgroup_barrier(mem_flags::mem_threadgroup);}
+    if(t==0) {put_field(statistics,row*3,F::from_i64(low));put_field(statistics,row*3+1,F::from_u64(ulong(p.limit)-sums[0]));put_field(statistics,row*3+2,F::from_u64(earlier[0]-ulong(p.limit)-1));}
+}
+kernel void softmax_lookup(device const uint* index [[buffer(0)]],device const uint* p [[buffer(1)]],device const uint* s [[buffer(2)]],device const uint* before [[buffer(3)]],device uint* probability [[buffer(4)]],device uint* current [[buffer(5)]],device uint* previous [[buffer(6)]],constant uint2& shape [[buffer(7)]],uint i [[thread_position_in_grid]]) {if(i<shape.x) {uint at=min(index[i],shape.y-1);probability[i]=p[at];current[i]=s[at];previous[i]=before[at];}}
+kernel void softmax_excess(device const uint* score [[buffer(0)]],device const uint* index [[buffer(1)]],device const uint* statistics [[buffer(2)]],device uint* out [[buffer(3)]],constant SoftParams& p [[buffer(4)]],uint i [[thread_position_in_grid]]) {
+    // Here table_len is the padded key stride; limit is the causal flag.
+    uint stride=p.table_len,row=i/stride,key=i%stride;if(row>=p.rows) return;
+    F value=F::zero();if(key<p.keys && (!p.limit || key<=p.start+row)) value=field_at(statistics,row*3)-F::from_i64(int(score[row*p.keys+key]))-F::from_u64(index[row*p.keys+key]);
+    put_field(out,i,value);
+}
+
+kernel void embedding_integer(device const uint* table [[buffer(0)]],device const uint* ids [[buffer(1)]],device uint* out [[buffer(2)]],constant uint2& p [[buffer(3)]],uint i [[thread_position_in_grid]]) {if(i<p.x*p.y) out[i]=table[ids[i/p.y]*p.y+i%p.y];}
+kernel void rotary_integer(device const uint* input [[buffer(0)]],device const uint* cosine [[buffer(1)]],device const uint* sine [[buffer(2)]],device uint* output [[buffer(3)]],device uint* remainder [[buffer(4)]],device atomic_uint* failure [[buffer(5)]],constant uint4& p [[buffer(6)]],uint i [[thread_position_in_grid]]) {
+    if(i>=p.x*p.y) return;uint halfw=p.y/2,table=(i/p.y)*halfw+i%halfw;
+    long a=long(int(input[i]))*long(int(cosine[table])),b=long(int(input[i^halfw]))*long(int(sine[table]));
+    uint4 raw=add_signed64(uint4(0),a);raw=add_signed64(raw,i%p.y<halfw ? -b : b);
+    finish_projection(raw,0,p.z,output,remainder,failure,i);
+}
+
+kernel void head_slice(device const uint* source [[buffer(0)]],device uint* out [[buffer(1)]],constant uint4& p [[buffer(2)]],uint i [[thread_position_in_grid]]) {if(i<p.x) out[i]=source[(i/p.z)*p.y+p.w+i%p.z];}
+struct HeadStore {uint rows,stride,width,head,start;};
+kernel void head_store(device const uint* source [[buffer(0)]],device uint* out [[buffer(1)]],constant HeadStore& p [[buffer(2)]],uint i [[thread_position_in_grid]]) {if(i<p.rows*p.width) out[(p.start+i/p.width)*p.stride+p.head+i%p.width]=source[i];}
+
+struct ResponseParams {uint degree,positions,blocks,cap_low,cap_high;};
+kernel void fold_response(device const uint* source [[buffer(0)]],device uint* output [[buffer(1)]],device const uint* offsets [[buffer(2)]],device const uint2* terms [[buffer(3)]],device atomic_uint* failure [[buffer(4)]],constant Meta& meta [[buffer(5)]],constant ResponseParams& p [[buffer(6)]],uint i [[thread_position_in_grid]]) {
+    if(i>=p.positions*p.degree) return;uint position=i/p.degree,coefficient=i%p.degree;long sum=0;
+    for(uint block=0;block<p.blocks;++block) {
+        for(uint j=offsets[block];j<offsets[block+1];++j) {
+            uint2 term=terms[j];bool wrap=coefficient<term.x;uint at=(block*p.positions+position)*p.degree+(coefficient+p.degree-term.x)%p.degree;
+            int value=meta.kind==1 ? digit_at(source,at) : int(((source[(at/16)/4]>>(8*((at/16)%4)))&255)==at%16);
+            sum+=long(value)*long(int(term.y))*(wrap ? -1l : 1l);
+        }
+    }
+    ulong magnitude=sum<0 ? ulong(-sum) : ulong(sum),cap=ulong(p.cap_low)|(ulong(p.cap_high)<<32);
+    if(magnitude>cap) atomic_fetch_or_explicit(failure,1u,memory_order_relaxed);
+    put_field(output,i,F::from_i64(sum));
 }

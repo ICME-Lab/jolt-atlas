@@ -319,3 +319,152 @@ fn measure_model_arithmetic() {
     }
     fs::write(format!("{directory}/model-arithmetic.csv"), csv).unwrap();
 }
+
+#[test]
+#[ignore = "explicit batched commitment measurement on the local Metal device"]
+fn measure_commit_batches() {
+    let directory = std::env::var("AKITA_GPU_MEASURE_DIR").expect("set AKITA_GPU_MEASURE_DIR");
+    fs::create_dir_all(&directory).unwrap();
+    let gpu = Gpu::new().unwrap();
+    let (degree, rows, columns) = (512, 4, 128);
+    let matrix: Vec<_> = (0..rows * columns * degree).map(field).collect();
+    let key = gpu.ring_key(&matrix, rows, columns, degree).unwrap();
+    let mut csv=String::from("case,elements,wall_ms,source_prepare_ms,gpu_ms,submit_wait_ms,submissions,dispatches,host_inspected_bytes,source_bytes,payload_bytes\n");
+    for blocks in [1usize, 4, 16, 64] {
+        for hot in [false, true] {
+            let n = blocks * columns * degree;
+            let mut samples = vec![];
+            for repetition in 0..4 {
+                gpu.reset_metrics();
+                let start = Instant::now();
+                let source = if hot {
+                    gpu.one_hot(&(0..n / 16).map(|i| (i % 16) as u8).collect::<Vec<_>>())
+                } else {
+                    gpu.digits(&(0..n).map(|i| (i % 128) as i8 - 64).collect::<Vec<_>>())
+                }
+                .unwrap();
+                let prepare = start.elapsed().as_secs_f64();
+                let root = gpu.inner_commit(&key, &source).unwrap();
+                let public = gpu.public_values(&root).unwrap();
+                let wall = start.elapsed().as_secs_f64();
+                if repetition != 0 {
+                    samples.push(Sample {
+                        wall,
+                        prepare,
+                        metrics: gpu.metrics(),
+                        bytes: source.allocated_bytes(),
+                        proof_bytes: public.len() * 16,
+                    });
+                }
+            }
+            row(
+                &mut csv,
+                if hot {
+                    "onehot_inner_commit"
+                } else {
+                    "digit_inner_commit"
+                },
+                n,
+                samples,
+            );
+        }
+    }
+    fs::write(format!("{directory}/commit-batches.csv"), csv).unwrap();
+}
+
+#[test]
+#[ignore = "explicit GPU source-opening and response preparation component measurement"]
+fn measure_opening_preparation() {
+    use akita_challenges::SparseChallenge;
+    use akita_gpu_prover::{OpeningParameters, ResponseParameters};
+    let directory = std::env::var("AKITA_GPU_MEASURE_DIR").expect("set AKITA_GPU_MEASURE_DIR");
+    fs::create_dir_all(&directory).unwrap();
+    let gpu = Gpu::new().unwrap();
+    let mut csv=String::from("case,elements,wall_ms,source_prepare_ms,gpu_ms,submit_wait_ms,submissions,dispatches,host_inspected_bytes,source_bytes,retained_result_bytes\n");
+    let (degree, positions) = (512, 128);
+    for log in [18, 20] {
+        let n = 1usize << log;
+        let blocks = n / (degree * positions);
+        let source = gpu
+            .one_hot(
+                &(0..n / 16)
+                    .map(|i| ((i * 11 + 7) % 17) as u8)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        let point: Vec<_> = (0..log).map(field).collect();
+        let challenges: Vec<_> = (0..blocks)
+            .map(|b| SparseChallenge {
+                positions: vec![0, (b + 1) as u32, 511].into(),
+                coeffs: vec![1, -2, 1].into(),
+            })
+            .collect();
+        for response in [false, true] {
+            let mut samples = vec![];
+            for repetition in 0..4 {
+                gpu.reset_metrics();
+                let start = Instant::now();
+                let bytes = if response {
+                    let trace = gpu
+                        .fold_response(
+                            &source,
+                            &challenges,
+                            ResponseParameters {
+                                opening: OpeningParameters {
+                                    degree,
+                                    positions,
+                                    bits: 4,
+                                    depth: 8,
+                                },
+                                coefficient_cap: (4 * blocks) as u64,
+                                norm_cap: (degree * positions) as u128
+                                    * (4 * blocks) as u128
+                                    * (4 * blocks) as u128,
+                            },
+                        )
+                        .unwrap();
+                    std::hint::black_box(trace.norm);
+                    trace.values.allocated_bytes() + trace.digits.allocated_bytes()
+                } else {
+                    let trace = gpu
+                        .prepare_opening(
+                            &source,
+                            &point,
+                            OpeningParameters {
+                                degree,
+                                positions,
+                                bits: 4,
+                                depth: 33,
+                            },
+                        )
+                        .unwrap();
+                    std::hint::black_box(trace.evaluation);
+                    trace.rows.allocated_bytes()
+                        + trace.folded.allocated_bytes()
+                        + trace.digits.allocated_bytes()
+                };
+                let wall = start.elapsed().as_secs_f64();
+                if repetition != 0 {
+                    samples.push(Sample {
+                        wall,
+                        prepare: 0.,
+                        metrics: gpu.metrics(),
+                        bytes: source.allocated_bytes(),
+                        proof_bytes: bytes,
+                    });
+                }
+            }
+            row(
+                &mut csv,
+                if response {
+                    "onehot_response_preparation"
+                } else {
+                    "onehot_opening_preparation"
+                },
+                n,
+                samples,
+            );
+        }
+    }
+    fs::write(format!("{directory}/opening-preparation.csv"), csv).unwrap();
+}

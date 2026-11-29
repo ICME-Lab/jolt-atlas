@@ -2,7 +2,9 @@
 
 Rust implementation is confined to `src/lib.rs`; MSL is in `src/prover.metal`.
 Tests are separate. Neither model-specific proving crate is a dependency, and
-no implementation source from either crate is copied or included. Jolt supplies
+no implementation source from either crate is copied or included. Akita supplies
+its public range topology and sparse challenge representation, not CPU private
+witness computation. Jolt supplies
 field arithmetic, the Metal runtime, transcript and Sumcheck protocol primitives.
 
 ## Complete target
@@ -101,3 +103,55 @@ small public factors in the current implementation. FlashProve's
 `hiding/lookup_tie.cuh` has also been read: its multiplicity/product-tree argument
 requires commitment binding before its challenges. A standalone product tree or
 activation-table read is not substituted for that authenticated argument.
+
+## Integrated execution and opening preparation
+
+`Gpu::qwen3` states the model flow directly. Its definition includes input and
+post-Attention RMSNorm, Q/K/V projections, Q/K head RMSNorm, fixed-table RoPE,
+GQA, causal Attention, output projection, residuals, gated MLP and final RMSNorm.
+`Qwen3Recorder::attention` consumes each query tile and `layer` consumes each
+completed layer. A recorder can spool them without keeping earlier GPU tensors.
+Retaining records is explicitly the recorder's memory responsibility. The
+executor is not a completed model prover, a checkpoint loader or a greedy proof.
+
+Further FlashProve sources at the revision above:
+
+| Component here | Reference | Application and boundary |
+|---|---|---|
+| `Gpu::normalize`, `normalization_moments` | [integer arithmetic](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/integrations/vllm/integer_model/integer_model/arithmetic.py) | Exact wide integer statistics and explicit remainders. This implementation retains floor rescaling and integer square-root semantics; it does not substitute FlashProve's nearest rounding. |
+| `Gpu::qwen3`, `attention_tile`, head layout | [Attention forward](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/attn/forward.cuh), [kernels](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/attn/forward_kernels.cuh) | Reuse each GQA K/V head and process query chunks. Our calls currently synchronize at kernel/operation boundaries; FlashProve's asynchronous CUDA stream is not reproduced. Our Softmax proves the minimum shift for the sum limit, not FlashProve's max-based division by the row sum. |
+| Commitment source FFT scratch | [engine GPU](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/engine_gpu.cuh) | Preserve compact input and avoid an expanded witness encoding. Akita uses CRT ring transforms here, rather than FlashProve's hash-based commitment. |
+| Future authenticated table reads | [lookup tie](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/lookup_tie.cuh) | Its keys and multiplicities are bound before the lookup challenges. Current table reads have no such completed argument and must not be accepted as lookup proofs. |
+
+`prepare_opening` implements the scalar-multiplier, base-field Lagrange branch
+of Akita's evaluation-trace preparation, with source order
+`[block][position][coefficient]`. The per-block E rows, their block contraction
+and native `[ring][digit][coefficient]` planes remain resident. It currently
+requires a power-of-two source with full blocks; it does not silently stand in
+for subring coefficient packing, truncated live blocks or role projection.
+
+`fold_response` consumes Akita `SparseChallenge` values supplied by the protocol
+caller, applies their signed negacyclic shifts directly to packed source digits
+or one-hot addresses, and checks exact integer coefficient and squared-norm
+caps before digit decomposition. It does not draw its own challenges or decide
+their distribution, entropy, retry policy or admitted bounds.
+
+`digit_range_stage` gets the product arities and leaf coefficients from Akita's
+`DigitRangePlan`. Product nodes share the digit buffer and evaluate only on
+access, then materialize their reduced suffix after a random fold. All canonical
+bases replay against the existing Akita Sumcheck verifier in tests. The tests
+exercise arithmetic stages, not the complete scheduled grinding protocol or
+physical-L2 range/norm fusion.
+
+`relation_product` constructs the exact quotient Q in
+`A(X) w(X) = reduced(X) + (X^D + 1) Q(X)` using
+`Q = (cyclic - negacyclic) / 2`. Both transformed matrices are public setup
+material. The cyclic key is private to `RelationKey`, so a caller cannot use it
+as an Ajtai commitment key. Both products and the quotient use a single ordered
+command buffer. This supplies a necessary witness component; it does not yet
+construct every native compression/role-projection row or prove Stage 2.
+
+A complete model proof remains gated on the native recursive witness layout,
+Stage-1 physical-L2 fusion, Stage-2/3 transcript integration, admitted setup,
+terminal encoding and authenticated model lookups. No intermediate model tensor
+commitment or CPU private-witness fallback has been added to bypass that work.

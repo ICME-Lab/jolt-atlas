@@ -126,6 +126,32 @@ stores large layer traces and packed witness columns in temporary files.
 Both sides handle the BitZ proofs one group at a time. Provision disk space
 for the temporary data and the proof.
 
+## Performance as prompt and reply lengths change
+
+Let P be the prompt length, R the number of checked reply tokens, and N=P+R
+the total input length. The proving time includes Trace and proof generation.
+Model loading and preprocessing are timed separately, as is verification.
+
+A cost model for reporting performance is
+
+$$
+T(P,R) \approx \frac{N}{v_{\mathrm{base}}(N)}
+             + \Delta T_{\mathrm{reply}}(N,R),
+\qquad
+v_{\mathrm{total}}(P,R)=\frac{N}{T(P,R)}.
+$$
+
+Here, base throughput includes Trace and the model body's proof. It depends
+on N as well as the model, precision, hardware, and thread count. The reply
+term is the extra elapsed time for checking the reply under the same conditions.
+Times are added; TPS values are derived from their sum.
+
+The output-head measurements in `PERFORMANCE.md` isolate margin generation,
+commitments, the batched Sumcheck, and BitZ openings. Their timings do not yet
+calibrate the extra elapsed time in a complete model proof, where grouping and
+overlap can change the cost. Report end-to-end measurements alongside any
+prediction made with this formula.
+
 ## Source layout
 
 - `models/` holds the shared execution and proof flow in `mod.rs` and the

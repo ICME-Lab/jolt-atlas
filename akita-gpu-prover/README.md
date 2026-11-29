@@ -65,8 +65,14 @@ protocol primitives. There is no CPU proving fallback.
 - Exact centered-response integer norms with overflow rejection, without
   reducing the norm modulo the field. One-hot sources also feed the NTT inner
   commitment directly. GPU-generated digits can feed a subsequent commitment.
+- Native per-group Z/E/T preparation for root and recursive final/new groups,
+  including shared-point multi-polynomial openings, empty chunks and short final
+  blocks. Compact source slices share their allocation. E/T intervals feed
+  assembly without concatenation copies; all chunk norms are checked together.
 - Assembly of scheduled digit intervals into the next GPU source, including
-  unaligned boundaries and zero padding, without a host witness readback.
+  unaligned boundaries and zero padding, without a host witness readback. A
+  semantic segment may use several contiguous input spans; missing tails and
+  writes across segment boundaries are rejected.
 
 The field is Akita's `Prime128OffsetA7F7`, not FP119. Sumcheck binds low index
 bits first. Index order must be connected explicitly to the Akita opening
@@ -79,9 +85,10 @@ An inner Ajtai commitment is only one component of Akita. A successful standalon
 Sumcheck also does not authenticate its terminal evaluations against a PCS.
 The remaining integration is:
 
-- Complete recursive Z/E/T assembly, all A/opening/compression quotient rows
-  and authenticated GPU-to-GPU successor handoff. Layout validation and the
-  individual arithmetic paths are implemented; the full controller is not.
+- All A/opening/compression quotient rows and the complete compression tail,
+  followed by authenticated GPU-to-GPU successor handoff. Final/new-group Z/E/T
+  bodies are prepared; public setup-prefix handling and the full controller
+  remain incomplete.
 - Full Stage-2 relation/opening/setup weight construction and optional Stage-3
   setup accumulation, bound to the same native transcript and schedule.
 - Terminal proof encoding and acceptance by the unmodified Akita verifier.

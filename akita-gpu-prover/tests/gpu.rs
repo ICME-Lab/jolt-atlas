@@ -1960,7 +1960,7 @@ fn compact_source_openings_match_native_lagrange_geometry_and_digit_order() {
             )
             .unwrap()
         };
-        let prepared = gpu.prepare_opening(&source, &point, p).unwrap();
+        let prepared = gpu.prepare_opening(&source, &point, p, p.degree).unwrap();
         let want: Vec<_> = (0..blocks * degree)
             .map(|i| {
                 (0..positions)
@@ -1994,7 +1994,7 @@ fn compact_source_openings_match_native_lagrange_geometry_and_digit_order() {
             assert_eq!(recovered, v);
         }
         assert!(gpu
-            .prepare_opening(&source, &point[..point.len() - 1], p)
+            .prepare_opening(&source, &point[..point.len() - 1], p, p.degree)
             .is_err());
     }
 }
@@ -2306,6 +2306,26 @@ fn native_recursive_layout_rejects_missing_segments_before_gpu_assembly() {
         .collect();
     expected.resize(64, F::zero());
     assert_eq!(gpu.public_values(&witness).unwrap(), expected);
+    let split: Vec<_> = parts
+        .iter()
+        .flat_map(|part| {
+            let mid = part.range.start + part.range.len() / 2;
+            [
+                DigitPart {
+                    source: part.source,
+                    range: part.range.start..mid,
+                    destination: part.destination,
+                },
+                DigitPart {
+                    source: part.source,
+                    range: mid..part.range.end,
+                    destination: part.destination + mid - part.range.start,
+                },
+            ]
+        })
+        .collect();
+    let subdivided = gpu.assemble_witness(&layout, 64, &split).unwrap();
+    assert_eq!(gpu.public_values(&subdivided).unwrap(), expected);
     assert!(gpu.assemble_witness(&layout, 64, &parts[..3]).is_err());
     assert!(gpu.assemble_witness(&layout, 32, &parts).is_err());
     parts[0].destination = 1;
@@ -3503,4 +3523,300 @@ fn recursive_commitments_use_exact_live_lengths_and_the_scheduled_payload_mode()
             .is_err());
     }
     assert!(saw_short_block && saw_raw && saw_compressed);
+}
+
+#[test]
+fn chunked_z_responses_aggregate_claims_and_zero_pad_only_the_short_final_block() {
+    use akita_challenges::{Challenges, SparseChallenge};
+    use akita_gpu_prover::{OpeningParameters, ResponseParameters};
+    let gpu = Gpu::new().unwrap();
+    let (d, positions, blocks, claims, subring) = (128, 4, 3, 2, 64);
+    let live = blocks * positions * d - 17;
+    let values: Vec<i8> = (0..live * claims).map(|i| (i * 7 % 8) as i8 - 4).collect();
+    let source = gpu.digits(&values).unwrap();
+    let sparse: Vec<_> = (0..blocks * claims)
+        .map(|i| SparseChallenge {
+            positions: vec![0, (11 + i) as u32].into(),
+            coeffs: vec![1, -2].into(),
+        })
+        .collect();
+    let challenges = Challenges::from_sparse(sparse, blocks, claims).unwrap();
+    let p = ResponseParameters {
+        opening: OpeningParameters {
+            degree: d,
+            positions,
+            bits: 4,
+            depth: 4,
+        },
+        coefficient_cap: 128,
+        norm_cap: 1 << 30,
+    };
+    let mut sum = vec![F::zero(); d * positions];
+    let embedded = challenges.embed_subring_positions(subring, 2, d).unwrap();
+    for chunk in [0..1, 1..3] {
+        let folded = gpu
+            .fold_response_chunk(&source, &challenges, subring, p, chunk.clone())
+            .unwrap();
+        let mut expected = vec![F::zero(); d * positions];
+        for claim in 0..claims {
+            for block in chunk.clone() {
+                let challenge = &embedded.as_slice()[claim * blocks + block];
+                for position in 0..positions {
+                    for j in 0..d {
+                        let at = (block * positions + position) * d + j;
+                        if at >= live {
+                            continue;
+                        }
+                        for (&shift, &c) in challenge.positions.iter().zip(&challenge.coeffs) {
+                            let out = j + shift as usize;
+                            let v =
+                                F::from_i64(i64::from(values[claim * live + at]) * i64::from(c));
+                            expected[position * d + out % d] += if out < d { v } else { -v };
+                        }
+                    }
+                }
+            }
+        }
+        let got = gpu.public_values(&folded.values).unwrap();
+        assert_eq!(got, expected);
+        for (sum, v) in sum.iter_mut().zip(got) {
+            *sum += v;
+        }
+    }
+    let whole = gpu
+        .fold_subring_response(&source, &challenges, subring, p)
+        .unwrap();
+    assert_eq!(gpu.public_values(&whole.values).unwrap(), sum);
+    assert!(gpu
+        .fold_response_chunk(&source, &challenges, subring, p, 2..4)
+        .is_err());
+    assert!(gpu
+        .public_values(
+            &gpu.fold_response_chunk(&source, &challenges, subring, p, 1..1)
+                .unwrap()
+                .values
+        )
+        .unwrap()
+        .iter()
+        .all(|&v| v == F::zero()));
+}
+
+#[test]
+fn admitted_root_prepares_each_z_e_t_chunk_without_source_copies() {
+    use akita_challenges::{Challenges, SparseChallenge};
+    use akita_gpu_prover::{GroupOpening, OpeningParameters, ResponseParameters};
+    let gpu = Gpu::new().unwrap();
+    for claims in [1usize, 2] {
+        let plan = akita_gpu_prover::AkitaPlan::standard(16, claims).unwrap();
+        let lp = &plan.schedule().root.params;
+        let group = lp.final_group();
+        let relation = plan.relation_plan(0).unwrap();
+        let addresses: Vec<_> = (0..4096 * claims)
+            .map(|i| ((i * 7 + i / 4096 * 3) % 16) as u8)
+            .collect();
+        let source = gpu.one_hot(&addresses).unwrap();
+        let keys = gpu.commitment_keys(&plan, 0).unwrap();
+        let committed = gpu.commit_witness(&keys, &source).unwrap();
+        let blocks = group.num_live_blocks();
+        let challenges = Challenges::from_sparse(
+            (0..blocks * claims)
+                .map(|_| SparseChallenge {
+                    positions: vec![0, 1].into(),
+                    coeffs: vec![1, -1].into(),
+                })
+                .collect(),
+            blocks,
+            claims,
+        )
+        .unwrap();
+        let point: Vec<_> = (0..16).map(|i| value(i + 8501)).collect();
+        let witness = gpu
+            .prepare_group(GroupOpening {
+                fold: lp,
+                plan: &relation,
+                group: 0,
+                source: &source,
+                point: &point,
+                challenges: &challenges,
+                response: ResponseParameters {
+                    opening: OpeningParameters {
+                        degree: lp.d_a(),
+                        positions: group.num_positions_per_block(),
+                        bits: group.log_basis_open(),
+                        depth: group.num_digits_fold(),
+                    },
+                    coefficient_cap: 1 << 30,
+                    norm_cap: u128::MAX,
+                },
+            })
+            .unwrap();
+        let layout = relation.witness_layout();
+        let parts = witness.parts(layout, &committed).unwrap();
+        assert!(gpu
+            .assemble_witness(layout, relation.digit_witness_domain().domain_len(), &parts)
+            .is_err());
+        let body_len = layout.units().last().unwrap().t_range().end;
+        let body = gpu.assemble_digits(body_len, &parts).unwrap();
+        let body = gpu.public_values(&body).unwrap();
+        let t = gpu.public_values(&committed.digits).unwrap();
+        let t_block = t.len() / (blocks * claims);
+        let e: Vec<_> = witness
+            .openings
+            .iter()
+            .map(|o| gpu.public_values(&o.digits).unwrap())
+            .collect();
+        for (unit, response) in layout.units().iter().zip(&witness.responses) {
+            assert_eq!(
+                &body[unit.z_range()],
+                gpu.public_values(&response.digits).unwrap()
+            );
+            for (claim, e_claim) in e.iter().enumerate() {
+                let e_block = e_claim.len() / blocks;
+                let count = unit.num_live_blocks() * e_block;
+                let from = unit.global_block_start() * e_block;
+                let to = unit.e_range().start + claim * count;
+                assert_eq!(&body[to..to + count], &e_claim[from..from + count]);
+                let count = unit.num_live_blocks() * t_block;
+                let from = (claim * blocks + unit.global_block_start()) * t_block;
+                let to = unit.t_range().start + claim * count;
+                assert_eq!(&body[to..to + count], &t[from..from + count]);
+            }
+            if unit.num_live_blocks() == 0 {
+                assert_eq!(response.norm, 0);
+            }
+        }
+        for claim in 0..claims {
+            let dense: Vec<_> = (0..65536)
+                .map(|i| {
+                    F::from_u64(u64::from(
+                        usize::from(addresses[claim * 4096 + i / 16]) == i % 16,
+                    ))
+                })
+                .collect();
+            assert_eq!(witness.openings[claim].evaluation, evaluate(&dense, &point));
+        }
+    }
+}
+
+#[test]
+fn compact_source_views_support_unaligned_slices_and_short_trace_opening_blocks() {
+    use akita_gpu_prover::OpeningParameters;
+    let gpu = Gpu::new().unwrap();
+    let integers: Vec<i8> = (0..512)
+        .map(|i| ((i * 11 % 255) as i16 - 127) as i8)
+        .collect();
+    let source = gpu.digits(&integers).unwrap();
+    let slice = gpu.compact_slice(&source, 7..408).unwrap();
+    assert_eq!(slice.allocated_bytes(), source.allocated_bytes());
+    let point: Vec<_> = (0..9).map(|i| value(i + 8701)).collect();
+    let p = OpeningParameters {
+        degree: 64,
+        positions: 4,
+        bits: 4,
+        depth: 33,
+    };
+    let opening = gpu.prepare_opening(&slice, &point, p, 16).unwrap();
+    let values: Vec<_> = integers[7..408]
+        .iter()
+        .map(|&v| F::from_i64(i64::from(v)))
+        .collect();
+    assert_eq!(opening.evaluation, evaluate(&values, &point));
+    assert_eq!(opening.rows.len(), 2 * 64);
+    assert_eq!(opening.digits.len(), opening.rows.len() * p.depth);
+    let point: Vec<_> = (0..6).map(|i| value(i + 8803)).collect();
+    let slice = gpu.compact_slice(&source, 5..69).unwrap();
+    let opening = gpu
+        .prepare_opening(&slice, &point, OpeningParameters { positions: 1, ..p }, 16)
+        .unwrap();
+    assert_eq!(
+        opening.evaluation,
+        evaluate(
+            &integers[5..69]
+                .iter()
+                .map(|&v| F::from_i64(i64::from(v)))
+                .collect::<Vec<_>>(),
+            &point
+        )
+    );
+}
+
+#[test]
+fn every_recursive_final_group_prepares_its_native_body_for_packing_and_trace_openings() {
+    use akita_challenges::{Challenges, SparseChallenge};
+    use akita_gpu_prover::{GroupOpening, OpeningParameters, ResponseParameters};
+    let gpu = Gpu::new().unwrap();
+    let plan = akita_gpu_prover::AkitaPlan::standard(16, 1).unwrap();
+    let mut packing = false;
+    let mut trace = false;
+    for (index, fold) in plan.schedule().recursive_folds.iter().enumerate() {
+        let lp = &fold.params;
+        let group = lp.final_group();
+        let relation = plan.relation_plan(index + 1).unwrap();
+        let mut values = vec![0i8; fold.input_witness_len];
+        values[0] = 1;
+        let last = values.len() - 1;
+        values[last] = -1;
+        let source = gpu.digits(&values).unwrap();
+        let keys = gpu.commitment_keys(&plan, index + 1).unwrap();
+        let committed = gpu.commit_witness(&keys, &source).unwrap();
+        let challenges = Challenges::from_sparse(
+            (0..group.num_live_blocks())
+                .map(|_| SparseChallenge {
+                    positions: vec![0, 1].into(),
+                    coeffs: vec![1, -1].into(),
+                })
+                .collect(),
+            group.num_live_blocks(),
+            1,
+        )
+        .unwrap();
+        let point: Vec<_> = (0..values.len().next_power_of_two().ilog2() as usize)
+            .map(|i| value(i + 8903))
+            .collect();
+        let witness = gpu
+            .prepare_group(GroupOpening {
+                fold: lp,
+                plan: &relation,
+                group: lp.groups().len() - 1,
+                source: &source,
+                point: &point,
+                challenges: &challenges,
+                response: ResponseParameters {
+                    opening: OpeningParameters {
+                        degree: lp.d_a(),
+                        positions: group.num_positions_per_block(),
+                        bits: group.log_basis_open(),
+                        depth: group.num_digits_fold(),
+                    },
+                    coefficient_cap: 1 << 30,
+                    norm_cap: u128::MAX,
+                },
+            })
+            .unwrap();
+        let parts = witness
+            .parts(relation.witness_layout(), &committed)
+            .unwrap();
+        assert_eq!(
+            parts.iter().map(|part| part.range.len()).sum::<usize>(),
+            relation
+                .witness_layout()
+                .units_for_group(lp.groups().len() - 1)
+                .unwrap()
+                .map(|unit| unit.z_range().len() + unit.e_range().len() + unit.t_range().len())
+                .sum::<usize>()
+        );
+        assert_eq!(
+            witness.openings[0].evaluation,
+            eq_at(&point, 0) - eq_at(&point, last)
+        );
+        assert_eq!(
+            witness.norm,
+            witness.responses.iter().map(|r| r.norm).sum::<u128>()
+        );
+        match group.opening_method() {
+            akita_params::OpeningMethod::EvaluationTrace => trace = true,
+            akita_params::OpeningMethod::SubringCoefficientPacking { .. } => packing = true,
+        }
+    }
+    assert!(packing && trace);
 }

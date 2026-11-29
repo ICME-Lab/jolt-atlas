@@ -186,7 +186,7 @@ weights; accepting arbitrary caller weights is not PCS verification.
 before Z and T folding. Challenge generation, commitment binding and scheduled
 rejection sampling still belong to the unfinished complete protocol controller.
 
-A complete model proof remains gated on recursive Z/E/T and quotient assembly,
+A complete model proof remains gated on complete quotient/compression-tail assembly,
 full Stage-2 weights, Stage-3 setup accumulation, recursive transcript/terminal
 encoding, unmodified whole-PCS verifier acceptance and authenticated model lookups.
 No intermediate model tensor commitment or CPU private-witness fallback has been
@@ -203,3 +203,27 @@ The B gadget splits each A image into B-ring coefficient chunks before balanced
 decomposition. This matches Akita's `opaque/owned_prefix/streaming.rs` B-input
 construction and the B-stride checks in `witness_build/relation_quotient.rs`.
 It is not the different digit-major ordering at the larger A-ring degree.
+
+## Group witness bodies
+
+`prepare_group` resolves A and opening-ring dimensions, source/response digit
+depths, live block counts and the opening method from the consuming fold. It
+prepares one E table per polynomial and one full-width Z response per native
+chunk, aggregating claims with the supplied native challenges. Empty chunks
+retain zero Z responses; their E and T intervals are empty. A short final block
+contributes zeros without reading into the following polynomial's source.
+
+`compact_slice` keeps the original allocation and stores an element offset and
+live prefix length. Both opening methods now accept such views. Evaluation-trace
+preparation also supports short blocks and independent opening-ring projection;
+only live E rows are decomposed. These changes do not alter the original
+power-of-two/full-block numerical semantics.
+
+`GroupWitness::parts` borrows native E/T source intervals directly and places
+claim-major spans within each chunk's semantic segments. `assemble_witness`
+accepts these subdivisions only when they completely cover each required
+segment, without crossing its boundary or filling an alignment gap. It still
+rejects a Z/E/T-only body where quotient/compression tails are required.
+The sum of chunk norms is checked with integer overflow rejection against the
+provided aggregate cap. These helpers do not sample challenges, bind roots,
+prepare setup-prefix groups or authenticate the unfinished full opening.

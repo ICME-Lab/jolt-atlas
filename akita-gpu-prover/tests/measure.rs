@@ -436,6 +436,7 @@ fn measure_opening_preparation() {
                                 bits: 4,
                                 depth: 33,
                             },
+                            degree,
                         )
                         .unwrap();
                     std::hint::black_box(trace.evaluation);

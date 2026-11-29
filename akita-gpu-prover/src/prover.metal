@@ -40,6 +40,11 @@ inline F original(device const uint* data, Meta m, uint i) {
         if(!live) return F::zero();
         F v=F::one();for(uint j=0;(1u<<j)<m.len;++j) {F tau=field_at(data,m.reserved+j);v=v*((i&(1u<<j)) ? tau : F::one()-tau);}return v;
     }
+    if(m.kind==34 || m.kind==35) {
+        if(i>=m.reserved) return F::zero();uint at=i+m.period;
+        if(m.kind==34) return F::from_i64(digit_at(data,at));
+        uint row=at/16;return F::from_u64(uint(((data[row/4]>>(8*(row%4)))&255)==at%16));
+    }
     if(m.kind==32) return -F::from_u64((data[i/32]>>(i%32))&1u);
     if(m.kind==31) {
         if(i>=m.period) return F::zero();
@@ -706,12 +711,14 @@ kernel void head_slice(device const uint* source [[buffer(0)]],device uint* out 
 struct HeadStore {uint rows,stride,width,head,start;};
 kernel void head_store(device const uint* source [[buffer(0)]],device uint* out [[buffer(1)]],constant HeadStore& p [[buffer(2)]],uint i [[thread_position_in_grid]]) {if(i<p.rows*p.width) out[(p.start+i/p.width)*p.stride+p.head+i%p.width]=source[i];}
 
-struct ResponseParams {uint degree,positions,blocks,cap_low,cap_high;};
+struct ResponseParams {uint degree,positions,blocks,cap_low,cap_high,first,count,claims,source_len;};
 kernel void fold_response(device const uint* source [[buffer(0)]],device uint* output [[buffer(1)]],device const uint* offsets [[buffer(2)]],device const uint2* terms [[buffer(3)]],device atomic_uint* failure [[buffer(4)]],constant Meta& meta [[buffer(5)]],constant ResponseParams& p [[buffer(6)]],uint i [[thread_position_in_grid]]) {
     if(i>=p.positions*p.degree) return;uint position=i/p.degree,coefficient=i%p.degree;long sum=0;
-    for(uint block=0;block<p.blocks;++block) {
-        for(uint j=offsets[block];j<offsets[block+1];++j) {
-            uint2 term=terms[j];bool wrap=coefficient<term.x;uint at=(block*p.positions+position)*p.degree+(coefficient+p.degree-term.x)%p.degree;
+    for(uint claim=0;claim<p.claims;++claim) for(uint block=p.first;block<p.first+p.count;++block) {
+        uint challenge=claim*p.blocks+block;
+        for(uint j=offsets[challenge];j<offsets[challenge+1];++j) {
+            uint2 term=terms[j];bool wrap=coefficient<term.x;uint local=(block*p.positions+position)*p.degree+(coefficient+p.degree-term.x)%p.degree;
+            if(local>=p.source_len) continue;uint at=claim*p.source_len+local;
             int value=meta.kind==1 ? digit_at(source,at) : int(((source[(at/16)/4]>>(8*((at/16)%4)))&255)==at%16);
             sum+=long(value)*long(int(term.y))*(wrap ? -1l : 1l);
         }

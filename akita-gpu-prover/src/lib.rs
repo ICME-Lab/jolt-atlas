@@ -458,7 +458,7 @@ impl Gpu {
             .enumerate()
             .filter_map(|(i, c)| {
                 let extra = round - c.meta.base_round as usize;
-                let compact = matches!(c.meta.kind, 1 | 2 | 4 | 31 | 32);
+                let compact = matches!(c.meta.kind, 1 | 2 | 4 | 31 | 32 | 34 | 35);
                 let periodic = matches!(c.meta.kind, 21..=23);
                 let deferred_row = c.meta.kind == 19 && round < (c.meta.period.ilog2() as usize);
                 let fixed = matches!(c.meta.kind, 3 | 8 | 9 | 15 | 24 | 27 | 33)
@@ -688,30 +688,41 @@ impl Gpu {
         source: &Column,
         point: &[F],
         p: OpeningParameters,
+        opening_degree: usize,
     ) -> Result<OpeningTrace> {
         self.same(source)?;
         let span = p
             .degree
             .checked_mul(p.positions)
+            .filter(|&n| n != 0)
             .ok_or(Error::Shape("opening extent overflow"))?;
-        if !matches!(source.meta.kind, 1 | 2)
+        if !matches!(source.meta.kind, 1 | 2 | 34 | 35)
             || source.meta.base_round != 0
-            || !source.len().is_power_of_two()
-            || point.len() != source.len().ilog2() as usize
+            || point.len() != source.len().next_power_of_two().ilog2() as usize
             || !p.degree.is_power_of_two()
             || !(4..=1024).contains(&p.degree)
             || !p.positions.is_power_of_two()
-            || span > source.len()
+            || !opening_degree.is_power_of_two()
+            || opening_degree < 4
+            || !p.degree.is_multiple_of(opening_degree)
         {
             return Err(Error::Shape("invalid evaluation-trace opening geometry"));
         }
         let alpha = p.degree.ilog2() as usize;
         let split = alpha + p.positions.ilog2() as usize;
-        let rows = self.contract(source, p.degree, &point[alpha..split])?;
+        if point.len() < split {
+            return Err(Error::Shape("opening point shorter than block axes"));
+        }
+        let padded = self.extend_compact(source, source.len().max(span).next_power_of_two())?;
+        let mut rows = self.contract(&padded, p.degree, &point[alpha..split])?;
+        if rows.meta.kind != 0 {
+            rows = self.linear(&rows, &rows, F::one(), F::zero())?;
+        }
         let folded = self.contract(&rows, p.degree, &point[split..])?;
         let value = self.contract(&folded, 1, &point[..alpha])?;
         let evaluation = self.public_values(&value)?[0];
-        let digits = self.digit_planes(&rows, p.bits, p.depth, p.degree)?;
+        rows.meta.len = Self::size(source.len().div_ceil(span) * p.degree)?;
+        let digits = self.digit_planes(&rows, p.bits, p.depth, opening_degree)?;
         Ok(OpeningTrace {
             rows,
             folded,
@@ -728,6 +739,51 @@ impl Gpu {
         challenges: &[akita_challenges::SparseChallenge],
         p: ResponseParameters,
     ) -> Result<FoldResponse> {
+        self.fold_response_chunk_inner(
+            source,
+            challenges,
+            p,
+            0..challenges.len(),
+            challenges.len(),
+            1,
+        )
+    }
+    /// Chunk-local Z, with the full ambient response width. Claims share the
+    /// same block interval; a short final block contributes virtual zeros.
+    pub fn fold_response_chunk(
+        &self,
+        source: &Column,
+        challenges: &akita_challenges::Challenges,
+        subring: usize,
+        p: ResponseParameters,
+        blocks: Range<usize>,
+    ) -> Result<FoldResponse> {
+        let embedded = challenges.embed_subring_positions(
+            subring,
+            p.opening
+                .degree
+                .checked_div(subring)
+                .ok_or(Error::Shape("empty challenge subring"))?,
+            p.opening.degree,
+        )?;
+        self.fold_response_chunk_inner(
+            source,
+            embedded.as_slice(),
+            p,
+            blocks,
+            challenges.num_live_blocks_per_claim(),
+            challenges.num_claims(),
+        )
+    }
+    fn fold_response_chunk_inner(
+        &self,
+        source: &Column,
+        challenges: &[akita_challenges::SparseChallenge],
+        p: ResponseParameters,
+        selected: Range<usize>,
+        blocks: usize,
+        claims: usize,
+    ) -> Result<FoldResponse> {
         self.same(source)?;
         let g = p.opening;
         let span = g
@@ -740,9 +796,12 @@ impl Gpu {
             || !(4..=1024).contains(&g.degree)
             || !g.degree.is_power_of_two()
             || !g.positions.is_power_of_two()
-            || !source.len().is_multiple_of(span)
-            || challenges.len() != source.len() / span
-            || challenges.is_empty()
+            || claims == 0
+            || !source.len().is_multiple_of(claims)
+            || (source.len() / claims).div_ceil(span) != blocks
+            || blocks.checked_mul(claims) != Some(challenges.len())
+            || selected.start > selected.end
+            || selected.end > blocks
             || p.coefficient_cap > i64::MAX as u64
         {
             return Err(Error::Shape("invalid sparse response geometry"));
@@ -770,9 +829,13 @@ impl Gpu {
         let params = [
             g.degree as u32,
             g.positions as u32,
-            challenges.len() as u32,
+            blocks as u32,
             p.coefficient_cap as u32,
             (p.coefficient_cap >> 32) as u32,
+            selected.start as u32,
+            selected.len() as u32,
+            claims as u32,
+            (source.len() / claims) as u32,
         ];
         self.dispatch(
             "fold_response",
@@ -812,15 +875,13 @@ impl Gpu {
         subring: usize,
         p: ResponseParameters,
     ) -> Result<FoldResponse> {
-        let embedded = challenges.embed_subring_positions(
+        self.fold_response_chunk(
+            source,
+            challenges,
             subring,
-            p.opening
-                .degree
-                .checked_div(subring)
-                .ok_or(Error::Shape("empty challenge subring"))?,
-            p.opening.degree,
-        )?;
-        self.fold_response(source, embedded.as_slice(), p)
+            p,
+            0..challenges.num_live_blocks_per_claim(),
+        )
     }
     /// Fold A images with the same embedded challenges as the source response.
     /// These are field polynomials; integer norm checks belong to Z, not T.
@@ -1170,11 +1231,11 @@ impl Gpu {
         opening_degree: usize,
     ) -> Result<OpeningTrace> {
         self.same(source)?;
-        if !matches!(source.meta.kind, 1 | 2)
+        if !matches!(source.meta.kind, 1 | 2 | 34 | 35)
             || source.meta.base_round != 0
             || !p.degree.is_power_of_two()
             || !(4..=1024).contains(&p.degree)
-            || (source.meta.kind == 2 && source.len() < p.degree)
+            || (matches!(source.meta.kind, 2 | 35) && source.len() < p.degree)
             || !p.positions.is_power_of_two()
             || !opening_degree.is_power_of_two()
             || opening_degree < 4
@@ -1203,6 +1264,9 @@ impl Gpu {
         let padded = self.extend_compact(source, source.len().max(span).next_power_of_two())?;
         let positions = self.contract(&padded, p.degree, prepared.position_point())?;
         let mut rows = self.contract(&positions, 1, prepared.packing_point())?;
+        if rows.meta.kind != 0 {
+            rows = self.linear(&rows, &rows, F::one(), F::zero())?;
+        }
         let folded = self.contract(&rows, subring, prepared.block_point())?;
         rows.meta.len = Self::size(prepared.num_live_blocks() * subring)?;
         let value = self.contract(&folded, 1, prepared.tail_point())?;
@@ -1215,20 +1279,116 @@ impl Gpu {
             digits,
         })
     }
+    pub fn compact_slice(&self, source: &Column, range: Range<usize>) -> Result<Column> {
+        self.same(source)?;
+        if !matches!(source.meta.kind, 1 | 2)
+            || source.meta.base_round != 0
+            || range.is_empty()
+            || range.end > source.len()
+        {
+            return Err(Error::Shape("invalid compact source slice"));
+        }
+        let mut view = source.clone();
+        view.meta.kind = if source.meta.kind == 1 { 34 } else { 35 };
+        view.meta.len = Self::size(range.len())?;
+        view.meta.reserved = range.len() as u32;
+        view.meta.period = range.start as u32;
+        Ok(view)
+    }
     fn extend_compact(&self, source: &Column, len: usize) -> Result<Column> {
         self.same(source)?;
-        if !matches!(source.meta.kind, 1 | 2) || source.meta.base_round != 0 || len < source.len() {
+        if !matches!(source.meta.kind, 1 | 2 | 34 | 35)
+            || source.meta.base_round != 0
+            || len < source.len()
+        {
             return Err(Error::Shape("invalid compact zero padding"));
         }
         if len == source.len() {
             return Ok(source.clone());
         }
         let mut view = source.clone();
+        if matches!(source.meta.kind, 34 | 35) {
+            view.meta.len = Self::size(len)?;
+            return Ok(view);
+        }
         view.meta.kind = 31;
         view.meta.reserved = source.meta.kind;
         view.meta.period = source.len() as u32;
         view.meta.len = Self::size(len)?;
         Ok(view)
+    }
+    /// Prepare every Z/E/T body segment for one native commitment group.
+    /// Compression and quotient tails are separate mandatory layout segments.
+    pub fn prepare_group(&self, input: GroupOpening<'_>) -> Result<GroupWitness> {
+        let group = input
+            .fold
+            .groups()
+            .get(input.group)
+            .ok_or(Error::Shape("opening group missing from fold"))?;
+        let claims = group.profile.group.num_polynomials();
+        let blocks = group.num_live_blocks();
+        let d_a = group.profile.inner.matrix.ring_dimension();
+        let d_d = input.fold.open().matrix.ring_dimension();
+        let p = input.response.opening;
+        if input.challenges.num_claims() != claims
+            || input.challenges.num_live_blocks_per_claim() != blocks
+            || !input.source.len().is_multiple_of(claims)
+            || group.num_digits_inner() != 1
+            || p.degree != d_a
+            || p.positions != group.num_positions_per_block()
+            || p.bits != group.log_basis_open()
+            || p.depth != group.num_digits_fold()
+        {
+            return Err(Error::Shape("group opening differs from native geometry"));
+        }
+        let live = input.source.len() / claims;
+        let opening = OpeningParameters {
+            depth: group.num_digits_open(),
+            ..p
+        };
+        let mut openings = Vec::with_capacity(claims);
+        let (subring, packing) = match group.opening_method() {
+            akita_params::OpeningMethod::SubringCoefficientPacking {
+                challenge_subring_dimension: s,
+            } => (s, true),
+            akita_params::OpeningMethod::EvaluationTrace => (d_a, false),
+        };
+        for claim in 0..claims {
+            let source = self.compact_slice(input.source, claim * live..(claim + 1) * live)?;
+            openings.push(if packing {
+                self.prepare_packed_opening(&source, input.point, opening, subring, d_d)?
+            } else {
+                self.prepare_opening(&source, input.point, opening, d_d)?
+            });
+        }
+        let mut responses = Vec::new();
+        let mut norm = 0u128;
+        for unit in input.plan.witness_layout().units_for_group(input.group)? {
+            let response = self.fold_response_chunk(
+                input.source,
+                input.challenges,
+                subring,
+                input.response,
+                unit.global_block_range(),
+            )?;
+            if response.digits.len() != unit.z_range().len() {
+                return Err(Error::Shape("Z response differs from native witness unit"));
+            }
+            norm = norm
+                .checked_add(response.norm)
+                .filter(|&v| v <= input.response.norm_cap)
+                .ok_or(Error::Arithmetic(
+                    "combined chunk norm exceeds scheduled cap",
+                ))?;
+            responses.push(response);
+        }
+        Ok(GroupWitness {
+            group: input.group,
+            openings,
+            responses,
+            blocks,
+            norm,
+        })
     }
     /// Native Stage-1 message order and grinding, executed by GPU kernels.
     /// Final evaluations remain obligations consumed by Stage 2, not trusted
@@ -3330,12 +3490,25 @@ impl Gpu {
         }
         ranges.retain(|r| !r.is_empty());
         ranges.sort_unstable_by_key(|r| r.start);
-        if ranges.len() != parts.len()
-            || ranges.iter().zip(parts).any(|(range, part)| {
-                range.start != part.destination || range.len() != part.range.len()
-            })
-        {
-            return Err(Error::Shape("native witness segment missing or misplaced"));
+        let mut part = 0;
+        for range in ranges {
+            let mut cursor = range.start;
+            while cursor < range.end {
+                let item = parts
+                    .get(part)
+                    .ok_or(Error::Shape("native witness segment missing"))?;
+                if item.destination != cursor
+                    || item.range.is_empty()
+                    || item.range.len() > range.end - cursor
+                {
+                    return Err(Error::Shape("native witness segment missing or misplaced"));
+                }
+                cursor += item.range.len();
+                part += 1;
+            }
+        }
+        if part != parts.len() {
+            return Err(Error::Shape("unexpected native witness segment"));
         }
         self.assemble_digits(domain_len, parts)
     }
@@ -4779,6 +4952,93 @@ pub struct CompressionTrace {
     pub terminal: Column,
 }
 
+pub struct GroupOpening<'a> {
+    pub fold: &'a akita_params::CommittedGroupParams,
+    pub plan: &'a akita_types::RelationRangeImagePlan,
+    pub group: usize,
+    pub source: &'a Column,
+    pub point: &'a [F],
+    pub challenges: &'a akita_challenges::Challenges,
+    pub response: ResponseParameters,
+}
+pub struct GroupWitness {
+    pub norm: u128,
+    group: usize,
+    blocks: usize,
+    pub openings: Vec<OpeningTrace>,
+    pub responses: Vec<FoldResponse>,
+}
+impl GroupWitness {
+    /// Borrow source intervals directly; no E/T concatenation copy is needed.
+    pub fn parts<'a>(
+        &'a self,
+        layout: &akita_params::WitnessLayout,
+        commitment: &'a CommittedWitness,
+    ) -> Result<Vec<DigitPart<'a>>> {
+        let claims = self.openings.len();
+        let stride = claims
+            .checked_mul(self.blocks)
+            .filter(|&n| n != 0)
+            .ok_or(Error::Shape("empty group witness"))?;
+        if !commitment.digits.len().is_multiple_of(stride) {
+            return Err(Error::Shape("T material differs from native group"));
+        }
+        let t_block = commitment.digits.len() / stride;
+        let units = layout.units_for_group(self.group)?.collect::<Vec<_>>();
+        if units.len() != self.responses.len() {
+            return Err(Error::Shape("response chunk count differs"));
+        }
+        let mut parts = Vec::new();
+        for (unit, response) in units.into_iter().zip(&self.responses) {
+            if unit.z_range().len() != response.digits.len()
+                || unit.t_range().len() != claims * unit.num_live_blocks() * t_block
+                || unit.e_range().len()
+                    != self
+                        .openings
+                        .iter()
+                        .map(|o| o.digits.len() / self.blocks * unit.num_live_blocks())
+                        .sum::<usize>()
+            {
+                return Err(Error::Shape(
+                    "group material differs from native body segments",
+                ));
+            }
+            parts.push(DigitPart {
+                source: &response.digits,
+                range: 0..response.digits.len(),
+                destination: unit.z_range().start,
+            });
+            for (claim, opening) in self.openings.iter().enumerate() {
+                if !opening.digits.len().is_multiple_of(self.blocks) {
+                    return Err(Error::Shape("E block count differs"));
+                }
+                let width = opening.digits.len() / self.blocks;
+                let count = width * unit.num_live_blocks();
+                if count != 0 {
+                    parts.push(DigitPart {
+                        source: &opening.digits,
+                        range: unit.global_block_start() * width
+                            ..unit.global_block_start() * width + count,
+                        destination: unit.e_range().start + claim * count,
+                    });
+                }
+            }
+            let count = unit.num_live_blocks() * t_block;
+            for claim in 0..claims {
+                if count != 0 {
+                    let start = (claim * self.blocks + unit.global_block_start()) * t_block;
+                    parts.push(DigitPart {
+                        source: &commitment.digits,
+                        range: start..start + count,
+                        destination: unit.t_range().start + claim * count,
+                    });
+                }
+            }
+        }
+        parts.sort_unstable_by_key(|part| part.destination);
+        Ok(parts)
+    }
+}
 pub struct PhysicalNorm<'a> {
     pub plan: &'a akita_types::PhysicalResponsePlan,
     pub response: &'a Column,

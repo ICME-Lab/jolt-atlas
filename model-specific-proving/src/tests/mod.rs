@@ -403,3 +403,88 @@ fn greedy_batch_matches_direct_integer_comparisons() {
     assert_eq!(checked[0].value, claims[0].value);
     io.used().unwrap();
 }
+
+#[test]
+fn softmax_reconstructs_saturation_from_packed_witnesses() {
+    for mask in [SoftmaxMask::Full, SoftmaxMask::Causal] {
+        for saturated in [false, true] {
+            let soft = Softmax::new(
+                3,
+                mask,
+                SoftmaxTables {
+                    probabilities: &[4, 2, 0, 0],
+                    sums: &[4, 2, 0, 0],
+                    limit: 5,
+                },
+            )
+            .unwrap();
+            let raw = |r, c| if saturated && r != c { -80i128 } else { 8 };
+            let values = soft.eval(2, raw).unwrap();
+            assert_eq!(values.excess.is_some(), saturated);
+            let probabilities = values.p.clone();
+            let mut a = Advice::new(true).unwrap();
+            let w = soft.record(&mut a, 2, true, Some(values)).unwrap();
+            a.seal().unwrap();
+            let row = [F::from_u64(7), F::from_u64(11)];
+            let v = [F::from_u64(2), F::from_u64(3), F::from_u64(5), F::zero()];
+            let rw = basis(&row);
+            let claim = (0..3)
+                .flat_map(|r| (0..soft.columns(r)).map(move |c| (r, c)))
+                .map(|(r, c)| rw[r] * F::from_i32(probabilities[r * 3 + c]) * v[c])
+                .sum();
+            let tag = protocol_tag(b"packed softmax overflow");
+            let mut t = prover_transcript::<Keccak>(&tag, b"");
+            let mut messages = Messages::default();
+            let mut requests = Vec::new();
+            let mut reads = Vec::new();
+            let got = soft
+                .reverse(
+                    &mut Channel::Send(&mut t, &mut messages, &a),
+                    &mut requests,
+                    &mut reads,
+                    &w,
+                    claim,
+                    &row,
+                    Some(&v),
+                    2,
+                )
+                .unwrap();
+            let scores: Vec<i32> = (0..3)
+                .flat_map(|r| {
+                    (0..3).map(move |c| {
+                        if mask == SoftmaxMask::Full || c <= r {
+                            raw(r, c) as i32
+                        } else {
+                            0
+                        }
+                    })
+                })
+                .collect();
+            assert_eq!(got.0.value, soft.shape.eval(&scores, &got.0.point));
+            for q in &requests {
+                let storage = &a.slots[q.id.0];
+                let expected = storage.shape.eval_by(&q.evaluation.point, |r, c| {
+                    a.read(q.id, r * storage.shape.stride() + c) as i128 - storage.width.offset()
+                });
+                assert_eq!(q.evaluation.value, expected);
+            }
+            let mut t = verifier_transcript::<Keccak>(&tag, b"", t.narg_string());
+            let mut io = Channel::Check(&mut t, messages.0.cursor(&messages.1, &messages.2));
+            let checked = soft
+                .reverse(
+                    &mut io,
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                    &w,
+                    claim,
+                    &row,
+                    None,
+                    2,
+                )
+                .unwrap();
+            assert_eq!(got.0.point, checked.0.point);
+            assert_eq!(got.0.value, checked.0.value);
+            io.used().unwrap();
+        }
+    }
+}

@@ -78,8 +78,6 @@ pub(crate) struct SoftTrace {
     pub(crate) tiles: Vec<TileTrace>,
     #[serde(with = "trace_array")]
     pub(crate) rows: Option<Vec<[i64; 3]>>,
-    #[serde(with = "trace_array")]
-    pub(crate) excess: Option<Vec<i64>>,
     pub(crate) stats: [Slot; 3],
 }
 
@@ -289,13 +287,8 @@ impl<'a> Softmax<'a> {
             Width::Unsigned(self.slack),
         ];
         let stats = a.columns(shape, widths, |i, j| i128::from(value().rows[j][i]))?;
-        let (rows, excess) = w.map_or((None, None), |w| (Some(w.rows), w.excess));
-        Ok(SoftTrace {
-            tiles,
-            rows,
-            excess,
-            stats,
-        })
+        let rows = w.map(|w| w.rows);
+        Ok(SoftTrace { tiles, rows, stats })
     }
     pub(crate) fn reverse(
         &self,
@@ -313,21 +306,36 @@ impl<'a> Softmax<'a> {
         let stride = s.stride();
         let advice = io.advice();
         let table = Table::Soft(self.tables, self.radix);
-        let codes = advice.map(|a| {
+        // Expand only the active head; stored layer traces keep no duplicate overflow matrix.
+        let decoded = advice.map(|a| {
             let mut codes = vec![0u32; n];
+            let mut overflow = w
+                .tiles
+                .iter()
+                .any(|t| a.slots[t.excess.0].width.bits() != 0)
+                .then(|| vec![0i64; n]);
             for (&tile, w) in self.tiles.iter().zip(&w.tiles) {
                 for i in 0..tile.size * tile.size {
                     let (r, c) = tile.at(i);
                     codes[r * stride + c] = w.key.code(a, i) as u32;
+                    if let Some(x) = &mut overflow {
+                        x[r * stride + c] = a.read(w.excess, i) as i64;
+                    }
                 }
             }
-            codes
+            (codes, overflow)
         });
+        let codes = decoded.as_ref().map(|x| &x.0);
         let eval = |r: usize, c: usize, code: u32| -> (F, F) {
             if c >= self.columns(r) {
                 return (F::zero(), F::zero());
             }
-            let overflow = w.excess.as_ref().map_or(0, |x| x[r * s.rows + c]);
+            let overflow = decoded
+                .as_ref()
+                .unwrap()
+                .1
+                .as_ref()
+                .map_or(0, |x| x[r * stride + c]);
             let score = w.rows.as_ref().unwrap()[r][0] - i64::from(code) - overflow;
             (F::from_i64(score), F::from_i64(overflow))
         };

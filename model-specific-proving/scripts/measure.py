@@ -1,9 +1,24 @@
 #!/usr/bin/env python3
 """One-command baseline and reply-cost measurements. Python standard library only."""
 from pathlib import Path
-import datetime, json, os, re, shutil, signal, subprocess, sys, time, traceback
+import argparse, datetime, json, os, re, shutil, signal, subprocess, sys, time, traceback
 
 CRATE = Path(__file__).resolve().parent.parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--resume', nargs='?', const='latest', help='resume saved measurements; default is latest run')
+args = parser.parse_args()
+PREVIOUS = None
+if args.resume:
+    if args.resume == 'latest':
+        root = Path.home() / '.codex/measurements/model-specific-proving'
+        candidates = sorted((p for p in root.glob('*') if (p/'results.json').exists() and (p/'tokens-2048.txt').exists()), reverse=True)
+        if not candidates:
+            parser.error('再開できる保存結果がありません')
+        PREVIOUS = candidates[0]
+    else:
+        PREVIOUS = Path(args.resume).expanduser().resolve()
+        if not (PREVIOUS/'results.json').exists():
+            parser.error('指定先に results.json がありません')
 OUT = Path.home() / '.codex/measurements/model-specific-proving' / datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
 OUT.mkdir(parents=True)
 MODEL = Path(os.environ.get('TMPDIR', '/tmp')) / 'atlas-clean-measurement-model'
@@ -11,6 +26,18 @@ ENV = dict(os.environ, CARGO_INCREMENTAL='1', RAYON_NUM_THREADS='11',
            COST_MODEL=str(MODEL), BASE_DATA=str(OUT))
 ACTIVE = None
 RESULTS = []
+if PREVIOUS:
+    RESULTS = [dict(record, source_run=record.get('source_run', str(PREVIOUS)))
+               for record in json.loads((PREVIOUS/'results.json').read_text())
+               if record.get('status') == 'OK' and record['name'] != 'build']
+    for tokens in PREVIOUS.glob('tokens-*.txt'):
+        shutil.copyfile(tokens, OUT/tokens.name)
+    for n in (128, 256, 512, 1024, 2048):
+        if any(r['name'] == f'prepare-head-{n}' for r in RESULTS):
+            (OUT/str(n)).mkdir(exist_ok=True)
+            for name in ('hidden.bin', 'selected.txt'):
+                shutil.copyfile(PREVIOUS/str(n)/name, OUT/str(n)/name)
+COMPLETED = {record['name'] for record in RESULTS}
 LOG = (OUT / 'run.log').open('w', buffering=1)
 
 
@@ -144,13 +171,20 @@ try:
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=CRATE, text=True).strip()
     (OUT / 'revision.txt').write_text(revision + '\n')
     say('返信追加の係数は出力部分の単独測定からの推定です。全体基準は返信1トークン込みの実測です。')
+    if PREVIOUS:
+        say('再開元 ' + str(PREVIOUS))
+        say('完了済みの条件は再実行しません。以前の結果も最後の表に含めます。')
+        (OUT/'resumed-from.txt').write_text(str(PREVIOUS)+'\n')
     binary = build()
     def test(name, function, **extra):
+        if name in COMPLETED:
+            say('再利用 ' + name + '（完了済み）')
+            return
         run_case(name, ['/usr/bin/time', '-l', binary, '--exact', 'models::base_tps::' + function, '--nocapture'], extra)
     test('check-preparation', 'check_preparation')
     for n in (128, 256, 512, 1024, 2048):
         data = OUT / str(n)
-        data.mkdir()
+        data.mkdir(exist_ok=True)
         env = dict(COST_TOTAL=str(n), COST_DATA=str(data))
         test(f'prepare-{n}', 'prepare_baselines', **env)
         test(f'full-{n}', 'measure_full_baseline', **env)

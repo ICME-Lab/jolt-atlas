@@ -154,9 +154,15 @@ estimated_tokens_per_second = N / estimated_seconds
 The baseline includes Trace, proof generation and proof writing. Loading,
 setup and verification are excluded. Baselines are end-to-end measurements.
 The reply coefficients come from isolated output-head measurements at
-R=4, N/8 and N/2. Their addition to full-model time is an estimate that
-has not been validated with end-to-end multi-reply proofs. Each measurement
-was run once. Do not extrapolate the table to unmeasured total lengths.
+R=4, N/8 and N/2. Their addition to full-model time is an estimate. A later end-to-end
+measurement with a 492-token prompt and 512 generated tokens, padded to
+1,024 positions, took 307.37 seconds (3.33 padded tokens/s), versus a
+304.87-second estimate for P=512 and R=512. This is a different input and
+prompt length, so it is a workload check rather than an isolated validation
+of the reply coefficient. See [the benchmark report](../benches.md) for
+measured times, memory, storage, proof sizes, and comparison conditions.
+Each measurement was run once. Do not extrapolate the table to unmeasured
+total lengths.
 
 For N=1024 and P=512, the estimate is 304.87 seconds, or 3.36 tokens/s.
 These are proof-throughput figures for a supplied token sequence, not

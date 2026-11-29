@@ -1,1800 +1,1800 @@
-# World BitZ の性能計測メモ
+# World BitZ performance measurements
 
-## 512行・FP119の比較用計測
+## 512-row FP119 comparison
 
-2026-11-26時点の `2450c70a0` を基準に、Qwen3-0.6Bの実重み、第1層、1,024トークン、4スレッドで計測した。World BitZは512行、体はFP119（法は `2^119 - 69`）。512行は比較用に切り替えた設定で、この時点のコードの既定値は128行。以下の証明生成時間と検証時間には重みの読み込みと事前のモデルダイジェスト計算を含めない。
+Measured on 2026-11-26 using revision `2450c70a0`, real Qwen3-0.6B weights, the first layer, 1,024 tokens, and 4 threads. World BitZ uses 512 rows and FP119 (modulus `2^119 - 69`). The 512-row setting was selected for this comparison; the code default at that point was 128 rows. The proving and verification times below exclude weight loading and initial model-digest computation.
 
-| 項目 | 第1層のみ | 第1層＋最終RMSNorm＋Top-K | 差分 |
+| Item | 1st layer only | 1st layer + final RMSNorm + Top-K | Difference |
 |---|---:|---:|---:|
-| 証明生成 | 33.25秒 | 36.14秒 | 2.88秒 |
-| 検証 | 1.62秒 | 2.77秒 | 1.16秒 |
-| 証明データ | 102.77 MiB | 108.83 MiB | 6.06 MiB |
-| BitZのビット配列 | 392 MiB | 416 MiB | 24 MiB |
+| proof generation | 33.25 seconds | 36.14 seconds | 2.88 seconds |
+| Verification | 1.62 seconds | 2.77 seconds | 1.16 seconds |
+| proof data | 102.77 MiB | 108.83 MiB | 6.06 MiB |
+| BitZ bit array | 392 MiB | 416 MiB | 24 MiB |
 
-Top-Kは最後の1位置の上位8候補。第1層のみの計測では、層の出力を公開値として検証する計測用の経路を使用した。差分には出力をつなぐ証明やBitZのグループ分けの違いも含まれる。証明データ量はPCSのデータと証明メッセージなどの合計で、完全にシリアライズしたファイルのサイズは未計測。
+Top-K is the top 8 candidates for the last position. When measuring only the first layer, we used a measurement path that verifies the output of layer as a public value. Differences include proofs that connect outputs and differences in BitZ grouping. The amount of proof data is the total of PCS data and proof messages, and the size of a completely serialized file has not been measured.
 
-Top-K込みの36.14秒の内訳は、BitZの評価要求の集約と評価証明が17.63秒（49%）、モデルの逆順の証明が11.94秒（33%）、コミットメント生成が3.57秒（10%）、その他が3.00秒（8%）。17.63秒にはAtlas側の処理も含まれるため、この値からGKR単独の時間は分からない。
+The breakdown of the 36.14 seconds including Top-K is 17.63 seconds (49%) for BitZ's evaluation request aggregation and evaluation proof, 11.94 seconds (33%) for model reverse order proof, 3.57 seconds (10%) for commitment generation, and 3.00 seconds (8%) for others. Since 17.63 seconds includes processing on the Atlas side, the time taken by GKR alone cannot be determined from this value.
 
-### 全28層の試算
+### Estimated total of 28 layers
 
-第1層のみの実測を28倍し、最終RMSNormとTop-Kを含めたときの差分を1回加えると、**証明生成は約15分34秒、検証は約46秒、証明データは約2.82 GiB**。BitZのビット配列は約10.7 GiB。この値にモデルの重みや順伝播の記録、PCSの作業領域などが加わるため、マシンの必要RAMは別途見積もる。第1層＋Top-Kの実測ピークは約2.89 GiB。全28層ではグループの詰まり方やメモリの使い方が変わるため、全28層のピークRAMと証明時間は未実測。
+Multiplying the actual measurement of only the first layer by 28 and adding the difference when including the final RMSNorm and Top-K, **proof generation is approximately 15 minutes 34 seconds, verification is approximately 46 seconds, and proof data is approximately 2.82 GiB**. The bit array of BitZ is approximately 10.7 GiB. Since model weights, forward pass records, PCS work area, etc. are added to this value, the required RAM of the machine will be estimated separately. The actual measured peak of 1st layer + Top-K is approximately 2.89 GiB. The peak RAM and proof time for all 28 layers have not been measured because the way groups are packed together and how memory is used changes in all 28 layers.
 
-証明生成の試算の内訳は、BitZの評価処理が約7分50秒、モデルの逆順の証明が約4分52秒、コミットメント生成が約1分35秒、その他が約1分17秒。評価処理が半分になった場合は全体で約11分39秒。評価処理とモデルの逆順の証明が両方半分になった場合は約9分13秒。どちらも時間配分から計算した例。
+ The breakdown of proof generation is approximately 7 minutes 50 seconds for BitZ evaluation processing, approximately 4 minutes 52 seconds for model reverse order proof, approximately 1 minute 35 seconds for commitment generation, and approximately 1 minute 17 seconds for other operations. If the evaluation process is halved, the total time will be approximately 11 minutes and 39 seconds. If both the evaluation process and the model's reverse order proof are halved, it will take about 9 minutes and 13 seconds. Both examples are calculated from time allocation.
 
-## 2026-11-26の書き直し前後の計測
+## Measurement before and after rewriting on 2026-11-26
 
-Qwen3-0.6Bの実重み、小数部14ビット、4スレッド、実行ホストのRAMは18 GiB。全28層と最後の4位置のTop-K（K=8）を含める。生成・検証の時間から重みの読み込みとモデル構築を除き、メモリは起動から終了までのプロセス全体をmacOSの `/usr/bin/time -l` で計測した。各条件1回。同じ行の比較には同じ入力列を使った。
+Real Qwen3-0.6B weights, 14 fractional bits, 4 threads, and 18 GiB host RAM. Includes all 28 layers and Top-K (K=8) at the last 4 positions. Proving and verification times exclude weight loading and model construction. Memory was measured across the entire process, from startup to exit, using macOS `/usr/bin/time -l`. Each condition was run once. Each pair of compared rows uses the same input token sequence.
 
-| トークン | コード | 証明生成 | 検証 | 最大RSS | peak memory footprint |
+| token | code | proof generation | verification | maximum RSS | peak memory footprint |
 |---:|---|---:|---:|---:|---:|
-| 128 | 書き直し前 `8f2b62da5` | 109.95秒 | 16.64秒 | 5.91 GiB | 7.29 GiB |
-| 128 | 書き直し途中 `fa0ce971a` | 103.47秒 | 15.88秒 | 7.21 GiB | 7.73 GiB |
-| 128 | Lookup分割後 `9c4eeeacd` | 86.28秒 | 13.18秒 | 7.35 GiB | 5.90 GiB |
-| 256 | 書き直し前 `8f2b62da5` | 224.46秒 | 28.55秒 | 6.34 GiB | 12.16 GiB |
-| 256 | 書き直し途中 `fa0ce971a` | 213.86秒 | 26.87秒 | 7.54 GiB | 13.32 GiB |
-| 256 | Lookup分割後 `9c4eeeacd` | 176.33秒 | 22.96秒 | 5.22 GiB | 10.26 GiB |
+| 128 | Before rewriting `8f2b62da5` | 109.95 seconds | 16.64 seconds | 5.91 GiB | 7.29 GiB |
+| 128 | Rewriting in progress `fa0ce971a` | 103.47 seconds | 15.88 seconds | 7.21 GiB | 7.73 GiB |
+| 128 | After Lookup split `9c4eeeacd` | 86.28 seconds | 13.18 seconds | 7.35 GiB | 5.90 GiB |
+| 256 | Before rewriting `8f2b62da5` | 224.46 seconds | 28.55 seconds | 6.34 GiB | 12.16 GiB |
+| 256 | Rewriting in progress `fa0ce971a` | 213.86 seconds | 26.87 seconds | 7.54 GiB | 13.32 GiB |
+| 256 | After lookup split `9c4eeeacd` | 176.33 seconds | 22.96 seconds | 5.22 GiB | 10.26 GiB |
 
-両入力サイズで全候補のIDとlogitが一致し、全試行で検証に成功した。書き直し前と比較すると生成・検証は両サイズで約2割短縮。最大RSSは128トークンで1.44 GiB増え、256トークンで1.12 GiB減った。peak memory footprintは両サイズで減った。各変更の寄与と単独検証の必要RAMはこの比較からは分からない。
+The IDs and logit of all candidates matched for both input sizes, and verification was successful in all trials. Compared to before rewriting, generation and verification time is reduced by about 20% for both sizes. Maximum RSS increased by 1.44 GiB with 128 tokens and decreased by 1.12 GiB with 256 tokens. The peak memory footprint has decreased for both sizes. The contribution of each change and the required RAM for independent verification are not known from this comparison.
 
-入力トークンIDを空白1個で連結した文字列のSHA-256は、128トークンが `6a73bc44eec9211f621f8a6719123ba361dec5af7600a996fc633a6ac1c4a7d1`、256トークンが `35c4db5de994d3ebb24de790b9316a0cd24002f6357e823dda2a26879fefe974`。
+The SHA-256 string of input token IDs concatenated with one space is `6a73bc44eec9211f621f8a6719123ba361dec5af7600a996fc633a6ac1c4a7d1` for 128 tokens and `35c4db5de994d3ebb24de790b9316a0cd24002f6357e823dda2a26879fefe974` for 256 tokens.
 
-### 2,048トークン・先頭2層
+### 2,048 tokens, first 2 layers
 
-同じQwen3-0.6Bの実重みから先頭2層を使い、最終RMSNormと最後の4位置のTop-Kを含めた。4スレッド。通常の計測では生成171.22秒、検証20.30秒、最大RSS 7.94 GiB、peak memory footprint 9.14 GiB。全28層への換算には使わない。入力列のSHA-256は `26dcf673c37e938b37cea83988183fe7f15a38a3faa73425fd014e6abba59c5f`。
+We used the first two layers from the same Qwen3-0.6B real model weights, and included the final RMSNorm and the last four positions of Top-K. 4 threads. Normal measurement took 171.22 seconds to generate, 20.30 seconds to verify, maximum RSS 7.94 GiB, and peak memory footprint 9.14 GiB. It is not used for conversion to a total of 28 layers. The SHA-256 of the input column is `26dcf673c37e938b37cea83988183fe7f15a38a3faa73425fd014e6abba59c5f`.
 
-同じ入力の内訳は、ステージ計時を加えた一時ビルドで別に取り直した。生成160.82秒、検証16.22秒、最大RSS 6.52 GiB、peak memory footprint 9.01 GiB。通常計測とTop-KのID・logitが一致し、検証に成功した。この節の内訳は一時ビルドの総時間と比較する。
+The same input breakdown was re-created separately in a temporary build with stage timing added. Generation 160.82 seconds, verification 16.22 seconds, maximum RSS 6.52 GiB, peak memory footprint 9.01 GiB. Normal measurement and Top-K ID/logit matched, and verification was successful. The breakdown in this section compares to the total temporary build time.
 
-| 証明生成の区間 | 時間 |
+| proof generation interval | time |
 |---|---:|
-| 順伝播と証明データの作成 | 15.23秒 |
-| Top-Kの公開上限、候補選択、評価の帰着 | 2.48秒 |
-| BitZのコミットメント生成 | 2.56秒 |
-| モデルの逆順の証明 | 38.79秒 |
-| Lookupの公開表のSumcheck | 0.62秒 |
-| Lookupの分割用の部分和 | 0.26秒 |
-| Lookupのアドレスを結びつけるSumcheck | 17.40秒 |
-| Atlas側のBitZ評価要求の集約 | 11.08秒 |
-| World BitZのGKR | 58.59秒 |
-| World BitZのPCS opening | 6.14秒 |
-| World BitZのその他 | 7.25秒 |
-| その他 | 0.41秒 |
-| **合計** | **160.82秒** |
+| Creating forward pass and proof data | 15.23 seconds |
+| Top-K public upper bound, candidate selection, evaluation reduction | 2.48 seconds |
+| BitZ commitment generation | 2.56 seconds |
+| Proof of model's reverse order | 38.79 seconds |
+| Sumcheck of Lookup public table | 0.62 seconds |
+| Partial sum for splitting Lookup | 0.26 seconds |
+| Sumcheck to connect Lookup addresses | 17.40 seconds |
+| Aggregation of BitZ evaluation request on Atlas side | 11.08 seconds |
+| World BitZ's GKR | 58.59 seconds |
+| World BitZ PCS opening | 6.14 seconds |
+| World BitZ Others | 7.25 seconds |
+| Others | 0.41 seconds |
+| **Total** | **160.82 seconds** |
 
-最大のAttentionタイルに対応するLookupは、セルの変数20個、アドレス6区切り、読み取り32件で、16件ずつの2組に分かれた。World BitZの証明は51グループで、トランスクリプト本体とヒントの合計は1,730,148,288バイト（1.61 GiB）。Atlas側の証明メッセージやファイル化した場合の追加データはこのサイズに含めていない。
+The Lookup corresponding to the largest attention tile has 20 cell variables, 6 addresses, and 32 reads, divided into two groups of 16 items each. The World BitZ proof has 51 groups, and the total of the transcript payload and hints is 1,730,148,288 bytes (1.61 GiB). This size does not include proof messages on the Atlas side or additional data when converted to files.
 
-| 検証で計時した区間 | 時間 |
+| Section measured during verification | Time |
 |---|---:|
-| Top-Kの評価の帰着 | 2.12秒 |
-| モデルの逆順の証明の検証 | 0.81秒 |
-| Lookupの検証 | 0.08秒 |
-| Atlas側のBitZ評価要求の集約 | 0.95秒 |
-| World BitZのGKR検証 | 0.23秒 |
-| World BitZのPCS openingの検証 | 0.77秒 |
-| 内訳を取れていない区間 | 11.27秒 |
-| **合計** | **16.22秒** |
+| Reduction of Top-K evaluation | 2.12 seconds |
+| Verifying the model's proof of reverse order | 0.81 seconds |
+| Lookup validation | 0.08 seconds |
+| Aggregation of BitZ evaluation request on Atlas side | 0.95 seconds |
+| World BitZ GKR verification | 0.23 seconds |
+| World BitZ PCS opening verification | 0.77 seconds |
+| Section for which breakdown is not available | 11.27 seconds |
+| **Total** | **16.22 seconds** |
 
-一時ビルドのRSSを2秒間隔で取得した範囲では、Top-Kの評価帰着で最大5.16 GiB、コミットメント生成で4.80 GiB、Lookupのアドレス側で1.86 GiB。サンプリング開始前の区間や間隔内のピークは含まないため、プロセス全体の最大RSSが出た処理は特定していない。
+In the range of temporary build RSS obtained at 2 second intervals, the maximum amount was 5.16 GiB for Top-K evaluation reduction, 4.80 GiB for commitment generation, and 1.86 GiB for Lookup address side. Since peaks within the interval or interval before the start of sampling are not included, the process that produced the maximum RSS of the entire process is not specified.
 
-### 1,024トークン・全28層の圧縮記録とBitZの再生成
+### 1,024 tokens, 28 layers of compressed recording and BitZ regeneration
 
-`9c4eeeacd` を使った一時計測。Qwen3-0.6Bの実重み、小数部14ビット、4スレッド。2種類のトークン列で全28層と最終RMSNormを実行し、最後の4位置で上位8候補を選んだ。整数列は実データの最小値と最大値から決めた幅で符号化し、既存の圧縮済みLookupアドレスと層の境界を保持する。QKスコア、NormとSiLUの出力、Attentionの連結結果、最初の残差加算の出力は、保存済みの値から再構成する候補として保存量から外した。圧縮は実行し、逆順の証明での展開と再構成は未計測。
+Temporary measurement using `9c4eeeacd`. Qwen3-0.6B real model weights, 14 bit fraction, 4 threads. We ran a total of 28 layers and a final RMSNorm with two types of token sequences, and selected the top 8 candidates at the final 4 positions. The integer sequence is encoded with a width determined from the minimum and maximum values of the actual data, preserving the existing compressed Lookup address and layer boundaries. The QK score, the output of Norm and SiLU, the concatenation result of Attention, and the output of the first residual addition were excluded from the stored quantities as candidates for reconstruction from the stored values. Compression is performed, expansion and reconfiguration with proof of reverse order are not measured.
 
-| 項目 | 入力A | 入力B |
+| Item | Input A | Input B |
 |---|---:|---:|
-| 圧縮前の計算記録 | 9.84 GiB | 10.00 GiB |
-| 圧縮後の計算記録 | 4.67 GiB | 4.72 GiB |
-| 全層の記録の圧縮時間 | 2.49秒 | 2.68秒 |
-| 28層の順伝播時間 | 85.66秒 | 84.79秒 |
-| 最後の4位置の候補選択時間 | 0.084秒 | 0.082秒 |
-| 28層分のBitZビット列の実データ量 | 8.23 GiB | 8.32 GiB |
+| Calculation record before compression | 9.84 GiB | 10.00 GiB |
+| Calculation record after compression | 4.67 GiB | 4.72 GiB |
+| Compression time for recording of all layers | 2.49 seconds | 2.68 seconds |
+| 28 layers forward pass time | 85.66 seconds | 84.79 seconds |
+| Candidate selection time for the last 4 positions | 0.084 seconds | 0.082 seconds |
+| Actual data amount of BitZ bit string for 28 layers | 8.23 GiB | 8.32 GiB |
 
-入力Aは圧縮した記録を各層の計測後に破棄した。入力Bでは、圧縮した配列と全層の境界をRAMに保持したまま候補選択まで実行した。入力Bのプロセス全体の最大RSSは6.26 GiB、macOSのpeak memory footprintは7.73 GiB。重みの読み込みと順伝播中の作業領域も含む。BitZビット列の行は層ごとに生成した全データの合計で、グループの余白、最終RMSNorm、Top-Kの分を含まない。
+For input A, the compressed record was discarded after each layer was measured. For input B, the compressed array and the boundaries of all layers were held in RAM until candidate selection was performed. The maximum RSS of the entire process for input B is 6.26 GiB, and the peak memory footprint on macOS is 7.73 GiB. Includes weight loading and workspace during forward pass. The BitZ bit string row is the total of all data generated for each layer, and does not include group margins, final RMSNorm, and Top-K.
 
-入力Aの第1層から取り出した実データを使い、one-hotを約13.08 MiB含む32 MiBのBitZグループを再生成した。元と同じビット列とコミットメントルートが得られ、固定の評価用重みで生成したopeningを検証した。このグループはAtlas全体の評価要求の集約を通していない。
+Using the actual data extracted from the first layer of input A, we regenerated a 32 MiB BitZ group containing about 13.08 MiB of one-hot. We obtained the same bit string and commitment route as the original, and verified the opening generated with fixed evaluation weights. This group has not completed the aggregation of Atlas-wide evaluation requests.
 
-| 32 MiBのBitZグループの処理 | 実測 |
+| 32 MiB BitZ group processing | Actual measurement |
 |---|---:|
-| ビット列の再生成 | 0.118秒 |
-| コミットメントの再生成 | 0.027秒 |
-| Opening | 1.40秒 |
-| うちGKR | 1.16秒 |
-| Openingの検証 | 0.234秒 |
-| BitZのトランスクリプトとヒント | 32.35 MiB |
+| Bit string regeneration | 0.118 seconds |
+| Regeneration of commitment | 0.027 seconds |
+| Opening | 1.40 seconds |
+| GKR | 1.16 seconds |
+| Opening verification | 0.234 seconds |
+| BitZ Transcript and Tips | 32.35 MiB |
 
-同じグループのコミットメント生成とopeningを、重みを読み込まない別プロセスでも測った。最大RSSは0.72 GiB、peak memory footprintは0.70 GiB。8.23–8.32 GiBのビット列を32 MiB単位に単純換算し、1グループの再生成時間を当てはめると約39秒。実際のグループ数、ビット列の分布、バッファの再利用で時間は変わる。
+Commitment generation and opening for the same group were also measured in a separate process that did not read the weights. Maximum RSS is 0.72 GiB, peak memory footprint is 0.70 GiB. Simply converting a bit string of 8.23–8.32 GiB into a unit of 32 MiB and applying the regeneration time of one group is approximately 39 seconds. The time will vary depending on the actual number of groups, bit string distribution, and buffer reuse.
 
-10 GiBに収まるかを判定するには、圧縮記録を使った逆順の証明、Lookup、評価要求の集約、複数グループ処理時に残るバッファ、証明の出力を同じ一連の実行に含めてピークを測る必要がある。全28層の証明生成時間とTop-K込みの検証は未計測。
+To determine whether it is within 10 GiB, it is necessary to measure the peak by including the proof of reverse order using compressed recording, Lookup, aggregation of evaluation request, the buffer remaining when processing multiple groups, and the output of proof in the same series of executions. Proof generation time for all 28 layers and verification including Top-K have not been measured.
 
-入力トークンIDを空白1個で連結した文字列のSHA-256は、入力Aが `13588a54268bb503143af05e80c7d8feb2c7a8abb5d93a37ccc1c176a524e67a`、入力Bが `79e724f9efad851baf5032970a136a16a96bfe1cc1deab60ed31f300940e9273`。
+The SHA-256 string of input token IDs concatenated with one space is `13588a54268bb503143af05e80c7d8feb2c7a8abb5d93a37ccc1c176a524e67a` for input A and `79e724f9efad851baf5032970a136a16a96bfe1cc1deab60ed31f300940e9273` for input B.
 
-#### この計測から分かったこと
+#### What we learned from this measurement
 
-- 全グループのビット列とコミット状態を保持する代わりに、最初のコミット後にルートを残し、openingの直前に対象グループを作り直す案がある。試したグループの再パックと再コミットは合計0.146秒で、openingの約10%。[現行のコミット状態の保持](src/protocol/opening.rs#L391)
-- 入力間の圧縮記録の差は約58 MiB。そのうち約51 MiBはSoftmaxの入力がLookupテーブルの範囲を超えた分の記録だった。SoftmaxのLookupアドレス自体は同じ容量だった。圧縮後の容量を見積もるときは、トークン数が同じ場合もこの超過分の値幅を見る。
-- 圧縮後も、固定小数点の丸め結果、丸めの余り、AttentionのQK積の丸めの余りで合計約3 GiBを占める。全体をさらに削るなら、この3種類を逆順の証明でいつ使い終わるかと、保持する代わりに部分的に再計算したときのコストを調べる。
-- 現行コードは処理済みのBitZグループの証明を `bit_proofs` に追加し、最後にまとめて返す。グループを再生成した場合も、証明をRAMにためる限り、このメモリはグループを処理するたびに増える。1グループで32.35 MiBだったため、10 GiBの設計では証明をグループごとに書き出せるかも検討する。全グループの証明サイズはこの1点では見積もらない。[証明データの保持](src/protocol/opening.rs#L416)
+- Instead of preserving the bit strings and commit state of all groups, there is an idea to leave the root after the first commit and recreate the target group just before opening. The repack and recommitment of the group I tried took a total of 0.146 seconds, about 10% of the opening time. [Keep current commit state](src/protocol/opening.rs#L391)
+- The difference in compressed recording between inputs is approximately 58 MiB. Approximately 51 MiB of this was a record of Softmax inputs exceeding the range of the Lookup table. Softmax's Lookup address itself had the same capacity. When estimating the capacity after compression, look at the price range for this excess even if the number of tokens is the same.
+- Even after compression, the fixed-point rounding result, the remainder of the rounding, and the remainder of the rounding of the QK product of Attention occupy a total of about 3 GiB. If you want to further reduce the overall size, check when you will finish using these three types of proofs for reverse order, and the cost of partially recalculating them instead of retaining them.
+- The current code adds the processed BitZ group proof to `bit_proofs` and returns it all together at the end. Even if the group is regenerated, as long as the proof is stored in RAM, this memory increases each time the group is processed. Since it was 32.35 MiB for one group, we will consider whether proof can be written out for each group in a 10 GiB design. The proof size for all groups is not estimated from this one point. [Keep proof data](src/protocol/opening.rs#L416)
 
-### 1,024トークン・全28層のファイル出力による証明
+### Proof with file output of 1,024 tokens and 28 layers in total
 
-Qwen3-0.6Bの実重み、入力A、小数部14ビット、4スレッド、最後の4位置のTop-8。実行ホストは18 GiBのMac。BitZはこの計測時の既定値である **128行・FP121**。 `c9e2ecfea` 相当の一時ビルドで生成の内訳を計時し、`4cf4405ee` からビルドした別プロセスで同じ証明ファイルを検証した。Top-8の候補IDとlogitは、同一入力の順伝播だけを測った試行と一致した。
+Qwen3-0.6B real model weights, input A, fractional part 14 bits, 4 threads, Top-8 in the last 4 positions. The execution host is a 18 GiB Mac. BitZ is the default value for this measurement: **128 rows/FP121**. I timed the generation details with a temporary build equivalent to `c9e2ecfea`, and verified the same proof file with a separate process built from `4cf4405ee`. The candidate ID and logit of Top-8 matched the trial that measured only the forward pass of the same input.
 
-| 証明生成の区間 | 時間 |
+| proof generation interval | time |
 |---|---:|
-| 順伝播、記録の圧縮、一時ファイルへの書き出し | 62.12秒 |
-| Top-Kの候補選択と証明の帰着 | 2.29秒 |
-| BitZの最初のパックとコミット | 62.44秒 |
-| モデルの逆順の証明と記録の復元 | 206.40秒 |
-| Lookup | 89.53秒 |
-| BitZの再パックと再コミット | 59.79秒 |
-| Atlas側のBitZ評価要求の集約 | 66.15秒 |
-| BitZのopening本体 | 385.69秒 |
-| 生成済みBitZ証明の書き出し | 17.67秒 |
-| その他 | 10.74秒 |
-| **合計** | **962.81秒** |
+| forward pass, compress recording, write to temporary file | 62.12 seconds |
+| Top-K candidate selection and proof reduction | 2.29 seconds |
+| BitZ's first pack and commit | 62.44 seconds |
+| Proofing the model's reverse order and restoring records | 206.40 seconds |
+| Lookup | 89.53 seconds |
+| BitZ repack and recommitment | 59.79 seconds |
+| Aggregation of BitZ evaluation request on Atlas side | 66.15 seconds |
+| BitZ opening main implementation | 385.69 seconds |
+| Exporting generated BitZ proof | 17.67 seconds |
+| Others | 10.74 seconds |
+| **Total** | **962.81 seconds** |
 
-BitZの264グループは、再生成時にすべて最初のルートと一致した。opening本体の385.69秒のうち、GKRは316.97秒、PCSの処理は33.32秒。生成時間にはファイルの書き出しを含み、重みの読み込みとモデル構築を除く。メモリは重みの読み込みから終了までをmacOSの `/usr/bin/time -l` で測り、最大RSSは3.59 GiB、peak memory footprintは5.28 GiBだった。
+All 264 groups of BitZ matched the initial root when regenerated. Of the 385.69 seconds of opening main implementation, GKR took 316.97 seconds and PCS processing took 33.32 seconds. Generation time includes file writing and excludes weight loading and model building. Memory was measured from loading weights to completion using macOS's `/usr/bin/time -l`, and the maximum RSS was 3.59 GiB and the peak memory footprint was 5.28 GiB.
 
-独立したプロセスでの検証は85.23秒で成功した。最大RSSは3.17 GiB、peak memory footprintは3.00 GiB。検証時間からも重みの読み込みとモデル構築を除いた。
+Verification in an independent process was successful in 85.23 seconds. Maximum RSS is 3.17 GiB, peak memory footprint is 3.00 GiB. Weight loading and model construction were also excluded from the verification time.
 
-証明ファイルは8.35 GiB、BitZグループを再生成するための一時ファイルは6.96 GiB。後半は両方が同時にディスクに置かれる。ファイル出力はグループの証明をRAMに蓄積する費用を減らす。今回のBitZ設定では各列の折り畳み結果を16バイトずつ送るため、128行で約210万列あるグループではこの部分だけで32 MiB。512行・FP119の以前の1層計測は上の比較用計測を参照。
+ The proof file is 8.35 GiB, and the temporary file for regenerating the BitZ group is 6.96 GiB. In the second half, both are placed concurrently on disk. File output reduces the cost of storing group proofs in RAM. With this BitZ setting, the folding result for each column is sent 16 bytes at a time, so for a group with 128 rows and approximately 2.1 million columns, this part alone is 32 MiB. For the previous 1 layer measurement of 512 rows/FP119, refer to the comparison measurement above.
 
-#### 全層の計測から分かったこと
+#### What we learned from measuring all layers
 
-- **メモリのピークはopeningより前に出た。** 逆順の証明の途中で、それまでのピークはすでに約5.3 GiBだった。opening後半のサンプリングでは、証明ファイルが増えてもプロセスのメモリ使用量は約2.6〜2.7 GiBで推移し、最後までピークを更新しなかった。opening前のどの処理で最大になったかは特定していない。
-- **再生成の全体コストは約60秒だった。** 1グループの単独計測からの試算は約39秒だったが、全体では一時ファイルからの読み出しを含めて59.79秒、生成時間の約6%を使った。GKR単独は316.97秒で全体の約33%を占めた。
-- **RAMから退避した証明のサイズはBitZの行数に強く依存する。** 最初のグループでは、トランスクリプトが32.01 MiB、ヒントが0.34 MiBだった。同じ量のビットを詰めるなら512行では列数が約4分の1になるため、列ごとに送る部分も同じ比率で減る。既定値は計測後に512行・FP119へ変更した（`1b91cf941`）。変更後の全層の計測は次の節に記録する。
-- **ディスク容量との交換になる。** 生成終盤には8.35 GiBの証明と6.96 GiBの一時データがほぼ同時にディスク上にあり、合わせて約15.3 GiBを使った。今回の5.28 GiBは18 GiBのMacで測った生成プロセスの値で、マシン全体の必要RAMは測っていない。
+- **Memory peak occurred before opening.** In the middle of proving reverse order, the peak up to that point was already around 5.3 GiB. In sampling during the second half of the opening, the memory usage of the process remained at about 2.6 to 2.7 GiB even though the number of proof files increased, and did not reach its peak until the end. It is not specified which process before opening reached the maximum.
+- **The overall cost of regeneration was approximately 60 seconds.** The estimated time from individual measurement for one group was about 39 seconds, but the total time including reading from the temporary file was 59.79 seconds, or about 6% of the generation time. GKR alone took 316.97 seconds, accounting for approximately 33% of the total.
+- **The size of the proof saved from RAM strongly depends on the row count of BitZ.** In the first group, transcript was 32.01 MiB and hints were 0.34 MiB. If we pack the same amount of bits, the column count will be reduced to about 1/4 for 512 rows, so the portion sent per column will also be reduced by the same ratio. The default value was changed to 512 rows/FP119 after measurement (`1b91cf941`). The measurements for all layers after the change are recorded in the next section.
+- **Exchanged for disk space.** At the end of generation, there were 8.35 GiB of proof and 6.96 GiB of temporary data on disk almost concurrently, using about 15.3 GiB in total. The 5.28 GiB this time is the value measured for the generation process on an 18 GiB Mac, and does not measure the RAM required for the entire machine.
 
-### 512行・FP119、11スレッドでの全28層の計測
+### Measurement of total 28 layers with 512 rows, FP119, 11 threads
 
-`d60fabad5` の実装を一時ビルドで計時した。モデル、入力、Top-8の設定と時間・メモリの計測範囲は直前の128行・FP121の計測と同じ。Macの11コア（性能5、効率6）に合わせて `RAYON_NUM_THREADS=11` を指定した。表の差にはBitZの行数、体、スレッド数の変更がすべて含まれる。候補IDとlogitは前回と一致した。
+I timed the implementation of `d60fabad5` with a temporary build. The model, input, Top-8 settings, and time/memory measurement range are the same as the previous 128 line/FP121 measurement. I specified `RAYON_NUM_THREADS=11` to match Mac's 11 cores (performance 5, efficiency 6). Table differences include all BitZ row count, field, and thread count changes. Candidate ID and logit were the same as last time.
 
-| 証明生成の区間 | 128行・FP121、4スレッド | 512行・FP119、11スレッド |
+| Proof generation section | 128 rows, FP121, 4 threads | 512 rows, FP119, 11 threads |
 |---|---:|---:|
-| 順伝播、記録の圧縮、一時ファイルへの書き出し | 62.12秒 | 47.95秒 |
-| Top-Kの候補選択と証明の帰着 | 2.29秒 | 2.33秒 |
-| BitZの最初のパックとコミット | 62.44秒 | 59.17秒 |
-| モデルの逆順の証明と記録の復元 | 206.40秒 | 176.73秒 |
-| Lookup | 89.53秒 | 65.65秒 |
-| BitZの再パックと再コミット | 59.79秒 | 56.24秒 |
-| Atlas側のBitZ評価要求の集約 | 66.15秒 | 87.16秒 |
-| BitZのopening本体 | 385.69秒 | 217.26秒 |
-| うちGKR | 316.97秒 | 183.46秒 |
-| 生成済みBitZ証明の書き出し | 17.67秒 | 4.55秒 |
-| その他 | 10.74秒 | 8.16秒 |
-| **合計** | **962.81秒** | **725.18秒** |
+| forward pass, compress recording, write to temporary file | 62.12 seconds | 47.95 seconds |
+| Top-K candidate selection and proof reduction | 2.29 seconds | 2.33 seconds |
+| BitZ's first pack and commit | 62.44 seconds | 59.17 seconds |
+| Proofing and restoring the model's reverse order | 206.40 seconds | 176.73 seconds |
+| Lookup | 89.53 seconds | 65.65 seconds |
+| BitZ repack and recommitment | 59.79 seconds | 56.24 seconds |
+| Aggregation of BitZ evaluation request on Atlas side | 66.15 seconds | 87.16 seconds |
+| BitZ opening main implementation | 385.69 seconds | 217.26 seconds |
+| GKR | 316.97 seconds | 183.46 seconds |
+| Export generated BitZ proof | 17.67 seconds | 4.55 seconds |
+| Others | 10.74 seconds | 8.16 seconds |
+| **Total** | **962.81 seconds** | **725.18 seconds** |
 
-生成は237.62秒短縮した。GKRだけで133.51秒短縮し、全体の短縮幅の約56%を占めた。一方、Atlas側のBitZ評価要求の集約は約21秒増えた。生成プロセスの最大RSSは5.10 GiB、peak memory footprintは5.49 GiB。5秒間隔のCPUサンプリングではLookup中に約10.3コア分を記録した。重みの読み込みも含むプロセス全体では、CPU時間を実時間で割ると平均約5.0コア分だった。
+Generation time was reduced by 237.62 seconds. GKR alone reduced the time by 133.51 seconds, accounting for approximately 56% of the total reduction. On the other hand, the aggregation time for BitZ evaluation requests on the Atlas side increased by about 21 seconds. The maximum RSS of the generation process is 5.10 GiB, and the peak memory footprint is 5.49 GiB. CPU sampling at 5 second intervals recorded approximately 10.3 cores during Lookup. The entire process, including loading the weights, took an average of about 5.0 cores of CPU time divided by real time.
 
-264グループすべての再コミットで最初のルートと一致した。最初のグループではトランスクリプトが8.01 MiB、ヒントが0.34 MiBになった。証明ファイルは2.16 GiBで前回の約26%。生成用の一時ファイルは6.96 GiBで、生成終盤のディスク使用量は合計約9.13 GiBだった。
+All 264 group recommitments matched the first route. The first group had 8.01 MiB of transcripts and 0.34 MiB of hints. The proof file is 2.16 GiB, which is about 26% of the previous value. The temporary file for generation was 6.96 GiB, and the total disk usage at the end of generation was about 9.13 GiB.
 
-別プロセスで全264グループの検証に成功した。検証は28.34秒で、最大RSSは3.10 GiB、peak memory footprintは2.95 GiBだった。
+All 264 groups were successfully verified using a separate process. The verification time was 28.34 seconds, the maximum RSS was 3.10 GiB, and the peak memory footprint was 2.95 GiB.
 
-#### コアごとの使用履歴
+#### Usage history per core
 
-2026-11-26 14:42:10（JST）に撮影した11コア分のCPU履歴を参照した。複数のコアがそろって高い負荷を維持する区間がある一方、複数のコアが同時に大きく落ち込む区間もある。ほかのコアの負荷が低い間に、一部のコアだけに短いピークが出る箇所もある。11スレッドを設定した実行の中でも、並列に進む処理の量には時間帯によって差がある。
+Viewed the CPU history of 11 cores taken on 2026-11-26 14:42:10 (JST). While there are periods where multiple cores maintain a high load, there are also periods where multiple cores drop significantly to concurrent status. There are places where short peaks appear on some cores while other cores have low loads. Even in execution with 11 threads set, the amount of processing that goes to parallel varies depending on the time period.
 
-画像はコア単位の履歴で、証明プロセス単独の使用率や処理区間との対応は画像から特定できない。次回は処理区間の開始・終了時刻とCPU使用率を同じ時刻で記録し、コア全体が落ち込む箇所と一部のコアだけが動く箇所を処理区間に対応づける。
+The image is the history of each core, and it is not possible to determine the usage rate of the proof process alone or the correspondence with the processing interval from the image. Next time, we will record the start and end times and CPU usage rates of the processing sections at the same times, and associate the points where the entire core is down and the points where only some cores are active with the processing sections.
 
-#### BitZの集約と一時ファイルで減らせる処理
+#### Processing that can be reduced with BitZ aggregation and temporary file
 
-- **元の整数とLookupアドレスから行方向の評価を作る。** 集約ではビット平面を走査し、立っているビットごとにフィールドで加算する。範囲証明でビットの係数が2の累乗に比例する区間は、その区間の元の整数と重みの積で同じ値を得られる。Lookupはアドレスの区切りから該当するone-hot平面の係数を直接引ける。係数やパディングが異なる場合も、元のビット列に対する評価と一致させる。コミットするビット列、評価点、検証手順はそのまま使う。[評価の計算](src/protocol/opening.rs#L457)
-- **同じLookupアドレスを一度読んで、同じグループに属する区切りをまとめてパックする。** 現行の一時ファイルはアドレス列を一度保存する。再パック時には区切りごとに同じオフセットから読み出してデコードしている。区切りをファイル内のオフセットでまとめれば、同じグループ内で重複する読み込みとアドレスの展開を省ける。[一時ファイルからの再パック](src/protocol/opening.rs#L224)
-- **行方向の評価点が同じ要求は、Sumcheckに渡す前に足し合わせる。** Lookupの区切りは同じ評価点を使う場合がある。現行コードでは、同じグループ内でも要求ごとに512要素の射影と評価点の重みを構築し、Sumcheckで別々に折り畳む。元の順序で各要求に乱数の係数を割り当てた後、行方向の評価点が一致する要求の射影を足せば、同じSumcheck多項式を少ない列で計算できる。終端の列方向の重みも元の要求から組み立てられる。削減量はグループ内で評価点を共有する要求の数に依存する。[Lookupの評価要求](src/protocol/lookup.rs#L343) · [行方向の集約](src/protocol/opening.rs#L422)
-- **一時ファイル側の整数表現を詰める。** 範囲証明用の記録は、証明で許される幅を使って整数を並べる。符号付きの記録では最小値との差を格納し、パディングの値は位置から再構成できる。証明に使う幅とビット列を維持したまま、一時ファイルの容量と読み書きを減らせる。6.96 GiBのうちどれだけ減るかは未計測。[整数の保存](src/protocol/opening.rs#L334)
+- **Create evaluation of row dimension from original integer and Lookup address.** Aggregation scans the bit plane and adds each set bit in a field. In the range proof, an interval where the bit coefficient is proportional to a power of 2 can be obtained by multiplying the original integer of that interval by the weight. Lookup can directly subtract the coefficients of the corresponding one-hot plane from the address delimiter. Match the evaluation for the original bit string even if the coefficients and padding are different. The bit string to commit, evaluation point, and verification procedure are used as is. [Evaluation calculation](src/protocol/opening.rs#L457)
+- **Read the same Lookup address once and pack the delimiters belonging to the same group together.** The current temporary file saves the address string once. When repacking, each section is read and decoded from the same offset. By grouping delimiters with offsets within the file, you can avoid duplicate reads and address expansions within the same group. [Repack from temporary file](src/protocol/opening.rs#L224)
+- **Requests with the same row dimension evaluation point are added together before being passed to Sumcheck.** The same evaluation point may be used to separate Lookups. The current code constructs a 512-element projection and evaluation point weight for each request, even within the same group, and folds them separately in Sumcheck. The same Sumcheck polynomial can be calculated with fewer columns by assigning random coefficients to each request in the original order and then adding the projections of the requests with matching evaluation points in the row dimension. The weight of the final column dimension is also constructed from the original request. The amount of reduction depends on the number of requests that share evaluation points within the group. [Lookup evaluation request](src/protocol/lookup.rs#L343) · [row dimension aggregation](src/protocol/opening.rs#L422)
+- **Pack the integer representation on the temporary file side.** A record for a range proof sorts the integers using the width allowed by the proof. Signed records store the difference from the minimum value, and the padding value can be reconstructed from the position. The temporary file size and read/write can be reduced while maintaining the width and bit string used for proof. It has not been measured how much of the 6.96 GiB will be reduced. [Save integer](src/protocol/opening.rs#L334)
 
-#### AttentionとLookupで再利用できる計算
+#### Calculations that can be reused in Attention and Lookup
 
-- **GQAで共有するVの評価をKVヘッドごとに一度計算する。** Attentionの逆順の証明では、同じKVヘッドを使う各クエリヘッドが、共通のチャネル評価点でVを評価し直す。Vをチャネル方向に畳んだ配列をKVヘッド内で再利用すれば、Qwen3-0.6Bの全28層・1,024トークンでは、この処理の積和を約5,872万項から約2,936万項に減らせる。Qwen3-0.6Bはクエリヘッド16、KVヘッド8、ヘッド幅128。クエリヘッドごとのSumcheckと評価点は同じ。時間は未計測。[Vの評価](src/layers/attention.rs#L515)
-- **Attention出力射影とヘッド別評価で、トークン方向の積和を共有する。** 現行コードはAVの結果を連結した配列を復元し、出力射影の証明でトークン方向に畳む。その後、同じトークン評価点で各ヘッドのAV結果を読み直してスカラーを評価する。ヘッドごとにトークン方向を一度畳み、その結果を連結して出力射影に渡せば、射影の後は残りのチャネル方向だけ畳めばよい。全28層・1,024トークンでは、AV結果約5,872万要素の読み直しと、連結済みテンソルの復元を省ける見込み。時間は未計測。[連結結果の復元](src/layers/attention.rs#L380) · [出力射影と各ヘッドの評価](src/layers/attention.rs#L492) · [線形層の評価点の受け渡し](src/layers/linear.rs#L194)
-- **分割したLookupの部分和をヒストグラムから算出する。** 先に全読み取りのアドレスを走査して重み付きヒストグラムを作り、表側のSumcheckを行う。現在は、分割する場合に同じアドレスを再走査して各組の部分和を求める。最初の走査で組ごとのヒストグラムを保持し、その和を表側のSumcheckに使えば、チャレンジ確定後の部分和は各ヒストグラムとアドレス評価の重みの内積になる。18ビットの表では密なヒストグラムは組あたり4 MiBなので、組数と表のサイズに応じて使う。分割用の部分和が2,048トークン・先頭2層で0.26秒だったため、全層で重要度が上がるかは未計測。[最初の走査](src/protocol/lookup.rs#L208) · [部分和のための再走査](src/protocol/lookup.rs#L254)
+- **Calculate the evaluation of V shared by GQA once for each KV head.** In the reverse order proof of attention, each query head using the same KV head re-evaluates V at a common channel evaluation point. By reusing the array of V folded in the channel direction in the KV head, the sum of products of this process can be reduced from approximately 58.72 million items to approximately 29.36 million items for a total of 28 layers and 1,024 tokens of Qwen3-0.6B. Qwen3-0.6B has a query head of 16, a KV head of 8, and a head width of 128. Sumcheck and evaluation point for each query head are the same. Time not measured. [V evaluation](src/layers/attention.rs#L515)
+- **Attention output projection and head-specific evaluation share the sum of products in the token direction.** The current code restores the concatenated array of AV results and folds it in the token direction with the proof of the output projection. After that, the AV results of each head are reread at the same token evaluation point and the scalar is evaluated. If you fold the token direction once for each head and concatenate the results and pass it to the output projection, you only need to fold the remaining channel directions after projection. With a total of 28 layers and 1,024 tokens, it is expected that rereading of approximately 58.72 million AV result elements and restoration of connected tensors can be omitted. Time not measured. [Restoring connection results](src/layers/attention.rs#L380) · [Output projection and evaluation of each head](src/layers/attention.rs#L492) · [Transferring evaluation points of linear layer](src/layers/linear.rs#L194)
+- **Calculate the partial sum of the divided Lookup from the histogram.** Scan all read addresses first, create a weighted histogram, and perform a Sumcheck on the front side. Currently, when dividing, the same address is rescanned to find the partial sum of each set. If the histograms for each pair are retained in the first scan and the sum is used for Sumcheck on the front side, the partial sum after the challenge is determined will be the inner product of each histogram and the weight of the address evaluation. For 18-bit tables, a dense histogram is 4 MiB per pair, so use it depending on the number of pairs and the size of the table. The partial sum for division was 2,048 tokens and 0.26 seconds for the first two layers, so it has not been measured whether the importance increases for all layers. [Initial scan](src/protocol/lookup.rs#L208) · [Rescan for partial sum](src/protocol/lookup.rs#L254)
 
-#### Attentionの証明で省ける配列
+#### Arrays that can be omitted in proof of attention
 
-- **QKの累積和の行を、最終バッファへ直接書く。** 因果AttentionのQK証明は、キーを1行取り込むたびに128要素の累積和を `Vec` に複製し、その中身を別の `Vec` に追加する。累積和から最終バッファへ直接コピーすれば、全28層・16ヘッド・1,024トークンで、一時 `Vec` を作る箇所への約45.9万回の呼び出しと、約896 MiB分の中間コピーをソース上で省ける。コンパイラによる最適化後の実際の確保回数と時間は未計測。[QKの累積和](src/layers/attention.rs#L424)
-- **QKのクエリ側の重みを、行方向の配列のまま折り畳む。** 同じトークン行の128チャネルはすべて同じ重みを使う。現行の `Column::source` は初回の折り畳みで全セル向けに展開される。既存の `Column::axis` なら行の重みだけを折り畳める。1,024トークンでは初回の折り畳み後の配列が1ヘッドあたり約1 MiBから8 KiBになる計算。[QKの重みの列](src/layers/attention.rs#L445) · [行方向の列](src/protocol/sumcheck.rs#L422)
-- **Softmaxのタイル評価で重みを展開せず、超過分も同じ走査で評価する。** タイルのアドレスと表の値を評価するために全セル分の重みを展開し、テーブル範囲を超過した分は別の走査で評価している。行と列の重みからセルごとの重みを求め、既存の3項目と超過分を同時に足せば、重みの全展開と別の走査を省ける。正方形の512×512タイルでは全セル分の重みは4 MiB。超過分がないタイルは現行どおり超過分の読み出しを省く。時間は未計測。[Softmaxのタイル評価](src/layers/softmax.rs#L407)
+- **Write the QK sum-of-products row directly to the final buffer.** The QK proof of causal attention copies the 128-element cumulative sum of products to `Vec` and adds its contents to another `Vec` every time a key is imported. If you copy directly from the sum of products to the final buffer, you can save about 459,000 calls to the temporary `Vec` location and about 896 MiB worth of intermediate copies on the source with a total of 28 layers, 16 heads, and 1,024 tokens. The actual number and time of allocation after optimization by the compiler has not been measured. [QK sum of products ](src/layers/attention.rs#L424)
+- **Keep QK's query-side weights as a row dimension array.** All 128 channels in the same token row use the same weight. The current `Column::source` is expanded to all cells during the first folding. With the existing `Column::axis`, only the row weights can be collapsed. For 1,024 tokens, the array after the first folding will be approximately 1 MiB to 8 KiB per head. [QK weight column](src/layers/attention.rs#L445) · [row dimension column](src/protocol/sumcheck.rs#L422)
+- **Do not expand weights in Softmax tile evaluation, and evaluate excess weights in the same scan.** To evaluate tile addresses and table values, weights for all cells are expanded, and weights that exceed the table range are evaluated in another scan. If we calculate the weight for each cell from the row and column weights and add the existing three items and the excess to concurrent, we can save the entire weight expansion and another scan. For a square 512x512 tile, the weight for all cells is 4 MiB. For tiles with no excess content, reading of the excess content is omitted as is currently the case. Time not measured. [Softmax tile evaluation](src/layers/softmax.rs#L407)
 
-#### Vの評価要求の集約とBitZの列の指数計算
+#### Aggregating V evaluation requests and exponentiating BitZ columns
 
-- **GQAで共有するVは、トークン方向だけで評価要求をまとめられる。** 同じKVヘッドを参照するクエリヘッドのVへの評価要求は、チャネル側の評価点が共通で、トークン側の評価点だけが異なる。まずVを共通のチャネル評価点で畳んだ配列を作り、その配列上で評価要求をまとめる。集約後のトークン評価点に元のチャネル評価点を連結すれば、次のV射影に評価要求を渡せる。Qwen3-0.6Bの1,024トークンでは、この集約の対象がKVヘッドあたり131,072要素から1,024要素になり、Sumcheckは17ラウンドから10ラウンドになる。全28層では224箇所。上の「GQAで共有するVの評価」と同じ畳み込み結果を再利用できるが、ここで減らすのは後段の集約Sumcheck。変更後の評価点の受け渡しと条件をレビューし、実行時間を測る。[Vへの評価要求](src/layers/attention.rs#L554) · [KとVの集約](src/layers/attention.rs#L584) · [汎用の集約](src/protocol/sumcheck.rs#L198)
-- **BitZの証明生成側で使われない列ごとの指数計算を省く。** 依存先の `prover/src/fold.rs` は各列の折り畳み値を送った後、その値を指数にした要素を全列について計算する。続く `prover/src/reduce.rs` が使うのは行ごとの要素とチャレンジで、列ごとの要素とその評価値 `e0` を使うのは検証側。証明生成側の内部処理を分ければ、送信する折り畳み値と検証側の `e0` 検査を維持したまま、証明生成側の列ごとの指数計算と `e0` の計算を省ける。今回の512行・32 MiB級の264グループでは指数計算は約1.38億件に相当する。BitZ側の変更であり、現行の計時ではGKRとPCSを除いたopeningの約10秒に含まれるため、これ単独で数分を縮める見込みはない。
+- **V shared by GQA can summarize evaluation requests only in the token direction.** Evaluation requests to V of query heads that refer to the same KV head have the same evaluation point on the channel side, and differ only in the evaluation point on the token side. First, create an array that folds V with a common channel evaluation point, and summarize evaluation requests on that array. If you connect the original channel evaluation point to the token evaluation point after aggregation, you can pass the evaluation request to the next V projection. With 1,024 tokens in Qwen3-0.6B, this aggregation goes from 131,072 elements per KV head to 1,024 elements, and Sumcheck goes from 17 rounds to 10 rounds. There are 224 locations in 28 layers. The same convolution results as in "Evaluation of V shared by GQA" above can be reused, but what is reduced here is the aggregation Sumcheck in the latter stage. Review the exchange and conditions of the evaluation point after the change, and measure the execution time. [evaluation request for V](src/layers/attention.rs#L554) · [aggregation of K and V](src/layers/attention.rs#L584) · [general purpose aggregation](src/protocol/sumcheck.rs#L198)
+- **Omit column-by-column exponent calculations that are not used in BitZ's proof generation side.** The dependent `prover/src/fold.rs` sends the folding value of each column, and then calculates the elements for all columns using that value as an index. The following `prover/src/reduce.rs` uses an element for each row and a challenge, and the verification side uses an element for each column and its evaluation value `e0`. By separating the internal processing on the proof generation side, the exponent calculation and `e0` calculation for each column on the proof generation side can be omitted while maintaining the folding value to be sent and the `e0` check on the verification side. This time, the 264 groups of 512 rows and 32 MiB class correspond to approximately 138 million index calculations. This is a change on the BitZ side, and with the current timekeeping, it is included in the opening time of about 10 seconds excluding GKR and PCS, so there is no hope that this alone will shorten the time by several minutes.
 
-#### MLPの活性化から入力の集約まで
+#### From MLP activation to input aggregation
 
-- **SiLUと、その結果にup射影を掛ける処理を、同じSumcheckで扱う。** 現行のgated MLPでは、まず要素ごとの積のSumcheckからSiLU出力への評価要求を作り、別のSumcheckでSiLUの式とLookupへの接続を証明する。両方ともQwen3-0.6Bの1,024トークンでは `1,024 × 4,096` のパディング後の領域を通る。積の式にSiLUの式を代入し、既存の符号・アドレス・範囲の制約を同じSumcheckで検査する候補がある。積の丸めの余りと、SiLUのLookupおよび範囲証明を維持する。SiLU出力への中間の評価要求と復元済みの出力配列を省ける一方、次数は現行の3と4から、融合した式では最大5になる見込み。Sumcheck自体の高速化と健全性は未検証。[要素ごとの積](src/layers/linear.rs#L242) · [SiLUの式](src/layers/mlp.rs#L149) · [現在の接続](src/layers/mlp.rs#L353)
-- **同じSumcheckからgateとupの要求を出すと、MLPの入力評価も共有できる。** gate出力とup出力の評価点がそろえば、両線形層はそのトークン評価点を保ったままチャネル側だけを畳む。入力をトークン方向に畳んだ配列を一度作って両方の射影の証明で使い、最後にチャネル方向だけで入力への要求をまとめられる。Qwen3-0.6B・1,024トークンでは、この集約の対象が1,048,576要素から1,024要素に、Sumcheckは20ラウンドから10ラウンドになる。全28層に各1箇所。前段の変更で評価点をそろえることが条件で、全体の時間は未計測。[線形層が保つトークン評価点](src/layers/linear.rs#L204) · [MLPの入力への集約](src/layers/mlp.rs#L369)
+- **SiLU and the process of multiplying the result by up projection are handled by the same Sumcheck.** In the current gated MLP, first create an evaluation request from the element-wise product Sumcheck to the SiLU output, and use another Sumcheck to prove the connection to the SiLU expression and Lookup. Both pass through the padded area of `1,024 × 4,096` for 1,024 tokens of Qwen3-0.6B. There is a candidate for substituting the SiLU formula into the product formula and checking the existing sign, address, and range constraints using the same Sumcheck. Maintains the product rounding remainder and SiLU lookup and range proof. The intermediate evaluation request to the SiLU output and the restored output array can be eliminated, while degree is expected to increase from the current 3 and 4 to a maximum of 5 in the fused expression. The speedup and soundness of Sumcheck itself have not been verified. [Elementwise product](src/layers/linear.rs#L242) · [SiLU formula](src/layers/mlp.rs#L149) · [Current connection](src/layers/mlp.rs#L353)
+- **If you issue gate and up requests from the same Sumcheck, the MLP input evaluation can also be shared.** When the evaluation points of gate output and up output are aligned, both linear layers only fold the channel side while keeping the token evaluation point. You can create an array that folds the input in the token direction once, use it in the proof of both projections, and finally combine the requests for the input only in the channel direction. With Qwen3-0.6B, 1,024 tokens, the target of this aggregation will go from 1,048,576 elements to 1,024 elements, and Sumcheck will go from 20 rounds to 10 rounds. One location each for a total of 28 layers. The condition is that the evaluation points are aligned in the previous change, and the overall time has not been measured. [Token evaluation point maintained by linear layer ](src/layers/linear.rs#L204) · [Aggregation to MLP input](src/layers/mlp.rs#L369)
 
-#### 再点検で見つかった共有と確認事項
+#### Shared computations and checks found during reinspection
 
-- **SoftmaxとQKは、同じタイルを同じ評価点で評価する。** Softmaxは終端の評価点をタイルに制限し、アドレス、表の値、範囲の超過分を評価する。直後のQKは、その同じ点を再びタイルに制限してスコアと丸めの余りを評価する。タイルの評価点と行・列の重みを共有し、各配列の積和をまとめて行えば、点と重みを作り直す処理を省ける。512×512のタイルでは行・列の重みを合わせて16 KiB。証明メッセージを送る順序は維持できる。時間は未計測。[Softmaxのタイル評価](src/layers/softmax.rs#L407) · [QKのタイル評価](src/layers/attention.rs#L558)
-- **圧縮トレースとBitZ再生成でLookupアドレスの保存先を共有する。** 同じアドレス列が、逆順の証明用には層の圧縮トレースに、BitZ再生成用には一時ファイルに保存される。すでに圧縮済みのアドレス列を一箇所で保持し、両方から参照すれば、二度目のパックと一時ファイルへの書き出しを省ける。圧縮記録の計測でSoftmaxとSiLUのアドレスは合わせて約0.77 GiBだった。この案でBitZ処理までRAMに保持するなら、読み書きと引き換えに後半のメモリが増えるためピークも測る。[トレースの圧縮](src/models.rs#L286) · [BitZ再生成用の記録](src/protocol/opening.rs#L283)
-- **Softmaxの範囲判定にFP121の定数が残っている。** 体はFP119に変更済みだが、`Soft::new` は範囲の上限をリテラルの `121` と比較している。使用する体の `MODULUS_BITS` を判定に使う候補。今回のQwen3-0.6Bベンチへの影響は見当たらない。変更時は境界を検証する。[Softmaxの範囲判定](src/layers/softmax.rs#L111) · [フィールドの定義](src/protocol/field.rs#L13)
+- **Softmax and QK evaluate the same tile at the same evaluation point.** Softmax limits the end evaluation point to tiles and evaluates addresses, table values, and range excesses. Immediately after, QK restricts the same points to tiles again and evaluates the score and rounding remainder. By sharing the tile evaluation points and the row/column weights and performing the sum of products for each array at once, the process of recreating the points and weights can be omitted. For a 512 x 512 tile, the row and column weights are 16 KiB. The order in which proof messages are sent can be maintained. Time not measured. [Softmax tile evaluation ](src/layers/softmax.rs#L407) · [QK tile evaluation ](src/layers/attention.rs#L558)
+- **Share Lookup address storage location with compressed trace and BitZ regeneration.** The same address sequence is saved in the layer's compressed trace for reverse order proofs and in the temporary file for BitZ regeneration. By keeping the already compressed address sequence in one place and referencing it from both sides, you can avoid having to pack it a second time and write it to a temporary file. The combined address of Softmax and SiLU was approximately 0.77 GiB when measured with compressed recording. If this plan were to hold it in RAM until BitZ processing, the memory in the latter half would increase in exchange for reading and writing, so the peak would also be measured. [Compress trace](src/models.rs#L286) · [Record for BitZ regeneration](src/protocol/opening.rs#L283)
+- **FP121 constant remains in Softmax range determination.** field has been changed to FP119, but `Soft::new` compares the upper bound of the range with the literal `121`. Candidate to use field `MODULUS_BITS` for judgment. I don't see any impact on the Qwen3-0.6B bench this time. Validate boundaries when making changes. [Softmax range determination](src/layers/softmax.rs#L111) · [Field definition](src/protocol/field.rs#L13)
 
-## 次の実装の設計
+## Designing the next implementation
 
-基準はQwen3-0.6Bの実重み、全28層、1,024トークン、最後の4位置のTop-8、512行・FP119、11スレッド。生成725.18秒、検証28.34秒、生成のピーク5.49 GiB、証明ファイル2.16 GiB、一時ファイル6.96 GiB。層間のSumcheck chain、量子化、BitZの既定値とグループ単位のファイル出力を前提にする。
+The standard is Qwen3-0.6B real model weights, 28 layers in total, 1,024 tokens, Top-8 in the last 4 positions, 512 rows/FP119, 11 threads. Generation 725.18 seconds, verification 28.34 seconds, peak generation 5.49 GiB, proof file 2.16 GiB, temporary file 6.96 GiB. Assumes default values for Sumcheck chain, quantization, and BitZ between layers, and file output in group units.
 
-### 同じ証明を少ない計算と読み書きで生成する
+### Generate the same proof with less computation, reading and writing
 
-1. **Softmaxの範囲判定。** `Soft::new` の固定値 `121` を使用する体の `MODULUS_BITS` に置き換える。判定式の境界の前後と、現行のモデル設定での受理を確認する。[softmax.rs](src/layers/softmax.rs#L111)
-2. **Atlas側では、ビット列を作るときに行方向の評価も計算する。** ファイル経路の2回目のパックに入る前に、現行の順序で評価要求に混合係数を割り当てる。範囲証明の値やLookupアドレスを一度デコードし、ビット列と行の部分和を同じ走査で作る。同じグループのLookupの区切りは、アドレスを読むところから共有する。パディングと全要素が同じ記録は連続区間として扱い、実データとの境界だけ個別処理する。パディングの値と整数記録の基準値は別々に扱う。範囲証明の圧縮記録はレコード単位で解放する。最初のコミットでは同じパッカーでビット列だけを作る。再コミットのルートが一致した後に、作成済みの部分和で行Sumcheckを進める。[ビット列の生成](src/protocol/opening.rs#L286) · [行Sumcheck](src/protocol/opening.rs#L727) · [ファイル経路](src/protocol/opening.rs#L897)
-3. **行Sumcheckの後では、同じスロット・同じ列評価点の係数を先に足す。** 要求ごとの混合係数と行評価の寄与をビット平面の係数に掛けて集約する。共通の列重みの展開は最後に一度だけ行い、単一列の処理と2の累乗で続く係数の倍加を使う。集約の前後でBitZへ渡す列係数を一致させる。Lookupの既存の重み付き選択表と合わせて使う。圧縮トレースとBitZの間でアドレスの保存先を共有する場合は、アドレスを保持する期間が延びるので、再パックと射影の融合とは効果を分けて扱う。[Lookupの射影](src/protocol/opening.rs#L626) · [終端係数](src/protocol/opening.rs#L773)
-4. **Attentionの作業配列と評価の共有。** QKの累積和を最終バッファへ直接コピーし、クエリの重みは行方向の列として持つ。SoftmaxとQKの終端では、同じタイルの制限点と行・列の重みを共有する。スコア、アドレス、表の値、超過分と丸めの余りの評価を、パディングを保ったまままとめる。出力射影ではヘッド別にトークン方向を畳んでから連結し、後続のヘッド評価に再利用する。VはKVヘッドごとにチャネル方向を一度畳んで全クエリヘッドで共有する。[attention.rs](src/layers/attention.rs#L380) · [softmax.rs](src/layers/softmax.rs#L407) · [linear.rs](src/layers/linear.rs#L194)
+1. **Softmax range determination.** Replace the fixed value `121` of `Soft::new` with `MODULUS_BITS` of the field to be used. Check the boundaries of the decision equation and its acceptance with the current model settings. [softmax.rs](src/layers/softmax.rs#L111)
+2. **Atlas side also calculates the evaluation of the row dimension when creating the bit string.** Assign mixing factors to evaluation requests in their current order before entering the second pack of file paths. Decode the range proof value or Lookup address once, and create partial sums of bit strings and rows in the same scan. Lookups in the same group share the same delimiter from the point where they read the address. Records with the same padding and all elements are treated as continuous sections, and only the boundaries with the actual data are processed individually. The padding value and the reference value for integer recording are treated separately. Compressed records in the range proof are released in record units. In the first commit, only the bit string is created using the same packer. After the root of the recommitment is matched, advance the row Sumcheck with the created partial sum. [Bit string generation](src/protocol/opening.rs#L286) · [Row Sumcheck](src/protocol/opening.rs#L727) · [File path](src/protocol/opening.rs#L897)
+3. After the **row Sumcheck, add the coefficients of the same slot and same column evaluation point first.** Aggregation is performed by multiplying the bit-plane coefficients by the per-request mixing coefficient and the contribution of the row evaluation. The expansion of the common column weights is done only once at the end, using single column processing and subsequent doubling of coefficients in powers of two. Match the column coefficients passed to BitZ before and after aggregation. Used in conjunction with Lookup's existing weighted selection table. If the address storage destination is shared between the compressed trace and BitZ, the period for which the address is retained will be extended, so the effects of repacking and projection fusion are treated separately. [Lookup projection](src/protocol/opening.rs#L626) · [Terminal coefficient](src/protocol/opening.rs#L773)
+4. **Attention work array and evaluation sharing.** Copy the QK sum of products directly to the final buffer, with the query weight as a row dimension column. Softmax and QK terminations share the same tile limit points and row/column weights. Summarizes the evaluation of scores, addresses, table values, excess and rounding remainders while preserving padding. In the output projection, the token direction is folded for each head, then concatenated, and reused for subsequent head evaluation. V folds the channel direction once for each KV head and shares it among all query heads. [attention.rs](src/layers/attention.rs#L380) · [softmax.rs](src/layers/softmax.rs#L407) · [linear.rs](src/layers/linear.rs#L194)
 
-### World BitZ内部の処理を減らす
+### Reduce internal processing of World BitZ
 
-- **GKRの生成では、呼び出し元が使わない最上段を作らない。** 積の木を、最上段の子がそろったところで止める。証明に使う途中の層は維持し、最上段の値を必要とする呼び出しには現行の計算を残す。512行・524,288列で、グループあたり524,288回の乗算と8 MiBの一時出力が減る。既存の `gkr` パッチだけでは呼び出し元の意図が分からないため、World BitZの `prover` 側にも生成専用の入口を使う変更が要る。前に見つけた生成側で使われない列のべき乗と `e0` の計算も、同じ変更範囲でまとめる。送信する折り畳み値と検証側の検査は維持する。[積の木](vendor/world-bitz/gkr/src/lib.rs#L875)
-- **GKR後のSumcheckでは、最初の列ラウンドまで元の重みを借りる。** 行を畳み切った後は全列に掛かる倍率が共通なので、元の列重みでラウンドの係数を集計し、共通倍率を係数に掛ける。チャレンジを得てから次のラウンドの重みを直接生成する。通常上限のグループでは、新しく作る最初の重み配列が8 MiBから4 MiBになる。既存の `post_gkr` パッチ内で完結する。[行の折り畳み](vendor/world-bitz/post_gkr/src/projected.rs#L61) · [列の重みの展開](vendor/world-bitz/post_gkr/src/bounded.rs#L129)
-- **同じ固定底のべき乗表を共有する。** 上の生成側変更と同時に、依存先のAPIで可能なら、同じ生成元と窓幅の表を本体と形状別パラメータから分ける。共有APIを追加する費用が見合わなければ、形状の一致するグループ間だけでセットアップを再利用する。検証側にも適用できる。表の再構築を省く効果なので、全グループにわたり保持する表の容量も含めて採否を決める。[生成側のセットアップ](src/protocol/opening.rs#L911) · [検証側のセットアップ](src/protocol/opening.rs#L999)
-- **GKRのビット転置は、時間とピークを比較して決める。** 現行は通常上限のグループあたり32 MiBの転置コピーを持ち、GKRの参照を連続化している。パック時に原本と転置形式を直接書く案は、転置のための全体走査が省ける一方、コピーの容量が残り、早く確保する分だけ再コミットと重なる。必要なタイルだけを転置する案は容量を減らせるが、GKRのラウンド間で同じタイルを再生成する費用がある。GKR全体の時間とピークで比較し、併せて下位の積の再計算を減らすために確保できる余裕を見る。[GKRの転置](vendor/world-bitz/gkr/src/lib.rs#L284) · [下位の積の再計算](vendor/world-bitz/gkr/src/bounded.rs#L186)
+- **GKR generation does not create a top layer that is not used by the caller.** Stop the pile of wood when all the children on the top row are finished. The intermediate layer used for proof is maintained, and the current calculation is left in the call that requires the top layer value. 512 rows and 524,288 columns, resulting in 524,288 multiplications and 8 MiB less temporary output per group. Since the existing `gkr` patch alone does not know the caller's intention, World BitZ's `prover` side also needs to be changed to use a generation-only entrance. The exponentiation of the column not used on the generation side found earlier and the calculation of `e0` are also combined in the same change range. The folding value to be sent and the validation checks are maintained. [Tree of stacks](vendor/world-bitz/gkr/src/lib.rs#L875)
+- **Sumcheck after GKR borrows the original weights until the first column round.** After collapsing the rows, the multiplier applied to all columns is the same, so aggregate the round coefficients using the original column weights and multiply the coefficients by the common multiplier. Generate the weights for the next round directly after getting the challenge. Typically, in an upper bound group, the first new weight array created will be 8 MiB to 4 MiB. Contains within the existing `post_gkr` patch. [Row folding](vendor/world-bitz/post_gkr/src/projected.rs#L61) · [Column weight expansion](vendor/world-bitz/post_gkr/src/bounded.rs#L129)
+- **Sharing the same fixed base power table.** In addition to the above generation change and concurrent, if the dependent API allows it, separate the same generation and window width tables from the main implementation and shape-specific parameters. If the cost of adding a shared API is not worth it, reuse setups only between groups with matching shapes. It can also be applied to the verification side. Since the effect is to omit table reconstruction, the adoption or rejection of this method is determined by taking into account the capacity of the table to be maintained across all groups. [Generation side setup](src/protocol/opening.rs#L911) · [Verification side setup](src/protocol/opening.rs#L999)
+- **GKR bit transposition is determined by comparing time and peak.** Currently, we typically have 32 MiB transposed copies per group in the upper bound to serialize GKR references. The idea of directly writing the original and transposed format at the time of packing eliminates the need to scan the entire file for transposing, but it leaves space for the copy, which overlaps with the recommitment as it is secured quickly. The idea of transposing only the necessary tiles reduces capacity, but there is the cost of regenerating the same tiles between rounds of GKR. Compare the overall GKR time and peak, and also see the margin that can be secured to reduce recalculation of lower products. [Transpose GKR](vendor/world-bitz/gkr/src/lib.rs#L284) · [Recalculate lower product](vendor/world-bitz/gkr/src/bounded.rs#L186)
 
-### 評価点を共有できる形にSumcheckを変える
+###  Change Sumcheck to a form that can share evaluation points
 
-5. **GQAでVの集約をトークン方向に限定する。** 上の共有済みVを用いる。チャネル点が一致する要求のトークン座標だけを集約し、その終端に同じチャネル点を連結してV射影へ渡す。1,024トークンでは224箇所の集約が17ラウンドから10ラウンドになる。固定したチャネルでの評価と終端のV評価の一致を検証する。[attention.rs](src/layers/attention.rs#L554)
-6. **SiLUと要素積を融合し、MLPの入力評価を共有する。** 丸めを戻した積の式にSiLUの式を代入する。符号、範囲、Lookupと端数の検証を含め、融合後の次数に合わせてSumcheckとPoWを設定する。同じラウンド終端でgateとupの評価要求を取り出し、同じトークン評価点を両射影に渡す。両射影でMLP入力のトークン方向の評価を共有し、入力の集約をチャネル方向の10ラウンドにする。融合によって増える1ラウンドの費用と、消える中間配列・Sumcheckの費用を合わせて比較する。[mlp.rs](src/layers/mlp.rs#L337) · [linear.rs](src/layers/linear.rs#L242)
+5. **GQA limits V aggregation to token direction.** Use the shared V above. Only the token coordinates of requests with matching channel points are aggregated, and the same channel points are connected to the end of the aggregation and passed to V projection. With 1,024 tokens, 224 aggregations will take 10 rounds instead of 17. Verify the agreement between the fixed channel evaluation and the terminal V evaluation. [attention.rs](src/layers/attention.rs#L554)
+6. **Fuse SiLU and element product and share MLP input evaluation.** Substitute the SiLU formula into the unrounded product formula. Configure Sumcheck and PoW according to the degree after fusion, including sign, range, Lookup, and fraction verification. At the end of the same round, take out the gate and up evaluation requests and pass the same token evaluation point to both projections. Both projections share the evaluation in the token direction of the MLP input, and the input aggregation is made into 10 rounds in the channel direction. Compare the cost of one round that increases due to fusion and the cost of intermediate sequences and Sumcheck that disappear. [mlp.rs](src/layers/mlp.rs#L337) · [linear.rs](src/layers/linear.rs#L242)
 
-### 今回の実装とは別に判断する候補
+### Candidates to be judged separately from this implementation
 
-- **分割Lookupの部分和を組ごとのヒストグラムから求める。** 全層の計測で部分和の費用と組ごとの保持量を見て判断する。先頭2層の別条件では部分和は0.26秒だった。[lookup.rs](src/protocol/lookup.rs#L254)
-- **範囲証明やパディング自体を縮める。** 実入力のトレースを現行の配置に通し、グループ数とパディング後のビット量が減る箇所を選ぶ。整数としての上限や範囲証明の条件が変わる箇所は別にレビューする。
+- **Calculate the partial sum of the split Lookup from the histogram for each set.** Make a judgment by looking at the cost of partial sum and the amount retained for each set when measuring all layers. Under different conditions for the first two layers, the partial sum was 0.26 seconds. [lookup.rs](src/protocol/lookup.rs#L254)
+- **Shrink the range proof and padding itself.** Pass the trace of the actual input through the current arrangement and choose the points where the number of groups and the amount of bits after padding are reduced. Parts where the upper bound as an integer and the range proof conditions change will be reviewed separately.
 
-### 検証と計測
+### Verification and measurement
 
-同じ証明を生成する変更では、固定入力でビット列、コミットメントルート、Sumcheckのラウンド多項式と終端の値を現行経路と照合する。評価点を変えるGQAとMLPは、固定小数点の出力・Top-8と検証結果を比較し、各中間値を次の式へ正しく結びつけていることを確認する。パディング、複数のKVヘッド、ゲートあり・なしの経路を含める。
+In the modification that generates the same proof, the bit string, commitment root, Sumcheck round polynomial, and terminal value are checked against the current route using fixed inputs. GQA and MLP, which change the evaluation point, compare the fixed-point output/Top-8 with the verification results to confirm that each intermediate value is correctly connected to the next expression. Includes padding, multiple KV heads, and gated and ungated routes.
 
-BitZの変更は、固定した評価要求で混合係数、コミットメントルート、行Sumcheckの各ラウンドと最終列係数を照合する。GKRと後続のSumcheckでは送信値と最終評価要求も照合する。BitZ側の大きさに依存する処理は、通常上限のグループと端数のグループで比較する。
+BitZ changes match the final column coefficients with each round of mixing coefficients, commitment root, and row Sumcheck with a fixed evaluation request. GKR and the subsequent Sumcheck also check the transmitted value and the final evaluation request. Processing that depends on the size of the BitZ side usually compares the upper bound group and the fractional group.
 
-全体はQwen3-0.6Bの全28層・1,024トークン・Top-8込みで、変更前と一括変更後を同じ条件で計測する。再パックと射影を一緒に行う区間は合算して比較し、再コミット、行Sumcheck、終端係数、GKR、GKR後のSumcheck、PCSを個別に記録する。Attention、MLP、Lookup、検証、CPU使用率、ピークメモリ、証明と一時ファイルの容量、グループ数も記録する。10 GiB以内を基準とし、直近の変更を含む比較元を取り直す。725.18秒は過去の実測値として参照する。
+The total includes all 28 layers of Qwen3-0.6B, 1,024 tokens, and Top-8, and is measured under the same conditions before and after the change. The sections where repacking and projection are performed together are summed and compared, and the recommitment, row Sumcheck, terminal coefficient, GKR, Sumcheck after GKR, and PCS are recorded separately. Attention, MLP, Lookup, verification, CPU usage, peak memory, proof and temporary file capacity, and number of groups are also recorded. Reconsider the comparison source, including the most recent changes, based on a value within 10 GiB. 725.18 seconds is referred to as a past actual measurement value.
 
-### 再パックと行方向の評価を統合した後の比較
+### Comparison after integrating repack and row dimension evaluation
 
-Qwen3-0.6Bの実重み、先頭2層、512トークン、最後の4位置のTop-8を file-backed 経路で比較した。Top-Kの区画は2位置・語彙16,384。小数部14ビット、512行・FP119、Rayon 11スレッド。各版を同じMacの最適化付きCargoテストプロファイルで1回ずつ実行した。生成・検証時間から重みの読み込みとモデル構築を除き、ピークは読み込みと検証を含むプロセス全体を `/usr/bin/time -l` で測った。入力トークンファイルのSHA-256は `697bd13d1dbca07839d2b440e71027398720d5b37a55bb26553c576919ffc207`。
+The actual weights of Qwen3-0.6B, the first 2 layers, 512 tokens, and the last 4 positions of Top-8 were compared using the file-backed route. The Top-K section has 2 positions and a vocabulary of 16,384. 14-bit fractional part, 512 rows, FP119, Rayon 11 threads. Each version was run once on the same Mac using the optimized Cargo test profile. Excluding weight loading and model building from the generation/verification time, the peak was measured by `/usr/bin/time -l` for the entire process including loading and validation. The SHA-256 of the input token file is `697bd13d1dbca07839d2b440e71027398720d5b37a55bb26553c576919ffc207`.
 
-| 計測区間 | 前回の全層計測時点 `d60fabad5` | 直前 `a737518ba` | 今回 `cffded2db` |
+| Measurement section | Previous all layer measurement point `d60fabad5` | Previous `a737518ba` | This time `cffded2db` |
 |---|---:|---:|---:|
-| 証明生成 | 25.91秒 | 24.38秒 | 23.23秒 |
-| 最初と2回目のパック・コミット・Atlas側の評価集約 | 6.03秒 | 5.40秒 | 3.78秒 |
-| World BitZのopening全体 | 6.28秒 | 6.01秒 | 5.90秒 |
-| うちGKR本体 | 4.75秒 | 4.60秒 | 4.54秒 |
-| うちGKR後のSumcheck | 0.187秒 | 0.190秒 | 0.182秒 |
-| 検証 | 3.31秒 | 3.22秒 | 3.24秒 |
-| ピークメモリ（peak memory footprint） | 2.97 GiB | 2.91 GiB | 3.01 GiB |
-| 証明ファイル | 70,560,766 B | 70,551,621 B | 70,551,621 B |
+| proof generation | 25.91 seconds | 24.38 seconds | 23.23 seconds |
+| First and second pack commit and evaluation aggregation on Atlas side | 6.03 seconds | 5.40 seconds | 3.78 seconds |
+| World BitZ entire opening | 6.28 seconds | 6.01 seconds | 5.90 seconds |
+| GKR main implementation | 4.75 seconds | 4.60 seconds | 4.54 seconds |
+| Sumcheck after GKR | 0.187 seconds | 0.190 seconds | 0.182 seconds |
+| Verification | 3.31 seconds | 3.22 seconds | 3.24 seconds |
+| peak memory footprint | 2.97 GiB | 2.91 GiB | 3.01 GiB |
+| proof file | 70,560,766 B | 70,551,621 B | 70,551,621 B |
 
-前回の全層計測時点から直前までの変更で生成は5.9%短縮し、今回の変更でさらに4.7%短縮した。通算10.3%。今回最も縮んだのはAtlas側のパック・コミット・評価集約の合計で、5.40秒から3.78秒。新しい内訳は初回パック1.259秒、2回のコミット合計0.286秒、再パックと行の射影2.173秒、行Sumcheck 0.037秒、終端の列係数0.024秒。World BitZ内部の差は約0.12秒で、単発のため個別の変更に帰属させない。プロセス全体のピーク低下はこの比較では見られなかった。
+The change from the previous all-layer measurement point to the last time reduced the generation time by 5.9%, and this change shortened it by an additional 4.7%. Total 10.3%. This time, the biggest reduction was in the total of packs, commits, and evaluation aggregations on the Atlas side, from 5.40 seconds to 3.78 seconds. The new breakdown is: initial pack 1.259 seconds, two commits total 0.286 seconds, repack and row projection 2.173 seconds, row Sumcheck 0.037 seconds, and final column factor 0.024 seconds. The difference inside World BitZ is about 0.12 seconds, and since it is a single shot, it cannot be attributed to individual changes. No peak reduction throughout the process was seen in this comparison.
 
-3版とも検証に成功し、Top-8の候補IDとlogitは一致した。今回と直前の証明はサイズと64ビットのファイル指紋（`67946d22f2c773d5`）が一致した。GKRの転置は現行の方式を使用した。全28層・1,024トークンでの再計測値はまだない。区間を再計測する場合は、`Atlas BitZ initial pack`、`Atlas BitZ PCS commitment`、`Atlas BitZ repack and projection`、`Atlas BitZ row Sumcheck`、`Atlas BitZ terminal columns` とWorld BitZのトレースを採る。
+Verification of all three versions was successful, and the Top-8 candidate ID and logit matched. This time and the previous proof match in size and 64-bit file fingerprint (`67946d22f2c773d5`). The current method was used for GKR transposition. Total 28 layers, There is no re-measurement value for 1,024 tokens yet. If you want to re-measure the section, take the traces of `Atlas BitZ initial pack`, `Atlas BitZ PCS commitment`, `Atlas BitZ repack and projection`, `Atlas BitZ row Sumcheck`, `Atlas BitZ terminal columns` and World BitZ.
 
-今回の計測では、再パックと射影は2.173秒で、行Sumcheckと終端の列係数は合計0.061秒だった。Atlas側の短縮の余地は、行Sumcheckのラウンドより、その入力を作るデコードと配列更新に多く残る。ただし2.173秒には一時ファイルからの読み出しも含む。
+In this measurement, the repack and projection time was 2.173 seconds, and the row Sumcheck and terminal column coefficients were a total of 0.061 seconds. There is more room for shortening on the Atlas side in the decoding and array updates that create that input than in the row Sumcheck rounds. However, 2.173 seconds also includes reading from temporary file.
 
-- **一定値の列は、行への加算もまとめられる。** 現在はパディングなど値が一定の列で、重みを掛けるのは1回だが、同じ項を最大512行の出力に列ごとに加えている。全512行に寄与する列は、出力の評価点ごとに共通項を1個持ってスカラーで集計し、行Sumcheckの入力を作るときにまとめて足せる。最終列など一部の行だけに寄与する場合は、通常の部分加算を使う。効果は未計測。[一定値の列の射影](src/protocol/opening.rs#L665)
-- **Lookupのアドレスは一度デコードするようになったが、各区切りの取り出しは用途ごとに残る。** 同じ512行のバッファから、射影とone-hotのパックがそれぞれシフトとマスクで同じ区切りを取り出している。区切りを取り出した場所でビット語と評価出力を両方更新できる。評価対象の要求が複数ある場合も、区切りはセルごとに一度でよい。出力を同時に更新するとキャッシュの使い方も変わるため、実時間は比較する。[ビット語の組み立て](src/protocol/opening.rs#L365) · [Lookupの射影](src/protocol/opening.rs#L682)
+- **Columns with constant values are also grouped together when added to rows.** Currently, the weight is multiplied once for columns with constant values such as padding, but the same term is added to the output of up to 512 rows for each column. Columns that contribute to all 512 rows can be aggregated using scalars with one common term for each output evaluation point, and added together when creating the input for the row Sumcheck. If you only want to contribute to some rows, such as the last column, use normal partial addition. Effect not measured. [Projection of constant value column](src/protocol/opening.rs#L665)
+- **Lookup addresses are now decoded once, but extraction of each delimiter remains for each purpose.** From the same 512-line buffer, projection and one-hot packs use the same shift and mask to extract the same delimiters. Both the bitword and evaluation output can be updated at the location where the delimiter is extracted. Even if there are multiple requests to be evaluated, only one separation is required for each cell. If you update the output concurrently, the cache usage will also change, so compare the actual times. [Bit word assembly](src/protocol/opening.rs#L365) · [Lookup projection](src/protocol/opening.rs#L682)
 
-#### 今回の変更の効果
+#### Effect of this change
 
-直前版からの差は、証明生成が1.151秒短縮、Atlas側のパック・コミット・集約が1.623秒短縮、World BitZのopeningが0.119秒短縮。残りの区間は差し引き0.591秒長かった。残りにはモデル側の処理、証明の書き出しとトレース対象外の処理が含まれるため、何が増えたかは区間の合計だけでは特定できない。
+The difference from the previous version is that proof generation is 1.151 seconds shorter, Atlas side pack/commit/aggregation is 1.623 seconds shorter, and World BitZ opening is 0.119 seconds shorter. The remaining section was 0.591 seconds longer. The rest includes processing on the model side, writing proofs, and processing outside of the trace target, so it is not possible to determine what has increased just by looking at the total of the intervals.
 
-Atlas側では、再パックとそのコミットに評価集約を足した直前版の合計だけで3.630秒かかっていた。今回は再パックと射影が2.173秒、行Sumcheckと終端係数が0.061秒、初回と再コミットの合計が0.286秒だった。従って今回の再パック・再コミット・集約は、初回コミットの時間を除けば最大でも2.520秒。初回パック側にも変更が入っており、再パックの統合だけの効果は分離していない。
+On the Atlas side, the previous version alone, including the repack, commit, and evaluation aggregation, took 3.630 seconds. This time, the repack and projection took 2.173 seconds, the row Sumcheck and terminal coefficient took 0.061 seconds, and the total time for the first time and recommitment was 0.286 seconds. Therefore, the current repack/recommitment/aggregation takes at most 2.520 seconds, excluding the initial commit time. Changes have also been made to the first pack side, and the effects of repack integration are not separated.
 
-今回のWorld BitZ内部の変更は、計算や配列がなくなることをコード上で数えられる一方、データではopening全体が約2%短縮した程度だった。GKR後のSumcheckは直前版でも生成時間の1%未満。ここを軽くしても全体への寄与は小さい。ピークの0.09 GiB増はプロセス全体で測った一回ずつの差で、この変更がピークを増やしたか、どの区間でピークが出たかは分からない。今回の比較から言える効果は主にAtlas側の時間短縮。
+This internal change in World BitZ can be counted as eliminating calculations and arrays in the code, but in terms of data, the overall opening time was only shortened by about 2%. Sumcheck after GKR takes less than 1% of the generation time even in the previous version. Even if this is made lighter, the contribution to the whole will be small. The 0.09 GiB increase in peak is a one-time difference measured throughout the process, so it is unclear whether this change increased the peak or in which section the peak appeared. The main effect that can be seen from this comparison is time reduction on the Atlas side.
 
-### 再パックと行方向の評価を統合した後の全28層の計測
+### Measurement of all 28 layers after integrating repacking and row dimension evaluation
 
-Qwen3-0.6Bの実重み、入力Aの1,024トークン、全28層と最後の4位置のTop-8を比較した。小数部14ビット、BitZは512行・FP119、Macの全11コアに合わせて `RAYON_NUM_THREADS=11`。Top-Kは4位置・語彙16,384ずつ。既存の `d60fabad5` の全層計測値と、同じ入力・設定で `26d41e61c` のソースを使った一時計測ビルドを比較した。生成と別プロセスでの検証は各1回。時間はモデルの読み込みと構築を除く。
+We compared the actual model weights of Qwen3-0.6B, 1,024 tokens of input A, a total of 28 layers, and the last 4 positions of Top-8. Fractional part 14 bits, BitZ is 512 rows, FP119, matching all 11 cores of Mac `RAYON_NUM_THREADS=11`. Top-K has 4 positions and 16,384 vocabulary words. We compared all layer measurement values of the existing `d60fabad5` with a temporary measurement build using the source of `26d41e61c` with the same inputs and settings. Generation and verification in separate processes are done once each. Time excludes model loading and building.
 
-| 区間・データ量 | 前回 | 今回 |
+| Section/data amount | Last time | This time |
 |---|---:|---:|
-| 順伝播と圧縮記録 | 47.95秒 | 55.14秒 |
-| Top-Kの候補選択と評価の帰着 | 2.33秒 | 2.35秒 |
-| 最初のパックとコミット | 59.17秒 | 53.62秒 |
-| モデルの逆順の証明 | 176.73秒 | 171.65秒 |
-| Lookup | 65.65秒 | 62.83秒 |
-| 再パック・再コミット・Atlas側の評価集約と準備 | 143.40秒 | 105.61秒 |
-| World BitZのopening | 217.26秒 | 204.53秒 |
-| うち積の木の構築とGKRによる帰着 | 183.46秒 | 172.55秒 |
-| 生成済みBitZ証明の書き出し | 4.55秒 | 4.13秒 |
-| その他 | 8.16秒 | 8.45秒 |
-| **証明生成の合計** | **725.18秒** | **668.30秒** |
-| 検証 | 28.34秒 | 33.82秒 |
-| 生成プロセスの最大RSS | 5.10 GiB | 5.29 GiB |
-| 生成プロセスのピーク物理メモリ | 5.49 GiB | 5.71 GiB |
-| BitZ用の一時ファイル | 7,477,121,272 B | 6,095,282,552 B |
-| 証明ファイル | 2,321,274,580 B | 2,321,138,518 B |
-| BitZグループ数 | 264 | 264 |
+| forward pass and compressed recording | 47.95 seconds | 55.14 seconds |
+| Top-K candidate selection and evaluation reduction | 2.33 seconds | 2.35 seconds |
+| First pack and commit | 59.17 seconds | 53.62 seconds |
+| Model reverse order proof | 176.73 seconds | 171.65 seconds |
+| Lookup | 65.65 seconds | 62.83 seconds |
+| Repack/recommitment/evaluation aggregation and preparation on Atlas side | 143.40 seconds | 105.61 seconds |
+| World BitZ opening | 217.26 seconds | 204.53 seconds |
+| Constructing a tree of summation and reduction by GKR | 183.46 seconds | 172.55 seconds |
+| Export generated BitZ proof | 4.55 seconds | 4.13 seconds |
+| Others | 8.16 seconds | 8.45 seconds |
+| **Total proof generation** | **725.18 seconds** | **668.30 seconds** |
+| Verification | 28.34 seconds | 33.82 seconds |
+| Maximum RSS for generation process | 5.10 GiB | 5.29 GiB |
+| Peak physical memory for generation process | 5.49 GiB | 5.71 GiB |
+| Temporary file for BitZ | 7,477,121,272 B | 6,095,282,552 B |
+| proof file | 2,321,274,580 B | 2,321,138,518 B |
+| Number of BitZ groups | 264 | 264 |
 
-- **証明生成は56.88秒短縮した（7.84%）。** 再パック・再コミット・集約の区間が37.79秒縮んだ。この区間は各グループの開始から書き出しまでの時間から、World BitZ本体と書き出しを引いて比較した。今回明示的に計測した内訳は、再パックと射影76.52秒、再コミット4.68秒、行Sumcheck 1.05秒、終端の列係数0.80秒、区間内のその他22.57秒。初回コミット側も5.55秒短縮した。複数の変更を含むため、個々の変更への帰属はできない。
-- **一時ファイルが1.29 GiB減った。** BitZ用の一時ファイルと生成した証明の容量を足すと9.13 GiBから7.84 GiB。グループ数は同じで、証明のサイズ差は約133 KiB。今回の速度改善は、主に同じ量のビットを作る際の読み書きと計算が減ったもの。
-- **ピークは逆順の証明に入った直後に出た。** 2秒間隔のサンプリングで、その区間の瞬間値は最大5.57 GiBで、同じ区間で累積ピークが5.71 GiBに達した。BitZの後半処理中に採れた物理メモリの最大瞬間値は3.75 GiBだった。BitZ本体の作業領域を減らすだけでは、この実行のピークは下がりにくい。
-- **11スレッドでも段階によって利用率が違う。** 2秒間隔のプロセスCPU使用率の中央値は、100%を1コア分とすると、初回パック・コミットで1.68、逆順の証明で5.08、Lookupで8.92、BitZ後半で6.60。プロセス全体は総CPU時間を実時間で割ると5.24コア分。
-- **別プロセスで検証に成功した。** Top-8の候補IDとlogitは前回と一致した。検証時間は5.48秒延びた。今回の計測だけでは原因を特定できていない。検証のピーク物理メモリは2.92 GiB。生成・検証とも `/usr/bin/time -l` のスワップ件数は0。
+- **Proof generation was reduced by 56.88 seconds (7.84%).** Repack/recommitment/aggregation interval reduced by 37.79 seconds. This interval was compared by subtracting the World BitZ main implementation and the start of writing from the time from the start of each group to the start of writing. The details explicitly measured this time are: repack and projection 76.52 seconds, recommitment 4.68 seconds, row Sumcheck 1.05 seconds, column coefficient at the end 0.80 seconds, and other times within the interval 22.57 seconds. The first commit side was also reduced by 5.55 seconds. Since it includes multiple changes, it is not possible to attribute it to individual changes.
+- **Temporary file decreased by 1.29 GiB.** The capacity of the temporary file for BitZ and the generated proof is 9.13 GiB to 7.84 GiB. The number of groups is the same, and the difference in proof size is about 133 KiB. This speed improvement is mainly due to the reduction in reading, writing, and computation when creating the same amount of bits.
+- **The peak occurred immediately after entering the proof of reverse order.** With sampling at 2-second intervals, the maximum instantaneous value in that section was 5.57 GiB, and the cumulative peak reached 5.71 GiB in the same section. The maximum instantaneous value of physical memory taken during the second half of BitZ processing was 3.75 GiB. Simply reducing the work area of the BitZ main implementation is unlikely to reduce this execution peak.
+- **Even with 11 threads, the usage rate varies depending on the stage.** The median process CPU usage in 2-second intervals is 1.68 for the first pack commit, 5.08 for reverse order proof, 8.92 for Lookup, and 6.60 for the second half of BitZ, assuming 100% for one core. The entire process takes 5.24 cores of total CPU time divided by real time.
+- **Verification was successful in a separate process.** Top-8 candidate ID and logit were the same as last time. Verification time increased by 5.48 seconds. The cause could not be identified based on this measurement alone. The peak physical memory for verification is 2.92 GiB. The number of swaps for `/usr/bin/time -l` is 0 for both generation and verification.
 
-#### 同じ順伝播から求めたBitZの配置
+#### BitZ placement obtained from the same forward pass
 
-全28層とTop-8の順伝播で得られた実際の証明幅を使い、現行の `Layout::finish` で各候補のグループを再計算した。証明生成は行っていない。MLPの幅3,072を現在の4,096列から2,048列と1,024列に分けると仮定し、元の証明幅はそのまま二つの領域に適用した。
+Using the actual proof width obtained from all 28 layers and Top-8 forward pass, we recalculated each candidate group with the current `Layout::finish`. No proof generation was performed. Assuming that the MLP width of 3,072 is divided from the current 4,096 columns into 2,048 columns and 1,024 columns, the original proof width is applied to the two areas as is.
 
-| 配置 | グループ数 | BitZの入力容量 |
+| Arrangement | Number of groups | BitZ input capacity |
 |---|---:|---:|
-| 現行 | 264 | 8,448 MiB |
-| 参考として可変幅をすべて宣言上限に戻す | 356 | 11,392 MiB |
-| MLPの範囲証明のパディングを外す | 253 | 8,066 MiB |
-| MLPのSiLU Lookupのパディングを外す | 259 | 8,288 MiB |
-| MLPの範囲証明とSiLU Lookupの両方 | 247 | 7,904 MiB |
+| Current | 264 | 8,448 MiB |
+| For reference, declare all variable widths back to upper bound | 356 | 11,392 MiB |
+| Remove padding from MLP range proof | 253 | 8,066 MiB |
+| Remove padding from MLP's SiLU Lookup | 259 | 8,288 MiB |
+| MLP range both proof and SiLU Lookup | 247 | 7,904 MiB |
 
-現行のスロットの合計容量は8,440.89 MiBで、グループに詰めた後に増えた容量は約7.11 MiB。現行の詰め方を調整するだけで省けるビットは少ない。可変幅ですでに92グループ相当を省いている。次の候補であるMLPのパディング除去は、現行の幅を維持したまま17グループと544 MiBを省く試算。現行の1グループあたりのBitZ関連時間を単純に掛けると約24秒分に相当する。追加の評価要求、順伝播や集約への影響、実際の時間とRAMは含まない。
+The total capacity of the current slots is 8,440.89 MiB, and the increased capacity after packing into groups is about 7.11 MiB. There are only a few bits that can be omitted simply by adjusting the current packing method. The variable width has already omitted the equivalent of 92 groups. The next candidate, MLP padding removal, is estimated to omit 17 groups and 544 MiB while maintaining the current width. Simply multiplying the current BitZ-related time per group corresponds to about 24 seconds. Does not include additional evaluation requests, impact on forward passes or aggregations, or actual time and RAM.
 
-分割後の証明では、元の評価点に対する各区画の寄与と公開パディングの寄与を再構成する。範囲証明の符号付きエンコードではパディングにオフセットが入る。Lookupのアドレス0に対応するone-hotでは特定の平面の値が1になる。両方とも、除いた範囲をビット列上のゼロとみなすことはできない。この試算は配置の候補を比較したもので、証明の変更は含まない。 [範囲のエンコード](src/protocol/opening.rs#L265) · [MLPのアドレスの作り方](src/layers/mlp.rs#L100)
+In the proof after partitioning, the contribution of each partition and the contribution of public padding to the original evaluation point are reconstructed. Signed encoding with range proof has an offset in the padding. In one-hot corresponding to Lookup address 0, the value of a specific plane becomes 1. In both cases, the excluded range cannot be considered as zero in the bit string. This estimate is a comparison of placement candidates and does not include changes in proof. [Range encoding](src/protocol/opening.rs#L265) · [How to create MLP address](src/layers/mlp.rs#L100)
 
-### 実装中に見つかった追加の削減候補
+### Additional reduction candidates found during implementation
 
-- **範囲証明の係数を列単位で先に掛ける。** `54d8c98f7` の直接評価は、元の整数にビット係数の共通倍率を掛け、その結果に列の重みを掛けている。両者は同じ列の512行で共通なので、先に掛け合わせれば、2の累乗の係数を使う範囲証明の非ゼロセルでは、乗算を2回から1回にできる。任意の係数を使う経路は元の式で扱う。実時間への効果は未計測。[整数の評価](src/protocol/opening.rs#L523) · [列とセルの処理](src/protocol/opening.rs#L564)
-- **Top-Kの特定セルへの要求で、列の評価重みを全展開しない。** Top-Kの片側範囲証明は、候補の上位ビットを座標がすべて0または1の評価点で検査する。この場合、列方向の重みの非ゼロ項は1個。現行の集約は列全体の重みを作り、直接評価でも重みがゼロの列を走査する。列番号を保持して、その列だけを射影に足し、終端の列方向の係数もその位置だけに書ける。同じスロットに通常の評価要求がある場合は、そちらの走査は残る。対象件数と実時間への効果は未計測。[Top-Kの特定セルへの要求](src/protocol/output.rs#L267) · [BitZの集約](src/protocol/opening.rs#L689)
+- **Pre-multiply by the coefficient of range proof column by column.** Direct evaluation of `54d8c98f7` multiplies the original integer by the common multiplier of the bit coefficients, and then multiplies the result by the column weight. Since both have the same column and 512 rows in common, by multiplying them first, in the non-zero cells in the range proof that use coefficients that are powers of 2, the multiplication can be reduced from 2 times to 1 time. Paths using arbitrary coefficients are handled using the original formula. The effect on real time has not been measured. [Integer evaluation](src/protocol/opening.rs#L523) · [Column and cell processing](src/protocol/opening.rs#L564)
+- **Do not fully expand the evaluation weight of the column when requesting a specific cell of Top-K.** Top-K one-sided range proof tests the high-order bits of a candidate at evaluation points whose coordinates are all 0 or 1. In this case, there is one non-zero term in the weight of column dimension. Current aggregation creates a weight for the entire column, and even direct evaluation scans columns with zero weight. You can retain the column number, add only that column to projection, and write the coefficient of the final column dimension only at that position. If there is a normal evaluation request in the same slot, that scan will remain. The effect on the number of cases and real time has not been measured. [Request to specific cell of Top-K](src/protocol/output.rs#L267) · [Aggregation of BitZ](src/protocol/opening.rs#L689)
 
-上の2件を実装した。範囲証明は列の重みと共通倍率を先に掛ける。0/1の列評価点は列番号と重み1を持ち、射影と終端の列係数に使う。メモリ経路とファイル経路はコンパクトな入力記録とパッカーを共有する。メモリ経路はコンパクトな入力をRAMに保持する。全モデルでの速度とピークメモリは未計測。
+Implemented the above two items. Range proof is first multiplied by column weight and common multiplier. The 0/1 column evaluation point has a column number and weight 1, and is used for projection and the terminal column coefficient. The memory path and file path share a compact input record and packer. The memory path holds compact inputs in RAM. Speed and peak memory for all models have not been measured.
 
-#### 共通化後に見えた点
+#### Findings after consolidating shared code
 
-- **範囲証明では、終端の列係数にも2の累乗が残る。** 行方向の射影は整数を直接使うようにしたが、Sumcheck後にBitZへ渡す列係数は、現在もビット平面ごとに評価点の重みを掛け直す。係数が2の累乗で続く16ビットの区間なら、列の重みとの積を最初に1回求め、残り15回は倍加で作れる。検証側も同じ計算をする。列係数を書き出す量は同じで、倍加による短縮は未計測。[終端の列係数](src/protocol/opening.rs#L722)
-- **Lookupでは、列の重みを先に8個または16個の選択係数へ掛けられる。** 現行の射影は、アドレスから選択係数を引き、セルごとに同じ列の重みを掛ける。通常の3～4ビットの区切りなら、列ごとに重み付きの係数表を作り、セルでは表を引いて加算する。512行すべてを処理する場合、この箇所の乗算は要求ごと・列ごとに512回から8回または16回になる。短い列では表を作る費用も比較する。[Lookupの射影](src/protocol/opening.rs#L623)
-- **メモリ経路では圧縮入力とパック済みデータを同時に保持する。** 共通化により、メモリ経路はコミット済みのグループごとに両方を保存し、該当グループの評価を終えると圧縮入力を解放する。ファイル経路は圧縮入力とパック済みデータをopening中のグループだけで重ねる。大きな入力でのメモリ経路のピークへの影響は未計測。[コミット状態の保持と解放](src/protocol/opening.rs#L830)
+- **In the range proof, the final column coefficient also remains a power of 2.** The row dimension projection now uses an integer directly, but the column coefficients passed to BitZ after Sumcheck still remultiply the weight of the evaluation point for each bit plane. If the coefficient is a 16-bit interval that is a power of 2, the first product is multiplied by the column weight once, and the remaining 15 times are multiplied by doubling. The verification side also performs the same calculation. The amount of column coefficients written is the same, and the reduction due to doubling has not been measured. [Terminal column coefficient](src/protocol/opening.rs#L722)
+- **In Lookup, column weights can be multiplied by 8 or 16 selection factors first.** Current projection subtracts the selection factor from the address and multiplies it by the same column weight for each cell. For regular 3- to 4-bit divisions, create a weighted coefficient table for each column, subtract the table for cells, and add them. If all 512 rows are processed, the multiplication here goes from 512 times per request and per column to 8 or 16 times. In short columns, we also compare the cost of creating the table. [Lookup projection ](src/protocol/opening.rs#L623)
+- **The memory path holds compressed input and packed data concurrently.** Due to commonality, both memory paths are saved for each committed group, and the compressed input is released when the evaluation of the corresponding group is completed. The file path overlaps compressed input and packed data only in the opening group. The impact on the peak memory path for large inputs has not been measured. [Keeping and releasing commit state](src/protocol/opening.rs#L830)
 
-係数の再利用2件を実装した。Lookupは列ごとに選択係数へ先に重みを掛け、セルでは表を引いて加算する。終端の列係数は倍加で続く平面をまとめ、256列ずつ作業領域を使う。通常の列重みと単一列の両方で、従来の平面ごとの乗算と同じ係数になることをテストした。全モデルでの時間は未計測。
+Two cases of coefficient reuse were implemented. Lookup first multiplies the selection coefficients by weight for each column, then subtracts and adds the table in cells. The final column coefficient is doubled to combine the following planes, using a work area of 256 columns each. We tested that both regular column weights and single columns result in the same coefficient as traditional plane-by-plane multiplication. Time has not been measured for all models.
 
-#### 係数の再利用後に残る走査
+#### Scans remaining after coefficient reuse
 
-- **終端で同じスロット・同じ列評価点の要求をまとめる。** 行のSumcheckが終わると、要求ごとに異なる行評価点の寄与はスカラーに縮む。そのスカラーをビット平面の係数に掛けて足してから、共通の列重みを展開できる。行評価点が異なる要求もまとめられる。現行コードは要求ごとに同じ出力範囲へ加算するため、同条件の要求が3件なら、対象範囲の走査を3回から1回にできる。集約前の乱数割り当てとBitZに渡す係数は同じ。該当件数と時間は未計測。[終端の列係数の生成](src/protocol/opening.rs#L773)
-- **Lookupアドレスの読み出しを、BitZの射影でも区切り間で共有する。** 再パックは同一グループ内でアドレスを一度読み、複数の区切りに分配する。行方向の射影はスロットごとなので、同じアドレス列の区切りを別々にデコードする。同じグループにある区切りを集め、アドレスごとに読み出して各区切りの係数表を引けば、たとえばSiLUの6区切りがすべて同居する範囲で、アドレスの読み出しを6回から1回にできる。グループをまたぐ分は別途扱う。該当する配置の割合と時間は未計測。[再パック](src/protocol/opening.rs#L320) · [Lookupの射影](src/protocol/opening.rs#L626)
+- **Requests of the same slot and same column evaluation point are combined at the end.** Once the rows have been sumchecked, the contribution of the row evaluation points, which are different for each request, shrinks to a scalar. We can multiply and add the bit-plane coefficients by that scalar and then develop the common column weights. Requirements with different row evaluation points are also grouped together. The current code adds to the same output range for each request, so if there are three requests with the same conditions, the target range can be scanned once instead of three times. The coefficients passed to BitZ are the same as the random number assignment before aggregation. The number and time of applicable cases have not been measured. [Generate terminal column coefficient](src/protocol/opening.rs#L773)
+- **Reading the Lookup address is also shared between the partitions in BitZ projection.** Repacking reads addresses once within the same group and distributes them into multiple sections. Since the row dimension projection is for each slot, separate delimiters of the same address column are decoded separately. If you collect the divisions in the same group, read each address, and draw the coefficient table for each division, you can read the address from six times to once, for example, as long as all six divisions of SiLU are in the same group. Items that cross groups are handled separately. The proportion and time of applicable placements have not been measured. [Repack](src/protocol/opening.rs#L320) · [Lookup projection](src/protocol/opening.rs#L626)
 
-#### BitZのグループ処理を通して見つかったこと
+#### Things discovered through BitZ group processing
 
-- **ファイル経路の再パックと行方向の射影で、デコードを共有できる。** 現在は各グループを再生成するときに圧縮記録からコミット用のビット列を作り、圧縮記録も保持する。その後、行Sumcheckの射影が保持した記録をもう一度デコードする。要求と混合係数は最初のコミット後のモデル証明から得られる。再パックに入る前に集約用トランスクリプトから同じ順序で混合係数を取得できるため、元の値を読み出した時点でビット列と行の部分和の両方を作れる。再生成したルートの一致を検査してから行Sumcheckを進める。1回目のコミットと2回目の再コミットは残るが、2回目の処理では元の値のデコードを共有でき、範囲証明の圧縮記録をレコードごとに解放できる。既存の直列処理での効果は未計測。[圧縮記録の保持](src/protocol/opening.rs#L286) · [混合係数の生成](src/protocol/opening.rs#L727) · [再パックと行Sumcheckの順序](src/protocol/opening.rs#L897)
-- **ビット配置を維持したまま、パディングをセルごとに処理する回数を減らせる。** 範囲証明では、行幅3,072を4,096へ広げた場合も、1,024列分のパディングを毎回セル単位で組み立て、射影でも繰り返し扱う。128行分のビット語に対応する連続区間がすべてパディングなら、各平面をゼロまたは全ビットが立った語として書ける。射影では該当区間の寄与を定数として扱える。Qwen3-0.6Bの対象レコードではパディング後のセルの25%がこの幅の差に当たる。ビット配列の容量を減らす案や、グループ数の削減とは別の効果。[パディングの値](src/protocol/opening.rs#L264) · [ビット語の組み立て](src/protocol/opening.rs#L368)
-- **値の幅が0ビットの圧縮記録にも、通常と同じセルループが走る。** 記録の全要素が等しい場合、圧縮形式では差分のビットを持たないが、再パックと射影は各セルで差分をデコードし、基準値を足す。実セルの連続区間を一定値として処理できる。パディングの値とは別に扱う。対象となる記録の件数は未集計。[圧縮幅の選択](src/protocol/opening.rs#L456) · [整数のデコード](src/protocol/storage.rs#L68)
-- **同じ列評価点でも、平面ごとに列係数の出力を読み書きする。** 2の累乗が続く範囲証明では、256列分の作業配列に重みを書き、平面を進めるたびに倍加して書き戻す。配置上の各列係数に寄与する処理は残る。前出の同一スロット・同一列評価点の係数を先に足す案は、この内側の倍加を減らす案より先に検討する。現在の通常上限のグループでは、512行で最大524,288列、列係数の配列だけで8 MiBになる。部分的にしか使用しないグループでもBitZには形状どおりの配列を渡す。[通常のグループ上限](src/protocol/opening.rs#L30) · [列係数の書き戻し](src/protocol/opening.rs#L669)
+- **File path repacking and row dimension projection can share decoding.** Currently, when regenerating each group, a bit string for commit is created from the compressed record, and the compressed record is also retained. After that, we once again decode the records held by the projection in the line Sumcheck. The requirements and mixing factors are obtained from the model proof after the first commit. Because we can obtain the mixing coefficients in the same order from the aggregation transcript before repacking, we can create both bit string and row partial sums when reading the original values. Check the match of the regenerated route before proceeding with the line Sumcheck. The first commit and second recommitment remain, but the second processing can share the decoding of the original value and release the compressed record of the range proof record by record. The effect of existing serial processing has not been measured. [Keep compression records](src/protocol/opening.rs#L286) · [Generate mixing coefficients](src/protocol/opening.rs#L727) · [Repack and row Sumcheck order](src/protocol/opening.rs#L897)
+- **Reduces the number of times padding is processed on a cell-by-cell basis while preserving bit alignment.** In range proof, even if the row width is increased from 3,072 to 4,096, the padding for 1,024 columns is assembled cell by cell each time, and projection also handles it repeatedly. If all consecutive sections corresponding to 128 rows of bit words are padding, each plane can be written as a word with zero or all bits set. In projection, the contribution of the corresponding interval can be treated as a constant. In the target record of Qwen3-0.6B, 25% of the cells after padding corresponds to this difference in width. This is a different effect from reducing the bit array capacity and reducing the number of groups. [Padding value](src/protocol/opening.rs#L264) · [Bit word assembly](src/protocol/opening.rs#L368)
+- **The same cell loop as normal runs for compressed recording with a value width of 0 bits.** If all elements of the record are equal, the compressed format will not have the difference bits, but repacking and projection will decode the difference in each cell and add the reference value. Continuous sections of real cells can be treated as constant values. Treated separately from padding values. The number of applicable records has not yet been counted. [Compression width selection](src/protocol/opening.rs#L456) · [Integer decoding](src/protocol/storage.rs#L68)
+- **Even for the same column evaluation point, read and write column coefficient output for each plane.** In the range proof that continues to be a power of 2, the weights are written in the working array for 256 columns, and each time the plane advances, they are doubled and written back. The processing that contributes to each column coefficient on the arrangement remains. The above-mentioned idea of adding the coefficients of the same slot/same column evaluation point first will be considered before the idea of reducing this inner doubling. The current normal upper bound group has a maximum of 524,288 columns with 512 rows, and the column coefficient array alone is 8 MiB. Even if the group only partially uses the array, pass the exact array to BitZ. [Normal group upper bound](src/protocol/opening.rs#L30) · [Write back column coefficients](src/protocol/opening.rs#L669)
 
-#### World BitZ本体で残る配列と計算
+#### Remaining arrays and computations inside World BitZ
 
-ここでの容量は512行・524,288列の通常上限の1グループを想定する。複数項目の容量は同時ピークとして足し合わせない。
+The capacity here is assumed to be one group with a normal upper bound of 512 rows and 524,288 columns. The capacities of multiple items are not added together as concurrent peaks.
 
-- **GKRはコミット用のビット列とは別に、全体を転置した32 MiBのコピーを保持する。** 転置は4ビット参照表を連続して引くために使う。その間、元のビット列は後続のPCSで使うため生存する。低メモリ化するなら、転置を必要なタイルだけ作って再利用するか、パック時に両方の配置を直接書いて全体の転置走査を省く。前者は後続ラウンドで複数回必要なタイルを再計算し得る。後者は転置後の配列の容量を節約しない。転置を単純に外すと、GKRの参照が飛び飛びになる。 [GKRが転置する箇所](vendor/world-bitz/gkr/src/lib.rs#L284) · [元のビット列の寿命](src/protocol/opening.rs#L900)
-- **GKR後のSumcheckは、列の重みを8 MiBの別配列に書き直す。** 512行の大きなグループでは、行を畳み切ると、残りの重みは「共通の行スカラー×列の重み」になる。現行の実装はその積を列ごとに計算して、新しい配列に書く。入力の列重みを借りて初回のラウンド和を計算し、共通スカラーはラウンドの係数にまとめて掛けられる。チャレンジの後で必要になる半分の長さの重みだけを作れば、元の8 MiBの再展開を省き、最初の新規確保を4 MiBにできる。元の列重みと証人の列値は残る。証明メッセージを変える必要はない。 [行を畳み切る経路](vendor/world-bitz/post_gkr/src/projected.rs#L61) · [重み配列の展開](vendor/world-bitz/post_gkr/src/bounded.rs#L129) · [ラウンドの計算](vendor/world-bitz/post_gkr/src/sumcheck.rs#L60)
-- **GKRの積の木で、証明生成側が受け取って捨てる最上段を計算している。** 依存先の `prover/src/reduce.rs` は `grand_product` の最上段の積を `_last_value` として捨て、途中の層だけをGKRへ渡す。生成専用の経路なら、最上段の子を保存した時点で構築を終えられる。通常上限のグループでは、列ごとの乗算524,288回と8 MiBの一時出力を省ける。途中の層、送受信するメッセージ、最上段の値を実際に使う呼び出しは維持する。 [積の木の構築](vendor/world-bitz/gkr/src/lib.rs#L875)
-- **同じ固定底のべき乗表をグループごとに作り直す。** Atlasでは全グループが同じ生成元と窓幅8を使う。依存版の `BitZProver::new` と `BitZVerifier::new` はそれぞれ形状別のパラメータと一緒に、生成元だけで決まる64 KiBの表を作る。264グループなら生成側と検証側でそれぞれ約108万項の表生成になる。表だけ共有できるAPIなら1回で済む。同じ形状でセットアップ全体を共有する方法もある。時間は未計測で、上の配列走査より優先度は低い。 [共通の生成元](src/protocol/opening.rs#L177) · [グループごとの生成側セットアップ](src/protocol/opening.rs#L911) · [検証側セットアップ](src/protocol/opening.rs#L999)
+- **GKR maintains a 32 MiB fully transposed copy of the commit bit string.** Transposition is used to sequentially pull a 4-bit lookup table. Meanwhile, the original bit string survives for use in subsequent PCS. If you want to reduce memory, you can create only the necessary transposed tiles and reuse them, or write both locations directly when packing to avoid scanning the entire transpose. The former may recalculate the required tiles multiple times in subsequent rounds. The latter does not save the space of the array after transposition. If you simply remove the transpose, the GKR references will be scattered. [Where GKR transposes](vendor/world-bitz/gkr/src/lib.rs#L284) · [Original bit string lifetime](src/protocol/opening.rs#L900)
+- **Sumcheck after GKR rewrites the column weights into a separate array of 8 MiB.** For a large group of 512 rows, when you collapse the rows, the remaining weight is the common row scalar times the column weight. The current implementation computes the product column by column and writes it to a new array. The first round sum is computed by borrowing the input column weights, and the common scalar is multiplied by the round coefficients together. By creating only half the length weights needed after the challenge, we can avoid redeploying the original 8 MiB and make the initial new allocation 4 MiB. The original column weights and witness column values remain. There is no need to change the proof message. [Route to collapse rows](vendor/world-bitz/post_gkr/src/projected.rs#L61) · [Unfolding weight array](vendor/world-bitz/post_gkr/src/bounded.rs#L129) · [Calculation of rounds](vendor/world-bitz/post_gkr/src/sumcheck.rs#L60)
+- **In GKR's product tree, the top row that the proof generation side receives and discards is calculated.** The dependent `prover/src/reduce.rs` discards the top product of `grand_product` as `_last_value` and passes only the middle layer to GKR. If it is a generation-only path, construction can be finished as soon as the topmost child is saved. A typical upper bound group saves 524,288 column-by-column multiplications and 8 MiB of temporary output. The intermediate layers, messages sent and received, and calls that actually use the top layer values are maintained. [Construction of product tree](vendor/world-bitz/gkr/src/lib.rs#L875)
+- **Recreate the same fixed base power table for each group.** In Atlas, all groups use the same origin and window width of 8. The dependent versions `BitZProver::new` and `BitZVerifier::new` each create a 64 KiB table determined only by the generation source, along with parameters for each shape. If there are 264 groups, the generation side and the verification side will each generate tables with approximately 1.08 million entries. If you have an API that allows you to share only tables, you only need to do it once. Another option is to share the entire setup with the same shape. The time is not measured, and the priority is lower than the array scan above. [Common generator](src/protocol/opening.rs#L177) · [Generator setup for each group](src/protocol/opening.rs#L911) · [Verifier setup](src/protocol/opening.rs#L999)
 
-## 書き直し後のコードから見つけた改善候補
+## Improvement candidates found from the rewritten code
 
-`df3014114` の静的な見積もり。条件を省いた数値はQwen3-0.6Bの全28層・256トークン・小数部14ビットを想定する。配列の容量はプロセス全体の最大RSSと別の指標で、削減候補は同じ配列を含む場合がある。
+Static estimate of `df3014114`. The numbers without conditions assume a total of 28 layers of Qwen3-0.6B, 256 tokens, and 14 bits of the decimal part. The capacity of an array is a separate indicator from the maximum RSS of the entire process, and reduction candidates may include the same array.
 
-### 実装した変更
+### Changes implemented
 
-計算記録は逆順に証明しながら層ごとに手放す。丸めの余りは16ビットに収まる場合に `u16` で保持する。Normの行統計とチャネルごとの係数は小さい配列のまま折り畳み、行統計の終端評価を再利用する。SiLU本体の評価点の重みは分割して持ち、活性化の上限超過分は実際のビット幅で記録する。
+Calculation records are released layer by layer while proving in reverse order. The rounding remainder is stored in `u16` if it fits in 16 bits. The row statistics of Norm and the coefficients for each channel are kept in small arrays, and the final evaluation of the row statistics is reused. The weight of the evaluation point of the SiLU main implementation is divided and held, and the excess of the activation upper bound is recorded in the actual bit width.
 
-Lookupのヒストグラムは最大19ビットまで配列で集計し、評価点の重みは分割した表からその場で求める。BitZの集約では同じ列評価点の重みをグループ内で共有し、Proverのone-hot和の射影は各行の和から直接作る。Softmaxの二分探索は上限を超えた時点で打ち切り、確定後の2つの行和はアドレスを書きながら求める。Top-Kではブロック内の複数位置を同じ語彙走査で処理し、モデルごとの公開上限と、同じ点での隠れ状態の評価を再利用する。
+Lookup histograms are aggregated in an array up to a maximum of 19 bits, and the weights of evaluation points are calculated on the spot from the divided table. In BitZ aggregation, the weight of the same column evaluation point is shared within the group, and Prover's one-hot sum projection is created directly from the sum of each row. Softmax's binary search is aborted when the upper bound is exceeded, and the two row sums after determination are determined while writing the addresses. Top-K processes multiple positions within a block with the same vocabulary scan and reuses the public upper bound for each model and the hidden state evaluation at the same point.
 
-この一括変更の実モデルでの生成時間・検証時間・最大RSSは未計測。
+The generation time, verification time, and maximum RSS of the actual model for this batch change have not been measured.
 
-Lookupsでは、公開表側のSumcheckを従来どおり表と形状ごとに一度実行する。アドレス側では、初回に展開する列の合計を基準に192 MiBを目安として読み取りを分割する。分割時は各部分和を先にトランスクリプトに束縛し、その合計を公開表側の評価値と照合してから、各組のSumcheckを行う。単独の読み取りが192 MiBを超える場合も、その読み取りを一つの組として処理する。上限の目安は展開する列だけに適用する。分割には部分和の計算と追加のSumcheckが伴う。
+In Lookups, Sumcheck on the public side is executed once for each table and shape as before. On the address side, the read is divided into 192 MiB based on the total number of columns expanded for the first time. When dividing, first bind each partial sum to a transcript, check the sum against the evaluation value on the public table, and then perform Sumcheck for each set. Even if a single read exceeds 192 MiB, it is treated as a set. The upper bound rule applies only to columns to be expanded. Partitioning involves computation of partial sums and an additional Sumcheck.
 
-Qwen3-0.6B・2,048トークンでは、最大のAttentionタイル448枚を16枚ずつに分けることで、展開するアドレス列は約5.25 GiBから約192 MiBになる試算。Softmax本体の行統計、評価点の重み、有効セルと先頭列のマスクも圧縮したまま扱う。初回の折り畳み後に全サイズで残る5列は約160 MiBになる試算。Softmax本体からQKへ渡す評価点の構成は同じ。いずれも該当する列の容量で、プロセス全体の最大RSSや実行時間は未計測。
+For Qwen3-0.6B, 2,048 tokens, by dividing the maximum 448 Attention tiles into 16 tiles each, it is estimated that the address string to be expanded will be approximately 5.25 GiB to approximately 192 MiB. Softmax implementation Main row statistics, evaluation point weights, effective cells and first column masks are also treated as compressed. It is estimated that the remaining 5 columns of all sizes after the first folding will be approximately 160 MiB. The configuration of the evaluation point passed from Softmax implementation main to QK is the same. All are the capacities of the relevant columns, and the maximum RSS and execution time of the entire process have not been measured.
 
-### 証明生成と検証の間で残るメモリ
+###  Memory remaining between proof generation and verification
 
-- 逆順の証明を終えても、全層の計算記録を持ったままLookupに入る。Lookupは必要なアドレスを参照カウント付きで保持している。層ごとに記録を消費して解放するか、逆順の証明とLookupの間で記録を手放せる。QKを除く丸め結果と余りだけで約1.09 GiBがここで重なる。順伝播完了時には全層分が必要なため、その時点のピークには効かない。 [逆順の証明](src/models.rs#L417) · [丸め結果](src/layers/linear.rs#L14)
-- Flockは、BitZのコミットメントの符号語を含む作業バッファをプロセス内のプールに返す。コミット時に32 MiBのビット配列から作る最初の符号語は64 MiB。プール上限は24バッファで、すべてが64 MiB級なら1.5 GiBになる。実際に残る容量は未計測。証明生成と検証を同じプロセスで続けると、検証時のRSSにもプール済みバッファが含まれ得る。単独の検証や、検証に入る前にプールを解放する比較で寄与を切り分けられる。プールを解放すると次の証明でバッファの再確保が増える。 [Atlasがコミットメントを作る箇所](src/protocol/opening.rs#L367) · [Flockのバッファプール](https://github.com/succinctlabs/flock/blob/879072249e52b8b9054bf0c6a034cec20f8f6fc7/crates/flock-core/src/scratch.rs)
-- 生成中は、全グループの符号語とMerkle木を同時に保持してから、モデルの逆順の証明に入る。大きな入力でRAMの上限が厳しい場合は、最初に全ルートをトランスクリプトに束縛した後、容量を超えた分の符号語とMerkle木だけを捨て、対応するopeningの直前に同じルートになることを確かめて再生成できる。再生成にはコミットメントの計算時間が追加でかかる。モデルの順伝播や層間のSumcheck chainは再実行しなくてよい。プールの容量も制御する必要がある。 [Atlasで保持するコミットメント状態](src/protocol/opening.rs#L378) · [Flockのコミットメント状態](https://github.com/succinctlabs/flock/blob/879072249e52b8b9054bf0c6a034cec20f8f6fc7/crates/flock-core/src/pcs/commit.rs#L146)
-- World BitZは検証時にLigerito証明のバイト列をグループごとに `Vec<u8>` へコピーしてからデコードする。受け取った元のスライスから直接デコードすれば、処理中のグループ1個分のコピーを省ける。全グループのバイト列を保持する期間も短くしたい場合は、証明の入出力をグループ単位にする別の変更が必要。 [Atlasの検証](src/protocol/opening.rs#L407) · [World BitZのデコード](https://github.com/worldfnd/BitZ/blob/34addacd27d63b0929512bcc90fe95d256362b74/crates/pcs/src/ligerito.rs#L455)
+-  Even after completing the proof of reverse order, Lookup is entered with the calculation records of all layers. Lookup stores the required addresses with reference counts. Records can be consumed and released for each layer, or records can be released between proof and lookup in reverse order. The rounding results excluding QK and the remainder alone overlap approximately 1.09 GiB here. Since all layers are required when the forward pass is completed, it is not effective for the peak at that point. [proof of reverse order](src/models.rs#L417) · [rounding result](src/layers/linear.rs#L14)
+- Flock returns a work buffer containing the BitZ commitment codeword to the in-process pool. The first codeword created from a 32 MiB bit array at commit time is 64 MiB. The pool upper bound is 24 buffers, which is 1.5 GiB if all are in the 64 MiB class. The actual remaining capacity has not been measured. If proof generation and verification continue in the same process, the RSS during verification may also contain pooled buffers. Contributions can be isolated by independent verification or comparisons that release the pool before entering verification. Releasing the pool increases buffer reallocation on the next proof. [Where Atlas creates commitment](src/protocol/opening.rs#L367) · [Flock buffer pool](https://github.com/succinctlabs/flock/blob/879072249e52b8b9054bf0c6a034cec20f8f6fc7/crates/flock-core/src/scratch.rs)
+- During generation, codewords and Merkle trees for all groups are held concurrently, and then proof of the reverse order of the model is entered. If the RAM upper bound is tight due to large inputs, you can first bind all routes to the transcript, discard only the codewords and Merkle trees that exceed the capacity, and regenerate them by making sure that the same route is obtained just before the corresponding opening. Regeneration requires additional commitment calculation time. There is no need to re-run the forward pass of the model or the Sumcheck chain between layers. Pool capacity also needs to be controlled. [Commitment state maintained in Atlas](src/protocol/opening.rs#L378) · [Flock commitment state](https://github.com/succinctlabs/flock/blob/879072249e52b8b9054bf0c6a034cec20f8f6fc7/crates/flock-core/src/pcs/commit.rs#L146)
+- During verification, World BitZ copies the Ligerito proof byte string to `Vec<u8>` for each group and then decodes it. By decoding directly from the original slice received, you can avoid copying one group during processing. If you want to shorten the period for retaining the byte strings of all groups, you need another change to input and output proof on a group basis. [Atlas verification](src/protocol/opening.rs#L407) · [World BitZ decoding](https://github.com/worldfnd/BitZ/blob/34addacd27d63b0929512bcc90fe95d256362b74/crates/pcs/src/ligerito.rs#L455)
 
-### 配列のサイズと重複
+### Array size and duplication
 
-- 丸めの余りはBitZ用のビット列にした後も、計算記録に `Vec<i32>` で残る。小数部14ビットの余りは `u16` に収まる。QK以外の丸め箇所では層ごと・トークンごとに20,480要素あり、保持形式だけを変えると約280 MiB減る試算。QKなど16ビットに収まらない箇所には広い形式を使う。さらにビット列を直接評価して余りの配列を全部省く案もあるが、読み出しの演算量が増える。 [余りの生成と評価](src/layers/linear.rs#L19)
-- MLPの幅3,072は証明上4,096に広がる。SiLU Lookupの1セルは3ビットずつ6区切りで、各区切りを8ビットのone-hotで記録するため、パディングした1,024列だけで全層42 MiBのビット配列を使う。範囲証明や射影の余りにもパディングがある。既知のパディングをコミットから外し、評価時に公開の寄与を足すか、幅を2,048列と1,024列に分けて評価を合成できる。パディングセルにはLookupの固定アドレスや符号付きレンジのオフセットが入り得るので、その寄与を式に残す必要がある。グループの丸め後に実際に消える容量は未算出。 [テンソルのパディング](src/protocol/tensor.rs#L29) · [Lookupの区切り](src/protocol/lookup.rs#L94)
-- 対称なSiLUでも、テーブル範囲を超えた差を、各セル一律32ビットで記録する。Softmaxの超過分と同様に幅を選び、差が全セルでゼロならビット配列を省ける。全28層でゼロだった場合の上限は、パディング込みで112 MiB。実入力ごとの幅は未集計。既存のクランプ検査を保ったまま差の範囲を表現する。 [活性化の範囲証明](src/layers/mlp.rs#L42)
-- 2,048トークンではSoftmax本体のSumcheckが、1ヘッドにつき初回の折り畳み後に約480 MiBのフィールド配列を持つ計算になる。コミットで既に使うタイル単位でSumcheckを進めれば、同時に展開する領域を狭められる。タイルを独立に証明するときも、同じ行の各タイルで求めた部分和を全体の行和に結びつける。 [SoftmaxのSumcheck](src/layers/softmax.rs#L264)
+- The rounding remainder remains as `Vec<i32>` in the calculation record even after it is converted into a bit string for BitZ. The remainder of the 14-bit fractional part fits into `u16`. In rounding points other than QK, there are 20,480 elements for each layer and token, and it is estimated that changing only the retention format will reduce the number by about 280 MiB. Use a wide format for parts that cannot fit in 16 bits, such as QK. There is also a plan to directly evaluate the bit string and omit the remainder array entirely, but this increases the amount of readout operations. [ Generation and evaluation of remainder ](src/layers/linear.rs#L19)
+- The MLP width of 3,072 extends to 4,096 above the proof. One cell of SiLU Lookup is divided into 6 sections of 3 bits each, and each section is recorded as 8-bit one-hot, so a total layer of 42 MiB bit array is used with only 1,024 padded columns. There is also padding in the range proof and projection remainder. You can either remove the known padding from the commit and add the public contribution during evaluation, or split the width into 2,048 columns and 1,024 columns and compose evaluation. The padding cell can contain the Lookup's fixed address or signed range offset, so we need to keep that contribution in the formula. The capacity that actually disappears after group rounding is not calculated. [Tensor padding](src/protocol/tensor.rs#L29) · [Lookup separation](src/protocol/lookup.rs#L94)
+- Even with a symmetrical SiLU, differences that exceed the table range are recorded using a uniform 32 bits for each cell. Choose the width in the same way as the excess of Softmax, and if the difference is zero for all cells, you can omit the bit array. If all 28 layers are zero, the upper bound is 112 MiB including padding. The width for each actual input is not aggregated. Express the range of difference while maintaining the existing clamp inspection. [Activation range proof ](src/layers/mlp.rs#L42)
+- With 2,048 tokens, the Softmax main implementation's Sumcheck calculates a field array of about 480 MiB after the first folding per head. By proceeding with Sumcheck on a tile-by-tile basis that is already used in a commit, you can narrow down the area to be expanded concurrently. Even when proving tiles independently, the partial sums found for each tile in the same row are combined into the overall row sum. [Softmax Sumcheck](src/layers/softmax.rs#L264)
 
-### 同じ値を繰り返し計算する箇所
+### Points where the same value is calculated repeatedly
 
-- BitZの評価要求は、同じLookupの複数の区切りで同じ評価点を使う。現行の集約は要求ごとに `weights(column)` を展開する。グループ内で評価点の前半が等しい要求に重みを共有できる。最大のSiLU Lookupでは列の重みが要求ごとに128 KiBなので、同じ評価点の6区切りが1グループに揃う場合は768 KiBから128 KiBになる。正しいone-hotを生成するProverでは、全平面の和を取る評価要求の行方向の射影も、各セルの和が1であることから計算できる。Verifierは元どおり、コミットに対してその評価要求を検査する。 [Lookupの評価要求](src/protocol/lookup.rs#L262) · [BitZの集約](src/protocol/opening.rs#L281)
-- 公開重みの評価では、`i32` の要素ごとにフィールドで積和する。符号付き整数で積を蓄積し、次元と重みの上限から累積値が収まる幅を求めて、列ごとまたは一定サイズの区間ごとに剰余を取る案がある。線形層とTop-Kを通るため、生成と検証の両方が対象。積和が収まる条件と繰り上がりの処理が必要。 [公開重みの評価](src/protocol/tensor.rs#L91)
-- モデルを組み立てる際、同じSoftmaxとSiLUの公開表を28層分ハッシュしている。実際の内容を一度ハッシュし、各層ではそのダイジェストを取り込めば、この2種類の表だけで108 MiB分のハッシュ入力が減る。証明生成・検証の計測区間に含まれないモデル構築側の改善で、プロトコルのドメインは更新する。 [モデルダイジェスト](src/models.rs#L670)
+- BitZ's evaluation request uses the same evaluation point in multiple sections of the same Lookup. The current aggregation expands `weights(column)` on every request. Weight can be shared among requests with equal first half of evaluation points within the group. In the largest SiLU Lookup, the column weight is 128 KiB per request, so if 6 divisions of the same evaluation point are aligned in one group, it becomes 768 KiB to 128 KiB. In a Prover that generates a correct one-hot, the projection of the row dimension of the evaluation request, which calculates the sum of all planes, can also be calculated because the sum of each cell is 1. Verifier still checks its evaluation request against commits. [Lookup evaluation request](src/protocol/lookup.rs#L262) · [BitZ aggregation](src/protocol/opening.rs#L281)
+- In public weight evaluation, sum of products is performed in the field for each element of `i32`. One idea is to accumulate the product using signed integers, find the width within which the accumulated value can fit from the upper bound of the dimension and weight, and take the remainder for each column or for each interval of a fixed size. Since it passes through the linear layer and Top-K, it targets both generation and verification. Conditions for the sum of products to be satisfied and processing for carry-over are required. [Public weight evaluation](src/protocol/tensor.rs#L91)
+- When assembling the model, the same Softmax and SiLU public tables are hashed for 28 layers. By hashing the actual content once and importing the digest in each layer, the hash input for these two types of tables alone will be reduced by 108 MiB. Proof generation - The protocol domain is updated due to improvements in the model construction side that are not included in the verification measurement interval. [Model Digest](src/models.rs#L670)
 
-### キャッシュ、分岐予測、読み書き
+### Caching, branch prediction, reading and writing
 
-- **Lookupでは一度読んだアドレスから全区切りを取り出す。** アドレスを評価に結びつけるSumcheckは区切りごとに `Addresses::get` を呼ぶ。SiLUの18ビットアドレスを3ビットずつ6区切りにする場合、同じセルを区切りごとに最大6回デコードする。展開前のラウンドでは、折り畳まれた各セルが参照する元アドレスを一度だけ読み、6区切りの値をまとめて求める。1個のアドレス当たりのデコードは6回から1回になる。データがキャッシュにある場合も、シフトやマスクを繰り返さずに済む。 [アドレスの読み出し](src/protocol/lookup.rs#L28) · [区切りごとの読み出し](src/protocol/lookup.rs#L241)
-- **Lookupの集計先を固定長配列にし、重みの全展開を省く。** 現行のヒストグラムはセルごとに `BTreeMap` をたどり、評価点の重みを一度配列に書いてから読み直す。18ビットのアドレスなら、フィールド要素16バイトの集計配列は4 MiB。アドレスで直接添字を引き、分割した重みを順に合成してその場で加算できる。全28層のSiLU・256トークンの場合、重み配列だけで約448 MiBの書き込みと同量の読み出しを省ける計算。これはソース上の配列へのアクセス量で、DRAMの転送量は未計測。アドレス空間が大きく疎な表には疎な集計を使う。 [ヒストグラムの構築](src/protocol/lookup.rs#L193)
-- **Sumcheckでは、折り畳んだ値をその場で次のラウンドの集計に使う。** 現在は前のチャレンジで全列を折り畳んで書き戻し、その後に同じ値を読み直してラウンド多項式を求める。密な列では、元の4区間から次の評価に必要な2値を作り、その場で集計してから次のラウンド用に保存できる。折り畳みと集計を合わせると、この部分の全列走査が1回減る。Lookupの式は各読み取りの積を足すため、読み取り単位で短い連続区間を処理して部分和を足せる。全読み取りの列をセルごとに横断する現行ループより、同時に触れるキャッシュラインが少なくなる候補。 [折り畳みとラウンドの走査](src/protocol/sumcheck.rs#L341) · [Lookupの評価式](src/protocol/lookup.rs#L253)
-- **NormとSoftmaxで、同じセルから取る値をまとめて計算する。** Normは5列が同じ `cell` を別々に呼び、入力、商、行統計から同じ中間値を計算する。Softmaxはアドレス・確率・表の値で同じセルの位置を探し直し、アドレスを個別にデコードする。各セルを一度読んで必要な値をまとめて返し、連続した区間を1回で処理できる。活性化の対称性やテンソル形状のように処理中に変わらない分岐は、セルのループの外で選べる。パディングと境界の判定は区間の端だけに残せる。 [Normの列](src/layers/norm.rs#L310) · [Softmaxの列](src/layers/softmax.rs#L297) · [活性化の列](src/layers/mlp.rs#L172)
-- **BitZの射影で密なビット語を1ビットずつ足す回数を減らす。** 128ビット語は、現在は立っているビットごとに加算する。半分より多く立っている語は、全128行への加算を共通項として累積し、ゼロの位置だけ引く。語ごとの行への更新は `min(立っているビット数, ゼロのビット数)` 回になり、共通項は最後に一度足す。疎なone-hotは今の走査を使う。同じスロットに複数の評価要求があれば、語を1回ロードして各要求の射影に使う。分岐予測や総時間への効果は未計測。 [ビット語の走査](src/protocol/opening.rs#L309)
-- **BitZ用配列の複製を省く。** 現在はスロット別のビット配列に書いてから、コミット直前に連続したグループ配列へ全体をコピーする。最終グループを構成した時点で、既存のコンパクトなアドレスや整数記録から配置先へ直接パックできれば、スロット用配列への書き込みとコピー元の読み出しが不要になる。幅を決めるまでコンパクトな元データを保持することになるので、元データを追加で複製する設計では利点が減る。 [スロット別の書き込み](src/protocol/opening.rs#L175) · [グループへのコピー](src/protocol/opening.rs#L367)
+- **Lookup extracts all delimiters from an address once read.** Sumcheck, which associates addresses with evaluation, calls `Addresses::get` for each break. When dividing SiLU's 18-bit address into 6 sections of 3 bits each, the same cell is decoded up to 6 times for each section. In the round before expansion, the original address referenced by each collapsed cell is read only once, and the 6-separated value is calculated all at once. Decoding per address will be reduced from 6 times to 1 time. Even if the data is in cache, there is no need to repeat shifts and masks. [Read address](src/protocol/lookup.rs#L28) · [Read each delimiter](src/protocol/lookup.rs#L241)
+- **Set the Lookup aggregation destination to a fixed-length array and omit all expansion of weights.** The current histogram traces `BTreeMap` for each cell, writes the weight of the evaluation point in an array, and then rereads it. For an 18-bit address, the aggregate array of 16-byte field elements is 4 MiB. You can subtract the subscript directly from the address, combine the divided weights in order, and add them on the spot. In the case of a total of 28 layers of SiLU and 256 tokens, it is calculated that the weight array alone can save about 448 MiB of writes and the same amount of reads. This is the amount of access to the array on the source, and the amount of DRAM transfer is not measured. Use sparse aggregations for tables with large and sparse address spaces. [Construction of histogram](src/protocol/lookup.rs#L193)
+- **Sumcheck uses the folded values on the spot for the next round of aggregation.** Currently, we fold all the columns in the previous challenge and write them back, then reread the same values to find the round polynomial. For dense columns, the binary values needed for the next evaluation can be created from the original four intervals, aggregated on the fly, and then saved for the next round. Combining folding and aggregation reduces the number of full column scans in this part by one. The Lookup formula adds the products of each read, so it can process short continuous intervals in units of reads and add partial sums. A candidate that touches fewer concurrent cache lines than the current loop, which traverses all read columns cell by cell. [folding and round traversal](src/protocol/sumcheck.rs#L341) · [Lookup evaluation expression](src/protocol/lookup.rs#L253)
+- **Norm and Softmax calculate values taken from the same cell together.** Norm calls `cell` with the same five columns separately and calculates the same intermediate value from the input, quotient, and row statistics. Softmax re-locates the same cell using the address, probability, and table value and decodes the address individually. It reads each cell once and returns the necessary values all at once, allowing continuous intervals to be processed in one go. Branches that do not change during processing, such as activation symmetry or tensor shape, can be chosen outside the cell loop. Padding and boundary determination can be left only at the edges of the interval. [Norm row](src/layers/norm.rs#L310) · [Softmax row](src/layers/softmax.rs#L297) · [Activation row](src/layers/mlp.rs#L172)
+- **Reduce the number of bit-by-bit additions of dense bit words in BitZ's projection.** 128-bit words now add each bit that is set. For words that appear more than half the time, add to all 128 rows as a common denominator and subtract only the zero positions. The rows for each word are updated `min(number of set bits, number of zero bits)` times, and common terms are added once at the end. Sparse one-hot uses current traversal. If there are multiple evaluation requests in the same slot, the word is loaded once and used for projection of each request. The effect on branch prediction and total time has not been measured. [Scanning bit words](src/protocol/opening.rs#L309)
+- **Omit duplication of BitZ array.** Currently, it is written to a bit array for each slot, and then the entire thing is copied to a continuous group array just before commit. If the final group can be packed directly from existing compact addresses and integer records to the destination, writing to the slot array and reading from the copy source becomes unnecessary. Since the compact original data is retained until the width is determined, the advantage of a design that additionally duplicates the original data is reduced. [Write by slot](src/protocol/opening.rs#L175) · [Copy to group](src/protocol/opening.rs#L367)
 
-削減する読み書きの量は静的に数えられる。キャッシュミス・分岐ミス・実行時間への効果は、対応するカウンタを使える環境で同じ入力とスレッド数を使って比較する。候補同士で省く配列や走査が重なる場合は合算しない。
+The amount of reads and writes saved is counted statically. The effects on cache misses, branch misses, and execution time are compared using the same input and number of threads in an environment where the corresponding counters can be used. If the omitted arrays or scans of candidates overlap, they are not combined.
 
-### 順伝播で同じデータを読み直す箇所
+###  Where the same data is reread with forward pass
 
-- **Top-Kでは複数位置で語彙の重みを共有する。** 候補選択の外側のループはトークン位置で、位置ごとに語彙の重み行列全体を走査する。Qwen3-0.6Bでは行列が593.5 MiBあり、4位置なら論理上約2.32 GiBを読む。現在の2位置ずつのブロック内でも、語彙の重みを1回ロードして2位置分の積和を同時に進めれば、4走査を2走査にできる。比較順、丸め、証明用のブロック分割を保てる。実際のDRAM読み出しと時間の差は未計測。 [Top-Kの位置ごとの走査](src/protocol/output.rs#L148)
-- **Top-Kの公開上限をモデル単位で一度計算する。** `Ranking::new` は証明生成と検証の都度、語彙の全重みと最終Normの公開上限を使い、積和の最大値を計算する。この結果は入力トークン、対象位置、K、ブロック幅に依存しない。同じモデルを再利用するなら、初回に計算した上限を保持できる。Qwen3-0.6Bでは、以後の呼び出しごとに593.5 MiBの重み走査と約1.56億項の整数積和を省く。 [Top-Kの公開上限](src/protocol/output.rs#L34)
-- **線形層で少数のトークン行に同じ重みを使う。** `Linear::execute` は各トークン行の出力を作るたびに重み行列を先頭から走査する。Qwen3-0.6BのMLPのgateやupの重みは各12 MiB。入力行と出力列を小さなブロックに分けて積和すれば、重みをキャッシュに置いたまま複数トークンに使える。同じブロック内で全積和が `i64` に収まるなら幅の判定も内側のループから外せる。上限に収まらないブロックには広い積和を使い、丸めは従来どおり積和の最後に行う。 [線形層の走査](src/layers/linear.rs#L141)
-- **Softmaxの行探索で不要な表の参照を打ち切る。** 現在は行のシフトを二分探索するたびに、全要素の表の値を足している。表の値は非負なので、探索の比較では部分和が上限を超えた時点で残りを読む必要がない。最後に必要な2つの正確な行和は、確定したアドレスを書きながら同じ走査で求められる。Qwen3-0.6Bの全28層・256トークンでは、18ビットの探索と最後の2回の行和を合わせ、コード上は最大約2.95億回の表参照になる。早期終了の効果は入力分布に依存し、確定するシフトと丸めは同じ。 [Softmaxの行探索](src/layers/softmax.rs#L193)
-- **Attentionの確率は1行分だけ展開し、値ベクトルを連続して読む。** 現在はヘッドの確率行列をいったん構築し、転置した値ベクトルの出力チャネルごとに確率の行を繰り返し読む。確率を1行ずつ展開し、キー位置を外側にして連続する値ベクトルから出力チャネルの積和を更新すれば、転置のコピーも省ける。因果Attentionの2,048トークンでは、一時領域が1ヘッド約8 MiBの確率行列から最大8 KiBの1行になる。値ベクトルの再利用や積和の速さはブロック幅に依存する。 [値ベクトルの転置と確率の展開](src/layers/attention.rs#L248)
+- **Top-K shares vocabulary weights across multiple positions.** The outer loop for candidate selection is token position, which traverses the entire lexical weight matrix for each position. Qwen3-0.6B has a matrix of 593.5 MiB, which theoretically reads about 2.32 GiB for 4 positions. Even within the current block of 2 positions, 4 scans can be reduced to 2 scans by loading the vocabulary weight once and advancing the sum of products for 2 positions concurrently. Comparison order, rounding, and block division for proof can be maintained. The difference between actual DRAM read and time has not been measured. [Scanning by Top-K position](src/protocol/output.rs#L148)
+- **Calculate the public upper bound of Top-K once for each model.** `Ranking::new` uses the total weight of the vocabulary and the public upper bound of the final norm to calculate the maximum value of the sum of products at each proof generation and verification. This result does not depend on the input token, target position, K, or block width. If you reuse the same model, you can retain the upper bound calculated the first time. Qwen3-0.6B saves 593.5 MiB of weight scans and about 156 million integer sum of products on each subsequent call. [Top-K public upper bound ](src/protocol/output.rs#L34)
+- **Use the same weight for a small number of token rows in a linear layer.** `Linear::execute` scans the weight matrix from the beginning each time it creates an output for each token row. The weight of MLP gate and up of Qwen3-0.6B is 12 MiB each. If you sum of products the input rows and output columns into smaller blocks, you can use them for multiple tokens while keeping the weights in the cache. If all the sum of products fit into `i64` within the same block, width determination can also be removed from the inner loop. Use a wide sum of products for blocks that do not fit within the upper bound, and rounding is still done at the end of the sum of products. [Scanning linear layer](src/layers/linear.rs#L141)
+- **Abort unnecessary table references in Softmax row search.** Currently, the table values of all elements are added each time a binary search is performed for row shifts. Since the values in the table are non-negative, there is no need to read the rest of the partial sums in search comparisons once they exceed the upper bound. The two exact row sums needed at the end are found in the same scan while writing the determined addresses. With all 28 layers and 256 tokens in Qwen3-0.6B, including the 18-bit search and the last two row sums, the code will have a maximum of about 295 million table references. The effect of early termination depends on the input distribution, and the final shift and rounding are the same. [Softmax line search](src/layers/softmax.rs#L193)
+- **The probability of attention is expanded by one row and the value vector is read continuously.** Currently, we construct the head probability matrix once and repeatedly read the probability rows for each output channel of the transposed value vector. If we expand the probabilities line by line and update the sum of products in the output channel from successive vectors of values with the key positions on the outside, we can also avoid copying the transpose. With 2,048 tokens of Causal Attention, the temporary space goes from a probability matrix of about 8 MiB per head to one row of up to 8 KiB. The speed of reusing value vectors and sum of products depends on the block width. [Transpose of value vector and expansion of probability](src/layers/attention.rs#L248)
 
-### Top-KとNormで再利用できる評価
+### Evaluations reusable by Top-K and normalization
 
-1. **Top-Kの公開重みの評価を位置ブロック間で共有する。** Qwen3-0.6Bの最後の4位置を2位置ずつに分けると、Top-Kの証明チェーンをたどるだけで、生成側と検証側がそれぞれ593.5 MiBの語彙行列を2周する。これは候補選択や公開上限の計算とは別の走査。語彙ブロックごとに列の評価点を共有すれば、行の評価点を位置ブロックごとに持ちつつ、公開重みの評価を再利用できる。変更には、コミットメントを束縛する順序とチャレンジの共有を含めた健全性レビューが必要。 [Top-Kの公開重み評価](src/protocol/output.rs#L205)
-2. **Top-Kの隠れ状態を同じ点で2回評価している。** 証明側の `private()` は、内積を証明メッセージに書くときと、直後のSumcheckを準備するときに呼ばれる。生成側で最初の評価結果を保持してSumcheckに渡せば、2回目の走査を省ける。 [Top-Kの隠れ状態評価](src/protocol/output.rs#L223)
-3. **Normの行統計は行方向の配列のまま折り畳める。** 現行の汎用Sumcheckは最初の折り畳みで、トークン行だけに依存する9種類の統計をチャネル方向に展開する。256トークン・幅1,024では、これらの列だけで約18 MiBの一時配列になる。行の変数を畳むときだけ統計を更新し、チャネルの変数を畳むときは同じ値を使える。 [Normの行統計の列](src/layers/norm.rs#L330) · [汎用の列の折り畳み](src/protocol/sumcheck.rs#L381)
-4. **Normの行統計の終端評価を折り畳み済みの列から得る。** Sumcheckは行統計の列も最後まで折り畳むが、その値を取り出さず、各統計の元データと行の評価点の重みから評価を再計算している。終端で取り出す列に行統計を含めれば、重みの再展開と統計の再走査を省ける。 [Normの終端評価](src/layers/norm.rs#L349)
+1. **Share evaluation of Top-K public weights between position blocks.** If we divide the last four positions of Qwen3-0.6B into two positions each, just by following the Top-K proof chain, the generator and verifier each go around the 593.5 MiB vocabulary matrix twice. This is a separate traversal from candidate selection and public upper bound calculation. If column evaluation points are shared for each vocabulary block, public weight evaluation can be reused while having row evaluation points for each position block. Changes require soundness review, including order binding commitment and shared challenges. [Top-K public weight evaluation ](src/protocol/output.rs#L205)
+2. **The hidden state of Top-K is evaluated twice at the same point.** `private()` on the proof side is called when writing the dot product in the proof message and when preparing the immediately following Sumcheck. If the generation side retains the first evaluation result and passes it to Sumcheck, the second scan can be omitted. [Top-K hidden state evaluation ](src/protocol/output.rs#L223)
+3. **Norm row statistics can be collapsed as an array of row dimension.** The current general-purpose Sumcheck expands nine types of statistics that depend only on token rows in the channel direction during the first folding. At 256 tokens and a width of 1,024, these columns alone result in a temporary array of approximately 18 MiB. You can update statistics only when collapsing row variables, and use the same values when collapsing channel variables. [Norm row statistics column](src/layers/norm.rs#L330) · [General purpose column folding](src/protocol/sumcheck.rs#L381)
+4. Obtain the terminal evaluation of **Norm's row statistics from the folded column.** Sumcheck folds the column of row statistics to the end, but does not extract the values, but recalculates the evaluation from the original data of each statistics and the weight of the evaluation point of the row. Including row statistics in the columns retrieved at the end eliminates the need to redeploy weights and rescan statistics. [Norm terminal evaluation](src/layers/norm.rs#L349)
 
-いずれもコードからの見積もりで、実行時間と最大RSSへの効果は未計測。
+All of these are estimates from the code, and the effects on execution time and maximum RSS have not been measured.
 
-### 全セルに展開せずに折り畳める列
+### Columns that can be collapsed without expanding to all cells
 
-1. **Normの行統計。** 行の変数を畳むときだけ行統計の配列を更新し、チャネルの変数を畳むときは同じ値を使う。256トークン・幅1,024で、初回の折り畳み後に約18 MiBある9種類の列は、行方向の配列だけなら約18 KiB。 [Normの行統計](src/layers/norm.rs#L330)
-2. **Softmaxの因果マスク。** `key <= query` を使う。クエリの上位ビットを畳んだ段階では、キーの上位ビットより大きいクエリ側の重みの合計に、両者が一致する上位ビットの重みと未確定の下位ビットの比較結果の積を足せばよい。クエリの全ビットを畳んだ後は、キーごとの一次元の配列を畳める。2,048トークンでは、初回の折り畳み後に約32 MiBになるマスク列を一次元の重み表と比較で置き換えられる。パディングがある場合は実際の有効行も反映する。 [Softmaxの有効セル](src/layers/softmax.rs#L297)
-3. **SiLU本体のSumcheckの評価点の重み。** Lookupの集約に使う分割評価を、SiLU本体の `weights(&claim.point)` と `weights(p)` にも使う。Qwen3-0.6Bの256トークンでは、1層あたり2列で32 MiBを展開している。小さい表から各セルの値を求めるため、メモリ削減とフィールドの乗算回数の両方を見る。 [SiLU本体の評価点](src/layers/mlp.rs#L189) · [分割評価](src/protocol/sumcheck.rs#L303)
-4. **BitZのone-hotの和。** 各セルの全区切り値を足す評価では、正しく生成したone-hotの和は区切りごとに1になる。そのため、Proverはビット語を読み直さず、論理上の有効行と評価点の重みから行方向の集計値を直接求められる。Verifierはコミット済みのビットを使う評価要求を検査する。 [one-hotの和の評価要求](src/protocol/lookup.rs#L274) · [BitZの行方向の集計](src/protocol/opening.rs#L304)
+1. **Norm row statistics.** Update the row statistics array only when collapsing row variables, and use the same values when collapsing channel variables. Nine types of columns with a width of 256 tokens and a width of 1,024 and approximately 18 MiB after the first folding are approximately 18 KiB if the row dimension array alone is used. [Norm row statistics](src/layers/norm.rs#L330)
+2. **Softmax causal mask.** Use `key <= query`. At the stage where the upper bits of the query have been folded, the product of the comparison result of the weight of the upper bits and the undefined lower bits, which both match, may be added to the total weight of the query side that is larger than the upper bits of the key. After collapsing all the bits of the query, we can collapse the one-dimensional array for each key. With 2,048 tokens, the mask sequence, which is approximately 32 MiB after the first folding, can be replaced by a one-dimensional weight table and comparison. If there is padding, it also reflects the actual valid lines. [Softmax valid cell](src/layers/softmax.rs#L297)
+3. **Weight of Sumcheck evaluation point of SiLU main implementation.** The split evaluation used for Lookup aggregation is also used for `weights(&claim.point)` and `weights(p)` of SiLU main implementation. With 256 tokens of Qwen3-0.6B, 32 MiB is deployed in two columns per layer. To find the value of each cell from a small table, we look at both the memory reduction and the number of field multiplications. [SiLU main implementation evaluation point](src/layers/mlp.rs#L189) · [Split evaluation](src/protocol/sumcheck.rs#L303)
+4. **BitZ one-hot sum.** In evaluation, which adds all the partition values of each cell, the sum of correctly generated one-hots is 1 for each partition. Therefore, the Prover can directly calculate the aggregate value of the row dimension from the logical valid rows and the weights of the evaluation points without rereading the bit words. The verifier checks evaluation requests that use committed bits. [one-hot sum evaluation request](src/protocol/lookup.rs#L274) · [Aggregation of row dimension of BitZ](src/protocol/opening.rs#L304)
 
-数値は配列サイズの試算。実行時間とプロセス全体の最大RSSへの効果は未計測。
+The numerical value is a trial calculation of the array size. The effect on execution time and maximum RSS of the entire process has not been measured.
 
-## 過去の比較で分かったこと
+## What we learned from past comparisons
 
-### Lookupのアドレス圧縮は、パディング後の配列まで減って効いた
+### Lookup address compression also reduced padded arrays
 
-以前の1,024トークン・4スレッドのモデル本体の比較。いずれも同じ入力とモデル出力で検証に成功した。現在のTop-K込みの経路とは証明の構成が異なる。
+Comparison of the previous model main implementation with 1,024 tokens and 4 threads. Both tests were successfully verified using the same input and model output. The structure of the proof is different from the current route including Top-K.
 
-| 方式 | BitZのビット配列 | Lookup | GKR | 証明生成 |
+| Method | BitZ bit array | Lookup | GKR | proof generation |
 |---|---:|---:|---:|---:|
-| 元のone-hot | 512 MiB | 2.03秒 | 41.36秒 | 86.40秒 |
-| アドレスをビット列に変更 | 512 MiB | 9.90秒 | 39.96秒 | 94.93秒 |
-| ビット列に変更し、グループを256＋128 MiBに分割 | 384 MiB | 9.64秒 | 25.10秒 | 79.42秒 |
+| Original one-hot | 512 MiB | 2.03 seconds | 41.36 seconds | 86.40 seconds |
+| Change address to bit string | 512 MiB | 9.90 seconds | 39.96 seconds | 94.93 seconds |
+| Change to bit string and divide the group into 256 + 128 MiB | 384 MiB | 9.64 seconds | 25.10 seconds | 79.42 seconds |
 
-アドレスをビット列に変えただけでは、パディング後の配列サイズが変わらず、アドレスを参照先につなぐ処理に約8秒増えた。グループ分けも変えた比較では、配列が25%減り、証明生成全体が約8%短縮した。この比較では圧縮とグループ分けを同時に変えているため、改善幅をどちらか片方には帰属できない。
+Simply changing the address to a bit string did not change the array size after padding, but added about 8 seconds to the process of connecting the address to the reference destination. In a comparison where the grouping was also changed, the number of sequences was reduced by 25%, and the overall proof generation was shortened by about 8%. In this comparison, compression and grouping were changed to concurrent, so the improvement cannot be attributed to one or the other.
 
-今の実装はLookupアドレスを主に3～4ビットごとのone-hotで保持する。例えば12ビットのアドレスは4ビットずつなら48ビット、2ビットずつなら24ビット、ビット列なら12ビット必要になる。表現を選ぶときは、アドレス1個当たりのビット数、パディング後のグループ構成、追加のSumcheckの時間を合わせて比較する。アドレスの一律ビット化の優先度は下げる。 [Lookupの実装](src/protocol/lookup.rs) · [グループの割り当て](src/protocol/opening.rs)
+The current implementation mainly stores Lookup addresses in one-hot format every 3 to 4 bits. For example, a 12-bit address requires 48 bits for 4-bit addresses, 24 bits for 2-bit addresses, and 12 bits for a bit string. When choosing a representation, compare the number of bits per address, group configuration after padding, and additional Sumcheck time. Lower the priority of uniform bit conversion of addresses. [Lookup implementation](src/protocol/lookup.rs) · [Group assignment](src/protocol/opening.rs)
 
-### 評価要求の走査の共有は、集約区間ですでに効いた
+### Shared evaluation-request scans already reduced aggregation time
 
-同じビット配列を見る評価要求をペアにし、一度の走査で処理した4スレッドの比較では、集約区間が4.46秒から2.81秒、証明生成全体が40.58秒から39.52秒になった。ビット配列は両方416 MiB。これは書き直し前の比較。現行コードは列の評価点が同じときに重みを共有し、ビット列は要求ごとに走査する。同じビット配列を読む要求がどれだけあるかを数えれば、ペア化を再適用する価値を見積もれる。 [評価要求の集約](src/protocol/opening.rs#L422)
+In a comparison of four threads that paired evaluation requests that looked at the same bit array and processed them in one scan, the aggregation interval went from 4.46 seconds to 2.81 seconds, and the entire proof generation time went from 40.58 seconds to 39.52 seconds. Both bit arrays are 416 MiB. This is a comparison before the rewrite. The current code shares weights when the strings have the same evaluation point, and scans the bit string on every request. You can estimate the value of reapplying pairing by counting how many requests read the same bit array. [aggregation of evaluation request](src/protocol/opening.rs#L422)
 
-### BitZの行数と体を変えると、速度と証明サイズが別々に動く
+### BitZ row count and field affect speed and proof size differently
 
-最終RMSNormと最後の1位置のTop-Kを含む、1層・1,024トークン・4スレッドの比較。現在の基準より前の計測で、行数と体を同時に変更した。
+A comparison of 1 layer, 1,024 tokens, and 4 threads, including the final RMSNorm and the last 1 position Top-K. Changed row count and field to concurrent in measurements before the current standard.
 
-| BitZの行数 | 体 | 証明生成 | 検証 | 証明データ |
+| BitZ row count | body | proof generation | verification | proof data |
 |---:|---|---:|---:|---:|
-| 128 | FP121 | 37.23秒 | 6.05秒 | 420.8 MiB |
-| 512 | FP119 | 37.13秒 | 2.74秒 | 108.8 MiB |
-| 2,048 | FP117 | 48.14秒 | 1.95秒 | 30.9 MiB |
+| 128 | FP121 | 37.23 seconds | 6.05 seconds | 420.8 MiB |
+| 512 | FP119 | 37.13 seconds | 2.74 seconds | 108.8 MiB |
+| 2,048 | FP117 | 48.14 seconds | 1.95 seconds | 30.9 MiB |
 
-512行はこの比較で証明生成時間をほぼ維持しつつ、128行に比べて検証時間と証明データを減らした。2,048行はデータ量がさらに減った一方、モデルの逆順の証明とBitZの評価処理がともに長くなった。この比較は性能の記録。Atlas側での健全性の評価は別途扱う。
+512 rows reduced the verification time and proof data compared to line 128, while maintaining almost the same proof generation time in this comparison. While the amount of data for 2,048 rows was further reduced, both the model's reverse order proof and BitZ's evaluation process became longer. This comparison is a record of performance. Soundness evaluation on the Atlas side will be handled separately.
 
-## 以前の実験から引き継ぐ観測
+## Observations inherited from previous experiments
 
-この節の値は、同じ比較の中で差を見るためのもの。計測用の経路、コード、証明する出力が異なるので、冒頭のTop-K込みの基準に秒数を足し引きしない。
+The values in this section are for looking at differences within the same comparison. Since the measurement route, code, and proof output are different, the number of seconds is not added or subtracted from the criteria including Top-K at the beginning.
 
-### グループを分ける効果と、グループ内の作業領域の効果
+### Effects of separating groups and working areas within groups
 
-以前の1,024トークン・4スレッドのモデル本体で、**元のone-hotのまま**グループを分けた比較がある。パディング前は両方458.629 MiB。単一512 MiBでは証明85.87秒、GKR 40.80秒、ピーク4.83 GiB。256＋128＋64＋16 MiBでは証明71.85秒、GKR 27.14秒、ピーク4.07 GiBだった。Lookupは2.01秒と2.07秒。これに対して、一部のLookupだけをビット列にした2構成ではパディング後の配列が400/416 MiBまで減ったが、証明76.73/75.98秒、Lookup 8.35/7.25秒となり、分割したone-hotより遅かった。**アドレスの表現を変える前に、今のone-hotをどう詰めるかだけでも効果が出た**比較。
+There is a comparison of the previous 1,024-token, 4-thread model main implementation **with the original one-hot** divided into groups. Both are 458.629 MiB before padding. For a single 512 MiB, proof 85.87 seconds, GKR 40.80 seconds, peak 4.83 GiB. At 256 + 128 + 64 + 16 MiB, the proof was 71.85 seconds, the GKR was 27.14 seconds, and the peak was 4.07 GiB. Lookup is 2.01 seconds and 2.07 seconds. On the other hand, in the two configurations where only some Lookups were made into bit strings, the array after padding was reduced to 400/416 MiB, but the proof was 76.73/75.98 seconds, and the Lookup was 8.35/7.25 seconds, which was slower than the one-hot split. **Before changing the expression of the address, it was effective just to fill in the current one-hot** Comparison.
 
-別の512行での比較では、パディング前458.629 MiB、パディング後464 MiBを揃えて、グループの形だけを変えた。
+In another comparison of 512 rows, we matched 458.629 MiB before padding and 464 MiB after padding, changing only the shape of the groups.
 
-| グループ構成 | 証明生成 | GKR | 検証 | ピークメモリ |
+| Group configuration | proof generation | GKR | Verification | Peak memory |
 |---|---:|---:|---:|---:|
-| 128 MiB×3、64 MiB、16 MiB | 68.92秒 | 24.05秒 | 1.70秒 | 3.91 GiB |
-| 64 MiB×7、16 MiB | 63.38秒 | 18.58秒 | 1.66秒 | 4.14 GiB |
-| 32 MiB×14、16 MiB | 59.24秒 | 14.89秒 | 1.71秒 | 4.10 GiB |
+| 128 MiB×3, 64 MiB, 16 MiB | 68.92 seconds | 24.05 seconds | 1.70 seconds | 3.91 GiB |
+| 64 MiB×7, 16 MiB | 63.38 seconds | 18.58 seconds | 1.66 seconds | 4.14 GiB |
+| 32 MiB×14, 16 MiB | 59.24 seconds | 14.89 seconds | 1.71 seconds | 4.10 GiB |
 
-同じ64 MiB×7＋16 MiBの構成で、評価証明側の作業領域を広げた計測は59.19秒、GKR 14.77秒、ピーク4.31 GiBだった。32 MiB中心の構成とほぼ同じ時間に戻った代わりに、ピークは高かった。16 MiB以下だけでの1,024トークン構成は、当時の最大スロットが32 MiBで、スロットを分割しない割り当てでは収まらなかった。512トークンでは16/32 MiB中心が25.44/25.65秒で近く、64 MiB中心は26.95秒。**同じ総ビット数でもグループの最大サイズと作業領域で時間が変わり、小さく分ける利点も入力サイズに依存する。**
+With the same configuration of 64 MiB x 7 + 16 MiB, the measurement result was 59.19 seconds, GKR 14.77 seconds, and peak time of 4.31 GiB when the working area on the evaluation proof side was expanded. Instead of returning at about the same time as the 32 MiB-centric configuration, the peak was higher. The 1,024-token configuration with only 16 MiB or less could not be accommodated by allocation without dividing the slots, as the maximum slot at the time was 32 MiB. For 512 tokens, the 16/32 MiB center is close at 25.44/25.65 seconds, and the 64 MiB center is 26.95 seconds. **Even with the same total number of bits, the time varies depending on the maximum group size and work area, and the advantage of dividing into smaller groups also depends on the input size.**
 
-### BitZ内部の改善は、同じ証明データのまま時間とRAMに効いた
+### Internal improvements to BitZ save time and RAM while keeping the same proof data
 
-以前のモデル本体の比較で、World BitZの元の実装と、圧縮ビットから処理するGKRおよび後続の評価処理を含むパッチを比べた。どちらも4スレッドで、同じ入力の両方式が検証に成功し、PCSの証明データのバイト数は同じだった。
+In the previous model main implementation comparison, we compared the original implementation of World BitZ with a patch that included GKR processing from compressed bits and subsequent evaluation processing. Both had 4 threads, both formulas with the same input were successfully verified, and the number of bytes of PCS proof data was the same.
 
-| 入力 | 証明生成 元→パッチ | GKR 元→パッチ | ピークメモリ 元→パッチ |
+| Input | proof generation original → patch | GKR original → patch | peak memory original → patch |
 |---|---:|---:|---:|
-| 512トークン | 29.65→20.92秒 | 8.96→6.30秒 | 8.11→3.34 GiB |
-| 1,024トークン | 72.19→49.79秒 | 20.52→14.67秒 | 8.98→4.15 GiB |
+| 512 tokens | 29.65→20.92 seconds | 8.96→6.30 seconds | 8.11→3.34 GiB |
+| 1,024 tokens | 72.19→49.79 seconds | 20.52→14.67 seconds | 8.98→4.15 GiB |
 
-この改善は現在使っている系統に入っている（`21142043c`、`c7033eac6`、`032fd5fe3`、`ffb08a808`）。今後の比較ではここを基準にする。GKRの葉でより大きいルックアップ表を持つ変更は比較後に採用しなかった（`ffb08a808`）。また、後半の葉を保存せずメモリを節約する別案について、実装コメントには7.5～12%遅くなったとある。作業領域の追加と再計算の削減を比較するときは、同じグループ構成で時間とピークを両方記録する。 [GKRの実装](vendor/world-bitz/gkr/src/lib.rs)
+This improvement is included in the systems currently in use (`21142043c`, `c7033eac6`, `032fd5fe3`, `ffb08a808`). This will be the standard for future comparisons. Changes with larger lookup tables in GKR leaves were not adopted after comparison (`ffb08a808`). Also, regarding an alternative plan that saves memory by not saving the latter half of the leaves, the implementation comment states that it is 7.5 to 12% slower. When comparing additional workspaces and reduced recalculations, record both times and peaks for the same group configuration. [GKR implementation](vendor/world-bitz/gkr/src/lib.rs)
 
-### 射影とAttentionでは、証明の前の計算も重かった
+###  For projection and attention, the calculation before proof was also heavy.
 
-- 以前の4スレッド・1,024トークンで射影の実装を比較した。証明生成は参照実装59.34秒、整数が収まることを確かめたうえでのi64積和49.87秒、射影の集約を加えた方式49.04秒。どの方式でもGKRは約15秒で、差は主にBitZを呼ぶ前に出た。512トークンでも24.74→19.74→19.68秒だった。射影の集約だけで大きく縮むと見積もる根拠は薄い。既存の高速な射影を含むコミットは `1c9c3469f` と `7dc55f4cb`。
-- 2,048トークン・第1層の順伝播を別に調べたときは、同じ記録のダイジェストを得ながら、計測用の走査を除く層の時間が30.05秒から8.65秒に短縮した。そのうちAttentionの重み付き値の積和（AV）は11.27秒から0.99秒。これは順伝播の測定で、証明全体での改善とは区別する。別に測ったAttentionのグループごとの事前除外は、下の節を参照。
-- 以前の同じモデル本体の4スレッド計測では、512→1,024トークンで証明17.64→41.90秒、GKR 5.67→13.19秒、BitZのパディング後の配列194→464 MiB。トークン数だけを倍率にした予測には注意が必要。因果Attentionで参照する組み合わせはトークン数に対して二次で増え、パディングによる段差もある。この2点の測定から両者の寄与は分離できない。
-- 現在は因果Attentionにタイルを使い、Softmaxの一部は入力に応じた配置を取る。占有セル数と値の幅を調べるだけなら順伝播で足りる。閾値を採用する場合は、複数の入力列とモデルで確認し、証明時間の比較は候補を絞った後に行う。 [因果Attention](src/layers/attention.rs) · [Softmax](src/layers/softmax.rs)
+- We compared the previous implementation of projection with 4 threads and 1,024 tokens. Proof generation is 59.34 seconds for the reference implementation, 49.87 seconds for i64 sum of products after confirming that the integers fit, and 49.04 seconds for the method that adds projection aggregation. Regardless of the method, GKR was about 15 seconds, and the difference was mainly before calling BitZ. Even with 512 tokens, it was 24.74 → 19.74 → 19.68 seconds. There is little basis for estimating that projection aggregation alone will cause a large reduction. The commits containing the existing fast projections are `1c9c3469f` and `7dc55f4cb`.
+- When we separately investigated the forward pass of the 2,048-token first layer, we found that while obtaining the same record digest, the layer time excluding measurement scanning was shortened from 30.05 seconds to 8.65 seconds. Among them, the sum of products (AV) of the weighted value of Attention is 11.27 seconds to 0.99 seconds. This is a forward pass measurement and is distinct from the overall proof improvement. See the section below for a priori exclusions for each group of Attention measured separately.
+- In the previous 4-thread measurement of the same model main implementation, proof 17.64 → 41.90 seconds with 512 → 1,024 tokens, GKR 5.67 → 13.19 seconds, array 194 → 464 MiB after padding with BitZ. Be careful when making predictions based solely on the number of tokens. The number of combinations referred to by causal attention increases quadratically with respect to the number of tokens, and there are also steps due to padding. From measurements at these two points, the contributions of both cannot be separated.
+- Currently, tiles are used for causal attention, and some parts of Softmax are placed according to the input. If you just want to check the number of occupied cells and the value width, forward pass is sufficient. When using a threshold, check multiple input sequences and models, and compare proof times after narrowing down the candidates. [Causal Attention](src/layers/attention.rs) · [Softmax](src/layers/softmax.rs)
 
-### Attentionで計算前に除外できたグループはなかった
+### Attention contained no groups that could be skipped before computation
 
-2,048トークン・第1層で、各クエリに対して連続したキーのグループを調べた。「調査範囲」は、因果マスク内にグループ全体が収まり、調査できたセルの割合。「スコア計算後」は、計算済みのQKスコアと行シフトを使い、Softmaxの重みと現在・直前のテーブル和がすべてゼロになると判定したグループに属するセルの割合。「上限で除外」は、同じ行シフトを使い、Q/Kに基づく上限だけで同じ条件を示せたセルの割合。分母はすべて因果マスク内のセル総数。
+The first layer of 2,048 tokens examined a group of consecutive keys for each query. "Investigation range" is the percentage of cells that can be investigated because the entire group falls within the causal mask. "After score calculation" is the percentage of cells that belong to the group in which the Softmax weight and the current and previous table sums are all zero, using the already calculated QK score and row shift. "Exclude by upper bound" is the percentage of cells that use the same row shift and can show the same condition only by upper bound based on Q/K. All denominators are the total number of cells in the causal mask.
 
-| グループ内のキー数 | 調査範囲 | スコア計算後に除外可能 | 上限で除外可能 | 調査の集計時間 |
+| Number of keys in a group | Survey scope | Can be excluded after score calculation | Can be excluded with upper bound | Survey aggregation time |
 |---:|---:|---:|---:|---:|
-| 16 | 99.268% | 9.446% | 0% | 0.851秒 |
-| 32 | 98.487% | 6.482% | 0% | 0.439秒 |
-| 64 | 96.925% | 4.075% | 0% | 0.238秒 |
-| 128 | 93.802% | 2.634% | 0% | 0.132秒 |
+| 16 | 99.268% | 9.446% | 0% | 0.851 seconds |
+| 32 | 98.487% | 6.482% | 0% | 0.439 seconds |
+| 64 | 96.925% | 4.075% | 0% | 0.238 seconds |
+| 128 | 93.802% | 2.634% | 0% | 0.132 seconds |
 
-上限は、キーの各座標の最小・最大を使う方法と、中心からのL1またはL2距離を使う方法を試した。いずれも合格したグループはなかった。99.268%は調査した範囲。固定サイズの連続グループをこの条件で事前に除外する案には、速度改善の根拠が得られなかった。行シフトも計算済みの値を使った調査で、証明を実装して計測した結果ではない。
+ For upper bound, I tried using the minimum and maximum of each coordinate of the key, and the L1 or L2 distance from the center. None of the groups passed. 99.268% is within the surveyed range. The proposal to preliminarily exclude consecutive groups of fixed size under this condition has no evidence of speed improvement. The row shift is also an investigation using pre-calculated values, and is not a result of measurement by implementing proof.
 
-### スレッド数を増やしても、処理ごとの伸び方は違った
+### Even if the number of threads was increased, the growth rate for each process was different.
 
-以前の1,024トークンの同じモデル本体で、評価要求をペアにする方式を4→11スレッドにすると、証明生成は39.52→29.30秒（約1.35倍）、GKRは11.81→6.86秒、Lookupは2.44→1.44秒だった。一方、BitZの評価要求の集約に対応する計測区間は2.81→2.79秒、コミットメント生成は3.91→3.75秒。ビット配列は両方416 MiB。同じマシンでスレッドを増やせばGKRには効くが、集約やコミットメント生成が同じ倍率で速くなるとは見積もれない。比較の基準は4スレッドのままとする。
+Using the same model main implementation with 1,024 tokens as before, when we changed the method of pairing evaluation requests from 4 to 11 threads, proof generation was 39.52 → 29.30 seconds (approximately 1.35 times faster), GKR was 11.81 → 6.86 seconds, and Lookup was 2.44 → 1.44 seconds. On the other hand, the measurement interval corresponding to aggregation of BitZ's evaluation request was 2.81 → 2.79 seconds, and commitment generation was 3.91 → 3.75 seconds. Both bit arrays are 416 MiB. Increasing the number of threads on the same machine will help GKR, but it cannot be estimated that aggregation and commitment generation will become faster by the same factor. The standard for comparison remains 4 threads.
 
-### 層ごとの再計算で、期待したピークRAMの低下は得られなかった
+###  Recalculation for each layer did not result in the expected decrease in peak RAM
 
-Qwen3-0.6Bの実重みの先頭2層、64トークン、4スレッドで、まとめて証明する経路と層ごとに記録を再生成して評価証明する経路を比較した。前者は9.22秒、ビット配列72 MiB、ピーク2.975 GiB。後者は11.56秒、96 MiB、ピーク2.977 GiB。どちらも同じ出力で検証に成功した。このケースでは**再計算が増え、BitZの配列も増えた一方、マシンのピークはほぼ同じ**だった。64トークン・2層での結果なので、長い入力でのピークRAMをこれだけで判断できない。現在のモデル本体はまとめて証明する方式。 [証明の入口](src/models.rs)
+Using Qwen3-0.6B's first 2 layers of real model weights, 64 tokens, and 4 threads, we compared a route that performs proof all at once and a route that regenerates records for each layer and performs evaluation proof. The former took 9.22 seconds, bit array 72 MiB, peak 2.975 GiB. The latter took 11.56 seconds, 96 MiB, and peaked at 2.977 GiB. Both tests were successful with the same output. In this case, there were more recalculations and more BitZ arrays, but the machine peaks were about the same. Since the results are for 64 tokens and 2 layers, the peak RAM for long inputs cannot be determined from this alone. The current model main implementation is a method of proving all at once. [Proof entry](src/models.rs)
 
-### 語彙全体のlogitsと、最後の1位置のTop-Kは別の負荷
+### The logits of the entire vocabulary and the Top-K in the last 1 position are separate loads
 
-以前のAkita経路で測った全logitsの構成では、語彙数151,936に対して2,048位置を持つと、2のべき乗へのパディング後は536,870,912セルになった。この古い計測では順伝播開始から検証開始まで約569秒で、そのうち評価証明の開始から検証開始までの区間が約379秒だった。その区間に含まれる再コミットは約106秒、評価点での折り畳みは約90秒、Akita本体の処理は約159秒。約379秒にはこれら以外の準備処理も含む。これは以前の全logitsを対象とするAkita構成の観測で、今のBitZと直接比較できる値ではない。
+For the total logits configuration measured on the previous Akita path, with 2,048 positions for a vocabulary of 151,936, after padding to a power of 2 it becomes 536,870,912 cells. In this old measurement, it took about 569 seconds from the start of forward pass to the start of verification, of which the period from the start of evaluation proof to the start of verification was about 379 seconds. The recommitment included in that interval is about 106 seconds, the folding at the evaluation point is about 90 seconds, and the Akita main implementation process is about 159 seconds. Approximately 379 seconds includes other preparation processes. This is an observation of the Akita configuration targeting all previous logits, and is not a value that can be directly compared with the current BitZ.
 
-現在のTop-K計測は最後の1位置だけを対象に、全語彙を比較して上位8候補を証明する。第1層の上に最終RMSNormと一緒に足した増分が約2.88秒。以前の全位置のlogitsのコストを今のTop-Kに加えたり、この増分を層数倍したりしない。各位置のTop-Kを証明したい場合は別に見積もる。 [Top-Kの実装](src/protocol/output.rs)
+Current Top-K measurement targets only the last position and compares all vocabulary to prove the top 8 candidates. The increment added on top of the first layer along with the final RMSNorm is approximately 2.88 seconds. We do not add the cost of logits of all previous positions to the current Top-K, nor do we multiply this increment by a number of layers. If you want to prove Top-K at each position, estimate separately. [Top-K implementation](src/protocol/output.rs)
 
-### 固定小数点の桁を減らすだけでは、当時のパディング境界を越えなかった
+### Just reducing fixed point digits didn't cross the padding bounds at the time
 
-以前の順伝播によるレイアウト調査では、小数部14→12→10ビットで、全層のパディング前の必要量は約108→104→96 Gbitに減った。一方、当時のパディング後は3条件とも128 Gibit。第1層でも3条件ともパディング後は4 Gibitだった。現在のグループ分けでの再計算はしていない。ここでも、桁数の変更による効果はパディング後の実サイズで見る必要がある。
+In previous layout research using forward pass, the fractional part was 14 → 12 → 10 bits, and the required amount before padding for all layers was reduced to approximately 108 → 104 → 96 Gbit. On the other hand, after padding at that time, it was 128 Gibit for all three conditions. Even in the first layer, it was 4 Gibit after padding for all three conditions. We have not recalculated based on the current grouping. Again, the effect of changing the number of digits needs to be seen in terms of the actual size after padding.
 
-実際のプロンプトを使った小規模な比較は6問。BF16、小数部14/12/10ビットはいずれも同じ3問に正答し、ほかの3問に誤答した。このサンプルで精度差が見えなかったことまでが観測で、精度が同等だと判断するには不足する。固定小数点の桁を変える案と、同じ計算のまま証明用の範囲だけ縮める案は影響が異なる。
+6 small-scale comparisons using actual prompts. BF16, decimal part 14/12/10 bits, answered the same three questions correctly and answered the other three questions incorrectly. The fact that no difference in accuracy was observed in this sample is an observation, and is insufficient to judge that the accuracy is equivalent. The impact is different between changing the fixed-point digits and reducing the proof range while keeping the same calculation.
 
-別の短い比較では、Qwen3-0.6Bの第1層と4入力トークン（トークンIDは `17 42 23 61`）を固定し、Top-Kの対象を最後の1位置から全4位置に変更した。4スレッド、K=8、最大4行×16,384語彙のブロックで、証明生成は1.832183→3.217216秒、検証は1.331147→2.414957秒。どちらも全logitsから直接計算した候補と一致した。追加3位置で証明生成が約1.39秒増えたが、これは旧ビルドでの短い入力の比較。全28層・実用長での複数位置Top-Kの割合は未計測。
+In another short comparison, we fixed Qwen3-0.6B's 1st layer and 4 input tokens (token ID is `17 42 23 61`), and changed the Top-K target from the last 1 position to all 4 positions. With 4 threads, K=8, and blocks of up to 4 lines x 16,384 vocabulary, proof generation is 1.832183 → 3.217216 seconds, and verification is 1.331147 → 2.414957 seconds. Both matched candidates calculated directly from all logits. Proof generation increased by about 1.39 seconds at the additional 3 positions, but this is a comparison of short inputs with the old build. Total 28 layers, Ratio of multiple positions Top-K in practical length has not been measured.
 
-## BitZで省ける範囲証明の調査
+## Investigation of the range of proof that can be omitted with BitZ
 
-BitZはコミットした各要素のビット性を証明する。Atlasの範囲証明は、ビットの重み付き和を演算の値に結びつける評価要求を作る。これによって整数の値域を示す。Lookupではビット性の再証明はなく、one-hotの各区切りの和が1であることを評価要求で示す。複数の値が1になる可能性はビット性だけでは排除できない。 [範囲証明の評価要求](src/protocol/range.rs) · [Lookupの評価要求](src/protocol/lookup.rs)
+BitZ proofs the bitness of each committed element. Atlas' range proof creates an evaluation request that connects a weighted sum of bits to the value of an operation. This indicates the range of integers. In Lookup, there is no reproof of bitness, and it is shown in the evaluation request that the sum of each one-hot section is 1. The possibility that multiple values become 1 cannot be eliminated by bitness alone. [Range proof evaluation request](src/protocol/range.rs) · [Lookup evaluation request](src/protocol/lookup.rs)
 
-### Softmaxの行シフトの重複
+### Softmax row shift overlap
 
-Softmaxは行シフトを通常の行データに符号付き34ビットで記録する。クリッピングなしの狭い範囲を選ぶ `ClipPlan::Narrow` では、同じシフトを符号付き31ビットの別枠にも記録する。Atlasは両方を同じ行の評価点で同じ値につなぐ。
+Softmax records row shifts in regular row data as signed 34 bits. `ClipPlan::Narrow`, which selects a narrow range without clipping, records the same shift in a separate signed 31-bit frame. Atlas connects both to the same value at the evaluation point in the same row.
 
-狭い経路では31ビットの範囲が34ビットの範囲を含意する。通常の行データのシフト欄を31ビットに置き換え、別枠を省けば、シフト以外の二つの行データは今までどおり証明できる。広い経路の34ビットは必要。Qwen3-0.6Bの1,024トークンで16ヘッドすべてが狭い経路を選んだ場合、削減の上限はパディング前で `34 × 1,024 × 16 / 8 = 68 KiB/層`。Attentionスコアごとの削減とは規模が異なる。 [記録と検証](src/layers/softmax.rs)
+For narrow paths, a range of 31 bits implies a range of 34 bits. If you replace the normal row data shift field with 31 bits and omit the separate frame, you can prove the two line data other than the shift as before. 34 bits of wide path is required. If all 16 heads choose the narrow path with 1,024 tokens of Qwen3-0.6B, the upper bound of the reduction is `34 × 1,024 × 16 / 8 = 68 KiB/layer` before padding. The scale is different from the reduction by attention score. [Recording and verification](src/layers/softmax.rs)
 
-### RMSNormの出力幅は実重みから狭められる
+### Real weights allow a narrower RMSNorm output bound
 
-RMSNormは各要素で、正規化の商 `z`、最終出力 `y`、除算の余りと余りの上限までの差、公開重みを乗じた後の丸めの余り `r` をビット列にする。公開の重み `gain` とバイアス `bias` を使う最後の等式は `gain × z = scale × (y - bias) + r`。現在の `y` は一律に符号付き32ビット。 [RMSNormの範囲と等式](src/layers/norm.rs)
+For each element, RMSNorm converts the normalization quotient `z`, the final output `y`, the difference between the division remainder and the remainder to the upper bound, and the rounding remainder `r` after multiplying by the public weight into a bit string. The final equation using public weight `gain` and bias `bias` is `gain × z = scale × (y - bias) + r`. The current `y` is uniformly signed 32 bits. [RMSNorm range and equation](src/layers/norm.rs)
 
-以下はQwen3-0.6Bの全28層の実重みを小数部14ビットで量子化し、現行コードが証明する `z` の符号付き範囲だけから計算した上限。Qwen3の該当するRMSNormはバイアスなし。商が符号付き `b` ビットなら `abs(z) ≤ 2^(b-1)`。整数として丸めの等式が成り立ち、`0 ≤ r < 16,384` なので、保守的な出力の絶対値上限は `ceil(2^(b-1) × max(abs(gain)) / 16,384)`。商の幅は現行の `quotient_bound(...).ilog2() + 2` を使った。
+Below is the upper bound calculated only from the signed range of `z` that the current code proves by quantizing the real model weightss of all 28 layers of Qwen3-0.6B using 14 bits of fractional part. The corresponding RMSNorm of Qwen3 is unbiased. `abs(z) ≤ 2^(b-1)` if the quotient is signed `b` bits. Since the rounding equation holds as an integer and `0 ≤ r < 16,384`, the conservative absolute value upper bound of the output is `ceil(2^(b-1) × max(abs(gain)) / 16,384)`. The current `quotient_bound(...).ilog2() + 2` was used for the quotient width.
 
-| RMSNorm | 比較した重みテンソル数 | 商の幅 | 量子化後の最大絶対重み | 出力の絶対値上限 | 出力を表せる符号付きの幅 |
+| RMSNorm | Number of weight tensors compared | Width of the quotient | Maximum absolute weight after quantization | Absolute value of the output upper bound | Signed width that can represent the output |
 |---|---:|---:|---:|---:|---:|
-| 各層のAttention前とMLP前 | 56 | 21 | 3,145,728 | 201,326,592 | 29ビット |
-| 各層のQ/K | 56 | 19 | 1,581,056 | 25,296,896 | 26ビット |
-| 最終RMSNorm | 1 | 21 | 250,880 | 16,056,320 | 25ビット |
+| Before Attention and before MLP for each layer | 56 | 21 | 3,145,728 | 201,326,592 | 29 bit |
+| Q/K of each layer | 56 | 19 | 1,581,056 | 25,296,896 | 26 bit |
+| Final RMSNorm | 1 | 21 | 250,880 | 16,056,320 | 25 bit |
 
-1,024トークンで、層のRMSNormは幅1,024が2箇所、Q/KのRMSNormはヘッド幅128が合わせて24箇所。出力をそれぞれ32→29ビット、32→26ビットとすると、パディング前で `1,024 × (2 × 1,024 × 3 + 24 × 128 × 6) / 8 = 3 MiB/層` 減る。最終RMSNormは別に1回分。パディング後に消えるグループ数と速度は未計測。
+With 1,024 tokens, layer's RMSNorm has a width of 1,024 in 2 places, and Q/K's RMSNorm has a head width of 128 in 24 places. If the output is changed from 32 to 29 bits and from 32 to 26 bits, the output will be reduced by `1,024 × (2 × 1,024 × 3 + 24 × 128 × 6) / 8 = 3 MiB/layer` before padding. One final RMSNorm is required separately. The number and speed of groups disappearing after padding have not been measured.
 
-出力のビット列全体は1層で20 MiBだが、これは全体を置き換えられた場合の量。現在のフィールド上の等式で `y` の範囲を外すだけでは、任意の範囲内の余りに対応する `y` の体要素を作れる。出力をコミットせずに済ませるには、例えば実際の積の下位ビットと余りを明示的に結び付け、整数の丸めを一意にする証明が必要。余りがビット列であることと、余りが積の下位ビットに一致することは別の条件。
+The entire output bit string is 20 MiB in 1 layer, but this is the amount when the entire bit string is replaced. By simply removing the range of `y` in the equation on the current field, we can create a field element of `y` that corresponds to the remainder within any range. To avoid committing the output, we need a proof that makes integer rounding unique, for example by explicitly linking the lower bits of the actual product to the remainder. One condition is that remainder is a bit string, and another condition is that remainder must match the lower bits of the product.
 
-## 既存の入力条件で削れるパディングと範囲
+## Padding and range that can be removed using existing input conditions
 
-任意長への因果Attentionの拡張は、2のべき乗でない入力を正方形の経路からタイル経路に移す案。1,279位置では、スコア側の4,194,304セルを64位置単位のタイルで860,160セルに抑えられる配置がある。必要な因果セルは818,560。いずれもレイアウトの計算値。**これまで使っていた1,024・2,048トークンはすでにタイル経路を使うため、既存計測の高速化にはカウントしない。** [経路の選択](src/layers/attention.rs)
+Extending causal attention to arbitrary length is a proposal to move inputs that are not powers of 2 from square paths to tile paths. At 1,279 positions, there is an arrangement where the score side's 4,194,304 cells can be reduced to 860,160 cells in tiles of 64 positions. The number of causal cells required is 818,560. All values are layout calculations. **The 1,024 and 2,048 tokens used so far already use the tile route, so they do not count towards speeding up the existing measurement.** [Route selection](src/layers/attention.rs)
 
-### MLPのパディングを公開ゼロにする
+### Set MLP padding to public zero
 
-Qwen3-0.6BのMLP中間幅3,072は、丸め出力と余りをコミットする際に幅4,096に拡張される。gate射影、up射影、要素積の3箇所で、各セルは出力32ビットと余り14ビットを持つ。1,024位置で、存在しない列に使っている量はパディング後のグループを組む前に `3 × 1,024 × (4,096 - 3,072) × 46 / 8 = 17.25 MiB/層`。
+Qwen3-0.6B's MLP intermediate width of 3,072 is expanded to a width of 4,096 when committing the rounded output and remainder. Each cell has 32 bits of output and 14 bits of remainder in three places: gate projection, up projection, and element product. At position 1,024, the amount used for the non-existent column is `3 × 1,024 × (4,096 - 3,072) × 46 / 8 = 17.25 MiB/layer` after padding and before grouping.
 
-有効な3,072列を2,048列と1,024列の範囲に分けて記録し、残りの列を公開のゼロとして元の評価点に接続する。現行の丸めの実装は、出力の範囲証明が不要で余りだけを証明するときに、幅を2のべき乗の範囲に分けている。この方式を出力と余りの両方に適用する案。追加の評価要求と、実際に消えるBitZのグループ数は未計測。 [範囲の割り当てと逆順の証明](src/layers/linear.rs)
+Record the valid 3,072 columns in a range of 2,048 and 1,024 columns, and connect the remaining columns to the original evaluation point as public zeros. Current rounding implementations divide the width into powers of 2 ranges when proving only the remainder and not needing to prove the range of the output. A proposal to apply this method to both output and remainder. Additional evaluation requests and the number of BitZ groups that actually disappear have not been measured. [Range assignment and reverse order proof](src/layers/linear.rs)
 
-### トレースの値に合わせて、証明する整数の幅を選ぶ
+### Select the width of the integer to prove according to the trace value
 
-モデルの小数部14ビットと丸めの定義を維持する。トレースで求めた範囲をもとに、丸め出力やRMSNormの余りに必要なビット幅を、テンソル単位などで選ぶ。現行値を上限として許容する幅を公開し、ProverとVerifierが同じ配置を構成する。申告した幅の正しさは、実際の演算値をその幅のビット列に結びつける既存の範囲証明で保証する。狭い範囲を宣言できること自体は、演算値の正しさの根拠にしない。幅は公開される。小さな区画を増やすほど幅を詰めやすいが、評価要求とパディングの増加を伴う。
+Preserves the model's 14-bit fractional part and rounding definitions. Based on the range obtained by tracing, select the bit width required for rounding output and RMSNorm remainder in tensor units. Expose the allowable width using the current value as upper bound, and configure the same arrangement for Prover and Verifier. The correctness of the declared width is guaranteed by an existing range proof that connects the actual computed value to the bit string of that width. The fact that a narrow range can be declared is not in itself a basis for the correctness of the calculated value. The width will be made public. Increasing the number of small sections makes it easier to reduce the width, but this comes with an increase in evaluation requests and padding.
 
-- **MLPの丸め出力。** gate、up、要素積、downの有効な出力は1,024位置で合計10,485,760要素。仮に32ビットから24ビットに狭められれば、パディングを除いた後にさらに10 MiB/層減る。丸めの余りの14ビットは維持する。
-- **RMSNormの除算の余り。** 余り `r` と上限までの差 `gap` は各33ビットで記録している。非負性と `r + gap = dev - 1` をそのまま証明するので、両方の幅を縮めても丸めの条件は変わらない。実際の `dev - 1` の最大値が20ビットに収まる場合、幅1,024の2箇所と幅128のQ/K用24箇所で16.25 MiB/層減る。この条件は仮定であり、測定値ではない。 [RMSNormの整数関係](src/layers/norm.rs)
+- **MLP rounded output.** The valid output of gate, up, element product, and down is 1,024 positions for a total of 10,485,760 elements. If it were narrowed from 32 bits to 24 bits, it would reduce by an additional 10 MiB/layer after removing padding. The 14 bits of the rounding remainder are retained.
+- **The remainder of the RMSNorm division.** The difference between remainder `r` and upper bound `gap` is recorded in 33 bits each. Since non-negativity and `r + gap = dev - 1` are proofed as they are, the rounding conditions do not change even if the widths of both are reduced. If the actual maximum value of `dev - 1` falls within 20 bits, it will reduce by 16.25 MiB/layer with 2 locations with a width of 1,024 and 24 locations for Q/K with a width of 128. This condition is an assumption, not a measurement. [RMSNorm integer relationship](src/layers/norm.rs)
 
-最初に必要な幅を実重みと同じトークン列のトレースから取得し、現在の配置ロジックでパディング後のビット量を比較する。速度を期待できるのは、幅の低下が実際のグループ数・容量の減少につながり、その利益が幅の選択や追加の評価要求の費用を上回る場合。現時点で証明時間の改善は未計測。
+First, obtain the required width from the trace of the same token string as the actual weight, and compare the amount of bits after padding with the current placement logic. Speed can be expected if the reduction in width leads to a reduction in the actual number of groups/capacity, and the benefit outweighs the cost of width selection and additional evaluation requests. Improvement in proof time has not been measured at this time.
 
-## 次の候補と根拠
+## Next candidate and rationale
 
-| 候補 | 根拠と残る判断 |
+| Candidate | Grounds and remaining judgment |
 |---|---|
-| 丸め出力の範囲証明を縮める | 出力を確認する箇所では、現在は符号付き32ビットと丸めの余りを両方持つ。公開重みや証明済みの入力、積和の整数としての上限から狭い範囲を導ける箇所を探す。出力側の範囲証明を省く場合は、丸めの等式と余りの範囲で整数としての等式が従い、フィールドの法をまたぐ別解を排除できることが必要。Qwen3-0.6BのRMSNormの候補幅は上の節に記録した。パディング後に実際に消せるグループは未算出。 [丸めの実装](src/layers/linear.rs) |
-| GKRの折り畳み結果を一部保持する | 大きなグループの低メモリ経路では、最初のラウンドで圧縮データから値を計算し直す。処理中のグループに限って次のラウンドでも使う値を保持し、RAM上限内で再計算を減らす。この変更の時間・RAMは未計測。 [GKRの低メモリ経路](vendor/world-bitz/gkr/src/bounded.rs) |
-| BitZの評価要求をさらにまとめる | 同じビット配列と同じ行の評価点を共有する要求は、列の重みを先に足せる。行の評価点が異なる要求も、重みは別々に保ったまま同じ配列の読み出しを共有できる。既存のペア化で得た改善と重複する分を除いて評価する。 [集約の実装](src/protocol/opening.rs) |
-| 大きなLookupの集計を配列中心にする | 大きなテーブルでは参照要素ごとに `BTreeMap` を更新する。アドレスで区画に分け、参照された区画だけ連続領域で集計する案。現在のTop-K込み経路で木の更新にかかる時間は未計測。 [Lookupの集計](src/protocol/lookup.rs) |
-| 射影のSumcheckで入力の読み出しを共有する | Q・K・VやMLPのgate・upの射影は同じ入力を読む。評価点を維持したまま、入力のタイルを一度読み込んで複数の部分和を作る案。既存の射影の集約後も、カーネル内に別々の入力走査が残る場合に効く。 [線形演算の実装](src/layers/linear.rs) |
+| Reduce the range proof of rounded output | Where the output is verified, it now has both a signed 32-bit and a rounded remainder. Look for places where a narrow range can be derived from public weights, proven inputs, and the upper bound as an integer of sum of products. If the range proof on the output side is omitted, it is necessary that the rounding equation and the equation as an integer in the remainder range follow, and that it is possible to eliminate alternative solutions that cross the modulus of the field. The candidate width of RMSNorm for Qwen3-0.6B is recorded in the above section. The number of groups that can actually be erased after padding has not yet been calculated. [Rounding implementation](src/layers/linear.rs) |
+| Preserve some of GKR's folding results | For large groups of low-memory paths, recompute values from compressed data in the first round. The values used in the next round are retained only for the group being processed, reducing recalculation within the RAM upper bound. The time and RAM for this change have not been measured. [GKR low memory path](vendor/world-bitz/gkr/src/bounded.rs) |
+| Further summarizing BitZ evaluation requests | For requests that share the same bit array and evaluation point in the same row, column weights can be added first. Requests with different row evaluation points can share reads from the same array while keeping their weights separate. Evaluation is performed excluding the improvements obtained by existing pairings and those that overlap. [Aggregation implementation](src/protocol/opening.rs) |
+| Center the aggregation of large Lookups on arrays | In large tables, update `BTreeMap` for each reference element. A proposal to divide into sections by address and aggregate only the referenced sections as continuous areas. The time taken to update the tree with the current Top-K included route has not been measured. [Lookup aggregation](src/protocol/lookup.rs) |
+| Sharing input reading with projection Sumcheck | Q, K, V and MLP gate/up projections read the same input. A plan to read the input tiles once and create multiple partial sums while maintaining the evaluation point. Works when separate input scans remain in the kernel after aggregation of existing projections. [Linear operation implementation](src/layers/linear.rs) |
 
-優先するのは、**範囲証明の見直しでパディング後のグループを減らすこと**と、**残るGKRの再計算をRAM上限内で減らすこと**。比較では4スレッドを基準にし、層間のSumcheck chainを維持したうえで最終RMSNormと最後の1位置のTop-Kを含める。証明時間に加えて、パディング後の配列の内訳、検証時間、証明データ、ピークRAMを記録する。
+The priority is to **reduce the groups after padding by reviewing the range proof** and **to reduce the remaining GKR recalculation within the RAM upper bound**. The comparison is based on 4 threads, maintains the Sumcheck chain between layers, and includes the final RMSNorm and the last 1 position Top-K. In addition to prove time, record the sequence breakdown after padding, verification time, proof data, and peak RAM.
 
-## FlashProveから検討する案
+## Ideas to consider from FlashProve
 
-Anthropicの公開コード（`9e2bdd8ff5bf9c62f18263d7dac189b0400b260c`）と技術報告を参照。FlashProveは固定小数点のモデルを直接証明する。公開計測のLlama 4 Maverick・1,024トークン・H100 1枚では、単一リクエストの次トークン証明が58.8秒。24リクエストをまとめた場合は約221〜226秒で、111.23トークン毎秒はバッチ全体のprefill換算。証明サイズは平均18.78 MB。公開計測は量子化した重みをRAMに置いてGPUに流す構成で、AtlasのMac上のQwen3-0.6B、4位置のTop-8とはモデル、ハードウェア、証明する条件が異なる。 [性能資料](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/guide/performance.md) · [技術報告](https://assets.claude.com/a492b1fea80e6dcfe4e908ed77bd44961f8c02c2.pdf)
+See Anthropic's public code (`9e2bdd8ff5bf9c62f18263d7dac189b0400b260c`) and technical report. FlashProve directly proofs fixed-point models. In the publicly measured Llama 4 Maverick, 1,024 tokens, and 1 H100, the next token proof for a single request is 58.8 seconds. If you put together 24 requests, it will take about 221-226 seconds, and 111.23 tokens per second is the prefill for the entire batch. The average proof size is 18.78 MB. The public measurement has a configuration in which quantized weights are placed in RAM and sent to the GPU, and the model, hardware, and proving conditions are different from Atlas' Qwen3-0.6B on the Mac and Top-8 in the 4th position. [Performance data](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/guide/performance.md) · [Technical report](https://assets.claude.com/a492b1fea80e6dcfe4e908ed77bd44961f8c02c2.pdf)
 
-- **行列の範囲をまとめて証明する。** FlashProveのsmallness testは、コミット後に列のランダムな符号付き和を取り、その和の数字をLookupで検査する。個々のセルには検査した和より緩い上限を保証する設計。複数の小整数を体要素に詰める部分には、別途、必要な線形評価を元の値と結ぶ処理がある。Atlasに持ち込むなら、最初の対象は演算の法またぎを排除するための広めの範囲だけで足りる中間値。丸めの余り、Top-Kの差、非負性などに必要な厳密条件は維持する。比較する量は消えるBitZのグループ数だけでなく、代わりに必要な整数行列のコミット、評価要求、Lookupを含む。現行FP119で緩い保証幅が各演算の法またぎを排除すること、拒否確率と証明の健全性を別々に評価する。 [範囲検査のコード](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/verifier/src/vf_smallness_test.h) · [Atlasの丸め](src/layers/linear.rs#L111)
-- **生存期間の短い証人を層のまとまりで処理する。** FlashProveは区間ごとに中間値をコミットし、評価を帰着して、次の区間に必要な値と短く折り畳んだコミットメントを残す。Atlasは全層の圧縮トレースを持ってから逆順を開始し、Lookupのアドレスも最後の集約まで持つ。Atlasで小さく試すなら、層間のSumcheck chainを維持したまま、区間境界の残差だけからトレースを再生成する案と、圧縮アドレスを必要な区間だけ展開する案を比較する。Lookupバッチの縮小は追加のSumcheckを生むため、証人の読み出しを遅延させる案と区別する。前回の全層計測では逆順の序盤が5.71 GiBのピークで、BitZ後半はサンプル上3.75 GiBだった。 [FlashProveの区間処理](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/protocol.md#the-proof-for-a-request) · [Atlasのトレース](src/models.rs#L485)
-- **Foldと次のラウンド和で同じ配列を読み直さない。** GPUのtoken sumcheckでは、前のチャレンジで折り畳んだ値を、その場で次のラウンド和にも使う。残りが小さくなったところは、チャレンジ生成を含む複数のラウンドを単一のGPU起動にまとめる。Atlasでは密な列が多いAttentionやLookupのSumcheckで入力を連続した区画ごとに処理できる。今回の実測ではAtlas側のBitZの行Sumcheckは1.05秒なので、優先するのは逆順の証明とLookup。GPUではCommit/PCSだけを移す場合より、係数生成からチャレンジと折り畳みまでの転送を抑えられる。 [token Sumcheckの実装](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh#L148-L209) · [AtlasのSumcheck](src/protocol/sumcheck.rs)
-- **Attentionの丸める位置を変える案。** FlashProveは整数の指数表から得た重みでVを積和してから、行の重みの和で割る。Atlasは表から固定小数点の確率を求めてからVと掛ける。FlashProveの形だと確率の作業配列を省き、余りの検査を出力側の割り算に寄せられるが、丸めの順序が変わるため現行Qwen3の整数出力と同じになる保証はない。固定したモデルをそのまま証明する変更としては扱わない。 [FlashProveのAttention](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-3-attention-segment.md) · [Atlasの確率とVの積和](src/layers/attention.rs#L335)
-- **証明サイズを減らす場合はPCSを含めて比較する。** FlashProveは線形評価の要求を折り畳み、短くしたコード語に近接性検査を行う。公表されている18.78 MBはその証明方式込みの値。現行Atlasの2.16 GiBではBitZが列ごとの折り畳み値を送る部分が大きい。範囲を狭める効果と、同じデータ量を保った状態で評価証明を小さくする効果は別に見積もる。複数リクエストのバッチは、FlashProveでは秘密重みへの要求を共有してスループットを上げる効果が中心。公開重みのAtlasで1件のレイテンシを改善する候補としては優先しない。 [近接性検査とバッチ](https://assets.claude.com/a492b1fea80e6dcfe4e908ed77bd44961f8c02c2.pdf)
+- **Prove the range of matrices together.** FlashProve's smallness test takes a random signed sum of columns after a commit and checks the numbers in that sum with Lookup. A design that guarantees that each cell has an upper bound that is looser than the sum of the tests. In the part where multiple small integers are packed into field elements, there is a separate process that connects the necessary linear evaluation with the original value. If you want to bring it to Atlas, the first target is an intermediate value that only needs a wide range to eliminate the modulus of the calculation. The strict conditions necessary for rounding remainder, Top-K difference, non-negativity, etc. are maintained. The amount to be compared includes not only the number of groups of BitZ that will disappear, but also the commit, evaluation request, and Lookup of the integer matrix required to replace it. In the current FP119, the loose guarantee width eliminates modulus crossing of each operation, and the rejection probability and soundness of the proof are evaluated separately. [Range checking code](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/verifier/src/vf_smallness_test.h) · [Atlas rounding](src/layers/linear.rs#L111)
+- **Process short-lived witnesses as a group of layers.** FlashProve commits the intermediate value for each interval, reduces the evaluation, and leaves the necessary value and shortened commitment for the next interval. Atlas starts reverse order after having compressed traces of all layers, and also has Lookup addresses up to the last aggregation. If you want to try it out on a small scale in Atlas, compare the idea of regenerating the trace only from the residuals of the interval boundaries while maintaining the Sumcheck chain between layers, and the idea of expanding compressed addresses only for the necessary intervals. Reducing the Lookup batch generates an additional Sumcheck, so it is distinguished from the idea of delaying witness reading. In the previous all-layer measurement, the early part of reverse order peaked at 5.71 GiB, and the second half of BitZ was 3.75 GiB on the sample. [FlashProve interval processing] (https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/protocol.md#the-proof-for-a-request) · [Atlas trace] (src/models.rs#L485)
+- **Do not reread the same array in Fold and next round sum.** GPU token sumcheck uses the folded value from the previous challenge on the fly for the next round sum. Where the remainder is small, combine multiple rounds, including challenge generation, into a single GPU launch. In Atlas, input can be processed in consecutive sections using Attention and Lookup Sumcheck, which have many dense columns. In this actual measurement, the BitZ row Sumcheck on the Atlas side is 1.05 seconds, so the priority is reverse order proof and Lookup. With GPU, the transfer from coefficient generation to challenge and folding can be suppressed compared to transferring only Commit/PCS. [Token Sumcheck implementation](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh#L148-L209) · [Atlas's Sumcheck](src/protocol/sumcheck.rs)
+- **Proposal to change the rounding position of Attention.** FlashProve sums V with the weights obtained from the integer index table, then divides by the sum of the row weights. Atlas calculates the fixed-point probability from the table and then multiplies it by V. In the FlashProve format, the probability work array can be omitted and the remainder check can be moved to the division on the output side, but since the rounding order changes, there is no guarantee that it will be the same as the integer output of the current Qwen3. It is not treated as a change that just proves a fixed model. [FlashProve Attention](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-3-attention-segment.md) · [Atlas probability and V sum of products](src/layers/attention.rs#L335)
+- **When reducing the proof size, include PCS in the comparison.** FlashProve folds the linear evaluation requirements and performs a proximity check on the shortened codewords. The published value of 18.78 MB includes the proof method. At 2.16 GiB of the current Atlas, the portion where BitZ sends folding values for each column is large. The effect of narrowing the scope and the effect of reducing the evaluation proof while keeping the same amount of data are estimated separately. In FlashProve, batching multiple requests is mainly effective in increasing throughput by sharing requests for secret weights. It is not prioritized as a candidate to improve the latency of one item in Atlas of public weights. [Proximity check and batch](https://assets.claude.com/a492b1fea80e6dcfe4e908ed77bd44961f8c02c2.pdf)
 
-### FlashProveの実装から追加で見つけたこと
+### Additional findings from FlashProve implementation
 
-- **同じトークン位置で、複数の積の項も並列に割り当てる。** `k_tsc_sum` はトークン位置をGPUグリッドのx、積の項をyに割り当てる。後半では、一つのカーネル内でラウンド境界を同期し、前回のfoldと次の部分和を一緒に計算する。Atlasの `Fold::prove_round` は列別に `bind` を終え、その後に位置の範囲を並列に走査する。最初に試すなら、密な列の4区間からチャレンジで2値を作り、タイル単位で折り畳み値の保存と次ラウンドの集計を同じループにする。Lookupの形がそろった読み取りでは、位置のほかに積の項でも作業を分けられる。既存の圧縮Lookup列や分割済みの等価重みを早期に密な配列へ展開しない。 [FlashProveのカーネル](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh#L51-L74) · [Atlasのラウンド](src/protocol/sumcheck.rs#L518)
-- **Lookupの前半は、圧縮済みのアドレスを読んだ場所で複数の出力に使う。** FlashProveのrange Lookupは、葉の値を全部拡大してから計算する代わりに、16ビットのキーのまま読み、初期ラウンドで必要な積和を小整数の部分積へ下ろす。Atlasはアドレス側のSumcheckで、Lookupの区切りごとに同じアドレスの読み出しとシフトを繰り返す。各タイルで元のアドレスを一度デコードし、全区切りとラウンドの集計に供給する方が取り入れやすい。BitZのGKRはすでに葉をビットパターン別に集計している。そこで次に見る箇所は、パターン別の表を用意済みでも4個の配列を埋めてから読み返す経路。4096要素のタイルでは4配列で256 KiB。小区画単位で生成と積和を近づけると作業領域を減らせるが、圧縮入力の読み直しが増える場合は効果が反転し得る。FlashProveの整数Tensor CoreカーネルはGoldilocks系の演算を使い、AtlasのFP119やBitZの二進体に移すには別の実装が必要。 [FlashProveのLookup初期ラウンド](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/forest_fused_first.cuh) · [AtlasのLookup](src/protocol/lookup.rs#L284) · [BitZの作業配列](vendor/world-bitz/gkr/src/bounded.rs#L218)
-- **Lookupの集計先は並列ワーカーの間で共有せず、最後に足す。** FlashProveの16ビットキーの集計はGPUブロックごとに行い、部分集計を統合する。共有メモリに収めるためキー域を半分ずつ処理し、読み出しを2回にする構成もある。Atlasの公開表側の重み付きヒストグラムは、読み取りのループが直列で、18ビット表なら全体で4 MiB。一部の読み取りを2〜4個の集計に分ければ、整数カウンタとは違って体の加算でも、共有の加算先を使わずに並列化できる。4集計なら重みの配列は計16 MiB。より大きい表では、同じ件数を読み直す案と、キーで振り分ける一時領域を持つ案を比較する。直近で測った62.83秒はLookup全体であり、この集計だけの時間は未計測。 [FlashProveのヒストグラム](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/count_keys16.cuh#L17-L24) · [Atlasの重み付き集計](src/protocol/lookup.rs#L178)
-- **準備と重い計算を重ねる。** FlashProveは前の重みを最後に読んだときにイベントを発行し、空いたバッファへ次の重みを流す。大きな転送が小さな転送を待たせる実機の挙動に合わせて、処理区間ごとに転送方法も切り替えている。Atlasでは、あるグループの行Sumcheckから得た評価要求をWorld BitZに渡した後、そのグループのWorld BitZの証明バイトは外側のAtlasトランスクリプトに入らない。従って、World BitZがグループiを証明している間に、外側のトランスクリプト順を維持してグループi+1の再パックと評価集約へ進む構成を検討できる。PCSごとのトランスクリプトとルート照合、証明ファイルへの出力順は維持する。先行するグループは1個に制限し、PCS状態と作業領域の重複、Rayonのスレッド競合を含めて比べる。現行の全層実測では再パックと射影76.52秒、World BitZのopening 204.53秒。重ねられる時間の上限にはなるが、現行のコア数と同時実行で得られる差は未計測。 [FlashProveの重み転送](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/weight_stream.cuh#L1088-L1128) · [Atlasのグループ処理](src/protocol/opening.rs#L1027)
-- **因果Attentionでは、セル数とGPUの仕事の揃えやすさを別に評価する。** FlashProveは対角タイルを分離し、長いタイル列と短いタイル列を組み合わせて均一な矩形に詰める。Atlasは64行の対角タイルと2のべき乗の長方形に切る。1,024位置と64位置幅なら、Atlasの現在の幾何を64×64で数えた領域は136タイル相当。FlashProve型の矩形は対角16と矩形128で144スロット相当になり、8スロットは空き。Atlasの証明配置を変える前に、GPU側の実行順だけを同じ大きさのタイルでまとめれば、今の証明とビット配置のまま、揃った仕事を割り当てる効果を調べられる。 [FlashProveのタイル配置](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/attn/forward.cuh#L83-L102) · [Atlasの因果タイル](src/layers/softmax.rs#L46)
+- **Also assign multiple product terms to parallel in the same token position.** `k_tsc_sum` assigns the token position to x on the GPU grid and the product term to y. In the second half, we synchronize the round boundaries within one kernel and calculate the previous fold and the next partial sum together. Atlas' `Fold::prove_round` finishes `bind` column by column, then scans the range of positions in parallel. If you try it for the first time, create a binary value from 4 sections of a dense column as a challenge, then store the folding value for each tile and do the aggregation for the next round in the same loop. When reading lookups with uniform shapes, the work can be divided not only by position but also by product terms. Do not prematurely expand existing compressed lookup columns or split equal weights into dense arrays. [FlashProve kernel](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh#L51-L74) · [Atlas round](src/protocol/sumcheck.rs#L518)
+- **The first half of Lookup is used for multiple outputs where the compressed address is read.** FlashProve's range Lookup reads the 16-bit key as is, instead of expanding all the leaf values and calculating them, and reduces the required sum of products to a small integer partial product in the initial round. Atlas uses Sumcheck on the address side to repeatedly read and shift the same address at each Lookup break. It is easier to decode the original address once in each tile and feed it to the totals for all breaks and rounds. BitZ's GKR already aggregates leaves by bit pattern. So, the next part to look at is the path to fill in four arrays and then read back even if you have prepared a table for each pattern. A tile with 4096 elements is 256 KiB for 4 arrays. Although the work area can be reduced by bringing the generation and sum of products closer together in units of small sections, the effect can be reversed if the number of rereads of the compressed input increases. FlashProve's integer Tensor Core kernel uses Goldilocks-like operations and requires a separate implementation to transfer to Atlas' FP119 or BitZ's binary field. [FlashProve Lookup initial round](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/forest_fused_first.cuh) · [Atlas Lookup](src/protocol/lookup.rs#L284) · [BitZ working array](vendor/world-bitz/gkr/src/bounded.rs#L218)
+- **Lookup aggregation destination is not shared among parallel workers and is added at the end.** FlashProve's 16-bit keys are aggregated for each GPU block, and partial aggregations are integrated. Some configurations process the key range in half and read it twice in order to fit it into shared memory. The weighted histogram on Atlas' public front side has serial read loops, totaling 4 MiB for an 18-bit table. By dividing some reads into 2 to 4 aggregates, field additions can be parallelized without using a shared destination, unlike integer counters. For 4 aggregations, the total weight array is 16 MiB. For larger tables, compare the idea of rereading the same number of items and the idea of having temporary areas divided by keys. The most recent measurement of 62.83 seconds is for the entire Lookup, and the time for just this aggregation has not been measured. [FlashProve histogram](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/count_keys16.cuh#L17-L24) · [Atlas weighted aggregation](src/protocol/lookup.rs#L178)
+- **Lots of preparation and heavy calculations.** FlashProve fires an event when the previous weight is last read and flows the next weight into the freed buffer. The transfer method is also switched for each processing section to match the behavior of the actual machine, where large transfers make small transfers wait. In Atlas, after passing the evaluation request obtained from the row Sumcheck of a certain group to World BitZ, the proof byte of World BitZ of that group does not enter the outer Atlas transcript. Therefore, while World BitZ proofs group i, we can consider a configuration that maintains the outer transcript order and proceeds to repack and evaluation aggregation of group i+1. The transcript and route matching for each PCS and the order of output to the proof file will be maintained. Limit the number of preceding groups to one, and compare the PCS status, work area overlap, and Rayon thread contention. Current measurements for all layers show repacking and projection time of 76.52 seconds, and World BitZ opening time of 204.53 seconds. This is the upper bound of the overlapped time, but the difference between the current number of cores and concurrent execution has not been measured. [FlashProve weight transfer](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/weight_stream.cuh#L1088-L1128) · [Atlas group processing](src/protocol/opening.rs#L1027)
+- **For causal attention, we evaluate the number of cells and the ease of aligning GPU work separately.** FlashProve separates diagonal tiles and combines long and short tile rows into a uniform rectangle. The Atlas is cut into rectangles with 64 rows of diagonal tiles and powers of 2. With 1,024 positions and 64 positions width, the current 64 x 64 geometry of Atlas is equivalent to 136 tiles. The FlashProve type rectangle has 16 diagonals and 128 rectangles, which corresponds to 144 slots, and 8 slots are empty. Before changing the proof arrangement in Atlas, if you group only the execution order on the GPU side into tiles of the same size, you can examine the effect of allocating uniform work with the current proof and bit arrangement. [FlashProve tile placement](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/attn/forward.cuh#L83-L102) · [Atlas causal tile](src/layers/softmax.rs#L46)
 
-### FlashProveの証明設計で省いているもの
+### Things left out in FlashProve's proof design
 
-- **丸めの余りを独立した証人から外す。** 積和を A、丸め済みの商を Q、右シフト量を k とすると、丸めが正しい条件は A + 2^(k−1) − 2^k Q が [0, 2^k) に入ること。FlashProveはこの式をLookupキーとして使う。k ≤ 16 の設定ではキーを 2^(16−k) 倍して公開16ビット表で検査するので、余りの配列を別にコミットする必要がない。シフトが大きい設定では余りの上位部分だけを記録し、下位16ビット分を式に残す。乗算結果と商が同じキーに結びつくこと、および体の法をまたがない条件が必要。 [丸めの証人](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L333-L339) · [Lookupキーの式](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L531-L546)
-- **すでに証明する値から、別の中間テンソルを復元する。** Attention出力射影とMLPのdown射影は、丸め後の出力を残差の更新後と更新前の差として使う。また、ゲート付きMLPの要素積 SiLU(gate) × up は独立したテンソルとしてコミットせず、積の検査を経てdown射影の入力に結びつける。前者は線形な差として評価でき、後者には積の関係を確認する追加のSumcheckがある。 [ゲートとdown射影](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L309-L316) · [射影出力を残差の差で表す式](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L531-L552)
-- **異なる公開表のLookupを、共通のトークン評価点へ帰着する。** 呼び出し番号で表を乱数により区別しながら、範囲、clamp、SiLUなどの呼び出しを一つの積の検査に入れる。各呼び出しのキーの評価点は全座標が等しいわけではなく、トークン位置に対応する座標を共有する。そのため、Lookupのキーに含まれる複数の行列積を、同じトークン評価点で縮約して一つの内積Sumcheckに送れる。速度への効果はLookupをまとめる回数だけでなく、その後に共有できる評価で決まる。 [Lookupの各呼び出しが共有する座標](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-1-machinery.md#L149-L164) · [一つの内積へ結合する式](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L651-L669)
-- **表側の積をキー出現数だけ展開しない。** 公開表の各行の出現回数を二進数で記録する。第 j ビットを使う木では、そのビットが立つ行の因子だけを掛け、根を 2^j 乗して戻す。表側はキーの総数に合わせた配列を持つ代わりに、表の行数と出現回数のビット幅に応じた構成になる。公開表が小さく同じ値が何度も出ると効く。キー側の積と出現回数のビット性の検査は残る。 [表側の積の定義](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-1-machinery.md#L657-L665)
+- **Remove rounding remainder from independent witness.** If the sum of products is A, the rounded quotient is Q, and the right shift amount is k, the condition for correct rounding is that A + 2^(k−1) − 2^k Q falls into [0, 2^k). FlashProve uses this expression as a Lookup key. If k ≤ 16, the key is multiplied by 2^(16−k) and checked against the public 16-bit table, so there is no need to commit the remainder array separately. If the shift is large, only the upper part of the remainder is recorded, leaving the lower 16 bits in the formula. It is necessary that the multiplication result and the quotient are tied to the same key and that they do not cross moduli of field. [Rounding witness](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L333-L339) · [Lookup key expression](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L531-L546)
+- **Restore another intermediate tensor from the value you already proof.** Attention output projection and MLP down projection use the output after rounding as the difference between the updated and before updated residuals. Also, the element product SiLU(gate) × up of the gated MLP is not committed as an independent tensor, but is connected to the down projection input after checking the product. The former can be evaluated as a linear difference, and the latter has an additional Sumcheck to check the product relationship. [Gate and down projection](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L309-L316) · [Formula that expresses the projection output as the difference in residuals](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L531-L552)
+- **Reduce Lookups from different public tables to a common token evaluation point.** Put calls such as range, clamp, SiLU, etc. into one product test, while randomizing the table by call number. The key evaluation points of each call do not all have the same coordinates, but share the coordinates corresponding to the token position. Therefore, multiple matrix products included in Lookup keys can be contracted using the same token evaluation point and sent to one inner product Sumcheck. The effect on speed is determined not only by the number of times Lookups are compiled, but also by the evaluation that can be shared afterwards. [Coordinates shared by each Lookup call](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-1-machinery.md#L149-L164) · [Formula to combine into one dot product](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L651-L669)
+- **Do not expand the product on the front side by the number of key occurrences.** Record the number of occurrences of each row in the public table as a binary number. For a tree that uses the jth bit, multiply by only the factor of the row where that bit stands, then raise the root to the 2^j power and return it. Instead of having an array according to the total number of keys, the front side has a structure according to the row count of the table and the bit width of the number of occurrences. It works when the public table is small and the same value appears many times. The bitness of the product and number of occurrences on the key side remains to be checked. [Definition of front product](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-1-machinery.md#L657-L665)
 
-### FlashProveの実行系・コミット・出力ヘッド
+### FlashProve execution system/commit/output head
 
-`cp_prove` の入口から、バッチスケジューラ、GPUエンジン、重みのopening、出力ヘッド、ファイル書き出しまで、公開リビジョンのコードを追った。以下はコードから分かる処理と設計上のトレードオフ。各項目の実時間は新たに計測していない。
+I followed the code of the public revision from the entrance of `cp_prove` to the batch scheduler, GPU engine, opening of weights, output head, and file writing. Below are the processing and design trade-offs that can be seen from the code. The actual time for each item was not newly measured.
 
-- **符号化の最終段をMerkle葉のハッシュに直結する。** `SlabEncoder::leaves` は最大16行ずつ符号化する。途中の変換バッファと列ごとのハッシュ状態を持ち、最終段で得た符号をその場でハッシュする。大きい表の完全な符号語を保持する必要がない。opening時は、行の形式がそろっていれば抽選位置の符号を生成行列との内積で直接計算する。形式がそろわない場合は再符号化し、最終段を抽選位置に絞る。短いマスク符号語はコミット時に先に全体を作って使う。 [符号化とハッシュ](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/encode_kernels.cuh#L466-L493) · [openingでの符号の選択](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/engine_gpu.cuh#L961-L981)
-- **Merkle木の葉と上層を保存し、残りを必要なときだけ作る。** `lean` 経路では葉と、葉から10段上以上を保持する。opening時は認証パスに必要な部分木を特定し、同じ部分木に入る複数クエリをまとめて再計算する。葉が n 個の大きな木で、保持するハッシュは約 64n バイトから 32n バイトへ減る。抽選された部分木を作り直す一時領域は別に要る。符号化ワーク領域の返却、必要なsaltの再生成も別々の設定。 [部分木の再生成](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/tree.cuh#L145-L191) · [保持するデータの設定](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/engine_gpu.cuh#L74-L90)
-- **重みのopeningは、元の重みから必要な符号列を逆算する。** 最初の全重み走査で行方向に重みを畳む。次の走査では、抽選位置が属する短い連続区間の係数を分解し、全長の変換に相当する結果を、元の量子化重みの積和と短い変換で得る。Maverickの構成では短い区間は128位置で、上位側の積和を複数行で共有する。重みは走査し直すが、巨大な符号語の保存と読み戻しを避ける。 [2種類の重み走査](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hash_commitment/hf_passes.cuh#L6-L42) · [短い区間の符号化](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hash_commitment/hf_open_side.cuh#L437-L452)
-- **次のバッチへ転送した重みを、前のバッチのopeningにも使う。** まず同じ層グループを、重みをGPUに残したまま複数リクエストに通す。`-overlap` では前のバッチの重みopeningが、次のバッチの各層グループの途中に入り、いまGPUにある同じ重みを読む。前後のバッチが同じ転送を共有する仕組み。このオプションは合成重み専用で、公開された実重みの速度には含まれない。同期と作業領域の貸し借りがあり、次のバッチが準備できない場合は単独走査する。 [層グループごとの順番](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/wave_order.cuh#L6-L72) · [バッチ切り替え](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/service.cuh#L145-L194)
-- **評価係数の共通因子の階層から、計算方法を選ぶ。** `plan_layers` は、係数の上位側の因子が一致する項を階層的に束ねる。下位の部分積を一度作ってから共通因子を適用し、GPU側では複数段をレジスタ内でまとめる。抽選位置が異なっても、短い符号語で同じ位置に写る場合があり、その位置の生成行列の係数も再利用する。候補の深さごとに乗算数と作業領域を比較し、効果が小さい入力ではこの経路を外す。 [係数の共通部分](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/fold.cuh#L1066-L1084) · [計画の選択](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/fold.cuh#L1453-L1502)
-- **出力ヘッドはlogitを保持せず、語彙を3回に分けて計算する。** 語彙の最大8,192項目を一片としてlogitを計算する。第1走査で最大値を求め、第2走査で選択トークンに対する差のヒストグラムを作り、第3走査で証明に残す差分と表の参照値を作る。全語彙×全位置のlogitを保持する費用と引き換えに、同じ行列積を再計算する。証明に使う語彙全体の差分などは残る。 [出力ヘッドの3走査](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/head/forward.cuh#L669-L717)
-- **証明の書き出しを暗号処理に重ねる。** 各リクエストの証明を、個別の前半、バッチで共有する部分、個別の後半に分ける。重みopening中に別スレッドで前半を一時領域に書き、残りが完成したときに追記する。計算は共有するが、配布する各証明ファイルには共有部分も含める。 [書き出し開始](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/service.cuh#L219-L251) · [共有部分と後半の追記](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/service.cuh#L475-L489)
-- **モデル設定が決まった段階で、評価する式の仕事表を作る。** `g_setup_walk` は層グループの線形評価を、検証側と同じ順で一度だけ仕事表にする。毎リクエストで変わる評価点や値をその仕事に渡す。一方、GPUエンジン内にある汎用の `CardArena` はヘッダ上で `cp_prove` と `cp_commit` では作らないと明記されている。実行時のメモリ設計を説明するときは、実際の入口が使う共有作業領域と、エンジンの任意機能を区別する。 [仕事表の構築](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/layer_walk.cuh#L804-L813) · [汎用arenaの利用範囲](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/arena.h#L6-L15)
+- **The final stage of encoding is directly connected to the Merkle leaf hash.** `SlabEncoder::leaves` encodes up to 16 lines at a time. It has an intermediate conversion buffer and a hash state for each column, and hashes the code obtained in the final stage on the spot. There is no need to maintain complete codewords for large tables. At opening, if the row format is correct, the sign of the lottery position is directly calculated by inner product with the generator matrix. If the formats do not match, re-encode and narrow down the final stage to the lottery position. Short mask codewords are created and used in their entirety at commit time. [Encoding and hashing](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/encode_kernels.cuh#L466-L493) · [Code selection at opening](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/engine_gpu.cuh#L961-L981)
+- **Save the Merkle leaves and top layer and create the rest only when needed.**`lean` Path retains the leaf and at least 10 steps above the leaf. During opening, the subtree required for the authentication path is identified, and multiple queries that fall into the same subtree are recalculated at once. For a large tree with n leaves, the hash held will decrease from approximately 64n bytes to 32n bytes. A separate temporary area is required to recreate the selected subtree. Separate settings for returning the encoding work area and regenerating the necessary salt. [Regenerate subtree] (https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/tree.cuh#L145-L191) · [Set data to retain] (https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/engine_gpu.cuh#L74-L90)
+- **Opening the weights inversely calculates the required code string from the original weights.** Collapse the weights into a row dimension on the first full weight scan. In the next scan, the coefficients of the short continuous interval to which the lottery position belongs are decomposed, and a result corresponding to the full-length transformation is obtained by the sum of products of the original quantization weights and the short transformation. In Maverick's configuration, the short interval is 128 positions, and the upper sum of products is shared by multiple lines. Re-scan the weights, but avoid storing and reading back huge codewords. [Two types of weight scanning] (https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hash_commitment/hf_passes.cuh#L6-L42) · [Short interval encoding] (https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hash_commitment/hf_open_side.cuh#L437-L452)
+- **The weight transferred to the next batch is also used for opening the previous batch.** First, pass multiple requests through the same layer group while leaving the weights on the GPU. In `-overlap`, the weight opening of the previous batch enters the middle of each layer group of the next batch and reads the same weight that is now on the GPU. A mechanism by which previous and subsequent batches share the same transfer. This option is for composite weights only and is not included in the published real model weights speed. There is synchronization and borrowing of work space, and if the next batch cannot be prepared, it scans alone. [Layer order by group](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/wave_order.cuh#L6-L72) · [Batch switching](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/service.cuh#L145-L194)
+- **Select the calculation method from the common factor layer of evaluation coefficients.**`plan_layers` bundles terms whose coefficients have the same coefficients in layers. After creating the lower partial product once, the common factor is applied, and on the GPU side, multiple stages are combined in a register. Even if the lottery positions are different, short code words may appear at the same position, and the coefficients of the generation matrix at that position are also reused. The multiplication number and work area are compared for each candidate depth, and this route is removed for inputs with small effects. [Intersection of coefficients](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/fold.cuh#L1066-L1084) · [Select plan](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/fold.cuh#L1453-L1502)
+- **The output head does not keep logit and calculates the vocabulary in three parts.** Calculate logit for a piece of up to 8,192 vocabulary items. The first scan calculates the maximum value, the second scan creates a histogram of the differences for the selected token, and the third scan creates the difference that is left in the proof and the table reference value. Recalculating the same matrix product at the cost of maintaining a logit of the entire vocabulary x all positions. Differences in the entire vocabulary used for proof remain. [3 scans of output head] (https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/head/forward.cuh#L669-L717)
+- **Add proof writing to cryptographic processing.** Separate the proof of each request into an individual first half, a part shared by the batch, and an individual second half. Write the first half in a temporary area in a separate thread during weight opening, and add it when the rest is completed. The calculations will be shared, but each proof file you distribute will include the shared parts. [Start exporting] (https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/service.cuh#L219-L251) · [Addition of shared part and second half] (https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/service.cuh#L475-L489)
+- **Once the model settings have been decided, create a work table for the equations to be evaluated.** `g_setup_walk` makes the linear evaluation of the layer group a worktable only once in the same order as the verification side. Pass an evaluation point or value to the job that changes with each request. On the other hand, the general-purpose `CardArena` in the GPU engine clearly states in the header that it cannot be created with `cp_prove` and `cp_commit`. When discussing runtime memory design, we distinguish between the shared work area used by the actual ingress and the optional functionality of the engine. [Construction of work table] (https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/layer_walk.cuh#L804-L813) · [Usage range of general arena] (https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/arena.h#L6-L15)
 
-### FlashProveの公表速度をどう読むか
+### Interpreting FlashProve’s published performance
 
-- 公表された実重みの同条件比較で、1件ずつでは17.41、8件では76.34、24件では111.23 prefillトークン/秒。単一から24件にすると処理量は約6.4倍になる。単一の平均は58.80秒。24件では1件あたりに割り振った時間が9.21秒で、各リクエストの証明が揃うまでのバッチ時間は約221〜226秒。最大6件が1回の重み走査を共有し、重みのopeningは24件で一つ。どちらの効果が何秒を占めるかはこの比較から分離できない。 [性能資料](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md) · [実行順](https://github.com/anthropics/FlashProve/blob/main/prover/prover/wave_order.cuh)
-- Maverickは総400Bだが1トークンで有効なパラメータは約17B。FlashProveのMoE実装は選択された専門家でトークンをまとめ、量子化された整数の積和を使う。一方、重みのコミットやopeningには重みテーブルの全体走査があるため、17Bだけを処理するわけではない。小整数を使うLookupの前半やGPU内でラウンドを進めるSumcheckも、コード上はGPUの並列処理に合わせた要因。 [Metaのモデル仕様](https://ai.meta.com/blog/llama-4-multimodal-intelligence) · [MoEの実装](https://github.com/anthropics/FlashProve/blob/main/prover/prover/forward_moe.cuh) · [重みのopening](https://github.com/anthropics/FlashProve/blob/main/prover/prover/fold_walk.cuh)
-- 検査対象を次の1トークンとした公表値にも1,024位置全体の計算を含む。別のclipped-gap実験では同じリクエストと設定で、返信の検査を有効にした値は108.67、無効では108.73 prefillトークン/秒。これは同じ厳密なgreedy条件で全返信を証明したベンチではないが、検査位置の数だけで公表速度を説明する根拠にもならない。一回約39分の重みコミットと各応答の検証はオンラインproverの表に含まれない。 [性能資料](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md)
+- In an apples-to-apples comparison of the published actual weights, it was 17.41 for 1 item at a time, 76.34 for 8 items, and 111.23 prefill tokens/sec for 24 items. If you increase the number of items from one to 24, the amount of processing will increase by approximately 6.4 times. Single average is 58.80 seconds. For 24 requests, the time allocated to each request was 9.21 seconds, and the batch time to complete the proof for each request was approximately 221 to 226 seconds. Up to 6 items share one weight scan, and 24 items share one weight opening. It cannot be separated from this comparison which effect accounts for how many seconds. [Performance data](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md) · [Execution order](https://github.com/anthropics/FlashProve/blob/main/prover/prover/wave_order.cuh)
+- Maverick has a total of 400B, but the valid parameters for one token are about 17B. FlashProve's MoE implementation aggregates tokens with selected experts and uses a quantized integer sum of products. On the other hand, commiting and opening weights involves scanning the entire weight table, so it does not only process 17B. The first half of Lookup, which uses small integers, and Sumcheck, which advances rounds within the GPU, are also factors that match the GPU's parallel processing in code. [Meta model specification](https://ai.meta.com/blog/llama-4-multimodal-intelligence) · [MoE implementation](https://github.com/anthropics/FlashProve/blob/main/prover/prover/forward_moe.cuh) · [Weight opening](https://github.com/anthropics/FlashProve/blob/main/prover/prover/fold_walk.cuh)
+- The published value also includes calculations for all 1,024 positions when the inspection target is the following 1 token. In another clipped-gap experiment, with the same request and configuration, the value was 108.67 with reply inspection enabled and 108.73 prefill tokens/sec with it disabled. This is not a bench that has proofed all replies under the same strict greedy conditions, but the number of test locations alone does not explain publication speed either. The weight commit of about 39 minutes once and the validation of each response are not included in the online prover table. [Performance data](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md)
 
-## Qwen3の単一リクエストを大幅に速くする設計案
+## A design proposal to significantly speed up a single request in Qwen3
 
-比較対象は同じQwen3-0.6Bの整数モデル、全28層、1,024トークン、最後の4位置のTop-8。全11コアの計測668.30秒は、BitZの初回パックから証明出力までの合計367.88秒、逆順のモデル証明とLookup 234.49秒、順伝播・Top-K・その他65.93秒。BitZ側を仮に0秒にしても約300秒が残る。以下は同時に三つの区間を削る設計で、単一リクエストの生成時間を比較する。 [全層計測](#再パックと行方向の評価を統合した後の全28層の計測)
+The comparison target is the same Qwen3-0.6B integer model, 28 layers in total, 1,024 tokens, and Top-8 in the last 4 positions. The measurement time for all 11 cores is 668.30 seconds, which is a total of 367.88 seconds from BitZ's first pack to prove output, 234.49 seconds for reverse order model proof and lookup, and 65.93 seconds for forward pass, Top-K, and others. Even if you set the BitZ side to 0 seconds, about 300 seconds remain. The following is a design in which three sections are removed from concurrent, and the generation time of a single request is compared. [All layer measurement] (#Measurement of all 28 layers after integrating repack and row dimension evaluation)
 
-1. **丸めから証明するデータを減らす。** 現行の切り捨てでは積和 A と商 Q で余り R = A − 2^k Q が決まる。この式の全セルを固定の範囲表に結び付ける証明に変更し、余り専用のコミットを省く。丸めの意味と 0 ≤ R < 2^k は維持し、既存の積和・商の評価に結び付けて法またぎを排除する。Qwen3のgate・up・要素積・downの余りだけでも、14ビット、小数部の幅と現行の形状で、BitZのグループを詰める前に全28層で637 MiB（有効なセルだけで490 MiB）。新しいLookupの多重度と集約、それが読む既存の証人、新たに必要になったコミットを加えた差を使う。MLPだけの削減で桁が変わる規模ではない。Attention、Norm、活性化で、既存の式から導ける証人や複数回現れる範囲条件も同じ考えで調べる。 [現行の丸め](src/layers/linear.rs#L111) · [FlashProveの丸め](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L531-L546)
-2. **証明の順を、同じ評価を使い回せるように変える。** 区間内で、丸め・clamp・活性化のLookupを表ID付きでまとめ、トークン軸の評価点を共有する。その点で入力を一度縮約し、同じ入力を持つgate/upやQ/K/Vの積和を束ねたSumcheckで証明する。Attentionは同じ形のヘッドと因果タイルに複数の仕事を割り当てる。同じ区間内の層間Sumcheck chainは保つ。区間を独立に進める場合は境界の残差を一度コミットし、前後の両方の評価をそこへ結ぶ。4層区切りなら内部境界6箇所、1,024位置×幅1,024×32ビットで境界データは生の表として24 MiB。符号化、評価証明や追加の中間コミットは別。区間の並列性は、追加費用を含む単一GPUの実行時間で判断する。 [FlashProveの評価点の共有](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-1-machinery.md#L149-L164) · [Atlasの層間の接続](src/models.rs#L508)
-3. **GPU上で小整数から証明の終端まで処理し、符号語を保存しない経路を比較する。** 順伝播、最初のSumcheckラウンド、整数の証人生成は、値が小さいうちに整数積和を使い、正確な整数として復元できる範囲で分割して計算する。乱数で折り畳んだ後の演算はフィールドを使う。GPUでは大きな折り畳みと次の部分和を一体化し、小さくなったラウンドはトランスクリプトを含めてデバイス内で進める。残る証人は区間単位でコミットし、符号化の出力を直接ハッシュして、openingは必要な符号位置だけ再生成できるPCSを比較する。BitZを使い続ける場合の再パック・再コミット・列折り畳みの費用と、PCSを差し替える場合の符号化・評価帰着・検証を同じデータで数える。体を変える場合も、元の整数出力、上限、健全性の目標を維持する。 [小さい値のSumcheck](https://eprint.iacr.org/2024/1046) · [FlashProveのGPU上の折り畳み](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh#L148-L209) · [符号化とopening](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/engine_gpu.cuh#L915-L981)
+1. **Reduce data to prove from rounding.** In the current truncation, the sum of products A and the quotient Q determine remainder R = A − 2^k Q. Change this formula to a proof that connects all cells to a fixed range table, and omit the commit dedicated to the remainder. We maintain the meaning of rounding and 0 ≤ R < 2^k, and eliminate modulus crossing by linking it to the existing evaluation of sum of products and quotient. The remainder of Qwen3's gate, up, element product, and down alone is 14 bits, the width of the decimal part, and the current shape, and before packing the BitZ group, it is 637 MiB in all 28 layers (490 MiB for valid cells only). Use the difference between the new Lookup's multiplicity and aggregation, the existing witnesses it reads, and any newly required commits. Reductions in MLP alone are not enough to change the order of magnitude. Using the same idea, examine witness conditions that can be derived from existing expressions and range conditions that appear multiple times using Attention, Norm, and Activation. [Current rounding](src/layers/linear.rs#L111) · [FlashProve rounding](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L531-L546)
+2. **Change the order of proofs so that the same evaluation can be reused.** Within the interval, lookups for rounding, clamping, and activation are grouped together with a table ID, and the evaluation point of the token axis is shared. At that point, the input is contracted once and proofed using Sumcheck, which bundles the sum of products of gate/up and Q/K/V with the same input. Attention assigns multiple tasks to heads and causal tiles of the same shape. Sumcheck chains between layers within the same section are maintained. When proceeding through an interval independently, commit the boundary residual once and connect both the previous and subsequent evaluations to it. For 4 layers divisions, there are 6 internal boundaries, 1,024 positions x width 1,024 x 32 bits, and the boundary data is 24 MiB as a raw table. Encoding, evaluation proof and additional intermediate commits are separate. The parallelism of an interval is determined by the execution time on a single GPU, including additional costs. [Sharing FlashProve evaluation points](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-1-machinery.md#L149-L164) · [Connection between Atlas layers](src/models.rs#L508)
+3. **Process from the small integer to the end of the proof on the GPU and compare the paths that do not preserve the codeword.** For forward pass, first Sumcheck round, integer witness generation uses integer sum of products while the value is small, and calculates by dividing it into a range that can be restored as an exact integer. Fields are used for calculations after folding with random numbers. On the GPU, the large folding is combined with the next partial sum, and the smaller round is proceeded within the device, including the transcript. The remaining witnesses commit in interval units, directly hash the encoding output, and open compares the PCS that can regenerate only the necessary code positions. The cost of repacking, recommitment, and column folding when continuing to use BitZ and the cost of encoding, evaluation reduction, and verification when replacing PCS are counted using the same data. Maintain the original integer output, upper bound, and soundness goals when changing field. [Sumcheck for small values](https://eprint.iacr.org/2024/1046) · [FlashProve folding on GPU](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh#L148-L209) · [Encoding and opening](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/engine_gpu.cuh#L915-L981)
 
-| 現行の区間 | 実測 | 5倍を達成する時間予算 | 10倍を達成する時間予算 |
+| Current section | Actual measurements | Time budget to achieve 5 times the increase | Time budget to achieve the 10 times increase |
 |---|---:|---:|---:|
-| コミット・評価・証明出力 | 367.88秒 | 55秒 | 24秒 |
-| モデル証明・Lookup | 234.49秒 | 55秒 | 30秒 |
-| 順伝播・Top-K・その他 | 65.93秒 | 23秒 | 12秒 |
-| 合計 | 668.30秒 | 133秒 | 66秒 |
+| Commit/evaluation/proof output | 367.88 seconds | 55 seconds | 24 seconds |
+| Model proof, Lookup | 234.49 seconds | 55 seconds | 30 seconds |
+| forward pass, Top-K, Other | 65.93 seconds | 23 seconds | 12 seconds |
+| Total | 668.30 seconds | 133 seconds | 66 seconds |
 
-予算は各目標を満たすための配分例で、実装後の予測値ではない。同じMacで達成できるという見積もりもない。検証の時間とメモリ、証明サイズ、生成のRAM・VRAMは別に比較する。比較する単位は、Top-8まで含む1リクエストの証明。複数リクエストを束ねた処理量は別の性能指標。
+The budget is an example of allocation to meet each goal, not a predicted value after implementation. There is no estimate that it can be achieved with the same Mac. Verification time and memory, proof size, and generation RAM/VRAM are compared separately. The unit of comparison is one request proof including up to Top-8. The processing amount of multiple requests is another performance indicator.
 
-### Attentionの丸めとSoftmaxを一つの関係として証明する案
+### Proposal to prove Attention rounding and Softmax as one relationship
 
-Qwen3-0.6Bの全28層・16 query headでは、因果Attentionの有効なセル数は `28 × 16 × T × (T+1) / 2`。小数部14ビットとヘッド幅128では、スコア係数1,448から2の因子を3ビット分取り除くため、現在はQKの丸め余りをセルあたり25ビットで記録する。これだけで次の量になる。パディング前の値で、RSS・証明サイズ・置き換え後の純削減量は別。 [Qwen3-0.6Bのモデル設定](https://huggingface.co/Qwen/Qwen3-0.6B/blob/main/config.json) · [スコア係数](src/weights.rs#L497) · [QKの余り幅](src/layers/attention.rs#L228)
+For Qwen3-0.6B's total 28 layers and 16 query head, the effective number of cells for causal attention is `28 × 16 × T × (T+1) / 2`. With a 14-bit fractional part and a head width of 128, the QK rounding remainder is currently recorded in 25 bits per cell to remove the factor of 2 by 3 bits from the score coefficient 1,448. This will give you the following amount. This is the value before padding, and the RSS, proof size, and net reduction after replacement are different. [Qwen3-0.6B model settings] (https://huggingface.co/Qwen/Qwen3-0.6B/blob/main/config.json) · [Score coefficient] (src/weights.rs#L497) · [QK remainder width] (src/layers/attention.rs#L228)
 
-| トークン数 | 有効セル数 | QKの25ビット余り |
+| Number of tokens | Number of valid cells | 25-bit remainder of QK |
 |---:|---:|---:|
 | 512 | 58,834,944 | 175 MiB |
 | 1,024 | 235,110,400 | 701 MiB |
 | 2,048 | 939,982,848 | 2.74 GiB |
 | 8,192 | 15,034,220,544 | 43.76 GiB |
 
-各セルの未丸めQK積和を `A`、スケールを `B=2^25`、行のシフトを `s` とする。今のSoftmaxが必要とする差は `s-floor(A/B)`。これは整数 `D=B(s+1)-1-A` を作れば `floor(D/B)` と一致する。したがって、差の範囲が `[l,h]` である条件を `Bl ≤ D ≤ B(h+1)-1` で直接証明できる。飽和した範囲は下限だけで定義できる。QKスコア、25ビットの余り、clampの超過量を個別にコミットする構成を、この区間の証明で置き換える。区間証明が別の大きな証人を要求する場合は、その入力を差し引いて比較する。整数の `i32` 条件とフィールドでの折り返しの排除も維持する。 [現行のQKの丸め](src/layers/linear.rs#L67) · [現行のクランプと表引き](src/layers/softmax.rs#L190)
+Let the unrounded QK sum of products of each cell be `A`, the scale as `B=2^25`, and the row shift as `s`. The difference that Softmax currently requires is `s-floor(A/B)`. This means that if you create an integer `D=B(s+1)-1-A`, it will match `floor(D/B)`. Therefore, the condition that the difference range is `[l,h]` can be directly proven using `Bl ≤ D ≤ B(h+1)-1`. The saturated range can be defined only by the lower limit. The configuration that separately commits the QK score, 25-bit remainder, and clamp excess amount is replaced with proof for this interval. If the interval proof requires another large witness, subtract that input and compare. Also maintains the integer `i32` condition and the elimination of wrapping on fields. [Current QK rounding](src/layers/linear.rs#L67) · [Current clamping and table lookup](src/layers/softmax.rs#L190)
 
-区間は、同じ `(出力用の表値, 行和用の表値, 1つ前の行シフトに対応する表値)` を返す連続アドレスをひとまとめにして作る。コードのQ62整数式から小数部14ビットの表を再計算すると、18ビットのアドレス262,144個に対して118,617区間。三つともゼロになる最後の区間はアドレス261,202から始まり、元のclampより大きい差も含む。区間IDは17ビットに収まる。主な効果はIDの1ビット短縮よりも、アドレス・丸め・clampを同じ区間条件で扱えること。行和と1つ前の行和の両方を残すと、現在のシフトの選び方と固定小数点出力を保てる。 [表の生成](../crates/atlas-trace/src/semantics/softmax.rs#L40) · [1つ前の表値の扱い](src/protocol/lookup.rs#L44)
+An interval is created by grouping consecutive addresses that return the same `(output table value, row-sum table value, table value for the previous row shift)`. Recalculating the 14-bit fraction table from the Q62 integer expression in the code results in 118,617 intervals for 262,144 18-bit addresses. The last interval where all three are zero starts at addresses 261,202 and includes a difference greater than the original clamp. The section ID fits in 17 bits. The main effect is that addresses, rounding, and clamping can be handled under the same interval conditions, rather than shortening the ID by 1 bit. By leaving both the row sum and the previous row sum, you can maintain the current shift selection and fixed-point output. [Generate table](../crates/atlas-trace/src/semantics/softmax.rs#L40) · [Handling previous table value](src/protocol/lookup.rs#L44)
 
-現行では `P × V` の証明で、確率 `P` を行方向に縮約するために全有効セルを走査し、次のSoftmax Sumcheckで同じ確率を再び読む。出力チャネル方向に先に評価した `V` を使い、`P × V`、区間条件、行和を同じ因果タイル上のSumcheckにまとめる。各タイルの寄与を元の評価点の重みで戻し、終端の表値はLookupへ、未丸めQKはQとKの内積のSumcheckへ接続する。公開の因果マスクを維持し、葉では同じタイルの入力を共有する。高くなる次数やタイルごとの評価要求を含めて、現行の走査を省く利益と比較する。 [現行の確率の縮約](src/layers/attention.rs#L563) · [SoftmaxのSumcheck](src/layers/softmax.rs#L297)
+Currently, with the proof of `P × V`, all valid cells are scanned to contract the probability `P` to the row dimension, and the same probability is read again in the next Softmax Sumcheck. Using `V` that was evaluated earlier in the output channel direction, combine `P × V`, interval condition, and row sum into Sumcheck on the same causal tile. The contribution of each tile is returned with the weight of the original evaluation point, the final table value is connected to Lookup, and the unrounded QK is connected to Sumcheck of the inner product of Q and K. Maintain a public causal mask and share the same tile input on leaves. Compare the benefits of omitting the current scan, including the higher degree and per-tile evaluation request. [Contraction of current probability](src/layers/attention.rs#L563) · [Sumcheck of Softmax](src/layers/softmax.rs#L297)
 
-順伝播では固定小数点の行シフトを、行の全スコアを繰り返し読む二分探索で求める。整数積和のタイルを使い回し、近似log-sum-expを初期値に使えば、近傍から今の表で探索を始められる。採用するシフトは今と同じ表で当該行和と1つ前の行和を満たすものに限定し、初期値が遠い場合は範囲を広げて元の二分探索に戻す。現行の出力を維持したまま、行の再走査を削る候補。 [現行のシフト探索](src/layers/softmax.rs#L208)
+ For forward pass, the fixed-point row shift is determined by a binary search that repeatedly reads all the row scores. By reusing tiles of integer sum of products and using the approximate log-sum-exp as the initial value, we can start searching in the current table from the neighborhood. The shifts to be adopted are limited to those in the same table that satisfy the current row sum and the previous row sum, and if the initial values are far apart, the range is expanded and the original binary search is returned. Candidate to reduce rescanning of rows while preserving current output. [Current shift search](src/layers/softmax.rs#L208)
 
-この変更を単独で10倍の構想とみなす根拠はない。1,024トークンでは、701 MiB相当を仮に追加費用ゼロで消せても、BitZの367.88秒が8,448 MiBに単純比例する仮定では約31秒。10倍を狙う設計では、証人の圧縮に加えて、残るデータに対するBitZの積の木とGKR（実測172.55秒）の仕事量を減らす必要がある。比較候補は、一つの因果タイルを上記の証明の処理単位とし、同じデータからコミット用の符号やハッシュを生成し、評価証明も必要な符号位置だけを扱える別PCS。元のBitZを使う候補とは証明サイズ・検証の費用・健全性を揃えて比較する。FlashProveの重み付き和を分母で割るAttentionは固定小数点で異なる計算になるため、その方式との比較では数値仕様と速度を別に扱う。 [BitZ実測](#再パックと行方向の評価を統合した後の全28層の計測) · [FlashProveのAttention](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-3-attention-segment.md)
+There is no basis for considering this change alone to be a 10x initiative. With 1,024 tokens, even if the equivalent of 701 MiB could be erased with no additional cost, it would take about 31 seconds based on the assumption that BitZ's 367.88 seconds is simply proportional to 8,448 MiB. In a design aiming for 10x, in addition to compressing the witness, it is necessary to reduce the amount of work of the BitZ product tree and GKR (actually measured 172.55 seconds) for the remaining data. A comparison candidate is another PCS that uses one causal tile as the processing unit for the above proof, generates commit codes and hashes from the same data, and handles only the necessary code positions for evaluation proof. Compare the candidates using the original BitZ in terms of proof size, verification cost, and soundness. FlashProve's Attention, which divides the weighted sum by the denominator, is a fixed-point calculation and is calculated differently, so numerical specifications and speed are treated separately when comparing with that method. [BitZ actual measurement] (#Measurement of all 28 layers after integrating repacking and row dimension evaluation) · [FlashProve Attention] (https://github.com/anthropics/FlashProve/blob/main/docs/format/11-3-attention-segment.md)
 
-### 実装設計と速度の試算
+### Implementation design and speed estimation
 
-比較はQwen3-0.6Bの同じ実重み、全28層、同じトークン列、最後の4位置のTop-8を含む1件の証明。演算結果と丸め規則を維持する。Macの基準は11スレッドの668.30秒。GPU案はH100一台を仮定した別ハードウェアでの試算。
+The comparison is Qwen3-0.6B with the same real model weights, total 28 layers, same token sequence, and one proof including Top-8 in the last 4 positions. Preserve arithmetic results and rounding rules. The standard for Mac is 668.30 seconds with 11 threads. The GPU proposal is a trial calculation using different hardware assuming one H100.
 
-#### 既存のBitZで使うAttention
+#### Attention used with existing BitZ
 
-1. 順伝播は未丸めのQK積和 `A` から現在と同じスコアを求め、その場で既存の表を使って行シフトと出力を計算する。永続化するセルごとのデータは、既存の表アドレス `a`、clampの非負超過量 `e`、丸め余り `r`。独立したスコアのコミットを外す。2の因子を整理した後の分母を `B`、行シフトを `s`、表の最大アドレスを `M` として、`A = B(s-a-e)+r`、`0 ≤ r < B`、`e(a-M)=0` を現在と同じ範囲制約と合わせて証明する。表アドレスは表の定義域に拘束する。この式から現在の丸めとclampが復元される。スコアの `i32` 制約は、認証済みQ/Kの成分上限で導ける場合に限ってコミットを外し、それ以外では別の範囲証明を費用に含める。整数式での安全な上限を算出して体の法をまたぐ解を排除する。
-2. 逆順は、出力チャネル軸で評価したVを各キー位置で使い回す。タイル上のSumcheckに `P × V` の主張と、丸め・clamp・二つの行和の条件をランダム係数でまとめる。大きさの揃ったタイルを並列に処理し、同じラウンドの部分和を足してから共通のチャレンジを生成する。因果境界のマスクと評価点の接頭座標の係数を公開形状から計算する。タイルの終端でルックアップの確率と行和用の値を拘束し、未丸めQKはQ/Kの内積証明に接続する。Sumcheckの乱数は証人と初期の主張を拘束してから引く。タイルを独立に証明して後から任意の係数で連結する構成は採らない。層間のSumcheck chainは現状のまま。 [現在の確率の走査](src/layers/attention.rs#L563) · [現行のQKの終端](src/layers/attention.rs#L414)
-3. 余りまで減らす候補は、前節の公開区間をLookupで選び、未丸め積和から求めた距離 `D-B*l` を `[0,B*(h-l+1))` に拘束する方法。距離を25ビットの下位部分と区間幅で決まる上位部分に分ける。区間幅1では下位25ビット相当の確認が依然として必要。既存のBitZに同じ幅の新しい距離ビット列をコミットする場合、余り自体の削減はゼロ。ここは新しい範囲Lookupの全証人量と計算が有利な場合だけ差し替える。
+1. forward pass calculates the same current score from the unrounded QK sum of products `A` and calculates the row shift and output on the fly using the existing table. The per-cell data to be persisted is the existing table address `a`, non-negative excess of clamp `e`, rounding remainder `r`. Uncommit independent scores. Proof `A = B(s-a-e)+r`, `0 ≤ r < B`, and `e(a-M)=0` with the same range constraints as the current one, with the denominator after rearranging the factors of 2 as `B`, the row shift as `s`, and the maximum address of the table as `M`. Table addresses are bound to the domain of the table. The current rounding and clamping is restored from this expression. The `i32` constraint on the score removes the commit only if it can be derived from the component upper bound of the certified Q/K, and otherwise includes another range proof in the cost. Computes a safe upper bound for an integer expression and eliminates solutions that straddle the modulus of field.
+2. Reverse order uses the V evaluated on the output channel axis at each key position. Sumcheck on the tile summarizes the assertion of `P × V` and the conditions of rounding, clamping, and two row sums using random coefficients. Process tiles of uniform size in parallel, add the partial sums of the same round, and then generate a common challenge. Calculate the coefficients of the causal boundary mask and the prefix coordinates of the evaluation point from the public shape. We constrain the lookup probabilities and values for the row sum at the end of the tile, and connect the unrounded QK to the dot product proof of Q/K. Sumcheck's random number is drawn after binding the witness and the initial claim. We do not use a configuration in which tiles are proofed independently and then connected using arbitrary coefficients. The Sumcheck chain between layers remains as is. [Current probability scanning](src/layers/attention.rs#L563) · [Current QK termination](src/layers/attention.rs#L414)
+3. A candidate for reducing to remainder is to select the public interval in the previous section using Lookup and constrain the distance `D-B*l` found from the unrounded sum of products to `[0,B*(h-l+1))`. Divide the distance into a lower part of 25 bits and an upper part determined by the interval width. If the interval width is 1, confirmation of the lower 25 bits is still required. If you commit a new distance bit string of the same width to an existing BitZ, the reduction in remainder itself is zero. Replace here only if the total witness amount and calculation of the new range Lookup are advantageous.
 
-#### GPUとPCS
+#### GPU and PCS
 
-GPUでは整数順伝播、表引き、Sumcheckの折り畳み、符号化を同じタイルバッファから進める。大きいラウンドは折り畳みと次の部分和を同じカーネルで行い、体の要素が少なくなったラウンドはチャレンジの生成までまとめる。128×128セル・16バイトの列8個なら1タイルの作業領域は2 MiB。16タイルを二重バッファで処理すると64 MiB。これにはQ/K/V、モデル重み、Lookup、PCSの作業領域、全体のピークを含めない。
+On the GPU, integer forward pass, table lookup, Sumcheck folding, and encoding proceed from the same tile buffer. For large rounds, folding and the next partial sum are performed using the same kernel, and for rounds with fewer elements in field, the process is combined up to the generation of a challenge. If there are 8 columns of 128 x 128 cells and 16 bytes, the working area for one tile is 2 MiB. 64 MiB when processing 16 tiles with double buffer. This does not include Q/K/V, model weights, Lookups, PCS workspaces, or overall peaks.
 
-PCSは範囲証明とLookupに必要な証人を、共通のトークン評価点を持つ表にまとめる。固定の表値と形状を検証側でも再構成する。FlashProve型の行Reed–Solomonと列Merkle方式を比較候補にする。コミット時に全符号列のハッシュを計算し、符号列の全体の保存を省く。評価証明では、元の表と同じ符号語に拘束された線形評価を、低次数性とランダムな列照会を伴う既存プロトコルで証明する。抽選された列を元の表から再生成する。グループ内は評価点を共有できるものをまとめ、異なる群の点を揃える帰着の費用も数える。FlashProveのフィールドや証明パラメータを流用する場合は、健全性の予算と整数の上限をその構成で計算する。 [FlashProveの符号化と評価証明](https://github.com/anthropics/FlashProve/blob/main/docs/protocol.md#5-tools) · [GPU上の符号化処理](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/engine_gpu.cuh#L915-L981)
+PCS organizes the range proof and the witnesses required for Lookup into a table with a common token evaluation point. Fixed table values and shapes are also reconfigured on the verification side. The FlashProve type row Reed–Solomon and column Merkle methods are candidates for comparison. Calculate the hash of the entire code string at commit time and save the entire code string. In evaluation proof, linear evaluation constrained to the same codeword as the original table is proven using an existing protocol with low degree property and random column queries. Regenerate the drawn columns from the original table. Within a group, items that can share evaluation points are grouped together, and the cost of reduction to align points from different groups is also counted. When reusing FlashProve fields and proof parameters, calculate the soundness budget and integer upper bound using that configuration. [FlashProve encoding and evaluation proof](https://github.com/anthropics/FlashProve/blob/main/docs/protocol.md#5-tools) · [Encoding processing on GPU](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/engine_gpu.cuh#L915-L981)
 
-#### 走行時間の条件付き予測
+#### Conditional runtime estimates
 
-| 1,024トークン・Top-8込み | コミットから評価証明と書き出し | モデル証明とLookup | 順伝播・Top-K・その他 | 合計 |
+| 1,024 tokens and Top-8 included | Export evaluation proof from commit | Model proof and Lookup | forward pass, Top-K, and others | Total |
 |---|---:|---:|---:|---:|
-| 現行Mac・11スレッド | 367.88秒 | 234.49秒 | 65.93秒 | 668.30秒 |
-| Attentionをまとめる・同じMacとBitZ | 348〜353秒 | 191〜218秒 | 58〜66秒 | 約600〜640秒 |
-| AttentionとPCSの再設計・H100一台 | 60〜125秒 | 45〜95秒 | 18〜35秒 | 約125〜255秒 |
+| Current Mac/11 threads | 367.88 seconds | 234.49 seconds | 65.93 seconds | 668.30 seconds |
+| Summarizing Attention - Same Mac and BitZ | 348-353 seconds | 191-218 seconds | 58-66 seconds | Approximately 600-640 seconds |
+| Attention and PCS redesign/one H100 | 60-125 seconds | 45-95 seconds | 18-35 seconds | Approx. 125-255 seconds |
 
-Macの例は、現行の可変幅のQKスコアを平均12〜16ビットと仮定し、追加の範囲証人なしで外せる場合。削減はパディング前336〜448 MiBで、BitZ側の時間がデータ量と比例する近似では15〜20秒。Attentionがモデル証明とLookupの30〜45%で、その部分が1.3〜1.7倍速くなると仮定すると16〜43秒。順伝播は厳密なシフト探索の読み直しを減らした効果を最大8秒と仮定した。各仮定は実測値と区別する。追加の範囲証人や高次のSumcheckで時間が増える場合は、この予測から外れる。
+The Mac example assumes the current variable-width QK score averages 12-16 bits, and if it can be removed without additional range witness . The reduction is 336-448 MiB before padding, and an approximation where the time on the BitZ side is proportional to the amount of data is 15-20 seconds. Assuming Attention is 30-45% of model proof and Lookup, and that part is 1.3-1.7 times faster, 16-43 seconds. Forward pass is assumed to have a maximum effect of reducing rereading of strict shift search by 8 seconds. Each assumption is distinguished from the actual value. This prediction deviates if additional scope witnesses or higher-order Sumchecks increase the time.
 
-H100案は実測の各区間に、おおむねBitZ側3〜6倍、モデル証明2.5〜5倍、順伝播など1.9〜3.7倍を仮定した工学試算。GPU単体でなく証人削減とPCSの変更を含む。区間の重複実行の利益は見込まない。10倍なら同じ全体で66.83秒が上限。上記の強気側でも約2倍の差があり、PCSに24秒、モデル証明とLookupに30秒、残りに約13秒まで圧縮する必要がある。2,048トークン以上は、表の容量は因果セル数で伸びる一方、MLPや他の部分は別の伸び方をするため、1,024トークンの速度の倍率から外挿しない。独立した比較軸に生成RAM/VRAM、証明ファイルと一時ファイルのサイズ、検証時間を置く。今回の数値にはそれらの全体予測は含まない。
+The H100 proposal is an engineering calculation assuming that each section of the actual measurement is roughly 3 to 6 times larger on the BitZ side, 2.5 to 5 times more on the model proof, and 1.9 to 3.7 times larger on the forward pass. It includes not only GPU but also witness reduction and PCS changes. No benefit is expected from overlapping execution of sections. If it were multiplied by 10, the upper bound would be 66.83 seconds for the same whole. Even on the bullish side above, there is a difference of about 2 times, and it needs to be compressed to 24 seconds for PCS, 30 seconds for model proof and lookup, and about 13 seconds for rest. Above 2,048 tokens, while the table capacity grows with the number of causal cells, the MLP and other parts grow in a different way, so we do not extrapolate from the speed multiplier of 1,024 tokens. Place generated RAM/VRAM, size of proof file and temporary file, and verification time on independent comparison axes. These figures do not include the overall forecast.
 
-#### 同じMacでMetalを使う場合
+#### When using Metal on the same Mac
 
-対象は全28層・1,024トークン・Top-8の1件。Metalに載せる候補は、独立したグループ内のBitZの大きな積の木と折り畳み、再パックと射影、順伝播の正確な整数積和。現在の証明形式と体で比較する。Metalの共有バッファはCPUとGPUで同じデータを参照できる。グループやタイルの大きな処理をまとめて渡し、次のラウンドに必要な結果で同期する。同じメモリ帯域を使うため、CPUとGPUの重複実行で得られる利益は見込まない。小さい終端処理やトランスクリプトはCPUから始める。GPUバッファを含む物理メモリと、データを展開した際のピークを計測する。 [Metalの共有メモリ](https://developer.apple.com/documentation/metal/mtlresourceoptions/storagemodeshared)
+Targets are 28 layers in total, 1,024 tokens, and 1 item from Top-8. Candidates for putting on Metal are a large product tree of BitZ in independent groups, folding, repacking and projection, and a forward pass of exact integer sum of products . Compare with the current proof format. Metal's shared buffer allows the CPU and GPU to reference the same data. Pass large operations of groups or tiles together and synchronize with the required results for the next round. Since the same memory bandwidth is used, no benefit is expected from redundant execution of CPU and GPU. Small terminations and transcripts start on the CPU. Measures physical memory including GPU buffers and peaks when data is expanded. [Metal shared memory](https://developer.apple.com/documentation/metal/mtlresourceoptions/storagemodeshared)
 
-実測の積の木とGKR 172.55秒と再パックと射影76.52秒をともに4倍、順伝播55.14秒を2倍、他の区間を同じと仮定すると、全体は約454秒。移植でこの倍率が出るとする予測値ではなく、各区間を速くしても残る時間を見る試算。モデル証明とLookupの234.49秒だけでも3分54秒あるので、全体を2〜4分へ縮めるには、この区間も因果Attentionと表の証明をまとめて削る必要がある。GPUで各フィールド演算が速くなるかと、実際の処理で帯域を取り合うかは、グループ1個をコミットから評価証明まで通して評価する。
+Assuming that the actual product tree, GKR 172.55 seconds, repack and projection 76.52 seconds are both multiplied by 4, forward pass 55.14 seconds is doubled, and other sections are the same, the total time is approximately 454 seconds. It is not a predicted value that assumes that this multiplier will be obtained by porting, but a trial calculation that looks at the remaining time even if each section is sped up. The 234.49 seconds of model proof and Lookup alone are 3 minutes and 54 seconds, so in order to shorten the entire time to 2 to 4 minutes, it is necessary to remove Causal Attention and table proof in this section as well. To determine whether each field calculation will be faster on the GPU or whether it will compete for bandwidth in actual processing, evaluate one group from commit to evaluation proof.
 
-モデルの逆順の証明にもMetalを使う。現行のSumcheckはCPU上で列を折り畳んだ後、次のラウンドの部分和を求めるために再度列を読む。SoftmaxやMLPの大きいラウンドでは、この二つを同一のタイルの処理にまとめる。列をGPU側に保持し、CPU側に残すトランスクリプトにはラウンドの係数だけを返す。チャレンジの順序、各項の演算、層間の証明の接続を維持する。小さくなったラウンドはCPUと比較する。上の454秒の試算に加え、逆順のモデル証明171.65秒全体が2倍なら約368秒。別計測区間のLookup 62.83秒も2倍なら約337秒。区間全体が2倍という仮定で、個別カーネルの2倍からは算出できない。 [CPU側の折り畳み](src/protocol/sumcheck.rs#L474) · [次のラウンドの部分和](src/protocol/sumcheck.rs#L518)
+Metal is also used for proof of reverse order in the model. Current Sumcheck collapses the sequence on the CPU and then reads the sequence again to find the next round of partial sums. In large rounds of Softmax and MLP, these two are combined into the same tile process. The columns are kept on the GPU side, and only the round coefficients are returned in the transcript that is left on the CPU side. Maintains the order of challenges, operations for each term, and proof connections between layers. The smaller round is compared to the CPU. In addition to the above estimate of 454 seconds, if the entire reverse order model proof 171.65 seconds is doubled, it will be approximately 368 seconds. If Lookup 62.83 seconds in a separate measurement section were doubled, it would be approximately 337 seconds. Assuming that the entire interval is doubled, it cannot be calculated from doubling the individual kernels. [CPU side folding](src/protocol/sumcheck.rs#L474) · [Next round partial sum](src/protocol/sumcheck.rs#L518)
 
-#### モデルのSumcheckとBitZで異なるMetalの設計
+#### Different Metal designs for model Sumcheck and BitZ
 
-- **モデルのFP119は4個の32ビット整数で扱う。** 法は `2^119 - 69` なので、乗算結果の119ビットより上を69倍して下へ足すことを2回行い、最後に正規化できる。整数入力と公開の行・列係数はタイルに読み込むまで元の幅で保つ。大きいラウンドでは今のチャレンジで折り畳んだ値をレジスタに置いたまま、次のラウンドの係数の部分和を求める。次のラウンドで必要な値だけを書き戻す。積の和を求める式は、正規化済みの119ビット要素どうしの積512項なら247ビットに収まるため、部分和でまとめて剰余を取る候補になる。高次数の式は別途上限を求める。対象はSoftmax、MLP、行列積の大きいSumcheck。終端の小さい処理をCPUへ戻す点は、実際の証明で同期時間を含めて選ぶ。 [モデルの体](src/protocol/field.rs#L13) · [現行の折り畳みと部分和](src/protocol/sumcheck.rs#L518)
-- **BitZのGKRは二進拡大体で、MacのCPUが強い。** モデル側のFP119とは計算が異なる。BitZの依存コードにはApple Silicon向けのcarry-less乗算 `PMULL` がある。Metalでの速度はこの経路と比較する。BitZは初期ラウンドの入力をすでにパック済みの表と小さなLUTから評価しているので、GPUでもパックしたまま読み、積の木の上位ノードとラウンドの部分和だけを書く。BitZのグループ単位の全時間でCPUと速いほうを使う。 [GKRの体](vendor/world-bitz/gkr/src/lib.rs#L8) · [パックした入力の評価](vendor/world-bitz/gkr/src/bounded.rs#L8)
-- **Lookupは表への書き込み方を変える。** 現行では読み取りごとにアドレスのビンへフィールド要素を足す。GPUでは上位アドレスでバケットに分け、下位アドレスごとの加算をまとめる。鎖を保ったまま別のGPU処理と重ねる場合はCPUとGPUが同じメモリ帯域を使うため、重複による利益を試算に足さない。 [Lookupの集計](src/protocol/lookup.rs#L178) · [Metalの帯域計測](https://developer.apple.com/documentation/xcode/measuring-the-gpus-use-of-memory-bandwidth)
+- **Model FP119 handles four 32-bit integers.** Since the modulus is `2^119 - 69`, we can multiply the multiplication result above 119 bits by 69 and add it below twice, and then normalize it at the end. Integer inputs and public row/column coefficients are kept at their original width until read into the tile. In large rounds, the folded value from the current challenge is left in the register, and the partial sum of the coefficients for the next round is calculated. Write back only the values needed in the next round. The formula for calculating the sum of products can fit into 247 bits if it is a product of 512 terms of normalized 119-bit elements, so it is a candidate for calculating the remainder by combining them with partial sums. For high degree expressions, find the upper bound separately. Targets are Softmax, MLP, and Sumcheck with large matrix products. The point at which small processing at the end is returned to the CPU is selected based on actual proof, including synchronization time. [Model body](src/protocol/field.rs#L13) · [Current folding and partial sums](src/protocol/sumcheck.rs#L518)
+- **BitZ's GKR is a binary extension field and Mac CPU is strong.** Calculation is different from model side FP119. BitZ's dependent code includes carry-less multiplication `PMULL` for Apple Silicon. Compare the speed on Metal with this route. Since BitZ evaluates the initial round input from a packed table and a small LUT, the GPU also reads the packed data and writes only the upper nodes of the product tree and the partial sum of the round. BitZ uses the CPU and whichever is faster for the entire time of each group. [Body of GKR](vendor/world-bitz/gkr/src/lib.rs#L8) · [Evaluation of packed input](vendor/world-bitz/gkr/src/bounded.rs#L8)
+- **Lookup changes the way you write to a table.** Currently adds field elements to the address bin on each read. On the GPU, it is divided into buckets based on high-order addresses, and the additions for each low-order address are summarized. If processing is overlapped with another GPU processing while maintaining the chain, the CPU and GPU use the same memory bandwidth, so the profit from overlap is not added to the calculation. [Lookup aggregation](src/protocol/lookup.rs#L178) · [Metal bandwidth measurement](https://developer.apple.com/documentation/xcode/measuring-the-gpus-use-of-memory-bandwidth)
 
-Qwen3-0.6B、1,024トークン、全28層、最後の4位置のTop-8込み。再パックと射影4倍、順伝播2倍の仮定を共通に置く。さらにモデル証明171.65秒の65%とLookup 62.83秒の50%をそれぞれ3倍にできると、BitZのGKRをCPUに残す場合は約488秒、GKRも4倍になる場合は約359秒。GPUへ移せる割合・各倍率は実測値ではない。GKRがCPUのままかどうかで約129秒の差が残るので、モデル側とBitZ側で別の算術・データ配置を選ぶ。個別の処理の実行時間に加え、CPUとGPUの待ち時間、全体の物理メモリ、検証結果を比較する。
+Qwen3-0.6B, 1,024 tokens, total 28 layers, including the last 4 positions of Top-8. Common assumptions are repacking, projection 4x, and forward pass 2x. Furthermore, if 65% of model proof 171.65 seconds and 50% of Lookup 62.83 seconds can be tripled, it will take about 488 seconds if BitZ's GKR is left on the CPU, and about 359 seconds if GKR is also quadrupled. The ratio and each magnification that can be transferred to the GPU are not actual measured values. There is a difference of about 129 seconds depending on whether GKR remains a CPU or not, so choose different arithmetic and data arrangement on the model side and BitZ side. In addition to the execution time of individual processes, we compare CPU and GPU latency, overall physical memory, and verification results.
 
-#### FlashProveがGPUのために変えている計算の形
+#### The shape of computation that FlashProve is changing for GPUs
 
-FlashProveの範囲Lookupでは、積の木全体を拡大体の配列として展開して各ラウンドで読み直す代わりに、葉の近くで16ビットのキーを直接読む。二つの葉の積 `(α-k)(α-k')` を展開し、小さい値同士の積、各キーの一次項、定数項を別々に集計する。等価重みの下位部分は符号付きバイトへ一度変換して複数の木で共有し、小整数の積和に渡す。初期3ラウンドで使う8×8個の交差項を一度まとめ、以降は受け取ったチャレンジで小さい結果を順に折り畳む。先に計算するのはチャレンジに依存しない項。トランスクリプトの順序は保つ。後半のtoken Sumcheckでは小さな配列とトランスクリプトをGPU内に残し、反対にラウンド間の起動・同期を減らす。 [Lookup葉の初期3ラウンド](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/forest_fused_first.cuh#L4-L38) · [token Sumcheckの後半](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_rounds.cuh#L117-L152)
+FlashProve's Range Lookup reads the 16-bit keys directly near the leaves, instead of expanding the entire product tree as an array of extension fields and rereading it each round. Expand the product `(α-k)(α-k')` of two leaves and tally the product of small values, the linear term of each key, and the constant term separately. The lower part of the equal weight is converted once to a signed byte, shared among multiple trees, and passed to the small integer sum of products. We put together the 8×8 cross terms used in the first three rounds, and then fold the smaller results in order based on the challenges we receive. The first thing to calculate is the term that does not depend on the challenge. Keep transcripts in order. The second half, token Sumcheck, leaves a small array and transcript in the GPU, and conversely reduces startup and synchronization between rounds. [Initial 3 rounds of Lookup leaves](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/forest_fused_first.cuh#L4-L38) · [Second half of token Sumcheck](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_rounds.cuh#L117-L152)
 
-Atlasで取り入れるなら、同じ整数モデルの積和や次数2の評価帰着で、冒頭の2〜3ラウンドに必要な項を圧縮入力から同時に集計する案を、1ラウンドごとの融合と比較する。例として、二つの入力の積の前に3変数を束ねると、8×8の交差項にまで広がる。積の因子が増える式は組合せがさらに増えるため、SoftmaxやMLPの高次の式全体にはまず適用せず、独立した低次数部分を探す。BitZのGKRは二進拡大体なので、FlashProveの整数積和そのものを流用する扱いにはしない。短いチャレンジ待ちと小さい証人の読み書きを減らす効果を、増えた積和・レジスタ使用量込みで比較する。
+If we adopt it in Atlas, we will compare the idea of concurrently aggregating the terms necessary for the first 2 to 3 rounds from the compressed input using the same integer model's sum of products or degree 2 evaluation reduction with fusion in each round. As an example, if we bundle three variables together before the product of two inputs, we get an 8x8 cross term. Since formulas that increase the product factor have more combinations, we do not apply them to the entire high-degree formula of Softmax or MLP, but look for independent low-degree parts. Since BitZ's GKR is a binary extension field, it is not treated as a diversion of FlashProve's integer sum of products itself. Compare the effects of short challenge waits and reducing read and write of small witnesses, including increased sum of products and register usage.
 
-FlashProveの狙いは、単一のリクエスト内での作業の局所化に加え、複数リクエストで重みの走査と評価証明を共有してスループットを稼ぐこと。各リクエストの独立した証明を進め、共通の重みの評価へ合流する。Llama 4 Maverickの実重みの計測はH100一台と24 CPUコア、重み232 GBはホストから転送。単一では約58.8秒、24件では約221〜226秒で一括完了する。単一のTop-8証明を短縮したいAtlasには、狭い整数のまま処理し、同じデータが近くにあるうちに複数の計算をする考え方を先に適用する。公表値から各カーネルの寄与やMetalの倍率は推定しない。 [著者の技術報告 §5.4–6](https://assets.claude.com/8e1d181a83015078581c92d896757041713f0160.pdf#page=15) · [計測条件](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md)
+In addition to localizing work within a single request, FlashProve aims to increase throughput by sharing weight scans and evaluation proofs across multiple requests. Proceed with independent proofs for each request and merge into a common weight evaluation. The actual model weights of Llama 4 Maverick was measured using one H100, 24 CPU cores, and 232 GB of weight transferred from the host. It takes approximately 58.8 seconds for a single item, and approximately 221 to 226 seconds for 24 items. For Atlas, which wants to shorten a single Top-8 proof, first apply the idea of processing narrow integers and performing multiple calculations while the same data is nearby. The contribution of each kernel and the multiplier of Metal are not estimated from published values. [Author's technical report §5.4–6](https://assets.claude.com/8e1d181a83015078581c92d896757041713f0160.pdf#page=15) · [Measurement conditions](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md)
 
-#### LogUpGKRとFlashProveのLookupをAtlasへ適用する場合
+#### When applying LogUpGKR and FlashProve Lookup to Atlas
 
-FlashProveの技術報告は一般的なLookupの方法としてgrand productとLogUpGKRを挙げている。公開実装のLookupは、入力の線形因子の積と表側の因子を出現回数で累乗した積を比較するgrand product。Papini・HaböckのLogUpGKRでは和の側を分数の木でまとめ、既存の入力多項式に加えて主に表の出現回数をコミットする。両方式とも葉のキーとモデル側の主張を結び付ける必要がある。 [FlashProveの実装と出典の対応](https://github.com/anthropics/FlashProve/blob/main/PUBLISHED-WORKS.md) · [LogUpGKR](https://eprint.iacr.org/2023/1284)
+FlashProve's technical report cites grand product and LogUpGKR as common Lookup methods. The public implementation of Lookup is a grand product that compares the product of input linear factors and the product of the front factor raised to the power of the number of occurrences. Papini/Haböck's LogUpGKR summarizes the sum side using a fraction tree, and commits mainly the number of occurrences in the table in addition to the existing input polynomial. Both methods require a connection between the key on the leaf and the assertion on the model side. [FlashProve implementation and source correspondence](https://github.com/anthropics/FlashProve/blob/main/PUBLISHED-WORKS.md) · [LogUpGKR](https://eprint.iacr.org/2023/1284)
 
-- **まず設計が小さい候補は、既存の演算からキーを導ける範囲Lookup。** 丸めの余りは未丸め内積からスケール倍した出力を引いた値なので、二つの値への評価主張を分数の木の葉の評価点へつなげれば、余りの独立したビット平面を外せる。25ビットの余りを小表で検査する場合は上位と下位を束縛して元の余りを復元する式も必要。桁の証人と木の費用を足し、BitZのビット平面を使う現状と比較する。関数の追加出力が要らないため、キーの拘束の費用を切り分けられる。
-- **大きい候補はAttentionのSoftmax Lookup。** 現在18ビットのアドレスを3ビットずつ6区切りにして、各区切りに8個のone-hotビットを予約する。もし同じアドレスを18ビットの整数のままBitZに拘束できれば、アドレスの費用だけで48から18ビットへ減る。Qwen3-0.6B、1,024トークン全28層の有効セルを基準にした容量差は約841 MiB。BitZ関連の367.88秒がパディング後8,448 MiBに比例すると仮定した単純換算で約37秒。これは余るビットや置き換え後の純差の実測ではない。LogUpGKRで同じ表引きを保証するには、既存のSoftmax証明が受け渡すアドレスだけでなく、確率と行和の表値を含む同じ組を拘束する。表値のための新しいコミットや評価点の帰着が必要になる場合も比較に含める。 [AtlasのLookupアドレス](src/protocol/lookup.rs#L64) · [Softmaxの表値](src/layers/softmax.rs#L456)
+- **First, a candidate with a small design is Range Lookup, which can derive the key from existing operations.** The rounding remainder is the value obtained by subtracting the scaled output from the unrounded inner product, so by connecting the evaluation claim for the two values to the evaluation point of the leaf of the fraction tree, we can remove the independent bit planes of the remainder. If you want to check the 25-bit remainder using a small table, you will also need an expression that binds the upper and lower parts and restores the original remainder. Add the digit witness and the cost of the tree and compare it with the current situation of using BitZ's bit plane. Since no additional function output is required, the cost of key binding can be isolated.
+- **A big candidate is Attention's Softmax Lookup.** The current 18-bit address is divided into 6 blocks of 3 bits each, reserving 8 one-hot bits in each block. If the same address can be bound to BitZ as an 18-bit integer, the address cost alone will be reduced from 48 to 18 bits. Qwen3-0.6B, the difference in capacity based on the effective cell of 1,024 tokens in all 28 layers is approximately 841 MiB. A simple conversion of 367.88 seconds related to BitZ is approximately 37 seconds, assuming that it is proportional to 8,448 MiB after padding. This is not an actual measurement of the remaining bits or the net difference after replacement. To guarantee the same table lookup in LogUpGKR, the existing Softmax proof constrains the same set, which includes not only the addresses passed, but also the table values of probability and row sum. Also include in the comparison when new commits for table values or reductions of evaluation points are required. [Atlas Lookup address](src/protocol/lookup.rs#L64) · [Softmax table value](src/layers/softmax.rs#L456)
 
-設計上はモデルのFP119で、表ID、入力、出力を一つのキーへ乱数でまとめる。参照列および出現回数をチャレンジ前に拘束し、分数の木の葉における同じ値をSumcheck chainまたはPCSに結ぶ。出現回数の解釈と上限、パディング、分母のゼロと、全体の健全性予算を扱う。BitZの二進体に出現回数をそのまま移すと偶奇しか表せない。既存のBitZは評価証明を担い、LogUpGKRを採る場合も木とBitZの両方の時間・メモリを計上する。
+In terms of design, the model is FP119, and the table ID, input, and output are grouped into one key using random numbers. Constrain the reference column and number of occurrences before the challenge, and connect the same values in the leaves of the fraction tree to the Sumcheck chain or PCS. Interpretation of occurrences, upper bound, padding, denominator zeros, and overall soundness budget. If the number of occurrences is directly transferred to the binary field of BitZ, only odd and even numbers can be expressed. The existing BitZ carries the evaluation proof, and when using LogUpGKR, the time and memory for both the tree and BitZ are accounted for.
 
-Metalの設計ではLogUpGKRとFlashProve型grand productを別の候補として比較する。FlashProveの冒頭3ラウンドを共有する8×8の計算は、積の木の小整数の葉を使う工夫。LogUpGKRにも狭い整数から開始する考え方は使えるが、分子と分母の木を合成する計算なので、同じCUDAカーネルや速度を仮定しない。選定は、モデル側のLookupと評価の接続、BitZで減る分、木の作業領域を合わせた費用で行う。
+Metal's design compares LogUpGKR and FlashProve type grand products as other candidates. The 8×8 calculation that shares the first three rounds of FlashProve is a trick that uses the small integer leaves of the product tree. The idea of starting from a narrow integer can be used for LogUpGKR, but since it is a calculation that combines numerator and denominator trees, it does not assume the same CUDA kernel or speed. The selection is made using the cost of connecting Lookup and evaluation on the model side, the reduction in BitZ, and the work area of the tree.
 
-#### 今回の検討に引き継ぐ過去の実測
+#### Past actual measurements carried over to this review
 
-- 旧1,024トークン・4スレッドの比較では、既存のone-hotを分割した構成は生成71.85秒、Lookup 2.07秒。一部をビット列にした2構成は、パディング後の入力容量を400/416 MiBまで減らした一方で生成76.73/75.98秒、Lookup 8.35/7.25秒。LogUpGKRの比較ではアドレスのビット幅から速度を推定するだけでなく、キーと既存の評価を結ぶ処理を含める。 [グループと作業領域の比較](#グループを分ける効果とグループ内の作業領域の効果)
-- 旧2,048トークン・先頭2層・4スレッドの段階計測では、Lookupの公開表のSumcheckが0.62秒、分割用の部分和が0.26秒、アドレスを結ぶSumcheckが17.40秒。LookupのMetal化では、終端の小さな表側だけでなく、アドレスを走査して主張を結ぶ処理を計測対象に含める。 [2,048トークンの内訳](#2048トークン先頭2層)
-- 512行設定の旧同容量比較（パディング後464 MiB）では、128 MiB中心で68.92秒、32 MiB中心で59.24秒。64 MiB中心で作業領域を広げると59.19秒、ピークは4.14 GiBから4.31 GiB。Metalでは同じグループ形状でCPUとの差を取り、形状を変えた場合の差を別に数える。
-- 全体の基準はQwen3-0.6B・全28層・1,024トークン・Top-8込み・11スレッドの668.30秒、ピーク物理メモリ5.71 GiB。旧試行とは入力・層数・スレッド数・設定を揃えた比較内で差を見る。全体の試算には旧試行の時間を直接足し引きしない。LogUpGKRとMetalの新経路での実測はここにはない。 [全層の基準計測](#再パックと行方向の評価を統合した後の全28層の計測)
+- Comparing the old 1,024 tokens and 4 threads, the existing one-hot split configuration took 71.85 seconds to generate and 2.07 seconds to look up. The two configurations in which some bit strings are used reduce the input capacity after padding to 400/416 MiB, while generating 76.73/75.98 seconds and Lookup 8.35/7.25 seconds. The LogUpGKR comparison not only estimates the speed from the bit width of the address, but also includes processing that connects the key with the existing evaluation. [Comparison of groups and work areas] (#Effects of dividing groups and effects of work areas within groups)
+- In the stage measurement of the old 2,048 tokens, first 2 layers, and 4 threads, Sumcheck of the Lookup public table takes 0.62 seconds, partial sum for division takes 0.26 seconds, and Sumcheck connecting addresses takes 17.40 seconds. When Metalizing Lookup, measurement targets include not only the small front side of the end, but also the process of scanning addresses and establishing assertions. [Breakdown of 2,048 tokens](#2048 tokens first 2 layers)
+- Comparing the old capacity with 512 rows (464 MiB after padding), it takes 68.92 seconds when centered on 128 MiB and 59.24 seconds when centered on 32 MiB. Expanding the work area centered on 64 MiB takes 59.19 seconds, with a peak of 4.14 GiB to 4.31 GiB. In Metal, the difference from the CPU is calculated for the same group shape, and the difference when the shape is changed is counted separately.
+- The overall standard is Qwen3-0.6B, total 28 layers, 1,024 tokens, Top-8 included, 11 threads in 668.30 seconds, peak physical memory 5.71 GiB. Compare the old trial with the same input, number of layers, number of threads, and settings to see the difference. Do not directly add or subtract the time from the old trial to the overall trial calculation. Actual measurements using the new routes for LogUpGKR and Metal are not available here. [Reference measurement of all layers] (#Measurement of all 28 layers after integrating repack and row dimension evaluation)
 
-### M3 ProでのFP119 Sumcheckの実験
+### Experimenting with FP119 Sumcheck on M3 Pro
 
-Apple M3 Pro、CPU 11スレッド、18 GiB、macOS 15.7.4。Softmaxの13列・次数4の式を、そのまま合成FP119入力に適用した。CPUはWorld BitZの `Fq<2^119-69>` とRayonを使い、Atlasと同じ順番で列の折り畳みと部分和を計算する比較器。MetalはFP119を32ビット×4で表し、sharedバッファで受け渡す。1ラウンドの結果は4個の評価値と折り畳んだ列全部をCPUと照合した。入力には0と法の直前の値を含む。計時はウォームアップ後の5回の中央値。GPUの時間はコマンド作成と待ち、CPUの部分和の集約を含む。入力の生成、ライブラリのコンパイル、バッファの初期確保は外に置いた。
+Apple M3 Pro, CPU 11 threads, 18 GiB, macOS 15.7.4. The Softmax 13-column/degree 4 formula was applied directly to the composite FP119 input. The CPU uses World BitZ's `Fq<2^119-69>` and Rayon, and is a comparator that calculates column folding and partial sums in the same order as Atlas. Metal represents FP119 as 32 bits x 4 and transfers it using a shared buffer. The results of one round are 4 evaluation values and all collapsed columns are compared with the CPU. The input contains 0 and the value immediately before the modulus. Timing is the median of 5 times after warm-up. GPU time includes command creation and waiting, and CPU aggregation of partial sums. Input generation, library compilation, and initial buffer allocation were placed outside.
 
-| 開始時のセル数（各列） | CPU 11スレッド | Metal 2カーネルの最速 | Metal 1カーネルの最速 |
+| Number of starting cells (each column) | CPU 11 threads | Fastest Metal 2 kernel | Fastest Metal 1 kernel |
 |---:|---:|---:|---:|
 | 256 | 0.0369 ms | 0.2122 ms | 0.2849 ms |
 | 16,384 | 1.0868 ms | 0.2878 ms | 0.3166 ms |
 | 131,072 | 3.8805 ms | 1.0065 ms | 0.8958 ms |
 | 1,048,576 | 25.1753 ms | 5.1453 ms | 4.5019 ms |
 
-1,048,576セルでは1カーネルでCPUの5.59倍、GPUの2カーネル方式より約12.5%短縮。16,384セルではGPU上でも2カーネルのほうが速く、256セルではCPUが有利。CPUで現在のコード全体を実行した計測値ではない。初期ラウンドの圧縮入力の展開、表引き、因果マスクの生成や実際のAtlasの証明出力も含めていない。
+With 1,048,576 cells, one kernel is 5.59 times faster than the CPU, and about 12.5% faster than the GPU's two-kernel method. With 16,384 cells, 2 kernels are faster even on GPU, and with 256 cells, CPU has an advantage. This is not a measurement value obtained by executing the entire current code on the CPU. It does not include the initial round compression input expansion, table lookup, causal mask generation, or the actual Atlas proof output.
 
-GPUの共有バッファを交互に使い、途中からCPUへ戻す実験も行った。各ラウンドの4値をCPUへ返し、ベンチ用のSHA-256で次の乱数を作ってから次のラウンドを起動する。実プロトコルのトランスクリプトやPoWの代用を意図したものではなく、ラウンド間の依存とGPUの待ち時間を含めるための負荷。全ラウンドの出力はCPUと一致した。
+We also conducted an experiment in which we alternately used shared buffers on the GPU and returned them to the CPU in the middle. The four values of each round are returned to the CPU, the next random number is generated using SHA-256 for bench use, and the next round is started. Not intended to be a transcript of the real protocol or a substitute for PoW, but a load to include inter-round dependencies and GPU latency. The output of all rounds matched the CPU.
 
-| 開始時のセル数（各列） | CPUのみ | 最後までMetal | 1,024セル未満はCPU | 4,096セル未満はCPU | 16,384セル未満はCPU |
+| Starting cell count (each column) | CPU only | Metal to the end | CPU if less than 1,024 cells | CPU if less than 4,096 cells | CPU if less than 16,384 cells |
 |---:|---:|---:|---:|---:|---:|
 | 131,072 | 10.7464 ms | 6.2953 ms | 3.3878 ms | 3.7578 ms | 4.6758 ms |
 | 1,048,576 | 58.9355 ms | 14.3677 ms | 11.5870 ms | 12.0857 ms | 13.2675 ms |
 
-今回の最速は1,024セル未満をCPUへ渡す構成で、それぞれ3.17倍、5.09倍。開始セル数は全列で共通の長さ。選択境界はこの13列・次数4と計測機に依存する。Atlas本体で判断する際は実際のSoftmaxのコンパクトな入力を直接読む費用を含め、初期の再展開で帯域を失わないようにする。Lookupの関連付け、LogUpGKR、BitZの二進体のGKR、全モデルの生成時間・ピークメモリはこの実験の対象外。
+The fastest speed this time is the configuration that passes less than 1,024 cells to the CPU, which is 3.17 times and 5.09 times, respectively. The number of starting cells is the same length for all columns. The selection boundary depends on these 13 columns, degree 4, and the measuring machine. When determining the Atlas main implementation, include the cost of reading the actual Softmax compact input directly to avoid losing bandwidth during initial redeployment. Lookup association, LogUpGKR, BitZ binary GKR, generation time and peak memory of all models are not subject to this experiment.
 
-### Qwen3-0.6Bの実データを読むMetal Sumcheck
+### Metal Sumcheck on actual Qwen3-0.6B data
 
-全層の基準と同じQwen3-0.6Bの実重み、小数部14ビット、同じ1,024トークンとその先頭512トークンを使い、第1層の最初のquery headのスコア、ビットパックした18ビットの表アドレス、clampの超過量、行統計、整数表をAtlasの順伝播から取得した。M3 Pro、CPU 11スレッド。ベンチでは決定的に作った評価点と実際のSoftmaxの13列・次数4の式を使い、ラウンドの結果からSHA-256で次のチャレンジを生成した。Atlasのトランスクリプト、PoW、証明生成の他の処理は外。入力ファイルの読み出し、表の準備とバッファの確保を除き、トレースの共有バッファへのコピー、GPU同期とCPUへの切り替えを含む。ウォームアップ後5回の中央値。
+Using the same Qwen3-0.6B real model weights, 14-bit fractional part, and the same 1,024 tokens and the first 512 tokens as the standard for all layers, we obtained the score of the first query head of the first layer, the bit-packed 18-bit table address, the excess amount of clamps, the row statistics, and the integer table from Atlas's forward pass. M3 Pro, CPU 11 threads. On the bench, we used the evaluation point we had created definitively and the actual Softmax 13-column/degree 4 formula to generate the next challenge in SHA-256 from the round results. Other processes such as Atlas transcripts, PoW, and proof generation are excluded. Except for reading input files, preparing tables and allocating buffers, includes copying traces to shared buffers, GPU synchronization and switching to CPU. Median of 5 times after warm-up.
 
-CPUとMetal直接入力は、最初に積んだ13列をFP119で書き出す処理を省く。最初のラウンドと次の折り畳みでは、タイルのスコア・アドレス・表をその場で読む。以降は折り畳まれた列を再利用する。比較用のMetal展開方式は、初回の集計と同時に展開した13列すべてを書き出す。前回と同じく残り1,024セル未満をCPUに渡す。両方のMetal経路で各ラウンドの出力4値がCPUと一致した。
+CPU and Metal direct input eliminates the process of writing out the first 13 columns loaded with FP119. In the first round and the next folding, read the scores, addresses, and tables of the tiles on the fly. From then on, the collapsed column will be reused. The Metal expansion method for comparison writes out all 13 columns expanded to the initial aggregation and concurrent. As before, the remaining less than 1,024 cells are passed to the CPU. The output 4 values of each round matched the CPU for both Metal paths.
 
-| トークン | CPU 11スレッド | Metal 13列を先に展開 | Metal 圧縮入力を直接読む | 折り畳み用バッファの容量（展開 → 直接） |
+| Token | CPU 11 threads | Metal Expand 13 columns first | Read Metal compressed input directly | Capacity of folding buffer (deploy → direct) |
 |---:|---:|---:|---:|---:|
 | 512 | 22.58 ms | 6.56 ms | 5.83 ms | 91 → 39 MiB |
 | 1,024 | 74.80 ms | 15.68 ms | 15.17 ms | 364 → 156 MiB |
 
-512トークンは1グループ128スレッド、1,024トークンは64スレッドで両GPU経路の条件を揃えた。64、128、256の直接入力を比較した中央値はそれぞれ、512トークンで6.17 / 5.83 / 5.83 ms、1,024トークンで15.17 / 15.32 / 17.11 ms。1,024トークンで直接入力はCPUの約4.9倍。GPU内の初期2ラウンドの時間は直接入力8.25 ms、先に展開8.76 ms。全体の差より作業領域の差が大きい。バッファの容量は全プロセスのピークメモリとは別。
+512 tokens had 1 group with 128 threads, and 1,024 tokens had 64 threads, which matched the conditions for both GPU routes. The median values comparing 64, 128, and 256 direct inputs were 6.17/5.83/5.83 ms for 512 tokens and 15.17/15.32/17.11 ms for 1,024 tokens, respectively. Direct input with 1,024 tokens is approximately 4.9 times faster than the CPU. The time for the initial two rounds in the GPU is 8.25 ms for direct input and 8.76 ms for first expansion. The difference in work area is greater than the overall difference. The buffer capacity is separate from the peak memory of all processes.
 
-- 1,024トークンでclampの超過量がゼロでないのは、有効な524,800セルのうち1,923セル（約0.37%）。ただし全31タイルに少なくとも一つある。現在の復元後の形式は該当タイルを丸ごと `i64` で持つ。32セルごとのビットマップと累積件数で非ゼロ値だけを読む形式を試すと、同じベンチ入力は9.59 MiBから5.48 MiBに減った。1,024トークンの直接入力は交互比較で通常14.77〜15.37 ms、疎形式15.81〜16.57 ms。疎形式はメモリを削る候補で、速度改善は出なかった。これは転送用の試料と復元後の形式の比較で、Atlasが保存時に使う可変幅の符号化とは別。 [現在の保存と展開](src/protocol/storage.rs#L136)
-- 次の大きな削減候補は、初回以降の13列のうち、行統計3列、最初の列のマスク、直積で作れる評価係数2列、行の評価係数を軸別のまま保持すること。1,024トークンで現在156 MiBの交互バッファのうち、セルごとに保持する列を6列にすると72 MiB相当になる。係数を作る演算、因果マスク、実プロトコルを含む時間は未計測。 [現行のSoftmaxの列構成](src/layers/softmax.rs#L347)
+- Out of 524,800 valid cells, 1,923 cells (approximately 0.37%) have a non-zero clamp excess amount of 1,024 tokens. However, there is at least one in all 31 tiles. The current restored format has the entire corresponding tile as `i64`. The same bench input was reduced from 9.59 MiB to 5.48 MiB when I tried reading only non-zero values with a bitmap of every 32 cells and a cumulative count. Direct input of 1,024 tokens typically takes 14.77 to 15.37 ms for interleaved comparisons, and 15.81 to 16.57 ms for sparse format. The sparse format is a candidate for reducing memory, and there was no speed improvement. This is a comparison of the sample for transfer and the format after restoration, and is separate from the variable-width encoding that Atlas uses when saving. [Current save and extract](src/protocol/storage.rs#L136)
+- The next major reduction candidate is to keep the 3 row statistics columns, the mask in the first column, the 2 columns of evaluation coefficients created by cross product, and the row evaluation coefficients for each axis among the 13 columns after the first time. Of the current 156 MiB alternating buffer with 1,024 tokens, if you increase the number of columns held per cell to 6 columns, this would be equivalent to 72 MiB. The time including the calculation to create the coefficients, the causal mask, and the actual protocol has not been measured. [Current Softmax column configuration](src/layers/softmax.rs#L347)
 
-### Atlas本体に接続したMetalの比較
+### Metal integrated into Atlas
 
-`metal` featureに、SoftmaxとMLPのactivation、複数読み取りをまとめたLookupのアドレス照合を接続した。証明生成は従来と同じSumcheckのトランスクリプトを使い、同じCPU検証器で検証する。Softmaxは13列のうち6列だけを折り畳み用バッファに保存し、残りは行・列の係数として保持する。大きいラウンドは折り畳みと次の部分和を融合し、1,024セル未満のラウンドはCPUへ渡す。BitZの上位の積の木と密なGKRラウンドは比較用に切り替えられる。パックした葉に対するBitZの専用処理はCPUで行う。 [往復の切り替え](src/protocol/sumcheck.rs) · [Metalシェーダー](src/protocol/metal/round.metal)
+The `metal` feature was connected to Softmax and MLP activation, and Lookup address matching that summarizes multiple reads. Proof generation uses the same Sumcheck transcript as before and is verified with the same CPU verifier. Softmax stores only 6 out of 13 columns in the folding buffer, and the rest are stored as row and column coefficients. Larger rounds fuse folding and the next partial sum, and rounds less than 1,024 cells are passed to the CPU. BitZ's top product tree and dense GKR rounds are switched for comparison. BitZ's dedicated processing of packed leaves is performed by the CPU. [Switching round trip](src/protocol/sumcheck.rs) · [Metal shader](src/protocol/metal/round.metal)
 
-M3 Pro・11スレッド、Qwen3-0.6Bの実重みの先頭1層、過去と同じ1,024トークン、最後の4位置のTop-8、512行・FP119。ファイルに生成してからCPUで検証した。行ごとに1回の生成・検証。生成時間は重みとモデルの読み込みを除く。ピーク物理メモリはプロセス全体。
+M3 Pro, 11 threads, Qwen3-0.6B real model weights top 1 layer, same 1,024 tokens as in the past, last 4 positions Top-8, 512 rows, FP119. After generating it in a file, I verified it on the CPU. Generate and validate once per row. Generation time excludes weights and model loading. Peak physical memory is process-wide.
 
-| 構成 | 証明生成 | モデル逆順 | Lookup | ピーク物理メモリ |
+| Configuration | proof generation | model reverse order | Lookup | peak physical memory |
 |---|---:|---:|---:|---:|
-| CPU | 25.88秒 | 6.20秒 | 2.28秒 | 2.89 GiB |
-| モデルとLookupをMetal | 23.83秒 | 5.24秒 | 1.31秒 | 3.00 GiB |
-| 上に加えてBitZの上位積の木をMetal | 25.17秒 | 5.37秒 | 1.30秒 | 3.04 GiB |
-| モデルとLookup、BitZの密なGKRラウンドをMetal | 28.70秒 | 5.27秒 | 1.30秒 | 2.97 GiB |
-| モデルとLookup、BitZの上位積の木と密なGKRラウンドをMetal | 29.95秒 | 5.29秒 | 1.29秒 | 3.02 GiB |
+| CPU | 25.88 seconds | 6.20 seconds | 2.28 seconds | 2.89 GiB |
+| Model and Lookup to Metal | 23.83 seconds | 5.24 seconds | 1.31 seconds | 3.00 GiB |
+| Above plus BitZ top product tree Metal | 25.17 seconds | 5.37 seconds | 1.30 seconds | 3.04 GiB |
+| Model and Lookup, BitZ dense GKR round in Metal | 28.70 seconds | 5.27 seconds | 1.30 seconds | 2.97 GiB |
+| Model and Lookup, BitZ top product tree and dense GKR round Metal | 29.95 seconds | 5.29 seconds | 1.29 seconds | 3.02 GiB |
 
-すべて検証に成功し、Top-8のIDとlogit、83,701,649バイトの証明のダイジェストが一致した。モデルとLookupをMetalで実行した構成はCPUより2.05秒短く、ピークは約0.10 GiB増えた。BitZのGPU版はこの条件で遅くなるため既定はCPU。GKRの結果は一部の密なラウンドをMetalへ移したもので、全GKRのGPU移植の効果を示すものではない。全28層の数字への外挿はしていない。
+All verifications were successful, and the Top-8 ID, logit, and 83,701,649-byte proof digest matched. The configuration where the model and Lookup were run on Metal was 2.05 seconds faster than on CPU, with a peak gain of about 0.10 GiB. The GPU version of BitZ becomes slow under these conditions, so the default is CPU. The GKR results are based on some dense rounds transferred to Metal, and do not represent the effect of all GKR GPU porting. No extrapolation is made to the numbers for all 28 layers.
 
-#### Lookupの代替方式で木を作る費用
+#### Cost of creating trees using Lookup alternatives
 
-前節と同じ先頭ヘッドから、有効な524,800個のキーと262,144行のSoftmax表を使った。アドレスと2種類の表値を同じFP119の係数でまとめ、入力と表の出現件数で成り立つ恒等式をCPU 11スレッドで確かめた。FlashProve型の比較はキーの積の木と表側の累乗積。LogUpGKR型の比較は、キー側・表側それぞれで分子と分母を保持する木の構築。表の集計、チャレンジの生成、木のGKR証明、既存の主張への帰着、BitZの評価証明は共通して計時外。
+Starting from the same first head as in the previous section, we used a Softmax table with 524,800 valid keys and 262,144 rows. Addresses and two types of table values were combined using the same FP119 coefficient, and the identity established between the input and the number of occurrences in the table was verified using 11 CPU threads. The FlashProve type comparison is a key product tree and a power product of the front side. The LogUpGKR type comparison involves building a tree that holds the numerator and denominator on both the key side and the front side. Table aggregation, challenge generation, tree GKR proofs, reductions to existing claims, and BitZ evaluation proofs are all out of time.
 
-| 構成 | キー側 | 表側 |
+| Configuration | Key side | Front side |
 |---|---:|---:|
-| 積の木 | 2.77 ms | 0.92 ms |
-| LogUpGKRの分数の木 | 5.57 ms | 2.15 ms |
+| Multiplication tree | 2.77 ms | 0.92 ms |
+| LogUpGKR Fraction Tree | 5.57 ms | 2.15 ms |
 
-現行のLookupをMetalで高速化した経路は本体に入れた。上の二方式について本体のLookupを置き換える比較は、キーと実際に使った表値を拘束するコミットと、木の終端をモデルの評価に結ぶ処理まで含めて行う必要がある。上の表からは方式全体の速度は比較できない。
+The route that speeds up the current Lookup using Metal is included in the main implementation. Comparing the above two methods to replace Lookup in the main implementation needs to include the commit that binds the key and the table value actually used, and the process that connects the end of the tree to the evaluation of the model. From the table above, the overall speed of the methods cannot be compared.
 
-### Metalの効果が全体で小さかった理由とBitZの待ち時間の削減
+### The reason why the effect of Metal was small overall and the reduction of BitZ's waiting time
 
-Qwen3-0.6Bの先頭1層、1,024トークン、Top-8込みで追加計時した。16ヘッドのSoftmax Sumcheckの合計はCPU 1.490秒、Metal 0.645秒。ヘッド単位の単体実験で見た4.9倍に対して本体では2.31倍。Metalの本体では、実際のトランスクリプト、PoW、入力の準備、GPU同期を含む。使われた20回のGPU処理（Softmax 16、MLP 1、Lookup 3）の準備時間は合計0.311秒。Softmaxの終端でタイルを評価するCPUの処理は約0.47秒のまま。検索表の照合と逆順の証明をすべて無料にしても、1層の25.82秒のうち17.26秒が残る。全層の過去実測でもBitZの準備、評価証明、出力は約368秒（全体の55%）。
+Additional time was added including the top 1 layer of Qwen3-0.6B, 1,024 tokens, and Top-8. Total Softmax Sumcheck for 16 heads is CPU 1.490 seconds, Metal 0.645 seconds. The main implementation is 2.31 times faster than the 4.9 times seen in the individual head experiment. Metal's main implementation includes the actual transcript, PoW, input preparation, and GPU synchronization. The total preparation time for the 20 GPU operations used (Softmax 16, MLP 1, Lookup 3) was 0.311 seconds. The CPU processing time to evaluate tiles at the end of Softmax remains approximately 0.47 seconds. Even if the lookup table verification and reverse order proofs are all free, 17.26 seconds out of 25.82 seconds for 1 layer remains. In past measurements of all layers, BitZ preparation, evaluation proof, and output took approximately 368 seconds (55% of the total).
 
-BitZでは、全グループのコミットメントをトランスクリプトに加える順序と、評価を帰着する順序を維持しつつ、次のグループの再パックと評価の準備を、前のグループの独立したBitZ評価証明と重ねる。バッファは準備中の1グループと証明中の1グループ。発行順に証明を出力する。Rayonワーカーから呼ばれる場合、1スレッドの場合、グループが1個の場合、ワーカースレッドを開始できない場合は直列で進める。加えて、整数値とFP119の積は符号と大きさを分け、法の形を使って64ビット以下の整数を専用の演算で掛ける。射影、タイルの終端、BitZ側の整数の集計で使う。タイルの終端は列方向の合計を作ってから各行の重みを掛ける。
+In BitZ, while maintaining the order in which all groups' commitments are added to the transcript and the order in which evaluations are reduced, the next group's repacking and evaluation preparation are overlapped with the previous group's independent BitZ evaluation proof. The buffer consists of one group in preparation and one group in proof. Proofs are output in the order of publication. When called from a Rayon worker, if there is one thread, if there is one group, or if the worker thread cannot be started, proceed in series. In addition, the product of an integer value and FP119 separates the sign and magnitude, and uses the modulus form to multiply integers of 64 bits or less by a dedicated operation. projection, the end of the tile, and the aggregation of integers on the BitZ side. At the end of the tile, make the sum of the column dimensions and then multiply by the weight of each row.
 
-M3 Pro・11スレッド、Qwen3-0.6Bの先頭2層・1,024トークン、最後の4位置のTop-8、512行・FP119。全行でモデルとLookupはMetal、BitZ本体はCPU。各構成を同じ入力で1回計測。元の直列経路ではBitZの評価の準備が6.79秒、BitZ側の評価証明と出力が14.41秒。重複後の各区間の累積時間は同時実行を含むため、合計時間に足さない。
+M3 Pro, 11 threads, Qwen3-0.6B top 2 layers, 1,024 tokens, last 4 positions Top-8, 512 rows, FP119. In all lines, the model and Lookup are Metal, and the BitZ main implementation is CPU. Each configuration was measured once with the same input. In the original serial path, BitZ's evaluation preparation took 6.79 seconds, and BitZ's evaluation proof and output took 14.41 seconds. The cumulative time of each interval after duplication includes concurrent execution, so it is not added to the total time.
 
-| 構成 | 証明生成 | モデルの逆順 | Lookup | ピーク物理メモリ |
+| Configuration | proof generation | Reverse order of model | Lookup | Peak physical memory |
 |---|---:|---:|---:|---:|
-| 前回の実装、BitZグループを直列に処理 | 45.78秒 | 10.25秒 | 4.00秒 | 2.94 GiB |
-| BitZグループの準備と評価証明を重ねる | 40.13秒 | 10.22秒 | 3.95秒 | 2.97 GiB |
-| 上記＋整数の射影とタイル終端を変更 | 37.83秒 | 9.18秒 | 3.94秒 | 2.95 GiB |
+| Previous implementation, processing BitZ groups serially | 45.78 seconds | 10.25 seconds | 4.00 seconds | 2.94 GiB |
+| Preparation of BitZ group and evaluation proof | 40.13 seconds | 10.22 seconds | 3.95 seconds | 2.97 GiB |
+| Change the above + integer projection and tile end | 37.83 seconds | 9.18 seconds | 3.94 seconds | 2.95 GiB |
 
-各証明をCPUで検証し、Top-8のIDとlogit、証明サイズ162,846,509バイト、証明ダイジェストが一致した。2層では前回比7.95秒（17.4%）短縮。全28層での変更後の実測はこの表に含まない。 [BitZのグループ処理](src/protocol/opening.rs) · [整数とFP119の積](src/protocol/field.rs)
+Each proof was verified using the CPU, and the Top-8 ID, logit, proof size 162,846,509 bytes, and proof digest matched. 2 layers is 7.95 seconds (17.4%) shorter than the previous time. Actual measurements after changes in all 28 layers are not included in this table. [BitZ group processing](src/protocol/opening.rs) · [Product of integer and FP119](src/protocol/field.rs)
 
-### BitZの入力とGKRの再集計
+### BitZ input and GKR re-aggregation
 
-Qwen3-0.6Bの実重み、全28層、過去の入力Aの1,024トークン、最後の4位置のTop-8。最新コードの一時ビルドで順伝播と各範囲・Lookupの記録まで実行し、BitZの各スロットを作成箇所と用途で集計した。各スロットの丸め込みを含む容量。外側のグループへ詰める前の合計は8,440.89 MiBで、グループ化後は264個・8,448 MiB。証明生成時間は再計測していない。表のLookupはSoftmaxの因果タイルとSiLUの形状で区別できる。
+Real weight of Qwen3-0.6B, total 28 layers, 1,024 tokens of past input A, Top-8 in the last 4 positions. With a temporary build of the latest code, I executed forward pass and recorded each range/Lookup, and tallied each BitZ slot by creation location and purpose. Capacity including rounding for each slot. The total before packing into the outer group is 8,440.89 MiB, and after grouping it is 264 pieces / 8,448 MiB. The proof generation time was not remeasured. Lookups in the table can be distinguished by Softmax causal tiles and SiLU shapes.
 
-| BitZへ渡すデータ | 容量 |
+| Data passed to BitZ | Capacity |
 |---|---:|
-| QKの丸め余り | 743.75 MiB |
-| 丸めたQKスコア | 570.49 MiB |
-| その他 | 3,007.03 MiB |
-| Normの行統計 | 15.42 MiB |
-| Normの商・出力・アフィンの余り | 1,001.50 MiB |
-| Normの割り算の余り | 319.17 MiB |
-| Normの除数までの差 | 319.11 MiB |
-| Softmaxのclamp超過量 | 364.42 MiB |
-| Softmaxのone-hotアドレス | 1,428.00 MiB |
-| SiLUのone-hotアドレス | 672.00 MiB |
+| QK rounding remainder | 743.75 MiB |
+| Rounded QK score | 570.49 MiB |
+| Others | 3,007.03 MiB |
+| Norm's row statistics | 15.42 MiB |
+| Norm quotient, output, affine remainder | 1,001.50 MiB |
+| Norm division remainder | 319.17 MiB |
+| Difference to the divisor of Norm | 319.11 MiB |
+| Softmax clamp excess amount | 364.42 MiB |
+| Softmax one-hot address | 1,428.00 MiB |
+| SiLU one-hot address | 672.00 MiB |
 
-- Softmaxのアドレス、丸めたQKスコア、QKの余り、clamp超過量の4つで3,106.66 MiB。Norm全体で1,655.20 MiB。この二箇所でスロット容量の56.4%。以前のQKスコア平均12〜16ビットは仮定。実際のタイル容量で重み付けした値は約19.18ビットで、丸めたスコアだけで570.49 MiBある。範囲制約を保つ代替方式の費用は含まない。
-- Normの余りと除数までの差で638.28 MiB。差 `gap = dev - 1 - rem` は同じ除数と余りから決まる。別のビット列としてコミットしない設計を採る場合も、`0 ≤ rem < dev` を証明する費用が必要。グルーピングの空き約7 MiBより、こうしたデータの表現変更の方が大きな削減候補になる。 [Normのコミット](src/layers/norm.rs#L210) · [二つの範囲を拘束する式](src/layers/norm.rs#L280)
-- 過去の668.30秒の生ログを再集計すると、264グループの `Prove GKR` が156.94秒、積の木の作成を含む親区間が172.55秒。密なGPU経路の開始は、圧縮ビットから下位層のラウンドを証明した後。32 MiBグループの最下層は元のビットと同じ268,435,456個の子ノードがあり、密な子の上限16,777,216個に達するまで4ラウンドは圧縮経路。全部を16バイトの体要素に広げると4 GiB相当。GPUの比較で狙う位置は、その後の密な演算よりも圧縮経路。 [圧縮ラウンドと密な経路の境界](vendor/world-bitz/gkr/src/bounded.rs#L187)
-- 最下層の第2ラウンドには、ビットパターンごとに等価重みをXORで集めてからまとめて体の積を計算するCPU実装が既にある。第1ラウンドでは各セルの四つの入力がビットで、行の像が同じ区画なら16通りの組合せになる。同様に積和の重みを先にまとめられる。第3ラウンド以降は束縛した座標の組合せが増えるため、全パターンの表を作るより、式を分解して少数のビット集合の積に帰着する方法を比較する。圧縮経路だけの時間とこの変更の速度は未計測。 [既存の第2ラウンド](vendor/world-bitz/gkr/src/bounded.rs#L385)
-- 512行・32 MiBグループ・264個では、BitZが各列で送る折り畳み値だけで `264 × 524,288 × 16 = 2,214,592,512` バイト（2.0625 GiB）。実測証明2,321,138,518バイトの約95.4%。証明サイズを大きく減らすにはこのメッセージに手を入れる必要がある。速度では、同じログの列の折り畳みが8.23秒、書き出し4.13秒。証明サイズへの効果とGKRの計算を減らす効果は別。 [BitZの列ごとの送信](vendor/world-bitz/prover/src/fold.rs#L69)
+- 3,106.66 MiB for Softmax address, rounded QK score, QK remainder, and clamp excess amount. 1,655.20 MiB for the whole Norm. These two locations account for 56.4% of the slot capacity. Assuming previous QK scores averaged 12-16 bits. The value weighted by the actual tile capacity is approximately 19.18 bits, and the rounded score alone is 570.49 MiB. Does not include the cost of alternative methods that preserve range constraints.
+- The difference between Norm's remainder and the divisor is 638.28 MiB. The difference `gap = dev - 1 - rem` is determined by the same divisor and remainder. Even if a design is adopted that does not commit as a separate bit string, the cost of proving `0 ≤ rem < dev` is required. Changing the representation of this data is a bigger candidate for reduction than the approximately 7 MiB of free grouping. [Norm commit](src/layers/norm.rs#L210) · [Expression that constrains two ranges](src/layers/norm.rs#L280)
+- Re-aggregating the past 668.30 seconds of raw logs shows that 264 groups of `Prove GKR` are 156.94 seconds, and the parent interval including the creation of the product tree is 172.55 seconds. The dense GPU path starts after proving the lower layer rounds from the compression bits. The bottom layer of the 32 MiB group has the same 268,435,456 child nodes as the original bit, and 4 rounds are the compression path until reaching the upper bound of 16,777,216 dense children. Spreading it all out into 16-byte body elements is equivalent to 4 GiB. When comparing GPUs, the focus is on the compression path rather than the subsequent dense calculations. [Compressed rounds and dense path bounds](vendor/world-bitz/gkr/src/bounded.rs#L187)
+- In the second round of the bottom layer, there is already a CPU implementation that XORs the equivalent weights for each bit pattern and then calculates the product of the fields together. In the first round, the four inputs for each cell are bits, and if the row images are the same, there are 16 possible combinations. Similarly, the weights of sum of products can be summarized first. From the third round onwards, the number of combinations of bound coordinates increases, so rather than creating a table of all patterns, we will compare the method of decomposing the expression and reducing it to the product of a small number of bit sets. The time of the compression path alone and the rate of this change have not been measured. [Existing 2nd round](vendor/world-bitz/gkr/src/bounded.rs#L385)
+- For 512 rows, 32 MiB groups, and 264 pieces, the folding value that BitZ sends in each column alone is `264 × 524,288 × 16 = 2,214,592,512` bytes (2.0625 GiB). Approximately 95.4% of the measured proof 2,321,138,518 bytes. To significantly reduce the proof size, we need to modify this message. In terms of speed, folding the same log column took 8.23 seconds and exporting it took 4.13 seconds. The effect on proof size and the effect on reducing GKR calculation are different. [Send BitZ column by column](vendor/world-bitz/prover/src/fold.rs#L69)
 
-#### 数分を狙う場合の設計条件
+#### Design conditions when aiming for several minutes
 
-比較は同じM3 Pro、Qwen3-0.6B全28層・1,024トークン・最後の4位置のTop-8。668.30秒の旧全層実測からBitZ関連367.88秒を全て取り除いても300.42秒。2分の時間予算の例は、コミットと評価証明35秒、モデルの証明とLookup55秒、順伝播・Top-8とその他30秒。目標を満たす配分であり、予測値ではない。
+The comparison is the same M3 Pro, Qwen3-0.6B total 28 layers, 1,024 tokens, Top-8 in the last 4 positions. Even if you remove all BitZ related 367.88 seconds from the old all layer measurement of 668.30 seconds, it is 300.42 seconds. An example of a 2 minute time budget is 35 seconds for commit and evaluation proof, 55 seconds for model proof and lookup, 30 seconds for forward pass/Top-8 and everything else. It is an allocation that meets a target, not a predicted value.
 
-BitZの代替候補は、小整数の値から同じFP119上で直接評価に進める構成。AttentionとNormは現行のスロット容量の56.4%なので、実際の両方の証人と評価要求を使い、符号化、コミット、範囲・Lookup、Sumcheckの終端との接続、評価証明までまとめて比較する。整数を体要素に詰める場合、各整数の範囲と、証明が使う評価値が同じパック済みの値から得られることを拘束する。FP119の法は `2^119 - 69` で `p-1` の2進付値は1。この体で直接、大きい2冪サイズの乗法FFTを使う方案にはそのまま適用できない。BrakingBaseのように体を選びにくいPCSを候補に含める。論文上の複雑度からM3の所要時間は推定しない。 [FP119の定義](src/protocol/field.rs#L13) · [BrakingBase](https://eprint.iacr.org/2024/1825)
+BitZ alternative candidates are configured to proceed directly to evaluation on the same FP119 from small integer values. Attention and Norm are 56.4% of the current slot capacity, so we use both actual witnesses and evaluation requests to compare encoding, commit, range/Lookup, connection to the end of Sumcheck, and evaluation proof all at once. When packing integers into field elements, we constrain that the range of each integer and the evaluation value used by proof come from the same packed value. The modulus of FP119 is `2^119 - 69` and the binary value of `p-1` is 1. This method cannot be directly applied to the method of using a multiplicative FFT with a large power of 2 size using this field. Include PCS in the candidates, such as BrakingBase, where it is difficult to select the field. The time required for M3 is not estimated based on the complexity in the paper. [FP119 definition](src/protocol/field.rs#L13) · [BrakingBase](https://eprint.iacr.org/2024/1825)
 
-モデル側ではSoftmaxの行和と値ベクトルとの積や、同じ入力を使う行列射影のSumcheckをまとめ、タイル上で公開重みと小整数を共有する。減らす対象は走査と終端評価の回数。層間のSumcheck chain、現行の整数モデル、検証対象、健全性の基準を保つ。
+On the model side, we combine the product of Softmax's row sum and the value vector and Sumcheck of matrix projection that uses the same input, and share public weights and small integers on tiles. The target to reduce is the number of scans and terminal evaluation. Maintain the Sumcheck chain between layers, current integer model, verification target, and soundness standards.
 
-#### 公開パラメータによるQKの整数上限
+#### QK integer upper bound with public parameters
 
-Qwen3-0.6Bの実重みから各層のQ/K用RMSNormのgainを取り出し、入力トークン列に依存しないQKスコアの絶対値上限を整数と有理数で求めた。小数部14ビットを `S=16,384`、ヘッド幅を `w=128` とする。分散に足す整数epsilonは268なので除数 `d=floor(sqrt(variance))` は16以上。既存の正確なRMSNormの整数式から `||x||₂ < sqrt(w)(d+1)`。要素別の切り下げで増えるノルムの上限を `sqrt(w)` とし、アフィン後の上限は `max(abs(gain))/S × ceil(sqrt(w)) × (S×17/16 + 1) + ceil(sqrt(w))`。このモデルのQ/K用Normにbiasはない。RoPE係数 `c,s` は実装と同じlibmおよび固定小数点丸めで1,024位置を再計算し、`c²+s²` の最大が268,458,457、`(S+1)²=268,468,225` 以下だった。RoPE後のノルム上限は、アフィン後の上限を `(S+1)/S` 倍し、切り下げのため `ceil(sqrt(w))` を足す。設定に対する検証時は、実際の公開RoPE係数を整数で検査する。
+The gain of RMSNorm for Q/K of each layer was extracted from the real model weights of Qwen3-0.6B, and the absolute value upper bound of the QK score that does not depend on the input token sequence was calculated using an integer and a rational number. Let the 14 bits of the decimal part be `S=16,384` and the head width be `w=128`. The integer epsilon added to the variance is 268, so the divisor `d=floor(sqrt(variance))` is 16 or more. `||x||₂ < sqrt(w)(d+1)` from an existing exact RMSNorm integer expression. The upper bound of the norm that increases due to element-by-element rounding is `sqrt(w)`, and the upper bound after affine is `max(abs(gain))/S × ceil(sqrt(w)) × (S×17/16 + 1) + ceil(sqrt(w))`. This model's Q/K Norm has no bias. RoPE coefficient `c,s` recalculated 1,024 positions with the same libm and fixed-point rounding as the implementation, and the maximum of `c²+s²` was 268,458,457, less than or equal to `(S+1)²=268,468,225`. The norm upper bound after RoPE is obtained by multiplying the upper bound after affine by `(S+1)/S` and adding `ceil(sqrt(w))` for rounding down. When verifying the settings, check the actual public RoPE coefficient as an integer.
 
-QとKの上限の積に、現在のスコア係数 `1,448/S²` を掛けて切り上げた。全28層の最大は268,389,620、第1層。すべて符号付き32ビットに入る。この上限はRMSNormとRoPEの既存の整数関係が正しく拘束されることを前提とする。未丸めQKを、Softmaxのシフト・アドレス・超過量・従来の丸め余りへ直接結び付けるとき、スコアが `i32` に収まることを別途コミットで示す費用を省ける候補。置換後も、丸め余りの範囲、clampの条件、各評価値の接続、式が体の法をまたがない条件が必要。既存の570.49 MiBは独立したスコアだけの容量で、置換後にかかる速度や容量は未計測。 [RMSNormの整数式](src/layers/norm.rs#L119) · [RoPEの定数](src/weights.rs#L418)
+The product of the upper bound of Q and K was multiplied by the current score coefficient `1,448/S²` and rounded up. The maximum of all 28 layers is 268,389,620, the first layer. All are signed 32 bits. This upper bound assumes that the existing integer relationship between RMSNorm and RoPE is correctly constrained. A candidate that can save the cost of separately committing to show that the score falls within `i32` when directly connecting unrounded QK to Softmax's shift address, excess amount, and traditional rounding remainder. Even after replacement, the rounding remainder range, clamp conditions, connection of each evaluation value, and the condition that the expression does not cross the modulus of field are required. The existing 570.49 MiB is the capacity only for independent scores, and the speed and capacity required after replacement have not been measured. [RMSNorm integer expression](src/layers/norm.rs#L119) · [RoPE constant](src/weights.rs#L418)
 
-#### Attentionの疎性と代替PCSのデータ幅
+#### Attention sparseness and alternative PCS data width
 
-Qwen3-0.6B・1,024トークン・第1層の先頭ヘッドのトレースでは、有効524,800セルのうち、出力確率がゼロなのは127,248セル（24.25%）。Softmaxの出力確率、行和用の表値、一つ前のシフトの表値がすべてゼロなのは2,011セル（0.383%）。行シフトを決定する証明では後ろの二つも使うため、確率のゼロだけでSoftmax全体を疎にできる範囲は決まらない。各タイルで異なるアドレスに短い番号を振る場合、辞書そのものを除いても、セルあたり番号の重み付き平均は15.75ビット（元は18ビット）。いずれもこの1ヘッドの観測。
+In the trace of the first head of Qwen3-0.6B, 1,024 tokens, and 1st layer, out of 524,800 valid cells, 127,248 cells (24.25%) have an output probability of zero. There are 2,011 cells (0.383%) where the output probability of Softmax, the table value for row sum, and the table value of the previous shift are all zero. Since the latter two are also used in the proof that determines the row shift, the range in which the entire Softmax can be made sparse cannot be determined just by the probability of zero. When assigning short numbers to different addresses in each tile, the weighted average number per cell is 15.75 bits (originally 18 bits), even excluding the dictionary itself. All observations are from this one head.
 
-全層では235,110,400個の有効な因果Attentionセルがある。1セル1個を16バイトのFP119に展開するだけで、1列は3.50 GiB、3列で10.51 GiB。現在のBitZの全入力8,448 MiBを上回る。代替PCSは、符号化前の整数を小さい幅で扱い、詰めた各整数の評価を元の証明に拘束するところまで含めて比較する。実機でのPCSの時間予算は前節に記載。
+There are 235,110,400 valid causal attention cells in all layers. Just by expanding one cell to a 16-byte FP119, one column is 3.50 GiB, and three columns is 10.51 GiB. This exceeds the current BitZ total input of 8,448 MiB. The alternative PCS handles the integers before encoding in a small range and compares the evaluation of each packed integer, including constraining it to the original proof. The time budget for PCS on an actual machine is described in the previous section.
 
-### 証明経路を通して読み直した結果
+### Findings from rereading the proof path
 
-- BitZは各層の二つの残差加算の出力をすでに符号付き32ビットで記録する。Qwen3では層の最後の残差が次の層の入力になる。層を区切る案で新たに24 MiBをコミットするとした見積もりは撤回する。既存のコミットを使う場合も、境界の両側が同じテンソルに結び付く評価要求と、区間ごとのチャレンジの取り方は設計する必要がある。現在は一つのtranscript上で全層を逆順に処理する。 [記録](src/models.rs#L196) · [残差のレイアウト](src/models.rs#L430) · [逆順処理](src/models.rs#L505)
-- ファイルへ書く経路でも、順伝播後に全層の圧縮トレースがRAMに残る。整数の範囲証明用データは別途ファイルに記録され、BitZの初回コミットと評価証明前の再パックで読み込まれる。Lookupのアドレスは同一の配列を共有するが、BitZ側の参照が評価証明まで残る。トレース側だけ読み出しを遅延しても、このアドレスは解放されない。 [圧縮トレース](src/models.rs#L281) · [BitZのファイル](src/protocol/opening.rs#L210) · [アドレスの共有](src/protocol/opening.rs#L482) · [コミットと再パック](src/protocol/opening.rs#L1009)
-- CPUのNormでは五つのSumcheck列が同じセルから値を個別に取り出す。Softmaxでもスコア、アドレス、二つの表値、超過量がセルごとに個別にタイル位置を引く。共通のCPU実装では最初のラウンドの評価と、最初のチャレンジを反映する処理で元の列をそれぞれ読む。同じセルをまとめて読み込む設計を検討できる。範囲証明に送るデータの削減とは別の効果で、時間は未計測。 [Normの列](src/layers/norm.rs#L310) · [Softmaxの列](src/layers/softmax.rs#L333) · [CPUの列の走査](src/protocol/sumcheck.rs#L577)
+- BitZ already records the output of the two residual additions of each layer as signed 32 bits. In Qwen3, the last residual of layer becomes the input of the next layer. We withdraw the estimate that we would commit an additional 24 MiB to separate layers. Even when using existing commits, it is necessary to design an evaluation request that connects both sides of the boundary to the same tensor, and how to take challenges for each interval. Currently, all layers are processed in reverse order on one transcript. [Record](src/models.rs#L196) · [Residual layout](src/models.rs#L430) · [Reverse order processing](src/models.rs#L505)
+- Even in the path of writing to a file, compressed traces of all layers remain in RAM after the forward pass. Integer range proof data is recorded in a separate file and read in BitZ's first commit and repack before evaluation proof. Lookup addresses share the same array, but references on the BitZ side remain until evaluation proof. Even if reading is delayed only on the trace side, this address will not be released. [Compressed trace](src/models.rs#L281) · [BitZ files](src/protocol/opening.rs#L210) · [Address sharing](src/protocol/opening.rs#L482) · [Commit and repack](src/protocol/opening.rs#L1009)
+- In CPU Norm, five Sumcheck columns retrieve values individually from the same cell. Even with Softmax, the score, address, two table values, and excess amount are drawn individually for each cell's tile position. Common CPU implementations read the original columns in the first round of evaluation and in the process that reflects the first challenge. You can consider a design that reads the same cells all at once. This effect is different from the reduction in data sent to range proof, and the time has not been measured. [Norm column](src/layers/norm.rs#L310) · [Softmax column](src/layers/softmax.rs#L333) · [CPU column scan](src/protocol/sumcheck.rs#L577)
 
-- Attentionにもfanout専用のSumcheckがある。各KVヘッドで共有するKとVのclaimをそれぞれ `combine` し、Q/K/Vの射影から戻った入力claimも最後に `combine` する。Qwen3-0.6Bの16クエリヘッド・8 KVヘッドでは1層17回、28層で476回。最後の入力の合流は、入力を生成したNormが複数claimを受け取れるため、そちらに接続できる候補。K/Vの合流は直前の演算の証明への統合が必要。回数は静的集計で、削減時間は未計測。 [Attentionの合流](src/layers/attention.rs#L621) · [Normの複数claim](src/layers/norm.rs#L295)
-- 共通の固定小数点処理は、余りと丸め後の出力を両方BitZに入れる。丸め前の積和と余りが同じ評価点で拘束され、丸め後の整数範囲が公開の上限などで保証できる場合は、丸め後の出力の独立コミットを省く候補になる。QKのスコア570.49 MiBはこの共通処理の一用途。全射影へ同じ上限を適用することはできない。 [Roundingの記録と評価](src/layers/linear.rs#L74)
+- Attention also has a fanout-specific Sumcheck. The K and V claims shared by each KV head are each `combine`, and the input claim returned from the Q/K/V projection is also `combine` at the end. Qwen3-0.6B's 16 query head/8 KV head has 17 times in 1 layer, and 476 times in 28 layers. The final input confluence is a candidate that can be connected to Norm, which generated the input, since it can receive multiple claims. K/V merging requires integration of the previous operation into the proof. The number of times is a static tally, and the time saved has not been measured. [Confluence of Attention](src/layers/attention.rs#L621) · [Multiple claims of Norm](src/layers/norm.rs#L295)
+- Common fixed-point processing puts both the remainder and the rounded output into BitZ. If the sum of products and remainder before rounding are constrained by the same evaluation point, and the integer range after rounding can be guaranteed by a public upper bound, etc., then it is a candidate for omitting the independent commit of the output after rounding. QK's score of 570.49 MiB is one use of this common processing. It is not possible to apply the same upper bound to all projections. [Rounding record and evaluation](src/layers/linear.rs#L74)
 
-## 6,500行以内に書き直したCPU経路
+## CPU path rewritten within 6,500 lines
 
-計測した実装は `01c155a2b`。テストとvendored依存を除いた `src` は6,473行。M3 Pro・11スレッド、Qwen3-0.6Bの実重みの先頭2層、入力Aの1,024トークン、最後の4位置のTop-8。固定小数点の小数部は14ビット、BitZは512行・FP119。生成時間は重みの読み込みとモデル構築を除き、ファイル出力を含む。ピークはmacOSの物理メモリ使用量で、重みの読み込みと生成・検証を含む。
+The measured implementation is `01c155a2b`. `src` excluding tests and vendored dependencies has 6,473 lines. M3 Pro 11 threads, Qwen3-0.6B real model weights top 2 layers, input A 1,024 tokens, last 4 positions Top-8. Fixed-point decimal part is 14 bits, BitZ is 512 rows, FP119. Generation time excludes weight loading and model building, but includes file output. The peak is the physical memory usage of macOS, which includes loading, generating, and validating weights.
 
-| 実装 | 証明生成 | 検証 | 証明サイズ | ピーク物理メモリ |
+| Implementation | proof generation | verification | proof size | peak physical memory |
 |---|---:|---:|---:|---:|
-| 旧版（モデルとLookupにMetal、BitZはCPU） | 37.83秒 | 3.59秒 | 162,846,509バイト | 2.95 GiB |
-| 同じ旧版（CPU） | 40.50秒 | 3.57秒 | 162,846,509バイト | 2.92 GiB |
-| 書き直し後（CPU）、試行1 | 37.55秒 | 2.92秒 | 149,498,871バイト | 2.73 GiB |
-| 書き直し後（CPU）、試行2 | 37.55秒 | 2.94秒 | 149,498,871バイト | 2.62 GiB |
+| Old version (Metal for model and Lookup, CPU for BitZ) | 37.83 seconds | 3.59 seconds | 162,846,509 bytes | 2.95 GiB |
+| Same old version (CPU) | 40.50 seconds | 3.57 seconds | 162,846,509 bytes | 2.92 GiB |
+| After rewrite (CPU), try 1 | 37.55 seconds | 2.92 seconds | 149,498,871 bytes | 2.73 GiB |
+| After rewrite (CPU), try 2 | 37.55 seconds | 2.94 seconds | 149,498,871 bytes | 2.62 GiB |
 
-新旧で最後の4位置のTop-8のIDとlogitはすべて一致した。新しいCPU経路の内訳は、順伝播3.78〜3.84秒、初回コミット1.17〜1.19秒、モデルの逆順処理とLookup等15.84〜16.03秒（うちLookup 4.91〜5.06秒）、BitZの評価証明と出力15.77〜16.09秒。初回の書き直しでは同じ入力が57.79秒で、BitZへ渡す因果Attentionのタイル化、FP119の固定法による乗算、パックの並列化、同じ入力に対する射影のまとめ方を更新した後に旧版の水準へ戻った。
+The ID and logit of Top-8 in the last four positions of the new and old matches all match. The breakdown of the new CPU path is: forward pass 3.78 to 3.84 seconds, first commit 1.17 to 1.19 seconds, model reverse order processing and Lookup, etc. 15.84 to 16.03 seconds (of which Lookup 4.91 to 5.06 seconds), BitZ evaluation proof and output 15.77 to 16.09 seconds. In the first rewrite, the same input took 57.79 seconds, and after updating the tiling of causal attention passed to BitZ, the fixed method multiplication of FP119, the parallelization of packs, and the way projections are grouped for the same input, it returned to the level of the previous version.
 
-全28層は入力Aの先頭128トークンと最後の4位置のTop-8で生成と検証を実行した。証明生成68.38秒、検証6.62秒、証明サイズ200,445,166バイト、ピーク物理メモリ2.93 GiB。全28層・1,024トークンでの書き直し後の実測は未取得。
+A total of 28 layers were generated and verified using the first 128 tokens of input A and the Top-8 at the last 4 positions. proof generation 68.38 seconds, verification 6.62 seconds, proof size 200,445,166 bytes, peak physical memory 2.93 GiB. Total 28 layers - Actual measurements after rewriting with 1,024 tokens have not been obtained.
 
-### 書き直し後のデータ配置と評価の重複
+### Duplication of data placement and evaluation after rewriting
 
-- **AttentionのLookupアドレスを一箇所に保存できる。** 現在は層トレースに32ビットのアドレスを保存し、別の証人ファイルに同じアドレスを6桁のone-hot（6×8ビット）として保存する。全28層・16クエリヘッドの因果タイルを静的に数えると、1,024トークンで249,561,088セル。アドレス部分だけで現行2.324 GiBに対し、元の18ビットを一箇所に詰めれば0.523 GiB。2,048トークンでは9.023 GiBから2.030 GiB。いずれも証明サイズやRAMの値ではなく、ヘッダを省いた一時データ量。BitZには現在と同じone-hotビット列を渡すので、再展開の費用と読み書きの差を比較する。 [アドレスの保存](src/lookup.rs#L61) · [層トレースの保存](src/models.rs#L412)
-- **Lookupの64 MiBの目安は、評価点の重みの配列を含んでいない。** 512×512タイル、6桁、10個のLookupの場合、重みの配列は40 MiB。2座標を束縛した後の桁の配列は60 MiB。両方が同時に残ると約100 MiBになる。評価点の重みを二つの小さな表の積として保持し、束縛した座標の係数だけ更新すれば、Lookupの式やコミットを維持したまま展開を避けられる。これは配列容量の静的計算。 [バッチ幅](src/lookup.rs#L126) · [重みの配列](src/lookup.rs#L266) · [列の折り畳み](src/fold.rs#L72)
-- **GQAのV射影で、公開重みの縮約が重複する。** 各KVヘッドの文脈側のV評価はすでに共有される。射影の帰着では、同じV行列と同じチャネル評価点でも、トークン評価点が異なる要求ごとに公開行列を縮約する。Qwen3-0.6Bでは各KVヘッドの2要求で共用でき、全28層で約2,936万項の公開重みの積和を証明側と検証側でそれぞれ省ける。次数、round数、評価要求は維持できる。 [Vの要求](src/attention.rs#L345) · [公開行列の縮約](src/projection.rs#L141)
-- **32 MiBはBitZグループの上限として強制されていない。** 大きなスロットは分割されず、そのまま専用グループになり容量が2冪に丸められる。Qwen3-0.6BのMLP幅3,072は4,096へパディングされる。4,096トークンで17ビットの列があれば、1列34 MiBとなり64 MiBのグループに昇格する。Attentionで使うようにMLPも2冪の長方形へ分けると、パディングの1,024列と、単独スロットによるグループの拡大を避ける余地がある。追加される局所評価と評価証明の費用は未計測。 [MLPの形状](src/mlp.rs#L239) · [BitZへのグループ分け](src/advice.rs#L195)
+- **You can save Attention Lookup addresses in one place.** Currently stores a 32-bit address in the layer trace, and stores the same address as a 6-digit one-hot (6x8 bit) in a separate witness file. Total 28 layers - If you statically count the causal tiles of 16 query heads, there are 1,024 tokens and 249,561,088 cells. The address part alone is currently 2.324 GiB, but if you pack the original 18 bits into one place, it will be 0.523 GiB. 9.023 GiB to 2.030 GiB for 2,048 tokens. In both cases, it is not the proof size or RAM value, but the amount of temporary data excluding the header. Since we will pass the same one-hot bit string as the current one to BitZ, we will compare the cost of redeployment and the difference between reading and writing. [Save address](src/lookup.rs#L61) · [Save layer trace](src/models.rs#L412)
+- **The 64 MiB estimate for Lookup does not include the evaluation point weight array.** For a 512x512 tile, 6 digits, 10 Lookups, the weight array is 40 MiB. The digit array after binding the two coordinates is 60 MiB. If both remain concurrent, it will be about 100 MiB. By keeping the weight of the evaluation point as the product of two small tables and updating only the coefficients of the bound coordinates, you can avoid expansion while maintaining the Lookup formula and commit. This is a static calculation of array capacity. [Batch width](src/lookup.rs#L126) · [Array of weights](src/lookup.rs#L266) · [Column folding](src/fold.rs#L72)
+- **In GQA's V projection, contractions of public weights overlap.** V evaluation on the context side of each KV head is already shared. In projection reduction, the public matrix is contracted for each request with a different token evaluation point even though the same V matrix and the same channel evaluation point. In Qwen3-0.6B, it can be shared by two requests for each KV head, and the sum of products of public weights of about 29.36 million terms in all 28 layers can be omitted on the proof side and the verification side, respectively. The degree, number of rounds, and evaluation request can be maintained. [Requirement of V](src/attention.rs#L345) · [contraction of public matrix](src/projection.rs#L141)
+- **32 MiB is not enforced as upper bound for BitZ group.** Large slots are not divided, but are kept in dedicated groups, and their capacity is rounded to the power of 2. Qwen3-0.6B's MLP width of 3,072 is padded to 4,096. If you have 4,096 tokens and a 17-bit column, each column will be 34 MiB and will be promoted to a 64 MiB group. If we divide MLP into rectangles with a power of 2, as we use in Attention, we have 1,024 columns of padding and room to avoid expanding the group with a single slot. The cost of additional local evaluation and evaluation proof has not been measured. [MLP shape](src/mlp.rs#L239) · [Grouping into BitZ](src/advice.rs#L195)
 
-### Top-Kの内積とトレースの保存
+### Top-K dot product and saving traces
 
-- **Top-Kの語彙区画で、隠れ状態の評価点と内積Sumcheckを共有できる。** 現在は各区画でトークン方向の評価点を引き直し、語彙の公開重みを射影してから、隠れ幅のSumcheckを別々に実行する。Qwen3-0.6Bの語彙151,936個を最大16,384個に分けると12区画。1,024トークンの最後の4位置を1区画とする構成では、各10ラウンドで計120ラウンドとなる。同じトークン区画の内積はトークン方向の評価点を共有できる。各語彙区画の評価と評価点をトランスクリプトに固定した後に係数を引けば、公開重みの射影をランダムな線形結合にまとめ、隠れ状態との内積を10ラウンドで帰着できる。各語彙区画の範囲検査と公開重みを読む費用は残る。同じ評価点を共有する設計では、次の層に渡す隠れ状態の評価要求も12個から1個にできる。 [Top-Kの帰着](src/top_k.rs#L171) · [内積Sumcheck](src/channel.rs#L166)
-- **Attentionの丸め余りにも二重保存がある。** SoftmaxはQK積和の余りをタイル単位でAdviceに詰めた後、逆順のSumcheck用にヘッドごとの全 `n × n` を `u32` 配列として層トレースにも保存する。因果マスクで使わない位置もこの配列に含まれる。Qwen3-0.6Bの全28層・16ヘッドでは、重複する配列のペイロードだけで1,024トークンで1.75 GiB、2,048トークンで7.00 GiB。Adviceはコミット時に読み取り専用でマップ済みなので、タイルのSumcheckに必要な分だけ現行のパック形式から展開すれば、証明する関係とBitZ入力を保ったまま余分なファイル書き込みと再読み込みを省ける。この値は一時ファイル容量を表す。逆順では対象層のトレースを読み込む。パック形式からの展開コストは未計測。線形層の丸めも同じ保存方式を使っている。 [Softmaxの余り](src/softmax.rs#L194) · [丸めの余り](src/rounding.rs#L50) · [Adviceの読み出し](src/advice.rs#L226)
-- **層の出力は逆順でも2層分ずつ使える。** 現在は層トレースをディスクに書いた直後に、次層へ渡す値を別のヒープ配列にもコピーして全層分を持ち続ける。Qwen3-0.6Bの全28層・1,024トークンではコピーの値だけで112 MiB。順伝播では直前の出力を使い、逆順では現在の層トレースと一つ前の層の出力を使う。各層のファイルで出力を先に読めるようにすれば、2層分を先読みして交換するだけで進められる。逆順とLookupが完了したら層トレースを解放でき、BitZの評価証明が終わるまで開いておく必要もなくなる。 [層の保存](src/models.rs#L412) · [逆順での参照](src/models.rs#L452) · [評価証明を始める位置](src/models.rs#L924)
-- **RoPEの初期化は要求したトークン数に合わせられる。** Qwen3-0.6Bはモデルを初めて構築したときに最大コンテキスト40,960位置のsin/cosを計算し、1,024トークンのモデルには先頭1,024位置を渡す。ヘッド幅128ではテーブル全体が20 MiBで、1,024位置の分は0.5 MiB。必要な範囲を計算して再利用できる。SoftmaxとRoPEの公開テーブルも全層で同じ配列を参照するため、モデルのダイジェストを作る際に内容を層ごとにハッシュする代わりに、テーブルのダイジェストを一度求めて各層から参照できる。これはモデル構築の費用で、既存の生成・検証の計測区間外。 [RoPEとSoftmaxテーブルの共有](src/weights.rs#L434) · [モデルのダイジェスト](src/models.rs#L565)
+- **The evaluation point of the hidden state and the inner product Sumcheck can be shared in the Top-K vocabulary section.** Currently, the evaluation point in the token direction is redrawn in each partition, the vocabulary's public weight is projected, and the hidden width Sumcheck is executed separately. Qwen3-0.6B's vocabulary of 151,936 words can be divided into 12 sections, with a maximum of 16,384 words. In a configuration where the last four positions of 1,024 tokens are one section, there are 10 rounds each, making a total of 120 rounds. Inner products of the same token partition can share evaluation points in the token direction. By subtracting the coefficient after fixing the evaluation and evaluation point of each lexical segment to the transcript, the projection of public weights can be combined into a random linear combination, and the inner product with the hidden state can be reduced in 10 rounds. The cost of reading range checking and public weights for each lexical segment remains. In designs that share the same evaluation point, the number of hidden state evaluation requests passed to the next layer can be reduced from 12 to 1. [Top-K reduction ](src/top_k.rs#L171) · [Dot product Sumcheck](src/channel.rs#L166)
+- **Attention rounding remainder also has duplicate storage.** Softmax fills the remainder of QK sum of products into advice in units of tiles, and then also saves all `n × n` for each head as a `u32` array in the layer trace for reverse order Sumcheck. This array also includes positions that are not used in causal masks. With all 28 layers and 16 heads of Qwen3-0.6B, the payload of duplicate arrays alone is 1.75 GiB for 1,024 tokens and 7.00 GiB for 2,048 tokens. Since Advice is already mapped as read-only at commit time, you can extract as much from the current pack format as you need to Sumcheck the tiles, saving the extra file writing and rereading while preserving the proof relationships and BitZ input. This value represents the temporary file capacity. In reverse order, the trace of the target layer is read. Deployment costs from pack format have not been measured. Rounding for linear layers also uses the same conservation method. [Softmax remainder](src/softmax.rs#L194) · [Rounding remainder](src/rounding.rs#L50) · [Advice reading](src/advice.rs#L226)
+- **The output of layer can be used for 2 layers even in reverse order.** Currently, immediately after writing a layer trace to disk, the values to be passed to the next layer are copied to another heap array, and the values for all layers are retained. Qwen3-0.6B has a total of 28 layers and 1,024 tokens, so the copy value alone is 112 MiB. Forward pass uses the previous output, and reverse order uses the current layer trace and the output of the previous layer. If you make it possible to read the output of each layer file first, you can proceed by simply reading two layers in advance and exchanging them. Once the reverse order and lookup are complete, the layer trace can be released and there is no need to keep it open until BitZ's evaluation proof is completed. [Save layer](src/models.rs#L412) · [Reference in reverse order](src/models.rs#L452) · [Start position of evaluation proof](src/models.rs#L924)
+- **RoPE initialization is adjusted to the number of requested tokens.** Qwen3-0.6B calculates the sin/cos of a maximum context of 40,960 positions when the model is first built, and passes the first 1,024 positions for a 1,024-token model. With a head width of 128, the entire table is 20 MiB, and 1,024 positions are 0.5 MiB. You can calculate and reuse the required range. The Softmax and RoPE public tables also refer to the same array in all layers, so instead of hashing the contents for each layer when creating a model digest, you can obtain the table digest once and refer to it from each layer. This is the cost of building the model and is outside the measurement range of existing generation and verification. [RoPE and Softmax table sharing](src/weights.rs#L434) · [Model digest](src/models.rs#L565)
 
-### 圧縮した証人の共有とTop-Kの内積集約
+### Compressed witness sharing and Top-K dot product aggregation
 
-実装は `7747c55b3`。Lookupのアドレスは1回だけパックし、BitZに渡すone-hot列は元のアドレスから生成する。Softmaxと線形層の丸め余りはコミット済みの圧縮データを読み、層トレースの複製を外した。Lookupの評価重みは小さな2配列の積として折り畳む。同じトークン区画のTop-Kは1回の内積Sumcheckにまとめ、V射影では同一の公開重みと評価点の縮約を再利用する。ディスクを使う層トレースは逆順の処理が終わった時点で閉じる。RoPEは要求した長さを次の2冪へ切り上げてキャッシュする。
+Implementation is `7747c55b3`. Lookup addresses are packed only once, and the one-hot sequence passed to BitZ is generated from the original address. Softmax and linear layer rounding remainder reads committed compressed data and unduplicates layer traces. Lookup's evaluation weight is the product of two small fold arrays. The Top-K of the same token partition is combined into one inner product Sumcheck, and the same public weight and evaluation point contraction are reused in V projection. A layer trace that uses disk is closed when reverse order processing is completed. RoPE rounds up the requested length to the next power of 2 and caches it.
 
-計測はM3 Proの11スレッド、Qwen3-0.6Bの実重みと入力A、最後の4位置のTop-8。小数部14ビット、BitZは512行・FP119。重みの読み込みとモデル構築は生成・検証の時間から除く。比較元は `01c155a2b` の計測。生成時間にはファイル出力を含む。
+The measurements are M3 Pro's 11 threads, Qwen3-0.6B's actual weight and input A, and the last 4 positions of Top-8. Fractional part 14 bits, BitZ is 512 rows, FP119. Loading weights and building models are excluded from generation and verification time. The comparison source is the measurement of `01c155a2b`. Generation time includes file output.
 
-| 条件 | 生成 前 → 後 | 検証 前 → 後 | ピーク物理メモリ 前 → 後 | 証明データ 後 |
+| Conditions | Generation before → after | Verification before → after | Peak physical memory before → after | proof data after |
 |---|---:|---:|---:|---:|
-| 先頭2層・1,024トークン | 37.55 → 37.41秒 | 2.92 → 2.93秒 | 2.73 → 2.59 GiB | 149,494,138バイト |
-| 全28層・128トークン | 68.38 → 66.92秒 | 6.62 → 6.23秒 | 2.93 → 3.04 GiB | 200,448,260バイト |
-| 全28層・1,024トークン | 537.80秒 | 30.13秒 | 3.53 GiB | 2,136,602,233バイト |
+| First 2 layers, 1,024 tokens | 37.55 → 37.41 seconds | 2.92 → 2.93 seconds | 2.73 → 2.59 GiB | 149,494,138 bytes |
+| Total 28 layers, 128 tokens | 68.38 → 66.92 seconds | 6.62 → 6.23 seconds | 2.93 → 3.04 GiB | 200,448,260 bytes |
+| Total 28 layers, 1,024 tokens | 537.80 seconds | 30.13 seconds | 3.53 GiB | 2,136,602,233 bytes |
 
-先頭2層の計測開始時は別試行の検証の末尾と重なった。先頭2層と全28層・128トークンのいずれもTop-8のIDとlogitは比較元と一致した。圧縮アドレスから生成したone-hot列と明示的なone-hot列のコミットメント一致をテストした。MLPのタイル分割は追加の評価要求が生じるため、今回の変更に含めていない。
+The start of measurement for the first two layers overlapped with the end of the verification of another trial. The ID and logit of Top-8 of the first 2 layers and all 28 layers and 128 tokens matched the comparison source. We tested the commitment match between one-hot columns generated from compressed addresses and explicit one-hot columns. MLP tiling is not included in this change as it would result in an additional evaluation request.
 
-全28層・1,024トークンは生成とファイルからの検証が成功した。対応する変更前の計測は未取得。生成の内訳は順伝播75.48秒、コミット22.41秒、逆順とLookupの合計212.72秒（うちLookup65.39秒）、BitZの評価証明と書き出し219.29秒、その他7.89秒。評価証明と書き出しは生成の40.8%。macOSの最大RSSは6.76 GiB。2秒間隔で開いている一時ファイルを観測した最大容量は14.10 GiBで、圧縮した証人6.30 GiBと層トレース7.80 GiBが大半を占める。層トレースはBitZの評価証明に入る前に閉じた。
+A total of 28 layers and 1,024 tokens were successfully generated and verified from files. The corresponding measurement before the change has not been obtained. The breakdown of generation is forward pass 75.48 seconds, commit 22.41 seconds, reverse order and Lookup total 212.72 seconds (of which Lookup 65.39 seconds), BitZ evaluation proof and write out 219.29 seconds, and other 7.89 seconds. Evaluation proof and writing accounted for 40.8% of the generation. The maximum RSS for macOS is 6.76 GiB. The maximum capacity observed for temporary files that are opened at 2-second intervals is 14.10 GiB, with the majority being compressed witness 6.30 GiB and layer trace 7.80 GiB. The layer trace was closed before entering BitZ's evaluation proof.
 
-### 2倍速に向けた圧縮GKRと因果Softmaxの実験
+### Experiments with compression GKR and causal Softmax for 2x speed
 
-基準コードは `c3592c88e`。M3 Pro、Rayon 11スレッド、Qwen3-0.6Bの実重み、入力Aの1,024トークン、最後の4位置のTop-8。全ての証明実行はファイルから検証した。計測用の変更は実装に取り込んでいない。
+The standard code is `c3592c88e`. M3 Pro, Rayon 11 threads, Qwen3-0.6B real model weights, 1,024 tokens in input A, Top-8 in last 4 positions. All proof runs were verified from files. Changes for measurement have not been incorporated into the implementation.
 
-| 先頭2層での比較 | 変更前 | 変更後 |
+| Comparison of first 2 layers | Before change | After change |
 |---|---:|---:|
-| GKR最下層の第1ラウンド・17グループ分。CPUで16種類のニブルごとに重みを集計 | 1.505秒 | 1.244秒 |
-| 上の変更での証明生成全体 | 34.70秒 | 34.33秒 |
-| 因果SoftmaxのSumcheck・32ヘッド分。行の束縛中に両端の寄与がゼロの位置を飛ばす | 2.840秒 | 2.578秒 |
-| 上の変更での証明生成全体 | 34.78秒 | 34.04秒 |
+| GKR bottom layer 1st round, 17 groups. Aggregate weights for each of 16 nibbles on CPU | 1.505 seconds | 1.244 seconds |
+| Overall proof generation with above changes | 34.70 seconds | 34.33 seconds |
+| Causal Softmax Sumcheck 32 heads. Skip positions with zero contribution at both ends during row binding | 2.840 seconds | 2.578 seconds |
+| Overall proof generation with above changes | 34.78 seconds | 34.04 seconds |
 
-各行は1回ずつの比較。どちらの変更でも証明ファイルのSHA-256は `c135499d3e0a972f5832ba2ad7a7f3ce501ac87bf201bd52b0528ba55f020490` で一致した。因果Softmaxは行方向のラウンドで、束縛済みの全行にわたってゼロになる列を飛ばす。列方向のラウンドと証人の折り畳みは従来のまま。正方形を疎なタイルのまま証明する方式の評価ではない。 [Softmaxの関係式](src/softmax.rs#L298)
+Each row is one comparison. In both changes, the SHA-256 of the proof file matched `c135499d3e0a972f5832ba2ad7a7f3ce501ac87bf201bd52b0528ba55f020490`. Causal Softmax skips columns that are zero across all bound rows in row dimension rounds. Rounding of column dimension and folding of witness remain the same. This is not an evaluation method that proofs squares as sparse tiles. [Softmax relational expression](src/softmax.rs#L298)
 
-Metalの試作には先頭2層の最初の32 MiBのBitZグループから、実際の圧縮ビット列、評価点の重み、CPUが出したラウンドの値を入力した。GKR側の算術は二進体 `GF(2^128)`。スレッドグループごとにニブルを読み、同じキーの重みをXORで集約する。第1ラウンドは4ビットのキー、第2ラウンドはニブルの対を使う8ビットのキー。残る積和はCPUで実行する。第2ラウンドはCPU側の二進体乗算をPMULLに変えると、12.09 msから5.44 msに下がった。
+For the Metal prototype, we input the actual compressed bit string, evaluation point weight, and round value issued by the CPU from the first 32 MiB BitZ group of the first two layers. Arithmetic on the GKR side is binary `GF(2^128)`. Read nibbles for each thread group and aggregate the same key weights with XOR. The first round is a 4-bit key, the second round is an 8-bit key using nibble pairs. The remaining sum of products is executed on the CPU. In the second round, changing the binary field multiplication on the CPU side to PMULL reduced the time from 12.09 ms to 5.44 ms.
 
-| 最下層・同じ32 MiBグループ | GPUに渡す位置数 | Metal実行 | コピー・同期・CPU最終集計込み |
+| Bottom layer - Same 32 MiB group | Number of positions passed to GPU | Metal execution | Includes copy, synchronization, and CPU final tally |
 |---|---:|---:|---:|
-| 第1ラウンド | 67,108,864 | 2.81 ms | 5.32 ms |
-| 第2ラウンド | 33,554,432 | 2.36 ms | 5.44 ms |
+| 1st round | 67,108,864 | 2.81 ms | 5.32 ms |
+| 2nd round | 33,554,432 | 2.36 ms | 5.44 ms |
 
-各ラウンドは16,384位置ずつ、64スレッドで処理したときの、ウォームアップ後5回の中央値。両ラウンドとも送信する2個の体要素がCPUの値と完全一致した。評価点や係数の事前構築は計時外。BitZ全体への統合と残りのラウンドは未計測。 [圧縮ラウンド](vendor/world-bitz/gkr/src/bounded.rs#L187) · [第2ラウンドのCPU集約](vendor/world-bitz/gkr/src/bounded.rs#L382)
+Median value of 5 times after warm-up, with each round processing 16,384 positions and 64 threads. In both rounds, the two body elements sent completely matched the CPU values. Pre-construction of evaluation points and coefficients is not timed. Integration into the entire BitZ and remaining rounds are unmeasured. [Compression round](vendor/world-bitz/gkr/src/bounded.rs#L187) · [2nd round CPU aggregation](vendor/world-bitz/gkr/src/bounded.rs#L382)
 
-Lookupのアドレスを2ビットで区切り、各区切りのゼロを表すビットを省く場合のBitZグループ配置も試算した。先頭2層ではLookupの列が150 MiBから84.38 MiB、BitZに渡すパディング後の容量が544 MiBから480 MiB、グループが17個から15個になる。全28層では、BitZに渡す容量が7.594 GiBから6.688 GiB、グループが243個から214個になる。18ビットのアドレスでは、同時に扱う区切りが6個から9個に増える。省略したビットが0または1であることを保証する検査が必要で、Lookupの証明コストはこの試算に含まない。
+We also calculated the BitZ group arrangement when the Lookup address is separated by 2 bits and the bit representing zero at each separation is omitted. In the first 2 layers, the Lookup column goes from 150 MiB to 84.38 MiB, the capacity after padding passed to BitZ goes from 544 MiB to 480 MiB, and the number of groups goes from 17 to 15. With a total of 28 layers, the capacity passed to BitZ will go from 7.594 GiB to 6.688 GiB, and the number of groups will go from 243 to 214. With 18-bit addresses, the number of concurrent partitions increases from 6 to 9. A check is required to ensure that the omitted bit is 0 or 1, and the Lookup proof cost is not included in this estimate.
 
-#### 全28層・1,024トークンの基準プロファイル
+#### Total 28 layers, 1,024 token standard profile
 
-現行CPU経路に計時だけを加えた。生成519.78秒、検証30.21秒、証明2,136,602,233バイト。Top-8は直前の全層実測と一致した。ピーク物理メモリ3.46 GiB、最大RSS 6.82 GiB。一時ファイルの観測上の最大容量14.10 GiB。
+Only timekeeping was added to the current CPU route. Generation 519.78 seconds, verification 30.21 seconds, proof 2,136,602,233 bytes. Top-8 matched the previous measurement for all layers. Peak physical memory 3.46 GiB, maximum RSS 6.82 GiB. Maximum observed capacity of temporary file is 14.10 GiB.
 
-| 区間 | 時間 | 内訳 |
+| Section | Time | Breakdown |
 |---|---:|---|
-| 順伝播 | 64.05秒 | 射影16.26秒、Softmax準備10.10秒 |
-| 最初のコミット | 21.05秒 | |
-| 逆順・Lookup | 211.17秒 | Attention 103.31秒（うちSoftmax Sumcheck 38.94秒）、MLP 17.81秒、Lookup 65.78秒 |
-| BitZの評価証明と書き出し | 215.56秒 | GKR 144.94秒、二進体側のPCS評価証明20.47秒、再コミット23.27秒、行方向の評価の帰着42.22秒 |
-| その他 | 7.94秒 | |
+| forward pass | 64.05 seconds | projection 16.26 seconds, Softmax preparation 10.10 seconds |
+| First commit | 21.05 seconds | |
+| reverse order, Lookup | 211.17 seconds | Attention 103.31 seconds (including Softmax Sumcheck 38.94 seconds), MLP 17.81 seconds, Lookup 65.78 seconds |
+| BitZ evaluation proof and export | 215.56 seconds | GKR 144.94 seconds, binary side PCS evaluation proof 20.47 seconds, recommitment 23.27 seconds, row dimension evaluation reduction 42.22 seconds |
+| Others | 7.94 seconds | |
 
-BitZの各項目はグループごとの区間の合計で、並行して動くため親区間の壁時計時間に単純加算できない。GKRの144.94秒のうち、圧縮入力からラウンド和を計算する処理が87.55秒。最下層の第1ラウンドはそのうち22.67秒。第2ラウンドのCPU時間は単独で集計していない。仮に圧縮ラウンド和を全て無償にしても、全体に対する削減の上限は約88秒。因果マスクのゼロ位置を飛ばす試作の9.2%を全層のSoftmax Sumcheckに当てた場合、削減は約3.6秒の見込み。
+Each item of BitZ is the total of the interval for each group, and because it runs in parallel, it cannot be simply added to the wall clock time of the parent interval. Of the 144.94 seconds of GKR, 87.55 seconds were spent calculating the round sum from the compressed input. The first round of the bottom layer took 22.67 seconds. The CPU time for the second round is not counted separately. Even if all compressed round sums were made free of charge, the upper bound of the overall reduction would be approximately 88 seconds. If 9.2% of the prototype that skips the zero position of the causal mask is applied to Softmax Sumcheck for all layers, the reduction is expected to be approximately 3.6 seconds.
 
-#### 次の設計で共通化する評価
+#### Evaluations to share in the next design
 
-- 因果Attentionでは、既存のタイルを同じ形状の集合にまとめる。`P × V` の評価、Softmaxのセル条件、二つの行和をタイル上で同時に証明する。対角タイルだけマスクを使う。行ごとの検査は全タイルからの寄与を足した行和に対して行う。Vは出力チャネルで先に縮約し、GQAで同じVを参照するヘッドで共有する。
-- QKの終端ではタイルのローカル行・列評価点を形状ごとに共有する。各タイルのスコア評価を固定してから、公開のブロック行と列に対して独立な多重線形評価点を引く。係数を行の係数と列の係数の積にできるので、許可された列ブロックが連続する場合はK側の区間和を作り、QとKの内積の帰着を形状ごとにまとめられる。対角タイル内の因果マスクは別途扱う。タイルごとに独立な内積証明を作る場合の負担を避けるための案で、終端の評価点と混合に必要な健全性予算を含めて検証する。
-- Lookupのアドレスを18ビットでコミットする候補では、現行の等値重みを18個のビットの積として再現できる。等値重みをセル評価に掛けると次数は直接構成で19。現行の3ビット区切り6個は次数7。以前のビット列の試行もLookupを遅くした。評価点の帰着を小さな積の木に分け、内部の積は評価要求として各段のSumcheckに渡す案を比較する。中間積をコミットする場合はその容量も含める。現行・2ビット区切りで省略ビットを復元する方式・18ビット方式の比較対象は、LookupからBitZの評価証明まで通した同じ表引き。
-- BitZの第3ラウンド以降では、一度束縛した葉がビットのアフィン結合になることを利用する。二つの葉の積で必要なのは、個別ビットと左右のビット対の積の重み付き和。ビット対をANDし、重みをGPUでXOR集計してから少数の係数をCPUで掛ける。ニブル全部の組合せをキーにしたヒストグラムは、束縛する座標を増やすと急速に大きくなる。ビット対方式も束縛数とともに集計項数が増えるため、密な経路への切り替え位置を実グループで比較する。
+- Causal Attention groups existing tiles into a set of the same shape. Proof the evaluation of `P × V`, Softmax cell condition, and two row sums concurrently on the tile. Use masks only on diagonal tiles. Row-by-row inspection is performed on the row sum, which is the sum of contributions from all tiles. V is first contracted in the output channel and shared by heads that refer to the same V in GQA.
+- At the end of QK, the tile's local row/column evaluation point is shared for each shape. After fixing the score evaluation of each tile, we draw independent multilinear evaluation points for public block rows and columns. Since the coefficient can be the product of the row coefficient and the column coefficient, if the allowed column blocks are consecutive, an interval sum on the K side can be created, and the reduction of the inner product of Q and K can be summarized for each shape. Causal masks within diagonal tiles are handled separately. This is a plan to avoid the burden of creating an independent inner product proof for each tile, and includes verification including the evaluation point at the end and the soundness budget required for mixing.
+- For candidates whose Lookup address is committed to 18 bits, the current equality weight can be reproduced as a product of 18 bits. Multiplying the cell evaluation by equal weight gives degree 19 in direct construction. The current six 3-bit separators are degree 7. Previous attempts with bit strings also made Lookup slow. The reduction of the evaluation point is divided into small product trees, and the internal product is passed as an evaluation request to each stage of Sumcheck to compare the proposals. If an intermediate product is committed, its capacity is also included. The current method, which restores omitted bits in 2-bit increments, and the 18-bit method are compared with the same table lookup from Lookup to BitZ's evaluation proof.
+- After the third round of BitZ, we take advantage of the fact that once bound leaves become affine combinations of bits. The product of two leaves requires a weighted sum of the products of the individual bits and the left and right bit pairs. Bit pairs are ANDed, weights are XORed on the GPU, and then multiplied by a small number of coefficients on the CPU. A histogram using combinations of all nibbles as keys grows rapidly as the number of bound coordinates increases. Since the number of aggregate terms increases with the number of bindings in the bit pair method as well, the switching position to a dense route is compared in real groups.
 
-基準の約520秒を半分にする時間配分の例は、BitZ 90秒、AttentionとLookup 65秒、残り105秒。現在はそれぞれ216秒、169秒、135秒。この配分は予測ではない。BitZとAttention・Lookupがともに2倍になり、他の費用が同じなら約327秒（5分27秒）。
+An example of a time distribution that halves the standard 520 seconds is 90 seconds for BitZ, 65 seconds for Attention and Lookup, and 105 seconds remaining. Currently, they are 216 seconds, 169 seconds, and 135 seconds, respectively. This allocation is not a prediction. If BitZ and Attention/Lookup are both doubled, and all other costs are the same, it will take about 327 seconds (5 minutes 27 seconds).
 
-#### 因果タイルの融合とQK帰着の比較
+#### Comparison of causal tile fusion and QK reduction
 
-M3 Proの11スレッド、Qwen3-0.6Bの実重みの先頭1層。小数部14ビット、BitZは512行・FP119。1,024トークンは入力A、2,048トークンは日本語入力。各トークン数で全構成に同じトークン列を渡し、最後の4位置のTop-8を含めた。生成にはファイルへの書き出しを含む。重みの読み込みとモデル構築は計時外。各行は1回ずつの比較。
+M3 Pro's 11 threads, Qwen3-0.6B's real model weights top 1 layer. Decimal part 14 bits, BitZ is 512 rows, FP119. 1,024 tokens are input A, 2,048 tokens are Japanese input. We passed the same token sequence for all configurations at each token count, including the last 4 positions of Top-8. Generation includes writing to a file. Loading weights and building the model are not timed. Each row is one comparison.
 
-| トークン数 | 構成 | 生成 | 逆順Attention | タイル上のSumcheck | QK帰着 | 検証 |
+| Number of tokens | Configuration | Generation | reverse order Attention | Sumcheck on tiles | QK reduction | Verification |
 |---:|---|---:|---:|---:|---:|---:|
-| 1,024 | 現行 | 18.28秒 | 3.45秒 | | | 1.89秒 |
-| 1,024 | タイル内を融合、QK帰着は各タイル | 25.05秒 | 9.87秒 | 1.57秒 | 2.12秒 | 3.64秒 |
-| 1,024 | タイル内を融合、QK帰着も集約 | 21.21秒 | 6.35秒 | 1.62秒 | 0.51秒 | 2.27秒 |
-| 2,048 | 現行 | 46.72秒 | 9.56秒 | | | 3.27秒 |
-| 2,048 | タイル内を融合、QK帰着は各タイル | 71.30秒 | 30.53秒 | 3.94秒 | 4.48秒 | 10.50秒 |
-| 2,048 | タイル内を融合、QK帰着も集約 | 55.05秒 | 16.71秒 | 3.96秒 | 0.65秒 | 4.06秒 |
+| 1,024 | Current | 18.28 seconds | 3.45 seconds | | | 1.89 seconds |
+| 1,024 | Fuse within tiles, QK reduction for each tile | 25.05 seconds | 9.87 seconds | 1.57 seconds | 2.12 seconds | 3.64 seconds |
+| 1,024 | Aggregation within tiles, QK reduction also aggregation | 21.21 seconds | 6.35 seconds | 1.62 seconds | 0.51 seconds | 2.27 seconds |
+| 2,048 | Current | 46.72 seconds | 9.56 seconds | | | 3.27 seconds |
+| 2,048 | Fuse within tiles, QK reduction for each tile | 71.30 seconds | 30.53 seconds | 3.94 seconds | 4.48 seconds | 10.50 seconds |
+| 2,048 | Aggregation within tiles, QK reduction also aggregation | 55.05 seconds | 16.71 seconds | 3.96 seconds | 0.65 seconds | 4.06 seconds |
 
-1ヘッド当たりのタイル数は31個と66個。対角の扱いとタイルサイズで集約すると、QKの帰着はどちらも5グループになる。サイズ単位の融合Sumcheckは4個あり、1ヘッド当たり60ラウンド。現行の `P × V` とSoftmaxは合わせて1,024トークンで30ラウンド、2,048トークンで33ラウンド。タイル方式ではVの評価要求が1ヘッド当たり23個・47個に増えるため、後続の演算にも費用が残る。
+The number of tiles per head is 31 and 66. When aggregating with diagonal treatment and tile size, both QK reductions result in 5 groups. There are 4 fused Sumchecks in size, 60 rounds per head. The current `P × V` and Softmax have a total of 30 rounds with 1,024 tokens and 33 rounds with 2,048 tokens. In the tile method, the number of V evaluation requests increases to 23 and 47 per head, so costs remain for subsequent calculations.
 
-GQAの同じVを使う全ヘッドの評価要求は、チャネル方向の評価点が共通なので、トークン方向だけの内積SumcheckでKVヘッド当たり1個にまとめられる。この方法と、Sumcheckの並列分割を列数に応じて調整する方法を融合版に追加すると、1,024トークンで生成17.86秒・検証2.14秒、2,048トークンで生成44.12秒・検証3.91秒。逆順Attentionは3.52秒と6.94秒。Q/Kの評価要求にも追加の集約Sumcheckを入れた1,024トークンの試行は、生成18.31秒。現行のAttentionにV集約だけを加えた試行は、生成18.30秒・45.44秒、検証1.96秒・3.36秒だった。
+Evaluation requests for all heads that use the same V in GQA share a common evaluation point in the channel direction, so they can be combined into one evaluation request per KV head using the inner product Sumcheck in the token direction only. Adding this method and the method of adjusting Sumcheck's parallel split according to column count to the combined version, generation time is 17.86 seconds with 1,024 tokens and verification time is 2.14 seconds, and generation time is 44.12 seconds with 2,048 tokens and verification time is 3.91 seconds. Reverse order attention is 3.52 seconds and 6.94 seconds. A trial of 1,024 tokens, which also included an additional aggregation Sumcheck in the Q/K evaluation request, took 18.31 seconds to generate. A trial in which only V aggregation was added to the current attention took 18.30 seconds and 45.44 seconds for generation, and 1.96 seconds and 3.36 seconds for verification.
 
-#### 採用したSumcheckの並列分割
+#### Parallel partitioning of Sumcheck adopted
 
-現行の証明方式で、ラウンドの走査量を行方向の長さと列数の積で判断し、仕事量が大きい場合は小さく分割して並列処理する。短いラウンドでも多数の列があるLookupに効く。
+In the current proof method, the amount of scanning in a round is determined by the product of the row dimension length and column count, and if the amount of work is large, it is divided into smaller pieces and processed in parallel. Effective for lookups with many columns even in short rounds.
 
-| トークン数 | 生成 前 → 後 | Lookup 前 → 後 | 検証 前 → 後 |
+| Number of tokens | Generation before → after | Lookup before → after | Verification before → after |
 |---:|---:|---:|---:|
-| 1,024 | 18.26 → 17.33秒 | 2.53 → 1.85秒 | 1.90 → 1.92秒 |
-| 2,048 | 47.01 → 45.26秒 | 6.61 → 5.47秒 | 3.36 → 3.32秒 |
+| 1,024 | 18.26 → 17.33 seconds | 2.53 → 1.85 seconds | 1.90 → 1.92 seconds |
+| 2,048 | 47.01 → 45.26 seconds | 6.61 → 5.47 seconds | 3.36 → 3.32 seconds |
 
-各入力で証明ファイルのSHA-256は前後で一致した。タイル融合の試作は、同じ並列分割を現行経路に入れた構成に対して1,024トークンでは遅く、2,048トークンでは生成が約1.14秒速い一方で検証が約0.60秒増えた。評価要求・ラウンド数・コード量の増加を含め、タイル融合は見送った。
+For each input, the SHA-256 of the proof file matched before and after. The tile fusion prototype was slow at 1,024 tokens compared to a configuration with the same parallel split in the current path, and at 2,048 tokens, generation was about 1.14 seconds faster but verification increased by about 0.60 seconds. Evaluation request - Tile fusion has been postponed due to the increase in the number of rounds and amount of code.
 
-採用したコードは `95cf1f2e5`。全28層・1,024トークン・Top-8込みの基準プロファイルと同じ実重み、トークン列、スレッド数で、生成519.78 → 507.02秒（2.5%短縮）、検証30.21 → 30.17秒。Lookupは65.78 → 49.23秒、逆順処理全体は211.17 → 194.09秒、BitZの評価証明と書き出しは215.56 → 220.46秒。Top-8と証明サイズは一致し、ファイルからの検証に成功した。ピーク物理メモリは3.47 GiB、観測した一時ファイル容量の最大は14.10 GiB。本体はテストとvendored依存を除き6,700行（9行増）。クレートのユニット・統合テスト17件が成功した。
+The code adopted is `95cf1f2e5`. With the same actual weight, token sequence, and number of threads as the standard profile including 28 layers, 1,024 tokens, and Top-8, generation time was 519.78 → 507.02 seconds (2.5% reduction), and verification time was 30.21 → 30.17 seconds. Lookup took 65.78 → 49.23 seconds, the entire reverse order process took 211.17 → 194.09 seconds, and BitZ evaluation proof and writing took 215.56 → 220.46 seconds. Top-8 and proof size match, and verification from the file was successful. The peak physical memory is 3.47 GiB, and the maximum observed temporary file capacity is 14.10 GiB. The main implementation is 6,700 lines (9 lines more) excluding tests and vendored dependencies. 17 unit/integration tests in Crate were successful.
 
-#### 27ビットのLookupアドレスの実測
+#### Actual measurement of 27-bit Lookup address
 
-Qwen3-0.6Bの実重みの先頭1層、M3 ProのRayon 11スレッド、512行・FP119、小数部14ビット。1,024トークンは入力A、2,048トークンは日本語入力。各系列で同じトークンを使い、最後の4位置のTop-8とファイル出力を含む。各構成を1回ずつ計測した。
+First 1 layer of real model weights of Qwen3-0.6B, Rayon 11 thread of M3 Pro, 512 rows, FP119, decimal part 14 bit. 1,024 tokens are input A, 2,048 tokens are Japanese input. Use the same token for each series and include the last 4 positions of Top-8 and file output. Each configuration was measured once.
 
-18ビットのアドレスを2ビットずつ9個に分け、各区切りの非ゼロの選択肢に対応する3ビットをBitZにコミットする。3ビットの和を `t` とし、`t(t-1)=0` をランダムな評価点に帰着して、暗黙のゼロの選択肢 `1-t` を拘束する。表を引くための区切りの評価は4個の重みを使い、BitZへの評価要求はゼロに対応する重みを差し引いた3個の重みを使う。この検査は、既存の表引きのSumcheckに含める構成と、別の次数3のSumcheckにする構成を比較した。
+Divide the 18-bit address into 9 pieces of 2 bits each, and commit the 3 bits corresponding to the non-zero choices in each segment to BitZ. Let the sum of 3 bits be `t`, reduce `t(t-1)=0` to a random evaluation point, and constrain the implicit zero option `1-t`. The delimiter evaluation for drawing a table uses 4 weights, and the evaluation request for BitZ uses 3 weights minus the weight corresponding to zero. This test compared the configuration to be included in the existing table lookup Sumcheck and the configuration to include another degree 3 Sumcheck.
 
-| トークン数 | 構成 | グループ | BitZ入力 | Lookup | BitZの評価証明・出力 | 証明生成 | 検証 |
+| Number of tokens | Configuration | Group | BitZ input | Lookup | BitZ evaluation proof/output | proof generation | verification |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1,024 | 現行48ビット | 9個 | 288 MiB | 1.90秒 | 7.79秒 | 17.69秒 | 1.92秒 |
-| 1,024 | 27ビット、検査を統合 | 8個 | 256 MiB | 6.21秒 | 10.45秒 | 25.03秒 | 1.88秒 |
-| 1,024 | 27ビット、検査を分離 | 8個 | 256 MiB | 5.15秒 | 7.01秒 | 20.36秒 | 1.89秒 |
-| 2,048 | 現行48ビット | 24個 | 736.5 MiB | 5.11秒 | 20.50秒 | 44.99秒 | 3.35秒 |
-| 2,048 | 27ビット、検査を統合 | 20個 | 640 MiB | 18.15秒 | 20.16秒 | 57.53秒 | 3.17秒 |
-| 2,048 | 27ビット、検査を分離 | 20個 | 640 MiB | 14.35秒 | 19.84秒 | 53.58秒 | 3.21秒 |
+| 1,024 | Current 48 bit | 9 pieces | 288 MiB | 1.90 seconds | 7.79 seconds | 17.69 seconds | 1.92 seconds |
+| 1,024 | 27-bit, integrated inspection | 8 pieces | 256 MiB | 6.21 seconds | 10.45 seconds | 25.03 seconds | 1.88 seconds |
+| 1,024 | 27 bits, separated inspection | 8 pieces | 256 MiB | 5.15 seconds | 7.01 seconds | 20.36 seconds | 1.89 seconds |
+| 2,048 | Current 48-bit | 24 pieces | 736.5 MiB | 5.11 seconds | 20.50 seconds | 44.99 seconds | 3.35 seconds |
+| 2,048 | 27-bit, integrated inspection | 20 pieces | 640 MiB | 18.15 seconds | 20.16 seconds | 57.53 seconds | 3.17 seconds |
+| 2,048 | 27 bits, separate inspection | 20 pieces | 640 MiB | 14.35 seconds | 19.84 seconds | 53.58 seconds | 3.21 seconds |
 
-全構成で証明を検証し、各入力でTop-8のIDとlogitは一致した。統合・分離それぞれで、端数タイルやエンコーダーを含む既存の証明テスト6件も通過した。1,024・2,048トークンで分離版の証明サイズはそれぞれ79,134,775 → 70,517,403バイト、202,284,798 → 176,018,602バイト。生成はそれぞれ15.1%、19.1%増えた。
+The proof was verified in all configurations, and the Top-8 ID and logit matched for each input. It also passed six existing proof tests, including fractional tiles and encoders, for both integration and separation. The separate proof size for 1,024 and 2,048 tokens is 79,134,775 → 70,517,403 bytes and 202,284,798 → 176,018,602 bytes, respectively. Generation increased by 15.1% and 19.1%, respectively.
 
-2,048トークンの分離版では、アドレスを結び付けるSumcheckが4.38 → 8.06秒、暗黙の選択肢を保証する検査が別に3.96秒かかった。区切りが6個から9個に増えるため、アドレスの結び付けだけでも上がる。BitZの評価証明・出力は0.66秒短くなった。生成時間を優先し、今回の27ビット方式は採用せず、試作コードを取り除いた。
+In the isolated version with 2,048 tokens, Sumcheck to connect addresses took 4.38 → 8.06 seconds, and a separate check to ensure implicit choices took 3.96 seconds. Since the number of delimiters increases from 6 to 9, the number of addresses will increase even just by linking addresses. Evaluation proof of BitZ - Output was 0.66 seconds shorter. Prioritizing generation time, we did not use the 27-bit method this time and removed the prototype code.
 
-- **省略した選択肢の検査だけを速くしても差は埋まらない。** 2,048トークンの分離版からこの検査の3.96秒を全て引いても、生成は49.61秒で、現行の44.99秒より4.62秒長い。区切りが増えたことで重くなったアドレスの帰着も見直す必要がある。
-- **アドレスを圧縮する次の案は、Lookupの帰着からBitZの評価証明・書き出しまでを合算して評価する。** 今回はBitZ入力が96.5 MiB減り、証明サイズも約13%減った一方、この合計時間は25.61秒から34.19秒へ増えた。18ビット方式を再検討するなら、区切りを細かくして同じ積を証明する構成に加え、アドレスの帰着自体を減らす設計が必要になる。
+- **The difference cannot be closed even if only the omitted options are checked faster.** Even if you subtract all 3.96 seconds from this test from the 2,048-token isolate, the generation still takes 49.61 seconds, which is 4.62 seconds longer than the current 44.99 seconds. Address reduction, which has become heavier due to the increased number of delimiters, also needs to be reviewed.
+- **The next plan to compress addresses is to evaluate by summing up the steps from Lookup's reduction to BitZ's evaluation proof/writing.** This time, the BitZ input was reduced by 96.5 MiB and the proof size was reduced by about 13%, while the total time increased from 25.61 seconds to 34.19 seconds. If we were to reconsider the 18-bit system, we would need a design that reduces address reduction itself, in addition to a structure that uses finer delimiters to prove the same product.
 
-#### 現行コードの読み直しで残っていた配列
+#### Arrays that remained after rereading the current code
 
-`41a5b4dcc` のコードからの見積もり。Qwen3-0.6B、1,024トークン、全28層を想定。容量は配列本体の値。全層実測では層トレース全体が7.80 GiBだった。実行時間とピークメモリへの影響は未計測。
+Estimate from code of `41a5b4dcc`. Assuming Qwen3-0.6B, 1,024 tokens, 28 layers in total. The capacity is the value of the array main implementation. In the actual measurement for all layers, the entire layer trace was 7.80 GiB. The impact on execution time and peak memory has not been measured.
 
-- ゲート付きMLPでは、活性化結果を積に使った後も `Activated.output` に残し、層トレースに書き出す。逆順の証明は保存した積とゲート入力を使うため、活性化結果の配列を保存する必要がない。中間幅3,072で全層合計336 MiB。[MLP](src/mlp.rs#L237)
-- Attentionはヘッドごとの `P × V` の出力と、それらを連結した出力を両方保存する。16ヘッド・ヘッド幅128で連結分は全層合計224 MiB。順伝播の出力射影には連結結果を使い、逆順の証明では必要な層だけ再構成するか、ヘッドごとの出力から評価できる。[Attention](src/attention.rs#L299)
-- Softmaxは表の上限を超えた差分をタイルごとに `Advice` に保存し、非ゼロの差分が一つでもあるヘッドでは同じ値を `n × n` の `i64` 配列として層トレースにも保存する。逆順の因果タイルから対応する `Advice` を読めば、四角い配列の保存を省ける。1,024トークンで該当ヘッドにつき8 MiB、2,048トークンで32 MiB。該当ヘッド数は未集計。圧縮済みデータをそのまま読んだときの費用は、先にタイル単位で展開する場合と比較する。[Softmax](src/softmax.rs#L160)
-- MLPの活性化証明は、評価点とランダム検査点から作る等式係数を、どちらも全セル分の配列にする。現行の `Column::equality` は同じ係数を二つの小さな配列の積で持ち、束縛時も展開を避ける。Normの `position` も同種の係数を積のまま作るが、`Column::source` に渡すため最初の束縛で展開される。候補は既存の `Column::Product` を使うこと。係数の読み取りに体の乗算が増えるので、メモリと生成時間を両方比較する。[MLP](src/mlp.rs#L174) · [Norm](src/norm.rs#L472) · [Fold](src/fold.rs#L42)
+- In gated MLP, even after the activation result is used for the product, it remains in `Activated.output` and is written to the layer trace. Since the reverse order proof uses the stored product and gate input, there is no need to store the array of activation results. The intermediate width is 3,072 and the total for all layers is 336 MiB. [MLP](src/mlp.rs#L237)
+- Attention saves both the `P × V` output for each head and the concatenated output. 16 heads, head width 128, total connection for all layers is 224 MiB. The concatenation result is used for the output projection of the forward pass, and the proof of the reverse order can be reconstructed by only the necessary layers or evaluated from the output of each head. [Attention](src/attention.rs#L299)
+- Softmax saves the differences that exceed the upper bound of the table in `Advice` for each tile, and for heads with even one non-zero difference, the same value is also saved in the layer trace as a `i64` array of `n × n`. If you read the corresponding `Advice` from the causal tile in reverse order, you can omit storing the square array. 8 MiB per applicable head for 1,024 tokens and 32 MiB for 2,048 tokens. The number of applicable heads has not been counted. The cost of reading compressed data as is is compared to first decompressing it in units of tiles. [Softmax](src/softmax.rs#L160)
+- MLP activation proof uses equation coefficients created from evaluation points and random test points, both of which are arrayed for all cells. The current `Column::equality` has the same coefficients as a product of two small arrays and avoids expansion when binding. Norm's `position` also creates similar coefficients as a product, but is expanded in the first binding to be passed to `Column::source`. Use the existing `Column::Product` as a candidate. Compare both memory and generation time since reading the coefficients requires more field multiplication. [MLP](src/mlp.rs#L174) · [Norm](src/norm.rs#L472) · [Fold](src/fold.rs#L42)
 
-#### 中間テンソルのコミットを省くための整数範囲
+#### Integer range to avoid committing intermediate tensors
 
-Qwen3-0.6Bの既存のBF16実重みを、ローダーと同じ14ビット固定小数点、最近接・中点はゼロから遠い側で整数化して、全28層の公開上限を計算した。トークン列や実行トレースは使っていない。RMSNormの `epsilon` は268、除数 `d` は16以上。幅1,024の行について、正規化の整数の商ベクトル `q` の2ノルムは `32 × (ceil(16384 × 17 / 16) + 1) = 557088` 以下。射影の重み行 `w` と各チャネルのgain `g` から `v_j = ceil(|w_j*g_j| / 16384)` を作り、バイアスなしの出力の絶対値を `ceil((557088 × ceil(||v||₂) + Σ|w_j|) / 16384)` で上から押さえた。第28層のゲートが最大55,713,121、upとVの全層最大は41,054,628と14,974,997。ゲートの丸め結果の範囲には十分な上限。upとVは上限に収まっても、丸め結果の整数性を別途保証する必要がある。[正規化の整数式](src/norm.rs#L183) · [射影の丸め](src/projection.rs#L151)
+The public upper bound of all 28 layers was calculated by converting the existing BF16 real model weightss of Qwen3-0.6B into integers using the same 14-bit fixed point as the loader, with the nearest and middle points on the side far from zero. No token sequences or execution traces are used. RMSNorm's `epsilon` is 268, and the divisor `d` is 16 or more. For a row of width 1,024, the 2-norm of the normalized integer quotient vector `q` is less than or equal to `32 × (ceil(16384 × 17 / 16) + 1) = 557088`. Create `v_j = ceil(|w_j*g_j| / 16384)` from the projection weight line `w` and each channel's gain `g`, and suppress the absolute value of the unbiased output from above with `ceil((557088 × ceil(||v||₂) + Σ|w_j|) / 16384)`. The 28th layer gate has a maximum of 55,713,121, and the maximum of all up and V layers is 41,054,628 and 14,974,997. The upper bound is sufficient for the range of the gate's rounding result. Even if up and V fall within the upper bound, it is necessary to separately guarantee the integer nature of the rounding result. [Normalization integer expression](src/norm.rs#L183) · [Projection rounding](src/projection.rs#L151)
 
-- ゲート出力は、SiLUで拘束した符号、Lookupアドレス、超過量から整数として復元できる。それらの現行の上限とFP119の法を比べ、未丸め積和と `S*x+余り` が整数として等しいことを示す。公開上限による `i32` の保証と合わせると、既存のSumcheck chainでゲート出力を渡し、射影出力の範囲列を外せる設計になる。ゲート出力の証明コードは未変更。[SiLUの整数関係](src/mlp.rs#L140)
-- 残差の各成分を、埋め込みから全層のAttention出力とMLP出力の絶対値上限を順に足す方法では、1,024トークンの最終層で約3.14×10¹¹まで膨らんだ。これは上限であり、実際の残差の最大値を表さない。Attentionは `T_out ≤ T_sum/256+1` を使い、MLPのgateとupの成分ごとの上限を独立に掛けた。残差のコミットを外す根拠としては不足する。
-- Qwen3の各残差は直後のRMSNormに入力される。残差加算の両項を整数に拘束した上で、既存の行統計 `var` に `var < 2^52` を課すと、幅1,024では `Σ x_j² = 1024*(var-epsilon)+vr < 2^62` となる。各残差の `|x_j| < 2^31` が従うので、セルごとの範囲証明を行ごとの既存の範囲証明で代用できる。FP119で等式が整数まで持ち上がることは、加算の両項が `i32`、行幅1,024であることから示せる。これは `i32` に収まる任意の行より強い条件で、実トレースでの成立と、許容入力を狭めずに採用できる条件は未評価。LayerNormでは中心化した二乗和を使うため、この議論をそのまま適用できない。[RMSNormの二乗和](src/norm.rs#L344) · [既存の行統計の範囲](src/norm.rs#L404)
+- The gate output can be restored as an integer from the sign constrained by SiLU, the Lookup address, and the excess amount. Compare their current upper bound with the modulus of FP119 and show that the unrounded sum of products and `S*x+remainder` are equal as integers. Combined with the guarantee of `i32` due to public upper bound, the design allows you to pass the gate output using the existing Sumcheck chain and remove the range column of the projection output. The gate output proof code is unchanged. [SiLU integer relationship](src/mlp.rs#L140)
+- In the method of sequentially adding the absolute value upper bound of the attention output and MLP output of all layers from embedding to each component of the residual, the final layer of 1,024 tokens expanded to approximately 3.14 × 10¹¹. This is upper bound and does not represent the actual maximum residual value. For attention, `T_out ≤ T_sum/256+1` was used, and the upper bound of each MLP gate and up component was multiplied independently. This is insufficient as a basis for uncommitting the residuals.
+- Each residual of Qwen3 is input to RMSNorm immediately after. If we constrain both terms of residual addition to integers and then impose `var < 2^52` on the existing row statistics `var`, the result will be `Σ x_j² = 1024*(var-epsilon)+vr < 2^62` for a width of 1,024. Since `|x_j| < 2^31` of each residual follows, the range proof for each cell can be replaced by the existing range proof for each row. The fact that the equation is raised to integers in FP119 can be shown by the fact that both terms of the addition are `i32` and the line width is 1,024. This is a stronger condition than any line that fits in `i32`, and the conditions that hold true in actual traces and can be adopted without narrowing the allowable input have not yet been evaluated. LayerNorm uses a centered sum of squares, so this argument cannot be applied directly. [RMSNorm sum of squares](src/norm.rs#L344) · [Existing row statistics range](src/norm.rs#L404)
 
-#### ゲートと残差の列を外した場合のグループ配置の試算
+#### Estimated group layout without gate and residual columns
 
-Qwen3-0.6Bの実重み、全28層、小数部14ビット、基準計測と同じ入力Aの1,024トークン、最後の4位置のTop-8。現行の順伝播で列ごとの実際のビット幅を記録し、512行・FP119・最大32 MiBの現行ルールで再配置した。計測用コードは一時ビルドだけに入れ、証人と層の一時ファイルへの書き込み、証明の生成・検証は省いた。
+Real weight of Qwen3-0.6B, total 28 layers, 14 bits of fractional part, 1,024 tokens of input A, same as reference measurement, Top-8 in the last 4 positions. We recorded the actual bit width for each column using the current forward pass and rearranged it using the current rules of 512 rows, FP119, and a maximum of 32 MiB. The measurement code was included only in the temporary build, and writing to the witness and layer temporary files and proof generation and verification were omitted.
 
-| 配置 | パディング後のBitZ入力 | グループ数 | 生成時間の単純換算 | 証明サイズの試算 |
+| Placement | BitZ input after padding | Number of groups | Simple conversion of generation time | Trial calculation of proof size |
 |---|---:|---:|---:|---:|
-| 現行 | 7,776 MiB | 243 | 507秒（基準実測） | 1.99 GiB（基準実測） |
-| ゲート出力を外す | 7,492 MiB | 235 | 約498秒 | 約1.92 GiB |
-| ゲート出力と残差を外す | 7,304 MiB | 229 | 約492秒 | 約1.87 GiB |
+| Current | 7,776 MiB | 243 | 507 seconds (standard actual measurement) | 1.99 GiB (standard actual measurement) |
+| Remove gate output | 7,492 MiB | 235 | Approx. 498 seconds | Approx. 1.92 GiB |
+| Remove gate output and residual | 7,304 MiB | 229 | Approx. 492 seconds | Approx. 1.87 GiB |
 
-ゲートの28列は18〜24ビットで合計271.50 MiB、残差の56列は17〜28ビットで合計189.625 MiB。残差を受けるRMSNormの分散は全行が44ビット以下で、52ビットの条件を超えた行はなかった。入力Aだけの観測。時間は基準の最初のコミットとBitZの評価証明・書き出しの約241秒だけをパディング後の容量で比例換算した。証明サイズはBitZの512行ごとに送る列の16バイトの折り畳み値の減少分を差し引いた。例外行の処理、別の入力での頻度、ピークメモリへの効果、`up`・`V`・RoPEの範囲列の削減は試算に含めていない。[基準計測](#全28層1024トークンの基準プロファイル)
+The 28 columns of gates are 18-24 bits, totaling 271.50 MiB, and the 56 columns of residuals are 17-28 bits, totaling 189.625 MiB. The variance of RMSNorm, which receives residuals, was 44 bits or less for all rows, and no rows exceeded the 52-bit condition. Observation of input A only. As for the time, only the initial commit of the standard and BitZ's evaluation proof - approximately 241 seconds of writing were converted proportionally to the capacity after padding. The proof size is calculated by subtracting the 16-byte folding value reduction for columns sent every 512 rows of BitZ. Processing of exception rows, frequency with different inputs, effect on peak memory, and reduction of range columns of `up`, `V`, and RoPE are not included in the estimate. [Standard measurement] (#Standard profile for all 28 layers 1024 tokens)
 
-#### FlashProveの中間テンソルと丸め
+#### FlashProve intermediate tensor and rounding
 
-- FlashProveはセグメントの中間テンソルをパックしてコミットする。FFNの `up`、活性化出力、Normの出力、グループ内の残差は `af` などに入り、Q/K/VとAttention出力は `qa` に入る。グループ境界の残差 `xbO` は次のグループが参照する。次のグループで同じ配列を改めてコミットしない。[FFNの配列](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-2-feed-forward-segment.md#L34-L62) · [Attentionの入力と出力](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-3-attention-segment.md#L23-L36)
-- 右シフトの丸めでは `A + 2^(k-1) - 2^k Q` の範囲をLookupで証明する。`k ≤ 16` で桁形式 `h=0` の箇所は余りを別にコミットしない。`h=1,2` では余りの上位桁を保持する。Attention出力射影とMLP downの商は隣り合うコミット済みの残差の差 `Q = residual_next - residual_prev` で表すため、射影出力専用の列が要らない。この方法をAtlasに持ち込む場合、残差をSumcheck chainで拘束し、差を整数として確定できることが条件。FlashProveの中点を上に丸める式をAtlasの切り下げに移す場合は `2^(k-1)` を加えない。[丸めのLookup](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-2-feed-forward-segment.md#L599-L620) · [公開上限の検査](https://github.com/anthropics/FlashProve/blob/main/verifier/src/cp_verify.cpp#L1451-L1479)
-- MLPの活性化と `up` の要素積 `hh` はコミットせず、downの積和に直接使う。Q/K射影もRoPEの積和に入れてから丸める。Atlasはこれらの間で丸めるため、同じ融合をする場合は現行の丸めを証明に残す方式と、モデルの整数演算を変更する方式を区別する。[FlashProveの整数演算](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-2-feed-forward-segment.md#L331-L359)
+- FlashProve packs and commits the segment's intermediate tensor. FFN's `up`, activation output, Norm output, and intra-group residuals go into `af`, etc., and Q/K/V and Attention output go into `qa`. The group boundary residual `xbO` is referenced by the next group. Do not commit the same array again in the next group. [FFN array](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-2-feed-forward-segment.md#L34-L62) · [Attention input and output](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-3-attention-segment.md#L23-L36)
+- For right shift rounding, proof the range `A + 2^(k-1) - 2^k Q` with Lookup. The remainder is not committed separately in the part with digit format `h=0` in `k ≤ 16`. `h=1,2` retains the upper digits of remainder. The quotient of the attention output projection and MLP down is expressed as the difference between adjacent committed residuals `Q = residual_next - residual_prev`, so there is no need for a column dedicated to the projection output. When bringing this method to Atlas, the condition is that the residual can be constrained with a Sumcheck chain and the difference can be determined as an integer. If you want to transfer the formula for rounding up the midpoint in FlashProve to rounding down in Atlas, do not add `2^(k-1)`. [Lookup for rounding](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-2-feed-forward-segment.md#L599-L620) · [Check for public upper bound](https://github.com/anthropics/FlashProve/blob/main/verifier/src/cp_verify.cpp#L1451-L1479)
+- The element product `hh` of MLP activation and `up` is not committed and is used directly in the down sum of products. Q/K projection is also included in RoPE's sum of products and then rounded. Atlas rounds between these, so when performing the same fusion, we distinguish between a method that leaves the current rounding in the proof and a method that changes the integer arithmetic of the model. [FlashProve integer operations] (https://github.com/anthropics/FlashProve/blob/main/docs/format/11-2-feed-forward-segment.md#L331-L359)
 
-#### 中間コミットを外す試作と下位桁の比較
+#### Comparison of prototype with intermediate commit removed and lower digits
 
-Qwen3-0.6Bの実重み、小数部14ビット、512行・FP119、入力Aの1,024トークン、全28層、最後4位置のTop-8の順伝播で、中間テンソルに対応する列を個別に集計した。ゲート271.50 MiB、残差189.63 MiB、Norm出力354.11 MiB、`P × V` 出力122.16 MiB、MLPの要素積289.00 MiB、その他の線形射影とRoPE出力879.25 MiB。合計約2,106 MiB。QKスコアはこの構成では別にコミットしない。すべての該当列を外して現行と同じ手順で詰めると、パディング後のBitZ入力は7,776から5,664 MiB、243から177グループになる。代替証明の追加前で約27%減。基準の507秒からBitZ関連の約241秒だけを比例換算すると約66秒短縮、証明サイズは約1.47 GiB。全列の省略は配置の試算で、代替証明を組み合わせた実測ではない。
+The columns corresponding to the intermediate tensors were individually aggregated using Qwen3-0.6B's real model weights, 14-bit fractional part, 512 rows, FP119, 1,024 tokens of input A, 28 layers in total, and the forward pass of Top-8 in the last 4 positions. Gate 271.50 MiB, residual 189.63 MiB, Norm output 354.11 MiB, `P × V` output 122.16 MiB, MLP element product 289.00 MiB, other linear projection and RoPE outputs 879.25 MiB. Approximately 2,106 MiB in total. The QK score is not separately committed in this configuration. If all relevant columns are removed and padded using the same procedure as the current method, the BitZ input after padding will be 7,776 to 5,664 MiB, 243 to 177 groups. Approximately 27% reduction before adding alternative proof. Proportional conversion of about 241 seconds related to BitZ from the standard 507 seconds reduces the time by about 66 seconds, and the proof size is about 1.47 GiB. The omission of all columns is an estimate of the placement, not an actual measurement that combines alternative proofs.
 
-入力Aの先頭64トークンの埋め込みから、第1層のRMSNormとV射影の整数演算を取り出した。両入力を法 `S=2^14` の代表元に置き換えて積和 `L` を作り、`L=S*c+r` の商 `c` を追加の証人にする案。余り `r` は元の整数積和の余りと全セルで一致した。
+From the embedding of the first 64 tokens of input A, we extracted the integer operations of RMSNorm and V projection in the first layer. The idea is to replace both inputs with the representative of the modulus `S=2^14` to create a sum of products `L`, and use the quotient `c` of `L=S*c+r` as an additional witness. remainder `r` matched the remainder of the original integer sum of products in all cells.
 
-| 対象 | コミット中の出力のビット幅 | 非負の下位桁を使った商 `c` | 符号付きの下位桁を使った商 `c` |
+| Target | Bit width of output during commit | Quotient using non-negative lower digits `c` | Quotient using signed lower digits `c` |
 |---|---:|---:|---:|
-| 第1層RMSNormの最後のgainとの積 | 17 | 14 | 13 |
-| 第1層V射影 | 16 | 23 | 16 |
+| Product of the first layer RMSNorm with the last gain | 17 | 14 | 13 |
+| 1st layer V projection | 16 | 23 | 16 |
 
-符号付きの代表元は `[-S/2,S/2)`。各列の値は対象の65,536セルすべてが収まる幅。V射影では符号付きを使っても、元の出力と同じ幅の証人が必要で、追加のSumcheck以前にコミット量が減らない。この比較は証人の計算と幅の集計までで、下位桁の認証やSumcheckの時間は計測していない。
+The signed representative is `[-S/2,S/2)`. The value of each column is the width that will fit all 65,536 target cells. V projection requires a witness with the same width as the original output, even if signed, and the amount of commits will not be reduced before an additional Sumcheck. This comparison covers the calculation of the witness and the aggregation of the width, and does not measure the time of lower digit authentication or Sumcheck.
 
-同じ実重みの先頭2層＋最終RMSNorm、入力Aの先頭512トークン、最後の4位置のTop-8、M3 Proの11スレッド、ファイルへ出力する経路で比較した。ゲートを外す構成はSiLU側でゲート出力を拘束し、先の公開上限を計算したQwen3の実重みに限定。残差を外す構成は幅1,024のRMSNormの分散を52ビットに制限した試作で、元の入力範囲を保つための例外処理は含まない。全試行でTop-8のID・logitが一致し、ファイルから検証に成功した。重みの読込は時間に含めず、物理メモリはプロセス全体で計測した。
+Comparison was made using the first 2 layers with the same real model weights + final RMSNorm, the first 512 tokens of input A, Top-8 at the last 4 positions, 11 threads of M3 Pro, and the output route to the file. The configuration that removes the gate restricts the gate output on the SiLU side and limits it to the actual model weights of Qwen3 that calculated the public upper bound above. The configuration that removes residuals is a prototype that limits the variance of RMSNorm with a width of 1,024 to 52 bits, and does not include exception handling to maintain the original input range. The ID and logit of Top-8 matched in all trials, and verification from the file was successful. Weight reading was not included in the time, and physical memory was measured for the entire process.
 
-| 構成 | 生成（秒） | 検証（秒） | 証明サイズ（バイト） | ピーク物理メモリ（GiB） |
+| Configuration | Generation (Seconds) | Verification (Seconds) | Proof Size (Bytes) | Peak Physical Memory (GiB) |
 |---|---:|---:|---:|---:|
-| 現行 | 17.29 / 17.00 | 1.82 / 1.82 | 64,113,571 | 2.90 / 3.02 |
-| ゲートを外す | 15.18 | 1.84 | 61,708,268 | 2.97 |
-| 残差を外す | 16.85 | 1.79 | 61,710,733 | 2.97 |
-| 両方外す | 15.20 / 15.26 | 1.80 / 1.80 | 61,710,111 | 2.90 / 2.94 |
+| Current | 17.29 / 17.00 | 1.82 / 1.82 | 64,113,571 | 2.90 / 3.02 |
+| Remove gate | 15.18 | 1.84 | 61,708,268 | 2.97 |
+| Remove residual | 16.85 | 1.79 | 61,710,733 | 2.97 |
+| Remove both | 15.20 / 15.26 | 1.80 / 1.80 | 61,710,111 | 2.90 / 2.94 |
 
-この規模では両方を外した生成が約11%短く、ゲートだけを外した結果と同程度。証明サイズとピーク物理メモリも同程度だった。1,024トークン・全28層の速度への外挿には使わない。試作コードは取り込んでいない。
+At this scale, the generation time when both gates are removed is about 11% shorter, which is about the same as the result when only the gates are removed. The proof size and peak physical memory were also similar. It is not used for extrapolation to the speed of 1,024 tokens and 28 layers in total. Prototype code is not included.
 
-#### ゲート出力の省略とSoftmaxの証明の変更
+#### Omitting gate output and changing Softmax proof
 
-`45804c67b` では、公開RMSNormの上限と射影の重みから範囲を保証できるデコーダーのゲート出力を、SiLUの既存の整数関係で拘束してBitZから省いた。ゲート付きMLPの活性化結果は要素積を作った後にトレースへ保存せず、Softmaxの行シフトの二分探索では、行和が上限を超えた時点で打ち切る。確定したシフトの行和は従来と同じ式で計算する。`cb14913b7` では、Softmaxの全セルのSumcheckからスコア列とシフト列を外し、マスクしたシフトを行方向だけの内積で拘束した。
+In `45804c67b`, the gate output of the decoder whose range can be guaranteed from the upper bound and projection weights of public RMSNorm is constrained by the existing integer relationship of SiLU and omitted from BitZ. The activation result of gated MLP is not saved to the trace after creating the element product, and Softmax's row shift binary search is aborted when the row sum exceeds the upper bound. The row sum of the confirmed shift is calculated using the same formula as before. In `cb14913b7`, the score column and shift column were removed from the Sumcheck of all Softmax cells, and the masked shift was constrained by the inner product of only the row dimension.
 
-先頭2層＋最終RMSNorm、Qwen3-0.6B、小数部14ビット、M3 Proの11スレッド、最後4位置のTop-8。1,024トークンは入力Aで、2,048トークンは入力Aを2回連結した。基準 `f22abc680` と `45804c67b` を比較し、全構成でTop-8は一致して検証に成功した。証明生成時間は重みの読込とモデル構築を除く。2,048トークンの基準側では別のコンパイルが一部重なったため、その時間差は参考値。
+First 2 layers + final RMSNorm, Qwen3-0.6B, 14-bit decimal part, 11 threads of M3 Pro, Top-8 in the last 4 positions. 1,024 tokens are input A, 2,048 tokens are input A connected twice. Comparing standards `f22abc680` and `45804c67b`, Top-8 matched in all configurations and verification was successful. Proof generation time excludes weight loading and model building. The time difference is for reference only because another compilation overlapped on the standard side of 2,048 tokens.
 
-| トークン数 | 構成 | 生成 | 検証 | 証明サイズ | ピーク物理メモリ |
+| Token Count | Configuration | Generation | Verification | Proof Size | Peak Physical Memory |
 |---:|---|---:|---:|---:|---:|
-| 1,024 | 基準 | 33.63秒 | 2.92秒 | 149,494,138バイト | 3.00 GiB |
-| 1,024 | ゲートと順伝播を変更 | 33.56秒 | 2.87秒 | 145,263,485バイト | 2.99 GiB |
-| 2,048 | 基準 | 92.51秒 | 5.72秒 | 395,178,571バイト | 2.79 GiB |
-| 2,048 | ゲートと順伝播を変更 | 84.72秒 | 5.60秒 | 386,406,590バイト | 3.03 GiB |
+| 1,024 | Standard | 33.63 seconds | 2.92 seconds | 149,494,138 bytes | 3.00 GiB |
+| 1,024 | Change gate and forward pass | 33.56 seconds | 2.87 seconds | 145,263,485 bytes | 2.99 GiB |
+| 2,048 | Standard | 92.51 seconds | 5.72 seconds | 395,178,571 bytes | 2.79 GiB |
+| 2,048 | Change gate and forward pass | 84.72 seconds | 5.60 seconds | 386,406,590 bytes | 3.03 GiB |
 
-全28層・1,024トークン・最後4位置のTop-8は `cb14913b7` で生成490.49秒、検証29.44秒、証明2,059,270,900バイト、ピーク物理メモリ3.49 GiB、最大RSS 5.92 GiB。ファイルからの検証に成功した。BitZは235グループで7,492 MiB。比較元は以前の同じマシン・入力Aの実行で、当日の全層再計測は変更後の1回。以前の507.02秒から16.53秒（3.3%）短く、証明は73.75 MiB小さくなった。変更後のTop-8をRustのデバッグ形式で出力した `TOP ` 行から末尾改行を除いたSHA-256は `50eede4e1e916fe95b043dd0aa44cdba2e696a31e886e00b5ec68057323feff8`。全層の変更前のTop-8を同日に比較していない。
+Total 28 layers, 1,024 tokens, Top-8 in the last 4 positions was generated by `cb14913b7` in 490.49 seconds, verified in 29.44 seconds, proof 2,059,270,900 bytes, peak physical memory 3.49 GiB, maximum RSS 5.92 GiB. Verification from the file was successful. BitZ is 7,492 MiB in 235 groups. The comparison source is the previous execution of the same machine and input A, and the remeasurement of all layers on the day is once after the change. It is 16.53 seconds (3.3%) shorter than the previous 507.02 seconds, and the proof is 73.75 MiB smaller. The SHA-256 obtained by removing the trailing newline from the `TOP ` line that outputs the changed Top-8 in Rust's debug format is `50eede4e1e916fe95b043dd0aa44cdba2e696a31e886e00b5ec68057323feff8`. The Top-8 before the change for all layers was not compared on the same day.
 
-| 全28層の生成内訳 | 時間 |
+| Generation breakdown of all 28 layers | Time |
 |---|---:|
-| 順伝播 | 57.79秒 |
-| 最初のコミット | 19.77秒 |
-| 逆順証明とLookup | 188.50秒（うちLookup 47.31秒） |
-| BitZの評価証明と書き出し | 216.22秒 |
-| その他 | 8.21秒 |
+| forward pass | 57.79 seconds |
+| First commit | 19.77 seconds |
+| reverse order proof and Lookup | 188.50 seconds (including Lookup 47.31 seconds) |
+| BitZ evaluation proof and export | 216.22 seconds |
+| Others | 8.21 seconds |
 
-Softmaxのスコアを行方向に帰着した効果は、この全層の集計でゲート・順伝播の変更分と分離していない。残差の全入力での整数範囲、`up`・`V`・RoPEの丸め、Softmaxのテーブル区間の統合、Normの余りと除数までの差は現在の方式を使用した。
+The effect of reducing the Softmax score to the row dimension is not separated from the changes in gates and forward passes in this total of all layers. The current method was used for the integer range for all inputs of residuals, rounding of `up`, `V`, and RoPE, integration of Softmax table intervals, and difference between Norm's remainder and divisor.
 
-### BitZのパックと行方向の評価で走査を共有
+### Sharing scans with BitZ pack and row dimension evaluation
 
-同じグループに入るone-hotの桁は元のLookupアドレスを一度だけ読み、再パックではその値から行方向の評価も作る。行の評価点が同じ要求はSumcheckの前に加算する。ビット幅がゼロの範囲証人は最初からゼロなので走査を省く。
+For one-hot digits in the same group, the original Lookup address is read only once, and the repack also creates a row dimension evaluation from that value. Requests with the same row evaluation point are added before Sumcheck. The range witness with zero bit width is zero from the beginning, so scanning is omitted.
 
-変更前は `8d2234b66`。Qwen3-0.6Bの実重み、先頭2層＋最終RMSNorm、入力Aの1,024トークン、最後4位置のTop-8、小数部14ビット、M3 ProのRayon 11スレッド、512行・FP119。両構成を同じテストビルド設定で順に1回ずつ計測した。生成にはファイル出力を含み、重みの読み込みとモデル構築を除く。
+Before change: `8d2234b66`. Real weight of Qwen3-0.6B, first 2 layers + final RMSNorm, 1,024 tokens of input A, Top-8 in the last 4 positions, 14-bit fractional part, M3 Pro Rayon 11 thread, 512 rows, FP119. Both configurations were measured once in sequence using the same test build settings. Generation includes file output and excludes weight loading and model building.
 
-| 項目 | 変更前 | 変更後 |
+| Item | Before change | After change |
 |---|---:|---:|
-| 生成全体 | 33.7456秒 | 32.4680秒 |
-| 初回コミット | 1.1122秒 | 0.8966秒 |
-| BitZの評価証明と書き出し | 15.0342秒 | 14.2307秒 |
-| 検証 | 2.8447秒 | 2.8296秒 |
-| ピーク物理メモリ | 2.59 GiB | 2.62 GiB |
+| Total generation | 33.7456 seconds | 32.4680 seconds |
+| First commit | 1.1122 seconds | 0.8966 seconds |
+| BitZ evaluation proof and export | 15.0342 seconds | 14.2307 seconds |
+| Verification | 2.8447 seconds | 2.8296 seconds |
+| Peak Physical Memory | 2.59 GiB | 2.62 GiB |
 
-両方ともファイルからの検証に成功。証明サイズは145,280,334バイトで、SHA-256は両方とも `9932bc94cec7aa4c0d6b018abc4724abe317f681cd1f711969e71d7c0e8b29d6`。全28層の実行時間と各変更単独の効果はこの比較では測っていない。
+Both files were successfully verified. The proof size is 145,280,334 bytes and SHA-256 is `9932bc94cec7aa4c0d6b018abc4724abe317f681cd1f711969e71d7c0e8b29d6` for both. The execution time of all 28 layers and the effect of each change alone were not measured in this comparison.
 
-### AttentionのSumcheck統合とBitZのMetal集計
+### Attention's Sumcheck integration and BitZ's Metal aggregation
 
-`P × V` の入力だった確率表の行方向縮約を、SoftmaxのSumcheckに統合した。行の評価重みと、出力チャネル方向を固定したVの積を係数に使い、Softmaxと同じ点でVへの評価要求を作る。BitZでは、最下層の先頭2ラウンドが共通で使うニブル対の集計をMetalで一度作る。前半ラウンドでは対の周辺和を使い、次のラウンドの式はCPUで計算する。
+The row dimension contraction of the probability table that was input to `P × V` was integrated into Softmax's Sumcheck. Using the product of the row evaluation weight and V with the output channel direction fixed as a coefficient, create an evaluation request for V at the same point as Softmax. In BitZ, a total of nibble pairs commonly used by the first two rounds of the bottom layer is created once in Metal. In the first round, pairwise marginal sums are used, and the formula for the next round is calculated by the CPU.
 
-比較元は `68ef065f1`。Qwen3-0.6Bの実重み、M3 Pro・11スレッド、小数部14ビット、512行・FP119、最後4位置のTop-8。1,024トークンは入力A、先頭2層＋最終RMSNorm。2,048トークンは入力Aを2回連結し、先頭1層＋最終RMSNorm。各行は順に1回ずつ計測し、生成にファイル出力を含めた。モデルと重みの読み込みは計時外。
+The comparison source is `68ef065f1`. Real weight of Qwen3-0.6B, M3 Pro, 11 threads, 14-bit fractional part, 512 rows, FP119, Top-8 in the last 4 positions. 1,024 tokens are input A, first 2 layers + final RMSNorm. 2,048 tokens concatenate input A twice, first 1 layer + final RMSNorm. Each line was measured once in turn and the file output was included in the generation. Loading the model and weights is not timed.
 
-| トークン | 構成 | 生成 | モデル証明とLookup | BitZの評価証明と出力 | GKR | 検証 | ピーク物理メモリ |
+| Token | Configuration | Generation | Model proof and Lookup | BitZ evaluation proof and output | GKR | Verification | Peak physical memory |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1,024 | 変更前 | 32.30秒 | 13.68秒 | 14.14秒 | 9.40秒 | 2.82秒 | 2.62 GiB |
-| 1,024 | Sumcheck統合、CPU | 30.62秒 | 13.32秒 | 12.88秒 | 9.14秒 | 2.79秒 | 2.62 GiB |
-| 1,024 | Sumcheck統合、Metal | 29.61秒 | 13.32秒 | 11.90秒 | 8.07秒 | 2.81秒 | 2.62 GiB |
-| 2,048 | 変更前 | 41.08秒 | 17.16秒 | 18.21秒 | 12.61秒 | 3.27秒 | 2.62 GiB |
-| 2,048 | Sumcheck統合、CPU | 39.87秒 | 16.90秒 | 17.31秒 | 12.12秒 | 3.25秒 | 2.62 GiB |
-| 2,048 | Sumcheck統合、Metal | 37.94秒 | 16.60秒 | 15.81秒 | 10.56秒 | 3.23秒 | 2.73 GiB |
+| 1,024 | Before change | 32.30 seconds | 13.68 seconds | 14.14 seconds | 9.40 seconds | 2.82 seconds | 2.62 GiB |
+| 1,024 | Sumcheck Integration, CPU | 30.62 seconds | 13.32 seconds | 12.88 seconds | 9.14 seconds | 2.79 seconds | 2.62 GiB |
+| 1,024 | Sumcheck Integration, Metal | 29.61 seconds | 13.32 seconds | 11.90 seconds | 8.07 seconds | 2.81 seconds | 2.62 GiB |
+| 2,048 | Before change | 41.08 seconds | 17.16 seconds | 18.21 seconds | 12.61 seconds | 3.27 seconds | 2.62 GiB |
+| 2,048 | Sumcheck Integration, CPU | 39.87 seconds | 16.90 seconds | 17.31 seconds | 12.12 seconds | 3.25 seconds | 2.62 GiB |
+| 2,048 | Sumcheck Integration, Metal | 37.94 seconds | 16.60 seconds | 15.81 seconds | 10.56 seconds | 3.23 seconds | 2.73 GiB |
 
-全構成でファイルから検証でき、Top-8のIDとlogitは入力ごとに一致した。統合後のCPUとMetalでは証明ファイルのSHA-256も一致した。Metalの集計は1,024トークンで17回、2,048トークンで23回。GKRはBitZの評価証明の内数であり、グループ間で重なるため時間を足し合わせない。全28層の比較は行っていない。
+All configurations could be verified from the file, and the Top-8 ID and logit matched for each input. The SHA-256 of the proof file also matched between the CPU and Metal after the integration. Metal's tally was 17 times with 1,024 tokens and 23 times with 2,048 tokens. GKR is an internal number of BitZ's evaluation proof, and since it overlaps between groups, the times are not added together. All 28 layers were not compared.
 
-CPUとMetal間で第2ラウンドの集計後の計算を共通化してから、1,024トークンのMetalを再計測した。生成29.53秒、GKR 7.85秒、検証2.81秒、ピーク物理メモリ2.62 GiB。統合後CPUと同じ証明ファイルを生成した。
+After standardizing the calculation after the second round of aggregation between CPU and Metal, we re-measured 1,024 tokens of Metal. Generation 29.53 seconds, GKR 7.85 seconds, validation 2.81 seconds, peak physical memory 2.62 GiB. After integration, the same proof file as the CPU was generated.
 
-### QKの丸め余りをブロック単位で省く試算
+### Trial calculation to omit QK rounding remainder in blocks
 
-Qwen3-0.6Bの実重み、小数部14ビット、入力Aとその逆順。順伝播でQとK、実際に選んだ行シフトを取得した。Softmaxの確率と行和に使う2種類の表値がすべて一定になる下限は261,202。キー16・32・64位置の連続ブロックを、整数の平均と最大二乗距離で囲み、各クエリについて内積の上限がこの区間に入るかを数えた。境界にかかる未完のブロックは対象外。証明生成・検証は行っていない。
+Qwen3-0.6B real model weights, 14 bit fraction, input A and its reverse order. With forward pass, I got Q and K and the actual selected line shift. The lower limit where the probability of Softmax and the two types of table values used for row sum are all constant is 261,202. We surrounded the consecutive blocks at key 16, 32, and 64 positions by the average and maximum square distance of the integers, and counted whether the upper bound of the inner product for each query fell within this interval. Unfinished blocks on the boundary are not included. Proof generation - Verification has not been performed.
 
-| トークン・構成 | 因果セル | 飽和セル | 上限で証明可能なセル（幅16 / 32 / 64） |
+| Token/configuration | Causal cell | Saturated cell | Proofable cell with upper bound (width 16/32/64) |
 |---|---:|---:|---:|
-| 1,024・先頭2層・入力A | 16,793,600 | 2,966,220 | 0 / 0 / 0 |
-| 1,024・先頭2層・逆順 | 16,793,600 | 3,007,334 | 0 / 0 / 0 |
-| 2,048・先頭2層・入力Aを2回連結 | 67,141,632 | 14,772,728 | 0 / 0 / 0 |
-| 2,048・先頭2層・逆順 | 67,141,632 | 14,932,233 | 0 / 0 / 0 |
-| 1,024・全28層・入力A | 235,110,400 | 16,479,886 | 0 / 0 / 0 |
+| 1,024, First 2 layers, Input A | 16,793,600 | 2,966,220 | 0 / 0 / 0 |
+| 1,024, First 2 layers, reverse order | 16,793,600 | 3,007,334 | 0 / 0 / 0 |
+| 2,048, First 2 layers, Connect input A twice | 67,141,632 | 14,772,728 | 0 / 0 / 0 |
+| 2,048, First 2 layers, reverse order | 67,141,632 | 14,932,233 | 0 / 0 / 0 |
+| 1,024, Total 28 layers, Input A | 235,110,400 | 16,479,886 | 0 / 0 / 0 |
 
-全28層・1,024トークンでは飽和した全セルの余りを仮に外せても、パディング前の削減上限は約49.1 MiB。実際に中心と半径で省けたセルはゼロだったため、証明への組み込みは見送った。
+With a total of 28 layers and 1,024 tokens, even if the remainder of all saturated cells can be removed, the reduction upper bound before padding is approximately 49.1 MiB. Since zero cells were actually omitted in the center and radius, we decided not to incorporate it into the proof.
 
-### Lookup・射影・因果AttentionとGKR第3ラウンド
+### Lookup, projection, Causal Attention and GKR 3rd round
 
-比較元は `dbad3769d`。Qwen3-0.6Bの実重み、M3 Pro・11スレッド、最後4位置のTop-8、512行・FP119。1,024トークンは入力Aの先頭2層、2,048トークンは入力Aを2回連結して先頭1層。いずれも最終RMSNormを含む。各試行で変更前と同一の証明ファイルを作り、検証に成功した。
+The comparison source is `dbad3769d`. Actual weight of Qwen3-0.6B, M3 Pro, 11 threads, Top-8 in the last 4 positions, 512 rows, FP119. 1,024 tokens are in the first 2 layers of input A, 2,048 tokens are in the first layer by connecting input A twice. Both include the final RMSNorm. In each trial, we created the same proof file as before the change, and the verification was successful.
 
-| 入力 | 比較 | 証明生成 | 対象区間 |
+| Input | Comparison | proof generation | Target section |
 |---|---|---:|---:|
-| 1,024 | Lookupのみ | 31.20 → 29.73秒 | Lookup 3.72 → 3.52秒 |
-| 1,024 | 整数乗算の射影のみ | 31.20 → 30.08秒 | 逆順とLookup 13.43 → 13.30秒 |
-| 1,024 | マスク外の配列を小さくする試作 | 31.20 → 31.04秒 | 逆順とLookup 13.43 → 13.88秒 |
-| 1,024 | GKR第3ラウンドのMetalを追加 | 30.48 → 29.34秒 | GKR 8.30 → 7.73秒 |
-| 2,048 | GKR第3ラウンドのMetalを追加 | 38.65 → 38.29秒 | GKR 10.90 → 10.23秒 |
-| 2,048 | 因果マスク外の計算を飛ばす版を追加 | 37.73 → 36.85秒 | 逆順とLookup 16.53 → 15.95秒 |
+| 1,024 | Lookup only | 31.20 → 29.73 seconds | Lookup 3.72 → 3.52 seconds |
+| 1,024 | Integer multiplication projection only | 31.20 → 30.08 seconds | reverse order and Lookup 13.43 → 13.30 seconds |
+| 1,024 | Prototype to make the array outside the mask smaller | 31.20 → 31.04 seconds | reverse order and Lookup 13.43 → 13.88 seconds |
+| 1,024 | Added GKR 3rd round Metal | 30.48 → 29.34 seconds | GKR 8.30 → 7.73 seconds |
+| 2,048 | Added GKR 3rd round Metal | 38.65 → 38.29 seconds | GKR 10.90 → 10.23 seconds |
+| 2,048 | Added version that skips calculations outside the causal mask | 37.73 → 36.85 seconds | reverse order and Lookup 16.53 → 15.95 seconds |
 
-GKRの比較は同じ試作コードに対し第3ラウンドだけ切り替えた。配列を小さくするだけの試作は逆順が遅くなった。採用版は配列に加え、両端がマスク外の組のSumcheck計算も省く。2,048トークンの変更前は生成38.53秒・ピーク物理メモリ2.59 GiB、採用版は36.85秒・2.67 GiB。各行は1回ずつで、表の時間差を足し合わせない。GKR第4ラウンドは現行のまま。
+For the GKR comparison, only the third round was switched for the same prototype code. The prototype that only made the array smaller was slower in reverse order. In addition to arrays, the adopted version also omits Sumcheck calculations for pairs whose ends are outside the mask. Before the change of 2,048 tokens, the generation time was 38.53 seconds and the peak physical memory was 2.59 GiB, and the adopted version was 36.85 seconds and 2.67 GiB. Each row is counted once, and the time differences in the table are not added together. GKR 4th round remains as it is.
 
-### 本体を6,500行に整理した後の比較
+### Comparison after reducing the implementation to 6,500 lines
 
-`src` のRustコードを、テストを除いて7,037行から6,500行に整理した。同梱BitZは4,247行から4,117行。因果マスク用の疎な列、Lookupの部分ヒストグラム、BitZのパックと行方向評価の統合、Metalでの第3ラウンドを外した。正規化と射影は共通のSumcheckの証明メッセージを使うようにした。ストリーミング証明の形式は `ATLASMP3` に更新し、以前の証明ファイルからの読込には再生成が必要。
+Reduced the Rust code for `src` from 7,037 lines to 6,500 lines, excluding tests. The included BitZ is 4,247 lines to 4,117 lines. Removed sparse columns for causal masks, partial histograms for Lookup, integration of BitZ packs and row dimension evaluation, and third round on Metal. Normalization and projection now use a common Sumcheck proof message. The streaming proof format has been updated to `ATLASMP3`, and reading from the previous proof file requires regeneration.
 
-Qwen3-0.6Bの先頭1層＋最終RMSNorm、入力Aを2回連結した2,048トークン、最後4位置のTop-8、11スレッド、BitZ Metal有効。整理前の `d033c4718` の実測と整理後を比較した。Top-8のIDとlogitは一致し、両方ともファイルからの検証に成功した。
+Qwen3-0.6B's first 1 layer + final RMSNorm, 2,048 tokens by connecting input A twice, Top-8 in the last 4 positions, 11 threads, BitZ Metal enabled. We compared the actual measurement of `d033c4718` before sorting and after sorting. Top-8's ID and logit match, and both were successfully verified from the file.
 
-| 項目 | 整理前 | 整理後 |
+| Item | Before sorting | After sorting |
 |---|---:|---:|
-| 証明生成 | 36.85秒 | 38.80秒 |
-| 初回コミット | 1.31秒 | 1.81秒 |
-| BitZの評価証明と書き出し | 15.54秒 | 16.46秒 |
-| 検証 | 3.28秒 | 3.02秒 |
-| ピーク物理メモリ | 2.67 GiB | 2.73 GiB |
+| proof generation | 36.85 seconds | 38.80 seconds |
+| First commit | 1.31 seconds | 1.81 seconds |
+| BitZ evaluation proof and export | 15.54 seconds | 16.46 seconds |
+| Verification | 3.28 seconds | 3.02 seconds |
+| Peak Physical Memory | 2.67 GiB | 2.73 GiB |
 
-各構成1回。全28層は未計測。証明ファイルは197,737,672バイトから197,737,624バイトに変わった。
+Once for each configuration. All 28 layers have not been measured. The proof file has changed from 197,737,672 bytes to 197,737,624 bytes.
 
-### 6,500行版のコア別稼働率
+### Per-core utilization of the 6,500-line version
 
-`2256cb696`、Qwen3-0.6B実重みの先頭2層＋最終RMSNorm、入力Aの1,024トークン、最後4位置のTop-8。M3 Pro、Rayon 11スレッド、BitZ Metalを有効にして1回計測。生成32.06秒、ファイルからの検証2.70秒。Top-8のIDとlogitは29.34秒の旧試行と一致した。
+`2256cb696`, Qwen3-0.6B real model weights first 2 layers + final RMSNorm, 1,024 tokens of input A, Top-8 in the last 4 positions. Measured once with M3 Pro, Rayon 11 thread, and BitZ Metal enabled. Generated in 32.06 seconds, verified from file in 2.70 seconds. Top-8's ID and logit matched the old trial at 29.34 seconds.
 
-macOSのコア別CPU時間カウンターを約500 msごとにサンプリングし、各試料の測定区間と工程の重なりで加重した。論理CPU番号はデバイスツリーで照合し、Pコアは6〜10、Eコアは0〜5。コア別の値には他プロセスが含まれる。証明プロセスのCPU時間は別に取得し、マシンの時間単位を換算した。権限なしで取得できるカウンターを使ったため、周波数は測っていない。
+The CPU time counter for each core of macOS was sampled approximately every 500 ms, and weighted by the overlap of the measurement interval and process of each sample. Logical CPU numbers are checked in the device tree, P cores are 6 to 10, E cores are 0 to 5. Values for each core include other processes. The CPU time of the proof process was obtained separately and converted to machine time units. I did not measure the frequency because I used a counter that could be obtained without authorization.
 
-| 工程 | 実時間 | Pコア平均 | Eコア平均 | 証明プロセスのCPU使用量 |
+| Process | Real time | P core average | E core average | CPU usage of proof process |
 |---|---:|---:|---:|---:|
-| 証明生成 | 32.06秒 | 71% | 61% | 6.38コア分 |
-| 順伝播 | 3.53秒 | 64% | 58% | 5.70コア分 |
-| 初回コミット | 1.25秒 | 72% | 53% | 6.12コア分 |
-| 逆順証明（Lookupを除く） | 9.30秒 | 56% | 45% | 4.78コア分 |
-| Lookup | 3.77秒 | 69% | 54% | 5.88コア分 |
-| BitZ後半 | 13.25秒 | 88% | 80% | 8.24コア分 |
-| BitZ後半のうち、結果を待つ時間帯 | 8.97秒 | 89% | 83% | 8.53コア分 |
+| proof generation | 32.06 seconds | 71% | 61% | 6.38 cores |
+| forward pass | 3.53 seconds | 64% | 58% | 5.70 core minutes |
+| First commit | 1.25 seconds | 72% | 53% | 6.12 core minutes |
+| reverse order proof (excluding Lookup) | 9.30 seconds | 56% | 45% | 4.78 core minutes |
+| Lookup | 3.77 seconds | 69% | 54% | 5.88 core minutes |
+| BitZ second half | 13.25 seconds | 88% | 80% | 8.24 cores |
+| Time period for waiting for results in the second half of BitZ | 8.97 seconds | 89% | 83% | 8.53 core minutes |
 
-逆順証明では各Pコアの区間平均が52〜63%、各Eコアが38〜53%。BitZ後半の待ち時間中もopeningを並行して実行しており、プロセスのCPU使用量は後半全体より高かった。待ち時間はopeningの時間と重なるため加算しない。BitZ後半の終了から生成終了までに約0.91秒あり、この計測では細分していない。
+ For reverse order proof, the interval average for each P core is 52-63%, and for each E-core is 38-53%. Opening was being executed in parallel during the waiting period of the second half of BitZ, and the CPU usage of the process was higher than the entire second half. The waiting time is not added because it overlaps with the opening time. There is approximately 0.91 seconds from the end of the second half of BitZ to the end of generation, and this measurement does not subdivide it.
 
-### Attentionヘッドとタイル評価の並列化
+### Parallelization of attention head and tile evaluation
 
-M3 Pro、Rayon 11スレッド、BitZ Metal。Qwen3-0.6B実重みの先頭2層（1,024トークン）または先頭1層（2,048トークン）に最終RMSNormを加え、最後4位置のTop-8を含めた。2,048トークンでは入力Aを2回連結した。同じ入力の各構成を1回ずつ測定した。生成は証明ファイルへの書き出しを含む。基準は `3b7edc7b9`。
+M3 Pro, Rayon 11 thread, BitZ Metal. The final RMSNorm was added to the first 2 layers (1,024 tokens) or the first 1 layer (2,048 tokens) of the Qwen3-0.6B real model weights, and the last 4 positions of Top-8 were included. For 2,048 tokens, input A was concatenated twice. Each configuration of the same input was measured once. Generation involves writing to a proof file. The standard is `3b7edc7b9`.
 
-| トークン数 | 構成 | 生成 | Attention | Softmax Sumcheck | QK帰着 | AttentionのプロセスCPU使用量 | 検証 | ピーク物理メモリ |
+| Number of Tokens | Configuration | Generation | Attention | Softmax Sumcheck | QK reduction | Attention Process CPU Usage | Verification | Peak Physical Memory |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|
-| 1,024 | 基準 | 30.84秒 | 6.43秒 | 2.28秒 | 0.43秒 | 4.95コア分 | 2.68秒 | 2.59 GiB |
-| 1,024 | 2ヘッド共有 | 29.73秒 | 5.90秒 | 2.07秒 | 0.24秒 | 5.03コア分 | 2.67秒 | 2.70 GiB |
-| 1,024 | タイル評価並列 | 30.00秒 | 6.07秒 | 2.25秒 | 0.43秒 | 5.39コア分 | 2.67秒 | 2.67 GiB |
-| 2,048 | 基準 | 40.92秒 | 8.40秒 | 4.30秒 | 0.27秒 | 5.60コア分 | 3.15秒 | 2.62 GiB |
-| 2,048 | 2ヘッド共有 | 38.42秒 | 7.55秒 | 3.90秒 | 0.15秒 | 5.99コア分 | 3.06秒 | 2.62 GiB |
-| 2,048 | タイル評価並列 | 37.75秒 | 7.03秒 | 4.00秒 | 0.27秒 | 6.89コア分 | 3.17秒 | 2.73 GiB |
+| 1,024 | Baseline | 30.84 seconds | 6.43 seconds | 2.28 seconds | 0.43 seconds | 4.95 core minutes | 2.68 seconds | 2.59 GiB |
+| 1,024 | 2 heads shared | 29.73 seconds | 5.90 seconds | 2.07 seconds | 0.24 seconds | 5.03 core minutes | 2.67 seconds | 2.70 GiB |
+| 1,024 | Tile evaluation parallel | 30.00 seconds | 6.07 seconds | 2.25 seconds | 0.43 seconds | 5.39 core minutes | 2.67 seconds | 2.67 GiB |
+| 2,048 | Baseline | 40.92 seconds | 8.40 seconds | 4.30 seconds | 0.27 seconds | 5.60 core minutes | 3.15 seconds | 2.62 GiB |
+| 2,048 | 2 heads shared | 38.42 seconds | 7.55 seconds | 3.90 seconds | 0.15 seconds | 5.99 core minutes | 3.06 seconds | 2.62 GiB |
+| 2,048 | Tile evaluation parallel | 37.75 seconds | 7.03 seconds | 4.00 seconds | 0.27 seconds | 6.89 core minutes | 3.17 seconds | 2.73 GiB |
 
-各コアのAttention区間の平均稼働率（%）。CPU番号は前節と同じ。ここには他プロセスの使用時間も含む。
+Average utilization (%) of each core's attention interval. The CPU number is the same as in the previous section. This includes the usage time of other processes.
 
-| トークン数 | 構成 | P6 | P7 | P8 | P9 | P10 | E0 | E1 | E2 | E3 | E4 | E5 |
+| Number of tokens | Configuration | P6 | P7 | P8 | P9 | P10 | E0 | E1 | E2 | E3 | E4 | E5 |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1,024 | 基準 | 59 | 59 | 58 | 54 | 55 | 47 | 44 | 42 | 41 | 39 | 37 |
-| 1,024 | 2ヘッド共有 | 59 | 55 | 61 | 59 | 58 | 55 | 52 | 47 | 44 | 43 | 41 |
-| 1,024 | タイル評価並列 | 61 | 61 | 64 | 60 | 60 | 53 | 49 | 46 | 45 | 43 | 41 |
-| 2,048 | 基準 | 61 | 66 | 70 | 59 | 67 | 82 | 81 | 62 | 58 | 56 | 55 |
-| 2,048 | 2ヘッド共有 | 67 | 63 | 62 | 63 | 62 | 56 | 57 | 53 | 52 | 51 | 50 |
-| 2,048 | タイル評価並列 | 73 | 70 | 75 | 69 | 75 | 67 | 65 | 62 | 60 | 59 | 58 |
+| 1,024 | Standard | 59 | 59 | 58 | 54 | 55 | 47 | 44 | 42 | 41 | 39 | 37 |
+| 1,024 | 2 heads shared | 59 | 55 | 61 | 59 | 58 | 55 | 52 | 47 | 44 | 43 | 41 |
+| 1,024 | Tile evaluation parallel | 61 | 61 | 64 | 60 | 60 | 53 | 49 | 46 | 45 | 43 | 41 |
+| 2,048 | Standard | 61 | 66 | 70 | 59 | 67 | 82 | 81 | 62 | 58 | 56 | 55 |
+| 2,048 | 2 heads shared | 67 | 63 | 62 | 63 | 62 | 56 | 57 | 53 | 52 | 51 | 50 |
+| 2,048 | Tile evaluation parallel | 73 | 70 | 75 | 69 | 75 | 67 | 65 | 62 | 60 | 59 | 58 |
 
-2ヘッド版は、同じKVヘッドを参照する2つのQヘッドでSumcheckのチャレンジを共有し、QK帰着の時間を約半分にした。テストを除く実装は145行増えて6,645行。採用したタイル版では、Softmax Sumcheckの評価点で各タイルを独立に評価し、証明には従来と同じ順番で結果を書く。2,048トークンでAttentionが16%短くなり、証明プロセスのCPU使用量が約1.3コア分増えた。ピーク物理メモリは0.12 GiB増えた。生成時間にはLookupやBitZの時間の振れも含まれる。
+The two-head version shares the Sumcheck challenge with two Q-heads referencing the same KV head, cutting the QK reduction time by about half. The implementation excluding tests increased by 145 lines to 6,645 lines. In the adopted tile version, each tile is evaluated independently at the evaluation point of Softmax Sumcheck, and the results are written in the same order as before in the proof. At 2,048 tokens, Attention was reduced by 16% and the CPU usage of the proof process increased by about 1.3 cores. Peak physical memory increased by 0.12 GiB. The generation time also includes the time fluctuations of Lookup and BitZ.
 
-全試行で証明を検証し、Top-8のIDとlogitは基準と一致した。タイル版の証明は基準と同じ145,261,936バイトおよび197,737,624バイト。採用版と基準で追加比較した256トークン・先頭2層・Top-8の証明はSHA-256も一致した。全28層の生成時間は未計測。
+The proof was verified in all trials, and the ID and logit of Top-8 matched the standard. The proof of the tile version is the same as the standard, 145,261,936 bytes and 197,737,624 bytes. The 256 tokens, first 2 layers, and Top-8 proofs that were additionally compared with the adopted version and the standard also matched SHA-256. Generation time for all 28 layers has not been measured.
 
-#### コアの稼働率が低い区間
+#### Area with low core utilization
 
-同じタイル並列版の約500 ms間隔のCPUサンプルを、順伝播開始を0秒として時間順に見直した。2,048トークンでは、初回コミットの終了が5.33秒、逆順Attentionの開始が8.32秒。その間の5.46〜5.96秒と6.47〜6.97秒では、証明プロセスがそれぞれ約1.02コア分、0.97コア分しか使っていなかった。1,024トークンでも、初回コミット直後かつ逆順Attentionより前の4.14〜4.65秒に約1.00コア分まで落ちた。
+CPU samples of the parallel version of the same tile at approximately 500 ms intervals were reviewed in chronological order with the forward pass start at 0 seconds. For 2,048 tokens, the end of the first commit is 5.33 seconds and the start of reverse order attention is 8.32 seconds. In the intervening periods of 5.46 to 5.96 seconds and 6.47 to 6.97 seconds, the proof process used only about 1.02 cores and 0.97 cores, respectively. Even with 1,024 tokens, it dropped to about 1.00 cores at 4.14 to 4.65 seconds immediately after the first commit and before reverse order attention.
 
-2,048トークンではLookup中の16.58〜17.08秒で約2.61コア分、BitZ後半の35.75〜36.26秒で約1.72コア分まで落ちた。計測前の準備や生成後の検証にも約1コア分の区間があった。生成中の約1コア分の谷は初回コミット直後の区間にもある。500 ms平均と現在の計時からは、その区間が直列計算なのか、I/Oや同期で待っているのか、窓内で両方が起きたのかは区別できない。調べる場合は逆順Attention前のTop-K、最終Norm、層トレース読込、MLPの境界を追加し、証明プロセスのCPU時間と重ねる。
+For 2,048 tokens, it decreased to about 2.61 cores in 16.58 to 17.08 seconds during Lookup, and about 1.72 cores in 35.75 to 36.26 seconds in the second half of BitZ. There was a section for about one core for preparation before measurement and for verification after generation. The valley of about 1 core during generation is also in the section immediately after the first commit. From the 500 ms average and the current timing, it is not possible to distinguish whether that interval is serial calculation, waiting for I/O or synchronization, or whether both occurred within the window. If you want to check, add Top-K before reverse order attention, final Norm, layer trace reading, MLP boundary, and overlap with the CPU time of proof process.
 
-#### Top-8の重み計算と最終層のトレース
+#### Top-8 weight calculation and final layer trace
 
-Qwen3-0.6Bの先頭2層・1,024トークンと先頭1層・2,048トークン。M3 Pro、11スレッド、BitZ Metal、最後4位置のTop-8。同じ入力で基準、行の重み付き集計の並列版、並列化に加えて最終層をメモリに残す版を各1回測った。CPU時間は約50 msごとにサンプリングし、2コア分未満だった窓と対象区間の重なりを集計した。
+Qwen3-0.6B's first 2 layers, 1,024 tokens and first 1 layer, 2,048 tokens. M3 Pro, 11 threads, BitZ Metal, Top-8 in last 4 positions. With the same input, we measured the standard, the parallel version of row weighted aggregation, and the version that left the final layer in memory in addition to parallelization, each once. The CPU time was sampled approximately every 50 ms, and the overlap between the target section and the window that took less than 2 cores was counted.
 
-| トークン数 | 構成 | Top-8の逆順 | 同CPU使用量 | 層トレース復元の合計 | コミット後から最初のAttentionまで | 同区間で2コア分未満 | 証明生成 |
+| Number of tokens | Configuration | Top-8 reverse order | Same CPU usage | layer Total trace restoration | From after commit to first attention | Less than 2 cores in the same interval | proof generation |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1,024 | 基準 | 0.62秒 | 1.21コア分 | 0.62秒 | 1.75秒 | 1.09秒 | 29.81秒 |
-| 1,024 | 行集計を並列化 | 0.12秒 | 8.48コア分 | 0.62秒 | 1.17秒 | 0.43秒 | 29.54秒 |
-| 1,024 | 並列化＋最終層を保持 | 0.11秒 | 9.44コア分 | 0.31秒 | 0.84秒 | 0.11秒 | 29.02秒 |
-| 2,048 | 基準 | 0.64秒 | 1.10コア分 | 0.88秒 | 2.95秒 | 1.89秒 | 39.50秒 |
-| 2,048 | 行集計を並列化 | 0.12秒 | 9.22コア分 | 0.91秒 | 2.42秒 | 1.09秒 | 37.21秒 |
-| 2,048 | 並列化＋最終層を保持 | 0.12秒 | 9.08コア分 | 0.00秒 | 1.48秒 | 0.24秒 | 35.15秒 |
+| 1,024 | Baseline | 0.62 seconds | 1.21 core minutes | 0.62 seconds | 1.75 seconds | 1.09 seconds | 29.81 seconds |
+| 1,024 | Parallel row aggregation | 0.12 seconds | 8.48 cores | 0.62 seconds | 1.17 seconds | 0.43 seconds | 29.54 seconds |
+| 1,024 | Parallelization + final layer retained | 0.11 seconds | 9.44 cores | 0.31 seconds | 0.84 seconds | 0.11 seconds | 29.02 seconds |
+| 2,048 | Baseline | 0.64 seconds | 1.10 core minutes | 0.88 seconds | 2.95 seconds | 1.89 seconds | 39.50 seconds |
+| 2,048 | Parallel row aggregation | 0.12 seconds | 9.22 cores | 0.91 seconds | 2.42 seconds | 1.09 seconds | 37.21 seconds |
+| 2,048 | Parallelization + final layer retained | 0.12 seconds | 9.08 cores | 0.00 seconds | 1.48 seconds | 0.24 seconds | 35.15 seconds |
 
-採用版の低稼働時間は、順伝播開始からBitZ終了までの集計で、1,024トークンは3.21秒から1.52秒、2,048トークンは5.20秒から2.02秒。2,048トークンの採用版ではBitZ区間にも0.76秒が残る。Top-8の語彙行の集計は共有の行集計関数で並列化したため、他の射影にも同じ変更が適用される。最終層の復元は省き、それより前の層は従来どおりファイルを使う。ピーク物理メモリは1,024トークンで2.63 GiBから2.62 GiB、2,048トークンで2.64 GiBから2.62 GiB。全試行で証明を検証し、入力ごとにTop-8と証明ファイルのSHA-256は一致した。全28層は未計測。
+The low operating time of the adopted version is the total from the start of forward pass to the end of BitZ, 1,024 tokens from 3.21 seconds to 1.52 seconds, and 2,048 tokens from 5.20 seconds to 2.02 seconds. In the version with 2,048 tokens, 0.76 seconds remain in the BitZ section. The top-8 vocabulary row aggregation is parallelized using a shared row aggregation function, so the same changes are applied to other projections. The restoration of the final layer is omitted, and the previous layers use files as usual. Peak physical memory is 2.63 GiB to 2.62 GiB for 1,024 tokens and 2.64 GiB to 2.62 GiB for 2,048 tokens. The proof was verified in all trials, and the Top-8 and SHA-256 of the proof file matched for each input. All 28 layers have not been measured.
 
-#### 低稼働時間の分布
+#### Distribution of low-utilization intervals
 
-採用版の2,048トークン・先頭1層・Top-8込みで、順伝播開始からBitZ終了までの34.68秒を、プロセスのCPU使用量で分類した。2コア分未満は2.02秒、2以上8コア分未満は11.19秒、8コア分以上は21.47秒。Attentionの6.74秒のうち2以上8コア分未満は3.00秒、Lookupの5.08秒では2.35秒だった。CPU使用量を11コア分と比較した単純な不足量は、2コア分未満の窓で約20コア秒、2以上8コア分未満の窓で約63コア秒。この差は並列化で回収できる時間の見積もりではない。
+The 34.68 seconds from the start of forward pass to the end of BitZ, including 2,048 tokens, top 1 layer, and Top-8 of the adopted version, were classified by process CPU usage. 2.02 seconds for less than 2 cores, 11.19 seconds for 2 or more but less than 8 cores, and 21.47 seconds for 8 cores or more. Out of Attention's 6.74 seconds, 2 or more but less than 8 cores was 3.00 seconds, and Lookup's 5.08 seconds was 2.35 seconds. The simple deficit when comparing CPU usage with 11 cores is about 20 core seconds in a window with less than 2 cores, and about 63 core seconds in a window with 2 or more but less than 8 cores. This difference is not an estimate of the time that can be recovered by parallelization.
 
-時刻は順伝播開始からの秒数。連続した2コア分未満の最長窓はBitZ終盤の33.29〜33.62秒。18.33〜18.49秒の谷もBitZ内にある。Lookupは18.26秒に終了し、BitZは18.28秒に開始した。BitZ内の各谷を再パック、GKR、同期、出力のどれが引き起こしたかは、この計時では切り分けていない。
+The time is the number of seconds from the start of forward pass. The longest continuous window of less than 2 cores was 33.29 to 33.62 seconds at the end of BitZ. The trough between 18.33 and 18.49 seconds is also within BitZ. Lookup finished at 18.26 seconds and BitZ started at 18.28 seconds. This timing does not distinguish whether repack, GKR, synchronization, or output caused each valley in BitZ.
 
-#### AttentionとLookupの分岐、層トレースの先読み
+#### Attention and Lookup branching, layer trace lookahead
 
-Qwen3-0.6Bの実重み、先頭2層・1,024トークンまたは先頭1層・2,048トークン。M3 Pro、Rayon 11スレッド、BitZ Metal、最後4位置のTop-8。各構成1回。基準は `153ec9019`。CPU使用量は約50 ms間隔で取得し、平均値と低稼働時間は順伝播開始からBitZ終了までを集計した。低稼働の基準は証明プロセスの使用量2コア分未満。
+Actual weight of Qwen3-0.6B, first 2 layers, 1,024 tokens or first 1 layer, 2,048 tokens. M3 Pro, Rayon 11 thread, BitZ Metal, Top-8 in last 4 positions. Once for each configuration. The standard is `153ec9019`. CPU usage was acquired at approximately 50 ms intervals, and the average value and low operating time were calculated from the start of forward pass to the end of BitZ. The criteria for low utilization is less than 2 cores of proof process usage.
 
-| トークン数 | 構成 | 証明生成 | Attention | Lookup | BitZ | 平均CPU使用量 | 低稼働 | ピーク物理メモリ |
+| Number of tokens | Configuration | proof generation | Attention | Lookup | BitZ | Average CPU usage | Low utilization | Peak physical memory |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|
-| 1,024 | 基準 | 28.92秒 | 5.65秒 | 3.71秒 | 12.66秒 | 7.14コア分 | 1.59秒 | 2.735 GiB |
-| 1,024 | 先読み＋BitZ受け渡し順 | 29.02秒 | 5.63秒 | 3.79秒 | 12.94秒 | 7.22コア分 | 1.12秒 | 2.586 GiB |
-| 1,024 | 先読み・BitZ受け渡し順・Lookupの並列化 | 28.21秒 | 5.99秒 | 3.09秒 | 12.70秒 | 7.35コア分 | 1.37秒 | 2.617 GiB |
-| 1,024 | 先読み・BitZ受け渡し順・Attentionの並列化 | 27.83秒 | 4.41秒 | 3.80秒 | 13.32秒 | 7.43コア分 | 1.37秒 | 2.586 GiB |
-| 1,024 | 4案の組み合わせ | 26.37秒 | 4.49秒 | 2.90秒 | 12.67秒 | 7.85コア分 | 0.82秒 | 2.617 GiB |
-| 1,024 | 採用版（Attention・Lookup・先読み） | 25.99秒 | 4.39秒 | 3.01秒 | 12.05秒 | 7.98コア分 | 0.81秒 | 2.586 GiB |
-| 2,048 | 基準 | 36.45秒 | 6.88秒 | 5.25秒 | 17.00秒 | 7.67コア分 | 2.02秒 | 2.586 GiB |
-| 2,048 | 先読み＋BitZ受け渡し順 | 35.92秒 | 6.97秒 | 5.02秒 | 16.79秒 | 7.73コア分 | 1.97秒 | 2.672 GiB |
-| 2,048 | 4案の組み合わせ | 33.92秒 | 5.51秒 | 4.24秒 | 17.18秒 | 8.14コア分 | 1.42秒 | 2.617 GiB |
-| 2,048 | 採用版（Attention・Lookup・先読み） | 34.09秒 | 5.82秒 | 4.08秒 | 17.12秒 | 8.12コア分 | 1.44秒 | 2.586 GiB |
+| 1,024 | Baseline | 28.92 seconds | 5.65 seconds | 3.71 seconds | 12.66 seconds | 7.14 core minutes | 1.59 seconds | 2.735 GiB |
+| 1,024 | Read ahead + BitZ delivery order | 29.02 seconds | 5.63 seconds | 3.79 seconds | 12.94 seconds | 7.22 core minutes | 1.12 seconds | 2.586 GiB |
+| 1,024 | Parallelization of read ahead, BitZ delivery order, and Lookup | 28.21 seconds | 5.99 seconds | 3.09 seconds | 12.70 seconds | 7.35 cores | 1.37 seconds | 2.617 GiB |
+| 1,024 | Parallelization of read ahead, BitZ delivery order, and Attention | 27.83 seconds | 4.41 seconds | 3.80 seconds | 13.32 seconds | 7.43 cores | 1.37 seconds | 2.586 GiB |
+| 1,024 | Combination of 4 plans | 26.37 seconds | 4.49 seconds | 2.90 seconds | 12.67 seconds | 7.85 core minutes | 0.82 seconds | 2.617 GiB |
+| 1,024 | Adopted version (Attention/Lookup/Lookahead) | 25.99 seconds | 4.39 seconds | 3.01 seconds | 12.05 seconds | 7.98 core minutes | 0.81 seconds | 2.586 GiB |
+| 2,048 | Baseline | 36.45 seconds | 6.88 seconds | 5.25 seconds | 17.00 seconds | 7.67 core minutes | 2.02 seconds | 2.586 GiB |
+| 2,048 | Read ahead + BitZ delivery order | 35.92 seconds | 6.97 seconds | 5.02 seconds | 16.79 seconds | 7.73 core minutes | 1.97 seconds | 2.672 GiB |
+| 2,048 | Combination of 4 plans | 33.92 seconds | 5.51 seconds | 4.24 seconds | 17.18 seconds | 8.14 core minutes | 1.42 seconds | 2.617 GiB |
+| 2,048 | Adopted version (Attention/Lookup/Lookahead) | 34.09 seconds | 5.82 seconds | 4.08 seconds | 17.12 seconds | 8.12 core minutes | 1.44 seconds | 2.586 GiB |
 
-Attentionは同じKVグループ内のクエリヘッドを最大2個ずつ、Lookupは共通の表評価点と部分和が決まった後のSumcheckを最大2バッチずつ同時に進める。分岐の位置と番号をトランスクリプトに反映し、終端のダイジェストと評価要求を固定順に合流する。証明形式は `ATLASMP4`。先読みは次に証明する1層のトレースだけを対象にする。1,024トークンの2層比較では、通常の逆順ループで測った層の復元は0.31秒から計測上ほぼゼロになった。先読みのメモリ負荷は全28層で未評価。
+Attention moves up to 2 query heads in the same KV group, and Lookup moves up to 2 batches of Sumcheck after the common table evaluation point and partial sum are determined into concurrent mode. The branch position and number are reflected in the transcript, and the final digest and evaluation request are merged in a fixed order. The proof format is `ATLASMP4`. Read-ahead only targets the next layer of traces to be proofed. In a two-layer comparison of 1,024 tokens, the layer restoration measured by a normal reverse order loop went from 0.31 seconds to almost zero. The memory load of read ahead has not been evaluated for all 28 layers.
 
-BitZの受け渡し順は、前の結果の書き出しに先立って次のグループを渡す試作。先読みが発生しない2,048トークンでは、BitZ区間の2コア分未満が0.77秒から0.81秒で、短縮は観測されなかった。採用版は従来の受け渡し順を使う。全試行でファイルから検証し、各入力のTop-8が一致した。先読みとBitZ受け渡し順だけの試行は基準と証明のSHA-256も一致した。全28層の時間は未計測。
+The BitZ delivery order is a prototype in which the next group is passed before writing the previous result. For 2,048 tokens where no read-ahead occurs, the BitZ interval for less than two cores was 0.77 seconds to 0.81 seconds, and no reduction was observed. The adopted version uses the conventional delivery order. Verified from the file in all trials, and the Top-8 of each input matched. Trials using only look-ahead and BitZ delivery order also matched the standard and proof SHA-256. The time for all 28 layers has not been measured.
 
-#### 並列化後のCPU使用量と実時間
+####  CPU usage and actual time after parallelization
 
-2,048トークンの変更前後を、同じ約50 msサンプルから再集計した。CPU時間は証明プロセスの合計。P/Eはコアごとの稼働率の平均で、他プロセスも含む。
+The 2,048 tokens before and after the change were re-aggregated from the same approximately 50 ms sample. CPU time is the sum of proof processes. P/E is the average utilization of each core, including other processes.
 
-| 工程 | 実時間 | CPU時間 | Pコア平均 | Eコア平均 |
+| Process | Actual time | CPU time | P core average | E core average |
 |---|---:|---:|---:|---:|
-| Attention | 6.88 → 5.82秒 | 47.47 → 46.84コア秒 | 74 → 85% | 65 → 77% |
-| Lookup | 5.25 → 4.08秒 | 36.57 → 34.47コア秒 | 78 → 86% | 65 → 73% |
-| BitZ | 17.00 → 17.12秒 | 142.28 → 143.19コア秒 | 86 → 87% | 79 → 81% |
+| Attention | 6.88 → 5.82 seconds | 47.47 → 46.84 core seconds | 74 → 85% | 65 → 77% |
+| Lookup | 5.25 → 4.08 seconds | 36.57 → 34.47 core seconds | 78 → 86% | 65 → 73% |
+| BitZ | 17.00 → 17.12 seconds | 142.28 → 143.19 core seconds | 86 → 87% | 79 → 81% |
 
-AttentionとLookupの合計短縮は2.22秒で、証明生成全体の2.36秒の短縮の大半に相当する。BitZでは2コア分未満が0.77秒から0.49秒に減った一方、2以上8コア分未満が4.00秒から4.28秒に増え、区間全体の時間は横ばい。採用版ではBitZが証明生成時間の約半分。
+The total reduction in attention and lookup is 2.22 seconds, which accounts for most of the 2.36 seconds reduction in overall proof generation. In BitZ, the time for less than 2 cores decreased from 0.77 seconds to 0.49 seconds, while the time for 2 or more but less than 8 cores increased from 4.00 seconds to 4.28 seconds, and the overall time remained unchanged. In the adopted version, BitZ takes about half the proof generation time.
 
-採用版の連続した低稼働区間を順伝播開始からの時刻で見ると、2,048トークンの最長は初回コミット中の3.32〜3.53秒とMLP逆順中の5.16〜5.38秒。BitZにも16.53〜16.70秒と32.31〜32.47秒の谷がある。各構成1回のため、工程内の原因と再現性はこの再集計から区別できない。
+Looking at the continuous low-performance period of the adopted version in terms of time since the start of forward pass, the longest of 2,048 tokens is 3.32 to 3.53 seconds during the first commit and 5.16 to 5.38 seconds during MLP reverse order. BitZ also has valleys of 16.53 to 16.70 seconds and 32.31 to 32.47 seconds. Because each configuration was performed once, in-process causes and reproducibility cannot be distinguished from this recount.
 
-#### BitZ内部の分割とAttention・Lookupの投入順
+#### BitZ partitioning and Attention/Lookup scheduling
 
-Qwen3-0.6B実重み、1,024トークンは先頭2層、2,048トークンは先頭1層。最後4位置のTop-8込み、M3 Pro・Rayon 11スレッド・BitZ Metal。各構成1回。基準は `bd9ca13fd`。平均CPU使用量と2コア分未満の時間は、順伝播開始からBitZ終了までの約50 msサンプルから集計した。
+Qwen3-0.6B real model weights, 1,024 tokens in the first 2 layers, 2,048 tokens in the first layer. Including the last 4 positions of Top-8, M3 Pro, Rayon 11 thread, BitZ Metal. Once for each configuration. The standard is `bd9ca13fd`. The average CPU usage and time for less than 2 cores were aggregated from approximately 50 ms samples from the start of forward pass to the end of BitZ.
 
-| トークン数 | 構成 | 生成 | 初回コミット | Attention | Lookup | BitZ後半 | 平均CPU | 2コア分未満 | ピーク物理メモリ |
+| Number of tokens | Configuration | Generation | First commit | Attention | Lookup | Late BitZ | Average CPU | Less than 2 cores | Peak physical memory |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1,024 | 基準 | 27.33秒 | 1.28秒 | 4.55秒 | 3.02秒 | 13.04秒 | 7.62コア分 | 0.94秒 | 2.586 GiB |
-| 1,024 | BitZ内の分割 | 26.29秒 | 1.25秒 | 4.51秒 | 2.92秒 | 12.03秒 | 7.96コア分 | 0.56秒 | 2.618 GiB |
-| 1,024 | BitZ内の分割＋Attention・Lookup最大4件 | 26.18秒 | 0.88秒 | 3.59秒 | 2.65秒 | 13.80秒 | 7.87コア分 | 1.74秒 | 2.641 GiB |
-| 1,024 | 同試作でLookupのみ最大2件 | 26.31秒 | 0.89秒 | 3.68秒 | 2.82秒 | 13.37秒 | 7.80コア分 | 1.87秒 | 2.680 GiB |
-| 2,048 | 基準 | 34.86秒 | 1.55秒 | 5.71秒 | 4.43秒 | 17.28秒 | 8.02コア分 | 1.21秒 | 2.586 GiB |
-| 2,048 | BitZ内の分割 | 34.03秒 | 1.24秒 | 5.87秒 | 4.23秒 | 17.01秒 | 8.24コア分 | 0.82秒 | 2.617 GiB |
-| 2,048 | BitZ内の分割＋Attention・Lookup最大4件 | 33.61秒 | 1.09秒 | 5.86秒 | 5.34秒 | 15.55秒 | 8.23コア分 | 0.86秒 | 2.703 GiB |
-| 2,048 | 同試作でLookupのみ最大2件 | 36.56秒 | 1.34秒 | 5.67秒 | 4.31秒 | 19.16秒 | 7.64コア分 | 0.54秒 | 2.617 GiB |
+| 1,024 | Baseline | 27.33 seconds | 1.28 seconds | 4.55 seconds | 3.02 seconds | 13.04 seconds | 7.62 core minutes | 0.94 seconds | 2.586 GiB |
+| 1,024 | Split within BitZ | 26.29 seconds | 1.25 seconds | 4.51 seconds | 2.92 seconds | 12.03 seconds | 7.96 core minutes | 0.56 seconds | 2.618 GiB |
+| 1,024 | Division within BitZ + Attention/Lookup maximum of 4 items | 26.18 seconds | 0.88 seconds | 3.59 seconds | 2.65 seconds | 13.80 seconds | 7.87 core minutes | 1.74 seconds | 2.641 GiB |
+| 1,024 | Maximum of 2 Lookups in the same prototype | 26.31 seconds | 0.89 seconds | 3.68 seconds | 2.82 seconds | 13.37 seconds | 7.80 core minutes | 1.87 seconds | 2.680 GiB |
+| 2,048 | Baseline | 34.86 seconds | 1.55 seconds | 5.71 seconds | 4.43 seconds | 17.28 seconds | 8.02 core minutes | 1.21 seconds | 2.586 GiB |
+| 2,048 | Split within BitZ | 34.03 seconds | 1.24 seconds | 5.87 seconds | 4.23 seconds | 17.01 seconds | 8.24 core minutes | 0.82 seconds | 2.617 GiB |
+| 2,048 | Division within BitZ + Attention/Lookup maximum of 4 items | 33.61 seconds | 1.09 seconds | 5.86 seconds | 5.34 seconds | 15.55 seconds | 8.23 cores | 0.86 seconds | 2.703 GiB |
+| 2,048 | Maximum of 2 Lookups in the same prototype | 36.56 seconds | 1.34 seconds | 5.67 seconds | 4.31 seconds | 19.16 seconds | 7.64 cores | 0.54 seconds | 2.617 GiB |
 
-2,048トークンでBitZ内の分割だけを適用すると、初回パックの合計が1.121秒から0.749秒、再パックが1.570秒から1.063秒、行方向の評価計算が1.041秒から0.937秒になった。最初のパックで証明プロセスが使うCPUは平均5.90から9.24コア分になった。BitZ後半で2コア分未満だった時間が0.60秒から0.28秒に減った。GKRのトレース時間中には別グループの準備が重なり得る。基準のその区間で2コア分未満だった時間は0.055秒で、GKRグループ同士を重ねる変更は追加していない。BitZだけの変更は基準と証明ファイルのSHA-256が一致した。
+Applying only the split within BitZ with 2,048 tokens, the total initial pack went from 1.121 seconds to 0.749 seconds, the repack went from 1.570 seconds to 1.063 seconds, and the row dimension evaluation calculation went from 1.041 seconds to 0.937 seconds. With the first pack, the proof process went from using an average of 5.90 to 9.24 cores of CPU. In the second half of BitZ, the time that was less than 2 cores decreased from 0.60 seconds to 0.28 seconds. Preparations for other groups may overlap during GKR tracing time. The standard time for less than 2 cores in that section was 0.055 seconds, and no changes were added to overlap GKR groups. When only BitZ was changed, the SHA-256 of the proof file matched the standard.
 
-採用したのはBitZの内部の分割。AttentionとLookupの投入順変更は1,024トークンのAttentionとLookupを短縮した。2,048トークンでは対象区間の高速化が安定せず、現行の固定ペアを使う。試作の並行数だけを変えた両試行で、同じ入力の証明SHA-256は一致した。 全試行で証明を検証し、同じ入力のTop-8結果は一致した。全28層は未計測。
+What we adopted was internal division of BitZ. Changing the input order of Attention and Lookup shortened Attention and Lookup by 1,024 tokens. With 2,048 tokens, the speedup in the target section is not stable, so the current fixed pair will be used. In both trials where only the row count of the prototype was changed, the proof SHA-256 of the same input matched. The proof was verified in all trials, and the Top-8 results for the same input matched. All 28 layers have not been measured.
 
-採用版の2コア分未満の最長連続区間は、1,024トークンでは順伝播中の1.344〜1.452秒（0.108秒）、2,048トークンではMLP逆順中の4.954〜5.120秒（0.165秒）。2,048トークンではBitZ後半の32.239〜32.349秒にも0.110秒の谷がある。時刻は順伝播開始基準。2以上8コア分未満の時間はそれぞれ10.01秒と10.37秒。
+The longest continuous interval of less than 2 cores in the adopted version is 1.344 to 1.452 seconds (0.108 seconds) during forward pass for 1,024 tokens, and 4.954 to 5.120 seconds (0.165 seconds) during MLP reverse order for 2,048 tokens. For 2,048 tokens, there is also a valley of 0.110 seconds between 32.239 and 32.349 seconds in the second half of BitZ. The time is the forward pass start standard. The time for 2 or more and less than 8 cores is 10.01 seconds and 10.37 seconds, respectively.
 
-#### BitZの先行準備とSumcheckの列並列化
+#### BitZ advance preparation and Sumcheck column parallelization
 
-Qwen3-0.6Bの実重み、M3 Pro、Rayon 11スレッド、BitZ Metal、最後4位置のTop-8。1,024トークンは先頭2層、2,048トークンは先頭1層。基準は `4974cc021`。各構成1回。低稼働時間は順伝播開始からBitZ終了までを約50 ms間隔で集計した。
+Actual weight of Qwen3-0.6B, M3 Pro, Rayon 11 thread, BitZ Metal, Top-8 in the last 4 positions. 1,024 tokens are in the first 2 layers, 2,048 tokens are in the first layer. The standard is `4974cc021`. Once for each configuration. The low operating time was calculated at approximately 50 ms intervals from the start of forward pass to the end of BitZ.
 
-| トークン数 | 構成 | 生成 | Attention | Lookup | BitZ後半 | 平均CPU | 2コア分未満 | 2以上8コア分未満 | ピーク物理メモリ |
+| Number of tokens | Configuration | Generation | Attention | Lookup | Second half of BitZ | Average CPU | Less than 2 cores | 2 or more and less than 8 cores | Peak physical memory |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1,024 | 基準 | 25.55秒 | 4.52秒 | 2.90秒 | 12.21秒 | 8.08コア分 | 0.39秒 | 9.01秒 | 2.617 GiB |
-| 1,024 | Sumcheckの列並列化 | 24.90秒 | 4.26秒 | 2.81秒 | 11.98秒 | 8.21コア分 | 0.46秒 | 7.95秒 | 2.672 GiB |
-| 1,024 | BitZの先行準備 | 25.24秒 | 4.33秒 | 2.96秒 | 11.84秒 | 8.21コア分 | 0.40秒 | 7.79秒 | 2.617 GiB |
-| 2,048 | 基準 | 34.17秒 | 5.90秒 | 4.29秒 | 16.98秒 | 8.12コア分 | 1.16秒 | 10.64秒 | 2.735 GiB |
-| 2,048 | Sumcheckの列並列化 | 32.43秒 | 5.82秒 | 3.97秒 | 16.15秒 | 8.53コア分 | 0.85秒 | 9.04秒 | 2.617 GiB |
-| 2,048 | BitZの先行準備 | 32.25秒 | 5.46秒 | 4.17秒 | 16.17秒 | 8.57コア分 | 0.88秒 | 8.85秒 | 2.617 GiB |
+| 1,024 | Baseline | 25.55 seconds | 4.52 seconds | 2.90 seconds | 12.21 seconds | 8.08 core minutes | 0.39 seconds | 9.01 seconds | 2.617 GiB |
+| 1,024 | Sumcheck column parallelization | 24.90 seconds | 4.26 seconds | 2.81 seconds | 11.98 seconds | 8.21 cores | 0.46 seconds | 7.95 seconds | 2.672 GiB |
+| 1,024 | BitZ advance preparation | 25.24 seconds | 4.33 seconds | 2.96 seconds | 11.84 seconds | 8.21 core minutes | 0.40 seconds | 7.79 seconds | 2.617 GiB |
+| 2,048 | Baseline | 34.17 seconds | 5.90 seconds | 4.29 seconds | 16.98 seconds | 8.12 core minutes | 1.16 seconds | 10.64 seconds | 2.735 GiB |
+| 2,048 | Sumcheck column parallelization | 32.43 seconds | 5.82 seconds | 3.97 seconds | 16.15 seconds | 8.53 core minutes | 0.85 seconds | 9.04 seconds | 2.617 GiB |
+| 2,048 | BitZ advance preparation | 32.25 seconds | 5.46 seconds | 4.17 seconds | 16.17 seconds | 8.57 core minutes | 0.88 seconds | 8.85 seconds | 2.617 GiB |
 
-1,024トークンでのBitZの先行準備は0.083秒、Lookup終了後の待ちは0.02 ms。2,048トークンでのBitZの先行準備は0.068秒、Lookup終了後の待ちは0.02 ms。 全試行で基準とTop-8および証明ファイルのSHA-256が一致し、証明も検証した。全28層は未計測。
+BitZ's advance preparation with 1,024 tokens is 0.083 seconds, and the wait after Lookup is 0.02 ms. BitZ's advance preparation with 2,048 tokens is 0.068 seconds, and the wait after Lookup is 0.02 ms. The SHA-256 of the Top-8 and proof files matched the standard in all trials, and the proof was also verified. All 28 layers have not been measured.
 
-採用した列並列化は、1列が短いときでも列全体の仕事量が十分なら列間で並列に折り畳む。長い列の中の並列分割も使う。AttentionとLookupの合計短縮は1,024トークンで0.35秒、2,048トークンで0.40秒。証明生成全体の差には変更対象外のBitZなどの振れも含む。先行準備の単独の短縮余地は両入力で0.1秒未満だったため、先行準備は採用しなかった。
+The column parallelization adopted is that even if one column is short, if the work of the whole column is sufficient, it can be folded into parallel between columns. Also uses parallel partitioning within long sequences. The total reduction in Attention and Lookup is 0.35 seconds for 1,024 tokens and 0.40 seconds for 2,048 tokens. The overall difference in proof generation also includes fluctuations in BitZ, etc., which are not subject to change. Advance preparation alone was not used because the potential for reduction was less than 0.1 seconds for both inputs.
 
-#### 層間Sumcheck chainとLookup・BitZの並行化
+####  Parallelization of Sumcheck chain and Lookup/BitZ between layers
 
-Qwen3-0.6Bの全28層、入力Aの1,024トークン、最後4位置のTop-8。順伝播で登録する127,298個のBitZ列について、登録元の層、実際のビット幅、形状、Lookup由来かどうかを取得した。証人と層トレースのファイル出力および証明生成は省いた。層の通常の評価要求はその層の逆順証明で揃い、Lookup用の評価要求は対象の層区間のLookupが終わると揃うものとして、各グループが揃う時点を推定した。共有する列は実際の依存先に応じて開始時刻を調整する必要がある。
+Total 28 layers of Qwen3-0.6B, 1,024 tokens of input A, Top-8 in the last 4 positions. For the 127,298 BitZ columns registered with forward pass, we obtained the registration source layer, actual bit width, shape, and whether or not they were derived from Lookup. File output of witness and layer traces and proof generation have been omitted. Assuming that the normal evaluation requests for a layer are completed by the reverse order proof of that layer, and the evaluation requests for Lookup are completed when the Lookup for the target layer section is completed, we estimated the time when each group is completed. The start time of shared columns needs to be adjusted depending on the actual dependencies.
 
-| 構成 | 14層終了時に開始可能 | パディング後入力の割合 | 全グループ | パディング後入力 |
+| Configuration | Can start at the end of 14 layers | Percentage of input after padding | All groups | Input after padding |
 |---|---:|---:|---:|---:|
-| 現行の配置・全層Lookup | 1グループ | 0.4% | 235グループ | 7,492 MiB |
-| 現行の配置・2層ずつLookup | 31グループ | 13.2% | 235グループ | 7,492 MiB |
-| 1層の境界でBitZも分割 | 127グループ | 50.8% | 251グループ | 7,640 MiB |
-| 2層の境界でBitZも分割 | 122グループ | 50.7% | 240グループ | 7,592 MiB |
-| 4層の境界でBitZも分割 | 104グループ | 44.0% | 238グループ | 7,530 MiB |
-| 8層の境界でBitZも分割 | 70グループ | 29.6% | 237グループ | 7,520 MiB |
+| Current layout/all layer Lookup | 1 group | 0.4% | 235 groups | 7,492 MiB |
+| Current layout/Lookup in 2 layers | 31 groups | 13.2% | 235 groups | 7,492 MiB |
+| BitZ is also divided at the boundary of 1 layer | 127 groups | 50.8% | 251 groups | 7,640 MiB |
+| BitZ is also divided at the boundary of 2 layers | 122 groups | 50.7% | 240 groups | 7,592 MiB |
+| BitZ is also divided at the boundary of 4 layers | 104 groups | 44.0% | 238 groups | 7,530 MiB |
+| BitZ is also divided at the boundary of 8 layers | 70 groups | 29.6% | 237 groups | 7,520 MiB |
 
-現行のバケット詰めを再現すると235グループ・7,492 MiBとなり、過去の全層計測と一致した。2層の境界でBitZも分割すると240グループ、入力7,592 MiB。+100 MiBはBitZに渡すパディング後データの合計で、ピークRAMや証明サイズの増分は未計測。実装上は現行経路ですべてのLookupの完了後にBitZを開始する。表はトランスクリプトの分離と評価要求の確定を前提とする配置シミュレーションで、BitZを途中で実際に起動した結果ではない。
+Reproducing the current bucketing results in 235 groups and 7,492 MiB, which is consistent with past all-layer measurements. When BitZ is also divided at the boundary of 2 layers, there are 240 groups and an input of 7,592 MiB. +100 MiB is the total amount of data passed to BitZ after padding, and the increase in peak RAM and proof size is not measured. In implementation, BitZ is started after all Lookups are completed in the current path. The table is a placement simulation based on the separation of transcripts and finalization of evaluation requests, and is not the result of actually starting BitZ midway.
 
-先頭4層では実際に2層のLookupごとにトランスクリプトを設け、1つ前のLookupを残りのchainに重ねた。BitZ配置と評価証明を始める位置は基準と同じ。各構成1回、11スレッド・BitZ Metal・Top-8込み。生成にはファイル出力を含む。平均CPUと低稼働時間は順伝播開始からBitZ終了までを約50 ms間隔で集計した。
+In the first 4 layers, a transcript was actually provided for each Lookup in 2 layers, and the previous Lookup was superimposed on the remaining chain. BitZ placement and evaluation proof starting position are the same as the standard. Each configuration once, 11 threads, BitZ Metal, Top-8 included. Generation includes file output. The average CPU and low operating time were calculated at approximately 50 ms intervals from the start of forward pass to the end of BitZ.
 
-| 構成 | 証明生成 | 逆順フェーズ | Lookup区間の合計 | 平均CPU | 2コア分未満 | 2以上8コア分未満 | ピーク物理メモリ | 証明サイズ |
+| Configuration | proof generation | reverse order phase | Total lookup interval | Average CPU | Less than 2 cores | 2 or more and less than 8 cores | Peak physical memory | proof size |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 全層Lookup | 53.39秒 | 17.54秒 | 5.56秒 | 7.79コア分 | 3.37秒 | 17.71秒 | 2.57 GiB | 277.24 MiB |
-| 2層ずつ・直列 | 51.02秒 | 17.48秒 | 5.72秒 | 8.07コア分 | 1.47秒 | 17.07秒 | 2.70 GiB | 277.25 MiB |
-| 2層ずつ・chainと重ねる | 48.42秒 | 16.01秒 | 6.65秒 | 8.41コア分 | 0.97秒 | 14.45秒 | 2.62 GiB | 277.25 MiB |
+| Total layer Lookup | 53.39 seconds | 17.54 seconds | 5.56 seconds | 7.79 core minutes | 3.37 seconds | 17.71 seconds | 2.57 GiB | 277.24 MiB |
+| 2 layers in series | 51.02 seconds | 17.48 seconds | 5.72 seconds | 8.07 cores | 1.47 seconds | 17.07 seconds | 2.70 GiB | 277.25 MiB |
+| 2 layers/chain | 48.42 seconds | 16.01 seconds | 6.65 seconds | 8.41 cores | 0.97 seconds | 14.45 seconds | 2.62 GiB | 277.25 MiB |
 
-並行版のLookupはAttentionとMLPの逆順証明と3.78秒重なり、次の区間との境界での待ちは0.000秒。全構成でファイルからの検証とTop-8の一致を確認した。2層ずつの直列版と並行版の証明ファイルはSHA-256が一致した。この比較ではBitZを前倒しする変更は含めず、試作コードは採用していない。
+The parallel version of Lookup overlaps with Attention and MLP's reverse order proof by 3.78 seconds, and the wait at the boundary with the next interval is 0.000 seconds. Verification from files and Top-8 matching were confirmed for all configurations. The SHA-256 of the serial version and parallel version proof files of 2 layers each matched. This comparison does not include changes that brought BitZ forward and does not include prototype code.
 
-#### 先頭8層でLookupとBitZを前倒しする実測
+#### Actual measurement of moving Lookup and BitZ forward in the first 8 layers
 
-Qwen3-0.6Bの実重み、入力Aの1,024トークン、先頭8層と最終RMSNorm、最後4位置のTop-8。M3 Pro、Rayon 11スレッド、BitZ Metal。各構成1回。基準は `876377112`。試作では、2層または4層の境界でLookupとBitZのグループを区切る。層間のSumcheck chainは連続させ、評価要求が揃った区間のLookup、行方向のSumcheck、BitZの評価証明を同じワーカースレッドから開始する。未開始の区間は最大1個までキューに置く。最終NormとTop-8の列は最後の区間に含めた。ワーカーは区間内のBitZ証明をまとめて返すため、現行とは書き出しの粒度が異なる。最初のコミットメントは全区間分をchainの前に確定した。
+Real weight of Qwen3-0.6B, 1,024 tokens of input A, first 8 layers and final RMSNorm, Top-8 in the last 4 positions. M3 Pro, Rayon 11 thread, BitZ Metal. Once for each configuration. The standard is `876377112`. In the prototype, Lookup and BitZ groups are separated by a 2 layers or 4 layers boundary. The Sumcheck chain between layers is continuous, and Lookup for the section where evaluation requests are complete, Sumcheck for row dimension, and evaluation proof for BitZ are started from the same worker thread. Place up to one unstarted section in the queue. The final Norm and Top-8 columns were included in the last section. The worker returns the BitZ proofs within the interval all at once, so the granularity of writing is different from the current method. The first commitment was finalized for all sections before the chain.
 
-| 構成 | 証明生成 | chain | chain終了時に完了したBitZ | chain終了からBitZ計算終了 | 平均CPU | ピーク物理メモリ | 証明容量 |
+| Configuration | proof generation | chain | BitZ completed when chain ends | BitZ calculation ends from chain end | Average CPU | Peak physical memory | proof capacity |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 現行 | 112.52秒 | 23.94秒 | 0/67グループ（0.0%） | 68.77秒 | 7.35コア分 | 2.62 GiB | 554.80 MiB |
-| 2層ごと | 104.83秒 | 42.19秒 | 23/68グループ（33.8%） | 43.73秒 | 7.92コア分 | 2.73 GiB | 562.18 MiB |
-| 4層ごと | 99.77秒 | 33.18秒 | 9/68グループ（13.2%） | 47.97秒 | 8.26コア分 | 2.63 GiB | 554.75 MiB |
+| Current | 112.52 seconds | 23.94 seconds | 0/67 group (0.0%) | 68.77 seconds | 7.35 cores | 2.62 GiB | 554.80 MiB |
+| 2 layers | 104.83 seconds | 42.19 seconds | 23/68 groups (33.8%) | 43.73 seconds | 7.92 cores | 2.73 GiB | 562.18 MiB |
+| 4 layers | 99.77 seconds | 33.18 seconds | 9/68 groups (13.2%) | 47.97 seconds | 8.26 cores | 2.63 GiB | 554.75 MiB |
 
-2層ごとでは、BitZとchainが27.59秒重なった。chain終了までに、次の区間をキューに入れるために待った時間は3.36秒。全区間を投入するまでの待ちは12.40秒。4層ごとでは、BitZとchainが12.84秒重なった。chain終了までに、次の区間をキューに入れるために待った時間は0.00秒。全区間を投入するまでの待ちは0.00秒。 CPU使用量は順伝播開始から最後のBitZ計算終了までの約50 ms間隔のサンプル。証明生成はファイルへの最終書き出しも含む。全構成でファイルからの検証に成功し、Top-8のIDとlogitが一致した。全28層は未計測。試作は比較用ビルドに限定した。
+For every 2 layers, BitZ and chain overlapped for 27.59 seconds. The time it took to queue the next section before the chain ended was 3.36 seconds. The waiting time to input the entire section is 12.40 seconds. For every 4 layers, BitZ and chain overlapped for 12.84 seconds. The time it took to queue the next section before the chain ended was 0.00 seconds. The waiting time to input all sections is 0.00 seconds. CPU usage is sampled at approximately 50 ms intervals from the start of forward pass to the end of the last BitZ calculation. Proof generation also includes final writing to a file. Verification from the file was successful for all configurations, and the Top-8 ID and logit matched. All 28 layers have not been measured. The prototype was limited to a comparative build.
 
-順伝播開始から最後のBitZ計算終了までのプロセスCPU時間は、現行809.6コア秒、2層版810.4コア秒、4層版805.4コア秒。4層版の証明生成は約11%短縮したが、計測範囲のCPU時間は約0.5%減だった。2層版では4層版よりchain終了までにBitZを14グループ多く完了したが、chainが9.01秒長く、証明生成も5.06秒長かった。グループの投入待ちだけで説明できるchainの差は約3.36秒で、残りはこの計測から分離していない。
+ The process CPU time from the start of forward pass to the end of the final BitZ calculation is currently 809.6 core seconds, 810.4 core seconds for the 2 layers version, and 805.4 core seconds for the 4 layers version. The proof generation of the 4 layers version was reduced by about 11%, but the CPU time in the measurement range was reduced by about 0.5%. The 2 layers version completed 14 more groups of BitZ by the end of the chain than the 4 layers version, but the chain was 9.01 seconds longer and the proof generation was also 5.06 seconds longer. The chain difference that can be explained only by waiting for group input is about 3.36 seconds, and the rest is not separated from this measurement.
 
-#### BitZのグループ単位の書き出しとchain中の並列度
+#### Exporting BitZ by group and degree of parallelism in chain
 
-Qwen3-0.6Bの実重み、入力Aの1,024トークン、最後4位置のTop-8。先頭8層と全28層をM3 Pro、Rayon 11スレッド、BitZ Metalで各構成1回計測。4層ごとにLookupとBitZを開始する前回の試作を使い、完成したBitZの証明を1グループずつファイルに書き出した。3スレッド制限の試行では、chainと重なる間に開始するBitZの再準備・行方向のSumcheck・評価証明を専用のRayonプールに入れた。chainとLookupは既存の共有プールを使った。平均CPUは順伝播開始からBitZ終了までを約50 ms間隔で集計した。
+Real weight of Qwen3-0.6B, 1,024 tokens of input A, Top-8 in last 4 positions. The first 8 layers and all 28 layers were measured once for each configuration using M3 Pro, Rayon 11 thread, and BitZ Metal. Using the previous prototype of starting Lookup and BitZ for each 4 layers, I exported the completed BitZ proof to a file one group at a time. In the trial with the 3-thread limit, BitZ re-preparation, row dimension Sumcheck, and evaluation proof, which start while the chain overlaps, were placed in a dedicated Rayon pool. Chain and Lookup used the existing shared pool. The average CPU was calculated at approximately 50 ms intervals from the start of forward pass to the end of BitZ.
 
-| 構成 | 証明生成 | chain | chain終了時に完了したBitZ | chain終了からBitZ終了 | 平均CPU | ピーク物理メモリ | 証明容量 | 検証 |
+| Configuration | proof generation | chain | BitZ completed at chain end | BitZ end from chain end | Average CPU | Peak physical memory | proof capacity | verification |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 8層・4層の区間単位で書き出し（前回） | 99.77秒 | 33.18秒 | 9/68グループ | 47.97秒 | 8.26コア分 | 2.63 GiB | 554.75 MiB | 7.98秒 |
-| 8層・グループ単位で書き出し | 100.43秒 | 31.12秒 | 7/68グループ | 50.06秒 | 8.19コア分 | 2.66 GiB | 554.75 MiB | 7.75秒 |
-| 8層・グループ単位で書き出し・chain中はBitZを3スレッドに制限 | 102.42秒 | 29.95秒 | 4/68グループ | 53.41秒 | 7.99コア分 | 2.59 GiB | 554.75 MiB | 7.95秒 |
-| 28層・グループ単位で書き出し | 370.27秒 | 207.24秒 | 144/238グループ | 82.40秒 | 7.92コア分 | 4.16 GiB | 1,970.14 MiB | 27.66秒 |
+| Export in sections of 8 layers and 4 layers (previous) | 99.77 seconds | 33.18 seconds | 9/68 group | 47.97 seconds | 8.26 cores | 2.63 GiB | 554.75 MiB | 7.98 seconds |
+| 8 layers, Export in groups | 100.43 seconds | 31.12 seconds | 7/68 groups | 50.06 seconds | 8.19 cores | 2.66 GiB | 554.75 MiB | 7.75 seconds |
+| 8 layers - Export in groups - Limit BitZ to 3 threads during chain | 102.42 seconds | 29.95 seconds | 4/68 groups | 53.41 seconds | 7.99 cores | 2.59 GiB | 554.75 MiB | 7.95 seconds |
+| 28 layers, Export in groups | 370.27 seconds | 207.24 seconds | 144/238 groups | 82.40 seconds | 7.92 cores | 4.16 GiB | 1,970.14 MiB | 27.66 seconds |
 
-8層ではグループ単位の書き出しに合計0.20秒を使った。4層の区間単位で書き出した試行との差は+0.66秒。3スレッドに制限するとchainは1.17秒短くなったが、chain終了後から最後のBitZが終わるまでが3.35秒伸び、全体で1.99秒長くなった。8層のグループ単位の2試行はTop-8と証明ファイルのSHA-256が一致した。証明ファイルのSHA-256は `7c443bba966d6b5a7d1f8ec10ccb7b5a1380446e332a10a5b2703d7a401d8e08`。
+For layer 8, a total of 0.20 seconds was used to export each group. The difference from the trial written in sections of 4 layers is +0.66 seconds. When limiting to 3 threads, the chain was shortened by 1.17 seconds, but the time from the end of the chain to the end of the last BitZ increased by 3.35 seconds, making the whole chain longer by 1.99 seconds. In the two trials for each group of 8 layers, Top-8 and SHA-256 of the proof file matched. The SHA-256 of the proof file is `7c443bba966d6b5a7d1f8ec10ccb7b5a1380446e332a10a5b2703d7a401d8e08`.
 
-全28層では、前回の全層実測 `cb14913b7` は490.49秒だった。同日の全層比較は行っていない。今回の試行でBitZの計算はchainと155.71秒重なり、グループ単位の書き出しは合計2.76秒だった。次の区間をキューに入れる待ちは合計85.24秒で、そのうちchainの終了前は64.18秒だった。ファイルからの検証に成功した。過去の全28層の計測とTop-8のIDおよびlogitの出力が一致した。今回の `TOP ` 行の末尾改行を除いたSHA-256は `50eede4e1e916fe95b043dd0aa44cdba2e696a31e886e00b5ec68057323feff8`。試作は計測用ビルドで実行した。全層では順伝播53.45秒、初回コミット15.97秒、Lookupの合計48.81秒、書き出し込みのBitZ区間の合計227.05秒。Lookup、BitZ、chainは重なるため各区間は単純に足せない。CPU使用量が2コア分未満だったのは順伝播開始からBitZ終了までの359.17秒のうち24.39秒。区間の投入待ちの間もBitZが動くため、待ち時間の削減がそのまま生成時間の短縮にはならない。
+For all 28 layers, the previous all-layer measurement `cb14913b7` was 490.49 seconds. All layers were not compared on the same day. In this trial, BitZ's calculation overlapped with chain by 155.71 seconds, and the total time for writing out each group was 2.76 seconds. A total of 85.24 seconds were spent waiting to queue the next section, of which 64.18 seconds were spent before the chain ended. Verification from the file was successful. The past measurements of all 28 layers and the Top-8 ID and logit output matched. This time, the SHA-256 excluding the trailing newline of the `TOP ` line is `50eede4e1e916fe95b043dd0aa44cdba2e696a31e886e00b5ec68057323feff8`. The prototype was run using the measurement build. For all layers, the forward pass took 53.45 seconds, the first commit took 15.97 seconds, the total Lookup took 48.81 seconds, and the BitZ section of the write took 227.05 seconds. Lookup, BitZ, and chain overlap, so each interval cannot be simply added. CPU usage was less than 2 cores for 24.39 seconds out of 359.17 seconds from the start of forward pass to the end of BitZ. Since BitZ operates even while waiting for section input, reducing waiting time does not directly reduce generation time.
 
-#### BitZの評価証明を2グループ並行で処理
+#### BitZ evaluation proof is processed in parallel by two groups
 
-1,024トークン・先頭8層・最後4位置のTop-8を、4層ごとに区切らない112.52秒版と同じ構成で再計測した。M3 Pro、Rayon 11スレッド、BitZ Metal。Qwen3-0.6Bの実重みと入力Aを使い、同じバイナリで評価証明のワーカー数だけを変えて各構成1回。行方向のSumcheckまでの準備は既存の順序で処理し、完成した評価証明も元のグループ順で書き出した。
+1,024 tokens, first 8 layers, and last 4 positions of Top-8 were remeasured using the same configuration as the 112.52 second version without dividing into 4 layers. M3 Pro, Rayon 11 thread, BitZ Metal. Using the real model weightss of Qwen3-0.6B and input A, use the same binary and change only the number of workers for evaluation proof, once for each configuration. The preparation up to the row dimension Sumcheck was processed in the existing order, and the completed evaluation proof was also written out in the original group order.
 
-| ワーカー数 | 証明生成 | BitZ全体 | BitZ中の平均CPU | BitZ終了前10秒のうち2コア分未満 | ピーク物理メモリ | 検証 |
+| Number of workers | proof generation | Overall BitZ | Average CPU during BitZ | Less than 2 cores in 10 seconds before BitZ ends | Peak physical memory | Verification |
 |---:|---:|---:|---:|---:|---:|---:|
-| 1 | 108.70秒 | 54.97秒 | 8.02コア分 | 5.58秒 | 2.63 GiB | 7.84秒 |
-| 2 | 101.77秒 | 49.44秒 | 8.75コア分 | 5.21秒 | 2.64 GiB | 7.78秒 |
+| 1 | 108.70 seconds | 54.97 seconds | 8.02 core minutes | 5.58 seconds | 2.63 GiB | 7.84 seconds |
+| 2 | 101.77 seconds | 49.44 seconds | 8.75 core minutes | 5.21 seconds | 2.64 GiB | 7.78 seconds |
 
-全体で6.93秒（6.4%）、BitZ区間で5.53秒短縮した。2つの評価証明は40.69秒重なった。末尾の低稼働時間のうち、評価証明が1つも動かず次のグループを準備していたのは、1ワーカーで5.55秒、2ワーカーで5.19秒。準備はBitZの再コミットと行方向のSumcheckおよびその後の評価用データ作成を合わせた区間で、この計測では内訳を分離していない。4層版の先頭8層の99.77秒および全28層の370.27秒とは別の試作で、2ワーカー版の全28層は未計測。
+The overall speed was reduced by 6.93 seconds (6.4%), and the BitZ section was reduced by 5.53 seconds. The two evaluation proofs overlapped by 40.69 seconds. Among the low operating times at the end, the time when no evaluation proof worked and the next group was being prepared was 5.55 seconds for 1 worker and 5.19 seconds for 2 workers. The preparation is an interval that combines BitZ recommitment, row dimension Sumcheck, and subsequent evaluation data creation, and the details are not separated in this measurement. This is a different prototype from the 99.77 seconds for the first 8 layers of the 4-layer version and 370.27 seconds for all 28 layers, and all 28 layers of the 2-worker version have not been measured.
 
-両構成のファイル検証は成功し、Top-8と証明ファイルのSHA-256は一致した。証明は581,750,267バイト、SHA-256は `8a340ef9373267fedf16795dd579e2e8d8b435b70587655f4b244d21e1758a19`。
+File verification of both configurations was successful, and the SHA-256 of the Top-8 and proof files matched. proof is 581,750,267 bytes, SHA-256 is `8a340ef9373267fedf16795dd579e2e8d8b435b70587655f4b244d21e1758a19`.
 
-全28層で370.27秒だった試作は `codex/bitz-four-layer-pipeline` の `b5e5e6af1` に計測用テストとともに保存した。 `bitz_stream_probe` を使い、`ATLAS_WINDOW=4` で `ATLAS_BITZ_OVERLAP_THREADS` を設定しない。今回の比較は `codex/bitz-parallel-openings` の `bitz_parallel_groups_probe` で `ATLAS_BITZ_OPEN_WORKERS=1` または `2` を指定する。両テストとも `safetensors-weights,bitz-metal` を有効にし、`ATLAS_TOKENS=1024`、`ATLAS_BITZ_METAL=1`、`RAYON_NUM_THREADS=11` を指定する。 `ATLAS_MODEL` は重みと設定を置いたディレクトリ、`ATLAS_TOKEN_FILE` は空白区切りのトークンIDファイル。先頭8層用はQwen3-0.6Bの重みを共有し、設定の `num_hidden_layers` を8にする。
+The prototype, which took 370.27 seconds for a total of 28 layers, was saved in `b5e5e6af1` of `codex/bitz-four-layer-pipeline` along with the measurement test. Use `bitz_stream_probe` and do not set `ATLAS_BITZ_OVERLAP_THREADS` in `ATLAS_WINDOW=4`. For this comparison, specify `ATLAS_BITZ_OPEN_WORKERS=1` or `2` with `bitz_parallel_groups_probe` of `codex/bitz-parallel-openings`. For both tests, enable `safetensors-weights,bitz-metal` and specify `ATLAS_TOKENS=1024`, `ATLAS_BITZ_METAL=1`, and `RAYON_NUM_THREADS=11`. `ATLAS_MODEL` is the directory containing the weights and settings, and `ATLAS_TOKEN_FILE` is the space-separated token ID file. For the first 8 layers, share the weight of Qwen3-0.6B and set the setting `num_hidden_layers` to 8.
 
-#### 4層版の通常経路への採用とLookupの先行実行
+#### Adopting the four-layer configuration and starting Lookup early
 
-Qwen3-0.6Bの実重み、入力Aの1,024トークン、最後4位置のTop-8、M3 Pro、Rayon 11スレッド。次の区間のLookupを準備するスレッドと、実行中の区間のBitZを進めるスレッドを分けて計測した。BitZが動く間に先行できるLookupは1区間。比較は各構成1回。保存していた全28層の370.27秒は前の計測を参照した。
+Qwen3-0.6B real model weights, 1,024 tokens in input A, Top-8 in last 4 positions, M3 Pro, Rayon 11 threads. We measured separately the thread that prepares Lookup for the next section and the thread that advances BitZ of the currently executed section. There is only one Lookup section that can lead while BitZ is moving. Each configuration was compared once. The previous measurement was used for the 370.27 seconds of all 28 layers that had been saved.
 
-| 構成 | 証明生成 | ファイルからの検証 | ピーク物理メモリ | 証明サイズ |
+| Configuration | proof generation | Verification from file | Peak physical memory | proof size |
 |---|---:|---:|---:|---:|
-| 先頭8層・保存していた4層版の再計測・Metalあり | 112.41秒 | 7.95秒 | 2.94 GiB | 581,693,468バイト |
-| 先頭8層・採用した4層版・Metalあり | 116.99秒 | 8.11秒 | 2.76 GiB | 581,693,468バイト |
-| 先頭8層・Lookup先行・Metalあり | 103.11秒 | 7.78秒 | 2.63 GiB | 581,693,468バイト |
-| 先頭8層・Lookup先行・Metalなし | 107.71秒 | 7.81秒 | 2.62 GiB | 581,693,468バイト |
-| 全28層・保存していた4層版・Metalあり | 370.27秒 | 27.66秒 | 4.16 GiB | 2,065,843,673バイト |
-| 全28層・Lookup先行・Metalあり | 382.23秒 | 28.12秒 | 4.37 GiB | 2,065,843,673バイト |
+| First 8 layers, re-measurement of saved 4 layers version, with Metal | 112.41 seconds | 7.95 seconds | 2.94 GiB | 581,693,468 bytes |
+| First 8 layers / adopted 4 layers version / with Metal | 116.99 seconds | 8.11 seconds | 2.76 GiB | 581,693,468 bytes |
+| First 8 layers, Lookup precedence, with Metal | 103.11 seconds | 7.78 seconds | 2.63 GiB | 581,693,468 bytes |
+| First 8 layers, Lookup precedence, no Metal | 107.71 seconds | 7.81 seconds | 2.62 GiB | 581,693,468 bytes |
+| Total 28 layers / Saved 4 layers version / Metal included | 370.27 seconds | 27.66 seconds | 4.16 GiB | 2,065,843,673 bytes |
+| Total 28 layers, Lookup precedence, Metal included | 382.23 seconds | 28.12 seconds | 4.37 GiB | 2,065,843,673 bytes |
 
-全28層のLookup先行版では、LookupとBitZの時間が56.24秒重なり、順伝播開始からchainが終わるまでが276.76秒から259.15秒になった。chain終了前の区間投入待ちも64.18秒から35.06秒に減った。一方、Lookup区間の合計は48.81秒から63.34秒、BitZ区間の合計は227.05秒から284.66秒に延びた。証明生成全体では+11.97秒。BitZ終了までのプロセスの平均CPU使用量は7.92から7.43コア分。Lookup先行のコードと計測用テストは `codex/bitz-staged-lookup`（`fa156cf36`）に保存した。
+In the Lookup advance version with all 28 layers, the time of Lookup and BitZ overlapped by 56.24 seconds, and the time from the start of the forward pass to the end of the chain went from 276.76 seconds to 259.15 seconds. The waiting time for section entry before the end of the chain was reduced from 64.18 seconds to 35.06 seconds. On the other hand, the total Lookup section increased from 48.81 seconds to 63.34 seconds, and the total BitZ section increased from 227.05 seconds to 284.66 seconds. Overall proof generation is +11.97 seconds. The average CPU usage of the process until BitZ ends is 7.92 to 7.43 cores. The pre-Lookup code and measurement tests were saved in `codex/bitz-staged-lookup` (`fa156cf36`).
 
-採用した4層版は、ある区間のLookupに続いて同じ区間のBitZを行い、その間に逆順のchainを進める。BitZの証明はグループごとに書き出す。ファイル形式は `ATLASBW1`。比較した先頭8層の証明ファイルは、保存していた版、Lookup先行のMetalあり・なし、採用コードのすべてでSHA-256とTop-8が一致した。全28層でも両構成でファイルからの検証に成功し、Top-8のIDとlogitが一致した。
+The adopted 4-layer version performs Lookup for a certain section, then BitZ for the same section, and advances the reverse order chain in the meantime. BitZ's proof is written out for each group. The file format is `ATLASBW1`. For the first 8 layers of proof files compared, SHA-256 and Top-8 matched in the saved version, with or without Metal preceding Lookup, and in the adopted code. Verification from the file was successful in both configurations for a total of 28 layers, and the Top-8 ID and logit matched.
 
-Metalの有無はLookup先行の先頭8層で同じバイナリと入力を使って比較した。Metalありで4.60秒短縮した。Metalが処理するのはBitZのGKRの葉の集計で、モデル側のLookupおよびSumcheckはCPU。保存版の先頭8層は以前100.43秒だったが、今回の再計測は112.41秒。今回の採用コードは116.99秒で、直後の保存版より4.58秒長かった。各1回の比較で、差の原因は特定していない。全28層のMetalなしと採用コードの全層は未計測。
+The presence or absence of Metal was compared using the same binary and input in the first 8 layers of Lookup. With Metal, the time was reduced by 4.60 seconds. Metal processes the aggregation of BitZ's GKR leaves, and the Lookup and Sumcheck on the model side are performed by the CPU. The first 8 layers of the saved version were previously 100.43 seconds, but this time the remeasurement was 112.41 seconds. The adopted code this time was 116.99 seconds, which was 4.58 seconds longer than the saved version immediately after. Each comparison was made once, and the cause of the difference was not determined. All 28 layers without Metal and all layers of the adopted code are not measured.
 
-#### Spotlightの索引作成を停止した後の再計測
+#### Re-measurement after stopping Spotlight indexing
 
-再起動後にデータボリュームのSpotlight索引作成を停止した。同じM3 ProとRayon 11スレッドで、直前の比較に使ったバイナリを再実行した。通常経路は `ac2185081`、保存版は `b5e5e6af1`、Lookup先行版は `fa156cf36` 相当。Qwen3-0.6Bの重みは前回と同じ `c1899de289a04d12100db370d81485cdf75e47ca`。入力Aを復元し、空白区切りの入力トークンIDのSHA-256が `13588a54268bb503143af05e80c7d8feb2c7a8abb5d93a37ccc1c176a524e67a` と一致した。1,024トークン・最後4位置のTop-8込み。表の順に各構成を1回。Atlas以外のCPU負荷は、順伝播開始から最後のBitZ終了までのMac全体の稼働率とAtlasのプロセスCPU時間の差から求めた概算。
+Stopped Spotlight indexing of data volumes after reboot. I reran the binaries used in the previous comparison on the same M3 Pro and Rayon 11 thread. The normal route is equivalent to `ac2185081`, the saved version is equivalent to `b5e5e6af1`, and the Lookup advance version is equivalent to `fa156cf36`. The weight of Qwen3-0.6B is the same as last time `c1899de289a04d12100db370d81485cdf75e47ca`. Restored input A and found that the SHA-256 of the space-separated input token ID matched `13588a54268bb503143af05e80c7d8feb2c7a8abb5d93a37ccc1c176a524e67a`. 1,024 tokens, including the last 4 positions of Top-8. Each configuration once in the order listed in the table. The CPU load other than Atlas is estimated from the difference between the Mac's overall utilization from the start of forward pass to the end of the final BitZ and the Atlas process CPU time.
 
-| 構成 | 証明生成 | ファイルからの検証 | ピーク物理メモリ | Atlas以外の平均CPU |
+| Configuration | proof generation | Verification from file | Peak physical memory | Average non-Atlas CPU |
 |---|---:|---:|---:|---:|
-| 8層・保存していた4層版・Metalあり | 102.19秒 | 7.70秒 | 2.63 GiB | 0.54コア分 |
-| 8層・通常経路・Metalあり | 102.42秒 | 7.78秒 | 2.59 GiB | 1.01コア分 |
-| 8層・Lookup先行・Metalあり | 102.53秒 | 8.14秒 | 2.68 GiB | 1.09コア分 |
-| 8層・Lookup先行・Metalなし | 106.21秒 | 7.65秒 | 2.75 GiB | 1.06コア分 |
-| 28層・通常経路・Metalあり | 366.14秒 | 27.61秒 | 4.22 GiB | 0.88コア分 |
-| 28層・Lookup先行・Metalあり | 348.30秒 | 26.70秒 | 4.43 GiB | 0.56コア分 |
+| 8 layers / saved 4 layers version / with Metal | 102.19 seconds | 7.70 seconds | 2.63 GiB | 0.54 core minutes |
+| 8 layers, Normal route, With Metal | 102.42 seconds | 7.78 seconds | 2.59 GiB | 1.01 cores |
+| 8 layers, Lookup precedence, Metal included | 102.53 seconds | 8.14 seconds | 2.68 GiB | 1.09 core minutes |
+| 8 layers, Lookup precedence, No Metal | 106.21 seconds | 7.65 seconds | 2.75 GiB | 1.06 core minutes |
+| 28 layers, Normal route, With Metal | 366.14 seconds | 27.61 seconds | 4.22 GiB | 0.88 core minutes |
+| 28 layers, Lookup precedence, Metal included | 348.30 seconds | 26.70 seconds | 4.43 GiB | 0.56 core minutes |
 
-以前の8層の再計測では、採用コードと保存版の両方でAtlas以外が平均約3コア分を使用していた。再計測で保存版と採用コードの生成時間の差は+0.23秒。Lookup先行版のMetal有無の差はMetalありで3.68秒（3.5%）短縮。8層は過去のファイルも含めて証明のSHA-256とTop-8が一致した。
+In the previous re-measurement of 8 layers, both the adopted code and the saved version used an average of about 3 cores other than Atlas. After re-measuring, the difference in generation time between the saved version and the adopted code was +0.23 seconds. The difference between the previous version of Lookup with and without Metal is 3.68 seconds (3.5%) shorter with Metal. For layer 8, SHA-256 and Top-8 of the proof matched, including past files.
 
-全28層では、Lookup先行版の生成時間と通常経路の差は-17.84秒。順伝播開始からchain終了までは275.74秒と238.67秒、chain終了から最後のBitZ終了までは82.49秒と100.51秒。LookupとBitZの重複は0.00秒と48.98秒。BitZ区間の合計は229.57秒と259.29秒。両方の証明は2,065,843,673バイトで、SHA-256 `4f64205a20ce83ded0425844df291d01f9123ac9b15ab1d053193644ee99a060` とTop-8が一致した。全層のMetalなしは計測していない。
+For a total of 28 layers, the difference between the generation time of the Lookup advance version and the normal route is -17.84 seconds. forward pass From the start to the end of the chain is 275.74 seconds and 238.67 seconds, and from the end of the chain to the end of the last BitZ is 82.49 seconds and 100.51 seconds. The overlap between Lookup and BitZ is 0.00 seconds and 48.98 seconds. The total of BitZ interval is 229.57 seconds and 259.29 seconds. Both proofs are 2,065,843,673 bytes, and SHA-256 `4f64205a20ce83ded0425844df291d01f9123ac9b15ab1d053193644ee99a060` and Top-8 match. All layers without Metal were not measured.
 
-#### TraceでAttentionヘッドと整数射影をまとめる
+#### Batching Attention heads and integer projections during tracing
 
-Attentionは最大2ヘッド分のQKスコア、SoftmaxとP×Vを並行に計算する。証明用の値は従来のヘッド順で記録する。1ヘッド分のスコアとSoftmaxの主な配列が32 MiBを超える場合は1ヘッドずつ計算する。QKスコアと余りは直接それぞれの配列に書く。線形射影では2トークンで同じ重みを使って積和を計算する。両方の積和が符号付き64ビットに収まると分かる場合に使い、端数や広い積和は従来の内積で処理する。
+Attention calculates QK score, Softmax and P×V for up to 2 heads in parallel. The values for proof are recorded in the conventional head order. If the score for one head and the main Softmax array exceeds 32 MiB, calculate for each head. Write the QK score and remainder directly to their respective arrays. Linear projection calculates the sum of products using the same weights for the two tokens. Use this when you know that both sums of products fit into signed 64 bits, and handle fractional or wide sums of products using the traditional dot product.
 
-Qwen3-0.6B、全28層、入力Aの1,024トークン、M3 Pro、Rayon 11スレッド、データボリュームのSpotlight索引作成なし。Traceだけの比較は各構成1回、順伝播と証明用の値の記録が終わった時点で止めた。変更前は `c3c096d6d` の通常経路と同じコードを使った。
+Qwen3-0.6B, 28 layers total, 1,024 tokens on input A, M3 Pro, Rayon 11 threads, no Spotlight indexing of data volumes. I compared only Trace once for each configuration, and stopped when I finished recording the values for forward pass and proof. Before the change, I used the same code as the normal route of `c3c096d6d`.
 
-| 構成 | Trace | Atlasの平均CPU | 2コア分未満 | Atlas以外の平均CPU |
+| Configuration | Trace | Average CPU for Atlas | Less than 2 cores | Average CPU for non-Atlas |
 |---|---:|---:|---:|---:|
-| 変更前 | 48.78秒 | 5.91コア分 | 8.63秒 | 0.71コア分 |
-| 変更後 | 38.06秒 | 7.10コア分 | 5.18秒 | 0.52コア分 |
+| Before change | 48.78 seconds | 5.91 core minutes | 8.63 seconds | 0.71 core minutes |
+| After change | 38.06 seconds | 7.10 cores | 5.18 seconds | 0.52 cores |
 
-Traceは10.73秒（22.0%）短縮した。この計測ではヘッド並行化と射影の変更の効果を分離していない。
+Trace was reduced by 10.73 seconds (22.0%). This measurement does not separate the effects of head parallelization and projection changes.
 
-最後4位置のTop-8込みの証明全体は、7区間の通常経路、BitZ Metalあり。変更前は前の再計測を参照した。
+The entire proof including Top-8 in the last 4 positions is the normal route of 7 sections, with BitZ Metal. Before the change, the previous remeasurement was referred to.
 
-| 構成 | 証明生成 | うちTrace | ファイルからの検証 | ピーク物理メモリ |
+| Configuration | proof generation | Trace | Verification from file | Peak physical memory |
 |---|---:|---:|---:|---:|
-| 変更前の再計測 | 366.14秒 | 50.25秒 | 27.61秒 | 4.22 GiB |
-| 変更後 | 347.67秒 | 39.11秒 | 27.50秒 | 4.35 GiB |
+| Remeasurement before change | 366.14 seconds | 50.25 seconds | 27.61 seconds | 4.22 GiB |
+| After change | 347.67 seconds | 39.11 seconds | 27.50 seconds | 4.35 GiB |
 
-ファイルからの検証に成功した。Top-8および証明ファイルのSHA-256 `4f64205a20ce83ded0425844df291d01f9123ac9b15ab1d053193644ee99a060` は変更前と一致した。次のLookupを先行させる試作と、この変更を組み合わせた全層の時間は未計測。
+Verification from the file was successful. SHA-256 `4f64205a20ce83ded0425844df291d01f9123ac9b15ab1d053193644ee99a060` of Top-8 and proof file matched before change. The time for the entire layer that combines the prototype that precedes the next Lookup and this change has not been measured.
 
-#### Trace高速化とLookupの先行実行を組み合わせた計測
+#### Measurement that combines Trace acceleration and Lookup pre-execution
 
-Traceを高速化した `997fd0e31` に、前の4層分のBitZを実行中に次の4層分のLookupを1区間だけ先行させる処理を追加し、通常経路にした。Qwen3-0.6B、全28層、入力Aの1,024トークン、最後4位置のTop-8、M3 Pro、Rayon 11スレッド、BitZ Metalあり。各構成1回。比較元はTrace高速化時の全層実測。
+To `997fd0e31`, which sped up Trace, we added a process that precedes Lookup for the next 4 layers by one section while BitZ for the previous 4 layers is being executed, making it a normal route. Qwen3-0.6B, total 28 layers, 1,024 tokens of input A, Top-8 in the last 4 positions, M3 Pro, Rayon 11 thread, BitZ Metal included. Once for each configuration. The comparison source is actual measurement of all layers when Trace is accelerated.
 
-| 構成 | 証明生成 | ファイルからの検証 | ピーク物理メモリ | Atlas以外の平均CPU |
+| Configuration | proof generation | Verification from file | Peak physical memory | Average non-Atlas CPU |
 |---|---:|---:|---:|---:|
-| Trace高速化のみ | 347.67秒 | 27.50秒 | 4.35 GiB | 0.60コア分 |
-| Trace高速化とLookup先行 | 338.51秒 | 26.94秒 | 4.45 GiB | 0.43コア分 |
+| Trace acceleration only | 347.67 seconds | 27.50 seconds | 4.35 GiB | 0.60 core minutes |
+| Trace acceleration and Lookup advance | 338.51 seconds | 26.94 seconds | 4.45 GiB | 0.43 core minutes |
 
-LookupとBitZの重なりは53.01秒。証明ファイルのSHA-256とTop-8は、Trace高速化のみの版および以前のLookup先行版と一致した。
+The overlap between Lookup and BitZ is 53.01 seconds. The SHA-256 and Top-8 of the proof file matched the Trace acceleration only version and the previous Lookup predecessor.
 
-Traceの39.45秒に、層の出力と証明用データを一時ファイルへシリアライズして書き出す区間が27回、合計6.17秒あった。最後の層はメモリに置く。書き出し中のAtlasの平均CPUは1.15コア分、それ以外は7.89コア分。Traceで2コア分未満だった5.90秒のうち5.64秒が書き出し中だった。シリアライズとファイル書き込みは同じ区間に含むため、SSDへの書き込み待ち時間は分離していない。
+During the 39.45 seconds of Trace, there were 27 sections where the layer output and proof data were serialized and written to the temporary file, for a total of 6.17 seconds. The last layer is placed in memory. The average CPU of Atlas during export is 1.15 cores, and 7.89 cores at other times. Out of 5.90 seconds that was less than 2 cores in Trace, 5.64 seconds were being written. Since serialization and file writing are included in the same interval, the writing wait time to the SSD is not separated.
 
-#### 証明生成全体の直列処理と待ち時間
+####  Serial processing and latency throughout proof generation
 
-`19f52427c` に計測だけを加え、Qwen3-0.6B全28層、入力Aの1,024トークン、最後4位置のTop-8、Rayon 11スレッド、BitZ Metalありで1回実行した。途中でスタックも採取したため、今回の351.56秒は速度比較の基準にしない。生成した証明とTop-8は前回と一致し、検証に成功した。計測用の変更は本体に残していない。
+Added only measurement to `19f52427c`, and executed once with Qwen3-0.6B, 28 layers in total, 1,024 tokens of input A, Top-8 in the last 4 positions, Rayon 11 threads, and BitZ Metal. Since the stack was also sampled along the way, this time of 351.56 seconds will not be used as the standard for speed comparison. The generated proof and Top-8 matched the previous one, and the verification was successful. No changes for measurement are left in the main implementation.
 
-| 工程 | 実時間または区間の合計 | 内訳 |
+| Process | Total actual time or interval | Breakdown |
 |---|---:|---|
-| 層データの書き出し | 6.34秒 | 27層、ファイル上で平均273.02 MiB、最大288.13 MiB、合計7.20 GiB |
-| 証明に使う値を別の一時ファイルに追記 | 2.93秒 | 49,938回、合計6.03 GiB。圧縮計算を除く |
-| 最初のコミット | 15.79秒 | 4層ごとに2.17〜2.32秒 |
-| 後半の再コミット | 31.05秒 | 238グループ。評価証明と並行する区間を含む |
-| 後半の評価要求の取りまとめ | 27.68秒 | 各グループの評価要求の記録、PoW、係数の準備を含む |
-| 各BitZ評価証明の書き出し | 2.17秒 | 238グループ |
-| 最終メタデータの書き出しとファイル確定 | 10.03秒 | 最後のBitZ評価証明の後 |
-| 逆順証明で先読みの完了を待った時間 | 0.0014秒 | 27回のjoinの合計 |
-| Top-8の選択と証明用の記録 | 0.065秒 | 1,024トークン中、最後の4位置 |
+| layer data export | 6.34 seconds | 27 layers, average 273.02 MiB on file, maximum 288.13 MiB, total 7.20 GiB |
+| Add the value used for proof to another temporary file | 2.93 seconds | 49,938 times, total 6.03 GiB. Excludes compression calculations |
+| First commit | 15.79 seconds | 2.17-2.32 seconds every 4 layers |
+| Late recommitment | 31.05 seconds | 238 groups. Contains an interval parallel to evaluation proof |
+| Summary of evaluation requests in the second half | 27.68 seconds | Includes records of evaluation requests for each group, PoW, and preparation of coefficients |
+| Exporting each BitZ evaluation proof | 2.17 seconds | 238 groups |
+| Final metadata export and file confirmation | 10.03 seconds | After the final BitZ evaluation proof |
+| Time spent waiting for lookahead completion in reverse order proof | 0.0014 seconds | Total of 27 joins |
+| Top-8 selection and proof recording | 0.065 seconds | Last 4 positions out of 1,024 tokens |
 
-Traceと最初のコミットは直列。4層ごとのコミットのうち、5〜24層に対応する5区間は残りの順伝播中に入力が揃い、元の計測では合計11.44秒を占めた。最初の4層の区間には最終NormとTop-8の列が入る。現行は全列を同じ一時ファイルに書いて閉じた後で読み取り用にマップするため、コミットを前倒しする場合は書き終えた範囲を安全に読む構成が必要。依存関係から求めた前倒し候補で、短縮時間の実測ではない。
+Trace and first commit are serial. Among the commits for each 4 layers, inputs were completed in 5 sections corresponding to layers 5 to 24 during the remaining forward pass, which took a total of 11.44 seconds in the original measurement. The first 4 layers sections contain the final Norm and Top-8 columns. Currently, all columns are written to the same temporary file, closed, and then mapped for reading, so if you want to move forward the commit, you need a configuration to safely read the finished range. This is a candidate for moving forward based on dependencies, and is not an actual measurement of time savings.
 
-2コア分未満の長い谷は、BitZの66、100、167グループが終了した直後に出た。谷の長さはそれぞれ2.32、2.16、1.75秒。いずれも次のグループの評価要求の取りまとめに重なった。167グループの直後を含む5秒間のスタック採取では、この処理のサンプル1,604個中1,603個がJoltのPoWにあり、ほぼすべてがnonce探索だった。この間は再コミットと行方向のSumcheckは動いていない。該当するPoWの難度や証明条件を変えずに候補探索を並列化できる余地がある。他の谷にも同程度のPoWがあるかは、個別には計時していない。
+The long trough, less than two cores long, came just after BitZ's 66, 100, and 167 groups ended. The lengths of the valleys are 2.32, 2.16, and 1.75 seconds, respectively. Both meetings overlapped with the compilation of the next group's evaluation request. In a 5-second stack sample that included just after the 167 group, 1,603 out of 1,604 samples of this process were in Jolt's PoW, and almost all were nonce searches. During this time, recommitment and row dimension Sumcheck are not working. There is room to parallelize candidate search without changing the difficulty level or proof conditions of the applicable PoW. We have not individually timed whether there is a similar level of PoW in other valleys.
 
-最終メタデータは `serialize_into` で出力先に直接書く。10.03秒はシリアライズと書き込みを合わせた時間。ファイル出力をバッファに通すことで小さい書き込みをまとめられるかが候補。SSDへの書き込み待ちとシリアライズの費用は分離していない。
+Write the final metadata directly to the output destination using `serialize_into`. 10.03 seconds is the combined time for serialization and writing. A candidate is whether small writes can be grouped together by passing the file output through a buffer. The costs of waiting for writing to the SSD and serialization costs are not separated.
 
-#### PoWの並列探索と証明ファイルのバッファ書き込み
+#### PoW parallel exploration and proof file buffer writing
 
-Qwen3-0.6Bの全28層、1,024トークン、最後4位置のTop-8、Rayon 11スレッド、BitZ Metalありで比較した。比較元は `19f52427c` の通常計測。各構成1回。生成した証明2,065,843,673バイトのSHA-256とTop-8の出力は前後で一致し、ファイルからの検証にも成功した。
+Comparison of Qwen3-0.6B with 28 layers, 1,024 tokens, Top-8 in the last 4 positions, Rayon 11 threads, and BitZ Metal. The comparison source is the normal measurement of `19f52427c`. Once for each configuration. The generated proof 2,065,843,673 bytes of SHA-256 and Top-8 output matched before and after, and verification from the file was also successful.
 
-| 指標 | 変更前 | 変更後 |
+| Indicators | Before change | After change |
 |---|---:|---:|
-| 証明生成 | 338.51秒 | 336.70秒 |
-| 検証 | 26.94秒 | 26.98秒 |
-| プロセスのピーク物理メモリ | 4.45 GiB | 4.50 GiB |
-| BitZ中にCPU使用量が2コア分を下回った時間 | 9.58秒 | 1.58秒 |
-| BitZ中の最長の連続低稼働 | 2.34秒 | 0.27秒 |
-| 証明ファイルのメタデータ出力と確定 | 10.03秒（直列処理の調査時） | 0.021秒 |
+| proof generation | 338.51 seconds | 336.70 seconds |
+| Verification | 26.94 seconds | 26.98 seconds |
+| Process Peak Physical Memory | 4.45 GiB | 4.50 GiB |
+| Time when CPU usage was less than 2 cores during BitZ | 9.58 seconds | 1.58 seconds |
+| Longest continuous low operation during BitZ | 2.34 seconds | 0.27 seconds |
+| Proof file metadata output and confirmation | 10.03 seconds (when investigating serial processing) | 0.021 seconds |
 
-PoWは評価を混ぜるときの探索に適用する。15ビット以上かつ複数のRayonスレッドを使える場合に候補を並列に調べ、従来と同じ順序で最初に通るnonceを使う。ラウンドの配置、難度、候補の範囲および検証処理は同じ。66、100、167番目のグループが終わってから次のグループが終わるまでの間隔は、順に3.09→1.27秒、3.41→1.40秒、2.59→1.23秒だった。プロセスのCPUは約50ミリ秒ごとに採取した。順伝播と初回コミットは通常版の54.65秒に対して58.39秒だったため、全体の1.81秒差だけから安定した高速化率は求められない。
+PoW is applied to search when mixing evaluation. If 15 bits or more and multiple Rayon threads can be used, examine candidates in parallel and use the first nonce that passes in the same order as before. The round placement, difficulty level, candidate range, and verification process are the same. The intervals from the end of the 66th, 100th, and 167th groups to the end of the next group were 3.09 → 1.27 seconds, 3.41 → 1.40 seconds, and 2.59 → 1.23 seconds. Process CPU was sampled approximately every 50 milliseconds. The forward pass and first commit took 58.39 seconds compared to 54.65 seconds in the regular version, so a stable speedup rate cannot be determined from the overall difference of 1.81 seconds.
 
-早期コミットは別の試作で計測した。書き終わった4層分のコミットを1件ずつ順伝播と重ねると、順伝播後のコミットは15.21秒から4.54秒に減った一方、順伝播が39.45秒から51.01秒に伸びた。両工程の合計は約0.9秒増えた。計測は対象区間が終わった後に打ち切り、先行処理は外した。
+Early commit was measured using a separate prototype. When the commits for the 4 layers that have been written are repeated one by one with a forward pass, the commit time after the forward pass decreased from 15.21 seconds to 4.54 seconds, while the forward pass increased from 39.45 seconds to 51.01 seconds. The total time for both processes increased by approximately 0.9 seconds. The measurement was discontinued after the target section was completed, and the preceding processing was removed.
 
-書き込みとPoW並列化を併用した試行で、並列探索に入ったPoWは1,383回で、中央値は2.9ミリ秒、50ミリ秒以上は81回だった。PoWの計時の合計は25.99秒で、他の証明処理と重なる。GPUを使う場合は長い探索の短縮と、同じGPUを使うBitZのGKRへの影響を全体で比較する。
+In trials using write and PoW parallelization, 1,383 PoWs entered the parallel search, the median time was 2.9 ms, and 81 times were longer than 50 ms. The total time for PoW is 25.99 seconds, which overlaps with other proof processing. When using a GPU, we compare the shortening of long searches and the overall impact on GKR of BitZ using the same GPU.
 
-#### ファイル書き込みだけを変更した全28層の比較
+#### Comparison of all 28 layers with only file writing changed
 
-同じモデル、入力、Top-8、スレッド数で、PoWを従来の直列探索に戻して再計測した。この試行ではバッファ書き込みだけを残した。各構成は別の時点で1回ずつ実行。全試行で証明のSHA-256とTop-8が一致し、ファイルからの検証に成功した。
+Using the same model, input, Top-8, and number of threads, we reverted PoW to traditional serial search and remeasured it. In this trial, only buffer writing was left. Run each configuration once at a different time. SHA-256 and Top-8 of the proof matched in all trials, and verification from the file was successful.
 
-| 構成 | 証明生成 | 順伝播と初回コミット | 逆順の証明とBitZ | chain終了からBitZ終了 | ピーク物理メモリ |
+| Configuration | proof generation | forward pass and first commit | reverse order proof and BitZ | end of chain to end of BitZ | peak physical memory |
 |---|---:|---:|---:|---:|---:|
-| 変更前 | 338.51秒 | 54.65秒 | 275.70秒 | 99.62秒 | 4.45 GiB |
-| 書き込みとPoW並列化 | 336.70秒 | 58.39秒 | 278.16秒 | 97.98秒 | 4.50 GiB |
-| 書き込みのみ | 348.24秒 | 58.78秒 | 289.29秒 | 103.31秒 | 4.39 GiB |
+| Before change | 338.51 seconds | 54.65 seconds | 275.70 seconds | 99.62 seconds | 4.45 GiB |
+| Write and PoW parallelization | 336.70 seconds | 58.39 seconds | 278.16 seconds | 97.98 seconds | 4.50 GiB |
+| Write only | 348.24 seconds | 58.78 seconds | 289.29 seconds | 103.31 seconds | 4.39 GiB |
 
-書き込みのみの構成で、最終メタデータの出力とファイル確定は0.0165秒。変更前の直列処理の調査では10.03秒だった。書き込みのみの全体は9.73秒長く、今回の単発比較では生成時間の短縮が出なかった。最終メタデータの処理より前から差があり、初回コミット中のAtlas以外の平均CPUは変更前0.73コア分、書き込みのみ2.17コア分だった。外部負荷はMac全体とAtlasのCPU使用量の差による概算で、各構成の差をすべて説明する値ではない。
+With a write-only configuration, the final metadata output and file confirmation takes 0.0165 seconds. In a survey of serial processing before the change, it was 10.03 seconds. The overall write-only time was 9.73 seconds longer, and this single-shot comparison did not show any reduction in generation time. There was a difference even before the final metadata processing, and the average CPU other than Atlas during the first commit was 0.73 cores before the change, and 2.17 cores for writes only. The external load is an estimate based on the difference in CPU usage between the Mac as a whole and Atlas, and does not account for all the differences between each configuration.
 
-変更前と書き込みのみのどちらも、層間のSumcheck chainの終了時点で114/238グループが完了し、残り124グループに約100秒かかった。現行は評価証明を処理しながら次のグループの準備を1件進めている。評価証明自体の同時実行は1件。先頭8層の旧構成では同時実行を2件にして6.93秒短縮したが、現行の全28層で、chain終了後だけ同時実行数を増やす構成は未計測。
+For both the before change and the write only, 114/238 groups were completed at the end of the Sumcheck chain between layers, and the remaining 124 groups took about 100 seconds. Currently, preparations for the next group are underway while processing evaluation proof. There was one concurrent execution of the evaluation proof itself. The old configuration with the first 8 layers reduced the time by 6.93 seconds with two concurrent executions, but the current configuration with all 28 layers that increases the concurrent actual row count only after the chain ends has not been measured.
 
-#### 全28層の計測から選んだ既定の構成
+#### Default configuration selected from measurements of all 28 layers
 
-入力Aの1,024トークン・全28層・Top-8込みで、既存の生成時間が最短だった336.70秒の構成を既定にした。ファイル書き込みはバッファを維持し、評価の混合に使う長いPoWのCPU並列探索を戻した。この2点以外の試作は採用していない。証明生成のソースは336.70秒を記録した `c8c17aadb` と同じ。
+Input A has 1,024 tokens, 28 layers in total, and Top-8 included, and the existing configuration with the shortest generation time of 336.70 seconds has been set as the default. File writes maintain buffers and return long PoW CPU parallel searches used for mixed evaluation. No prototypes other than these two were used. The proof generation source is the same as `c8c17aadb`, which recorded 336.70 seconds.
 
-- バッファ書き込みは最終メタデータの出力とファイル確定を短縮した。
-- PoWの並列化は、同じバッファ書き込みを使った直列PoW版との比較で選んだ。生成時間は348.24秒から336.70秒、BitZ区間の合計は267.26秒から256.55秒。比較は各1回で、背景負荷の差を含む。11.54秒をPoW単独の効果とはみなさない。
-- 初回コミットの先行と、層間のSumcheck chain終了後にBitZを2件同時に処理する試作は入れていない。
+- Buffer writing speeds up final metadata output and file commit.
+- The parallel version of PoW was chosen in comparison with a serial version of PoW using the same buffer writes. The generation time is 348.24 seconds to 336.70 seconds, and the total BitZ interval is 267.26 seconds to 256.55 seconds. Each comparison is made once and includes differences in background loading. 11.54 seconds cannot be considered as the effect of PoW alone.
+- A prototype that processes two BitZ concurrently before the first commit and after the Sumcheck chain between layers is completed is not included.
 
-#### ストリーミングに統一した後の全28層
+#### All 28 layers after consolidating the streaming path
 
-`2355c903f` でQwen3-0.6B、入力Aの1,024トークン、最後4位置のTop-8、M3 Pro・Rayon 11スレッド・BitZ Metalありを1回計測した。比較元は整理前の336.70秒の試行。両試行ともSpotlight索引作成は無効。計測用テストと開発依存は一時的に戻し、実行前に作業ツリーから外した。
+Measured once with `2355c903f`, Qwen3-0.6B, 1,024 tokens of input A, Top-8 in the last 4 positions, M3 Pro, Rayon 11 thread, BitZ Metal. The comparison source is the trial of 336.70 seconds before sorting. Spotlight indexing is disabled in both attempts. Measurement tests and development dependencies were temporarily restored and removed from the work tree before execution.
 
-| 工程 | 整理前 | 整理後 |
+| Process | Before sorting | After sorting |
 |---|---:|---:|
-| 証明生成 | 336.70秒 | 335.12秒 |
-| 順伝播 | 41.68秒 | 42.34秒 |
-| 初回コミット | 16.71秒 | 15.57秒 |
-| 逆順の証明とBitZ | 278.16秒 | 277.05秒 |
-| うちBitZの区間合計 | 256.55秒 | 256.76秒 |
-| 検証 | 26.98秒 | 27.21秒 |
-| ピーク物理メモリ | 4.50 GiB | 4.42 GiB |
+| proof generation | 336.70 seconds | 335.12 seconds |
+| forward pass | 41.68 seconds | 42.34 seconds |
+| First commit | 16.71 seconds | 15.57 seconds |
+| reverse order proof and BitZ | 278.16 seconds | 277.05 seconds |
+| Total of BitZ section | 256.55 seconds | 256.76 seconds |
+| Verification | 26.98 seconds | 27.21 seconds |
+| Peak Physical Memory | 4.50 GiB | 4.42 GiB |
 
-Top-8の結果と証明2,065,843,673バイトのSHA-256は整理前と一致し、ファイルからの検証にも成功した。1.58秒の差は0.47%で、各1回のため整理による高速化とはみなさない。順伝播開始から237.39秒で層間のSumcheck chainを終えた時点で、BitZの238グループのうち120グループが残った。最後のファイル確定は0.018秒。
+The results of Top-8 and the SHA-256 proof of 2,065,843,673 bytes match before sorting, and verification from the file was also successful. The difference of 1.58 seconds is 0.47%, and since each time is once, it cannot be considered as a speedup due to organization. When the Sumcheck chain between layers was completed 237.39 seconds after the start of the forward pass, 120 groups remained out of the 238 groups of BitZ. The final file confirmation took 0.018 seconds.
 
-#### 射影の64ビット積和を公開重みから事前判定
+#### Selecting 64-bit projection accumulators from public weight bounds
 
-Qwen3-0.6Bの14ビット固定小数点の公開重みでは、196個の射影行列の全344,064出力行が任意の `i32` 入力を `i64` で積和できる。重みの絶対値の行和は最大3,206,561で、上限は `i64::MAX / 2^31 = 4,294,967,295`。この判定をモデル構築時に行い、順伝播ではトークンごとの幅判定を省く試作を比較した。
+With Qwen3-0.6B's 14-bit fixed-point public weights, all 344,064 output rows of the 196 projection matrices can be the sum of products of any `i32` input with `i64`. The row sum of absolute weights is up to 3,206,561, and the upper bound is `i64::MAX / 2^31 = 4,294,967,295`. This judgment was made during model construction, and a prototype was compared in which the width judgment for each token was omitted in the forward pass.
 
-全28層・1,024トークン・Rayon 11スレッド。同一の `build-fast` バイナリで、事前判定あり、従来と同じ実行時判定、実行時判定、事前判定ありの順に実行した。重みの読み込み後から測り、最終正規化の出力までで停止した。
+Total 28 layers, 1,024 tokens, Rayon 11 threads. Using the same `build-fast` binary, it was executed in the same order as before, with predetermination, runtime determination, runtime determination, and predetermination. It was measured after loading the weights and stopped until the output of the final normalization.
 
-| 方式 | モデル構築 | 順伝播 | 合計の平均 |
+| Method | Model building | forward pass | average of total |
 |---|---:|---:|---:|
-| 実行時判定 | 7.749秒、7.653秒 | 38.363秒、39.258秒 | 46.512秒 |
-| 事前判定 | 7.623秒、7.779秒 | 40.951秒、38.615秒 | 47.484秒 |
+| Runtime judgment | 7.749 seconds, 7.653 seconds | 38.363 seconds, 39.258 seconds | 46.512 seconds |
+| Preliminary judgment | 7.623 seconds, 7.779 seconds | 40.951 seconds, 38.615 seconds | 47.484 seconds |
 
-最終正規化の全出力は4回ともバイト単位で一致した。事前判定で約3.52億回の幅判定がなくなる一方、射影の約4,510億項の積和は同じまま。比較では高速化が出なかったため、試作は採用しなかった。
+All outputs of the final normalization matched byte-for-byte all four times. Approximately 352 million width checks are eliminated in the preliminary judgment, but the sum of products of projection, which is approximately 451 billion terms, remains the same. The comparison did not show any speedup, so the prototype was not adopted.
 
-#### 5,519行に書き直した版
+#### Rewritten version with 5,519 lines
 
-Qwen3-0.6B全28層、入力Aの1,024トークン、最後4位置のTop-8。M3 Pro、Rayon 11スレッド、BitZ Metalあり。旧版は保存済みの実測を使用し、新版を1回計測した。Spotlight索引作成は両方で無効。コード量は通常のRustfmt整形後で、テスト、依存ソース、テストモジュールの宣言を除く。
+Qwen3-0.6B total 28 layers, 1,024 tokens of input A, Top-8 in the last 4 positions. M3 Pro with Rayon 11 thread and BitZ Metal. The old version used the saved measurements, and the new version was measured once. Spotlight indexing is disabled in both. The amount of code is after normal Rustfmt formatting, excluding tests, dependent sources, and test module declarations.
 
-| 工程 | 旧版 | 新版 |
+| Process | Old edition | New edition |
 |---|---:|---:|
-| 証明生成 | 335.120秒 | 336.045秒 |
-| 順伝播 | 42.343秒 | 48.712秒 |
-| うち層トレース書き込みの合計 | 7.09秒 | 12.46秒 |
-| 初回コミット | 15.572秒 | 14.846秒 |
-| 逆順の証明とBitZ | 277.050秒 | 272.323秒 |
-| うちBitZの区間合計 | 256.764秒 | 252.875秒 |
-| 検証 | 27.207秒 | 26.453秒 |
-| ピーク物理メモリ | 4.42 GiB | 4.37 GiB |
+| proof generation | 335.120 seconds | 336.045 seconds |
+| forward pass | 42.343 seconds | 48.712 seconds |
+| Total of layer trace writes | 7.09 seconds | 12.46 seconds |
+| First commit | 15.572 seconds | 14.846 seconds |
+| reverse order proof and BitZ | 277.050 seconds | 272.323 seconds |
+| Total of BitZ section | 256.764 seconds | 252.875 seconds |
+| Verification | 27.207 seconds | 26.453 seconds |
+| Peak Physical Memory | 4.42 GiB | 4.37 GiB |
 
-証明生成の差は0.924秒（0.28%）。生成と検証の合計は362.327秒から362.498秒。各1回の比較であり、差の再現性は未計測。Top-8の結果と2,065,843,673バイトの証明のSHA-256は一致した。
+ The difference in proof generation is 0.924 seconds (0.28%). Total generation and validation time is 362.327 seconds to 362.498 seconds. Each comparison was made once, and the reproducibility of the difference was not measured. The results of Top-8 and SHA-256 of the proof of 2,065,843,673 bytes matched.
 
-新版のSumcheck chainは順伝播開始から237.76秒で終了した。旧版は237.39秒。層トレースの書き込みが5.37秒長く、逆順の証明とBitZは4.73秒短かった。順伝播の差を評価するときは、一時ファイルの書き込みを別に見る必要がある。
+The new version of Sumcheck chain finished in 237.76 seconds from the start of the forward pass. The old version was 237.39 seconds. The layer trace took 5.37 seconds longer to write, and the reverse order proof and BitZ took 4.73 seconds less. When evaluating the difference in forward passes, it is necessary to separately look at the writing of temporary files.
 
-#### 層トレース書き出しの再計測
+####  Re-measure layer trace export
 
-同じQwen3-0.6Bの全28層、入力Aの1,024トークン、小数部14ビットを、同じM3 ProとRayon 11スレッドで各版2回計測した。各版を同じ最適化設定でビルドし、順伝播だけを実行した。層トレース用の `BufWriter` の下で `File` の書き込みと位置取得を個別に計時した。残りはエンコード、バッファへのコピー、計測処理を含む。ファイル書き込み時間は `File` の呼び出しから戻るまでの時間で、SSDへの永続化時間は測っていない。
+All 28 layers of the same Qwen3-0.6B, 1,024 tokens of input A, and 14 bits of the fractional part were measured twice for each version using the same M3 Pro and Rayon 11 thread. I built each version with the same optimization settings and ran only forward pass. Writing and position acquisition of `File` were individually timed under `BufWriter` for layer tracing. The rest includes encoding, copying to the buffer, and measurement processing. The file writing time is the time from calling `File` to returning, and does not measure the persistence time to the SSD.
 
-| 実行順 | 版 | 順伝播 | 層トレース書き出し | うちファイル書き込み | エンコード・バッファ等 | 書き込み呼び出し | 層トレースのバイト数 |
+| Execution order | Version | forward pass | layer Trace write | File write | Encoding buffer, etc. | Write call | layer Number of trace bytes |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1 | 旧版 `f14dc920a` | 48.72秒 | 10.650秒 | 8.847秒 | 1.803秒 | 943,590 | 7,729,510,845 |
-| 2 | 書き直し `99279e815` | 37.74秒 | 6.612秒 | 4.725秒 | 1.887秒 | 943,590 | 7,729,620,654 |
-| 3 | 一括書き込み `6cc01d8ef` | 34.12秒 | 2.960秒 | 2.958秒 | 0.002秒 | 10,131 | 7,503,034,062 |
-| 4 | 書き直し `99279e815` | 37.64秒 | 6.299秒 | 4.406秒 | 1.893秒 | 943,590 | 7,729,620,654 |
-| 5 | 旧版 `f14dc920a` | 40.41秒 | 6.266秒 | 4.454秒 | 1.812秒 | 943,590 | 7,729,510,845 |
-| 6 | 一括書き込み `6cc01d8ef` | 33.99秒 | 2.996秒 | 2.994秒 | 0.002秒 | 10,131 | 7,503,034,062 |
+| 1 | Old version `f14dc920a` | 48.72 seconds | 10.650 seconds | 8.847 seconds | 1.803 seconds | 943,590 | 7,729,510,845 |
+| 2 | Rewrite `99279e815` | 37.74 seconds | 6.612 seconds | 4.725 seconds | 1.887 seconds | 943,590 | 7,729,620,654 |
+| 3 | Batch write `6cc01d8ef` | 34.12 seconds | 2.960 seconds | 2.958 seconds | 0.002 seconds | 10,131 | 7,503,034,062 |
+| 4 | Rewrite `99279e815` | 37.64 seconds | 6.299 seconds | 4.406 seconds | 1.893 seconds | 943,590 | 7,729,620,654 |
+| 5 | Old version `f14dc920a` | 40.41 seconds | 6.266 seconds | 4.454 seconds | 1.812 seconds | 943,590 | 7,729,510,845 |
+| 6 | Batch write `6cc01d8ef` | 33.99 seconds | 2.996 seconds | 2.994 seconds | 0.002 seconds | 10,131 | 7,503,034,062 |
 
-旧版自身の2試行で書き出しが4.38秒変動し、内訳のファイル書き込みが4.39秒変動した。旧版と書き直しの書き込み呼び出し回数は同じで、エンコード・バッファ等の差は約0.08秒。前回の5.37秒の増加は再現せず、今回の数秒単位のばらつきはファイル書き込み区間に集中した。前回の実行には区間内の計時がなく、当時のファイル書き込みが遅れた要因までは特定できない。
+In two trials of the old version itself, the writing time varied by 4.38 seconds, and the breakdown of file writing varied by 4.39 seconds. The number of write calls for the old version and the rewrite is the same, and the difference in encode buffer etc. is about 0.08 seconds. The previous increase of 5.37 seconds was not repeated, and this time the variation in units of several seconds was concentrated in the file writing section. There was no timing during the previous execution, so it is not possible to determine the cause of the delay in writing the file at that time.
 
-一括書き込み後は、書き直し直後と比べて書き出しが約3.3〜3.7秒短縮した。書き込み呼び出しは約99%減少し、層トレースは約216 MiB小さくなった。証明生成全体は再計測していない。
+After batch writing, the writing time was reduced by approximately 3.3 to 3.7 seconds compared to immediately after rewriting. Write calls are reduced by about 99% and the layer trace is about 216 MiB smaller. The entire proof generation was not re-measured.
 
-#### Attention Lookup のアドレスを元の配列から直接パック
+#### Pack Attention Lookup addresses directly from original array
 
-Qwen3-0.6B全28層、入力Aの1,024トークン、小数部14ビット、M3 Pro、Rayon 11スレッド。順伝播だけを、変更前・変更後・変更後・変更前の順に計測した。Lookup記録の計時には、変更前のタイル配列の作成、並列パック、圧縮済みアドレスの書き出しが含まれる。CPU使用量はAtlasプロセスについて約50 ms間隔で採取した。
+Qwen3-0.6B total 28 layers, 1,024 tokens of input A, 14-bit fractional part, M3 Pro, Rayon 11 threads. Only the forward pass was measured in the order before the change, after the change, after the change, and before the change. Timing of Lookup records includes creating the unmodified tile array, parallel packing, and writing out compressed addresses. CPU usage was collected for the Atlas process at approximately 50 ms intervals.
 
-| 実行順 | 版 | 順伝播 | 層トレースの書き出しを除いた順伝播 | Attention Lookup記録 | 平均CPU | 2コア分未満 |
+| Execution order | Version | forward pass | layer forward pass excluding trace export | Attention Lookup record | Average CPU | Less than 2 cores |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1 | 変更前 | 35.10秒 | 31.49秒 | 1.494秒 | 7.10コア分 | 3.29秒 |
-| 2 | 直接パック | 33.58秒 | 30.65秒 | 1.012秒 | 7.40コア分 | 2.34秒 |
-| 3 | 直接パック | 33.57秒 | 30.63秒 | 1.041秒 | 7.40コア分 | 2.50秒 |
-| 4 | 変更前 | 34.13秒 | 31.23秒 | 1.525秒 | 7.32コア分 | 2.59秒 |
+| 1 | Before change | 35.10 seconds | 31.49 seconds | 1.494 seconds | 7.10 core minutes | 3.29 seconds |
+| 2 | Direct pack | 33.58 seconds | 30.65 seconds | 1.012 seconds | 7.40 core minutes | 2.34 seconds |
+| 3 | Direct pack | 33.57 seconds | 30.63 seconds | 1.041 seconds | 7.40 core minutes | 2.50 seconds |
+| 4 | Before change | 34.13 seconds | 31.23 seconds | 1.525 seconds | 7.32 core minutes | 2.59 seconds |
 
-Attentionのタイル用に合計952 MiB作っていた一時配列を削除した。変更前後で層トレースのバイト数と書き込み呼び出し回数は一致した。Attention Lookup記録は平均0.48秒短縮した。層トレースの書き出し時間を除くと順伝播は平均0.72秒短縮した。2コア分未満の時間の差にはファイル書き込み時間のばらつきも含まれる。証明生成全体は再計測していない。
+Removed the temporary array that was creating a total of 952 MiB for Attention tiles. The number of layer trace bytes and the number of write calls matched before and after the change. Attention Lookup records were reduced by an average of 0.48 seconds. Excluding the time to write the layer trace, the forward pass was reduced by an average of 0.72 seconds. The time difference of less than 2 cores also includes variations in file writing time. The entire proof generation was not re-measured.
 
-#### MLP射影をMetalで計算した場合のTrace
+#### Trace when MLP projection is calculated using Metal
 
-基準は `8eccc507a`。Qwen3-0.6Bの実重み、全28層、入力Aの1,024トークン、小数部14ビット、M3 Pro、Rayon 11スレッドで順伝播だけを比較した。一時ビルドのMetal版はMLPのup・gate・down射影を置き換えた。符号付き7ビットの桁に分け、各桁の積和はMPSのFP32行列積で計算し、64ビット整数に再合成した後、CPU版と同じ出力と余りを作る。桁ごとの積和をFP32で整数として表せる範囲に制限し、再合成とバイアスが符号付き64ビットに収まることを実入力と重みの上限でチェックした。MLP射影の時間にはGPUバッファの準備、同期、結果の取り出しを含む。
+The standard is `8eccc507a`. We compared only the forward pass with Qwen3-0.6B's real model weights, 28 layers in total, 1,024 tokens of input A, 14-bit fractional part, M3 Pro, and Rayon 11 threads. The temporary build Metal version replaced MLP's up, gate, and down projections. Divided into signed 7-bit digits, the sum of products for each digit is calculated using MPS's FP32 matrix product, and after recombining into a 64-bit integer, creates the same output and remainder as the CPU version. We limited the sum of products for each digit to the range that can be expressed as an integer in FP32, and checked that the resynthesis and bias fit within signed 64 bits using the upper bound of the actual input and weights. MLP projection time includes GPU buffer preparation, synchronization, and result retrieval.
 
-別の照合実行で84回の射影、205,520,896要素について、丸め後の出力と余りをCPU版と全要素比較し、一致した。入力の絶対値が23ビットを超える射影が3回あり、最大は固定小数点整数の61,053,805。最初の試作は入力の絶対値を23ビットに制限していたため途中で止まった。この固定上限を外し、値に応じて桁数を選んで積和の上限を確認した。以下の4試行でも最終正規化の出力のハッシュは一致した。
+In another matching run, the rounded output and remainder were compared with the CPU version for 84 projections and 205,520,896 elements, and they matched. There are 3 projections where the absolute value of the input is greater than 23 bits, with a maximum of 61,053,805 fixed-point integers. The first prototype stopped midway because it limited the absolute value of the input to 23 bits. We removed this fixed upper bound, selected the number of digits according to the value, and checked the upper bound of the sum of products. The hashes of the final normalization output matched in the following four trials.
 
-| 実行順 | 経路 | Trace全体 | MLP射影 | うちGPU上の実行 | 層トレース書き出し | 圧縮した証人の書き出し | 残りのTrace |
+| Execution order | Path | Entire Trace | MLP projection | Execution on GPU | Export layer trace | Export compressed witness | Remaining Trace |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1 | CPU | 34.52秒 | 7.55秒 | 該当なし | 3.49秒 | 3.09秒 | 20.39秒 |
-| 2 | Metal | 31.02秒 | 2.65秒 | 1.61秒 | 3.64秒 | 4.10秒 | 20.63秒 |
-| 3 | Metal | 28.99秒 | 2.28秒 | 1.57秒 | 2.98秒 | 3.24秒 | 20.49秒 |
-| 4 | CPU | 34.65秒 | 7.65秒 | 該当なし | 3.26秒 | 3.17秒 | 20.58秒 |
+| 1 | CPU | 34.52 seconds | 7.55 seconds | N/A | 3.49 seconds | 3.09 seconds | 20.39 seconds |
+| 2 | Metal | 31.02 seconds | 2.65 seconds | 1.61 seconds | 3.64 seconds | 4.10 seconds | 20.63 seconds |
+| 3 | Metal | 28.99 seconds | 2.28 seconds | 1.57 seconds | 2.98 seconds | 3.24 seconds | 20.49 seconds |
+| 4 | CPU | 34.65 seconds | 7.65 seconds | N/A | 3.26 seconds | 3.17 seconds | 20.58 seconds |
 
-内訳を取った4試行では、MLP射影の平均が7.60秒から2.46秒に、Trace全体の平均が34.59秒から30.00秒に短縮した。2回のMetal試行でTrace全体が2.03秒変わったうち、約1.51秒は一時ファイル2種類の書き出し、約0.37秒は射影だった。先に行った書き出しを分離していない比較では、CPUのTraceは33.37〜37.11秒、Metalは30.43〜34.90秒だった。既定経路への組み込み、証明生成・検証、ピーク物理メモリの比較は行っていない。
+In the four trials in which the breakdown was taken, the average of MLP projection decreased from 7.60 seconds to 2.46 seconds, and the average of the entire trace decreased from 34.59 seconds to 30.00 seconds. Of the 2.03 second change in the entire Trace between the two Metal trials, approximately 1.51 seconds was due to writing two types of temporary files, and approximately 0.37 seconds was due to projection. In the comparison that was made earlier without separating the export, CPU Trace was 33.37 to 37.11 seconds, and Metal was 30.43 to 34.90 seconds. Incorporation into the default route, proof generation/verification, and comparison of peak physical memory are not performed.
 
-#### Attentionの射影をまとめてMetalで計算
+#### Calculate Attention projection collectively using Metal
 
-同じQwen3-0.6B全28層、入力Aの1,024トークン、小数部14ビット、M3 Pro、Rayon 11スレッド。MLP射影をMetalにした構成を基準に、Q・K・Vを1つの行列積にまとめ、出力射影もMetalに移した。内部の積和を追加した構成では、同じK・Vを参照する2ヘッドをまとめてQKᵀとP×Vをそれぞれ1回で計算した。試作のQKᵀは正方行列を作った後でマスクを適用する。P×Vはマスク位置を含む密な確率行列を使う。SoftmaxはCPUで計算した。出力・余りは全28層でCPU演算と全要素比較し、因果マスクでゼロになる位置も含めて一致した。実行順は基準、射影追加、内部積和追加、内部積和追加、射影追加、基準。各構成の2試行の平均を示す。
+Same Qwen3-0.6B total 28 layers, 1,024 tokens of input A, 14-bit fractional part, M3 Pro, Rayon 11 threads. Based on the configuration in which the MLP projection is set to Metal, Q, K, and V are combined into one matrix product, and the output projection is also moved to Metal. In the configuration in which an internal sum of products was added, QKᵀ and P×V were each calculated once for two heads that referenced the same K and V. The prototype QKᵀ applies a mask after creating a square matrix. P×V uses a dense probability matrix that includes mask positions. Softmax was calculated by CPU. The output/remainder was compared with the CPU operation in all 28 layers, and they matched, including the position where the causal mask becomes zero. The execution order is base, projection addition, internal sum of products addition, internal sum of products addition, projection addition, base. Shows the average of two trials for each configuration.
 
-| Metalで計算した処理 | Trace全体 | 一時ファイル書き出しを除いたTrace | Q・K・Vの準備と射影・記録 | 出力射影・記録 | Attentionのヘッド処理 |
+| Processing calculated with Metal | Entire Trace | Trace excluding temporary file writing | Q, K, and V preparation and projection/recording | Output projection/recording | Attention head processing |
 |---|---:|---:|---:|---:|---:|
-| MLP射影 | 29.33秒 | 23.60秒 | 8.33秒 | 1.71秒 | 9.55秒 |
-| MLP射影、Q・K・Vと出力射影 | 26.91秒 | 20.07秒 | 6.08秒 | 0.67秒 | 9.70秒 |
-| 上記にQKᵀとP×Vを追加 | 28.20秒 | 20.76秒 | 6.32秒 | 0.67秒 | 10.31秒 |
+| MLP projection | 29.33 seconds | 23.60 seconds | 8.33 seconds | 1.71 seconds | 9.55 seconds |
+| MLP projection, Q, K, V and output projection | 26.91 seconds | 20.07 seconds | 6.08 seconds | 0.67 seconds | 9.70 seconds |
+| Add QKᵀ and P×V to above | 28.20 seconds | 20.76 seconds | 6.32 seconds | 0.67 seconds | 10.31 seconds |
 
-Q・K・Vと出力射影の追加で、Traceは平均2.42秒短縮した。一時ファイルへの書き出しを除くと3.53秒短縮。QKᵀとP×Vを追加すると、書き出しを除いても0.69秒伸びた。内部積和の追加構成には2ヘッド単位で合計448回のGPU呼び出しがあり、QKᵀの結果をCPUでSoftmaxに渡し、確率をP×V用にGPUへ戻す。マスク内だけの積和とGPU上でのSoftmaxは今回未検討。既定経路への組み込み、証明生成・検証、ピーク物理メモリの比較は行っていない。
+With the addition of Q, K, V and output projection, Trace improved by an average of 2.42 seconds. Excluding writing to temporary file, the time is reduced by 3.53 seconds. Adding QKᵀ and P×V increased the time by 0.69 seconds even excluding the start time. The internal sum of products additional configuration has a total of 448 GPU calls in units of 2 heads, passing the QKᵀ results to Softmax on the CPU and passing the probabilities back to the GPU for P×V. Sum of products only within the mask and Softmax on the GPU are not considered this time. Incorporation into the default route, proof generation/verification, and comparison of peak physical memory are not performed.
 
-#### Metalの順伝播と初回BitZコミットを重ねる
+#### Overlapping Metal's forward pass and the first BitZ commit
 
-同じQwen3-0.6B全28層、入力Aの1,024トークン、最後の4位置のTop-8、小数部14ビット、M3 Pro。MLP射影とAttentionのQ・K・V・出力射影をMetalで計算し、順伝播側はRayon 11スレッド。Traceの開始からTop-8の証人を含む初回コミットの完了までを計時した。比較用の試作では、4層ずつ証人ファイルを閉じ、読み取り専用でマップした。最初の4層のファイルは最終NormとTop-8を追記してから閉じた。先行コミットを終えた区間も含め、全証人ファイルのマップを計測終了まで保持した。
+Same Qwen3-0.6B total 28 layers, 1,024 tokens in input A, Top-8 in the last 4 positions, 14-bit fractional part, M3 Pro. MLP projection and Attention Q, K, V, and output projection are calculated with Metal, and the forward pass side is Rayon 11 thread. The time was measured from the start of Trace to the completion of the first commit including the Top-8 witness. In the prototype for comparison, the witness files were closed for each 4 layers and mapped as read-only. The first 4 layers files were closed after adding the final Norm and Top-8. All witness file maps were retained until the end of the measurement, including the section where the pre-commit was completed.
 
-前倒しには専用のCPUスレッド3本を使い、1グループずつコミットした。制限付きの構成はMetal射影の呼び出し中にだけ新しいグループを開始する。開始済みの処理はそのまま完了させる。Trace後に残ったグループは通常の11スレッドで処理した。実行順は単一ファイル、分割のみ、制限付き、連続、連続、制限付き、分割のみ、単一ファイル。各2試行の平均を示す。
+To bring it forward, we used three dedicated CPU threads and committed one group at a time. Restricted configuration starts a new group only during a call to Metal projection. Complete the process that has already started. The remaining groups after Trace were processed using the normal 11 threads. The execution order is single file, split only, limited, continuous, continuous, limited, split only, single file. Shows the average of two trials each.
 
-| 構成 | TraceとTop-8記録 | 後に残った初回コミット | 合計 | Trace中のコミット完了数 | ピーク物理メモリ |
+| Configuration | Trace and Top-8 Records | First Commit Remaining | Total | Number of Completed Commits During Trace | Peak Physical Memory |
 |---|---:|---:|---:|---:|---:|
-| 単一ファイル、前倒しなし | 26.45秒 | 15.22秒 | 41.67秒 | 0 | 2.91〜3.01 GiB |
-| 4層単位でファイル分割、前倒しなし | 26.37秒 | 14.93秒 | 41.29秒 | 0 | 2.91〜2.97 GiB |
-| Metal呼び出し中だけ開始 | 27.33秒 | 11.87秒 | 39.20秒 | 52〜53 | 2.91〜2.95 GiB |
-| 証人がそろい次第開始 | 28.32秒 | 6.07秒 | 34.39秒 | 139〜140 | 2.96〜3.04 GiB |
+| Single file, no advance | 26.45 seconds | 15.22 seconds | 41.67 seconds | 0 | 2.91~3.01 GiB |
+| File division in units of 4 layers, no advance schedule | 26.37 seconds | 14.93 seconds | 41.29 seconds | 0 | 2.91 to 2.97 GiB |
+| Starts only during Metal call | 27.33 seconds | 11.87 seconds | 39.20 seconds | 52~53 | 2.91~2.95 GiB |
+| Starts as soon as witnesses are available | 28.32 seconds | 6.07 seconds | 34.39 seconds | 139~140 | 2.96~3.04 GiB |
 
-連続処理の構成では同じファイル分割の直列版に対し、Traceが1.95秒伸び、残りのコミットが8.85秒減り、合計が6.90秒短縮した。8試行すべてで238個のルートは並び順も含めて一致し、Top-8の出力ハッシュも一致した。計測は初回コミットまでで、証明後半の処理、検証、証明全体のピークメモリは含まない。
+In the continuous processing configuration, compared to the serial version of the same file division, the trace time increased by 1.95 seconds, the remaining commit time decreased by 8.85 seconds, and the total time was reduced by 6.90 seconds. In all 8 trials, the 238 routes matched, including the order, and the Top-8 output hashes also matched. The measurement is up to the first commit and does not include the second half of proof processing, verification, or the peak memory of the entire proof.
 
-#### 本体の初回コミット前倒しをCPU Traceで全体計測
+#### Full-run CPU tracing with early initial commitments
 
-Qwen3-0.6Bの全28層、入力Aの1,024トークン、最後4位置のTop-8、M3 Pro、Rayon 11スレッド。両方ともCPUでTraceを実行し、BitZのMetal経路とchain終了後の2グループ並行を有効にした。変更前は2グループ並行化を比較した際の実測、変更後は初回コミットの前倒しを本体に入れた版。各版1回。証明生成は重み読み込みを除き、検証時間とSHA-256計算は別計時。
+Total 28 layers of Qwen3-0.6B, 1,024 tokens of input A, Top-8 in the last 4 positions, M3 Pro, Rayon 11 threads. Trace was executed on the CPU for both, and BitZ's Metal route and 2 group parallelism after the chain ended were enabled. Before the change, this is an actual measurement when comparing two groups of parallelization, and after the change, the first commit is brought forward in the main implementation. Once for each edition. For proof generation, except for weight loading, verification time and SHA-256 calculation are timed separately.
 
-| 指標 | 前倒しなし | 前倒しあり |
+| Indicator | Not brought forward | With brought forward |
 |---|---:|---:|
-| Trace | 34.17秒 | 44.98秒 |
-| Trace後の初回コミット | 16.90秒 | 4.73秒 |
-| 上記2区間の計 | 51.07秒 | 49.71秒 |
-| chain終了後のBitZ | 96.74秒 | 93.09秒 |
-| 証明生成 | 322.33秒 | 315.88秒 |
-| 検証 | 26.77秒 | 26.91秒 |
-| ピーク物理メモリ | 4.17 GiB | 4.19 GiB |
+| Trace | 34.17 seconds | 44.98 seconds |
+| First commit after Trace | 16.90 seconds | 4.73 seconds |
+| Total of the above two sections | 51.07 seconds | 49.71 seconds |
+| BitZ after chain ends | 96.74 seconds | 93.09 seconds |
+| proof generation | 322.33 seconds | 315.88 seconds |
+| Verification | 26.77 seconds | 26.91 seconds |
+| Peak Physical Memory | 4.17 GiB | 4.19 GiB |
 
-生成した証明ファイルは2,065,843,673バイトでSHA-256が一致し、Top-8も同じ。両版で検証に成功した。Traceの10.81秒増のうち、層トレースの書き出し区間は3.51秒から5.59秒に増え、残りの8.73秒はその区間外。先行コミットを始める第8層の書き出しが終わるまでの時間は9.34秒と10.42秒。その後Trace終了までは24.83秒と34.56秒だった。Trace中の平均CPUは7.26コア分と7.21コア分。今回の結果はTraceとコミットがリソースを取り合った可能性を示すが、CPU、メモリ帯域、証人ファイルへの書き込みの寄与は分離していない。前半の短縮は1.36秒で、生成全体の6.45秒差には後半の変動も含まれる。
+The generated proof file is 2,065,843,673 bytes, SHA-256 matches, and Top-8 is also the same. Both versions were successfully tested. Of the 10.81 second increase in Trace, the layer trace export section increased from 3.51 seconds to 5.59 seconds, and the remaining 8.73 seconds were outside that section. The time taken to finish writing the 8th layer, which starts the pre-commit, is 9.34 seconds and 10.42 seconds. After that, the times until the end of the Trace were 24.83 seconds and 34.56 seconds. The average CPU during Trace was 7.26 cores and 7.21 cores. Our results indicate that trace and commit may compete for resources, but the contributions of CPU, memory bandwidth, and writing to the witness file are not separated. The reduction in the first half was 1.36 seconds, and the difference in overall generation of 6.45 seconds includes the change in the second half.
 
-#### CPU Traceが初回コミットの前倒しで伸びる区間
+#### CPU-trace stages slowed by early initial commitments
 
-同じモデル・入力・マシンで、Traceの開始からTop-8を含む全初回コミットの完了までを同一の計測用バイナリで実行した。前倒しなしを最初と最後に各1回、他の構成は各1回。Traceの射影、証人のビット詰めとビット幅の走査、2種類の一時ファイルへの書き出しを別々に計時した。全試行で238個のコミットメントルートが同じ順序で一致した。証明生成の後半は実行していない。
+With the same model, input, and machine, the same measurement binary was used from the start of Trace to the completion of all initial commits including Top-8. 1 time each at the beginning and end for non-advancing, and 1 time each for other configurations. The projection of Trace, bit filling and bit width scanning of witness, and writing to two types of temporary files were timed separately. In all trials, 238 commitment routes were matched in the same order. The second half of proof generation is not executed.
 
-| Trace / 先行コミットのスレッド数 | Trace | Trace後に残ったコミット | 前半全体 | Trace中に開始したコミット |
+| Trace / Number of threads in preceding commits | Trace | Commits remaining after Trace | Entire first half | Commits started during Trace |
 |---|---:|---:|---:|---:|
-| 11 / 0（2回の平均） | 34.95秒 | 15.69秒 | 50.71秒 | 0グループ |
-| 11 / 1 | 38.01秒 | 12.53秒 | 50.62秒 | 57グループ |
-| 11 / 2 | 39.72秒 | 10.51秒 | 50.31秒 | 104グループ |
-| 11 / 3 | 40.91秒 | 6.55秒 | 47.59秒 | 148グループ |
-| 8 / 3 | 42.82秒 | 5.45秒 | 48.41秒 | 170グループ |
+| 11 / 0 (average of 2 times) | 34.95 seconds | 15.69 seconds | 50.71 seconds | 0 groups |
+| 11 / 1 | 38.01 seconds | 12.53 seconds | 50.62 seconds | 57 groups |
+| 11 / 2 | 39.72 seconds | 10.51 seconds | 50.31 seconds | 104 groups |
+| 11 / 3 | 40.91 seconds | 6.55 seconds | 47.59 seconds | 148 groups |
+| 8 / 3 | 42.82 seconds | 5.45 seconds | 48.41 seconds | 170 groups |
 
-11 / 3と前倒しなしの平均との差は、Traceが5.96秒増、前半全体が3.12秒減。Traceの増加は射影の3.04秒、証人のパックと幅走査の1.78秒、その他の1.24秒で、ファイル書き出しの合計は0.19秒減った。先行コミットを開始できる第8層までは0.22秒差で、その後は5.74秒差だった。合計スレッド数を11に抑えた8 / 3でもTraceは速くならなかった。Trace側とコミット側がCPUやメモリ帯域を共有していることが主な説明候補で、コア割り当てとメモリ帯域の寄与は分けていない。
+The difference between 11/3 and the average without front-loading is an increase of 5.96 seconds in Trace and a decrease of 3.12 seconds in the first half. The increase in Trace was 3.04 seconds for projection, 1.78 seconds for witness pack and width scan, and 1.24 seconds for other things, and the total file writing decreased by 0.19 seconds. There was a 0.22 second difference until the 8th layer, where advance commits could be started, and a 5.74 second difference after that. Even with 8/3, which kept the total number of threads to 11, Trace did not become faster. The main explanation is that the trace side and the commit side share the CPU and memory bandwidth, and the contributions of core allocation and memory bandwidth are not separated.
 
-#### Metal射影と初回コミットの前倒しを統合した全体計測
+#### Full-run measurement combining Metal projections and early commitments
 
-Qwen3-0.6B全28層、入力Aの1,024トークン、最後4位置のTop-8。M3 Pro、Rayon 11スレッド。両方に初回コミットの前倒しとSumcheck chain終了後の2グループ並行版を含め、BitZ Metalを使った。CPU版は前回の実測を利用。Metal版では大きいMLP射影、AttentionのQ・K・Vをまとめた射影と出力射影をMetalで実行し、140回の成功を記録した。各版1回。
+Qwen3-0.6B total 28 layers, 1,024 tokens of input A, Top-8 in the last 4 positions. M3 Pro, Rayon 11 thread. Both included an early first commit and a two-group parallel version after the end of the Sumcheck chain, using BitZ Metal. The CPU version uses the previous measurement. In the Metal version, a large MLP projection, a projection that combines Attention's Q, K, and V, and an output projection were executed on Metal, and 140 successes were recorded. Once for each edition.
 
-| 指標 | CPU射影 | Metal射影 |
+| Metrics | CPU projection | Metal projection |
 |---|---:|---:|
-| Trace | 44.98秒 | 37.93秒 |
-| うち層トレースの書き出し | 5.59秒 | 9.35秒 |
-| Trace後の初回コミット | 4.73秒 | 6.72秒 |
-| Trace＋初回コミット | 49.71秒 | 44.65秒 |
-| chain終了後のBitZ | 93.09秒 | 93.68秒 |
-| 証明生成 | 315.88秒 | 310.27秒 |
-| 検証 | 26.91秒 | 26.94秒 |
-| ピーク物理メモリ | 4.19 GiB | 4.27 GiB |
+| Trace | 44.98 seconds | 37.93 seconds |
+| Export layer trace | 5.59 seconds | 9.35 seconds |
+| First commit after Trace | 4.73 seconds | 6.72 seconds |
+| Trace + first commit | 49.71 seconds | 44.65 seconds |
+| BitZ after chain ends | 93.09 seconds | 93.68 seconds |
+| proof generation | 315.88 seconds | 310.27 seconds |
+| Verification | 26.91 seconds | 26.94 seconds |
+| Peak Physical Memory | 4.19 GiB | 4.27 GiB |
 
-証明サイズは2,065,843,673バイトで、SHA-256とTop-8が一致し、検証に成功した。生成は5.61秒短縮した。Traceと初回コミットが34.39秒だった前半専用試作との差は10.26秒で、層トレースの書き出しは試作の平均2.97秒に対して9.35秒だった。他の差の原因は分離していない。
+ The proof size is 2,065,843,673 bytes, SHA-256 and Top-8 match, and verification was successful. Generation time was reduced by 5.61 seconds. The difference between Trace and the first half prototype, where the first commit time was 34.39 seconds, was 10.26 seconds, and the average time to write a layer trace was 9.35 seconds, compared to the prototype's average 2.97 seconds. Other causes of differences are not isolated.
 
-#### 層トレースの書き出しを次の層の計算と重ねる
+####  Overlap layer trace export with next layer calculation
 
-Qwen3-0.6B全28層、入力Aの1,024トークン、最後4位置のTop-8。M3 Pro、Rayon 11スレッド、Metal射影、初回コミットの前倒しとchain終了後のBitZ 2グループ並行を両方で使用。各構成1回。変更後は層トレースと出力を専用スレッドで順番に書く。1層分を書いている間に次の層を計算し、書き出しが追いつかない場合には次の層の受け渡しで待つ。
+Qwen3-0.6B total 28 layers, 1,024 tokens of input A, Top-8 in the last 4 positions. M3 Pro, Rayon 11 thread, Metal projection, first commit brought forward and BitZ 2 group parallel after the chain ends are both used. Once for each configuration. After the change, layer tracing and output will be written sequentially in a dedicated thread. While writing one layer, calculate the next layer, and if the writing cannot catch up, wait until the next layer is passed.
 
-| 指標 | 直列書き出し | 並行書き出し |
+| Index | Serial export | Parallel export |
 |---|---:|---:|
-| Trace | 39.03秒 | 25.19秒 |
-| うち層トレースの書き出しを行った時間の合計 | 9.78秒 | 4.85秒 |
-| Trace後の初回コミット | 6.45秒 | 10.01秒 |
-| Trace開始から初回コミット終了まで | 45.57秒 | 35.28秒 |
-| Trace開始からSumcheck chain終了まで | 216.48秒 | 205.75秒 |
-| 証明生成 | 308.45秒 | 298.80秒 |
-| 検証 | 26.46秒 | 26.22秒 |
-| ピーク物理メモリ | 4.27 GiB | 4.31 GiB |
+| Trace | 39.03 seconds | 25.19 seconds |
+| Total time to export layer trace | 9.78 seconds | 4.85 seconds |
+| First commit after Trace | 6.45 seconds | 10.01 seconds |
+| From start of Trace to end of first commit | 45.57 seconds | 35.28 seconds |
+| From start of Trace to end of Sumcheck chain | 216.48 seconds | 205.75 seconds |
+| proof generation | 308.45 seconds | 298.80 seconds |
+| Verification | 26.46 seconds | 26.22 seconds |
+| Peak Physical Memory | 4.27 GiB | 4.31 GiB |
 
-証明生成は9.65秒、検証込みでは9.88秒短縮した。Trace中のCPU使用量が2コア分未満の時間は7.96秒から0.92秒に減った。並行版の受け渡し待ちと最終書き出し待ちは合計1ミリ秒未満。並行版の書き出し時間は次の層の計算と重なるので、Trace時間に加算しない。初回コミット後までの短縮は10.28秒。証明2,065,843,673バイトのSHA-256とTop-8は一致し、両方の検証に成功した。
+ Proof generation was 9.65 seconds, and with verification included it was 9.88 seconds shorter. The time when the CPU usage during Trace was less than 2 cores was reduced from 7.96 seconds to 0.92 seconds. The total waiting time for parallel version delivery and final export is less than 1 millisecond. The export time of the parallel version overlaps with the calculation of the next layer, so it is not added to the Trace time. The reduction after the first commit is 10.28 seconds. SHA-256 of proof 2,065,843,673 bytes and Top-8 match, and both verifications were successful.
 
-#### 圧縮済み証人の書き出しを次の計算と重ねる試作
+#### Prototype that overlaps the export of compressed witness with the next calculation
 
-Qwen3-0.6B全28層、入力Aの1,024トークン、最後4位置のTop-8を含め、証明生成のうち初回コミット完了までを計測した。M3 Pro、Rayon 11スレッド。Metal射影、初回コミットの前倒し、層Traceの並行書き出しは両方で有効。試作ではビット詰め済みバッファの所有権を別スレッドに渡し、ファイルをマップする前にそのファイルの書き出しを完了させた。待ち行列の容量はゼロ。
+We measured proof generation up to the completion of the first commit, including all 28 layers of Qwen3-0.6B, 1,024 tokens of input A, and Top-8 in the last four positions. M3 Pro, Rayon 11 thread. Metal projection, early initial commit, and parallel export of layer trace are valid for both. The prototype passed ownership of the bit-filled buffer to another thread and allowed the file to finish writing before being mapped. The queue capacity is zero.
 
-| 実行順 | 証人の書き出し | Trace | うち層Traceの書き出し時間の合計 | Trace後の初回コミット | 初回コミット完了まで | ピーク物理メモリ |
+| Execution order | Witness export | Trace | Total time to export layer Trace | First commit after Trace | Until completion of first commit | Peak physical memory |
 |---|---|---:|---:|---:|---:|---:|
-| 1 | 直列 | 33.42秒 | 14.66秒 | 9.98秒 | 43.61秒 | 2.88 GiB |
-| 2 | 並行 | 22.78秒 | 3.61秒 | 10.87秒 | 33.85秒 | 2.95 GiB |
-| 3 | 並行 | 22.36秒 | 3.48秒 | 10.62秒 | 33.17秒 | 2.88 GiB |
-| 4 | 直列 | 24.58秒 | 3.62秒 | 9.64秒 | 34.40秒 | 3.00 GiB |
+| 1 | Series | 33.42 seconds | 14.66 seconds | 9.98 seconds | 43.61 seconds | 2.88 GiB |
+| 2 | Concurrent | 22.78 seconds | 3.61 seconds | 10.87 seconds | 33.85 seconds | 2.95 GiB |
+| 3 | Concurrent | 22.36 seconds | 3.48 seconds | 10.62 seconds | 33.17 seconds | 2.88 GiB |
+| 4 | Series | 24.58 seconds | 3.62 seconds | 9.64 seconds | 34.40 seconds | 3.00 GiB |
 
-4試行の238個のコミットメントルートは順序も含めて一致した。最初の直列試行では、変更対象外の層Traceの書き出し時間が他の試行より長かった。この時間は計算と重なり得るため、その差を全体から直接差し引かない。層Traceの書き出し時間が近い残り3試行では、直列試行との差は0.55〜1.23秒だった。試作は45行増えるため採用を見送った。初回コミット後の証明生成と検証は計測していない。
+The 238 commitment routes in 4 trials matched, including the order. In the first serial trial, the time to write layer Trace, which was not subject to change, was longer than in the other trials. This time can overlap with calculations, so do not subtract the difference directly from the total. In the remaining three trials where the layer Trace writing time was close, the difference from the serial trial was 0.55 to 1.23 seconds. The prototype was not adopted because it would add 45 lines. Proof generation and verification after the first commit are not measured.
 
-#### 最初にopeningするBitZグループのコミットを保持する試作
+#### Retaining the commitment of the first BitZ group to be opened
 
-Qwen3-0.6Bの先頭8層、入力Aの1,024トークン、最後4位置のTop-8込み。M3 Pro、Rayon 11スレッド、Metal射影。初回コミット前倒し、層Traceの並行書き出し、chain終了後のBitZ 2グループ並行は両方で有効。各構成1回。最初にopeningする4層分のうち、グループ順で初回コミットのデータを保持した。ビット列、符号語とMerkle木のサイズから計算した上限は1 GiB。試行では9グループで1,008 MiB。符号語バッファの余剰容量や他の作業領域はこの見積もりに含めず、ピーク物理メモリは別に計測した。
+Includes the first 8 layers of Qwen3-0.6B, 1,024 tokens of input A, and Top-8 in the last 4 positions. M3 Pro, Rayon 11 thread, Metal projection. Bringing forward the first commit, parallel export of layer Trace, and parallel BitZ 2 group after chain completion are valid for both. Once for each configuration. Of the first 4 layers opened, the data of the first commit was retained in group order. The upper bound calculated from the bit string, codeword, and Merkle tree size is 1 GiB. The trial yielded 1,008 MiB in 9 groups. This estimate does not include excess codeword buffer capacity or other work areas, and peak physical memory is measured separately.
 
-| 指標 | 従来 | 9グループ保持 |
+| Indicators | Conventional | 9 groups maintained |
 |---|---:|---:|
-| 証明生成 | 84.58秒 | 83.21秒 |
-| 再コミット回数 | 68 | 59 |
-| 再パックと再コミットの合計 | 12.21秒 | 9.46秒 |
-| 最初の4層分のBitZ opening区間 | 32.39秒 | 33.11秒 |
-| 検証 | 7.47秒 | 7.53秒 |
-| ピーク物理メモリ | 2.62 GiB | 3.46 GiB |
+| proof generation | 84.58 seconds | 83.21 seconds |
+| recommitment times | 68 | 59 |
+| Total repack and recommitment | 12.21 seconds | 9.46 seconds |
+| BitZ opening section for the first 4 layers | 32.39 seconds | 33.11 seconds |
+| Verification | 7.47 seconds | 7.53 seconds |
+| Peak physical memory | 2.62 GiB | 3.46 GiB |
 
-再コミットの計時は2.75秒減った。前のグループのopeningと重なるため、合計時間の差は証明生成の短縮と一致しない。最初の4層分のopeningは1.61秒早く始まったものの、区間自体は短くならなかった。証明生成全体の1.37秒差をコミット保持だけに帰属できない。Top-8と証明ファイルのSHA-256は一致し、両方で検証に成功した。メモリが0.85 GiB増え、実装も43行増えるため採用を見送った。全28層の計測は行っていない。
+ Recommitment timing decreased by 2.75 seconds. Since it overlaps with the opening of the previous group, the difference in total time does not correspond to the reduction in proof generation. Although the opening for the first four layers started 1.61 seconds earlier, the section itself was not shortened. The 1.37 second difference in overall proof generation cannot be attributed to commit retention alone. SHA-256 of Top-8 and proof file match, and verification was successful for both. We decided not to adopt it because it would increase memory by 0.85 GiB and require 43 additional lines of implementation. All 28 layers were not measured.
 
-#### 元のAtlasのONNX経路とBGEの全12層で比較
+#### Comparison of the original Atlas ONNX route and all 12 layers of BGE
 
-BGE-small-en-v1.5の全12層、M3 Pro、Rayon 11スレッド、小数部14ビット。元の経路は `origin/main` の `637cad537` と同じONNX実装でAtlasの既定BitZを使用し、モデル専用経路は `3e8bb61b7` でWorld BitZを使用した。両方とも最適化レベル3のCargoテストプロファイルで、同じトークンID、セグメント0、全位置有効の入力を使った。比較対象は全トークンの最終隠れ状態。重みの読み込みと事前処理は計時外で、両経路ともメモリ上に出力した証明を検証した。各条件3回の中央値。ピークはプロセス全体の物理メモリ。
+All 12 layers of BGE-small-en-v1.5, M3 Pro, Rayon 11 threads, 14-bit fractional part. The original route used the same ONNX implementation as `637cad537` in `origin/main` and used Atlas' default BitZ, and the model-specific route used World BitZ in `3e8bb61b7`. Both were in the Cargo test profile at optimization level 3, using the same token ID, segment 0, all position valid inputs. The comparison target is the final hidden state of all tokens. Loading the weights and preprocessing were not timed, and both routes verified the proof output to memory. Median of 3 times for each condition. The peak is the physical memory of the whole process.
 
-| トークン数 | 証明生成 ONNX → 専用 | 生成時間の比 専用 / ONNX | 検証 ONNX → 専用 | ピーク ONNX → 専用 | 証明サイズ ONNX → 専用 |
+| Number of tokens | proof generation ONNX → dedicated | Generation time ratio dedicated / ONNX | verification ONNX → dedicated | peak ONNX → dedicated | proof size ONNX → dedicated |
 |---|---:|---:|---:|---:|---:|
-| 16 | 1.08 → 2.47秒 | 2.28倍 | 0.067 → 0.121秒 | 0.46 → 0.71 GiB | 1.28 → 4.15 MiB |
-| 32 | 1.75 → 3.18秒 | 1.82倍 | 0.073 → 0.154秒 | 1.14 → 0.39 GiB | 1.35 → 7.30 MiB |
-| 128 | 6.70 → 6.73秒 | 1.00倍 | 0.101 → 0.347秒 | 6.48 → 0.72 GiB | 2.33 → 26.76 MiB |
+| 16 | 1.08 → 2.47 seconds | 2.28 times | 0.067 → 0.121 seconds | 0.46 → 0.71 GiB | 1.28 → 4.15 MiB |
+| 32 | 1.75 → 3.18 seconds | 1.82 times | 0.073 → 0.154 seconds | 1.14 → 0.39 GiB | 1.35 → 7.30 MiB |
+| 128 | 6.70 → 6.73 seconds | 1.00 times | 0.101 → 0.347 seconds | 6.48 → 0.72 GiB | 2.33 → 26.76 MiB |
 
-128トークンの生成時間はONNXで6.57〜7.01秒、専用経路で6.70〜6.75秒。検証込みの中央値は6.80秒と7.08秒。ONNXの出力は幅512へパディングされ、追加部分は全てゼロ。元の幅384で比較した出力の平均絶対差は小数部14ビットの整数で9.2〜9.8、実数換算で約0.00056〜0.00060。モデルの埋め込み・エンコーダーの学習済みテンソル197個は、ONNXで転置された行列72個も含めてSafetensorsとデータが一致した。証明対象は同じ出力テンソルだが、整数値はビット単位では一致しない。BGEの計測であり、Qwen3のTop-8にはこの倍率を適用しない。
+The generation time for 128 tokens is 6.57 to 7.01 seconds on ONNX and 6.70 to 6.75 seconds on dedicated route. Median times including verification were 6.80 seconds and 7.08 seconds. The output of ONNX is padded to a width of 512, with all additional parts being zeros. The average absolute difference in the output compared with the original width of 384 is 9.2 to 9.8 as a 14-bit decimal integer, and approximately 0.00056 to 0.00060 as a real number. The 197 trained tensors of the model embedding/encoder matched the data with Safetensors, including 72 matrices transposed with ONNX. proof The target is the same output tensor, but the integer values do not match bit by bit. This is a BGE measurement, and this magnification is not applied to Qwen3's Top-8.
 
-同じ条件の16・128トークンで、工程ごとのタイミングを取る追加実行を各1回行った。
+Additional execution was performed once each to determine the timing of each step with 16 and 128 tokens under the same conditions.
 
-| トークン数 | 経路 | 生成 | Trace | 初回コミット区間 | モデル証明 | Lookup | opening区間 |
+| Number of tokens | Route | Generation | Trace | Initial commit period | Model proof | Lookup | opening period |
 |---|---|---:|---:|---:|---:|---:|---:|
-| 16 | ONNX | 1.08秒 | 0.15秒 | 0.13秒 | 0.36秒 | IOPに含む | 0.42秒 |
-| 16 | 専用 | 2.41秒 | 0.10秒 | 0.02秒 | 1.67秒 | 0.21秒 | 0.79秒 |
-| 128 | ONNX | 6.83秒 | 0.45秒 | 1.22秒 | 1.69秒 | IOPに含む | 3.39秒 |
-| 128 | 専用 | 6.68秒 | 0.47秒 | 0.16秒 | 4.17秒 | 0.71秒 | 2.87秒 |
+| 16 | ONNX | 1.08 seconds | 0.15 seconds | 0.13 seconds | 0.36 seconds | Included in IOP | 0.42 seconds |
+| 16 | Dedicated | 2.41 seconds | 0.10 seconds | 0.02 seconds | 1.67 seconds | 0.21 seconds | 0.79 seconds |
+| 128 | ONNX | 6.83 seconds | 0.45 seconds | 1.22 seconds | 1.69 seconds | Included in IOP | 3.39 seconds |
+| 128 | Dedicated | 6.68 seconds | 0.47 seconds | 0.16 seconds | 4.17 seconds | 0.71 seconds | 2.87 seconds |
 
-ONNX側のモデル証明はIOP全体で、opening区間は最終opening用Sumcheckを含む。専用経路のモデル証明は逆順のAttentionとMLPの計時を合計したもので、Lookup・openingとは重なる。128トークンの専用経路は初回コミットの一部をTrace中に行う。16トークンで差が開く主な区間は逆順証明で、専用経路のAttentionだけで1.37秒を占めた。ONNXのBGEはSoftmaxを各層1オペレータにまとめ、先頭次元をまとめて証明する。専用経路では各Attentionヘッドを個別に帰着する。方式、フィールド、PoWの費用は個別に分離していない。
+The model proof on the ONNX side is the entire IOP, and the opening section includes the final opening Sumcheck. The dedicated route model proof is the sum of reverse order attention and MLP timekeeping, and overlaps with lookup and opening. A dedicated path of 128 tokens performs part of the initial commit during Trace. The main section where the difference was widened at 16 tokens was the reverse order proof, where the dedicated route attention alone accounted for 1.37 seconds. ONNX's BGE combines Softmax into each layer 1 operator and proofs the leading dimension together. In the dedicated path, each attention head is reduced individually. Method, field, and PoW costs are not separated separately.
 
-ONNX側は全モデルのコミット済みBitZデータを保持して1回の共同openingを行う。この計測の専用経路では、128トークンから層Traceをファイルに退避し、証人を512行のグループで処理した。BitZ openingは16トークンで3グループ、128トークンで5グループ。World BitZは各グループで折り畳んだ値を列ごとに出力する。メモリと証明サイズの差をグループ形状と実装ごとに切り分ける追加計測は行っていない。
+ONNX side holds committed BitZ data of all models and performs one joint opening. In the dedicated path for this measurement, layer Trace was saved from 128 tokens to a file, and witness was processed in groups of 512 rows. BitZ opening has 3 groups of 16 tokens and 5 groups of 128 tokens. World BitZ outputs the folded values for each group in each column. We did not perform additional measurements to separate differences in memory and proof size by group shape and implementation.
 
-#### BGEの256・512トークンでの計測
+#### Measurement with BGE’s 256 and 512 tokens
 
-同じ全12層のBGE-small-en-v1.5、M3 Pro、Rayon 11スレッド、小数部14ビットで計測した。128トークンで使った入力の先頭と末尾を保ち、間のトークン列を繰り返して入力を延ばした。現行経路の値は各3回の中央値で、全6回で証明の検証に成功した。
+Measured using the same 12 layers of BGE-small-en-v1.5, M3 Pro, Rayon 11 threads, and 14-bit fractional part. I kept the beginning and end of the input used with 128 tokens, and extended the input by repeating the token string in between. The value of the current route is the median value of each three times, and the proof was successfully verified in all six times.
 
-| トークン数 | 経路 | 証明生成 | 検証 | ピーク物理メモリ | 証明サイズ |
+| number of tokens | route | proof generation | verification | peak physical memory | proof size |
 |---|---|---:|---:|---:|---:|
-| 256 | ONNX | スワップ増加で中止 | 未完了 | 未計測 | 未計測 |
-| 256 | 専用 | 12.371秒 | 0.789秒 | 0.864 GiB | 71.713 MiB |
-| 512 | 専用 | 28.876秒 | 2.018秒 | 0.956 GiB | 193.517 MiB |
+| 256 | ONNX | Canceled due to swap increase | Not completed | Not measured | Not measured |
+| 256 | Dedicated | 12.371 seconds | 0.789 seconds | 0.864 GiB | 71.713 MiB |
+| 512 | Dedicated | 28.876 seconds | 2.018 seconds | 0.956 GiB | 193.517 MiB |
 
-256トークンのONNX経路は、18 GiBのMacでシステム全体のスワップ使用量が0から約1.18 GiBに増えた時点で中止した。512トークンのONNX経路は実行していないため、どちらの長さでも新旧の速度比は未計測。専用経路の512トークンの生成時間は28.77〜29.55秒、ピーク物理メモリは0.926〜1.035 GiB。256から512トークンに増やすと、現行経路の生成時間は2.33倍、証明サイズは2.70倍、ピーク物理メモリの中央値は1.11倍だった。
+The ONNX path of 256 tokens was discontinued when the system-wide swap usage increased from 0 to approximately 1.18 GiB on an 18 GiB Mac. Since the ONNX route of 512 tokens was not executed, the speed ratio between old and new was not measured for either length. The generation time for 512 tokens for a dedicated route is 28.77-29.55 seconds, and the peak physical memory is 0.926-1.035 GiB. Increasing from 256 to 512 tokens increased current path generation time by 2.33 times, proof size by 2.70 times, and median peak physical memory by 1.11 times.
 
-## 計測の元データ
+## Original data for measurement
 
-比較の再集計に必要な値をここに記録する。秒数は各試行の区間計測。ピークは計測対象プロセスの物理メモリ使用量で、ビット配列の容量はパディング後のPCS入力。1 MiBは2²⁰バイト。
+Record the values needed to re-aggregate the comparison here. The number of seconds is the interval measurement of each trial. The peak is the physical memory usage of the measured process, and the bit array capacity is the PCS input after padding. 1 MiB is 2²⁰ bytes.
 
-### 512行・FP119の比較用計測の元データ
+### Original measurement data for comparison of 512 rows/FP119
 
-小数部は14ビット。CPUで同じビルドを使い、先頭1層で第1層のみとTop-K込みを順に計測した。証明生成は `phase_verify_s - phase_loaded_s`、検証は `phase_done_s - phase_verify_s`。全28層の試算は各指標で `27 × 第1層のみ + Top-K込み`。1,024個の入力トークンIDを半角空白1個で連結し、末尾の改行を入れずに計算したSHA-256は `13588a54268bb503143af05e80c7d8feb2c7a8abb5d93a37ccc1c176a524e67a`。入力トークン列そのものは保存対象に含めていない。
+The decimal part is 14 bits. Using the same build on the CPU, I measured only the first layer and Top-K included in the first layer. Proof generation is `phase_verify_s - phase_loaded_s`, verification is `phase_done_s - phase_verify_s`. The trial calculation for all 28 layers is `27 × first layer only + including Top-K` for each index. The SHA-256 calculated by concatenating 1,024 input token IDs with one half-width space and without adding a trailing line feed is `13588a54268bb503143af05e80c7d8feb2c7a8abb5d93a37ccc1c176a524e67a`. The input token string itself is not included in the storage target.
 
 <details>
-<summary>基準計測のTSV</summary>
+<summary>TSV of reference measurement</summary>
 
 ```tsv
 case	phase_loaded_s	phase_verify_s	phase_done_s	commit_s	model_reverse_s	pcs_open_s	pcs_proof_bytes	proof_payload_bytes	sumcheck_rounds	expected_pow_trials	explicit_pow_s	group_shapes_rows_x_columns	peak_footprint_bytes
@@ -1804,65 +1804,65 @@ topk	4.199666	40.337262	43.108181	3.572087	11.936800	17.634628	113880696	1141164
 
 </details>
 
-### 過去の比較の元データ
+### Original data for past comparisons
 
-`bitz_mib` はグループ容量と同じ容量のグループ数。例えば `32×14+16×1` は32 MiBのグループ14個と16 MiBのグループ1個。`NA` はその試行で値が得られなかった項目。値は比較内で読む。試行名の `onehot3` と `onehot4` の数字はこの比較のグループ設定のラベルで、アドレスの1区切り当たりのビット幅を表さない。旧SiLU比較のモデル本体は、現在のTop-K経路とは別の計測。4スレッドの3ビット区切りと4ビット区切りでは証明が37.16秒と37.83秒、ビット配列が392 MiBと416 MiBだった。
+`bitz_mib` is the number of groups with the same capacity as the group capacity. For example, `32×14+16×1` has 14 groups of 32 MiB and 1 group of 16 MiB. `NA` is an item for which no value was obtained in that trial. The value is read within the comparison. The numbers `onehot3` and `onehot4` in the trial name are labels for the group settings for this comparison, and do not represent the bit width per address segment. The model main implementation of the old SiLU comparison is a measurement different from the current Top-K path. The proof was 37.16 seconds and 37.83 seconds for 3-bit separation and 4-bit separation for 4 threads, and 392 MiB and 416 MiB for bit array.
 
 <details>
-<summary>過去の性能比較のTSV</summary>
+<summary>TSV of past performance comparison</summary>
 
 ```tsv
 comparison	label	verified	model_output	bitz_mib	proof_s	verify_s	commit_s	lookup_s	link_s	reduce_s	gkr_s	bitz_prover_s	peak_footprint_gib	pcs_proof_bytes
-Lookupアドレスのビット列化	bitz-1024	True	3b69ba7815d1fa19	512×1	86.395743	1.7492799999999988	4.245683999999999	2.030851999999996	NA	2.698142	41.362369	45.533139	4.899474263191223	134770408
-Lookupアドレスのビット列化	bitz-512	True	d2ce058d616cfc8d	256×1	35.304195	0.8834349999999986	1.8525710000000002	0.763144999999998	NA	1.668626	15.882802	17.908246	3.588358998298645	67599476
-Lookupアドレスのビット列化	bitz-lookup-bits-1024	True	3b69ba7815d1fa19	512×1	94.93425699999999	1.698715000000007	4.619886000000001	9.897068000000004	7.90372	4.101298	39.964299	44.326695	4.864958584308624	134765224
-Lookupアドレスのビット列化	bitz-lookup-bits-512	True	d2ce058d616cfc8d	256×1	37.709666000000006	0.873784999999998	1.9957920000000007	3.50601	2.7038460000000004	1.585716	15.322265	17.401807	3.525721788406372	67604180
-Lookupアドレスのビット列化	bitz-lookup-groups-1024	True	3b69ba7815d1fa19	256×1+128×1	79.42470800000001	1.4375339999999994	4.4838640000000005	9.637785000000001	7.625803000000001	5.364159	25.097929	28.338611999999998	3.993679940700531	101609320
-Lookupアドレスのビット列化	bitz-lookup-groups-512	True	d2ce058d616cfc8d	128×1+64×1	31.35505	0.7394930000000031	1.9557280000000006	3.406236	2.635286	1.879362	9.422628	10.951994000000001	3.1291454434394836	51208872
-Lookup表現とグループ構成	bitz-onehot3-1024	True	3b69ba7815d1fa19	512×1	85.87131099999999	1.738203999999996	4.254130999999999	2.009594	NA	2.729889	40.801247	45.059698	4.830595791339874	134770408
-Lookup表現とグループ構成	bitz-onehot4-1024	True	3b69ba7815d1fa19	256×1+128×1+64×1+16×1	71.85063600000001	1.650497999999999	4.048012999999999	2.074280999999999	NA	3.216617	27.139511000000002	30.959328999999997	4.067975401878357	123340660
-Lookup表現とグループ構成	bitz-onehot4-512	True	d2ce058d616cfc8d	128×1+64×1+2×1	28.732513	0.7548949999999977	1.8092940000000004	0.7722309999999979	NA	1.656148	9.709935999999999	11.368586999999998	3.0721532702445984	51969372
-Lookup表現とグループ構成	bitz-partial16-1024	True	3b69ba7815d1fa19	256×1+128×1+16×1	76.73204	1.4968740000000054	4.335228000000001	8.354264	6.365449	3.929079	25.295714	28.547956	3.876110792160034	106139008
-Lookup表現とグループ構成	bitz-partial2-512	True	d2ce058d616cfc8d	128×1+64×1	30.705165	0.7412890000000019	1.9145049999999992	3.0062169999999995	2.23116	1.597453	9.451253	11.022198	3.1177618503570557	51206184
-Lookup表現とグループ構成	bitz-partial3-1024	True	3b69ba7815d1fa19	256×1+128×1+32×1	75.977802	1.526206000000002	4.265870000000001	7.246116000000001	5.130554999999999	3.6136600000000003	25.837842000000002	29.224731	4.138883113861084	110371328
-グループ容量	bitz-cap128-1024	True	3b69ba7815d1fa19	128×3+64×1+16×1	68.916027	1.6965260000000058	4.116709999999999	2.0045940000000044	NA	2.759956	24.054228	28.068040000000003	3.906154990196228	123753192
-グループ容量	bitz-cap16-1024	False	3b69ba7815d1fa19	NA	NA	NA	NA	NA	NA	NA	NA	NA	3.0534905791282654	NA
-グループ容量	bitz-cap16-512	True	d2ce058d616cfc8d	16×12+2×1	25.436714	0.7858410000000013	1.8172179999999996	0.8370549999999994	NA	2.092511	5.46659	7.418654	2.8965080976486206	55141556
-グループ容量	bitz-cap32-1024	True	3b69ba7815d1fa19	32×14+16×1	59.23462	1.715285999999999	4.115935999999998	2.037656999999996	NA	2.882497	14.894376000000001	18.638264	4.097362577915192	127171400
-グループ容量	bitz-cap32-512	True	d2ce058d616cfc8d	32×6+2×1	25.651312	0.7665649999999999	1.7750260000000004	0.7885530000000003	NA	1.761379	6.3792729999999995	7.960286	2.850472152233124	53327460
-グループ容量	bitz-cap64-1024	True	3b69ba7815d1fa19	64×7+16×1	63.381558000000005	1.6593819999999937	4.225083999999999	1.9687729999999988	NA	3.185427	18.583806	22.097184000000002	4.139248728752136	124919300
-グループ容量	bitz-cap64-512	True	d2ce058d616cfc8d	64×3+2×1	26.951049	0.7757450000000006	1.8217649999999992	0.8083120000000008	NA	1.3220049999999999	8.110198	9.652990999999998	3.0126593112945557	52352048
-BitZの作業領域	bitz-cap64-buffer512-1024	True	3b69ba7815d1fa19	64×7+16×1	59.187528	1.6801900000000032	4.053046	1.988192000000005	NA	3.202213	14.766238	18.438344999999998	4.305188834667206	124919300
-元のBitZとパッチ	bitz-patch-1024	True	3b69ba7815d1fa19	32×14+16×1	49.793583999999996	5.183061000000002	4.139310999999999	1.9731349999999992	NA	2.818435	14.667029000000001	NA	4.147900760173798	492056080
-元のBitZとパッチ	bitz-patch-512	True	d2ce058d616cfc8d	32×6+2×1	20.919061	2.263618000000001	1.7908279999999994	0.7262599999999999	NA	1.228926	6.295267	NA	3.3364203572273254	205881404
-元のBitZとパッチ	bitz-stock-1024	True	3b69ba7815d1fa19	32×14+16×1	72.189014	5.255498000000003	4.2096589999999985	1.9563709999999972	NA	2.8733109999999997	20.524108000000002	NA	8.97663003206253	492056080
-元のBitZとパッチ	bitz-stock-512	True	d2ce058d616cfc8d	32×6+2×1	29.651116	2.351511000000002	1.7494310000000004	0.795081999999999	NA	1.282218	8.96429	NA	8.111271142959595	205881404
-射影のカーネル	bitz-batched-1024	True	3b69ba7815d1fa19	32×14+16×1	49.035334000000006	1.6992949999999993	4.094587000000001	2.0688840000000006	NA	2.9033939999999996	14.702678000000002	18.471072	4.309094190597534	127175720
-射影のカーネル	bitz-batched-512	True	d2ce058d616cfc8d	32×6+2×1	19.678803	0.776807999999999	1.7847160000000004	0.7607160000000004	NA	1.306475	6.299322999999999	7.843815	3.2637879848480225	53325412
-射影のカーネル	bitz-i64-1024	True	3b69ba7815d1fa19	32×14+16×1	49.868864	1.716555999999997	4.056032	2.0523450000000025	NA	2.9745379999999995	15.013022999999999	18.793321999999996	4.535290479660034	127178376
-射影のカーネル	bitz-i64-512	True	d2ce058d616cfc8d	32×6+2×1	19.735066	0.7697189999999985	1.7869479999999998	0.7738369999999986	NA	1.244169	6.303830000000001	7.912419	3.2735689878463745	53322212
-射影のカーネル	bitz-reference-1024	True	3b69ba7815d1fa19	32×14+16×1	59.340295	1.7079880000000003	4.107839	2.029916	NA	2.8692309999999996	14.92899	18.567697	4.247875392436981	127178376
-射影のカーネル	bitz-reference-512	True	d2ce058d616cfc8d	32×6+2×1	24.736102000000002	0.7589170000000003	1.7707560000000004	0.7747620000000026	NA	1.240465	6.279131	7.884778	3.2638644576072693	53322212
-評価要求のペア化とスレッド数	bitz-after-1024	True	3b69ba7815d1fa19	32×13	40.576794	4.679682999999997	3.8961120000000005	2.438627999999998	NA	4.461975	11.500172	NA	2.8342830538749695	441017568
-評価要求のペア化とスレッド数	bitz-after11-1024	True	3b69ba7815d1fa19	32×13	31.421858	4.956499999999998	3.756593999999999	1.4849069999999998	NA	4.532532	6.937281	NA	2.9722068905830383	441017568
-評価要求のペア化とスレッド数	bitz-before-1024	True	3b69ba7815d1fa19	32×14+16×1	41.073876	5.3001799999999974	4.081805	1.8321639999999988	NA	2.955749	13.32616	NA	2.9483270049095154	492054896
-評価要求のペア化とスレッド数	bitz-paired11-1024	True	3b69ba7815d1fa19	32×13	29.299036000000005	4.566223999999998	3.747394	1.4412330000000004	NA	2.792477	6.85718	NA	2.9371731281280518	441017568
-評価要求のペア化とスレッド数	bitz-paired4-1024	True	3b69ba7815d1fa19	32×13	39.524502999999996	4.821212000000003	3.908278000000001	2.4358119999999985	NA	2.814154	11.814183	NA	3.155785620212555	441017568
-トークン数と因果Attention	bitz-default-1024	True	3b69ba7815d1fa19	32×14+16×1	41.90431	5.219196999999994	4.077494	1.9589759999999998	NA	2.8718090000000003	13.193304999999999	NA	4.154781639575958	492054896
-トークン数と因果Attention	bitz-default-512	True	d2ce058d616cfc8d	32×6+2×1	17.643837	2.224846999999997	1.864751	0.7294909999999994	NA	1.215823	5.669961	NA	3.32796710729599	205880764
-層ごとの再計算	bitz-full-64	True	525dffdb28666244	32×2+8×1	9.217323	2.1961950000000012	NA	NA	NA	0.41914999999999997	2.082551	NA	2.974557042121887	NA
-層ごとの再計算	bitz-layered-64	True	525dffdb28666244	32×3	11.559661	2.400898999999999	NA	NA	NA	0.420152	2.482637	NA	2.9767541885375977	NA
-SiLUのLookup表現	bitz-silu3-1024	True	3b69ba7815d1fa19	32×12+8×1	37.163191999999995	4.574457000000002	3.4182229999999993	2.2241880000000016	NA	2.690125	11.091664999999999	NA	3.0135278701782227	415792200
-SiLUのLookup表現	bitz-silu3-11-1024	True	3b69ba7815d1fa19	32×12+8×1	28.962979999999998	4.431948000000002	3.4623919999999995	1.5542599999999993	NA	2.705487	6.882216	NA	2.983193278312683	415792200
-SiLUのLookup表現	bitz-silu4-1024	True	3b69ba7815d1fa19	32×13	37.829141	4.664655999999994	3.429194	2.214541999999998	NA	3.088764	11.252311	NA	2.9883355498313904	441022592
+Lookup address bit string	bitz-1024	True	3b69ba7815d1fa19	512×1	86.395743	1.7492799999999988	4.245683999999999	2.030851999999996	NA	2.698142	41.362369	45.533139	4.899474263191223	134770408
+Lookup address bit string	bitz-512	True	d2ce058d616cfc8d	256×1	35.304195	0.8834349999999986	1.8525710000000002	0.763144999999998	NA	1.668626	15.882802	17.908246	3.588358998298645	67599476
+Lookup address bit string	bitz-lookup-bits-1024	True	3b69ba7815d1fa19	512×1	94.93425699999999	1.698715000000007	4.619886000000001	9.897068000000004	7.90372	4.101298	39.964299	44.326695	4.864958584308624	134765224
+Lookup address bit string	bitz-lookup-bits-512	True	d2ce058d616cfc8d	256×1	37.709666000000006	0.873784999999998	1.9957920000000007	3.50601	2.7038460000000004	1.585716	15.322265	17.401807	3.525721788406372	67604180
+Lookup address bit string	bitz-lookup-groups-1024	True	3b69ba7815d1fa19	256×1+128×1	79.42470800000001	1.4375339999999994	4.4838640000000005	9.637785000000001	7.625803000000001	5.364159	25.097929	28.338611999999998	3.993679940700531	101609320
+Lookup address bit string	bitz-lookup-groups-512	True	d2ce058d616cfc8d	128×1+64×1	31.35505	0.7394930000000031	1.9557280000000006	3.406236	2.635286	1.879362	9.422628	10.951994000000001	3.1291454434394836	51208872
+Lookup expression and group composition	bitz-onehot3-1024	True	3b69ba7815d1fa19	512×1	85.87131099999999	1.738203999999996	4.254130999999999	2.009594	NA	2.729889	40.801247	45.059698	4.830595791339874	134770408
+Lookup expression and group composition	bitz-onehot4-1024	True	3b69ba7815d1fa19	256×1+128×1+64×1+16×1	71.85063600000001	1.650497999999999	4.048012999999999	2.074280999999999	NA	3.216617	27.139511000000002	30.959328999999997	4.067975401878357	123340660
+Lookup expression and group composition	bitz-onehot4-512	True	d2ce058d616cfc8d	128×1+64×1+2×1	28.732513	0.7548949999999977	1.8092940000000004	0.7722309999999979	NA	1.656148	9.709935999999999	11.368586999999998	3.0721532702445984	51969372
+Lookup expression and group composition	bitz-partial16-1024	True	3b69ba7815d1fa19	256×1+128×1+16×1	76.73204	1.4968740000000054	4.335228000000001	8.354264	6.365449	3.929079	25.295714	28.547956	3.876110792160034	106139008
+Lookup expression and group composition	bitz-partial2-512	True	d2ce058d616cfc8d	128×1+64×1	30.705165	0.7412890000000019	1.9145049999999992	3.0062169999999995	2.23116	1.597453	9.451253	11.022198	3.1177618503570557	51206184
+Lookup expression and group composition	bitz-partial3-1024	True	3b69ba7815d1fa19	256×1+128×1+32×1	75.977802	1.526206000000002	4.265870000000001	7.246116000000001	5.130554999999999	3.6136600000000003	25.837842000000002	29.224731	4.138883113861084	110371328
+group capacity	bitz-cap128-1024	True	3b69ba7815d1fa19	128×3+64×1+16×1	68.916027	1.6965260000000058	4.116709999999999	2.0045940000000044	NA	2.759956	24.054228	28.068040000000003	3.906154990196228	123753192
+group capacity	bitz-cap16-1024	False	3b69ba7815d1fa19	NA	NA	NA	NA	NA	NA	NA	NA	NA	3.0534905791282654	NA
+group capacity	bitz-cap16-512	True	d2ce058d616cfc8d	16×12+2×1	25.436714	0.7858410000000013	1.8172179999999996	0.8370549999999994	NA	2.092511	5.46659	7.418654	2.8965080976486206	55141556
+group capacity	bitz-cap32-1024	True	3b69ba7815d1fa19	32×14+16×1	59.23462	1.715285999999999	4.115935999999998	2.037656999999996	NA	2.882497	14.894376000000001	18.638264	4.097362577915192	127171400
+group capacity	bitz-cap32-512	True	d2ce058d616cfc8d	32×6+2×1	25.651312	0.7665649999999999	1.7750260000000004	0.7885530000000003	NA	1.761379	6.3792729999999995	7.960286	2.850472152233124	53327460
+group capacity	bitz-cap64-1024	True	3b69ba7815d1fa19	64×7+16×1	63.381558000000005	1.6593819999999937	4.225083999999999	1.9687729999999988	NA	3.185427	18.583806	22.097184000000002	4.139248728752136	124919300
+group capacity	bitz-cap64-512	True	d2ce058d616cfc8d	64×3+2×1	26.951049	0.7757450000000006	1.8217649999999992	0.8083120000000008	NA	1.3220049999999999	8.110198	9.652990999999998	3.0126593112945557	52352048
+BitZ work area	bitz-cap64-buffer512-1024	True	3b69ba7815d1fa19	64×7+16×1	59.187528	1.6801900000000032	4.053046	1.988192000000005	NA	3.202213	14.766238	18.438344999999998	4.305188834667206	124919300
+Original BitZ and patch	bitz-patch-1024	True	3b69ba7815d1fa19	32×14+16×1	49.793583999999996	5.183061000000002	4.139310999999999	1.9731349999999992	NA	2.818435	14.667029000000001	NA	4.147900760173798	492056080
+Original BitZ and patch	bitz-patch-512	True	d2ce058d616cfc8d	32×6+2×1	20.919061	2.263618000000001	1.7908279999999994	0.7262599999999999	NA	1.228926	6.295267	NA	3.3364203572273254	205881404
+Original BitZ and patch	bitz-stock-1024	True	3b69ba7815d1fa19	32×14+16×1	72.189014	5.255498000000003	4.2096589999999985	1.9563709999999972	NA	2.8733109999999997	20.524108000000002	NA	8.97663003206253	492056080
+Original BitZ and patch	bitz-stock-512	True	d2ce058d616cfc8d	32×6+2×1	29.651116	2.351511000000002	1.7494310000000004	0.795081999999999	NA	1.282218	8.96429	NA	8.111271142959595	205881404
+ projection kernel	bitz-batched-1024	True	3b69ba7815d1fa19	32×14+16×1	49.035334000000006	1.6992949999999993	4.094587000000001	2.0688840000000006	NA	2.9033939999999996	14.702678000000002	18.471072	4.309094190597534	127175720
+ projection kernel	bitz-batched-512	True	d2ce058d616cfc8d	32×6+2×1	19.678803	0.776807999999999	1.7847160000000004	0.7607160000000004	NA	1.306475	6.299322999999999	7.843815	3.2637879848480225	53325412
+ projection kernel	bitz-i64-1024	True	3b69ba7815d1fa19	32×14+16×1	49.868864	1.716555999999997	4.056032	2.0523450000000025	NA	2.9745379999999995	15.013022999999999	18.793321999999996	4.535290479660034	127178376
+ projection kernel	bitz-i64-512	True	d2ce058d616cfc8d	32×6+2×1	19.735066	0.7697189999999985	1.7869479999999998	0.7738369999999986	NA	1.244169	6.303830000000001	7.912419	3.2735689878463745	53322212
+ projection kernel	bitz-reference-1024	True	3b69ba7815d1fa19	32×14+16×1	59.340295	1.7079880000000003	4.107839	2.029916	NA	2.8692309999999996	14.92899	18.567697	4.247875392436981	127178376
+ projection kernel	bitz-reference-512	True	d2ce058d616cfc8d	32×6+2×1	24.736102000000002	0.7589170000000003	1.7707560000000004	0.7747620000000026	NA	1.240465	6.279131	7.884778	3.2638644576072693	53322212
+ Evaluation request pairing and number of threads	bitz-after-1024	True	3b69ba7815d1fa19	32×13	40.576794	4.679682999999997	3.8961120000000005	2.438627999999998	NA	4.461975	11.500172	NA	2.8342830538749695	441017568
+ Evaluation request pairing and number of threads	bitz-after11-1024	True	3b69ba7815d1fa19	32×13	31.421858	4.956499999999998	3.756593999999999	1.4849069999999998	NA	4.532532	6.937281	NA	2.9722068905830383	441017568
+ Evaluation request pairing and number of threads	bitz-before-1024	True	3b69ba7815d1fa19	32×14+16×1	41.073876	5.3001799999999974	4.081805	1.8321639999999988	NA	2.955749	13.32616	NA	2.9483270049095154	492054896
+ Evaluation request pairing and number of threads	bitz-paired11-1024	True	3b69ba7815d1fa19	32×13	29.299036000000005	4.566223999999998	3.747394	1.4412330000000004	NA	2.792477	6.85718	NA	2.9371731281280518	441017568
+ Evaluation request pairing and number of threads	bitz-paired4-1024	True	3b69ba7815d1fa19	32×13	39.524502999999996	4.821212000000003	3.908278000000001	2.4358119999999985	NA	2.814154	11.814183	NA	3.155785620212555	441017568
+Number of tokens and causal attention	bitz-default-1024	True	3b69ba7815d1fa19	32×14+16×1	41.90431	5.219196999999994	4.077494	1.9589759999999998	NA	2.8718090000000003	13.193304999999999	NA	4.154781639575958	492054896
+Number of tokens and causal attention	bitz-default-512	True	d2ce058d616cfc8d	32×6+2×1	17.643837	2.224846999999997	1.864751	0.7294909999999994	NA	1.215823	5.669961	NA	3.32796710729599	205880764
+ Recalculation for each layer	bitz-full-64	True	525dffdb28666244	32×2+8×1	9.217323	2.1961950000000012	NA	NA	NA	0.41914999999999997	2.082551	NA	2.974557042121887	NA
+ Recalculation for each layer	bitz-layered-64	True	525dffdb28666244	32×3	11.559661	2.400898999999999	NA	NA	NA	0.420152	2.482637	NA	2.9767541885375977	NA
+SiLU lookup expression	bitz-silu3-1024	True	3b69ba7815d1fa19	32×12+8×1	37.163191999999995	4.574457000000002	3.4182229999999993	2.2241880000000016	NA	2.690125	11.091664999999999	NA	3.0135278701782227	415792200
+SiLU lookup expression	bitz-silu3-11-1024	True	3b69ba7815d1fa19	32×12+8×1	28.962979999999998	4.431948000000002	3.4623919999999995	1.5542599999999993	NA	2.705487	6.882216	NA	2.983193278312683	415792200
+SiLU lookup expression	bitz-silu4-1024	True	3b69ba7815d1fa19	32×13	37.829141	4.664655999999994	3.429194	2.214541999999998	NA	3.088764	11.252311	NA	2.9883355498313904	441022592
 ```
 
 </details>
 
-### 固定小数点のレイアウトと回答品質
+### Fixed-point layout and answer quality
 
 <details>
-<summary>レイアウトのビット数と6問の判定</summary>
+<summary>Layout bit count and 6-question judgment</summary>
 
 ```tsv
 fractional_bits	layers	raw_bits	allocated_bits
@@ -1886,102 +1886,102 @@ logic	incorrect	incorrect	incorrect	incorrect
 
 </details>
 
-### 旧Akitaの全logits計測
+### All logits measurement of old Akita
 
-すべて語彙数151,936。評価証明の区間は、その開始時刻から検証の開始時刻まで。折り畳み時間は集計ログの `fold` で、別の項目として記録した `fold_prepare` を含めない。
+All have 151,936 vocabulary words. The evaluation proof interval is from its start time to the verification start time. The folding time is `fold` in the aggregate log, and does not include `fold_prepare`, which was recorded as a separate item.
 
-| トークン | ロジットのパディング後のセル数 | Akitaのグループ数 | 評価証明の区間 | 再コミット | 折り畳み | Akita本体 |
+| Token | Number of cells after logit padding | Number of groups in Akita | Interval of evaluation proof | recommitment | folding | Akita main implementation |
 |---:|---:|---:|---:|---:|---:|---:|
-| 64 | 16,777,216 | 50 | 15.825秒 | 2.518秒 | 1.917秒 | 10.819秒 |
-| 512 | 134,217,728 | 72 | 91.637秒 | 24.292秒 | 17.095秒 | 45.623秒 |
-| 2,048 | 536,870,912 | 73 | 379.046秒 | 105.631秒 | 89.56秒 | 159.243秒 |
+| 64 | 16,777,216 | 50 | 15.825 seconds | 2.518 seconds | 1.917 seconds | 10.819 seconds |
+| 512 | 134,217,728 | 72 | 91.637 seconds | 24.292 seconds | 17.095 seconds | 45.623 seconds |
+| 2,048 | 536,870,912 | 73 | 379.046 seconds | 105.631 seconds | 89.56 seconds | 159.243 seconds |
 
-## a15bb3f88の健全性・入力検査レビューへの修正
+## Fixes for the soundness and input-validation review of a15bb3f88
 
-AttentionのSoftmax行和制約に独立チャレンジを追加した。証明形式と主トランスクリプトの識別子をv2へ更新し、証明は再生成する。Softmax表は末尾2値の一致を要求し、活性化表はクランプ区間も含めて加算結果がi32を超えない条件をモデル構築時に検査する。lookupの同一性はメモリ位置によらず内容で決める。
+Added an independent challenge to Attention's Softmax row sum constraint. Update the proof format and primary transcript identifier to v2, and regenerate the proof. The Softmax table requires the last two values to match, and the activation table checks the condition that the addition result does not exceed i32, including the clamp interval, during model construction. The identity of a lookup is determined by its contents, not by its memory location.
 
-ローダーはsliding attentionの層指定、BERT decoder/cross attention、共有しないdecoder出力ヘッドを拒否する。明示した不正なQwen次元は既定値へ置換しない。CLIのTop-Kは語彙数以下にする。パディングしたMLP・出力・Attentionの形状がBitZの列上限を超える系列長はモデル構築時に拒否する。長文の列分割対応は追加していない。
+The loader rejects sliding attention layer specifications, BERT decoder/cross attention, and non-sharing decoder output heads. The specified invalid Qwen dimension will not be replaced with the default value. CLI Top-K should be less than or equal to the number of vocabulary words. Sequence lengths whose padded MLP/output/attention shapes exceed the BitZ sequence upper bound are rejected during model construction. Support for column splitting of long sentences has not been added.
 
-検証器は公開モデルから証人構造を構築した後でfooterを読む。最初にwidthsの個数を照合し、widthsとBitZ配置を検査する。残りのメタデータは公開証人の個数と変数数から計算したバイト上限内でデコードする。全メタデータの逐次検証形式への変更は行っていない。上限は余裕を持つ式であり、各フィールドの正確な最大サイズに切り詰めたものではない。
+The verifier reads the footer after building the witness structure from the public model. First, check the number of widths and check the widths and BitZ arrangement. The remaining metadata is decoded within the byte upper bound calculated from the number of public witnesses and the number of variables. No changes have been made to the sequential verification format for all metadata. The upper bound is an expression with a margin, and is not truncated to the exact maximum size of each field.
 
-修正後にsafetensors-weights有効のテスト23件が成功した。追加テストは独立係数、不正なカスタム表、内容によるlookup同一性、footerの不正な個数、未対応checkpoint設定の拒否を検査する。悪意ある証人からのエンドツーエンド偽造試験と修正後の性能測定は行っていない。
+After the fix, 23 tests with safetensors-weights enabled were successful. Additional tests check for independence coefficients, invalid custom tables, lookup identity by content, invalid number of footers, and rejection of unsupported checkpoint settings. End-to-end forgery tests from malicious witnesses and performance measurements after modification were not performed.
 
-## fcb271381の追加レビューへの修正
+## Fixes for the additional review of fcb271381
 
-footerはwidthsを一度だけ読み、その値を列配置とトランスクリプトの両方に渡す。残りのmessages・transcript・rootsは現在位置から読む。再読み取りを拒否するRead + Seekを使う回帰テストでこの経路を検査する。
+footer reads widths only once and passes that value to both column alignment and transcript. The remaining messages, transcripts, and roots are read from the current position. Test this path with a regression test that uses Read + Seek to deny rereads.
 
-Softmax制約式は本番とテストで同じ関数を使用する。出力残差と行和残差が非ゼロで相殺する入力を与え、独立係数を外すと回帰テストが失敗することを変異試験で検査した。係数を復元した後、全テストを再実行した。
+Softmax constraint expressions use the same function in production and testing. We performed a mutation test to verify that the regression test fails when the output residual and the row sum residual are non-zero and cancel each other out, and the independent coefficients are removed. After restoring the coefficients, all tests were rerun.
 
-Attention全体のrows × rowsに適用していたBitZ列上限検査を削除した。実在するMLP・出力列とGroupの上限検査は維持する。16,385トークンの小型モデルの構築を試験した。長い入力の証明完走と性能はこの試験の対象に含めていない。
+Removed the BitZ column upper bound check that was applied to rows × rows of the entire Attention. Existing MLP/output columns and Group upper bound checks are maintained. We tested the construction of a small model of 16,385 tokens. Proof completion and performance of long inputs are not included in this test.
 
-活性化表の加算範囲検査はi32入力から到達する区間だけに適用する。1要素の活性化表は構築時に拒否する。rope_parametersを含むQwen設定は未対応としてロード時に拒否し、トップレベルrope_thetaで代用しない。
+The activation table addition range check is applied only to the interval reached from the i32 input. One-element activation tables are rejected at construction time. Qwen settings that include rope_parameters are rejected at load time as unsupported, and are not replaced with top-level rope_theta.
 
-safetensors-weights有効のテスト25件が成功した。本体とCLIは5,830行。性能測定は行っていない。
+25 tests were successful with safetensors-weights enabled. The main implementation and CLI are 5,830 lines long. Performance measurements were not performed.
 
-## プロンプト長と生成部分の証明対象
+## Prompt length and the generated-token proof scope
 
-CLIはdecoderのプロンプト長を `--prompt-tokens P` で明示する。入力はプロンプトと保存済み生成列を連結したN個のトークン。1 ≤ P < Nを要求し、Top-Kの対象位置を0始まりのP−1からN−2までにする。生成部分N−P個の各トークンを予測する候補を証明する。実際の生成トークンがgreedyやsamplingの規則に従っているかの照合は、このCLIには追加していない。従来の最後4位置固定の計測値は、生成部分全体のTop-Kを含む計測として扱わない。変更後の性能は未計測。
+CLI specifies the decoder prompt length as `--prompt-tokens P`. The input is N tokens that are a concatenation of prompts and saved generated columns. Request 1 ≤ P < N, and set the target position of Top-K from P−1 starting from 0 to N−2. Proof the candidate that predicts each token of the generated parts N−P. Checking whether the actual generated token follows greedy or sampling rules has not been added to this CLI. The conventional measurement values that are fixed at the last four positions are not treated as measurements that include the Top-K of the entire generated part. Performance after the change has not been measured.
 
-FlashProveは要求に検査位置の範囲r:eを持つ。プロンプトP個と返信R個ではr=P−1、e=P+R−1とし、各位置tの検査対象は次のトークンt+1。exact-match方針は対象の返信トークンが整数モデルの最大logitのトークンであることを検査する。clipped-gap方針は別の許容条件であり、greedy一致と区別する。 [要求と検証条件](https://github.com/anthropics/FlashProve/blob/main/guide/verify-a-proof.md) · [出力ヘッドの仕様](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-4-output-head.md)
+FlashProve has a test position range r:e in the request. For P prompts and R replies, r=P−1, e=P+R−1, and the test target at each position t is the next token t+1. The exact-match policy checks that the target reply token is the largest logit token of the integer model. The clipped-gap policy is a separate permissibility condition, distinguishing it from greedy matching. [Requirements and verification conditions] (https://github.com/anthropics/FlashProve/blob/main/guide/verify-a-proof.md) · [Output head specifications] (https://github.com/anthropics/FlashProve/blob/main/docs/format/11-4-output-head.md)
 
-FlashProveの代表的な公表値111.23 prefillトークン/秒は、H100・24要求のバッチ・1,024トークンのプロンプトで各要求の次の1トークンを証明する条件。返信全体の別計測はプロンプト524個、保存済み返信31〜500個と埋め合わせを合わせて1,024位置とし、clipped-gap方針で108.67トークン/秒、同じ要求で返信位置を検査しない場合108.73トークン/秒。後者の比較からAtlasのTop-K追加費用を推測しない。FlashProveでは範囲r:eを変えても出力ヘッドの配列長とラウンド順は変わらないことが仕様に記載されている。 [性能条件](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md) · [範囲が入る評価重み](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-4-output-head.md)
+FlashProve's typical published value of 111.23 prefill tokens/sec is for H100, batches of 24 requests, and 1,024 token prompts, with each request proving the next 1 token. A separate measurement for the entire reply is 524 prompts, 31-500 saved replies, and 1,024 positions, making it 108.67 tokens/second with the clipped-gap policy and 108.73 tokens/second without checking the reply position in the same request. We do not infer Atlas' Top-K additional costs from the latter comparison. In FlashProve, the specification states that even if the range r:e is changed, the output head array length and round order do not change. [Performance condition](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md) · [Evaluation weight that includes range](https://github.com/anthropics/FlashProve/blob/main/docs/format/11-4-output-head.md)
 
-### 検査範囲r:eの明示指定
+### Explicit checked position range r:e
 
-CLIの指定をFlashProveと同じ0始まり・終端を含まない位置範囲に統一し、`--check-range R:E` を使う。プロンプトP個と返信R個ならP−1:P+R−1。入力N個に対する次の1トークンの候補ならN−1:Nを指定する。従来の `--prompt-tokens` は置き換えた。AtlasのこのAPIの公開出力は各対象位置のTop-8候補で、FlashProveのexact-matchのように実際の返信トークンとのgreedy一致を検査する処理は別に必要。
+Unify the CLI specification to the same position range as FlashProve, starting from 0 and not including the end, and use `--check-range R:E`. If there are P prompts and R replies, then P−1:P+R−1. If it is a candidate for the next 1 token for N inputs, specify N-1:N. The previous `--prompt-tokens` has been replaced. The public output of this Atlas API is the Top-8 candidates for each target location, and a separate process is required to check for greedy matches with the actual reply token, like FlashProve's exact-match.
 
-### 検査位置を増やす静的な費用
+### Static cost of increasing checked positions
 
-入力長Nを固定して検査位置数Rだけを増やす場合、層の順伝播の寸法は同じ。Top::selectは対象の各位置で全語彙との内積を計算し、全R×V個の積和をi128のraw配列に保持する。Top::recordは各logitの上下限との差を2個の証人列として記録し、BitZのコミットとopeningの対象にする。候補の公開量はR×Kだが、比較を証明する費用は全語彙Vに依存する。rows_per_block=4では対象行を最大4位置ずつに分割する。範囲の開始位置とグループ境界によって細かな差が出る。
+If the input length N is fixed and only the number of checked positions R is increased, the forward pass dimensions of layer are the same. Top::select calculates the inner product with the entire vocabulary at each target position, and stores the total R×V sum of products in the i128 raw array. Top::record records the difference between the upper and lower bounds of each logit as two witness columns, and makes them subject to BitZ's commit and opening. The amount of candidates published is R×K, but the cost of proving the comparison depends on the total vocabulary V. rows_per_block=4 divides the target row into up to 4 positions. There are small differences depending on the starting position of the range and the group boundaries.
 
-語彙数151,936の場合、raw配列は対象4位置で9.27 MiB、128位置で296.75 MiB、512位置で1,187 MiB、1,024位置で2,374 MiB。これはraw配列単体の正確な要素数からの容量で、プロセスのピークではない。上下限の差の列には実データの幅でパックした保存領域とBitZ作業領域が加わる。Top-Kの帰着先の主張数も増え、最終正規化の重み作成に追加費用がある。検査位置を変えた現行版の時間・ピーク・証明サイズの比較は未計測。
+For a vocabulary of 151,936, the raw array is 9.27 MiB at 4 target positions, 296.75 MiB at 128 positions, 1,187 MiB at 512 positions, and 2,374 MiB at 1,024 positions. This is the capacity based on the exact number of elements in a single raw array, not the peak of the process. The storage area packed with the width of the actual data and the BitZ work area are added to the upper and lower limit difference column. The number of claims before Top-K reduction also increases, and there is an additional cost to create weights for the final normalization. Comparison of time, peak, and proof size of the current version with different checked positions has not been measured.
 
-### FlashProve出力ヘッドの実装との相違
+### Differences from FlashProve output head implementation
 
-公開コミット9e2bdd8ff5bf9c62f18263d7dac189b0400b260cの `prover/head/forward.cuh`、`rows.cuh`、`verifier/src/vf_output_head_check.inc` を読んだ。HeadForward::forwardは語彙のスライスを3回走査して、最大値、cost、marginを作る。各走査でlogitを再計算し、R×Vの生logit全体を保持しない。k_head_chosenは検査対象トークンを入力のtok[t+1]から直接取り、末尾位置だけ次トークンyを使う。Atlasの現在のTop-8候補リストの証明とは出力条件が異なる。
+Read public commit 9e2bdd8ff5bf9c62f18263d7dac189b0400b260c `prover/head/forward.cuh`, `rows.cuh`, `verifier/src/vf_output_head_check.inc`. HeadForward::forward traverses the vocabulary slice three times to create the maximum value, cost, and margin. Recalculate logit on each scan and do not keep the entire raw logit of R×V. k_head_chosen takes the token to be checked directly from the input tok[t+1] and uses the next token y only at the end position. The output conditions are different from the proof of Atlas' current Top-8 candidate list.
 
-HeadForward::forwardのGEMM、kernel grid、セル配列は固定Tに対応する。k_head_marginsは全T位置の配列を埋め、範囲外のmargin digitとlookup keyをゼロにする。検証器はphiC[t]を対象外でゼロにし、選択範囲をSumcheckの公開係数へ反映する。固定Tで検査範囲を広げても証明の寸法は同じだが、全T位置分の配列費用をもとから負担する。Atlasは対象位置を最大4位置ずつ処理し、比較の証人を対象位置数に応じて追加するため、FlashProveの追加費用の小ささは範囲指定の変更だけでは得られない。 [prover](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/head/forward.cuh#L665-L721) · [行方向の係数](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/head/rows.cuh) · [verifier](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/verifier/src/vf_output_head_check.inc#L175-L188)
+HeadForward::forward's GEMM, kernel grid, and cell array correspond to fixed T. k_head_margins fills the array of all T positions and zeroes out-of-range margin digits and lookup keys. The verifier sets phiC[t] to zero if it is not a target, and reflects the selection range to the public coefficient of Sumcheck. Even if the checked range is expanded with a fixed T, the proof dimensions will remain the same, but the cost of arraying all T positions will be borne from the beginning. Atlas processes up to four target positions and adds comparison witnesses according to the number of target positions, so the small additional cost of FlashProve cannot be obtained by simply changing the range specification. [prover](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/head/forward.cuh#L665-L721) · [row dimension coefficient](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/head/rows.cuh) · [verifier](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/verifier/src/vf_output_head_check.inc#L175-L188)
 
-## FlashProveを参考にしたgreedy出力の証明
+## Proof of greedy output based on FlashProve
 
-Top-8候補の証明を置き換え、検査範囲の各位置tで実際の次トークンtokens[t+1]を直接検査する。末尾位置では公開のnext tokenを使う。比較スコアは最終正規化出力と出力重みの丸め前の整数積和であり、同点は最小IDを選ぶ。旧Top-Kは丸め後のlogit順位だったため、丸めで同点になる場合の選択条件が変わる。生成列はこの整数greedy規則に一致する必要がある。
+Replace the proof of the Top-8 candidates and directly test the actual next token tokens[t+1] at each position t in the test range. The last position uses the public next token. The comparison score is the final normalized output and the unrounded integer sum of products of the output weights, and the lowest ID is chosen for ties. The old Top-K was the logit ranking after rounding, so the selection conditions will change if there is a tie due to rounding. The generated sequence must match this integer greedy rule.
 
-各語彙vに対しD[t,v]=<h[t],W[selected[t]]−W[v]>−[v<selected[t]]を非負のBitZ証人として記録する。最大32位置×16,384語彙の区画で積和を計算して破棄し、全位置×全語彙のi128配列は作らない。区画の比較値は共通の行・語彙評価点でまとめる。公開重みを語彙方向に折り畳み、全対象位置のDの評価と同点補正の和を一つの次数3のSumcheckでhの評価へ帰着する。中間隠れ状態への新規コミットは追加しない。
+For each vocabulary v, record D[t,v]=<h[t],W[selected[t]]−W[v]>−[v<selected[t]] as a non-negative BitZ witness. The sum of products is calculated and discarded in sections of up to 32 positions x 16,384 vocabularies, and an i128 array of all positions x all vocabularies is not created. Comparison values for sections are summarized in a common row/vocabulary evaluation point. The public weights are folded in the lexical direction, and the sum of D's evaluation and tie correction for all target positions is reduced to h's evaluation with one degree 3 Sumcheck. Do not add new commits to intermediate hidden states.
 
-既存のSumcheck chainとBitZを用いた実装で、FlashProveのCUDA・PCS・clipped-gap方針の移植ではない。比較証人は検査位置に応じて作り、FlashProveの固定T全体の配列は採用していない。各区画の一時配列は最大8 MiBだが、圧縮済み比較証人の総保存量は対象位置数×語彙数に依存する。証明形式とトランスクリプト識別子を更新した。旧Top-K証明は再生成が必要。性能は未計測で、過去の最後4位置Top-8の約5分という値を新方式の実測として扱わない。
+This is an implementation using the existing Sumcheck chain and BitZ, and is not a port of FlashProve's CUDA/PCS/clipped-gap policy. The comparison witness is created according to the checked position, and does not use the entire fixed T array of FlashProve. The maximum size of the temporary array for each partition is 8 MiB, but the total storage capacity of the compressed comparison witness depends on the number of target positions times the number of vocabulary. Updated proof format and transcript identifier. The old Top-K proof needs to be regenerated. Performance has not been measured, and the value of about 5 minutes for the last 4 positions of Top 8 in the past is not treated as actual measurement of the new method.
 
-## greedy検査位置数による出力証明の費用
+## Output-proof cost by number of greedy selections checked
 
-2026-11-29、greedy方式への変更後のコードで計測。Qwen3-0.6Bの実重み、全28層の順伝播で得た1,024位置の最終正規化出力を固定した。M3 Pro、18 GiB、Rayon 11スレッド、小数部14ビット、BitZは512行・FP119。Cargoの最適化レベル3のテストビルドを使い、検査位置を末尾4・32・128・512位置に変えた。各条件3回の中央値。
+Measured with code after changing to greedy method on 2026-11-29. The actual model weights of Qwen3-0.6B and the final normalized output of 1,024 positions obtained by forward pass of all 28 layers were fixed. M3 Pro, 18 GiB, Rayon 11 threads, 14-bit fractional part, BitZ 512 rows, FP119. Using Cargo's optimization level 3 test build, I changed the checked position to the last 4, 32, 128, and 512 positions. Median of 3 times for each condition.
 
-これは出力ヘッド単独の計測。各位置の固定隠れ状態に対する厳密なgreedyトークンを用意し、同じデータを全条件で使用した。比較証人の作成、初回コミット、greedyの集約Sumcheck、BitZの再コミット・opening、証明ファイルの書き出しを生成時間に含む。返された隠れ状態の評価主張は固定実データのMLE評価と照合した。モデル本体の逆順証明と最終正規化の証明は含まない。この手順で作った検査用トークン列は固定した隠れ状態から作ったものであり、生成列全体を自己回帰生成してモデル本体まで検証する試験ではない。
+This is a measurement of the output head alone. We prepared a strict greedy token for a fixed hidden state at each position and used the same data for all conditions. The generation time includes the creation of a comparison witness, the first commit, greedy's aggregation Sumcheck, BitZ's recommitment/opening, and writing the proof file. The evaluation claim of the returned hidden state was checked against the MLE evaluation of fixed real data. The reverse order proof of the model main implementation and the final normalization proof are not included. The test token sequence created in this procedure is created from a fixed hidden state, and is not a test in which the entire generated sequence is autoregressively generated to verify the model main implementation.
 
-重みの読み込み、モデル構築、隠れ状態とgreedyトークンの準備は計時外。ピーク物理メモリは重み読み込みを含むプロセス全体で、出力ヘッド単体のRAMではない。比較証人のみをBitZグループへ詰め、モデル本体とのグループ混載や並行実行は行っていない。
+Loading weights, building models, preparing hidden states and greedy tokens are not timed. Peak physical memory is the entire process, including weight reads, not the RAM of the output head alone. Only the comparison witness is packed into the BitZ group, and there is no group mix or parallel execution with the model main implementation.
 
-| 検査位置数 | 出力証明生成 | 検証 | ピーク物理メモリ | 出力証明サイズ | 証人列 | BitZグループ |
+| Number of test positions | Output proof generation | Verification | Peak physical memory | Output proof size | Witness column | BitZ group |
 |---:|---:|---:|---:|---:|---:|---:|
-| 4 | 0.365秒 | 0.113秒 | 2.977 GiB | 1.258 MiB | 12 | 1 |
-| 32 | 1.463秒 | 0.182秒 | 2.903 GiB | 8.356 MiB | 12 | 1 |
-| 128 | 3.648秒 | 0.317秒 | 3.021 GiB | 21.036 MiB | 48 | 3 |
-| 512 | 13.612秒 | 0.957秒 | 3.304 GiB | 83.549 MiB | 192 | 10 |
+| 4 | 0.365 seconds | 0.113 seconds | 2.977 GiB | 1.258 MiB | 12 | 1 |
+| 32 | 1.463 seconds | 0.182 seconds | 2.903 GiB | 8.356 MiB | 12 | 1 |
+| 128 | 3.648 seconds | 0.317 seconds | 3.021 GiB | 21.036 MiB | 48 | 3 |
+| 512 | 13.612 seconds | 0.957 seconds | 3.304 GiB | 83.549 MiB | 192 | 10 |
 
-| 検査位置数 | 比較証人の作成 | 初回コミット | 集約 | 再コミットとopening・書き出し |
+| Number of checked positions | Creation of comparison witness | First commit | aggregation | recommitment and opening/writing |
 |---:|---:|---:|---:|---:|
-| 4 | 0.042秒 | 0.006秒 | 0.133秒 | 0.183秒 |
-| 32 | 0.312秒 | 0.046秒 | 0.150秒 | 0.953秒 |
-| 128 | 1.276秒 | 0.128秒 | 0.235秒 | 2.012秒 |
-| 512 | 5.092秒 | 0.491秒 | 0.564秒 | 7.397秒 |
+| 4 | 0.042 seconds | 0.006 seconds | 0.133 seconds | 0.183 seconds |
+| 32 | 0.312 seconds | 0.046 seconds | 0.150 seconds | 0.953 seconds |
+| 128 | 1.276 seconds | 0.128 seconds | 0.235 seconds | 2.012 seconds |
+| 512 | 5.092 seconds | 0.491 seconds | 0.564 seconds | 7.397 seconds |
 
-128から512位置では、位置数が4倍に対して生成時間3.73倍、証明サイズ3.97倍。大きい範囲では時間と証明サイズはほぼ位置数に比例する。4から512位置では生成時間が約0.365秒から13.612秒へ増え、出力部分の差は約13.248秒。モデル本体を含む全体時間への実際の増分は未計測。512位置の約54%が再コミット・opening・書き出し、約37%が比較証人の作成。集約部分は約4%。共有Sumcheckへの集約後は、比較列の生成とBitZが増加分の中心になった。各試行で検証が成功した。
+From 128 to 512 positions, the number of positions is 4x, the generation time is 3.73x, and the proof size is 3.97x. For large ranges, the time and proof size are approximately proportional to the number of positions. From position 4 to 512, the generation time increases from about 0.365 seconds to 13.612 seconds, and the difference in the output part is about 13.248 seconds. Actual increment to overall time including model main implementation is not measured. Approximately 54% of the 512 positions are recommitment, opening, and writing, and approximately 37% are creating comparison witnesses. The aggregation part is about 4%. After aggregation to a shared Sumcheck, comparison column generation and BitZ became the main increases. Verification was successful on each trial.
 
-再現用のダイジェストは以下。
+The digest for reproduction is below.
 - weights SHA-256 `f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b`
 - input SHA-256 `13588a54268bb503143af05e80c7d8feb2c7a8abb5d93a37ccc1c176a524e67a`
 - hidden SHA-256 `2a1e7091f49254f51a43103304081374bce8c0a56eaa32175458fb180b6d55f7`
 - selected SHA-256 `31349b2df778f9d4e5b3fb2a98cb470ae793894b1e7391e1bf524ee24f008391`
 
 <details>
-<summary>全試行の内訳</summary>
+<summary>Breakdown of all trials</summary>
 
 ```tsv
 positions	trial	record_s	commit_s	reduce_s	open_s	prove_s	verify_s	proof_bytes	peak_gib
@@ -2001,9 +2001,9 @@ positions	trial	record_s	commit_s	reduce_s	open_s	prove_s	verify_s	proof_bytes	p
 
 </details>
 
-## 総トークン数と返信数による実測ベースの推定（2026-11-29）
+## Empirical estimates by sequence length and checked reply length (2026-11-29)
 
-Qwen3-0.6B、全28層、M3 Pro 18 GiB、Rayon 11スレッド、固定小数点14 bit、FP119、PCS 512行。各条件1回。基準はプロンプト N−1 トークンと実際の greedy 返信1トークン。全モデルの証明生成と検証が成功した測定を用いる。生成時間には Trace と証明の書き込みを含め、モデル読み込みとセットアップと検証を含めない。
+Qwen3-0.6B, total 28 layers, M3 Pro 18 GiB, Rayon 11 threads, fixed point 14 bit, FP119, PCS 512 rows. Once for each condition. The standard is prompt N−1 tokens and actual greedy reply 1 token. Proof generation of all models and measurements that have been successfully verified are used. Generation time includes writing trace and proof, but does not include model loading, setup, and verification.
 
 | Total tokens N | Baseline seconds B_N | Baseline tokens/s | Extra seconds per reply c_N |
 |---:|---:|---:|---:|
@@ -2012,28 +2012,28 @@ Qwen3-0.6B、全28層、M3 Pro 18 GiB、Rayon 11スレッド、固定小数点14
 | 512 | 130.86 | 3.91 | 0.0301 |
 | 1024 | 307.91 | 3.33 | 0.0271 |
 
-| N | Trace 秒 | 検証 秒 | プロセスのピーク GiB | 証明 MiB |
+| N | Trace seconds | Verify seconds | Process peak GiB | proof MiB |
 |---:|---:|---:|---:|---:|
 | 128 | 4.70 | 3.87 | 3.32 | 181.97 |
 | 256 | 6.91 | 6.55 | 3.28 | 382.90 |
 | 512 | 11.94 | 12.73 | 3.60 | 833.46 |
 | 1024 | 26.97 | 26.89 | 4.38 | 1969.81 |
 
-R=N−P とし、T推定=B_N+c_N(R−1)、TPS推定=N/T推定 とする。時間を加算してから TPS に換算する。c_N は出力部分だけの測定の R=4 と R=N/2 の差分から計算した。中間点 R=N/8 との誤差は以下に示す。全モデルで返信数を増やした際のバッチ構成や処理の重なりはこの推定で検証していない。全体の複数返信の実測と混同しない。測定した N の範囲外へは外挿しない。
+Let R=N−P, T estimation=B_N+c_N(R−1), and TPS estimation=N/T estimation. Add the time and then convert to TPS. c_N was calculated from the difference between R=4 and R=N/2 when measuring only the output part. The error from the midpoint R=N/8 is shown below. This estimation does not verify the overlap of batch configurations and processing when increasing the number of replies in all models. Do not confuse this with the actual measurement of multiple responses overall. Do not extrapolate outside the range of measured N.
 
-| N | 出力部分 R=4 秒 | R=N/8 秒 | R=N/2 秒 | 中間点の実測−推定 秒 |
+| N | Output part R=4 seconds | R=N/8 seconds | R=N/2 seconds | Actual measurement-estimated intermediate point seconds |
 |---:|---:|---:|---:|---:|
 | 128 | 0.360108 | 0.940754 | 2.090422 | 0.234583 |
 | 256 | 0.352697 | 1.480945 | 3.664329 | 0.380460 |
 | 512 | 0.354503 | 2.510161 | 7.943881 | 0.348663 |
 | 1024 | 0.388743 | 4.122168 | 14.163747 | 0.371022 |
 
-出力部分の測定は固定された hidden state に対する margin 生成、コミットメント、Sumcheck、BitZ opening を含む。自己回帰で生成した複数返信の全体証明ではない。基準の全体証明とは別プロセスで測定している。
+Measurements of the output part include margin generation, commitment, Sumcheck, and BitZ opening for fixed hidden state. It is not the entire proof of multiple replies generated by autoregression. It is measured in a separate process from the overall proof of the standard.
 
-詳細データと各基準入力の SHA-256 を以下に保存する。再実行スクリプトとログはローカル成果物 `base-tps` にある。
+Save the detailed data and SHA-256 of each reference input below. The rerun script and logs are in local artifact `base-tps`.
 
 <details>
-<summary>測定値と入力ハッシュ</summary>
+<summary>Measurements and input hashes</summary>
 
 ```json
 {
@@ -2258,45 +2258,45 @@ R=N−P とし、T推定=B_N+c_N(R−1)、TPS推定=N/T推定 とする。時間
 
 </details>
 
-### 2,048トークンの追加測定は資源制限で中断
+### Additional 2,048-token measurement stopped by resource guards
 
-同じ条件で測定を開始した。入力準備は既存の1,024トークン列を繰り返した2,047トークンのプロンプトから greedy 返信1トークンを計算する処理。約82秒時点でスワップ使用量が実行開始時より1 GiB以上増えたため停止した。停止直前のプロセス RSS は6,102,464 KiB（約5.82 GiB）、停止後のスワップ使用量は1,054.12 MiB。証明生成と検証には未到達であり、2,048トークンの証明時間・TPS・ピークメモリの実測値は得られていない。この停止だけでは実行不可能とは判断できない。
+Measurement was started under the same conditions. Input preparation is a process of calculating 1 greedy reply token from a 2,047 token prompt by repeating the existing 1,024 token string. At about 82 seconds, the swap usage increased by more than 1 GiB compared to when the execution started, so it stopped. The process RSS immediately before stopping was 6,102,464 KiB (approximately 5.82 GiB), and the swap usage after stopping was 1,054.12 MiB. Proof generation and verification have not yet been achieved, and actual measurements of proof time, TPS, and peak memory for 2,048 tokens have not been obtained. This stop alone cannot be used to determine that it is impossible to execute.
 
-準備処理で使う `Greedy::next` は最終位置だけの内積を計算し、全位置の logits 配列は作らない。準備中のメモリ増加を返信選択用の全 logits 配列のせいとは扱わない。プロセス RSS とシステム全体のスワップ増加は異なる指標である。実装には変更を加えていない。ログと測定スクリプトはローカル成果物 `base-tps-2048` に保存した。
+`Greedy::next` used in the preparation process calculates the inner product of only the final position and does not create a logits array of all positions. The memory increase during preparation is not attributed to the entire logits array for reply selection. Process RSS and system-wide swap growth are different metrics. No changes were made to the implementation. Logs and measurement scripts were saved in local artifact `base-tps-2048`.
 
-### 計測用の入力準備を修正
+### Fixed input preparation for measurements
 
-基準返信と出力部分測定の hidden state を作る処理で `forward(..., true)` を使っていたため、証明用 witness ファイル、層の保存、先行 BitZ コミットまで動いていた。`base-tps` と `base-tps-2048` の準備を変更し、ファイルを持たない `Advice::default()` で各層の演算を呼び、出力を次の層へ渡した後にその層の記録を破棄する。PCS ワーカー、層保存ファイル、packed witness ファイルは作らない。演算の共通実装を使うため、層内の一時配列やメタデータは依然生成する。証明本体の `prove_greedy_to` は変更していない。
+Since `forward(..., true)` was used in the process of creating the hidden state of the standard reply and output part measurement, it worked until the witness file for proof, the saving of the layer, and the preceding BitZ commit. Change the preparation of `base-tps` and `base-tps-2048`, call the operation of each layer in `Advice::default()` that does not have a file, and discard the record of that layer after passing the output to the next layer. PCS workers, layer save files, and packed witness files are not created. Temporary arrays and metadata within layer are still generated because a common implementation of operations is used. The proof main implementation `prove_greedy_to` has not been changed.
 
-実際の Qwen3-0.6B の2トークン・全28層について、修正した準備処理と従来の `forward` の最終正規化出力が全要素一致するテストに成功した。2,048トークンの再計測は未実行。既存の基準測定は準備を別プロセスで行っていたため、証明時間・ピークメモリの過去の実測値は変更しない。
+For the actual Qwen3-0.6B with 2 tokens and 28 layers in total, we successfully tested that the corrected preparation process and the final normalized output of the conventional `forward` matched all elements. Recounting of 2,048 tokens has not been performed. As the existing standard measurements were prepared in a separate process, the past actual measured values of proof time and peak memory will not be changed.
 
-### 証明本体のメモリに関する静的な再点検
+### Static reinspection of memory use in the prover
 
-書き直し前の `54fb6ab65` と現行を比較。層Traceのファイル退避、次の1層の先読み、4層単位のLookup・BitZ処理、グループごとの証明書き出しは現行にも存在する。これらが丸ごと失われたとは判断しない。ゲート付きMLPの活性化出力の不要保存とAttentionの連結出力の保存は現行では避けている。
+Compare `54fb6ab65` before rewriting and the current version. Layer Trace file saving, pre-reading of the next layer, Lookup/BitZ processing in units of 4 layers, and proof writing for each group still exist. We do not judge that these have been completely lost. Currently, unnecessary storage of activation output of gated MLP and storage of concatenated output of attention are avoided.
 
-現行の初回コミット先行実行と層Traceの並行書き出しは書き直し後に速度向上のため追加された。そのため順伝播の層内配列、書き出し中の前層、BitZのpacked配列・PCS作業領域が重なる。過去に採用した速度とのトレードオフなので、単純に外して改善と扱わない。Softmaxの飽和差分はpacked witnessとヘッドごとの `Option<Vec<i64>>` の両方に保存される。2,048位置では該当ヘッドあたり約32 MiBで、16ヘッドすべてに差分があれば1層約512 MiB。この重複は書き直し前にも存在し、過去の未解消候補にも記録されていた。実際の該当ヘッド数は未集計。
+The current first-commit pre-execution and parallel export of layer Trace were added after the rewrite to improve speed. Therefore, the array in layer of forward pass, the previous layer during export, the packed array of BitZ, and the PCS work area overlap. Since it is a trade-off with the speed adopted in the past, we cannot simply remove it and treat it as an improvement. Softmax saturation difference is stored in both packed witness and `Option<Vec<i64>>` for each head. At 2,048 positions, it is approximately 32 MiB per corresponding head, and if there are differences in all 16 heads, 1 layer is approximately 512 MiB. This duplication existed before the rewrite and was also recorded in past unresolved candidates. The actual number of applicable heads has not been counted.
 
-2,048の停止直前9.16 GiBは `ps` のRSS。1,024の4.38 GiBは `time -l` のpeak memory footprint。この2値を同一指標として増加率に使ってはいけない。過去の1,024全28層の記録にもpeak footprint 3.46 GiBと最大RSS 6.82 GiBの差がある。今回の静的点検から9.16 GiB全体の内訳やメモリ回帰を断定できない。証明本体の実装変更・再計測は行っていない。
+9.16 GiB just before the outage of 2,048 is RSS of `ps`. 4.38 GiB of 1,024 is the peak memory footprint of `time -l`. These two values should not be used as the same indicator for the rate of increase. Even in the past records of 1,024 total 28 layers, there is a difference of peak footprint 3.46 GiB and maximum RSS 6.82 GiB. From this static inspection, we cannot determine the overall breakdown of 9.16 GiB or memory regression. No implementation changes or re-measurements were made to the proof main implementation.
 
-### Softmax差分の二重保存を削除
+### Removing duplicate storage of Softmax differences
 
-`SoftTrace.excess` を削除。飽和差分の正本は既存のpacked witnessのみとし、逆順では処理中のヘッドに限ってそのデータを展開する。lookup添字を展開する既存ループで読み出す。全タイルの差分幅がゼロなら配列を確保しない。順伝播のヘッド計算用の一時配列は残るが、ヘッド終了後に通常の差分配列を層Traceへ持ち越さず、層ファイルにも保存しない。先行コミット・並行書き出し・逆順の先読みは維持した。
+Delete `SoftTrace.excess`. The original copy of the saturated difference is only the existing packed witness, and in reverse order, the data is expanded only to the processing head. Read with an existing loop that expands the lookup index. If the difference width of all tiles is zero, no array is allocated. The temporary array for forward pass head calculation remains, but after the head is finished, the normal difference array is not carried over to layer Trace, nor is it saved in the layer file. Advance commit, parallel write, and reverse order read ahead were maintained.
 
-Full/Causalの各マスクについて、飽和の有無と非2冪の3位置を組み合わせたテストで、復元した証人から返すスコア主張と各評価要求を直接評価と照合し、検証側も成功した。`safetensors-weights` 有効のライブラリテスト15件が成功。全モデルの時間とメモリの再計測は未実行であり、削減量と速度の維持は未計測。変更後の `src` Rustはテストを除き6,150行、別途 `build.rs` 19行。
+For each Full/Causal mask, the verification side also succeeded by directly comparing the score claim returned from the restored witness and each evaluation request with the evaluation in a test combining the presence or absence of saturation and 3 non-bipotent positions. `safetensors-weights` 15 valid library tests passed. Time and memory for all models have not been remeasured, and reductions and speed maintenance have not been measured. `src` Rust after the change has 6,150 lines excluding tests, and `build.rs` 19 lines separately.
 
-### 128〜2,048トークンの一括再計測コマンド
+### Batch remeasurement command for 128 to 2,048 tokens
 
-`python3 model-specific-proving/scripts/measure.py` をターミナルで実行する。128・256・512・1,024・2,048トークンについて、返信1トークン込みの全28層の証明と検証、出力部分の返信数4・N/8・N/2の測定を行う。画面には15秒ごとのRSS・CPU・スワップ・空き容量と各処理の完了を出し、最後に全体の時間・TPS・peak memory footprintと返信追加の推定係数を表にする。終了時に正常終了・異常終了を明示する。別の監視コマンドは不要。
+Run `python3 model-specific-proving/scripts/measure.py` in the terminal. For 128, 256, 512, 1,024, and 2,048 tokens, proof and verify all 28 layers including 1 reply token, and measure the number of replies of 4, N/8, and N/2 in the output part. The screen displays the RSS, CPU, swap, free space, and completion of each process every 15 seconds, and finally the total time, TPS, peak memory footprint, and estimated coefficient of reply addition are tabulated. Specify whether it ended normally or abnormally when it ends. No separate monitoring commands required.
 
-結果は `~/.codex/measurements/model-specific-proving/実行日時/` に保存する。`results.json`、`status.json`、全体ログ、各処理ログ、資源使用の時系列、実行時のコードのコミットとプローブを保存する。ビルド時だけ内部テストモジュールを追加し、終了後に元のソースへ戻す。Ctrl+Cでは子プロセスも停止する。資源停止はRSS 13 GiB超、スワップ増加4 GiB超、空き容量3 GiB未満、各処理60分超。停止理由を表示する。スクリプトの用意のみ行い、再計測はまだ開始していない。
+The results are saved in `~/.codex/measurements/model-specific-proving/<run timestamp>/`. `results.json`, `status.json`, save the overall log, each processing log, resource usage time series, and code commits and probes during execution. Add an internal test module only when building, and return to the original source after completion. Ctrl+C will also stop child processes. Resource stoppage was over 13 GiB for RSS, increase in swap was over 4 GiB, free space was less than 3 GiB, and each process took over 60 minutes. Display the reason for suspension. We have only prepared the script and have not yet started re-measurement.
 
-一括計測が中断した場合は `python3 model-specific-proving/scripts/measure.py --resume` で、入力と結果が保存された直近の実行から再開する。成功済み条件と入力・出力部分の準備データを引き継ぎ、未完了の条件だけ実行する。結果は新しい日時のディレクトリへ保存し、以前のログは変更しない。2026-11-29のストレージ停止後の残件は、2,048の全体証明・検証、出力部分の準備、返信数4・256・1,024の測定。再開スクリプトは用意のみで、計測は開始していない。
+If batch measurement is interrupted, use `python3 model-specific-proving/scripts/measure.py --resume` to restart from the most recent execution with saved inputs and results. Successful conditions and input/output preparation data are inherited, and only uncompleted conditions are executed. The results will be saved in the directory with the new date and time, and the previous logs will not be changed. After the storage was stopped on 2026-11-29, there were 2,048 total proofs/verifications, preparation of the output part, and measurement of 4, 256, and 1,024 responses. The restart script has only been prepared, and measurement has not yet started.
 
-## 重複保存削除後の128〜2,048トークンの再計測
+## Remeasuring 128–2,048 tokens after removing duplicate storage
 
-2026-11-29。Qwen3-0.6B全28層、M3 Pro 18 GiB、11スレッド、固定小数点14 bit、FP119、PCS 512行。各条件1回。全体の測定は返信1トークン込みで、Trace・証明生成・ファイル書き出しを含み、モデル読込・準備・検証は生成時間に含めない。各条件で生成後の検証に成功。128〜1,024は `20261129-114642`、2,048は再開した `20261129-120618` の結果。
+2026-11-29. Qwen3-0.6B total 28 layers, M3 Pro 18 GiB, 11 threads, fixed point 14 bit, FP119, PCS 512 rows. Once for each condition. The entire measurement includes one reply token and includes trace, proof generation, and file writing, and model loading, preparation, and verification are not included in the generation time. Post-generation verification was successful under each condition. 128-1,024 is the result of `20261129-114642`, 2,048 is the result of restarted `20261129-120618`.
 
-| 総トークン数 | 証明生成 秒 | TPS | 検証 秒 | peak footprint GiB | 証明 GiB | 返信追加の推定 秒/token |
+| Total number of tokens | proof generation seconds | TPS | verification seconds | peak footprint GiB | proof GiB | estimated reply addition seconds/token |
 |---:|---:|---:|---:|---:|---:|---:|
 | 128 | 36.2888 | 3.5273 | 3.6464 | 3.0748 | 0.1777 | 0.0268 |
 | 256 | 60.1674 | 4.2548 | 6.2557 | 3.0908 | 0.3739 | 0.0264 |
@@ -2304,16 +2304,16 @@ Full/Causalの各マスクについて、飽和の有無と非2冪の3位置を�
 | 1024 | 291.6889 | 3.5106 | 25.4643 | 4.0219 | 1.9236 | 0.0258 |
 | 2048 | 777.5060 | 2.6341 | 60.8241 | 4.9951 | 5.1030 | 0.0255 |
 
-返信追加係数は出力部分のR=4とR=N/2の差分から計算した。全体で複数返信を証明した時間ではない。推定式は B_N+c_N(R−1)。
+The reply addition coefficient was calculated from the difference between R=4 and R=N/2 in the output part. This is not the time to prove multiple replies in total. The estimation formula is B_N+c_N(R−1).
 
-2,048の実測でプロセスのpeak memory footprintは5,363,459,072バイト（5.00 GiB）、maximum RSSは13,071,499,264バイト（12.17 GiB）。両者は異なる指標。システムのスワップは計測中216.94 MiBのままで増加なし。この18 GiBマシンで実際に完走した。ディスク空き容量のサンプリングは開始89.200 GiB、最小60.835 GiBで、差は28.365 GiB。他プロセスの影響を含み得るため、厳密な一時ファイル総容量ではない。証明ファイルは5,479,308,371バイト（約5.10 GiB）。
+In 2,048 actual measurements, the peak memory footprint of the process is 5,363,459,072 bytes (5.00 GiB), and the maximum RSS is 13,071,499,264 bytes (12.17 GiB). Both are different indicators. System swap remained at 216.94 MiB during measurement and did not increase. I actually completed the race on this 18 GiB machine. The free disk space sampling starts at 89.200 GiB and minimum at 60.835 GiB, with a difference of 28.365 GiB. This is not the exact total temporary file capacity because it may include the influence of other processes. The proof file is 5,479,308,371 bytes (approximately 5.10 GiB).
 
-1,024から2,048で生成時間は2.67倍、footprintは1.24倍。時間の増加と同じ比率ではRAMが増えていない。2,048の区間合計はTrace60.34秒、初回コミット残り23.93秒、Attention逆順238.77秒、MLP逆順50.15秒、Lookup180.32秒、opening641.34秒。並行する区間と入れ子の区間があるので合算不可。openingの内側にあるGKRの計時合計は570.73秒。
+From 1,024 to 2,048, the generation time is 2.67 times and the footprint is 1.24 times. RAM is not increasing at the same rate as time is increasing. The total interval of 2,048 is Trace 60.34 seconds, first commit remaining 23.93 seconds, Attention reverse order 238.77 seconds, MLP reverse order 50.15 seconds, Lookup 180.32 seconds, opening 641.34 seconds. Cannot be combined because there are parallel sections and nested sections. The total time measured by the GKR inside the opening was 570.73 seconds.
 
-原ログ・資源推移・全測定値は `~/.codex/measurements/model-specific-proving/20261129-120618/` に保存。以下にも集計元を保存する。
+Original logs, resource transitions, and all measured values are saved in `~/.codex/measurements/model-specific-proving/20261129-120618/`. The aggregation source is also saved below.
 
 <details>
-<summary>成功した条件の測定値</summary>
+<summary>Measurements for successful conditions</summary>
 
 ```json
 [
@@ -2659,11 +2659,11 @@ Full/Causalの各マスクについて、飽和の有無と非2冪の3位置を�
 
 </details>
 
-### 再計測時のピークストレージ増加量
+### Peak storage growth during remeasurement
 
-全体証明の開始時の空き容量から、計測中の最小空き容量を引いた値。約1秒間隔の観測であり、一時ファイルと出力証明の両方を含む。他プロセスの書き込みやファイルシステムの影響を含み得るので、証明プロセス専有の厳密なピークとは異なる。既存のモデル重みやビルド成果物を含むマシン全体の必要容量ではない。
+The free space at the start of the overall proof minus the minimum free space during measurement. Observations are made at approximately 1-second intervals, and include both a temporary file and an output proof. It differs from the strict peak exclusive to the proof process because it may include writes by other processes and the influence of the file system. It is not the required capacity of the entire machine, including existing model weights and build artifacts.
 
-| 総トークン数 | ピークストレージ増加量 GiB |
+| Total number of tokens | Peak storage increase GiB |
 |---:|---:|
 |128|1.255|
 |256|2.574|
@@ -2671,14 +2671,14 @@ Full/Causalの各マスクについて、飽和の有無と非2冪の3位置を�
 |1,024|11.949|
 |2,048|28.365|
 
-1,024→2,048で約2.37倍。RAMのfootprintの増加率より大きく、ファイル退避によってRAMを抑えた分の保存領域が必要になる。2,048の実行前空き25 GiBでは停止し、空き89 GiBの再実行では完走した。
+1,024 → 2,048, approximately 2.37 times. This is larger than the rate of increase in the RAM footprint, and requires a storage area equivalent to the amount of RAM saved by saving files. It stopped with 25 GiB free before execution of 2,048, and completed when re-running with 89 GiB free.
 
-### 再計測から分かるGKRの増加要因
+### Causes of GKR growth in the repeated measurements
 
-1,024→2,048で `Prove GKR` のspan数（グループごとに1回）は237→626、合計206.89→570.73秒、1回平均0.8730→0.9117秒。回数は2.64倍、平均時間は約4.4%増。したがって今回のGKR合計時間の増加は、1グループの処理が急に遅くなったことよりグループ数の増加で説明できる。ただし各グループの形状は同一とは限らず、同形状の性能比較ではない。PCS openingの計時合計は53.26→160.16秒で、同じ回数増加に加えて平均が0.2247→0.2559秒になった。
+At 1,024 → 2,048, the span number of `Prove GKR` (once per group) is 237 → 626, total 206.89 → 570.73 seconds, average 0.8730 → 0.9117 seconds per time. The number of times increased by 2.64 times, and the average time increased by about 4.4%. Therefore, the current increase in the total GKR time can be explained by the increase in the number of groups rather than the sudden slowdown in processing for one group. However, the shapes of each group are not necessarily the same, so this is not a performance comparison of the same shapes. The total timed PCS opening was 53.26 → 160.16 seconds, and in addition to the same increase, the average was 0.2247 → 0.2559 seconds.
 
-改善の意味は、GKRのカーネルだけでなく、GKRへ渡す証人のビット数・パディング量・実際に必要な範囲制約を減らすことが全体の計算・証明サイズ・保存容量に同時に効く可能性があるということ。単にグループ上限を増やして回数を減らすだけでは総仕事量が減るとは言えず、RAM増加もあり得る。MLP幅3,072→4,096のパディング削減は既存の未解消候補であり、新規発見として扱わない。初回コミットの保持は過去にメモリ約0.85 GiB増、全体約1.37秒差で不採用だったため、そのまま再提案しない。
+The meaning of the improvement is that reducing not only the GKR kernel but also the number of witness bits passed to GKR, the amount of padding, and the actually necessary range constraints may have a concurrent effect on the overall computation, proof size, and storage capacity. Simply increasing the group upper bound and reducing the number of times does not necessarily reduce the total amount of work, and may also increase RAM. The padding reduction from MLP width 3,072 to 4,096 is an existing unresolved candidate and is not treated as a new discovery. In the past, retention of the first commit was rejected due to an increase in memory of about 0.85 GiB and a total difference of about 1.37 seconds, so we will not re-propose it.
 
-### 4,096トークンの外挿
+### Extrapolation to 4,096 tokens
 
-返信1トークン込みの全体基準実測からの予測。生成時間とピークストレージ増加量は512・1,024・2,048の3点を通る二次式を4,096へ外挿し、それぞれ2,351.41秒（約39.2分）・74.621 GiB。peak memory footprintは1,024→2,048の増加をトークン数に対して直線で延長し、6.941 GiB。4,096は未実測で、フィットの妥当性やグループ形状・実行状態の変化を検証していない。区間推定ではなく点推定。図では2,048までを実線、2,048→4,096を破線で区別する。
+Prediction from overall standard measurement including 1 reply token. The generation time and peak storage increase are 2,351.41 seconds (approximately 39.2 minutes) and 74.621 GiB, respectively, by extrapolating the quadratic equation passing through the three points of 512, 1,024, and 2,048 to 4,096. The peak memory footprint is 6.941 GiB by extending the increase from 1,024 to 2,048 in a straight line against the number of tokens. 4,096 have not yet been measured, and the validity of the fit and changes in group shape and execution status have not been verified. Point estimation instead of interval estimation. In the figure, up to 2,048 is distinguished by a solid line, and from 2,048 to 4,096 is distinguished by a broken line.

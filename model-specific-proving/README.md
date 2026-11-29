@@ -132,25 +132,35 @@ Let P be the prompt length, R the number of checked reply tokens, and N=P+R
 the total input length. The proving time includes Trace and proof generation.
 Model loading and preprocessing are timed separately, as is verification.
 
-A cost model for reporting performance is
+For Qwen3-0.6B with 28 layers on an M3 Pro using 11 Rayon threads,
+FP119 and 512 PCS rows, the measurements give the following provisional model.
+Each baseline proves the complete model with one checked reply token.
 
-$$
-T(P,R) \approx \frac{N}{v_{\mathrm{base}}(N)}
-             + \Delta T_{\mathrm{reply}}(N,R),
-\qquad
-v_{\mathrm{total}}(P,R)=\frac{N}{T(P,R)}.
-$$
+| Total tokens N | Baseline seconds B_N | Baseline tokens/s | Extra seconds per reply c_N |
+|---:|---:|---:|---:|
+| 128 | 39.43 | 3.25 | 0.0288 |
+| 256 | 62.81 | 4.08 | 0.0267 |
+| 512 | 130.86 | 3.91 | 0.0301 |
+| 1024 | 307.91 | 3.33 | 0.0271 |
 
-Here, base throughput includes Trace and the model body's proof. It depends
-on N as well as the model, precision, hardware, and thread count. The reply
-term is the extra elapsed time for checking the reply under the same conditions.
-Times are added; TPS values are derived from their sum.
+For a measured power-of-two N and prompt length P, set R=N-P.
 
-The output-head measurements in `PERFORMANCE.md` isolate margin generation,
-commitments, the batched Sumcheck, and BitZ openings. Their timings do not yet
-calibrate the extra elapsed time in a complete model proof, where grouping and
-overlap can change the cost. Report end-to-end measurements alongside any
-prediction made with this formula.
+```text
+estimated_seconds = B_N + c_N * (R - 1)
+estimated_tokens_per_second = N / estimated_seconds
+```
+
+The baseline includes Trace, proof generation and proof writing. Loading,
+setup and verification are excluded. Baselines are end-to-end measurements.
+The reply coefficients come from isolated output-head measurements at
+R=4, N/8 and N/2. Their addition to full-model time is an estimate that
+has not been validated with end-to-end multi-reply proofs. Each measurement
+was run once. Do not extrapolate the table to unmeasured total lengths.
+
+For N=1024 and P=512, the estimate is 321.76 seconds, or 3.18 tokens/s.
+These are proof-throughput figures for a supplied token sequence, not
+language-model generation or decode throughput. See `PERFORMANCE.md` for
+raw measurements and fitting errors.
 
 ## Source layout
 

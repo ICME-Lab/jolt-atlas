@@ -294,6 +294,13 @@ kernel void head_columns(device const F *parts,device const int *hidden,device c
     maps[j]=signed_scale(F(1,0,0,0),x);maps[1024+j]=v;
     dots[j]=signed_scale(maps[j],weight);dots[1024+j]=signed_scale(v,x);
 }
+inline F absorb_pair(device uint *digest,F first,F second){
+    uint h[8],w[16];
+    for(uint i=0;i<8;++i){h[i]=iv[i];w[i]=swap32(digest[i]);w[i+8]=swap32((i<4?first[i]:second[i-4]));}
+    hash_block(h,w);for(uint i=0;i<16;++i)w[i]=0;w[0]=0x80000000;w[15]=512;hash_block(h,w);
+    for(uint i=0;i<8;++i)digest[i]=swap32(h[i]);
+    return normalize(F(digest[0],digest[1],digest[2],digest[3]));
+}
 kernel void head_bind(device const F *dots,device F *claims,device uint *digest,
                       constant uint &width,uint lane [[thread_index_in_threadgroup]]){
     threadgroup F sums[128];
@@ -305,13 +312,25 @@ kernel void head_bind(device const F *dots,device F *claims,device uint *digest,
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     if(lane)return;
-    uint h[8],w[16];
-    for(uint i=0;i<8;++i){h[i]=iv[i];w[i]=swap32(digest[i]);w[i+8]=swap32(claims[i/4][i%4]);}
-    hash_block(h,w);for(uint i=0;i<16;++i)w[i]=0;w[0]=0x80000000;w[15]=512;hash_block(h,w);
-    for(uint i=0;i<8;++i)digest[i]=swap32(h[i]);
-    claims[2]=normalize(F(digest[0],digest[1],digest[2],digest[3]));
+    claims[2]=absorb_pair(digest,claims[0],claims[1]);
 }
 kernel void head_mix(device F *maps,device const F *claims,device const short *w,
                      constant uint &id,uint j [[thread_position_in_grid]]){
     maps[1024+j]=add(maps[1024+j],signed_scale(claims[2],w[id*1024+j]));
+}
+
+// In the same command buffer, continue the head transcript into final RMSNorm.
+// Each summand uses the previous challenge's equality weight before folding.
+kernel void norm_products(device const int *residual,device const ushort *scale,
+                          device const F *axis,device F *maps,device F *dots,
+                          device const F *head,device uint *digest,constant uint &row,
+                          uint i [[thread_position_in_grid]]) {
+    F x=signed_scale(F(1,0,0,0),residual[row*1024+i]);
+    F factor=signed_scale(axis[i],bf14(scale[i]));
+    maps[i]=x;maps[1024+i]=factor;
+    dots[i]=mul(x,factor);dots[1024+i]=mul(x,x);
+    if(!i)absorb_pair(digest,head[0],head[1024]);
+}
+kernel void norm_mix(device F *maps,device const F *claims,constant uint &width,uint j [[thread_position_in_grid]]){
+    maps[width+j]=add(maps[width+j],mul(claims[2],maps[j]));
 }

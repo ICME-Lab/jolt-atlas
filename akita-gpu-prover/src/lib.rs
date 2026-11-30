@@ -99,7 +99,7 @@ struct Grid(usize, usize, usize);
 pub struct Metal {
     device: Owned,
     queue: Owned,
-    kernels: [Owned; 21],
+    kernels: [Owned; 23],
 }
 impl Metal {
     pub fn new() -> Result<Self, String> {
@@ -144,6 +144,8 @@ impl Metal {
                     kernel("head_columns")?,
                     kernel("head_bind")?,
                     kernel("head_mix")?,
+                    kernel("norm_products")?,
+                    kernel("norm_mix")?,
                 ],
                 device,
                 queue,
@@ -326,9 +328,13 @@ impl Metal {
 impl TokenReduction {
     /// Returns the point at which the enclosing protocol must authenticate the maps.
     pub fn verify(&self, s: &TokenStatement<'_>) -> Result<Vec<u128>, String> {
-        self.verify_seed(s, s.seed()?)
+        Ok(self.verify_seed(s, s.seed()?)?.0)
     }
-    fn verify_seed(&self, s: &TokenStatement, mut seed: [u8; 32]) -> Result<Vec<u128>, String> {
+    fn verify_seed(
+        &self,
+        s: &TokenStatement,
+        mut seed: [u8; 32],
+    ) -> Result<(Vec<u128>, [u8; 32]), String> {
         let mut claim = s.value;
         let mut point = Vec::with_capacity(s.point.len());
         if self.rounds.len() != s.point.len()
@@ -364,7 +370,7 @@ impl TokenReduction {
         if claim != end {
             return Err("token terminal identity".into());
         }
-        Ok(point)
+        Ok((point, seed))
     }
 }
 
@@ -873,10 +879,17 @@ pub struct HeadReduction {
     pub dot: u128,
     pub vocabulary_dot: u128,
     pub product: TokenReduction,
+    pub norm: NormReduction,
+}
+pub struct NormReduction {
+    pub weighted_product: u128,
+    pub squares: u128,
+    pub product: TokenReduction,
 }
 pub struct HeadClaims {
     pub channels: Vec<u128>,
-    pub normalized: u128,
+    pub residual: u128,
+    pub rounding_error: u128,
     /// MLE of the nonnegative distances below the tie-aware winning threshold.
     pub slack: u128,
 }
@@ -902,6 +915,11 @@ impl Qwen3<'_> {
         let claims = g.buffer(48)?;
         let random = g.buffer(160)?;
         let proof = g.buffer(480)?;
+        let norm_data = g.buffer(32 * WIDTH)?;
+        let norm_claim = g.buffer(48)?;
+        let norm_proof = g.buffer(480)?;
+        let half = g.upload(&[MODULUS / 2 + 1; 10])?;
+        let coefficient = g.upload(&[1024u128])?;
         g.commands(|enc| unsafe {
             let p = g.upload(s.vocabulary)?;
             let eq = g.buffer(16 * VOCAB)?;
@@ -933,34 +951,78 @@ impl Qwen3<'_> {
             g.record_tokens(
                 enc,
                 [10, 1],
-                [
+                [&data, &half, &coefficient, &digest, &proof, &random],
+            )?;
+            let axis = g.buffer(16 * WIDTH)?;
+            g.dispatch(enc, 5, &[&random, &axis], &[1024, 10], Grid(8, 1, 1));
+            g.dispatch(
+                enc,
+                21,
+                &[
+                    &trace.residuals[LAYERS],
+                    &self.last,
+                    &axis,
+                    &norm_data,
+                    &dots,
                     &data,
-                    &g.upload(&[MODULUS / 2 + 1; 10])?,
-                    &g.upload(&[1024u128])?,
                     &digest,
-                    &proof,
+                ],
+                &[s.position],
+                Grid(8, 1, 1),
+            );
+            g.dispatch(
+                enc,
+                19,
+                &[&dots, &norm_claim, &digest],
+                &[1024],
+                Grid(1, 1, 1),
+            );
+            g.dispatch(enc, 22, &[&norm_data, &norm_claim], &[1024], Grid(8, 1, 1));
+            g.record_tokens(
+                enc,
+                [10, 1],
+                [
+                    &norm_data,
+                    &half,
+                    &coefficient,
+                    &digest,
+                    &norm_proof,
                     &random,
                 ],
             )
         })?;
         unsafe {
-            let x = data.contents().cast::<u128>();
+            let read = |maps: &Owned, proof: &Owned| {
+                let x = maps.contents().cast::<u128>();
+                TokenReduction {
+                    rounds: std::slice::from_raw_parts(proof.contents().cast(), 10).to_vec(),
+                    evaluations: vec![x.read(), x.add(WIDTH).read()],
+                }
+            };
             let c = claims.contents().cast::<u128>();
+            let nc = norm_claim.contents().cast::<u128>();
             Ok(HeadReduction {
                 dot: c.read(),
                 vocabulary_dot: c.add(1).read(),
-                product: TokenReduction {
-                    rounds: std::slice::from_raw_parts(proof.contents().cast(), 10).to_vec(),
-                    evaluations: vec![x.read(), x.add(WIDTH).read()],
+                product: read(&data, &proof),
+                norm: NormReduction {
+                    weighted_product: nc.read(),
+                    squares: nc.add(1).read(),
+                    product: read(&norm_data, &norm_proof),
                 },
             })
         }
     }
 }
 impl HeadReduction {
-    /// Verify both dot products against the public embedding matrix. The caller
-    /// must close the normalized-row claim and prove the slack's integer range.
-    pub fn verify(&self, s: &HeadStatement, embeddings: &[i16]) -> Result<HeadClaims, String> {
+    /// Reduce both output dots and final RMSNorm to the last layer's residual.
+    /// The caller must authenticate the rounding error and nonnegative greedy slack.
+    pub fn verify(
+        &self,
+        s: &HeadStatement,
+        embeddings: &[i16],
+        norm_weights: &[i32],
+    ) -> Result<HeadClaims, String> {
         let mut bytes = s.seed()?.to_vec();
         if embeddings.len() != VOCAB * WIDTH
             || self.dot >= MODULUS
@@ -973,7 +1035,7 @@ impl HeadReduction {
         let seed = hash(&bytes);
         let beta = u128::from_le_bytes(seed[..16].try_into().unwrap()) % MODULUS;
         let value = add(self.vocabulary_dot, mul(beta, self.dot));
-        let channels = self.product.verify_seed(
+        let (channels, end_seed) = self.product.verify_seed(
             &TokenStatement {
                 transcript: s.transcript,
                 point: &[MODULUS / 2 + 1; 10],
@@ -1024,9 +1086,56 @@ impl HeadReduction {
         if expected != self.product.evaluations[1] {
             return Err("invalid public head evaluation".into());
         }
+        if norm_weights.len() != WIDTH
+            || self.norm.squares >= (1u128 << 66)
+            || self.norm.weighted_product >= MODULUS
+        {
+            return Err("invalid RMSNorm reduction".into());
+        }
+        let pair = |digest: [u8; 32], a: u128, b: u128| {
+            let mut bytes = [0; 64];
+            bytes[..32].copy_from_slice(&digest);
+            bytes[32..48].copy_from_slice(&a.to_le_bytes());
+            bytes[48..].copy_from_slice(&b.to_le_bytes());
+            hash(&bytes)
+        };
+        let end = pair(
+            end_seed,
+            self.product.evaluations[0],
+            self.product.evaluations[1],
+        );
+        let norm_seed = pair(end, self.norm.weighted_product, self.norm.squares);
+        let beta = u128::from_le_bytes(norm_seed[..16].try_into().unwrap()) % MODULUS;
+        let (next, _) = self.norm.product.verify_seed(
+            &TokenStatement {
+                transcript: s.transcript,
+                point: &[MODULUS / 2 + 1; 10],
+                coefficients: &[1024],
+                value: add(self.norm.weighted_product, mul(beta, self.norm.squares)),
+            },
+            norm_seed,
+        )?;
+        let mut factor = 0;
+        for ((&old, new), &w) in axis.iter().zip(weights(&next)).zip(norm_weights) {
+            let term = mul(mul(old, new), u128::from(w.unsigned_abs()));
+            factor = if w < 0 {
+                sub(factor, term)
+            } else {
+                add(factor, term)
+            }
+        }
+        let residual = self.norm.product.evaluations[0];
+        if add(factor, mul(beta, residual)) != self.norm.product.evaluations[1] {
+            return Err("invalid RMSNorm terminal weight".into());
+        }
+        let den = ((self.norm.squares + 512) / 1024 + 268).isqrt();
         Ok(HeadClaims {
-            channels,
-            normalized: self.product.evaluations[0],
+            channels: next,
+            residual,
+            rounding_error: sub(
+                self.norm.weighted_product,
+                mul(den, self.product.evaluations[0]),
+            ),
             slack: sub(bounds, self.vocabulary_dot),
         })
     }

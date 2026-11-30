@@ -171,7 +171,12 @@ fn qwen_trace() {
     let matrix =
         unsafe { std::slice::from_raw_parts(model.embed.contents().cast::<i16>(), VOCAB * WIDTH) };
     let start = std::time::Instant::now();
-    let claims = proof.verify(&head, matrix).unwrap();
+    let norm_weights: Vec<_> =
+        unsafe { std::slice::from_raw_parts(model.last.contents().cast::<u16>(), WIDTH) }
+            .iter()
+            .map(|&v| (f32::from_bits(u32::from(v) << 16) * 16384.).round() as i32)
+            .collect();
+    let claims = proof.verify(&head, matrix, &norm_weights).unwrap();
     let verify = start.elapsed();
     let hidden = unsafe {
         std::slice::from_raw_parts(
@@ -180,11 +185,27 @@ fn qwen_trace() {
         )
     };
     let mut check = 0;
-    for (&v, p) in hidden.iter().zip(weights(&claims.channels)) {
+    let residual = unsafe {
+        std::slice::from_raw_parts(
+            trace.residuals[LAYERS]
+                .contents()
+                .cast::<i32>()
+                .add(31 * WIDTH),
+            WIDTH,
+        )
+    };
+    assert_eq!(
+        proof.norm.squares,
+        residual
+            .iter()
+            .map(|&x| u128::from(x.unsigned_abs()).pow(2))
+            .sum()
+    );
+    for (&v, p) in residual.iter().zip(weights(&claims.channels)) {
         let x = mul(p, u128::from(v.unsigned_abs()));
         check = if v < 0 { sub(check, x) } else { add(check, x) };
     }
-    assert_eq!(check, claims.normalized);
+    assert_eq!(check, claims.residual);
     let dots = matrix
         .chunks_exact(WIDTH)
         .map(|row| {
@@ -203,7 +224,7 @@ fn qwen_trace() {
         slack = add(slack, mul(p, difference as u128));
     }
     assert_eq!(slack, claims.slack);
-    eprintln!("full-vocabulary output head: prove {prove:?}, verify {verify:?}");
+    eprintln!("full-vocabulary output head + final RMSNorm: prove {prove:?}, verify {verify:?}");
     use std::io::Write;
     use std::process::{Command, Stdio};
     let mut hash = Command::new("openssl")

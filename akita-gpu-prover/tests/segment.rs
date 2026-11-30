@@ -343,10 +343,48 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     wrong[0] ^= 1;
     assert!(reduce(&wrong, b"model/session").is_err());
 
+    let mut mix = field(0);
     for _ in 0..2 {
         verifier.check_grind(1).unwrap();
-        verifier.challenges::<Field>(1).unwrap();
+        mix = verifier.challenges::<Field>(1).unwrap()[0];
     }
+    let eval = |payload: &[u8]| {
+        payload
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .rev()
+            .fold(field(0), |v, &b| {
+                v * field(points[0]) + field(u128::from_le_bytes(b))
+            })
+    };
+    let beta = eq_table(
+        &points[1 + rounds..]
+            .iter()
+            .copied()
+            .map(field)
+            .collect::<Vec<_>>(),
+    );
+    let scalar = weights
+        .iter()
+        .zip(&opening.values)
+        .fold(field(0), |v, (&w, &y)| v + w * field(y));
+    let last = ranks + slices + 6;
+    let joint = mix * image
+        + beta[last - 2] * eval(&actual)
+        + beta[last - 1] * eval(&opening.payload)
+        + beta[last] * scalar;
+    let (_, _, verified) = akita_gpu_prover::reduce_root_relation(
+        seed,
+        b"model/session",
+        &actual,
+        &point,
+        &opening.values,
+        &proof,
+    )
+    .unwrap();
+    assert_eq!(joint.to_canonical_u128(), verified);
+    assert_eq!(opening.relation_claim(), verified);
     let signed: Vec<i16> = sparse
         .iter()
         .flat_map(|c| {

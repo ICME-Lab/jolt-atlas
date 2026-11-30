@@ -156,6 +156,7 @@ mod metal {
                     "margin_round_end",
                     "margin_terminal",
                     "opening_basis",
+                    "relation_start",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -695,6 +696,9 @@ mod metal {
                 std::slice::from_raw_parts(Metal::contents::<u128>(&self.eval_root).add(16), 176)
             }
         }
+        pub fn relation_claim(&self) -> u128 {
+            unsafe { Metal::contents::<u128>(&self.range_end).add(1).read() }
+        }
         pub fn relation_challenges(&self) -> &[u128] {
             unsafe {
                 std::slice::from_raw_parts(Metal::contents(&self.relation_points), self.rounds + 5)
@@ -809,7 +813,7 @@ mod metal {
             let range_messages = m.buffer(rounds as usize * 64, false)?;
             let range_nonces = m.buffer((rounds + 2) as usize * 4, false)?;
             let range_points = m.buffer((rounds + 2) as usize * 16, true)?;
-            let range_end = m.buffer(16, false)?;
+            let range_end = m.buffer(32, false)?;
             let domain = 1usize << rounds;
             let range_buffers = [m.buffer(domain * 8, true)?, m.buffer(domain * 4, true)?];
             let range_parts = m.buffer(domain.div_ceil(1024) * 64, true)?;
@@ -1081,6 +1085,21 @@ mod metal {
                             1,
                         );
                     }
+                    m.dispatch(
+                        e,
+                        60,
+                        &[
+                            (&relation_points, 0),
+                            (&range_points, (rounds as usize + 1) * 16),
+                            (&self.root, 0),
+                            (&root, 0),
+                            (&values, 0),
+                            (&weights, 0),
+                            (&range_end, 0),
+                        ],
+                        [rounds, p, key.layout[2] + key.layout[3] + 6, 0],
+                        1,
+                    );
                     Ok(())
                 })
             };
@@ -2343,6 +2362,19 @@ pub fn reduce_root_range(
     values: &[u128],
     prefix: &[u8],
 ) -> Result<(Vec<u128>, u128), String> {
+    let (point, image, _) = reduce_root_relation(seed, session, commitment, point, values, prefix)?;
+    Ok((point, image))
+}
+/// Replay the root prefix and derive the range point, digit image and initial
+/// relation claim. The successor still needs a relation proof and authentication.
+pub fn reduce_root_relation(
+    seed: [u8; 32],
+    session: &[u8],
+    commitment: &[u8; 256],
+    point: &[u128],
+    values: &[u128],
+    prefix: &[u8],
+) -> Result<(Vec<u128>, u128, u128), String> {
     let (d, terms, rank_bits, blocks, rounds) = match (point.len(), values.len()) {
         (13, 2) => (512u32, 19, 113, 8, 20usize),
         (16, 47) => (128u32, 31, 98, 2, 22usize),
@@ -2371,8 +2403,8 @@ pub fn reduce_root_range(
     for v in point.iter().chain(values) {
         ch.absorb(&v.to_le_bytes());
     }
-    ch.fields::<16>()?;
-    ch.challenges(values.len().ilog2() + 1, values.len())?;
+    let payload = ch.fields::<16>()?;
+    let weights = ch.challenges(values.len().ilog2() + 1, values.len())?;
     if ch.nonce()? >= FOLD_ATTEMPTS {
         return Err("fold response nonce out of range".into());
     }
@@ -2383,10 +2415,12 @@ pub fn reduce_root_range(
         ch.draw();
     }
     ch.fields::<16>()?;
-    ch.challenges(d.ilog2() + 1, 1)?;
+    let alpha = ch.challenges(d.ilog2() + 1, 1)?[0];
     let mut tau = ch.challenges(5, rounds)?;
     tau.rotate_right(7);
-    ch.challenges(3, 4)?;
+    let mut selector = ch.challenges(3, 4)?;
+    selector.reverse();
+    let beta = equality(&selector);
     let mut claim = 0;
     let mut r = Vec::with_capacity(rounds);
     for anchor in tau {
@@ -2405,9 +2439,22 @@ pub fn reduce_root_range(
         return Err("invalid range sumcheck".into());
     }
     ch.challenges(1, 1)?;
-    ch.challenges(1, 1)?;
+    let mix = ch.challenges(1, 1)?[0];
     if !ch.wire.is_empty() {
         return Err("trailing range proof data".into());
     }
-    Ok((r, image))
+    let at_alpha = |v: &[u128]| v.iter().rev().fold(0, |acc, &x| add(x, mul(alpha, acc)));
+    let root = std::array::from_fn::<_, 16, _>(|i| {
+        u128::from_le_bytes(commitment[16 * i..16 * i + 16].try_into().unwrap())
+    });
+    let scalar = weights
+        .iter()
+        .zip(values)
+        .fold(0, |acc, (&w, &v)| add(acc, mul(w, v)));
+    // Both supported profiles have eleven rows before the public scalar row.
+    let joint = add(
+        add(mul(mix, image), mul(beta[9], at_alpha(&root))),
+        add(mul(beta[10], at_alpha(&payload)), mul(beta[11], scalar)),
+    );
+    Ok((r, image, joint))
 }

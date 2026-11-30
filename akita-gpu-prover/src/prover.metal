@@ -938,3 +938,25 @@ kernel void opening_basis(device const F *point,device F *basis,constant uint4 &
     }
     basis[i]=v;
 }
+
+kernel void relation_start(device const F *ch,device const F *mix,device const F *root,
+    device const F *evaluation,device const F *values,device const F *weights,
+    device F *range,constant uint4 &cfg,uint lane [[thread_index_in_threadgroup]]){
+    if(lane)return;
+    F a={},b={},scalar={};
+    for(int i=15;i>=0;i--){
+        a=field_add(times(a,ch[0]),root[i]);
+        b=field_add(times(b,ch[0]),evaluation[i]);
+    }
+    for(uint i=0;i<cfg.y;i++) scalar=field_add(scalar,times(values[i],weights[i]));
+    F joint=times(range[0],mix[0]), terms[3]={a,b,scalar};
+    for(uint j=0;j<3;j++){
+        F t=terms[j];
+        for(uint k=0;k<4;k++){
+            F x=ch[1+cfg.x+k];
+            t=times(t,((cfg.z-2+j)>>k)&1?x:field_sub(word(1),x));
+        }
+        joint=field_add(joint,t);
+    }
+    range[1]=joint;
+}

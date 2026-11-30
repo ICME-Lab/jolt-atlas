@@ -69,6 +69,16 @@ the row sums to the activation. The tables are shared across selected
 positions and disclose 710 sums per token through the last selected position.
 Rounding remainders still require a separate range proof.
 
+The inner 27 attention blocks also bind one exponential sum, one causal key
+index and one signed QK dot product per head and row before challenges. The
+verifier reconstructs the two Q14 rounding steps at that key. The existing QK
+Sumcheck batches the selected dot with the sum over causal scores, and its
+key reduction includes the sparse contribution from the selected indices.
+This proves the score is attained conditional on the Q and K input claims.
+Proving it dominates every other score still requires the gap range and
+exponential lookup witnesses. The verifier checks each exponential sum's
+bounds and uses the same sums for the division and weighted-value reductions.
+
 The gate reduction uses the public SiLU table and returns four address
 evaluations per block. Those addresses and the remaining model lookup,
 rounding and range witnesses still need authentication. The measured

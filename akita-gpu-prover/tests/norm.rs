@@ -267,3 +267,78 @@ fn mixed_norm_rows_check_each_statistic_and_zero_padding() {
         assert!(!check(corrupt));
     }
 }
+
+#[test]
+fn causal_maximum_records_the_key_and_signed_dot_before_overwriting_scores() {
+    let gpu = Metal::new().unwrap();
+    let n = 3;
+    let mut q = vec![0i32; n * 2048];
+    let mut k = vec![0i32; n * 1024];
+    let mut scores = vec![0i32; n * 16 * n];
+    let factors = [1, -2, 1];
+    for t in 0..n {
+        for h in 0..16 {
+            let sign = 1 - 2 * (h % 2) as i32;
+            q[(t * 16 + h) * 128] = sign * 16384;
+            k[(t * 8 + h / 2) * 128] = factors[t] * 16384;
+            for i in 0..=t {
+                scores[(t * 16 + h) * n + i] = sign * factors[i] * 1448;
+            }
+        }
+    }
+    let q = gpu.upload(&q).unwrap();
+    let k = gpu.upload(&k).unwrap();
+    let scores = gpu.upload(&scores).unwrap();
+    let values = gpu.upload(&vec![0i32; n * 1024]).unwrap();
+    let mut lut = [0u32; 4096];
+    lut[0] = 1 << 24;
+    let lut = gpu.upload(&lut).unwrap();
+    let output = gpu.buffer(n * 2048 * 4, false).unwrap();
+    let error = gpu.upload(&[0u32]).unwrap();
+    let rows = gpu.buffer(n * 32 * 8, false).unwrap();
+    gpu.submit(|e| unsafe {
+        gpu.dispatch(
+            e,
+            22,
+            &[
+                (&scores, 0),
+                (&values, 0),
+                (&lut, 0),
+                (&output, 0),
+                (&error, 0),
+                (&output, 0),
+                (&output, 0),
+                (&output, 0),
+                (&rows, 0),
+                (&q, 0),
+                (&k, 0),
+            ],
+            [n as u32, 0, n as u32],
+            n * 16,
+        );
+        Ok(())
+    })
+    .unwrap();
+    let words = unsafe { std::slice::from_raw_parts(Metal::contents::<u64>(&rows), 32 * n) };
+    for t in 0..n {
+        for h in 0..16 {
+            let g = t * 16 + h;
+            let expected = usize::from(t > 0 && h % 2 == 1);
+            let index = (words[g] >> 48) as u32;
+            assert_eq!(index as usize, expected);
+            let sign = 1 - 2 * (h % 2) as i64;
+            assert_eq!(
+                words[16 * n + g] as i64,
+                sign * i64::from(factors[expected]) * (1 << 28)
+            );
+            assert_eq!(
+                words[g] & ((1u64 << 48) - 1),
+                if t == 2 && h % 2 == 0 {
+                    2 << 24
+                } else {
+                    1 << 24
+                }
+            );
+        }
+    }
+}

@@ -1353,7 +1353,7 @@ These timings exclude the full sequence proof and its PCS openings.
 The prover follows the greedy output claim through all 28 blocks to the public
 input embeddings. Each row records one run on the M3 Pro. The second column
 includes the forward trace, head commitments and model Sumchecks. The PCS
-column covers all 13 head groups to the stage named in each row. The last three rows include the terminal opening.
+column covers all 13 head groups to the stage named in each row. Rows from “All six folds” onward include the terminal opening.
 The last column times the CPU verifier separately.
 
 | Model relations included | Trace and model (s) | Head PCS (s) | Combined prover (s) | CPU verification (s) |
@@ -1369,13 +1369,16 @@ The last column times the CPU verifier separately.
 | All six folds and terminal opening per group | 10.441 | 4.328 | 14.769 | 9.003 |
 | With public embedding RMSNorm division checks | 10.262 | 4.236 | 14.497 | 8.145 |
 | With bound row sums for mixed-row RMSNorm checks in all layers | 10.289 | 4.264 | 14.553 | 7.843 |
+| With the selected Softmax keys and row masses bound in all layers | 10.379 | 4.330 | 14.709 | 9.418 |
 
 The third fold carries 222,976 signed digits for the 13-variable profile
 and 288,768 for the 16-variable profile. Each successor commitment contains
 128 field elements (2,048 bytes). The final row times CPU verification of the model
 reductions and all 13 complete head openings. One-time public key setup is outside the timers.
 
-The row sums occupy 5,816,320 bytes for this 1,024-token run. All selected
+At 1,024 tokens, the RMS row sums occupy 5,816,320 bytes. The 27 inner
+attention blocks add 7,077,888 bytes of row masses, selected key indices, and
+signed dot products. These quantities are disclosed in the proof. All selected
 outputs share them. The last two measurements used 13 head PCS groups and one run per version.
 
 The four SiLU address evaluations in each inner block are outstanding claims.

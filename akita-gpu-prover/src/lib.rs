@@ -1,11 +1,18 @@
 //! GPU kernels for the standalone Akita model prover.
 pub const METAL_SOURCE: &str = include_str!("prover.metal");
+// Per token: mixed-row RMS statistics; then for each inner block 16 masses,
+// with a key index in each high word, and 16 signed QK dot products.
+const NORM_ROWS: usize = 27 * 26 + 8;
+const ATTENTION_WORDS: usize = 16 + 16;
+const ROW_WORDS: usize = NORM_ROWS + 27 * ATTENTION_WORDS;
 const FOLD_ATTEMPTS: u32 = 1 << 12;
 pub const MODULUS: u128 = u128::MAX - 0xffff_a7f6;
 
 #[cfg(target_os = "macos")]
 mod metal {
-    use super::{HeadProof, MarginProof, ProductProof, RmsSquare};
+    use super::{
+        HeadProof, MarginProof, ProductProof, RmsSquare, ATTENTION_WORDS, NORM_ROWS, ROW_WORDS,
+    };
     #[cfg(test)]
     mod retry {
         include!("../tests/retry.rs");
@@ -286,7 +293,7 @@ mod metal {
                     "physical_message",
                     "physical_fold",
                     "terminal_commit",
-                    "norm_leaves",
+                    "row_leaves",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -3200,12 +3207,13 @@ mod metal {
             let up_rem = commit.map(|_| buf(3072)).transpose()?;
             let gate_output = commit.map(|_| buf(3072)).transpose()?;
             let live = 1 + *positions.iter().max().unwrap() as usize;
-            let norm_count = (27 * 26 + 8) * live;
-            let norm_tables = commit
+            let table_rows = live;
+            let row_words = ROW_WORDS * live;
+            let row_tables = commit
                 .map(|_| -> Result<_, String> {
                     Ok((
-                        m.buffer(norm_count * 8, false)?,
-                        m.buffer(norm_count.div_ceil(256) * 32, true)?,
+                        m.buffer(row_words * 8, false)?,
+                        m.buffer(row_words.div_ceil(256) * 32, true)?,
                     ))
                 })
                 .transpose()?;
@@ -3447,7 +3455,7 @@ mod metal {
                             (&error, 0),
                             (digits, 0),
                             (records, 0),
-                            norm_tables
+                            row_tables
                                 .as_ref()
                                 .zip(table)
                                 .map_or((out, 0), |((sums, _), (col, _))| (sums, col * live * 8)),
@@ -3455,7 +3463,7 @@ mod metal {
                         [
                             width,
                             u32::from(record),
-                            if norm_tables.is_some() {
+                            if row_tables.is_some() {
                                 table.map_or(0, |(_, heads)| (live * heads) as u32)
                             } else {
                                 0
@@ -3623,8 +3631,24 @@ mod metal {
                             (keys, 0),
                             (masses, 0),
                             (numerators, 0),
+                            row_tables
+                                .as_ref()
+                                .filter(|_| capture && l < 27)
+                                .map_or((scores, 0), |(stats, _)| {
+                                    (stats, (NORM_ROWS + ATTENTION_WORDS * l) * live * 8)
+                                }),
+                            (query, 0),
+                            (key, 0),
                         ],
-                        [n as u32, count],
+                        [
+                            n as u32,
+                            count,
+                            if capture && l < 27 && row_tables.is_some() {
+                                live as u32
+                            } else {
+                                0
+                            },
+                        ],
                         n * 16,
                     );
                     mm(
@@ -3811,13 +3835,13 @@ mod metal {
                         [k as u32, 1],
                         1,
                     );
-                    let (sums, leaves) = norm_tables.as_ref().unwrap();
-                    let count = norm_count.div_ceil(256);
+                    let (sums, leaves) = row_tables.as_ref().unwrap();
+                    let count = row_words.div_ceil(256);
                     m.dispatch(
                         e,
                         186,
                         &[(sums, 0), (leaves, 0)],
-                        norm_count as u32,
+                        row_words as u32,
                         count.div_ceil(128),
                     );
                     m.dispatch(
@@ -4966,7 +4990,18 @@ mod metal {
                                 live,
                                 16 * live as usize,
                             );
-                            m.dispatch(e, 158, &[sums, rec(rem - 1), (dc, 0)], live * 16, 1);
+                            let indices = (
+                                &row_tables.as_ref().unwrap().0,
+                                (NORM_ROWS + ATTENTION_WORDS * layer) * table_rows * 8,
+                            );
+                            let max_mix = (gb, (time as usize * 64 + 127) * 16);
+                            m.dispatch(
+                                e,
+                                158,
+                                &[sums, rec(rem - 1), (dc, 0), max_mix],
+                                live * 16,
+                                1,
+                            );
                             m.dispatch(
                                 e,
                                 159,
@@ -4978,6 +5013,8 @@ mod metal {
                                     he,
                                     (wtiles, 0),
                                     (ga, 0),
+                                    indices,
+                                    max_mix,
                                 ],
                                 [live, time],
                                 16,
@@ -4989,7 +5026,13 @@ mod metal {
                             let saved =
                                 |side: usize| (gb, (time as usize * 64 + 128 + side * rounds) * 16);
                             m.dispatch(e, 163, &[point, saved(0)], rounds as u32, 1);
-                            m.dispatch(e, 161, &[point, qe, ke, sums], [live, time], 1);
+                            m.dispatch(
+                                e,
+                                161,
+                                &[point, qe, ke, sums, indices, max_mix],
+                                [live, time],
+                                1,
+                            );
                             m.dispatch(
                                 e,
                                 162,
@@ -5464,7 +5507,7 @@ mod metal {
                     Trace {
                         head_proof: head_prover.map(
                             |(chain, _, _, _, _, _, _, claim, a, b, messages, _)| HeadProof {
-                                row_squares: std::slice::from_raw_parts(Metal::contents::<u64>(&norm_tables.as_ref().unwrap().0),norm_count).to_vec(),
+                                row_statistics: std::slice::from_raw_parts(Metal::contents::<u64>(&row_tables.as_ref().unwrap().0),row_words).to_vec(),
                                 norm: (0..k)
                                     .map(|row| {
                                         let rec =
@@ -6520,7 +6563,7 @@ pub struct DownClaim {
     pub remainder: u128,
 }
 pub struct HeadProof {
-    pub row_squares: Vec<u64>,
+    pub row_statistics: Vec<u64>,
     pub down: Vec<DownProof>,
     pub norm: Vec<RmsSquare>,
     pub margins: Vec<MarginProof>,
@@ -6707,8 +6750,8 @@ pub fn reduce_greedy_head(
         return Err("invalid greedy head statement".into());
     }
     let live = 1 + *positions.iter().max().unwrap() as usize;
-    if proof.row_squares.len() != (27 * 26 + 8) * live {
-        return Err("wrong RMSNorm table length".into());
+    if proof.row_statistics.len() != ROW_WORDS * live {
+        return Err("wrong model row table length".into());
     }
     let rotations = rope_table(live);
     let m = k.next_power_of_two().ilog2() as usize;
@@ -6724,7 +6767,7 @@ pub fn reduce_greedy_head(
     digest = hash(&bytes);
     bytes.clear();
     bytes.extend(digest);
-    for chunk in proof.row_squares.chunks(256) {
+    for chunk in proof.row_statistics.chunks(256) {
         let mut page = [0u8; 2048];
         for (out, &sum) in page.chunks_exact_mut(8).zip(chunk) {
             out.copy_from_slice(&sum.to_le_bytes());
@@ -7477,7 +7520,7 @@ pub fn reduce_greedy_head(
                     &key.time,
                 );
                 let [inv, den, num, rem, ss, sqrt_low, sqrt_high] = key.evaluations;
-                let sums = proof.row_squares[27 * 26 * live..]
+                let sums = proof.row_statistics[27 * 26 * live..NORM_ROWS * live]
                     .chunks_exact(8)
                     .take(r.position as usize + 1)
                     .map(|row| row[h / 2]);
@@ -7661,7 +7704,8 @@ pub fn reduce_greedy_head(
                 let [inv, den, num, rem, ss, lo, hi] = input.evaluations;
                 if let Some((column, heads)) = table {
                     let start = column * live;
-                    let sums = &proof.row_squares[start..start + (r.position as usize + 1) * heads];
+                    let sums =
+                        &proof.row_statistics[start..start + (r.position as usize + 1) * heads];
                     if !norm_statistics(sums.iter().copied(), &stats, width, [inv, den, ss, lo, hi])
                     {
                         return Err(
@@ -7914,6 +7958,31 @@ pub fn reduce_greedy_head(
                     cubic_rounds(seed, add(o.activated, mul(alpha, active(ot))), &cp.division);
                 let (query_time, heads) = stats_point.split_at(dimension);
                 let [inv, mass, num, rem] = cp.statistics;
+                let start = (NORM_ROWS + layer * ATTENTION_WORDS) * live;
+                let row_masses = &proof.row_statistics[start..start + 16 * live];
+                let dots = &proof.row_statistics[start + 16 * live..start + ATTENTION_WORDS * live];
+                let selected = |t: usize, h: usize| (row_masses[t * 16 + h] >> 48) as usize;
+                let row_count = (r.position as usize + 1) * 16;
+                let mut weighted_mass = 0;
+                let mut reciprocal = 0;
+                let mut denominator = 1;
+                for (g, (w, &m)) in equality(&stats_point)
+                    .into_iter()
+                    .zip(&row_masses[..row_count])
+                    .enumerate()
+                {
+                    let m = m & ((1u64 << 48) - 1);
+                    if !(1 << 24..=((1 + g as u64 / 16) << 24)).contains(&m) {
+                        return Err("Softmax row mass outside the causal range".into());
+                    }
+                    let m = u128::from(m);
+                    weighted_mass = add(weighted_mass, mul(w, m));
+                    reciprocal = add(mul(reciprocal, m), mul(w, denominator));
+                    denominator = mul(denominator, m);
+                }
+                if mass != weighted_mass || mul(inv, denominator) != reciprocal {
+                    return Err("Softmax row mass or inverse disagrees with the trace".into());
+                }
                 if end
                     != mul(
                         mul(eq(ot, query_time), eq(&att_channel[..4], heads)),
@@ -7974,13 +8043,44 @@ pub fn reduce_greedy_head(
                 let mix = draw_fields(seed, 3);
                 let mut prefix = 0;
                 let mut mask = 0;
-                for (q, k) in equality(query_time)
+                let head_weights = equality(&pv_point[..4]);
+                let mut weighted_maximum = 0;
+                let mut selected_dot = 0;
+                for (t, (q, k)) in equality(query_time)
                     .into_iter()
                     .zip(equality(&pv_point[4..]))
                     .take(r.position as usize + 1)
+                    .enumerate()
                 {
                     prefix = add(prefix, k);
-                    mask = add(mask, mul(q, prefix));
+                    let weight = mul(q, prefix);
+                    mask = add(mask, weight);
+                    let mut row_maximum = 0;
+                    for (h, &w) in head_weights.iter().enumerate() {
+                        if selected(t, h) > t {
+                            return Err("Softmax row selects a future key".into());
+                        }
+                        let dot = i128::from(dots[t * 16 + h] as i64);
+                        let rounded = |x: i128| x.signum() * ((x.abs() + 8192) / 16384);
+                        let score = rounded(rounded(dot) * 1448);
+                        if score.unsigned_abs() >= 1 << 28 {
+                            return Err("selected score exceeds the activation range".into());
+                        }
+                        let term = mul(mul(q, w), dot.unsigned_abs());
+                        selected_dot = if dot < 0 {
+                            sub(selected_dot, term)
+                        } else {
+                            add(selected_dot, term)
+                        };
+                        let score = score as i32;
+                        row_maximum = add(row_maximum, signed_product(w, score));
+                    }
+                    weighted_maximum = add(weighted_maximum, mul(weight, row_maximum));
+                }
+                if mx != weighted_maximum {
+                    return Err(
+                        "Softmax row maximum disagrees with the exponential reduction".into(),
+                    );
                 }
                 let target = add(
                     cp.factors[0],
@@ -8011,7 +8111,11 @@ pub fn reduce_greedy_head(
                 }
                 let [r1, r2] = cp.qk_remainders;
                 let seed = bind(exp_digest, b"patt-qkr", &[cp.histogram, r1, r2]);
-                let target = add(mul(16384, add(mul(16384, score), r2)), mul(1448, r1));
+                let max_mix = draw_fields(seed, 1)[0];
+                let target = add(
+                    add(mul(16384, add(mul(16384, score), r2)), mul(1448, r1)),
+                    mul(mul(1448, max_mix), selected_dot),
+                );
                 let (qpoint, digest, end) = product_rounds(seed, target, &cp.qk)?;
                 if end != mul(cp.rotated[0], cp.rotated[1]) {
                     return Err("causal QK product failed".into());
@@ -8032,14 +8136,21 @@ pub fn reduce_greedy_head(
                 let hs = equality(&qpoint[dimension..dimension + 4]);
                 let kh = equality(&kpoint[dimension..dimension + 3]);
                 let heads = (0..16).fold(0, |a, i| add(a, mul(mul(h[i], hs[i]), kh[i / 2])));
+                let mut selected_weight = 0;
+                for t in 0..=r.position as usize {
+                    let head = (0..16).fold(0, |acc, j| {
+                        add(
+                            acc,
+                            mul(mul(h[j], hs[j]), mul(kh[j / 2], ks[selected(t, j)])),
+                        )
+                    });
+                    selected_weight = add(selected_weight, mul(mul(q[t], qs[t]), head));
+                }
                 let coefficient = mul(
                     1448,
                     mul(
-                        time_weight,
-                        mul(
-                            heads,
-                            eq(&qpoint[dimension + 4..], &kpoint[dimension + 3..]),
-                        ),
+                        add(mul(time_weight, heads), mul(max_mix, selected_weight)),
+                        eq(&qpoint[dimension + 4..], &kpoint[dimension + 3..]),
                     ),
                 );
                 if end != mul(coefficient, cp.rotated_key) {
@@ -8730,7 +8841,7 @@ fn head_context(
     tokens: &[u32],
     positions: &[u32],
 ) -> [u8; 32] {
-    let mut bytes = b"akita/qwen3/greedy-head/v2".to_vec();
+    let mut bytes = b"akita/qwen3/greedy-head/v3".to_vec();
     bytes.extend(context);
     bytes.extend(descriptor);
     for seq in [tokens, positions] {

@@ -438,14 +438,26 @@ kernel void causal_scores(device const int *q,device const int *k,device int *sc
     }
 }
 kernel void weighted_values(device int *scores,device const int *v,device const uint *exp_table,
-                            device int *out,device atomic_uint *error,device uint *gaps,device long2 *masses,device long *numerators,constant uint2 &cfg,
+                            device int *out,device atomic_uint *error,device uint *gaps,device long2 *masses,device long *numerators,device ulong *row_stats,device const int *query,device const int *key,constant uint3 &cfg,
                             uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
     uint n=cfg.x,row=group/16,kv=group%16/2;device int *data=scores+group*n;
-    threadgroup int maxima[128];threadgroup ulong totals[128];
-    int best=INT_MIN;
-    for(uint i=lane;i<=row;i+=128)best=max(best,data[i]);
+    threadgroup uint indices[128];threadgroup int maxima[128];threadgroup ulong totals[128];
+    int best=INT_MIN;uint selected=row;
+    for(uint i=lane;i<=row;i+=128){int score=data[i];if(score>best){best=score;selected=i;}}
     maxima[lane]=best;threadgroup_barrier(mem_flags::mem_threadgroup);
     for(uint s=64;s;s/=2){if(lane<s)maxima[lane]=max(maxima[lane],maxima[lane+s]);threadgroup_barrier(mem_flags::mem_threadgroup);}
+    if(row<cfg.z){
+        indices[lane]=best==maxima[0]?selected:row;threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint step=64;step;step/=2){if(lane<step)indices[lane]=min(indices[lane],indices[lane+step]);threadgroup_barrier(mem_flags::mem_threadgroup);}
+        selected=indices[0];
+        totals[lane]=as_type<ulong>(long(query[group*128+lane])*key[(selected*8+kv)*128+lane]);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint step=64;step;step/=2){if(lane<step)totals[lane]+=totals[lane+step];threadgroup_barrier(mem_flags::mem_threadgroup);}
+        if(!lane){
+            row_stats[16*cfg.z+group]=totals[0];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
     ulong mass=0;
     for(uint i=lane;i<=row;i+=128){
         uint gap=uint(maxima[0]-data[i]),addr=(gap+32)/64;
@@ -459,6 +471,10 @@ kernel void weighted_values(device int *scores,device const int *v,device const 
         long term=long(data[i])*v[(i*8+kv)*128+lane];
         if((term>0 && value>LONG_MAX-term)||(term<0 && value<LONG_MIN-term)){atomic_store_explicit(error,1u,memory_order_relaxed);break;}
         value+=term;
+    }
+    if(!lane && row<cfg.z){
+        row_stats[group]=(ulong(selected)<<48)|totals[0];
+
     }
     if(row<cfg.y){if(!lane)masses[group]=long2(totals[0],maxima[0]);numerators[group*128+lane]=value;}
     out[group*128+lane]=activation(nearest(value,totals[0]),error);
@@ -2444,30 +2460,39 @@ kernel void causal_qk_remainders(device const short2 *rem,device const F *q,devi
     for(uint i=j;i<=t;i+=128){F e=times(w,k[i]);short2 r=rem[(8*t+h)*(t+1)+i];v=combine(v,{signed_scale(e,r.x),signed_scale(e,r.y)});}
     threadgroup Pair p[128];reduce(p,v,j);if(!j)out[g]=p[0];
 }
-kernel void causal_qk_seed(device const Pair *parts,device F *out,device ulong *digest,constant uint &n,uint j [[thread_index_in_threadgroup]]){
+kernel void causal_qk_seed(device const Pair *parts,device F *out,device ulong *digest,device F *mix,constant uint &n,uint j [[thread_index_in_threadgroup]]){
     Pair v={};for(uint i=j;i<n;i+=128)v=combine(v,parts[i]);threadgroup Pair p[128];reduce(p,v,j);
-    if(!j){out[1]=p[0].zero;out[2]=p[0].quadratic;key_bind(digest,0x726b712d74746170ul,out,3);}
+    if(!j){out[1]=p[0].zero;out[2]=p[0].quadratic;key_bind(digest,0x726b712d74746170ul,out,3);*mix=key_mix(digest,0);}
 }
 kernel void causal_qk_pairs(device const int *query,device const int *key,device const F *q,device const F *k,device const F *head,
-    device F *a,device F *b,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    device F *a,device F *b,device const ulong *rows,device const F *mix,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
     uint h=i/128,c=i%128;F prefix=F(0),hw=scale_word(head[h],1448);
     for(uint t=0;t<cfg.y;t++){uint at=t*2048+i;
         if(t<cfg.x){prefix=field_add(prefix,signed_scale(k[t],key[(t*8+h/2)*128+c]));
-            a[at]=signed_scale(word(1),query[at]);b[at]=times(times(hw,q[t]),prefix);}
+            a[at]=signed_scale(word(1),query[at]);b[at]=times(times(hw,q[t]),field_add(prefix,signed_scale(*mix,key[(uint(rows[t*16+h]>>48)*8+h/2)*128+c])));}
         else{a[at]=F(0);b[at]=F(0);}
     }
 }
 kernel void causal_qk_end(device const F *b,device F *out,device ulong *digest,constant uint &unused,uint j [[thread_index_in_threadgroup]]){
     if(!j){out[1]=b[0];key_bind(digest,0x79656b2d74746170ul,out,2);}
 }
-kernel void causal_key_suffix(device const F *point,device const F *q,device const F *k,device F *out,constant uint2 &cfg,uint j [[thread_index_in_threadgroup]]){
-    if(!j){F s=F(0);for(uint t=cfg.x;t--;){s=field_add(s,times(q[t],eq_index(point,ctz(cfg.y),t)));out[t]=times(s,k[t]);}}
+kernel void causal_key_suffix(device const F *point,device const F *q,device const F *k,device F *out,
+    device const ulong *rows,device const F *mix,constant uint2 &cfg,uint h [[thread_index_in_threadgroup]]){
+    if(h>=16)return;
+    device F *row=out+h*cfg.y;
+    for(uint t=0;t<cfg.x;t++)row[t]=F(0);
+    F sum=F(0);
+    for(uint t=cfg.x;t--;){
+        F w=times(q[t],eq_index(point,ctz(cfg.y),t));sum=field_add(sum,w);
+        uint key=uint(rows[t*16+h]>>48);row[key]=field_add(row[key],times(w,*mix));
+        row[t]=field_add(row[t],times(sum,k[t]));
+    }
 }
 kernel void causal_key_pairs(device const int *key,device const F *point,device const F *head,device const F *suffix,
     device F *a,device F *b,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
     uint t=i/1024,h=i/128%8,c=i%128;uint d=ctz(cfg.y);if(t>=cfg.x){a[i]=F(0);b[i]=F(0);return;}
-    F hw=field_add(times(head[2*h],eq_index(point+d,4,2*h)),times(head[2*h+1],eq_index(point+d,4,2*h+1)));
-    a[i]=signed_scale(word(1),key[i]);b[i]=scale_word(times(times(hw,suffix[t]),eq_index(point+d+4,7,c)),1448);
+    F hw=F(0);for(uint j=2*h;j<=2*h+1;j++)hw=field_add(hw,times(suffix[j*cfg.y+t],times(head[j],eq_index(point+d,4,j))));
+    a[i]=signed_scale(word(1),key[i]);b[i]=scale_word(times(hw,eq_index(point+d+4,7,c)),1448);
 }
 
 kernel void point_snapshot(device const F *p,device F *out,constant uint &n,uint i [[thread_index_in_threadgroup]]){if(i<n)out[i]=p[i];}
@@ -2714,8 +2739,8 @@ kernel void terminal_commit(device ulong *image,constant uint &unused,uint i [[t
     head_hash(s,at);for(uint k=0;k<4;k++)last[k]=s[k];
 }
 
-// Bind 256 squared norms per SHA3 leaf. All selected output rows share the same tables.
-kernel void norm_leaves(device const ulong *squares,device ulong *leaves,constant uint &count,
+// Bind 256 row-statistic words per SHA3 leaf. All selected output rows share the same tables.
+kernel void row_leaves(device const ulong *squares,device ulong *leaves,constant uint &count,
                         uint i [[thread_position_in_grid]]) {
     if(i >= (count+255)/256) return;
     ulong s[25]={};uint at=0;

@@ -130,6 +130,13 @@ mod metal {
                     "fold_draw",
                     "binomials",
                     "sparse_coins",
+                    "root_response",
+                    "fold_quotients",
+                    "successor_witness",
+                    "matrix_tiles",
+                    "matrix_sum",
+                    "successor_decompose",
+                    "channel_fields",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -395,12 +402,17 @@ mod metal {
         descriptor: [u8; 320],
         header: Object,
         binomials: Object,
-        scratch: [Object; 5],
+        scratch: [Object; 2],
+        spans: Object,
+        witness_size: u32,
+        span_groups: u32,
+        span_count: u32,
         vars: usize,
     }
     pub struct Committed<'k, 'm> {
         key: &'k RootKey<'m>,
         addresses: Object,
+        images: Object,
         root: Object,
         pub gpu_seconds: Option<f64>,
     }
@@ -412,7 +424,18 @@ mod metal {
         pub fold_work: u32,
         coins: Object,
         coin_count: usize,
+        response: Object,
+        response_len: usize,
+        quotients: Object,
+        quotient_len: usize,
         pub values: Vec<u128>,
+        eval_root: Object,
+        successor: Object,
+        successor_len: usize,
+        successor_root: Object,
+        relation_points: Object,
+        pub relation_nonces: [u32; 3],
+        rounds: usize,
         pub payload: [u8; 256],
         pub gpu_seconds: f64,
     }
@@ -468,11 +491,8 @@ mod metal {
             let commit_tiles = (images / 128 * 43 / s).div_ceil(16) * s;
             let eval_tiles = (p * b * d / 128 * 43).div_ceil(16);
             let scratch = [
-                self.buffer(images as usize * 16, true)?,
                 self.buffer(images as usize * 43, true)?,
-                self.buffer(commit_tiles.max(eval_tiles) as usize * 128 * 16, true)?,
-                self.buffer(s as usize * 128 * 16, true)?,
-                self.buffer(32 * 16, true)?,
+                self.buffer(commit_tiles.max(eval_tiles) as usize * 128 * 32, true)?,
             ];
             let (mut descriptor, profile) = if vars == 13 {
                 (
@@ -488,7 +508,12 @@ mod metal {
             let mut encoded_seed = [1; 33];
             encoded_seed[1..].copy_from_slice(&seed);
             descriptor[104..136].copy_from_slice(&super::hash(&encoded_seed));
+            let (spans, witness_size, span_groups) = witness_spans(layout);
             Ok(RootKey {
+                witness_size,
+                span_groups,
+                span_count: spans.len() as u32,
+                spans: self.upload(&spans)?,
                 binomials,
                 descriptor,
                 header: self.upload(profile)?,
@@ -500,7 +525,56 @@ mod metal {
             })
         }
     }
-    impl RootKey<'_> {
+    // Each span selects one device source and its digit representation. Group offsets
+    // let one dispatch populate disjoint destinations, including all aligned gaps.
+    fn witness_spans([p, b, s, r, c, d]: [u32; 6]) -> (Vec<[u32; 6]>, u32, u32) {
+        let mut spans = Vec::new();
+        let mut groups = 0;
+        let mut cursor = 0;
+        let mut emit = |src, offset, n: u32, ring, depth| {
+            if n != 0 {
+                spans.push([groups, src, offset, n, ring, cursor]);
+                groups += n.div_ceil(128);
+                cursor += n * depth;
+            }
+            cursor
+        };
+        let z = c * d * if d == 512 { 2 } else { 3 };
+        for chunk in 0..8 {
+            let start = chunk * b / 8;
+            let end = (chunk + 1) * b / 8;
+            let mut at = emit(1, chunk * z, z, 1, 1);
+            for (src, ranks, slices) in [(2, 1, 1), (3, r, s)] {
+                for poly in 0..p {
+                    for block in start..end {
+                        let per = b / slices;
+                        let physical = (block / per * p + poly) * per + block % per;
+                        at = emit(src, physical * ranks * d, ranks * d, 128, 43);
+                    }
+                }
+            }
+            emit(0, 0, at.next_multiple_of(32768) - at, 1, 1);
+        }
+        emit(4, 0, (1 + r) * d, d, 43);
+        let mut at = 0;
+        for (ring, offset) in [(128, 0), (32, 128), (16, 160)] {
+            for (src, slices) in [(5, s), (6, 1)] {
+                let skip = if ring == 128 { 0 } else { (slices - 1) * 128 };
+                let width = if ring == 128 { slices * 128 } else { ring };
+                at = emit(src, 16 + skip + offset, width, ring, 43);
+            }
+            if ring != 16 {
+                for (src, slices) in [(7, s), (8, 1)] {
+                    let before = if ring == 32 { slices * 128 } else { 0 };
+                    let width = if ring == 32 { 32 } else { slices * 128 };
+                    at = emit(src, 16 + slices * 128 + 48 + before, width, width, 128);
+                }
+            }
+        }
+        let size = emit(0, 0, at.next_multiple_of(128) - at, 1, 1);
+        (spans, size, groups)
+    }
+    impl<'m> RootKey<'m> {
         // Dispatches share one command encoder. Intermediate coefficients remain on device.
         fn compression(
             &self,
@@ -513,7 +587,9 @@ mod metal {
             let m = self.metal;
             let rings = n / 128 * 43 / slices;
             let tiles = rings.div_ceil(16);
-            let [_, digits, parts, outer, mid] = &self.scratch;
+            let [digits, parts] = &self.scratch;
+            let outer_offset = (16 + slices * 128 + 48) as usize * 16;
+            let mid_offset = outer_offset + slices as usize * 128 * 16;
             unsafe {
                 m.dispatch(
                     e,
@@ -532,16 +608,27 @@ mod metal {
                 m.dispatch(
                     e,
                     12,
-                    &[(&parts, 0), (&outer, 0)],
+                    &[(&parts, 0), (root, outer_offset), (root, 256)],
                     [tiles, slices],
                     slices as usize,
                 );
-                for (src, dst, len, degree) in [(outer, mid, slices * 128, 32), (mid, root, 32, 16)]
-                {
+                for (src, dst, len, degree) in [
+                    (outer_offset, mid_offset, slices * 128, 32),
+                    (mid_offset, 0, 32, 16),
+                ] {
                     m.dispatch(
                         e,
                         13,
-                        &[(src, 0), (&self.key, 0), (dst, 0)],
+                        &[
+                            (root, src),
+                            (&self.key, 0),
+                            (root, dst),
+                            (
+                                root,
+                                256 + 16
+                                    * ((slices * 128 + if degree == 16 { 32 } else { 0 }) as usize),
+                            ),
+                        ],
                         [len, degree],
                         degree as usize,
                     );
@@ -549,10 +636,22 @@ mod metal {
             }
             Ok(())
         }
-        fn record_commit(&self, e: Id, addresses: &Object, root: &Object) -> Result<(), String> {
+        fn committed(&self, addresses: Object) -> Result<Committed<'_, 'm>, String> {
+            let [p, b, _, r, _, d] = self.layout;
+            Ok(Committed {
+                key: self,
+                addresses,
+                images: self.metal.buffer((p * b * r * d * 16) as usize, true)?,
+                root: self
+                    .metal
+                    .buffer(16 * (96 + 2 * self.layout[2] as usize * 128), false)?,
+                gpu_seconds: None,
+            })
+        }
+        fn record_commit(&self, e: Id, group: &Committed<'_, '_>) -> Result<(), String> {
             let [p, b, s, r, _, d] = self.layout;
             let n = p * b * r * d;
-            let images = &self.scratch[0];
+            let (addresses, images, root) = (&group.addresses, &group.images, &group.root);
             unsafe {
                 self.metal.dispatch(
                     e,
@@ -570,21 +669,63 @@ mod metal {
                 return Err("invalid one-hot addresses".into());
             }
             let m = self.metal;
-            let addresses = m.upload(input)?;
-            let root = m.buffer(256, false)?;
-            let gpu_seconds = m.submit(|e| self.record_commit(e, &addresses, &root))?;
-            Ok(Committed {
-                key: self,
-                addresses,
-                root,
-                gpu_seconds: Some(gpu_seconds),
-            })
+            let mut group = self.committed(m.upload(input)?)?;
+            group.gpu_seconds = Some(m.submit(|e| self.record_commit(e, &group))?);
+            Ok(group)
         }
         pub fn commit(&self, input: &[u8]) -> Result<[u8; 256], String> {
             Ok(self.commit_resident(input)?.payload())
         }
     }
     impl PreparedOpening {
+        pub fn compression_quotients(&self) -> &[u128] {
+            unsafe {
+                std::slice::from_raw_parts(Metal::contents::<u128>(&self.eval_root).add(16), 176)
+            }
+        }
+        pub fn relation_challenges(&self) -> &[u128] {
+            unsafe {
+                std::slice::from_raw_parts(Metal::contents(&self.relation_points), self.rounds + 5)
+            }
+        }
+        pub fn root_prefix(&self) -> Vec<u8> {
+            fn varint(bytes: &mut Vec<u8>, mut n: u32) {
+                while n >= 128 {
+                    bytes.push(n as u8 | 128);
+                    n >>= 7;
+                }
+                bytes.push(n as u8);
+            }
+            let mut out = self.payload.to_vec();
+            varint(&mut out, self.mix_nonce);
+            out.push(0);
+            if self.polys == 47 {
+                varint(&mut out, self.fold_work);
+            }
+            out.extend(self.successor_commitment());
+            for n in self.relation_nonces {
+                varint(&mut out, n);
+            }
+            out
+        }
+        pub fn successor_commitment(&self) -> [u8; 256] {
+            unsafe { Metal::contents::<[u8; 256]>(&self.successor_root).read() }
+        }
+        pub fn successor_digits(&self) -> &[i8] {
+            unsafe {
+                std::slice::from_raw_parts(Metal::contents(&self.successor), self.successor_len)
+            }
+        }
+        pub fn response_digits(&self) -> &[i8] {
+            unsafe {
+                std::slice::from_raw_parts(Metal::contents(&self.response), self.response_len)
+            }
+        }
+        pub fn fold_quotients(&self) -> &[u128] {
+            unsafe {
+                std::slice::from_raw_parts(Metal::contents(&self.quotients), self.quotient_len)
+            }
+        }
         pub fn sparse_challenges(&self) -> &[i16] {
             unsafe { std::slice::from_raw_parts(Metal::contents(&self.coins), self.coin_count) }
         }
@@ -593,6 +734,14 @@ mod metal {
         }
     }
     impl Committed<'_, '_> {
+        pub fn compression_quotients(&self) -> &[u128] {
+            unsafe {
+                std::slice::from_raw_parts(
+                    Metal::contents::<u128>(&self.root).add(16),
+                    self.key.layout[2] as usize * 128 + 48,
+                )
+            }
+        }
         pub fn payload(&self) -> [u8; 256] {
             unsafe { Metal::contents::<[u8; 256]>(&self.root).read() }
         }
@@ -636,18 +785,44 @@ mod metal {
             let evaluation_point = m.upload(point)?;
             let channel = m.buffer(208, true)?;
             let weights = m.buffer(p as usize * 16, false)?;
-            let nonce = m.buffer(8, false)?;
+            let nonce = m.buffer(20, false)?;
+            let rounds = key.witness_size.next_power_of_two().ilog2();
+            let relation_points = m.buffer((rounds + 5) as usize * 16, false)?;
             let (terms, rank_bits, work) = if d == 512 { (19, 113, 0) } else { (31, 98, 6) };
             let fold_words = (p * b * (terms + rank_bits)).div_ceil(64);
             let bits = m.buffer(fold_words as usize * 8, true)?;
             let coin_count = (p * b * terms) as usize;
+            let response_len = (8 * c * d * if d == 512 { 2 } else { 3 }) as usize;
+            let response = m.buffer(response_len, false)?;
+            let coeff = m.buffer((b * c * d * 4) as usize, true)?;
+            let quotient_len = ((key.layout[3] + 1) * d) as usize;
+            let quotients = m.buffer(quotient_len * 16, false)?;
+            let successor = m.buffer(key.witness_size as usize, false)?;
+            let (sd, sc, sr, sb, ss, base, depth) = if d == 512 {
+                (128u32, 256u32, 3u32, 30u32, 1u32, 6u32, 22u32)
+            } else {
+                (64, 512, 6, 92, 2, 3, 43)
+            };
+            let ni = sd * sr * sb;
+            let outer_columns = sr * sb * depth / ss;
+            let next_inner = m.buffer(ni as usize * 16, true)?;
+            let next_digits = m.buffer((ni * depth) as usize, true)?;
+            let outer = m.buffer((ss * sd) as usize * 16, true)?;
+            let mid = m.buffer(32 * 16, true)?;
+            let successor_root = m.buffer(256, false)?;
+            let compression_high = m.buffer(32 * 16, true)?;
+            let parts = m.buffer(
+                (ni * sc.div_ceil(16)).max(ss * sd * outer_columns.div_ceil(16)) as usize * 16,
+                true,
+            )?;
+            let bounds = m.upload(&[0u32])?;
             let coins = m.buffer(coin_count * 2, false)?;
             let ce = m.buffer(c as usize * 16, true)?;
             let be = m.buffer((b * d) as usize * 16, true)?;
             let n = p * b * d;
             let rows = m.buffer(n as usize * 16, true)?;
             let values = m.buffer(p as usize * 16, false)?;
-            let root = m.buffer(256, false)?;
+            let root = m.buffer(16 * (96 + 2 * 128), false)?;
             let gpu_seconds = m.submit(|e| unsafe {
                 for (source, target, size) in [(&column, &ce, c), (&block, &be, b * d)] {
                     m.dispatch(
@@ -709,6 +884,105 @@ mod metal {
                     [p * b, d, terms, rank_bits],
                     (p * b).div_ceil(128) as usize,
                 );
+                m.dispatch(
+                    e,
+                    33,
+                    &[
+                        (&self.addresses, 0),
+                        (&coins, 0),
+                        (&response, 0),
+                        (&coeff, 0),
+                        (&bounds, 0),
+                    ],
+                    key.layout,
+                    (8 * c) as usize,
+                );
+                m.dispatch(
+                    e,
+                    34,
+                    &[
+                        (&coins, 0),
+                        (&rows, 0),
+                        (&self.images, 0),
+                        (&key.key, 0),
+                        (&coeff, 0),
+                        (&quotients, 0),
+                    ],
+                    key.layout,
+                    quotient_len,
+                );
+                m.dispatch(
+                    e,
+                    35,
+                    &[
+                        (&key.spans, 0),
+                        (&response, 0),
+                        (&rows, 0),
+                        (&self.images, 0),
+                        (&quotients, 0),
+                        (&self.root, 0),
+                        (&root, 0),
+                        (&successor, 0),
+                    ],
+                    key.span_count,
+                    key.span_groups as usize,
+                );
+                let mat = |src: &Object, dst: &Object, shape: [u32; 5]| {
+                    let [degree, columns, ranks, blocks, _] = shape;
+                    let n = degree * ranks * blocks;
+                    m.dispatch(
+                        e,
+                        36,
+                        &[(src, 0), (&key.key, 0), (&parts, 0)],
+                        shape,
+                        (n * columns.div_ceil(16)).div_ceil(128) as usize,
+                    );
+                    m.dispatch(
+                        e,
+                        37,
+                        &[(&parts, 0), (dst, 0)],
+                        shape,
+                        n.div_ceil(128) as usize,
+                    );
+                };
+                mat(&successor, &next_inner, [sd, sc, sr, sb, key.witness_size]);
+                m.dispatch(
+                    e,
+                    38,
+                    &[(&next_inner, 0), (&next_digits, 0)],
+                    [ni, sd, base, depth],
+                    ni.div_ceil(128) as usize,
+                );
+                mat(&next_digits, &outer, [sd, outer_columns, 1, ss, ni * depth]);
+                for (src, dst, n, degree) in
+                    [(&outer, &mid, ss * sd, 32), (&mid, &successor_root, 32, 16)]
+                {
+                    m.dispatch(
+                        e,
+                        13,
+                        &[(src, 0), (&key.key, 0), (dst, 0), (&compression_high, 0)],
+                        [n, degree],
+                        degree as usize,
+                    );
+                }
+                m.dispatch(e, 39, &[(&channel, 0), (&successor_root, 0)], 16u32, 1);
+                for (i, (bits, count, offset)) in
+                    [(d.ilog2() + 1, 1, 0), (5, rounds, 1), (3, 4, 1 + rounds)]
+                        .into_iter()
+                        .enumerate()
+                {
+                    m.dispatch(
+                        e,
+                        29,
+                        &[
+                            (&channel, 0),
+                            (&nonce, (2 + i) * 4),
+                            (&relation_points, offset as usize * 16),
+                        ],
+                        [count, bits],
+                        1,
+                    );
+                }
                 Ok(())
             })?;
             unsafe {
@@ -717,7 +991,24 @@ mod metal {
                 if mix_nonce == u32::MAX || fold_work == u32::MAX {
                     return Err("Akita mixing challenge sampling exhausted".into());
                 }
+                if Metal::contents::<u32>(&bounds).read() != 0 {
+                    return Err("fold response exceeds balanced digit depth".into());
+                }
+                let relation_nonces = Metal::contents::<u32>(&nonce)
+                    .add(2)
+                    .cast::<[u32; 3]>()
+                    .read();
+                if relation_nonces.contains(&u32::MAX) {
+                    return Err("Akita relation challenge sampling exhausted".into());
+                }
                 Ok(PreparedOpening {
+                    relation_points,
+                    relation_nonces,
+                    rounds: rounds as usize,
+                    response,
+                    response_len,
+                    quotients,
+                    quotient_len,
                     _channel: channel,
                     weights,
                     polys: p as usize,
@@ -728,6 +1019,10 @@ mod metal {
                     values: std::slice::from_raw_parts(Metal::contents(&values), p as usize)
                         .to_vec(),
                     payload: Metal::contents::<[u8; 256]>(&root).read(),
+                    eval_root: root,
+                    successor_root,
+                    successor,
+                    successor_len: key.witness_size as usize,
                     gpu_seconds,
                 })
             }
@@ -967,12 +1262,7 @@ mod metal {
                     return Err("greedy address count exceeds Metal index range".into());
                 }
                 for _ in 0..digits.div_ceil(GROUP) {
-                    roots.push(Committed {
-                        key,
-                        addresses: m.buffer(GROUP, true)?,
-                        root: m.buffer(256, false)?,
-                        gpu_seconds: None,
-                    });
+                    roots.push(key.committed(m.buffer(GROUP, true)?)?);
                 }
             }
             let ids = m.buffer(k * 4, false)?;
@@ -1051,7 +1341,7 @@ mod metal {
                         [(i * GROUP) as u32, k as u32, 151936, 0],
                         GROUP / 128,
                     );
-                    group.key.record_commit(e, &group.addresses, &group.root)?;
+                    group.key.record_commit(e, group)?;
                 }
                 Ok(())
             })?;

@@ -234,62 +234,68 @@ kernel void sparse_image(device const uchar *addresses,device const F *key,devic
     }
     images[i]=sum;
 }
+inline void write_balanced(F x,device char *dst,uint stride,uint bits=3,uint depth=43) {
+    if(x.w>0x7fffffff||(x.w==0x7fffffff&&all(x.yz==~0u)&&x.x>0x80002c04)){
+        uint carry=delta;for(uint i=0;i<4;i++){uint v=x[i]+carry;carry=v<x[i];x[i]=v;}
+    }
+    uint half_base=1u<<(bits-1);
+    for(uint j=0;j<depth;j++){
+        dst[j*stride]=char(int((x.x+half_base)&(2*half_base-1))-int(half_base));
+        uint carry=half_base;for(uint i=0;i<4;i++){uint v=x[i]+carry;carry=v<x[i];x[i]=v;}
+        x=F((x.xyz>>bits)|(x.yzw<<(32-bits)),uint(as_type<int>(x.w)>>bits));
+    }
+}
 kernel void balanced_digits(device const F *images,device char *digits,constant uint &count,
                             uint i [[thread_position_in_grid]]) {
-    if(i>=count)return;
-    F x=images[i];
-    bool neg=x.w>0x7fffffff || (x.w==0x7fffffff && all(x.yz==uint2(~0u)) && x.x>0x80002c04);
-    if(neg){ // x-p in two's complement.
-        uint c=delta;for(uint j=0;j<4;j++){uint v=x[j]+c;c=v<x[j];x[j]=v;}
-    }
-    for(uint level=0;level<43;level++){
-        int d=int((x.x+4)&7)-4;
-        digits[((i/128)*43+level)*128+i%128]=char(d);
-        uint c=4;for(uint j=0;j<4;j++){uint v=x[j]+c;c=v<x[j];x[j]=v;}
-        x=F((x.xyz>>3)|(x.yzw<<29),uint(as_type<int>(x.w)>>3));
-    }
+    if(i<count)write_balanced(images[i],digits+(i/128)*43*128+i%128,128);
 }
 kernel void outer_tiles(device const char *digits,device const F *key,device F *parts,
                         constant uint2 &shape,uint i [[thread_position_in_grid]]) {
     uint k=i%128,tile=i/128%shape.y,slice=i/(shape.y*128);
     uint start=tile*16;
-    F sum=0;
+    F sum=0,high=0;
     for(uint ring=start;ring<min(start+16,shape.x);ring++){
         for(uint j=0;j<128;j++){
             int d=digits[(slice*shape.x+ring)*128+j];if(!d) continue;
             F v=scale_word(key[ring*128+((k-j)&127)],uint(abs(d)));
             sum=((d<0)!=(k<j))?field_sub(sum,v):field_add(sum,v);
+            if(k<j) high=d<0?field_sub(high,v):field_add(high,v);
         }
     }
-    parts[i]=sum;
+    parts[2*i]=sum;parts[2*i+1]=high;
 }
-kernel void outer_sum(device const F *partial,device F *out,constant uint2 &shape,
+kernel void outer_sum(device const F *partial,device F *out,device F *quotient,constant uint2 &shape,
                       uint i [[thread_position_in_grid]]) {
     if(i>=shape.y*128)return;
-    uint slice=i/128; F sum=0;
-    for(uint t=0;t<shape.x;t++)sum=field_add(sum,partial[(slice*shape.x+t)*128+i%128]);
-    out[i]=sum;
+    uint slice=i/128; F sum=0,high=0;
+    for(uint t=0;t<shape.x;t++){
+        uint j=2*((slice*shape.x+t)*128+i%128);
+        sum=field_add(sum,partial[j]);high=field_add(high,partial[j+1]);
+    }
+    out[i]=sum;quotient[i]=high;
 }
-kernel void compress_bits(device const F *input,device const F *key,device F *out,
+kernel void compress_bits(device const F *input,device const F *key,device F *out,device F *quotient,
                           constant uint2 &shape,uint group [[threadgroup_position_in_grid]],
                           uint lane [[thread_index_in_threadgroup]]){
     uint degree=shape.y,mask=degree-1;
-    F sum=0;
+    F sum=0,high=0;
     for(uint j=lane;j<shape.x*128;j+=128){
         uint bit=j/shape.x;
         F neg=field_sub(F(0),input[j%shape.x]);
         if((neg[bit/32]>>(bit%32))&1){
             F v=key[(j&~mask)+((group-j)&mask)];
-            sum=group<(j&mask)?field_add(sum,v):field_sub(sum,v);
+            bool wraps=group<(j&mask);
+            sum=wraps?field_add(sum,v):field_sub(sum,v);
+            if(wraps)high=field_sub(high,v);
         }
     }
-    threadgroup F tmp[128];tmp[lane]=sum;
+    threadgroup Pair tmp[128];tmp[lane]={sum,high};
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for(uint n=64;n;n>>=1){
-        if(lane<n)tmp[lane]=field_add(tmp[lane],tmp[lane+n]);
+        if(lane<n)tmp[lane]=combine(tmp[lane],tmp[lane+n]);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    if(!lane)out[group]=tmp[0];
+    if(!lane){out[group]=tmp[0].zero;quotient[group]=tmp[0].quadratic;}
 }
 kernel void sparse_at_point(device const uchar *addresses,device const F *column_eq,
                             device F *rows,constant Layout &l,uint i [[thread_position_in_grid]]){
@@ -572,4 +578,120 @@ kernel void sparse_coins(device const ulong *bits, device const F *table, device
         uint bit=start+k-1;
         out[i*cfg.z+k-1]=(bits[bit/64]>>(bit%64)&1)?-short(low+1):short(low+1);
     }
+}
+
+// One group owns one response ring; accumulate rotations before balanced decomposition.
+kernel void root_response(device const uchar *addresses,device const short *coins,
+    device char *digits,device int *coefficients,device atomic_uint *error,constant Layout &l,
+    uint ring [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]) {
+    uint chunk=ring/l.cols, col=ring%l.cols, d=l.degree, terms=d==512?19:31, depth=d==512?2:3;
+    threadgroup atomic_int z[512];
+    for(uint k=lane;k<d;k+=128)atomic_store_explicit(z+k,0,memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint start=chunk*l.blocks/8,end=(chunk+1)*l.blocks/8;
+    for(uint b=start;b<end;b++)for(uint j=lane;j<l.polys*d/16;j+=128){
+        uint group=(j/(d/16))*l.blocks+b, row=j%(d/16);
+        uint a=addresses[(group*l.cols+col)*(d/16)+row];
+        if(a==16)continue;
+        for(uint t=0;t<terms;t++){
+            short coin=coins[group*terms+t];uint k=row*16+a+abs(coin)-1;
+            int sign=(coin<0)!=(k>=d)?-1:1;
+            atomic_fetch_add_explicit(z+(k&(d-1)),sign,memory_order_relaxed);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint k=lane;k<d;k+=128){
+        int x=atomic_load_explicit(z+k,memory_order_relaxed);
+        if(start!=end) coefficients[(start*l.cols+col)*d+k]=x;
+        for(uint level=0;level<depth;level++){
+            int digit=((x+4)&7)-4;
+            digits[(ring*depth+level)*d+k]=char(digit);x=(x-digit)/8;
+        }
+        if(x)atomic_store_explicit(error,1u,memory_order_relaxed);
+    }
+}
+// High coefficients of c*f for packing, and c*(A*f)-A*z for the inner relation.
+kernel void fold_quotients(device const short *coins,device const F *rows,
+    device const F *images,device const F *key,device const int *z,device F *out,
+    constant Layout &l,uint index [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]) {
+    uint d=l.degree,k=index%d,role=index/d,terms=d==512?19:31,per=l.blocks/l.slices;
+    F sum=0;
+    for(uint j=lane;j<l.polys*l.blocks*terms;j+=128){
+        short coin=coins[j]; uint shift=abs(coin)-1;
+        if(shift<=k)continue;
+        uint g=j/terms,b=g%l.blocks,poly=g/l.blocks;
+        uint offset=d+k-shift;
+        uint physical=(b/per*l.polys+poly)*per+b%per;
+        F v=role?images[(physical*l.ranks+role-1)*d+offset]:rows[g*d+offset];
+        sum=coin<0?field_sub(sum,v):field_add(sum,v);
+    }
+    if(role)for(uint j=lane;j<l.cols*d;j+=128){
+        uint exp=j%d;if(exp<=k)continue;
+        int coeff=0;for(uint b=0;b<l.blocks;b++)coeff+=z[b*l.cols*d+j];
+        if(!coeff)continue;
+        F v=scale_word(key[((role-1)*l.cols+j/d)*d+d+k-exp],abs(coeff));
+        sum=coeff>0?field_sub(sum,v):field_add(sum,v);
+    }
+    threadgroup F tmp[128];tmp[lane]=sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=64;n;n>>=1){
+        if(lane<n)tmp[lane]=field_add(tmp[lane],tmp[lane+n]);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(!lane)out[index]=tmp[0];
+}
+
+kernel void successor_witness(device const uint *spans,device const char *z,device const F *rows,
+    device const F *images,device const F *quotients,device const F *root,device const F *opening,
+    device char *out,constant uint &count,uint group [[threadgroup_position_in_grid]],
+    uint lane [[thread_index_in_threadgroup]]) {
+    uint lo=0,hi=count;
+    while(lo+1<hi){uint mid=(lo+hi)/2;if(spans[6*mid]<=group)lo=mid;else hi=mid;}
+    device const uint *span=spans+6*lo;
+    uint i=(group-span[0])*128+lane, kind=span[1],source=span[2]+i,n=span[3],ring=span[4];
+    if(i>=n)return;
+    device char *dst=out+span[5];
+    if(kind<2){dst[i]=kind?z[source]:0;return;}
+    F v=kind==2?rows[source]:kind==3?images[source]:kind==4?quotients[source]:
+        (kind==5||kind==7)?root[source]:opening[source];
+    if(kind>=7){
+        F neg=field_sub(F(0),v);
+        for(uint j=0;j<128;j++)dst[j*n+i]=-char((neg[j/32]>>(j%32))&1);
+        return;
+    }
+    write_balanced(v,dst+(i/ring)*43*ring+i%ring,ring);
+}
+
+struct MatrixProduct { uint degree, columns, ranks, blocks, live; };
+kernel void matrix_tiles(device const char *src,device const F *key,device F *parts,
+    constant MatrixProduct &p,uint i [[thread_position_in_grid]]) {
+    uint d=p.degree,tiles=(p.columns+15)/16,k=i%d,tile=i/d%tiles;
+    uint output=i/(tiles*d),rank=output%p.ranks,block=output/p.ranks;
+    if(block>=p.blocks)return;
+    F acc=0;
+    for(uint c=tile*16;c<min(p.columns,tile*16+16);c++){
+        uint base=(block*p.columns+c)*d;if(base>=p.live)break;
+        for(uint j=0;j<d;j++){
+            int digit=src[base+j];if(!digit)continue;
+            F v=scale_word(key[(rank*p.columns+c)*d+((k-j)&(d-1))],abs(digit));
+            acc=((k<j)!=(digit<0))?field_sub(acc,v):field_add(acc,v);
+        }
+    }
+    parts[i]=acc;
+}
+kernel void matrix_sum(device const F *parts,device F *image,constant MatrixProduct &p,
+    uint i [[thread_position_in_grid]]) {
+    uint d=p.degree,tiles=(p.columns+15)/16,g=i/d;if(g>=p.ranks*p.blocks)return;
+    F acc=0; for(uint t=0;t<tiles;t++)acc=field_add(acc,parts[(g*tiles+t)*d+i%d]);
+    image[i]=acc;
+}
+kernel void successor_decompose(device const F *image,device char *digits,constant uint4 &p,
+    uint i [[thread_position_in_grid]]){
+    if(i<p.x)write_balanced(image[i],digits+(i/p.y)*p.w*p.y+i%p.y,p.y,p.z,p.w);
+}
+
+kernel void channel_fields(device Channel *state,device const ulong *fields,constant uint &n,
+    uint i [[thread_position_in_grid]]) {
+    if(i)return;
+    Channel ch=*state;for(uint j=0;j<n*2;j++)absorb_word(ch,fields[j]);*state=ch;
 }

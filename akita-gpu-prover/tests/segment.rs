@@ -91,6 +91,22 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
         }
         digits
     };
+    let check_high = |digits: &[i8], degree: usize, actual: &[u128]| {
+        assert_eq!(actual.len(), degree);
+        for k in [0, degree / 2, degree - 2, degree - 1] {
+            let mut sum = field(0);
+            for (ring, key) in digits.chunks_exact(degree).zip(public.chunks_exact(degree)) {
+                for j in k + 1..degree {
+                    let digit = ring[j];
+                    if digit != 0 {
+                        let v = field(digit.unsigned_abs() as u128) * key[degree + k - j];
+                        sum = if digit > 0 { sum + v } else { sum - v };
+                    }
+                }
+            }
+            assert_eq!(actual[k], sum.to_canonical_u128());
+        }
+    };
     let mut outer = Vec::new();
     for slice in 0..slices {
         let mut all = Vec::new();
@@ -101,9 +117,15 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
                 }
             }
         }
+        check_high(
+            &all,
+            128,
+            &committed.compression_quotients()[slice * 128..(slice + 1) * 128],
+        );
         outer.extend(product(public, &all, 128));
     }
-    let compress = |mut values: Vec<Field>| {
+    let mut bit_layers = Vec::new();
+    let mut compress = |mut values: Vec<Field>, mut high: &[u128]| {
         for degree in [32, 16] {
             let mut digits = Vec::with_capacity(values.len() * 128);
             for bit in 0..128 {
@@ -113,14 +135,17 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
                         .map(|&f| -((((field(0) - f).to_canonical_u128() >> bit) & 1) as i8)),
                 );
             }
+            check_high(&digits, degree, &high[..degree]);
+            high = &high[degree..];
             values = product(public, &digits, degree);
+            bit_layers.push(digits);
         }
         values
             .into_iter()
             .flat_map(|x| x.to_canonical_u128().to_le_bytes())
             .collect::<Vec<_>>()
     };
-    let want = compress(outer);
+    let want = compress(outer, &committed.compression_quotients()[slices * 128..]);
     assert_eq!(actual.as_slice(), want);
     assert_ne!(actual, [0; 256]);
     let point: Vec<_> = (0..variables).map(|j| (37 + j * 31) as u128).collect();
@@ -171,6 +196,12 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             .unwrap(),
         ),
     };
+    let layout = successor_layout(
+        profile,
+        if degree == 512 { 19 } else { 31 },
+        variables,
+        polynomials,
+    );
     let native = CommittedGroup::new(
         profile,
         Commitment::new(RingVec::from_coeffs(
@@ -184,22 +215,7 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     )
     .unwrap();
 
-    let mut proof = opening.payload.to_vec();
-    let mut nonce = opening.mix_nonce;
-    while nonce >= 128 {
-        proof.push(nonce as u8 | 128);
-        nonce >>= 7;
-    }
-    proof.push(nonce as u8);
-    proof.push(0);
-    if polynomials > 2 {
-        let mut nonce = opening.fold_work;
-        while nonce >= 128 {
-            proof.push(nonce as u8 | 128);
-            nonce >>= 7;
-        }
-        proof.push(nonce as u8);
-    }
+    let proof = opening.root_prefix();
     let site = ProtocolSiteId::default();
     let mut verifier = new_verifier_channel(b"model/session", &proof);
     bind_instance(
@@ -240,6 +256,27 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             Ok(stream.decode(bits)?.unwrap())
         })
         .unwrap();
+    let successor = receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
+    assert_eq!(
+        successor
+            .iter()
+            .flat_map(|v| v.to_canonical_u128().to_le_bytes())
+            .collect::<Vec<_>>(),
+        opening.successor_commitment()
+    );
+    let rounds = layout.live_coeff_len().next_power_of_two().ilog2() as usize;
+    let mut points = Vec::new();
+    for (bits, n) in [(degree.ilog2() + 1, 1), (5, rounds), (3, 4)] {
+        verifier.check_grind(bits).unwrap();
+        points.extend(
+            verifier
+                .challenges::<Field>(n)
+                .unwrap()
+                .iter()
+                .map(|v| v.to_canonical_u128()),
+        );
+    }
+    assert_eq!(points, opening.relation_challenges());
     let signed: Vec<i16> = sparse
         .iter()
         .flat_map(|c| {
@@ -291,7 +328,11 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
         })
         .collect();
     let mut e = Vec::new();
-    for block in positions.chunks_exact(degree * columns / 16) {
+    let mut z = vec![0i32; 8 * columns * degree];
+    let mut high = vec![field(0); (ranks + 1) * degree];
+    for (g, block) in positions.chunks_exact(degree * columns / 16).enumerate() {
+        let chunk = ((g % blocks + 1) * 8 - 1) / blocks;
+        let coins = &signed[g * terms..(g + 1) * terms];
         let mut partial = vec![field(0); degree];
         for (position, addresses) in block.chunks_exact(degree / 16).enumerate() {
             for (index, &address) in addresses
@@ -299,17 +340,215 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
                 .enumerate()
                 .filter(|(_, address)| **address < 16)
             {
-                partial[16 * index + address as usize] += position_weights[position];
+                let j = 16 * index + address as usize;
+                partial[j] += position_weights[position];
+                for &coin in coins {
+                    let k = j + coin.unsigned_abs() as usize - 1;
+                    let sign = coin.signum() as i32;
+                    z[(chunk * columns + position) * degree + k % degree] +=
+                        if k >= degree { -sign } else { sign };
+                }
+            }
+        }
+        for &coin in coins {
+            let shift = coin.unsigned_abs() as usize - 1;
+            for k in 0..shift {
+                let j = degree + k - shift;
+                for role in 0..=ranks {
+                    let value = if role == 0 {
+                        partial[j]
+                    } else {
+                        images[g][(role - 1) * degree + j]
+                    };
+                    let entry = &mut high[role * degree + k];
+                    *entry = if coin > 0 {
+                        *entry + value
+                    } else {
+                        *entry - value
+                    };
+                }
             }
         }
         for ring in partial.as_chunks::<128>().0 {
             e.extend(digit_ring(ring).into_iter().flatten());
         }
     }
+    let depth = if degree == 512 { 2 } else { 3 };
+    for (i, &want) in z.iter().enumerate() {
+        let out = opening.response_digits();
+        let v: i32 = (0..depth)
+            .map(|l| (out[(i / degree * depth + l) * degree + i % degree] as i32) << (3 * l))
+            .sum();
+        assert_eq!(v, want);
+    }
+    for role in 1..=ranks {
+        for c in 0..columns {
+            for j in 1..degree {
+                let coeff: i32 = (0..8)
+                    .map(|chunk| z[(chunk * columns + c) * degree + j])
+                    .sum();
+                if coeff == 0 {
+                    continue;
+                }
+                for k in 0..j {
+                    let product = field(coeff.unsigned_abs() as u128)
+                        * public[((role - 1) * columns + c) * degree + degree + k - j];
+                    let entry = &mut high[role * degree + k];
+                    *entry = if coeff > 0 {
+                        *entry - product
+                    } else {
+                        *entry + product
+                    };
+                }
+            }
+        }
+    }
+    assert_eq!(
+        opening.fold_quotients(),
+        high.iter()
+            .map(|v| v.to_canonical_u128())
+            .collect::<Vec<_>>()
+    );
+    check_high(&e, 128, &opening.compression_quotients()[..128]);
     assert_eq!(
         opening.payload.as_slice(),
-        compress(product(public, &e, 128))
+        compress(
+            product(public, &e, 128),
+            &opening.compression_quotients()[128..]
+        )
     );
+    let mut expected = vec![0; layout.live_coeff_len()];
+    for unit in layout.units() {
+        let chunk = unit.chunk_index();
+        let range = unit.z_range();
+        let width = range.len();
+        expected[range]
+            .copy_from_slice(&opening.response_digits()[chunk * width..(chunk + 1) * width]);
+        for block in unit.global_block_range() {
+            for poly in 0..polynomials {
+                let g = poly * blocks + block;
+                for sub in 0..degree / 128 {
+                    for digit in 0..43 {
+                        let dst = unit
+                            .e_coefficient_index(128, polynomials, 43, poly, block, sub, digit, 0)
+                            .unwrap();
+                        let src = ((g * degree / 128 + sub) * 43 + digit) * 128;
+                        expected[dst..dst + 128].copy_from_slice(&e[src..src + 128]);
+                    }
+                }
+                for (row, ring) in images[g].as_chunks::<128>().0.iter().enumerate() {
+                    for (j, values) in digit_ring(ring).iter().enumerate() {
+                        let dst = unit
+                            .t_coefficient_index(
+                                degree,
+                                128,
+                                polynomials,
+                                ranks,
+                                43,
+                                poly,
+                                block,
+                                row / (degree / 128),
+                                row % (degree / 128),
+                                j,
+                                0,
+                            )
+                            .unwrap();
+                        expected[dst..dst + 128].copy_from_slice(values);
+                    }
+                }
+            }
+        }
+    }
+    let com = committed.compression_quotients();
+    let eval = opening.compression_quotients();
+    let tail = slices * 128;
+    let mut q = [
+        opening.fold_quotients(),
+        &com[..tail],
+        &eval[..128],
+        &com[tail..tail + 32],
+        &eval[128..160],
+        &com[tail + 32..],
+        &eval[160..],
+    ]
+    .into_iter()
+    .flatten();
+    for row in layout.r_rows() {
+        for k in 0..row.geometry().physical_coefficient_width() {
+            let x = *q.next().unwrap();
+            let mut value = if x > MODULUS / 2 {
+                -((MODULUS - x) as i128)
+            } else {
+                x as i128
+            };
+            for j in 0..43 {
+                let digit = (value + 4).rem_euclid(8) - 4;
+                value = (value - digit) / 8;
+                expected[row.coefficient_index(j, 0, k).unwrap()] = digit as i8;
+            }
+        }
+    }
+    assert!(q.next().is_none());
+    for (i, layer) in layout.compression_layers().iter().enumerate() {
+        expected[layer.f_spans()[0].1.range()].copy_from_slice(&bit_layers[i]);
+        expected[layer.h_span().range()].copy_from_slice(&bit_layers[2 + i]);
+    }
+    assert_eq!(opening.successor_digits().len(), expected.len());
+    assert_eq!(
+        opening
+            .successor_digits()
+            .iter()
+            .zip(expected.iter().copied())
+            .position(|(a, b)| *a != b),
+        None
+    );
+    let (nd, nc, nr, nb, ns, bits, levels) = if variables == 13 {
+        (128, 256, 3, 30, 1, 6, 22)
+    } else {
+        (64, 512, 6, 92, 2, 3, 43)
+    };
+    expected.resize(nb * nc * nd, 0);
+    let mut next_outer = Vec::new();
+    for slice in expected.chunks_exact(expected.len() / ns) {
+        let mut digits = Vec::new();
+        for block in slice.chunks_exact(nc * nd) {
+            for r in 0..nr {
+                let image = product(&public[r * nc * nd..], block, nd);
+                let first = digits.len();
+                digits.resize(first + levels * nd, 0);
+                for (k, v) in image.into_iter().enumerate() {
+                    let x = v.to_canonical_u128();
+                    let mut v = if x > MODULUS / 2 {
+                        -((MODULUS - x) as i128)
+                    } else {
+                        x as i128
+                    };
+                    for j in 0..levels {
+                        let base = 1i128 << bits;
+                        let digit = (v + base / 2).rem_euclid(base) - base / 2;
+                        v = (v - digit) / base;
+                        digits[first + j * nd + k] = digit as i8;
+                    }
+                }
+            }
+        }
+        next_outer.extend(product(public, &digits, nd));
+    }
+    for d in [32, 16] {
+        let bits: Vec<_> = (0..128)
+            .flat_map(|j| {
+                next_outer
+                    .iter()
+                    .map(move |&v| -((((field(0) - v).to_canonical_u128() >> j) & 1) as i8))
+            })
+            .collect();
+        next_outer = product(public, &bits, d);
+    }
+    let want: Vec<_> = next_outer
+        .into_iter()
+        .flat_map(|v| v.to_canonical_u128().to_le_bytes())
+        .collect();
+    assert_eq!(opening.successor_commitment().as_slice(), want);
     if polynomials == 2 {
         assert!(key.commit(&[17; 1024]).is_err());
         assert_eq!(key.commit(&[16; 1024]).unwrap(), [0; 256]);
@@ -348,3 +587,63 @@ fn full_onehot_group_timings() {
 }
 
 include!("reference_descriptor.rs");
+
+fn successor_layout(
+    profile: akita_params::GroupCommitPhaseParams,
+    terms: usize,
+    variables: usize,
+    polynomials: usize,
+) -> akita_params::WitnessLayout {
+    use akita_challenges::SparseChallengeConfig;
+    use akita_params::{
+        ChunkedWitnessCfg, CommitmentPayloadMode, CommittedGroupParams, CommittedSourceEncoding,
+        GroupOpenPhaseParams, GroupOpeningPlan, OpenCommitMatrixParams, OpeningClaimsLayout,
+        OpeningMethod, RelationQuotientPlan, RelationWitnessGeometry, RingRelationMode,
+        SisMatrixRole, WitnessLayout,
+    };
+    let degree = if variables == 13 { 512 } else { 128 };
+    let blocks = if variables == 13 { 8 } else { 2 };
+    let mut d_key = profile.outer.matrix.sis_table_key();
+    d_key.role = SisMatrixRole::Open;
+    let d = OpenCommitMatrixParams::try_new_with_min_rank(
+        d_key,
+        polynomials * blocks * degree * 43 / 128,
+    )
+    .unwrap();
+    let mut params = CommittedGroupParams::try_new(
+        vec![GroupOpenPhaseParams {
+            profile,
+            opening: GroupOpeningPlan {
+                opening_method: OpeningMethod::SubringCoefficientPacking {
+                    challenge_subring_dimension: degree,
+                },
+                fold_challenge_config: SparseChallengeConfig::pm1_only(terms),
+                log_basis_open: 3,
+                num_digits_open: 43,
+                num_digits_fold: if degree == 512 { 2 } else { 3 },
+            },
+            setup_natural_len: None,
+        }],
+        d,
+        CommitmentPayloadMode::Compressed,
+        RingRelationMode::QuotientLift,
+        CommittedSourceEncoding::CanonicalCoefficientTable,
+        ChunkedWitnessCfg {
+            num_chunks: 8,
+            num_activated_levels: 2,
+        },
+    )
+    .unwrap();
+    params.successor_block_len = Some(32768);
+    let claims = OpeningClaimsLayout::new(variables, polynomials).unwrap();
+    let geometry = RelationWitnessGeometry::for_level(&params, &claims, 1).unwrap();
+    let layout = WitnessLayout::new(
+        &params,
+        &claims,
+        &geometry,
+        8,
+        RelationQuotientPlan::for_field_bits(&params, 128).unwrap(),
+    )
+    .unwrap();
+    layout
+}

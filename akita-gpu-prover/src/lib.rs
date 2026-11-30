@@ -10,6 +10,10 @@ mod metal {
     mod retry {
         include!("../tests/retry.rs");
     }
+    #[cfg(test)]
+    mod norm {
+        include!("../tests/norm.rs");
+    }
     use std::ffi::{c_char, c_void, CStr, CString};
     use std::ptr::{null_mut, NonNull};
 
@@ -168,6 +172,13 @@ mod metal {
                     "relation_first_bind",
                     "successor_evaluation",
                     "rms_square",
+                    "norm_total",
+                    "norm_seal",
+                    "norm_coefficients",
+                    "down_start",
+                    "down_factors",
+                    "down_end",
+                    "down_digits",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -1555,7 +1566,7 @@ mod metal {
         pub fn trace(&self, tokens: &[u32], positions: &[u32]) -> Result<Trace, String> {
             Ok(self.forward(tokens, positions, None)?.0)
         }
-        /// Generate and commit every greedy margin while the raw head outputs are still resident.
+        /// Prove greedy selection, final normalization, and the last MLP output projection on the resident trace.
         pub fn trace_and_commit<'k>(
             &self,
             tokens: &[u32],
@@ -1622,7 +1633,7 @@ mod metal {
             const GROUP: usize = 47 * 4096;
             let mut roots = Vec::new();
             if let Some((key, _)) = commit {
-                let digits = k * 151937 * 11;
+                let digits = k * (151937 * 11 + 56320);
                 if digits.div_ceil(GROUP) * GROUP > u32::MAX as usize {
                     return Err("greedy address count exceeds Metal index range".into());
                 }
@@ -1669,7 +1680,28 @@ mod metal {
                     ))
                 })
                 .transpose()?;
-            let rms_rows = commit.map(|_| m.buffer(k * 24 * 16, false)).transpose()?;
+            let rounding = commit
+                .map(|_| -> Result<_, String> {
+                    Ok((
+                        m.buffer(k * 56320, true)?,
+                        m.buffer(k * 1024 * 14 * 16, true)?,
+                        m.buffer(32, true)?,
+                    ))
+                })
+                .transpose()?;
+            let rms_rows = commit.map(|_| m.buffer(k * 35 * 16, false)).transpose()?;
+            let down = commit
+                .map(|_| -> Result<_, String> {
+                    Ok((
+                        m.buffer(4096 * 16, true)?,
+                        m.buffer(4096 * 16, true)?,
+                        m.buffer(12 * 32 + 160, true)?,
+                        m.buffer(4 * 32, true)?,
+                        m.buffer(32, true)?,
+                        m.buffer(k * 27 * 16, false)?,
+                    ))
+                })
+                .transpose()?;
             let ids = m.buffer(k * 4, false)?;
             let gpu_seconds = m.submit(|e| unsafe {
                 let run = |pipe, args: &[&Object], arg: u32, groups: usize| {
@@ -1681,30 +1713,56 @@ mod metal {
                           out: &Object,
                           rows: usize,
                           inner: u32,
-                          cols: usize| {
+                          cols: usize,
+                          keep: bool| {
                     m.dispatch(
                         e,
                         19,
-                        &[(input, 0), (w, 0), (out, 0), (&error, 0)],
-                        [rows as u32, inner, cols as u32, u32::from(cols == 151936)],
+                        &[(input, 0), (w, 0), (out, 0), (&error, 0), (&att, 0)],
+                        [
+                            rows as u32,
+                            inner,
+                            cols as u32,
+                            if keep { 2 } else { u32::from(cols == 151936) },
+                        ],
                         rows.div_ceil(8) * (cols / 16),
                     )
                 };
-                let norm = |input: &Object, w: &Object, out: &Object, width: u32, rows: usize| {
-                    run(18, &[input, w, out, &error], width, rows)
+                let norm = |input: &Object,
+                            w: &Object,
+                            out: &Object,
+                            width: u32,
+                            rows: usize,
+                            record: bool| {
+                    let digits = rounding.as_ref().map(|r| &r.0).unwrap_or(out);
+                    let records = rms_rows.as_ref().unwrap_or(out);
+                    m.dispatch(
+                        e,
+                        18,
+                        &[
+                            (input, 0),
+                            (w, 0),
+                            (out, 0),
+                            (&error, 0),
+                            (digits, 0),
+                            (records, 0),
+                        ],
+                        [width, u32::from(record)],
+                        rows,
+                    );
                 };
                 run(17, &[&self.weights[0], &tok, &residuals[0]], 1024, n * 8);
                 for (l, w) in self.weights[3..].chunks_exact(11).enumerate() {
-                    norm(&residuals[l], &w[0], &h, 1024, n);
+                    norm(&residuals[l], &w[0], &h, 1024, n, false);
                     for (dst, weight, width) in [
                         (&query, &w[1], 2048),
                         (&key, &w[2], 1024),
                         (&value, &w[3], 1024),
                     ] {
-                        mm(&h, weight, dst, n, 1024, width);
+                        mm(&h, weight, dst, n, 1024, width, false);
                     }
                     for (tensor, scale, heads) in [(&query, &w[4], 16), (&key, &w[5], 8)] {
-                        norm(tensor, scale, tensor, 128, n * heads);
+                        norm(tensor, scale, tensor, 128, n * heads, false);
                         run(20, &[tensor, &rope, &error], heads as u32, n * heads / 2);
                     }
                     run(21, &[&query, &key, &scores, &error], n as u32, n * 16);
@@ -1714,13 +1772,21 @@ mod metal {
                         n as u32,
                         n * 16,
                     );
-                    mm(&att, &w[6], &mid, n, 2048, 1024);
+                    mm(&att, &w[6], &mid, n, 2048, 1024, false);
                     run(23, &[&mid, &residuals[l], &mid, &error], 0, n * 8);
-                    norm(&mid, &w[7], &h, 1024, n);
-                    mm(&h, &w[8], &gate, n, 1024, 3072);
-                    mm(&h, &w[9], &up, n, 1024, 3072);
+                    norm(&mid, &w[7], &h, 1024, n, false);
+                    mm(&h, &w[8], &gate, n, 1024, 3072, false);
+                    mm(&h, &w[9], &up, n, 1024, 3072, false);
                     run(24, &[&gate, &up, &self.silu, &error], 0, n * 24);
-                    mm(&gate, &w[10], &residuals[l + 1], n, 3072, 1024);
+                    mm(
+                        &gate,
+                        &w[10],
+                        &residuals[l + 1],
+                        n,
+                        3072,
+                        1024,
+                        l == 27 && commit.is_some(),
+                    );
                     run(
                         23,
                         &[&mid, &residuals[l + 1], &residuals[l + 1], &error],
@@ -1729,9 +1795,12 @@ mod metal {
                     );
                 }
                 run(25, &[&residuals[28], &pos, &head], 1024, k * 8);
-                norm(&head, &self.weights[1], &head, 1024, k);
-                mm(&head, &self.weights[2], &logits, k, 1024, 151936);
+                norm(&head, &self.weights[1], &head, 1024, k, commit.is_some());
+                mm(&head, &self.weights[2], &logits, k, 1024, 151936, false);
                 run(26, &[&logits, &ids, &scores_out], 151936, k);
+                if let Some((digits, _, _)) = &rounding {
+                    run(78, &[&residuals[28], &mid, &att, &pos, digits], 0, k * 8);
+                }
                 for (i, group) in roots.iter().enumerate() {
                     m.dispatch(
                         e,
@@ -1742,6 +1811,7 @@ mod metal {
                             (&scores_out, 0),
                             (&group.addresses, 0),
                             (&error, 0),
+                            (&rounding.as_ref().unwrap().0, 0),
                         ],
                         [(i * GROUP) as u32, k as u32, 151936, 0],
                         GROUP / 128,
@@ -1873,10 +1943,78 @@ mod metal {
                         k,
                     );
 
+                    let (_, weights, sealed) = rounding.as_ref().unwrap();
+                    let rows = rms_rows.as_ref().unwrap();
+                    m.dispatch(
+                        e,
+                        73,
+                        &[(chain, 0), (rows, 0), (sealed, 0)],
+                        [k as u32, 70, 48],
+                        1,
+                    );
+
+                    let (ga, gb, dm, dp, dc, output) = down.as_ref().unwrap();
+                    for (i, &pos) in positions.iter().enumerate() {
+                        let offset = i * 27 * 16;
+                        m.dispatch(e, 4, &[(rows, (i * 35 + 24) * 16), (common, 0)], 1024u32, 8);
+                        m.dispatch(
+                            e,
+                            75,
+                            &[
+                                (common, 0),
+                                (&mid, 0),
+                                (&att, 0),
+                                (sealed, 0),
+                                (dc, 0),
+                                (output, offset),
+                            ],
+                            [i as u32, pos],
+                            1,
+                        );
+                        m.dispatch(
+                            e,
+                            6,
+                            &[(self.weights.last().unwrap(), 0), (common, 0), (wtiles, 0)],
+                            [1024u32, 3072],
+                            32 * 24,
+                        );
+                        m.dispatch(e, 7, &[(wtiles, 0), (gb, 0)], [32u32, 3072], 24);
+                        m.dispatch(e, 76, &[(&gate, 0), (ga, 0), (gb, 0)], pos, 32);
+                        m.record_product(e, ga, gb, dc, dm, dp, 4096);
+                        m.dispatch(e, 77, &[(dm, 0), (ga, 0), (output, offset)], 0u32, 1);
+                    }
+                    m.dispatch(
+                        e,
+                        73,
+                        &[(sealed, 0), (output, 0), (dc, 0)],
+                        [k as u32, 54, 54],
+                        1,
+                    );
+                    m.dispatch(
+                        e,
+                        4,
+                        &[(messages, domain.ilog2() as usize * 32), (common, 0)],
+                        1024u32,
+                        8,
+                    );
+                    run(74, &[rows, dc, common, &self.weights[1], weights], 0, k);
                     let (digest, anchors, eq, lut, work, tmp, proof) = margin.as_ref().unwrap();
                     for (g, root) in roots.iter().enumerate() {
                         let base = g * 96 * 16;
                         let r = root.margin_point.as_ref().unwrap();
+                        if (g + 1) * GROUP > k * 151937 * 11 {
+                            m.dispatch(
+                                e,
+                                72,
+                                &[
+                                    (&root.addresses, 0),
+                                    (&rounding.as_ref().unwrap().1, 0),
+                                    (partials, g * tiles * 16),
+                                ],
+                                [(g * GROUP) as u32, k as u32],
+                                tiles,
+                            );
+                        }
                         m.dispatch(
                             e,
                             49,
@@ -1884,13 +2022,7 @@ mod metal {
                             tiles as u32,
                             1,
                         );
-                        m.dispatch(
-                            e,
-                            50,
-                            &[(chain, 0), (proof, base), (digest, 0)],
-                            g as u32,
-                            1,
-                        );
+                        m.dispatch(e, 50, &[(dc, 0), (proof, base), (digest, 0)], g as u32, 1);
                         m.dispatch(e, 45, &[(digest, 0), (anchors, 0)], 110u32, 1);
                         m.dispatch(e, 4, &[(anchors, 64), (eq, 0)], 4096u32, 32);
                         m.dispatch(
@@ -1905,6 +2037,7 @@ mod metal {
                                 (anchors, 0),
                                 (eq, 0),
                                 (&tmp[0], 0),
+                                (&rounding.as_ref().unwrap().1, 0),
                             ],
                             [(g * GROUP) as u32, k as u32],
                             GROUP / 128,
@@ -1985,13 +2118,25 @@ mod metal {
                                     .map(|row| {
                                         let rec =
                                             Metal::contents::<u128>(rms_rows.as_ref().unwrap())
-                                                .add(24 * row);
+                                                .add(35 * row);
                                         RmsSquare {
                                             sum: rec.read() as u64,
                                             rounds: rec.add(1).cast::<[[u128; 2]; 10]>().read(),
                                             residual: rec.add(21).read(),
                                             normalized: rec.add(22).read(),
                                             remainder: rec.add(23).read(),
+                                        }
+                                    })
+                                    .collect(),
+                                down: (0..k)
+                                    .map(|i| {
+                                        let p = Metal::contents::<u128>(&down.as_ref().unwrap().5)
+                                            .add(i * 27);
+                                        super::DownProof {
+                                            skip: p.read(),
+                                            remainder: p.add(1).read(),
+                                            rounds: p.add(2).cast::<[[u128; 2]; 12]>().read(),
+                                            gate: p.add(26).read(),
                                         }
                                     })
                                     .collect(),
@@ -2263,9 +2408,10 @@ pub struct ProductProof {
     pub digest: [u8; 32],
     pub gpu_seconds: f64,
 }
-/// Pending evaluation of the normalized hidden state and one opening point
-/// for each group of 47 committed margin columns.
+/// Remaining evaluations on the attention residual and MLP gate, with the opening points
+/// for the packed greedy and rounding witnesses.
 pub struct HeadClaims {
+    pub down: Vec<DownClaim>,
     pub hidden_point: Vec<u128>,
     pub hidden_value: u128,
     pub margin_points: Vec<[u128; 16]>,
@@ -2286,27 +2432,42 @@ pub struct RmsSquare {
 pub struct RmsClaim {
     /// At the last ten coordinates of hidden_point: MLE of residual * norm_weight.
     pub numerator: u128,
-    /// Pending evaluation of the signed division remainder at those coordinates.
+    /// Signed division remainder at those coordinates, bound by the digit openings.
     pub remainder: u128,
     pub divisor: u64,
     pub position: u32,
     pub point: Vec<u128>,
     pub residual: u128,
 }
+pub struct DownProof {
+    pub skip: u128,
+    pub remainder: u128,
+    pub rounds: [[u128; 2]; 12],
+    pub gate: u128,
+}
+pub struct DownClaim {
+    pub position: u32,
+    pub skip_point: Vec<u128>,
+    pub skip: u128,
+    pub gate_point: Vec<u128>,
+    pub gate: u128,
+    pub remainder: u128,
+}
 pub struct HeadProof {
+    pub down: Vec<DownProof>,
     pub norm: Vec<RmsSquare>,
     pub margins: Vec<MarginProof>,
     pub raw_claim: u128,
     pub product: ProductProof,
 }
 
-/// Supply the trusted Q14 output weights in vocabulary-major order.
-/// Verify the head relation and return the pending MLE evaluation of the
-/// normalized hidden states at the requested positions. The caller must
-/// also verify each Akita opening against the corresponding margin values.
+/// Use the trusted Q14 language head, final norm, and last down-projection weights.
+/// The returned skip and gate claims need earlier layer proofs. Each digit group
+/// needs an Akita opening at its returned point against the corresponding root.
 pub fn reduce_greedy_head(
     table: &[i16],
     norm_weights: &[i32; 1024],
+    down_weights: &[i16],
     context: [u8; 32],
     seed: [u8; 32],
     tokens: &[u32],
@@ -2317,14 +2478,16 @@ pub fn reduce_greedy_head(
     proof: &HeadProof,
 ) -> Result<HeadClaims, String> {
     let k = positions.len();
-    if table.len() != 151936 * 1024
+    if down_weights.len() != 1024 * 3072
+        || proof.down.len() != k
+        || table.len() != 151936 * 1024
         || k == 0
         || ids.len() != k
         || scores.len() != k
         || tokens.len() > 40960
         || tokens.iter().chain(ids).any(|&v| v >= 151936)
         || positions.iter().any(|&i| i as usize >= tokens.len())
-        || k.checked_mul(151937 * 11)
+        || k.checked_mul(151937 * 11 + 56320)
             .ok_or("head shape overflow")?
             .div_ceil(47 * 4096)
             != roots.len()
@@ -2393,29 +2556,9 @@ pub fn reduce_greedy_head(
     if expected != proof.product.evaluations[1] {
         return Err("head weight evaluation differs".into());
     }
-    if proof.margins.len() != roots.len()
-        || proof.margins.iter().any(|g| g.claim >= MODULUS)
-        || proof.margins.iter().fold(0, |v, g| add(v, g.claim)) != proof.raw_claim
-    {
+    if proof.margins.len() != roots.len() || proof.margins.iter().any(|g| g.claim >= MODULUS) {
         return Err("greedy margin claims differ from the output projection".into());
     }
-    let token = equality(&points[..m]);
-    let margin_points = proof
-        .margins
-        .iter()
-        .enumerate()
-        .map(|(g, group)| {
-            group.reduce(
-                proof.product.digest,
-                g,
-                &token,
-                &vocab,
-                points[m + 18],
-                ids,
-                scores,
-            )
-        })
-        .collect::<Result<_, _>>()?;
     let row_weights = equality(&point[..m]);
     if proof.norm.len() != k
         || proof
@@ -2431,6 +2574,39 @@ pub fn reduce_greedy_head(
     {
         return Err("normalized row evaluations differ from output head".into());
     }
+    let mut transcript = proof.product.digest.to_vec();
+    for r in &proof.norm {
+        transcript.extend(u128::from(r.sum).to_le_bytes());
+        for v in r
+            .rounds
+            .iter()
+            .flatten()
+            .chain([&r.residual, &r.normalized, &r.remainder])
+        {
+            transcript.extend(v.to_le_bytes());
+        }
+    }
+    let sealed = hash(&transcript);
+    let mut transcript = sealed.to_vec();
+    for d in &proof.down {
+        if [d.skip, d.remainder, d.gate]
+            .into_iter()
+            .any(|v| v >= MODULUS)
+        {
+            return Err("noncanonical MLP value".into());
+        }
+        for v in [&d.skip, &d.remainder]
+            .into_iter()
+            .chain(d.rounds.iter().flatten())
+            .chain([&d.gate])
+        {
+            transcript.extend(v.to_le_bytes());
+        }
+    }
+    let joint = hash(&transcript);
+    let mixes = draw_fields(joint, 10 * k);
+    let mut weights = Vec::with_capacity(k * 1024);
+    let mut combined = proof.raw_claim;
     let norm = positions
         .iter()
         .zip(&proof.norm)
@@ -2473,6 +2649,61 @@ pub fn reduce_greedy_head(
             {
                 return Err("RMS square or weighted numerator sumcheck failed".into());
             }
+            let mix: [u128; 5] = mixes[i * 10..i * 10 + 5].try_into().unwrap();
+            for (r, target) in mix.into_iter().zip([
+                row.residual,
+                row.normalized,
+                row.remainder,
+                u128::from(divisor - 1),
+                1,
+            ]) {
+                combined = add(combined, mul(r, target));
+            }
+            let extra = &mixes[i * 10 + 5..i * 10 + 10];
+            let down = &proof.down[i];
+            for (&r, v) in extra.iter().zip([
+                sub(row.residual, down.skip),
+                0,
+                add(down.remainder, 8191),
+                16382,
+                1,
+            ]) {
+                combined = add(combined, mul(r, v));
+            }
+            for ((p, &(lo, hi)), &w) in equality(&point).into_iter().zip(&inner).zip(norm_weights) {
+                let eq = u128::from(lo) | (u128::from(hi) << 64);
+                let [a, b, c, h, t] = [
+                    mul(mix[0], p),
+                    mul(mix[1], eq),
+                    mul(mix[2], eq),
+                    mul(mix[3], eq),
+                    mul(mix[4], eq),
+                ];
+                let mut shift = sub(if divisor % 2 == 0 { c } else { 0 }, mul(b, 0xfffffff));
+                let mut base = sub(0, mul(c, u128::from(divisor / 2)));
+                if w < 0 {
+                    base = add(base, shift);
+                    shift = sub(0, shift);
+                }
+                let [q, span, rem, gap, flag] = std::array::from_fn(|j| mul(p, extra[j]));
+                let tag = sub(sub(flag, gap), mul(span, 0xffffffe));
+                weights.push([
+                    a,
+                    b,
+                    add(c, h),
+                    h,
+                    base,
+                    add(sub(t, mul(a, 0xfffffff)), shift),
+                    t,
+                    add(q, span),
+                    span,
+                    add(rem, gap),
+                    gap,
+                    sub(add(tag, q), rem),
+                    sub(tag, mul(q, 0xfffffff)),
+                    flag,
+                ]);
+            }
             Ok(RmsClaim {
                 numerator,
                 remainder: row.remainder,
@@ -2483,7 +2714,76 @@ pub fn reduce_greedy_head(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    if proof.margins.iter().fold(0, |v, g| add(v, g.claim)) != combined {
+        return Err("committed digits disagree with the head or RMS rounding".into());
+    }
+    let token = equality(&points[..m]);
+    let margin_points = proof
+        .margins
+        .iter()
+        .enumerate()
+        .map(|(g, group)| {
+            group.reduce(
+                joint,
+                g,
+                &token,
+                &vocab,
+                points[m + 18],
+                ids,
+                scores,
+                &weights,
+            )
+        })
+        .collect::<Result<_, _>>()?;
+    let down = proof
+        .down
+        .iter()
+        .zip(&norm)
+        .enumerate()
+        .map(|(i, (d, r))| {
+            if [d.skip, d.remainder, d.gate]
+                .into_iter()
+                .any(|v| v >= MODULUS)
+            {
+                return Err("noncanonical MLP evaluation".into());
+            }
+            let mut bytes = sealed.to_vec();
+            bytes.extend(0x31762d6e776f64u64.to_le_bytes());
+            bytes.extend((i as u64).to_le_bytes());
+            bytes.extend(d.skip.to_le_bytes());
+            bytes.extend(d.remainder.to_le_bytes());
+            let raw = add(mul(16384, sub(r.residual, d.skip)), d.remainder);
+            let (point, _, value) = product_rounds(hash(&bytes), raw, &d.rounds)?;
+            let inner = equality(&point);
+            let weight = down_weights
+                .chunks_exact(3072)
+                .zip(equality(&r.point))
+                .fold(0, |acc, (row, basis)| {
+                    let w = row.iter().zip(&inner).fold(0, |acc, (&w, &p)| {
+                        let t = mul(u128::from(w.unsigned_abs()), p);
+                        if w < 0 {
+                            sub(acc, t)
+                        } else {
+                            add(acc, t)
+                        }
+                    });
+                    add(acc, mul(basis, w))
+                });
+            if value != mul(d.gate, weight) {
+                return Err("MLP down projection failed".into());
+            }
+            Ok(DownClaim {
+                position: r.position,
+                skip_point: r.point.clone(),
+                skip: d.skip,
+                gate_point: point,
+                gate: d.gate,
+                remainder: d.remainder,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(HeadClaims {
+        down,
         norm,
         margin_points,
         hidden_point: point,
@@ -2501,6 +2801,7 @@ impl MarginProof {
         eta: u128,
         ids: &[u32],
         scores: &[i32],
+        weights: &[[u128; 14]],
     ) -> Result<[u128; 16], String> {
         if self
             .values
@@ -2520,7 +2821,8 @@ impl MarginProof {
         let eq = equality(&anchor[4..16]);
         let mut claim = self.claim;
         let offset = group * 47 * 4096;
-        let live = ids.len() * 151937 * 11;
+        let greedy = ids.len() * 151937 * 11;
+        let live = greedy + weights.len() * 55;
         for p in 0..47 {
             let n = live.saturating_sub(offset + p * 4096).min(4096);
             let mass = if n == 4096 {
@@ -2557,6 +2859,32 @@ impl MarginProof {
                 .enumerate()
             {
                 let digit = offset + p * 4096 + j;
+                if let Some(tail) = digit.checked_sub(greedy) {
+                    let coef = weights[tail / 55];
+                    let j = tail % 55;
+                    let term = match j {
+                        52..=54 => mul(addr, coef[j - 41]),
+                        30..=51 => {
+                            let k = j - 30;
+                            let col = if k < 7 {
+                                7
+                            } else if k < 14 {
+                                8
+                            } else if k < 18 {
+                                9
+                            } else {
+                                10
+                            };
+                            let shift = if k < 14 { k % 7 } else { (k - 14) % 4 };
+                            mul(mul(addr, 1 << (4 * shift)), coef[col])
+                        }
+                        28 => add(coef[4], mul(addr, coef[5])),
+                        29 => mul(addr, coef[6]),
+                        _ => mul(mul(addr, 1 << (4 * (j % 7))), coef[j / 7]),
+                    };
+                    u = add(u, mul(weight, term));
+                    continue;
+                }
                 let nibble = digit % 11;
                 let e = digit / 11;
                 let row = e / 151937;

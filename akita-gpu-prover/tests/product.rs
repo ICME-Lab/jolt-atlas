@@ -179,28 +179,31 @@ fn checkpoint_trace() {
     // Quantize the verifier's public table independently of Metal.
     let location = Command::new("python3").args(["-c",r#"import json,sys
 with open(sys.argv[1],'rb') as f:
- n=int.from_bytes(f.read(8),'little'); print(8+n+json.loads(f.read(n))['lm_head.weight']['data_offsets'][0])"#]).arg(&path).output().unwrap();
+ n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight']))"#]).arg(&path).output().unwrap();
     assert!(location.status.success());
     use std::io::{Read, Seek};
     let mut checkpoint = std::fs::File::open(&path).unwrap();
-    checkpoint
-        .seek(std::io::SeekFrom::Start(
-            std::str::from_utf8(&location.stdout)
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap(),
-        ))
-        .unwrap();
-    let mut table = Vec::with_capacity(151936 * 1024);
-    let mut buf = [0u8; 65536];
-    for _ in 0..151936 * 1024 * 2 / buf.len() {
-        checkpoint.read_exact(&mut buf).unwrap();
-        table.extend(buf.as_chunks::<2>().0.iter().map(|&b| {
-            let value = f32::from_bits(u32::from(u16::from_le_bytes(b)) << 16);
-            (value * 16384.).round() as i16
-        }));
-    }
+    let mut offsets = std::str::from_utf8(&location.stdout)
+        .unwrap()
+        .split_whitespace();
+    let mut read_weights = |count: usize| {
+        checkpoint
+            .seek(std::io::SeekFrom::Start(
+                offsets.next().unwrap().parse().unwrap(),
+            ))
+            .unwrap();
+        let mut table = Vec::with_capacity(count);
+        let mut buf = [0u8; 65536];
+        for _ in 0..count * 2 / buf.len() {
+            checkpoint.read_exact(&mut buf).unwrap();
+            table.extend(buf.as_chunks::<2>().0.iter().map(|&b| {
+                (f32::from_bits(u32::from(u16::from_le_bytes(b)) << 16) * 16384.).round() as i16
+            }));
+        }
+        table
+    };
+    let table = read_weights(151936 * 1024);
+    let down = read_weights(1024 * 3072);
     let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
 with open(sys.argv[1],'rb') as f:
  n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n)); f.seek(8+n+h['model.norm.weight']['data_offsets'][0]); v=struct.unpack('<1024H',f.read(2048))
@@ -215,100 +218,100 @@ with open(sys.argv[1],'rb') as f:
         .collect::<Vec<_>>()
         .try_into()
         .unwrap();
-    let check = |tokens: &[u32],
-                 positions: &[u32],
-                 cert: &akita_gpu_prover::Trace,
-                 roots: &[[u8; 256]]| {
-        let reduction = |r: &[[u8; 256]]| {
-            akita_gpu_prover::reduce_greedy_head(
-                &table,
-                &norm,
-                [31; 32],
-                [19; 32],
-                tokens,
-                positions,
-                &cert.selected,
-                &cert.scores,
-                r,
-                cert.head_proof.as_ref().unwrap(),
-            )
-        };
-        let start = std::time::Instant::now();
-        let claims = reduction(roots).unwrap();
-        let (point, claim) = (claims.hidden_point, claims.hidden_value);
-        eprintln!(
-            "{} selected positions, CPU head reduction {:?}",
-            positions.len(),
-            start.elapsed()
-        );
-        let mut wrong = roots.to_vec();
-        wrong[0][0] ^= 1;
-        assert!(reduction(&wrong).is_err());
-        use akita_config::proof_optimized::fp128::Field;
-        let field = |v| unsafe { Field::from_canonical_u128(v) };
-        let mut x = Vec::new();
-        for (&pos, rms) in positions.iter().zip(claims.norm) {
-            let row = &cert.residual(28).unwrap()[pos as usize * 1024..][..1024];
-            let sum = row
-                .iter()
-                .map(|&v| (i64::from(v) * i64::from(v)) as u64)
-                .sum::<u64>();
-            let den = ((sum + 512) / 1024 + 268).isqrt() as i64;
-            assert_eq!(rms.position, pos);
-            assert_eq!(rms.divisor, den as u64);
-            let mut folded: Vec<_> = row
-                .iter()
-                .map(|&v| {
-                    if v < 0 {
-                        field(0) - field(v.unsigned_abs() as u128)
-                    } else {
-                        field(v as u128)
+    let check =
+        |tokens: &[u32], positions: &[u32], cert: &akita_gpu_prover::Trace, roots: &[[u8; 256]]| {
+            let reduction = |r: &[[u8; 256]]| {
+                akita_gpu_prover::reduce_greedy_head(
+                    &table,
+                    &norm,
+                    &down,
+                    [31; 32],
+                    [19; 32],
+                    tokens,
+                    positions,
+                    &cert.selected,
+                    &cert.scores,
+                    r,
+                    cert.head_proof.as_ref().unwrap(),
+                )
+            };
+            let start = std::time::Instant::now();
+            let claims = reduction(roots).unwrap();
+            let (point, claim) = (claims.hidden_point, claims.hidden_value);
+            eprintln!(
+                "{} selected positions, CPU head reduction {:?}",
+                positions.len(),
+                start.elapsed()
+            );
+            let mut wrong = roots.to_vec();
+            wrong[0][0] ^= 1;
+            assert!(reduction(&wrong).is_err());
+            use akita_config::proof_optimized::fp128::Field;
+            let field = |v| unsafe { Field::from_canonical_u128(v) };
+            let mut x = Vec::new();
+            for (&pos, rms) in positions.iter().zip(claims.norm) {
+                let row = &cert.residual(28).unwrap()[pos as usize * 1024..][..1024];
+                let sum = row
+                    .iter()
+                    .map(|&v| (i64::from(v) * i64::from(v)) as u64)
+                    .sum::<u64>();
+                let den = ((sum + 512) / 1024 + 268).isqrt() as i64;
+                assert_eq!(rms.position, pos);
+                assert_eq!(rms.divisor, den as u64);
+                let mut folded: Vec<_> = row
+                    .iter()
+                    .map(|&v| {
+                        if v < 0 {
+                            field(0) - field(v.unsigned_abs() as u128)
+                        } else {
+                            field(v as u128)
+                        }
+                    })
+                    .collect();
+                for t in rms.point {
+                    let h = folded.len() / 2;
+                    for i in 0..h {
+                        folded[i] = folded[i] + field(t) * (folded[h + i] - folded[i]);
                     }
-                })
-                .collect();
-            for t in rms.point {
-                let h = folded.len() / 2;
-                for i in 0..h {
-                    folded[i] = folded[i] + field(t) * (folded[h + i] - folded[i]);
+                    folded.truncate(h);
                 }
-                folded.truncate(h);
-            }
-            assert_eq!(folded[0], field(rms.residual));
-            let mut numerators = Vec::with_capacity(1024);
-            for (&v, &w) in row.iter().zip(&norm) {
-                let raw = i64::from(v) * i64::from(w);
-                numerators.push(if raw < 0 {
-                    field(0) - field(raw.unsigned_abs() as u128)
-                } else {
-                    field(raw as u128)
-                });
-                let n = (raw.abs() + den / 2) / den;
-                x.push(field(if raw < 0 && n != 0 {
-                    MODULUS - n as u128
-                } else {
-                    n as u128
-                }));
-            }
-            for &t in &point[point.len() - 10..] {
-                let h = numerators.len() / 2;
-                for j in 0..h {
-                    numerators[j] = numerators[j] + field(t) * (numerators[j + h] - numerators[j]);
+                assert_eq!(folded[0], field(rms.residual));
+                let mut numerators = Vec::with_capacity(1024);
+                for (&v, &w) in row.iter().zip(&norm) {
+                    let raw = i64::from(v) * i64::from(w);
+                    numerators.push(if raw < 0 {
+                        field(0) - field(raw.unsigned_abs() as u128)
+                    } else {
+                        field(raw as u128)
+                    });
+                    let n = (raw.abs() + den / 2) / den;
+                    x.push(field(if raw < 0 && n != 0 {
+                        MODULUS - n as u128
+                    } else {
+                        n as u128
+                    }));
                 }
-                numerators.truncate(h);
+                for &t in &point[point.len() - 10..] {
+                    let h = numerators.len() / 2;
+                    for j in 0..h {
+                        numerators[j] =
+                            numerators[j] + field(t) * (numerators[j + h] - numerators[j]);
+                    }
+                    numerators.truncate(h);
+                }
+                assert_eq!(numerators[0], field(rms.numerator));
             }
-            assert_eq!(numerators[0], field(rms.numerator));
-        }
-        x.resize(x.len().next_power_of_two(), field(0));
-        for r in point {
-            let n = x.len() / 2;
-            for i in 0..n {
-                x[i] = x[i] + field(r) * (x[n + i] - x[i]);
+            x.resize(x.len().next_power_of_two(), field(0));
+            for r in point {
+                let n = x.len() / 2;
+                for i in 0..n {
+                    x[i] = x[i] + field(r) * (x[n + i] - x[i]);
+                }
+                x.truncate(n);
             }
-            x.truncate(n);
-        }
-        assert_eq!(x[0], field(claim));
-        claims.margin_points
-    };
+            assert_eq!(x[0], field(claim));
+            claims.margin_points
+        };
     let points = check(
         &ids[..8],
         &[7],
@@ -338,6 +341,7 @@ with open(sys.argv[1],'rb') as f:
         assert!(akita_gpu_prover::reduce_greedy_head(
             &table,
             &norm,
+            &down,
             [31; 32],
             [19; 32],
             &ids[..8],
@@ -349,6 +353,9 @@ with open(sys.argv[1],'rb') as f:
         )
         .is_err());
     };
+    proof.down[0].gate ^= 1;
+    reject(proof);
+    proof.down[0].gate ^= 1;
     proof.norm[0].remainder ^= 1;
     reject(proof);
     proof.norm[0].remainder ^= 1;
@@ -386,10 +393,10 @@ with open(sys.argv[1],'rb') as f:
     let digest = h.wait_with_output().unwrap();
     assert!(digest.status.success());
     // NumPy Q14 reference: project every token in the vocabulary, compute the
-    // integer distances independently, then evaluate all 423 one-hot polynomials.
+    // integer margins and both rounding witnesses, then evaluate all 423 one-hot polynomials.
     assert!(String::from_utf8(digest.stdout)
         .unwrap()
-        .contains("3b320c16a7672f5a8436d2cf2f069667ac30d8a4e5ebaf3e7d9d888b0b2a59a4"));
+        .contains("8db160336840ef4212b53811986b58d5a3e7b2f4ebee3819e4b75de34582eee3"));
     if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
         let text = std::fs::read_to_string(path).unwrap();
         let tokens = text
@@ -403,7 +410,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         assert_eq!(groups.len(), 9);
         eprintln!(
-            "1024-token trace + greedy commitments + head sumcheck wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + head, norm and last down projection wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected
@@ -442,6 +449,7 @@ with open(sys.argv[1],'rb') as f:
         let claims = akita_gpu_prover::reduce_greedy_head(
             &table,
             &norm,
+            &down,
             [31; 32],
             [19; 32],
             &tokens,

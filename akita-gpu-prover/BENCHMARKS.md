@@ -1027,3 +1027,25 @@ The test independently evaluates the normalized input and rejects a changed
 remainder claim and a truncated reduction. This measurement covers the
 linear reduction. Exact rounding constraints and authentication of the
 rounded-output and remainder claims are pending.
+
+## Akita opening of Qwen3 projection remainder digits
+
+One measured sample on the same eight-token layer-0 fixture. Metal
+replays the projections and holds their signed remainders on device.
+The K16 packing and commitment run in one command buffer. The opening
+uses the native 16-variable, 47-column schedule and the CPU verifier
+checks the resulting proof. Setup, model load, and trace are excluded.
+
+| Replay and commit | Open | CPU verify | Proof bytes |
+|---:|---:|---:|---:|
+| 51.96 ms | 363.77 ms | 233.28 ms | 73,325 |
+
+The regression independently recomputes one row per Q, K and V tile
+and checks its four digit evaluations and the unused columns. This
+measures authentication of the digit polynomials. It does not measure
+the proof of correct rounding or a complete model proof.
+
+The 16-variable profile fits 11 tiles per group. A layer with 1,024
+tokens would require 94 groups for QKV remainders alone with this layout.
+The catalog also includes larger domains, such as 25 variables and
+34 columns. Those profiles are outside the current implementation.

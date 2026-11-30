@@ -112,6 +112,84 @@ fn qkv_reduction_matches_the_normalized_activation() {
     assert!(verifier
         .verify_qkv(&statement, &result.proof[..result.proof.len() - 1])
         .is_err());
+    let seed = [57; 32];
+    let root = metal.prepare_akita_root(16, 47, seed).unwrap();
+    let cpu = AkitaVerifier::new(16, 47, seed).unwrap();
+    let start = Instant::now();
+    let remainders = model.qkv_remainders(&trace, 0).unwrap();
+    assert_eq!(remainders.groups(), 1);
+    assert!(remainders.commit(&root, 1).is_err());
+    let commitment = remainders.commit(&root, 0).unwrap();
+    let commit = start.elapsed();
+    let address_point = [3, 5, 7, 11].map(VerifyField);
+    let value_weights = verify_eq(&address_point);
+    let row = 2791;
+    let point: Vec<_> = address_point
+        .into_iter()
+        .map(|f| f.0)
+        .chain((0..12).map(|bit| ((row >> bit) & 1) as u128))
+        .collect();
+    let start = Instant::now();
+    let opening = commitment.prepare_opening(&point).unwrap();
+    let proof = opening.fold_native(session).unwrap();
+    let open = start.elapsed();
+    let start = Instant::now();
+    cpu.verify(
+        AkitaOpening {
+            session,
+            commitment: &commitment.payload(),
+            point: &point,
+            values: &opening.values,
+        },
+        &proof.proof,
+    )
+    .unwrap();
+    let verify_open = start.elapsed();
+
+    let mut expected = Vec::new();
+    for (name, width) in ["q_proj", "k_proj", "v_proj"].into_iter().zip(QKV_WIDTHS) {
+        let mut weights = vec![0; width * QWEN_WIDTH];
+        verifier
+            .file
+            .quantized(
+                &format!("model.layers.0.self_attn.{name}.weight"),
+                &[width, QWEN_WIDTH],
+                |i, value| {
+                    weights[i] = value;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        for tile in 0..(tokens.len() * width / REMAINDER_ROWS) {
+            let i = tile * REMAINDER_ROWS + row;
+            let token = i / width;
+            let channel = i % width;
+            let input = &x[token * QWEN_WIDTH..(token + 1) * QWEN_WIDTH];
+            let sum = input
+                .iter()
+                .map(|&v| (v as i32 as i64).unsigned_abs().pow(2))
+                .sum::<u64>();
+            let den = ((sum + 512) / 1024 + 268).isqrt() as i64;
+            let dot = input
+                .iter()
+                .zip(&norm)
+                .zip(&weights[channel * QWEN_WIDTH..(channel + 1) * QWEN_WIDTH])
+                .map(|((&v, &n), &w)| {
+                    let p = (v as i32 as i64) * (n as i32 as i64);
+                    p.signum() * ((p.abs() + den / 2) / den) * i64::from(w)
+                })
+                .sum::<i64>();
+            let y = dot.signum() * ((dot.abs() + 8192) / 16384);
+            let code = (dot - 16384 * y + 8192) as usize;
+            expected.extend((0..4).map(|digit| value_weights[(code >> (4 * digit)) & 15].0));
+        }
+    }
+    expected.resize(47, 0);
+    assert_eq!(opening.values, expected);
+    eprintln!(
+        "QKV remainder replay and commit {commit:?}, opening {open:?}, verify {verify_open:?}, {} bytes",
+        proof.proof.len()
+    );
     eprintln!(
         "QKV reduction {elapsed:?}, verify {verify:?}, {} bytes",
         result.proof.len()

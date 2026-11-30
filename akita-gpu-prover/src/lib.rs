@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 71],
+    kernels: [Object; 72],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(71);
+            let mut kernels = Vec::with_capacity(72);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -308,6 +308,7 @@ impl Metal {
                 "projection_challenge",
                 "projection_bind",
                 "projection_begin",
+                "pack_qkv_remainders",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -1507,7 +1508,7 @@ impl Metal {
     }
 }
 
-impl AkitaRoot<'_> {
+impl<'metal> AkitaRoot<'metal> {
     fn image(
         &self,
         batch: &Batch<'_>,
@@ -1809,9 +1810,20 @@ impl AkitaRoot<'_> {
             .collect();
         packed.upload(&words);
         let batch = Batch::new(self.metal)?;
+        let (inner, products) = self.record_commit(&batch, &packed)?;
+        batch.finish()?;
+        Ok(self.committed(packed, inner, products))
+    }
+
+    fn record_commit(
+        &self,
+        batch: &Batch<'_>,
+        packed: &Buffer,
+    ) -> Result<(Buffer, [RingProduct; 3])> {
+        let p = &self.profile;
         let inner = self.image(
-            &batch,
-            &packed,
+            batch,
+            packed,
             &self.keys[0],
             p.blocks * p.polynomials,
             1,
@@ -1835,17 +1847,25 @@ impl AkitaRoot<'_> {
             (outer_words / 43).div_ceil(LANES),
             LANES,
         );
-        let outer = self.record_product(&batch, outer, 1, p.slices)?;
-        let products = self.compress(&batch, outer, 2)?;
-        batch.finish()?;
+        let outer = self.record_product(batch, outer, 1, p.slices)?;
+        let products = self.compress(batch, outer, 2)?;
+        Ok((inner, products))
+    }
+
+    fn committed(
+        &self,
+        packed: Buffer,
+        inner: Buffer,
+        products: [RingProduct; 3],
+    ) -> CommittedRoot<'_, 'metal> {
         let payload = payload(&products[2].image);
-        Ok(CommittedRoot {
+        CommittedRoot {
             root: self,
             packed,
             inner,
             payload,
             products,
-        })
+        }
     }
 }
 
@@ -6120,6 +6140,117 @@ fn projection_preamble(statement: &QkvStatement<'_>) -> Result<Vec<u8>> {
     Ok(preamble)
 }
 
+const QKV_WIDTHS: [usize; 3] = [2048, 1024, 1024];
+const REMAINDER_ROWS: usize = 4096;
+const REMAINDER_TILES: usize = 47 / 4;
+
+/// Signed Q14 projection remainders resident on Metal for one Qwen3 layer.
+pub struct QkvRemainders<'metal> {
+    metal: &'metal Metal,
+    columns: [Buffer; 3],
+}
+
+impl QkvRemainders<'_> {
+    pub fn groups(&self) -> usize {
+        self.columns
+            .iter()
+            .map(|x| x.words.div_ceil(REMAINDER_ROWS))
+            .sum::<usize>()
+            .div_ceil(REMAINDER_TILES)
+    }
+
+    /// Four consecutive K16 columns encode each 4,096-element tile, least
+    /// significant nibble first, of remainder + 8,192. The projection order is
+    /// Q, K, V, each in row-major order. Inactive rows and columns encode zero
+    /// vectors. Akita authenticates the resulting digit polynomials.
+    pub fn commit<'key, 'device>(
+        &self,
+        root: &'key AkitaRoot<'device>,
+        group: usize,
+    ) -> Result<CommittedRoot<'key, 'device>> {
+        if !std::ptr::eq(root.metal, self.metal)
+            || root.profile.values != REMAINDER_ROWS * 16
+            || root.profile.polynomials != 47
+            || group >= self.groups()
+        {
+            return Err(error("invalid QKV remainder group or Akita setup"));
+        }
+        let _pool = Pool::enter();
+        let words = REMAINDER_ROWS * 47 / 4;
+        let packed = Buffer::new(&self.metal.device, words)?;
+        let batch = Batch::new(self.metal)?;
+        batch.dispatch(
+            71,
+            &[
+                &self.columns[0],
+                &self.columns[1],
+                &self.columns[2],
+                &packed,
+            ],
+            [
+                self.columns[0].words as u32,
+                self.columns[1].words as u32,
+                group as u32,
+            ],
+            words.div_ceil(LANES),
+            LANES,
+        );
+        let (inner, products) = root.record_commit(&batch, &packed)?;
+        batch.finish()?;
+        Ok(root.committed(packed, inner, products))
+    }
+}
+
+impl<'metal> Qwen3<'metal> {
+    pub fn qkv_remainders(&self, trace: &QwenTrace, layer: usize) -> Result<QkvRemainders<'metal>> {
+        let _pool = Pool::enter();
+        let weights = self
+            .layers
+            .get(layer)
+            .ok_or_else(|| error("invalid Qwen3 layer"))?;
+        let residual = &trace.residuals[layer];
+        let rows = residual.words / QWEN_WIDTH;
+        let device = &self.metal.device;
+        let mut status = Buffer::new(device, 1)?;
+        status.upload(&[0]);
+        let hidden = Buffer::new(device, residual.words)?;
+        let columns = [
+            Buffer::new(device, rows * QKV_WIDTHS[0])?,
+            Buffer::new(device, rows * QKV_WIDTHS[1])?,
+            Buffer::new(device, rows * QKV_WIDTHS[2])?,
+        ];
+        let batch = Batch::new(self.metal)?;
+        batch.dispatch(
+            57,
+            &[residual, &weights.attention_norm, &hidden, &status],
+            [1024],
+            rows,
+            LANES,
+        );
+        for ((weights, &width), column) in [&weights.q, &weights.k, &weights.v]
+            .into_iter()
+            .zip(&QKV_WIDTHS)
+            .zip(&columns)
+        {
+            batch.dispatch(
+                56,
+                &[&hidden, weights, column, &status, column],
+                [rows as u32, 1024, width as u32, 2],
+                rows.div_ceil(8) * width / 16,
+                LANES,
+            );
+        }
+        batch.finish()?;
+        if status.read()[0] != 0 {
+            return Err(error("QKV activation exceeds fixed-point bounds"));
+        }
+        Ok(QkvRemainders {
+            metal: self.metal,
+            columns,
+        })
+    }
+}
+
 impl Qwen3<'_> {
     /// Reduce one layer's Q, K and V product claims to a single evaluation
     /// of their shared normalized activation. Residue openings are handled
@@ -6153,11 +6284,11 @@ impl Qwen3<'_> {
         let mut status = Buffer::new(device, 1)?;
         status.upload(&[0]);
         let hidden = Buffer::new(device, row_count * QWEN_WIDTH)?;
-        let projected: Vec<_> = [2048, 1024, 1024]
+        let projected: Vec<_> = QKV_WIDTHS
             .into_iter()
             .map(|w| Buffer::new(device, row_count * w))
             .collect::<Result<_>>()?;
-        let residue: Vec<_> = [2048, 1024, 1024]
+        let residue: Vec<_> = QKV_WIDTHS
             .into_iter()
             .map(|w| Buffer::new(device, row_count * w))
             .collect::<Result<_>>()?;
@@ -6212,7 +6343,7 @@ impl Qwen3<'_> {
             LANES,
         );
         for (index, weights) in [&weights.q, &weights.k, &weights.v].into_iter().enumerate() {
-            let width = if index == 0 { 2048 } else { 1024 };
+            let width = QKV_WIDTHS[index] as u32;
             batch.dispatch(
                 56,
                 &[

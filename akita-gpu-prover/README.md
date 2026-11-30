@@ -69,6 +69,9 @@ The trace test compares every layer boundary with an independent Q14
 reference. `Qwen3::reduce_qkv` batches the three pre-attention projections
 in one ten-round Metal Sumcheck. `QwenVerifier::verify_qkv` recomputes the
 public weight evaluations from the checkpoint and returns the single
-normalized-input evaluation carried by that reduction. The rounded
-output and remainder claims still require authentication and exact
-rounding constraints. See [BENCHMARKS.md](BENCHMARKS.md) for measurements.
+normalized-input evaluation carried by that reduction.
+`Qwen3::qkv_remainders` replays the signed remainders on Metal. The
+remainder buffer can then feed a K16 packing dispatch and the native
+Akita commitment in the same command buffer. The independent verifier
+checks the digit-polynomial openings. The link between these openings
+and the projection claims, including exact rounding, remains open. See [BENCHMARKS.md](BENCHMARKS.md) for measurements.

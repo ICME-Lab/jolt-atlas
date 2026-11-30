@@ -2598,7 +2598,8 @@ kernel void qwen_project(device const int *input [[buffer(0)]],
   if (row_start + r < p.rows) {
     uint i = (row_start + r) * p.output + col_start + c;
     int rounded = qwen_checked(qwen_round(accumulator, 16384), status);
-    out[i] = rounded;
+    if (p.residues != 2)
+      out[i] = rounded;
     if (p.residues)
       remainder[i] = int(accumulator - long(rounded) * 16384);
   }
@@ -2948,4 +2949,45 @@ kernel void projection_begin(device const ulong *preamble [[buffer(0)]],
     return;
   }
   save_range_duplex(s, duplex);
+}
+
+// The K16 index is the fastest axis. Each word contains four addresses
+// from the same digit column, preserving the PCS polynomial order.
+kernel void pack_qkv_remainders(device const int *q [[buffer(0)]],
+                                device const int *k [[buffer(1)]],
+                                device const int *v [[buffer(2)]],
+                                device uint *packed [[buffer(3)]],
+                                constant packed_uint3 &p [[buffer(4)]],
+                                uint word [[thread_position_in_grid]]) {
+  constexpr uint rows = 4096;
+  uint column = word / (rows / 4);
+  if (column >= 47)
+    return;
+  uint item = (word % (rows / 4)) * 4;
+  uint tile = p.z * 11 + column / 4;
+  uint q_tiles = (p.x + rows - 1) / rows, kv_tiles = (p.y + rows - 1) / rows;
+  uint limit = 0;
+  device const int *source = q;
+  if (column < 44) {
+    if (tile < q_tiles) {
+      limit = p.x;
+    } else if (tile < q_tiles + kv_tiles) {
+      tile -= q_tiles;
+      source = k;
+      limit = p.y;
+    } else if (tile < q_tiles + 2 * kv_tiles) {
+      tile -= q_tiles + kv_tiles;
+      source = v;
+      limit = p.y;
+    }
+  }
+  item += tile * rows;
+  uint result = 0;
+  for (uint j = 0; j < 4; ++j) {
+    uint address = item + j < limit
+        ? ((uint(source[item + j] + 8192) >> (4 * (column % 4))) & 15)
+        : 16;
+    result |= address << (8 * j);
+  }
+  packed[word] = result;
 }

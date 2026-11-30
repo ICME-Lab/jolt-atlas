@@ -2658,17 +2658,16 @@ kernel void qwen_rope(device int *values [[buffer(0)]],
                       device const int *rope [[buffer(1)]],
                       device atomic_uint *status [[buffer(2)]],
                       device int *snapshot [[buffer(3)]],
-                      constant packed_uint3 &dims [[buffer(4)]],
+                      constant uint4 &dims [[buffer(4)]],
                       uint i [[thread_position_in_grid]]) {
   if (i >= dims.x * dims.y * 64)
     return;
-  uint head = i / 64, c = i % 64, pos = head / dims.y;
+  uint head = i / 64, c = i % 64, pos = dims.w + head / dims.y;
   uint off = head * 128 + c;
   long x = values[off], y = values[off + 64], ca = rope[128 * pos + 2 * c], sa = rope[128 * pos + 2 * c + 1];
-  if (dims.z == 1 || (dims.z == 2 && pos + 1 == dims.x)) {
-    uint offset = dims.z == 2 ? off - pos * dims.y * 128 : off;
-    snapshot[offset] = int(x);
-    snapshot[offset + 64] = int(y);
+  if (dims.z) {
+    snapshot[off] = int(x);
+    snapshot[off + 64] = int(y);
   }
   values[off] = qwen_checked(qwen_round(x * ca - y * sa, 16384), status);
   values[off + 64] = qwen_checked(qwen_round(y * ca + x * sa, 16384), status);
@@ -2678,37 +2677,43 @@ kernel void qwen_scores(device const int *q [[buffer(0)]],
                         device const int *k [[buffer(1)]],
                         device int *score [[buffer(2)]],
                         device atomic_uint *status [[buffer(3)]],
-                        constant uint &n [[buffer(4)]],
+                        constant uint2 &shape [[buffer(4)]],
                         uint group [[threadgroup_position_in_grid]],
                         uint lane [[thread_index_in_simdgroup]],
                         uint simd [[simdgroup_index_in_threadgroup]]) {
   uint id = 4 * group + simd;
-  if (id >= 16 * n * n)
+  uint n = shape.x, queries = shape.y ? 1 : n;
+  if (id >= 16 * n * queries)
     return;
-  uint key = id % n, row = id / (16 * n), head = (id / n) % 16;
+  uint key = id % n, query = id / (16 * n), head = (id / n) % 16;
+  uint row = shape.y ? n - 1 : query;
   if (key > row)
     return;
-  uint qo = (16 * row + head) * 128, ko = (8 * key + head / 2) * 128;
+  uint qo = (16 * query + head) * 128, ko = (8 * key + head / 2) * 128;
   long sum = 0;
   for (uint j = lane; j < 128; j += 32)
     sum += long(q[qo + j]) * k[ko + j];
   for (uint step = 16; step > 0; step /= 2)
     sum += long(shuffle_word(ulong(sum), step));
-  if (!lane)
-    score[(8 * row + head) * (row + 1) + key] = qwen_checked(qwen_round(qwen_round(sum, 16384) * 1448, 16384), status);
+  if (!lane) {
+    uint start = shape.y ? head * n : (8 * row + head) * (row + 1);
+    score[start + key] = qwen_checked(qwen_round(qwen_round(sum, 16384) * 1448, 16384), status);
+  }
 }
 
 kernel void qwen_attention(device const int *scores [[buffer(0)]],
                            device const int *values [[buffer(1)]],
                            device const uint *table [[buffer(2)]],
                            device int *out [[buffer(3)]],
+                           constant uint2 &shape [[buffer(4)]],
                            device atomic_uint *status [[buffer(5)]],
                            uint group [[threadgroup_position_in_grid]],
                            uint lane [[thread_index_in_threadgroup]]) {
-  uint row = group / 16, head = group % 16;
+  uint row = shape.y ? shape.x - 1 : group / 16, head = group % 16;
+  uint start = shape.y ? head * shape.x : (8 * row + head) * (row + 1);
   int peak = INT_MIN;
   for (uint key = lane; key <= row; key += 128)
-    peak = max(peak, scores[(8 * row + head) * (row + 1) + key]);
+    peak = max(peak, scores[start + key]);
   threadgroup int peaks[4];
   int p = simd_max(peak);
   if (lane % 32 == 0)
@@ -2718,7 +2723,7 @@ kernel void qwen_attention(device const int *scores [[buffer(0)]],
   threadgroup uint weights[2048];
   ulong sum = 0;
   for (uint key = lane; key <= row; key += 128) {
-    uint gap = uint(peak - scores[(8 * row + head) * (row + 1) + key]);
+    uint gap = uint(peak - scores[start + key]);
     uint index = (gap + 32) / 64;
     uint weight = index < 4096 ? table[index] : 0;
     weights[key] = weight;
@@ -3413,7 +3418,7 @@ kernel void attention_scales(device const int *scores [[buffer(0)]],
                               device F *claims [[buffer(6)]],
                               uint head [[threadgroup_position_in_grid]],
                               uint lane [[thread_index_in_threadgroup]]) {
-  uint row = p.x, keys = p.y, start = (8 * row + head) * (row + 1);
+  uint row = p.x, keys = p.y, start = head * (row + 1);
   int peak = INT_MIN;
   for (uint key = lane; key <= row; key += 128)
     peak = max(peak, scores[start + key]);
@@ -3475,7 +3480,7 @@ kernel void attention_initial(device const int *attention [[buffer(0)]],
                                uint lane [[thread_index_in_threadgroup]]) {
   F a = F(0), b = F(0);
   for (uint head = 0; head < 16; ++head) {
-    int y = attention[(16 * p.x + head) * 128 + lane];
+    int y = attention[head * 128 + lane];
     a = add(a, scale_small(mul(factor[128 + head], factor[lane]), y));
   }
   for (uint j = lane; j < p.y; j += 128)
@@ -3494,12 +3499,12 @@ kernel void attention_endpoint(device const int *scores [[buffer(0)]],
                                 device F *out [[buffer(2)]],
                                 constant uint2 &p [[buffer(4)]],
                                 uint lane [[thread_index_in_threadgroup]]) {
-  uint keys = p.y / 16, row = p.x - 1;
+  uint keys = p.y / 16;
   F sum = F(0);
   for (uint j = lane; j < p.y; j += 128) {
     uint head = j / keys, key = j % keys;
     if (key < p.x)
-      sum = add(sum, scale_small(eq_axis(point, j, p.y), scores[(8 * row + head) * p.x + key]));
+      sum = add(sum, scale_small(eq_axis(point, j, p.y), scores[head * p.x + key]));
   }
   threadgroup F cache[4];
   sum = reduce(sum, cache, lane);
@@ -3518,7 +3523,7 @@ kernel void score_operands(device const int *q [[buffer(0)]],
   F key = F(0);
   for (uint i = 0; i <= p.x; ++i)
     key = add(key, scale_small(keys[i], k[(8 * i + head / 2) * 128 + channel]));
-  terms[3 * j] = integer(q[(16 * p.x + head) * 128 + channel]);
+  terms[3 * j] = integer(q[head * 128 + channel]);
   terms[3 * j + 1] = key;
   terms[3 * j + 2] = scale_small(eq_axis(point + p.y, head, 16), 1448);
 }

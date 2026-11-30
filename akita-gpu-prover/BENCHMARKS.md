@@ -1256,3 +1256,26 @@ before replaying the next layer.
 
 The table measures compute and buffer preparation, excluding the reverse
 Sumchecks, witness constraints, PCS openings and verification.
+
+## Selected-row replay
+
+Same Qwen3 checkpoint, token prefixes, and three-sample median procedure
+as the shared replay above. The reverse reductions request one query
+row. Replay computes K and V across its full causal prefix. It computes
+Q, scores, attention and MLP intermediates only for the requested row.
+The post-MLP residual is taken from the existing forward checkpoint.
+
+| Tokens | Full forward trace | Full-prefix replay, 28 layers | Selected-row replay, 28 layers |
+|---:|---:|---:|---:|
+| 8 | 25.94 ms | 33.28 ms | 25.30 ms |
+| 32 | 72.55 ms | 82.56 ms | 33.91 ms |
+| 128 | 299.13 ms | 315.82 ms | 69.10 ms |
+| 512 | 1.626 s | 1.686 s | 206.55 ms |
+| 1,024 | 4.547 s | 4.728 s | 374.71 ms |
+
+At 1,024 tokens the score buffer for one replay shrinks from
+32.03 MiB to 64 KiB. This is buffer capacity. The benchmark
+excludes reverse Sumchecks, witness proofs, PCS and verification.
+The regression test compares the selected query, scores, attention
+output, intermediate residual and gated MLP against the full replay,
+and verifies the connected reductions on the eight-token fixture.

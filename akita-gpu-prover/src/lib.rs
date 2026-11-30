@@ -1363,10 +1363,23 @@ impl<'a> Batch<'a> {
         groups: usize,
         lanes: usize,
     ) {
+        self.dispatch_at(k, inputs, params, groups, lanes, &[]);
+    }
+
+    fn dispatch_at<const N: usize>(
+        &self,
+        k: usize,
+        inputs: &[&Buffer],
+        params: [u32; N],
+        groups: usize,
+        lanes: usize,
+        word_offsets: &[usize],
+    ) {
         unsafe {
             for (i, b) in inputs.iter().enumerate() {
                 let binding = i + usize::from(i >= 4);
-                send!(self.encoder,"setBuffer:offset:atIndex:",(),b.object.id()=>Id,0usize=>usize,binding=>usize);
+                let offset = 4 * word_offsets.get(i).copied().unwrap_or(0);
+                send!(self.encoder,"setBuffer:offset:atIndex:",(),b.object.id()=>Id,offset=>usize,binding=>usize);
             }
             send!(self.encoder,"setBytes:length:atIndex:",(),params.as_ptr()=>*const u32,4 * N=>usize,4usize=>usize);
             send!(self.encoder,"setComputePipelineState:",(),self.metal.kernels[k].id()=>Id);
@@ -5979,7 +5992,7 @@ impl<'a> Qwen3<'a> {
         let residuals: Vec<_> = (0..=QWEN_LAYERS)
             .map(|_| alloc(n * QWEN_WIDTH))
             .collect::<Result<_>>()?;
-        let work = LayerBuffers::new(self.metal, n)?;
+        let work = LayerBuffers::new(self.metal, n, false)?;
         let batch = Batch::new(self.metal)?;
         batch.dispatch(
             55,
@@ -6055,7 +6068,7 @@ struct ProjectionBuffers {
 }
 
 impl ProjectionBuffers {
-    fn new(metal: &Metal, rows: usize) -> Result<Self> {
+    fn new(metal: &Metal, rows: usize, queries: usize) -> Result<Self> {
         let alloc = |words| Buffer::new(&metal.device, words);
         let rope = qwen_table(
             metal,
@@ -6067,28 +6080,10 @@ impl ProjectionBuffers {
             rows,
             rope,
             hidden: alloc(rows * 1024)?,
-            q: alloc(rows * 2048)?,
+            q: alloc(queries * 2048)?,
             k: alloc(rows * 1024)?,
             status,
         })
-    }
-
-    fn project(
-        &self,
-        batch: &Batch<'_>,
-        input: &Buffer,
-        weight: &Buffer,
-        out: &Buffer,
-        width: usize,
-        outputs: usize,
-    ) {
-        batch.dispatch(
-            56,
-            &[input, weight, out, &self.status, out],
-            [self.rows as u32, width as u32, outputs as u32, 0],
-            self.rows.div_ceil(8) * outputs.div_ceil(16),
-            LANES,
-        );
     }
 
     fn normalize(
@@ -6108,28 +6103,28 @@ impl ProjectionBuffers {
             LANES,
         );
     }
+}
 
-    fn record_qk(&self, batch: &Batch<'_>, layer: &QwenLayer, before: &Buffer) {
-        self.normalize(
-            batch,
-            before,
-            &layer.attention_norm,
-            &self.hidden,
-            1024,
-            self.rows,
-        );
-        for (weight, norm, dst, heads) in [
-            (&layer.q, &layer.q_norm, &self.q, 16),
-            (&layer.k, &layer.k_norm, &self.k, 8),
-        ] {
-            self.project(batch, &self.hidden, weight, dst, 1024, 128 * heads);
-            self.normalize(batch, dst, norm, dst, 128, self.rows * heads);
-        }
-    }
+fn record_projection(
+    batch: &Batch<'_>,
+    buffers: [&Buffer; 4],
+    shape: [usize; 3],
+    input_offset: usize,
+) {
+    let [input, weight, output, status] = buffers;
+    batch.dispatch_at(
+        56,
+        &[input, weight, output, status, output],
+        [shape[0] as u32, shape[1] as u32, shape[2] as u32, 0],
+        shape[0].div_ceil(8) * shape[2].div_ceil(16),
+        LANES,
+        &[input_offset],
+    );
 }
 
 struct LayerBuffers {
     projection: ProjectionBuffers,
+    queries: usize,
     v: Buffer,
     scores: Buffer,
     attention: Buffer,
@@ -6139,109 +6134,24 @@ struct LayerBuffers {
 }
 
 impl LayerBuffers {
-    fn new(metal: &Metal, rows: usize) -> Result<Self> {
+    fn new(metal: &Metal, rows: usize, selected_row: bool) -> Result<Self> {
         let alloc = |words| Buffer::new(&metal.device, words);
+        let queries = if selected_row { 1 } else { rows };
+        let cells = if selected_row {
+            rows
+        } else {
+            rows * (rows + 1) / 2
+        };
         Ok(Self {
-            projection: ProjectionBuffers::new(metal, rows)?,
+            projection: ProjectionBuffers::new(metal, rows, queries)?,
+            queries,
             v: alloc(rows * 1024)?,
-            scores: alloc(rows * (rows + 1) / 2 * 16)?,
-            attention: alloc(rows * 2048)?,
-            gate: alloc(rows * QWEN_MLP)?,
-            up: alloc(rows * QWEN_MLP)?,
-            product: alloc(rows * 1024)?,
+            scores: alloc(cells * 16)?,
+            attention: alloc(queries * 2048)?,
+            gate: alloc(queries * QWEN_MLP)?,
+            up: alloc(queries * QWEN_MLP)?,
+            product: alloc(queries * 1024)?,
         })
-    }
-
-    fn record_attention(
-        &self,
-        batch: &Batch<'_>,
-        model: &Qwen3<'_>,
-        layer: &QwenLayer,
-        before: &Buffer,
-        keep: Option<&ReplayColumns>,
-    ) {
-        let n = self.projection.rows;
-        self.projection.record_qk(batch, layer, before);
-        self.projection.project(
-            batch,
-            &self.projection.hidden,
-            &layer.v,
-            &self.v,
-            1024,
-            1024,
-        );
-        for (i, (projection, heads)) in [(&self.projection.q, 16), (&self.projection.k, 8)]
-            .into_iter()
-            .enumerate()
-        {
-            let snapshot = keep.map_or(projection, |columns| &columns.rotary[i]);
-            let mode = keep.map_or(0, |_| if i == 0 { 2 } else { 1 });
-            batch.dispatch(
-                58,
-                &[
-                    projection,
-                    &self.projection.rope,
-                    &self.projection.status,
-                    snapshot,
-                ],
-                [n as u32, heads, mode],
-                (n * heads as usize * 64).div_ceil(LANES),
-                LANES,
-            );
-        }
-        batch.dispatch(
-            59,
-            &[
-                &self.projection.q,
-                &self.projection.k,
-                &self.scores,
-                &self.projection.status,
-            ],
-            [n as u32],
-            (16 * n * n).div_ceil(4),
-            LANES,
-        );
-        batch.dispatch(
-            60,
-            &[
-                &self.scores,
-                &self.v,
-                &model.exp,
-                &self.attention,
-                &self.projection.status,
-            ],
-            [n as u32],
-            n * 16,
-            LANES,
-        );
-    }
-
-    fn record_mid(
-        &self,
-        batch: &Batch<'_>,
-        model: &Qwen3<'_>,
-        layer: &QwenLayer,
-        before: &Buffer,
-        mid: &Buffer,
-        keep: Option<&ReplayColumns>,
-    ) {
-        let n = self.projection.rows;
-        self.record_attention(batch, model, layer, before, keep);
-        self.projection.project(
-            batch,
-            &self.attention,
-            &layer.attention_out,
-            &self.product,
-            2048,
-            1024,
-        );
-        batch.dispatch(
-            61,
-            &[before, &self.product, mid, &self.projection.status],
-            [(n * 1024) as u32],
-            (n * 1024).div_ceil(LANES),
-            LANES,
-        );
     }
 
     fn record(
@@ -6253,62 +6163,99 @@ impl LayerBuffers {
         keep: Option<&ReplayColumns>,
     ) {
         let [before, mid, after] = boundary;
-        let n = self.projection.rows;
-        self.record_mid(batch, model, layer, before, mid, keep);
-        self.projection.normalize(
-            batch,
-            mid,
-            &layer.mlp_norm,
-            &self.projection.hidden,
-            1024,
-            n,
+        let p = &self.projection;
+        let rows = p.rows;
+        let queries = self.queries;
+        let query_start = rows - queries;
+        let selected = u32::from(keep.is_some());
+        let project = |input, weight, output, shape, offset| {
+            record_projection(batch, [input, weight, output, &p.status], shape, offset);
+        };
+        p.normalize(batch, before, &layer.attention_norm, &p.hidden, 1024, rows);
+        project(&p.hidden, &layer.v, &self.v, [rows, 1024, 1024], 0);
+        for (i, (dst, weight, norm, n, start, heads)) in [
+            (&p.q, &layer.q, &layer.q_norm, queries, query_start, 16usize),
+            (&p.k, &layer.k, &layer.k_norm, rows, 0, 8),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            project(&p.hidden, weight, dst, [n, 1024, heads * 128], start * 1024);
+            p.normalize(batch, dst, norm, dst, 128, n * heads);
+            let snapshot = keep.map_or(dst, |columns| &columns.rotary[i]);
+            batch.dispatch(
+                58,
+                &[dst, &p.rope, &p.status, snapshot],
+                [n as u32, heads as u32, selected, start as u32],
+                (n * heads * 64).div_ceil(LANES),
+                LANES,
+            );
+        }
+        batch.dispatch(
+            59,
+            &[&p.q, &p.k, &self.scores, &p.status],
+            [rows as u32, selected],
+            (16 * queries * rows).div_ceil(4),
+            LANES,
         );
-        self.projection.project(
-            batch,
-            &self.projection.hidden,
-            &layer.gate,
-            &self.gate,
-            1024,
-            3072,
+        batch.dispatch(
+            60,
+            &[
+                &self.scores,
+                &self.v,
+                &model.exp,
+                &self.attention,
+                &p.status,
+            ],
+            [rows as u32, selected],
+            queries * 16,
+            LANES,
         );
-        self.projection.project(
-            batch,
-            &self.projection.hidden,
-            &layer.up,
-            &self.up,
-            1024,
-            3072,
+        project(
+            &self.attention,
+            &layer.attention_out,
+            &self.product,
+            [queries, 2048, 1024],
+            0,
         );
+        let hidden_words = queries * 1024;
+        batch.dispatch_at(
+            61,
+            &[before, &self.product, mid, &p.status],
+            [hidden_words as u32],
+            hidden_words.div_ceil(LANES),
+            LANES,
+            &[query_start * 1024],
+        );
+        p.normalize(batch, mid, &layer.mlp_norm, &p.hidden, 1024, queries);
+        project(&p.hidden, &layer.gate, &self.gate, [queries, 1024, 3072], 0);
+        project(&p.hidden, &layer.up, &self.up, [queries, 1024, 3072], 0);
         let [raw, mapped] = keep.map_or([&self.gate, &self.gate], |cells| {
             [&cells.mlp[0], &cells.mlp[1]]
         });
         batch.dispatch(
             62,
-            &[
+            &[&self.gate, &self.up, &model.silu, &p.status, raw, mapped],
+            [(queries * QWEN_MLP) as u32, 0, selected],
+            (queries * QWEN_MLP).div_ceil(LANES),
+            LANES,
+        );
+        if keep.is_none() {
+            project(
                 &self.gate,
-                &self.up,
-                &model.silu,
-                &self.projection.status,
-                raw,
-                mapped,
-            ],
-            [
-                (n * 3072) as u32,
-                ((n - 1) * 3072) as u32,
-                u32::from(keep.is_some()),
-            ],
-            (n * 3072).div_ceil(LANES),
-            LANES,
-        );
-        self.projection
-            .project(batch, &self.gate, &layer.down, &self.product, 3072, 1024);
-        batch.dispatch(
-            61,
-            &[mid, &self.product, after, &self.projection.status],
-            [(n * 1024) as u32],
-            (n * 1024).div_ceil(LANES),
-            LANES,
-        );
+                &layer.down,
+                &self.product,
+                [queries, 3072, 1024],
+                0,
+            );
+            batch.dispatch(
+                61,
+                &[mid, &self.product, after, &p.status],
+                [hidden_words as u32],
+                hidden_words.div_ceil(LANES),
+                LANES,
+            );
+        }
     }
 }
 
@@ -6324,7 +6271,7 @@ pub struct LayerReplay<'trace> {
     position: u32,
     before: &'trace Buffer,
     mid: Buffer,
-    after: Buffer,
+    after: &'trace Buffer,
     work: LayerBuffers,
     columns: ReplayColumns,
 }
@@ -6361,9 +6308,9 @@ impl Qwen3<'_> {
             layer,
             position,
             before,
-            mid: alloc(rows * QWEN_WIDTH)?,
-            after: alloc(rows * QWEN_WIDTH)?,
-            work: LayerBuffers::new(self.metal, rows)?,
+            mid: alloc(QWEN_WIDTH)?,
+            after: &trace.residuals[layer + 1],
+            work: LayerBuffers::new(self.metal, rows, true)?,
             columns: ReplayColumns {
                 mlp: [alloc(QWEN_MLP)?, alloc(QWEN_MLP)?],
                 rotary: [alloc(2048)?, alloc(rows * 1024)?],
@@ -6374,7 +6321,7 @@ impl Qwen3<'_> {
             &batch,
             self,
             weights,
-            [before, &replay.mid, &replay.after],
+            [before, &replay.mid, replay.after],
             Some(&replay.columns),
         );
         batch.finish()?;
@@ -7575,7 +7522,7 @@ impl Qwen3<'_> {
         if s.layer.is_some() || s.position as usize >= last.words / QWEN_WIDTH {
             return Err(error("invalid Qwen3 final normalization position"));
         }
-        self.reduce_norm_row(s, [last, &trace.head, &self.norm])
+        self.reduce_norm_row(s, [last, &trace.head, &self.norm], s.position)
     }
 
     pub fn reduce_norm(
@@ -7594,10 +7541,16 @@ impl Qwen3<'_> {
                 &replay.work.projection.hidden,
                 &self.layers[layer].mlp_norm,
             ],
+            0,
         )
     }
 
-    fn reduce_norm_row(&self, s: &NormStatement<'_>, row: [&Buffer; 3]) -> Result<NormReduction> {
+    fn reduce_norm_row(
+        &self,
+        s: &NormStatement<'_>,
+        row: [&Buffer; 3],
+        row_offset: u32,
+    ) -> Result<NormReduction> {
         let _pool = Pool::enter();
         let preamble = norm_preamble(s)?;
         let [residual, normalized, weights] = row;
@@ -7651,7 +7604,7 @@ impl Qwen3<'_> {
             &[
                 residual, normalized, weights, &anchor, &inputs, &matrices, &claims,
             ],
-            [s.position],
+            [row_offset],
             1,
             LANES,
         );
@@ -7819,15 +7772,23 @@ impl Qwen3<'_> {
         let records = alloc(8 * domain.ilog2() as usize)?;
         let status = &work.projection.status;
         let batch = Batch::new(self.metal)?;
-        let [parent, output, projection, weights] = match s.branch {
-            ResidualBranch::Mlp => [&replay.mid, &replay.after, &work.gate, &layer.down],
-            ResidualBranch::Attention => [
-                replay.before,
-                &replay.mid,
-                &work.attention,
-                &layer.attention_out,
-            ],
+        let start = s.position as usize * QWEN_WIDTH;
+        let (operands, offsets) = match s.branch {
+            ResidualBranch::Mlp => (
+                [&replay.mid, replay.after, &work.gate, &layer.down],
+                [0, start],
+            ),
+            ResidualBranch::Attention => (
+                [
+                    replay.before,
+                    &replay.mid,
+                    &work.attention,
+                    &layer.attention_out,
+                ],
+                [start, 0],
+            ),
         };
+        let [parent, output, projection, weights] = operands;
         batch.dispatch(
             64,
             &[weights, &anchor, &matrix],
@@ -7835,14 +7796,15 @@ impl Qwen3<'_> {
             width.div_ceil(LANES),
             LANES,
         );
-        batch.dispatch(
+        batch.dispatch_at(
             76,
             &[
                 parent, output, projection, &anchor, &inputs, &matrix, &claims,
             ],
-            [s.position, width as u32, domain as u32],
+            [0, width as u32, domain as u32],
             1,
             LANES,
+            &offsets,
         );
         batch.dispatch(
             70,
@@ -7980,7 +7942,7 @@ impl Qwen3<'_> {
         batch.dispatch(
             77,
             &[&work.gate, &work.up, mapped, &anchor, &product, &initial],
-            [s.position],
+            [0],
             1,
             LANES,
         );
@@ -8031,7 +7993,7 @@ impl Qwen3<'_> {
                 &input,
                 &transition,
             ],
-            [s.position],
+            [0],
             1,
             LANES,
         );

@@ -385,7 +385,7 @@ fn head_reduction_matches_normalized_row() {
             let [raw, mapped] = &replay.columns.mlp;
             let evaluate = |buffer: &Buffer, width: usize, claim: &ActivationClaim| {
                 let words = buffer.read();
-                let row = &words[7 * width..8 * width];
+                let row = &words[..width];
                 let point: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
                 let actual = row
                     .iter()
@@ -453,7 +453,7 @@ fn head_reduction_matches_normalized_row() {
             let mut exp = VerifyField(0);
             let mut score = VerifyField(0);
             for (head, &denominator) in attention.denominators.iter().enumerate() {
-                let row = &scores[(8 * 7 + head) * 8..(8 * 7 + head + 1) * 8];
+                let row = &scores[head * 8..(head + 1) * 8];
                 let peak = row.iter().map(|&x| x as i32).max().unwrap();
                 let mut sum = 0;
                 for (key, &x) in row.iter().enumerate() {
@@ -468,7 +468,28 @@ fn head_reduction_matches_normalized_row() {
             }
             assert_eq!(exp.0, attention_claims.exponential.value);
             assert_eq!(score.0, attention_claims.scores);
-            let earlier = scratch.attention.read();
+            let full = LayerBuffers::new(&metal, tokens.len(), false).unwrap();
+            let full_mid = Buffer::new(&metal.device, tokens.len() * QWEN_WIDTH).unwrap();
+            let full_after = Buffer::new(&metal.device, full_mid.words).unwrap();
+            let batch = Batch::new(&metal).unwrap();
+            full.record(
+                &batch,
+                &model,
+                &model.layers[index],
+                [&trace.residuals[index], &full_mid, &full_after],
+                None,
+            );
+            batch.finish().unwrap();
+            for (compact, rows, width) in [
+                (&replay.mid, &full_mid, 1024),
+                (&scratch.attention, &full.attention, 2048),
+                (&scratch.gate, &full.gate, 3072),
+                (&scratch.projection.q, &full.projection.q, 2048),
+            ] {
+                assert_eq!(compact.read(), rows.read()[7 * width..8 * width]);
+            }
+            assert_eq!(scores, full.scores.read()[(8 * 7) * 8..]);
+            let earlier = full.attention.read();
             let earlier_row = &earlier[6 * 2048..7 * 2048];
             let earlier_eq = verify_eq(
                 &after_attention

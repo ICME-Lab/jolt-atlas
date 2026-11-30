@@ -480,7 +480,8 @@ impl Gpu {
                 let extra = round - c.meta.base_round as usize;
                 let compact = matches!(c.meta.kind, 1 | 2 | 4 | 31 | 32 | 34 | 35);
                 let periodic = matches!(c.meta.kind, 21..=23);
-                let deferred_row = c.meta.kind == 19 && round < (c.meta.period.ilog2() as usize);
+                let deferred_row = (c.meta.kind == 19 && round < c.meta.period.ilog2() as usize)
+                    || (matches!(c.meta.kind, 37 | 38) && round < c.meta.reserved.ilog2() as usize);
                 let fixed = matches!(c.meta.kind, 3 | 8 | 9 | 15 | 24 | 27 | 33)
                     || (periodic && c.meta.period == 1);
                 (!fixed && !deferred_row && extra != 0 && (!compact || extra >= 4)).then(|| {
@@ -598,7 +599,7 @@ impl Gpu {
                 .len()
                 .checked_sub(c.meta.base_round as usize)
                 .ok_or(Error::Shape("fold goes backwards"))?;
-            if (!(matches!(c.meta.kind, 3 | 8 | 9 | 15 | 19 | 24 | 27 | 33)
+            if (!(matches!(c.meta.kind, 3 | 8 | 9 | 15 | 19 | 24 | 27 | 33 | 37 | 38)
                 || (matches!(c.meta.kind, 21..=23) && c.meta.period == 1))
                 && extra > 4)
                 || c.len() != 1usize << extra
@@ -1088,13 +1089,620 @@ impl Gpu {
         column.meta.reserved = offset as u32;
         Ok(column)
     }
+    /// A sparse public linear addend, such as native F/H compression weights.
+    /// Preserve sparsity through coefficient rounds, then fold only the smaller
+    /// lane domain. No private polynomial is uploaded or newly committed.
+    pub fn sparse_relation_weights(
+        &self,
+        plan: &akita_types::RelationRangeImagePlan,
+        entries: &[(usize, F)],
+    ) -> Result<Column> {
+        let n = plan.digit_witness_domain().domain_len();
+        Self::size(n)?;
+        let mut merged = std::collections::BTreeMap::<usize, F>::new();
+        for &(index, value) in entries {
+            if index >= plan.witness_layout().live_coeff_len() {
+                return Err(Error::Shape("sparse relation index exceeds live witness"));
+            }
+            *merged.entry(index).or_insert(F::zero()) += value;
+        }
+        merged.retain(|_, value| !value.is_zero());
+        let count = merged.len();
+        let mut words = vec![0u32; (count * 4 + count.div_ceil(4) * 4).max(4)];
+        for (position, (&index, value)) in merged.iter().enumerate() {
+            words[position * 4..position * 4 + 4]
+                .copy_from_slice(bytemuck::cast_slice(std::slice::from_ref(value)));
+            words[count * 4 + position] = index as u32;
+        }
+        let mut column = self.column(DeviceBuffer::from_slice(&self.device, &words)?, 38, n, 0)?;
+        column.meta.reserved = Self::size(
+            plan.relation_address_geometry()
+                .relation_coefficient_block_len(),
+        )?;
+        column.meta.period = count as u32;
+        Ok(column)
+    }
+    pub fn compression_weights(
+        &self,
+        setup: &akita_types::AkitaExpandedSetup<F>,
+        inputs: &akita_types::CoefficientPackingBatchSemanticInputs<'_, '_, '_, F, F>,
+    ) -> Result<Column> {
+        let plan = inputs.relation_plan;
+        let entries = akita_types::build_compression_relation_weights(
+            setup,
+            inputs.relation,
+            inputs.alpha,
+            inputs.level_params,
+            inputs.tau1,
+            plan.witness_layout(),
+            plan.relation_address_geometry()
+                .outgoing_witness_ring_dimension(),
+            plan.digit_witness_domain().domain_len(),
+        )?
+        .into_sparse_entries()?;
+        self.sparse_relation_weights(plan, &entries)
+    }
+    /// Compile all ordinary quotient-lift rows from native addresses and public
+    /// setup. F/H compression remains a separate sparse Sumcheck addend.
+    pub fn quotient_packing_weights(
+        &self,
+        setup: &akita_types::AkitaExpandedSetup<F>,
+        inputs: akita_types::CoefficientPackingBatchSemanticInputs<'_, '_, '_, F, F>,
+    ) -> Result<Vec<Column>> {
+        use akita_params::RelationRowFamily as Row;
+        use akita_types::RelationWeightContribution::{Constraint, SetupMatrix};
+        let (lp, plan, instance, alpha) = (
+            inputs.level_params,
+            inputs.relation_plan,
+            inputs.relation,
+            inputs.alpha,
+        );
+        if lp.ring_relation_mode != akita_params::RingRelationMode::QuotientLift
+            || !matches!(
+                lp.opening_method(),
+                akita_params::OpeningMethod::SubringCoefficientPacking { .. }
+            )
+            || instance.extension_degree() != 1
+            || instance.segment_layout(lp, None)? != *plan.witness_layout()
+        {
+            return Err(Error::Shape("quotient relation differs from native plan"));
+        }
+        let batch = instance.opening_batch();
+        let layout = plan.witness_layout();
+        let families = plan
+            .relation_witness_geometry()
+            .rhs_layout()
+            .row_families()?;
+        if inputs.tau1.len() != plan.relation_row_index_num_vars()? {
+            return Err(Error::Shape("relation row challenge length differs"));
+        }
+        let row_weights: Vec<_> = (0..families.len())
+            .map(|index| {
+                inputs
+                    .tau1
+                    .iter()
+                    .enumerate()
+                    .map(|(bit, &r)| {
+                        if index & (1 << bit) == 0 {
+                            F::one() - r
+                        } else {
+                            r
+                        }
+                    })
+                    .product::<F>()
+            })
+            .collect();
+        let power = |exponent: usize| {
+            let (mut value, mut base, mut exponent) = (F::one(), alpha, exponent);
+            while exponent != 0 {
+                if exponent & 1 != 0 {
+                    value *= base;
+                }
+                base *= base;
+                exponent >>= 1;
+            }
+            value
+        };
+        let project =
+            |rows: usize, columns: usize, degree: usize, weights: &[F]| -> Result<Vec<F>> {
+                let count = rows
+                    .checked_mul(columns)
+                    .and_then(|n| n.checked_mul(degree))
+                    .ok_or(Error::Shape("setup projection overflow"))?;
+                let matrix = setup
+                    .shared_matrix()
+                    .as_field_slice()
+                    .get(..count)
+                    .ok_or(Error::Shape("relation matrix exceeds public setup"))?;
+                if weights.len() != rows {
+                    return Err(Error::Shape("setup row weights differ"));
+                }
+                let mut output = vec![F::zero(); columns];
+                for (row, &weight) in weights.iter().enumerate() {
+                    for (column, destination) in output.iter_mut().enumerate() {
+                        let mut coefficient = F::one();
+                        for &value in &matrix[(row * columns + column) * degree
+                            ..(row * columns + column + 1) * degree]
+                        {
+                            *destination += weight * coefficient * value;
+                            coefficient *= alpha;
+                        }
+                    }
+                }
+                Ok(output)
+            };
+        let selected =
+            |predicate: &dyn Fn(&Row) -> Option<usize>, count: usize| -> Result<Vec<F>> {
+                let mut result = vec![F::zero(); count];
+                let mut seen = vec![false; count];
+                for (family, &weight) in families.iter().zip(&row_weights) {
+                    if let Some(index) = predicate(family) {
+                        let slot = result
+                            .get_mut(index)
+                            .ok_or(Error::Shape("relation row exceeds setup rank"))?;
+                        if seen[index] {
+                            return Err(Error::Shape("duplicate relation row"));
+                        }
+                        seen[index] = true;
+                        *slot = weight;
+                    }
+                }
+                if seen.iter().any(|value| !value) {
+                    return Err(Error::Shape("missing relation row"));
+                }
+                Ok(result)
+            };
+        let d = lp.open().matrix;
+        let d_weights = selected(
+            &|family| match *family {
+                Row::Opening { row, .. } => Some(row),
+                _ => None,
+            },
+            d.output_rank(),
+        )?;
+        let projected_d = project(
+            d.output_rank(),
+            d.input_width(),
+            d.ring_dimension(),
+            &d_weights,
+        )?;
+        let mut d_offsets = vec![0; batch.num_groups()];
+        let mut cursor = 0;
+        for group_index in batch.root_group_order()? {
+            let group = lp.group_params_geometry(batch, group_index)?;
+            let opening_width = plan
+                .relation_witness_geometry()
+                .group_opening_geometry(group_index)?
+                .physical_coefficient_width();
+            if !opening_width.is_multiple_of(d.ring_dimension()) {
+                return Err(Error::Shape("unaligned group opening role"));
+            }
+            d_offsets[group_index] = cursor;
+            cursor += batch.group_layout(group_index)?.num_polynomials()
+                * group.num_live_blocks()
+                * group.num_digits_open()
+                * (opening_width / d.ring_dimension());
+        }
+        if cursor > d.input_width() {
+            return Err(Error::Shape("relation groups exceed D setup width"));
+        }
+        let mut events = Vec::new();
+        let mut add =
+            |start: usize, width: usize, exponent: usize, scalar: F, contribution| -> Result<()> {
+                if !scalar.is_zero() {
+                    events.push(akita_types::RelationWeightEvent::new(
+                        start..start + width,
+                        exponent,
+                        scalar,
+                        contribution,
+                    )?);
+                }
+                Ok(())
+            };
+        for group_plan in plan.groups() {
+            let group_index = group_plan.group_index();
+            let group = lp.group_params_geometry(batch, group_index)?;
+            let a = group.inner_commit_matrix_params();
+            let b = group.profile.outer.matrix;
+            let (da, db, dd) = (a.ring_dimension(), b.ring_dimension(), d.ring_dimension());
+            let na = a.output_rank();
+            let claims = batch.group_layout(group_index)?.num_polynomials();
+            let (blocks, positions) = (group.num_live_blocks(), group.num_positions_per_block());
+            let (inner_depth, commit_depth, open_depth, fold_depth) = (
+                group.num_digits_inner(),
+                group.num_digits_outer(),
+                group.num_digits_open(),
+                group.num_digits_fold(),
+            );
+            let slices = akita_params::CommitmentSliceGeometry::try_new(
+                group.outer_slice_count(),
+                blocks,
+                claims,
+                na,
+                commit_depth,
+                da,
+                db,
+            )?;
+            let a_weights = selected(
+                &|family| match *family {
+                    Row::Inner {
+                        group_index: id,
+                        row,
+                        ..
+                    } if id == group_index => Some(row),
+                    _ => None,
+                },
+                na,
+            )?;
+            let projected_a = project(na, a.input_width(), da, &a_weights)?;
+            let projected_b: Vec<_> = (0..slices.slice_count().get())
+                .map(|slice| {
+                    let weights = selected(
+                        &|family| match *family {
+                            Row::Outer {
+                                group_index: id,
+                                slice_index,
+                                physical_row,
+                                ..
+                            } if id == group_index && slice_index == slice => Some(physical_row),
+                            _ => None,
+                        },
+                        b.output_rank(),
+                    )?;
+                    project(b.output_rank(), b.input_width(), db, &weights)
+                })
+                .collect::<Result<_>>()?;
+            let consistency = row_weights[plan.consistency_row_index(group_index)?];
+            let challenges = instance.group_ambient_a_challenges(group_index)?;
+            let alpha_a: Vec<_> = (0..da).map(power).collect();
+            let c = challenges.evals_at_pows::<F, F>(&alpha_a)?;
+            let trace = matches!(
+                group.opening_method(),
+                akita_params::OpeningMethod::EvaluationTrace
+            );
+            let open_width = plan
+                .relation_witness_geometry()
+                .group_opening_geometry(group_index)?
+                .physical_coefficient_width();
+            let subcolumns = open_width / dd;
+            let gadget = |depth, bits| akita_params::gadget_row_scalars::<F>(depth, bits);
+            let g_open = gadget(open_depth, group.log_basis_open());
+            let g_commit = gadget(commit_depth, group.profile.outer.digits.log_basis);
+            let g_inner = gadget(inner_depth, group.profile.inner.digits.log_basis);
+            let g_fold = gadget(fold_depth, group.log_basis_open());
+            for unit in layout.units_for_group(group_index)? {
+                for claim in 0..claims {
+                    for block in unit.global_block_range() {
+                        let challenge = claim * blocks + block;
+                        let (slice, local_block) = slices.block_coordinates(block)?;
+                        for (digit, &gadget) in g_open.iter().enumerate() {
+                            for subcolumn in 0..subcolumns {
+                                let start = unit.e_coefficient_index(
+                                    dd, claims, open_depth, claim, block, subcolumn, digit, 0,
+                                )?;
+                                let column = d_offsets[group_index]
+                                    + (challenge * subcolumns + subcolumn) * open_depth
+                                    + digit;
+                                add(start, dd, 0, projected_d[column], SetupMatrix)?;
+                                if trace {
+                                    add(
+                                        start,
+                                        dd,
+                                        subcolumn * dd,
+                                        consistency * gadget * c[challenge],
+                                        Constraint,
+                                    )?;
+                                }
+                            }
+                        }
+                        for (row, &a_weight) in a_weights.iter().enumerate() {
+                            for (digit, &gadget) in g_commit.iter().enumerate() {
+                                for subcolumn in 0..da / db {
+                                    let start = unit.t_coefficient_index(
+                                        da,
+                                        db,
+                                        claims,
+                                        na,
+                                        commit_depth,
+                                        claim,
+                                        block,
+                                        row,
+                                        subcolumn,
+                                        digit,
+                                        0,
+                                    )?;
+                                    let column = (((claim * slices.max_blocks_per_slice()
+                                        + local_block)
+                                        * na
+                                        + row)
+                                        * (da / db)
+                                        + subcolumn)
+                                        * commit_depth
+                                        + digit;
+                                    add(start, db, 0, projected_b[slice][column], SetupMatrix)?;
+                                    add(
+                                        start,
+                                        db,
+                                        subcolumn * db,
+                                        a_weight * gadget * c[challenge],
+                                        Constraint,
+                                    )?;
+                                }
+                            }
+                        }
+                    }
+                }
+                for position in 0..positions {
+                    for (witness_digit, &inner_gadget) in g_inner.iter().enumerate() {
+                        let open = if trace {
+                            instance
+                                .group_ring_multiplier_point(group_index)?
+                                .eval_position_at::<F>(position, &alpha_a)?
+                        } else {
+                            F::zero()
+                        };
+                        for (fold_digit, &fold_gadget) in g_fold.iter().enumerate() {
+                            let start = unit.z_coefficient_index(
+                                da,
+                                positions,
+                                inner_depth,
+                                fold_depth,
+                                position,
+                                witness_digit,
+                                fold_digit,
+                                0,
+                            )?;
+                            add(
+                                start,
+                                da,
+                                0,
+                                -fold_gadget * projected_a[position * inner_depth + witness_digit],
+                                SetupMatrix,
+                            )?;
+                            add(
+                                start,
+                                da,
+                                0,
+                                -fold_gadget * consistency * inner_gadget * open,
+                                Constraint,
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
+        let depth = layout
+            .quotient_depth()
+            .ok_or(Error::Shape("quotient depth missing"))?;
+        let g = akita_params::gadget_row_scalars::<F>(depth, lp.open().digits.log_basis);
+        for (row_index, ((family, _row), &weight)) in families
+            .iter()
+            .zip(layout.r_rows())
+            .zip(&row_weights)
+            .enumerate()
+        {
+            if matches!(
+                family,
+                Row::CompressionF { .. }
+                    | Row::CompressionH { .. }
+                    | Row::Consistency {
+                        opening_method: akita_params::OpeningMethod::SubringCoefficientPacking { .. },
+                        ..
+                    }
+            ) {
+                continue;
+            }
+            if family.geometry().coordinate_plane_count() != 1 {
+                return Err(Error::Shape("extension relation not supported"));
+            }
+            let width = family.geometry().polynomial_modulus_dimension();
+            for (digit, &gadget) in g.iter().enumerate() {
+                add(
+                    layout.r_coefficient_index(row_index, digit, 0, 0)?,
+                    width,
+                    0,
+                    -weight * (power(width) + F::one()) * gadget,
+                    Constraint,
+                )?;
+            }
+        }
+        let compression = if lp.payload_mode.is_compressed() {
+            Some(self.compression_weights(setup, &inputs)?)
+        } else {
+            None
+        };
+        let packing =
+            self.packing_linear_weights(akita_types::CoefficientPackingBatchSemanticInputs {
+                level_params: inputs.level_params,
+                opening_batch: inputs.opening_batch,
+                relation_plan: inputs.relation_plan,
+                relation: inputs.relation,
+                prepared_points: inputs.prepared_points,
+                alpha: inputs.alpha,
+                tau1: inputs.tau1,
+                claim_coefficients: inputs.claim_coefficients,
+            })?;
+        let ordinary = self.packing_weights(inputs, &events)?;
+        let mut result = vec![ordinary, packing];
+        result.extend(compression);
+        Ok(result)
+    }
+    /// The two non-power packing addends: direct scalar opening and Z consistency.
+    /// Only their E/Z support is stored; padding and all unrelated slots stay virtual.
+    pub fn packing_linear_weights(
+        &self,
+        inputs: akita_types::CoefficientPackingBatchSemanticInputs<'_, '_, '_, F, F>,
+    ) -> Result<Column> {
+        let plan = inputs.relation_plan;
+        let semantics = akita_types::prepare_coefficient_packing_batch_semantics(inputs)?;
+        let mut entries = Vec::new();
+        for group in semantics.groups() {
+            let geometry = group.geometry();
+            if geometry.extension_degree() != 1 {
+                return Err(Error::Shape("packing extension differs from GPU field"));
+            }
+            let tables =
+                akita_types::SubringCoefficientPackingTables::new(group.prepared_point().clone())?;
+            let (da, dd) = (geometry.a_ring_dimension(), group.d_d());
+            let mut direct = Vec::new();
+            for &basis in group.basis() {
+                direct.extend(tables.tail_weights().iter().map(|&x| basis * x));
+            }
+            let mut z = vec![F::zero(); da];
+            for (low, &weight) in tables.packing_weights().iter().enumerate() {
+                for (coefficient, &power) in group.alpha_powers().iter().enumerate() {
+                    z[geometry.a_ring_coefficient_index(low, coefficient)?] = weight * power;
+                }
+            }
+            for unit in group.witness_units() {
+                for (claim, &weight) in group.group_claim_coefficients().iter().enumerate() {
+                    for block in unit.global_block_range() {
+                        for (digit, &gadget) in group.opening_gadget().iter().enumerate() {
+                            let scalar = group.scalar_claim_weight()
+                                * weight
+                                * tables.live_block_weights()[block]
+                                * gadget;
+                            for (subcolumn, source) in direct.chunks_exact(dd).enumerate() {
+                                let start = unit.e_coefficient_index(
+                                    dd,
+                                    group.group_claim_coefficients().len(),
+                                    group.num_digits_open(),
+                                    claim,
+                                    block,
+                                    subcolumn,
+                                    digit,
+                                    0,
+                                )?;
+                                entries.extend(
+                                    source
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(i, &x)| (start + i, scalar * x)),
+                                );
+                            }
+                        }
+                    }
+                }
+                for (position, &weight) in tables.position_weights().iter().enumerate() {
+                    for (witness_digit, &inner) in group.witness_gadget().iter().enumerate() {
+                        for (fold_digit, &fold) in group.fold_gadget().iter().enumerate() {
+                            let start = unit.z_coefficient_index(
+                                da,
+                                tables.position_weights().len(),
+                                group.witness_gadget().len(),
+                                group.fold_gadget().len(),
+                                position,
+                                witness_digit,
+                                fold_digit,
+                                0,
+                            )?;
+                            let scalar = -group.consistency_weight() * weight * inner * fold;
+                            entries.extend(
+                                z.iter().enumerate().map(|(i, &x)| (start + i, scalar * x)),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        self.sparse_relation_weights(plan, &entries)
+    }
+    /// Power-event portion of native packing constraints, including quotient rows.
+    /// packing_linear_weights supplies the Z and direct scalar-opening addends.
+    /// A/B/D, compression and physical-norm contributions remain separate.
+    pub fn packing_weights(
+        &self,
+        inputs: akita_types::CoefficientPackingBatchSemanticInputs<'_, '_, '_, F, F>,
+        additional_events: &[akita_types::RelationWeightEvent<F>],
+    ) -> Result<Column> {
+        let (plan, alpha) = (inputs.relation_plan, inputs.alpha);
+        let semantics = akita_types::prepare_coefficient_packing_batch_semantics(inputs)?;
+        let mut events = additional_events.to_vec();
+        for group in semantics.groups() {
+            events.extend(akita_types::coefficient_packing_relation_events::<F, F>(
+                group,
+            )?);
+        }
+        self.relation_power_weights(plan, alpha, &events)
+    }
+    /// Compile native quotient-lift events without a padded field table.
+    /// The caller supplies the complete event set from the transcript-bound
+    /// relation. This does not stand in for reduced-evaluation weights.
+    pub fn relation_power_weights(
+        &self,
+        plan: &akita_types::RelationRangeImagePlan,
+        alpha: F,
+        events: &[akita_types::RelationWeightEvent<F>],
+    ) -> Result<Column> {
+        if !matches!(
+            plan.witness_layout().relation_quotient_layout(),
+            akita_params::RelationQuotientLayout::QuotientLift { .. }
+        ) {
+            return Err(Error::Shape("power weights require quotient lifting"));
+        }
+        let n = plan.digit_witness_domain().domain_len();
+        Self::size(n)?;
+        let block = plan
+            .relation_address_geometry()
+            .relation_coefficient_block_len();
+        if !block.is_power_of_two() || !n.is_multiple_of(block) {
+            return Err(Error::Shape("unaligned power relation geometry"));
+        }
+        let mut lanes = vec![F::zero(); n / block];
+        let power = |mut exponent: usize| {
+            let (mut result, mut base) = (F::one(), alpha);
+            while exponent != 0 {
+                if exponent & 1 != 0 {
+                    result *= base;
+                }
+                base *= base;
+                exponent >>= 1;
+            }
+            result
+        };
+        let stride = power(block);
+        for event in events {
+            let range = event.physical_coefficients();
+            if range.start >= range.end
+                || range.end > plan.witness_layout().live_coeff_len()
+                || !range.start.is_multiple_of(block)
+                || !range.len().is_multiple_of(block)
+                || event
+                    .alpha_exponent_start()
+                    .checked_add(range.len())
+                    .is_none()
+            {
+                return Err(Error::Shape("relation event exceeds aligned live witness"));
+            }
+            let mut scalar = event.scalar() * power(event.alpha_exponent_start());
+            for lane in &mut lanes[range.start / block..range.end / block] {
+                *lane += scalar;
+                scalar *= stride;
+            }
+        }
+        let mut values = Vec::with_capacity(block + lanes.len());
+        let mut coefficient = F::one();
+        for _ in 0..block {
+            values.push(coefficient);
+            coefficient *= alpha;
+        }
+        values.extend(lanes);
+        let mut column = self.column(
+            DeviceBuffer::from_slice(&self.device, bytemuck::cast_slice(&values))?,
+            37,
+            n,
+            0,
+        )?;
+        column.meta.reserved = Self::size(block)?;
+        Ok(column)
+    }
     /// Native Stage-2 fused range-image/linear/compression equation. The caller
     /// supplies transcript-bound public relation weights (including opening and
     /// physical-L2 weights); their verifier reconstruction remains mandatory.
     pub fn prove_stage2(
         &self,
         digits: &Column,
-        linear_weights: &Column,
+        linear_weights: &[Column],
         stage1: &Stage1Reduction,
         statement: Stage2Statement<'_>,
         grinding: &mut akita_types::ProverGrinding<'_>,
@@ -1102,24 +1710,29 @@ impl Gpu {
     ) -> Result<Stage2Reduction> {
         if digits.meta.kind != 1
             || digits.meta.base_round != 0
-            || digits.len() != linear_weights.len()
+            || linear_weights.is_empty()
+            || linear_weights.len() > COLUMNS - 3
+            || linear_weights.iter().any(|w| w.len() != digits.len())
             || stage1.point.len() != digits.len().ilog2() as usize
         {
             return Err(Error::Shape("invalid native Stage-2 witness domain"));
         }
-        let mut columns = vec![
-            digits.clone(),
-            self.equality(&stage1.point)?,
-            linear_weights.clone(),
-        ];
+        let mut columns = vec![digits.clone(), self.equality(&stage1.point)?];
+        columns.extend_from_slice(linear_weights);
         let mut terms = vec![
             Term::new(statement.range_batching, &[0, 0, 1])?,
             Term::new(statement.range_batching, &[0, 1])?,
-            Term::new(F::one(), &[0, 2])?,
         ];
+        for index in 2..columns.len() {
+            terms.push(Term::new(F::one(), &[0, index])?);
+        }
         if let Some((layout, gamma)) = statement.binary {
+            let index = columns.len();
             columns.push(self.restricted_equality(layout, &stage1.point)?);
-            terms.extend([Term::new(gamma, &[0, 0, 3])?, Term::new(gamma, &[0, 3])?]);
+            terms.extend([
+                Term::new(gamma, &[0, 0, index])?,
+                Term::new(gamma, &[0, index])?,
+            ]);
         }
         let mut kernel = Sumcheck::new(self, columns, terms)?;
         let input = statement.range_batching * stage1.range_image + statement.linear_claim;

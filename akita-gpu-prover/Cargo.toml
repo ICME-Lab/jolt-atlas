@@ -40,3 +40,4 @@ jolt-transcript = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101
 
 [dev-dependencies]
 akita-params = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294", default-features = false, features = ["test-support"] }
+akita-types = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294", default-features = false, features = ["test-support"] }

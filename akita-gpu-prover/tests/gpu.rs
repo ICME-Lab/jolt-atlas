@@ -3037,7 +3037,22 @@ fn native_stage2_reduction_matches_range_and_compression_equations() {
         }
     }
     let values: Vec<_> = digits.iter().map(|&d| F::from_i64(i64::from(d))).collect();
-    let weights: Vec<_> = (0..n).map(|i| value(i + 7307)).collect();
+    let ordinary: Vec<_> = (0..n).map(|i| value(i + 7307)).collect();
+    let sparse = vec![
+        (0, value(7301)),
+        (n / 2 + 3, value(7302)),
+        (n / 2 + 3, -value(7302)),
+        (layout.live_coeff_len() - 1, -value(7303)),
+    ];
+    let mut weights = ordinary.clone();
+    for &(index, value) in &sparse {
+        weights[index] += value;
+    }
+    let sparse_column = gpu.sparse_relation_weights(&relation, &sparse).unwrap();
+    assert!(sparse_column.allocated_bytes() < 128);
+    assert!(gpu
+        .sparse_relation_weights(&relation, &[(n, F::one())])
+        .is_err());
     let tau: Vec<_> = (0..rounds).map(|i| value(i + 7403)).collect();
     let order =
         ChallengeFieldOrder::from_field(128, 1, (-F::one()).to_canonical_u128() + 1).unwrap();
@@ -3075,7 +3090,7 @@ fn native_stage2_reduction_matches_range_and_compression_equations() {
     let reduction = gpu
         .prove_stage2(
             &gpu.digits(&digits).unwrap(),
-            &gpu.fields(&weights).unwrap(),
+            &[gpu.fields(&ordinary).unwrap(), sparse_column],
             &stage1,
             Stage2Statement {
                 range_batching: gamma,
@@ -4034,17 +4049,26 @@ fn complete_recursive_witness_includes_all_native_quotient_and_compression_spans
             .commit_witness(&gpu.commitment_keys(&public, level).unwrap(), &source)
             .unwrap();
         let blocks = group.num_live_blocks();
-        let challenges = Challenges::from_sparse(
-            (0..blocks)
-                .map(|_| SparseChallenge {
-                    positions: vec![0, 7].into(),
-                    coeffs: vec![1, -1].into(),
-                })
-                .collect(),
-            blocks,
-            1,
-        )
-        .unwrap();
+        let challenges = if level == 0 {
+            use akita_challenges::{FoldDraw, ProverFoldDraw};
+            let mut channel = akita_transcript::new_prover_channel(b"gpu-complete-root-relation");
+            ProverFoldDraw::new(&mut channel, 0, 0)
+                .draw_fold_challenges(&group.fold_challenge_family().unwrap(), blocks, 1)
+                .unwrap()
+                .unwrap()
+        } else {
+            Challenges::from_sparse(
+                (0..blocks)
+                    .map(|_| SparseChallenge {
+                        positions: vec![0, 7].into(),
+                        coeffs: vec![1, -1].into(),
+                    })
+                    .collect(),
+                blocks,
+                1,
+            )
+            .unwrap()
+        };
         let point: Vec<_> = (0..fold.input_witness_len.next_power_of_two().ilog2() as usize)
             .map(|i| value(i + 9403))
             .collect();
@@ -4124,6 +4148,110 @@ fn complete_recursive_witness_includes_all_native_quotient_and_compression_spans
         assert!(digits[complete.source.len()..]
             .iter()
             .all(|&v| v == F::zero()));
+        if level == 0 {
+            use akita_params::{BasisMode, OpeningMethod, SubringCoefficientPackingGeometry};
+            use akita_types::{
+                AkitaExpandedSetup, CoefficientPackingBatchSemanticInputs,
+                CoefficientPackingChallenges, PreparedSubringCoefficientPackingPoint,
+                RingRelationGroupOpening, RingRelationInstance, RingVec,
+            };
+            let batch = lp
+                .opening_layout_for_final_group(group.profile.group)
+                .unwrap();
+            let OpeningMethod::SubringCoefficientPacking {
+                challenge_subring_dimension: subring,
+            } = group.opening_method()
+            else {
+                unreachable!()
+            };
+            let geometry =
+                SubringCoefficientPackingGeometry::try_new(1, lp.d_a(), subring).unwrap();
+            let prepared = PreparedSubringCoefficientPackingPoint::new(
+                geometry,
+                BasisMode::Lagrange,
+                source.len() / lp.d_a(),
+                group.num_positions_per_block(),
+                point.len(),
+                &point,
+            )
+            .unwrap();
+            let f = gpu
+                .public_values(&committed.compression.as_ref().unwrap().terminal)
+                .unwrap();
+            let h = gpu
+                .public_values(&complete.compression.as_ref().unwrap().terminal)
+                .unwrap();
+            let rhs = akita_types::assemble_compressed_relation_rhs(
+                plan.relation_witness_geometry().rhs_layout(),
+                &[&f],
+                &h,
+            )
+            .unwrap();
+            let mut row = vec![F::zero(); lp.d_a()];
+            row[0] = F::one();
+            let instance = RingRelationInstance::new(
+                vec![RingRelationGroupOpening::coefficient_packing(
+                    CoefficientPackingChallenges::new(geometry, challenges.clone()).unwrap(),
+                )],
+                1,
+                batch.clone(),
+                vec![F::one()],
+                RingVec::from_coeffs_with_ring_dim(row, lp.d_a()).unwrap(),
+                rhs,
+                lp.role_dims(),
+            )
+            .unwrap();
+            let descriptor = public.descriptor().clone();
+            let matrix = akita_types::derive_public_matrix_prefix::<F>(
+                descriptor.num_field_elements,
+                &descriptor.setup_seed,
+            );
+            let setup =
+                AkitaExpandedSetup::from_trusted_seed_derived_parts_unchecked(descriptor, matrix);
+            let tau: Vec<_> = (0..plan.relation_row_index_num_vars().unwrap())
+                .map(|i| value(10601 + i))
+                .collect();
+            let alpha = value(10703);
+            let points = [(0, &prepared)];
+            let claim = [F::one()];
+            let inputs = || CoefficientPackingBatchSemanticInputs {
+                level_params: lp,
+                opening_batch: &batch,
+                relation_plan: &plan,
+                relation: &instance,
+                prepared_points: &points,
+                alpha,
+                tau1: &tau,
+                claim_coefficients: &claim,
+            };
+            let semantics =
+                akita_types::prepare_coefficient_packing_batch_semantics(inputs()).unwrap();
+            let expected = akita_types::relation_claim_from_compressed_rhs_extension::<F, F>(
+                plan.relation_witness_geometry().rhs_layout(),
+                &tau,
+                alpha,
+                instance.rhs(),
+            )
+            .unwrap()
+                + semantics.groups()[0].scalar_claim_weight() * witness.openings[0].evaluation;
+            let weights = gpu.quotient_packing_weights(&setup, inputs()).unwrap();
+            assert_eq!(weights.len(), 3);
+            let actual: F = weights
+                .iter()
+                .map(|weight| {
+                    gpu.public_values(weight)
+                        .unwrap()
+                        .iter()
+                        .zip(&digits)
+                        .map(|(&a, &b)| a * b)
+                        .sum::<F>()
+                })
+                .sum();
+            assert_eq!(
+                actual, expected,
+                "complete root relation must match native public RHS"
+            );
+        }
         let decoded: Vec<i8> = digits
             .iter()
             .map(|&v| {
@@ -4226,4 +4354,207 @@ fn full_field_ring_products_use_exact_small_digit_convolutions() {
         );
         assert!(gpu.inner_commit(&key, &source).is_err());
     }
+}
+
+#[test]
+fn native_packing_weights_remain_factored_and_fold_like_the_exact_event_table() {
+    use akita_params::{RelationQuotientLayout, SisModulusProfileId};
+    use akita_types::{coefficient_packing_fixture, CoefficientPackingBatchSemanticInputs};
+    let gpu = Gpu::new().unwrap();
+    let fixture = coefficient_packing_fixture::<F, F>(
+        SisModulusProfileId::Q128OffsetA7F7,
+        128,
+        64,
+        64,
+        4,
+        2,
+        9,
+        2,
+        2,
+    );
+    let plan = &fixture.relation_plan;
+    assert!(matches!(
+        plan.witness_layout().relation_quotient_layout(),
+        RelationQuotientLayout::QuotientLift { .. }
+    ));
+    let prepared = [(0, &fixture.prepared_point)];
+    for alpha in [F::zero(), F::one(), value(10103)] {
+        let inputs = || CoefficientPackingBatchSemanticInputs {
+            level_params: &fixture.params,
+            opening_batch: &fixture.opening_batch,
+            relation_plan: plan,
+            relation: &fixture.relation,
+            prepared_points: &prepared,
+            alpha,
+            tau1: &fixture.tau1,
+            claim_coefficients: &fixture.claim_coefficients,
+        };
+        let semantics = akita_types::prepare_coefficient_packing_batch_semantics(inputs()).unwrap();
+        let events: Vec<_> = semantics
+            .groups()
+            .iter()
+            .flat_map(|group| {
+                akita_types::coefficient_packing_relation_events::<F, F>(group).unwrap()
+            })
+            .collect();
+        let n = plan.digit_witness_domain().domain_len();
+        let block = plan
+            .relation_address_geometry()
+            .relation_coefficient_block_len();
+        let mut powers = vec![F::one(); n];
+        for i in 1..n {
+            powers[i] = powers[i - 1] * alpha;
+        }
+        let mut expected = vec![F::zero(); n];
+        for event in &events {
+            for (i, destination) in expected[event.physical_coefficients()]
+                .iter_mut()
+                .enumerate()
+            {
+                *destination += event.scalar() * powers[event.alpha_exponent_start() + i];
+            }
+        }
+        let weights = gpu.packing_weights(inputs(), &[]).unwrap();
+        assert_eq!(weights.allocated_bytes(), (block + n / block) * 16);
+        assert_eq!(gpu.public_values(&weights).unwrap(), expected);
+        let digits: Vec<_> = (0..n).map(|i| (i % 8) as i8 - 4).collect();
+        let field: Vec<_> = digits.iter().map(|&v| F::from_i64(v.into())).collect();
+        check(
+            &gpu,
+            vec![gpu.digits(&digits).unwrap(), weights],
+            &[field, expected],
+            &[Term::new(F::one(), &[0, 1]).unwrap()],
+            false,
+        );
+        let bad = akita_types::RelationWeightEvent::new(
+            n..n + block,
+            0,
+            F::one(),
+            akita_types::RelationWeightContribution::Constraint,
+        )
+        .unwrap();
+        assert!(gpu.relation_power_weights(plan, alpha, &[bad]).is_err());
+    }
+    let reduced = akita_gpu_prover::AkitaPlan::standard(16, 1)
+        .unwrap()
+        .relation_plan(2)
+        .unwrap();
+    assert!(gpu.relation_power_weights(&reduced, F::one(), &[]).is_err());
+}
+
+#[test]
+fn native_compression_weight_table_is_consumed_as_a_sparse_public_polynomial() {
+    use akita_challenges::{FoldDraw, ProverFoldDraw};
+    use akita_params::{BasisMode, OpeningMethod, SubringCoefficientPackingGeometry};
+    use akita_types::{
+        AkitaExpandedSetup, CoefficientPackingBatchSemanticInputs, CoefficientPackingChallenges,
+        PreparedSubringCoefficientPackingPoint, RingRelationGroupOpening, RingRelationInstance,
+        RingVec,
+    };
+    let gpu = Gpu::new().unwrap();
+    let native = akita_gpu_prover::AkitaPlan::standard(16, 1).unwrap();
+    let fold = &native.schedule().root.params;
+    let group = fold.final_group();
+    let plan = native.relation_plan(0).unwrap();
+    let batch = fold
+        .opening_layout_for_final_group(group.profile.group)
+        .unwrap();
+    let d = group.profile.inner.matrix.ring_dimension();
+    let OpeningMethod::SubringCoefficientPacking {
+        challenge_subring_dimension: subring,
+    } = group.opening_method()
+    else {
+        panic!("expected packing root")
+    };
+    let geometry = SubringCoefficientPackingGeometry::try_new(1, d, subring).unwrap();
+    let point: Vec<_> = (0..16).map(|i| value(10301 + i)).collect();
+    let prepared = PreparedSubringCoefficientPackingPoint::new(
+        geometry,
+        BasisMode::Lagrange,
+        (1 << 16) / d,
+        group.num_positions_per_block(),
+        16,
+        &point,
+    )
+    .unwrap();
+    let mut channel = akita_transcript::new_prover_channel(b"gpu-native-compression-weights");
+    let challenges = ProverFoldDraw::new(&mut channel, 0, 0)
+        .draw_fold_challenges(
+            &group.fold_challenge_family().unwrap(),
+            group.num_live_blocks(),
+            1,
+        )
+        .unwrap()
+        .unwrap();
+    let mut row = vec![F::zero(); d];
+    row[0] = F::one();
+    let instance = RingRelationInstance::new(
+        vec![RingRelationGroupOpening::coefficient_packing(
+            CoefficientPackingChallenges::new(geometry, challenges).unwrap(),
+        )],
+        1,
+        batch.clone(),
+        vec![F::one()],
+        RingVec::from_coeffs_with_ring_dim(row, d).unwrap(),
+        RingVec::from_coeffs(vec![
+            F::zero();
+            akita_types::relation_rhs_coeff_len(
+                plan.relation_witness_geometry().rhs_layout()
+            )
+            .unwrap()
+        ]),
+        fold.role_dims(),
+    )
+    .unwrap();
+    let descriptor = native.descriptor().clone();
+    let matrix = akita_types::derive_public_matrix_prefix::<F>(
+        descriptor.num_field_elements,
+        &descriptor.setup_seed,
+    );
+    let setup = AkitaExpandedSetup::from_trusted_seed_derived_parts_unchecked(descriptor, matrix);
+    let tau: Vec<_> = (0..plan.relation_row_index_num_vars().unwrap())
+        .map(|i| value(10403 + i))
+        .collect();
+    let points = [(0, &prepared)];
+    let claim = [F::one()];
+    let alpha = value(10501);
+    let inputs = CoefficientPackingBatchSemanticInputs {
+        level_params: fold,
+        opening_batch: &batch,
+        relation_plan: &plan,
+        relation: &instance,
+        prepared_points: &points,
+        alpha,
+        tau1: &tau,
+        claim_coefficients: &claim,
+    };
+    let reference = akita_types::build_compression_relation_weights(
+        &setup,
+        &instance,
+        alpha,
+        fold,
+        &tau,
+        plan.witness_layout(),
+        plan.relation_address_geometry()
+            .outgoing_witness_ring_dimension(),
+        plan.digit_witness_domain().domain_len(),
+    )
+    .unwrap();
+    let entries = reference.into_sparse_entries().unwrap();
+    let weights = gpu.compression_weights(&setup, &inputs).unwrap();
+    let mut expected = vec![F::zero(); weights.len()];
+    for (index, value) in entries {
+        expected[index] += value;
+    }
+    assert_eq!(gpu.public_values(&weights).unwrap(), expected);
+    assert!(weights.allocated_bytes() < expected.len() * 16);
+    // Complete cancellation must retain a valid zero polynomial and zero count.
+    let zero = gpu
+        .sparse_relation_weights(&plan, &[(0, alpha), (0, -alpha)])
+        .unwrap();
+    assert!(gpu
+        .public_values(&zero)
+        .unwrap()
+        .iter()
+        .all(|x| *x == F::zero()));
 }

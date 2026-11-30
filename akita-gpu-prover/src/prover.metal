@@ -17,9 +17,14 @@ inline void put_field(device uint* data, uint i, F v) {
 inline int digit_at(device const uint* data, uint i) {
     return int(char((data[i/4] >> (8*(i%4))) & 255));
 }
+inline uint sparse_bound(device const uint* data,uint count,uint index) {
+    uint lo=0,hi=count;while(lo<hi) {uint mid=lo+(hi-lo)/2;if(data[4*count+mid]<index) lo=mid+1;else hi=mid;}return lo;
+}
 inline F field_power2(uint bit) {uint4 v=uint4(0);v[bit/32]=1u<<(bit%32);return F{v};}
 inline F original(device const uint* data, Meta m, uint i) {
     if (i >= m.len) return F::zero();
+    if(m.kind==38) {uint at=sparse_bound(data,m.period,i);return at<m.period && data[4*m.period+at]==i ? field_at(data,at) : F::zero();}
+    if(m.kind==37) return field_at(data,i%m.reserved)*field_at(data,m.reserved+i/m.reserved);
     if(m.kind==19) return field_at(data,(i/m.period)*max(m.reserved>>16,1u)+(m.reserved&65535));
     if(m.kind==20) return field_at(data,i*m.period+m.reserved);
     if(m.kind==21) return field_at(data,i%m.period+m.reserved);
@@ -90,6 +95,18 @@ inline F original(device const uint* data, Meta m, uint i) {
     return v;
 }
 inline F sample(device const uint* data, Meta m, uint index, device const F* challenges, uint round) {
+    if(m.kind==38) {
+        uint start=index<<round,end=(index+1)<<round;F sum=F::zero();
+        for(uint k=sparse_bound(data,m.period,start);k<m.period;++k) {uint at=data[4*m.period+k];if(at>=end) break;F w=F::one();for(uint j=0;j<round;++j) w=w*((at&(1u<<j)) ? challenges[j] : F::one()-challenges[j]);sum=sum+w*field_at(data,k);}return sum;
+    }
+    if(m.kind==37) {
+        uint bits=ctz(m.reserved);F low=F::one();
+        for(uint j=0;j<bits;++j) {F x=j<round ? challenges[j] : F::from_u64((index>>(j-round))&1);low=low*(F::one()-x+x*field_at(data,1u<<j));}
+        if(round<=bits) return low*field_at(data,m.reserved+(index>>(bits-round)));
+        uint extra=round-bits;F high=F::zero();
+        for(uint k=0;k<(1u<<extra);++k) {F w=F::one();for(uint j=0;j<extra;++j) w=w*((k&(1u<<j)) ? challenges[bits+j] : F::one()-challenges[bits+j]);high=high+w*field_at(data,m.reserved+(index<<extra)+k);}
+        return low*high;
+    }
     if(m.kind==33) {
         F sum=F::zero();
         for(uint k=0;k<data[0];++k) {

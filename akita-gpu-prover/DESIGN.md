@@ -281,3 +281,34 @@ Decomposition, products and recombination share one submission; the CPU reads
 only a four-byte overflow flag. This is ring arithmetic for relation weights,
 not a new commitment to model intermediate tensors. Stage-2 weight compilation
 and the complete transcript controller remain unfinished.
+
+## Native quotient-lift linear weights
+
+`quotient_packing_weights` follows canonical native E/Z/T and quotient addresses
+for the A/B/D relations, uses the native coefficient-packing events and adds the
+native F/H compression table. It is restricted to the base-field quotient-lift
+packing path. Public setup contractions at alpha run on CPU; no private witness
+is downloaded for them. Setup and constraint event categories remain distinct.
+
+Power-event columns store one coefficient-power vector and one vector of lane
+scalars. GPU folds retain this factorization through the common coefficient
+coordinates, then materialize the smaller lane domain. Sparse addends retain
+sorted indices and values through those same coordinates. They do not allocate
+a padded field table at entry. Stage 2 accepts several public linear addends;
+its degree, round count and native messages remain unchanged.
+
+Native coefficient-packing power events contain E and quotient contributions,
+but are not the whole packing equation. Z consistency and the direct scalar
+opening are additional non-power terms. Omitting them failed the root equation.
+`packing_linear_weights` derives both from native prepared tables and gadgets.
+An integration test uses production fold challenges, a GPU-generated complete
+recursive witness, compressed public F/H payloads and the unmodified native
+RHS/packing claim helpers. Their complete quotient-lift linear identity now
+matches. This is a check of the root linear identity, not a complete Akita proof.
+Separate native Stage-2 replay tests check combined linear addends and compression
+Booleanity, including sparse cancellation and index-zero support.
+
+Remaining work includes reduced-evaluation weights, authenticated setup-prefix
+openings/Stage 3, transcript-wide binding/grinding and terminal verification.
+The model-level authenticated lookup and final proof entry point remain open.
+No whole-opening or whole-model performance improvement is inferred here.

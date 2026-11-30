@@ -96,8 +96,10 @@ The remaining integration is:
   including authenticated successor handoff. Numeric final/new-group witnesses
   and the following commitments are constructed, but do not alone authenticate
   a PCS opening.
-- Full Stage-2 relation/opening/setup weight construction and optional Stage-3
-  setup accumulation, bound to the same native transcript and schedule.
+- Reduced-evaluation Stage-2 weights, full transcript-bound physical-L2
+  integration and optional Stage-3 setup accumulation. Quotient-lift packing
+  weights now include A/B/D, quotient, F/H and direct-opening/Z contributions;
+  their native inputs must still be bound by the complete controller.
 - Terminal proof encoding and acceptance by the unmodified Akita verifier.
 - Authenticated lookup arguments, full model proof/verification orchestration
   and their native Akita openings. Existing reverse arithmetic kernels alone
@@ -112,6 +114,12 @@ Full-field relation products also run on GPU using 17 balanced byte planes and
 shared public transforms. They preserve the CRT bound and do not introduce
 commitments to full-field model tensors. This arithmetic does not yet complete
 Stage-2 relation-weight compilation or complete PCS verification.
+
+Public quotient-lift weights use factored alpha-power columns and sparse
+compression/packing addends. Stage 2 consumes the addends together, without
+materializing a full sum of their tables. Public setup projections currently run
+on CPU; private witnesses and the Sumchecks stay on GPU. The reduced-evaluation
+counterpart and the complete PCS transcript are still unfinished.
 
 ## Tests
 

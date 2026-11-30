@@ -8,7 +8,26 @@ fn silu_groups(rows: usize) -> usize {
     (4 * rows).div_ceil(47)
 }
 fn row_words(rows: usize) -> usize {
-    ROW_WORDS * rows + 27 * silu_groups(rows) * 32
+    ROW_WORDS * rows + 27 + 27 * silu_root_slots(rows) * 32
+}
+fn silu_root_slots(rows: usize) -> usize {
+    silu_groups(rows) + (28 * rows).div_ceil(47)
+}
+fn silu_offsets(live: usize, stats: &[u64]) -> std::io::Result<[usize; 28]> {
+    let masks = stats
+        .get(ROW_WORDS * live..ROW_WORDS * live + 27)
+        .ok_or_else(wire_error)?;
+    let mut slots = [0; 28];
+    for (l, &m) in masks.iter().enumerate() {
+        if m >> 28 != 0 {
+            return Err(wire_error());
+        }
+        slots[l + 1] = slots[l] + silu_groups(live) + (m.count_ones() as usize * live).div_ceil(47);
+    }
+    Ok(slots)
+}
+fn stored_words(live: usize, slots: &[usize; 28]) -> usize {
+    ROW_WORDS * live + 27 + slots[27] * 32
 }
 const ROW_WORDS: usize = NORM_ROWS + 27 * ATTENTION_WORDS;
 const FOLD_ATTEMPTS: u32 = 1 << 12;
@@ -302,9 +321,10 @@ mod metal {
                     "row_leaves",
                     "silu_digit_counts",
                     "silu_digit_reduce",
-                    "silu_keys",
+                    "silu_capture",
                     "silu_columns",
                     "silu_onehot_weights",
+                    "silu_range_values",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -3022,7 +3042,14 @@ mod metal {
             let (keys, points, positions) = self.silu.as_ref().ok_or("missing SiLU trace")?;
             let head = self.head_proof.as_mut().ok_or("missing model proof")?;
             let live = 1 + *positions.iter().max().unwrap() as usize;
-            if key.vars != 16 || head.row_statistics.len() != super::row_words(live) {
+            if key.vars != 16
+                || head.row_statistics.len()
+                    != super::stored_words(
+                        live,
+                        &super::silu_offsets(live, &head.row_statistics)
+                            .map_err(|e| e.to_string())?,
+                    )
+            {
                 return Err("wrong SiLU commitment layout".into());
             }
             let m = key.metal;
@@ -3039,158 +3066,183 @@ mod metal {
             let parts = m.buffer(64 * N.div_ceil(512), true)?;
             let basis = m.buffer(4096 * 16, true)?;
             let query = m.buffer(4096 * 16, true)?;
-            let rows = m.buffer(47 * 256 * 16, true)?;
             let original = m.buffer(47 * 16, false)?;
             let rounds = m.buffer(16 * 48, false)?;
+            let masks = m.upload(
+                &head.row_statistics[super::ROW_WORDS * live..super::ROW_WORDS * live + 27],
+            )?;
             let mut records = Vec::new();
             for (i, &pos) in positions.iter().enumerate() {
                 for layer in 0..27 {
-                    for j in 0..super::silu_groups(pos as usize + 1) {
-                        m.submit(|e| unsafe {
-                            m.dispatch(
-                                e,
-                                190,
-                                &[(keys, layer * live * 3072 * 2), (&group.addresses, 0)],
-                                [(j * 47) as u32, live as u32],
-                                47 * 32,
-                            );
-                            m.dispatch(
-                                e,
-                                163,
-                                &[(points, (i * 27 + layer) * 256), (&point, 0)],
-                                16u32,
-                                1,
-                            );
-                            key.record_commit(e, &group)?;
-                            // Evaluate the model's query and bind all 47 values before drawing batching coefficients.
-                            for (dst, size, col) in [(&basis, 256u32, 1), (&query, 256, 0)] {
-                                m.dispatch(e, 59, &[(&point, 0), (dst, 0)], [size, 7, 8, col], 2);
-                            }
-                            m.dispatch(
-                                e,
-                                14,
-                                &[(&group.addresses, 0), (&basis, 0), (&rows, 0)],
-                                key.layout,
-                                94,
-                            );
-                            m.dispatch(
-                                e,
-                                15,
-                                &[(&rows, 0), (&query, 0), (&original, 0)],
-                                key.layout,
-                                47,
-                            );
-                            m.dispatch(e, 163, &[(&hash, 0), (&chain, 0)], 2u32, 1);
-                            for (src, words) in
-                                [(&group.root, 32u32), (&point, 32), (&original, 94)]
-                            {
+                    let range_width =
+                        head.row_statistics[super::ROW_WORDS * live + layer].count_ones() as usize;
+                    for (range, width) in [(false, 4), (true, range_width)] {
+                        for j in 0..((pos as usize + 1) * width).div_ceil(47) {
+                            m.submit(|e| unsafe {
                                 m.dispatch(
                                     e,
-                                    44,
-                                    &[(&chain, 0), (src, 0), (src, 0)],
-                                    [words, 0],
+                                    190,
+                                    &[
+                                        (keys, layer * live * 3072 * 4),
+                                        (&group.addresses, 0),
+                                        (&masks, layer * 8),
+                                    ],
+                                    [(j * 47) as u32, live as u32, range as u32],
+                                    47 * 32,
+                                );
+                                m.dispatch(
+                                    e,
+                                    163,
+                                    &[
+                                        (points, (i * 27 + layer) * 512 + usize::from(range) * 256),
+                                        (&point, 0),
+                                    ],
+                                    16u32,
                                     1,
                                 );
-                            }
-                            m.dispatch(e, 45, &[(&chain, 0), (&anchors, 0)], 204u32, 2);
-                            for (src, dst) in [(&point, &query), (&anchors, &basis)] {
+                                key.record_commit(e, &group)?;
+                                // Evaluate the model's query and bind all 47 values before drawing batching coefficients.
                                 m.dispatch(
                                     e,
                                     59,
-                                    &[(src, 4 * 16), (dst, 0)],
+                                    &[(&point, 64), (&query, 0)],
                                     [4096u32, 0, 0, 1],
                                     32,
                                 );
-                            }
-                            m.dispatch(
-                                e,
-                                191,
-                                &[(&anchors, 0), (&basis, 0), (&query, 0), (&weights, 0)],
-                                (47 * j) as u32,
-                                N / 128,
-                            );
-                            for rd in 0..16 {
-                                let pairs: usize = if rd < 4 { 4096 } else { 2048 >> (rd - 4) };
-                                let groups = (47 * pairs).div_ceil(512usize);
-                                if rd <= 4 {
+                                m.dispatch(
+                                    e,
+                                    192,
+                                    &[
+                                        (&group.addresses, 0),
+                                        (&point, 0),
+                                        (&query, 0),
+                                        (&original, 0),
+                                    ],
+                                    range as u32,
+                                    47,
+                                );
+                                m.dispatch(e, 163, &[(&hash, 0), (&chain, 0)], 2u32, 1);
+                                for (src, words) in
+                                    [(&group.root, 32u32), (&point, 32), (&original, 94)]
+                                {
                                     m.dispatch(
                                         e,
-                                        52,
-                                        &[(&round_point, 0), (&anchors, 0), (&lut, 0)],
-                                        8 | rd as u32,
+                                        44,
+                                        &[(&chain, 0), (src, 0), (src, 0)],
+                                        [words, 0],
                                         1,
                                     );
-                                    if rd == 4 {
+                                }
+                                m.dispatch(e, 45, &[(&chain, 0), (&anchors, 0)], 204u32, 2);
+                                {
+                                    m.dispatch(
+                                        e,
+                                        59,
+                                        &[(&anchors, 4 * 16), (&basis, 0)],
+                                        [4096u32, 0, 0, 1],
+                                        32,
+                                    );
+                                }
+                                m.dispatch(
+                                    e,
+                                    191,
+                                    &[(&anchors, 0), (&basis, 0), (&query, 0), (&weights, 0)],
+                                    [(47 * j) as u32, range as u32],
+                                    N / 128,
+                                );
+                                for rd in 0..16 {
+                                    let pairs: usize = if rd < 4 { 4096 } else { 2048 >> (rd - 4) };
+                                    let groups = (47 * pairs).div_ceil(512usize);
+                                    if rd <= 4 {
                                         m.dispatch(
                                             e,
-                                            54,
+                                            52,
+                                            &[(&round_point, 0), (&anchors, 0), (&lut, 0)],
+                                            (if range { 0 } else { 8 }) | rd as u32,
+                                            1,
+                                        );
+                                        if rd == 4 {
+                                            m.dispatch(
+                                                e,
+                                                54,
+                                                &[
+                                                    (&group.addresses, 0),
+                                                    (&weights, 0),
+                                                    (&lut, 0),
+                                                    (&work[0], 0),
+                                                    (&point, 0),
+                                                    (&round_point, 0),
+                                                ],
+                                                [0u32; 3],
+                                                N / 128,
+                                            );
+                                        }
+                                    }
+                                    if rd < 4 {
+                                        m.dispatch(
+                                            e,
+                                            53,
                                             &[
                                                 (&group.addresses, 0),
                                                 (&weights, 0),
                                                 (&lut, 0),
-                                                (&work[0], 0),
+                                                (&parts, 0),
                                                 (&point, 0),
                                                 (&round_point, 0),
                                             ],
-                                            [0u32; 3],
-                                            N / 128,
+                                            [rd as u32, 0, 0, range as u32],
+                                            groups,
+                                        );
+                                    } else {
+                                        m.dispatch(
+                                            e,
+                                            55,
+                                            &[(&work[rd % 2], 0), (&parts, 0)],
+                                            (47 * pairs) as u32,
+                                            groups,
+                                        );
+                                    }
+                                    let x = (&round_point, rd * 16);
+                                    m.dispatch(
+                                        e,
+                                        57,
+                                        &[(&parts, 0), (&rounds, rd * 48), (&chain, 0), x],
+                                        groups as u32,
+                                        1,
+                                    );
+                                    if rd >= 4 {
+                                        m.dispatch(
+                                            e,
+                                            56,
+                                            &[(&work[rd % 2], 0), (&work[(rd + 1) % 2], 0), x],
+                                            (47 * pairs) as u32,
+                                            (47 * pairs).div_ceil(128),
                                         );
                                     }
                                 }
-                                if rd < 4 {
-                                    m.dispatch(
-                                        e,
-                                        53,
-                                        &[
-                                            (&group.addresses, 0),
-                                            (&weights, 0),
-                                            (&lut, 0),
-                                            (&parts, 0),
-                                            (&point, 0),
-                                            (&round_point, 0),
-                                        ],
-                                        [rd as u32, 0, 0, 0],
-                                        groups,
-                                    );
-                                } else {
-                                    m.dispatch(
-                                        e,
-                                        55,
-                                        &[(&work[rd % 2], 0), (&parts, 0)],
-                                        (47 * pairs) as u32,
-                                        groups,
-                                    );
-                                }
-                                let x = (&round_point, rd * 16);
-                                m.dispatch(
-                                    e,
-                                    57,
-                                    &[(&parts, 0), (&rounds, rd * 48), (&chain, 0), x],
-                                    groups as u32,
-                                    1,
-                                );
-                                if rd >= 4 {
-                                    m.dispatch(
-                                        e,
-                                        56,
-                                        &[(&work[rd % 2], 0), (&work[(rd + 1) % 2], 0), x],
-                                        (47 * pairs) as u32,
-                                        (47 * pairs).div_ceil(128),
-                                    );
-                                }
+                                Ok(())
+                            })?;
+                            if group.payload()
+                                != head.silu_root(
+                                    live,
+                                    layer,
+                                    j + if range { super::silu_groups(live) } else { 0 },
+                                )
+                            {
+                                return Err("SiLU root differs from forward pass".into());
                             }
-                            Ok(())
-                        })?;
-                        if group.payload() != head.silu_root(live, layer, j) {
-                            return Err("SiLU root differs from forward pass".into());
+                            let opening = group.open_at(&round_point, b"silu", 0)?;
+                            records.push(super::DigitOpening {
+                                original: unsafe {
+                                    Metal::contents::<[u128; 47]>(&original).read()
+                                },
+                                rounds: unsafe {
+                                    Metal::contents::<[[u128; 3]; 16]>(&rounds).read()
+                                },
+                                values: opening.values.as_slice().try_into().unwrap(),
+                                proof: opening.proof().into(),
+                            });
                         }
-                        let opening = group.open_at(&round_point, b"silu", 0)?;
-                        records.push(super::DigitOpening {
-                            original: unsafe { Metal::contents::<[u128; 47]>(&original).read() },
-                            rounds: unsafe { Metal::contents::<[[u128; 3]; 16]>(&rounds).read() },
-                            values: opening.values.as_slice().try_into().unwrap(),
-                            proof: opening.proof().into(),
-                        });
                     }
                 }
             }
@@ -3404,8 +3456,8 @@ mod metal {
             let silu_witness = commit
                 .map(|(key, _)| -> Result<_, String> {
                     Ok((
-                        m.buffer(27 * live * 3072 * 2, true)?,
-                        m.buffer(k * 27 * 256, true)?,
+                        m.buffer(27 * live * 3072 * 4, true)?,
+                        m.buffer(k * 27 * 512, true)?,
                         key.committed(m.buffer(47 * 4096, true)?)?,
                     ))
                 })
@@ -3602,7 +3654,7 @@ mod metal {
                 })
                 .transpose()?;
             let ids = m.buffer(k * 4, false)?;
-            let gpu_seconds = m.submit(|e| unsafe {
+            let stage = |e: Id, forward: bool, root_offsets: &[usize; 28]| unsafe {
                 let run = |pipe, args: &[&Object], arg: u32, groups: usize| {
                     let bindings: Vec<_> = args.iter().map(|v| (*v, 0)).collect();
                     m.dispatch(e, pipe, &bindings, arg, groups)
@@ -3673,7 +3725,7 @@ mod metal {
                         rows,
                     );
                 };
-                run(17, &[&self.weights[0], &tok, &residuals[0]], 1024, n * 8);
+
                 let forward_block = |l: usize,
                                      n: usize,
                                      previous: Option<&BlockTrace>,
@@ -3906,7 +3958,11 @@ mod metal {
                             m.dispatch(
                                 e,
                                 189,
-                                &[(gate, 0), (keys, l * live * 3072 * 2)],
+                                &[
+                                    (gate, 0),
+                                    (keys, l * live * 3072 * 4),
+                                    (&row_tables.as_ref().unwrap().0, (ROW_WORDS * live + l) * 8),
+                                ],
                                 0u32,
                                 live * 24,
                             );
@@ -3937,19 +3993,37 @@ mod metal {
                         n * 8,
                     );
                 };
-                for l in 0..28 {
-                    forward_block(l, n, previous.as_ref().filter(|_| l == 26), &scores, true);
+                if forward {
+                    run(17, &[&self.weights[0], &tok, &residuals[0]], 1024, n * 8);
+                    if let Some((stats, _)) = &row_tables {
+                        m.dispatch(e, 153, &[(stats, ROW_WORDS * live * 8)], 54u32, 1);
+                    }
+                    for l in 0..28 {
+                        forward_block(l, n, previous.as_ref().filter(|_| l == 26), &scores, true);
+                    }
+                    if commit.is_some() {
+                        return Ok(());
+                    }
                 }
                 if let Some((keys, _, group)) = &silu_witness {
-                    let groups = super::silu_groups(live);
                     let stats = &row_tables.as_ref().unwrap().0;
                     for layer in 0..27 {
-                        for j in 0..groups {
+                        for j in 0..root_offsets[layer + 1] - root_offsets[layer] {
+                            let range = j >= super::silu_groups(live);
+                            let first = if range {
+                                j - super::silu_groups(live)
+                            } else {
+                                j
+                            };
                             m.dispatch(
                                 e,
                                 190,
-                                &[(keys, layer * live * 3072 * 2), (&group.addresses, 0)],
-                                [(j * 47) as u32, live as u32],
+                                &[
+                                    (keys, layer * live * 3072 * 4),
+                                    (&group.addresses, 0),
+                                    (stats, (ROW_WORDS * live + layer) * 8),
+                                ],
+                                [(first * 47) as u32, live as u32, range as u32],
                                 47 * 32,
                             );
                             group.key.record_commit(e, group)?;
@@ -3958,7 +4032,11 @@ mod metal {
                                 163,
                                 &[
                                     (&group.root, 0),
-                                    (stats, ROW_WORDS * live * 8 + (layer * groups + j) * 256),
+                                    (
+                                        stats,
+                                        (ROW_WORDS * live + 27) * 8
+                                            + (root_offsets[layer] + j) * 256,
+                                    ),
                                 ],
                                 16u32,
                                 1,
@@ -4074,6 +4152,7 @@ mod metal {
                         1,
                     );
                     let (sums, leaves) = row_tables.as_ref().unwrap();
+                    let row_words = super::stored_words(live, root_offsets);
                     let count = row_words.div_ceil(256);
                     m.dispatch(
                         e,
@@ -5573,7 +5652,8 @@ mod metal {
                                     (dc, 0),
                                     rec(lut + 41 + 6 * depth),
                                     rec(addr_point + t),
-                                    (&silu_witness.as_ref().unwrap().1, (i * 27 + layer) * 256),
+                                    (&silu_witness.as_ref().unwrap().1, (i * 27 + layer) * 512),
+                                    rec(coord + t),
                                 ],
                                 0u32,
                                 1,
@@ -5768,7 +5848,17 @@ mod metal {
                     }
                 }
                 Ok(())
-            })?;
+            };
+            let mut gpu_seconds = m.submit(|e| stage(e, true, &[0; 28]))?;
+            let mut row_words = 0;
+            if let Some((stats, _)) = &row_tables {
+                let prefix = unsafe {
+                    std::slice::from_raw_parts(Metal::contents::<u64>(stats), ROW_WORDS * live + 27)
+                };
+                let slots = super::silu_offsets(live, prefix).map_err(|e| e.to_string())?;
+                row_words = super::stored_words(live, &slots);
+                gpu_seconds += m.submit(|e| stage(e, false, &slots))?;
+            }
             unsafe {
                 if Metal::contents::<u32>(&error).read() != 0 {
                     return Err("fixed-point arithmetic exceeded trace bounds".into());
@@ -6898,6 +6988,7 @@ impl DigitOpening<'_> {
         point: &[u128; 16],
         group: usize,
         live: usize,
+        width: Option<usize>,
     ) -> Result<Vec<u128>, String> {
         if self
             .original
@@ -6924,7 +7015,7 @@ impl DigitOpening<'_> {
         let active = sub(1, mul(a[14], a[15]));
         let mut claim = 0;
         for c in 0..47 {
-            if group * 47 + c < 4 * live {
+            if group * 47 + c < width.unwrap_or(4) * live {
                 claim = add(claim, mul(a[16 + c], active));
             }
             claim = add(claim, mul(a[110 + c], self.original[c]));
@@ -6937,11 +7028,16 @@ impl DigitOpening<'_> {
         };
         let rows = eq(&a[4..16], &r[4..]);
         let boolean = mul(rows, eq(&a[..4], &r[..4]));
-        let query = eq(point, &r);
+        let query = if width.is_some() {
+            let digit = (0..4).fold(0, |v, b| add(v, mul(1 << b, r[b])));
+            mul(digit, eq(&point[4..], &r[4..]))
+        } else {
+            eq(point, &r)
+        };
         let mut terminal = 0;
         for (c, &o) in self.values.iter().enumerate() {
             let mut mass = a[16 + c];
-            if (group * 47 + c) % 4 == 3 {
+            if width.is_none() && (group * 47 + c) % 4 == 3 {
                 // A 14-bit SiLU address has a two-bit most significant digit.
                 mass = add(mass, mul(a[157 + c], add(mul(4, r[2]), mul(8, r[3]))));
             }
@@ -7040,11 +7136,23 @@ impl<T: Wire> Wire for Vec<T> {
 impl<const N: usize> Wire for ResidualProjection<N> {
     fields!(skip, remainder, rounds, activated);
 }
-fn digit_opening_count(positions: &[u32]) -> usize {
-    positions
+fn digit_opening_count(positions: &[u32], stats: &[u64], live: usize) -> std::io::Result<usize> {
+    if stats.len() != stored_words(live, &silu_offsets(live, stats)?) {
+        return Err(wire_error());
+    }
+    let masks = &stats[ROW_WORDS * live..][..27];
+
+    Ok(positions
         .iter()
-        .map(|&p| 27 * silu_groups(1 + p as usize))
-        .sum()
+        .map(|&p| {
+            let rows = p as usize + 1;
+            27 * silu_groups(rows)
+                + masks
+                    .iter()
+                    .map(|m| (rows * m.count_ones() as usize).div_ceil(47))
+                    .sum::<usize>()
+        })
+        .sum())
 }
 fn model_shape(positions: &[u32]) -> std::io::Result<(usize, usize)> {
     let max = *positions.iter().max().ok_or_else(wire_error)?;
@@ -7061,7 +7169,8 @@ fn model_shape(positions: &[u32]) -> std::io::Result<(usize, usize)> {
 }
 impl<'a> HeadProof<'a> {
     fn silu_root(&self, live: usize, layer: usize, group: usize) -> [u8; 256] {
-        let at = ROW_WORDS * live + (layer * silu_groups(live) + group) * 32;
+        let slots = silu_offsets(live, &self.row_statistics).expect("validated layer masks");
+        let at = ROW_WORDS * live + 27 + (slots[layer] + group) * 32;
         let mut root = [0; 256];
         for (dst, &v) in root
             .chunks_exact_mut(8)
@@ -7080,17 +7189,16 @@ impl<'a> HeadProof<'a> {
         openings: &[Vec<u8>],
     ) -> std::io::Result<()> {
         let (live, groups) = model_shape(positions)?;
-        if self.digit_openings.len() != digit_opening_count(positions)
+        if self.digit_openings.len() != digit_opening_count(positions, &self.row_statistics, live)?
             || roots.len() != groups
             || openings.len() != groups
             || self.margins.len() != groups
             || self.norm.len() != positions.len()
             || self.down.len() != positions.len()
-            || self.row_statistics.len() != row_words(live)
         {
             return Err(wire_error());
         }
-        out.write_all(b"AKQRED06")?;
+        out.write_all(b"AKQRED07")?;
         for (root, proof) in roots.iter().zip(openings) {
             out.write_all(root)?;
             out.write_all(
@@ -7099,6 +7207,9 @@ impl<'a> HeadProof<'a> {
                     .to_le_bytes(),
             )?;
             out.write_all(proof)?;
+        }
+        for x in &self.row_statistics {
+            x.put(&mut out)?;
         }
         for record in &self.digit_openings {
             record.original.put(&mut out)?;
@@ -7110,9 +7221,6 @@ impl<'a> HeadProof<'a> {
                     .to_le_bytes(),
             )?;
             out.write_all(&record.proof)?;
-        }
-        for x in &self.row_statistics {
-            x.put(&mut out)?;
         }
         for x in &self.down {
             x.put(&mut out)?;
@@ -7136,7 +7244,12 @@ impl<'a> HeadProof<'a> {
     ) -> std::io::Result<Self> {
         let k = positions.len();
         let mut digit_openings = Vec::new();
-        for _ in 0..digit_opening_count(positions) {
+        let mut row_statistics = read_items(ROW_WORDS * live + 27, &mut input)?;
+        let slots = silu_offsets(live, &row_statistics)?;
+        for _ in 0..32 * slots[27] {
+            row_statistics.push(Wire::get(&mut input)?);
+        }
+        for _ in 0..digit_opening_count(positions, &row_statistics, live)? {
             let original = Wire::get(&mut input)?;
             let rounds = Wire::get(&mut input)?;
             let values = Wire::get(&mut input)?;
@@ -7151,7 +7264,7 @@ impl<'a> HeadProof<'a> {
         }
         let head = Self {
             digit_openings,
-            row_statistics: read_items(row_words(live), &mut input)?,
+            row_statistics,
             down: read_items(k, &mut input)?,
             norm: read_items(k, &mut input)?,
             margins: read_items(groups, &mut input)?,
@@ -7265,7 +7378,7 @@ impl VerifierKey {
         file: &[u8],
     ) -> Result<HeadClaims, String> {
         let mut input = file
-            .strip_prefix(b"AKQRED06")
+            .strip_prefix(b"AKQRED07")
             .ok_or("wrong Qwen proof format")?;
         if positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
@@ -7341,10 +7454,13 @@ impl VerifierKey {
                 proof.as_ref(),
             )?;
         }
-        if head.digit_openings.len() != digit_opening_count(positions) {
+        let live = 1 + *positions.iter().max().unwrap() as usize;
+        if head.digit_openings.len()
+            != digit_opening_count(positions, &head.row_statistics, live)
+                .map_err(|e| e.to_string())?
+        {
             return Err("wrong SiLU opening count".into());
         }
-        let live = 1 + *positions.iter().max().unwrap() as usize;
         let mut records = head.digit_openings.iter();
         for (row, &pos) in claims.down.iter().zip(positions) {
             for (layer, block) in row.blocks.iter().rev().enumerate() {
@@ -7361,7 +7477,7 @@ impl VerifierKey {
                 for group in 0..silu_groups(pos as usize + 1) {
                     let record = records.next().unwrap();
                     let root = head.silu_root(live, layer, group);
-                    let terminal = record.onehot(&root, &point, group, live)?;
+                    let terminal = record.onehot(&root, &point, group, live, None)?;
                     verify_opening(
                         self,
                         b"silu",
@@ -7376,6 +7492,39 @@ impl VerifierKey {
                             digits[col % 4] = add(digits[col % 4], mul(time[col / 4], v));
                         }
                     }
+                }
+                let mask = head.row_statistics[ROW_WORDS * live + layer];
+                let planes: Vec<usize> = (0..28).filter(|b| mask >> b & 1 != 0).collect();
+                let (time, channel) = block.previous_factor_point.split_at(depth);
+                let time = equality(time);
+                let point = std::array::from_fn(|b| if b < 4 { 0 } else { channel[15 - b] });
+                let mut slacks = [0; 4];
+                for group in 0..((pos as usize + 1) * planes.len()).div_ceil(47) {
+                    let record = records.next().unwrap();
+                    let root = head.silu_root(live, layer, silu_groups(live) + group);
+                    let terminal = record.onehot(&root, &point, group, live, Some(planes.len()))?;
+                    verify_opening(
+                        self,
+                        b"silu",
+                        &root,
+                        &terminal,
+                        &record.values,
+                        &record.proof,
+                    )?;
+                    for (c, &v) in record.original.iter().enumerate() {
+                        let col = group * 47 + c;
+                        let row = col / planes.len();
+                        if row <= pos as usize {
+                            let plane = planes[col % planes.len()];
+                            slacks[plane / 7] = add(
+                                slacks[plane / 7],
+                                mul(mul(v, time[row]), 1 << (4 * (plane % 7))),
+                            );
+                        }
+                    }
+                }
+                if slacks != block.silu_slacks {
+                    return Err("SiLU interval differs from bounded slack digits".into());
                 }
                 if digits != block.digit_values {
                     return Err("SiLU digits differ from committed columns".into());
@@ -7431,7 +7580,12 @@ pub fn reduce_greedy_head(
     {
         return Err("invalid greedy head statement".into());
     }
-    if proof.row_statistics.len() != row_words(live) {
+    if proof.row_statistics.len()
+        != stored_words(
+            live,
+            &silu_offsets(live, &proof.row_statistics).map_err(|e| e.to_string())?,
+        )
+    {
         return Err("wrong model row table length".into());
     }
     let rotations = rope_table(live);

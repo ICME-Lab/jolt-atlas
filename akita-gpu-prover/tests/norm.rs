@@ -35,7 +35,7 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
     .unwrap();
     unsafe {
         assert_eq!(Metal::contents::<u32>(&error).read(), 0);
-        assert_eq!(Metal::contents::<[u64;2]>(&sums).read(), [1024, 36*1024]);
+        assert_eq!(Metal::contents::<[u64; 2]>(&sums).read(), [1024, 36 * 1024]);
         for i in 0..2048 {
             let d = [16, 17][i / 1024];
             let n = x[i] * w[i % 1024];
@@ -146,6 +146,25 @@ fn silu_interval_digits_cover_signed_ties_and_both_tails() {
         Ok(())
     })
     .unwrap();
+    let mask = gpu.upload(&[0u64]).unwrap();
+    let captured = gpu.buffer(x.len() * 4, true).unwrap();
+    let packed = gpu.buffer(47 * 4096, false).unwrap();
+    gpu.submit(|e| unsafe {
+        gpu.dispatch(e, 189, &[(&gate, 0), (&captured, 0), (&mask, 0)], 0u32, 24);
+        gpu.dispatch(
+            e,
+            190,
+            &[(&captured, 0), (&packed, 0), (&mask, 0)],
+            [0u32, 1, 1],
+            47 * 32,
+        );
+        Ok(())
+    })
+    .unwrap();
+    let mask = unsafe { Metal::contents::<u64>(&mask).read() };
+    let columns = unsafe { std::slice::from_raw_parts(Metal::contents::<u8>(&packed), 47 * 4096) };
+    let planes: Vec<_> = (0..28).filter(|b| mask >> b & 1 != 0).collect();
+    assert!(columns[4096 * planes.len()..].iter().all(|&d| d == 16));
     let digits = unsafe { std::slice::from_raw_parts(Metal::contents::<u8>(&out), 3072 * 82) };
     let decode = |at: usize, n: usize| {
         digits[at..at + n]
@@ -173,6 +192,13 @@ fn silu_interval_digits_cover_signed_ties_and_both_tails() {
         } else {
             [delta[0], delta[1], 0, 0]
         };
+        let mut from_columns = [0i32; 4];
+        for (col, &plane) in planes.iter().enumerate() {
+            let digit = columns[col * 4096 + j];
+            assert!(digit < 16);
+            from_columns[plane / 7] += i32::from(digit) << (4 * (plane % 7));
+        }
+        assert_eq!(from_columns, want);
         for (n, v) in want.into_iter().enumerate() {
             assert_eq!(decode(3072 * 50 + 28 * j + n * 7, 7), v);
         }
@@ -182,71 +208,122 @@ fn silu_interval_digits_cover_signed_ties_and_both_tails() {
 #[test]
 fn attention_division_encodes_both_signs_and_odd_masses() {
     let gpu = Metal::new().unwrap();
-    let mut scores = vec![0i32; 2*16*2];
-    let mut v=vec![0i32;2*1024];
-    let mut context=vec![0i32;2*2048];
+    let mut scores = vec![0i32; 2 * 16 * 2];
+    let mut v = vec![0i32; 2 * 1024];
+    let mut context = vec![0i32; 2 * 2048];
     for h in 0..16 {
-        let mass=2+(h%2) as i32;
-        scores[(16+h)*2]=1;
-        scores[(16+h)*2+1]=mass-1;
+        let mass = 2 + (h % 2) as i32;
+        scores[(16 + h) * 2] = 1;
+        scores[(16 + h) * 2 + 1] = mass - 1;
         for c in 0..128 {
-            let raw=(c as i32%17)-8;
-            v[(h/2)*128+c]=raw;
-            context[(16+h)*128+c]=raw.signum()*((raw.abs()+mass/2)/mass);
+            let raw = (c as i32 % 17) - 8;
+            v[(h / 2) * 128 + c] = raw;
+            context[(16 + h) * 128 + c] = raw.signum() * ((raw.abs() + mass / 2) / mass);
         }
     }
-    let weights=gpu.upload(&scores).unwrap();
-    let values=gpu.upload(&v).unwrap();
-    let quotients=gpu.upload(&context).unwrap();
-    let positions=gpu.upload(&[1u32]).unwrap();
-    let digits=gpu.buffer(2048*37,false).unwrap();
-    gpu.submit(|e|unsafe{
-        gpu.dispatch(e,110,&[(&weights,0),(&values,0),(&quotients,0),(&positions,0),(&digits,0)],2u32,16);
+    let weights = gpu.upload(&scores).unwrap();
+    let values = gpu.upload(&v).unwrap();
+    let quotients = gpu.upload(&context).unwrap();
+    let positions = gpu.upload(&[1u32]).unwrap();
+    let digits = gpu.buffer(2048 * 37, false).unwrap();
+    gpu.submit(|e| unsafe {
+        gpu.dispatch(
+            e,
+            110,
+            &[
+                (&weights, 0),
+                (&values, 0),
+                (&quotients, 0),
+                (&positions, 0),
+                (&digits, 0),
+            ],
+            2u32,
+            16,
+        );
         Ok(())
-    }).unwrap();
-    let data=unsafe{std::slice::from_raw_parts(Metal::contents::<u8>(&digits),2048*37)};
-    for (i,row) in data.chunks_exact(37).enumerate() {
-        let decode=|a:usize,b:usize|row[a..b].iter().rev().fold(0i64,|x,&d|16*x+i64::from(d));
-        let (p,n,z)=(row[34] as i64,row[35] as i64,row[36] as i64);
-        let m=2+(i/128%2) as i64;
-        let raw=(i%128%17) as i64-8;
-        let q=i64::from(context[2048+i]);
-        assert_eq!(p+n+z,1);
-        assert_eq!(decode(0,7)+p-0xfffffff*n,q);
-        assert_eq!(decode(0,7)+decode(7,14),0xffffffe*(p+n));
-        assert_eq!(decode(14,24)-(m-1)/2-(1-m%2)*p,raw-m*q);
-        assert_eq!(decode(14,24)+decode(24,34),2*((m-1)/2)+(1-m%2)*(p+n));
+    })
+    .unwrap();
+    let data = unsafe { std::slice::from_raw_parts(Metal::contents::<u8>(&digits), 2048 * 37) };
+    for (i, row) in data.chunks_exact(37).enumerate() {
+        let decode = |a: usize, b: usize| {
+            row[a..b]
+                .iter()
+                .rev()
+                .fold(0i64, |x, &d| 16 * x + i64::from(d))
+        };
+        let (p, n, z) = (row[34] as i64, row[35] as i64, row[36] as i64);
+        let m = 2 + (i / 128 % 2) as i64;
+        let raw = (i % 128 % 17) as i64 - 8;
+        let q = i64::from(context[2048 + i]);
+        assert_eq!(p + n + z, 1);
+        assert_eq!(decode(0, 7) + p - 0xfffffff * n, q);
+        assert_eq!(decode(0, 7) + decode(7, 14), 0xffffffe * (p + n));
+        assert_eq!(decode(14, 24) - (m - 1) / 2 - (1 - m % 2) * p, raw - m * q);
+        assert_eq!(
+            decode(14, 24) + decode(24, 34),
+            2 * ((m - 1) / 2) + (1 - m % 2) * (p + n)
+        );
     }
 }
 
 #[test]
 fn exponential_addresses_round_clamp_and_exclude_future_scores() {
-    let gpu=Metal::new().unwrap();
-    let mut scores=vec![0i32;7*16*7];
+    let gpu = Metal::new().unwrap();
+    let mut scores = vec![0i32; 7 * 16 * 7];
     for head in 0..16 {
-        scores[(5*16+head)*7..(5*16+head+1)*7].copy_from_slice(&[0,-31,-32,-262111,-262112,-300000,500000]);
+        scores[(5 * 16 + head) * 7..(5 * 16 + head + 1) * 7]
+            .copy_from_slice(&[0, -31, -32, -262111, -262112, -300000, 500000]);
     }
-    let scores=gpu.upload(&scores).unwrap();let positions=gpu.upload(&[5u32,0]).unwrap();
-    let digits=gpu.buffer(2*16*8*4,false).unwrap();let slack=gpu.buffer(2*16*8*16,false).unwrap();let records=gpu.buffer(32*128*16,false).unwrap();
-    gpu.submit(|e|unsafe {
-        gpu.dispatch(e,112,&[(&scores,0),(&positions,0),(&digits,0),(&slack,0),(&records,0)],[7u32,8,128],32);Ok(())
-    }).unwrap();
-    let gaps=unsafe{std::slice::from_raw_parts(Metal::contents::<[u8;16]>(&slack),32*8)};
-    for (i,cell) in gaps.iter().enumerate() {
-        let value=|v:&[u8]|v.iter().rev().fold(0u32,|a,&b|a*16+u32::from(b));
-        let (lo,hi)=(value(&cell[..8]),value(&cell[8..]));
-        if i/8<16 && i%8<=5 {
-            let gap=[0,31,32,262111,262112,300000][i%8];
-            let key=((gap+32)/64u32).min(4096);
-            let lower=(64*key).saturating_sub(32);
-            let upper=if key==4096{2*0xfffffff}else{64*key+31};
-            assert_eq!((lo,hi),(gap-lower,upper-gap));
+    let scores = gpu.upload(&scores).unwrap();
+    let positions = gpu.upload(&[5u32, 0]).unwrap();
+    let digits = gpu.buffer(2 * 16 * 8 * 4, false).unwrap();
+    let slack = gpu.buffer(2 * 16 * 8 * 16, false).unwrap();
+    let records = gpu.buffer(32 * 128 * 16, false).unwrap();
+    gpu.submit(|e| unsafe {
+        gpu.dispatch(
+            e,
+            112,
+            &[
+                (&scores, 0),
+                (&positions, 0),
+                (&digits, 0),
+                (&slack, 0),
+                (&records, 0),
+            ],
+            [7u32, 8, 128],
+            32,
+        );
+        Ok(())
+    })
+    .unwrap();
+    let gaps = unsafe { std::slice::from_raw_parts(Metal::contents::<[u8; 16]>(&slack), 32 * 8) };
+    for (i, cell) in gaps.iter().enumerate() {
+        let value = |v: &[u8]| v.iter().rev().fold(0u32, |a, &b| a * 16 + u32::from(b));
+        let (lo, hi) = (value(&cell[..8]), value(&cell[8..]));
+        if i / 8 < 16 && i % 8 <= 5 {
+            let gap = [0, 31, 32, 262111, 262112, 300000][i % 8];
+            let key = ((gap + 32) / 64u32).min(4096);
+            let lower = (64 * key).saturating_sub(32);
+            let upper = if key == 4096 {
+                2 * 0xfffffff
+            } else {
+                64 * key + 31
+            };
+            assert_eq!((lo, hi), (gap - lower, upper - gap));
         }
     }
-    let rows=unsafe{std::slice::from_raw_parts(Metal::contents::<[u8;4]>(&digits),2*16*8)};
-    for (i,row) in rows.chunks_exact(8).enumerate(){
-        let ids:Vec<_>=row.iter().map(|v|v.iter().rev().fold(0u32,|a,&b|16*a+u32::from(b))).collect();
-        if i<16{assert_eq!(ids,[0,0,1,4095,4096,4096,0,0]);}else{assert_eq!(ids,[0;8]);}
+    let rows =
+        unsafe { std::slice::from_raw_parts(Metal::contents::<[u8; 4]>(&digits), 2 * 16 * 8) };
+    for (i, row) in rows.chunks_exact(8).enumerate() {
+        let ids: Vec<_> = row
+            .iter()
+            .map(|v| v.iter().rev().fold(0u32, |a, &b| 16 * a + u32::from(b)))
+            .collect();
+        if i < 16 {
+            assert_eq!(ids, [0, 0, 1, 4095, 4096, 4096, 0, 0]);
+        } else {
+            assert_eq!(ids, [0; 8]);
+        }
     }
 }
 
@@ -353,11 +430,11 @@ fn silu_group_distinguishes_live_and_padded_columns() {
     };
     let root = [0; 256];
     let point = [0; 16];
-    assert!(record.onehot(&root, &point, 1, 1).is_ok());
-    assert!(record.onehot(&root, &point, 0, 1).is_err());
+    assert!(record.onehot(&root, &point, 1, 1, None).is_ok());
+    assert!(record.onehot(&root, &point, 0, 1, None).is_err());
     record.original[0] = 1;
-    assert!(record.onehot(&root, &point, 1, 1).is_err());
+    assert!(record.onehot(&root, &point, 1, 1, None).is_err());
     record.original[0] = 0;
     record.values[3] = 1;
-    assert!(record.onehot(&root, &point, 1, 1).is_err());
+    assert!(record.onehot(&root, &point, 1, 1, None).is_err());
 }

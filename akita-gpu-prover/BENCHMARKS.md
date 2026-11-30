@@ -1457,3 +1457,27 @@ evaluations and 48 Sumcheck coefficients (1,520 bytes). Akita proof lengths
 also vary. The benchmark does not isolate the GPU time of the new Sumcheck.
 The SiLU interval inequalities, inner softmax lookup and rounding constraints
 remain outside this verified statement.
+
+## Bounded SiLU intervals in all inner layers
+
+Qwen3-0.6B, 16 input tokens, one greedy output at position 15. The proof file
+now ties the four interval distances in each of the 27 inner layers to
+nonnegative integers before checking the selected SiLU table entry. The
+address columns used 54 Akita openings. The bounded distances added 73.
+Reserving seven hexadecimal digits for each of four distances in every layer
+would have required 270 additional openings. The trace instead selected the
+digit positions used by each layer across the entire prefix, then bound this
+selection and its commitments before the model challenges.
+
+| Measured portion | Wall time |
+|---|---:|
+| Trace, model Sumchecks and commitments | 3.234 s |
+| 12 greedy openings | 3.956 s |
+| 127 SiLU groups, including reconstruction, Sumcheck and opening | 41.193 s |
+| Generation before serialization | 48.383 s |
+| Independent CPU verification from the file | 91.968 s |
+
+The file contained 11,152,154 bytes. The previous 23.237 s run did not
+prove the four inner interval inequalities. The forward and reverse phases
+keep the gate tensors and challenges on Metal. Between the phases the host
+reads one 64-bit mask for each of 27 layers to schedule the used groups.

@@ -588,7 +588,15 @@ with open(sys.argv[1],'rb') as f:
         )
         .is_err());
     };
-    assert_eq!(proof.row_statistics.len(), (710 + 27 * 32) * 8 + 27 * 32);
+    let masks = &proof.row_statistics[(710 + 27 * 32) * 8..][..27];
+    let slots = masks
+        .iter()
+        .map(|m| 1 + (8 * m.count_ones() as usize).div_ceil(47))
+        .sum::<usize>();
+    assert_eq!(
+        proof.row_statistics.len(),
+        (710 + 27 * 32) * 8 + 27 + 32 * slots
+    );
     proof.row_statistics[0] ^= 1;
     reject(proof);
     proof.row_statistics[0] ^= 1;

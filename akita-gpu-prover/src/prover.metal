@@ -1045,7 +1045,7 @@ kernel void margin_address_round(device const uchar *address,device const Quarti
     for(uint i=group*512+lane;i<(group+1)*512;i+=128){
         uint a=address[i];if(a==16)continue;
         DigitPair l=lut[a];Quartic w=weight[i];
-        F u=field_add(w.a,times(w.b,l.addr)),du=scale_word(w.b,!cfg.z&&j<2?0:1u<<j);
+        F u=field_add(w.a,times(w.b,l.addr)),du=scale_word(w.b,!cfg.z&&!cfg.w&&j<2?0:1u<<j);
         if(any(w.d!=F(0))){Pair q=selector_line(cfg.z?selector_coords(meta,cfg.y+i,cfg.z,cfg.w):meta,r,j,a);
             u=field_add(u,times(w.d,q.zero));du=field_add(du,times(w.d,q.quadratic));}
         sum=plus4(sum,margin_coeff(l.o,l.od,u,du,times(w.c,l.v),times(w.c,l.vd)));
@@ -1428,7 +1428,7 @@ inline int4 silu_interval(uint key,device const int *lut){
     if(key==8194)return int4(262176,262176,0,0xfffffff-262176);
     if(key>=8193)return int4(-0xfffffff,0,0xfffffff-262176,0);
     int t=int(key)-4096,lo=t*64-32+int(t<=0),hi=t*64+32-int(t>=0);
-    return int4(lo,lut[key],hi-lo,0);
+    return int4(lo,lut?lut[key]:0,hi-lo,0);
 }
 inline uint silu_key(int x){
     int t=int(nearest(x,64));return t < -4096 ? 8193 : t>4096 ? 8194 : uint(t+4096);
@@ -2759,8 +2759,8 @@ kernel void silu_digit_counts(device const int *gate,device const F *te,device c
     for(uint n=0;n<4;n++,a>>=4)histogram_add(bins,8*(64*shard+16*n+(a&15)),w);
 }
 kernel void silu_digit_reduce(device const uint *bins,device const F *lut,device ulong *chain,
-    device F *out,device const F *channel,device F *opening,constant uint &unused,uint j [[thread_index_in_threadgroup]]){
-    if(j<12)opening[4+j]=channel[11-j];
+    device F *out,device const F *channel,device F *opening,device const F *factor,constant uint &unused,uint j [[thread_index_in_threadgroup]]){
+    if(j<12){opening[4+j]=channel[11-j];opening[20+j]=factor[11-j];}if(j<4)opening[16+j]=0;
     threadgroup F counts[64],weights[64],mix[4],x;
     if(j<4)mix[j]=key_mix(chain,j);
     if(j<64){
@@ -2794,16 +2794,35 @@ kernel void silu_digit_reduce(device const uint *bins,device const F *lut,device
     }
     if(!j){for(uint d=0;d<4;d++)out[8+d]=counts[16*d];key_bind(chain,0x31736370756c6973ul,out+8,4);}
 }
-kernel void silu_keys(device const int *x,device ushort *keys,constant uint &unused,uint i [[thread_position_in_grid]]){
-    keys[i]=ushort(silu_key(x[i]));
+kernel void silu_capture(device const int *x,device int *gates,device atomic_uint *mask,constant uint &unused,uint i [[thread_position_in_grid]]){
+    int gate=x[i];gates[i]=gate;uint key=silu_key(gate);
+    uint4 slack=silu_slacks(gate,key,silu_interval(key,nullptr));uint used=0;
+    for(uint c=0;c<4;c++)for(uint j=0;j<7;j++)if((slack[c]>>(4*j))&15)used|=1u<<(7*c+j);
+    uint bits=simd_or(used);if((i&31)==0)atomic_fetch_or_explicit(mask,bits,memory_order_relaxed);
 }
-kernel void silu_columns(device const ushort *keys,device uchar *columns,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
-    uint col=cfg.x+i/4096,row=col/4,c=i%4096;
-    columns[i]=row<cfg.y&&c<3072?uchar((keys[row*3072+c]>>(4*(col%4)))&15):16;
+kernel void silu_columns(device const int *gates,device uchar *columns,device const uint *planes,constant uint3 &cfg,uint i [[thread_position_in_grid]]){
+    uint col=cfg.x+i/4096,c=i%4096,mask=*planes,width=cfg.z?popcount(mask):4;
+    uchar digit=16;
+    if(col<width*cfg.y && c<3072){
+        int x=gates[col/width*3072+c];uint key=silu_key(x),k=col%width;
+        if(cfg.z){
+            for(uint j=0;j<k;j++)mask&=mask-1;
+            uint plane=ctz(mask);uint4 v=silu_slacks(x,key,silu_interval(key,nullptr));
+            digit=(v[plane/7]>>(4*(plane%7)))&15;
+        }else digit=(key>>(4*k))&15;
+    }
+    columns[i]=digit;
 }
-
 kernel void silu_onehot_weights(device const F *anchor,device const F *row,device const F *query,
-    device Quartic *weights,constant uint &first,uint i [[thread_position_in_grid]]){
-    uint p=i/4096,c=i%4096;
-    weights[i]={times(anchor[16+p],row[c]),(first+p)%4==3?times(anchor[157+p],row[c]):F(0),times(anchor[63+p],row[c]),times(anchor[110+p],query[c])};
+    device Quartic *weights,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    uint p=i/4096,c=i%4096;F q=times(anchor[110+p],query[c]);
+    weights[i]={times(anchor[16+p],row[c]),cfg.y?q:(cfg.x+p)%4==3?times(anchor[157+p],row[c]):F(0),times(anchor[63+p],row[c]),cfg.y?F(0):q};
+}
+kernel void silu_range_values(device const uchar *cols,device const F *point,device const F *rows,device F *out,
+    constant uint &range,uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    threadgroup F lut[16],s[128];if(j<16){F v=word(1);for(uint b=0;b<4;b++)v=times(v,(j>>b)&1?point[b]:field_sub(word(1),point[b]));lut[j]=v;}
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    F v=0;for(uint i=j;i<4096;i+=128){uint d=cols[g*4096+i];if(d<16)v=field_add(v,range?scale_word(rows[i],d):times(rows[i],lut[d]));}
+    s[j]=v;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=64;n;n>>=1){if(j<n)s[j]=field_add(s[j],s[j+n]);threadgroup_barrier(mem_flags::mem_threadgroup);}if(!j)out[g]=s[0];
 }

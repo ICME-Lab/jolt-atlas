@@ -99,6 +99,15 @@ column evaluations with one Akita opening per group and combines the original
 evaluations using the token weights. Each group holds 47 columns of 4,096 channels, including
 channel padding. The final group can span the end of a requested prefix.
 
-The inner SiLU interval bounds, exponential lookup and
-remaining rounding witnesses still require proof. See [BENCHMARKS.md](BENCHMARKS.md)
+For every inner SiLU the file also proves that the gate falls inside the
+selected table interval. Four unsigned 28-bit distances encode the regular
+interval and its two saturation tails. During trace generation Metal marks
+the hexadecimal digits used anywhere in each layer. The host reads 27 masks
+once to size the commitment groups. The masks and roots enter the model
+transcript before its challenges. The verifier treats omitted digits as zero
+and reconstructs all four distances at the gate evaluation point using the
+opened digit columns. Thus an incorrect mask cannot excuse a negative distance.
+
+The inner exponential lookup, maximum dominance and remaining rounding
+witnesses still require proof. See [BENCHMARKS.md](BENCHMARKS.md)
 for the scope of each timing.

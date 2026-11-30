@@ -50,6 +50,10 @@ The 2-column schedule continues through the transition to a raw
 commitment and completes Stage 2 of the fourth recursive level. The
 47-column schedule completes Stage 2 of the second recursive level.
 The remaining levels require the scheduled physical L2 norm proof.
+Metal implements the D64 selective challenge filter and the basis-32
+digit range tree. Tests check challenge selection against Akita and close
+the basis-32 range claim against a direct evaluation of the packed digits.
+The remaining folds do not yet call the selective challenge filter.
 The full Qwen3 proof and terminal verification are still under
 development. See [BENCHMARKS.md](BENCHMARKS.md) for the scope and
 timings of the implemented components.

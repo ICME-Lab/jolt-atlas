@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 49],
+    kernels: [Object; 51],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -286,6 +286,8 @@ impl Metal {
                 "batch_range_leaves",
                 "reduced_relation",
                 "reduced_quadratic",
+                "selective_candidates",
+                "selective_coins",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -2280,8 +2282,9 @@ impl OpeningPreparation<'_, '_, '_> {
         )
     }
 
-    fn wide_range_tables(device: &Object) -> Result<[Buffer; 3]> {
-        let mut leaves = vec![[0u128; 5]; 8];
+    fn wide_range_tables(device: &Object, basis: u32) -> Result<[Buffer; 3]> {
+        let half = 1usize << (basis - 1);
+        let mut leaves = vec![[0u128; 5]; half / 4];
         for (i, coeff) in leaves.iter_mut().enumerate() {
             coeff[0] = 1;
             for j in 0..4 {
@@ -2301,7 +2304,7 @@ impl OpeningPreparation<'_, '_, '_> {
         let leaf_table: Vec<_> = leaves
             .iter()
             .map(|coeff| {
-                (0..32)
+                (0..half as u128)
                     .map(|d| {
                         let image = d * (d + 1);
                         coeff.iter().rev().fold(0, |v, &c| add(mul(v, image), c))
@@ -2316,7 +2319,7 @@ impl OpeningPreparation<'_, '_, '_> {
                     .0
                     .iter()
                     .flat_map(|group| {
-                        (0..32).map(move |i| group.iter().fold(1, |v, column| mul(v, column[i])))
+                        (0..half).map(move |i| group.iter().fold(1, |v, column| mul(v, column[i])))
                     })
                     .flat_map(scalar_words)
                     .collect(),
@@ -2366,14 +2369,18 @@ impl OpeningPreparation<'_, '_, '_> {
         } = scratch;
         let rounds = Buffer::new(device, 21 * n)?;
         let terminal = Buffer::new(device, 16)?;
-        let wide = basis == 6;
+        let wide = basis >= 5;
         let mut products: Vec<RangeProductProof> = Vec::with_capacity(2);
         let leaf = Buffer::new(device, 20)?;
         if wide {
-            let tables = Self::wide_range_tables(device)?;
+            let tables = Self::wide_range_tables(device, basis)?;
             let folded = Buffer::new(device, 8 * size)?;
-            for (stage, (degree, children, work)) in [(2, 2, 1), (4, 8, 3)].into_iter().enumerate()
-            {
+            let stages: &[(u32, u32, u32, usize)] = if basis == 6 {
+                &[(2, 2, 1, 0), (4, 8, 3, 1)]
+            } else {
+                &[(4, 4, 2, 1)]
+            };
+            for (stage, &(degree, children, work, table)) in stages.iter().enumerate() {
                 let (point, batching) = match products.last() {
                     Some(previous) => (&previous.rounds, &previous.terminal),
                     None => (challenges, challenges),
@@ -2407,14 +2414,14 @@ impl OpeningPreparation<'_, '_, '_> {
                         groups as u32,
                         message_words as u32,
                         degree,
-                        0,
+                        children | ((1 << (basis - 1)) << 8),
                     ];
                     batch.dispatch(
                         44,
                         &[
                             &successor.digits,
                             &folded,
-                            &tables[stage],
+                            &tables[table],
                             partials,
                             &equality,
                             &rounds,
@@ -2447,8 +2454,8 @@ impl OpeningPreparation<'_, '_, '_> {
             }
             batch.dispatch(
                 46,
-                &[&tables[2], &products[1].terminal, &leaf],
-                [0; 8],
+                &[&tables[2], &products.last().unwrap().terminal, &leaf],
+                [1 << (basis - 3), 0, 0, 0, 0, 0, 0, 0],
                 1,
                 5,
             );

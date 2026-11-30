@@ -1795,35 +1795,32 @@ inline void unrank_64(ulong rank, uint k, uint limit, device const uint4 *choose
   }
 }
 
-kernel void recursive_coins(device const uint *message [[buffer(0)]],
-                             device const uint4 *choose [[buffer(1)]],
-                             device int *coins [[buffer(2)]],
-                             device const uint *control [[buffer(3)]],
-                             constant uint &blocks [[buffer(4)]],
-                             uint block [[thread_position_in_grid]]) {
-  if (block >= blocks)
-    return;
-  uint start = 128 * block;
-  ulong signs = ulong(message[start / 32]) | (ulong(message[start / 32 + 1] & 511u) << 32);
-  // The 87 rank bits are split by C(64,31). The running remainder and
-  // the eventual quotient both fit in u64.
-  uint input[3] = {bits_at(message, start + 41), bits_at(message, start + 73),
-                   bits_at(message, start + 105) & 0x7fffffu};
-  ulong low = 0, high = 0;
+template <uint Twos, uint RankBits>
+inline bool decode_recursive_coin(device const uint *message, device const uint4 *choose,
+                                  uint candidate, thread int *out) {
+  constexpr uint terms = 31 + Twos;
+  uint start = (terms + RankBits) * candidate;
+  ulong signs = ulong(bits_at(message, start)) |
+                (ulong(bits_at(message, start + 32) & ((1u << (terms - 32)) - 1)) << 32);
+  uint rank[3] = {bits_at(message, start + terms), bits_at(message, start + terms + 32),
+                  bits_at(message, start + terms + 64) & ((1u << (RankBits - 64)) - 1)};
   constexpr ulong denominator = 1777090076065542336ul;
-  for (int i = 86; i >= 0; --i) {
-    low = (low << 1) | ((input[i / 32] >> (i % 32)) & 1u);
+  ulong low = 0, high = 0;
+  for (int i = RankBits - 1; i >= 0; --i) {
+    low = (low << 1) | ((rank[i / 32] >> (i % 32)) & 1u);
     high <<= 1;
     if (low >= denominator) {
       low -= denominator;
       high |= 1;
     }
   }
-  uint one[31], two[10];
+  if (Twos == 11 && high >= 193536720ul)
+    return false;
+  uint one[31], two[Twos];
   unrank_64(low, 31, 64, choose, one);
-  unrank_64(high, 10, 33, choose, two);
+  unrank_64(high, Twos, 33, choose, two);
   uint taken = 0;
-  for (uint j = 0; j < 41; ++j) {
+  for (uint j = 0; j < terms; ++j) {
     uint code;
     if (j < 31) {
       code = one[j] + 1;
@@ -1835,9 +1832,23 @@ kernel void recursive_coins(device const uint *message [[buffer(0)]],
       }
       code = 65 + pos;
     }
-    int sign = (signs >> j) & 1ul ? -1 : 1;
-    coins[block * 41 + j] = control[0] ? 0 : sign * int(code);
+    out[j] = (signs >> j) & 1ul ? -int(code) : int(code);
   }
+  return true;
+}
+
+kernel void recursive_coins(device const uint *message [[buffer(0)]],
+                             device const uint4 *choose [[buffer(1)]],
+                             device int *coins [[buffer(2)]],
+                             device const uint *control [[buffer(3)]],
+                             constant uint &blocks [[buffer(4)]],
+                             uint block [[thread_position_in_grid]]) {
+  if (block >= blocks)
+    return;
+  int decoded[41];
+  bool valid = !control[0] && decode_recursive_coin<10, 87>(message, choose, block, decoded);
+  for (uint j = 0; j < 41; ++j)
+    coins[block * 41 + j] = valid ? decoded[j] : 0;
 }
 
 kernel void recursive_spectra(device const int *coins [[buffer(0)]],
@@ -1944,10 +1955,10 @@ kernel void recursive_packing_quotient(device const F *partials [[buffer(0)]],
 }
 
 inline F product_vertex(device const uint *digits, device const F *lut,
-                        uint i, uint live, uint child) {
+                        uint i, uint live, uint child, uint entries) {
   int d = i < live ? int(char(read_byte(digits, i))) : 0;
   uint k = uint(d < 0 ? -1 - d : d);
-  return lut[32 * child + k];
+  return k < entries ? lut[entries * child + k] : F(0);
 }
 
 kernel void range_product(device const uint *digits [[buffer(0)]],
@@ -1962,7 +1973,7 @@ kernel void range_product(device const uint *digits [[buffer(0)]],
                            uint group [[threadgroup_position_in_grid]]) {
   F q[4] = {};
   if (i < p.count) {
-    uint arity = p.degree, child_count = arity == 2 ? 2 : 8;
+    uint arity = p.degree, child_count = p.wide & 255u, entries = p.wide >> 8;
     uint plane = 1u << (p.rounds - 2);
     F r0 = p.round > 0 ? read_range_challenge(proof, 0) : F(0);
     F r1 = p.round > 1 ? read_range_challenge(proof, 1) : F(0);
@@ -1977,12 +1988,12 @@ kernel void range_product(device const uint *digits [[buffer(0)]],
           F a[2];
           for (uint side = 0; side < 2; ++side) {
             uint start = base + side * width;
-            F x = product_vertex(digits, lut, start, p.live, child);
+            F x = product_vertex(digits, lut, start, p.live, child, entries);
             if (p.round > 0)
-              x = lerp(x, product_vertex(digits, lut, start + 1, p.live, child), r0);
+              x = lerp(x, product_vertex(digits, lut, start + 1, p.live, child, entries), r0);
             if (p.round == 2) {
-              F y = lerp(product_vertex(digits, lut, start + 2, p.live, child),
-                         product_vertex(digits, lut, start + 3, p.live, child), r0);
+              F y = lerp(product_vertex(digits, lut, start + 2, p.live, child, entries),
+                         product_vertex(digits, lut, start + 3, p.live, child, entries), r0);
               x = lerp(x, y, r1);
             }
             a[side] = x;
@@ -2065,11 +2076,12 @@ kernel void range_product_finish(device const F *table [[buffer(0)]],
 kernel void batch_range_leaves(device const F *leaf [[buffer(0)]],
                                 device const F *batch [[buffer(1)]],
                                 device F *out [[buffer(2)]],
+                                constant uint &children [[buffer(4)]],
                                 uint i [[thread_position_in_grid]]) {
   if (i >= 5)
     return;
   F gamma = batch[9], power = ONE, v = F(0);
-  for (uint k = 0; k < 8; ++k) {
+  for (uint k = 0; k < children; ++k) {
     v = add(v, mul(power, leaf[5 * k + i]));
     power = mul(power, gamma);
   }
@@ -2194,4 +2206,92 @@ kernel void reduced_quadratic(device const uint *range [[buffer(0)]],
   F mixing = F(terminal[12], terminal[13], terminal[14], terminal[15]);
   F w = p.compressed && 16 * i >= body && 16 * i < p.live ? add(mixing, rho) : mixing;
   out[i] = {F(0), F(0), mul(w, equality_stage1_bit(range, i, 4, p.rounds - 4)), F(0)};
+}
+
+
+// Round-to-nearest quarter period of cos(pi*k/64) at scale 2^48.
+constant long selective_cos[33] = {
+  281474976710656, 281135927774060, 280119597762857, 278428435105065,
+  276066513959654, 273039524401543, 269354758713711, 265021093819447,
+  260048969897066, 254450365228604, 248238767343086, 241429140523890,
+  234037889758477, 226082821217338, 217583099357370, 208559200753021,
+  199032864766430, 189027041175397, 178565834885359, 167674447858562,
+  156379118400326, 144707057948671, 132686385519577, 120346059965811,
+  107715810212518, 94826063637631, 81707872769660, 68392840479422,
+  54913043845964, 41300956880066, 27589372291508, 13811322488556,
+  0
+};
+
+inline long fixed_cos(uint index) {
+  uint k = index & 127u;
+  k = min(k, 128u - k);
+  return k > 32 ? -selective_cos[64 - k] : selective_cos[k];
+}
+
+inline ulong2 square_wide(ulong value) {
+  ulong lo = uint(value), hi = value >> 32;
+  ulong cross = 2 * lo * hi, low = lo * lo, sum = low + (cross << 32);
+  return ulong2(sum, hi * hi + (cross >> 32) + ulong(sum < low));
+}
+
+kernel void selective_candidates(device const uint *message [[buffer(0)]],
+                                 device const uint4 *choose [[buffer(1)]],
+                                 device int *candidates [[buffer(2)]],
+                                 device uint *admitted [[buffer(3)]],
+                                 uint candidate [[threadgroup_position_in_grid]],
+                                 uint lane [[thread_index_in_threadgroup]]) {
+  threadgroup int c[42];
+  threadgroup uint valid;
+  if (!lane) {
+    int decoded[42];
+    valid = decode_recursive_coin<11, 89>(message, choose, candidate, decoded);
+    if (valid)
+      for (uint j = 0; j < 42; ++j)
+        c[j] = decoded[j];
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (!valid) {
+    if (!lane)
+      admitted[candidate] = 0;
+    return;
+  }
+  long re = 0, im = 0;
+  for (uint j = 0; j < 42; ++j) {
+    uint abs_code = uint(abs(c[j])) - 1, angle = (2 * lane + 1) * (abs_code % 64);
+    long scale = (c[j] < 0 ? -1L : 1L) * long(1 + abs_code / 64);
+    re += scale * fixed_cos(angle);
+    im += scale * fixed_cos(32 + 128 - (angle & 127u));
+  }
+  // A coordinate error of one unit times the exact L1 norm of the shell.
+  ulong2 a = square_wide(ulong(abs(re)) + 53);
+  ulong2 b = square_wide(ulong(abs(im)) + 53);
+  ulong low = a.x + b.x;
+  ulong high = a.y + b.y + ulong(low < a.x);
+  constexpr ulong bound = 324ul << 32;
+  bool pass = high < bound || (high == bound && low == 0);
+  bool accepted = simd_all(pass);
+  if (accepted) {
+    for (uint j = lane; j < 42; j += 32)
+      candidates[42 * candidate + j] = c[j];
+  }
+  if (!lane)
+    admitted[candidate] = uint(accepted);
+}
+
+kernel void selective_coins(device const int *candidates [[buffer(0)]],
+                            device const uint *admitted [[buffer(1)]],
+                            device int *out [[buffer(2)]],
+                            device uint *control [[buffer(3)]],
+                            constant uint2 &dims [[buffer(4)]],
+                            uint lane [[thread_index_in_threadgroup]]) {
+  uint found = 0;
+  for (uint i = 0; i < dims.x && found < dims.y; ++i) {
+    if (admitted[i]) {
+      for (uint j = lane; j < 42; j += 32)
+        out[42 * found + j] = candidates[42 * i + j];
+      ++found;
+    }
+  }
+  if (!lane && found != dims.y && !control[0])
+    control[0] = 1;
 }

@@ -1537,3 +1537,199 @@ fn native_descriptor_matches_catalog() {
     }
     assert!(akita_instance_descriptor(13, 47, [0; 32]).is_err());
 }
+
+#[test]
+fn selective_challenges_match_native_pool() {
+    use akita_challenges::{
+        FoldChallengeDrawDomain, FoldChallengeFamily, OperatorNormRejection, SparseChallengeConfig,
+    };
+    let family = FoldChallengeFamily::new(
+        FoldChallengeDrawDomain::EvaluationTrace,
+        64,
+        SparseChallengeConfig {
+            count_pm1: 31,
+            count_pm2: 11,
+        },
+        Some(OperatorNormRejection::D64_SELECTIVE_L2),
+    )
+    .unwrap();
+    let metal = Metal::new().unwrap();
+    let device = &metal.device;
+    let table = binomials(64, 31);
+    let mut choose = Buffer::new(device, table.len()).unwrap();
+    choose.upload(&table);
+    for blocks in [4, 9, 16] {
+        let stream = family.stream(blocks).unwrap();
+        let count = stream.candidates();
+        assert_eq!(stream.candidate_bits(), 131);
+        let mut bytes = Vec::new();
+        for page in 0..stream.message_len().div_ceil(128) {
+            bytes.extend(shake::<128>(&[blocks as u8, page as u8]));
+        }
+        bytes.truncate(stream.message_len());
+        let mut message = Buffer::new(device, bytes.len() / 4 + 1).unwrap();
+        let candidates = Buffer::new(device, 42 * count).unwrap();
+        let admitted = Buffer::new(device, count).unwrap();
+        let output = Buffer::new(device, 42 * blocks).unwrap();
+        let mut control = Buffer::new(device, 1).unwrap();
+        for reject in [false, true] {
+            if reject {
+                bytes.fill(255);
+            }
+            let expected = stream.decode(&bytes).unwrap();
+            assert_eq!(expected.is_none(), reject);
+            let words: Vec<_> = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|x| u32::from_le_bytes(*x))
+                .chain([0])
+                .collect();
+            message.upload(&words);
+            control.upload(&[0]);
+            let batch = Batch::new(&metal).unwrap();
+            batch.dispatch(
+                49,
+                &[&message, &choose, &candidates, &admitted],
+                [0; 8],
+                count,
+                32,
+            );
+            batch.dispatch(
+                50,
+                &[&candidates, &admitted, &output, &control],
+                [count as u32, blocks as u32],
+                1,
+                32,
+            );
+            batch.finish().unwrap();
+            assert_eq!(control.read()[0], u32::from(reject));
+            if let Some(expected) = expected {
+                let want: Vec<_> = expected
+                    .iter()
+                    .flat_map(|c| {
+                        c.positions.iter().zip(c.coeffs.iter()).map(|(&p, &c)| {
+                            ((p + 1 + 64 * u32::from(c.unsigned_abs() - 1)) as i32
+                                * i32::from(c.signum())) as u32
+                        })
+                    })
+                    .collect();
+                assert_eq!(output.read(), want);
+            }
+        }
+    }
+}
+
+#[test]
+fn basis32_range_closes_at_the_packed_witness() {
+    use akita_config::proof_optimized::fp128::Field;
+    use akita_params::DigitRangePlan;
+    let field = |x| unsafe { Field::from_canonical_u128(x) };
+    let metal = Metal::new().unwrap();
+    let key = metal.prepare_akita_root(13, 2, [0; 32]).unwrap();
+    let root = key.commit_resident(&[16; 1024]).unwrap();
+    let opening = root.prepare_opening(&[2; 13]).unwrap();
+    let n = 12;
+    let size = 1 << n;
+    let digits: Vec<_> = (0..size)
+        .map(|i| ((i * 37 + i / 9) % 32) as i8 - 16)
+        .collect();
+    let words: Vec<_> = digits
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|d| u32::from_le_bytes(d.map(|x| x as u8)))
+        .collect();
+    let device = &metal.device;
+    let mut packed = Buffer::new(device, words.len()).unwrap();
+    packed.upload(&words);
+    let witness = SuccessorCommitment {
+        digits: packed,
+        live: size,
+        inner: Buffer::new(device, 1).unwrap(),
+        products: Vec::new(),
+        payload: Vec::new(),
+    };
+    let mut messages = Buffer::new(device, 54).unwrap();
+    messages.upload(&[0; 54]);
+    let mut challenges = Buffer::new(device, 4 * (n + 1)).unwrap();
+    let points: Vec<_> = (0..=n).map(|i| (i + 7) as u128).collect();
+    challenges.upload(
+        &points
+            .iter()
+            .copied()
+            .flat_map(scalar_words)
+            .collect::<Vec<_>>(),
+    );
+    let mut control = Buffer::new(device, 6).unwrap();
+    control.upload(&[0; 6]);
+    let scratch = SumcheckScratch::new(device, size).unwrap();
+    let batch = Batch::new(&metal).unwrap();
+    let proof = opening
+        .record_range(
+            &batch,
+            &witness,
+            &messages,
+            &challenges,
+            &control,
+            0,
+            &scratch,
+            6,
+            5,
+        )
+        .unwrap();
+    batch.finish().unwrap();
+    assert_eq!(control.read()[0], 0);
+    let replay = |records: &Buffer, anchor: &[Field], mut claim: Field| {
+        let mut point = Vec::with_capacity(n);
+        for (record, &a) in records.read().as_chunks::<21>().0.iter().zip(anchor) {
+            let coefficients: Vec<_> = record[..16]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|w| field(scalar_from_words(w)))
+                .collect();
+            let r = field(scalar_from_words(&record[17..]));
+            let sum: Field = coefficients.iter().copied().fold(field(0), |a, b| a + b);
+            let value = coefficients.iter().rev().fold(field(0), |a, &b| a * r + b);
+            claim = claim - a * sum + r * value;
+            point.push(r);
+        }
+        (point, claim)
+    };
+    let mut anchor: Vec<_> = points[1..].iter().copied().map(field).collect();
+    anchor.rotate_right(6);
+    let [product] = proof.products.as_slice() else {
+        panic!("one basis-32 product stage")
+    };
+    let (point, value) = replay(&product.rounds, &anchor, field(0));
+    let terminal = product.terminal.read();
+    let leaves: Vec<_> = terminal[..16]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| field(scalar_from_words(w)))
+        .collect();
+    assert_eq!(value, leaves.iter().copied().fold(field(1), |a, b| a * b));
+    let gamma = field(scalar_from_words(&terminal[36..40]));
+    let plan = DigitRangePlan::new(32).unwrap();
+    let weights = plan.interstage_batch_weights(gamma, leaves.len());
+    let (query, value) = replay(
+        &proof.rounds,
+        &point,
+        plan.batch_claims(&weights, &leaves).unwrap(),
+    );
+    let image = field(scalar_from_words(&proof.terminal.read()[..4]));
+    let leaf = plan
+        .batch_leaf_polynomials(&weights, &plan.leaf_coeffs())
+        .unwrap();
+    assert_eq!(value, plan.evaluate_leaf_polynomial(&leaf, image));
+    let image_direct = digits.iter().enumerate().fold(field(0), |v, (i, &d)| {
+        let eq = query.iter().enumerate().fold(field(1), |eq, (k, &r)| {
+            eq * if i >> k & 1 == 0 { field(1) - r } else { r }
+        });
+        let d = i32::from(d);
+        v + eq * field((d * (d + 1)) as u128)
+    });
+    assert_eq!(image, image_direct);
+}

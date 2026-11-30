@@ -911,3 +911,13 @@ commitments, range proofs and relation sumchecks. Its total increased by
 51.04 ms between runs. For the 47-column input the two runs cover the
 same operations. These measurements use synthetic commitments and exclude
 full model proof generation and terminal verification.
+
+## Selective challenge filter and basis-32 digit range
+
+The existing synthetic proof prefixes took 261.56 ms for 2 columns
+through recursive Stage 2 of level 4 and 381.32 ms for 47 columns
+through recursive Stage 2 of level 2, excluding setup. These medians
+cover the same proof scope as the preceding run. The new primitive
+tests check Akita's D64 selective challenge pools for 4, 9, and 16
+blocks and the two substages of the basis-32 range proof. The timings
+do not include a fold with the physical L2 norm proof enabled.

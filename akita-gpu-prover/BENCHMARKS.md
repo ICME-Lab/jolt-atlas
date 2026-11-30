@@ -1324,3 +1324,10 @@ On the eight-token checkpoint fixture, all 28 attention input normalization
 reductions together took 76.70 ms on Metal and 2.96 ms for CPU verification.
 The layer-zero input claim was checked against the public tokens. This timer
 excludes the other layer operations and PCS authentication of remainders.
+
+With QKV and attention input RMSNorm encoded in one Metal command buffer per
+layer, their combined wall time was 198.92 ms across the same 28 layers and
+eight tokens. QKV writes its challenge coordinates directly into the next
+transcript. The prover issues one completion wait per pair. The CPU verifier
+runs after collecting the pair and is excluded from this timing. This is a
+partial-proof benchmark.

@@ -106,6 +106,16 @@ impl Buffer {
             words,
         })
     }
+    fn from_bytes(device: &Object, bytes: &[u8]) -> Result<Self> {
+        assert_eq!(bytes.len() % 4, 0);
+        let raw = unsafe {
+            send!(device.id(), "newBufferWithBytes:length:options:", Id, bytes.as_ptr()=>*const u8,bytes.len()=>usize,0usize=>usize)
+        };
+        Ok(Self {
+            object: Object::owned(raw, "Metal upload failed")?,
+            words: bytes.len() / 4,
+        })
+    }
     fn upload(&mut self, data: &[u32]) {
         assert_eq!(data.len(), self.words);
         unsafe {
@@ -140,7 +150,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 105],
+    kernels: [Object; 106],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -239,7 +249,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(105);
+            let mut kernels = Vec::with_capacity(106);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -346,6 +356,7 @@ impl Metal {
                 "head_norm_inverses",
                 "qkv_claims",
                 "qkv_operands",
+                "model_equality",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -1363,6 +1374,25 @@ impl<'a> Batch<'a> {
             })
         }
     }
+    fn equality(
+        &self,
+        public: &Buffer,
+        word: usize,
+        table: &Buffer,
+        offset: usize,
+        count: usize,
+        bits: u32,
+    ) {
+        self.dispatch_at(
+            105,
+            &[public, table],
+            [count as u32, bits],
+            count.div_ceil(LANES),
+            LANES,
+            &[if bits == 0 { 0 } else { word }, 4 * offset],
+        );
+    }
+
     fn dispatch<const N: usize>(
         &self,
         k: usize,
@@ -7052,6 +7082,49 @@ impl Qwen3<'_> {
         tokens: [&[u128]; 3],
         channels: [&[u128]; 3],
     ) -> Result<QkvReduction> {
+        Ok(self
+            .reduce_projections(replay, session, tokens, channels, None)?
+            .0)
+    }
+
+    pub fn reduce_qkv_and_norm(
+        &self,
+        replay: &LayerReplay<'_>,
+        session: &[u8],
+        tokens: [&[u128]; 3],
+        channels: [&[u128]; 3],
+        residual: &ActivationClaim,
+    ) -> Result<(QkvReduction, PrefixNormReduction)> {
+        let rounds = 10 + qkv_token_bits(replay.position);
+        let placeholder = ActivationClaim {
+            channels: vec![0; rounds],
+            value: 0,
+        };
+        let s = AttentionNormStatement {
+            layer: replay.layer,
+            position: replay.position,
+            session,
+            normalized: &placeholder,
+            residual,
+        };
+        let work = GroupedNormWork::new(
+            self.metal,
+            &s.preamble()?,
+            [replay.position as usize + 1, 1, QWEN_WIDTH],
+            Some(residual),
+        )?;
+        let (qkv, norm) = self.reduce_projections(replay, session, tokens, channels, Some(work))?;
+        Ok((qkv, norm.expect("normalization requested")))
+    }
+
+    fn reduce_projections(
+        &self,
+        replay: &LayerReplay<'_>,
+        session: &[u8],
+        tokens: [&[u128]; 3],
+        channels: [&[u128]; 3],
+        norm: Option<GroupedNormWork>,
+    ) -> Result<(QkvReduction, Option<PrefixNormReduction>)> {
         let _pool = Pool::enter();
         let layer = replay.layer;
         let position = replay.position;
@@ -7073,43 +7146,15 @@ impl Qwen3<'_> {
         let hidden = &work.projection.hidden;
         let status = &work.projection.status;
         let alloc = |words| Buffer::new(&self.metal.device, words);
-        let eq = |p: &[u128]| verify_eq(&p.iter().copied().map(VerifyField).collect::<Vec<_>>());
-        let mut token_eq = alloc(12 * row_count.next_power_of_two())?;
-        token_eq.upload(
-            &tokens
-                .into_iter()
-                .flat_map(eq)
-                .flat_map(|a| scalar_words(a.0))
-                .collect::<Vec<_>>(),
-        );
-        let channel_eq = channels
-            .into_iter()
-            .map(|p| -> Result<_> {
-                let values = eq(p);
-                let mut b = alloc(4 * values.len())?;
-                b.upload(
-                    &values
-                        .into_iter()
-                        .flat_map(|a| scalar_words(a.0))
-                        .collect::<Vec<_>>(),
-                );
-                Ok(b)
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let padded = row_count.next_power_of_two();
+        let token_eq = alloc(12 * padded)?;
+        let channel_eq = [alloc(4 * 2048)?, alloc(4 * 1024)?, alloc(4 * 1024)?];
         let rounds = 10 + qkv_token_bits(position);
         let domain = 1usize << rounds;
         let claims = alloc(24)?;
         let input = alloc(4 * domain)?;
         let matrices = alloc(12 * QWEN_WIDTH)?;
-        let mut public = alloc(preamble.len() / 4)?;
-        public.upload(
-            &preamble
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&word| u32::from_le_bytes(word))
-                .collect::<Vec<_>>(),
-        );
+        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
         let duplex = alloc(58)?;
         let mixing = alloc(12)?;
         let scratch = alloc(4 * domain)?;
@@ -7118,6 +7163,23 @@ impl Qwen3<'_> {
         let partials = alloc(8 * (domain / 2).div_ceil(LANES))?;
         let records = alloc(8 * rounds)?;
         let batch = Batch::new(self.metal)?;
+        let bits = qkv_token_bits(position);
+        let start = public.words - 4 * (3 * bits + 31);
+        let mut feature = start + 12 * bits;
+        for (i, buf) in channel_eq.iter().enumerate() {
+            // A one-row prefix has no token coordinate.
+            batch.equality(
+                &public,
+                start + 4 * i * bits,
+                &token_eq,
+                i * padded,
+                padded,
+                bits as u32,
+            );
+            let width = QKV_WIDTHS[i];
+            batch.equality(&public, feature, buf, 0, width, width.ilog2());
+            feature += 4 * width.ilog2() as usize;
+        }
         let rounded = [
             &replay.columns.raw_qk[0],
             &replay.columns.raw_qk[1],
@@ -7162,13 +7224,23 @@ impl Qwen3<'_> {
             domain.div_ceil(LANES),
             LANES,
         );
-        record_model_sumcheck(
+        record_projection_rounds(
             &batch,
             [&input, &scratch],
             [&partials, &duplex, &records, status],
             domain,
             1,
+            norm.as_ref().map(|n| (&n.preamble, n.coordinate_offset())),
         );
+        if let Some(n) = &norm {
+            n.record(
+                &batch,
+                status,
+                replay.before,
+                hidden,
+                &weights.attention_norm,
+            );
+        }
         batch.finish()?;
         if status.read()[0] != 0 {
             return Err(error("QKV sumcheck challenge rejection"));
@@ -7183,12 +7255,19 @@ impl Qwen3<'_> {
             .into_iter()
             .flat_map(u32::to_le_bytes)
             .collect();
-        proof.extend(input.read_prefix(4).iter().flat_map(|x| x.to_le_bytes()));
-        Ok(QkvReduction {
-            proof,
-            rounded: statement.rounded,
-            remainder: statement.remainder,
-        })
+        let endpoint = input.read_prefix(4);
+        proof.extend(endpoint.iter().flat_map(|x| x.to_le_bytes()));
+        let norm = norm
+            .map(|n| n.finish(scalar_from_words(&endpoint)))
+            .transpose()?;
+        Ok((
+            QkvReduction {
+                proof,
+                rounded: statement.rounded,
+                remainder: statement.remainder,
+            },
+            norm,
+        ))
     }
 }
 
@@ -7300,29 +7379,8 @@ impl Qwen3<'_> {
         })?;
         let device = &self.metal.device;
         let alloc = |words| Buffer::new(device, words);
-        let mut public = alloc(preamble.len() / 4)?;
-        public.upload(
-            &preamble
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&word| u32::from_le_bytes(word))
-                .collect::<Vec<_>>(),
-        );
-        let eql = verify_eq(
-            &vocabulary
-                .iter()
-                .copied()
-                .map(VerifyField)
-                .collect::<Vec<_>>(),
-        );
-        let mut vocab_eq = alloc(4 * QWEN_VOCAB)?;
-        vocab_eq.upload(
-            &eql[..QWEN_VOCAB]
-                .iter()
-                .flat_map(|a| scalar_words(a.0))
-                .collect::<Vec<_>>(),
-        );
+        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
+        let vocab_eq = alloc(4 * QWEN_VOCAB)?;
         let tiles = QWEN_VOCAB.div_ceil(256);
         let contractions = alloc(4 * QWEN_WIDTH * tiles)?;
         let inputs = alloc(4 * QWEN_WIDTH)?;
@@ -7336,6 +7394,14 @@ impl Qwen3<'_> {
         let mut status = alloc(1)?;
         status.upload(&[0]);
         let batch = Batch::new(self.metal)?;
+        batch.equality(
+            &public,
+            public.words - 4 * LOG_VOCAB,
+            &vocab_eq,
+            0,
+            QWEN_VOCAB,
+            LOG_VOCAB as u32,
+        );
         batch.dispatch(
             73,
             &[&self.embed, &vocab_eq, &contractions],
@@ -7495,6 +7561,17 @@ fn record_model_sumcheck(
     domain: usize,
     terms: u32,
 ) {
+    record_projection_rounds(batch, operands, work, domain, terms, None)
+}
+
+fn record_projection_rounds(
+    batch: &Batch<'_>,
+    operands: [&Buffer; 2],
+    work: [&Buffer; 4],
+    domain: usize,
+    terms: u32,
+    destination: Option<(&Buffer, usize)>,
+) {
     let [x, y] = operands;
     let [partials, duplex, proof, status] = work;
     for round in 0..domain.ilog2() {
@@ -7502,7 +7579,17 @@ fn record_model_sumcheck(
         let groups = count.div_ceil(LANES);
         let dims = [round, count as u32, groups as u32, terms];
         batch.dispatch(67, &[x, y, partials], dims, groups, LANES);
-        batch.dispatch(68, &[partials, duplex, proof, status], dims, 1, LANES);
+        let (next, offset) = destination.map_or((duplex, 54), |(buf, start)| {
+            (buf, start + 4 * round as usize)
+        });
+        batch.dispatch_at(
+            68,
+            &[partials, duplex, proof, status, next],
+            dims,
+            1,
+            LANES,
+            &[0, 0, 0, 0, offset],
+        );
         batch.dispatch(69, &[x, y, duplex], dims, groups, LANES);
     }
 }
@@ -7602,37 +7689,8 @@ impl Qwen3<'_> {
         let [residual, normalized, weights] = row;
         let device = &self.metal.device;
         let alloc = |words| Buffer::new(device, words);
-        let mut public = alloc(preamble.len() / 4)?;
-        public.upload(
-            &preamble
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&word| u32::from_le_bytes(word))
-                .collect::<Vec<_>>(),
-        );
-        let eq = |claim: &ActivationClaim| {
-            verify_eq(
-                &claim
-                    .channels
-                    .iter()
-                    .copied()
-                    .map(VerifyField)
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let mut factors = eq(s.output);
-        match s.input_claim {
-            Some(known) => factors.extend(eq(known)),
-            None => factors.resize(2 * QWEN_WIDTH, VerifyField(0)),
-        }
-        let mut anchor = alloc(8 * QWEN_WIDTH)?;
-        anchor.upload(
-            &factors
-                .into_iter()
-                .flat_map(|x| scalar_words(x.0))
-                .collect::<Vec<_>>(),
-        );
+        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
+        let anchor = alloc(8 * QWEN_WIDTH)?;
         let inputs = alloc(4 * QWEN_WIDTH)?;
         let matrices = alloc(12 * QWEN_WIDTH)?;
         let claims = alloc(16)?;
@@ -7644,6 +7702,14 @@ impl Qwen3<'_> {
         let mut status = alloc(1)?;
         status.upload(&[0]);
         let batch = Batch::new(self.metal)?;
+        let first = public.words - 40 * (1 + usize::from(s.input_claim.is_some()));
+        batch.equality(&public, first, &anchor, 0, QWEN_WIDTH, 10);
+        let (word, bits) = if s.input_claim.is_some() {
+            (first + 40, 10)
+        } else {
+            (0, u32::MAX)
+        };
+        batch.equality(&public, word, &anchor, QWEN_WIDTH, QWEN_WIDTH, bits);
         let status = &status;
         batch.dispatch(
             75,
@@ -7784,29 +7850,8 @@ impl Qwen3<'_> {
         let work = &replay.work;
         let layer = &self.layers[s.layer];
         let alloc = |words| Buffer::new(&self.metal.device, words);
-        let mut public = alloc(preamble.len() / 4)?;
-        public.upload(
-            &preamble
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&word| u32::from_le_bytes(word))
-                .collect::<Vec<_>>(),
-        );
-        let mut anchor = alloc(4 * QWEN_WIDTH)?;
-        anchor.upload(
-            &verify_eq(
-                &s.output
-                    .channels
-                    .iter()
-                    .copied()
-                    .map(VerifyField)
-                    .collect::<Vec<_>>(),
-            )
-            .into_iter()
-            .flat_map(|x| scalar_words(x.0))
-            .collect::<Vec<_>>(),
-        );
+        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
+        let anchor = alloc(4 * QWEN_WIDTH)?;
         let width = s.branch.width();
         let domain = width.next_power_of_two();
         let inputs = alloc(4 * domain)?;
@@ -7818,6 +7863,14 @@ impl Qwen3<'_> {
         let records = alloc(8 * domain.ilog2() as usize)?;
         let status = &work.projection.status;
         let batch = Batch::new(self.metal)?;
+        batch.equality(
+            &public,
+            public.words - 4 * 10,
+            &anchor,
+            0,
+            QWEN_WIDTH,
+            10 as u32,
+        );
         let start = s.position as usize * QWEN_WIDTH;
         let (operands, offsets) = match s.branch {
             ResidualBranch::Mlp => (
@@ -7948,29 +8001,8 @@ impl Qwen3<'_> {
         let layer = &self.layers[s.layer];
         let [raw, mapped] = &replay.columns.mlp;
         let alloc = |words| Buffer::new(&self.metal.device, words);
-        let mut public = alloc(preamble.len() / 4)?;
-        public.upload(
-            &preamble
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&word| u32::from_le_bytes(word))
-                .collect::<Vec<_>>(),
-        );
-        let mut anchor = alloc(4 * LAYER_DOMAIN)?;
-        anchor.upload(
-            &verify_eq(
-                &s.output
-                    .channels
-                    .iter()
-                    .copied()
-                    .map(VerifyField)
-                    .collect::<Vec<_>>(),
-            )
-            .into_iter()
-            .flat_map(|x| scalar_words(x.0))
-            .collect::<Vec<_>>(),
-        );
+        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
+        let anchor = alloc(4 * LAYER_DOMAIN)?;
         let product = alloc(12 * LAYER_DOMAIN)?;
         let initial = alloc(8)?;
         let transition = alloc(20)?;
@@ -7985,6 +8017,14 @@ impl Qwen3<'_> {
         let scratch = alloc(4 * QWEN_WIDTH)?;
         let quadratic = alloc(8 * 10)?;
         let batch = Batch::new(self.metal)?;
+        batch.equality(
+            &public,
+            public.words - 4 * LAYER_ROUNDS,
+            &anchor,
+            0,
+            LAYER_DOMAIN,
+            LAYER_ROUNDS as u32,
+        );
         batch.dispatch(
             77,
             &[&work.gate, &work.up, mapped, &anchor, &product, &initial],
@@ -8150,24 +8190,8 @@ impl Qwen3<'_> {
         let work = &replay.work;
         let rows = work.projection.rows;
         let alloc = |words| Buffer::new(&self.metal.device, words);
-        let mut public = alloc(preamble.len() / 4)?;
-        public.upload(
-            &preamble
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&word| u32::from_le_bytes(word))
-                .collect::<Vec<_>>(),
-        );
-        let mut factors = alloc(4 * (128 + 16))?;
-        let point: Vec<_> = s.output.channels.iter().copied().map(VerifyField).collect();
-        factors.upload(
-            &verify_eq(&point[..7])
-                .into_iter()
-                .chain(verify_eq(&point[7..]))
-                .flat_map(|x| scalar_words(x.0))
-                .collect::<Vec<_>>(),
-        );
+        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
+        let factors = alloc(4 * (128 + 16))?;
         let keys = rows.next_power_of_two();
         let domain = keys * 16;
         let rounds = domain.ilog2() as usize;
@@ -8187,6 +8211,8 @@ impl Qwen3<'_> {
         let score_rounds = alloc(12 * 11)?;
         let score_point = alloc(4 * 11)?;
         let batch = Batch::new(self.metal)?;
+        batch.equality(&public, public.words - 44, &factors, 0, 128, 7);
+        batch.equality(&public, public.words - 16, &factors, 128, 16, 4);
         batch.dispatch(
             83,
             &[&work.scores, &self.exp, &factors, &raw, &scales, &initial],
@@ -8386,15 +8412,7 @@ impl RotaryWork {
     fn new(metal: &Metal, s: &QkStatement<'_>, key: bool) -> Result<Self> {
         let preamble = qk_preamble(s, key, b"qwen3/rotary/v1")?;
         let alloc = |words| Buffer::new(&metal.device, words);
-        let mut public = alloc(preamble.len() / 4)?;
-        public.upload(
-            &preamble
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&word| u32::from_le_bytes(word))
-                .collect::<Vec<_>>(),
-        );
+        let public = Buffer::from_bytes(&metal.device, &preamble)?;
         let domain = rotary_shape(s.position, key);
         let keys = if key { domain / 1024 } else { 1 };
         let point = if key { s.key } else { s.query };
@@ -8587,64 +8605,31 @@ struct GroupedNormWork {
 impl GroupedNormWork {
     fn head(metal: &Metal, statement: &QkStatement<'_>, key: bool) -> Result<Self> {
         let preamble = qk_preamble(statement, key, b"qwen3/head-rms/v1")?;
-        let (rows, heads, point) = if key {
-            (statement.position as usize + 1, 8, statement.key)
+        let (rows, heads) = if key {
+            (statement.position as usize + 1, 8)
         } else {
-            (1, 16, statement.query)
+            (1, 16)
         };
-        Self::new(metal, &preamble, [rows, heads, 128], point, None)
+        Self::new(metal, &preamble, [rows, heads, 128], None)
     }
 
     fn new(
         metal: &Metal,
         preamble: &[u8],
         [rows, heads, width]: [usize; 3],
-        point: &ActivationClaim,
         skip: Option<&ActivationClaim>,
     ) -> Result<Self> {
         let alloc = |words| Buffer::new(&metal.device, words);
-        let mut public = alloc(preamble.len() / 4)?;
-        public.upload(
-            &preamble
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&x| u32::from_le_bytes(x))
-                .collect::<Vec<_>>(),
-        );
+        let public = Buffer::from_bytes(&metal.device, preamble)?;
         let padded = rows.next_power_of_two();
         let blocks = padded * heads;
-        let bits = width.ilog2() as usize;
-        let coordinates = point
-            .channels
-            .iter()
-            .copied()
-            .map(VerifyField)
-            .collect::<Vec<_>>();
         let mut initial = vec![0; 4 * (2 + usize::from(skip.is_some()) + blocks)];
-        let mut skip_eq = Vec::new();
         if let Some(skip) = skip {
             initial[8..12].copy_from_slice(&scalar_words(skip.value));
-            skip_eq = verify_eq(
-                &skip
-                    .channels
-                    .iter()
-                    .copied()
-                    .map(VerifyField)
-                    .collect::<Vec<_>>(),
-            );
         }
         let mut claims = alloc(initial.len())?;
         claims.upload(&initial);
-        let mut anchor = alloc(4 * (width + blocks + skip_eq.len()))?;
-        anchor.upload(
-            &verify_eq(&coordinates[..bits])
-                .into_iter()
-                .chain(verify_eq(&coordinates[bits..]))
-                .chain(skip_eq)
-                .flat_map(|a| scalar_words(a.0))
-                .collect::<Vec<_>>(),
-        );
+        let anchor = alloc(4 * (width + blocks + usize::from(skip.is_some()) * width))?;
         let domain = width * blocks;
         let rounds = domain.ilog2() as usize;
         Ok(Self {
@@ -8664,6 +8649,12 @@ impl GroupedNormWork {
         })
     }
 
+    fn coordinate_offset(&self) -> usize {
+        let [_, padded, heads, width] = self.shape;
+        self.preamble.words
+            - 4 * ((width * padded * heads).ilog2() + if width == 1024 { 10 } else { 0 }) as usize
+    }
+
     fn record(
         &self,
         batch: &Batch<'_>,
@@ -8674,6 +8665,28 @@ impl GroupedNormWork {
     ) {
         let blocks = (self.shape[1] * self.shape[2]) as usize;
 
+        let width = self.shape[3] as usize;
+        let start = self.coordinate_offset();
+        let row = start + 4 * width.ilog2() as usize;
+        batch.equality(&self.preamble, start, &self.anchor, 0, width, width.ilog2());
+        batch.equality(
+            &self.preamble,
+            row,
+            &self.anchor,
+            width,
+            blocks,
+            blocks.ilog2(),
+        );
+        if width == 1024 {
+            batch.equality(
+                &self.preamble,
+                row + 4 * blocks.ilog2() as usize,
+                &self.anchor,
+                width + blocks,
+                width,
+                10,
+            );
+        }
         batch.dispatch(
             97,
             &[
@@ -8748,9 +8761,9 @@ impl GroupedNormWork {
         );
     }
 
-    fn finish(self, output: &ActivationClaim) -> Result<PrefixNormReduction> {
+    fn finish(self, output: u128) -> Result<PrefixNormReduction> {
         let claims = self.claims.read();
-        if scalar_from_words(&claims[..4]) != output.value {
+        if scalar_from_words(&claims[..4]) != output {
             return Err(error("Qwen3 head normalization output mismatch"));
         }
         let offset = if self.shape[3] == 1024 { 12 } else { 8 };
@@ -8781,36 +8794,6 @@ impl GroupedNormWork {
 }
 
 impl Qwen3<'_> {
-    pub fn reduce_attention_norm(
-        &self,
-        replay: &LayerReplay<'_>,
-        s: &AttentionNormStatement<'_>,
-    ) -> Result<PrefixNormReduction> {
-        let _pool = Pool::enter();
-        replay.ensure(&self.embed.object, s.layer, s.position)?;
-        let work = GroupedNormWork::new(
-            self.metal,
-            &s.preamble()?,
-            [s.position as usize + 1, 1, QWEN_WIDTH],
-            s.normalized,
-            Some(s.residual),
-        )?;
-        let batch = Batch::new(self.metal)?;
-        let scratch = &replay.work.projection;
-        work.record(
-            &batch,
-            &scratch.status,
-            replay.before,
-            &scratch.hidden,
-            &self.layers[s.layer].attention_norm,
-        );
-        batch.finish()?;
-        if scratch.status.read()[0] != 0 {
-            return Err(error("Qwen3 attention normalization challenge rejection"));
-        }
-        work.finish(s.normalized)
-    }
-
     pub fn reduce_head_norm(
         &self,
         replay: &LayerReplay<'_>,
@@ -8840,8 +8823,8 @@ impl Qwen3<'_> {
         if replay.work.projection.status.read()[0] != 0 {
             return Err(error("Qwen3 head normalization challenge rejection"));
         }
-        let q = query.finish(s.query)?;
-        let k = key.finish(s.key)?;
+        let q = query.finish(s.query.value)?;
+        let k = key.finish(s.key.value)?;
         Ok(HeadNormReduction {
             remainder: [q.remainder, k.remainder],
             squares: [

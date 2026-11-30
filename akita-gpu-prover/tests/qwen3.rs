@@ -290,7 +290,6 @@ fn head_reduction_matches_normalized_row() {
     let mut replay_time = std::time::Duration::ZERO;
     let mut head_norm_prove = std::time::Duration::ZERO;
     let mut head_norm_verify = std::time::Duration::ZERO;
-    let mut prefix_prove = Duration::ZERO;
     let mut prefix_verify = Duration::ZERO;
     let mut head_norm_bytes = 0;
     let mut qkv_prove = std::time::Duration::ZERO;
@@ -417,8 +416,14 @@ fn head_reduction_matches_normalized_row() {
         ];
         let channel_points: [&[u128]; 3] = [&raw_q.channels, &k, &v];
         let start = Instant::now();
-        let qkv = model
-            .reduce_qkv(&replay, session, token_points, channel_points)
+        let (qkv, norm) = model
+            .reduce_qkv_and_norm(
+                &replay,
+                session,
+                token_points,
+                channel_points,
+                &after_attention.residual,
+            )
             .unwrap();
         qkv_prove += start.elapsed();
         let qkv_statement = QkvStatement {
@@ -442,9 +447,6 @@ fn head_reduction_matches_normalized_row() {
             normalized: &qkv_input,
             residual: &after_attention.residual,
         };
-        let started = Instant::now();
-        let norm = model.reduce_attention_norm(&replay, &prefix).unwrap();
-        prefix_prove += started.elapsed();
         let started = Instant::now();
         let mixed = verifier.verify_attention_norm(&prefix, &norm).unwrap();
         prefix_verify += started.elapsed();
@@ -703,7 +705,7 @@ fn head_reduction_matches_normalized_row() {
         }
         incoming = after_attention.residual;
     }
-    eprintln!("prefix_norm_28_layers prove={prefix_prove:?} verify={prefix_verify:?}");
+    eprintln!("prefix_norm_28_layers verify={prefix_verify:?}");
     verifier.verify_embedding(tokens[7], &incoming).unwrap();
     assert!(verifier.verify_embedding(tokens[6], &incoming).is_err());
     let total = replay_time
@@ -713,10 +715,9 @@ fn head_reduction_matches_normalized_row() {
         + attention_prove
         + rotary_prove
         + head_norm_prove
-        + qkv_prove
-        + prefix_prove;
+        + qkv_prove;
     eprintln!("Qwen3 28-layer shared replay {replay_time:?}; replay and reductions {total:?}");
-    eprintln!("Qwen3 28-layer separate-point QKV reductions {qkv_prove:?}, verify {qkv_verify:?}, {qkv_bytes} bytes");
+    eprintln!("Qwen3 28-layer QKV and attention input RMSNorm in one submission {qkv_prove:?}; QKV verifier {qkv_verify:?}, QKV {qkv_bytes} bytes");
     eprintln!("Qwen3 28-layer head RMS reductions {head_norm_prove:?}, verify {head_norm_verify:?}, {head_norm_bytes} bytes");
     eprintln!("Qwen3 28-layer rotary reductions {rotary_prove:?}, verify {rotary_verify:?}, {rotary_bytes} bytes");
     eprintln!("Qwen3 28-layer Attention reductions {attention_prove:?}, verify {attention_verify:?}, {attention_bytes} bytes");

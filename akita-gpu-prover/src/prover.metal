@@ -2914,6 +2914,7 @@ kernel void projection_challenge(device const F *partial [[buffer(0)]],
                                   device F *proof [[buffer(2)]],
                                   device uint *status [[buffer(3)]],
                                   constant ProjectionRound &p [[buffer(4)]],
+                                  device ulong *next [[buffer(5)]],
                                   uint lane [[thread_index_in_threadgroup]]) {
   if (lane != 0 || status[0])
     return;
@@ -2933,8 +2934,8 @@ kernel void projection_challenge(device const F *partial [[buffer(0)]],
   proof[2 * p.round + 1] = b;
   save_range_duplex(s, duplex);
   // Additional scratch at the end of the unchanged 27-word duplex state.
-  duplex[27] = (ulong(r.y) << 32) | r.x;
-  duplex[28] = (ulong(r.w) << 32) | r.z;
+  next[0] = duplex[27] = (ulong(r.y) << 32) | r.x;
+  next[1] = duplex[28] = (ulong(r.w) << 32) | r.z;
 }
 
 kernel void projection_bind(device F *x [[buffer(0)]],
@@ -4024,4 +4025,31 @@ kernel void qkv_operands(device const int *hidden [[buffer(0)]],
     factor = add(factor, mul(mul(beta[j], tokens[j * p.y + token]), matrices[j * 1024 + channel]));
   input[i] = token < p.x ? integer(hidden[i]) : F(0);
   weights[i] = factor;
+}
+
+// Coordinates are u64-aligned in the transcript preamble.
+kernel void model_equality(device const ulong *point [[buffer(0)]],
+                           device F *table [[buffer(1)]], constant uint2 &p [[buffer(4)]],
+                           uint i [[thread_position_in_grid]], uint lane [[thread_index_in_threadgroup]]) {
+  if (p.y == 0xffffffffu) {
+    if (i < p.x) table[i] = F(0);
+    return;
+  }
+  threadgroup F upper;
+  if (!lane) {
+    F w = ONE;
+    for (uint b = 7; b < p.y; ++b) {
+      F r = pair_words(point[2*b], point[2*b+1]);
+      w = mul(w, (i >> b) & 1u ? r : sub(ONE,r));
+    }
+    upper = w;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (i >= p.x) return;
+  F w = upper;
+  for (uint b = 0; b < min(7u,p.y); ++b) {
+    F r = pair_words(point[2*b], point[2*b+1]);
+    w = mul(w, (i >> b) & 1u ? r : sub(ONE,r));
+  }
+  table[i] = w;
 }

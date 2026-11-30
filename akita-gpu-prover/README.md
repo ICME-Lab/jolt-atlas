@@ -43,8 +43,9 @@ and proves its digit range and evaluation relation. The independent verifier
 checks both and derives one evaluation of the new witness. The third fold
 uses that point on Metal, applies the scheduled response bound, and commits
 the next witness as two uncompressed ring elements. Tests independently
-derive its folded response and recompute both commitment elements. The third
-range and relation, subsequent folds and terminal check remain to be connected.
+derive its folded response and recompute both commitment elements. Metal proves the remaining digit ranges and evaluation relations and emits the
+terminal opening. The independent CPU verifier replays all six folds and checks
+the terminal commitment against the final evaluation.
 
 `Qwen3::trace_and_commit` loads the GPU proof pipeline with the public Q14
 weights and the supplied tokens and output positions. The Metal reverse pass

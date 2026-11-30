@@ -1130,11 +1130,12 @@ inline F fpow(F x,uint n){
     F v=word(1);while(n){if(n&1)v=times(v,x);n>>=1;if(n)x=times(x,x);}return v;
 }
 // Scalars shared by every coefficient of the row-weighted relation matrix.
-kernel void relation_scalars(device const F *challenge,device F *t,constant uint &rounds,uint i [[thread_position_in_grid]]){
+kernel void relation_scalars(device const F *challenge,device F *t,constant uint &cfg,uint i [[thread_position_in_grid]]){
+    uint rounds=cfg&255,base=cfg>>8;
     if(i<=512)t[i]=fpow(challenge[0],i);
     else if(i<529){
         F v=word(1);for(uint j=0;j<4;j++){F x=challenge[1+rounds+j];v=times(v,((i-513)>>j)&1?x:field_sub(word(1),x));}t[i]=v;
-    }else if(i<572)t[i]=fpow(word(8),i-529);
+    }else if(i<572)t[i]=fpow(word(base?1u<<base:8),i-529);
 }
 kernel void relation_key(device const F *key,device const F *t,device F *out,constant uint2 &p,uint i [[thread_position_in_grid]]){
     if(i>=p.y)return;F sum={};for(uint j=0;j<p.x;j++)sum=field_add(sum,times(t[j],key[i*p.x+j]));out[i]=sum;
@@ -1705,7 +1706,7 @@ kernel void recursive_range_weights(device const F *gamma,device F *weights,
     F w=word(1);weights[0]=w;
     if(stage==0)return;
     if(stage==1){weights[1]=*gamma;return;}
-    F c[5]={};for(uint j=0;j<8;j++){
+    F c[5]={};for(uint j=0;j<(stage==3?4u:8u);j++){
         F p[5]={word(1)};
         for(uint t=0;t<4;t++){
             F root=word((4*j+t)*(4*j+t+1));
@@ -2632,25 +2633,27 @@ kernel void reduced_rotations(device const F *matrix,device const char *coins,de
 }
 
 kernel void reduced_linear(device const uint *spans,device const F *p,device const F *key,device const F *eq,
-                           device F *out,constant uint4 &cfg,uint i [[thread_position_in_grid]]){
-    if(i>=cfg.w)return;
-    uint blocks=cfg.x,ranks=cfg.y,outer=cfg.z,depth=outer==2?22:43,step=outer==2?2:1,fold=outer==2?3:4;
-    uint br=1+ranks,er=br+outer,fr=er+1,large=max(1024*ranks,outer*ranks*blocks*depth)*64;
-    device const F *beta=eq+1024+64*(1u<<(32-clz(blocks-1))), *g=p+529,*coins=key+large+512*32+256*16;
-    uint seg=0;while(seg<6&&spans[(seg+1)*6+5]<=i)seg++;
+                           device F *out,device const F *eta,constant uint *cfg,uint i [[thread_position_in_grid]]){
+    if(i>=cfg[3])return;
+    uint blocks=cfg[0],ranks=cfg[1],outer=cfg[2],depth=cfg[4],fold=cfg[5];
+    uint cols=cfg[8],compressed=cols==1024;uint br=1+ranks,er=br+outer,fr=er+1,large=max(cols*ranks,outer*ranks*blocks*depth)*64;
+    device const F *beta=eq+cols+64*(1u<<(32-clz(blocks-1))), *g=p+529,*coins=key+large+(compressed?512*32+256*16:0);
+    uint seg=0;while(seg<(compressed?6:2)&&spans[(seg+1)*6+5]<=i)seg++;
     uint j=i-spans[seg*6+5],k=j%64;
     if(seg==0){
         uint col=j/64/fold;F w=times(beta[0],times(eq[col],p[k]));
-        for(uint r=0;r<ranks;r++)w=field_add(w,times(beta[1+r],key[(r*1024+col)*64+k]));
-        out[i]=field_sub(F(0),times(g[(j/64%fold)*step],w));return;
+        for(uint r=0;r<ranks;r++)w=field_add(w,times(beta[1+r],key[(r*cols+col)*64+k]));
+        uint h=j/64%fold;F v=field_sub(F(0),w);
+        if(cfg[6]){device const F *low=beta+cfg[7];uint z=col*64+k;v=field_add(v,times(*eta,times(low[z%256],low[256+z/256])));}
+        out[i]=times(g[h],v);return;
     }
     if(seg<=2){
         bool inner=seg==2;uint r=inner?(j/64/depth)%ranks:0,b=j/64/depth/(inner?ranks:1);
         uint h=j/64%depth,slot=j/64; F w=times(beta[inner?1+r:0],coins[b*64+k]);
-        if(!inner)w=field_add(w,times(beta[fr+4],eq[1024+b*64+k]));
+        if(!inner)w=field_add(w,times(beta[fr+4*compressed],eq[cols+b*64+k]));
         F v=times(beta[inner?br:er],key[slot*64+k]);
         if(inner&&outer==2)v=field_add(v,times(beta[br+1],key[(slot+blocks*ranks*depth)*64+k]));
-        out[i]=field_add(v,times(g[h*step],w));return;
+        out[i]=field_add(v,times(g[h],w));return;
     }
     bool root=seg==3||seg==5,first=seg<5;uint n=spans[seg*6+3],off=j%n,bit=j/n;
     uint from=first?(root?br+off/64:er):fr+!root,to=fr+2*!first+!root;
@@ -2660,10 +2663,52 @@ kernel void reduced_linear(device const uint *spans,device const F *p,device con
 }
 
 kernel void response_norm(device const int *response,device atomic_uint *failure,
-                          constant uint2 &size,uint lane [[thread_index_in_threadgroup]]){
+                          device F *squared,constant uint2 &size,uint lane [[thread_index_in_threadgroup]]){
     ulong sum=0;
     for(uint i=lane;i<size.x;i+=128){long x=response[i];sum+=ulong(x*x);}
     threadgroup ulong parts[128];parts[lane]=sum;threadgroup_barrier(mem_flags::mem_threadgroup);
     for(uint n=64;n;n/=2){if(lane<n)parts[lane]+=parts[lane+n];threadgroup_barrier(mem_flags::mem_threadgroup);}
-    if(!lane&&parts[0]>size.y)atomic_store_explicit(failure,1u,memory_order_relaxed);
+    if(!lane){*squared=as_type<F>(ulong2(parts[0],0));if(parts[0]>size.y)atomic_store_explicit(failure,1u,memory_order_relaxed);}
+}
+
+// The physical response occupies the low addresses, padded with zero to the
+// digit domain. Fold its MLE together with the equality and digit image.
+struct PhysicalRow {F eq,image,z;};
+kernel void physical_rows(device const char *w,device const int *z,device const F *basis,device PhysicalRow *out,device F *norm,
+                      constant uint3 &cfg,uint i [[thread_position_in_grid]]){
+    uint lo=1u<<(cfg.x/2),hi=1u<<(cfg.x-cfg.x/2);if(i>=lo*hi)return;
+    if(!i)*norm=*(device const F*)(z+cfg.z);
+    out[i]={times(basis[hi+i/lo],basis[2*hi+lo+i%lo]),word(digit_image(w,i,cfg.y)),signed_scale(word(1),i<cfg.z?z[i]:0)};
+}
+kernel void physical_terms(device const PhysicalRow *rows,device const F *co,device const F *merge,device F *out,
+                       constant uint &pairs,uint g [[threadgroup_position_in_grid]],uint l [[thread_index_in_threadgroup]]){
+    F s[5]={};
+    for(uint i=g*512+l;i<min(pairs,(g+1)*512);i+=128){
+        PhysicalRow a=rows[2*i],b=rows[2*i+1];F dx=field_sub(b.image,a.image),de=field_sub(b.eq,a.eq),dz=field_sub(b.z,a.z);
+        F p[5]={co[4]};for(uint j=0;j<4;j++){
+            for(int k=int(j)+1;k>=0;k--)p[k]=field_add(times(p[k],a.image),k?times(p[k-1],dx):F(0));
+            p[0]=field_add(p[0],co[3-j]);
+        }
+        s[0]=field_add(s[0],field_add(times(a.eq,p[0]),times(*merge,times(a.z,a.z))));
+        for(uint k=2;k<=5;k++)s[k-1]=field_add(s[k-1],field_add(k<5?times(a.eq,p[k]):F(0),times(de,p[k-1])));
+        s[1]=field_add(s[1],times(*merge,times(dz,dz)));
+    }
+    threadgroup Quartic q[128];threadgroup Pair t[128];sum4(q,{s[0],s[1],s[2],s[3]},l);reduce(t,{s[4],F(0)},l);
+    if(!l){*(device Quartic*)(out+5*g)=q[0];out[5*g+4]=t[0].zero;}
+}
+kernel void physical_message(device const F *in,device F *out,constant uint &groups,uint j [[thread_index_in_threadgroup]]){
+    if(j>=5)return;F s=F(0);for(uint g=0;g<groups;g++)s=field_add(s,in[5*g+j]);out[j]=s;
+}
+kernel void physical_fold(device const PhysicalRow *src,device PhysicalRow *dst,device const F *r,device F *end,
+                      constant uint &pairs,uint i [[thread_position_in_grid]]){
+    if(i>=pairs)return;PhysicalRow a=src[2*i],b=src[2*i+1];
+    PhysicalRow v={fold(a.eq,b.eq,*r),fold(a.image,b.image,*r),fold(a.z,b.z,*r)};
+    dst[i]=v;if(pairs==1){end[0]=v.z;end[1]=v.image;}
+}
+
+kernel void terminal_commit(device ulong *image,constant uint &unused,uint i [[thread_position_in_grid]]){
+    if(i)return;device ulong *last=image+2560;
+    ulong s[25]={0x63702d6174696b61ul,0x2d646c6569662f73ul,0x762f747365676964ul,0x38ul};
+    uint at=4;for(uint j=0;j<512;j++){s[at++]^=last[j];if(at==17){permutation(s);at=0;}}
+    head_hash(s,at);for(uint k=0;k<4;k++)last[k]=s[k];
 }

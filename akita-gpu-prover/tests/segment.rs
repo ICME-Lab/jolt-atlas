@@ -853,6 +853,89 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
         let z = opening.third_witness();
         assert_eq!(i32::from(z[j]) + base * i32::from(z[j + 64]), x);
     }
+    let mut range3 = opening.third_range_prefix();
+    let reduce = |p: &[u8]| {
+        akita_gpu_prover::reduce_third_range(
+            seed,
+            b"model/session",
+            &actual,
+            &point,
+            &opening.values,
+            p,
+            &matrix,
+        )
+    };
+    let (q, image3, z) = reduce(&range3).unwrap();
+    let w = eq_table(&q.iter().copied().map(field).collect::<Vec<_>>());
+    let expected = opening
+        .third_witness()
+        .iter()
+        .zip(&w)
+        .fold(field(0), |s, (&d, &e)| {
+            let x = i32::from(d);
+            s + e * field((x * (x + 1)) as u128)
+        });
+    assert_eq!(field(image3), expected);
+    if let Some(z) = z {
+        let direct = response.iter().zip(w).fold(field(0), |s, (&v, e)| {
+            let x = e * field(v.unsigned_abs() as u128);
+            if v < 0 {
+                s - x
+            } else {
+                s + x
+            }
+        });
+        assert_eq!(field(z), direct);
+    } else {
+        assert_eq!(variables, 13);
+    }
+    range3[opening.third_fold_prefix().len() + 16] ^= 1;
+    assert!(reduce(&range3).is_err());
+    let mut proof3 = opening.third_relation_prefix();
+    let verify3 = |wire: &[u8]| {
+        akita_gpu_prover::reduce_third_relation(
+            seed,
+            b"model/session",
+            &actual,
+            &point,
+            &opening.values,
+            wire,
+            &matrix,
+        )
+    };
+    let (r, q, v) = verify3(&proof3).unwrap();
+    assert_eq!(r, raw_root);
+    let weights3 = eq_table(&q.into_iter().map(field).collect::<Vec<_>>());
+    let check3 = opening
+        .third_witness()
+        .iter()
+        .zip(weights3)
+        .fold(field(0), |s, (&d, w)| {
+            let x = w * field(d.unsigned_abs() as u128);
+            if d < 0 {
+                s - x
+            } else {
+                s + x
+            }
+        });
+    assert_eq!(field(v), check3);
+    *proof3.last_mut().unwrap() ^= 1;
+    assert!(verify3(&proof3).is_err());
+    let mut full = opening.proof();
+    let verify_full = |proof: &[u8]| {
+        akita_gpu_prover::verify_opening(
+            seed,
+            b"model/session",
+            &actual,
+            &point,
+            &opening.values,
+            proof,
+            &matrix,
+        )
+    };
+    verify_full(&full).unwrap();
+    *full.last_mut().unwrap() ^= 1;
+    assert!(verify_full(&full).is_err());
     let trace_weights = eq_table(&coords.into_iter().map(field).collect::<Vec<_>>());
     let expected =
         trace_weights
@@ -1565,7 +1648,7 @@ fn full_onehot_group_timings() {
         commit[1..].sort_by(f64::total_cmp);
         opening[1..].sort_by(f64::total_cmp);
         eprintln!(
-            "{p} polys x 2^{vars}: commit {:.3} ms, opening preparation {:.3} ms",
+            "{p} polys x 2^{vars}: commit {:.3} ms, complete opening {:.3} ms",
             commit[3], opening[3]
         );
     }

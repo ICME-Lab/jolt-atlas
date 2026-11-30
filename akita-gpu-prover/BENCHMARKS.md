@@ -1353,11 +1353,10 @@ These timings exclude the full sequence proof and its PCS openings.
 The prover follows the greedy output claim through all 28 blocks to the public
 input embeddings. Each row records one run on the M3 Pro. The second column
 includes the forward trace, head commitments and model Sumchecks. The PCS
-column covers all 13 head groups through the first recursive range check,
-then extends through the first relation and the second range in successive rows.
+column covers all 13 head groups to the stage named in each row. Only the final row includes the terminal opening.
 The last column times the CPU verifier separately.
 
-| Model relations included | Trace and model (s) | PCS prefixes (s) | Combined prover (s) | CPU verification (s) |
+| Model relations included | Trace and model (s) | Head PCS (s) | Combined prover (s) | CPU verification (s) |
 |---|---:|---:|---:|---:|
 | Arithmetic chain to embeddings | 9.573 | 2.100 | 11.673 | 5.074 |
 | With SiLU table reductions in every block | 9.887 | 2.071 | 11.959 | 5.837 |
@@ -1366,13 +1365,14 @@ The last column times the CPU verifier separately.
 | Through the second recursive digit range per group | 9.963 | 2.522 | 12.485 | 5.998 |
 | Through the second recursive evaluation relation per group | 10.098 | 2.716 | 12.814 | 6.660 |
 | Through the third fold and its raw commitment per group | 10.154 | 2.947 | 13.101 | 13.010 |
+| Through the third recursive evaluation relation per group | 10.261 | 3.151 | 13.412 | 7.564 |
+| All six folds and terminal opening per group | 10.441 | 4.328 | 14.769 | 9.003 |
 
 The third fold carries 222,976 signed digits for the 13-variable profile
 and 288,768 for the 16-variable profile. Each successor commitment contains
-128 field elements (2,048 bytes). The CPU timing includes transcript replay
-and sparse challenge decoding up to this commitment. The third range and
-relation are still outstanding.
+128 field elements (2,048 bytes). The final row times CPU verification of the model
+reductions and all 13 complete head openings.
 
 The four address evaluations in each added reduction are outstanding claims.
-Authenticating the lookup and rounding witnesses and finishing the recursive
-Akita opening are outside these timings.
+The timings exclude authentication of the remaining block lookup, rounding
+and range witnesses.

@@ -2744,13 +2744,19 @@ kernel void qwen_mlp(device int *gate [[buffer(0)]],
                      device const int *up [[buffer(1)]],
                      device const int *silu [[buffer(2)]],
                      device atomic_uint *status [[buffer(3)]],
-                     constant uint &n [[buffer(4)]],
+                     constant packed_uint3 &p [[buffer(4)]],
+                    device int *raw [[buffer(5)]],
+                    device int *silu_row [[buffer(6)]],
                      uint i [[thread_position_in_grid]]) {
-  if (i >= n)
+  if (i >= p.x)
     return;
   int x = gate[i];
   int index = int(qwen_round(x, 64));
   int mapped = index < -4096 ? 0 : index > 4096 ? x : silu[index + 4096];
+  if (p.z && i >= p.y) {
+    raw[i - p.y] = x;
+    silu_row[i - p.y] = mapped;
+  }
   gate[i] = qwen_checked(qwen_round(long(mapped) * up[i], 16384), status);
 }
 
@@ -3203,4 +3209,162 @@ kernel void layer_mix(device F *matrices [[buffer(0)]],
     matrices[2 * j] = mul(matrices[2 * j], beta[0]);
     matrices[2 * j + 1] = mul(matrices[2 * j + 1], beta[1]);
   }
+}
+
+kernel void mlp_operands(device const int *product [[buffer(0)]],
+                         device const int *up [[buffer(1)]],
+                         device const int *mapped [[buffer(2)]],
+                         device const F *anchor [[buffer(3)]],
+                         constant uint &row [[buffer(4)]],
+                         device F *terms [[buffer(5)]],
+                         device F *initial [[buffer(6)]],
+                         uint lane [[thread_index_in_threadgroup]]) {
+  F out = F(0), remainder = F(0);
+  for (uint j = lane; j < 4096; j += 128) {
+    bool live = j < 3072;
+    int a = live ? mapped[j] : 0, b = live ? up[row * 3072 + j] : 0;
+    int g = live ? product[row * 3072 + j] : 0;
+    int diff = int(long(a) * b - long(g) * 16384);
+    terms[3 * j] = integer(a);
+    terms[3 * j + 1] = integer(b);
+    terms[3 * j + 2] = anchor[j];
+    out = add(out, scale_small(anchor[j], g));
+    remainder = add(remainder, scale_small(anchor[j], diff));
+  }
+  threadgroup F cache[4];
+  out = reduce(out, cache, lane);
+  remainder = reduce(remainder, cache, lane);
+  if (!lane) {
+    initial[0] = out;
+    initial[1] = remainder;
+  }
+}
+
+kernel void mlp_round(device const F *terms [[buffer(0)]],
+                      device F *partial [[buffer(1)]],
+                      constant packed_uint3 &p [[buffer(4)]],
+                      uint i [[thread_position_in_grid]],
+                      uint group [[threadgroup_position_in_grid]],
+                      uint lane [[thread_index_in_threadgroup]]) {
+  F c = F(0), quad = F(0), cube = F(0);
+  if (i < p.y) {
+    uint low = 3 * ((2 * i) << p.x), high = low + 3 * (1u << p.x);
+    F a = terms[low], b = terms[low + 1], w = terms[low + 2];
+    F da = sub(terms[high], a), db = sub(terms[high + 1], b), dw = sub(terms[high + 2], w);
+    F pair_delta = mul(da, db);
+    c = mul(mul(a, b), w);
+    quad = add(mul(pair_delta, w), mul(add(mul(a, db), mul(b, da)), dw));
+    cube = mul(pair_delta, dw);
+  }
+  threadgroup F cache[4];
+  c = reduce(c, cache, lane);
+  quad = reduce(quad, cache, lane);
+  cube = reduce(cube, cache, lane);
+  if (!lane) {
+    partial[3 * group] = c;
+    partial[3 * group + 1] = quad;
+    partial[3 * group + 2] = cube;
+  }
+}
+
+// A single group derives the challenge and folds the compact 4K domain.
+kernel void mlp_bind(device F *terms [[buffer(0)]],
+                     device const F *partial [[buffer(1)]],
+                     device ulong *duplex [[buffer(2)]],
+                     device F *proof [[buffer(3)]],
+                     constant packed_uint3 &p [[buffer(4)]],
+                     device F *challenges [[buffer(5)]],
+                     device atomic_uint *status [[buffer(6)]],
+                     uint i [[thread_position_in_grid]],
+                     uint group [[threadgroup_position_in_grid]],
+                     uint lane [[thread_index_in_threadgroup]]) {
+  // Only dispatch group zero here; all 128 lanes fold with a strided loop.
+  if (group != 0)
+    return;
+  threadgroup F point;
+  if (!lane) {
+    F c = F(0), q = F(0), k = F(0), r = F(0);
+    for (uint g = 0; g < p.z; ++g) {
+      c = add(c, partial[3 * g]);
+      q = add(q, partial[3 * g + 1]);
+      k = add(k, partial[3 * g + 2]);
+    }
+    Duplex s = range_duplex(duplex);
+    put_field(s, c);
+    put_field(s, q);
+    put_field(s, k);
+    if (!draw_field(s, r))
+      atomic_store_explicit(status, 1u, memory_order_relaxed);
+    save_range_duplex(s, duplex);
+    proof[3 * p.x] = c;
+    proof[3 * p.x + 1] = q;
+    proof[3 * p.x + 2] = k;
+    challenges[p.x] = r;
+    point = r;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint j = i; j < p.y; j += 128) {
+    uint low = 3 * ((2 * j) << p.x), high = low + 3 * (1u << p.x);
+    for (uint k = 0; k < 3; ++k)
+      terms[low + k] = lerp(terms[low + k], terms[high + k], point);
+  }
+}
+
+kernel void mlp_equality(device const F *challenges [[buffer(0)]],
+                         device F *weights [[buffer(1)]],
+                         constant uint &domain [[buffer(4)]],
+                         uint j [[thread_position_in_grid]]) {
+  if (j < domain)
+    weights[j] = eq_axis(challenges, j, domain);
+}
+
+kernel void mlp_transition(device const int *hidden [[buffer(0)]],
+                           device const int *gate [[buffer(1)]],
+                           device const F *eq [[buffer(2)]],
+                           device const F *product [[buffer(3)]],
+                           constant uint &row [[buffer(4)]],
+                           device const F *matrices [[buffer(5)]],
+                           device F *input [[buffer(6)]],
+                           device F *claims [[buffer(7)]],
+                           uint lane [[thread_index_in_threadgroup]]) {
+  F gate_value = F(0), raw_gate = F(0), raw_up = F(0);
+  for (uint j = lane; j < 3072; j += 128)
+    gate_value = add(gate_value, scale_small(eq[j], gate[j]));
+  for (uint j = lane; j < 1024; j += 128) {
+    int x = hidden[row * 1024 + j];
+    input[j] = integer(x);
+    raw_gate = add(raw_gate, scale_small(matrices[j], x));
+    raw_up = add(raw_up, scale_small(matrices[1024 + j], x));
+  }
+  threadgroup F cache[4];
+  gate_value = reduce(gate_value, cache, lane);
+  raw_gate = reduce(raw_gate, cache, lane);
+  raw_up = reduce(raw_up, cache, lane);
+  if (!lane) {
+    claims[0] = gate_value;
+    claims[1] = product[1];
+    claims[2] = product[0];
+    claims[3] = sub(raw_gate, scale_small(gate_value, 16384));
+    claims[4] = sub(raw_up, scale_small(product[1], 16384));
+  }
+}
+
+kernel void mlp_continue(device const F *claims [[buffer(0)]],
+                          device ulong *duplex [[buffer(1)]],
+                          device F *beta [[buffer(2)]],
+                          device uint *status [[buffer(3)]]) {
+  Duplex s = range_duplex(duplex);
+  for (uint j = 0; j < 5; ++j)
+    put_field(s, claims[j]);
+  uint accepted = 0;
+  for (uint trial = 0; trial < 4; ++trial) {
+    ulong lo = s.take(), hi = s.take();
+    if ((hi != ~0ul || lo < 0xffffffff00005809ul) && accepted < 3)
+      beta[accepted++] = pair_words(lo, hi);
+  }
+  if (accepted != 3) {
+    status[0] = 1;
+    return;
+  }
+  save_range_duplex(s, duplex);
 }

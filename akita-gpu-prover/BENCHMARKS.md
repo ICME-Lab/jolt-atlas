@@ -1104,3 +1104,22 @@ Bytes include the 416-byte Sumcheck record and four 16-byte claims per
 layer. Model loading, trace, final RMSNorm, output head, and embedding
 verification are separate. The measurement excludes the producer proofs
 for MLP and attention and the PCS authentication of rounding remainders.
+
+## Gated MLP reductions
+
+One sample from Qwen3-0.6B with eight input tokens at one output
+position. The CPU verifier passes the MLP claims from the residual
+reductions to the corresponding MLP reductions for all 28 layers.
+Each MLP reduction replays its causal prefix, proves the gated product
+relation, and reduces both input projections onto the same normalized
+activation claim. The GPU carries the product challenge into both
+projections within one command buffer.
+
+| Portion | Metal wall time | CPU verification | Reduction bytes |
+|---|---:|---:|---:|
+| 28 MLP reductions | 402.08 ms | 1.852 s | 28,224 |
+
+Proof size includes the 16-byte product remainder claim per layer.
+The time excludes the initial trace and separate residual reductions.
+SiLU lookup, normalization and rounding witness proofs are outside
+these measurements.

@@ -261,6 +261,9 @@ fn head_reduction_matches_normalized_row() {
     let mut layer_prove = std::time::Duration::ZERO;
     let mut layer_verify = std::time::Duration::ZERO;
     let mut layer_bytes = 0;
+    let mut mlp_prove = std::time::Duration::ZERO;
+    let mut mlp_verify = std::time::Duration::ZERO;
+    let mut mlp_bytes = 0;
     for index in (0..QWEN_LAYERS).rev() {
         let s = LayerStatement {
             session,
@@ -275,12 +278,27 @@ fn head_reduction_matches_normalized_row() {
         let verified = verifier.verify_layer(&s, &proof).unwrap();
         layer_verify += start.elapsed();
         layer_bytes += proof.proof.len() + 4 * 16;
+        let mlp = MlpStatement {
+            layer: index,
+            position: 7,
+            session,
+            output: &verified.mlp,
+        };
+        let start = Instant::now();
+        let mut reduction = model.reduce_mlp(&trace, &mlp).unwrap();
+        mlp_prove += start.elapsed();
+        let start = Instant::now();
+        let claims = verifier.verify_mlp(&mlp, &reduction).unwrap();
+        mlp_verify += start.elapsed();
+        mlp_bytes += reduction.proof.len() + 16;
         if index == QWEN_LAYERS - 1 {
             proof.residual = add(proof.residual, 1);
             assert!(verifier.verify_layer(&s, &proof).is_err());
             let scratch = LayerBuffers::new(&metal, tokens.len()).unwrap();
             let mid = Buffer::new(&metal.device, tokens.len() * QWEN_WIDTH).unwrap();
             let after = Buffer::new(&metal.device, mid.words).unwrap();
+            let raw = Buffer::new(&metal.device, QWEN_MLP).unwrap();
+            let mapped = Buffer::new(&metal.device, QWEN_MLP).unwrap();
             let _pool = Pool::enter();
             let batch = Batch::new(&metal).unwrap();
             scratch.record(
@@ -288,6 +306,7 @@ fn head_reduction_matches_normalized_row() {
                 &model,
                 &model.layers[index],
                 [&trace.residuals[index], &mid, &after],
+                Some([&raw, &mapped]),
             );
             batch.finish().unwrap();
             let evaluate = |buffer: &Buffer, width: usize, claim: &ActivationClaim| {
@@ -305,11 +324,26 @@ fn head_reduction_matches_normalized_row() {
             evaluate(&scratch.attention, 2048, &verified.attention);
             evaluate(&scratch.gate, 3072, &verified.mlp);
             evaluate(&mid, 1024, &verified.intermediate);
+            evaluate(&scratch.hidden, 1024, &claims.normalized);
+            for (buffer, claim) in [(&raw, &claims.gate), (&mapped, &claims.silu)] {
+                let point: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
+                let expected = buffer
+                    .read()
+                    .iter()
+                    .zip(verify_eq(&point))
+                    .fold(VerifyField(0), |sum, (&x, w)| {
+                        sum + signed_field(i64::from(x as i32)) * w
+                    });
+                assert_eq!(expected.0, claim.value);
+            }
+            reduction.remainder = add(reduction.remainder, 1);
+            assert!(verifier.verify_mlp(&mlp, &reduction).is_err());
         }
         incoming = verified.residual;
     }
     verifier.verify_embedding(tokens[7], &incoming).unwrap();
     assert!(verifier.verify_embedding(tokens[6], &incoming).is_err());
+    eprintln!("Qwen3 28-layer MLP branch reductions {mlp_prove:?}, verify {mlp_verify:?}, {mlp_bytes} bytes");
     eprintln!("Qwen3 28-layer residual projection reductions {layer_prove:?}, verify {layer_verify:?}, {layer_bytes} bytes");
     eprintln!(
         "Qwen3 final normalization reduction {prove_norm:?}, verify {verify_norm:?}, {} bytes",

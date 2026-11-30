@@ -89,7 +89,10 @@ normalization rounding still require witness constraints.
 Each layer can replay its causal prefix and batch both output
 projections in one Sumcheck. The residual claim feeds the preceding
 layer and closes against the public embedding at layer zero. The
-intermediate residual, MLP and attention claims feed their producer
-relations. Those producer proofs and authentication of the projection
-remainders are required for a complete chain. See
+MLP branch carries the gated product claim through a cubic Sumcheck
+and batches the gate and up projections in a quadratic Sumcheck.
+Both share one Metal submission and pass the sampled point on-device.
+The resulting evaluations still require the SiLU lookup, normalization
+and rounding constraints. Attention and the remaining projection
+remainders also require their producer proofs. See
 [BENCHMARKS.md](BENCHMARKS.md) for measurements.

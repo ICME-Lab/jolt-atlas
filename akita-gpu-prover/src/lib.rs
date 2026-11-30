@@ -140,7 +140,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 94],
+    kernels: [Object; 99],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -239,7 +239,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(94);
+            let mut kernels = Vec::with_capacity(99);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -335,6 +335,11 @@ impl Metal {
                 "rope_operands",
                 "rope_claims",
                 "attention_denominator",
+                "boolean_copy",
+                "boolean_weights",
+                "boolean_round",
+                "boolean_challenge",
+                "boolean_fold",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -6468,12 +6473,49 @@ impl RemainderMass {
     }
 }
 
+struct RemainderBoolean {
+    point: Vec<VerifyField>,
+    coefficients: Vec<VerifyField>,
+}
+
+impl RemainderBoolean {
+    fn new(preamble: &[u8], columns: usize) -> Result<Self> {
+        let mut reader = AkitaReader::new(&[]);
+        reader.bytes(preamble);
+        reader.bytes(b"digit-boolean");
+        let draw = reader.challenges(18)?;
+        let mut power = draw[16];
+        let coefficients = (0..columns)
+            .map(|_| {
+                let coefficient = power;
+                power *= draw[17];
+                coefficient
+            })
+            .collect();
+        Ok(Self {
+            point: draw[..16].to_vec(),
+            coefficients,
+        })
+    }
+
+    fn terminal(&self, point: &[VerifyField]) -> VerifyField {
+        self.point
+            .iter()
+            .zip(point)
+            .fold(VerifyField(1), |sum, (&a, &b)| {
+                let product = a * b;
+                sum * (VerifyField(1) - a - b + product + product)
+            })
+    }
+}
+
 struct RemainderQuery {
     preamble: Vec<u8>,
     rows: [Vec<VerifyField>; 3],
     tiles: [Vec<VerifyField>; 3],
     encoded: [VerifyField; 3],
     mass: RemainderMass,
+    binary: RemainderBoolean,
 }
 
 impl RemainderQuery {
@@ -6491,7 +6533,7 @@ impl RemainderQuery {
         {
             return Err(error("invalid QKV remainder geometry"));
         }
-        let mut preamble = b"qwen3/qkv/remainders/v2".to_vec();
+        let mut preamble = b"qwen3/qkv/remainders/v3".to_vec();
         preamble.resize(32, 0);
         framed(&projection, &mut preamble);
         preamble.extend((rows as u64).to_le_bytes());
@@ -6529,9 +6571,11 @@ impl RemainderQuery {
             .copied()
             .fold(VerifyField(0), |sum, value| sum + value);
         let mass = RemainderMass::new(&preamble, rows, commitments.len())?;
+        let binary = RemainderBoolean::new(&preamble, commitments.len() * 47)?;
         Ok(Self {
             preamble,
             mass,
+            binary,
             rows: anchors,
             tiles,
             encoded: statement
@@ -6541,14 +6585,14 @@ impl RemainderQuery {
     }
 
     fn endpoint(&self, proof: &[u8]) -> Result<([VerifyField; 3], Vec<VerifyField>, VerifyField)> {
-        if proof.len() != 16 * 32 {
+        if proof.len() != 16 * 48 {
             return Err(error("QKV remainder Sumcheck length"));
         }
         let mut reader = AkitaReader::new(proof);
         reader.bytes(&self.preamble);
         let beta: [VerifyField; 3] = reader.challenges(3)?.try_into().unwrap();
         let initial = (0..3).fold(self.mass.expected, |sum, i| sum + beta[i] * self.encoded[i]);
-        let (claim, point) = read_model_sumcheck(&mut reader, initial, 16)?;
+        let (claim, point) = read_cubic_sumcheck(&mut reader, initial, 16)?;
         Ok((beta, point, claim))
     }
 
@@ -6625,7 +6669,25 @@ impl QkvRemainders<'_> {
         let digits = Buffer::new(device, 16 * domain)?;
         let weights = Buffer::new(device, 16 * domain)?;
         let partials = Buffer::new(device, 8 * (domain / 2).div_ceil(LANES))?;
-        let proof = Buffer::new(device, 8 * 16)?;
+        let proof = Buffer::new(device, 12 * 16)?;
+        let columns = groups.len() * 47;
+        let packed = Buffer::new(device, columns * REMAINDER_ROWS / 4)?;
+        let dense = [
+            Buffer::new(device, 4 * columns * (REMAINDER_ROWS / 2))?,
+            Buffer::new(device, 4 * columns * (REMAINDER_ROWS / 4))?,
+        ];
+        let points = Buffer::new(device, 16 * 4)?;
+        let equality = Buffer::new(device, 4 * (16 + domain / 2))?;
+        let binary_partials = Buffer::new(device, 12 * (columns * REMAINDER_ROWS).div_ceil(LANES))?;
+        let binary = upload(
+            &query
+                .binary
+                .point
+                .iter()
+                .chain(&query.binary.coefficients)
+                .flat_map(|a| scalar_words(a.0))
+                .collect::<Vec<_>>(),
+        )?;
         let batch = Batch::new(self.metal)?;
         batch.dispatch(
             70,
@@ -6649,13 +6711,64 @@ impl QkvRemainders<'_> {
             (4 * REMAINDER_ROWS).div_ceil(LANES),
             LANES,
         );
-        record_model_sumcheck(
-            &batch,
-            [&digits, &weights],
-            [&partials, &duplex, &proof, &status],
-            domain,
-            4,
-        );
+        let group_words = 47 * REMAINDER_ROWS / 4;
+        for (index, group) in groups.iter().enumerate() {
+            batch.dispatch(
+                94,
+                &[&group.packed, &packed],
+                [group_words as u32, index as u32],
+                group_words.div_ceil(LANES),
+                LANES,
+            );
+        }
+        for round in 0..16 {
+            let pairs = domain >> (round + 1);
+            let spatial = pairs.div_ceil(LANES);
+            let items = columns * if round < 4 { REMAINDER_ROWS } else { pairs };
+            let binary_groups = items.div_ceil(LANES);
+            let inputs = [round, pairs as u32, spatial as u32, 4];
+            batch.dispatch(67, &[&digits, &weights, &partials], inputs, spatial, LANES);
+            batch.dispatch(
+                95,
+                &[&binary, &points, &equality],
+                [round, pairs as u32],
+                pairs.max(16).div_ceil(LANES),
+                LANES,
+            );
+            let previous = &dense[((round + 1) % 2) as usize];
+            let next = &dense[(round % 2) as usize];
+            batch.dispatch(
+                96,
+                &[&packed, previous, &binary, &equality, &binary_partials],
+                [round, pairs as u32, items as u32],
+                binary_groups,
+                LANES,
+            );
+            batch.dispatch(
+                97,
+                &[
+                    &partials,
+                    &binary_partials,
+                    &duplex,
+                    &proof,
+                    &points,
+                    &status,
+                ],
+                [round, spatial as u32, binary_groups as u32],
+                1,
+                LANES,
+            );
+            batch.dispatch(69, &[&digits, &weights, &duplex], inputs, spatial, LANES);
+            if (4..15).contains(&round) {
+                batch.dispatch(
+                    98,
+                    &[&packed, previous, &equality, &points, next],
+                    [round, pairs as u32, items as u32],
+                    binary_groups,
+                    LANES,
+                );
+            }
+        }
         batch.finish()?;
         if status.read()[0] != 0 {
             return Err(error("QKV remainder challenge rejection"));
@@ -6683,7 +6796,7 @@ impl QkvRemainders<'_> {
 impl AkitaVerifier {
     /// Authenticate the three signed remainder evaluations in the projection
     /// statement and check live and padded row sums for the digit columns.
-    /// Coefficient booleanness and exact rounding are separate relations.
+    /// The same opening checks Boolean coefficients. Exact rounding is separate.
     pub fn verify_qkv_remainders(
         &self,
         statement: &QkvStatement<'_>,
@@ -6725,10 +6838,13 @@ impl AkitaVerifier {
                     w * (VerifyField(1) - a - r + ar + ar)
                 });
         let session = query.opening_session(&proof.sumcheck);
+        let binary_weight = query.binary.terminal(&point);
         let point: Vec<_> = point.iter().map(|r| r.0).collect();
         let mut actual = VerifyField(0);
         let mut mass = VerifyField(0);
+        let mut binary = VerifyField(0);
         let mut coefficients = query.mass.coefficients.into_iter();
+        let mut binary_coefficients = query.binary.coefficients.into_iter();
         for (commitment, (values, opening)) in commitments.iter().zip(&proof.openings) {
             self.verify(
                 AkitaOpening {
@@ -6742,6 +6858,10 @@ impl AkitaVerifier {
             for (&value, coefficient) in values.iter().zip(coefficients.by_ref()) {
                 mass += coefficient * VerifyField(value);
             }
+            for (&value, coefficient) in values.iter().zip(binary_coefficients.by_ref()) {
+                let bit = VerifyField(value);
+                binary += coefficient * bit * (bit - VerifyField(1));
+            }
             for (digits, weight) in values
                 .as_chunks::<4>()
                 .0
@@ -6754,7 +6874,7 @@ impl AkitaVerifier {
                 actual += weight * digit;
             }
         }
-        if tiles.next().is_some() || actual + mass_weight * mass != claim {
+        if tiles.next().is_some() || actual + mass_weight * mass + binary_weight * binary != claim {
             return Err(error("QKV remainder terminal identity"));
         }
         Ok(())

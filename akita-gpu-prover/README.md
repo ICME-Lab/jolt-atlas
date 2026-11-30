@@ -75,9 +75,11 @@ remainder buffer can then feed a K16 packing dispatch and the native
 Akita commitment in the same command buffer. The independent verifier
 checks the digit-polynomial openings and a batched Sumcheck tying those
 openings to the signed remainder claims consumed by the QKV reduction.
-The same Sumcheck verifies each digit column's row sums, including
-padding and unused columns. Coefficient booleanness and exact
-per-entry rounding remain to be connected.
+The same Sumcheck verifies Boolean coefficients and row sums in each
+digit column, including padding and unused columns. The first four
+rounds process packed addresses directly. Folding keeps one field
+value per row after those rounds. The encoded integer range and
+exact per-entry rounding remain to be connected.
 
 The reverse pass at a requested output row batches the winning raw dot
 product with a full-vocabulary evaluation. The CPU verifier streams

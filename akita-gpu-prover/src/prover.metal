@@ -3636,3 +3636,152 @@ kernel void attention_denominator(device const F *mixing [[buffer(0)]],
   for (uint key = lane % 8; key < keys; key += 8)
     product[4 * (head * keys + key) + 3] = factor;
 }
+
+kernel void boolean_copy(device const uint *source [[buffer(0)]],
+                          device uint *packed [[buffer(1)]],
+                          constant uint2 &p [[buffer(4)]],
+                          uint i [[thread_position_in_grid]]) {
+  if (i < p.x)
+    packed[p.x * p.y + i] = source[i];
+}
+
+kernel void boolean_weights(device const F *anchor [[buffer(0)]],
+                             device const F *point [[buffer(1)]],
+                             device F *data [[buffer(2)]],
+                             constant uint2 &p [[buffer(4)]],
+                             uint i [[thread_position_in_grid]]) {
+  uint round = p.x, pairs = p.y;
+  if (i < 16)
+    data[i] = eq_axis(point, i, 1u << min(round, 4u));
+  if (i >= pairs)
+    return;
+  F bound = ONE;
+  for (uint bit = 0; bit < round; ++bit) {
+    F a = anchor[bit], b = point[bit], product = mul(a, b);
+    bound = mul(bound, add(sub(sub(ONE, a), b), add(product, product)));
+  }
+  data[16 + i] = mul(bound, eq_axis(anchor + round + 1, i, pairs));
+}
+
+inline F boolean_row(device const uint *packed, device const F *digit_eq,
+                     uint column, uint row) {
+  uint address = read_byte(packed, column * 4096 + row);
+  return address == 16 ? F(0) : digit_eq[address];
+}
+
+inline void boolean_endpoints(device const uint *packed, device const F *previous,
+                              device const F *digit_eq, uint round, uint pairs,
+                              uint column, uint pair, thread F &a, thread F &b) {
+  if (round == 4) {
+    a = boolean_row(packed, digit_eq, column, 2 * pair);
+    b = boolean_row(packed, digit_eq, column, 2 * pair + 1);
+  } else {
+    uint offset = 2 * (column * pairs + pair);
+    a = previous[offset];
+    b = previous[offset + 1];
+  }
+}
+
+kernel void boolean_round(device const uint *packed [[buffer(0)]],
+                           device const F *previous [[buffer(1)]],
+                           device const F *anchor [[buffer(2)]],
+                           device const F *data [[buffer(3)]],
+                           constant packed_uint3 &p [[buffer(4)]],
+                           device F *out [[buffer(5)]],
+                           uint i [[thread_position_in_grid]],
+                           uint group [[threadgroup_position_in_grid]],
+                           uint lane [[thread_index_in_threadgroup]]) {
+  F c = F(0), q = F(0), k = F(0);
+  if (i < p.z) {
+    uint round = p.x, pairs = p.y;
+    bool packed_round = round < 4;
+    uint stride = packed_round ? 4096 : pairs;
+    uint column = i / stride, pair = i % stride;
+    F a = F(0), b = F(0);
+    bool live = true;
+    if (packed_round) {
+      uint address = read_byte(packed, i);
+      live = address != 16;
+      if (live) {
+        F v = data[address];
+        bool upper = (address >> round) & 1u;
+        a = upper ? F(0) : v;
+        b = upper ? v : F(0);
+        pair = (16 * pair + address) >> (round + 1);
+      }
+    } else {
+      boolean_endpoints(packed, previous, data, round, pairs, column, pair, a, b);
+    }
+    if (live) {
+      F w = mul(data[16 + pair], anchor[16 + column]);
+      F u = anchor[round], e = mul(w, sub(ONE, u)), de = mul(w, sub(add(u, u), ONE));
+      F d = sub(b, a), square = mul(d, d);
+      c = mul(e, mul(a, sub(a, ONE)));
+      q = add(mul(e, square), mul(de, mul(d, sub(add(a, a), ONE))));
+      k = mul(de, square);
+    }
+  }
+  threadgroup F cache[4];
+  c = reduce(c, cache, lane);
+  q = reduce(q, cache, lane);
+  k = reduce(k, cache, lane);
+  if (!lane) {
+    out[3 * group] = c;
+    out[3 * group + 1] = q;
+    out[3 * group + 2] = k;
+  }
+}
+
+kernel void boolean_challenge(device const F *linear [[buffer(0)]],
+                               device const F *binary [[buffer(1)]],
+                               device ulong *duplex [[buffer(2)]],
+                               device F *proof [[buffer(3)]],
+                               constant packed_uint3 &p [[buffer(4)]],
+                               device F *points [[buffer(5)]],
+                               device atomic_uint *status [[buffer(6)]],
+                               uint lane [[thread_index_in_threadgroup]]) {
+  F c = F(0), q = F(0), k = F(0);
+  for (uint i = lane; i < p.y; i += 128) {
+    c = add(c, linear[2 * i]);
+    q = add(q, linear[2 * i + 1]);
+  }
+  for (uint i = lane; i < p.z; i += 128) {
+    c = add(c, binary[3 * i]);
+    q = add(q, binary[3 * i + 1]);
+    k = add(k, binary[3 * i + 2]);
+  }
+  threadgroup F cache[4];
+  c = reduce(c, cache, lane);
+  q = reduce(q, cache, lane);
+  k = reduce(k, cache, lane);
+  if (!lane) {
+    Duplex s = range_duplex(duplex);
+    put_field(s, c);
+    put_field(s, q);
+    put_field(s, k);
+    F r = F(0);
+    if (!draw_field(s, r))
+      atomic_store_explicit(status, 1u, memory_order_relaxed);
+    save_range_duplex(s, duplex);
+    proof[3 * p.x] = c;
+    proof[3 * p.x + 1] = q;
+    proof[3 * p.x + 2] = k;
+    points[p.x] = r;
+    duplex[27] = (ulong(r.y) << 32) | r.x;
+    duplex[28] = (ulong(r.w) << 32) | r.z;
+  }
+}
+
+kernel void boolean_fold(device const uint *packed [[buffer(0)]],
+                          device const F *previous [[buffer(1)]],
+                          device const F *data [[buffer(2)]],
+                          device const F *points [[buffer(3)]],
+                          constant packed_uint3 &p [[buffer(4)]],
+                          device F *next [[buffer(5)]],
+                          uint i [[thread_position_in_grid]]) {
+  if (i >= p.z)
+    return;
+  F a, b;
+  boolean_endpoints(packed, previous, data, p.x, p.y, i / p.y, i % p.y, a, b);
+  next[i] = lerp(a, b, points[p.x]);
+}

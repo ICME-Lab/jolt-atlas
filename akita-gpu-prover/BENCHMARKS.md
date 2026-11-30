@@ -1178,3 +1178,21 @@ The real-model remainder replay and the two root commitments took
 on the transcript. These measurements include the new row-sum and
 denominator constraints. Exact rounding, Boolean indicators and
 exponential table lookups remain outside their scope.
+
+## Boolean QKV digit coefficients
+
+One sample from Qwen3-0.6B layer 0, 13 active tokens and two commitments.
+The remainder Sumcheck batches the numerical claims, row sums, and
+coefficient booleanness. The first four rounds consume packed addresses.
+The remaining rounds use at most one folded field value per digit row.
+The verifier checks the three relations through the same two Akita
+openings as in the preceding measurements.
+
+| Replay and commitments | Sumcheck and two openings | CPU verify | Proof bytes |
+|---:|---:|---:|---:|
+| 92.21 ms | 756.05 ms | 461.69 ms | 148,946 |
+
+The model Sumcheck record grows from 512 to 768 bytes. The final
+proof size also includes the transcript-dependent Akita proof bytes.
+These measurements do not include the narrower remainder range
+or the signed tie-breaking conditions of the round-to-nearest rule.

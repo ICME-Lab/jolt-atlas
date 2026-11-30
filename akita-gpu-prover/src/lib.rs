@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 12],
+    kernels: [Object; 16],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(12);
+            let mut kernels = Vec::with_capacity(16);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -249,6 +249,10 @@ impl Metal {
                 "ring_image",
                 "outer_digits",
                 "compression_digits",
+                "opening_partial",
+                "opening_value",
+                "fold_root_source",
+                "packing_quotient",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -718,7 +722,7 @@ struct RingKey {
 pub struct AkitaRoot<'a> {
     metal: &'a Metal,
     profile: RootProfile,
-    keys: [RingKey; 4],
+    keys: [RingKey; 6],
 }
 
 fn public_setup(seed: [u8; 32], fields: usize) -> Vec<u32> {
@@ -889,12 +893,22 @@ impl Metal {
                 columns: 256,
                 degree: 16,
             },
+            Matrix {
+                rows: 1,
+                columns: profile.blocks * profile.polynomials * (profile.inner.degree / 128) * 43,
+                degree: 128,
+            },
+            Matrix {
+                rows: 1,
+                columns: 512,
+                degree: 32,
+            },
         ];
         let values = public_setup(seed, dimensions.iter().map(Matrix::len).max().unwrap());
         let mut setup = Buffer::new(&self.device, values.len())?;
         setup.upload(&values);
         let batch = Batch::new(self)?;
-        let mut keys = Vec::with_capacity(4);
+        let mut keys = Vec::with_capacity(dimensions.len());
         for matrix in dimensions {
             let data = ring_tables(matrix.degree);
             let mut tables = Buffer::new(&self.device, data.len())?;
@@ -924,9 +938,72 @@ impl Metal {
 }
 
 impl AkitaRoot<'_> {
+    fn image(
+        &self,
+        batch: &Batch<'_>,
+        source: &Buffer,
+        key: &RingKey,
+        count: usize,
+        one_hot: bool,
+    ) -> Result<Buffer> {
+        let Matrix {
+            rows,
+            columns,
+            degree,
+        } = key.matrix;
+        let tiles = columns.div_ceil(16);
+        let products = Buffer::new(&self.metal.device, 6 * count * rows * degree * tiles)?;
+        let result = Buffer::new(&self.metal.device, 4 * count * rows * degree)?;
+        let params = [
+            degree as u32,
+            rows as u32,
+            columns as u32,
+            count as u32,
+            tiles as u32,
+            one_hot as u32,
+            0,
+            0,
+        ];
+        batch.dispatch(
+            8,
+            &[source, &key.tables, &key.spectrum, &products],
+            params,
+            6 * count * tiles,
+            degree / 2,
+        );
+        batch.dispatch(
+            9,
+            &[&products, &key.tables, &result],
+            params,
+            count * rows,
+            degree / 2,
+        );
+        Ok(result)
+    }
+
+    fn compress(&self, batch: &Batch<'_>, mut current: Buffer, first_key: usize) -> Result<Buffer> {
+        for key in [&self.keys[first_key], &self.keys[3]] {
+            let fields = current.words / 4;
+            let digits = Buffer::new(&self.metal.device, fields * 32)?;
+            batch.dispatch(
+                11,
+                &[&current, &digits],
+                [fields as u32, 0, 0, 0, 0, 0, 0, 0],
+                (fields * 32).div_ceil(LANES),
+                LANES,
+            );
+            current = self.image(batch, &digits, key, 1, false)?;
+        }
+        Ok(current)
+    }
+
     /// Canonical 256-byte root payload. Address 16 denotes a zero K16 row.
     /// Polynomials are supplied in catalog order.
     pub fn commit(&self, addresses: &[u8]) -> Result<[u8; 256]> {
+        Ok(self.commit_resident(addresses)?.payload)
+    }
+
+    pub fn commit_resident(&self, addresses: &[u8]) -> Result<CommittedRoot<'_, '_>> {
         let p = &self.profile;
         if addresses.len() != p.values / 16 * p.polynomials || addresses.iter().any(|&x| x > 16) {
             return Err(error("invalid K16 address table"));
@@ -940,54 +1017,12 @@ impl AkitaRoot<'_> {
             .collect();
         packed.upload(&words);
         let batch = Batch::new(self.metal)?;
-        let mut scratch = Vec::with_capacity(11);
-        let image = |source: &Buffer,
-                     key: &RingKey,
-                     count: usize,
-                     one_hot: bool,
-                     scratch: &mut Vec<Buffer>|
-         -> Result<Buffer> {
-            let Matrix {
-                rows,
-                columns,
-                degree,
-            } = key.matrix;
-            let tiles = columns.div_ceil(16);
-            let products = Buffer::new(&self.metal.device, 6 * count * rows * degree * tiles)?;
-            let result = Buffer::new(&self.metal.device, 4 * count * rows * degree)?;
-            let params = [
-                degree as u32,
-                rows as u32,
-                columns as u32,
-                count as u32,
-                tiles as u32,
-                one_hot as u32,
-                0,
-                0,
-            ];
-            batch.dispatch(
-                8,
-                &[source, &key.tables, &key.spectrum, &products],
-                params,
-                6 * count * tiles,
-                degree / 2,
-            );
-            batch.dispatch(
-                9,
-                &[&products, &key.tables, &result],
-                params,
-                count * rows,
-                degree / 2,
-            );
-            scratch.push(products);
-            Ok(result)
-        };
-        let inner = image(
+        let inner = self.image(
+            &batch,
             &packed,
             &self.keys[0],
             p.blocks * p.polynomials,
             true,
-            &mut scratch,
         )?;
         let outer_words = p.slices * p.outer.len() / 4;
         let outer = Buffer::new(&self.metal.device, outer_words)?;
@@ -1007,28 +1042,207 @@ impl AkitaRoot<'_> {
             (outer_words / 43).div_ceil(LANES),
             LANES,
         );
-        let mut current = image(&outer, &self.keys[1], p.slices, false, &mut scratch)?;
-        for key in &self.keys[2..] {
-            let fields = current.words / 4;
-            let packed_digits = Buffer::new(&self.metal.device, fields * 32)?;
-            batch.dispatch(
-                11,
-                &[&current, &packed_digits],
-                [fields as u32, 0, 0, 0, 0, 0, 0, 0],
-                (fields * 32).div_ceil(LANES),
-                LANES,
-            );
-            let next = image(&packed_digits, key, 1, false, &mut scratch)?;
-            scratch.push(packed_digits);
-            scratch.push(current);
-            current = next;
-        }
+        let outer_image = self.image(&batch, &outer, &self.keys[1], p.slices, false)?;
+        let current = self.compress(&batch, outer_image, 2)?;
         batch.finish()?;
-        let words = current.read();
-        let mut bytes = [0u8; 256];
-        for (dst, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
-            *dst = word.to_le_bytes();
-        }
-        Ok(bytes)
+        Ok(CommittedRoot {
+            root: self,
+            packed,
+            inner,
+            payload: payload(&current),
+        })
     }
 }
+
+fn payload(buffer: &Buffer) -> [u8; 256] {
+    let mut bytes = [0u8; 256];
+    for (dst, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(buffer.read()) {
+        *dst = word.to_le_bytes();
+    }
+    bytes
+}
+
+pub struct CommittedRoot<'key, 'metal> {
+    root: &'key AkitaRoot<'metal>,
+    packed: Buffer,
+    inner: Buffer,
+    pub payload: [u8; 256],
+}
+
+pub struct OpeningPreparation<'a, 'key, 'metal> {
+    source: &'a CommittedRoot<'key, 'metal>,
+    partial: Buffer,
+    digits: Buffer,
+    pub values: Vec<u128>,
+    pub payload: [u8; 256],
+}
+
+impl<'key, 'metal> CommittedRoot<'key, 'metal> {
+    /// Produce the packed root opening partial for the two supported q128 profiles.
+    /// Both profiles retain the entire coefficient axis in their challenge subring.
+    /// The returned H payload precedes the sparse-fold challenge. It is not an opening proof.
+    pub fn prepare_opening(&self, point: &[u128]) -> Result<OpeningPreparation<'_, 'key, 'metal>> {
+        let p = &self.root.profile;
+        if point.len() != p.values.ilog2() as usize || point.iter().any(|&x| x >= MODULUS) {
+            return Err(error("invalid Akita opening point"));
+        }
+        let device = &self.root.metal.device;
+        let mut query = Buffer::new(device, 4 * point.len())?;
+        query.upload(
+            &point
+                .iter()
+                .flat_map(|&x| scalar_words(x))
+                .collect::<Vec<_>>(),
+        );
+        let coefficients = p.polynomials * p.blocks * p.inner.degree;
+        let partial = Buffer::new(device, 4 * coefficients)?;
+        debug_assert_eq!(self.inner.words, 4 * coefficients * p.inner.rows);
+        let values = Buffer::new(device, 4 * p.polynomials)?;
+        let batch = Batch::new(self.root.metal)?;
+        let params = [
+            p.inner.degree as u32,
+            p.inner.columns as u32,
+            p.blocks as u32,
+            p.polynomials as u32,
+            coefficients as u32,
+            0,
+            0,
+            0,
+        ];
+        batch.dispatch(
+            12,
+            &[&self.packed, &query, &partial],
+            params,
+            coefficients.div_ceil(LANES),
+            LANES,
+        );
+        batch.dispatch(
+            13,
+            &[&partial, &query, &values],
+            params,
+            p.polynomials,
+            LANES,
+        );
+        let digits = Buffer::new(device, 43 * coefficients / 4)?;
+        batch.dispatch(
+            10,
+            &[&partial, &digits],
+            [
+                p.inner.degree as u32,
+                128,
+                1,
+                p.blocks as u32,
+                p.polynomials as u32,
+                1,
+                digits.words as u32,
+                0,
+            ],
+            (coefficients / 4).div_ceil(LANES),
+            LANES,
+        );
+        let commitment = self
+            .root
+            .image(&batch, &digits, &self.root.keys[4], 1, false)?;
+        let h = self.root.compress(&batch, commitment, 5)?;
+        batch.finish()?;
+        Ok(OpeningPreparation {
+            source: self,
+            partial,
+            digits,
+            values: values
+                .read()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|x| scalar_from_words(x))
+                .collect(),
+            payload: payload(&h),
+        })
+    }
+}
+
+pub struct RootFold {
+    response: Buffer,
+    quotient: Buffer,
+}
+
+impl RootFold {
+    pub fn resident_bytes(&self) -> usize {
+        4 * (self.response.words + self.quotient.words)
+    }
+}
+
+impl OpeningPreparation<'_, '_, '_> {
+    pub fn resident_bytes(&self) -> usize {
+        4 * (self.partial.words + self.digits.words)
+    }
+
+    /// Apply the signed support of each sparse challenge after binding H.
+    /// Each block has one sorted list, in polynomial-major, block-major order.
+    /// Its entries are signed one-based coefficient indices.
+    pub fn fold(&self, challenges: &[i16]) -> Result<RootFold> {
+        let root = self.source.root;
+        let p = &root.profile;
+        let degree = p.inner.degree;
+        let (terms, depth) = if degree == 512 { (19, 2) } else { (31, 3) };
+        if challenges.len() != p.polynomials * p.blocks * terms
+            || challenges.chunks_exact(terms).any(|entries| {
+                entries
+                    .iter()
+                    .any(|&i| i == 0 || i.unsigned_abs() as usize > degree)
+                    || entries
+                        .windows(2)
+                        .any(|w| w[0].unsigned_abs() >= w[1].unsigned_abs())
+            })
+        {
+            return Err(error("invalid Akita sparse fold challenge"));
+        }
+        let device = &root.metal.device;
+        let mut coins = Buffer::new(device, challenges.len())?;
+        coins.upload(
+            &challenges
+                .iter()
+                .map(|&i| i as i32 as u32)
+                .collect::<Vec<_>>(),
+        );
+        let width = p.inner.columns * degree;
+        let response = Buffer::new(device, 8 * width * depth / 4)?;
+        let mut overflow = Buffer::new(device, 1)?;
+        overflow.upload(&[0]);
+        let quotient = Buffer::new(device, 4 * degree)?;
+        let batch = Batch::new(root.metal)?;
+        let knobs = [
+            degree as u32,
+            p.inner.columns as u32,
+            p.blocks as u32,
+            p.polynomials as u32,
+            terms as u32,
+            depth as u32,
+            0,
+            0,
+        ];
+        batch.dispatch(
+            14,
+            &[&self.source.packed, &coins, &response, &overflow],
+            knobs,
+            (8 * width / 4).div_ceil(LANES),
+            LANES,
+        );
+        batch.dispatch(
+            15,
+            &[&self.partial, &coins, &quotient],
+            knobs,
+            degree.div_ceil(LANES),
+            LANES,
+        );
+        batch.finish()?;
+        if overflow.read()[0] != 0 {
+            return Err(error("Akita sparse response exceeds scheduled digit depth"));
+        }
+        Ok(RootFold { response, quotient })
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/root_fold.rs"]
+mod root_fold;

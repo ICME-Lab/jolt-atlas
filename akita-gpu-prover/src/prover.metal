@@ -623,3 +623,111 @@ kernel void compression_digits(device const F *input [[buffer(0)]],
   }
   digits[word] = result;
 }
+
+struct RootOpening {
+  uint degree, positions, blocks, polynomials, coefficients;
+};
+inline F eq_axis(device const F *point, uint index, uint size) {
+  F w = ONE;
+  for (uint bit = 0; bit < ctz(size); ++bit) {
+    F coordinate = point[bit];
+    w = mul(w, (index >> bit) & 1u ? coordinate : sub(ONE, coordinate));
+  }
+  return w;
+}
+kernel void opening_partial(device const uint *packed [[buffer(0)]],
+                            device const F *point [[buffer(1)]], device F *partial [[buffer(2)]],
+                            constant RootOpening &p [[buffer(4)]],
+                            uint i [[thread_position_in_grid]]) {
+  if (i >= p.coefficients)
+    return;
+  uint coefficient = i % p.degree;
+  uint block_address = i / p.degree;
+  uint first = block_address * p.positions * p.degree + coefficient;
+  F e = F(0);
+  for (uint position = 0; position < p.positions; ++position) {
+    uint index = first + position * p.degree;
+    if (read_byte(packed, index / 16) == (index % 16))
+      e = add(e, eq_axis(point + ctz(p.degree), position, p.positions));
+  }
+  partial[i] = e;
+}
+kernel void opening_value(device const F *partial [[buffer(0)]],
+                          device const F *point [[buffer(1)]], device F *values [[buffer(2)]],
+                          constant RootOpening &p [[buffer(4)]],
+                          uint k [[threadgroup_position_in_grid]],
+                          uint lane [[thread_index_in_threadgroup]]) {
+  uint columns = p.blocks * p.degree;
+  F value = F(0);
+  for (uint i = lane; i < columns; i += 128) {
+    F bc = eq_axis(point + ctz(p.degree) + ctz(p.positions), i / p.degree, p.blocks);
+    F cc = eq_axis(point, i % p.degree, p.degree);
+    value = add(value, mul(partial[k * columns + i], mul(bc, cc)));
+  }
+  threadgroup F cache[4];
+  value = reduce(value, cache, lane);
+  if (lane == 0)
+    values[k] = value;
+}
+
+struct FoldRoot {
+  uint degree, positions, blocks, polynomials, terms, depth;
+};
+kernel void fold_root_source(device const uint *addresses [[buffer(0)]],
+                             device const int *challenge [[buffer(1)]],
+                             device uint *response [[buffer(2)]],
+                             device atomic_uint *overflow [[buffer(3)]],
+                             constant FoldRoot &p [[buffer(4)]],
+                             uint word [[thread_position_in_grid]]) {
+  uint width = p.positions * p.degree, chunk = 4 * word / width;
+  if (chunk >= 8)
+    return;
+  uint start = chunk * p.blocks / 8, end = (chunk + 1) * p.blocks / 8;
+  uint position = (4 * word % width) / p.degree, coefficient = (4 * word) % p.degree;
+  int values[4] = {};
+  for (uint poly = 0; poly < p.polynomials; ++poly)
+    for (uint b = start; b < end; ++b) {
+      uint block = poly * p.blocks + b;
+      uint base = (block * p.positions + position) * p.degree;
+      for (uint t = 0; t < p.terms; ++t) {
+        int item = challenge[block * p.terms + t], shift = abs(item) - 1, sign = item > 0 ? 1 : -1;
+        for (uint j = 0; j < 4; ++j) {
+          int src = int(coefficient + j) - shift;
+          uint logical = base + uint(src < 0 ? src + int(p.degree) : src);
+          if (read_byte(addresses, logical / 16) == (logical % 16))
+            values[j] += src < 0 ? -sign : sign;
+        }
+      }
+    }
+  uint dest = ((chunk * p.positions + position) * p.depth * p.degree + coefficient) / 4;
+  for (uint digit = 0; digit < p.depth; ++digit) {
+    uint packed = 0;
+    for (uint j = 0; j < 4; ++j) {
+      uint bits = uint(values[j]) & 7;
+      int d = bits < 4 ? int(bits) : int(bits) - 8;
+      packed |= (uint(d) & 255u) << (8 * j);
+      values[j] = (values[j] - d) / 8;
+    }
+    response[dest + digit * p.degree / 4] = packed;
+  }
+  if (values[0] || values[1] || values[2] || values[3])
+    atomic_store_explicit(overflow, 1u, memory_order_relaxed);
+}
+kernel void packing_quotient(device const F *partials [[buffer(0)]],
+                             device const int *challenge [[buffer(1)]],
+                             device F *quotient [[buffer(2)]], constant FoldRoot &p [[buffer(4)]],
+                             uint i [[thread_position_in_grid]]) {
+  if (i >= p.degree)
+    return;
+  F q = F(0);
+  for (uint block = 0; block < p.polynomials * p.blocks; ++block)
+    for (uint t = 0; t < p.terms; ++t) {
+      int item = challenge[block * p.terms + t];
+      uint shift = uint(abs(item) - 1);
+      if (shift <= i)
+        continue;
+      F coefficient = partials[block * p.degree + p.degree + i - shift];
+      q = item > 0 ? add(q, coefficient) : sub(q, coefficient);
+    }
+  quotient[i] = q;
+}

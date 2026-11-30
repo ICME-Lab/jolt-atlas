@@ -20,7 +20,12 @@ The Akita root commitment supports the catalog's 13-variable/2-column and
 16-variable/47-column K16 profiles. It prepares the public setup once per
 seed and shape, consumes packed addresses, and produces the 256-byte payload
 in one GPU submission. Tests independently derive the setup using Akita and
-recompute both root profiles with direct ring multiplication.
+recompute both root profiles with direct ring multiplication. The root opening
+path prepares the partials and H payload, then computes the eight chunk-local
+balanced responses and packing quotient from supplied sparse challenges. The
+fold rejects any response that exceeds its scheduled digit depth. Transcript
+challenge generation and ordinary quotient rows are part of the remaining
+opening work.
 
 The complete Qwen3 relations, authentication of output selection, and
 recursive Akita opening remain outstanding. The performance record for the

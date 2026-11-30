@@ -752,3 +752,11 @@ time includes address upload, both Ajtai tiers, both compression maps, and
 the 256-byte payload readback in one submission. Setup includes CPU generation
 of the public coefficient prefix and GPU transforms. Opening and full-model
 proof generation are outside this measurement.
+
+The root opening preparation added the D/H key transforms to initial setup
+(224.19 ms for this run). With cached keys and resident addresses, the
+47-column fixture measured 71.90 ms for root commitment, 8.18 ms for partial
+evaluation and H commitment, and 1.70 ms for GPU sparse response and packing
+quotient. These are separate medians of five measurements. The fold takes
+supplied challenges. Native transcript sampling, other relation quotients,
+successor commitments and recursive verification are outside the timings.

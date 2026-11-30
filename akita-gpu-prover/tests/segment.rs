@@ -352,9 +352,13 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             }
         })
         .collect();
-    let actual = key.commit(&positions).unwrap();
+    let committed = key.commit_resident(&positions).unwrap();
+    let actual = committed.payload;
+    let opening_fields = polynomials * blocks * degree * 43;
     let public = derive_public_matrix_prefix::<Field>(
-        (outer_columns * 128).max(columns * degree * ranks),
+        (outer_columns * 128)
+            .max(columns * degree * ranks)
+            .max(opening_fields),
         &AkitaSetupSeed::shake256_paged_v1(seed),
     );
     let public = public.as_field_slice();
@@ -397,49 +401,110 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
                 .collect()
         })
         .collect();
+    let digit_ring = |ring: &[Field; 128]| {
+        let mut digits = [[0i8; 128]; 43];
+        for (i, &x) in ring.iter().enumerate() {
+            let value = x.to_canonical_u128();
+            let mut signed = if value > MODULUS / 2 {
+                -((MODULUS - value) as i128)
+            } else {
+                value as i128
+            };
+            for row in &mut digits {
+                let d = (signed + 4).rem_euclid(8) - 4;
+                row[i] = d as i8;
+                signed = (signed - d) / 8;
+            }
+        }
+        digits
+    };
     let mut outer = Vec::new();
     for slice in 0..slices {
         let mut all = Vec::new();
         for polynomial in 0..polynomials {
             for block in slice * blocks / slices..(slice + 1) * blocks / slices {
                 for ring in images[blocks * polynomial + block].as_chunks::<128>().0 {
-                    let mut digits = [[0i8; 128]; 43];
-                    for (i, &x) in ring.iter().enumerate() {
-                        let value = x.to_canonical_u128();
-                        let mut signed = if value > MODULUS / 2 {
-                            -((MODULUS - value) as i128)
-                        } else {
-                            value as i128
-                        };
-                        for row in &mut digits {
-                            let d = (signed + 4).rem_euclid(8) - 4;
-                            row[i] = d as i8;
-                            signed = (signed - d) / 8;
-                        }
-                    }
-                    all.extend(digits.into_iter().flatten());
+                    all.extend(digit_ring(ring).into_iter().flatten());
                 }
             }
         }
         outer.extend(product(public, &all, 128));
     }
-    for degree in [32, 16] {
-        let mut digits = Vec::with_capacity(outer.len() * 128);
-        for i in 0..128 {
-            digits.extend(
-                outer
-                    .iter()
-                    .map(|&f| -((((field(0) - f).to_canonical_u128() >> i) & 1) as i8)),
-            );
+    let compress = |mut values: Vec<Field>| {
+        for degree in [32, 16] {
+            let mut digits = Vec::with_capacity(values.len() * 128);
+            for bit in 0..128 {
+                digits.extend(
+                    values
+                        .iter()
+                        .map(|&f| -((((field(0) - f).to_canonical_u128() >> bit) & 1) as i8)),
+                );
+            }
+            values = product(public, &digits, degree);
         }
-        outer = product(public, &digits, degree);
-    }
-    let want: Vec<_> = outer
-        .into_iter()
-        .flat_map(|x| x.to_canonical_u128().to_le_bytes())
-        .collect();
+        values
+            .into_iter()
+            .flat_map(|x| x.to_canonical_u128().to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let want = compress(outer);
     assert_eq!(actual.as_slice(), want);
     assert_ne!(actual, [0; 256]);
+    let point: Vec<_> = (0..variables).map(|j| (37 + j * 31) as u128).collect();
+    let opening = committed.prepare_opening(&point).unwrap();
+    assert!(committed
+        .prepare_opening(&point[..point.len() - 1])
+        .is_err());
+    let eq = |coordinates: &[u128], index: usize| {
+        coordinates.iter().enumerate().fold(field(1), |w, (j, &r)| {
+            let r = field(r);
+            w * if index >> j & 1 == 1 { r } else { field(1) - r }
+        })
+    };
+    let evals: Vec<_> = positions
+        .chunks_exact(1 << (variables - 4))
+        .map(|addresses| {
+            addresses
+                .iter()
+                .enumerate()
+                .filter(|(_, address)| **address < 16)
+                .fold(field(0), |value, (i, &address)| {
+                    value + eq(&point, 16 * i + address as usize)
+                })
+                .to_canonical_u128()
+        })
+        .collect();
+    assert_eq!(opening.values, evals);
+    let coefficient_bits = degree.ilog2() as usize;
+    let position_bits = columns.ilog2() as usize;
+    let position_weights: Vec<_> = (0..columns)
+        .map(|i| {
+            eq(
+                &point[coefficient_bits..coefficient_bits + position_bits],
+                i,
+            )
+        })
+        .collect();
+    let mut e = Vec::new();
+    for block in positions.chunks_exact(degree * columns / 16) {
+        let mut partial = vec![field(0); degree];
+        for (position, addresses) in block.chunks_exact(degree / 16).enumerate() {
+            for (index, &address) in addresses
+                .iter()
+                .enumerate()
+                .filter(|(_, address)| **address < 16)
+            {
+                partial[16 * index + address as usize] += position_weights[position];
+            }
+        }
+        for ring in partial.as_chunks::<128>().0 {
+            e.extend(digit_ring(ring).into_iter().flatten());
+        }
+    }
+    assert_eq!(
+        opening.payload.as_slice(),
+        compress(product(public, &e, 128))
+    );
     if polynomials == 2 {
         assert!(key.commit(&[17; 1024]).is_err());
         assert_eq!(key.commit(&[16; 1024]).unwrap(), [0; 256]);
@@ -457,13 +522,36 @@ fn measure_akita_root() {
     let key = metal.prepare_akita_root(16, 47, [17; 32]).unwrap();
     eprintln!("Akita root setup: {:?}", start.elapsed());
     let mut samples = Vec::new();
+    let mut prepare = Vec::new();
+    let mut fold = Vec::new();
+    let coins: Vec<i16> = (0..94)
+        .flat_map(|block| (1..=31).map(move |i| if (block / 2 + i) % 2 == 0 { i } else { -i }))
+        .collect();
     for trial in 0..6 {
         let start = std::time::Instant::now();
-        assert_ne!(key.commit(&addresses).unwrap(), [0; 256]);
+        let root = key.commit_resident(&addresses).unwrap();
+        let commit_time = start.elapsed();
+        assert_ne!(root.payload, [0; 256]);
+        let start = std::time::Instant::now();
+        let opening = root.prepare_opening(&[37; 16]).unwrap();
+        let prepare_time = start.elapsed();
+        assert_ne!(opening.payload, [0; 256]);
+        let start = std::time::Instant::now();
+        assert!(opening.fold(&coins).unwrap().resident_bytes() > 0);
+        let fold_time = start.elapsed();
         if trial != 0 {
-            samples.push(start.elapsed());
+            fold.push(fold_time);
+            samples.push(commit_time);
+            prepare.push(prepare_time);
         }
     }
+    fold.sort_unstable();
+    eprintln!("Akita sparse fold median: {:?}", fold[2]);
+    prepare.sort_unstable();
+    eprintln!(
+        "Akita opening preparation median: {:?}, samples: {:?}",
+        prepare[2], prepare
+    );
     samples.sort_unstable();
     eprintln!(
         "Akita root commitment median: {:?}, samples: {:?}",

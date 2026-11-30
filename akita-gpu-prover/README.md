@@ -2,7 +2,7 @@
 
 An independent Metal implementation of Transformer execution and Akita prover arithmetic. All Rust
 implementation is in `src/lib.rs`; kernels are in `src/prover.metal` and tests
-are in `tests/gpu.rs`. Neither existing model-specific proving crate is used.
+are in `tests/`. Neither existing model-specific proving crate is used.
 Jolt provides field arithmetic, the Metal runtime and Sumcheck/transcript
 protocol primitives. There is no CPU proving fallback.
 
@@ -56,9 +56,13 @@ protocol primitives. There is no CPU proving fallback.
   evaluation from compact inputs through the first four binding rounds. Pending
   folds and next-round polynomial accumulation share one shader pass.
 - Normalized equality-factored Sumcheck without division by equality factors.
-  Native Akita Sumcheck drivers and grinding channels are used in production.
-  Tests replay with the unmodified Sumcheck verifier. Neither Akita's CPU
-  backend nor its generic prover backend interface is a dependency.
+  `ProofProgram` records dependent arithmetic reductions, messages, native
+  Keccak transcript, grinding and challenges in GPU order. Model `Sumcheck`
+  and `EqSumcheck` relations hand their columns directly to this program.
+  Prefix rounds and resident tail rounds execute without a host round trip.
+  GPU-generated points can drive tensor contractions and subsequent Sumchecks.
+  Tests compare exact proof bytes with the unchanged Akita driver and verifier;
+  CPU round controllers exist only in test support.
 - An optional exact Gram calculation serving up to three quadratic rounds.
   Direct and Gram paths produce the same round messages. This is an arithmetic
   facility, not a measured claim that Gram is faster on Metal.
@@ -84,6 +88,22 @@ protocol primitives. There is no CPU proving fallback.
 The field is Akita's `Prime128OffsetA7F7`, not FP119. Sumcheck binds low index
 bits first. Index order must be connected explicitly to the Akita opening
 layout, rather than inferred from a model's tensor convention.
+
+## GPU execution boundaries
+
+`ProofProgram::run` submits its recorded work once and reads only the final
+status and proof messages. Evaluation points and terminal claims remain GPU
+buffers for dependent work. Two folding arenas and a reduction scratch buffer
+are shared across all queued Sumchecks instead of allocated per invocation.
+`flush` supports a layer/input streaming boundary while preserving the live
+GPU sponge. Proof chunks concatenate in order; no flush is required between
+rounds or Sumchecks. Callers still determine the native protocol sequence.
+
+The GPU implementation preserves Akita's overwrite-mode Keccak, fixed rejection
+tape, compressed coefficients, canonical nonce encoding and native grinding
+budget. It does not substitute a cheaper transcript. Component timing currently
+shows no speedup over the previous host-controlled GPU arithmetic; see
+[BENCHMARKS.md](BENCHMARKS.md). This is not a complete GPU model proof.
 
 ## Incomplete integration
 

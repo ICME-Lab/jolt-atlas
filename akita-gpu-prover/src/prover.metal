@@ -193,7 +193,8 @@ inline F sample(device const uint* data, Meta m, uint index, device const F* cha
 #define POINTERS device const uint* columns[12] = {c0,c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11}
 // FlashProve token_sumcheck.cuh: tsc_pairs combines pending folding and
 // the next sums. Each thread writes its own pair into a distinct allocation.
-kernel void round_sum(INPUTS, device const Meta* meta [[buffer(12)]], device const Term* terms [[buffer(13)]], device const F* challenges [[buffer(14)]], device F* out [[buffer(15)]], constant Params& p [[buffer(16)]], device uint* folded [[buffer(17)]], device const Meta* after [[buffer(18)]], uint i [[thread_position_in_grid]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+kernel void round_sum(INPUTS, device const Meta* meta [[buffer(12)]], device const Term* terms [[buffer(13)]], device const uint* challenges_words [[buffer(14)]], device F* out [[buffer(15)]], constant Params& p [[buffer(16)]], device uint* folded [[buffer(17)]], device const Meta* after [[buffer(18)]], uint i [[thread_position_in_grid]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+    device const F* challenges=reinterpret_cast<device const F*>(challenges_words);
     POINTERS;
     F total[6]; for (uint j=0;j<6;++j) total[j]=F::zero();
     if (i<p.len) {
@@ -244,13 +245,16 @@ kernel void reduce(device const F* in [[buffer(0)]], device F* out [[buffer(1)]]
     }
     if(t==0) out[c]=scratch[0];
 }
-kernel void bind_columns(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], constant Meta& m [[buffer(2)]], device const F* point [[buffer(3)]], constant uint2& p [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+kernel void bind_columns(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], constant Meta& m [[buffer(2)]], device const uint* point_words [[buffer(3)]], constant uint2& p [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+    device const F* point=reinterpret_cast<device const F*>(point_words);
     if(i<p.x) put_field(out,i,sample(in,m,i,point,p.y));
 }
-kernel void end_values(INPUTS, device const Meta* meta [[buffer(12)]], device const F* point [[buffer(13)]], device F* out [[buffer(14)]], constant uint2& p [[buffer(15)]], uint i [[thread_position_in_grid]]) {
+kernel void end_values(INPUTS, device const Meta* meta [[buffer(12)]], device const uint* point_words [[buffer(13)]], device F* out [[buffer(14)]], constant uint2& p [[buffer(15)]], uint i [[thread_position_in_grid]]) {
+    device const F* point=reinterpret_cast<device const F*>(point_words);
     POINTERS; if(i<p.x) out[i]=sample(columns[i],meta[i],0,point,p.y);
 }
-kernel void gram(INPUTS, device const Meta* meta [[buffer(12)]], device const Term* terms [[buffer(13)]], device const F* point [[buffer(14)]], device F* out [[buffer(15)]], constant Params& p [[buffer(16)]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+kernel void gram(INPUTS, device const Meta* meta [[buffer(12)]], device const Term* terms [[buffer(13)]], device const uint* point_words [[buffer(14)]], device F* out [[buffer(15)]], constant Params& p [[buffer(16)]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
+    device const F* point=reinterpret_cast<device const F*>(point_words);
     POINTERS;
     uint width=1u<<p.degree, entry=group% (width*width), tile=group/(width*width);
     uint high=tile*TG+t;
@@ -791,4 +795,148 @@ kernel void join_ring_planes(device const uint* source [[buffer(0)]],device uint
     F sum=F::zero(),base=F::from_u64(256);uint block=i/p.y,coefficient=i%p.y;
     for(uint digit=17;digit>0;--digit) sum=sum*base+field_at(source,(block*17+digit-1)*p.y+coefficient);
     put_field(output,i,sum);
+}
+
+// Overwrite-mode Keccak duplex used by spongefish 0.8, not SHA3 padding.
+struct DeviceState { ulong lane[25]; uint absorb, squeeze, error, reserved; };
+struct DeviceRound { uint round,degree,columns,terms,len,rounds,equality,bits; };
+constant ulong KECCAK_RC[24]={0x1ul,0x8082ul,0x800000000000808aul,0x8000000080008000ul,0x808bul,0x80000001ul,0x8000000080008081ul,0x8000000000008009ul,0x8aul,0x88ul,0x80008009ul,0x8000000aul,0x8000808bul,0x800000000000008bul,0x8000000000008089ul,0x8000000000008003ul,0x8000000000008002ul,0x8000000000000080ul,0x800aul,0x800000008000000aul,0x8000000080008081ul,0x8000000000008080ul,0x80000001ul,0x8000000080008008ul};
+constant uint KECCAK_ROT[25]={0,1,62,28,27,36,44,6,55,20,3,10,43,25,39,41,45,15,21,8,18,2,61,56,14};
+inline ulong rol64(ulong x,uint n) {return n ? (x<<n)|(x>>(64-n)) : x;}
+inline void device_permute(thread DeviceState& s) {
+    for(uint round=0;round<24;++round) {
+        ulong c[5],d[5],b[25];
+        #pragma unroll
+        for(uint x=0;x<5;++x) c[x]=s.lane[x]^s.lane[x+5]^s.lane[x+10]^s.lane[x+15]^s.lane[x+20];
+        #pragma unroll
+        for(uint x=0;x<5;++x) d[x]=c[(x+4)%5]^rol64(c[(x+1)%5],1);
+        #pragma unroll
+        for(uint y=0;y<5;++y) {
+            #pragma unroll
+            for(uint x=0;x<5;++x) b[y+5*((2*x+3*y)%5)]=rol64(s.lane[x+5*y]^d[x],KECCAK_ROT[x+5*y]);
+        }
+        #pragma unroll
+        for(uint y=0;y<5;++y) {
+            #pragma unroll
+            for(uint x=0;x<5;++x) s.lane[x+5*y]=b[x+5*y]^((~b[(x+1)%5+5*y])&b[(x+2)%5+5*y]);
+        }
+        s.lane[0]^=KECCAK_RC[round];
+    }
+}
+inline void device_absorb_word(thread DeviceState& s,ulong word) {
+    s.squeeze=17;if(s.absorb==17) {device_permute(s);s.absorb=0;}s.lane[s.absorb++]=word;
+}
+inline ulong device_squeeze_word(thread DeviceState& s) {
+    s.absorb=0;if(s.squeeze==17) {device_permute(s);s.squeeze=0;}return s.lane[s.squeeze++];
+}
+inline void device_absorb_field(thread DeviceState& s,F v) {
+    device_absorb_word(s,ulong(v.limb.x)|(ulong(v.limb.y)<<32));device_absorb_word(s,ulong(v.limb.z)|(ulong(v.limb.w)<<32));
+}
+inline bool device_canonical(ulong low,ulong high) {return high!=0xfffffffffffffffful || low<0xffffffff00005809ul;}
+inline F device_challenge(thread DeviceState& s) {
+    ulong tape[4];for(uint i=0;i<4;++i) tape[i]=device_squeeze_word(s);
+    for(uint i=0;i<2;++i) if(device_canonical(tape[2*i],tape[2*i+1])) return F{uint4(uint(tape[2*i]),uint(tape[2*i]>>32),uint(tape[2*i+1]),uint(tape[2*i+1]>>32))};
+    s.error=3;return F::zero();
+}
+kernel void device_init(device DeviceState* state [[buffer(0)]],device const ulong* seed [[buffer(1)]],constant uint& count [[buffer(2)]],uint t [[thread_position_in_grid]]) {
+    if(t) return;DeviceState s;for(uint i=0;i<25;++i) s.lane[i]=0;s.absorb=0;s.squeeze=17;s.error=0;s.reserved=0;
+    for(uint i=0;i<count;++i) device_absorb_word(s,seed[i]);*state=s;
+}
+kernel void device_absorb(device DeviceState* state [[buffer(0)]],device const uint* source [[buffer(1)]],device F* wire [[buffer(2)]],constant Meta& m [[buffer(3)]],constant uint& send [[buffer(4)]],uint t [[thread_position_in_grid]]) {
+    if(t || state->error) return;DeviceState s=*state;for(uint i=0;i<m.len;++i) {F v=original(source,m,i);device_absorb_field(s,v);if(send) wire[i]=v;}*state=s;
+}
+kernel void device_begin(device DeviceState* state [[buffer(0)]],device const uint* input [[buffer(1)]],constant Meta& m [[buffer(2)]],device uint* claim [[buffer(3)]],uint t [[thread_position_in_grid]]) {
+    if(t || state->error) return;DeviceState s=*state;put_field(claim,0,original(input,m,0));device_absorb_field(s,field_at(claim,0));*state=s;
+}
+inline void prepare_device_round(device DeviceState* state,device const F* q,device uint* claim,device F* messages,device const uint* tau,DeviceRound p) {
+    if(state->error) return;F sum=F::zero();for(uint j=1;j<=p.degree;++j) sum=sum+q[j];
+    F expected=p.equality ? q[0]+field_at(tau,p.round)*sum : q[0]+q[0]+sum;
+    if(any(expected.limb!=field_at(claim,0).limb)) {state->error=1;return;}
+    DeviceState s=*state;for(uint j=0;j<p.degree;++j) {F v=q[p.equality ? j+1 : j==0 ? 0 : j+1];messages[p.round*p.degree+j]=v;device_absorb_field(s,v);}*state=s;
+}
+kernel void device_prepare(device DeviceState* state [[buffer(0)]],device const F* q [[buffer(1)]],device uint* claim [[buffer(2)]],device F* messages [[buffer(3)]],device const uint* tau [[buffer(4)]],constant DeviceRound& p [[buffer(5)]],uint t [[thread_position_in_grid]]) {
+    if(t==0) prepare_device_round(state,q,claim,messages,tau,p);
+}
+// One cooperative group searches consecutive batches. Reduction selects the
+// least nonce, including the final u64 candidate, exactly as Jolt's prover.
+inline void grind_device_round(device DeviceState* state,device ulong* nonces,DeviceRound p,uint t,threadgroup ulong* candidates,threadgroup uint* found) {
+    if(state->error) return;
+    if(!p.bits) {if(t==0) nonces[p.round]=0;return;}
+    ulong last=p.bits==57 ? ~0ul : (1ul<<(p.bits+7))-1,base=0;
+    for(;;) {
+        ulong nonce=base+t;bool valid=nonce>=base && nonce<=last;
+        if(valid) {DeviceState s=*state;device_absorb_word(s,nonce);ulong check=device_squeeze_word(s);valid=(check&((1ul<<p.bits)-1))==0;}
+        candidates[t]=valid ? nonce : ~0ul;found[t]=uint(valid);threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint step=TG/2;step;step/=2) {if(t<step) {candidates[t]=min(candidates[t],candidates[t+step]);found[t]|=found[t+step];}threadgroup_barrier(mem_flags::mem_threadgroup);}
+        if(found[0]) {if(t==0) nonces[p.round]=candidates[0];break;}
+        if(last-base<TG) {if(t==0) state->error=2;break;}base+=TG;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+kernel void device_grind(device DeviceState* state [[buffer(0)]],device ulong* nonces [[buffer(1)]],constant DeviceRound& p [[buffer(2)]],uint t [[thread_index_in_threadgroup]]) {
+    threadgroup ulong candidates[128];threadgroup uint found[128];grind_device_round(state,nonces,p,t,candidates,found);
+}
+inline void finish_device_round(device DeviceState* state,device const F* q,device uint* claim,device const ulong* nonces,device uint* point,DeviceRound p) {
+    if(state->error) return;DeviceState s=*state;
+    if(p.bits) {device_absorb_word(s,nonces[p.round]);if(device_squeeze_word(s)&((1ul<<p.bits)-1)) {s.error=2;*state=s;return;}}
+    F r=device_challenge(s),value=q[p.degree];for(int j=int(p.degree)-1;j>=0;--j) value=value*r+q[j];put_field(point,p.round,r);put_field(claim,0,value);*state=s;
+}
+kernel void device_finish(device DeviceState* state [[buffer(0)]],device const F* q [[buffer(1)]],device uint* claim [[buffer(2)]],device const ulong* nonces [[buffer(3)]],device uint* point [[buffer(4)]],constant DeviceRound& p [[buffer(5)]],uint t [[thread_position_in_grid]]) {
+    if(t==0) finish_device_round(state,q,claim,nonces,point,p);
+}
+// FlashProve's resident-tail execution pattern, with Akita's field, native
+// compressed messages, fixed rejection tape, PoW and low-bit coordinate order.
+kernel void device_tail(INPUTS,device const Meta* meta [[buffer(12)]],device const Term* terms [[buffer(13)]],device DeviceState* state [[buffer(14)]],device uint* point [[buffer(15)]],device uint* claim [[buffer(16)]],device F* q [[buffer(17)]],device F* messages [[buffer(18)]],device ulong* nonces [[buffer(19)]],device const uint* bits [[buffer(20)]],constant DeviceRound& initial [[buffer(21)]],device uint* terminal [[buffer(22)]],uint t [[thread_index_in_threadgroup]]) {
+    POINTERS;if(state->error) return;
+    threadgroup F table[1536];threadgroup F scratch[128];threadgroup ulong candidates[128];threadgroup uint found[128];
+    for(uint i=t;i<initial.columns*initial.len;i+=TG) {uint c=i/initial.len;table[i]=initial.equality==c+1 ? F::one() : sample(columns[c],meta[c],i%initial.len,reinterpret_cast<device const F*>(point),initial.round);}
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint len=initial.len;
+    for(uint round=initial.round;round<initial.rounds;++round) {
+        DeviceRound p=initial;p.round=round;p.bits=bits[round];
+        F total[6];for(uint j=0;j<6;++j) total[j]=F::zero();
+        for(uint i=t;i<len/2;i+=TG) {
+            F lo[12],delta[12],weight=F::one();
+            for(uint c=0;c<p.columns;++c) {lo[c]=table[c*initial.len+2*i];delta[c]=table[c*initial.len+2*i+1]-lo[c];}
+            if(p.equality) for(uint j=round+1;j<p.rounds;++j) {F tau=field_at(columns[p.equality-1],j);weight=weight*((i&(1u<<(j-round-1))) ? tau : F::one()-tau);}
+            for(uint k=0;k<p.terms;++k) {
+                F poly[6];for(uint j=0;j<6;++j) poly[j]=F::zero();poly[0]=terms[k].coefficient;
+                for(uint f=0;f<terms[k].degree;++f) {uint c=terms[k].factors[f];for(int j=int(f)+1;j>=0;--j) poly[j]=poly[j]*lo[c]+(j>0 ? poly[j-1]*delta[c] : F::zero());}
+                for(uint j=0;j<=p.degree;++j) total[j]=total[j]+weight*poly[j];
+            }
+        }
+        for(uint j=0;j<=p.degree;++j) {
+            scratch[t]=total[j];threadgroup_barrier(mem_flags::mem_threadgroup);
+            for(uint step=TG/2;step;step/=2) {if(t<step) scratch[t]=scratch[t]+scratch[t+step];threadgroup_barrier(mem_flags::mem_threadgroup);}
+            if(t==0) q[j]=scratch[0];threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+        }
+        if(t==0) prepare_device_round(state,q,claim,messages,columns[p.equality ? p.equality-1 : 0],p);
+        threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+        grind_device_round(state,nonces,p,t,candidates,found);
+        threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+        if(t==0) finish_device_round(state,q,claim,nonces,point,p);
+        threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+        if(state->error) return;
+        F next[24];uint jobs=(len/2+TG-1)/TG;F r=field_at(point,round);
+        for(uint job=0;job<jobs;++job) {uint i=job*TG+t;if(i<len/2) for(uint c=0;c<p.columns;++c) {F a=table[c*initial.len+2*i],b=table[c*initial.len+2*i+1];next[job*p.columns+c]=a+r*(b-a);}}
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint job=0;job<jobs;++job) {uint i=job*TG+t;if(i<len/2) for(uint c=0;c<p.columns;++c) table[c*initial.len+i]=next[job*p.columns+c];}
+        threadgroup_barrier(mem_flags::mem_threadgroup);len/=2;
+    }
+    if(t<initial.columns) put_field(terminal,t,table[t*initial.len]);
+    if(t==0) {F expected=F::zero();for(uint k=0;k<initial.terms;++k) {F value=terms[k].coefficient;for(uint f=0;f<terms[k].degree;++f) value=value*table[terms[k].factors[f]*initial.len];expected=expected+value;}if(any(expected.limb!=field_at(claim,0).limb)) state->error=4;}
+}
+kernel void device_words(device DeviceState* state [[buffer(0)]],device const ulong* words [[buffer(1)]],constant uint& count [[buffer(2)]],uint t [[thread_position_in_grid]]) {
+    if(t || state->error) return;DeviceState s=*state;for(uint i=0;i<count;++i) device_absorb_word(s,words[i]);*state=s;
+}
+kernel void device_draw(device DeviceState* state [[buffer(0)]],device const ulong* nonce [[buffer(1)]],device uint* output [[buffer(2)]],constant DeviceRound& p [[buffer(3)]],constant uint2& shape [[buffer(4)]],uint t [[thread_position_in_grid]]) {
+    if(t || state->error) return;DeviceState s=*state;
+    if(p.bits) {device_absorb_word(s,nonce[0]);if(device_squeeze_word(s)&((1ul<<p.bits)-1)) {s.error=2;*state=s;return;}}
+    uint accepted=0;for(uint i=0;i<shape.y;++i) {ulong lo=device_squeeze_word(s),hi=device_squeeze_word(s);if(device_canonical(lo,hi) && accepted<shape.x) {put_field(output,accepted,F{uint4(uint(lo),uint(lo>>32),uint(hi),uint(hi>>32))});++accepted;}}
+    if(accepted!=shape.x) s.error=3;*state=s;
+}
+kernel void device_factors(device const uint* point [[buffer(0)]],constant Meta& m [[buffer(1)]],device F* output [[buffer(2)]],constant uint2& shape [[buffer(3)]],uint i [[thread_position_in_grid]]) {
+    uint low=1u<<shape.y,high=1u<<(shape.x-shape.y);if(i>=low+high) return;
+    uint start=i<low ? 0 : shape.y,count=i<low ? shape.y : shape.x-shape.y,index=i<low ? i : i-low;F value=F::one();
+    for(uint j=0;j<count;++j) {F r=original(point,m,start+j);value=value*((index&(1u<<j)) ? r : F::one()-r);}output[i]=value;
 }

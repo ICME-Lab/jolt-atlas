@@ -18,8 +18,9 @@ chains. Only compact range/lookup witnesses require application commitments.
 Akita recursive commitments remain required by the PCS itself.
 
 GPU storage holds packed one-hot addresses, signed digits, field-valued reduced
-suffixes, public matrices and all live recursive state. CPU owns protocol
-sequencing, small public messages and proof I/O. A GPU result is not an oracle:
+suffixes, public matrices and live recursive state. CPU records the static
+protocol sequence and handles proof I/O. The live transcript, grinding,
+challenges, folds and dependent tensor contractions execute on GPU. A GPU result is not an oracle:
 each exposed evaluation must close against Akita or the public statement.
 
 The complete PCS backend must implement source openings, recursive response
@@ -32,8 +33,8 @@ Akita opening proof. No CPU proving fallback is allowed to be labelled GPU.
 
 Use the existing Akita field `2^128 - 0xffffa7f7`. Signed digits stay packed until
 random folding requires field values. Equality weights remain factored. Delay
-one-hot materialization through the first four rounds. Sumcheck reductions return
-only degree+1 values; do not read back whole witness arrays. Two-factor relations
+one-hot materialization through the first four rounds. Sumcheck reductions retain degree+1 values on GPU; do not read back whole
+witness arrays or return round coefficients to a CPU transcript. Two-factor relations
 may use a small Gram matrix for several rounds with unchanged challenge order.
 High-degree relations retain their original degree and use tiled reductions.
 
@@ -59,13 +60,14 @@ Reference revision: `9e2bdd8ff5bf9c62f18263d7dac189b0400b260c`.
 Read the corresponding source before extending each computational component.
 Its hash-based PCS and field parameters are not substituted for Akita's.
 Existing Akita prover backend interfaces do not determine this crate's storage
-or execution architecture. Small borrowed Sumcheck adapters connect GPU kernels to native Akita drivers.
+or execution architecture. The production `ProofProgram` records the native transcript directly on GPU.
+The CPU callback driver is retained only as a test reference.
 No handle registry, CPU backend or unsafe Send/Sync wrapper is introduced.
 Full PCS transcript integration remains unfinished.
 
 | Component here | FlashProve source | Application and boundary |
 |---|---|---|
-| `Gpu::fused_round`, `round_sum` | [token_sumcheck.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh) (`tsc_pairs`, `k_tsc_resident`) | Compute pending folds and next polynomial from the same loaded values. Metal reduction remains a second ordered dispatch. CPU transcript still synchronizes once per round; no CUDA resident grid or GPU transcript is claimed. |
+| `Gpu::fused_round`, `round_sum` | [token_sumcheck.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh) (`tsc_pairs`, `k_tsc_resident`) | Compute pending folds and next polynomial from the same loaded values. Metal prefix reduction remains an ordered dispatch in the same submission. Transcript, PoW and challenges stay on GPU; the last rounds share one resident threadgroup. Metal does not offer a CUDA cooperative resident grid. |
 | `EqSumcheck` | Same source (`tsc_round`, normalized inner polynomial) | Omit current/past equality factors without division. Akita's omitted-constant representation is preserved; zero equality factors are explicitly tested. |
 | `prepare_gram` | [fold.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/fold.cuh) (Gram matrix and host rounds) | A small matrix serves several sequential challenges. Current exact field arithmetic is slower on large inputs, so this remains optional. |
 | Packed digits and deferred folding | [products.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/products.cuh) | Keep small integers compact until necessary. No Tensor Core implementation or equivalent Metal matrix acceleration is claimed. |
@@ -312,3 +314,37 @@ Remaining work includes reduced-evaluation weights, authenticated setup-prefix
 openings/Stage 3, transcript-wide binding/grinding and terminal verification.
 The model-level authenticated lookup and final proof entry point remain open.
 No whole-opening or whole-model performance improvement is inferred here.
+
+## GPU transcript and dependent execution
+
+The implementation follows `token_sumcheck.cuh` at the pinned FlashProve
+revision: fuse pending folding with the next polynomial and retain a small
+suffix in a resident kernel. Akita's 128-bit field and Keccak/PoW protocol stay
+unchanged. The tail holds at most 1,536 field entries (24 KiB), with at most
+512 entries per column. Larger prefixes use ordered dispatches in the same
+command buffer. No round coefficient, challenge or witness travels through a
+CPU controller. Metal's smaller shared-memory budget and this field differ from
+FlashProve, so its throughput is not inferred from this execution pattern.
+
+Native message compression omits the linear coefficient in ordinary rounds and
+the constant in normalized rounds. Normalized equality handles tau=0 and tau=1
+without division. Fixed-tape vector draws consume the entire native candidate
+pool, even when enough canonical candidates appear early. PoW searches
+consecutive 128-nonce batches and selects the least accepted nonce, including
+the u64 boundary. Failure aborts without fallback or weakened difficulty.
+
+A program can absorb public fields, send fields, derive GPU points, contract a
+tensor at those points and consume the result in later Sumchecks. Shared prefix
+arenas are reused only in command order; returned points, claims and terminal
+values have separate allocations. `flush` executes an input-streaming portion
+and retains the GPU sponge for the next portion. Its proof chunks concatenate
+exactly as a single submission. Scratch scales with the largest queued
+Sumcheck, while inputs and exported reductions remain caller-owned.
+
+The old CPU transcript controllers were removed from production rather than
+selected by a switch. `tests/support/reference.rs` contains the previous
+controller only for correctness and same-work component comparisons.
+`codex/akita-before-device-transcript` preserves the pre-rewrite commit.
+Complete recursive PCS statement binding, GPU challenge-dependent public
+relation compilation, authenticated model lookups and the final model verifier
+remain unfinished. A complete Akita opening is not claimed.

@@ -68,6 +68,7 @@ dependencies = [
  "jolt-poly",
  "jolt-sumcheck",
  "jolt-transcript",
+ "spongefish",
 ]
 
 [[package]]

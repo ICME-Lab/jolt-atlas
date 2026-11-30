@@ -7,6 +7,7 @@ edition = "2021"
 resolver = "2"
 
 [dependencies]
+spongefish = { version = "=0.8.0", default-features = false, features = ["keccak"] }
 akita-sumcheck = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294" }
 akita-transcript = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294" }
 akita-error = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294" }

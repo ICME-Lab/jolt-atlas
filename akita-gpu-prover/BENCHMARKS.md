@@ -221,3 +221,42 @@ This is not a complete Akita opening or model proof. It excludes the full
 transcript/grinding protocol, Stage-1/2/3 Sumchecks, terminal proof encoding and
 verification. Buffer bytes are not peak RAM or proof size. Raw results are in
 `measurements/recursive-witness.csv`.
+
+## GPU-native transcript rewrite (2026-11-30)
+
+This compares identical signed-digit square Sumchecks using the same native
+Akita transcript and grinding plan. The baseline uses GPU arithmetic with the
+previous CPU round controller (now test-only). The device path retains the
+transcript, PoW, challenges and resident tail on GPU. All proof bytes match.
+
+Times below include planning and execution, excluding the common input upload,
+Metal library construction and warm-up. Three alternating measured samples
+follow one warm-up pair. They are component timings on this MacBook, not model
+proof times or evidence of whole-prover speedup. Native difficulty is 9 bits
+from loss factor 256 and the exact field order.
+
+| Elements | Host controller ms | GPU controller ms | Change | Submissions, host → GPU | GPU scratch |
+|---:|---:|---:|---:|---:|---:|
+| 16,384 | 4.123 | 4.450 | +7.9% | 14 → 1 | 7,168 bytes |
+| 262,144 | 6.518 | 7.306 | +12.1% | 18 → 1 | 147,456 bytes |
+| 1,048,576 | 9.239 | 9.560 | +3.5% | 20 → 1 | 589,824 bytes |
+
+The device route is currently slower. At 1,048,576 elements, median GPU time
+increases from 3.583 ms to 8.927 ms while total time changes from 9.239 ms to
+9.560 ms. Moving Keccak and PoW onto the GPU consumes the eliminated host wait.
+This comparison does not isolate PoW from transcript or tail arithmetic. Lower
+submission counts alone therefore do not establish a speed improvement.
+
+Scratch is the two shared folding arenas plus the polynomial reduction buffer.
+It excludes inputs, exported reductions, proof storage and Metal runtime memory.
+Baseline scratch was not measured (blank in the raw CSV). Queuing more
+Sumchecks of the same shape reuses this scratch; it does not duplicate it.
+
+Raw samples: [device-program.csv](measurements/device-program.csv).
+Reproduce only this component:
+
+```sh
+CARGO_TARGET_DIR="$PWD/model-specific-proving/target" cargo nextest run \
+  --offline --manifest-path akita-gpu-prover/Cargo.toml --test device \
+  --run-ignored ignored-only -E "test(measure_device_program)" --test-threads 1
+```

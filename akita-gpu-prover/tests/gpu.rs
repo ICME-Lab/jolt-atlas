@@ -1,4 +1,7 @@
 #![cfg(target_os = "macos")]
+#[path = "support/reference.rs"]
+mod reference;
+use reference::GpuReference;
 
 use akita_gpu_prover::{Column, DigitPart, Error, Gpu, Sumcheck, Term, F};
 use jolt_field::{One, Ring, Zero};
@@ -3017,11 +3020,11 @@ fn admitted_schedule_drives_each_recursive_witness_layout() {
 
 #[test]
 fn native_stage2_reduction_matches_range_and_compression_equations() {
-    use akita_gpu_prover::{Stage1Reduction, Stage2Statement};
     use akita_params::{
         ChallengeFieldOrder, GrindingPlan, GrindingRun, GrindingSite, SumcheckProtocol,
     };
     use akita_types::{GrindingSumcheckVerifier, ProverGrinding, VerifierGrinding};
+    use reference::{Stage1Reduction, Stage2Statement};
     let native = akita_gpu_prover::AkitaPlan::standard(16, 1).unwrap();
     let relation = native.relation_plan(3).unwrap();
     let layout = relation.witness_layout();
@@ -3139,12 +3142,13 @@ fn native_stage2_reduction_matches_range_and_compression_equations() {
 
 #[test]
 fn native_direct_l2_stage1_uses_its_scheduled_domain_and_message_order() {
-    use akita_gpu_prover::{AkitaPlan, PhysicalNorm};
+    use akita_gpu_prover::AkitaPlan;
     use akita_params::{
         ChallengeFieldOrder, GrindingPlan, GrindingRun, GrindingSite, InnerCommitSecurityRoute,
         PhysicalL2NormProofShape, SumcheckProtocol,
     };
     use akita_types::{GrindingReplay, GrindingSumcheckVerifier, ProverGrinding, VerifierGrinding};
+    use reference::PhysicalNorm;
     let public = AkitaPlan::standard(16, 1).unwrap();
     let mut candidates = Vec::new();
     for (index, fold) in public.schedule().recursive_folds.iter().enumerate() {

@@ -1,10 +1,15 @@
 //! GPU kernels for the standalone Akita model prover.
 pub const METAL_SOURCE: &str = include_str!("prover.metal");
+const FOLD_ATTEMPTS: u32 = 1 << 12;
 pub const MODULUS: u128 = u128::MAX - 0xffff_a7f6;
 
 #[cfg(target_os = "macos")]
 mod metal {
     use super::{HeadProof, MarginProof, ProductProof};
+    #[cfg(test)]
+    mod retry {
+        include!("../tests/retry.rs");
+    }
     use std::ffi::{c_char, c_void, CStr, CString};
     use std::ptr::{null_mut, NonNull};
 
@@ -437,6 +442,7 @@ mod metal {
         polys: usize,
         pub mix_nonce: u32,
         pub fold_work: u32,
+        fold_nonce: u32,
         coins: Object,
         coin_count: usize,
         response: Object,
@@ -704,7 +710,7 @@ mod metal {
             }
             let mut out = self.payload.to_vec();
             varint(&mut out, self.mix_nonce);
-            out.push(0);
+            varint(&mut out, self.fold_nonce);
             if self.polys == 47 {
                 varint(&mut out, self.fold_work);
             }
@@ -773,7 +779,7 @@ mod metal {
             if point.len() != key.vars || point.iter().any(|&v| v >= super::MODULUS) {
                 return Err("invalid opening point".into());
             }
-            self.open_at(&m.upload(point)?, session)
+            self.open_at(&m.upload(point)?, session, 0)
         }
         pub fn prepare_margin_opening(&self, session: &[u8]) -> Result<PreparedOpening, String> {
             self.open_at(
@@ -781,12 +787,14 @@ mod metal {
                     .as_ref()
                     .ok_or("missing greedy sumcheck point")?,
                 session,
+                0,
             )
         }
         fn open_at(
             &self,
             evaluation_point: &Object,
             session: &[u8],
+            mut fold_nonce: u32,
         ) -> Result<PreparedOpening, String> {
             let key = self.key;
             let m = key.metal;
@@ -843,246 +851,260 @@ mod metal {
             let rows = m.buffer(n as usize * 16, true)?;
             let values = m.buffer(p as usize * 16, false)?;
             let root = m.buffer(16 * (96 + 2 * 128), false)?;
-            let gpu_seconds = m.submit(|e| unsafe {
-                for (target, size, column) in [(&ce, c, 1), (&be, b * d, 0)] {
+            let attempt = |candidate| {
+                m.submit(|e| unsafe {
+                    for (target, size, column) in [(&ce, c, 1), (&be, b * d, 0)] {
+                        m.dispatch(
+                            e,
+                            59,
+                            &[(evaluation_point, 0), (target, 0)],
+                            [size, d.ilog2(), c.ilog2(), column],
+                            size.div_ceil(128) as usize,
+                        );
+                    }
                     m.dispatch(
                         e,
-                        59,
-                        &[(evaluation_point, 0), (target, 0)],
-                        [size, d.ilog2(), c.ilog2(), column],
-                        size.div_ceil(128) as usize,
-                    );
-                }
-                m.dispatch(
-                    e,
-                    14,
-                    &[(&self.addresses, 0), (&ce, 0), (&rows, 0)],
-                    key.layout,
-                    n.div_ceil(128) as usize,
-                );
-                m.dispatch(
-                    e,
-                    15,
-                    &[(&rows, 0), (&be, 0), (&values, 0)],
-                    key.layout,
-                    p as usize,
-                );
-                key.compression(e, &rows, n, 1, &root)?;
-                m.dispatch(
-                    e,
-                    28,
-                    &[
-                        (&key.header, 0),
-                        (&self.root, 0),
-                        (&instance, 0),
-                        (evaluation_point, 0),
-                        (&values, 0),
-                        (&root, 0),
-                        (&channel, 0),
-                    ],
-                    [247, words, key.vars as u32, p],
-                    1,
-                );
-                m.dispatch(
-                    e,
-                    29,
-                    &[(&channel, 0), (&nonce, 0), (&weights, 0)],
-                    [p, p.ilog2() + 1],
-                    1,
-                );
-                m.dispatch(
-                    e,
-                    30,
-                    &[(&channel, 0), (&nonce, 0), (&bits, 0)],
-                    [work, fold_words],
-                    1,
-                );
-                m.dispatch(
-                    e,
-                    32,
-                    &[(&bits, 0), (&key.binomials, 0), (&coins, 0)],
-                    [p * b, d, terms, rank_bits],
-                    (p * b).div_ceil(128) as usize,
-                );
-                m.dispatch(
-                    e,
-                    33,
-                    &[
-                        (&self.addresses, 0),
-                        (&coins, 0),
-                        (&response, 0),
-                        (&coeff, 0),
-                        (&bounds, 0),
-                    ],
-                    key.layout,
-                    (8 * c) as usize,
-                );
-                m.dispatch(
-                    e,
-                    34,
-                    &[
-                        (&coins, 0),
-                        (&rows, 0),
-                        (&self.images, 0),
-                        (&key.key, 0),
-                        (&coeff, 0),
-                        (&quotients, 0),
-                    ],
-                    key.layout,
-                    quotient_len,
-                );
-                m.dispatch(
-                    e,
-                    35,
-                    &[
-                        (&key.spans, 0),
-                        (&response, 0),
-                        (&rows, 0),
-                        (&self.images, 0),
-                        (&quotients, 0),
-                        (&self.root, 0),
-                        (&root, 0),
-                        (&successor, 0),
-                    ],
-                    key.span_count,
-                    key.span_groups as usize,
-                );
-                let mat = |src: &Object, dst: &Object, shape: [u32; 5]| {
-                    let [degree, columns, ranks, blocks, _] = shape;
-                    let n = degree * ranks * blocks;
-                    m.dispatch(
-                        e,
-                        36,
-                        &[(src, 0), (&key.key, 0), (&parts, 0)],
-                        shape,
-                        (n * columns.div_ceil(16)).div_ceil(128) as usize,
-                    );
-                    m.dispatch(
-                        e,
-                        37,
-                        &[(&parts, 0), (dst, 0)],
-                        shape,
+                        14,
+                        &[(&self.addresses, 0), (&ce, 0), (&rows, 0)],
+                        key.layout,
                         n.div_ceil(128) as usize,
                     );
-                };
-                mat(&successor, &next_inner, [sd, sc, sr, sb, key.witness_size]);
-                m.dispatch(
-                    e,
-                    38,
-                    &[(&next_inner, 0), (&next_digits, 0)],
-                    [ni, sd, base, depth],
-                    ni.div_ceil(128) as usize,
-                );
-                mat(&next_digits, &outer, [sd, outer_columns, 1, ss, ni * depth]);
-                for (src, dst, n, degree) in
-                    [(&outer, &mid, ss * sd, 32), (&mid, &successor_root, 32, 16)]
-                {
                     m.dispatch(
                         e,
-                        13,
-                        &[(src, 0), (&key.key, 0), (dst, 0), (&compression_high, 0)],
-                        [n, degree],
-                        degree as usize,
+                        15,
+                        &[(&rows, 0), (&be, 0), (&values, 0)],
+                        key.layout,
+                        p as usize,
                     );
-                }
-                m.dispatch(e, 39, &[(&channel, 0), (&successor_root, 0)], 16u32, 1);
-                for (i, (bits, count, offset)) in
-                    [(d.ilog2() + 1, 1, 0), (5, rounds, 1), (3, 4, 1 + rounds)]
-                        .into_iter()
-                        .enumerate()
-                {
+                    key.compression(e, &rows, n, 1, &root)?;
+                    m.dispatch(
+                        e,
+                        28,
+                        &[
+                            (&key.header, 0),
+                            (&self.root, 0),
+                            (&instance, 0),
+                            (evaluation_point, 0),
+                            (&values, 0),
+                            (&root, 0),
+                            (&channel, 0),
+                        ],
+                        [247, words, key.vars as u32, p],
+                        1,
+                    );
                     m.dispatch(
                         e,
                         29,
-                        &[
-                            (&channel, 0),
-                            (&nonce, (2 + i) * 4),
-                            (&relation_points, offset as usize * 16),
-                        ],
-                        [count, bits],
+                        &[(&channel, 0), (&nonce, 0), (&weights, 0)],
+                        [p, p.ilog2() + 1],
                         1,
                     );
-                }
-                m.dispatch(
-                    e,
-                    40,
-                    &[(&relation_points, 0), (&range_basis, 0)],
-                    rounds,
-                    basis_slots.div_ceil(128),
-                );
-                for j in 0..rounds as usize {
-                    let pairs = domain >> (1 + j);
-                    let groups = pairs.div_ceil(512);
-                    let src = &range_buffers[(j + 1) % 2];
-                    let dst = if pairs == 1 {
-                        &range_end
-                    } else {
-                        &range_buffers[j % 2]
-                    };
                     m.dispatch(
                         e,
-                        41,
+                        30,
+                        &[(&channel, 0), (&nonce, 0), (&bits, 0)],
+                        [work, fold_words, candidate, 0],
+                        1,
+                    );
+                    m.dispatch(
+                        e,
+                        32,
+                        &[(&bits, 0), (&key.binomials, 0), (&coins, 0)],
+                        [p * b, d, terms, rank_bits],
+                        (p * b).div_ceil(128) as usize,
+                    );
+                    m.dispatch(
+                        e,
+                        33,
                         &[
+                            (&self.addresses, 0),
+                            (&coins, 0),
+                            (&response, 0),
+                            (&coeff, 0),
+                            (&bounds, 0),
+                        ],
+                        key.layout,
+                        (8 * c) as usize,
+                    );
+                    m.dispatch(
+                        e,
+                        34,
+                        &[
+                            (&coins, 0),
+                            (&rows, 0),
+                            (&self.images, 0),
+                            (&key.key, 0),
+                            (&coeff, 0),
+                            (&quotients, 0),
+                        ],
+                        key.layout,
+                        quotient_len,
+                    );
+                    m.dispatch(
+                        e,
+                        35,
+                        &[
+                            (&key.spans, 0),
+                            (&response, 0),
+                            (&rows, 0),
+                            (&self.images, 0),
+                            (&quotients, 0),
+                            (&self.root, 0),
+                            (&root, 0),
                             (&successor, 0),
-                            (src, 0),
-                            (&range_basis, 0),
-                            (&range_parts, 0),
                         ],
-                        [pairs as u32, rounds, j as u32, key.witness_size],
-                        groups,
+                        key.span_count,
+                        key.span_groups as usize,
                     );
+                    let mat = |src: &Object, dst: &Object, shape: [u32; 5]| {
+                        let [degree, columns, ranks, blocks, _] = shape;
+                        let n = degree * ranks * blocks;
+                        m.dispatch(
+                            e,
+                            36,
+                            &[(src, 0), (&key.key, 0), (&parts, 0)],
+                            shape,
+                            (n * columns.div_ceil(16)).div_ceil(128) as usize,
+                        );
+                        m.dispatch(
+                            e,
+                            37,
+                            &[(&parts, 0), (dst, 0)],
+                            shape,
+                            n.div_ceil(128) as usize,
+                        );
+                    };
+                    mat(&successor, &next_inner, [sd, sc, sr, sb, key.witness_size]);
                     m.dispatch(
                         e,
-                        42,
-                        &[(&range_parts, 0), (&range_messages, j * 64)],
-                        groups as u32,
-                        1,
+                        38,
+                        &[(&next_inner, 0), (&next_digits, 0)],
+                        [ni, sd, base, depth],
+                        ni.div_ceil(128) as usize,
                     );
-                    m.dispatch(e, 39, &[(&channel, 0), (&range_messages, j * 64)], 4u32, 1);
+                    mat(&next_digits, &outer, [sd, outer_columns, 1, ss, ni * depth]);
+                    for (src, dst, n, degree) in
+                        [(&outer, &mid, ss * sd, 32), (&mid, &successor_root, 32, 16)]
+                    {
+                        m.dispatch(
+                            e,
+                            13,
+                            &[(src, 0), (&key.key, 0), (dst, 0), (&compression_high, 0)],
+                            [n, degree],
+                            degree as usize,
+                        );
+                    }
+                    m.dispatch(e, 39, &[(&channel, 0), (&successor_root, 0)], 16u32, 1);
+                    for (i, (bits, count, offset)) in
+                        [(d.ilog2() + 1, 1, 0), (5, rounds, 1), (3, 4, 1 + rounds)]
+                            .into_iter()
+                            .enumerate()
+                    {
+                        m.dispatch(
+                            e,
+                            29,
+                            &[
+                                (&channel, 0),
+                                (&nonce, (2 + i) * 4),
+                                (&relation_points, offset as usize * 16),
+                            ],
+                            [count, bits],
+                            1,
+                        );
+                    }
                     m.dispatch(
                         e,
-                        29,
-                        &[
-                            (&channel, 0),
-                            (&range_nonces, j * 4),
-                            (&range_points, j * 16),
-                        ],
-                        [1u32, 3],
-                        1,
+                        40,
+                        &[(&relation_points, 0), (&range_basis, 0)],
+                        rounds,
+                        basis_slots.div_ceil(128),
                     );
-                    m.dispatch(
-                        e,
-                        43,
-                        &[(&successor, 0), (src, 0), (dst, 0), (&range_points, j * 16)],
-                        [pairs as u32, j as u32, key.witness_size, 0],
-                        pairs.div_ceil(128),
-                    );
+                    for j in 0..rounds as usize {
+                        let pairs = domain >> (1 + j);
+                        let groups = pairs.div_ceil(512);
+                        let src = &range_buffers[(j + 1) % 2];
+                        let dst = if pairs == 1 {
+                            &range_end
+                        } else {
+                            &range_buffers[j % 2]
+                        };
+                        m.dispatch(
+                            e,
+                            41,
+                            &[
+                                (&successor, 0),
+                                (src, 0),
+                                (&range_basis, 0),
+                                (&range_parts, 0),
+                            ],
+                            [pairs as u32, rounds, j as u32, key.witness_size],
+                            groups,
+                        );
+                        m.dispatch(
+                            e,
+                            42,
+                            &[(&range_parts, 0), (&range_messages, j * 64)],
+                            groups as u32,
+                            1,
+                        );
+                        m.dispatch(e, 39, &[(&channel, 0), (&range_messages, j * 64)], 4u32, 1);
+                        m.dispatch(
+                            e,
+                            29,
+                            &[
+                                (&channel, 0),
+                                (&range_nonces, j * 4),
+                                (&range_points, j * 16),
+                            ],
+                            [1u32, 3],
+                            1,
+                        );
+                        m.dispatch(
+                            e,
+                            43,
+                            &[(&successor, 0), (src, 0), (dst, 0), (&range_points, j * 16)],
+                            [pairs as u32, j as u32, key.witness_size, 0],
+                            pairs.div_ceil(128),
+                        );
+                    }
+                    m.dispatch(e, 39, &[(&channel, 0), (&range_end, 0)], 1u32, 1);
+                    for i in rounds as usize..rounds as usize + 2 {
+                        m.dispatch(
+                            e,
+                            29,
+                            &[
+                                (&channel, 0),
+                                (&range_nonces, i * 4),
+                                (&range_points, i * 16),
+                            ],
+                            [1u32, 1],
+                            1,
+                        );
+                    }
+                    Ok(())
+                })
+            };
+            let mut gpu_seconds = 0.;
+            loop {
+                gpu_seconds += attempt(fold_nonce)?;
+                if unsafe { Metal::contents::<u32>(&nonce).read() } == u32::MAX {
+                    return Err("Akita mixing challenge sampling exhausted".into());
                 }
-                m.dispatch(e, 39, &[(&channel, 0), (&range_end, 0)], 1u32, 1);
-                for i in rounds as usize..rounds as usize + 2 {
-                    m.dispatch(
-                        e,
-                        29,
-                        &[
-                            (&channel, 0),
-                            (&range_nonces, i * 4),
-                            (&range_points, i * 16),
-                        ],
-                        [1u32, 1],
-                        1,
-                    );
+                if unsafe {
+                    Metal::contents::<u32>(&bounds).read() == 0
+                        && Metal::contents::<u32>(&nonce).add(1).read() != u32::MAX
+                } {
+                    break;
                 }
-                Ok(())
-            })?;
+                fold_nonce += 1;
+                if fold_nonce == super::FOLD_ATTEMPTS {
+                    return Err("Akita fold response sampling exhausted".into());
+                }
+                unsafe { Metal::contents::<u32>(&bounds).write(0) };
+            }
             unsafe {
                 let mix_nonce = Metal::contents::<u32>(&nonce).read();
                 let fold_work = Metal::contents::<u32>(&nonce).add(1).read();
-                if mix_nonce == u32::MAX || fold_work == u32::MAX {
-                    return Err("Akita mixing challenge sampling exhausted".into());
-                }
-                if Metal::contents::<u32>(&bounds).read() != 0 {
-                    return Err("fold response exceeds balanced digit depth".into());
-                }
                 let relation_nonces = Metal::contents::<u32>(&nonce)
                     .add(2)
                     .cast::<[u32; 3]>()
@@ -1114,6 +1136,7 @@ mod metal {
                     polys: p as usize,
                     mix_nonce,
                     fold_work,
+                    fold_nonce,
                     coins,
                     coin_count,
                     values: std::slice::from_raw_parts(Metal::contents(&values), p as usize)
@@ -2350,8 +2373,8 @@ pub fn reduce_root_range(
     }
     ch.fields::<16>()?;
     ch.challenges(values.len().ilog2() + 1, values.len())?;
-    if ch.nonce()? != 0 {
-        return Err("unsupported fold retry".into());
+    if ch.nonce()? >= FOLD_ATTEMPTS {
+        return Err("fold response nonce out of range".into());
     }
     if d == 128 {
         ch.work(6)?;

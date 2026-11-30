@@ -534,9 +534,9 @@ kernel void opening_mix(device Channel *state, device uint *nonce, device F *wei
 }
 
 kernel void fold_draw(device Channel *state, device uint *nonces, device ulong *bits,
-    constant uint2 &cfg, uint lane [[thread_index_in_threadgroup]]) {
+    constant uint4 &cfg, uint lane [[thread_index_in_threadgroup]]) {
     threadgroup atomic_uint winner; Channel ch=*state;
-    absorb_word(ch,0);
+    absorb_word(ch,cfg.z);
     uint win=cfg.x?grind(ch,cfg.x,lane,&winner):0;
     if(lane)return; nonces[1]=win; if(win==~0u)return;
     for(uint i=0;i<cfg.y;i++)bits[i]=draw_word(ch);

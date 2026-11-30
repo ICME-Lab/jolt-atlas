@@ -3399,14 +3399,18 @@ kernel void model_continue(device const F *claims [[buffer(0)]],
   save_range_duplex(s, duplex);
 }
 
-inline F attention_inverse(ulong denominator) {
-  F x = F(uint(denominator), uint(denominator >> 32), 0, 0), power = ONE;
+inline F field_inverse(F x) {
+  F power = ONE;
   for (int bit = 127; bit >= 0; --bit) {
     power = mul(power, power);
     if (bit >= 32 || ((0x5807u >> bit) & 1u))
       power = mul(power, x);
   }
   return power;
+}
+
+inline F attention_inverse(ulong d) {
+  return field_inverse(F(uint(d), uint(d >> 32), 0, 0));
 }
 
 kernel void attention_scales(device const int *scores [[buffer(0)]],
@@ -3794,4 +3798,171 @@ kernel void boolean_fold(device const uint *packed [[buffer(0)]],
   F a, b;
   boolean_endpoints(packed, previous, data, p.x, p.y, i / p.y, i % p.y, a, b);
   next[i] = lerp(a, b, points[p.x]);
+}
+
+kernel void head_norm_rows(device const int *raw [[buffer(0)]],
+                            device const int *normalized [[buffer(1)]],
+                            device const int *weight [[buffer(2)]],
+                            device const F *anchor [[buffer(3)]],
+                            constant packed_uint3 &p [[buffer(4)]],
+                            device F *claims [[buffer(5)]],
+                            device uint *divisors [[buffer(6)]],
+                            device F *row_claims [[buffer(7)]],
+                            uint group [[threadgroup_position_in_grid]],
+                            uint lane [[thread_index_in_threadgroup]]) {
+  uint token = group % p.y, head = group / p.y, j = (token * p.z + head) * 128 + lane;
+  if (token >= p.x) {
+    if (!lane) {
+      claims[2 + group] = F(0);
+      divisors[group] = 0;
+      row_claims[2 * group] = F(0);
+      row_claims[2 * group + 1] = F(0);
+    }
+    return;
+  }
+  long x = raw[j], y = normalized[j];
+  ulong sum = ulong(x*x);
+  for (uint step = 16; step > 0; step /= 2)
+    sum += shuffle_word(sum, step);
+  threadgroup ulong values[4], divisor;
+  threadgroup F cache[4];
+  if (!(lane & 31u))
+    values[lane / 32] = sum;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (!lane) {
+    sum = values[0] + values[1] + values[2] + values[3];
+    divisor = qwen_sqrt((sum + 64) / 128 + 268);
+    claims[2 + group] = F(uint(sum), uint(sum >> 32), 0, 0);
+    divisors[group] = uint(divisor);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  int remainder = int(x * weight[lane] - long(divisor) * y);
+  F out = reduce(scale_small(anchor[lane], int(y)), cache, lane);
+  F rest = reduce(scale_small(anchor[lane], remainder), cache, lane);
+  if (!lane) {
+    row_claims[2 * group] = mul(out, anchor[128 + group]);
+    row_claims[2 * group + 1] = mul(rest, anchor[128 + group]);
+  }
+}
+
+kernel void head_norm_claims(device const F *rows [[buffer(0)]],
+                              device const F *inverse [[buffer(1)]],
+                              device F *claims [[buffer(2)]],
+                              constant uint &blocks [[buffer(4)]],
+                              uint lane [[thread_index_in_threadgroup]]) {
+  F y = F(0), r = F(0);
+  for (uint j = lane; j < blocks; j += 128) {
+    y = add(y, rows[2 * j]);
+    r = add(r, mul(rows[2 * j + 1], inverse[j]));
+  }
+  threadgroup F cache[4];
+  y = reduce(y, cache, lane);
+  r = reduce(r, cache, lane);
+  if (!lane) {
+    claims[0] = y;
+    claims[1] = r;
+  }
+}
+
+kernel void head_norm_operands(device const int *raw [[buffer(0)]],
+                                device const int *weight [[buffer(1)]],
+                                device const F *anchor [[buffer(2)]],
+                                device const F *denominators [[buffer(3)]],
+                                constant packed_uint3 &p [[buffer(4)]],
+                                device const F *beta [[buffer(5)]],
+                                device F *terms [[buffer(6)]],
+                                uint group [[threadgroup_position_in_grid]],
+                                uint lane [[thread_index_in_threadgroup]]) {
+  uint token = group % p.y, head = group / p.y;
+  threadgroup F factor;
+  if (!lane) {
+    F weight = beta[0], gamma = beta[1];
+    for (uint exponent = group; exponent; exponent >>= 1) {
+      if (exponent & 1u)
+        weight = mul(weight, gamma);
+      gamma = mul(gamma, gamma);
+    }
+    factor = weight;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  uint j = (group * 128 + lane) * 4;
+  F x = token < p.x ? integer(raw[(token * p.z + head) * 128 + lane]) : F(0);
+  terms[j] = x;
+  terms[j + 1] = x;
+  terms[j + 2] = factor;
+  terms[j + 3] = mul(scale_small(anchor[lane], weight[lane]),
+                     mul(anchor[128 + group], denominators[group]));
+}
+
+kernel void cubic_challenge_parallel(device const F *partial [[buffer(0)]],
+                                      device ulong *duplex [[buffer(1)]],
+                                      device F *proof [[buffer(2)]],
+                                      device F *challenges [[buffer(3)]],
+                                      constant uint4 &p [[buffer(4)]],
+                                      device atomic_uint *status [[buffer(5)]],
+                                      uint lane [[thread_index_in_threadgroup]]) {
+  F c = F(0), q = F(0), k = F(0);
+  for (uint i = lane; i < p.z; i += 128) {
+    c = add(c, partial[3 * i]);
+    q = add(q, partial[3 * i + 1]);
+    k = add(k, partial[3 * i + 2]);
+  }
+  threadgroup F cache[4];
+  c = reduce(c, cache, lane);
+  q = reduce(q, cache, lane);
+  k = reduce(k, cache, lane);
+  if (!lane) {
+    Duplex s = range_duplex(duplex);
+    put_field(s, c);
+    put_field(s, q);
+    put_field(s, k);
+    F r = F(0);
+    if (!draw_field(s, r))
+      atomic_store_explicit(status, 1u, memory_order_relaxed);
+    save_range_duplex(s, duplex);
+    proof[3 * p.x] = c;
+    proof[3 * p.x + 1] = q;
+    proof[3 * p.x + 2] = k;
+    challenges[p.x] = r;
+  }
+}
+
+kernel void cubic_fold_parallel(device F *terms [[buffer(0)]],
+                                 device const F *points [[buffer(1)]],
+                                 constant uint4 &p [[buffer(4)]],
+                                 uint i [[thread_position_in_grid]]) {
+  if (i >= p.y)
+    return;
+  uint low = p.w * ((2 * i) << p.x), high = low + p.w * (1u << p.x);
+  for (uint j = 0; j < p.w; ++j)
+    terms[low + j] = lerp(terms[low + j], terms[high + j], points[p.x]);
+}
+
+kernel void head_norm_inverses(device const uint *divisors [[buffer(0)]],
+                                device F *out [[buffer(1)]],
+                                constant uint &count [[buffer(4)]],
+                                uint i [[thread_position_in_grid]],
+                                uint lane [[thread_index_in_threadgroup]]) {
+  uint divisor = i < count ? divisors[i] : 0;
+  F x = F(divisor ? divisor : 1, 0, 0, 0);
+  threadgroup F prefix[128], suffix[128], inverse;
+  prefix[lane] = x;
+  suffix[lane] = x;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint step = 1; step < 128; step *= 2) {
+    F lo = lane >= step ? mul(prefix[lane - step], prefix[lane]) : prefix[lane];
+    F hi = lane + step < 128 ? mul(suffix[lane], suffix[lane + step]) : suffix[lane];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    prefix[lane] = lo;
+    suffix[lane] = hi;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  if (!lane)
+    inverse = field_inverse(prefix[127]);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (i < count) {
+    F lower = lane ? prefix[lane - 1] : ONE;
+    F upper = lane < 127 ? suffix[lane + 1] : ONE;
+    out[i] = divisor ? mul(mul(lower, upper), inverse) : F(0);
+  }
 }

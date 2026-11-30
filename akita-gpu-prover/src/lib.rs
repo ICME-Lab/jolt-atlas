@@ -140,7 +140,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 97],
+    kernels: [Object; 103],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -239,7 +239,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(97);
+            let mut kernels = Vec::with_capacity(103);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -338,6 +338,12 @@ impl Metal {
                 "boolean_round",
                 "boolean_challenge",
                 "boolean_fold",
+                "head_norm_rows",
+                "head_norm_claims",
+                "head_norm_operands",
+                "cubic_challenge_parallel",
+                "cubic_fold_parallel",
+                "head_norm_inverses",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -6181,6 +6187,16 @@ impl LayerBuffers {
         .enumerate()
         {
             project(&p.hidden, weight, dst, [n, 1024, heads * 128], start * 1024);
+            if let Some(columns) = keep {
+                let words = n * heads * 128;
+                batch.dispatch(
+                    92,
+                    &[dst, &columns.raw_qk[i]],
+                    [words as u32, 0],
+                    words.div_ceil(LANES),
+                    LANES,
+                );
+            }
             p.normalize(batch, dst, norm, dst, 128, n * heads);
             let snapshot = keep.map_or(dst, |columns| &columns.rotary[i]);
             batch.dispatch(
@@ -6262,6 +6278,7 @@ impl LayerBuffers {
 struct ReplayColumns {
     mlp: [Buffer; 2],
     rotary: [Buffer; 2],
+    raw_qk: [Buffer; 2],
 }
 
 /// Scratch for one causal layer prefix. Drop it after proving that layer.
@@ -6314,6 +6331,7 @@ impl Qwen3<'_> {
             columns: ReplayColumns {
                 mlp: [alloc(QWEN_MLP)?, alloc(QWEN_MLP)?],
                 rotary: [alloc(2048)?, alloc(rows * 1024)?],
+                raw_qk: [alloc(2048)?, alloc(rows * 1024)?],
             },
         };
         let batch = Batch::new(self.metal)?;
@@ -7432,13 +7450,24 @@ fn record_cubic_sumcheck(
         let groups = count.div_ceil(LANES);
         let dims = [round, count as u32, groups as u32, terms];
         batch.dispatch(78, &[product, partials], dims, groups, LANES);
-        batch.dispatch(
-            79,
-            &[product, partials, duplex, proof, points, status],
-            dims,
-            1,
-            LANES,
-        );
+        if count > 2048 {
+            batch.dispatch(
+                100,
+                &[partials, duplex, proof, points, status],
+                dims,
+                1,
+                LANES,
+            );
+            batch.dispatch(101, &[product, points], dims, groups, LANES);
+        } else {
+            batch.dispatch(
+                79,
+                &[product, partials, duplex, proof, points, status],
+                dims,
+                1,
+                LANES,
+            );
+        }
     }
 }
 
@@ -8271,8 +8300,8 @@ impl Qwen3<'_> {
     }
 }
 
-/// The two rotated claims carried by the causal QK score relation.
-pub struct RotaryStatement<'a> {
+/// Two Q/K claims at the same causal prefix, with their own feature and head points.
+pub struct QkStatement<'a> {
     pub layer: usize,
     pub position: u32,
     pub session: &'a [u8],
@@ -8285,14 +8314,14 @@ pub struct RotaryReduction {
     pub proof: [Vec<u8>; 2],
 }
 
-fn rotary_preamble(s: &RotaryStatement<'_>, key: bool) -> Result<Vec<u8>> {
+fn qk_preamble(s: &QkStatement<'_>, key: bool, domain: &[u8]) -> Result<Vec<u8>> {
     if s.layer >= QWEN_LAYERS
         || s.position >= 2048
         || s.session.len() > 1 << 20
         || s.query.channels.len() != 11
         || s.key.channels.len() != rotary_shape(s.position, true).ilog2() as usize
     {
-        return Err(error("invalid Qwen3 rotary statement shape"));
+        return Err(error("invalid Qwen3 query and key statement shape"));
     }
     let claim = if key { s.key } else { s.query };
     if claim
@@ -8301,9 +8330,9 @@ fn rotary_preamble(s: &RotaryStatement<'_>, key: bool) -> Result<Vec<u8>> {
         .chain([&claim.value])
         .any(|&x| x >= MODULUS)
     {
-        return Err(error("noncanonical Qwen3 rotary claim"));
+        return Err(error("noncanonical Qwen3 query and key claim"));
     }
-    let mut bytes = b"qwen3/rotary/v1".to_vec();
+    let mut bytes = domain.to_vec();
     bytes.resize(32, 0);
     framed(s.session, &mut bytes);
     for x in [s.layer as u64, u64::from(s.position), u64::from(key)] {
@@ -8337,8 +8366,8 @@ struct RotaryWork {
 }
 
 impl RotaryWork {
-    fn new(metal: &Metal, s: &RotaryStatement<'_>, key: bool) -> Result<Self> {
-        let preamble = rotary_preamble(s, key)?;
+    fn new(metal: &Metal, s: &QkStatement<'_>, key: bool) -> Result<Self> {
+        let preamble = qk_preamble(s, key, b"qwen3/rotary/v1")?;
         let alloc = |words| Buffer::new(&metal.device, words);
         let mut public = alloc(preamble.len() / 4)?;
         public.upload(
@@ -8450,7 +8479,7 @@ impl Qwen3<'_> {
     pub fn reduce_rope(
         &self,
         replay: &LayerReplay<'_>,
-        s: &RotaryStatement<'_>,
+        s: &QkStatement<'_>,
     ) -> Result<RotaryReduction> {
         let _pool = Pool::enter();
         let query = RotaryWork::new(self.metal, s, false)?;
@@ -8471,6 +8500,233 @@ impl Qwen3<'_> {
             proof: [ap, bp],
         })
     }
+}
+
+pub struct HeadNormReduction {
+    pub remainder: [u128; 2],
+    pub squares: [Vec<u64>; 2],
+    pub proof: [Vec<u8>; 2],
+}
+
+struct HeadNormWork {
+    shape: [u32; 3],
+    preamble: Buffer,
+    anchor: Buffer,
+    claims: Buffer,
+    divisors: Buffer,
+    denominators: Buffer,
+    row_claims: Buffer,
+    duplex: Buffer,
+    mixing: Buffer,
+    operands: Buffer,
+    partials: Buffer,
+    points: Buffer,
+    proof: Buffer,
+}
+
+impl HeadNormWork {
+    fn new(metal: &Metal, statement: &QkStatement<'_>, key: bool) -> Result<Self> {
+        let preamble = qk_preamble(statement, key, b"qwen3/head-rms/v1")?;
+        let alloc = |words| Buffer::new(&metal.device, words);
+        let mut public = alloc(preamble.len() / 4)?;
+        public.upload(
+            &preamble
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&x| u32::from_le_bytes(x))
+                .collect::<Vec<_>>(),
+        );
+        let heads = if key { 8 } else { 16 };
+        let rows = if key {
+            statement.position as usize + 1
+        } else {
+            1
+        };
+        let padded = rows.next_power_of_two();
+        let blocks = padded * heads;
+        let point = if key { statement.key } else { statement.query };
+        let coordinates = point
+            .channels
+            .iter()
+            .copied()
+            .map(VerifyField)
+            .collect::<Vec<_>>();
+        let mut anchor = alloc(4 * (128 + blocks))?;
+        anchor.upload(
+            &verify_eq(&coordinates[..7])
+                .into_iter()
+                .chain(verify_eq(&coordinates[7..]))
+                .flat_map(|a| scalar_words(a.0))
+                .collect::<Vec<_>>(),
+        );
+        let domain = 128 * blocks;
+        let rounds = domain.ilog2() as usize;
+        Ok(Self {
+            shape: [rows as u32, padded as u32, heads as u32],
+            preamble: public,
+            anchor,
+            claims: alloc(4 * (2 + blocks))?,
+            divisors: alloc(blocks)?,
+            denominators: alloc(4 * blocks)?,
+            row_claims: alloc(8 * blocks)?,
+            duplex: alloc(58)?,
+            mixing: alloc(12)?,
+            operands: alloc(16 * domain)?,
+            partials: alloc(12 * (domain / 2).div_ceil(LANES))?,
+            points: alloc(4 * rounds)?,
+            proof: alloc(12 * rounds)?,
+        })
+    }
+
+    fn record(&self, batch: &Batch<'_>, replay: &LayerReplay<'_>, weights: &Buffer, key: bool) {
+        let raw = &replay.columns.raw_qk[usize::from(key)];
+        let norm = &replay.columns.rotary[usize::from(key)];
+        let blocks = (self.shape[1] * self.shape[2]) as usize;
+        let status = &replay.work.projection.status;
+        batch.dispatch(
+            97,
+            &[
+                raw,
+                norm,
+                weights,
+                &self.anchor,
+                &self.claims,
+                &self.divisors,
+                &self.row_claims,
+            ],
+            self.shape,
+            blocks,
+            LANES,
+        );
+        batch.dispatch(
+            102,
+            &[&self.divisors, &self.denominators],
+            [blocks as u32],
+            blocks.div_ceil(LANES),
+            LANES,
+        );
+        batch.dispatch(
+            98,
+            &[&self.row_claims, &self.denominators, &self.claims],
+            [blocks as u32],
+            1,
+            LANES,
+        );
+        batch.dispatch(
+            70,
+            &[
+                &self.preamble,
+                &self.claims,
+                &self.mixing,
+                &self.duplex,
+                status,
+            ],
+            [(self.preamble.words / 2) as u32, (2 + blocks) as u32],
+            1,
+            1,
+        );
+        batch.dispatch(
+            99,
+            &[
+                raw,
+                weights,
+                &self.anchor,
+                &self.denominators,
+                &self.mixing,
+                &self.operands,
+            ],
+            self.shape,
+            blocks,
+            LANES,
+        );
+        record_cubic_sumcheck(
+            batch,
+            &self.operands,
+            [
+                &self.partials,
+                &self.duplex,
+                &self.proof,
+                &self.points,
+                status,
+            ],
+            blocks * 128,
+            4,
+        );
+    }
+
+    fn finish(self, output: &ActivationClaim) -> Result<(u128, Vec<u64>, Vec<u8>)> {
+        let claims = self.claims.read();
+        if scalar_from_words(&claims[..4]) != output.value {
+            return Err(error("Qwen3 head normalization output mismatch"));
+        }
+        let squares = claims[8..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|x| scalar_from_words(x) as u64)
+            .collect();
+        let mut proof: Vec<_> = self
+            .proof
+            .read()
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        proof.extend(
+            self.operands
+                .read_prefix(4)
+                .iter()
+                .flat_map(|word| word.to_le_bytes()),
+        );
+        Ok((scalar_from_words(&claims[4..8]), squares, proof))
+    }
+}
+
+impl Qwen3<'_> {
+    pub fn reduce_head_norm(
+        &self,
+        replay: &LayerReplay<'_>,
+        s: &QkStatement<'_>,
+    ) -> Result<HeadNormReduction> {
+        let _pool = Pool::enter();
+        replay.ensure(&self.embed.object, s.layer, s.position)?;
+        let query = HeadNormWork::new(self.metal, s, false)?;
+        let key = HeadNormWork::new(self.metal, s, true)?;
+        let layer = &self.layers[s.layer];
+        let batch = Batch::new(self.metal)?;
+        query.record(&batch, replay, &layer.q_norm, false);
+        key.record(&batch, replay, &layer.k_norm, true);
+        batch.finish()?;
+        if replay.work.projection.status.read()[0] != 0 {
+            return Err(error("Qwen3 head normalization challenge rejection"));
+        }
+        let (q, qs, qp) = query.finish(s.query)?;
+        let (k, ks, kp) = key.finish(s.key)?;
+        Ok(HeadNormReduction {
+            remainder: [q, k],
+            squares: [qs, ks],
+            proof: [qp, kp],
+        })
+    }
+}
+
+fn head_norm_inverses(squares: &[u64]) -> Vec<VerifyField> {
+    let divisors = squares
+        .iter()
+        .map(|&s| VerifyField(((u128::from(s) + 64) / 128 + 268).isqrt()))
+        .collect::<Vec<_>>();
+    let mut products = Vec::with_capacity(divisors.len());
+    let mut total = VerifyField(1);
+    for &d in &divisors {
+        products.push(total);
+        total *= d;
+    }
+    let mut reciprocal = inverse(total);
+    for (p, d) in products.iter_mut().zip(divisors).rev() {
+        *p *= reciprocal;
+        reciprocal *= d;
+    }
+    products
 }
 
 /// CPU access to the public Qwen3 checkpoint for proof reductions.
@@ -8636,13 +8892,95 @@ impl QwenVerifier {
     }
 
     /// Verify the public rotations and return Q and K evaluations before RoPE.
+    /// Verify all grouped squared norms and reduce to the raw Q/K projection claims.
+    pub fn verify_head_norm(
+        &self,
+        s: &QkStatement<'_>,
+        p: &HeadNormReduction,
+    ) -> Result<[ActivationClaim; 2]> {
+        let verify = |key: bool| -> Result<ActivationClaim> {
+            let public = qk_preamble(s, key, b"qwen3/head-rms/v1")?;
+            let index = usize::from(key);
+            let heads = if key { 8 } else { 16 };
+            let rows = if key { s.position as usize + 1 } else { 1 };
+            let padded = rows.next_power_of_two();
+            let blocks = padded * heads;
+            let rounds = (blocks * 128).ilog2() as usize;
+            let claim = if key { s.key } else { s.query };
+            let squares = &p.squares[index];
+            let remainder = p.remainder[index];
+            let proof = &p.proof[index];
+            if squares.len() != blocks
+                || remainder >= MODULUS
+                || proof.len() != 48 * rounds + 16
+                || squares
+                    .iter()
+                    .enumerate()
+                    .any(|(i, &v)| v >= 1 << 63 || (i % padded >= rows && v != 0))
+            {
+                return Err(error("invalid Qwen3 head normalization proof shape"));
+            }
+            let mut reader = head_transcript(&public, claim.value, remainder, proof);
+            for &sum in squares {
+                reader.bytes(&u128::from(sum).to_le_bytes());
+            }
+            let beta = reader.challenges(3)?;
+            let (rho, gamma) = (beta[0], beta[1]);
+            let mut power = rho;
+            let mut total = VerifyField(claim.value) + VerifyField(remainder);
+            for &sum in squares {
+                total += power * VerifyField(u128::from(sum));
+                power *= gamma;
+            }
+            let (expected, point) = read_cubic_sumcheck(&mut reader, total, rounds)?;
+            let input = reader.value()?;
+            let anchor: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
+            let feat_a = verify_eq(&anchor[..7]);
+            let feat_b = verify_eq(&point[..7]);
+            let mut features = VerifyField(0);
+            let parameter = if key { "k_norm" } else { "q_norm" };
+            let tensor = format!("model.layers.{}.self_attn.{parameter}.weight", s.layer);
+            self.file.quantized(&tensor, &[128], |i, w| {
+                features += feat_a[i] * feat_b[i] * signed_field(i64::from(w));
+                Ok(())
+            })?;
+            let row_a = verify_eq(&anchor[7..]);
+            let row_b = verify_eq(&point[7..]);
+            let inverses = head_norm_inverses(squares);
+            let linear = row_a.iter().zip(&row_b).zip(inverses).enumerate().fold(
+                VerifyField(0),
+                |sum, (i, ((a, b), inverse))| {
+                    sum + if i % padded < rows {
+                        *a * *b * inverse
+                    } else {
+                        VerifyField(0)
+                    }
+                },
+            ) * features;
+            let mut gamma_power = gamma;
+            let variance = point[7..].iter().fold(rho, |value, &r| {
+                let term = VerifyField(1) - r + r * gamma_power;
+                gamma_power *= gamma_power;
+                value * term
+            });
+            if expected != input * (input * variance + linear) {
+                return Err(error("Qwen3 head normalization terminal identity"));
+            }
+            Ok(ActivationClaim {
+                channels: point.into_iter().map(|r| r.0).collect(),
+                value: input.0,
+            })
+        };
+        Ok([verify(false)?, verify(true)?])
+    }
+
     pub fn verify_rope(
         &self,
-        s: &RotaryStatement<'_>,
+        s: &QkStatement<'_>,
         reduction: &RotaryReduction,
     ) -> Result<[ActivationClaim; 2]> {
         let verify = |key: bool| -> Result<ActivationClaim> {
-            let preamble = rotary_preamble(s, key)?;
+            let preamble = qk_preamble(s, key, b"qwen3/rotary/v1")?;
             let i = usize::from(key);
             let remainder = reduction.remainder[i];
             let proof = &reduction.proof[i];

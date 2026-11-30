@@ -112,7 +112,9 @@ submission. It carries claims for Q and K after RoPE, V, the scores,
 and the exponential weights. The sum of exponential weights is
 checked against the claimed denominator of each head with independent
 transcript challenges in the value Sumcheck. The rotary reductions use the public
-sine and cosine values and carry the Q and K claims back to the
-per-head normalization outputs. Softmax, the preceding normalization,
-and exact rounding still need their producer constraints. See
+sine and cosine values and carry Q and K through the per-head
+normalization to their raw projections. The head normalization
+Sumcheck verifies the squared norms and the weighted normalization
+relation at once. Softmax, rounding and the joint projection
+reduction from the distinct Q, K and V points remain outstanding. See
 [BENCHMARKS.md](BENCHMARKS.md) for measurements.

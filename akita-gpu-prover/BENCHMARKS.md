@@ -1279,3 +1279,22 @@ excludes reverse Sumchecks, witness proofs, PCS and verification.
 The regression test compares the selected query, scores, attention
 output, intermediate residual and gated MLP against the full replay,
 and verifies the connected reductions on the eight-token fixture.
+
+## Per-head RMSNorm for Q and K
+
+One sample from the eight-token Qwen3-0.6B fixture with one output
+position. Each of the 28 layer proofs consumes the two claims from
+RoPE and returns evaluations of the projections before normalization.
+K covers the causal prefix. The two proofs share a Metal submission
+and reuse the selected-row replay. The GPU inverts denominators in
+groups of up to 128. The CPU verifier batches their inverses as well.
+
+| Portion | Metal wall time | CPU verification | Proof bytes |
+|---|---:|---:|---:|
+| Q and K head norms, 28 layers | 144.67 ms | 3.40 ms | 51,968 |
+
+Proof bytes include the squared-norm values as 64-bit integers and
+the rounding evaluation claims. The test also covers seven active
+tokens in a padded domain and rejects altered squared norms. The
+measurement excludes the replay, exact rounding proofs, the QKV
+projection proof, and PCS.

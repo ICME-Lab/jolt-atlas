@@ -287,6 +287,9 @@ fn head_reduction_matches_normalized_row() {
     let mut rotary_verify = std::time::Duration::ZERO;
     let mut rotary_bytes = 0;
     let mut replay_time = std::time::Duration::ZERO;
+    let mut head_norm_prove = std::time::Duration::ZERO;
+    let mut head_norm_verify = std::time::Duration::ZERO;
+    let mut head_norm_bytes = 0;
     for index in (0..QWEN_LAYERS).rev() {
         let start = Instant::now();
         let replay = model.replay_layer(&trace, index, 7).unwrap();
@@ -359,7 +362,7 @@ fn head_reduction_matches_normalized_row() {
         let attention_claims = verifier.verify_attention(&att, &attention).unwrap();
         attention_verify += start.elapsed();
         attention_bytes += attention.proof.len() + 17 * 16;
-        let rotary = RotaryStatement {
+        let rotary = QkStatement {
             layer: index,
             position: 7,
             session,
@@ -377,6 +380,21 @@ fn head_reduction_matches_normalized_row() {
             .iter()
             .map(|record| record.len() + 16)
             .sum::<usize>();
+        let head_norm = QkStatement {
+            layer: index,
+            position: 7,
+            session,
+            query: &query,
+            key: &key,
+        };
+        let start = Instant::now();
+        let mut norms = model.reduce_head_norm(&replay, &head_norm).unwrap();
+        head_norm_prove += start.elapsed();
+        let start = Instant::now();
+        let [raw_q, raw_k] = verifier.verify_head_norm(&head_norm, &norms).unwrap();
+        head_norm_verify += start.elapsed();
+        head_norm_bytes += norms.squares.iter().map(|row| 8 * row.len()).sum::<usize>()
+            + norms.proof.iter().map(|p| p.len() + 16).sum::<usize>();
         if index == QWEN_LAYERS - 1 {
             proof.residual = add(proof.residual, 1);
             assert!(verifier.verify_layer(&s, &proof).is_err());
@@ -520,15 +538,25 @@ fn head_reduction_matches_normalized_row() {
             let padded_claims = verifier
                 .verify_attention(&earlier_statement, &padded)
                 .unwrap();
-            let earlier_rotary = RotaryStatement {
+            let earlier_rotary = QkStatement {
                 position: 6,
                 query: &padded_claims.query,
                 key: &padded_claims.key,
                 ..rotary
             };
             let earlier_proof = model.reduce_rope(&short, &earlier_rotary).unwrap();
-            assert!(verifier
+            let [earlier_q, earlier_k] = verifier
                 .verify_rope(&earlier_rotary, &earlier_proof)
+                .unwrap();
+            let earlier_norm = QkStatement {
+                position: 6,
+                query: &earlier_q,
+                key: &earlier_k,
+                ..head_norm
+            };
+            let padded_norm = model.reduce_head_norm(&short, &earlier_norm).unwrap();
+            assert!(verifier
+                .verify_head_norm(&earlier_norm, &padded_norm)
                 .is_ok());
             attention.denominators[0] += 1;
             assert!(verifier.verify_attention(&att, &attention).is_err());
@@ -555,6 +583,33 @@ fn head_reduction_matches_normalized_row() {
                 }
             }
             assert_eq!(actual.0, key.value);
+            evaluate(&replay.columns.raw_qk[0], 2048, &raw_q);
+            let proj = replay.columns.raw_qk[1].read();
+            let point = raw_k
+                .channels
+                .iter()
+                .copied()
+                .map(VerifyField)
+                .collect::<Vec<_>>();
+            let eq = verify_eq(&point);
+            let mut expected = VerifyField(0);
+            for (group, sum) in norms.squares[1].iter().enumerate() {
+                let token = group % 8;
+                let head = group / 8;
+                let row = &proj[(token * 8 + head) * 128..(token * 8 + head + 1) * 128];
+                assert_eq!(
+                    *sum,
+                    row.iter()
+                        .map(|&x| i64::from(x as i32).unsigned_abs().pow(2))
+                        .sum::<u64>()
+                );
+                for (channel, &x) in row.iter().enumerate() {
+                    expected += eq[group * 128 + channel] * signed_field(i64::from(x as i32));
+                }
+            }
+            assert_eq!(expected.0, raw_k.value);
+            norms.squares[1][0] += 1;
+            assert!(verifier.verify_head_norm(&head_norm, &norms).is_err());
             rotations.remainder[1] = add(rotations.remainder[1], 1);
             assert!(verifier.verify_rope(&rotary, &rotations).is_err());
             reduction.remainder = add(reduction.remainder, 1);
@@ -564,9 +619,15 @@ fn head_reduction_matches_normalized_row() {
     }
     verifier.verify_embedding(tokens[7], &incoming).unwrap();
     assert!(verifier.verify_embedding(tokens[6], &incoming).is_err());
-    let total =
-        replay_time + layer_prove + mlp_prove + mlp_norm_prove + attention_prove + rotary_prove;
+    let total = replay_time
+        + layer_prove
+        + mlp_prove
+        + mlp_norm_prove
+        + attention_prove
+        + rotary_prove
+        + head_norm_prove;
     eprintln!("Qwen3 28-layer shared replay {replay_time:?}; replay and reductions {total:?}");
+    eprintln!("Qwen3 28-layer head RMS reductions {head_norm_prove:?}, verify {head_norm_verify:?}, {head_norm_bytes} bytes");
     eprintln!("Qwen3 28-layer rotary reductions {rotary_prove:?}, verify {rotary_verify:?}, {rotary_bytes} bytes");
     eprintln!("Qwen3 28-layer Attention reductions {attention_prove:?}, verify {attention_verify:?}, {attention_bytes} bytes");
     eprintln!("Qwen3 28-layer MLP norm fanout {mlp_norm_prove:?}, verify {mlp_norm_verify:?}, {mlp_norm_bytes} bytes");

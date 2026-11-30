@@ -493,7 +493,7 @@ kernel void greedy_addresses(device const long *raw,device const uint *ids,devic
                              device uchar *addresses,device atomic_uint *error,device const uchar *rounding,constant uint4 &s,
                              uint i [[thread_position_in_grid]]){
     uint element=(s.x+i)/11, digit=(s.x+i)%11,row=element/(s.z+1),token=element%(s.z+1);
-    if(row>=s.y){uint j=s.x+i-s.y*(s.z+1)*11;addresses[i]=j<s.y*410624?rounding[j]:16;return;}
+    if(row>=s.y){uint j=s.x+i-s.y*(s.z+1)*11;addresses[i]=j<s.y*486400?rounding[j]:16;return;}
     uint winner=ids[row];long y=scores[row];
     long diff;
     if(token==s.z){
@@ -922,11 +922,19 @@ inline Pair selector_line(device const F *m,device const F *r,uint round,uint ad
     }
     return round<4?Pair{times(a,field_sub(word(1),m[round])),times(a,b)}:Pair{a,F(0)};
 }
-kernel void norm_total(device const uchar *address,device const NormWeights *weights,device F *partial,device const F *gates,device const F *meta,
+// Four bounded nonnegative integers and three sign flags characterize nearest division for any positive mass.
+inline F attention_digit_weight(device const F *basis,uint digit){
+    uint cell=digit/37,n=digit%37;device const F *row=basis+(cell/128)*135;
+    uint col=n<7?0:n<14?1:n<24?2:n<34?3:4+n-34;
+    uint shift=n<14?n%7:n<34?(n-14)%10:0;
+    return times(times(row[cell%128],row[128+col]),as_type<F>(ulong2(1ul<<(4*shift),0)));
+}
+kernel void norm_total(device const uchar *address,device const NormWeights *weights,device F *partial,device const F *gates,device const F *meta,device const F *division,
                        constant uint2 &p,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
     F sum=0;uint start=p.y*151937*11;
     for(uint i=group*512+lane;i<min(47u*4096,(group+1)*512);i+=128){
-        uint at=p.x+i;if(at<start||at-start>=p.y*410624)continue;
+        uint at=p.x+i;if(at<start||at-start>=p.y*486400)continue;
+        if(at-start>=p.y*410624){sum=field_add(sum,scale_word(attention_digit_weight(division,at-start-p.y*410624),address[i]));continue;}
         if(at-start>=p.y*398336){
             uint n=at-start-p.y*398336;device const F *m=meta+(n/(4*3072))*4128+4*(n%4);
             F val=word(1);for(uint b=0;b<4;b++)val=times(val,(address[i]&(1u<<b))?m[b]:field_sub(word(1),m[b]));
@@ -941,7 +949,7 @@ kernel void norm_total(device const uchar *address,device const NormWeights *wei
 // Per physical digit, L = constant + slope*address; B weights the Boolean check.
 kernel void margin_weights(device const uint *ids,device const int *scores,device const F *token_eq,
     device const F *vocab_eq,device const F *eta,device const F *anchors,device const F *address_row_eq,
-    device Quartic *weights,device const NormWeights *norm,device const F *gates,device const F *meta,constant uint2 &p,uint i [[thread_position_in_grid]]){
+    device Quartic *weights,device const NormWeights *norm,device const F *gates,device const F *meta,device const F *division,constant uint2 &p,uint i [[thread_position_in_grid]]){
     if(i>=47*4096)return;
     uint ordinal=p.x+i,element=ordinal/11,digit=ordinal%11,row=element/151937,v=element%151937;
     F c=0,w=0;
@@ -955,6 +963,7 @@ kernel void margin_weights(device const uint *ids,device const int *scores,devic
     F sel=0;uint first=p.y*(151937*11+398336);
     if(ordinal>=first && ordinal-first<p.y*12288)sel=selector_weight(meta,ordinal-first);
     if(row>=p.y && ordinal-p.y*151937*11<p.y*398336){Pair q=norm_digit_weight(norm,gates,p.y,ordinal-p.y*151937*11);c=q.zero;w=q.quadratic;}
+    uint tail=p.y*(151937*11+410624);if(ordinal>=tail && ordinal-tail<p.y*75776)w=attention_digit_weight(division,ordinal-tail);
     F eq=address_row_eq[i%4096];uint poly=i/4096;
     weights[i]={field_add(c,times(eq,anchors[16+poly])),w,times(eq,anchors[63+poly]),sel};
 }
@@ -1724,11 +1733,28 @@ kernel void attention_factors(device const int *weights,device const int *values
         work[head*shape.z+t]={w,sh[0].zero};
     }
 }
+inline void pair_sumcheck(device Pair *ab,uint length,device ulong *digest,device Pair *messages,
+    device F *coords,threadgroup Pair *part,threadgroup F &point,uint lane){
+    for(uint halfn=length/2,r=0;halfn;halfn/=2,r++){
+        Pair msg={};
+        for(uint t=lane;t<halfn;t+=128){
+            Pair a=ab[t],b=ab[t+halfn];msg=combine(msg,product(a.zero,a.quadratic,b.zero,b.quadratic));
+        }
+        reduce(part,msg,lane);
+        if(!lane){point=absorb(digest,messages+r,part[0]);if(coords)coords[r]=point;}
+        threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
+        for(uint t=lane;t<halfn;t+=128){
+            Pair a=ab[t],b=ab[t+halfn];ab[t]={fold(a.zero,b.zero,point),fold(a.quadratic,b.quadratic,point)};
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
+    }
+}
 kernel void attention_product(device Pair *work,device const int *context,device const F *channels,
-    device const ulong *parent,device const F *incoming,device F *records,
+    device const ulong *parent,device const F *incoming,device F *records,device F *division,
     constant uint3 &shape,uint head [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
     device Pair *ab=work+head*shape.y;device F *out=records+head*shape.z;
     threadgroup Quartic sh[128];threadgroup Pair part[128];threadgroup F beta,point;
+    division[head*135+lane]=channels[lane];
     Quartic sum={};
     for(uint t=lane;t<shape.y;t+=128){
         Pair v=ab[t];sum.a=field_add(sum.a,v.zero);sum.b=field_add(sum.b,times(v.zero,v.quadratic));
@@ -1748,18 +1774,70 @@ kernel void attention_product(device Pair *work,device const int *context,device
     threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
     for(uint t=lane;t<shape.y;t+=128)ab[t].quadratic=field_add(ab[t].quadratic,beta);
     threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
-    for(uint halfn=shape.y/2,r=0;halfn;halfn/=2,r++){
-        Pair msg={};
-        for(uint t=lane;t<halfn;t+=128){
-            Pair a=ab[t],b=ab[t+halfn];msg=combine(msg,product(a.zero,a.quadratic,b.zero,b.quadratic));
-        }
-        reduce(part,msg,lane);
-        if(!lane)point=absorb(digest,(device Pair*)(out+7+2*r),part[0]);
-        threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
-        for(uint t=lane;t<halfn;t+=128){
-            Pair a=ab[t],b=ab[t+halfn];ab[t]={fold(a.zero,b.zero,point),fold(a.quadratic,b.quadratic,point)};
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
-    }
+    uint rounds=ctz(shape.y);
+    pair_sumcheck(ab,shape.y,digest,(device Pair*)(out+7),out+7+2*rounds,part,point,lane);
     if(!lane){out[3]=ab[0].zero;out[4]=field_sub(ab[0].quadratic,beta);}
+}
+
+// Every query head has its own time point. The two query heads sharing V use the same public weight rows.
+kernel void value_basis(device const F *records,device F *basis,constant uint2 &shape,uint i [[thread_position_in_grid]]){
+    if(i>=16*shape.x)return;
+    uint t=i%shape.x,r=ctz(shape.x);device const F *coords=records+(i/shape.x)*shape.y+7+2*r;
+    F e=word(1);for(uint j=0;j<r;j++)e=times(e,(t&(shape.x>>(j+1)))?coords[j]:field_sub(word(1),coords[j]));
+    basis[i]=e;
+}
+kernel void value_factors(device const int *normalized,device const int *remainder,device const short *weight,
+    device const F *basis,device const F *channels,device Pair *work,device F *partial,
+    constant uint2 &shape,uint i [[thread_position_in_grid]]){
+    uint h=i/1024,j=i%1024,channel=(h/2)*128;F x=F(0),w=F(0),rem=F(0);
+    for(uint t=0;t<=shape.x;t++){
+        F e=basis[h*shape.y+t];x=field_add(x,signed_scale(e,normalized[t*1024+j]));
+        if(j<128)rem=field_add(rem,signed_scale(e,remainder[t*1024+channel+j]));
+    }
+    for(uint c=0;c<128;c++)w=field_add(w,signed_scale(channels[c],weight[(channel+c)*1024+j]));
+    if(j<128)partial[h*128+j]=times(channels[j],rem);
+    work[i]={x,w};
+}
+kernel void value_product(device Pair *work,device const F *partial,device F *records,constant uint2 &shape,
+    uint head [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    device F *row=records+head*shape.y,*out=row+7+3*ctz(shape.x);
+    device ulong *digest=(device ulong*)(row+5);threadgroup Pair sh[128];threadgroup F point;
+    reduce(sh,{partial[head*128+lane],F(0)},lane);
+    if(!lane){
+        out[0]=sh[0].zero;ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];
+        s[4]=0x31762d6a727076ul;
+        for(uint j=0;j<2;j++){s[5+j]=as_type<ulong2>(row[3])[j];s[7+j]=as_type<ulong2>(row[4])[j];s[9+j]=as_type<ulong2>(out[0])[j];}
+        head_hash(s,11);for(uint j=0;j<4;j++)digest[j]=s[j];
+    }
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    device Pair *ab=work+head*1024;pair_sumcheck(ab,1024,digest,(device Pair*)(out+2),nullptr,sh,point,lane);
+    if(!lane)out[1]=ab[0].zero;
+}
+
+kernel void attention_digits(device const int *weights,device const int *values,device const int *context,device const uint *positions,
+    device uchar *digits,constant uint &tokens,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint pos=positions[group/16],h=group%16;device const int *p=weights+(pos*16+h)*tokens;
+    threadgroup ulong scratch[128];ulong mass=0;
+    for(uint t=lane;t<=pos;t+=128)mass+=p[t];
+    scratch[lane]=mass;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint step=64;step;step/=2){if(lane<step)scratch[lane]+=scratch[lane+step];threadgroup_barrier(mem_flags::mem_threadgroup);}
+    mass=scratch[0];long raw=0;
+    for(uint t=0;t<=pos;t++)raw+=long(p[t])*values[(t*8+h/2)*128+lane];
+    int q=context[(pos*16+h)*128+lane],posQ=q>0,negQ=q<0;
+    long rem=as_type<long>(ulong(raw)-mass*ulong(q)),bound=long((mass-1)/2),even=1-long(mass%2);
+    ulong4 v=ulong4(q-posQ+0xfffffff*negQ,0xfffffff*posQ-negQ-q,rem+bound+even*posQ,bound-rem+even*negQ);
+    device uchar *dst=digits+(group*128+lane)*37;
+    for(uint j=0;j<34;j++){uint col=j<7?0:j<14?1:j<24?2:3;dst[j]=(v[col]>>(4*(j<14?j%7:(j-14)%10)))&15;}
+    dst[34]=posQ;dst[35]=negQ;dst[36]=1-posQ-negQ;
+}
+kernel void attention_coefficients(device const ulong *digest,device const F *records,device F *division,
+    constant uint2 &cfg,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    threadgroup F mix[5];if(lane<5){ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];
+        s[4]=38*cfg.x+group*5+lane;head_hash(s,5);mix[lane]=field_add(as_type<F>(ulong2(s[0],s[1])),F(0));}
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if(lane)return;
+    F q=mix[0],span=mix[1],rem=mix[2],gap=mix[3],flag=mix[4];
+    bool even=!(records[group*cfg.y].x&1);F tag=field_sub(flag,scale_word(span,0xffffffe));
+    device F *w=division+group*135+128;w[0]=field_add(q,span);w[1]=span;w[2]=field_add(rem,gap);w[3]=gap;
+    w[4]=field_sub(field_add(tag,q),even?w[2]:F(0));w[5]=field_sub(field_sub(tag,scale_word(q,0xfffffff)),even?gap:F(0));w[6]=flag;
 }

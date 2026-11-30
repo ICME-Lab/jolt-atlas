@@ -175,11 +175,11 @@ fn checkpoint_trace() {
         .unwrap();
     assert_eq!(cert.selected, [198]);
     assert_eq!(cert.scores, [250973]);
-    assert_eq!(groups.len(), 11);
+    assert_eq!(groups.len(), 12);
     // Quantize the verifier's public table independently of Metal.
     let location = Command::new("python3").args(["-c",r#"import json,sys
 with open(sys.argv[1],'rb') as f:
- n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight','model.layers.27.mlp.up_proj.weight','model.layers.27.mlp.gate_proj.weight','model.layers.27.self_attn.o_proj.weight']))"#]).arg(&path).output().unwrap();
+ n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight','model.layers.27.mlp.up_proj.weight','model.layers.27.mlp.gate_proj.weight','model.layers.27.self_attn.o_proj.weight','model.layers.27.self_attn.v_proj.weight']))"#]).arg(&path).output().unwrap();
     assert!(location.status.success());
     use std::io::{Read, Seek};
     let mut checkpoint = std::fs::File::open(&path).unwrap();
@@ -207,6 +207,7 @@ with open(sys.argv[1],'rb') as f:
     let up = read_weights(3072 * 1024);
     let gate = read_weights(3072 * 1024);
     let attention = read_weights(1024 * 2048);
+    let value = read_weights(1024 * 1024);
     let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
 with open(sys.argv[1],'rb') as f:
  n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n)); f.seek(8+n+h['model.norm.weight']['data_offsets'][0]); v=struct.unpack('<1024H',f.read(2048))
@@ -231,6 +232,7 @@ with open(sys.argv[1],'rb') as f:
                     &up,
                     &gate,
                     &attention,
+                    &value,
                     [31; 32],
                     [19; 32],
                     tokens,
@@ -351,6 +353,7 @@ with open(sys.argv[1],'rb') as f:
             &up,
             &gate,
             &attention,
+            &value,
             [31; 32],
             [19; 32],
             &ids[..8],
@@ -373,6 +376,9 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].weighted_values[2].rounds[1][0] ^= 1;
     reject(proof);
     proof.down[0].weighted_values[2].rounds[1][0] ^= 1;
+    proof.down[0].weighted_values[1].value_remainder ^= 1;
+    reject(proof);
+    proof.down[0].weighted_values[1].value_remainder ^= 1;
     proof.down[0].weighted_values[0].remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].remainder ^= 1;
@@ -437,10 +443,10 @@ with open(sys.argv[1],'rb') as f:
     let digest = h.wait_with_output().unwrap();
     assert!(digest.status.success());
     // NumPy Q14 reference: project every token in the vocabulary, compute the
-    // integer margins, MLP and attention rounding witnesses and SiLU interval digits, then evaluate all 517 one-hot polynomials.
+    // integer margins, MLP and attention rounding witnesses plus SiLU intervals and variable-divisor attention rounding, then evaluate all 564 one-hot polynomials.
     assert!(String::from_utf8(digest.stdout)
         .unwrap()
-        .contains("16384e219d913fcdfa658d6742235a85030233a47009444c14188dba0e16a46f"));
+        .contains("dcf92f50b50615d607c6812df0be275ae2e71882fbeb2599c437ba98eb2de91f"));
     if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
         let text = std::fs::read_to_string(path).unwrap();
         let tokens = text
@@ -452,9 +458,9 @@ with open(sys.argv[1],'rb') as f:
         let (trace, groups) = model
             .trace_and_commit(&tokens, &[1023], &key, [31; 32])
             .unwrap();
-        assert_eq!(groups.len(), 11);
+        assert_eq!(groups.len(), 12);
         eprintln!(
-            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down and attention output projections and causal weighted sums wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down and attention output projections and causal weighted sums through V projection wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected
@@ -497,6 +503,7 @@ with open(sys.argv[1],'rb') as f:
             &up,
             &gate,
             &attention,
+            &value,
             [31; 32],
             [19; 32],
             &tokens,

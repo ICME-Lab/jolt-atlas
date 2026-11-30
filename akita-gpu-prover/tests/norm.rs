@@ -175,3 +175,43 @@ fn silu_interval_digits_cover_signed_ties_and_both_tails() {
         }
     }
 }
+
+#[test]
+fn attention_division_encodes_both_signs_and_odd_masses() {
+    let gpu = Metal::new().unwrap();
+    let mut scores = vec![0i32; 2*16*2];
+    let mut v=vec![0i32;2*1024];
+    let mut context=vec![0i32;2*2048];
+    for h in 0..16 {
+        let mass=2+(h%2) as i32;
+        scores[(16+h)*2]=1;
+        scores[(16+h)*2+1]=mass-1;
+        for c in 0..128 {
+            let raw=(c as i32%17)-8;
+            v[(h/2)*128+c]=raw;
+            context[(16+h)*128+c]=raw.signum()*((raw.abs()+mass/2)/mass);
+        }
+    }
+    let weights=gpu.upload(&scores).unwrap();
+    let values=gpu.upload(&v).unwrap();
+    let quotients=gpu.upload(&context).unwrap();
+    let positions=gpu.upload(&[1u32]).unwrap();
+    let digits=gpu.buffer(2048*37,false).unwrap();
+    gpu.submit(|e|unsafe{
+        gpu.dispatch(e,110,&[(&weights,0),(&values,0),(&quotients,0),(&positions,0),(&digits,0)],2u32,16);
+        Ok(())
+    }).unwrap();
+    let data=unsafe{std::slice::from_raw_parts(Metal::contents::<u8>(&digits),2048*37)};
+    for (i,row) in data.chunks_exact(37).enumerate() {
+        let decode=|a:usize,b:usize|row[a..b].iter().rev().fold(0i64,|x,&d|16*x+i64::from(d));
+        let (p,n,z)=(row[34] as i64,row[35] as i64,row[36] as i64);
+        let m=2+(i/128%2) as i64;
+        let raw=(i%128%17) as i64-8;
+        let q=i64::from(context[2048+i]);
+        assert_eq!(p+n+z,1);
+        assert_eq!(decode(0,7)+p-0xfffffff*n,q);
+        assert_eq!(decode(0,7)+decode(7,14),0xffffffe*(p+n));
+        assert_eq!(decode(14,24)-(m-1)/2-(1-m%2)*p,raw-m*q);
+        assert_eq!(decode(14,24)+decode(24,34),2*((m-1)/2)+(1-m%2)*(p+n));
+    }
+}

@@ -417,7 +417,7 @@ kernel void greedy_tokens(device const uint *candidates [[buffer(2)]],
 }
 
 struct Ring {
-  uint degree, rows, columns, batches, partitions, one_hot;
+  uint degree, rows, columns, batches, partitions, source_kind, cyclic;
 };
 inline uint product_mod(uint a, uint b, uint modulus) { return uint(ulong(a) * b % modulus); }
 inline void fft(threadgroup uint *data, device const uint *roots, uint degree, uint p, uint lane) {
@@ -450,7 +450,8 @@ kernel void transform_key(device const F *source [[buffer(0)]],
   threadgroup uint data[512];
   for (uint i = lane; i < n; i += n / 2) {
     uint x = bit_reverse(i, n);
-    data[i] = product_mod(scalar_mod(source[(group % rings) * n + x], t[0]), t[8 + x], t[0]);
+    uint value = scalar_mod(source[(group % rings) * n + x], t[0]);
+    data[i] = r.cyclic ? value : product_mod(value, t[8 + x], t[0]);
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
   fft(data, t + 8 + n, n, t[0], lane);
@@ -478,10 +479,20 @@ kernel void ring_products(device const uint *source [[buffer(0)]],
     uint source_base = (b * r.columns + column) * n;
     for (uint i = lane; i < n; i += n / 2) {
       uint j = bit_reverse(i, n), index = source_base + j;
-      int d = r.one_hot ? int(read_byte(source, index / 16) == index % 16)
-                        : int(char(read_byte(source, index)));
+      int d = 0;
+      if (r.source_kind >= 2) {
+        uint depth = r.source_kind;
+        for (uint chunk = 0; chunk < 8; ++chunk)
+          for (uint k = 0; k < depth; ++k) {
+            uint offset = ((chunk * r.columns + column) * depth + k) * n + j;
+            d += int(char(read_byte(source, offset))) * int(1u << (3 * k));
+          }
+      } else {
+        d = r.source_kind ? int(read_byte(source, index / 16) == index % 16)
+                          : int(char(read_byte(source, index)));
+      }
       uint value = d < 0 ? t[0] - uint(-d) : uint(d);
-      data[i] = product_mod(value, t[8 + j], t[0]);
+      data[i] = r.cyclic ? value : product_mod(value, t[8 + j], t[0]);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     fft(data, t + 8 + n, n, t[0], lane);
@@ -543,9 +554,12 @@ kernel void ring_image(device const uint *partial [[buffer(0)]],
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     fft(data, t + 8 + 2 * n, n, t[0], lane);
-    a[prime] = product_mod(product_mod(data[lane], t[1], t[0]), t[8 + 3 * n + lane], t[0]);
-    b[prime] =
-        product_mod(product_mod(data[lane + n / 2], t[1], t[0]), t[8 + 3 * n + lane + n / 2], t[0]);
+    a[prime] = product_mod(data[lane], t[1], t[0]);
+    b[prime] = product_mod(data[lane + n / 2], t[1], t[0]);
+    if (!r.cyclic) {
+      a[prime] = product_mod(a[prime], t[8 + 3 * n + lane], t[0]);
+      b[prime] = product_mod(b[prime], t[8 + 3 * n + lane + n / 2], t[0]);
+    }
     threadgroup_barrier(mem_flags::mem_threadgroup);
   }
   output[group * n + lane] = decode_crt(a, table, stride);
@@ -899,4 +913,46 @@ kernel void unrank_sparse(device const uint *message [[buffer(0)]],
     coins[block * p.terms + k - 1] = ((signs >> (k - 1)) & 1u) ? -int(lo + 1) : int(lo + 1);
     limit = lo;
   }
+}
+
+
+// The two reductions are low + high and low - high, respectively.
+inline F high_half(F cyclic, F negative) {
+  return mul(sub(cyclic, negative), F(0x80002c05, 0xffffffff, 0xffffffff, 0x7fffffff));
+}
+
+kernel void relation_quotient(device F *cyclic [[buffer(0)]],
+                              device const F *negative [[buffer(1)]],
+                              constant uint &count [[buffer(4)]],
+                              uint i [[thread_position_in_grid]]) {
+  if (i < count)
+    cyclic[i] = high_half(cyclic[i], negative[i]);
+}
+
+
+struct InnerQuotient {
+  uint degree, ranks, blocks, terms;
+};
+kernel void inner_quotient(device F *cyclic [[buffer(0)]],
+                           device const F *negative [[buffer(1)]],
+                           device const F *inner [[buffer(2)]],
+                           device const int *coins [[buffer(3)]],
+                           constant InnerQuotient &p [[buffer(4)]],
+                           uint i [[thread_position_in_grid]]) {
+  if (i >= p.ranks * p.degree)
+    return;
+  uint rank = i / p.degree, index = i % p.degree;
+  F high = F(0);
+  // Take the high coefficients of sum(c_b * T_b) before subtracting
+  // the high coefficients of the product of A with the recomposed Z.
+  for (uint b = 0; b < p.blocks; ++b)
+    for (uint t = 0; t < p.terms; ++t) {
+      int coin = coins[b * p.terms + t];
+      uint shift = abs(coin) - 1;
+      if (shift > index) {
+        F v = inner[(b * p.ranks + rank) * p.degree + p.degree + index - shift];
+        high = coin > 0 ? add(high, v) : sub(high, v);
+      }
+    }
+  cyclic[i] = sub(high, high_half(cyclic[i], negative[i]));
 }

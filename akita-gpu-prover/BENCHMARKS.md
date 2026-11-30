@@ -773,3 +773,15 @@ sample uses a fixture descriptor and commitment digest and excludes the
 other relation quotients, successor commitments, and recursive verification.
 The earlier 1.70 ms fold sample started with externally supplied sparse
 challenges.
+
+## Root relation quotients
+
+The 47-column fixture, with the actual canonical commitment digest, took
+70.90 ms for the commitment and 8.48 ms to prepare H. The fold took
+29.97 ms, now including the inner, outer, opening, and compression
+quotients in addition to the previous transcript, response, and packing
+quotient. Each value is a median of five runs after a warmup. Setup took
+247.34 ms in one sample, including both cyclic and negacyclic transforms.
+The instance descriptor is still a fixture. Successor witness assembly,
+successor commitment, recursive verification, and model proof generation
+are outside this measurement.

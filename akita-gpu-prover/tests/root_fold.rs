@@ -103,10 +103,17 @@ fn sparse_root_response_and_packing_quotient_match_integer_reference() {
 fn native_akita_verifier_replays_gpu_root_fold_challenges() {
     use akita_challenges::{FoldChallengeDrawDomain, FoldChallengeFamily, SparseChallengeConfig};
     use akita_config::proof_optimized::fp128::Field;
+    use akita_params::{
+        BlockGeometry, CommitmentSliceCount, GadgetDigits, GroupCommitPhaseParams,
+        InnerCommitMatrixParams, OuterCommitMatrixParams, PolynomialGroupLayout, RoleParams,
+        SisMatrixRole, SisModulusProfileId, SisTableDigest, SisTableKey,
+        DEFAULT_SIS_SECURITY_POLICY,
+    };
     use akita_transcript::{
         bind_instance, new_verifier_channel, public_bytes, public_fields, receive_field_group,
         receive_nonce, ProofChannel, ProtocolSiteId, VerifierTranscript,
     };
+    use akita_types::proof::{Commitment, CommittedGroup, RingVec};
     let metal = Metal::new().unwrap();
     let to_field = |x| unsafe { Field::from_canonical_u128(x) };
     for (variables, polynomials, degree, blocks, terms, work) in
@@ -119,18 +126,116 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             .map(|i| if i % 29 == 0 { (i % 16) as u8 } else { 16 })
             .collect();
         let committed = key.commit_resident(&input).unwrap();
+        let (columns, slices, outer_width, bound) = if degree == 512 {
+            (2, 4, 688, 38_836)
+        } else {
+            (256, 2, 6063, 507_780)
+        };
+        let sis = |role, ring_dimension, coeff_linf_bound| SisTableKey {
+            policy: DEFAULT_SIS_SECURITY_POLICY,
+            table_digest: SisTableDigest::CURRENT,
+            modulus_profile: SisModulusProfileId::Q128OffsetA7F7,
+            role,
+            ring_dimension,
+            coeff_linf_bound,
+        };
+        let profile = GroupCommitPhaseParams {
+            version: GroupCommitPhaseParams::VERSION,
+            group: PolynomialGroupLayout::new(variables, polynomials),
+            blocks: BlockGeometry::new(columns * blocks, columns, blocks),
+            outer_slice_count: CommitmentSliceCount::try_new(slices).unwrap(),
+            inner: RoleParams::new(
+                GadgetDigits::new(3, 1),
+                InnerCommitMatrixParams::try_new_with_min_rank(
+                    sis(SisMatrixRole::Inner, degree as u32, bound),
+                    columns,
+                )
+                .unwrap(),
+            ),
+            outer: RoleParams::new(
+                GadgetDigits::new(3, 43),
+                OuterCommitMatrixParams::try_new_with_min_rank(
+                    sis(SisMatrixRole::Outer, 128, 7),
+                    outer_width,
+                )
+                .unwrap(),
+            ),
+        };
+        let native = CommittedGroup::new(
+            profile,
+            Commitment::new(RingVec::from_coeffs(
+                committed
+                    .payload
+                    .as_chunks::<16>()
+                    .0
+                    .iter()
+                    .map(|&x| to_field(u128::from_le_bytes(x)))
+                    .collect(),
+            )),
+        )
+        .unwrap();
+        assert_eq!(&committed.digest(), native.digest().as_bytes());
         let point: Vec<_> = (0..variables).map(|i| i as u128 + 7).collect();
         let open = committed.prepare_opening(&point).unwrap();
         let statement = RootStatement {
             session: b"metal-fold-replay",
             descriptor: b"test descriptor",
-            commitment_digest: [19; 32],
         };
         let folded = open.fold_native(statement).unwrap();
+        // Independently evaluate coefficients in the high half of the
+        // unreduced products, including the identically zero last coefficient.
+        let reference = akita_types::derive_public_matrix_prefix::<Field>(
+            outer_width.max(polynomials * blocks * (degree / 128) * 43) * 128,
+            &akita_types::AkitaSetupSeed::shake256_paged_v1([57; 32]),
+        );
+        let key_words = reference.as_field_slice();
+        let mut quotients = folded.relation_quotients.iter();
+        for (chain, widths) in [
+            (&committed.products, [128, 32, 16]),
+            (&open.products, [128, 32, 16]),
+        ] {
+            for (product, n) in chain.iter().zip(widths) {
+                let q = quotients.next().unwrap().read();
+                let batches = product.image.words / (4 * n);
+                let source = product.source.read();
+                let columns = 4 * source.len() / (batches * n);
+                for batch in 0..batches {
+                    for index in [0, n / 2, n - 2, n - 1] {
+                        let mut expected = to_field(0);
+                        for column in 0..columns {
+                            for j in index + 1..n {
+                                let offset = (batch * columns + column) * n + j;
+                                let d = ((source[offset / 4] >> ((offset % 4) * 8)) as u8) as i8;
+                                let value = key_words[column * n + n + index - j];
+                                expected += match d {
+                                    0 => to_field(0),
+                                    1 => value,
+                                    -1 => to_field(0) - value,
+                                    x => {
+                                        value
+                                            * to_field(if x < 0 {
+                                                MODULUS - u128::from(x.unsigned_abs())
+                                            } else {
+                                                x as u128
+                                            })
+                                    }
+                                };
+                            }
+                        }
+                        let offset = 4 * (batch * n + index);
+                        assert_eq!(
+                            scalar_from_words(&q[offset..offset + 4]),
+                            expected.to_canonical_u128()
+                        );
+                    }
+                }
+            }
+        }
+        assert!(quotients.next().is_none());
         let site = ProtocolSiteId::default();
         let mut verifier = new_verifier_channel(b"metal-fold-replay", &folded.prefix);
         bind_instance(&mut verifier, b"test descriptor").unwrap();
-        public_bytes(&mut verifier, site, &[19; 32]).unwrap();
+        public_bytes(&mut verifier, site, native.digest().as_bytes()).unwrap();
         public_fields(
             &mut verifier,
             site,
@@ -210,6 +315,54 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 .map(|x| x.to_canonical_u128())
                 .collect::<Vec<_>>()
         );
+        let rank_count = committed.inner.words / (4 * polynomials * blocks * degree);
+        let depth = if degree == 512 { 2 } else { 3 };
+        let response = folded.witness.response.read();
+        let coefficient = |column, j| -> i32 {
+            (0..8)
+                .flat_map(|c| (0..depth).map(move |k| (c, k)))
+                .map(|(chunk, k)| {
+                    let byte = ((chunk * columns + column) * depth + k) * degree + j;
+                    let digit = ((response[byte / 4] >> (8 * (byte % 4))) as u8) as i8;
+                    i32::from(digit) << (3 * k)
+                })
+                .sum()
+        };
+        let images = committed.inner.read();
+        let q = folded.inner_quotient.read();
+        for row in 0..rank_count {
+            for index in [0, degree / 2, degree - 2, degree - 1] {
+                let mut expected = to_field(0);
+                for (block, round) in coins.chunks_exact(terms).enumerate() {
+                    for &coin in round {
+                        let shift = usize::from(coin.unsigned_abs()) - 1;
+                        if shift > index {
+                            let k = (block * rank_count + row) * degree + degree + index - shift;
+                            let t = to_field(scalar_from_words(&images[4 * k..4 * k + 4]));
+                            expected = if coin > 0 { expected + t } else { expected - t };
+                        }
+                    }
+                }
+                for column in 0..columns {
+                    for j in index + 1..degree {
+                        let d = coefficient(column, j);
+                        let scaled = key_words
+                            [(row * columns + column) * degree + degree + index - j]
+                            * to_field(u128::from(d.unsigned_abs()));
+                        expected = if d < 0 {
+                            expected + scaled
+                        } else {
+                            expected - scaled
+                        };
+                    }
+                }
+                let k = 4 * (row * degree + index);
+                assert_eq!(
+                    scalar_from_words(&q[k..k + 4]),
+                    expected.to_canonical_u128()
+                );
+            }
+        }
         let reference = open.fold(&coins).unwrap();
         assert_eq!(folded.witness.response.read(), reference.response.read());
         assert_eq!(folded.witness.quotient.read(), reference.quotient.read());

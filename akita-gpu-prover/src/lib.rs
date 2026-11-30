@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 18],
+    kernels: [Object; 20],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(18);
+            let mut kernels = Vec::with_capacity(20);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -255,6 +255,8 @@ impl Metal {
                 "packing_quotient",
                 "native_fold_draw",
                 "unrank_sparse",
+                "relation_quotient",
+                "inner_quotient",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -478,10 +480,10 @@ fn keccak(lanes: &mut [u64; 25]) {
 
 // SHAKE256 with a single squeeze block covers both transcript message types.
 fn shake<const N: usize>(message: &[u8]) -> [u8; N] {
-    let lanes = shake_state(message);
+    let lanes = sponge(message, 0x1f);
     std::array::from_fn(|i| (lanes[i / 8] >> (8 * (i % 8))) as u8)
 }
-fn shake_state(message: &[u8]) -> [u64; 25] {
+fn sponge(message: &[u8], domain: u8) -> [u64; 25] {
     const RATE: usize = 136;
     let (blocks, remainder) = message.as_chunks::<RATE>();
     let mut lanes = [0u64; 25];
@@ -496,7 +498,7 @@ fn shake_state(message: &[u8]) -> [u64; 25] {
     }
     let mut last = [0u8; RATE];
     last[..remainder.len()].copy_from_slice(remainder);
-    last[remainder.len()] = 0x1f;
+    last[remainder.len()] = domain;
     last[RATE - 1] |= 0x80;
     absorb(&last);
     lanes
@@ -671,6 +673,7 @@ const PRIMES: [(u32, u32); 6] = [
     (1073655809, 114328893),
 ];
 
+#[derive(Clone, Copy)]
 struct Matrix {
     rows: usize,
     columns: usize,
@@ -715,12 +718,59 @@ impl RootProfile {
             },
         })
     }
+
+    fn encode_commitment(&self, payload: &[u8; 256]) -> Vec<u8> {
+        const TABLE: [u8; 32] = [
+            131, 91, 64, 79, 1, 209, 225, 36, 172, 155, 108, 249, 193, 239, 196, 179, 254, 204,
+            110, 242, 98, 34, 206, 190, 203, 186, 145, 120, 241, 167, 127, 204,
+        ];
+        let mut bytes = vec![4];
+        for n in [
+            self.values.ilog2() as usize,
+            self.polynomials,
+            self.inner.columns * self.blocks,
+            self.inner.columns,
+            self.blocks,
+            self.slices,
+        ] {
+            bytes.extend((n as u64).to_le_bytes());
+        }
+        bytes.extend(3u32.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        let inner_bound = if self.inner.degree == 512 {
+            38_836
+        } else {
+            507_780
+        };
+        for (role, matrix, bound) in [(1, self.inner, inner_bound), (2, self.outer, 7u128)] {
+            bytes.extend([3, 2, role]);
+            bytes.extend(TABLE);
+            bytes.extend((matrix.degree as u32).to_le_bytes());
+            bytes.extend((matrix.rows as u64).to_le_bytes());
+            bytes.extend((matrix.columns as u64).to_le_bytes());
+            bytes.extend(bound.to_le_bytes());
+            if role == 1 {
+                bytes.extend(3u32.to_le_bytes());
+                bytes.extend(43u64.to_le_bytes());
+            }
+        }
+        bytes.extend(payload);
+        bytes
+    }
 }
 struct RingKey {
     matrix: Matrix,
     tables: Buffer,
     spectrum: Buffer,
+    cyclic: Buffer,
 }
+
+struct RingProduct {
+    source: Buffer,
+    image: Buffer,
+    key: usize,
+}
+
 pub struct AkitaRoot<'a> {
     metal: &'a Metal,
     profile: RootProfile,
@@ -751,7 +801,7 @@ fn public_setup(seed: [u8; 32], fields: usize) -> Vec<u32> {
             message.extend_from_slice(&(value.len() as u64).to_le_bytes());
             message.extend_from_slice(value);
         }
-        let mut sponge = shake_state(&message);
+        let mut sponge = sponge(&message, 0x1f);
         let mut word = 0;
         let mut next = || {
             if word == 17 {
@@ -925,10 +975,19 @@ impl Metal {
                 6 * rings,
                 matrix.degree / 2,
             );
+            let cyclic = Buffer::new(&self.device, 6 * matrix.len())?;
+            batch.dispatch(
+                7,
+                &[&setup, &tables, &cyclic],
+                [matrix.degree as u32, rings as u32, 0, 0, 0, 0, 1, 0],
+                6 * rings,
+                matrix.degree / 2,
+            );
             keys.push(RingKey {
                 matrix,
                 tables,
                 spectrum,
+                cyclic,
             });
         }
         let degree = profile.inner.degree;
@@ -952,7 +1011,8 @@ impl AkitaRoot<'_> {
         source: &Buffer,
         key: &RingKey,
         count: usize,
-        one_hot: bool,
+        source_kind: u32,
+        cyclic: bool,
     ) -> Result<Buffer> {
         let Matrix {
             rows,
@@ -968,13 +1028,14 @@ impl AkitaRoot<'_> {
             columns as u32,
             count as u32,
             tiles as u32,
-            one_hot as u32,
-            0,
+            source_kind,
+            cyclic as u32,
             0,
         ];
+        let spectrum = if cyclic { &key.cyclic } else { &key.spectrum };
         batch.dispatch(
             8,
-            &[source, &key.tables, &key.spectrum, &products],
+            &[source, &key.tables, spectrum, &products],
             params,
             6 * count * tiles,
             degree / 2,
@@ -989,20 +1050,63 @@ impl AkitaRoot<'_> {
         Ok(result)
     }
 
-    fn compress(&self, batch: &Batch<'_>, mut current: Buffer, first_key: usize) -> Result<Buffer> {
-        for key in [&self.keys[first_key], &self.keys[3]] {
-            let fields = current.words / 4;
-            let digits = Buffer::new(&self.metal.device, fields * 32)?;
-            batch.dispatch(
-                11,
-                &[&current, &digits],
-                [fields as u32, 0, 0, 0, 0, 0, 0, 0],
-                (fields * 32).div_ceil(LANES),
-                LANES,
-            );
-            current = self.image(batch, &digits, key, 1, false)?;
-        }
-        Ok(current)
+    fn record_product(
+        &self,
+        batch: &Batch<'_>,
+        source: Buffer,
+        index: usize,
+        count: usize,
+    ) -> Result<RingProduct> {
+        let image = self.image(batch, &source, &self.keys[index], count, 0, false)?;
+        Ok(RingProduct {
+            source,
+            image,
+            key: index,
+        })
+    }
+
+    fn compression_step(
+        &self,
+        batch: &Batch<'_>,
+        current: &Buffer,
+        index: usize,
+    ) -> Result<RingProduct> {
+        let fields = current.words / 4;
+        let digits = Buffer::new(&self.metal.device, fields * 32)?;
+        batch.dispatch(
+            11,
+            &[current, &digits],
+            [fields as u32, 0, 0, 0, 0, 0, 0, 0],
+            (fields * 32).div_ceil(LANES),
+            LANES,
+        );
+        self.record_product(batch, digits, index, 1)
+    }
+
+    fn compress(
+        &self,
+        batch: &Batch<'_>,
+        initial: RingProduct,
+        first_key: usize,
+    ) -> Result<[RingProduct; 3]> {
+        let first = self.compression_step(batch, &initial.image, first_key)?;
+        let last = self.compression_step(batch, &first.image, 3)?;
+        Ok([initial, first, last])
+    }
+
+    fn record_quotient(&self, batch: &Batch<'_>, product: &RingProduct) -> Result<Buffer> {
+        let key = &self.keys[product.key];
+        let fields = product.image.words / 4;
+        let count = fields / (key.matrix.rows * key.matrix.degree);
+        let cyclic = self.image(batch, &product.source, key, count, 0, true)?;
+        batch.dispatch(
+            18,
+            &[&cyclic, &product.image],
+            [fields as u32, 0, 0, 0, 0, 0, 0, 0],
+            fields.div_ceil(LANES),
+            LANES,
+        );
+        Ok(cyclic)
     }
 
     /// Canonical 256-byte root payload. Address 16 denotes a zero K16 row.
@@ -1030,7 +1134,8 @@ impl AkitaRoot<'_> {
             &packed,
             &self.keys[0],
             p.blocks * p.polynomials,
-            true,
+            1,
+            false,
         )?;
         let outer_words = p.slices * p.outer.len() / 4;
         let outer = Buffer::new(&self.metal.device, outer_words)?;
@@ -1050,14 +1155,16 @@ impl AkitaRoot<'_> {
             (outer_words / 43).div_ceil(LANES),
             LANES,
         );
-        let outer_image = self.image(&batch, &outer, &self.keys[1], p.slices, false)?;
-        let current = self.compress(&batch, outer_image, 2)?;
+        let outer = self.record_product(&batch, outer, 1, p.slices)?;
+        let products = self.compress(&batch, outer, 2)?;
         batch.finish()?;
+        let payload = payload(&products[2].image);
         Ok(CommittedRoot {
             root: self,
             packed,
             inner,
-            payload: payload(&current),
+            payload,
+            products,
         })
     }
 }
@@ -1074,19 +1181,36 @@ pub struct CommittedRoot<'key, 'metal> {
     root: &'key AkitaRoot<'metal>,
     packed: Buffer,
     inner: Buffer,
-    pub payload: [u8; 256],
+    payload: [u8; 256],
+    products: [RingProduct; 3],
 }
 
 pub struct OpeningPreparation<'a, 'key, 'metal> {
     source: &'a CommittedRoot<'key, 'metal>,
     point: Vec<u128>,
     partial: Buffer,
-    digits: Buffer,
+    products: [RingProduct; 3],
     pub values: Vec<u128>,
     pub payload: [u8; 256],
 }
 
 impl<'key, 'metal> CommittedRoot<'key, 'metal> {
+    pub fn payload(&self) -> [u8; 256] {
+        self.payload
+    }
+
+    pub fn canonical_bytes(&self) -> Vec<u8> {
+        self.root.profile.encode_commitment(&self.payload)
+    }
+
+    pub fn digest(&self) -> [u8; 32] {
+        let mut message = b"akita-pcs/commitment-digest/v8".to_vec();
+        message.resize(32, 0);
+        message.extend(self.canonical_bytes());
+        let lanes = sponge(&message, 0x06);
+        std::array::from_fn(|i| (lanes[i / 8] >> (8 * (i % 8))) as u8)
+    }
+
     /// Produce the packed root opening partial for the two supported q128 profiles.
     /// Both profiles retain the entire coefficient axis in their challenge subring.
     /// The returned H payload precedes the sparse-fold challenge. It is not an opening proof.
@@ -1149,16 +1273,15 @@ impl<'key, 'metal> CommittedRoot<'key, 'metal> {
             (coefficients / 4).div_ceil(LANES),
             LANES,
         );
-        let commitment = self
-            .root
-            .image(&batch, &digits, &self.root.keys[4], 1, false)?;
-        let h = self.root.compress(&batch, commitment, 5)?;
+        let commitment = self.root.record_product(&batch, digits, 4, 1)?;
+        let products = self.root.compress(&batch, commitment, 5)?;
         batch.finish()?;
+        let payload = payload(&products[2].image);
         Ok(OpeningPreparation {
             source: self,
             point: point.to_vec(),
             partial,
-            digits,
+            products,
             values: values
                 .read()
                 .as_chunks::<4>()
@@ -1166,7 +1289,7 @@ impl<'key, 'metal> CommittedRoot<'key, 'metal> {
                 .iter()
                 .map(|x| scalar_from_words(x))
                 .collect(),
-            payload: payload(&h),
+            payload,
         })
     }
 }
@@ -1184,7 +1307,12 @@ impl RootFold {
 
 impl OpeningPreparation<'_, '_, '_> {
     pub fn resident_bytes(&self) -> usize {
-        4 * (self.partial.words + self.digits.words)
+        4 * (self.partial.words
+            + self
+                .products
+                .iter()
+                .map(|product| product.source.words + product.image.words)
+                .sum::<usize>())
     }
 
     /// Apply the signed support of each sparse challenge after binding H.
@@ -1275,9 +1403,8 @@ fn check_fold_capacity(overflow: &Buffer) -> Result<()> {
 
 pub struct RootStatement<'a> {
     pub session: &'a [u8],
-    /// Canonical descriptor and commitment digest derived by the caller.
+    /// Canonical instance descriptor for the configured schedule and setup.
     pub descriptor: &'a [u8],
-    pub commitment_digest: [u8; 32],
 }
 
 pub struct NativeRootFold {
@@ -1287,11 +1414,21 @@ pub struct NativeRootFold {
     pub prefix: Vec<u8>,
     weights: Buffer,
     duplex: Buffer,
+    relation_quotients: Vec<Buffer>,
+    inner_quotient: Buffer,
 }
 
 impl NativeRootFold {
     pub fn resident_bytes(&self) -> usize {
-        self.witness.resident_bytes() + 4 * (self.weights.words + self.duplex.words)
+        self.witness.resident_bytes()
+            + 4 * (self.weights.words
+                + self.duplex.words
+                + self.inner_quotient.words
+                + self
+                    .relation_quotients
+                    .iter()
+                    .map(|q| q.words)
+                    .sum::<usize>())
     }
 }
 
@@ -1322,8 +1459,8 @@ fn binomials(degree: usize, terms: usize) -> Vec<u32> {
 }
 
 impl OpeningPreparation<'_, '_, '_> {
-    /// The supplied descriptor and commitment digest must describe the root
-    /// that produced this preparation. Each attempt derives its challenges and
+    /// The supplied descriptor must describe the root that produced this
+    /// preparation. Each attempt derives its challenges and
     /// folds the witness in one GPU submission. Digit overflow advances the
     /// response nonce within the native 12-bit range.
     pub fn fold_native(&self, statement: RootStatement<'_>) -> Result<NativeRootFold> {
@@ -1352,7 +1489,7 @@ impl OpeningPreparation<'_, '_, '_> {
         version[..tag.len()].copy_from_slice(tag);
         public.extend(version);
         framed(statement.descriptor, &mut public);
-        public.extend(statement.commitment_digest);
+        public.extend(self.source.digest());
         for &v in self.point.iter().chain(&self.values) {
             public.extend(v.to_le_bytes());
         }
@@ -1370,8 +1507,14 @@ impl OpeningPreparation<'_, '_, '_> {
         let weights = Buffer::new(device, 4 * p.polynomials)?;
         let control = Buffer::new(device, 4)?;
         let coins = Buffer::new(device, count * terms)?;
+        let mut relation_quotients = Vec::with_capacity(6);
         for nonce in 0..4096 {
             let batch = Batch::new(root.metal)?;
+            if nonce == 0 {
+                for product in self.source.products.iter().chain(&self.products) {
+                    relation_quotients.push(root.record_quotient(&batch, product)?);
+                }
+            }
             batch.dispatch(
                 16,
                 &[&input, &message, &weights, &control],
@@ -1405,6 +1548,26 @@ impl OpeningPreparation<'_, '_, '_> {
                 LANES,
             );
             let (witness, overflow) = self.record_fold(&batch, &coins, terms, depth)?;
+            let a = &root.keys[0];
+            let cyclic = root.image(&batch, &witness.response, a, 1, depth as u32, true)?;
+            let negacyclic = root.image(&batch, &witness.response, a, 1, depth as u32, false)?;
+            let fields = p.inner.rows * degree;
+            batch.dispatch(
+                19,
+                &[&cyclic, &negacyclic, &self.source.inner, &coins],
+                [
+                    degree as u32,
+                    p.inner.rows as u32,
+                    count as u32,
+                    terms as u32,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+                fields.div_ceil(LANES),
+                LANES,
+            );
             batch.finish()?;
             let status = control.read();
             if status[0] == 1 {
@@ -1424,6 +1587,8 @@ impl OpeningPreparation<'_, '_, '_> {
                 prefix,
                 weights,
                 duplex: message,
+                relation_quotients,
+                inner_quotient: cyclic,
             });
         }
         Err(error("Akita root fold response search exhausted"))

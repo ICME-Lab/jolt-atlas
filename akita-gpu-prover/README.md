@@ -22,14 +22,16 @@ seed and shape, consumes packed addresses, and produces the 256-byte payload
 in one GPU submission. Tests independently derive the setup using Akita and
 recompute both root profiles with direct ring multiplication. The root opening
 path prepares the partials and H payload. It binds the supplied descriptor
-and commitment digest, derives the native batch and sparse challenges, and
-computes the eight chunk-local balanced responses and packing quotient on
-Metal. Each attempt derives the challenges and folds the witness in one
-submission. Digit overflow advances the response nonce within the 12-bit
-range. Tests replay the emitted prefix with Akita's verifier transcript and
-compare the fold output against the independently decoded sparse challenges.
-Construction of the canonical descriptor and commitment digest, the remaining
-relation quotients, and the recursive proof still need implementation.
+and the digest of the canonical root commitment. It derives the native batch
+and sparse challenges and computes the eight chunk-local responses and the
+packing quotient on Metal. It also computes the root quotients for the
+inner, outer, opening, and compression relations. Each attempt derives
+challenges and folds the witness in one submission. Digit overflow advances
+the response nonce within the 12-bit range. Tests compare the commitment
+digests and transcript replay with Akita and check the quotient coefficients
+against independent products. The recursive witness layout and commitment,
+remaining proof and verifier stages, and construction of the canonical
+instance descriptor are pending.
 
 The complete Qwen3 relations, authentication of output selection, and
 recursive Akita opening remain outstanding. The performance record for the

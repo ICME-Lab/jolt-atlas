@@ -353,7 +353,7 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
         })
         .collect();
     let committed = key.commit_resident(&positions).unwrap();
-    let actual = committed.payload;
+    let actual = committed.payload();
     let opening_fields = polynomials * blocks * degree * 43;
     let public = derive_public_matrix_prefix::<Field>(
         (outer_columns * 128)
@@ -527,13 +527,12 @@ fn measure_akita_root() {
     let statement = akita_gpu_prover::RootStatement {
         session: b"root-fold-timing",
         descriptor: b"47 column timing fixture",
-        commitment_digest: [23; 32],
     };
     for trial in 0..6 {
         let start = std::time::Instant::now();
         let root = key.commit_resident(&addresses).unwrap();
         let commit_time = start.elapsed();
-        assert_ne!(root.payload, [0; 256]);
+        assert_ne!(root.payload(), [0; 256]);
         let start = std::time::Instant::now();
         let opening = root.prepare_opening(&[37; 16]).unwrap();
         let prepare_time = start.elapsed();
@@ -555,7 +554,7 @@ fn measure_akita_root() {
     }
     fold.sort_unstable();
     eprintln!(
-        "Akita native transcript and sparse fold median: {:?}",
+        "Akita native root fold and relation quotients median: {:?}",
         fold[2]
     );
     prepare.sort_unstable();

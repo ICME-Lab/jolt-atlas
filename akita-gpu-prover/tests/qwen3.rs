@@ -267,6 +267,9 @@ fn head_reduction_matches_normalized_row() {
     let mut attention_prove = std::time::Duration::ZERO;
     let mut attention_verify = std::time::Duration::ZERO;
     let mut attention_bytes = 0;
+    let mut rotary_prove = std::time::Duration::ZERO;
+    let mut rotary_verify = std::time::Duration::ZERO;
+    let mut rotary_bytes = 0;
     for index in (0..QWEN_LAYERS).rev() {
         let s = LayerStatement {
             session,
@@ -307,6 +310,24 @@ fn head_reduction_matches_normalized_row() {
         let attention_claims = verifier.verify_attention(&att, &attention).unwrap();
         attention_verify += start.elapsed();
         attention_bytes += attention.proof.len() + 17 * 16;
+        let rotary = RotaryStatement {
+            layer: index,
+            position: 7,
+            session,
+            query: &attention_claims.query,
+            key: &attention_claims.key,
+        };
+        let start = Instant::now();
+        let mut rotations = model.reduce_rope(&trace, &rotary).unwrap();
+        rotary_prove += start.elapsed();
+        let start = Instant::now();
+        let [query, key] = verifier.verify_rope(&rotary, &rotations).unwrap();
+        rotary_verify += start.elapsed();
+        rotary_bytes += rotations
+            .proof
+            .iter()
+            .map(|record| record.len() + 16)
+            .sum::<usize>();
         if index == QWEN_LAYERS - 1 {
             proof.residual = add(proof.residual, 1);
             assert!(verifier.verify_layer(&s, &proof).is_err());
@@ -340,7 +361,7 @@ fn head_reduction_matches_normalized_row() {
             evaluate(&scratch.attention, 2048, &verified.attention);
             evaluate(&scratch.gate, 3072, &verified.mlp);
             evaluate(&mid, 1024, &verified.intermediate);
-            evaluate(&scratch.hidden, 1024, &claims.normalized);
+            evaluate(&scratch.projection.hidden, 1024, &claims.normalized);
             for (buffer, claim) in [(&raw, &claims.gate), (&mapped, &claims.silu)] {
                 let point: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
                 let expected = buffer
@@ -352,9 +373,9 @@ fn head_reduction_matches_normalized_row() {
                     });
                 assert_eq!(expected.0, claim.value);
             }
-            evaluate(&scratch.q, 2048, &attention_claims.query);
+            evaluate(&scratch.projection.q, 2048, &attention_claims.query);
             for (buffer, claim) in [
-                (&scratch.k, &attention_claims.key),
+                (&scratch.projection.k, &attention_claims.key),
                 (&scratch.v, &attention_claims.values),
             ] {
                 let point: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
@@ -427,11 +448,43 @@ fn head_reduction_matches_normalized_row() {
                 ..att
             };
             let padded = model.reduce_attention(&trace, &earlier_statement).unwrap();
-            assert!(verifier
+            let padded_claims = verifier
                 .verify_attention(&earlier_statement, &padded)
+                .unwrap();
+            let earlier_rotary = RotaryStatement {
+                position: 6,
+                query: &padded_claims.query,
+                key: &padded_claims.key,
+                ..rotary
+            };
+            let earlier_proof = model.reduce_rope(&trace, &earlier_rotary).unwrap();
+            assert!(verifier
+                .verify_rope(&earlier_rotary, &earlier_proof)
                 .is_ok());
             attention.denominators[0] += 1;
             assert!(verifier.verify_attention(&att, &attention).is_err());
+            let batch = Batch::new(&metal).unwrap();
+            scratch
+                .projection
+                .record_qk(&batch, &model.layers[index], &trace.residuals[index]);
+            batch.finish().unwrap();
+            evaluate(&scratch.projection.q, 2048, &query);
+            let k = scratch.projection.k.read();
+            let key_point: Vec<_> = key.channels.iter().copied().map(VerifyField).collect();
+            let eq = verify_eq(&key_point);
+            let mut actual = VerifyField(0);
+            for token in 0..8 {
+                for head in 0..8 {
+                    for channel in 0..128 {
+                        let original = k[(token * 8 + head) * 128 + channel] as i32;
+                        actual += eq[(head * 8 + token) * 128 + channel]
+                            * signed_field(i64::from(original));
+                    }
+                }
+            }
+            assert_eq!(actual.0, key.value);
+            rotations.remainder[1] = add(rotations.remainder[1], 1);
+            assert!(verifier.verify_rope(&rotary, &rotations).is_err());
             reduction.remainder = add(reduction.remainder, 1);
             assert!(verifier.verify_mlp(&mlp, &reduction).is_err());
         }
@@ -439,6 +492,7 @@ fn head_reduction_matches_normalized_row() {
     }
     verifier.verify_embedding(tokens[7], &incoming).unwrap();
     assert!(verifier.verify_embedding(tokens[6], &incoming).is_err());
+    eprintln!("Qwen3 28-layer rotary reductions {rotary_prove:?}, verify {rotary_verify:?}, {rotary_bytes} bytes");
     eprintln!("Qwen3 28-layer Attention reductions {attention_prove:?}, verify {attention_verify:?}, {attention_bytes} bytes");
     eprintln!("Qwen3 28-layer MLP branch reductions {mlp_prove:?}, verify {mlp_verify:?}, {mlp_bytes} bytes");
     eprintln!("Qwen3 28-layer residual projection reductions {layer_prove:?}, verify {layer_verify:?}, {layer_bytes} bytes");

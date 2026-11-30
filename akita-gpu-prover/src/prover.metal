@@ -3517,3 +3517,60 @@ kernel void score_transition(device const F *terms [[buffer(0)]],
     out[3] = sub(raw, scale_small(score[0], 16384 * 16384));
   }
 }
+
+kernel void rope_operands(device const int *input [[buffer(0)]],
+                           device const int *rope [[buffer(1)]],
+                           device const F *factors [[buffer(2)]],
+                           device F *x [[buffer(3)]],
+                           constant packed_uint3 &p [[buffer(4)]],
+                           device F *coeff [[buffer(5)]],
+                           device F *partial [[buffer(6)]],
+                           uint j [[thread_position_in_grid]],
+                           uint group [[threadgroup_position_in_grid]],
+                           uint lane [[thread_index_in_threadgroup]]) {
+  uint feature = j % 128, pair = feature % 64, head = j / (128 * p.y);
+  uint token = (j / 128) % p.y, position = p.z ? token : p.x;
+  F y = F(0), r = F(0);
+  x[j] = F(0);
+  coeff[j] = F(0);
+  if (position <= p.x) {
+    uint offset = (position * (p.z ? 8 : 16) + head) * 128;
+    int cos = rope[position * 128 + 2 * pair], sin = rope[position * 128 + 2 * pair + 1];
+    int v = input[offset + feature], other = input[offset + (feature ^ 64u)];
+    bool low = feature < 64;
+    long numerator = long(v) * cos + long(other) * (low ? -sin : sin);
+    long rounded = qwen_round(numerator, 16384);
+    F weight = mul(factors[128 + token], factors[128 + p.y + head]);
+    F own = factors[feature], alternate = factors[feature ^ 64u];
+    F eq = mul(own, weight);
+    x[j] = integer(v);
+    coeff[j] = mul(weight, add(scale_small(own, cos), scale_small(alternate, low ? sin : -sin)));
+    y = scale_small(eq, int(rounded));
+    r = scale_small(eq, int(numerator - rounded * 16384));
+  }
+  threadgroup F cache[4];
+  y = reduce(y, cache, lane);
+  r = reduce(r, cache, lane);
+  if (!lane) {
+    partial[2 * group] = y;
+    partial[2 * group + 1] = r;
+  }
+}
+
+kernel void rope_claims(device const F *partial [[buffer(0)]],
+                         device F *claims [[buffer(1)]],
+                         constant uint &groups [[buffer(4)]],
+                         uint lane [[thread_index_in_threadgroup]]) {
+  F y = F(0), r = F(0);
+  for (uint j = lane; j < groups; j += 128) {
+    y = add(y, partial[2 * j]);
+    r = add(r, partial[2 * j + 1]);
+  }
+  threadgroup F cache[4];
+  y = reduce(y, cache, lane);
+  r = reduce(r, cache, lane);
+  if (!lane) {
+    claims[0] = y;
+    claims[1] = r;
+  }
+}

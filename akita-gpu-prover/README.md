@@ -96,6 +96,8 @@ The resulting evaluations still require the SiLU lookup, normalization
 and rounding constraints. The attention branch batches the causal
 weighted value relation and the QK score relation in one Metal
 submission. It carries claims for Q and K after RoPE, V, the scores,
-and the exponential weights. Softmax, RoPE, the preceding normalization,
+and the exponential weights. The rotary reductions use the public
+sine and cosine values and carry the Q and K claims back to the
+per-head normalization outputs. Softmax, the preceding normalization,
 and exact rounding still need their producer constraints. See
 [BENCHMARKS.md](BENCHMARKS.md) for measurements.

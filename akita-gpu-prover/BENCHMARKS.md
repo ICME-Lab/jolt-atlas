@@ -1140,3 +1140,20 @@ scores, exponential weights and denominators for one layer.
 The size includes the sixteen denominator claims and one rounding
 claim per layer in addition to the Sumcheck records. These measurements
 exclude proofs of correct Softmax, RoPE, normalization, and rounding.
+
+## Rotary reductions
+
+One sample from Qwen3-0.6B with eight input tokens at one output position.
+Each layer replays the Q/K projections and per-head normalization once.
+The two rotary reductions are recorded in the same Metal command buffer.
+The independent CPU verifier derives the terminal weight from the public
+sine and cosine values. The test also checks the pre-rotation Q/K
+evaluations directly for one layer and rejects an altered remainder.
+
+| Portion | Metal wall time | CPU verification | Reduction bytes |
+|---|---:|---:|---:|
+| 28 layers, Q and K | 134.14 ms | 3.23 ms | 23,296 |
+
+The size includes both remainder claims per layer. Timings exclude
+the initial trace, separate attention reductions, and the witness
+proofs for rounding and per-head normalization.

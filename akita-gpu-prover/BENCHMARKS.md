@@ -687,3 +687,22 @@ Attention-256 kernels measured 48.878 ms and 37.145 ms execution; these variatio
 from earlier samples are not credited as effects of the new proof reductions.
 The retained before-relations CSV preserves the earlier numbers. These component
 results still do not establish a full-model proof time.
+
+## Root commitment and fused Stage 2, 2026-11-30
+
+[Raw samples](measurements/resident-pcs.csv). The commitment samples reuse
+prepared keys and include transcript absorption. The two setup rows each report
+one sample and include source upload and transcript initialization. Other rows
+report medians of three samples after a warmup.
+
+| Component | Record ms | Execute ms | GPU ms | Dispatches | Submissions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Root setup, 2 columns of 8,192 entries | 0.84 | 36.98 | 33.45 | 6 | 1 |
+| Root commitment, same group | 0.15 | 8.40 | 8.07 | 14 | 1 |
+| Root setup, 47 columns of 65,536 entries | 2.13 | 40.75 | 39.92 | 6 | 1 |
+| Root commitment, same group | 1.59 | 72.24 | 71.52 | 14 | 1 |
+| Fused Stage 2, 1,048,576 digits | 3.83 | 9.36 | 8.25 | 107 | 1 |
+
+Stage 2 uses synthetic relation weights supplied as inputs. Time for constructing
+those weights, the preceding stages, successor commitments, and terminal
+verification is outside this measurement.

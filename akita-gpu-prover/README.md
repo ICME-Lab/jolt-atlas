@@ -27,8 +27,12 @@ specification remain the PCS requirements.
   and remainder evaluations. Two projections chain in a single GPU submission,
   with no hidden-state commitment or host readback between them. Padding of
   matrix axes is virtual rather than a full padded field allocation.
-- SHAKE256PagedV1 public setup, NTT/CRT ring images and balanced digit
-  decomposition. These are arithmetic primitives, not complete Akita PCS.
+- SHAKE256PagedV1 public setup and a two-tier root commitment with sliced outer
+  matrices and both q128 compression maps. Supported K16 profiles come from
+  the checked-in catalog and must fit the Metal buffer and index limits.
+- The fused cubic Stage-2 Sumcheck takes precomputed relation weights and checks
+  the range-image tie and the compression-digit restrictions. It returns the
+  witness evaluation needed by the successor opening.
 - Explicit streaming windows with deferred allocation retirement. Only
   `Program::flush` submits and waits; private values are not read unless the
   caller explicitly requests them. Transcript state survives a window.
@@ -39,9 +43,9 @@ transcript/setup bytes to the approved Akita test interfaces.
 
 ## Still required
 
-Native schedule decoding/admission, complete root and recursive commitment
-payloads, fold responses and quotient relations, complete Stage 1/2/3 orchestration
-and terminal checks; reverse MLP/normalization/attention relations, authenticated
+Full recursive schedule handling, fold responses and quotient relations,
+construction of the Stage-2 relation weights, orchestration of the Sumcheck
+stages, and terminal checks; reverse MLP/normalization/attention relations, authenticated
 lookup/range claims,
 output selection, checkpoint loading, proof serialization and an independent
 full verifier. There is no complete model prover or complete PCS yet.

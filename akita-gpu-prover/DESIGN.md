@@ -129,3 +129,39 @@ and retaining every round's suffix caches totals 5,115 fields (about 80 KiB).
 A full equality table would be 16 MiB. The virtual image and its folded data
 still require field storage; this equality-cache saving is not a claim that
 Stage 1 as a whole needs only 80 KiB.
+
+## Fused Stage-2 reduction
+
+Implement the native cubic identity in one Sumcheck:
+
+    gamma*S(r1) + relation_target
+      = sum_x w(x)*R(x) + C(x)*w(x)*(w(x)+1)
+    C(x) = eq(r1,x)*(gamma + rho*1_support(x)) on Boolean x.
+
+R includes the public relation, compression and opening-consistency weights.
+Support consists of the two scheduled compression-digit intervals, excluding
+quotients and alignment. C is its full multilinear extension, not the product
+of separately extended equality and support indicators. It must never be
+materialized as an N-field table. For each bound prefix, compute the weighted
+prefix mass of its interval intersection by a binary digit walk using O(log N)
+resident prefix products. Split equality caches cover the remaining suffix.
+The ordinary cubic wire omits the linear coefficient, unlike the factored
+Stage-1 wire. After every draw, update the normalized claim, bound prefix
+products and data folds on GPU. The resulting witness claim is the recursive
+handoff; authenticating it and constructing R are still the fold driver's job.
+
+## Catalog-bound root commitment
+
+Read only the retained, trusted catalog in production, using a small std-only
+reader. Public constructors select existing (variables, polynomial count) rows;
+callers cannot construct altered profiles. Prepare overlapping public A/B/F
+setup prefixes once. Pad partial source blocks as compact K16 addresses, form
+A images, project to the native B coefficient blocks before outer decomposition,
+assemble each dyadic B slice with per-polynomial zero suffixes, then apply B.
+Compress the complete B stack in bit-major negative-binary order through the
+current q128 32->16 ring ladder, yielding 16 fields (256 bytes). Retain required
+GPU hints for opening, not CPU copies. These are current v169-policy dimensions;
+archived v128-policy notes describe an older 16->8 ladder and are not authority.
+Root commitment still needs the recursive opening driver before it proves any
+evaluation. Resource limits may reject a trusted profile's large allocations;
+this must not silently substitute a different security profile.

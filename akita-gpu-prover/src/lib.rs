@@ -29,7 +29,7 @@ impl From<MetalError> for Error {
 }
 const THREADS: usize = 128;
 static OWNERS: AtomicU64 = AtomicU64::new(1);
-const KERNELS: [&str; 35] = [
+const KERNELS: [&str; 41] = [
     "projection",
     "lookup",
     "combine",
@@ -65,6 +65,12 @@ const KERNELS: [&str; 35] = [
     "contract_axis",
     "contract_finish",
     "claim_join",
+    "relation_coefficients",
+    "relation_round",
+    "relation_end",
+    "negative_binary",
+    "root_addresses",
+    "outer_slices",
 ];
 
 pub struct Gpu {
@@ -469,6 +475,7 @@ impl Program<'_> {
             output / key.degree * (key.degree / 2),
             key.degree / 2,
         )?;
+        self.retire(residues)?;
         Ok(y)
     }
     /// Release an allocation after the next explicit window finishes. All its
@@ -2275,6 +2282,512 @@ impl Program<'_> {
             },
             remainder_message,
             sumcheck,
+        })
+    }
+}
+
+pub struct RelationReduction {
+    pub witness: Evaluation,
+    pub linear: Evaluation,
+    pub claim: Tensor,
+    pub messages: Vec<Wire>,
+}
+/// GPU values already bound by the fold transcript. The zero-valued restricted
+/// digit constraint is active only on the public, disjoint support intervals.
+pub struct Relation {
+    pub weights: Tensor,
+    pub anchor: Tensor,
+    pub range_image: Tensor,
+    pub target: Tensor,
+    pub gamma: Tensor,
+    pub rho: Tensor,
+    pub support: Vec<(usize, usize)>,
+}
+impl Program<'_> {
+    /// Native fused Stage-2 algebra. The public fold planner must construct R,
+    /// bind all inputs and authenticate the resulting successor-witness claim.
+    /// Restricted equality weights remain analytic, even after prefix folding.
+    pub fn relation_sumcheck(
+        &mut self,
+        transcript: &mut Transcript,
+        mut witness: Tensor,
+        relation: &Relation,
+    ) -> Result<RelationReduction> {
+        self.numeric(witness)?;
+        self.numeric(relation.weights)?;
+        for t in [
+            relation.anchor,
+            relation.range_image,
+            relation.target,
+            relation.gamma,
+            relation.rho,
+        ] {
+            self.check(t, Some(0))?;
+        }
+        self.check(transcript.state, Some(4))?;
+        if witness.len() < 2
+            || !witness.len().is_power_of_two()
+            || relation.weights.len != witness.len
+            || relation.anchor.len() != witness.len().ilog2() as usize
+            || relation.support.len() > 2
+            || [
+                relation.range_image,
+                relation.target,
+                relation.gamma,
+                relation.rho,
+            ]
+            .iter()
+            .any(|t| t.len() != 1)
+        {
+            return Err(Error::Shape("fused relation statement"));
+        }
+        let mut end = 0;
+        let mut bounds = [0u32; 4];
+        for (j, &(lo, hi)) in relation.support.iter().enumerate() {
+            if lo < end || lo >= hi || hi > witness.len() {
+                return Err(Error::Shape("compression digit support"));
+            }
+            bounds[2 * j] = lo as u32;
+            bounds[2 * j + 1] = hi as u32;
+            end = hi;
+        }
+        let rounds = relation.anchor.len();
+        let target = self.output(1, 0)?;
+        self.record(
+            "claim_join",
+            [
+                relation.range_image,
+                relation.target,
+                relation.gamma,
+                target,
+            ],
+            &[2],
+            1,
+            1,
+        )?;
+        let coefficients = self.join_points(relation.gamma, relation.rho)?;
+        let head = self.join_points(target, coefficients)?;
+        let statement = self.join_points(head, relation.anchor)?;
+        let control = self.output(5 * rounds + 4, 0)?;
+        let dummy = self.output(12, 4)?;
+        self.record(
+            "sumcheck_start",
+            [transcript.state, statement, control, dummy],
+            &[2, rounds as u32],
+            THREADS,
+            THREADS,
+        )?;
+        let mut linear = relation.weights;
+        let mut messages = Vec::with_capacity(rounds);
+        for round in 0..rounds {
+            let (equality, low) = self.split_equality(relation.anchor, round + 1)?;
+            let groups = (witness.len() / 2).div_ceil(THREADS);
+            let partials = self.output(groups * 3, 0)?;
+            let params = [
+                round as u32,
+                rounds as u32,
+                low,
+                control.offset,
+                relation.support.len() as u32,
+                bounds[0],
+                bounds[1],
+                bounds[2],
+                bounds[3],
+            ];
+            self.record(
+                "relation_coefficients",
+                [witness, linear, equality, partials],
+                &params,
+                groups * THREADS,
+                THREADS,
+            )?;
+            self.commands.last_mut().unwrap().auxiliary = Some(control);
+            let wire = self.output(16, 4)?;
+            self.record(
+                "relation_round",
+                [transcript.state, partials, control, wire],
+                &[round as u32, work_bits(3)?, rounds as u32],
+                THREADS,
+                THREADS,
+            )?;
+            let r = Tensor {
+                offset: 4 * (round + 1) as u32,
+                len: 1,
+                ..control
+            };
+            witness = self.fold(witness, r)?;
+            linear = self.fold(linear, r)?;
+            messages.push(Wire {
+                storage: wire,
+                nonce_at: Some(48),
+            });
+        }
+        self.record(
+            "relation_end",
+            [witness, linear, control, dummy],
+            &[
+                rounds as u32,
+                relation.support.len() as u32,
+                bounds[0],
+                bounds[1],
+                bounds[2],
+                bounds[3],
+            ],
+            1,
+            1,
+        )?;
+        let point = Tensor {
+            offset: 4,
+            len: rounds as u32,
+            ..control
+        };
+        Ok(RelationReduction {
+            witness: Evaluation {
+                point,
+                value: witness,
+            },
+            linear: Evaluation {
+                point,
+                value: linear,
+            },
+            claim: Tensor { len: 1, ..control },
+            messages,
+        })
+    }
+}
+
+// This reader is used exclusively on the checked-in trusted parameter data.
+// It does not admit arbitrary caller-supplied JSON or security parameters.
+#[derive(Clone, Copy)]
+struct Json<'a>(&'a str);
+impl<'a> Json<'a> {
+    fn take(input: &'a str) -> Result<(Self, &'a str)> {
+        let input = input.trim_start();
+        let bytes = input.as_bytes();
+        if bytes.is_empty() {
+            return Err(Error::Shape("catalog value"));
+        }
+        let mut depth = 0;
+        let mut string = false;
+        let mut escape = false;
+        for (i, &b) in bytes.iter().enumerate() {
+            if string {
+                if escape {
+                    escape = false;
+                } else if b == b'\\' {
+                    escape = true;
+                } else if b == b'"' {
+                    string = false;
+                    if depth == 0 {
+                        return Ok((Self(&input[..i + 1]), &input[i + 1..]));
+                    }
+                }
+            } else {
+                match b {
+                    b'"' => string = true,
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' if depth > 0 => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok((Self(&input[..i + 1]), &input[i + 1..]));
+                        }
+                    }
+                    b',' | b'}' | b']' | b' ' | b'\n' | b'\r' | b'\t' if depth == 0 => {
+                        return Ok((Self(&input[..i]), &input[i..]))
+                    }
+                    _ => (),
+                }
+            }
+        }
+        if !string && depth == 0 {
+            Ok((Self(input), ""))
+        } else {
+            Err(Error::Shape("catalog syntax"))
+        }
+    }
+    fn get(self, name: &str) -> Result<Self> {
+        let mut rest = self
+            .0
+            .strip_prefix('{')
+            .ok_or(Error::Shape("catalog object"))?
+            .trim_start();
+        while !rest.starts_with('}') {
+            let (key, tail) = Self::take(rest)?;
+            let tail = tail
+                .trim_start()
+                .strip_prefix(':')
+                .ok_or(Error::Shape("catalog separator"))?;
+            let (value, tail) = Self::take(tail)?;
+            if key.0.strip_prefix('"').and_then(|s| s.strip_suffix('"')) == Some(name) {
+                return Ok(value);
+            }
+            rest = tail.trim_start();
+            if let Some(tail) = rest.strip_prefix(',') {
+                rest = tail.trim_start();
+            } else if !rest.starts_with('}') {
+                return Err(Error::Shape("catalog member"));
+            }
+        }
+        Err(Error::Shape("catalog key"))
+    }
+    fn items(self) -> Result<Vec<Self>> {
+        let mut rest = self
+            .0
+            .strip_prefix('[')
+            .ok_or(Error::Shape("catalog array"))?
+            .trim_start();
+        let mut items = Vec::new();
+        while !rest.starts_with(']') {
+            let (item, tail) = Self::take(rest)?;
+            items.push(item);
+            rest = tail.trim_start();
+            if let Some(tail) = rest.strip_prefix(',') {
+                rest = tail.trim_start();
+            } else if !rest.starts_with(']') {
+                return Err(Error::Shape("catalog element"));
+            }
+        }
+        Ok(items)
+    }
+    fn number(self) -> Result<usize> {
+        self.0.parse().map_err(|_| Error::Shape("catalog integer"))
+    }
+    fn at(self, key: &str) -> Result<usize> {
+        self.get(key)?.number()
+    }
+}
+#[derive(Clone, Copy)]
+struct MatrixShape {
+    rows: usize,
+    columns: usize,
+    degree: usize,
+}
+impl MatrixShape {
+    fn coefficients(self) -> Result<usize> {
+        extent(extent(self.rows, self.columns)?, self.degree)
+    }
+}
+#[derive(Clone, Copy)]
+pub struct RootProfile {
+    variables: usize,
+    polynomials: usize,
+    positions: usize,
+    blocks: usize,
+    inner: MatrixShape,
+    outer: MatrixShape,
+    outer_bits: u32,
+    outer_depth: usize,
+    slices: usize,
+}
+impl RootProfile {
+    /// Select an existing trusted schedule. Security parameters cannot be edited
+    /// through this API; unsupported sizes return an error rather than a fallback.
+    pub fn catalog(variables: usize, polynomials: usize) -> Result<Self> {
+        let catalog = Json(include_str!("../parameters/jolt-fp128-onehot-k16-w8r2.aks"));
+        if catalog.at("version")? != 1 || catalog.at("protocol_epoch")? != 6 {
+            return Err(Error::Shape("catalog epoch"));
+        }
+        for row in catalog.get("rows")?.items()? {
+            let params = row.get("schedule")?.get("root")?.get("params")?;
+            let groups = params.get("groups")?.get("entries")?.items()?;
+            if groups.len() != 1 {
+                continue;
+            }
+            let profile = groups[0].get("profile")?;
+            let group = profile.get("group")?;
+            if group.at("num_vars")? != variables || group.at("num_polynomials")? != polynomials {
+                continue;
+            }
+            let block = profile.get("blocks")?;
+            let inner = profile.get("inner")?;
+            let matrix = inner.get("matrix")?;
+            let route = matrix.get("security_route")?;
+            let degree = match route.get("Linf") {
+                Ok(route) => route.at("ring_dimension")?,
+                Err(_) => route.get("L2")?.get("table_key")?.at("ring_dimension")?,
+            };
+            let outer = profile.get("outer")?;
+            let b = outer.get("matrix")?;
+            let digits = inner.get("digits")?;
+            if digits.at("num_digits")? != 1 || !matches!(digits.at("log_basis")?, 1..=7) {
+                return Err(Error::Shape("root input encoding"));
+            }
+            let result = Self {
+                variables,
+                polynomials,
+                positions: block.at("positions_per_block")?,
+                blocks: block.at("live_blocks")?,
+                inner: MatrixShape {
+                    rows: matrix.at("output_rank")?,
+                    columns: matrix.at("input_width")?,
+                    degree,
+                },
+                outer: MatrixShape {
+                    rows: b.at("output_rank")?,
+                    columns: b.at("input_width")?,
+                    degree: b.get("sis_table_key")?.at("ring_dimension")?,
+                },
+                outer_bits: outer.get("digits")?.at("log_basis")? as u32,
+                outer_depth: outer.get("digits")?.at("num_digits")?,
+                slices: profile.at("outer_slice_count")?,
+            };
+            if variables >= usize::BITS as usize
+                || result.inner.columns != result.positions
+                || !result.inner.degree.is_multiple_of(result.outer.degree)
+                || result.slices > result.blocks
+            {
+                return Err(Error::Shape("root geometry"));
+            }
+            return Ok(result);
+        }
+        Err(Error::Shape("no admitted root profile"))
+    }
+    pub fn shape(self) -> (usize, usize) {
+        (self.variables, self.polynomials)
+    }
+}
+pub struct RootKey {
+    profile: RootProfile,
+    inner: RingKey,
+    outer: RingKey,
+    compression: [RingKey; 2],
+}
+pub struct RootCommitment {
+    pub payload: Tensor,
+    inner: Tensor,
+    outer: Tensor,
+    outer_digits: Tensor,
+    compression_digits: [Tensor; 2],
+    first_image: Tensor,
+}
+impl RootCommitment {
+    /// Private GPU witness handles, retained for the opening relation, not sent
+    /// as public commitment payload. Exporting them is not an opening proof.
+    pub fn hints(&self) -> [Tensor; 6] {
+        [
+            self.inner,
+            self.outer,
+            self.outer_digits,
+            self.compression_digits[0],
+            self.compression_digits[1],
+            self.first_image,
+        ]
+    }
+}
+impl Program<'_> {
+    pub fn root_key(&mut self, profile: RootProfile, seed: [u8; 32]) -> Result<RootKey> {
+        let source = extent(profile.slices * profile.outer.rows, profile.outer.degree)?;
+        if source > 512 || !source.is_multiple_of(32) {
+            return Err(Error::Shape("compression source cap"));
+        }
+        let compression = [
+            MatrixShape {
+                rows: 1,
+                columns: source * 4,
+                degree: 32,
+            },
+            MatrixShape {
+                rows: 1,
+                columns: 256,
+                degree: 16,
+            },
+        ];
+        let shapes = [profile.inner, profile.outer, compression[0], compression[1]];
+        let mut len = 0;
+        for shape in shapes {
+            len = len.max(shape.coefficients()?);
+        }
+        let setup = self.public_setup(seed, len)?;
+        let mut keys = Vec::with_capacity(4);
+        for shape in shapes {
+            keys.push(self.ring_key(
+                Tensor {
+                    len: size(shape.coefficients()?)?,
+                    ..setup
+                },
+                shape.rows,
+                shape.columns,
+                shape.degree,
+            )?);
+        }
+        self.retire(setup)?;
+        let mut keys = keys.into_iter();
+        Ok(RootKey {
+            profile,
+            inner: keys.next().unwrap(),
+            outer: keys.next().unwrap(),
+            compression: [keys.next().unwrap(), keys.next().unwrap()],
+        })
+    }
+    fn negative_binary(&mut self, source: Tensor) -> Result<Tensor> {
+        self.check(source, Some(0))?;
+        let len = extent(source.len(), 128)?;
+        let digits = self.allocation(len.div_ceil(4), len, 3, None)?;
+        self.record(
+            "negative_binary",
+            [source, source, source, digits],
+            &[],
+            len.div_ceil(4),
+            THREADS,
+        )?;
+        Ok(digits)
+    }
+    /// Full two-tier root commitment plus the fixed q128 compression ladder.
+    /// It binds the source; evaluation authentication still needs an opening.
+    pub fn root_commit(&mut self, key: &RootKey, source: Tensor) -> Result<RootCommitment> {
+        self.check(source, Some(2))?;
+        let p = key.profile;
+        let logical = 1usize << p.variables;
+        if source.len() != extent(logical, p.polynomials)? {
+            return Err(Error::Shape("root source count"));
+        }
+        let padded = extent(extent(p.blocks, p.positions)?, p.inner.degree)?;
+        let total = extent(padded, p.polynomials)?;
+        let slice_len = extent(p.outer.columns, p.outer.degree)?;
+        let len = extent(p.slices, slice_len)?;
+        let block_len = extent(extent(p.inner.rows, p.inner.degree)?, p.outer_depth)?;
+        let segment = extent(p.blocks.div_ceil(p.slices), block_len)?;
+        if logical > padded || extent(segment, p.polynomials)? != slice_len {
+            return Err(Error::Shape("root slice layout"));
+        }
+        let input = self.allocation(total.div_ceil(64), total, 2, None)?;
+        self.record(
+            "root_addresses",
+            [source, source, source, input],
+            &[(logical / 16) as u32, (padded / 16) as u32],
+            total.div_ceil(64),
+            THREADS,
+        )?;
+        let inner = self.ring_commit(&key.inner, input)?;
+        let digits = self.balanced_digits(inner, p.outer_bits, p.outer_depth, p.outer.degree)?;
+        self.retire(input)?;
+        let outer_digits = self.allocation(len.div_ceil(4), len, 3, None)?;
+        self.record(
+            "outer_slices",
+            [digits, digits, digits, outer_digits],
+            &[
+                p.polynomials as u32,
+                p.blocks as u32,
+                p.slices as u32,
+                slice_len as u32,
+                block_len as u32,
+            ],
+            len.div_ceil(4),
+            THREADS,
+        )?;
+        self.retire(digits)?;
+        let outer = self.ring_commit(&key.outer, outer_digits)?;
+        let first = self.negative_binary(outer)?;
+        let first_image = self.ring_commit(&key.compression[0], first)?;
+        let second = self.negative_binary(first_image)?;
+        let payload = self.ring_commit(&key.compression[1], second)?;
+        Ok(RootCommitment {
+            payload,
+            inner,
+            outer,
+            outer_digits,
+            compression_digits: [first, second],
+            first_image,
         })
     }
 }

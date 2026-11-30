@@ -1914,3 +1914,437 @@ fn two_projection_claims_chain_without_hidden_commitments_or_readbacks() {
         assert_eq!(got.submissions, 1);
     }
 }
+
+#[test]
+fn fused_relation_uses_native_cubic_wire_and_true_restricted_equality_mle() {
+    use akita_gpu_prover::Relation;
+    use akita_params::{
+        ChallengeFieldOrder, GrindingPlan, GrindingRun, GrindingSite, SumcheckProtocol,
+    };
+    use akita_transcript::{
+        bind_instance, new_verifier_channel, public_fields, receive_field_group, ProtocolSiteId,
+    };
+    use akita_types::{GrindingReplay, VerifierGrinding};
+    let gpu = Gpu::new().unwrap();
+    let session = b"fused-relation-native-replay";
+    let descriptor = b"wR+eq*(gamma+rho*support)*w*(w+1);two-intervals";
+    for support in [vec![], vec![(7usize, 31usize)], vec![(7, 31), (300, 400)]] {
+        let inside = |i| support.iter().any(|&(lo, hi)| lo <= i && i < hi);
+        let source: Vec<i8> = (0..512)
+            .map(|i| {
+                if inside(i) {
+                    -(i as i8 & 1)
+                } else {
+                    (i % 8) as i8 - 4
+                }
+            })
+            .collect();
+        let linear: Vec<_> = (0..512)
+            .map(|i| F::from_i64((i % 29) as i64 - 14))
+            .collect();
+        let anchor: Vec<_> = (0..9).map(|j| F::from_i64(3 * j - 7)).collect();
+        let gamma = F::from_u64(13);
+        let rho = F::from_i64(-17);
+        let range = source.iter().enumerate().fold(F::zero(), |s, (i, &w)| {
+            s + reference_eq(&anchor, i) * F::from_i64(w as i64 * (w as i64 + 1))
+        });
+        let target = source
+            .iter()
+            .zip(&linear)
+            .fold(F::zero(), |s, (&w, &r)| s + F::from_i64(w as i64) * r);
+        let initial = gamma * range + target;
+        let statement: Vec<_> = anchor
+            .iter()
+            .copied()
+            .chain([gamma, rho, range, target])
+            .collect();
+        let mut p = gpu.program().unwrap();
+        let mut transcript = p.transcript(session, descriptor).unwrap();
+        let bind = p.fields(&statement).unwrap();
+        p.send_fields(&mut transcript, bind).unwrap();
+        let digits = p.digits(&source).unwrap();
+        let relation = Relation {
+            weights: p.fields(&linear).unwrap(),
+            anchor: p.fields(&anchor).unwrap(),
+            range_image: p.fields(&[range]).unwrap(),
+            target: p.fields(&[target]).unwrap(),
+            gamma: p.fields(&[gamma]).unwrap(),
+            rho: p.fields(&[rho]).unwrap(),
+            support: support.clone(),
+        };
+        let proof = p
+            .relation_sumcheck(&mut transcript, digits, &relation)
+            .unwrap();
+        let output: Vec<_> = proof
+            .messages
+            .iter()
+            .map(|w| w.storage)
+            .chain([
+                proof.witness.point,
+                proof.witness.value,
+                proof.linear.value,
+                proof.claim,
+            ])
+            .collect();
+        let got = p.execute(&output).unwrap();
+        let mut bytes = Vec::new();
+        for (wire, raw) in proof.messages.iter().zip(&got.outputs) {
+            bytes.extend(wire.bytes(raw).unwrap());
+        }
+        let site = |round| GrindingSite::SumcheckRound {
+            protocol: SumcheckProtocol::Stage2,
+            level: 0,
+            stage: 0,
+            round,
+        };
+        let order = ChallengeFieldOrder::from_field(128, 1, u128::MAX - 0xffffa7f7 + 1).unwrap();
+        let plan = GrindingPlan::new(
+            (0..9)
+                .map(|j| GrindingRun::proof_of_work(site(j), 3, order).unwrap())
+                .collect(),
+            order,
+        )
+        .unwrap();
+        let verify = |bytes: &[u8]| -> bool {
+            let result = (|| -> std::result::Result<Vec<F>, ()> {
+                let mut channel = new_verifier_channel(session, bytes);
+                bind_instance(&mut channel, descriptor).map_err(|_| ())?;
+                public_fields(
+                    &mut channel,
+                    ProtocolSiteId::default(),
+                    &native_values(&statement),
+                )
+                .map_err(|_| ())?;
+                public_fields(
+                    &mut channel,
+                    ProtocolSiteId::default(),
+                    &native_values(&[initial]),
+                )
+                .map_err(|_| ())?;
+                let mut replay = VerifierGrinding::new(&mut channel, &plan);
+                let mut claim = initial;
+                let mut point = Vec::new();
+                for j in 0..9 {
+                    let q = receive_field_group::<NativeField>(
+                        replay.state_mut(),
+                        ProtocolSiteId::default(),
+                        3,
+                    )
+                    .map_err(|_| ())?;
+                    let q: Vec<_> = q
+                        .iter()
+                        .map(|x| F::from_u128(x.to_canonical_u128()))
+                        .collect();
+                    let r = F::from_u128(
+                        replay
+                            .grinded_ext_challenge::<NativeField>(site(j))
+                            .map_err(|_| ())?
+                            .to_canonical_u128(),
+                    );
+                    let q1 = claim - q[0] - q[0] - q[1] - q[2];
+                    claim = q[0] + r * (q1 + r * (q[1] + r * q[2]));
+                    point.push(r);
+                }
+                let eof = replay.finish().map_err(|_| ())?;
+                eof.check_eof(channel).map_err(|_| ())?;
+                let mut w = F::zero();
+                let mut r = F::zero();
+                let mut weight = F::zero();
+                for i in 0..512 {
+                    let eq = reference_eq(&point, i);
+                    w += eq * F::from_i64(source[i] as i64);
+                    r += eq * linear[i];
+                    weight += eq
+                        * reference_eq(&anchor, i)
+                        * (gamma + if inside(i) { rho } else { F::zero() });
+                }
+                if claim != w * r + weight * w * (w + F::one()) {
+                    return Err(());
+                }
+                Ok(point)
+            })();
+            result.is_ok()
+        };
+        assert!(verify(&bytes));
+        let mut altered = bytes.clone();
+        altered[0] ^= 1;
+        assert!(!verify(&altered));
+        assert!(!verify(&bytes[..bytes.len() - 1]));
+        let mut extra = bytes.clone();
+        extra.push(0);
+        assert!(!verify(&extra));
+        let point = fields(&got.outputs[9]);
+        let w = source.iter().enumerate().fold(F::zero(), |s, (i, &w)| {
+            s + reference_eq(&point, i) * F::from_i64(w as i64)
+        });
+        assert_eq!(fields(&got.outputs[10]), [w]);
+        let r = linear
+            .iter()
+            .enumerate()
+            .fold(F::zero(), |s, (i, &r)| s + reference_eq(&point, i) * r);
+        assert_eq!(fields(&got.outputs[11]), [r]);
+        assert_eq!(got.submissions, 1);
+        if !support.is_empty() {
+            let mut p = gpu.program().unwrap();
+            let mut t = p.transcript(session, descriptor).unwrap();
+            let mut bad = source.clone();
+            bad[support[0].0] = 1;
+            let bad_range = bad.iter().enumerate().fold(F::zero(), |s, (i, &w)| {
+                s + reference_eq(&anchor, i) * F::from_i64(w as i64 * (w as i64 + 1))
+            });
+            let bad_target = bad
+                .iter()
+                .zip(&linear)
+                .fold(F::zero(), |s, (&w, &r)| s + F::from_i64(w as i64) * r);
+            let bad = p.digits(&bad).unwrap();
+            let relation = Relation {
+                weights: p.fields(&linear).unwrap(),
+                anchor: p.fields(&anchor).unwrap(),
+                range_image: p.fields(&[bad_range]).unwrap(),
+                target: p.fields(&[bad_target]).unwrap(),
+                gamma: p.fields(&[gamma]).unwrap(),
+                rho: p.fields(&[rho]).unwrap(),
+                support: support.clone(),
+            };
+            p.relation_sumcheck(&mut t, bad, &relation).unwrap();
+            assert!(matches!(p.execute(&[]), Err(Error::Arithmetic(32))));
+        }
+    }
+}
+
+#[test]
+fn catalog_root_commitment_checks_mixed_rings_slices_and_both_compression_maps() {
+    use akita_gpu_prover::RootProfile;
+    let profile = RootProfile::catalog(13, 2).unwrap();
+    assert_eq!(profile.shape(), (13, 2));
+    assert!(RootProfile::catalog(13, 1).is_err());
+    assert!(RootProfile::catalog(16, 47).is_ok());
+    let gpu = Gpu::new().unwrap();
+    let mut p = gpu.program().unwrap();
+    let seed = [53; 32];
+    let key = p.root_key(profile, seed).unwrap();
+    let addresses: Vec<_> = (0..1024).map(|i| (i % 17) as u8).collect();
+    let source = p.addresses(&addresses).unwrap();
+    let committed = p.root_commit(&key, source).unwrap();
+    let hints = committed.hints();
+    let output: Vec<_> = [committed.payload].into_iter().chain(hints).collect();
+    let got = p.execute(&output).unwrap();
+    assert_eq!(got.outputs[0].len(), 64);
+    assert_eq!(got.submissions, 1);
+    // Trusted catalog row: A=(rank1,width2,D512), B=(rank1,width688,D128),
+    // two polynomials, eight blocks, four B slices, outer base8/depth43.
+    let native = akita_types::derive_public_matrix_prefix::<NativeField>(
+        688 * 128,
+        &akita_types::AkitaSetupSeed::shake256_paged_v1(seed),
+    );
+    let public: Vec<_> = native
+        .as_field_slice()
+        .iter()
+        .map(|x| F::from_u128(x.to_canonical_u128()))
+        .collect();
+    let small_product = |x: F, small: i8| {
+        let mut n = small.unsigned_abs();
+        let mut base = x;
+        let mut result = F::zero();
+        while n > 0 {
+            if n & 1 == 1 {
+                result += base;
+            }
+            base += base;
+            n >>= 1;
+        }
+        if small < 0 {
+            -result
+        } else {
+            result
+        }
+    };
+    let image = |digits: &[i8], columns: usize, degree: usize| {
+        let mut result = vec![F::zero(); digits.len() / columns];
+        for (batch, source) in digits.chunks_exact(columns * degree).enumerate() {
+            let out = &mut result[batch * degree..(batch + 1) * degree];
+            for col in 0..columns {
+                for i in 0..degree {
+                    let digit = source[col * degree + i];
+                    if digit == 0 {
+                        continue;
+                    }
+                    for j in 0..degree {
+                        let term = small_product(public[col * degree + j], digit);
+                        if i + j >= degree {
+                            out[i + j - degree] = out[i + j - degree] - term;
+                        } else {
+                            out[i + j] += term;
+                        }
+                    }
+                }
+            }
+        }
+        result
+    };
+    let bitmap: Vec<_> = addresses
+        .iter()
+        .flat_map(|&x| (0..16).map(move |j| i8::from(j == x)))
+        .collect();
+    let inner = image(&bitmap, 2, 512);
+    assert_eq!(fields(&got.outputs[1]), inner);
+    let prime = u128::MAX - 0xffffa7f7 + 1;
+    let mut unsliced = vec![0i8; inner.len() * 43];
+    for (index, &x) in inner.iter().enumerate() {
+        let x = x.to_canonical_u128();
+        let mut signed = if x > prime / 2 {
+            -((prime - x) as i128)
+        } else {
+            x as i128
+        };
+        for digit in 0..43 {
+            let residue = signed.rem_euclid(8);
+            let d = if residue >= 4 { residue - 8 } else { residue };
+            unsliced[((index / 128) * 43 + digit) * 128 + index % 128] = d as i8;
+            signed = signed.div_euclid(8) + i128::from(residue >= 4);
+        }
+        assert_eq!(signed, 0);
+    }
+    let mut sliced = Vec::new();
+    let block = 512 * 43;
+    for slice in 0..4 {
+        for poly in 0..2 {
+            for b in 2 * slice..2 * slice + 2 {
+                sliced.extend_from_slice(
+                    &unsliced[(poly * 8 + b) * block..(poly * 8 + b + 1) * block],
+                );
+            }
+        }
+    }
+    let unpack = |raw: &[u32]| {
+        raw.iter()
+            .flat_map(|w| w.to_le_bytes().map(|x| x as i8))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unpack(&got.outputs[3]), sliced);
+    let outer = image(&sliced, 688, 128);
+    assert_eq!(fields(&got.outputs[2]), outer);
+    let binary = |values: &[F]| {
+        (0..128)
+            .flat_map(|bit| {
+                values
+                    .iter()
+                    .map(move |&x| -((((-x).to_canonical_u128() >> bit) & 1) as i8))
+            })
+            .collect::<Vec<_>>()
+    };
+    let first_digits = binary(&outer);
+    assert_eq!(unpack(&got.outputs[4]), first_digits);
+    let first = image(&first_digits, 2048, 32);
+    assert_eq!(fields(&got.outputs[6]), first);
+    let second_digits = binary(&first);
+    assert_eq!(unpack(&got.outputs[5]), second_digits);
+    let payload = image(&second_digits, 256, 16);
+    assert_eq!(fields(&got.outputs[0]), payload);
+}
+
+#[test]
+#[ignore = "explicit resident PCS component timing, not a complete opening"]
+fn measure_complete_root_and_fused_relation() {
+    use akita_gpu_prover::{Relation, RootProfile};
+    use std::time::Instant;
+    let gpu = Gpu::new().unwrap();
+    let mut csv =
+        String::from("case,elements,trial,record_ms,execute_ms,gpu_ms,dispatches,submissions\n");
+    for (variables, polynomials) in [(13usize, 2usize), (16, 47)] {
+        let profile = RootProfile::catalog(variables, polynomials).unwrap();
+        let elements = (1usize << variables) * polynomials;
+        let addresses: Vec<_> = (0..elements / 16).map(|i| (i % 17) as u8).collect();
+        let mut p = gpu.program().unwrap();
+        let start = Instant::now();
+        let key = p.root_key(profile, [53; 32]).unwrap();
+        let source = p.addresses(&addresses).unwrap();
+        let mut transcript = p
+            .transcript(
+                b"root-timing",
+                b"trusted-catalog;all-two-tier-and-compression-maps",
+            )
+            .unwrap();
+        let record = start.elapsed();
+        let output = p.flush(&[]).unwrap();
+        csv.push_str(&format!(
+            "root_key_{variables}_{polynomials},{elements},0,{:.6},{:.6},{:.6},{},{}\n",
+            record.as_secs_f64() * 1000.,
+            output.wall_time.as_secs_f64() * 1000.,
+            output.gpu_time.as_secs_f64() * 1000.,
+            output.dispatches,
+            output.submissions
+        ));
+        for trial in 0..4 {
+            let start = Instant::now();
+            let commitment = p.root_commit(&key, source).unwrap();
+            p.send_fields(&mut transcript, commitment.payload).unwrap();
+            for hint in commitment.hints() {
+                p.retire(hint).unwrap();
+            }
+            p.retire(commitment.payload).unwrap();
+            let record = start.elapsed();
+            let output = p.flush(&[]).unwrap();
+            if trial > 0 {
+                csv.push_str(&format!("root_commit_{variables}_{polynomials},{elements},{trial},{:.6},{:.6},{:.6},{},{}\n",record.as_secs_f64()*1000.,output.wall_time.as_secs_f64()*1000.,output.gpu_time.as_secs_f64()*1000.,output.dispatches,output.submissions));
+            }
+        }
+    }
+    let n = 1usize << 20;
+    let support = vec![(n / 4, n / 3), (n / 2, 3 * n / 4)];
+    let data: Vec<i8> = (0..n)
+        .map(|i| {
+            if support.iter().any(|&(lo, hi)| lo <= i && i < hi) {
+                -(i as i8 & 1)
+            } else {
+                (i % 8) as i8 - 4
+            }
+        })
+        .collect();
+    let linear: Vec<i8> = (0..n).map(|i| (i % 13) as i8 - 6).collect();
+    let inverse_two = F::from_u128(((u128::MAX - 0xffffa7f7 + 1) >> 1) + 1);
+    let weight = (0..20).fold(F::one(), |s, _| s * inverse_two);
+    let range = data.iter().map(|&x| x as i64 * (x as i64 + 1)).sum::<i64>();
+    let target = data
+        .iter()
+        .zip(&linear)
+        .map(|(&x, &r)| x as i64 * r as i64)
+        .sum::<i64>();
+    for trial in 0..4 {
+        let start = Instant::now();
+        let mut p = gpu.program().unwrap();
+        let mut transcript = p
+            .transcript(
+                b"fused-relation-timing",
+                b"native-degree3;two-compression-intervals",
+            )
+            .unwrap();
+        let digits = p.digits(&data).unwrap();
+        let relation = Relation {
+            weights: p.digits(&linear).unwrap(),
+            anchor: p.fields(&[inverse_two; 20]).unwrap(),
+            range_image: p.fields(&[weight * F::from_i64(range)]).unwrap(),
+            target: p.fields(&[F::from_i64(target)]).unwrap(),
+            gamma: p.fields(&[F::from_u64(7)]).unwrap(),
+            rho: p.fields(&[F::from_u64(9)]).unwrap(),
+            support: support.clone(),
+        };
+        let proof = p
+            .relation_sumcheck(&mut transcript, digits, &relation)
+            .unwrap();
+        let record = start.elapsed();
+        let output = p.execute(&[proof.witness.value]).unwrap();
+        if trial > 0 {
+            csv.push_str(&format!(
+                "fused_stage2,{n},{trial},{:.6},{:.6},{:.6},{},{}\n",
+                record.as_secs_f64() * 1000.,
+                output.wall_time.as_secs_f64() * 1000.,
+                output.gpu_time.as_secs_f64() * 1000.,
+                output.dispatches,
+                output.submissions
+            ));
+        }
+    }
+    std::fs::write("measurements/resident-pcs.csv", &csv).unwrap();
+    eprintln!("{csv}");
+}

@@ -585,6 +585,14 @@ kernel void sumcheck_start(CHANNEL_ARGS, uint t [[thread_index_in_threadgroup]])
     return;
   Scalar claim = scalar(input + cfg.v[1], 0);
   store(result + cfg.v[2], 0, claim);
+  if (cfg.v[12] == 2) {
+    uint n = cfg.v[13];
+    store(result + cfg.v[2], n + 1, scalar(input + cfg.v[1], 1));
+    store(result + cfg.v[2], n + 2, scalar(input + cfg.v[1], 2));
+    for (uint j = 0; j < n; ++j)
+      store(result + cfg.v[2], n + 3 + j, scalar(input + cfg.v[1], 3 + j));
+    store(result + cfg.v[2], 2 * n + 3, Scalar::one());
+  }
   Sponge s = load_sponge(state + cfg.v[0]);
   absorb_scalar(s, claim);
   save_sponge(state + cfg.v[0], s);
@@ -1298,8 +1306,181 @@ kernel void claim_join(ARGS, uint i [[thread_position_in_grid]]) {
   if (cfg.v[12] == 0)
     store(out + cfg.v[3], i,
           i < cfg.v[4] ? scalar(a + cfg.v[0], i) : scalar(b + cfg.v[1], i - cfg.v[4]));
-  else
+  else if (cfg.v[12] == 1)
     store(out + cfg.v[3], 0,
           (scalar(a + cfg.v[0], 0) - scalar(c + cfg.v[2], 0)) * Scalar::from_u64(1ul << cfg.v[13]) +
               scalar(b + cfg.v[1], 0));
+  else
+    store(out + cfg.v[3], 0,
+          scalar(a + cfg.v[0], 0) * scalar(c + cfg.v[2], 0) + scalar(b + cfg.v[1], 0));
+}
+// Mass below a bound in the already-bound low coordinates. Each coordinate
+// contributes p0=(1-tau)(1-r) or p1=tau*r; prefix products sum free low bits.
+inline Scalar restricted_prefix(device const uint *control, uint n, uint k, long bound) {
+  if (bound <= 0)
+    return Scalar::zero();
+  if (ulong(bound) >= (1ul << k))
+    return scalar(control, 2 * n + 3 + k);
+  Scalar sum = Scalar::zero(), high = Scalar::one();
+  for (int j = int(k) - 1; j >= 0; --j) {
+    Scalar p0 = scalar(control, 3 * n + 4 + j), p1 = scalar(control, 4 * n + 4 + j);
+    if ((ulong(bound) >> j) & 1) {
+      sum = sum + high * p0 * scalar(control, 2 * n + 3 + j);
+      high = high * p1;
+    } else
+      high = high * p0;
+  }
+  return sum;
+}
+inline Scalar supported_weight(device const uint *control, uint n, uint k, ulong base, uint count,
+                               uint lo0, uint hi0, uint lo1, uint hi1) {
+  Scalar mass = Scalar::zero();
+  if (count)
+    mass = restricted_prefix(control, n, k, long(hi0) - long(base)) -
+           restricted_prefix(control, n, k, long(lo0) - long(base));
+  if (count > 1)
+    mass = mass + restricted_prefix(control, n, k, long(hi1) - long(base)) -
+           restricted_prefix(control, n, k, long(lo1) - long(base));
+  return scalar(control, n + 1) * scalar(control, 2 * n + 3 + k) + scalar(control, n + 2) * mass;
+}
+kernel void relation_coefficients(ARGS, device const uint *ctl [[buffer(6)]],
+                                  uint i [[thread_position_in_grid]],
+                                  uint t [[thread_index_in_threadgroup]],
+                                  uint group [[threadgroup_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  uint round = cfg.v[12], n = cfg.v[13];
+  device const uint *control = ctl + cfg.v[15];
+  Scalar q[3] = {Scalar::zero(), Scalar::zero(), Scalar::zero()};
+  if (2 * i < cfg.v[4]) {
+    Scalar x = value(a, cfg.v[0], 2 * i, cfg.v[8]),
+           dx = value(a, cfg.v[0], 2 * i + 1, cfg.v[8]) - x;
+    Scalar y = value(b, cfg.v[1], 2 * i, cfg.v[9]),
+           dy = value(b, cfg.v[1], 2 * i + 1, cfg.v[9]) - y;
+    Scalar tau = scalar(control, n + 3 + round),
+           suffix = equality_weight(c + cfg.v[2], i, cfg.v[14]);
+    Scalar c0 = suffix * (Scalar::one() - tau) *
+                supported_weight(control, n, round, ulong(2 * i) << round, cfg.v[16], cfg.v[17],
+                                 cfg.v[18], cfg.v[19], cfg.v[20]);
+    Scalar c1 = suffix * tau *
+                supported_weight(control, n, round, ulong(2 * i + 1) << round, cfg.v[16], cfg.v[17],
+                                 cfg.v[18], cfg.v[19], cfg.v[20]);
+    Scalar dc = c1 - c0, g0 = x * (x + Scalar::one()), g1 = dx * (x + x + Scalar::one()),
+           g2 = dx * dx;
+    q[0] = x * y + c0 * g0;
+    q[1] = dx * dy + c0 * g2 + dc * g1;
+    q[2] = dc * g2;
+  }
+  threadgroup uint4 partial[4];
+  for (uint j = 0; j < 3; ++j) {
+    Scalar sum = q[j];
+    for (uint step = 16; step; step >>= 1)
+      sum = sum + Scalar{simd_shuffle_down(sum.limb, step)};
+    if ((t & 31) == 0)
+      partial[t / 32] = sum.limb;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (t == 0) {
+      sum = Scalar::zero();
+      for (uint k = 0; k < 4; ++k)
+        sum = sum + Scalar{partial[k]};
+      store(out + cfg.v[3], 3 * group + j, sum);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+}
+kernel void relation_round(CHANNEL_ARGS, uint t [[thread_index_in_threadgroup]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  uint round = cfg.v[12], n = cfg.v[14];
+  threadgroup uint4 partial[4];
+  threadgroup uint votes[4];
+  for (uint j = 0; j < 3; ++j) {
+    Scalar sum = Scalar::zero();
+    for (uint k = t; k < cfg.v[5] / 3; k += 128)
+      sum = sum + scalar(input + cfg.v[1], 3 * k + j);
+    for (uint step = 16; step; step >>= 1)
+      sum = sum + Scalar{simd_shuffle_down(sum.limb, step)};
+    if ((t & 31) == 0)
+      partial[t / 32] = sum.limb;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (t == 0) {
+      sum = Scalar::zero();
+      for (uint k = 0; k < 4; ++k)
+        sum = sum + Scalar{partial[k]};
+      store(wire + cfg.v[3], j, sum);
+    }
+    threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+  }
+  if (t == 0) {
+    Sponge sponge = load_sponge(state + cfg.v[0]);
+    for (uint j = 0; j < 3; ++j)
+      absorb_scalar(sponge, scalar(wire + cfg.v[3], j));
+    save_sponge(state + cfg.v[0], sponge);
+  }
+  threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+  if (!pow_draw(state + cfg.v[0], wire + cfg.v[3], 48, cfg.v[13], t, votes, error))
+    return;
+  if (t == 0) {
+    Sponge sponge = load_sponge(state + cfg.v[0]);
+    draw_scalars(sponge, result + cfg.v[2] + 4 * (round + 1), 1, 2, error);
+    Scalar r = scalar(result + cfg.v[2], round + 1), q0 = scalar(wire + cfg.v[3], 0),
+           q2 = scalar(wire + cfg.v[3], 1), q3 = scalar(wire + cfg.v[3], 2);
+    Scalar q1 = scalar(result + cfg.v[2], 0) - q0 - q0 - q2 - q3;
+    store(result + cfg.v[2], 0, q0 + r * (q1 + r * (q2 + r * q3)));
+    Scalar tau = scalar(result + cfg.v[2], n + 3 + round),
+           p0 = (Scalar::one() - tau) * (Scalar::one() - r), p1 = tau * r;
+    store(result + cfg.v[2], 3 * n + 4 + round, p0);
+    store(result + cfg.v[2], 4 * n + 4 + round, p1);
+    store(result + cfg.v[2], 2 * n + 4 + round,
+          scalar(result + cfg.v[2], 2 * n + 3 + round) * (p0 + p1));
+    save_sponge(state + cfg.v[0], sponge);
+  }
+}
+kernel void relation_end(ARGS, uint t [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || t)
+    return;
+  uint n = cfg.v[12];
+  Scalar x = value(a, cfg.v[0], 0, cfg.v[8]), y = value(b, cfg.v[1], 0, cfg.v[9]);
+  Scalar weight = supported_weight(c + cfg.v[2], n, n, 0, cfg.v[13], cfg.v[14], cfg.v[15],
+                                   cfg.v[16], cfg.v[17]);
+  if (any((x * y + weight * x * (x + Scalar::one())).limb != scalar(c + cfg.v[2], 0).limb))
+    flag(error, 32);
+}
+
+kernel void negative_binary(ARGS, uint word [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || 4 * word >= cfg.v[7])
+    return;
+  uint packed = 0;
+  for (uint j = 0; j < 4; ++j) {
+    uint at = 4 * word + j, bit = at / cfg.v[4], coefficient = at % cfg.v[4];
+    Scalar negative = -scalar(a + cfg.v[0], coefficient);
+    packed |= (((negative.limb[bit / 32] >> (bit % 32)) & 1) ? 255u : 0u) << (8 * j);
+  }
+  out[cfg.v[3] + word] = packed;
+}
+kernel void root_addresses(ARGS, uint word [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || 64 * word >= cfg.v[7])
+    return;
+  uint packed = 0;
+  for (uint j = 0; j < 4; ++j) {
+    uint at = 4 * word + j, poly = at / cfg.v[13], row = at % cfg.v[13];
+    uint digit = row < cfg.v[12] ? byte_value(a + cfg.v[0], poly * cfg.v[12] + row) : 16;
+    packed |= digit << (8 * j);
+  }
+  out[cfg.v[3] + word] = packed;
+}
+kernel void outer_slices(ARGS, uint word [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || 4 * word >= cfg.v[7])
+    return;
+  uint packed = 0, polys = cfg.v[12], blocks = cfg.v[13], slices = cfg.v[14], width = cfg.v[15],
+       block = cfg.v[16], segment = width / polys;
+  for (uint j = 0; j < 4; ++j) {
+    uint at = 4 * word + j, slice = at / width, local = at % width, poly = local / segment,
+         cell = local % segment;
+    uint lo = slice * blocks / slices, hi = (slice + 1) * blocks / slices, digit = 0;
+    if (cell / block < hi - lo)
+      digit = byte_value(a + cfg.v[0], ((poly * blocks + lo) * block) + cell);
+    packed |= digit << (8 * j);
+  }
+  out[cfg.v[3] + word] = packed;
 }

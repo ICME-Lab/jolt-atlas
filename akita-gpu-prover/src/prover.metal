@@ -1282,7 +1282,7 @@ kernel void norm_seal(device const ulong *head,device const ulong *records,devic
     }
     head_hash(s,at);for(uint j=0;j<4;j++)sealed[j]=s[j];
 }
-kernel void norm_coefficients(device const F *records,device const ulong *sealed,device const F *eq,
+kernel void norm_coefficients(device const F *records,device const F *blocks,device const ulong *sealed,device const F *eq,
                               device const int *weights,device NormWeights *coefficients,device F *gates,device F *meta,constant uint &rows,
                               uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
     threadgroup F mix[38];device const F *coords=records+35*row+24;uint d=coords[10].x;
@@ -1303,6 +1303,7 @@ kernel void norm_coefficients(device const F *records,device const ulong *sealed
         if(weights[j]<0){constantTerm=field_add(constantTerm,shift);shift=field_sub(F(0),shift);}
         NormWeights w={a,b,field_add(c,h),h,constantTerm,field_add(field_sub(t,scale_word(a,0xfffffff)),shift),t};
         for(uint op=0;op<2;op++){
+            if(op){device const F *r=blocks+247*row+235;basis=word(1);for(uint k=0;k<10;k++)basis=times(basis,j&(512>>k)?r[k]:field_sub(word(1),r[k]));}
             uint off=op?33:5;F q=times(basis,mix[off]),span=times(basis,mix[off+1]),rem=times(basis,mix[off+2]),gap=times(basis,mix[off+3]),flag=times(basis,mix[off+4]);
             F tag=field_sub(field_sub(flag,gap),scale_word(span,0xffffffe));
             F coef[7]={field_add(q,span),span,field_add(rem,gap),gap,field_sub(field_add(tag,q),rem),field_sub(tag,scale_word(q,0xfffffff)),flag};
@@ -1325,7 +1326,7 @@ kernel void down_start(device const F *eq,device const int *mid,device const int
         ulong s[25]={};for(uint i=0;i<4;i++)s[i]=sealed[i];
         s[4]=cfg.z?0x31762d6a72706ful:0x31762d6e776f64ul;s[5]=cfg.x;
         for(uint i=0;i<4;i++)s[6+i]=((device ulong*)values)[i];
-        if(cfg.z){s[10]=as_type<ulong2>(out[0]).x;s[11]=as_type<ulong2>(out[0]).y;}
+        if(cfg.z){s[10]=as_type<ulong2>(out[234]).x;s[11]=as_type<ulong2>(out[234]).y;}
         head_hash(s,cfg.z?12:10);for(uint i=0;i<4;i++)chain[i]=s[i];
     }
 }
@@ -1841,7 +1842,7 @@ kernel void value_product(device Pair *work,device const F *partial,device F *re
         head_hash(s,11);for(uint j=0;j<4;j++)digest[j]=s[j];
     }
     threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
-    device Pair *ab=work+head*1024;pair_sumcheck(ab,1024,digest,(device Pair*)(out+2),nullptr,sh,point,lane);
+    device Pair *ab=work+head*1024;pair_sumcheck(ab,1024,digest,(device Pair*)(out+2),row+260+20*ctz(shape.x),sh,point,lane);
     if(!lane)out[1]=ab[0].zero;
 }
 
@@ -2084,7 +2085,7 @@ kernel void head_projection(device F *row,device Pair *work,constant uint2 &cfg,
         head_hash(s,9);for(uint i=0;i<4;i++)digest[i]=s[i];
     }
     threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
-    pair_sumcheck(work,1024,digest,(device Pair*)(out+1),nullptr,part,point,j);
+    pair_sumcheck(work,1024,digest,(device Pair*)(out+1),row+270+20*r+10*cfg.y,part,point,j);
     if(!j)out[21]=work[0].zero;
 }
 
@@ -2175,4 +2176,66 @@ kernel void key_squares(device F *work,device F *row,constant uint &time,uint j 
     threadgroup Quartic sums[128];threadgroup F point;
     key_rounds<3>(work,128*time,out,out+3*n+1,(device ulong*)(row+5),sums,point,F(0),F(0),F(0),j);
     if(!j)out[3*n]=work[1];
+}
+
+// Both the MLP skip and its normalized input use this residual row.
+kernel void middle_norm(device const int *x,device const int *y,device const int *weights,device const F *skip_basis,
+    device const F *hidden_point,device const ulong *parent,device F *row,device Pair *work,constant uint &unused,
+    uint j [[thread_index_in_threadgroup]]){
+    device F *out=row+212;device ulong *digest=(device ulong*)(out+33);
+    threadgroup Pair part[128];threadgroup ulong den;threadgroup F a,b,point;
+    ulong sq=0;for(uint i=j;i<1024;i+=128)sq+=ulong(long(x[i])*x[i]);
+    reduce(part,{as_type<F>(ulong2(sq,0)),F(0)},j);
+    if(!j){out[0]=part[0].zero;ulong ss=as_type<ulong2>(out[0]).x,mean=ss/1024+(ss%1024>=512)+268;
+        ulong d=ulong(sqrt(float(mean)));while((d+1)*(d+1)<=mean)d++;while(d*d>mean)d--;den=d;}
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    F rem=F(0);for(uint i=j;i<1024;i+=128){F e=eq_index(hidden_point,10,i);
+        rem=field_add(rem,signed_long(e,long(x[i])*weights[i]-long(den)*y[i]));
+        work[i]={signed_scale(word(1),x[i]),signed_scale(e,weights[i])};}
+    reduce(part,{rem,F(0)},j);
+    if(!j){out[1]=part[0].zero;ulong s[25]={};for(uint i=0;i<4;i++)s[i]=parent[i];s[4]=0x6d726f6e2d64696dul;
+        for(uint i=0;i<2;i++){s[5+i]=as_type<ulong2>(row[89])[i];s[7+i]=as_type<ulong2>(row[0])[i];
+            s[9+i]=as_type<ulong2>(out[0])[i];s[11+i]=as_type<ulong2>(out[1])[i];}
+        head_hash(s,13);for(uint i=0;i<4;i++)digest[i]=s[i];a=key_mix(digest,0);b=key_mix(digest,1);}
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    for(uint i=j;i<1024;i+=128)work[i].quadratic=field_add(work[i].zero,field_add(times(a,work[i].quadratic),times(b,skip_basis[i])));
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    pair_sumcheck(work,1024,digest,(device Pair*)(out+2),out+23,part,point,j);
+    if(!j)out[22]=work[0].zero;
+}
+
+// Bind every projection before batching its claims on the same normalized tensor.
+kernel void input_seed(device const F *rows,device ulong *digest,device F *mix,constant uint2 &cfg,
+    uint j [[thread_index_in_threadgroup]]){
+    if(!j){
+        ulong s[25]={};s[0]=0x657375662d766b71ul;uint at=1,r=ctz(cfg.x);
+        for(uint h=0;h<16;h++){
+            device const F *row=rows+h*cfg.y;device const ulong *d=(device const ulong*)(row+5);
+            for(uint k=0;k<6;k++){s[at++]^=k<4?d[k]:as_type<ulong2>(row[259+20*r])[k-4];
+                if(at==17){permutation(s);at=0;}}
+        }
+        head_hash(s,at);for(uint k=0;k<4;k++)digest[k]=s[k];
+    }
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    if(j<48)mix[j]=key_mix(digest,j);
+}
+kernel void input_basis(device const F *rows,device F *basis,constant uint3 &cfg,uint i [[thread_position_in_grid]]){
+    uint width=cfg.x+1024,h=i/width/3,side=(i/width)%3,j=i%width,r=ctz(cfg.x);if(h>=16)return;
+    device const F *row=rows+h*cfg.y;
+    F v;
+    if(j<cfg.x){
+        v=side==0?word(j==cfg.z):eq_index(row+(side==1?231+19*r:7+2*r),r,j);
+        v=times(v,basis[3*h+side]);
+    }else v=eq_index(row+260+20*r+(side==2?0:side+1)*10,10,j-cfg.x);
+    basis[48+i]=v;
+}
+kernel void input_pairs(device const int *normalized,device const F *basis,device F *x,device F *y,
+    constant uint2 &cfg,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint t=group/8,c=(group%8)*128+lane,width=cfg.x+1024;threadgroup F w[48];
+    if(lane<48)w[lane]=basis[48+lane*width+t];threadgroup_barrier(mem_flags::mem_threadgroup);
+    F sum=F(0);for(uint i=0;i<48;i++)sum=field_add(sum,times(w[i],basis[48+i*width+cfg.x+c]));
+    x[t*1024+c]=t<=cfg.y?signed_scale(word(1),normalized[t*1024+c]):F(0);y[t*1024+c]=sum;
+}
+kernel void input_result(device const F *messages,device const F *x,device F *out,constant uint &rounds,uint j [[thread_index_in_threadgroup]]){
+    if(j<3*rounds)out[j]=messages[j];if(!j)out[3*rounds]=x[0];
 }

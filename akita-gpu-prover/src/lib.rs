@@ -229,6 +229,11 @@ mod metal {
                     "key_division",
                     "key_square_factors",
                     "key_squares",
+                    "middle_norm",
+                    "input_seed",
+                    "input_basis",
+                    "input_pairs",
+                    "input_result",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2318,7 +2323,7 @@ mod metal {
                 .transpose()?;
             let projected_q = commit.map(|_| m.buffer(k * 2048 * 4, true)).transpose()?;
             let projected_k = commit.map(|_| buf(1024)).transpose()?;
-            let pv_stride = 260
+            let pv_stride = 290
                 + 20 * (1 + *positions.iter().max().unwrap())
                     .next_power_of_two()
                     .ilog2() as usize;
@@ -2334,15 +2339,19 @@ mod metal {
             let pv = commit
                 .map(|_| m.buffer(k * 16 * pv_stride * 16, false))
                 .transpose()?;
+            let input_rounds = 10 + time_bound.ilog2() as usize;
+            let input_records = commit
+                .map(|_| m.buffer(k * (3 * input_rounds + 1) * 16, false))
+                .transpose()?;
             let down = commit
                 .map(|_| -> Result<_, String> {
                     Ok((
-                        m.buffer(16384 * 16, true)?,
-                        m.buffer(16384 * 16, true)?,
-                        m.buffer(14 * 48, true)?,
-                        m.buffer(16 * 32, true)?,
+                        m.buffer(16384.max(time_bound * 1024) * 16, true)?,
+                        m.buffer(16384.max(time_bound * 1024) * 16, true)?,
+                        m.buffer(14.max(input_rounds) * 48, true)?,
+                        m.buffer(16.max(time_bound) * 32, true)?,
                         m.buffer(32, true)?,
-                        m.buffer(k * 212 * 16, false)?,
+                        m.buffer(k * 247 * 16, false)?,
                     ))
                 })
                 .transpose()?;
@@ -2763,7 +2772,7 @@ mod metal {
 
                     let (ga, gb, dm, dp, dc, output) = down.as_ref().unwrap();
                     for (i, &pos) in positions.iter().enumerate() {
-                        let offset = i * 212 * 16;
+                        let offset = i * 247 * 16;
                         m.dispatch(e, 4, &[(rows, (i * 35 + 24) * 16), (common, 0)], 1024u32, 8);
                         // Both residual additions reduce to a rounded matrix product at the same point.
                         let project_residual =
@@ -2782,7 +2791,11 @@ mod metal {
                                         (common, 0),
                                         (skip, 0),
                                         (remainder, 0),
-                                        (sealed, 0),
+                                        if record == 0 {
+                                            (sealed, 0)
+                                        } else {
+                                            (output, offset + 245 * 16)
+                                        },
                                         (dc, 0),
                                         (output, offset),
                                     ],
@@ -2885,6 +2898,22 @@ mod metal {
                         );
                         m.record_product(e, ga, gb, dc, dm, dp, 1024);
                         m.dispatch(e, 84, &[(dm, 0), (ga, 0), (output, offset)], 0u32, 1);
+                        m.dispatch(
+                            e,
+                            129,
+                            &[
+                                (&mid, pos as usize * 1024 * 4),
+                                (&h, pos as usize * 1024 * 4),
+                                (&self.weights[self.weights.len() - 4], 0),
+                                (common, 0),
+                                (dm, 10 * 32),
+                                (dc, 0),
+                                (output, offset),
+                                (gb, 0),
+                            ],
+                            0u32,
+                            1,
+                        );
                         let bins = 4096 * 16;
                         let links = bins + 16384 * 4;
                         let mixers = links + 3072 * 4;
@@ -2958,6 +2987,13 @@ mod metal {
                             &[(meta, base + 4112 * 16), (meta, base + 16 * 16)],
                             4096u32,
                             32,
+                        );
+                        m.dispatch(
+                            e,
+                            4,
+                            &[(output, offset + 235 * 16), (common, 0)],
+                            1024u32,
+                            8,
                         );
                         project_residual(
                             &residuals[27],
@@ -3177,12 +3213,54 @@ mod metal {
                                 m.dispatch(e, 124, &[rec, work], [time, side], 1);
                             }
                         }
+                        let nrounds = (time.ilog2() + 10) as usize;
+                        m.dispatch(
+                            e,
+                            130,
+                            &[row, (dc, 0), (wtiles, 0)],
+                            [time, pv_stride as u32],
+                            1,
+                        );
+                        m.dispatch(
+                            e,
+                            131,
+                            &[row, (wtiles, 0)],
+                            [time, pv_stride as u32, pos],
+                            (48 * (time as usize + 1024)).div_ceil(128),
+                        );
+                        m.dispatch(
+                            e,
+                            132,
+                            &[
+                                (v_input.as_ref().unwrap(), 0),
+                                (wtiles, 0),
+                                (ga, 0),
+                                (gb, 0),
+                            ],
+                            [time, pos],
+                            time as usize * 8,
+                        );
+                        m.record_product(e, ga, gb, dc, dm, dp, 1024 * time);
+                        m.dispatch(
+                            e,
+                            133,
+                            &[
+                                (dm, 0),
+                                (ga, 0),
+                                (
+                                    input_records.as_ref().unwrap(),
+                                    i * (3 * input_rounds + 1) * 16,
+                                ),
+                            ],
+                            nrounds as u32,
+                            1,
+                        );
                     }
                     m.dispatch(
                         e,
                         73,
                         &[(sealed, 0), (output, 0), (dc, 0)],
-                        [k as u32, 424, 424],
+                        [k as u32, 494, 470],
                         1,
                     );
                     m.dispatch(
@@ -3232,6 +3310,7 @@ mod metal {
                         74,
                         &[
                             rows,
+                            output,
                             dc,
                             common,
                             &self.weights[1],
@@ -3390,7 +3469,7 @@ mod metal {
                                 down: (0..k)
                                     .map(|i| {
                                         let p = Metal::contents::<u128>(&down.as_ref().unwrap().5)
-                                            .add(i * 212);
+                                            .add(i * 247);
                                         super::DownProof {
                                             weighted_values: std::array::from_fn(|head| {
                                                 let at =
@@ -3488,6 +3567,25 @@ mod metal {
                                                     .to_vec(),
                                                 }
                                             }),
+                                            input: {
+                                                let rounds =
+                                                    (positions[i] + 1).next_power_of_two().ilog2()
+                                                        as usize
+                                                        + 10;
+                                                let out = Metal::contents::<u128>(
+                                                    input_records.as_ref().unwrap(),
+                                                )
+                                                .add(i * (3 * input_rounds + 1));
+                                                super::InputProduct {
+                                                    rounds: std::slice::from_raw_parts(
+                                                        out.cast(),
+                                                        rounds,
+                                                    )
+                                                    .to_vec(),
+                                                    value: out.add(3 * rounds).read(),
+                                                }
+                                            },
+                                            middle: p.add(212).cast::<super::MiddleNorm>().read(),
                                             block_input: p.add(187).read(),
                                             attention_remainder: p.add(188).read(),
                                             attention_rounds: p
@@ -3969,7 +4067,20 @@ pub struct AttentionClaim {
     pub quotient: u128,
     pub mass: u128,
 }
+#[repr(C)]
+pub struct MiddleNorm {
+    pub square: u128,
+    pub remainder: u128,
+    pub rounds: [[u128; 2]; 10],
+    pub residual: u128,
+}
+pub struct InputProduct {
+    pub rounds: Vec<[u128; 2]>,
+    pub value: u128,
+}
 pub struct DownProof {
+    pub input: InputProduct,
+    pub middle: MiddleNorm,
     pub weighted_values: [AttentionProduct; 16],
     pub block_input: u128,
     pub attention_remainder: u128,
@@ -3994,6 +4105,11 @@ pub struct DownProof {
     pub gate: u128,
 }
 pub struct DownClaim {
+    /// Evaluation of the normalized block input, zero beyond this causal prefix.
+    pub normalized_point: Vec<u128>,
+    pub normalized: u128,
+    pub block_input_point: Vec<u128>,
+    pub middle_remainder: u128,
     pub weighted_values: Vec<AttentionClaim>,
     pub block_input: u128,
     pub attention_point: Vec<u128>,
@@ -4036,6 +4152,7 @@ pub fn reduce_greedy_head(
     query_norm: &[i32; 128],
     key_projection: &[i16],
     key_norm: &[i32; 128],
+    middle_weights: &[i32; 1024],
     context: [u8; 32],
     seed: [u8; 32],
     tokens: &[u32],
@@ -4190,7 +4307,9 @@ pub fn reduce_greedy_head(
             .chain(&d.selectors)
             .chain([&d.block_input, &d.attention_remainder])
             .chain(d.attention_rounds.iter().flatten())
-            .chain([&d.attention])
+            .chain([&d.attention, &d.middle.square, &d.middle.remainder])
+            .chain(d.middle.rounds.iter().flatten())
+            .chain([&d.middle.residual])
         {
             if *v >= MODULUS {
                 return Err("noncanonical output proof".into());
@@ -4285,7 +4404,7 @@ pub fn reduce_greedy_head(
             }
             let att = &mixes[i * 38 + 33..i * 38 + 38];
             for (&r, v) in att.iter().zip([
-                sub(down.skip, down.block_input),
+                sub(down.middle.residual, down.block_input),
                 0,
                 add(down.attention_remainder, 8191),
                 16382,
@@ -4318,19 +4437,7 @@ pub fn reduce_greedy_head(
                     add(sub(t, mul(a, 0xfffffff)), shift),
                     t,
                 ]);
-                for (dest, mix) in coef[7..].chunks_exact_mut(7).zip([extra, att]) {
-                    let [q, span, rem, gap, flag] = std::array::from_fn(|j| mul(p, mix[j]));
-                    let tag = sub(sub(flag, gap), mul(span, 0xffffffe));
-                    dest.copy_from_slice(&[
-                        add(q, span),
-                        span,
-                        add(rem, gap),
-                        gap,
-                        sub(add(tag, q), rem),
-                        sub(tag, mul(q, 0xfffffff)),
-                        flag,
-                    ]);
-                }
+                coef[7..14].copy_from_slice(&rounding_coefficients(p, extra));
                 weights.push(coef);
             }
             Ok(RmsClaim {
@@ -4444,6 +4551,47 @@ pub fn reduce_greedy_head(
             {
                 return Err("noncanonical SiLU interval".into());
             }
+            let middle = &d.middle;
+            let square = u64::try_from(middle.square).map_err(|_| "middle RMS square overflow")?;
+            let den = (square / 1024 + u64::from(square % 1024 >= 512) + 268).isqrt();
+            let mut bytes = digest.to_vec();
+            bytes.extend(b"mid-norm");
+            for v in [d.hidden, d.skip, middle.square, middle.remainder] {
+                bytes.extend(v.to_le_bytes());
+            }
+            let seed = hash(&bytes);
+            let mix = draw_fields(seed, 2);
+            let raw = add(
+                middle.square,
+                add(
+                    mul(mix[0], add(mul(den as u128, d.hidden), middle.remainder)),
+                    mul(mix[1], d.skip),
+                ),
+            );
+            let (mid_point, mid_digest, end) = product_rounds(seed, raw, &middle.rounds)?;
+            let mut coeff = 0;
+            let att = &mixes[i * 38 + 33..i * 38 + 38];
+            for (j, ((p, h), s)) in equality(&mid_point)
+                .into_iter()
+                .zip(equality(&hidden_point))
+                .zip(equality(&r.point))
+                .enumerate()
+            {
+                coeff = add(
+                    coeff,
+                    mul(
+                        p,
+                        add(
+                            signed_product(mul(mix[0], h), middle_weights[j]),
+                            mul(mix[1], s),
+                        ),
+                    ),
+                );
+                weights[i * 1024 + j][14..].copy_from_slice(&rounding_coefficients(p, att));
+            }
+            if end != mul(middle.residual, add(middle.residual, coeff)) {
+                return Err("post-attention RMSNorm and residual failed".into());
+            }
             let mut seed = digest.to_vec();
             seed.extend(0x31762d756c6973u64.to_le_bytes());
             for v in [d.hidden].iter().chain(&d.interval_slacks) {
@@ -4506,14 +4654,14 @@ pub fn reduce_greedy_head(
             if value != d.selectors.iter().copied().fold(row_eq, mul) {
                 return Err("SiLU selector sumcheck failed".into());
             }
-            let mut branch = sealed.to_vec();
+            let mut branch = mid_digest.to_vec();
             branch.extend(0x31762d6a72706fu64.to_le_bytes());
             branch.extend((i as u64).to_le_bytes());
-            for v in [d.block_input, d.attention_remainder, d.skip] {
+            for v in [d.block_input, d.attention_remainder, middle.residual] {
                 branch.extend(v.to_le_bytes());
             }
             let raw = add(
-                mul(16384, sub(d.skip, d.block_input)),
+                mul(16384, sub(middle.residual, d.block_input)),
                 d.attention_remainder,
             );
             let (attention_point, attention_seed, value) =
@@ -4521,7 +4669,7 @@ pub fn reduce_greedy_head(
             if value
                 != mul(
                     d.attention,
-                    matrix_eval(attention_projection, 2048, &r.point, &attention_point),
+                    matrix_eval(attention_projection, 2048, &mid_point, &attention_point),
                 )
             {
                 return Err("attention output projection failed".into());
@@ -4529,6 +4677,7 @@ pub fn reduce_greedy_head(
             let head_weights = equality(&attention_point[..4]);
             let mut projected = 0;
             let mut weighted_values = Vec::with_capacity(16);
+            let mut inputs = b"qkv-fuse".to_vec();
             for (h, pv) in d.weighted_values.iter().enumerate() {
                 let rounds = (r.position + 1).next_power_of_two().ilog2() as usize;
                 if pv.rounds.len() != rounds
@@ -4906,7 +5055,7 @@ pub fn reduce_greedy_head(
                     return Err("key squared norm failed".into());
                 }
                 let seed = bind(digest, b"keys-prj", &[key.projected, key.remainder]);
-                let (channel, _, end) = product_rounds(
+                let (channel, input_digest, end) = product_rounds(
                     seed,
                     add(mul(16384, key.projected), key.remainder),
                     &key.projection,
@@ -4915,6 +5064,8 @@ pub fn reduce_greedy_head(
                 if end != mul(key.normalized, matrix_eval(weights, 1024, sc, &channel)) {
                     return Err("key projection failed".into());
                 }
+                inputs.extend(input_digest);
+                inputs.extend(key.normalized.to_le_bytes());
                 let mut key_input_point = st.to_vec();
                 key_input_point.extend(channel);
                 weighted_values.push(AttentionClaim {
@@ -4954,7 +5105,48 @@ pub fn reduce_greedy_head(
             if projected != d.attention {
                 return Err("attention head combination failed".into());
             }
+            let dimension = (r.position + 1).next_power_of_two().ilog2() as usize;
+            if d.input.rounds.len() != 10 + dimension || d.input.value >= MODULUS {
+                return Err("invalid block input reduction".into());
+            }
+            let seed = hash(&inputs);
+            let mixes = draw_fields(seed, 48);
+            let mut sum = 0;
+            for (pv, w) in weighted_values.iter().zip(mixes.chunks_exact(3)) {
+                for (&a, b) in w.iter().zip([pv.query_input, pv.key_input, pv.normalized]) {
+                    sum = add(sum, mul(a, b));
+                }
+            }
+            let (normalized_point, _, end) = product_rounds(seed, sum, &d.input.rounds)?;
+            let (t, c) = normalized_point.split_at(dimension);
+            let eq = |p: &[u128], q: &[u128]| {
+                p.iter().zip(q).fold(1, |e, (&a, &b)| {
+                    mul(e, add(mul(a, b), mul(sub(1, a), sub(1, b))))
+                })
+            };
+            let pos_weight = equality(t)[r.position as usize];
+            let mut coefficient = 0;
+            for (pv, w) in weighted_values.iter().zip(mixes.chunks_exact(3)) {
+                let (kt, kc) = pv.key_input_point.split_at(dimension);
+                for (i, (a, b)) in [
+                    (pos_weight, &pv.query_input_point[..]),
+                    (eq(t, kt), kc),
+                    (eq(t, &pv.time), &pv.input_point[..]),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    coefficient = add(coefficient, mul(w[i], mul(a, eq(c, b))));
+                }
+            }
+            if end != mul(d.input.value, coefficient) {
+                return Err("QKV shared input reduction failed".into());
+            }
             Ok(DownClaim {
+                normalized_point,
+                normalized: d.input.value,
+                block_input_point: mid_point,
+                middle_remainder: middle.remainder,
                 weighted_values,
                 block_input: d.block_input,
                 attention_point,
@@ -5119,6 +5311,19 @@ pub fn reduce_greedy_head(
     })
 }
 
+fn rounding_coefficients(basis: u128, mix: &[u128]) -> [u128; 7] {
+    let [q, span, rem, gap, flag] = std::array::from_fn(|j| mul(basis, mix[j]));
+    let tag = sub(sub(flag, gap), mul(span, 0xffffffe));
+    [
+        add(q, span),
+        span,
+        add(rem, gap),
+        gap,
+        sub(add(tag, q), rem),
+        sub(tag, mul(q, 0xfffffff)),
+        flag,
+    ]
+}
 fn rounding_weight(coef: &[u128], n: usize) -> u128 {
     if n >= 22 {
         coef[n - 18]

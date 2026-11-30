@@ -213,7 +213,7 @@ with open(sys.argv[1],'rb') as f:
     let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
 with open(sys.argv[1],'rb') as f:
  n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));
- for name,count in [('model.norm.weight',1024),('model.layers.27.self_attn.q_norm.weight',128),('model.layers.27.self_attn.k_norm.weight',128)]:
+ for name,count in [('model.norm.weight',1024),('model.layers.27.self_attn.q_norm.weight',128),('model.layers.27.self_attn.k_norm.weight',128),('model.layers.27.post_attention_layernorm.weight',1024)]:
   f.seek(8+n+h[name]['data_offsets'][0]); v=struct.unpack('<%dH'%count,f.read(2*count))
   vals=[struct.unpack('<f',struct.pack('<I',i<<16))[0]*16384 for i in v];sys.stdout.buffer.write(struct.pack('<%di'%count,*(int(x+0.5) if x>=0 else int(x-0.5) for x in vals)))"#]).arg(&path).output().unwrap();
     assert!(weights.status.success());
@@ -226,7 +226,8 @@ with open(sys.argv[1],'rb') as f:
         .collect();
     let norm: [i32; 1024] = norms[..1024].try_into().unwrap();
     let query_norm: [i32; 128] = norms[1024..1152].try_into().unwrap();
-    let key_norm: [i32; 128] = norms[1152..].try_into().unwrap();
+    let key_norm: [i32; 128] = norms[1152..1280].try_into().unwrap();
+    let middle_weights: [i32; 1024] = norms[1280..].try_into().unwrap();
     let check =
         |tokens: &[u32], positions: &[u32], cert: &akita_gpu_prover::Trace, roots: &[[u8; 256]]| {
             let reduction = |r: &[[u8; 256]]| {
@@ -242,6 +243,7 @@ with open(sys.argv[1],'rb') as f:
                     &query_norm,
                     &key_proj,
                     &key_norm,
+                    &middle_weights,
                     [31; 32],
                     [19; 32],
                     tokens,
@@ -367,6 +369,7 @@ with open(sys.argv[1],'rb') as f:
             &query_norm,
             &key_proj,
             &key_norm,
+            &middle_weights,
             [31; 32],
             [19; 32],
             &ids[..8],
@@ -425,6 +428,12 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].weighted_values[0].remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].remainder ^= 1;
+    proof.down[0].input.value ^= 1;
+    reject(proof);
+    proof.down[0].input.value ^= 1;
+    proof.down[0].middle.residual ^= 1;
+    reject(proof);
+    proof.down[0].middle.residual ^= 1;
     proof.down[0].attention ^= 1;
     reject(proof);
     proof.down[0].attention ^= 1;
@@ -503,7 +512,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         assert_eq!(groups.len(), 13);
         eprintln!(
-            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down and attention output projections and causal weighted sums, V projection, exponential lookup QK, RoPE, Q/K RMSNorm and Q/K projection reductions wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down and attention output projections and causal weighted sums, V projection, exponential lookup QK, RoPE, Q/K RMSNorm and Q/K projections, MLP normalization and shared input reduction wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected
@@ -551,6 +560,7 @@ with open(sys.argv[1],'rb') as f:
             &query_norm,
             &key_proj,
             &key_norm,
+            &middle_weights,
             [31; 32],
             [19; 32],
             &tokens,

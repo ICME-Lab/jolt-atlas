@@ -524,9 +524,11 @@ fn measure_akita_root() {
     let mut samples = Vec::new();
     let mut prepare = Vec::new();
     let mut fold = Vec::new();
-    let coins: Vec<i16> = (0..94)
-        .flat_map(|block| (1..=31).map(move |i| if (block / 2 + i) % 2 == 0 { i } else { -i }))
-        .collect();
+    let statement = akita_gpu_prover::RootStatement {
+        session: b"root-fold-timing",
+        descriptor: b"47 column timing fixture",
+        commitment_digest: [23; 32],
+    };
     for trial in 0..6 {
         let start = std::time::Instant::now();
         let root = key.commit_resident(&addresses).unwrap();
@@ -537,7 +539,13 @@ fn measure_akita_root() {
         let prepare_time = start.elapsed();
         assert_ne!(opening.payload, [0; 256]);
         let start = std::time::Instant::now();
-        assert!(opening.fold(&coins).unwrap().resident_bytes() > 0);
+        assert!(
+            opening
+                .fold_native(akita_gpu_prover::RootStatement { ..statement })
+                .unwrap()
+                .resident_bytes()
+                > 0
+        );
         let fold_time = start.elapsed();
         if trial != 0 {
             fold.push(fold_time);
@@ -546,7 +554,10 @@ fn measure_akita_root() {
         }
     }
     fold.sort_unstable();
-    eprintln!("Akita sparse fold median: {:?}", fold[2]);
+    eprintln!(
+        "Akita native transcript and sparse fold median: {:?}",
+        fold[2]
+    );
     prepare.sort_unstable();
     eprintln!(
         "Akita opening preparation median: {:?}, samples: {:?}",

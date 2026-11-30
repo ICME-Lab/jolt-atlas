@@ -731,3 +731,172 @@ kernel void packing_quotient(device const F *partials [[buffer(0)]],
     }
   quotient[i] = q;
 }
+
+// Word-oriented v8 overwrite duplex. Its absorb convention differs from SHAKE.
+struct Duplex {
+  ulong words[25];
+  uint absorbed, squeezed;
+  void put(ulong value) thread {
+    if (absorbed == 17) {
+      keccak(words);
+      absorbed = 0;
+    }
+    words[absorbed++] = value;
+    squeezed = 17;
+  }
+  ulong take() thread {
+    absorbed = 0;
+    if (squeezed == 17) {
+      keccak(words);
+      squeezed = 0;
+    }
+    return words[squeezed++];
+  }
+};
+
+inline uint find_work(thread Duplex &s, uint bits, uint lane, threadgroup uint *best) {
+  if (!bits)
+    return 0;
+  uint end = 1u << (bits + 7), mask = (1u << bits) - 1;
+  for (uint base = 0; base < end; base += 128) {
+    uint nonce = base + lane;
+    Duplex d = s;
+    d.put(nonce);
+    uint yes = uint(d.take()) & mask;
+    uint ballot = uint(simd_vote::vote_t(simd_ballot(yes == 0)));
+    if (lane % 32 == 0)
+      best[lane / 32] = ballot ? nonce + ctz(ballot) : ~0u;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint selected = min(min(best[0], best[1]), min(best[2], best[3]));
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (selected != ~0u) {
+      if (!lane) {
+        s.put(selected);
+        (void)s.take();
+      }
+      return selected;
+    }
+  }
+  return ~0u;
+}
+
+struct Draw {
+  uint public_words, polynomials, batch_work, fold_work, response, message_words;
+};
+kernel void native_fold_draw(device const ulong *input [[buffer(0)]],
+                             device ulong *message [[buffer(1)]], device F *weights [[buffer(2)]],
+                             device uint *control [[buffer(3)]], constant Draw &p [[buffer(4)]],
+                             uint lane [[thread_index_in_threadgroup]]) {
+  Duplex s = {};
+  s.squeezed = 17;
+  for (uint i = 0; i < p.public_words; ++i)
+    s.put(input[i]);
+
+  threadgroup uint best[4], failed;
+  uint batch_nonce = find_work(s, p.batch_work, lane, best);
+  if (!lane) {
+    uint accepted = 0;
+    // One spare in q128 suffices for both admitted widths.
+    for (uint i = 0; i <= p.polynomials; ++i) {
+      ulong lo = s.take(), hi = s.take();
+      if ((hi != ~0ul || lo < 0xffffffff00005809ul) && accepted < p.polynomials)
+        weights[accepted++] = pair_words(lo, hi);
+    }
+    failed = batch_nonce == ~0u || accepted != p.polynomials;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (failed) {
+    if (!lane)
+      control[0] = 1;
+    return;
+  }
+  threadgroup ulong next[25];
+  threadgroup uint positions[2];
+  if (!lane) {
+    s.put(p.response);
+    for (uint i = 0; i < 25; ++i)
+      next[i] = s.words[i];
+    positions[0] = s.absorbed;
+    positions[1] = s.squeezed;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (lane) {
+    for (uint i = 0; i < 25; ++i)
+      s.words[i] = next[i];
+    s.absorbed = positions[0];
+    s.squeezed = positions[1];
+  }
+  uint fold_nonce = find_work(s, p.fold_work, lane, best);
+  if (!lane) {
+    control[0] = fold_nonce == ~0u ? 2u : 0u;
+    control[1] = batch_nonce;
+    control[2] = fold_nonce;
+    for (uint i = 0; i < p.message_words; ++i)
+      message[i] = s.take();
+    for (uint i = 0; i < 25; ++i)
+      message[p.message_words + i] = s.words[i];
+    message[p.message_words + 25] = s.absorbed;
+    message[p.message_words + 26] = s.squeezed;
+  }
+}
+
+struct Shell {
+  uint degree, terms, bits, count;
+};
+inline uint bits_at(device const uint *message, uint start) {
+  uint shift = start % 32;
+  uint lo = message[start / 32];
+  return shift ? (lo >> shift) | (message[start / 32 + 1] << (32 - shift)) : lo;
+}
+inline bool exceeds(uint4 a, uint4 b) {
+  for (int i = 3; i >= 0; --i)
+    if (a[i] != b[i])
+      return a[i] > b[i];
+  return false;
+}
+inline uint4 subtract_rank(uint4 a, uint4 b) {
+  ulong borrow = 0;
+  for (uint i = 0; i < 4; ++i) {
+    ulong step = ulong(a[i]) - b[i] - borrow;
+    a[i] = uint(step);
+    borrow = step >> 63;
+  }
+  return a;
+}
+kernel void unrank_sparse(device const uint *message [[buffer(0)]],
+                          device const uint4 *choose [[buffer(1)]], device int *coins [[buffer(2)]],
+                          device const uint *control [[buffer(3)]], constant Shell &p [[buffer(4)]],
+                          uint block [[thread_position_in_grid]]) {
+  if (block >= p.count)
+    return;
+  if (control[0]) {
+    // Write bounded indexes even on a failure. The host rejects this attempt.
+    for (uint i = 0; i < p.terms; ++i)
+      coins[block * p.terms + i] = int(i + 1);
+    return;
+  }
+  uint start = block * p.bits;
+  uint signs = bits_at(message, start);
+  uint rank_bits = p.bits - p.terms;
+  uint4 rank = uint4(0);
+  for (uint i = 0; 32 * i < rank_bits; ++i) {
+    uint n = min(32u, rank_bits - 32 * i);
+    uint x = bits_at(message, start + p.terms + 32 * i);
+    rank[i] = n == 32 ? x : x & ((1u << n) - 1);
+  }
+  uint limit = p.degree;
+  for (uint k = p.terms; k > 0; --k) {
+    device const uint4 *coefficients = choose + k * (p.degree + 1);
+    uint lo = k - 1, hi = limit;
+    while (hi - lo > 1) {
+      uint mid = (lo + hi) / 2;
+      if (exceeds(coefficients[mid], rank))
+        hi = mid;
+      else
+        lo = mid;
+    }
+    rank = subtract_rank(rank, coefficients[lo]);
+    coins[block * p.terms + k - 1] = ((signs >> (k - 1)) & 1u) ? -int(lo + 1) : int(lo + 1);
+    limit = lo;
+  }
+}

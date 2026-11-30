@@ -760,3 +760,16 @@ evaluation and H commitment, and 1.70 ms for GPU sparse response and packing
 quotient. These are separate medians of five measurements. The fold takes
 supplied challenges. Native transcript sampling, other relation quotients,
 successor commitments and recursive verification are outside the timings.
+
+## Native root transcript and sparse fold
+
+On the same Mac and 47-column synthetic input, the root commitment took
+70.68 ms with cached keys. Opening preparation through H took 8.28 ms.
+After H, native transcript replay on the prover side, including both work
+nonces, sparse challenge decoding, and construction of the root response
+and packing quotient took 3.46 ms. These are medians of five runs after
+one warmup. Public setup took 228.57 ms in a separate sample. The fold
+sample uses a fixture descriptor and commitment digest and excludes the
+other relation quotients, successor commitments, and recursive verification.
+The earlier 1.70 ms fold sample started with externally supplied sparse
+challenges.

@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 16],
+    kernels: [Object; 18],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(16);
+            let mut kernels = Vec::with_capacity(18);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -253,6 +253,8 @@ impl Metal {
                 "opening_value",
                 "fold_root_source",
                 "packing_quotient",
+                "native_fold_draw",
+                "unrank_sparse",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -723,6 +725,7 @@ pub struct AkitaRoot<'a> {
     metal: &'a Metal,
     profile: RootProfile,
     keys: [RingKey; 6],
+    combinations: Buffer,
 }
 
 fn public_setup(seed: [u8; 32], fields: usize) -> Vec<u32> {
@@ -928,11 +931,16 @@ impl Metal {
                 spectrum,
             });
         }
+        let degree = profile.inner.degree;
+        let combinations_table = binomials(degree, if degree == 512 { 19 } else { 31 });
+        let mut combinations = Buffer::new(&self.device, combinations_table.len())?;
+        combinations.upload(&combinations_table);
         batch.finish()?;
         Ok(AkitaRoot {
             metal: self,
             profile,
             keys: keys.try_into().map_err(|_| error("Akita key count"))?,
+            combinations,
         })
     }
 }
@@ -1071,6 +1079,7 @@ pub struct CommittedRoot<'key, 'metal> {
 
 pub struct OpeningPreparation<'a, 'key, 'metal> {
     source: &'a CommittedRoot<'key, 'metal>,
+    point: Vec<u128>,
     partial: Buffer,
     digits: Buffer,
     pub values: Vec<u128>,
@@ -1147,6 +1156,7 @@ impl<'key, 'metal> CommittedRoot<'key, 'metal> {
         batch.finish()?;
         Ok(OpeningPreparation {
             source: self,
+            point: point.to_vec(),
             partial,
             digits,
             values: values
@@ -1205,12 +1215,28 @@ impl OpeningPreparation<'_, '_, '_> {
                 .map(|&i| i as i32 as u32)
                 .collect::<Vec<_>>(),
         );
+        let batch = Batch::new(root.metal)?;
+        let (folded, overflow) = self.record_fold(&batch, &coins, terms, depth)?;
+        batch.finish()?;
+        check_fold_capacity(&overflow)?;
+        Ok(folded)
+    }
+
+    fn record_fold(
+        &self,
+        batch: &Batch<'_>,
+        coins: &Buffer,
+        terms: usize,
+        depth: usize,
+    ) -> Result<(RootFold, Buffer)> {
+        let p = &self.source.root.profile;
+        let device = &self.source.root.metal.device;
+        let degree = p.inner.degree;
         let width = p.inner.columns * degree;
         let response = Buffer::new(device, 8 * width * depth / 4)?;
         let mut overflow = Buffer::new(device, 1)?;
         overflow.upload(&[0]);
         let quotient = Buffer::new(device, 4 * degree)?;
-        let batch = Batch::new(root.metal)?;
         let knobs = [
             degree as u32,
             p.inner.columns as u32,
@@ -1223,23 +1249,184 @@ impl OpeningPreparation<'_, '_, '_> {
         ];
         batch.dispatch(
             14,
-            &[&self.source.packed, &coins, &response, &overflow],
+            &[&self.source.packed, coins, &response, &overflow],
             knobs,
             (8 * width / 4).div_ceil(LANES),
             LANES,
         );
         batch.dispatch(
             15,
-            &[&self.partial, &coins, &quotient],
+            &[&self.partial, coins, &quotient],
             knobs,
             degree.div_ceil(LANES),
             LANES,
         );
-        batch.finish()?;
-        if overflow.read()[0] != 0 {
-            return Err(error("Akita sparse response exceeds scheduled digit depth"));
+        Ok((RootFold { response, quotient }, overflow))
+    }
+}
+
+fn check_fold_capacity(overflow: &Buffer) -> Result<()> {
+    if overflow.read()[0] == 0 {
+        Ok(())
+    } else {
+        Err(error("Akita sparse response exceeds scheduled digit depth"))
+    }
+}
+
+pub struct RootStatement<'a> {
+    pub session: &'a [u8],
+    /// Canonical descriptor and commitment digest derived by the caller.
+    pub descriptor: &'a [u8],
+    pub commitment_digest: [u8; 32],
+}
+
+pub struct NativeRootFold {
+    pub witness: RootFold,
+    /// H payload followed by the evaluation-work, fold-response, and fold-work
+    /// nonces in Akita's canonical encoding.
+    pub prefix: Vec<u8>,
+    weights: Buffer,
+    duplex: Buffer,
+}
+
+impl NativeRootFold {
+    pub fn resident_bytes(&self) -> usize {
+        self.witness.resident_bytes() + 4 * (self.weights.words + self.duplex.words)
+    }
+}
+
+fn framed(bytes: &[u8], output: &mut Vec<u8>) {
+    output.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    output.extend_from_slice(bytes);
+    output.resize(output.len().next_multiple_of(8), 0);
+}
+
+fn leb128(mut n: u32, output: &mut Vec<u8>) {
+    while n >= 128 {
+        output.push((n as u8 & 127) | 128);
+        n >>= 7;
+    }
+    output.push(n as u8);
+}
+
+fn binomials(degree: usize, terms: usize) -> Vec<u32> {
+    let mut table = vec![0u128; (degree + 1) * (terms + 1)];
+    table[..=degree].fill(1);
+    for k in 1..=terms {
+        for n in k..=degree {
+            let idx = k * (degree + 1) + n;
+            table[idx] = table[idx - 1] + table[(k - 1) * (degree + 1) + n - 1];
         }
-        Ok(RootFold { response, quotient })
+    }
+    table.into_iter().flat_map(scalar_words).collect()
+}
+
+impl OpeningPreparation<'_, '_, '_> {
+    /// The supplied descriptor and commitment digest must describe the root
+    /// that produced this preparation. Each attempt derives its challenges and
+    /// folds the witness in one GPU submission. Digit overflow advances the
+    /// response nonce within the native 12-bit range.
+    pub fn fold_native(&self, statement: RootStatement<'_>) -> Result<NativeRootFold> {
+        const SESSION_ID: [u8; 32] = [
+            252, 53, 11, 200, 45, 234, 72, 91, 58, 24, 179, 26, 120, 69, 232, 160, 45, 134, 49,
+            237, 138, 221, 1, 52, 30, 69, 136, 30, 170, 195, 117, 126,
+        ];
+        let root = self.source.root;
+        let p = &root.profile;
+        if statement.descriptor.len() > 1 << 20 || statement.session.len() > 1 << 20 {
+            return Err(error("invalid Akita transcript input"));
+        }
+        let degree = p.inner.degree;
+        let (terms, depth, bits, fold_work) = if degree == 512 {
+            (19, 2, 132, 0)
+        } else {
+            (31, 3, 129, 6)
+        };
+        let count = p.polynomials * p.blocks;
+        let message_words = (count * bits).div_ceil(64);
+        let device = &root.metal.device;
+        let mut public = SESSION_ID.to_vec();
+        framed(statement.session, &mut public);
+        let mut version = [0u8; 32];
+        let tag = b"akita-pcs/transcript/v8/sha3";
+        version[..tag.len()].copy_from_slice(tag);
+        public.extend(version);
+        framed(statement.descriptor, &mut public);
+        public.extend(statement.commitment_digest);
+        for &v in self.point.iter().chain(&self.values) {
+            public.extend(v.to_le_bytes());
+        }
+        public.extend(self.payload);
+        let mut input = Buffer::new(device, public.len() / 4)?;
+        input.upload(
+            &public
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&b| u32::from_le_bytes(b))
+                .collect::<Vec<_>>(),
+        );
+        let message = Buffer::new(device, 2 * (message_words + 25 + 2))?;
+        let weights = Buffer::new(device, 4 * p.polynomials)?;
+        let control = Buffer::new(device, 4)?;
+        let coins = Buffer::new(device, count * terms)?;
+        for nonce in 0..4096 {
+            let batch = Batch::new(root.metal)?;
+            batch.dispatch(
+                16,
+                &[&input, &message, &weights, &control],
+                [
+                    (public.len() / 8) as u32,
+                    p.polynomials as u32,
+                    p.polynomials.ilog2() + 1,
+                    fold_work,
+                    nonce,
+                    message_words as u32,
+                    0,
+                    0,
+                ],
+                1,
+                LANES,
+            );
+            batch.dispatch(
+                17,
+                &[&message, &root.combinations, &coins, &control],
+                [
+                    degree as u32,
+                    terms as u32,
+                    bits as u32,
+                    count as u32,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+                count.div_ceil(LANES),
+                LANES,
+            );
+            let (witness, overflow) = self.record_fold(&batch, &coins, terms, depth)?;
+            batch.finish()?;
+            let status = control.read();
+            if status[0] == 1 {
+                return Err(error("Akita application batching challenge exhausted"));
+            }
+            if status[0] == 2 || overflow.read()[0] != 0 {
+                continue;
+            }
+            let mut prefix = self.payload.to_vec();
+            leb128(status[1], &mut prefix);
+            leb128(nonce, &mut prefix);
+            if fold_work != 0 {
+                leb128(status[2], &mut prefix);
+            }
+            return Ok(NativeRootFold {
+                witness,
+                prefix,
+                weights,
+                duplex: message,
+            });
+        }
+        Err(error("Akita root fold response search exhausted"))
     }
 }
 

@@ -98,3 +98,120 @@ fn sparse_root_response_and_packing_quotient_match_integer_reference() {
         .to_string()
         .contains("digit depth"));
 }
+
+#[test]
+fn native_akita_verifier_replays_gpu_root_fold_challenges() {
+    use akita_challenges::{FoldChallengeDrawDomain, FoldChallengeFamily, SparseChallengeConfig};
+    use akita_config::proof_optimized::fp128::Field;
+    use akita_transcript::{
+        bind_instance, new_verifier_channel, public_bytes, public_fields, receive_field_group,
+        receive_nonce, ProofChannel, ProtocolSiteId, VerifierTranscript,
+    };
+    let metal = Metal::new().unwrap();
+    let to_field = |x| unsafe { Field::from_canonical_u128(x) };
+    for (variables, polynomials, degree, blocks, terms, work) in
+        [(13, 2, 512, 8, 19, 0), (16, 47, 128, 2, 31, 6)]
+    {
+        let key = metal
+            .prepare_akita_root(variables, polynomials, [57; 32])
+            .unwrap();
+        let input: Vec<_> = (0..polynomials * (1 << (variables - 4)))
+            .map(|i| if i % 29 == 0 { (i % 16) as u8 } else { 16 })
+            .collect();
+        let committed = key.commit_resident(&input).unwrap();
+        let point: Vec<_> = (0..variables).map(|i| i as u128 + 7).collect();
+        let open = committed.prepare_opening(&point).unwrap();
+        let statement = RootStatement {
+            session: b"metal-fold-replay",
+            descriptor: b"test descriptor",
+            commitment_digest: [19; 32],
+        };
+        let folded = open.fold_native(statement).unwrap();
+        let site = ProtocolSiteId::default();
+        let mut verifier = new_verifier_channel(b"metal-fold-replay", &folded.prefix);
+        bind_instance(&mut verifier, b"test descriptor").unwrap();
+        public_bytes(&mut verifier, site, &[19; 32]).unwrap();
+        public_fields(
+            &mut verifier,
+            site,
+            &point.iter().copied().map(to_field).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        public_fields(
+            &mut verifier,
+            site,
+            &open
+                .values
+                .iter()
+                .copied()
+                .map(to_field)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let h = receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
+        assert_eq!(
+            h.iter()
+                .flat_map(|x| x.to_canonical_u128().to_le_bytes())
+                .collect::<Vec<_>>(),
+            open.payload
+        );
+        verifier.check_grind(polynomials.ilog2() + 1).unwrap();
+        let weights = verifier.challenges::<Field>(polynomials).unwrap();
+        assert_eq!(receive_nonce(&mut verifier).unwrap(), 0);
+        if work != 0 {
+            verifier.check_grind(work).unwrap();
+        }
+        let family = FoldChallengeFamily::new(
+            FoldChallengeDrawDomain::SubringCoefficientPacking {
+                challenge_subring_dimension: degree,
+            },
+            degree,
+            SparseChallengeConfig::pm1_only(terms),
+            None,
+        )
+        .unwrap();
+        let stream = family.stream(blocks * polynomials).unwrap();
+        let (bytes, coins) = verifier
+            .challenge_message(stream.message_len(), |bytes| {
+                let coins: Vec<_> = stream
+                    .decode(bytes)?
+                    .unwrap()
+                    .iter()
+                    .flat_map(|challenge| {
+                        challenge
+                            .positions
+                            .iter()
+                            .zip(challenge.coeffs.iter())
+                            .map(|(&index, &sign)| (index as i16 + 1) * sign as i16)
+                    })
+                    .collect();
+                Ok((bytes.to_vec(), coins))
+            })
+            .unwrap();
+        let gpu_words = folded.duplex.read();
+        assert_eq!(
+            gpu_words[..bytes.len() / 4]
+                .iter()
+                .flat_map(|x| x.to_le_bytes())
+                .collect::<Vec<_>>(),
+            bytes
+        );
+        assert_eq!(
+            folded
+                .weights
+                .read()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|x| scalar_from_words(x))
+                .collect::<Vec<_>>(),
+            weights
+                .iter()
+                .map(|x| x.to_canonical_u128())
+                .collect::<Vec<_>>()
+        );
+        let reference = open.fold(&coins).unwrap();
+        assert_eq!(folded.witness.response.read(), reference.response.read());
+        assert_eq!(folded.witness.quotient.read(), reference.quotient.read());
+    }
+}

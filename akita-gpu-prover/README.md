@@ -21,11 +21,15 @@ The Akita root commitment supports the catalog's 13-variable/2-column and
 seed and shape, consumes packed addresses, and produces the 256-byte payload
 in one GPU submission. Tests independently derive the setup using Akita and
 recompute both root profiles with direct ring multiplication. The root opening
-path prepares the partials and H payload, then computes the eight chunk-local
-balanced responses and packing quotient from supplied sparse challenges. The
-fold rejects any response that exceeds its scheduled digit depth. Transcript
-challenge generation and ordinary quotient rows are part of the remaining
-opening work.
+path prepares the partials and H payload. It binds the supplied descriptor
+and commitment digest, derives the native batch and sparse challenges, and
+computes the eight chunk-local balanced responses and packing quotient on
+Metal. Each attempt derives the challenges and folds the witness in one
+submission. Digit overflow advances the response nonce within the 12-bit
+range. Tests replay the emitted prefix with Akita's verifier transcript and
+compare the fold output against the independently decoded sparse challenges.
+Construction of the canonical descriptor and commitment digest, the remaining
+relation quotients, and the recursive proof still need implementation.
 
 The complete Qwen3 relations, authentication of output selection, and
 recursive Akita opening remain outstanding. The performance record for the

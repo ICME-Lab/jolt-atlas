@@ -39,9 +39,9 @@ root. Tests compare both layouts with Akita and replay through the first
 recursive Stage 2. In the second recursion Metal consumes the point and
 scalar from Stage 2, commits the folded evaluation rows, derives the sparse
 challenges and constructs the next signed witness. It commits this witness
-and proves its digit range. The independent verifier reads this prefix and
-returns the digit-image claim. The second relation, the remaining recursions
-and the terminal check still need to be connected for a complete opening.
+and proves its digit range and evaluation relation. The independent verifier
+checks both and derives one evaluation of the new witness. The remaining
+recursive folds and terminal check still need to be connected.
 
 `Qwen3::trace_and_commit` loads the GPU proof pipeline with the public Q14
 weights and the supplied tokens and output positions. The Metal reverse pass

@@ -2617,3 +2617,44 @@ kernel void recursive_coin_values(device const char *coins,device const F *s,dev
     if(i>=2*cfg.y)return;F v=F(0);uint stride=i<cfg.y?1:cfg.x/64;
     for(uint k=0;k<64;k++)v=field_add(v,signed_scale(s[stride*k],coins[(i%cfg.y)*64+k]));out[i]=v;
 }
+
+// Evaluation at alpha of X^k times a public ring polynomial modulo X^d+1.
+kernel void reduced_rotations(device const F *matrix,device const char *coins,device const F *p,device F *out,
+                              constant uint3 &cfg,uint i [[thread_position_in_grid]]){
+    if(i>=cfg.y)return;
+    uint d=cfg.x;F v={};
+    for(uint j=0;j<d;j++) v=field_add(v,cfg.z?signed_scale(p[j],coins[i*d+j]):times(p[j],matrix[i*d+j]));
+    F wrap=field_add(word(1),p[d]);
+    for(uint k=0;k<d;k++){
+        out[i*d+k]=v;uint j=(i+1)*d-1-k;
+        v=field_sub(times(p[1],v),cfg.z?signed_scale(wrap,coins[j]):times(wrap,matrix[j]));
+    }
+}
+
+kernel void reduced_linear(device const uint *spans,device const F *p,device const F *key,device const F *eq,
+                           device F *out,constant uint4 &cfg,uint i [[thread_position_in_grid]]){
+    if(i>=cfg.w)return;
+    uint blocks=cfg.x,ranks=cfg.y,outer=cfg.z,depth=outer==2?22:43,step=outer==2?2:1,fold=outer==2?3:4;
+    uint br=1+ranks,er=br+outer,fr=er+1,large=max(1024*ranks,outer*ranks*blocks*depth)*64;
+    device const F *beta=eq+1024+64*(1u<<(32-clz(blocks-1))), *g=p+529,*coins=key+large+512*32+256*16;
+    uint seg=0;while(seg<6&&spans[(seg+1)*6+5]<=i)seg++;
+    uint j=i-spans[seg*6+5],k=j%64;
+    if(seg==0){
+        uint col=j/64/fold;F w=times(beta[0],times(eq[col],p[k]));
+        for(uint r=0;r<ranks;r++)w=field_add(w,times(beta[1+r],key[(r*1024+col)*64+k]));
+        out[i]=field_sub(F(0),times(g[(j/64%fold)*step],w));return;
+    }
+    if(seg<=2){
+        bool inner=seg==2;uint r=inner?(j/64/depth)%ranks:0,b=j/64/depth/(inner?ranks:1);
+        uint h=j/64%depth,slot=j/64; F w=times(beta[inner?1+r:0],coins[b*64+k]);
+        if(!inner)w=field_add(w,times(beta[fr+4],eq[1024+b*64+k]));
+        F v=times(beta[inner?br:er],key[slot*64+k]);
+        if(inner&&outer==2)v=field_add(v,times(beta[br+1],key[(slot+blocks*ranks*depth)*64+k]));
+        out[i]=field_add(v,times(g[h*step],w));return;
+    }
+    bool root=seg==3||seg==5,first=seg<5;uint n=spans[seg*6+3],off=j%n,bit=j/n;
+    uint from=first?(root?br+off/64:er):fr+!root,to=fr+2*!first+!root;
+    F pow2={};pow2[bit/32]=1u<<(bit%32);
+    out[i]=field_sub(times(beta[to],key[large+(first?0:512*32)+j]),
+                     times(beta[from],times(pow2,p[off%(first?64:32)])));
+}

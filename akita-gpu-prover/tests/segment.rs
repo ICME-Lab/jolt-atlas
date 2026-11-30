@@ -777,6 +777,36 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             sum + weight * field((x * (x + 1)) as u128)
         });
     assert_eq!(trace_image, direct.to_canonical_u128());
+    let mut relation_wire = opening.trace_relation_prefix();
+    let verify_trace = |wire: &[u8]| {
+        akita_gpu_prover::reduce_trace_relation(
+            seed,
+            b"model/session",
+            &actual,
+            &point,
+            &opening.values,
+            wire,
+            &matrix,
+        )
+    };
+    let (root, coords, opened) = verify_trace(&relation_wire).unwrap();
+    assert_eq!(root, commitment);
+    let trace_weights = eq_table(&coords.into_iter().map(field).collect::<Vec<_>>());
+    let expected =
+        trace_weights
+            .into_iter()
+            .zip(opening.trace_witness())
+            .fold(field(0), |s, (w, &d)| {
+                let z = w * field(d.unsigned_abs() as u128);
+                if d < 0 {
+                    s - z
+                } else {
+                    s + z
+                }
+            });
+    assert_eq!(field(opened), expected);
+    *relation_wire.last_mut().unwrap() ^= 1;
+    assert!(verify_trace(&relation_wire).is_err());
     wire[opening.trace_fold_prefix().len() - 32] ^= 1;
     assert!(check(&wire).is_err());
     let i = relation.len() - 16;

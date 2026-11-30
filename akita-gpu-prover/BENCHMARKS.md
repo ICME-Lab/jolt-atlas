@@ -1364,6 +1364,7 @@ The last column times the CPU verifier separately.
 | With SiLU address reductions in every block | 10.205 | 2.050 | 12.256 | 3.709 |
 | Including the first recursive Akita relation per group | 10.323 | 2.317 | 12.640 | 6.849 |
 | Through the second recursive digit range per group | 9.963 | 2.522 | 12.485 | 5.998 |
+| Through the second recursive evaluation relation per group | 10.098 | 2.716 | 12.814 | 6.660 |
 
 The four address evaluations in each added reduction are outstanding claims.
 Authenticating the lookup and rounding witnesses and finishing the recursive

@@ -141,10 +141,7 @@ fn checkpoint_proof() {
 fn checkpoint(token_file: Option<std::ffi::OsString>) {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    let gpu = Metal::new().unwrap();
-    let path = std::env::var_os("QWEN3_CHECKPOINT").unwrap();
-    let model = akita_gpu_prover::Qwen3::load(&gpu, path.as_ref()).unwrap();
-    let key = gpu.prepare_akita_root(16, 47, [19; 32]).unwrap();
+    let checkpoint = std::env::var_os("QWEN3_CHECKPOINT").unwrap();
     // Quantize the verifier's public table independently of Metal.
     use akita_gpu_prover::LayerWeights;
     use std::{
@@ -161,11 +158,11 @@ with open(sys.argv[1],'rb') as f:
   if k.endswith('.weight'):
    a,b=v['data_offsets']; print(k,8+n+a,(b-a)//2,len(v['shape']))"#,
         ])
-        .arg(&path)
+        .arg(&checkpoint)
         .output()
         .unwrap();
     assert!(header.status.success());
-    let mut file = std::fs::File::open(&path).unwrap();
+    let mut file = std::fs::File::open(&checkpoint).unwrap();
     let mut matrices = BTreeMap::new();
     let mut vectors = BTreeMap::new();
     for line in std::str::from_utf8(&header.stdout).unwrap().lines() {
@@ -231,10 +228,18 @@ with open(sys.argv[1],'rb') as f:
                 table, norm, &layers, embeddings, [31; 32], &tokens, &positions, ids, file,
             )
         };
-        let reference = model.trace(&tokens, &positions).unwrap().selected;
-        let bytes = if let Some(path) = std::env::var_os("QWEN3_VERIFY_FILE") {
-            std::fs::read(path).unwrap()
+        let (reference, bytes) = if let Some(path) = std::env::var_os("QWEN3_VERIFY_FILE") {
+            let ids = std::env::var("QWEN3_EXPECTED_IDS")
+                .unwrap()
+                .split(',')
+                .map(|id| id.parse::<u32>().unwrap())
+                .collect();
+            (ids, std::fs::read(path).unwrap())
         } else {
+            let gpu = Metal::new().unwrap();
+            let model = akita_gpu_prover::Qwen3::load(&gpu, checkpoint.as_ref()).unwrap();
+            let key = gpu.prepare_akita_root(16, 47, [19; 32]).unwrap();
+            let reference = model.trace(&tokens, &positions).unwrap().selected;
             let start = std::time::Instant::now();
             let path = std::env::var_os("QWEN3_PROOF_FILE");
             let mut bytes = Vec::new();
@@ -251,7 +256,7 @@ with open(sys.argv[1],'rb') as f:
                 bytes = std::fs::read(p).unwrap();
             }
             eprintln!("{n} tokens, greedy IDs {ids:?}: model and commitments {:?}, greedy openings {:?}, {} lookup openings {:?}, generation including write {:?}, {} bytes", times.model, times.greedy, times.lookup_groups, times.lookup, generation, bytes.len());
-            bytes
+            (reference, bytes)
         };
         let start = std::time::Instant::now();
         verify(&bytes, &reference).unwrap();
@@ -265,6 +270,9 @@ with open(sys.argv[1],'rb') as f:
         assert!(verify(&bytes, &reference).is_err());
         return;
     }
+    let gpu = Metal::new().unwrap();
+    let model = akita_gpu_prover::Qwen3::load(&gpu, checkpoint.as_ref()).unwrap();
+    let key = gpu.prepare_akita_root(16, 47, [19; 32]).unwrap();
     let ids = [
         151644, 8948, 198, 2610, 525, 264, 11190, 18328, 13, 151645, 198, 151644, 872, 198, 3923,
         279, 3410, 4723, 304, 279, 21437, 13, 151645, 198, 151644, 77091, 198, 151667, 271, 151668,

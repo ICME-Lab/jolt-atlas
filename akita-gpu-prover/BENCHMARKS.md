@@ -1669,3 +1669,13 @@ The prover spent 94% of the measured generation time on lookup openings.
 The two verification runs used different system loads. Their timing
 difference does not isolate the effect of reordering the checks. The table
 excludes checkpoint loading and public key setup.
+
+For one selected position at the end of 1,024 input tokens, the current
+layout requires between **313,899 and 368,061 lookup openings**. This is a
+count from the layout, independent of Metal timing. Only the observed SiLU
+and attention masks change it within that interval. Each inner layer has
+23 narrow and two wide rounding inputs, plus four lookup layouts for SiLU
+and the attention scores and intervals. The final layer makes four queries
+per query head. The rounding archive alone is 5.75 GiB at that length.
+Writing an opening as it finishes removes the need to retain the entire
+serialized proof on the prover. It leaves the opening count unchanged.

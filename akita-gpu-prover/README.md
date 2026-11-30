@@ -93,6 +93,9 @@ MLP branch carries the gated product claim through a cubic Sumcheck
 and batches the gate and up projections in a quadratic Sumcheck.
 Both share one Metal submission and pass the sampled point on-device.
 The resulting evaluations still require the SiLU lookup, normalization
-and rounding constraints. Attention and the remaining projection
-remainders also require their producer proofs. See
+and rounding constraints. The attention branch batches the causal
+weighted value relation and the QK score relation in one Metal
+submission. It carries claims for Q and K after RoPE, V, the scores,
+and the exponential weights. Softmax, RoPE, the preceding normalization,
+and exact rounding still need their producer constraints. See
 [BENCHMARKS.md](BENCHMARKS.md) for measurements.

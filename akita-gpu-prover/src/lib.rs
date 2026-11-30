@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 85],
+    kernels: [Object; 91],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(85);
+            let mut kernels = Vec::with_capacity(91);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -321,7 +321,13 @@ impl Metal {
                 "mlp_bind",
                 "mlp_equality",
                 "mlp_transition",
-                "mlp_continue",
+                "model_continue",
+                "attention_scales",
+                "attention_operands",
+                "attention_initial",
+                "attention_endpoint",
+                "score_operands",
+                "score_transition",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -6070,47 +6076,61 @@ impl LayerBuffers {
         })
     }
 
-    fn record(
+    fn project(
+        &self,
+        batch: &Batch<'_>,
+        input: &Buffer,
+        weight: &Buffer,
+        out: &Buffer,
+        width: usize,
+        outputs: usize,
+    ) {
+        batch.dispatch(
+            56,
+            &[input, weight, out, &self.status, out],
+            [self.rows as u32, width as u32, outputs as u32, 0],
+            self.rows.div_ceil(8) * outputs.div_ceil(16),
+            LANES,
+        );
+    }
+
+    fn normalize(
+        &self,
+        batch: &Batch<'_>,
+        input: &Buffer,
+        weight: &Buffer,
+        out: &Buffer,
+        width: usize,
+        rows: usize,
+    ) {
+        batch.dispatch(
+            57,
+            &[input, weight, out, &self.status],
+            [width as u32],
+            rows,
+            LANES,
+        );
+    }
+
+    fn record_attention(
         &self,
         batch: &Batch<'_>,
         model: &Qwen3<'_>,
         layer: &QwenLayer,
-        boundary: [&Buffer; 3],
-        mlp_rows: Option<[&Buffer; 2]>,
+        before: &Buffer,
     ) {
-        let [before, mid, after] = boundary;
         let n = self.rows;
-        let project =
-            |input: &Buffer, weight: &Buffer, out: &Buffer, width: usize, outputs: usize| {
-                batch.dispatch(
-                    56,
-                    &[input, weight, out, &self.status, out],
-                    [n as u32, width as u32, outputs as u32, 0],
-                    n.div_ceil(8) * outputs.div_ceil(16),
-                    LANES,
-                );
-            };
-        let normalize =
-            |input: &Buffer, weight: &Buffer, out: &Buffer, width: usize, rows: usize| {
-                batch.dispatch(
-                    57,
-                    &[input, weight, out, &self.status],
-                    [width as u32],
-                    rows,
-                    LANES,
-                );
-            };
-        normalize(before, &layer.attention_norm, &self.hidden, 1024, n);
+        self.normalize(batch, before, &layer.attention_norm, &self.hidden, 1024, n);
         for (weights, dst, width) in [
             (&layer.q, &self.q, 2048),
             (&layer.k, &self.k, 1024),
             (&layer.v, &self.v, 1024),
         ] {
-            project(&self.hidden, weights, dst, 1024, width);
+            self.project(batch, &self.hidden, weights, dst, 1024, width);
         }
         for (projection, norm, heads) in [(&self.q, &layer.q_norm, 16), (&self.k, &layer.k_norm, 8)]
         {
-            normalize(projection, norm, projection, 128, n * heads);
+            self.normalize(batch, projection, norm, projection, 128, n * heads);
             batch.dispatch(
                 58,
                 &[projection, &self.rope, &self.status],
@@ -6139,7 +6159,21 @@ impl LayerBuffers {
             n * 16,
             LANES,
         );
-        project(
+    }
+
+    fn record(
+        &self,
+        batch: &Batch<'_>,
+        model: &Qwen3<'_>,
+        layer: &QwenLayer,
+        boundary: [&Buffer; 3],
+        mlp_rows: Option<[&Buffer; 2]>,
+    ) {
+        let [before, mid, after] = boundary;
+        let n = self.rows;
+        self.record_attention(batch, model, layer, before);
+        self.project(
+            batch,
             &self.attention,
             &layer.attention_out,
             &self.product,
@@ -6153,9 +6187,9 @@ impl LayerBuffers {
             (n * 1024).div_ceil(LANES),
             LANES,
         );
-        normalize(mid, &layer.mlp_norm, &self.hidden, 1024, n);
-        project(&self.hidden, &layer.gate, &self.gate, 1024, 3072);
-        project(&self.hidden, &layer.up, &self.up, 1024, 3072);
+        self.normalize(batch, mid, &layer.mlp_norm, &self.hidden, 1024, n);
+        self.project(batch, &self.hidden, &layer.gate, &self.gate, 1024, 3072);
+        self.project(batch, &self.hidden, &layer.up, &self.up, 1024, 3072);
         let [raw, mapped] = mlp_rows.unwrap_or([&self.gate, &self.gate]);
         batch.dispatch(
             62,
@@ -6168,7 +6202,7 @@ impl LayerBuffers {
             (n * 3072).div_ceil(LANES),
             LANES,
         );
-        project(&self.gate, &layer.down, &self.product, 3072, 1024);
+        self.project(batch, &self.gate, &layer.down, &self.product, 3072, 1024);
         batch.dispatch(
             61,
             &[mid, &self.product, after, &self.status],
@@ -7034,6 +7068,40 @@ fn read_model_sumcheck(
     Ok((claim, point))
 }
 
+fn read_cubic_sumcheck(
+    reader: &mut AkitaReader<'_>,
+    mut claim: VerifyField,
+    rounds: usize,
+) -> Result<(VerifyField, Vec<VerifyField>)> {
+    let mut point = Vec::with_capacity(rounds);
+    for _ in 0..rounds {
+        let c = reader.value()?;
+        let q = reader.value()?;
+        let cubic = reader.value()?;
+        let r = reader.challenges(1)?[0];
+        claim = c + r * (claim - c - c - q - cubic + r * (q + r * cubic));
+        point.push(r);
+    }
+    Ok((claim, point))
+}
+
+fn record_cubic_sumcheck(batch: &Batch<'_>, product: &Buffer, work: [&Buffer; 5], domain: usize) {
+    let [partials, duplex, proof, points, status] = work;
+    for round in 0..domain.ilog2() {
+        let count = domain >> (round + 1);
+        let groups = count.div_ceil(LANES);
+        let dims = [round, count as u32, groups as u32];
+        batch.dispatch(80, &[product, partials], dims, groups, LANES);
+        batch.dispatch(
+            81,
+            &[product, partials, duplex, proof, points, status],
+            dims,
+            1,
+            LANES,
+        );
+    }
+}
+
 fn record_model_sumcheck(
     batch: &Batch<'_>,
     operands: [&Buffer; 2],
@@ -7501,26 +7569,12 @@ impl Qwen3<'_> {
             1,
             1,
         );
-        for round in 0..LAYER_ROUNDS {
-            let count = LAYER_DOMAIN >> (round + 1);
-            let groups = count.div_ceil(LANES);
-            let dims = [round as u32, count as u32, groups as u32];
-            batch.dispatch(80, &[&product, &partials], dims, groups, LANES);
-            batch.dispatch(
-                81,
-                &[
-                    &product,
-                    &partials,
-                    &duplex,
-                    &cubic,
-                    &challenges,
-                    &work.status,
-                ],
-                dims,
-                1,
-                LANES,
-            );
-        }
+        record_cubic_sumcheck(
+            &batch,
+            &product,
+            [&partials, &duplex, &cubic, &challenges, &work.status],
+            LAYER_DOMAIN,
+        );
         batch.dispatch(
             82,
             &[&challenges, &eq],
@@ -7555,7 +7609,7 @@ impl Qwen3<'_> {
         batch.dispatch(
             84,
             &[&transition, &duplex, &mixing, &work.status],
-            [0],
+            [5],
             1,
             1,
         );
@@ -7579,6 +7633,227 @@ impl Qwen3<'_> {
         proof.extend(input.read()[..4].iter().flat_map(|w| w.to_le_bytes()));
         Ok(MlpReduction {
             remainder: scalar_from_words(&initial[4..]),
+            proof,
+        })
+    }
+}
+
+/// Evaluation of one causal row before its attention output projection.
+pub struct AttentionStatement<'a> {
+    pub layer: usize,
+    pub position: u32,
+    pub session: &'a [u8],
+    pub output: &'a ActivationClaim,
+}
+
+pub struct AttentionReduction {
+    pub denominators: [u128; 16],
+    pub remainder: u128,
+    pub proof: Vec<u8>,
+}
+
+pub struct AttentionClaims {
+    pub values: ActivationClaim,
+    pub exponential: ActivationClaim,
+    /// Scores use the same key/head evaluation point as exponential.
+    pub scores: u128,
+    pub score_remainder: u128,
+    pub query: ActivationClaim,
+    pub key: ActivationClaim,
+}
+
+fn inverse(value: VerifyField) -> VerifyField {
+    (0..128).rev().fold(VerifyField(1), |power, bit| {
+        let square = power * power;
+        if (MODULUS - 2) >> bit & 1 == 1 {
+            square * value
+        } else {
+            square
+        }
+    })
+}
+
+fn attention_preamble(s: &AttentionStatement<'_>) -> Result<Vec<u8>> {
+    if s.layer >= QWEN_LAYERS
+        || s.position >= 2048
+        || s.session.len() > 1 << 20
+        || s.output.channels.len() != 11
+        || s.output
+            .channels
+            .iter()
+            .chain([&s.output.value])
+            .any(|&x| x >= MODULUS)
+    {
+        return Err(error("invalid Qwen3 attention statement"));
+    }
+    let mut bytes = b"qwen3/attention/value/v1".to_vec();
+    bytes.resize(32, 0);
+    framed(s.session, &mut bytes);
+    bytes.extend((s.layer as u64).to_le_bytes());
+    bytes.extend(u64::from(s.position).to_le_bytes());
+    for &coordinate in &s.output.channels {
+        bytes.extend(coordinate.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+impl Qwen3<'_> {
+    /// Reduce the rounded weighted value at one query row. The verifier
+    /// receives claims for the exponential table outputs, scores and V.
+    pub fn reduce_attention(
+        &self,
+        trace: &QwenTrace,
+        s: &AttentionStatement<'_>,
+    ) -> Result<AttentionReduction> {
+        let _pool = Pool::enter();
+        let preamble = attention_preamble(s)?;
+        let before = &trace.residuals[s.layer];
+        let rows = s.position as usize + 1;
+        if rows > before.words / QWEN_WIDTH {
+            return Err(error("invalid Qwen3 attention position"));
+        }
+        let layer = &self.layers[s.layer];
+        let work = LayerBuffers::new(self.metal, rows)?;
+        let alloc = |words| Buffer::new(&self.metal.device, words);
+        let mut public = alloc(preamble.len() / 4)?;
+        public.upload(
+            &preamble
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&word| u32::from_le_bytes(word))
+                .collect::<Vec<_>>(),
+        );
+        let mut factors = alloc(4 * (128 + 16))?;
+        let point: Vec<_> = s.output.channels.iter().copied().map(VerifyField).collect();
+        factors.upload(
+            &verify_eq(&point[..7])
+                .into_iter()
+                .chain(verify_eq(&point[7..]))
+                .flat_map(|x| scalar_words(x.0))
+                .collect::<Vec<_>>(),
+        );
+        let keys = rows.next_power_of_two();
+        let domain = keys * 16;
+        let rounds = domain.ilog2() as usize;
+        let product = alloc(12 * domain)?;
+        let partials = alloc(12 * (domain.max(2048) / 2).div_ceil(LANES))?;
+        let initial = alloc(4 * 18)?;
+        let raw = alloc(domain)?;
+        let scales = alloc(4 * 16)?;
+        let duplex = alloc(58)?;
+        let mixing = alloc(12)?;
+        let proof = alloc(12 * rounds)?;
+        let challenges = alloc(4 * rounds)?;
+        let score = alloc(4)?;
+        let key_eq = alloc(4 * keys)?;
+        let score_product = alloc(12 * 2048)?;
+        let transition = alloc(16)?;
+        let score_rounds = alloc(12 * 11)?;
+        let score_point = alloc(4 * 11)?;
+        let batch = Batch::new(self.metal)?;
+        work.record_attention(&batch, self, layer, before);
+        batch.dispatch(
+            85,
+            &[&work.scores, &self.exp, &factors, &raw, &scales, &initial],
+            [s.position, keys as u32],
+            16,
+            LANES,
+        );
+        batch.dispatch(
+            86,
+            &[&raw, &work.v, &factors, &scales, &product],
+            [rows as u32, keys as u32],
+            domain.div_ceil(LANES),
+            LANES,
+        );
+        batch.dispatch(
+            87,
+            &[&work.attention, &product, &factors, &initial],
+            [s.position, domain as u32],
+            1,
+            LANES,
+        );
+        batch.dispatch(
+            70,
+            &[&public, &initial, &mixing, &duplex, &work.status],
+            [(preamble.len() / 8) as u32, 18],
+            1,
+            1,
+        );
+        record_cubic_sumcheck(
+            &batch,
+            &product,
+            [&partials, &duplex, &proof, &challenges, &work.status],
+            domain,
+        );
+        batch.dispatch(
+            88,
+            &[&work.scores, &challenges, &score],
+            [rows as u32, domain as u32],
+            1,
+            LANES,
+        );
+        batch.dispatch(
+            82,
+            &[&challenges, &key_eq],
+            [keys as u32],
+            keys.div_ceil(LANES),
+            LANES,
+        );
+        batch.dispatch(
+            89,
+            &[&work.q, &work.k, &challenges, &key_eq, &score_product],
+            [s.position, keys.ilog2()],
+            2048 / LANES,
+            LANES,
+        );
+        batch.dispatch(
+            90,
+            &[&score_product, &product, &score, &transition],
+            [2048],
+            1,
+            LANES,
+        );
+        batch.dispatch(
+            84,
+            &[&transition, &duplex, &mixing, &work.status],
+            [4],
+            1,
+            1,
+        );
+        record_cubic_sumcheck(
+            &batch,
+            &score_product,
+            [
+                &partials,
+                &duplex,
+                &score_rounds,
+                &score_point,
+                &work.status,
+            ],
+            2048,
+        );
+        batch.finish()?;
+        let claims = initial.read();
+        if work.status.read()[0] != 0 || scalar_from_words(&claims[..4]) != s.output.value {
+            return Err(error("Qwen3 attention replay or output mismatch"));
+        }
+        let remainder = scalar_from_words(&claims[4..8]);
+        let denominators =
+            std::array::from_fn(|i| scalar_from_words(&claims[8 + 4 * i..12 + 4 * i]));
+        let mut proof: Vec<_> = [proof, transition, score_rounds]
+            .into_iter()
+            .flat_map(|buffer| buffer.read().into_iter().flat_map(u32::to_le_bytes))
+            .collect();
+        proof.extend(
+            score_product.read()[..8]
+                .iter()
+                .flat_map(|word| word.to_le_bytes()),
+        );
+        Ok(AttentionReduction {
+            denominators,
+            remainder,
             proof,
         })
     }
@@ -7739,6 +8014,116 @@ impl QwenVerifier {
         Ok(())
     }
 
+    pub fn verify_attention(
+        &self,
+        s: &AttentionStatement<'_>,
+        p: &AttentionReduction,
+    ) -> Result<AttentionClaims> {
+        let public = attention_preamble(s)?;
+        let rows = s.position as usize + 1;
+        let key_bits = rows.next_power_of_two().ilog2() as usize;
+        let rounds = key_bits + 4;
+        if p.remainder >= MODULUS
+            || p.proof.len() != 48 * (rounds + 11) + 96
+            || p.denominators
+                .iter()
+                .any(|&d| d < 1 << 24 || d > (rows as u128) << 24)
+        {
+            return Err(error("invalid Qwen3 attention proof shape"));
+        }
+        let mut reader = AkitaReader::new(&p.proof);
+        reader.bytes(&public);
+        for v in [s.output.value, p.remainder]
+            .into_iter()
+            .chain(p.denominators)
+        {
+            reader.bytes(&v.to_le_bytes());
+        }
+        reader.challenges(3)?;
+        let (claim, point) = read_cubic_sumcheck(
+            &mut reader,
+            VerifyField(s.output.value) + VerifyField(p.remainder),
+            rounds,
+        )?;
+        let exponential = reader.value()?;
+        let values = reader.value()?;
+        let scores = reader.value()?;
+        let score_remainder = reader.value()?;
+        reader.challenges(3)?;
+        let (qk, qk_point) = read_cubic_sumcheck(
+            &mut reader,
+            VerifyField(16384 * 16384) * scores + score_remainder,
+            11,
+        )?;
+        let query = reader.value()?;
+        let key = reader.value()?;
+        let qk_scale =
+            point[key_bits..]
+                .iter()
+                .zip(&qk_point[7..])
+                .fold(VerifyField(1448), |w, (&a, &r)| {
+                    let ar = a * r;
+                    w * (VerifyField(1) - a - r + ar + ar)
+                });
+        if qk != query * key * qk_scale {
+            return Err(error("Qwen3 attention score terminal identity"));
+        }
+
+        let public_heads = s.output.channels[7..]
+            .iter()
+            .copied()
+            .map(VerifyField)
+            .collect::<Vec<_>>();
+        let chosen = verify_eq(&public_heads);
+        let head_eq = verify_eq(&point[key_bits..]);
+        let scale = chosen
+            .into_iter()
+            .zip(head_eq)
+            .zip(p.denominators)
+            .fold(VerifyField(0), |sum, ((a, w), d)| {
+                sum + a * w * inverse(VerifyField(d))
+            });
+        if claim != exponential * values * scale {
+            return Err(error("Qwen3 attention value terminal identity"));
+        }
+        let channels = point.iter().map(|x| x.0).collect();
+        let value_point = s.output.channels[..7]
+            .iter()
+            .copied()
+            .chain(
+                point[..key_bits]
+                    .iter()
+                    .chain(&point[key_bits + 1..])
+                    .map(|x| x.0),
+            )
+            .collect();
+        Ok(AttentionClaims {
+            exponential: ActivationClaim {
+                channels,
+                value: exponential.0,
+            },
+            values: ActivationClaim {
+                channels: value_point,
+                value: values.0,
+            },
+            scores: scores.0,
+            score_remainder: score_remainder.0,
+            query: ActivationClaim {
+                channels: qk_point.iter().map(|r| r.0).collect(),
+                value: query.0,
+            },
+            key: ActivationClaim {
+                channels: qk_point[..7]
+                    .iter()
+                    .chain(&point[..key_bits])
+                    .chain(&qk_point[8..])
+                    .map(|r| r.0)
+                    .collect(),
+                value: key.0,
+            },
+        })
+    }
+
     pub fn verify_mlp(&self, s: &MlpStatement<'_>, p: &MlpReduction) -> Result<MlpClaims> {
         let public = mlp_preamble(s)?;
         if p.remainder >= MODULUS || p.proof.len() != 48 * LAYER_ROUNDS + 16 * 5 + 32 * 10 + 16 {
@@ -7750,16 +8135,8 @@ impl QwenVerifier {
         reader.bytes(&p.remainder.to_le_bytes());
         reader.challenges(3)?;
         let scale = VerifyField(16384);
-        let mut claim = scale * VerifyField(s.output.value) + VerifyField(p.remainder);
-        let mut product_point = Vec::with_capacity(LAYER_ROUNDS);
-        for _ in 0..LAYER_ROUNDS {
-            let c = reader.value()?;
-            let q = reader.value()?;
-            let cubic = reader.value()?;
-            let r = reader.challenges(1)?[0];
-            claim = c + r * (claim - c - c - q - cubic + r * (q + r * cubic));
-            product_point.push(r);
-        }
+        let initial = scale * VerifyField(s.output.value) + VerifyField(p.remainder);
+        let (claim, product_point) = read_cubic_sumcheck(&mut reader, initial, LAYER_ROUNDS)?;
         let gate = reader.value()?;
         let up = reader.value()?;
         let silu = reader.value()?;

@@ -1123,3 +1123,20 @@ Proof size includes the 16-byte product remainder claim per layer.
 The time excludes the initial trace and separate residual reductions.
 SiLU lookup, normalization and rounding witness proofs are outside
 these measurements.
+
+## Attention value and score reductions
+
+One sample from Qwen3-0.6B with eight input tokens at one output position.
+At each layer, a single Metal command buffer carries the causal weighted
+value relation into the QK score relation. It retains the key/head point
+on the GPU. The CPU verifier checks both cubic Sumchecks. The reference
+test independently evaluates the terminal Q, K and V claims and the
+scores, exponential weights and denominators for one layer.
+
+| Portion | Metal wall time | CPU verification | Reduction bytes |
+|---|---:|---:|---:|
+| 28 attention reductions | 134.20 ms | 2.07 ms | 34,496 |
+
+The size includes the sixteen denominator claims and one rounding
+claim per layer in addition to the Sumcheck records. These measurements
+exclude proofs of correct Softmax, RoPE, normalization, and rounding.

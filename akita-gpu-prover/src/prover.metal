@@ -3349,12 +3349,13 @@ kernel void mlp_transition(device const int *hidden [[buffer(0)]],
   }
 }
 
-kernel void mlp_continue(device const F *claims [[buffer(0)]],
+kernel void model_continue(device const F *claims [[buffer(0)]],
                           device ulong *duplex [[buffer(1)]],
                           device F *beta [[buffer(2)]],
-                          device uint *status [[buffer(3)]]) {
+                          device uint *status [[buffer(3)]],
+                          constant uint &count [[buffer(4)]]) {
   Duplex s = range_duplex(duplex);
-  for (uint j = 0; j < 5; ++j)
+  for (uint j = 0; j < count; ++j)
     put_field(s, claims[j]);
   uint accepted = 0;
   for (uint trial = 0; trial < 4; ++trial) {
@@ -3367,4 +3368,152 @@ kernel void mlp_continue(device const F *claims [[buffer(0)]],
     return;
   }
   save_range_duplex(s, duplex);
+}
+
+inline F attention_inverse(ulong denominator) {
+  F x = F(uint(denominator), uint(denominator >> 32), 0, 0), power = ONE;
+  for (int bit = 127; bit >= 0; --bit) {
+    power = mul(power, power);
+    if (bit >= 32 || ((0x5807u >> bit) & 1u))
+      power = mul(power, x);
+  }
+  return power;
+}
+
+kernel void attention_scales(device const int *scores [[buffer(0)]],
+                              device const uint *table [[buffer(1)]],
+                              device const F *factor [[buffer(2)]],
+                              device uint *weights [[buffer(3)]],
+                              constant uint2 &p [[buffer(4)]],
+                              device F *scale [[buffer(5)]],
+                              device F *claims [[buffer(6)]],
+                              uint head [[threadgroup_position_in_grid]],
+                              uint lane [[thread_index_in_threadgroup]]) {
+  uint row = p.x, keys = p.y, start = (8 * row + head) * (row + 1);
+  int peak = INT_MIN;
+  for (uint key = lane; key <= row; key += 128)
+    peak = max(peak, scores[start + key]);
+  threadgroup int peaks[4];
+  int partial = simd_max(peak);
+  if ((lane & 31u) == 0)
+    peaks[lane / 32] = partial;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  peak = max(max(peaks[0], peaks[1]), max(peaks[2], peaks[3]));
+  ulong sum = 0;
+  for (uint key = lane; key < keys; key += 128) {
+    uint exp = 0;
+    if (key <= row) {
+      uint index = (uint(peak - scores[start + key]) + 32) / 64;
+      exp = index < 4096 ? table[index] : 0;
+    }
+    weights[head * keys + key] = exp;
+    sum += exp;
+  }
+  for (uint step = 16; step > 0; step /= 2)
+    sum += shuffle_word(sum, step);
+  threadgroup ulong totals[4];
+  if ((lane & 31u) == 0)
+    totals[lane / 32] = sum;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (!lane) {
+    ulong denominator = totals[0] + totals[1] + totals[2] + totals[3];
+    scale[head] = mul(factor[128 + head], attention_inverse(denominator));
+    claims[2 + head] = F(uint(denominator), uint(denominator >> 32), 0, 0);
+  }
+}
+
+kernel void attention_operands(device const uint *weights [[buffer(0)]],
+                                device const int *value [[buffer(1)]],
+                                device const F *factor [[buffer(2)]],
+                                device const F *scale [[buffer(3)]],
+                                constant uint2 &p [[buffer(4)]],
+                                device F *product [[buffer(5)]],
+                                uint j [[thread_position_in_grid]]) {
+  if (j >= 16 * p.y)
+    return;
+  uint head = j / p.y, key = j % p.y;
+  F v = F(0);
+  if (key < p.x) {
+    uint start = (8 * key + head / 2) * 128;
+    for (uint c = 0; c < 128; ++c)
+      v = add(v, scale_small(factor[c], value[start + c]));
+  }
+  product[3 * j] = integer(int(weights[j]));
+  product[3 * j + 1] = v;
+  product[3 * j + 2] = scale[head];
+}
+
+kernel void attention_initial(device const int *attention [[buffer(0)]],
+                               device const F *product [[buffer(1)]],
+                               device const F *factor [[buffer(2)]],
+                               device F *claims [[buffer(3)]],
+                               constant uint2 &p [[buffer(4)]],
+                               uint lane [[thread_index_in_threadgroup]]) {
+  F a = F(0), b = F(0);
+  for (uint head = 0; head < 16; ++head) {
+    int y = attention[(16 * p.x + head) * 128 + lane];
+    a = add(a, scale_small(mul(factor[128 + head], factor[lane]), y));
+  }
+  for (uint j = lane; j < p.y; j += 128)
+    b = add(b, mul(mul(product[3 * j], product[3 * j + 1]), product[3 * j + 2]));
+  threadgroup F cache[4];
+  a = reduce(a, cache, lane);
+  b = reduce(b, cache, lane);
+  if (!lane) {
+    claims[0] = a;
+    claims[1] = sub(b, a);
+  }
+}
+
+kernel void attention_endpoint(device const int *scores [[buffer(0)]],
+                                device const F *point [[buffer(1)]],
+                                device F *out [[buffer(2)]],
+                                constant uint2 &p [[buffer(4)]],
+                                uint lane [[thread_index_in_threadgroup]]) {
+  uint keys = p.y / 16, row = p.x - 1;
+  F sum = F(0);
+  for (uint j = lane; j < p.y; j += 128) {
+    uint head = j / keys, key = j % keys;
+    if (key < p.x)
+      sum = add(sum, scale_small(eq_axis(point, j, p.y), scores[(8 * row + head) * p.x + key]));
+  }
+  threadgroup F cache[4];
+  sum = reduce(sum, cache, lane);
+  if (!lane)
+    out[0] = sum;
+}
+
+kernel void score_operands(device const int *q [[buffer(0)]],
+                            device const int *k [[buffer(1)]],
+                            device const F *point [[buffer(2)]],
+                            device const F *keys [[buffer(3)]],
+                            constant uint2 &p [[buffer(4)]],
+                            device F *terms [[buffer(5)]],
+                            uint j [[thread_position_in_grid]]) {
+  uint head = j / 128, channel = j % 128;
+  F key = F(0);
+  for (uint i = 0; i <= p.x; ++i)
+    key = add(key, scale_small(keys[i], k[(8 * i + head / 2) * 128 + channel]));
+  terms[3 * j] = integer(q[(16 * p.x + head) * 128 + channel]);
+  terms[3 * j + 1] = key;
+  terms[3 * j + 2] = scale_small(eq_axis(point + p.y, head, 16), 1448);
+}
+
+kernel void score_transition(device const F *terms [[buffer(0)]],
+                              device const F *previous [[buffer(1)]],
+                              device const F *score [[buffer(2)]],
+                              device F *out [[buffer(3)]],
+                              constant uint &domain [[buffer(4)]],
+                              uint lane [[thread_index_in_threadgroup]]) {
+  F raw = F(0);
+  for (uint j = lane; j < domain; j += 128)
+    raw = add(raw, mul(mul(terms[3 * j], terms[3 * j + 1]), terms[3 * j + 2]));
+  threadgroup F cache[4];
+  raw = reduce(raw, cache, lane);
+  if (!lane) {
+    out[0] = previous[0];
+    out[1] = previous[1];
+    out[2] = score[0];
+    out[3] = sub(raw, scale_small(score[0], 16384 * 16384));
+  }
 }

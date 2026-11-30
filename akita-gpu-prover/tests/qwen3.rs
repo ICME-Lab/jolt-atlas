@@ -264,6 +264,9 @@ fn head_reduction_matches_normalized_row() {
     let mut mlp_prove = std::time::Duration::ZERO;
     let mut mlp_verify = std::time::Duration::ZERO;
     let mut mlp_bytes = 0;
+    let mut attention_prove = std::time::Duration::ZERO;
+    let mut attention_verify = std::time::Duration::ZERO;
+    let mut attention_bytes = 0;
     for index in (0..QWEN_LAYERS).rev() {
         let s = LayerStatement {
             session,
@@ -291,6 +294,19 @@ fn head_reduction_matches_normalized_row() {
         let claims = verifier.verify_mlp(&mlp, &reduction).unwrap();
         mlp_verify += start.elapsed();
         mlp_bytes += reduction.proof.len() + 16;
+        let att = AttentionStatement {
+            layer: index,
+            position: 7,
+            session,
+            output: &verified.attention,
+        };
+        let start = Instant::now();
+        let mut attention = model.reduce_attention(&trace, &att).unwrap();
+        attention_prove += start.elapsed();
+        let start = Instant::now();
+        let attention_claims = verifier.verify_attention(&att, &attention).unwrap();
+        attention_verify += start.elapsed();
+        attention_bytes += attention.proof.len() + 17 * 16;
         if index == QWEN_LAYERS - 1 {
             proof.residual = add(proof.residual, 1);
             assert!(verifier.verify_layer(&s, &proof).is_err());
@@ -336,6 +352,86 @@ fn head_reduction_matches_normalized_row() {
                     });
                 assert_eq!(expected.0, claim.value);
             }
+            evaluate(&scratch.q, 2048, &attention_claims.query);
+            for (buffer, claim) in [
+                (&scratch.k, &attention_claims.key),
+                (&scratch.v, &attention_claims.values),
+            ] {
+                let point: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
+                let eq = verify_eq(&point);
+                let words = buffer.read();
+                let actual = (0..8).fold(VerifyField(0), |sum, token| {
+                    sum + (0..8).fold(VerifyField(0), |sub, head| {
+                        sub + (0..128).fold(VerifyField(0), |row, channel| {
+                            row + eq[(head * 8 + token) * 128 + channel]
+                                * signed_field(i64::from(
+                                    words[(token * 8 + head) * 128 + channel] as i32,
+                                ))
+                        })
+                    })
+                });
+                assert_eq!(actual.0, claim.value);
+            }
+            let scores = scratch.scores.read();
+            let table = model.exp.read();
+            let point = attention_claims
+                .exponential
+                .channels
+                .iter()
+                .copied()
+                .map(VerifyField)
+                .collect::<Vec<_>>();
+            let eq = verify_eq(&point);
+            let mut exp = VerifyField(0);
+            let mut score = VerifyField(0);
+            for (head, &denominator) in attention.denominators.iter().enumerate() {
+                let row = &scores[(8 * 7 + head) * 8..(8 * 7 + head + 1) * 8];
+                let peak = row.iter().map(|&x| x as i32).max().unwrap();
+                let mut sum = 0;
+                for (key, &x) in row.iter().enumerate() {
+                    let x = x as i32;
+                    let id = ((peak - x + 32) / 64) as usize;
+                    let weight = table.get(id).copied().unwrap_or(0);
+                    sum += u128::from(weight);
+                    exp += eq[head * 8 + key] * VerifyField(u128::from(weight));
+                    score += eq[head * 8 + key] * signed_field(i64::from(x));
+                }
+                assert_eq!(sum, denominator);
+            }
+            assert_eq!(exp.0, attention_claims.exponential.value);
+            assert_eq!(score.0, attention_claims.scores);
+            let earlier = scratch.attention.read();
+            let earlier_row = &earlier[6 * 2048..7 * 2048];
+            let earlier_eq = verify_eq(
+                &verified
+                    .attention
+                    .channels
+                    .iter()
+                    .copied()
+                    .map(VerifyField)
+                    .collect::<Vec<_>>(),
+            );
+            let earlier_value = earlier_row
+                .iter()
+                .zip(earlier_eq)
+                .fold(VerifyField(0), |sum, (&x, w)| {
+                    sum + signed_field(i64::from(x as i32)) * w
+                });
+            let earlier_claim = ActivationClaim {
+                channels: verified.attention.channels.clone(),
+                value: earlier_value.0,
+            };
+            let earlier_statement = AttentionStatement {
+                position: 6,
+                output: &earlier_claim,
+                ..att
+            };
+            let padded = model.reduce_attention(&trace, &earlier_statement).unwrap();
+            assert!(verifier
+                .verify_attention(&earlier_statement, &padded)
+                .is_ok());
+            attention.denominators[0] += 1;
+            assert!(verifier.verify_attention(&att, &attention).is_err());
             reduction.remainder = add(reduction.remainder, 1);
             assert!(verifier.verify_mlp(&mlp, &reduction).is_err());
         }
@@ -343,6 +439,7 @@ fn head_reduction_matches_normalized_row() {
     }
     verifier.verify_embedding(tokens[7], &incoming).unwrap();
     assert!(verifier.verify_embedding(tokens[6], &incoming).is_err());
+    eprintln!("Qwen3 28-layer Attention reductions {attention_prove:?}, verify {attention_verify:?}, {attention_bytes} bytes");
     eprintln!("Qwen3 28-layer MLP branch reductions {mlp_prove:?}, verify {mlp_verify:?}, {mlp_bytes} bytes");
     eprintln!("Qwen3 28-layer residual projection reductions {layer_prove:?}, verify {layer_verify:?}, {layer_bytes} bytes");
     eprintln!(

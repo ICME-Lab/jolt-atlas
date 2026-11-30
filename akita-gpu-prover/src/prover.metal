@@ -376,7 +376,11 @@ kernel void q14_matmul(device const int *x,device const short *w,device int *out
         for(uint j=0;j<32;j++)sum+=long(xx[lane/16][j])*ww[lane%16][j];
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    if(row<s.x)out[row*cols+col]=activation(nearest(sum,16384),error);
+    if(row<s.x){
+        int rounded=activation(nearest(sum,16384),error);
+        if(s.w)((device long*)out)[row*cols+col]=sum;
+        else out[row*cols+col]=rounded;
+    }
 }
 kernel void rotate_qk(device int *x,device const int2 *table,device atomic_uint *error,
                       constant uint &heads,uint i [[thread_position_in_grid]]){
@@ -432,14 +436,34 @@ kernel void select_tokens(device const int *x,device const uint *positions,devic
                           constant uint &width,uint i [[thread_position_in_grid]]){
     out[i]=x[positions[i/width]*width+i%width];
 }
-kernel void greedy_id(device const int *logits,device uint *ids,constant uint &vocab,
+kernel void greedy_id(device const long *logits,device uint *ids,device int *scores,constant uint &vocab,
                       uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
     threadgroup ulong order[128];ulong best=0;
     for(uint i=lane;i<vocab;i+=128){
-        uint score=as_type<uint>(logits[row*vocab+i])^0x80000000u;
+        uint score=as_type<uint>(int(nearest(logits[row*vocab+i],16384)))^0x80000000u;
         best=max(best,(ulong(score)<<32)|(~i));
     }
     order[lane]=best;threadgroup_barrier(mem_flags::mem_threadgroup);
     for(uint s=64;s;s/=2){if(lane<s)order[lane]=max(order[lane],order[lane+s]);threadgroup_barrier(mem_flags::mem_threadgroup);}
-    if(!lane)ids[row]=~uint(order[0]);
+    if(!lane){ids[row]=~uint(order[0]);scores[row]=as_type<int>(uint(order[0]>>32)^0x80000000u);}
+}
+
+// Eleven base-16 digits cover the difference of any two admitted raw Q14
+// logits. One extra row per selection checks the winner's lower threshold.
+kernel void greedy_addresses(device const long *raw,device const uint *ids,device const int *scores,
+                             device uchar *addresses,device atomic_uint *error,constant uint4 &s,
+                             uint i [[thread_position_in_grid]]){
+    uint element=(s.x+i)/11, digit=(s.x+i)%11,row=element/(s.z+1),token=element%(s.z+1);
+    if(row>=s.y){addresses[i]=16;return;}
+    uint winner=ids[row];long y=scores[row];
+    long diff;
+    if(token==s.z){
+        long lower=y*16384-8192+long(y<=0);
+        diff=raw[row*s.z+winner]-lower;
+    }else{
+        long cap=y-long(token<winner);
+        diff=cap*16384+8192-long(cap>=0)-raw[row*s.z+token];
+    }
+    if(diff<0 || ulong(diff)>=(1ul<<44))atomic_store_explicit(error,1u,memory_order_relaxed);
+    addresses[i]=uchar((ulong(diff)>>(4*digit))&15);
 }

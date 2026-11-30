@@ -124,6 +124,7 @@ mod metal {
                     "gate_product",
                     "select_tokens",
                     "greedy_id",
+                    "greedy_addresses",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -386,13 +387,14 @@ mod metal {
         metal: &'m Metal,
         key: Object,
         layout: [u32; 6],
+        scratch: [Object; 5],
         vars: usize,
     }
     pub struct Committed<'k, 'm> {
         key: &'k RootKey<'m>,
         addresses: Object,
         root: Object,
-        pub gpu_seconds: f64,
+        pub gpu_seconds: Option<f64>,
     }
     pub struct PreparedOpening {
         pub values: Vec<u128>,
@@ -444,11 +446,22 @@ mod metal {
                 );
                 Ok(())
             })?;
+            let images = p * b * r * d;
+            let commit_tiles = (images / 128 * 43 / s).div_ceil(16) * s;
+            let eval_tiles = (p * b * d / 128 * 43).div_ceil(16);
+            let scratch = [
+                self.buffer(images as usize * 16, true)?,
+                self.buffer(images as usize * 43, true)?,
+                self.buffer(commit_tiles.max(eval_tiles) as usize * 128 * 16, true)?,
+                self.buffer(s as usize * 128 * 16, true)?,
+                self.buffer(32 * 16, true)?,
+            ];
             Ok(RootKey {
                 metal: self,
                 key,
                 vars,
                 layout,
+                scratch,
             })
         }
     }
@@ -465,10 +478,7 @@ mod metal {
             let m = self.metal;
             let rings = n / 128 * 43 / slices;
             let tiles = rings.div_ceil(16);
-            let digits = m.buffer(n as usize * 43, true)?;
-            let parts = m.buffer((slices * tiles * 128) as usize * 16, true)?;
-            let outer = m.buffer(slices as usize * 128 * 16, true)?;
-            let mid = m.buffer(32 * 16, true)?;
+            let [_, digits, parts, outer, mid] = &self.scratch;
             unsafe {
                 m.dispatch(
                     e,
@@ -491,8 +501,7 @@ mod metal {
                     [tiles, slices],
                     slices as usize,
                 );
-                for (src, dst, len, degree) in
-                    [(&outer, &mid, slices * 128, 32), (&mid, root, 32, 16)]
+                for (src, dst, len, degree) in [(outer, mid, slices * 128, 32), (mid, root, 32, 16)]
                 {
                     m.dispatch(
                         e,
@@ -505,31 +514,35 @@ mod metal {
             }
             Ok(())
         }
+        fn record_commit(&self, e: Id, addresses: &Object, root: &Object) -> Result<(), String> {
+            let [p, b, s, r, _, d] = self.layout;
+            let n = p * b * r * d;
+            let images = &self.scratch[0];
+            unsafe {
+                self.metal.dispatch(
+                    e,
+                    9,
+                    &[(addresses, 0), (&self.key, 0), (&images, 0)],
+                    self.layout,
+                    n.div_ceil(128) as usize,
+                );
+            }
+            self.compression(e, &images, n, s, root)
+        }
         pub fn commit_resident(&self, input: &[u8]) -> Result<Committed<'_, '_>, String> {
-            let [p, b, s, r, c, d] = self.layout;
+            let [p, b, _, _, c, d] = self.layout;
             if input.len() != (p * b * c * d / 16) as usize || input.iter().any(|&v| v > 16) {
                 return Err("invalid one-hot addresses".into());
             }
             let m = self.metal;
             let addresses = m.upload(input)?;
-            let n = p * b * r * d;
-            let images = m.buffer(n as usize * 16, true)?;
             let root = m.buffer(256, false)?;
-            let gpu_seconds = m.submit(|e| unsafe {
-                m.dispatch(
-                    e,
-                    9,
-                    &[(&addresses, 0), (&self.key, 0), (&images, 0)],
-                    self.layout,
-                    n.div_ceil(128) as usize,
-                );
-                self.compression(e, &images, n, s, &root)
-            })?;
+            let gpu_seconds = m.submit(|e| self.record_commit(e, &addresses, &root))?;
             Ok(Committed {
                 key: self,
                 addresses,
                 root,
-                gpu_seconds,
+                gpu_seconds: Some(gpu_seconds),
             })
         }
         pub fn commit(&self, input: &[u8]) -> Result<[u8; 256], String> {
@@ -609,6 +622,7 @@ mod metal {
     pub struct Trace {
         residuals: Vec<Object>,
         pub selected: Vec<u32>,
+        pub scores: Vec<i32>,
         pub gpu_seconds: f64,
         count: usize,
     }
@@ -760,6 +774,26 @@ mod metal {
             })
         }
         pub fn trace(&self, tokens: &[u32], positions: &[u32]) -> Result<Trace, String> {
+            Ok(self.forward(tokens, positions, None)?.0)
+        }
+        /// Generate and commit every greedy margin while the raw head outputs are still resident.
+        pub fn trace_and_commit<'k>(
+            &self,
+            tokens: &[u32],
+            positions: &[u32],
+            key: &'k RootKey<'m>,
+        ) -> Result<(Trace, Vec<Committed<'k, 'm>>), String> {
+            if !std::ptr::eq(key.metal, self.metal) || key.vars != 16 {
+                return Err("wrong Akita key for greedy columns".into());
+            }
+            self.forward(tokens, positions, Some(key))
+        }
+        fn forward<'k>(
+            &self,
+            tokens: &[u32],
+            positions: &[u32],
+            commit_key: Option<&'k RootKey<'m>>,
+        ) -> Result<(Trace, Vec<Committed<'k, 'm>>), String> {
             let m = self.metal;
             let n = tokens.len();
             let k = positions.len();
@@ -803,7 +837,24 @@ mod metal {
             let gate = buf(3072)?;
             let up = buf(3072)?;
             let head = m.buffer(k * 1024 * 4, true)?;
-            let logits = m.buffer(k * 151936 * 4, true)?;
+            let logits = m.buffer(k * 151936 * 8, true)?;
+            let scores_out = m.buffer(k * 4, false)?;
+            const GROUP: usize = 47 * 4096;
+            let mut roots = Vec::new();
+            if let Some(key) = commit_key {
+                let digits = k * 151937 * 11;
+                if digits.div_ceil(GROUP) * GROUP > u32::MAX as usize {
+                    return Err("greedy address count exceeds Metal index range".into());
+                }
+                for _ in 0..digits.div_ceil(GROUP) {
+                    roots.push(Committed {
+                        key,
+                        addresses: m.buffer(GROUP, true)?,
+                        root: m.buffer(256, false)?,
+                        gpu_seconds: None,
+                    });
+                }
+            }
             let ids = m.buffer(k * 4, false)?;
             let gpu_seconds = m.submit(|e| unsafe {
                 let run = |pipe, args: &[&Object], arg: u32, groups: usize| {
@@ -820,7 +871,7 @@ mod metal {
                         e,
                         19,
                         &[(input, 0), (w, 0), (out, 0), (&error, 0)],
-                        [rows as u32, inner, cols as u32, 0],
+                        [rows as u32, inner, cols as u32, u32::from(cols == 151936)],
                         rows.div_ceil(8) * (cols / 16),
                     )
                 };
@@ -865,19 +916,40 @@ mod metal {
                 run(25, &[&residuals[28], &pos, &head], 1024, k * 8);
                 norm(&head, &self.weights[1], &head, 1024, k);
                 mm(&head, &self.weights[2], &logits, k, 1024, 151936);
-                run(26, &[&logits, &ids], 151936, k);
+                run(26, &[&logits, &ids, &scores_out], 151936, k);
+                for (i, group) in roots.iter().enumerate() {
+                    m.dispatch(
+                        e,
+                        27,
+                        &[
+                            (&logits, 0),
+                            (&ids, 0),
+                            (&scores_out, 0),
+                            (&group.addresses, 0),
+                            (&error, 0),
+                        ],
+                        [(i * GROUP) as u32, k as u32, 151936, 0],
+                        GROUP / 128,
+                    );
+                    group.key.record_commit(e, &group.addresses, &group.root)?;
+                }
                 Ok(())
             })?;
             unsafe {
                 if Metal::contents::<u32>(&error).read() != 0 {
                     return Err("fixed-point arithmetic exceeded trace bounds".into());
                 }
-                Ok(Trace {
-                    residuals,
-                    selected: std::slice::from_raw_parts(Metal::contents(&ids), k).to_vec(),
-                    gpu_seconds,
-                    count: n,
-                })
+                Ok((
+                    Trace {
+                        scores: std::slice::from_raw_parts(Metal::contents(&scores_out), k)
+                            .to_vec(),
+                        residuals,
+                        selected: std::slice::from_raw_parts(Metal::contents(&ids), k).to_vec(),
+                        gpu_seconds,
+                        count: n,
+                    },
+                    roots,
+                ))
             }
         }
     }

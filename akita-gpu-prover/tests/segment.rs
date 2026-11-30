@@ -198,7 +198,7 @@ fn full_onehot_group_timings() {
         let mut opening = Vec::new();
         for _ in 0..6 {
             let root = key.commit_resident(&addresses).unwrap();
-            commit.push(root.gpu_seconds * 1000.);
+            commit.push(root.gpu_seconds.unwrap() * 1000.);
             opening.push(root.prepare_opening(&point).unwrap().gpu_seconds * 1000.);
         }
         commit[1..].sort_by(f64::total_cmp);

@@ -169,6 +169,32 @@ fn checkpoint_trace() {
     assert!(String::from_utf8(output.stdout)
         .unwrap()
         .contains("30e1343d2b7744f9710b12b58e78411edcaa527553042f5c3e2555bf4bdd0616"));
+    let key = gpu.prepare_akita_root(16, 47, [19; 32]).unwrap();
+    let (cert, groups) = model.trace_and_commit(&ids[..8], &[7], &key).unwrap();
+    assert_eq!(cert.selected, [198]);
+    assert_eq!(cert.scores, [250973]);
+    assert_eq!(groups.len(), 9);
+    let mut h = Command::new("openssl")
+        .args(["dgst", "-sha3-256"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = h.stdin.take().unwrap();
+    for g in groups {
+        let prep = g.prepare_opening(&[2; 16]).unwrap();
+        for v in prep.values {
+            pipe.write_all(&v.to_le_bytes()).unwrap();
+        }
+    }
+    drop(pipe);
+    let digest = h.wait_with_output().unwrap();
+    assert!(digest.status.success());
+    // NumPy Q14 reference: project every token in the vocabulary, compute the
+    // integer distances independently, then evaluate all 423 one-hot polynomials.
+    assert!(String::from_utf8(digest.stdout)
+        .unwrap()
+        .contains("3b320c16a7672f5a8436d2cf2f069667ac30d8a4e5ebaf3e7d9d888b0b2a59a4"));
     if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
         let text = std::fs::read_to_string(path).unwrap();
         let tokens = text
@@ -177,9 +203,10 @@ fn checkpoint_trace() {
             .collect::<Vec<_>>();
         assert_eq!(tokens.len(), 1024);
         let start = std::time::Instant::now();
-        let trace = model.trace(&tokens, &[1023]).unwrap();
+        let (trace, groups) = model.trace_and_commit(&tokens, &[1023], &key).unwrap();
+        assert_eq!(groups.len(), 9);
         eprintln!(
-            "1024-token trace wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + greedy commitments wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected

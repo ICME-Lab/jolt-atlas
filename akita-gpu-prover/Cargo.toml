@@ -31,3 +31,7 @@ akita-challenges = { git = "https://github.com/GUJustin/akita.git", rev = "56682
 [[test]]
 name = "segment"
 path = "tests/segment.rs"
+
+[[test]]
+name = "product"
+path = "tests/product.rs"

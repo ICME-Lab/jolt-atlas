@@ -72,45 +72,78 @@ inline void permutation(thread ulong *s) {
         s[0]^=rc[r];
     }
 }
-// Tail of a product Sumcheck. Two alternating halves keep folding in-place
-// without overlapping another lane's input. The seed binds the public claim.
-kernel void product_tail(device F *a, device F *b, device F *messages,
+struct Pair { F zero, quadratic; };
+inline Pair combine(Pair a, Pair b) {
+    return {field_add(a.zero,b.zero),field_add(a.quadratic,b.quadratic)};
+}
+inline Pair product(F a, F b, F upper_a, F upper_b) {
+    return {times(a,b),times(field_sub(upper_a,a),field_sub(upper_b,b))};
+}
+inline void reduce(threadgroup Pair *scratch, Pair v, uint lane) {
+    scratch[lane]=v;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint stride=64;stride;stride>>=1){
+        if(lane<stride) scratch[lane]=combine(scratch[lane],scratch[lane+stride]);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+inline F absorb(device ulong *chain, device Pair *message, Pair value) {
+    *message=value;
+    ulong s[25]={};
+    for(uint i=0;i<4;i++) s[i]=chain[i];
+    for(uint i=0;i<2;i++){
+        s[4+i]=as_type<ulong2>(value.zero)[i];
+        s[6+i]=as_type<ulong2>(value.quadratic)[i];
+    }
+    s[8]=6; s[16]=1ul<<63;
+    permutation(s);
+    for(uint i=0;i<4;i++) chain[i]=s[i];
+    return field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
+}
+inline F fold(F lower,F upper,F point) {
+    return field_add(lower,times(point,field_sub(upper,lower)));
+}
+kernel void product_parts(device const F *a,device const F *b,device Pair *parts,
+                          constant uint &half_count,uint gid [[threadgroup_position_in_grid]],
+                          uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup Pair scratch[128];
+    Pair v={};
+    uint begin=gid*512;
+    for(uint i=begin+lane;i<min(begin+512,half_count);i+=128)
+        v=combine(v,product(a[i],b[i],a[i+half_count],b[i+half_count]));
+    reduce(scratch,v,lane);
+    if(!lane) parts[gid]=scratch[0];
+}
+kernel void product_round(device const Pair *parts,device Pair *message,device ulong *chain,
+                          constant uint &count,uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup Pair scratch[128];
+    Pair v={};
+    for(uint i=lane;i<count;i+=128) v=combine(v,parts[i]);
+    reduce(scratch,v,lane);
+    if(!lane) absorb(chain,message,scratch[0]);
+}
+kernel void product_fold(device F *a,device F *b,device const ulong2 *chain,
+                         constant uint &half_count,uint i [[thread_position_in_grid]]) {
+    if(i>=half_count) return;
+    F t=field_add(as_type<F>(chain[0]),F(0));
+    a[i]=fold(a[i],a[i+half_count],t);
+    b[i]=fold(b[i],b[i+half_count],t);
+}
+kernel void product_tail(device F *a, device F *b, device Pair *messages,
                          device ulong *chain, constant uint &count,
                          uint lane [[thread_index_in_threadgroup]]) {
-    threadgroup F zero[128], quadratic[128], point;
+    threadgroup Pair scratch[128];
+    threadgroup F point;
     for(uint n=count,r=0;n>1;n>>=1,r++){
         uint h=n/2;
-        F g=0,q=0;
-        for(uint i=lane;i<h;i+=128){
-            g=field_add(g,times(a[i],b[i]));
-            q=field_add(q,times(field_sub(a[i+h],a[i]),field_sub(b[i+h],b[i])));
-        }
-        zero[lane]=g; quadratic[lane]=q;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for(uint stride=64;stride;stride>>=1){
-            if(lane<stride){
-                zero[lane]=field_add(zero[lane],zero[lane+stride]);
-                quadratic[lane]=field_add(quadratic[lane],quadratic[lane+stride]);
-            }
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-        }
-        if(lane==0){
-            messages[2*r]=zero[0]; messages[2*r+1]=quadratic[0];
-            ulong state[25]={};
-            for(uint i=0;i<4;i++) state[i]=chain[i];
-            for(uint i=0;i<2;i++){
-                state[4+i]=as_type<ulong2>(zero[0])[i];
-                state[6+i]=as_type<ulong2>(quadratic[0])[i];
-            }
-            state[8]=6; state[16]=1ul<<63; // SHA3-256 over exactly 64 bytes
-            permutation(state);
-            for(uint i=0;i<4;i++) chain[i]=state[i];
-            point=field_add(as_type<F>(ulong2(state[0],state[1])),F(0));
-        }
+        Pair v={};
+        for(uint i=lane;i<h;i+=128) v=combine(v,product(a[i],b[i],a[i+h],b[i+h]));
+        reduce(scratch,v,lane);
+        if(!lane) point=absorb(chain,messages+r,scratch[0]);
         threadgroup_barrier(mem_flags::mem_threadgroup);
         for(uint i=lane;i<h;i+=128){
-            a[i]=field_add(a[i],times(point,field_sub(a[i+h],a[i])));
-            b[i]=field_add(b[i],times(point,field_sub(b[i+h],b[i])));
+            a[i]=fold(a[i],a[i+h],point);
+            b[i]=fold(b[i],b[i+h],point);
         }
         threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
     }

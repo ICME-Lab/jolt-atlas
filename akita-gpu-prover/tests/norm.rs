@@ -447,7 +447,7 @@ fn causal_maximum_records_the_key_and_signed_dot_before_overwriting_scores() {
                 (&output, 0),
                 (&rows, 0),
                 (&q, 0),
-                (&k, 0),
+                (&k, 0), (&output,0),
             ],
             [n as u32, 0, n as u32, 0],
             n * 16,
@@ -482,6 +482,7 @@ fn causal_maximum_records_the_key_and_signed_dot_before_overwriting_scores() {
 #[test]
 fn silu_group_distinguishes_live_and_padded_columns() {
     let mut record = crate::DigitOpening {
+        heads: Vec::new(),
         original: [0; 47],
         rounds: [[0; 3]; 16],
         values: [0; 47],
@@ -608,4 +609,71 @@ fn qk_digits_preserve_signed_ties_and_wide_first_quotients() {
         unsafe { std::slice::from_raw_parts(Metal::contents::<u8>(&out), expected.len()) },
         expected
     );
+}
+
+#[test]
+fn head_evaluations_authenticate_at_one_akita_point() {
+    use crate::{add, mul, hash, inverse};
+    let gpu=Metal::new().unwrap();
+    let point:[u128;16]=std::array::from_fn(|i|match i {4..=10=>i as u128+2,14=>mul(16,inverse(17)),15=>mul(256,inverse(257)),_=>0});
+    let raw:Vec<_>=(0..47*4096).map(|j| ((j^(j/197)^(j/89))%17) as u8).collect();
+    let root=[13;256];let root_gpu=gpu.upload(&root).unwrap();
+    let coords=gpu.upload(&point).unwrap();let digits=gpu.upload(&raw).unwrap();
+    let heads=gpu.buffer(47*8*16,false).unwrap();let query=gpu.buffer(4096*16,true).unwrap();
+    let original=gpu.buffer(47*16,false).unwrap();
+    let chain=gpu.upload(&hash(b"akita/rounding/heads/v1")).unwrap();
+    gpu.submit(|e|unsafe{
+        gpu.dispatch(e,59,&[(&coords,64),(&query,0)],[4096u32,0,0,1],32);
+        gpu.dispatch(e,206,&[(&digits,0),(&query,0),(&heads,0)],0u32,47*8);
+        for (buf,words) in [(&root_gpu,32u32),(&coords,32),(&heads,47*8*2)]{
+            gpu.dispatch(e,44,&[(&chain,0),(buf,0),(buf,0)],[words,0],1);
+        }
+        gpu.dispatch(e,45,&[(&chain,0),(&coords,11*16)],3u32,1);
+        gpu.dispatch(e,59,&[(&coords,64),(&query,0)],[4096u32,0,0,1],32);
+        gpu.dispatch(e,192,&[(&digits,0),(&coords,0),(&query,0),(&original,0)],[0u32,1,11,0],47);
+        Ok(())
+    }).unwrap();
+    let mut r=crate::DigitOpening{heads:unsafe{std::slice::from_raw_parts(Metal::contents::<[u128;8]>(&heads),47)}.to_vec(),
+        original:unsafe{Metal::contents::<[u128;47]>(&original).read()},rounds:[[0;3];16],values:[0;47],proof:Vec::new().into()};
+    let mut check=point;r.bind_heads(&root,&mut check).unwrap();
+    assert_eq!(check,unsafe{Metal::contents::<[u128;16]>(&coords).read()});
+    r.heads[7][3]=add(r.heads[7][3],1);
+    assert!(r.bind_heads(&root,&mut {point}).is_err());
+}
+
+#[test]
+fn attention_division_columns_preserve_wide_remainders_and_per_head_masses() {
+    let gpu = Metal::new().unwrap();
+    let mut archive = vec![0i32; 2*4112];
+    let fields = |row:usize,c:usize| {
+        let den = (1i64<<37) + 769i64*(1+(c/128) as i64) + row as i64;
+        let q = (c%3) as i64 - 1;
+        let r = ((den-3)/2) * if q<0 {-1} else {1};
+        (q,r,den)
+    };
+    for (row, dst) in archive.chunks_exact_mut(4112).enumerate() {
+        for c in 0..1024 {
+            let (q,r,d)=fields(row,c);
+            dst[c]=q as i32;
+            dst[1024+2*c]=r as i32; dst[1025+2*c]=(r>>32) as i32;
+            dst[3072+2*(c/128)]=d as i32;dst[3073+2*(c/128)]=(d>>32) as i32;
+        }
+    }
+    let a=gpu.upload(&archive).unwrap();
+    let out=gpu.buffer(47*4096,false).unwrap();
+    gpu.submit(|e| unsafe {gpu.dispatch(e,201,&[(&a,0),(&out,0),(&a,0)],[0u32,2,3],47*32);Ok(())}).unwrap();
+    let out=unsafe{std::slice::from_raw_parts(Metal::contents::<u8>(&out),47*4096)};
+    for row in 0..2 {for c in 0..1024 {
+        let (q,r,d)=fields(row,c);let p=i64::from(q>0);let n=i64::from(q<0);
+        let expected=[q-p+0xfffffff*n,0xfffffff*p-n-q,2*r+d-1+p,d-1-2*r+n,p,n,1-p-n];
+        let mut col=13*row;
+        for (want,limbs) in expected.into_iter().zip([2,2,3,3,1,1,1]) {
+            let mut got=0u64;
+            for l in 0..limbs {for k in 0..4 {
+                got |= u64::from(out[(col+l)*4096+k*1024+c]) << (16*l+4*k);
+            }}
+            assert_eq!(got,want as u64);col+=limbs;
+        }
+    }}
+    assert!(out[26*4096..].iter().all(|&d|d==16));
 }

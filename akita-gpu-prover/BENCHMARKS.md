@@ -1638,7 +1638,8 @@ of the two supported ring degrees. The 64-coefficient evaluation took
 194.6–200.4 ms before and 11.7–11.8 ms after. The 128-coefficient evaluation
 took 56.1–63.8 ms before and 5.8–7.4 ms after. These are isolated evaluations
 with the same inputs to both implementations. The 16-token prover timings
-above exclude verification.
+above exclude verification. The independent verifier accepted that serialized
+proof in 1,096.603 s using the verifier build measured in that run.
 
 The trace-relation evaluator was compared against its scalar formula for
 six layouts, each with and without the physical witness term. All twelve

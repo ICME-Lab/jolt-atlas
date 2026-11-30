@@ -85,7 +85,9 @@ projection and combines rows with their respective divisors. At each selected
 output position, the final layer's 16 query heads bind the quotient and signed
 remainder for the Q projection, RMSNorm and RoPE in the greedy commitments.
 Each check uses the channel point from the operation that consumes its output.
-The inner query heads and the key heads still have outstanding rounding claims.
+For each inner head RMSNorm the prover supplies eight head evaluations at
+one channel point. The verifier binds them to the same Akita commitment and
+uses each head’s own divisor to check its quotient and remainder.
 
 The inner 27 attention blocks also bind one exponential sum, one causal key
 index and one signed QK dot product per head and row before challenges. The
@@ -151,7 +153,9 @@ zero padding. K uses the time, head and channel point from key RMSNorm.
 For V the time and grouped head come from the attention weighted sum and the
 seven within-head coordinates come from the output projection.
 
-Inner query and key head RMSNorm, inner attention divisions and the final
-layer’s key and value branches still have outstanding rounding claims. These prevent the reduction from serving
-as a complete proof of Qwen inference. See [BENCHMARKS.md](BENCHMARKS.md)
-for the scope of each timing.
+The weighted-value divisions use the exponential sum of the corresponding
+row and head. Their signed remainder bounds use three 16-bit limbs. The
+last layer shares four groups of commitments across its query heads for K
+projection, V projection, key RMSNorm and key RoPE. Each head opens those
+commitments at the points used by its attention proof. See
+[BENCHMARKS.md](BENCHMARKS.md) for the coverage of each measured build.

@@ -129,53 +129,22 @@ fn actual_qwen3_query_projection() {
 #[test]
 #[ignore = "requires QWEN3_CHECKPOINT"]
 fn checkpoint_trace() {
+    checkpoint(None)
+}
+
+#[test]
+#[ignore = "requires QWEN3_CHECKPOINT and QWEN3_TOKENS"]
+fn checkpoint_proof() {
+    checkpoint(Some(std::env::var_os("QWEN3_TOKENS").unwrap()))
+}
+
+fn checkpoint(token_file: Option<std::ffi::OsString>) {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let gpu = Metal::new().unwrap();
     let path = std::env::var_os("QWEN3_CHECKPOINT").unwrap();
     let model = akita_gpu_prover::Qwen3::load(&gpu, path.as_ref()).unwrap();
-    let ids = [
-        151644, 8948, 198, 2610, 525, 264, 11190, 18328, 13, 151645, 198, 151644, 872, 198, 3923,
-        279, 3410, 4723, 304, 279, 21437, 13, 151645, 198, 151644, 77091, 198, 151667, 271, 151668,
-        271, 32,
-    ];
-    let start = std::time::Instant::now();
-    let trace = model.trace(&ids, &[7, 31]).unwrap();
-    eprintln!(
-        "32-token Qwen3 trace wall {:?}, GPU {:.3} ms",
-        start.elapsed(),
-        trace.gpu_seconds * 1000.
-    );
-    assert_eq!(trace.selected, [198, 3974]);
-    let mut hash = Command::new("openssl")
-        .args(["dgst", "-sha3-256"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut writer = hash.stdin.take().unwrap();
-    for l in 0..=28 {
-        let bytes = trace
-            .residual(l)
-            .unwrap()
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect::<Vec<_>>();
-        writer.write_all(&bytes).unwrap();
-    }
-    drop(writer);
-    let output = hash.wait_with_output().unwrap();
-    assert!(output.status.success());
-    assert!(String::from_utf8(output.stdout)
-        .unwrap()
-        .contains("30e1343d2b7744f9710b12b58e78411edcaa527553042f5c3e2555bf4bdd0616"));
     let key = gpu.prepare_akita_root(16, 47, [19; 32]).unwrap();
-    let (mut cert, groups) = model
-        .trace_and_commit(&ids[..8], &[7], &key, [31; 32])
-        .unwrap();
-    assert_eq!(cert.selected, [198]);
-    assert_eq!(cert.scores, [250973]);
-    assert_eq!(groups.len(), 13);
     // Quantize the verifier's public table independently of Metal.
     use akita_gpu_prover::LayerWeights;
     use std::{
@@ -245,6 +214,142 @@ with open(sys.argv[1],'rb') as f:
     let table = &matrices["lm_head.weight"];
     let embeddings = &matrices["model.embed_tokens.weight"];
     let norm: &[i32; 1024] = vectors["model.norm.weight"].as_slice().try_into().unwrap();
+    if let Some(path) = token_file {
+        let text = std::fs::read_to_string(path).unwrap();
+        let tokens = text
+            .split_whitespace()
+            .map(|t| t.parse::<u32>().unwrap())
+            .collect::<Vec<_>>();
+        let n = tokens.len();
+        let positions = std::env::var("QWEN3_POSITIONS").map_or_else(
+            |_| vec![u32::try_from(n - 1).unwrap()],
+            |s| s.split(',').map(|x| x.parse::<u32>().unwrap()).collect(),
+        );
+        let verifier_key = akita_gpu_prover::VerifierKey::new([19; 32]);
+        let reduce = |file: &[u8], ids: &[u32], scores: &[i32]| {
+            verifier_key.reduce_model_bytes(
+                &table, norm, &layers, embeddings, [31; 32], &tokens, &positions, ids, scores, file,
+            )
+        };
+        if let Some(path) = std::env::var_os("QWEN3_VERIFY_FILE") {
+            let reference = model.trace(&tokens, &positions).unwrap();
+            let bytes = std::fs::read(path).unwrap();
+            let start = std::time::Instant::now();
+            reduce(&bytes, &reference.selected, &reference.scores).unwrap();
+            eprintln!("{n}-token saved proof verified in {:?}", start.elapsed());
+            return;
+        }
+        let start = std::time::Instant::now();
+        let (mut trace, groups) = model
+            .trace_and_commit(&tokens, &positions, &key, [31; 32])
+            .unwrap();
+
+        eprintln!(
+            "{n}-token trace + partial reverse proof through all 28 blocks to the embedding table wall {:?}, GPU {:.3} ms, token {:?}",
+            start.elapsed(),
+            trace.gpu_seconds * 1000.,
+            trace.selected
+        );
+        let second = std::time::Instant::now();
+        let mut gpu_ms = 0.;
+        let mut proofs = Vec::new();
+        for (g, margin) in groups
+            .iter()
+            .zip(&trace.head_proof.as_ref().unwrap().margins)
+        {
+            let prep = g.prepare_margin_opening(b"greedy").unwrap();
+            assert_eq!(prep.values.as_slice(), margin.values);
+            proofs.push(prep.proof());
+            gpu_ms += prep.gpu_seconds * 1000.;
+        }
+        eprintln!(
+            "{n}-token greedy PCS complete openings: {:?}, GPU {:.3} ms, combined wall {:?}",
+            second.elapsed(),
+            gpu_ms,
+            start.elapsed()
+        );
+        let roots: Vec<_> = groups.iter().map(|g| g.payload()).collect();
+        let digit_timer = std::time::Instant::now();
+        trace.open_lookups(&key).unwrap();
+        eprintln!(
+            "Lookup opening generation {:?}, {} openings",
+            digit_timer.elapsed(),
+            trace.head_proof.as_ref().unwrap().digit_openings.len()
+        );
+        let mut encoded = Vec::new();
+        let head = trace.head_proof.as_ref().unwrap();
+        assert!(head
+            .write_to(&mut encoded, &positions, &roots, &proofs[1..])
+            .is_err());
+        head.write_to(&mut encoded, &positions, &roots, &proofs)
+            .unwrap();
+        eprintln!(
+            "Qwen reduction with all lookup and greedy openings: {} bytes ({} greedy opening bytes)",
+            encoded.len(),
+            proofs.iter().map(Vec::len).sum::<usize>()
+        );
+        if let Some(path) = std::env::var_os("QWEN3_PROOF_FILE") {
+            std::fs::write(path, &encoded).unwrap();
+        }
+        assert!(reduce(
+            &encoded[..encoded.len() - 1],
+            &trace.selected,
+            &trace.scores
+        )
+        .is_err());
+        encoded.push(0);
+        assert!(reduce(&encoded, &trace.selected, &trace.scores).is_err());
+        encoded.pop();
+        let verification = std::time::Instant::now();
+        reduce(&encoded, &trace.selected, &trace.scores).unwrap();
+        eprintln!(
+            "{n}-token CPU model reduction to embeddings and all lookup openings plus {} head openings {:?}",
+            roots.len(),
+            verification.elapsed()
+        );
+        return;
+    }
+    let ids = [
+        151644, 8948, 198, 2610, 525, 264, 11190, 18328, 13, 151645, 198, 151644, 872, 198, 3923,
+        279, 3410, 4723, 304, 279, 21437, 13, 151645, 198, 151644, 77091, 198, 151667, 271, 151668,
+        271, 32,
+    ];
+    let start = std::time::Instant::now();
+    let trace = model.trace(&ids, &[7, 31]).unwrap();
+    eprintln!(
+        "32-token Qwen3 trace wall {:?}, GPU {:.3} ms",
+        start.elapsed(),
+        trace.gpu_seconds * 1000.
+    );
+    assert_eq!(trace.selected, [198, 3974]);
+    let mut hash = Command::new("openssl")
+        .args(["dgst", "-sha3-256"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut writer = hash.stdin.take().unwrap();
+    for l in 0..=28 {
+        let bytes = trace
+            .residual(l)
+            .unwrap()
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>();
+        writer.write_all(&bytes).unwrap();
+    }
+    drop(writer);
+    let output = hash.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .contains("30e1343d2b7744f9710b12b58e78411edcaa527553042f5c3e2555bf4bdd0616"));
+    let (mut cert, groups) = model
+        .trace_and_commit(&ids[..8], &[7], &key, [31; 32])
+        .unwrap();
+    assert_eq!(cert.selected, [198]);
+    assert_eq!(cert.scores, [250973]);
+    assert_eq!(groups.len(), 13);
     let previous_input_weights = layers[26].input_norm;
     let previous_qk = layers[26].qkv;
     let check =
@@ -592,14 +697,15 @@ with open(sys.argv[1],'rb') as f:
     let slots = masks
         .iter()
         .map(|m| {
-            2 + 20 * (8usize * 11).div_ceil(47)
+            2 + 23 * (8usize * 11).div_ceil(47)
+                + 2 * (8usize * 13).div_ceil(47)
                 + (8 * (*m as u32).count_ones() as usize).div_ceil(47)
                 + (52 + (m >> 32).count_ones() as usize).div_ceil(47)
         })
         .sum::<usize>();
     assert_eq!(
         proof.row_statistics.len(),
-        (710 + 27 * 32) * 8 + 27 + 32 * slots
+        (710 + 27 * 32) * 8 + 27 + 32 * (slots + 4 * (8usize * 11).div_ceil(47))
     );
     proof.row_statistics[0] ^= 1;
     reject(proof);
@@ -793,91 +899,4 @@ with open(sys.argv[1],'rb') as f:
     assert!(String::from_utf8(digest.stdout)
         .unwrap()
         .contains("eb5e2cbe1c3d5c229f9b6748f8df9a2bd5f85f6241748bb6ee975376691733ed"));
-    if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
-        let text = std::fs::read_to_string(path).unwrap();
-        let tokens = text
-            .split_whitespace()
-            .map(|t| t.parse::<u32>().unwrap())
-            .collect::<Vec<_>>();
-        let n = tokens.len();
-        let positions = std::env::var("QWEN3_POSITIONS").map_or_else(
-            |_| vec![u32::try_from(n - 1).unwrap()],
-            |s| s.split(',').map(|x| x.parse::<u32>().unwrap()).collect(),
-        );
-        let start = std::time::Instant::now();
-        let (mut trace, groups) = model
-            .trace_and_commit(&tokens, &positions, &key, [31; 32])
-            .unwrap();
-
-        eprintln!(
-            "{n}-token trace + partial reverse proof through all 28 blocks to the embedding table wall {:?}, GPU {:.3} ms, token {:?}",
-            start.elapsed(),
-            trace.gpu_seconds * 1000.,
-            trace.selected
-        );
-        let second = std::time::Instant::now();
-        let mut gpu_ms = 0.;
-        let mut proofs = Vec::new();
-        for (g, margin) in groups
-            .iter()
-            .zip(&trace.head_proof.as_ref().unwrap().margins)
-        {
-            let prep = g.prepare_margin_opening(b"greedy").unwrap();
-            assert_eq!(prep.values.as_slice(), margin.values);
-            proofs.push(prep.proof());
-            gpu_ms += prep.gpu_seconds * 1000.;
-        }
-        eprintln!(
-            "{n}-token greedy PCS complete openings: {:?}, GPU {:.3} ms, combined wall {:?}",
-            second.elapsed(),
-            gpu_ms,
-            start.elapsed()
-        );
-        let verifier_key = akita_gpu_prover::VerifierKey::new([19; 32]);
-        let roots: Vec<_> = groups.iter().map(|g| g.payload()).collect();
-        let digit_timer = std::time::Instant::now();
-        trace.open_lookups(&key).unwrap();
-        eprintln!(
-            "Lookup opening generation {:?}, {} openings",
-            digit_timer.elapsed(),
-            trace.head_proof.as_ref().unwrap().digit_openings.len()
-        );
-        let mut encoded = Vec::new();
-        let head = trace.head_proof.as_ref().unwrap();
-        assert!(head
-            .write_to(&mut encoded, &positions, &roots, &proofs[1..])
-            .is_err());
-        head.write_to(&mut encoded, &positions, &roots, &proofs)
-            .unwrap();
-        eprintln!(
-            "Qwen reduction with all lookup and greedy openings: {} bytes ({} greedy opening bytes)",
-            encoded.len(),
-            proofs.iter().map(Vec::len).sum::<usize>()
-        );
-        let reduce = |file: &[u8]| {
-            verifier_key.reduce_model_bytes(
-                &table,
-                norm,
-                &layers,
-                embeddings,
-                [31; 32],
-                &tokens,
-                &positions,
-                &trace.selected,
-                &trace.scores,
-                file,
-            )
-        };
-        assert!(reduce(&encoded[..encoded.len() - 1]).is_err());
-        encoded.push(0);
-        assert!(reduce(&encoded).is_err());
-        encoded.pop();
-        let verification = std::time::Instant::now();
-        reduce(&encoded).unwrap();
-        eprintln!(
-            "{n}-token CPU model reduction to embeddings and all lookup openings plus {} head openings {:?}",
-            roots.len(),
-            verification.elapsed()
-        );
-    }
 }

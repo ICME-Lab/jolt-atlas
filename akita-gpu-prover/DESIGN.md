@@ -1,9 +1,13 @@
 # Qwen3 proof generation on Metal with Akita
 
-This document specifies the intended replacement, from the public statement to
-verification. The pre-redesign implementation is preserved at `f1dade752`.
-The crate remains independent, with Rust in `src/lib.rs`, Metal in its shader
-file, and the approved Akita dependencies used only as test references.
+Design the Qwen3 proof as a standalone Metal pipeline. Akita is the PCS.
+Define the model relations, transcript, proof format, evaluation order, and
+device layout for this pipeline. Existing Jolt Atlas operators, graph
+interfaces, proof bytes, commitment grouping, and code structure impose no
+compatibility requirements. Use FlashProve's model-side organization where it
+fits the public statement. Implement that organization independently.
+The crate keeps its Rust in `src/lib.rs`, its kernels in Metal, and the approved
+Akita crates in tests only.
 
 ## Public statement
 
@@ -15,9 +19,12 @@ drawing any model challenges. Use a specified tie-break for greedy selection.
 Only the claimed token selections are public outputs. The verifier checks the
 selection against the full vocabulary through the output-head relation.
 
-The supported configuration uses the Akita q128 field and a checked-in catalog
-of admitted schedules. The verifier derives the accepted schedule and message
-lengths from the public statement. A proof may not choose its own dimensions,
+The model proof uses the Akita q128 field. For each opening, select an admitted
+Akita schedule for the new witness layout. Catalog rows are admission data,
+so existing rows constrain only the shapes they actually cover. If the new
+layout needs other shapes, it needs schedules admitted by Akita's parameter
+policy for those shapes. The verifier derives the accepted schedule and
+message lengths from the public statement. A proof may not choose its own dimensions,
 degree bounds, commitment groups, or grinding parameters. This design does not
 provide zero knowledge.
 
@@ -64,15 +71,32 @@ memory and backpressure.
 
 ### Model relations and batching
 
-Start at the requested output selections and traverse the model in reverse.
-Reduce the output head and selection constraints in vocabulary tiles. Each
-layer consumes its output evaluation and emits input evaluations. Public
-weight, embedding and RoPE evaluations close against known tables. Nonlinear
-lookup and fixed-point remainder claims close against packed witness columns
-through Akita. In particular, lookup evaluation binds the table value and
-address, including support and validity constraints required for the K16
-encoding. The address representation alone cannot establish these constraints
-for a verifier.
+The model proof has an output-head segment, repeated Transformer layer
+segments, and a public embedding boundary. The layer segment places MLP,
+normalization, attention, and residual relations in reverse dependency order.
+Build each segment around contractions over its shared axes. Each segment
+takes evaluation claims of its output at its boundary and produces claims of
+its input. Bind the segment shape and expected transcript messages before
+sampling the challenges that use them.
+
+For products that share a token-axis point and become ready together, the
+round message is formed directly from a weighted sum of products over that
+axis. A kernel reads the operands for several compatible products, applies
+their batch weights and reduces their contributions to one polynomial.
+Mixed anchors keep their individual equality factors. Feature and head
+axes get their own contractions when the remaining constraints require
+them. This adopts the organization behind FlashProve's token Sumcheck at
+the level of the model proof. The batching expression follows the actual
+Qwen3 constraints.
+
+The output head binds token selection against the full vocabulary in tiles.
+Public weight, embedding and RoPE evaluations close against known data.
+Nonlinear lookup and fixed-point remainder claims close against packed
+witness columns through Akita. Lookup evaluation binds the table value,
+address, and the validity and support constraints for the chosen encoding.
+Choose the integer rounding and lookup rules as part of the versioned
+Qwen3 statement. The actual checkpoint's outputs are evaluated against those
+rules before making any model-equivalence claim.
 
 Resolve fanout at the producer. Batch already-bound claims with independent
 transcript weights and the respective equality factors. At a shared point,
@@ -113,6 +137,12 @@ inner images, assemble each scheduled outer slice, then apply native
 compression for the admitted payload mode. Build public keys once per
 required shape from shared setup prefixes. Keep each public commitment and
 only the opening hint needed to avoid repeating expensive work.
+
+The model transcript binds the ordered commitments, points, and values.
+Provide that statement at the boundary of Akita's specified transcript
+and shape-directed proof format. This boundary lets the model proof choose
+its own batching and message layout. Akita keeps its own commitment and
+opening equations, parameter admission, and challenge order.
 
 For each admitted opening group, run the complete schedule on the GPU:
 

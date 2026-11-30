@@ -14,3 +14,17 @@ requirements; FlashProve supplies the execution reference, not a replacement PCS
 Rust implementation belongs in src/lib.rs, Metal in src/prover.metal, and tests
 in tests/. No old implementation source is copied into the replacement.
 Additional direct dependencies require the user's approval.
+
+## Replacement status
+
+Production has no external Rust crate dependencies, direct or transitive.
+Metal is called through the macOS system frameworks. CPU and Metal field
+arithmetic are independently written over Akita's original prime.
+Akita crates are restricted to dev-dependencies for independent test references.
+
+The new src/lib.rs records arithmetic and ring commitments in one command
+sequence, with one submission/completion wait in Program::execute. No source
+from the deleted implementation or FlashProve is copied. The replacement is
+still incomplete: the native transcript, recursive PCS opening and full model
+proof/verification are not implemented. Component correctness tests are not
+whole-model performance or soundness claims.

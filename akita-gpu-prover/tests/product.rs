@@ -213,7 +213,7 @@ with open(sys.argv[1],'rb') as f:
     let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
 with open(sys.argv[1],'rb') as f:
  n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));
- for name,count in [('model.norm.weight',1024),('model.layers.27.self_attn.q_norm.weight',128),('model.layers.27.self_attn.k_norm.weight',128),('model.layers.27.post_attention_layernorm.weight',1024)]:
+ for name,count in [('model.norm.weight',1024),('model.layers.27.self_attn.q_norm.weight',128),('model.layers.27.self_attn.k_norm.weight',128),('model.layers.27.post_attention_layernorm.weight',1024),('model.layers.27.input_layernorm.weight',1024)]:
   f.seek(8+n+h[name]['data_offsets'][0]); v=struct.unpack('<%dH'%count,f.read(2*count))
   vals=[struct.unpack('<f',struct.pack('<I',i<<16))[0]*16384 for i in v];sys.stdout.buffer.write(struct.pack('<%di'%count,*(int(x+0.5) if x>=0 else int(x-0.5) for x in vals)))"#]).arg(&path).output().unwrap();
     assert!(weights.status.success());
@@ -227,7 +227,8 @@ with open(sys.argv[1],'rb') as f:
     let norm: [i32; 1024] = norms[..1024].try_into().unwrap();
     let query_norm: [i32; 128] = norms[1024..1152].try_into().unwrap();
     let key_norm: [i32; 128] = norms[1152..1280].try_into().unwrap();
-    let middle_weights: [i32; 1024] = norms[1280..].try_into().unwrap();
+    let middle_weights: [i32; 1024] = norms[1280..2304].try_into().unwrap();
+    let input_weights: [i32; 1024] = norms[2304..].try_into().unwrap();
     let check =
         |tokens: &[u32], positions: &[u32], cert: &akita_gpu_prover::Trace, roots: &[[u8; 256]]| {
             let reduction = |r: &[[u8; 256]]| {
@@ -244,6 +245,7 @@ with open(sys.argv[1],'rb') as f:
                     &key_proj,
                     &key_norm,
                     &middle_weights,
+                    &input_weights,
                     [31; 32],
                     [19; 32],
                     tokens,
@@ -267,6 +269,28 @@ with open(sys.argv[1],'rb') as f:
             assert!(reduction(&wrong).is_err());
             use akita_config::proof_optimized::fp128::Field;
             let field = |v| unsafe { Field::from_canonical_u128(v) };
+            for (d, &pos) in claims.down.iter().zip(positions) {
+                let n = (pos as usize + 1) * 1024;
+                let mut v: Vec<_> = cert.residual(27).unwrap()[..n]
+                    .iter()
+                    .map(|&x| {
+                        if x < 0 {
+                            field(0) - field(x.unsigned_abs() as u128)
+                        } else {
+                            field(x as u128)
+                        }
+                    })
+                    .collect();
+                v.resize(n.next_power_of_two(), field(0));
+                for &p in &d.previous_point {
+                    let h = v.len() / 2;
+                    for i in 0..h {
+                        v[i] = v[i] + field(p) * (v[h + i] - v[i]);
+                    }
+                    v.truncate(h);
+                }
+                assert_eq!(v.as_slice(), &[field(d.previous_residual)]);
+            }
             let mut x = Vec::new();
             for (&pos, rms) in positions.iter().zip(claims.norm) {
                 let row = &cert.residual(28).unwrap()[pos as usize * 1024..][..1024];
@@ -370,6 +394,7 @@ with open(sys.argv[1],'rb') as f:
             &key_proj,
             &key_norm,
             &middle_weights,
+            &input_weights,
             [31; 32],
             [19; 32],
             &ids[..8],
@@ -428,6 +453,12 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].weighted_values[0].remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].remainder ^= 1;
+    proof.down[0].input.residual ^= 1;
+    reject(proof);
+    proof.down[0].input.residual ^= 1;
+    proof.down[0].input.evaluations[3] ^= 1;
+    reject(proof);
+    proof.down[0].input.evaluations[3] ^= 1;
     proof.down[0].input.value ^= 1;
     reject(proof);
     proof.down[0].input.value ^= 1;
@@ -561,6 +592,7 @@ with open(sys.argv[1],'rb') as f:
             &key_proj,
             &key_norm,
             &middle_weights,
+            &input_weights,
             [31; 32],
             [19; 32],
             &tokens,

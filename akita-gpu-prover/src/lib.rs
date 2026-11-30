@@ -225,7 +225,7 @@ mod metal {
                     "query_norm",
                     "projection_factors",
                     "head_projection",
-                    "key_rows",
+                    "norm_rows",
                     "key_division",
                     "key_square_factors",
                     "key_squares",
@@ -234,6 +234,10 @@ mod metal {
                     "input_basis",
                     "input_pairs",
                     "input_result",
+                    "input_division",
+                    "input_squares",
+                    "input_square_terms",
+                    "input_square_fold",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2179,7 +2183,7 @@ mod metal {
         pub fn trace(&self, tokens: &[u32], positions: &[u32]) -> Result<Trace, String> {
             Ok(self.forward(tokens, positions, None)?.0)
         }
-        /// Prove greedy selection, final normalization, and the last MLP output projection on the resident trace.
+        /// Reduce greedy selection through the final block on the resident trace.
         pub fn trace_and_commit<'k>(
             &self,
             tokens: &[u32],
@@ -2263,6 +2267,7 @@ mod metal {
                         m.buffer((1 << 18) * 16, true)?,
                         m.buffer(
                             (tile_count * 1024)
+                                .max(4096 * time_bound)
                                 .max(time_bound * 16 + (2 * 8192 * 16).max(384 * time_bound))
                                 * 16,
                             true,
@@ -2341,7 +2346,12 @@ mod metal {
                 .transpose()?;
             let input_rounds = 10 + time_bound.ilog2() as usize;
             let input_records = commit
-                .map(|_| m.buffer(k * (3 * input_rounds + 1) * 16, false))
+                .map(|_| {
+                    m.buffer(
+                        k * (7 * input_rounds + 4 * (input_rounds - 10) + 11) * 16,
+                        false,
+                    )
+                })
                 .transpose()?;
             let down = commit
                 .map(|_| -> Result<_, String> {
@@ -3169,8 +3179,17 @@ mod metal {
                                     m.dispatch(
                                         e,
                                         125,
-                                        &[raw_k, (&normalized[1], h / 2 * 128 * 4), kn, rec, work],
-                                        [pos, time],
+                                        &[
+                                            raw_k,
+                                            (&normalized[1], h / 2 * 128 * 4),
+                                            kn,
+                                            (
+                                                rec.0,
+                                                rec.1 + 16 * (194 + 11 * time.ilog2() as usize),
+                                            ),
+                                            work,
+                                        ],
+                                        [pos, time, 128],
                                         time as usize,
                                     );
                                     m.dispatch(e, 126, &[work, rec], time, 1);
@@ -3249,12 +3268,76 @@ mod metal {
                                 (ga, 0),
                                 (
                                     input_records.as_ref().unwrap(),
-                                    i * (3 * input_rounds + 1) * 16,
+                                    i * (7 * input_rounds + 4 * (input_rounds - 10) + 11) * 16,
                                 ),
                             ],
                             nrounds as u32,
                             1,
                         );
+                        let t = time.ilog2() as usize;
+                        let stride = 7 * input_rounds + 4 * (input_rounds - 10) + 11;
+                        let rec =
+                            |j: usize| (input_records.as_ref().unwrap(), (i * stride + j) * 16);
+                        let value = 3 * nrounds;
+                        let stats = value + 1;
+                        let square = stats + 4 * t + 9;
+                        let coords = (dm, 2 * nrounds * 16);
+                        let raw = (&residuals[27], 0);
+                        let norm_weight = (&self.weights[self.weights.len() - 11], 0);
+                        m.dispatch(
+                            e,
+                            125,
+                            &[
+                                raw,
+                                (v_input.as_ref().unwrap(), 0),
+                                norm_weight,
+                                coords,
+                                (wtiles, 0),
+                            ],
+                            [pos, time, 1024],
+                            time as usize,
+                        );
+                        m.dispatch(
+                            e,
+                            134,
+                            &[(wtiles, 0), rec(stats), (dc, 0), rec(value)],
+                            time,
+                            1,
+                        );
+                        m.dispatch(
+                            e,
+                            135,
+                            &[
+                                raw,
+                                norm_weight,
+                                coords,
+                                rec(stats),
+                                (output, offset + 235 * 16),
+                                (wtiles, 0),
+                            ],
+                            [pos, time],
+                            time as usize * 8,
+                        );
+                        for rd in 0..nrounds {
+                            let pairs = (1024 * time) >> (rd + 1);
+                            let groups = pairs.div_ceil(512);
+                            let point = rec(square + 3 * nrounds + 1 + rd);
+                            m.dispatch(e, 136, &[(wtiles, 0), (ga, 0)], pairs, groups as usize);
+                            m.dispatch(
+                                e,
+                                57,
+                                &[(ga, 0), rec(square + 3 * rd), (dc, 0), point],
+                                groups,
+                                1,
+                            );
+                            m.dispatch(
+                                e,
+                                137,
+                                &[(wtiles, 0), point, rec(square + 3 * nrounds)],
+                                pairs,
+                                pairs.div_ceil(128) as usize,
+                            );
+                        }
                     }
                     m.dispatch(
                         e,
@@ -3575,8 +3658,30 @@ mod metal {
                                                 let out = Metal::contents::<u128>(
                                                     input_records.as_ref().unwrap(),
                                                 )
-                                                .add(i * (3 * input_rounds + 1));
+                                                .add(
+                                                    i * (7 * input_rounds
+                                                        + 4 * (input_rounds - 10)
+                                                        + 11),
+                                                );
+                                                let t = rounds - 10;
+                                                let stats = out.add(3 * rounds + 1);
+                                                let square = stats.add(4 * t + 9);
                                                 super::InputProduct {
+                                                    time: std::slice::from_raw_parts(
+                                                        stats.cast(),
+                                                        t,
+                                                    )
+                                                    .to_vec(),
+                                                    evaluations: stats
+                                                        .add(3 * t)
+                                                        .cast::<[u128; 7]>()
+                                                        .read(),
+                                                    squares: std::slice::from_raw_parts(
+                                                        square.cast(),
+                                                        rounds,
+                                                    )
+                                                    .to_vec(),
+                                                    residual: square.add(3 * rounds).read(),
                                                     rounds: std::slice::from_raw_parts(
                                                         out.cast(),
                                                         rounds,
@@ -4075,6 +4180,10 @@ pub struct MiddleNorm {
     pub residual: u128,
 }
 pub struct InputProduct {
+    pub time: Vec<[u128; 3]>,
+    pub evaluations: [u128; 7],
+    pub squares: Vec<[u128; 3]>,
+    pub residual: u128,
     pub rounds: Vec<[u128; 2]>,
     pub value: u128,
 }
@@ -4105,6 +4214,10 @@ pub struct DownProof {
     pub gate: u128,
 }
 pub struct DownClaim {
+    pub previous_point: Vec<u128>,
+    pub previous_residual: u128,
+    pub input_statistics_point: Vec<u128>,
+    pub input_statistics: [u128; 5],
     /// Evaluation of the normalized block input, zero beyond this causal prefix.
     pub normalized_point: Vec<u128>,
     pub normalized: u128,
@@ -4138,7 +4251,7 @@ pub struct HeadProof {
 }
 
 /// Use trusted Q14 weights for the language head, final norm, and final block projections.
-/// Block normalization and the outstanding division and range claims remain to be proved.
+/// Returns claims on the previous residual and outstanding division and range witnesses.
 /// Each digit group needs an Akita opening at its returned point against the corresponding root.
 pub fn reduce_greedy_head(
     table: &[i16],
@@ -4153,6 +4266,7 @@ pub fn reduce_greedy_head(
     key_projection: &[i16],
     key_norm: &[i32; 128],
     middle_weights: &[i32; 1024],
+    input_weights: &[i32; 1024],
     context: [u8; 32],
     seed: [u8; 32],
     tokens: &[u32],
@@ -5117,7 +5231,7 @@ pub fn reduce_greedy_head(
                     sum = add(sum, mul(a, b));
                 }
             }
-            let (normalized_point, _, end) = product_rounds(seed, sum, &d.input.rounds)?;
+            let (normalized_point, input_digest, end) = product_rounds(seed, sum, &d.input.rounds)?;
             let (t, c) = normalized_point.split_at(dimension);
             let eq = |p: &[u128], q: &[u128]| {
                 p.iter().zip(q).fold(1, |e, (&a, &b)| {
@@ -5142,7 +5256,89 @@ pub fn reduce_greedy_head(
             if end != mul(d.input.value, coefficient) {
                 return Err("QKV shared input reduction failed".into());
             }
+            let input = &d.input;
+            if input.time.len() != dimension
+                || input.squares.len() != 10 + dimension
+                || input
+                    .time
+                    .iter()
+                    .chain(&input.squares)
+                    .flatten()
+                    .chain(&input.evaluations)
+                    .chain([&input.residual])
+                    .any(|v| *v >= MODULUS)
+            {
+                return Err("invalid block RMSNorm proof".into());
+            }
+            let bind = |digest: [u8; 32], tag: &[u8; 8], v: &[u128]| {
+                let mut b = digest.to_vec();
+                b.extend(tag);
+                for x in v {
+                    b.extend(x.to_le_bytes());
+                }
+                hash(&b)
+            };
+            let active = |p: &[u128]| {
+                equality(p)[..=r.position as usize]
+                    .iter()
+                    .copied()
+                    .fold(0, add)
+            };
+            let seed = bind(input_digest, b"inp-stat", &[input.value]);
+            let mix = draw_fields(seed, 3);
+            let (stats, digest, end) =
+                cubic_rounds(seed, add(input.value, mul(mix[0], active(t))), &input.time);
+            let [inv, den, num, rem, ss, lo, hi] = input.evaluations;
+            let mask = active(&stats);
+            let algebra = add(
+                mul(inv, add(sub(num, rem), mul(mix[0], den))),
+                add(
+                    mul(
+                        mix[1],
+                        sub(
+                            add(ss, mul(274944, mask)),
+                            add(mul(1024, mul(den, den)), lo),
+                        ),
+                    ),
+                    mul(
+                        mix[2],
+                        sub(add(mul(2048, den), mul(1023, mask)), add(lo, hi)),
+                    ),
+                ),
+            );
+            if end != mul(eq(t, &stats), algebra) {
+                return Err("block RMSNorm division failed".into());
+            }
+            let seed = bind(digest, b"isquares", &input.evaluations);
+            let mix = draw_fields(seed, 2);
+            let (previous_point, _, end) = cubic_rounds(
+                seed,
+                add(num, add(mul(mix[0], ss), mul(mix[1], d.block_input))),
+                &input.squares,
+            );
+            let (st, sc) = previous_point.split_at(dimension);
+            let w = equality(sc)
+                .into_iter()
+                .zip(equality(c))
+                .zip(input_weights)
+                .fold(0, |s, ((a, b), &w)| add(s, signed_product(mul(a, b), w)));
+            let skip = mul(equality(st)[r.position as usize], eq(sc, &mid_point));
+            if end
+                != mul(
+                    input.residual,
+                    add(
+                        mul(eq(&stats, st), add(mul(mix[0], input.residual), w)),
+                        mul(mix[1], skip),
+                    ),
+                )
+            {
+                return Err("block RMSNorm and residual failed".into());
+            }
             Ok(DownClaim {
+                previous_point,
+                previous_residual: input.residual,
+                input_statistics_point: stats,
+                input_statistics: [inv, den, rem, lo, hi],
                 normalized_point,
                 normalized: d.input.value,
                 block_input_point: mid_point,

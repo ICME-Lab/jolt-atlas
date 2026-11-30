@@ -2106,42 +2106,42 @@ inline void key_bind(device ulong *digest,ulong tag,device const F *values,uint 
 inline F key_mix(device const ulong *digest,uint i){
     ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];s[4]=i;head_hash(s,5);return field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
 }
-kernel void key_rows(device const int *raw,device const int *normalized,device const int *weights,
-    device const F *row,device F *work,constant uint2 &cfg,uint t [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
-    uint r=ctz(cfg.y);device const F *coords=row+194+11*r;device F *z=work+9*t;
-    bool live=t<=cfg.x;
-    int x=live?raw[t*1024+j]:0,y=live?normalized[t*1024+j]:0;
+// Common reduction for 128-channel head and 1024-channel residual RMSNorm.
+kernel void norm_rows(device const int *raw,device const int *normalized,device const int *weights,
+    device const F *coords,device F *work,constant uint3 &cfg,uint t [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    uint r=ctz(cfg.y),width=cfg.z;device F *z=work+9*t;bool live=t<=cfg.x;
     threadgroup Pair part[128];threadgroup uint divisor;
-    reduce(part,{as_type<F>(ulong2(ulong(long(x)*x),0)),F(0)},j);
+    ulong ss=0;for(uint i=j;live&&i<width;i+=128){long x=raw[t*1024+i];ss+=ulong(x*x);}
+    reduce(part,{as_type<F>(ulong2(ss,0)),F(0)},j);
     if(!j){
-        ulong ss=as_type<ulong2>(part[0].zero).x,sq=(ss+64)/128+268,d=ulong(sqrt(float(sq)));
+        ss=as_type<ulong2>(part[0].zero).x;ulong sq=ss/width+(ss%width>=width/2)+268,d=ulong(sqrt(float(sq)));
         while((d+1)*(d+1)<=sq)d++;while(d*d>sq)d--;divisor=uint(d);
-        ulong lo=ss+34368-128*d*d;
+        ulong lo=ss+width*268+width/2-width*d*d;
         z[0]=eq_index(coords,r,t);z[1]=live?inverse_word(uint(d)):F(0);z[2]=live?word(uint(d)):F(0);
-        z[5]=part[0].zero;z[6]=live?as_type<F>(ulong2(lo,0)):F(0);z[7]=live?as_type<F>(ulong2(256*d+127-lo,0)):F(0);z[8]=word(live);
+        z[5]=part[0].zero;z[6]=live?as_type<F>(ulong2(lo,0)):F(0);z[7]=live?as_type<F>(ulong2(2*width*d+width-1-lo,0)):F(0);z[8]=word(live);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    F e=channel_basis(coords+r,j);long num=long(x)*weights[j];
-    reduce(part,{signed_long(e,num),signed_long(e,num-long(divisor)*y)},j);
-    if(!j){z[3]=part[0].zero;z[4]=part[0].quadratic;}
+    Pair q={};for(uint i=j;live&&i<width;i+=128){F e=eq_index(coords+r,ctz(width),i);long num=long(raw[t*1024+i])*weights[i];
+        q=combine(q,{signed_long(e,num),signed_long(e,num-long(divisor)*normalized[t*1024+i])});}
+    reduce(part,q,j);if(!j){z[3]=part[0].zero;z[4]=part[0].quadratic;}
 }
-inline F key_relation(thread const F *z,F a,F b,F c){
+inline F key_relation(thread const F *z,F a,F b,F c,uint width){
     F norm=times(z[1],field_add(field_sub(z[3],z[4]),times(a,z[2])));
-    F lower=field_sub(field_add(z[5],scale_word(z[8],34368)),field_add(scale_word(times(z[2],z[2]),128),z[6]));
-    F span=field_sub(field_add(scale_word(z[2],256),scale_word(z[8],127)),field_add(z[6],z[7]));
+    F lower=field_sub(field_add(z[5],scale_word(z[8],width*268+width/2)),field_add(scale_word(times(z[2],z[2]),width),z[6]));
+    F span=field_sub(field_add(scale_word(z[2],2*width),scale_word(z[8],width-1)),field_add(z[6],z[7]));
     return field_add(norm,field_add(times(b,lower),times(c,span)));
 }
 template<uint N>inline void key_rounds(device F *work,uint n,device F *msgs,device F *points,device ulong *digest,
-    threadgroup Quartic *part,threadgroup F &challenge,F a,F b,F c,uint j){
+    threadgroup Quartic *part,threadgroup F &challenge,F a,F b,F c,uint j,uint width=128){
     for(uint halfn=n/2,rd=0;halfn;halfn/=2,rd++){
         Quartic acc={};
         for(uint i=j;i<halfn;i+=128){
             F z[N],v[N],d[N];for(uint k=0;k<N;k++){z[k]=work[N*i+k];v[k]=work[N*(i+halfn)+k];d[k]=field_sub(v[k],z[k]);}
             F p0,p2,p1;
             if constexpr(N==9){
-                p0=key_relation(z,a,b,c);
-                p2=field_sub(times(d[1],field_add(field_sub(d[3],d[4]),times(a,d[2]))),times(scale_word(b,128),times(d[2],d[2])));
-                p1=field_sub(field_sub(key_relation(v,a,b,c),p0),p2);
+                p0=key_relation(z,a,b,c,width);
+                p2=field_sub(times(d[1],field_add(field_sub(d[3],d[4]),times(a,d[2]))),times(scale_word(b,width),times(d[2],d[2])));
+                p1=field_sub(field_sub(key_relation(v,a,b,c,width),p0),p2);
             }else{p0=times(z[1],z[2]);p2=times(d[1],d[2]);p1=field_add(times(d[1],z[2]),times(z[1],d[2]));}
             acc=plus4(acc,{times(z[0],p0),field_add(times(z[0],p2),times(d[0],p1)),times(d[0],p2),F(0)});
         }
@@ -2238,4 +2238,38 @@ kernel void input_pairs(device const int *normalized,device const F *basis,devic
 }
 kernel void input_result(device const F *messages,device const F *x,device F *out,constant uint &rounds,uint j [[thread_index_in_threadgroup]]){
     if(j<3*rounds)out[j]=messages[j];if(!j)out[3*rounds]=x[0];
+}
+
+kernel void input_division(device F *work,device F *out,device ulong *digest,device const F *value,
+    constant uint &time,uint j [[thread_index_in_threadgroup]]){
+    uint r=ctz(time);threadgroup Quartic sums[128];threadgroup F point,m[3];
+    if(!j){key_bind(digest,0x746174732d706e69ul,value,1);for(uint k=0;k<3;k++)m[k]=key_mix(digest,k);}
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    key_rounds<9>(work,time,out,out+3*r+7,digest,sums,point,m[0],m[1],m[2],j,1024);
+    if(j<7)out[3*r+j]=work[1+j];
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    if(!j){key_bind(digest,0x7365726175717369ul,out+3*r,7);out[4*r+7]=key_mix(digest,0);out[4*r+8]=key_mix(digest,1);}
+}
+// Sum x * (eq(time) * (a*x + norm weight) + b*skip weight).
+kernel void input_squares(device const int *raw,device const int *weights,device const F *coords,
+    device const F *stats,device const F *mid,device Quartic *work,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    uint r=ctz(cfg.y),t=i/1024,c=i%1024;
+    F x=t<=cfg.x?signed_scale(word(1),raw[i]):F(0);
+    F y=field_add(times(stats[4*r+7],x),signed_scale(eq_index(coords+r,10,c),weights[c]));
+    work[i]={x,eq_index(stats+3*r+7,r,t),y,t==cfg.x?times(stats[4*r+8],eq_index(mid,10,c)):F(0)};
+}
+kernel void input_square_terms(device const Quartic *work,device Quartic *parts,constant uint &pairs,
+    uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    Quartic sum={};for(uint i=g*512+j;i<min((g+1)*512,pairs);i+=128){
+        Quartic z=work[i],v=work[i+pairs];F dx=field_sub(v.a,z.a),de=field_sub(v.b,z.b),dy=field_sub(v.c,z.c);
+        F p0=field_add(times(z.b,z.c),z.d),p2=times(de,dy),p1=field_add(field_add(times(de,z.c),times(z.b,dy)),field_sub(v.d,z.d));
+        sum=plus4(sum,{times(z.a,p0),field_add(times(z.a,p2),times(dx,p1)),times(dx,p2),F(0)});
+    }
+    threadgroup Quartic tmp[128];sum4(tmp,sum,j);if(!j)parts[g]=tmp[0];
+}
+kernel void input_square_fold(device Quartic *work,device const F *point,device F *result,
+    constant uint &pairs,uint i [[thread_position_in_grid]]){
+    if(i>=pairs)return;Quartic a=work[i],b=work[i+pairs];F r=*point;
+    work[i]={fold(a.a,b.a,r),fold(a.b,b.b,r),fold(a.c,b.c,r),fold(a.d,b.d,r)};
+    if(pairs==1)*result=work[0].a;
 }

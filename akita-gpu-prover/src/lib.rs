@@ -125,6 +125,11 @@ mod metal {
                     "select_tokens",
                     "greedy_id",
                     "greedy_addresses",
+                    "opening_bind",
+                    "opening_mix",
+                    "fold_draw",
+                    "binomials",
+                    "sparse_coins",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -387,6 +392,9 @@ mod metal {
         metal: &'m Metal,
         key: Object,
         layout: [u32; 6],
+        descriptor: [u8; 320],
+        header: Object,
+        binomials: Object,
         scratch: [Object; 5],
         vars: usize,
     }
@@ -397,6 +405,13 @@ mod metal {
         pub gpu_seconds: Option<f64>,
     }
     pub struct PreparedOpening {
+        _channel: Object,
+        weights: Object,
+        polys: usize,
+        pub mix_nonce: u32,
+        pub fold_work: u32,
+        coins: Object,
+        coin_count: usize,
         pub values: Vec<u128>,
         pub payload: [u8; 256],
         pub gpu_seconds: f64,
@@ -436,7 +451,10 @@ mod metal {
             prefix.truncate(prefix.len() - 8);
             let header = self.upload(&prefix)?;
             let key = self.buffer(len as usize * 16, true)?;
+            let terms = if d == 512 { 19 } else { 31 };
+            let binomials = self.buffer((d * (terms + 1) * 16) as usize, true)?;
             self.submit(|e| unsafe {
+                self.dispatch(e, 31, &[(&binomials, 0)], [d, terms], 1);
                 self.dispatch(
                     e,
                     8,
@@ -456,7 +474,24 @@ mod metal {
                 self.buffer(s as usize * 128 * 16, true)?,
                 self.buffer(32 * 16, true)?,
             ];
+            let (mut descriptor, profile) = if vars == 13 {
+                (
+                    *include_bytes!("../parameters/onehot-13.descriptor"),
+                    include_bytes!("../parameters/onehot-13.header"),
+                )
+            } else {
+                (
+                    *include_bytes!("../parameters/onehot-16.descriptor"),
+                    include_bytes!("../parameters/onehot-16.header"),
+                )
+            };
+            let mut encoded_seed = [1; 33];
+            encoded_seed[1..].copy_from_slice(&seed);
+            descriptor[104..136].copy_from_slice(&super::hash(&encoded_seed));
             Ok(RootKey {
+                binomials,
+                descriptor,
+                header: self.upload(profile)?,
                 metal: self,
                 key,
                 vars,
@@ -549,11 +584,23 @@ mod metal {
             Ok(self.commit_resident(input)?.payload())
         }
     }
+    impl PreparedOpening {
+        pub fn sparse_challenges(&self) -> &[i16] {
+            unsafe { std::slice::from_raw_parts(Metal::contents(&self.coins), self.coin_count) }
+        }
+        pub fn mixing_weights(&self) -> &[u128] {
+            unsafe { std::slice::from_raw_parts(Metal::contents(&self.weights), self.polys) }
+        }
+    }
     impl Committed<'_, '_> {
         pub fn payload(&self) -> [u8; 256] {
             unsafe { Metal::contents::<[u8; 256]>(&self.root).read() }
         }
-        pub fn prepare_opening(&self, point: &[u128]) -> Result<PreparedOpening, String> {
+        pub fn prepare_opening(
+            &self,
+            point: &[u128],
+            session: &[u8],
+        ) -> Result<PreparedOpening, String> {
             let key = self.key;
             let m = key.metal;
             if point.len() != key.vars || point.iter().any(|&v| v >= super::MODULUS) {
@@ -571,6 +618,30 @@ mod metal {
                     .copied()
                     .collect::<Vec<_>>(),
             )?;
+            let mut instance = vec![
+                252, 53, 11, 200, 45, 234, 72, 91, 58, 24, 179, 26, 120, 69, 232, 160, 45, 134, 49,
+                237, 138, 221, 1, 52, 30, 69, 136, 30, 170, 195, 117, 126,
+            ];
+            instance.extend((session.len() as u64).to_le_bytes());
+            instance.extend(session);
+            instance.resize(instance.len().next_multiple_of(8), 0);
+            let mut tag = [0; 32];
+            let domain = b"akita-pcs/transcript/v8/sha3";
+            tag[..domain.len()].copy_from_slice(domain);
+            instance.extend(tag);
+            instance.extend(320u64.to_le_bytes());
+            instance.extend(key.descriptor);
+            let words = u32::try_from(instance.len() / 8).map_err(|_| "session too long")?;
+            let instance = m.upload(&instance)?;
+            let evaluation_point = m.upload(point)?;
+            let channel = m.buffer(208, true)?;
+            let weights = m.buffer(p as usize * 16, false)?;
+            let nonce = m.buffer(8, false)?;
+            let (terms, rank_bits, work) = if d == 512 { (19, 113, 0) } else { (31, 98, 6) };
+            let fold_words = (p * b * (terms + rank_bits)).div_ceil(64);
+            let bits = m.buffer(fold_words as usize * 8, true)?;
+            let coin_count = (p * b * terms) as usize;
+            let coins = m.buffer(coin_count * 2, false)?;
             let ce = m.buffer(c as usize * 16, true)?;
             let be = m.buffer((b * d) as usize * 16, true)?;
             let n = p * b * d;
@@ -601,10 +672,59 @@ mod metal {
                     key.layout,
                     p as usize,
                 );
-                key.compression(e, &rows, n, 1, &root)
+                key.compression(e, &rows, n, 1, &root)?;
+                m.dispatch(
+                    e,
+                    28,
+                    &[
+                        (&key.header, 0),
+                        (&self.root, 0),
+                        (&instance, 0),
+                        (&evaluation_point, 0),
+                        (&values, 0),
+                        (&root, 0),
+                        (&channel, 0),
+                    ],
+                    [247, words, key.vars as u32, p],
+                    1,
+                );
+                m.dispatch(
+                    e,
+                    29,
+                    &[(&channel, 0), (&nonce, 0), (&weights, 0)],
+                    [p, p.ilog2() + 1],
+                    1,
+                );
+                m.dispatch(
+                    e,
+                    30,
+                    &[(&channel, 0), (&nonce, 0), (&bits, 0)],
+                    [work, fold_words],
+                    1,
+                );
+                m.dispatch(
+                    e,
+                    32,
+                    &[(&bits, 0), (&key.binomials, 0), (&coins, 0)],
+                    [p * b, d, terms, rank_bits],
+                    (p * b).div_ceil(128) as usize,
+                );
+                Ok(())
             })?;
             unsafe {
+                let mix_nonce = Metal::contents::<u32>(&nonce).read();
+                let fold_work = Metal::contents::<u32>(&nonce).add(1).read();
+                if mix_nonce == u32::MAX || fold_work == u32::MAX {
+                    return Err("Akita mixing challenge sampling exhausted".into());
+                }
                 Ok(PreparedOpening {
+                    _channel: channel,
+                    weights,
+                    polys: p as usize,
+                    mix_nonce,
+                    fold_work,
+                    coins,
+                    coin_count,
                     values: std::slice::from_raw_parts(Metal::contents(&values), p as usize)
                         .to_vec(),
                     payload: Metal::contents::<[u8; 256]>(&root).read(),

@@ -467,3 +467,109 @@ kernel void greedy_addresses(device const long *raw,device const uint *ids,devic
     if(diff<0 || ulong(diff)>=(1ul<<44))atomic_store_explicit(error,1u,memory_order_relaxed);
     addresses[i]=uchar((ulong(diff)>>(4*digit))&15);
 }
+
+struct Channel { ulong s[25]; uint inpos, outpos; };
+inline void absorb_word(thread Channel &ch, ulong x) {
+    if(ch.inpos==17){permutation(ch.s);ch.inpos=0;}
+    ch.s[ch.inpos++]=x; ch.outpos=17;
+}
+inline ulong draw_word(thread Channel &ch) {
+    if(ch.outpos==17){permutation(ch.s);ch.outpos=0;}
+    ch.inpos=0; return ch.s[ch.outpos++];
+}
+// Bind the public instance and both device-produced images directly in the channel.
+kernel void opening_bind(device const uchar *header, device const uchar *root,
+    device const ulong *instance, device const ulong *point, device const ulong *values,
+    device const ulong *evaluation, device Channel *state, constant uint4 &n,
+    uint tid [[thread_position_in_grid]]) {
+    if(tid) return;
+    ulong digest[25]={}; uint at=0;
+    for(uint i=0;i<n.x+256;i++){
+        uchar byte=i<n.x?header[i]:root[i-n.x];
+        digest[at/8]^=ulong(byte)<<(8*(at%8));
+        if(++at==136){permutation(digest);at=0;}
+    }
+    digest[at/8]^=6ul<<(8*(at%8)); digest[16]^=1ul<<63; permutation(digest);
+    Channel ch={}; ch.outpos=17;
+    for(uint i=0;i<n.y;i++)absorb_word(ch,instance[i]);
+    for(uint i=0;i<4;i++)absorb_word(ch,digest[i]);
+    for(uint i=0;i<2*n.z;i++)absorb_word(ch,point[i]);
+    for(uint i=0;i<2*n.w;i++)absorb_word(ch,values[i]);
+    for(uint i=0;i<32;i++)absorb_word(ch,evaluation[i]);
+    *state=ch;
+}
+inline uint grind(thread Channel &ch, uint bits, uint lane, threadgroup atomic_uint *winner) {
+    if(!lane) atomic_store_explicit(winner,~0u,memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint mask=(1u<<bits)-1;
+    for(uint base=0;base<(128u<<bits);base+=128){
+        Channel trial=ch; absorb_word(trial,base+lane);
+        if(!(draw_word(trial)&mask)) atomic_fetch_min_explicit(winner,base+lane,memory_order_relaxed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if(atomic_load_explicit(winner,memory_order_relaxed)!=~0u) break;
+    }
+    uint win=atomic_load_explicit(winner,memory_order_relaxed);
+    if(!lane && win!=~0u){absorb_word(ch,win);draw_word(ch);}
+    return win;
+}
+kernel void opening_mix(device Channel *state, device uint *nonce, device F *weights,
+    constant uint2 &cfg, uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup atomic_uint winner; Channel ch=*state;
+    uint win=grind(ch,cfg.y,lane,&winner);
+    if(lane)return; *nonce=win; if(win==~0u)return;
+    uint accepted=0;
+    for(uint k=0;k<=cfg.x;k++){
+        ulong lo=draw_word(ch), hi=draw_word(ch);
+        F f=as_type<F>(ulong2(lo,hi));
+        if(accepted<cfg.x && (any(f.yzw!=~0u)||f.x<0u-delta))weights[accepted++]=f;
+    }
+    if(accepted!=cfg.x)*nonce=~0u;
+    *state=ch;
+}
+
+kernel void fold_draw(device Channel *state, device uint *nonces, device ulong *bits,
+    constant uint2 &cfg, uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup atomic_uint winner; Channel ch=*state;
+    absorb_word(ch,0);
+    uint win=cfg.x?grind(ch,cfg.x,lane,&winner):0;
+    if(lane)return; nonces[1]=win; if(win==~0u)return;
+    for(uint i=0;i<cfg.y;i++)bits[i]=draw_word(ch);
+    *state=ch;
+}
+kernel void binomials(device F *table, constant uint2 &cfg, uint k [[thread_index_in_threadgroup]]) {
+    threadgroup F row[32]; if(k<32)row[k]=F(k==0,0,0,0);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=0;n<cfg.x;n++){
+        F next={};
+        if(k<=cfg.y){
+            table[n*(cfg.y+1)+k]=row[k];
+            next=k?field_add(row[k],row[k-1]):row[0];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if(k<=cfg.y)row[k]=next;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+inline bool at_most(F a,F b){
+    for(int i=3;i>=0;i--)if(a[i]!=b[i])return a[i]<b[i];
+    return true;
+}
+kernel void sparse_coins(device const ulong *bits, device const F *table, device short *out,
+    constant uint4 &cfg, uint i [[thread_position_in_grid]]) {
+    if(i>=cfg.x)return;
+    uint start=i*(cfg.z+cfg.w); F rank={};
+    for(uint j=0;j<cfg.w;j++){
+        uint bit=start+cfg.z+j;
+        rank[j/32]|=uint((bits[bit/64]>>(bit%64))&1)<<(j%32);
+    }
+    uint high=cfg.y;
+    for(uint k=cfg.z;k;k--){
+        uint low=k-1, end=high;
+        while(low+1<end){uint mid=(low+end)/2;
+            if(at_most(table[mid*(cfg.z+1)+k],rank)) low=mid;else end=mid;
+        }
+        rank=field_sub(rank,table[low*(cfg.z+1)+k]);high=low;
+        uint bit=start+k-1;
+        out[i*cfg.z+k-1]=(bits[bit/64]>>(bit%64)&1)?-short(low+1):short(low+1);
+    }
+}

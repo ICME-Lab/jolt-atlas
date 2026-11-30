@@ -124,9 +124,141 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     assert_eq!(actual.as_slice(), want);
     assert_ne!(actual, [0; 256]);
     let point: Vec<_> = (0..variables).map(|j| (37 + j * 31) as u128).collect();
-    let opening = committed.prepare_opening(&point).unwrap();
+    let opening = committed.prepare_opening(&point, b"model/session").unwrap();
+    use akita_params::{
+        BlockGeometry, CommitmentSliceCount, GadgetDigits, GroupCommitPhaseParams,
+        InnerCommitMatrixParams, OuterCommitMatrixParams, PolynomialGroupLayout, RoleParams,
+        SisMatrixRole, SisModulusProfileId, SisTableDigest, SisTableKey,
+        DEFAULT_SIS_SECURITY_POLICY,
+    };
+    use akita_transcript::{
+        bind_instance, new_verifier_channel, public_bytes, public_fields, receive_field_group,
+        ProofChannel, ProtocolSiteId, VerifierTranscript,
+    };
+    use akita_types::proof::{Commitment, CommittedGroup, RingVec};
+    let (columns, slices, outer_width, bound) = if degree == 512 {
+        (2, 4, 688, 38_836)
+    } else {
+        (256, 2, 6063, 507_780)
+    };
+    let sis = |role, ring_dimension, coeff_linf_bound| SisTableKey {
+        policy: DEFAULT_SIS_SECURITY_POLICY,
+        table_digest: SisTableDigest::CURRENT,
+        modulus_profile: SisModulusProfileId::Q128OffsetA7F7,
+        role,
+        ring_dimension,
+        coeff_linf_bound,
+    };
+    let profile = GroupCommitPhaseParams {
+        version: GroupCommitPhaseParams::VERSION,
+        group: PolynomialGroupLayout::new(variables, polynomials),
+        blocks: BlockGeometry::new(columns * blocks, columns, blocks),
+        outer_slice_count: CommitmentSliceCount::try_new(slices).unwrap(),
+        inner: RoleParams::new(
+            GadgetDigits::new(3, 1),
+            InnerCommitMatrixParams::try_new_with_min_rank(
+                sis(SisMatrixRole::Inner, degree as u32, bound),
+                columns,
+            )
+            .unwrap(),
+        ),
+        outer: RoleParams::new(
+            GadgetDigits::new(3, 43),
+            OuterCommitMatrixParams::try_new_with_min_rank(
+                sis(SisMatrixRole::Outer, 128, 7),
+                outer_width,
+            )
+            .unwrap(),
+        ),
+    };
+    let native = CommittedGroup::new(
+        profile,
+        Commitment::new(RingVec::from_coeffs(
+            actual
+                .as_chunks::<16>()
+                .0
+                .iter()
+                .map(|&x| field(u128::from_le_bytes(x)))
+                .collect(),
+        )),
+    )
+    .unwrap();
+
+    let mut proof = opening.payload.to_vec();
+    let mut nonce = opening.mix_nonce;
+    while nonce >= 128 {
+        proof.push(nonce as u8 | 128);
+        nonce >>= 7;
+    }
+    proof.push(nonce as u8);
+    proof.push(0);
+    if polynomials > 2 {
+        let mut nonce = opening.fold_work;
+        while nonce >= 128 {
+            proof.push(nonce as u8 | 128);
+            nonce >>= 7;
+        }
+        proof.push(nonce as u8);
+    }
+    let site = ProtocolSiteId::default();
+    let mut verifier = new_verifier_channel(b"model/session", &proof);
+    bind_instance(
+        &mut verifier,
+        &reference_descriptor(variables, polynomials, seed),
+    )
+    .unwrap();
+    public_bytes(&mut verifier, site, native.digest().as_bytes()).unwrap();
+    for v in [&point, &opening.values] {
+        public_fields(
+            &mut verifier,
+            site,
+            &v.iter().copied().map(field).collect::<Vec<_>>(),
+        )
+        .unwrap();
+    }
+    receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
+    verifier.check_grind(polynomials.ilog2() + 1).unwrap();
+    let weights = verifier.challenges::<Field>(polynomials).unwrap();
+    assert_eq!(akita_transcript::receive_nonce(&mut verifier).unwrap(), 0);
+    if polynomials > 2 {
+        verifier.check_grind(6).unwrap();
+    }
+    use akita_challenges::{FoldChallengeDrawDomain, FoldChallengeFamily, SparseChallengeConfig};
+    let terms = if degree == 512 { 19 } else { 31 };
+    let family = FoldChallengeFamily::new(
+        FoldChallengeDrawDomain::SubringCoefficientPacking {
+            challenge_subring_dimension: degree,
+        },
+        degree,
+        SparseChallengeConfig::pm1_only(terms),
+        None,
+    )
+    .unwrap();
+    let stream = family.stream(polynomials * blocks).unwrap();
+    let sparse = verifier
+        .challenge_message(stream.message_len(), |bits| {
+            Ok(stream.decode(bits)?.unwrap())
+        })
+        .unwrap();
+    let signed: Vec<i16> = sparse
+        .iter()
+        .flat_map(|c| {
+            c.positions
+                .iter()
+                .zip(c.coeffs.iter())
+                .map(|(&p, &s)| (p as i16 + 1) * s as i16)
+        })
+        .collect();
+    assert_eq!(signed, opening.sparse_challenges());
+    assert_eq!(
+        weights
+            .iter()
+            .map(|x| x.to_canonical_u128())
+            .collect::<Vec<_>>(),
+        opening.mixing_weights()
+    );
     assert!(committed
-        .prepare_opening(&point[..point.len() - 1])
+        .prepare_opening(&point[..point.len() - 1], b"model/session")
         .is_err());
     let eq = |coordinates: &[u128], index: usize| {
         coordinates.iter().enumerate().fold(field(1), |w, (j, &r)| {
@@ -199,7 +331,12 @@ fn full_onehot_group_timings() {
         for _ in 0..6 {
             let root = key.commit_resident(&addresses).unwrap();
             commit.push(root.gpu_seconds.unwrap() * 1000.);
-            opening.push(root.prepare_opening(&point).unwrap().gpu_seconds * 1000.);
+            opening.push(
+                root.prepare_opening(&point, b"model/session")
+                    .unwrap()
+                    .gpu_seconds
+                    * 1000.,
+            );
         }
         commit[1..].sort_by(f64::total_cmp);
         opening[1..].sort_by(f64::total_cmp);
@@ -209,3 +346,5 @@ fn full_onehot_group_timings() {
         );
     }
 }
+
+include!("reference_descriptor.rs");

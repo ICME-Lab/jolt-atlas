@@ -182,7 +182,7 @@ fn checkpoint_trace() {
         .unwrap();
     let mut pipe = h.stdin.take().unwrap();
     for g in groups {
-        let prep = g.prepare_opening(&[2; 16]).unwrap();
+        let prep = g.prepare_opening(&[2; 16], b"greedy").unwrap();
         for v in prep.values {
             pipe.write_all(&v.to_le_bytes()).unwrap();
         }

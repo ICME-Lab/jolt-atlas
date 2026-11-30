@@ -186,7 +186,7 @@ weights; accepting arbitrary caller weights is not PCS verification.
 before Z and T folding. Challenge generation, commitment binding and scheduled
 rejection sampling still belong to the unfinished complete protocol controller.
 
-A complete model proof remains gated on complete quotient/compression-tail assembly,
+A complete model proof remains gated on public setup-prefix preparation,
 full Stage-2 weights, Stage-3 setup accumulation, recursive transcript/terminal
 encoding, unmodified whole-PCS verifier acceptance and authenticated model lookups.
 No intermediate model tensor commitment or CPU private-witness fallback has been
@@ -227,3 +227,57 @@ rejects a Z/E/T-only body where quotient/compression tails are required.
 The sum of chunk norms is checked with integer overflow rejection against the
 provided aggregate cap. These helpers do not sample challenges, bind roots,
 prepare setup-prefix groups or authenticate the unfinished full opening.
+
+## Complete numeric recursive witnesses
+
+`group_quotients` preserves the native signs: consistency uses the high part of
+challenge times E; A uses `high(challenge*T) - high(A*Z)`; B uses `high(B*T_hat)`.
+The scalar-extension field in this crate makes the evaluation-trace Z multiplier
+constant in X, with no Z-side consistency high part. Coefficient packing keeps
+its own subring dimension. This must not be generalized to extension-field
+multipliers without their additional Z high-half contribution.
+
+Cached negative A/B images replace repeated products. In particular, the A row
+is `(cyclic(challenge*T) - cyclic(A*Z))/2`, using the already valid negative-image
+identity. This is witness generation; the verifier still has to enforce that
+identity through the native Stage-2 relation. Independent ordinary-convolution
+tests check each row family's quotient and sign.
+
+`assemble_recursive` concatenates E digits in the canonical group order, computes
+the shared D image and H compression, decomposes required quotient rows at their
+own role dimensions and fills every native witness segment. F bits/quotients
+come from the cached B commitment material. The commitment source view uses the
+exact live length; the Stage-1/2 view includes zero padding and shares the same
+packed allocation. Direct-L2 response reconstruction reads Z digit addresses on
+GPU and never creates a padded field table or reads witness arrays on CPU.
+
+The admitted catalog includes `ReducedEvaluation` as well as `QuotientLift`.
+Product keys therefore select only the transforms required by the native mode.
+Reduced folds generate neither quotient rows nor compression high halves; their
+negative-binary conversion and ring product use one submission per map. Requiring
+quotient rows at every level would both contradict the catalog and waste work.
+
+FlashProve's `engine_gpu.cuh` and `fold.cuh` at the reference revision were read
+again for this step. They retain row representations and derive further forms
+from those resident tables. The application here is representation reuse and
+bounded GPU intermediates; FlashProve does not supply Akita's ring identities,
+quotient signs, SIS parameters or this crate's recursive transcript.
+
+Numeric witnesses, range-check reductions and a committed successor are still
+not a complete PCS proof. Native challenge/grinding order, full Stage-2 weights,
+optional Stage-3 setup accumulation and the terminal verifier remain required.
+
+## Full-field relation products
+
+Reduced-evaluation relation weights require native-ring products with full field
+coefficients. The six-prime CRT path is exact for a field coefficient times a
+signed byte, not for a direct product of two 128-bit coefficients. Feeding full
+field values into that path would invalidate its integer reconstruction bound.
+`field_ring_product` therefore decomposes one operand into 17 balanced byte
+planes, uses the existing public ring transform for every plane, and recombines
+the exact reduced products in the Akita field. A metadata view changes digit
+batch order without a source transpose or 17 copies of the public setup.
+Decomposition, products and recombination share one submission; the CPU reads
+only a four-byte overflow flag. This is ring arithmetic for relation weights,
+not a new commitment to model intermediate tensors. Stage-2 weight compilation
+and the complete transcript controller remain unfinished.

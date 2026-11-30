@@ -512,7 +512,10 @@ fn measure_admitted_root() {
                     .unwrap()
                     .stages
                     .iter()
-                    .map(|s| s.digits.allocated_bytes() + s.quotient.allocated_bytes())
+                    .map(|s| {
+                        s.digits.allocated_bytes()
+                            + s.quotient.as_ref().map_or(0, |q| q.allocated_bytes())
+                    })
                     .sum::<usize>();
             std::hint::black_box(root);
             if repetition > 0 {
@@ -528,4 +531,110 @@ fn measure_admitted_root() {
         row(&mut csv, "native_k16_w8r2_root", n, samples);
     }
     fs::write(format!("{directory}/admitted-root.csv"), csv).unwrap();
+}
+
+#[test]
+#[ignore = "explicit native witness-construction benchmark, not a complete PCS proof"]
+fn measure_recursive_witness() {
+    use akita_challenges::{FoldDraw, ProverFoldDraw};
+    use akita_gpu_prover::{GroupMaterial, GroupOpening, OpeningParameters, ResponseParameters};
+    let directory = std::env::var("AKITA_GPU_MEASURE_DIR").expect("set AKITA_GPU_MEASURE_DIR");
+    fs::create_dir_all(&directory).unwrap();
+    let gpu = Gpu::new().unwrap();
+    let mut csv = String::from("elements,total_ms,group_ms,quotients_ms,assembly_ms,next_commit_ms,gpu_ms,submit_wait_ms,host_inspected_bytes,next_source_bytes,public_keys_ms\n");
+    for variables in [16, 20] {
+        let public = akita_gpu_prover::AkitaPlan::standard(variables, 1).unwrap();
+        let lp = &public.schedule().root.params;
+        let group = lp.final_group();
+        let plan = public.relation_plan(0).unwrap();
+        let n = 1 << variables;
+        let start = Instant::now();
+        let initial = gpu.commitment_keys(&public, 0).unwrap();
+        let group_keys = gpu
+            .group_relation_keys(&group, public.descriptor())
+            .unwrap();
+        let fold_keys = gpu
+            .fold_relation_keys(lp, &plan, public.descriptor())
+            .unwrap();
+        let next_keys = gpu.commitment_keys(&public, 1).unwrap();
+        let setup_ms = start.elapsed().as_secs_f64() * 1000.;
+        let source = gpu
+            .one_hot(
+                &(0..n / 16)
+                    .map(|i| ((i * 13 + 7) % 16) as u8)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        let committed = gpu.commit_witness(&initial, &source).unwrap();
+        let mut channel =
+            akita_transcript::new_prover_channel(b"metal-witness-component-benchmark");
+        let challenges = ProverFoldDraw::new(&mut channel, 0, 0)
+            .draw_fold_challenges(
+                &group.fold_challenge_family().unwrap(),
+                group.num_live_blocks(),
+                1,
+            )
+            .unwrap()
+            .expect("native challenge stream exhausted");
+        let point: Vec<_> = (0..variables).map(field).collect();
+        let mut samples = Vec::new();
+        for repetition in 0..4 {
+            gpu.reset_metrics();
+            let start = Instant::now();
+            let witness = gpu
+                .prepare_group(GroupOpening {
+                    fold: lp,
+                    plan: &plan,
+                    group: 0,
+                    source: &source,
+                    point: &point,
+                    challenges: &challenges,
+                    response: ResponseParameters {
+                        opening: OpeningParameters {
+                            degree: lp.d_a(),
+                            positions: group.num_positions_per_block(),
+                            bits: group.log_basis_open(),
+                            depth: group.num_digits_fold(),
+                        },
+                        coefficient_cap: 1 << 40,
+                        norm_cap: u128::MAX,
+                    },
+                })
+                .unwrap();
+            let group_ms = start.elapsed().as_secs_f64() * 1000.;
+            let phase = Instant::now();
+            let q = gpu
+                .group_quotients(&group_keys, &witness, &committed, &challenges)
+                .unwrap();
+            let q_ms = phase.elapsed().as_secs_f64() * 1000.;
+            let phase = Instant::now();
+            let recursive = gpu
+                .assemble_recursive(
+                    lp,
+                    &plan,
+                    &fold_keys,
+                    &[GroupMaterial {
+                        witness: &witness,
+                        commitment: &committed,
+                        quotients: Some(&q),
+                    }],
+                )
+                .unwrap();
+            let assembly_ms = phase.elapsed().as_secs_f64() * 1000.;
+            let phase = Instant::now();
+            let next = gpu.commit_witness(&next_keys, &recursive.source).unwrap();
+            let next_ms = phase.elapsed().as_secs_f64() * 1000.;
+            let total = start.elapsed().as_secs_f64() * 1000.;
+            std::hint::black_box(next);
+            if repetition > 0 {
+                let m = gpu.metrics();
+                samples.push((total, format!("{n},{total:.6},{group_ms:.6},{q_ms:.6},{assembly_ms:.6},{next_ms:.6},{:.6},{:.6},{},{},{setup_ms:.6}\n",
+                    m.gpu_seconds * 1000., m.submit_wait_seconds * 1000., m.host_inspected_bytes, recursive.domain.allocated_bytes())));
+            }
+        }
+        samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+        print!("{}", samples[1].1);
+        csv.push_str(&samples[1].1);
+    }
+    fs::write(format!("{directory}/recursive-witness.csv"), csv).unwrap();
 }

@@ -1,0 +1,3 @@
+elements,total_ms,group_ms,quotients_ms,assembly_ms,next_commit_ms,gpu_ms,submit_wait_ms,host_inspected_bytes,next_source_bytes,public_keys_ms
+65536,34.175375,6.295042,6.733666,4.150333,16.996209,21.843001,31.216626,280,1048576,38.806375
+1048576,78.183125,7.973292,24.268458,5.530542,40.410709,65.272752,75.125754,280,4194304,34.896750

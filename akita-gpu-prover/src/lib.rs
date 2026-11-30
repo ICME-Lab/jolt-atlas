@@ -54,6 +54,23 @@ fn native_error(e: Error) -> akita_error::AkitaError {
     akita_error::AkitaError::InvalidInput(e.to_string())
 }
 
+fn public_matrix(
+    setup: &akita_types::AkitaSetupDescriptor,
+    rows: usize,
+    columns: usize,
+    degree: usize,
+) -> Result<akita_params::FlatMatrix<F>> {
+    let count = rows
+        .checked_mul(columns)
+        .and_then(|n| n.checked_mul(degree))
+        .filter(|&n| n <= setup.num_field_elements)
+        .ok_or(Error::Shape("matrix exceeds admitted setup"))?;
+    Ok(akita_types::derive_public_matrix_prefix(
+        count,
+        &setup.setup_seed,
+    ))
+}
+
 const THREADS: usize = 128;
 const COLUMNS: usize = 12;
 const PRIMES: [u32; 6] = [
@@ -98,6 +115,9 @@ const KERNELS: &[&str] = &[
     "head_store",
     "fold_response",
     "fold_images",
+    "sum_blocks",
+    "physical_response",
+    "join_ring_planes",
     "slice_outer_digits",
     "negative_binary",
 ];
@@ -893,6 +913,18 @@ impl Gpu {
         degree: usize,
         rows: usize,
     ) -> Result<Column> {
+        Ok(self
+            .fold_image_product(source, challenges, subring, degree, rows)?
+            .reduced)
+    }
+    pub fn fold_image_product(
+        &self,
+        source: &Column,
+        challenges: &akita_challenges::Challenges,
+        subring: usize,
+        degree: usize,
+        rows: usize,
+    ) -> Result<RelationProduct> {
         self.same(source)?;
         let embedded = challenges.embed_subring_positions(
             subring,
@@ -932,6 +964,12 @@ impl Gpu {
             span,
             0,
         )?;
+        let quotient = self.column(
+            DeviceBuffer::<u32>::zeroed(&self.device, span * 4)?,
+            0,
+            span,
+            0,
+        )?;
         self.dispatch(
             "fold_images",
             &[
@@ -946,11 +984,15 @@ impl Gpu {
                     embedded.as_slice().len() as u32,
                     0,
                 ]),
+                Binding::buffer(quotient.words.as_ref()),
             ],
             span,
             THREADS,
         )?;
-        Ok(output)
+        Ok(RelationProduct {
+            reduced: output,
+            quotient,
+        })
     }
     /// Akita's canonical Stage-1 range topology, including its product stages.
     /// Public factorization comes from DigitRangePlan; every node is evaluated
@@ -1589,15 +1631,7 @@ impl Gpu {
             ));
         }
         let make_key = |rows: usize, columns: usize, degree: usize| -> Result<RingKey> {
-            let fields = rows
-                .checked_mul(columns)
-                .and_then(|n| n.checked_mul(degree))
-                .ok_or(Error::Shape("key extent overflow"))?;
-            if fields > plan.descriptor.num_field_elements {
-                return Err(Error::Shape("key exceeds admitted setup"));
-            }
-            let public =
-                akita_types::derive_public_matrix_prefix::<F>(fields, &plan.descriptor.setup_seed);
+            let public = public_matrix(&plan.descriptor, rows, columns, degree)?;
             self.ring_key(public.as_field_slice(), rows, columns, degree)
         };
         let inner = lp.inner().matrix;
@@ -1606,7 +1640,7 @@ impl Gpu {
             let chain = profile
                 .try_outer_compression_plan()?
                 .ok_or(Error::Shape("native compression plan missing"))?;
-            let keys = self.compression_keys(&chain, &plan.descriptor)?;
+            let keys = self.compression_keys(&chain, &plan.descriptor, lp.ring_relation_mode)?;
             Some((chain, keys))
         } else {
             None
@@ -4075,6 +4109,58 @@ impl Gpu {
         self.submit(batch, 4)?;
         Ok(work.output)
     }
+    /// Full-field ring multiplication, not an Ajtai commitment to field data.
+    /// Seventeen balanced byte planes keep each CRT convolution within the
+    /// existing signed-digit bound. The public key transform is reused.
+    pub fn field_ring_product(&self, key: &RingKey, source: &Column) -> Result<Column> {
+        self.same(source)?;
+        if source.meta.kind != 0
+            || source.meta.reserved != 0
+            || source.meta.base_round != 0
+            || key.degree < 4
+            || !source.len().is_multiple_of(key.columns * key.degree)
+        {
+            return Err(Error::Shape("invalid full-field ring source"));
+        }
+        let mut planes = self.plane_work(source, 8, 17, key.degree)?;
+        // Reinterpret [batch,column,digit,coefficient] as digit batches without
+        // copying or repeating the public setup seventeen times.
+        let mut view = planes.output.clone();
+        view.meta.kind = 36;
+        view.meta.reserved = key.degree as u32;
+        view.meta.period = key.columns as u32;
+        let work = self.commit_work(key, &view)?;
+        let len = work.result_len / 17;
+        let output = self.column(
+            DeviceBuffer::<u32>::zeroed(&self.device, len * 4)?,
+            0,
+            len,
+            0,
+        )?;
+        let params = [len as u32, (key.rows * key.degree) as u32];
+        let mut batch = Batch::new(&self.device)?;
+        self.encode_planes(source, &planes, &mut batch)?;
+        self.encode_commit(key, &view, &work, &mut batch)?;
+        unsafe {
+            // One output coefficient per thread. All digit products precede
+            // this dispatch in the same ordered command buffer.
+            batch.dispatch_unchecked(
+                self.library.pipeline("join_ring_planes")?,
+                &[
+                    Binding::buffer(work.output.words.as_ref()),
+                    Binding::buffer(output.words.as_ref()),
+                    Binding::value(&params),
+                ],
+                Grid::linear(len, THREADS),
+            )?;
+        }
+        self.submit(batch, 6)?;
+        self.inspected(4);
+        if planes.failure.read()?[0] != 0 {
+            return Err(Error::Arithmetic("full-field byte decomposition overflow"));
+        }
+        Ok(output)
+    }
     pub fn relation_product(&self, key: &RelationKey, source: &Column) -> Result<RelationProduct> {
         let negative = self.commit_work(&key.commitment, source)?;
         let cyclic = self.commit_work(&key.cyclic, source)?;
@@ -4114,6 +4200,526 @@ impl Gpu {
             reduced: negative.output,
             quotient,
         })
+    }
+    pub fn product_key(
+        &self,
+        matrix: &[F],
+        rows: usize,
+        columns: usize,
+        degree: usize,
+        mode: akita_params::RingRelationMode,
+    ) -> Result<ProductKey> {
+        Ok(match mode {
+            akita_params::RingRelationMode::QuotientLift => {
+                ProductKey::Quotient(Box::new(self.relation_key(matrix, rows, columns, degree)?))
+            }
+            akita_params::RingRelationMode::ReducedEvaluation => {
+                ProductKey::Reduced(Box::new(self.ring_key(matrix, rows, columns, degree)?))
+            }
+        })
+    }
+    fn product(&self, key: &ProductKey, source: &Column) -> Result<(Column, Option<Column>)> {
+        Ok(match key {
+            ProductKey::Quotient(key) => {
+                let product = self.relation_product(key, source)?;
+                (product.reduced, Some(product.quotient))
+            }
+            ProductKey::Reduced(key) => (self.inner_commit(key, source)?, None),
+        })
+    }
+    fn sum_blocks(&self, source: &Column, width: usize) -> Result<Column> {
+        self.same(source)?;
+        if width == 0 || !source.len().is_multiple_of(width) || source.meta.base_round != 0 {
+            return Err(Error::Shape("invalid block sum geometry"));
+        }
+        if source.len() == width {
+            return Ok(source.clone());
+        }
+        let output = self.column(
+            DeviceBuffer::<u32>::zeroed(&self.device, width * 4)?,
+            0,
+            width,
+            0,
+        )?;
+        self.dispatch(
+            "sum_blocks",
+            &[
+                Binding::buffer(source.words.as_ref()),
+                Binding::buffer(output.words.as_ref()),
+                Binding::value(&source.meta),
+                Binding::value(&[width as u32, (source.len() / width) as u32]),
+            ],
+            width,
+            THREADS,
+        )?;
+        Ok(output)
+    }
+    /// Public cyclic transforms for the native consistency/A/B quotient rows.
+    /// The expanded A gadget is a relation matrix, never a new SIS commitment key.
+    pub fn group_relation_keys(
+        &self,
+        group: &akita_params::GroupOpenPhaseParams,
+        setup: &akita_types::AkitaSetupDescriptor,
+    ) -> Result<GroupRelationKeys> {
+        if group.num_digits_inner() != 1 {
+            return Err(Error::Shape("group source is not digit encoded"));
+        }
+        let a = group.profile.inner.matrix;
+        let b = group.profile.outer.matrix;
+        let public = public_matrix(setup, a.output_rank(), a.input_width(), a.ring_dimension())?;
+        let depth = group.num_digits_fold();
+        let mut expanded = Vec::with_capacity(public.as_field_slice().len() * depth);
+        for row in 0..a.output_rank() {
+            for col in 0..a.input_width() {
+                let mut power = F::one();
+                for _ in 0..depth {
+                    let at = (row * a.input_width() + col) * a.ring_dimension();
+                    expanded.extend(
+                        public.as_field_slice()[at..at + a.ring_dimension()]
+                            .iter()
+                            .map(|&v| v * power),
+                    );
+                    power *= F::from_u64(1u64 << group.log_basis_open());
+                }
+            }
+        }
+        let b_public = public_matrix(setup, b.output_rank(), b.input_width(), b.ring_dimension())?;
+        Ok(GroupRelationKeys {
+            a_cyclic: self.ring_key_mode(
+                &expanded,
+                a.output_rank(),
+                a.input_width() * depth,
+                a.ring_dimension(),
+                true,
+            )?,
+            b_cyclic: self.ring_key_mode(
+                b_public.as_field_slice(),
+                b.output_rank(),
+                b.input_width(),
+                b.ring_dimension(),
+                true,
+            )?,
+            subring: match group.opening_method() {
+                akita_params::OpeningMethod::EvaluationTrace => a.ring_dimension(),
+                akita_params::OpeningMethod::SubringCoefficientPacking {
+                    challenge_subring_dimension,
+                } => challenge_subring_dimension,
+            },
+        })
+    }
+    /// Native group quotient signs: R_A = high(C*T) - high(A*Z),
+    /// R_B = high(B*T_hat). Base-field consistency has no Z-side high half.
+    /// Cached negative images avoid repeating the corresponding ring products.
+    pub fn group_quotients(
+        &self,
+        keys: &GroupRelationKeys,
+        witness: &GroupWitness,
+        commitment: &CommittedWitness,
+        challenges: &akita_challenges::Challenges,
+    ) -> Result<GroupQuotients> {
+        let a = &keys.a_cyclic;
+        if witness.openings.len() != challenges.num_claims()
+            || witness.blocks != challenges.num_live_blocks_per_claim()
+            || witness.responses.is_empty()
+        {
+            return Err(Error::Shape("quotient group differs from challenges"));
+        }
+        let z_width = a.columns * a.degree;
+        let z_parts: Vec<_> = witness
+            .responses
+            .iter()
+            .enumerate()
+            .map(|(i, response)| DigitPart {
+                source: &response.digits,
+                range: 0..response.digits.len(),
+                destination: i * z_width,
+            })
+            .collect();
+        if witness
+            .responses
+            .iter()
+            .any(|response| response.digits.len() != z_width)
+        {
+            return Err(Error::Shape("Z digit width differs from A gadget"));
+        }
+        let z = self.assemble_digits(witness.responses.len() * z_width, &z_parts)?;
+        let az_cyclic = self.sum_blocks(&self.inner_commit(a, &z)?, a.rows * a.degree)?;
+        let t = self.fold_image_product(
+            &commitment.images,
+            challenges,
+            keys.subring,
+            a.degree,
+            a.rows,
+        )?;
+        let half = F::from_u64(2)
+            .inverse()
+            .ok_or(Error::Arithmetic("field has no half"))?;
+        let a_quotient = self.linear(
+            &self.linear(&t.reduced, &t.quotient, F::one(), F::from_u64(2))?,
+            &az_cyclic,
+            half,
+            -half,
+        )?;
+        let b_cyclic = self.inner_commit(&keys.b_cyclic, &commitment.outer.input)?;
+        let b_quotient = self.linear(&b_cyclic, &commitment.outer.root, half, -half)?;
+        let mut consistency: Option<RelationProduct> = None;
+        for (claim, opening) in witness.openings.iter().enumerate() {
+            if opening.rows.len() != witness.blocks * keys.subring {
+                return Err(Error::Shape("opening rows differ from native subring"));
+            }
+            let local = akita_challenges::Challenges::from_sparse(
+                challenges.as_slice()[claim * witness.blocks..(claim + 1) * witness.blocks]
+                    .to_vec(),
+                witness.blocks,
+                1,
+            )?;
+            let product =
+                self.fold_image_product(&opening.rows, &local, keys.subring, keys.subring, 1)?;
+            consistency = Some(match consistency {
+                None => product,
+                Some(sum) => RelationProduct {
+                    reduced: self.linear(&sum.reduced, &product.reduced, F::one(), F::one())?,
+                    quotient: self.linear(&sum.quotient, &product.quotient, F::one(), F::one())?,
+                },
+            });
+        }
+        Ok(GroupQuotients {
+            consistency: consistency.ok_or(Error::Shape("empty consistency batch"))?,
+            inner: a_quotient,
+            outer: b_quotient,
+        })
+    }
+    pub fn fold_relation_keys(
+        &self,
+        fold: &akita_params::CommittedGroupParams,
+        plan: &akita_types::RelationRangeImagePlan,
+        setup: &akita_types::AkitaSetupDescriptor,
+    ) -> Result<FoldRelationKeys> {
+        let d = fold.open().matrix;
+        let public = public_matrix(setup, d.output_rank(), d.input_width(), d.ring_dimension())?;
+        let opening = self.product_key(
+            public.as_field_slice(),
+            d.output_rank(),
+            d.input_width(),
+            d.ring_dimension(),
+            fold.ring_relation_mode,
+        )?;
+        let h = if fold.payload_mode.is_compressed() {
+            self.compression_keys(
+                plan.relation_witness_geometry()
+                    .rhs_layout()
+                    .opening_compression_plan()?,
+                setup,
+                fold.ring_relation_mode,
+            )?
+        } else {
+            Vec::new()
+        };
+        Ok(FoldRelationKeys { opening, h })
+    }
+    fn compression_digits(
+        &self,
+        source: Option<&CompressionTrace>,
+        bits: u32,
+        depth: Option<usize>,
+    ) -> Result<Vec<Column>> {
+        let (Some(source), Some(depth)) = (source, depth) else {
+            return Ok(Vec::new());
+        };
+        source
+            .stages
+            .iter()
+            .map(|stage| {
+                let q = stage
+                    .quotient
+                    .as_ref()
+                    .ok_or(Error::Shape("compression quotient missing"))?;
+                self.digit_planes(q, bits, depth, q.len())
+            })
+            .collect()
+    }
+    /// Build the complete native recursive witness, including every quotient
+    /// and compression span. This constructs data, not the full PCS transcript.
+    pub fn assemble_recursive(
+        &self,
+        fold: &akita_params::CommittedGroupParams,
+        plan: &akita_types::RelationRangeImagePlan,
+        keys: &FoldRelationKeys,
+        groups: &[GroupMaterial<'_>],
+    ) -> Result<RecursiveWitness> {
+        use akita_params::RelationRowFamily as Row;
+        let layout = plan.witness_layout();
+        let depth = layout.quotient_depth();
+        let bits = fold.open().digits.log_basis;
+        let locate = |id: usize| {
+            groups
+                .iter()
+                .position(|g| g.witness.group == id)
+                .ok_or(Error::Shape("recursive witness group missing"))
+        };
+        if groups.len() != plan.groups().len()
+            || groups.iter().enumerate().any(|(i, g)| {
+                groups[..i]
+                    .iter()
+                    .any(|other| other.witness.group == g.witness.group)
+            })
+        {
+            return Err(Error::Shape("recursive groups missing or duplicated"));
+        }
+        let mut e_parts = Vec::new();
+        let mut cursor = 0;
+        for group in plan.groups() {
+            for opening in &groups[locate(group.group_index())?].witness.openings {
+                e_parts.push(DigitPart {
+                    source: &opening.digits,
+                    range: 0..opening.digits.len(),
+                    destination: cursor,
+                });
+                cursor += opening.digits.len();
+            }
+        }
+        let d = keys.opening.ring();
+        let e_len = d.columns * d.degree;
+        if cursor > e_len {
+            return Err(Error::Shape("E inputs exceed native D width"));
+        }
+        let e = self.assemble_digits(e_len, &e_parts)?;
+        let (opening, d_quotient) = self.product(&keys.opening, &e)?;
+        let h = if fold.payload_mode.is_compressed() {
+            Some(
+                self.compression_chain(
+                    &opening,
+                    plan.relation_witness_geometry()
+                        .rhs_layout()
+                        .opening_compression_plan()?,
+                    &keys.h,
+                )?,
+            )
+        } else {
+            None
+        };
+        let d_digits = depth
+            .map(|depth| {
+                self.digit_planes(
+                    d_quotient
+                        .as_ref()
+                        .ok_or(Error::Shape("D quotient missing"))?,
+                    bits,
+                    depth,
+                    d.degree,
+                )
+            })
+            .transpose()?;
+        let mut group_digits = Vec::new();
+        if let Some(depth) = depth {
+            for group in groups {
+                let native = fold
+                    .groups()
+                    .get(group.witness.group)
+                    .ok_or(Error::Shape("unknown quotient group"))?;
+                let q = group
+                    .quotients
+                    .ok_or(Error::Shape("group quotients missing"))?;
+                let f = self.compression_digits(
+                    group.commitment.compression.as_ref(),
+                    bits,
+                    Some(depth),
+                )?;
+                group_digits.push(QuotientDigits {
+                    consistency: self.digit_planes(
+                        &q.consistency.quotient,
+                        bits,
+                        depth,
+                        q.consistency.quotient.len(),
+                    )?,
+                    inner: self.digit_planes(
+                        &q.inner,
+                        bits,
+                        depth,
+                        native.profile.inner.matrix.ring_dimension(),
+                    )?,
+                    outer: self.digit_planes(
+                        &q.outer,
+                        bits,
+                        depth,
+                        native.profile.outer.matrix.ring_dimension(),
+                    )?,
+                    compression: f,
+                });
+            }
+        }
+        let h_digits = self.compression_digits(h.as_ref(), bits, depth)?;
+        let families = plan
+            .relation_witness_geometry()
+            .rhs_layout()
+            .row_families()?;
+        if depth.is_some() && families.len() != layout.r_rows().len() {
+            return Err(Error::Shape("quotient row count differs"));
+        }
+        let mut parts = Vec::new();
+        for group in groups {
+            parts.extend(group.witness.parts(layout, group.commitment)?);
+        }
+        if let Some(depth) = depth {
+            for (family, row_layout) in families.iter().zip(layout.r_rows()) {
+                let width = family.geometry().physical_coefficient_width();
+                if family.geometry().coordinate_plane_count() != 1
+                    || row_layout.range().len() != width * depth
+                {
+                    return Err(Error::Shape("quotient coordinate geometry differs"));
+                }
+                let (source, row) = match *family {
+                    Row::Consistency { group_index, .. } => {
+                        (&group_digits[locate(group_index)?].consistency, 0)
+                    }
+                    Row::Inner {
+                        group_index, row, ..
+                    } => (&group_digits[locate(group_index)?].inner, row),
+                    Row::Outer {
+                        group_index,
+                        slice_index,
+                        physical_row,
+                        ..
+                    } => {
+                        let rank = fold.groups()[group_index]
+                            .profile
+                            .outer
+                            .matrix
+                            .output_rank();
+                        (
+                            &group_digits[locate(group_index)?].outer,
+                            slice_index * rank + physical_row,
+                        )
+                    }
+                    Row::Opening { row, .. } => (
+                        d_digits.as_ref().ok_or(Error::Shape("D digits missing"))?,
+                        row,
+                    ),
+                    Row::CompressionF {
+                        group_index,
+                        map_index,
+                        ..
+                    } => (
+                        group_digits[locate(group_index)?]
+                            .compression
+                            .get(map_index)
+                            .ok_or(Error::Shape("F quotient missing"))?,
+                        0,
+                    ),
+                    Row::CompressionH { map_index, .. } => (
+                        h_digits
+                            .get(map_index)
+                            .ok_or(Error::Shape("H quotient missing"))?,
+                        0,
+                    ),
+                };
+                parts.push(DigitPart {
+                    source,
+                    range: row * width * depth..(row + 1) * width * depth,
+                    destination: row_layout.range().start,
+                });
+            }
+        }
+        for (map_index, layer) in layout.compression_layers().iter().enumerate() {
+            for (group_index, span) in layer.f_spans() {
+                let compressed = groups[locate(*group_index)?]
+                    .commitment
+                    .compression
+                    .as_ref()
+                    .and_then(|f| f.stages.get(map_index))
+                    .ok_or(Error::Shape("F compression bits missing"))?;
+                parts.push(DigitPart {
+                    source: &compressed.digits,
+                    range: 0..span.range().len(),
+                    destination: span.range().start,
+                });
+            }
+            let compressed = h
+                .as_ref()
+                .and_then(|h| h.stages.get(map_index))
+                .ok_or(Error::Shape("H compression bits missing"))?;
+            parts.push(DigitPart {
+                source: &compressed.digits,
+                range: 0..layer.h_span().range().len(),
+                destination: layer.h_span().range().start,
+            });
+        }
+        parts.sort_unstable_by_key(|part| part.destination);
+        let domain =
+            self.assemble_witness(layout, plan.digit_witness_domain().domain_len(), &parts)?;
+        let mut source = domain.clone();
+        source.meta.len = Self::size(layout.live_coeff_len())?;
+        Ok(RecursiveWitness {
+            source,
+            domain,
+            opening,
+            compression: h,
+        })
+    }
+    /// Recompose only the physical Z prefix required by native direct L2.
+    /// No padded field table and no host witness reconstruction are used.
+    pub fn physical_response(
+        &self,
+        source: &Column,
+        fold: &akita_params::CommittedGroupParams,
+        relation: &akita_types::RelationRangeImagePlan,
+    ) -> Result<Option<Column>> {
+        let Some(plan) = akita_types::PhysicalResponsePlan::new(fold, relation)? else {
+            return Ok(None);
+        };
+        let layout = relation.witness_layout();
+        self.same(source)?;
+        if source.meta.kind != 1
+            || source.meta.base_round != 0
+            || source.len() != plan.domain().domain_len()
+            || !matches!(
+                plan.shape(),
+                akita_params::PhysicalL2NormProofShape::Direct { .. }
+            )
+        {
+            return Err(Error::Shape("invalid direct physical response source"));
+        }
+        let mut physical_len = 0;
+        let segments: Vec<_> = layout
+            .units()
+            .iter()
+            .map(|unit| {
+                let len = unit.z_range().len() / plan.fold_digit_count();
+                let segment = [unit.z_range().start as u32, physical_len as u32, len as u32];
+                physical_len += len;
+                segment
+            })
+            .collect();
+        if physical_len != plan.shape().physical_response_len() {
+            return Err(Error::Shape("physical Z prefix differs from plan"));
+        }
+        let degree = fold.d_a();
+        let segments = DeviceBuffer::from_slice(&self.device, &segments)?;
+        let output = self.column(
+            DeviceBuffer::<u32>::zeroed(&self.device, physical_len * 4)?,
+            0,
+            physical_len,
+            0,
+        )?;
+        let params = [
+            physical_len as u32,
+            layout.units().len() as u32,
+            degree as u32,
+            plan.fold_digit_count() as u32,
+            plan.fold_basis() as u32,
+        ];
+        self.dispatch(
+            "physical_response",
+            &[
+                Binding::buffer(source.words.as_ref()),
+                Binding::buffer(output.words.as_ref()),
+                Binding::buffer(&segments),
+                Binding::value(&params),
+            ],
+            physical_len,
+            THREADS,
+        )?;
+        Ok(Some(self.zero_extend(&output, source.len())?))
     }
     /// Apply the native B slice layout, including per-polynomial zero padding,
     /// before all slices share one batched commitment submission.
@@ -4286,30 +4892,26 @@ impl Gpu {
         &self,
         plan: &akita_params::CompressionChainPlan,
         setup: &akita_types::AkitaSetupDescriptor,
-    ) -> Result<Vec<RelationKey>> {
+        mode: akita_params::RingRelationMode,
+    ) -> Result<Vec<ProductKey>> {
         if plan.modulus_profile() != akita_params::SisModulusProfileId::Q128OffsetA7F7 {
             return Err(Error::Shape("compression field differs from Akita setup"));
         }
         plan.maps()
             .iter()
             .map(|map| {
-                let count = map
-                    .input_width()
-                    .checked_mul(map.output_rank())
-                    .and_then(|n| n.checked_mul(map.ring_dimension()))
-                    .ok_or(Error::Shape("compression setup extent overflow"))?;
-                if count > setup.num_field_elements {
-                    return Err(Error::Shape(
-                        "compression key exceeds native setup capacity",
-                    ));
-                }
-                let matrix =
-                    akita_types::derive_public_matrix_prefix::<F>(count, &setup.setup_seed);
-                self.relation_key(
+                let matrix = public_matrix(
+                    setup,
+                    map.output_rank(),
+                    map.input_width(),
+                    map.ring_dimension(),
+                )?;
+                self.product_key(
                     matrix.as_field_slice(),
                     map.output_rank(),
                     map.input_width(),
                     map.ring_dimension(),
+                    mode,
                 )
             })
             .collect()
@@ -4320,7 +4922,7 @@ impl Gpu {
         &self,
         source: &Column,
         plan: &akita_params::CompressionChainPlan,
-        keys: &[RelationKey],
+        keys: &[ProductKey],
     ) -> Result<CompressionTrace> {
         self.same(source)?;
         if source.len() != plan.source_coefficients() || keys.len() != plan.maps().len() {
@@ -4329,21 +4931,34 @@ impl Gpu {
         let mut image = source.clone();
         let mut stages = Vec::with_capacity(keys.len());
         for (&map, key) in plan.maps().iter().zip(keys) {
-            if key.commitment.degree != map.ring_dimension()
-                || key.commitment.rows != map.output_rank()
-                || key.commitment.columns != map.input_width()
+            let ring = key.ring();
+            if ring.degree != map.ring_dimension()
+                || ring.rows != map.output_rank()
+                || ring.columns != map.input_width()
             {
                 return Err(Error::Shape(
                     "compression transform differs from native map",
                 ));
             }
-            let digits = self.negative_binary(&image, map)?;
-            let product = self.relation_product(key, &digits)?;
-            stages.push(CompressionStage {
-                digits,
-                quotient: product.quotient,
-            });
-            image = product.reduced;
+            match key {
+                ProductKey::Quotient(key) => {
+                    let digits = self.negative_binary(&image, map)?;
+                    let product = self.relation_product(key, &digits)?;
+                    stages.push(CompressionStage {
+                        digits,
+                        quotient: Some(product.quotient),
+                    });
+                    image = product.reduced;
+                }
+                ProductKey::Reduced(key) => {
+                    let result = self.compress_map(&image, key, map)?;
+                    stages.push(CompressionStage {
+                        digits: result.digits,
+                        quotient: None,
+                    });
+                    image = result.image;
+                }
+            }
         }
         Ok(CompressionTrace {
             stages,
@@ -4353,7 +4968,7 @@ impl Gpu {
     fn commit_work(&self, key: &RingKey, digits: &Column) -> Result<CommitWork> {
         self.same(digits)?;
         if !Rc::ptr_eq(&self.identity, &key.owner)
-            || !matches!(digits.meta.kind, 1 | 2 | 31 | 32)
+            || !matches!(digits.meta.kind, 1 | 2 | 31 | 32 | 36)
             || !digits.len().is_multiple_of(key.columns * key.degree)
             || digits.meta.base_round != 0
         {
@@ -4919,7 +5534,7 @@ impl akita_config::CommitmentConfig for AkitaConfig {
 pub struct CommitmentKeys {
     inner: RingKey,
     outer: RingKey,
-    compression: Option<(akita_params::CompressionChainPlan, Vec<RelationKey>)>,
+    compression: Option<(akita_params::CompressionChainPlan, Vec<ProductKey>)>,
     slices: akita_params::CommitmentSliceGeometry,
     len: usize,
     padded_len: usize,
@@ -4945,13 +5560,56 @@ pub struct CompressedMap {
 
 pub struct CompressionStage {
     pub digits: Column,
-    pub quotient: Column,
+    pub quotient: Option<Column>,
 }
 pub struct CompressionTrace {
     pub stages: Vec<CompressionStage>,
     pub terminal: Column,
 }
 
+pub enum ProductKey {
+    Quotient(Box<RelationKey>),
+    Reduced(Box<RingKey>),
+}
+impl ProductKey {
+    fn ring(&self) -> &RingKey {
+        match self {
+            Self::Quotient(key) => &key.commitment,
+            Self::Reduced(key) => key,
+        }
+    }
+}
+struct QuotientDigits {
+    consistency: Column,
+    inner: Column,
+    outer: Column,
+    compression: Vec<Column>,
+}
+pub struct FoldRelationKeys {
+    opening: ProductKey,
+    h: Vec<ProductKey>,
+}
+pub struct GroupMaterial<'a> {
+    pub witness: &'a GroupWitness,
+    pub commitment: &'a CommittedWitness,
+    pub quotients: Option<&'a GroupQuotients>,
+}
+pub struct RecursiveWitness {
+    pub source: Column,
+    pub domain: Column,
+    pub opening: Column,
+    pub compression: Option<CompressionTrace>,
+}
+pub struct GroupRelationKeys {
+    a_cyclic: RingKey,
+    b_cyclic: RingKey,
+    subring: usize,
+}
+pub struct GroupQuotients {
+    pub consistency: RelationProduct,
+    pub inner: Column,
+    pub outer: Column,
+}
 pub struct GroupOpening<'a> {
     pub fold: &'a akita_params::CommittedGroupParams,
     pub plan: &'a akita_types::RelationRangeImagePlan,

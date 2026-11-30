@@ -33,8 +33,15 @@ protocol primitives. There is no CPU proving fallback.
   native messages/grinding. Public relation weights still require integration
   with the complete recursive verifier context. Restricted equality weights
   are evaluated analytically; no padded field table is allocated for them.
-- Ordinary-product quotient witnesses from cyclic and negacyclic transforms,
-  with both products and quotient computation in one command buffer.
+- Native consistency/A/B/D quotient witnesses. A/B rows reuse cached negative
+  images, with the native row signs. Standalone ordinary-product quotients can
+  also be computed from cyclic and negacyclic transforms in one command buffer.
+- Complete numeric recursive witnesses for final/new groups, including the
+  shared D product, F/H bits and all scheduled quotient rows. Live commitment
+  and padded Sumcheck views share the same packed allocation. Later reduced
+  evaluation folds skip cyclic transforms and quotient storage.
+- Direct physical-L2 responses reconstructed from native Z addresses on GPU,
+  retaining only their physical field prefix.
 - Admission of the historical Jolt K=16 `(8, 2)` catalog, schedule-derived
   recursive witness layouts and seeded public A/B/compression keys.
 - Scheduled root and recursive commitments, including A, balanced T digits,
@@ -85,10 +92,10 @@ An inner Ajtai commitment is only one component of Akita. A successful standalon
 Sumcheck also does not authenticate its terminal evaluations against a PCS.
 The remaining integration is:
 
-- All A/opening/compression quotient rows and the complete compression tail,
-  followed by authenticated GPU-to-GPU successor handoff. Final/new-group Z/E/T
-  bodies are prepared; public setup-prefix handling and the full controller
-  remain incomplete.
+- Public setup-prefix handling and the full recursive transcript controller,
+  including authenticated successor handoff. Numeric final/new-group witnesses
+  and the following commitments are constructed, but do not alone authenticate
+  a PCS opening.
 - Full Stage-2 relation/opening/setup weight construction and optional Stage-3
   setup accumulation, bound to the same native transcript and schedule.
 - Terminal proof encoding and acceptance by the unmodified Akita verifier.
@@ -100,6 +107,11 @@ The historical K=16 `(8, 2)` schedule is selected by `AkitaPlan::standard` and
 used by `commitment_keys`, `commit_witness` and `relation_plan`. There is not yet an
 executable complete-prover entry point.
 Zero knowledge and performance improvements are not claimed.
+
+Full-field relation products also run on GPU using 17 balanced byte planes and
+shared public transforms. They preserve the CRT bound and do not introduce
+commitments to full-field model tensors. This arithmetic does not yet complete
+Stage-2 relation-weight compilation or complete PCS verification.
 
 ## Tests
 

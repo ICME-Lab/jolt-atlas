@@ -2778,7 +2778,13 @@ fn the_native_compression_ladder_keeps_its_bits_and_quotients_on_gpu() {
         values.len(),
     )
     .unwrap();
-    let keys = gpu.compression_keys(&plan, public.descriptor()).unwrap();
+    let keys = gpu
+        .compression_keys(
+            &plan,
+            public.descriptor(),
+            akita_params::RingRelationMode::QuotientLift,
+        )
+        .unwrap();
     let source = gpu.fields(&values).unwrap();
     gpu.reset_metrics();
     let trace = gpu.compression_chain(&source, &plan, &keys).unwrap();
@@ -2817,7 +2823,7 @@ fn the_native_compression_ladder_keeps_its_bits_and_quotients_on_gpu() {
             }
         }
         assert_eq!(
-            gpu.public_values(&stage.quotient).unwrap(),
+            gpu.public_values(stage.quotient.as_ref().unwrap()).unwrap(),
             full[d..].to_vec()
         );
         reference = (0..d).map(|j| full[j] - full[d + j]).collect();
@@ -3819,4 +3825,405 @@ fn every_recursive_final_group_prepares_its_native_body_for_packing_and_trace_op
         }
     }
     assert!(packing && trace);
+}
+
+#[test]
+fn native_group_quotients_preserve_a_b_and_consistency_signs_and_role_dimensions() {
+    use akita_challenges::{Challenges, SparseChallenge};
+    use akita_gpu_prover::{GroupOpening, OpeningParameters, ResponseParameters};
+    let gpu = Gpu::new().unwrap();
+    let public = akita_gpu_prover::AkitaPlan::standard(16, 1).unwrap();
+    // Include mandatory coefficient packing and the later base-field trace route.
+    for level in [0, 2] {
+        let fold = if level == 0 {
+            &public.schedule().root
+        } else {
+            &public.schedule().recursive_folds[level - 1]
+        };
+        let lp = &fold.params;
+        let group = lp.final_group();
+        let relation = public.relation_plan(level).unwrap();
+        let len = fold.input_witness_len;
+        let source = if level == 0 {
+            let mut addresses = vec![16u8; len / 16];
+            addresses[0] = 3;
+            *addresses.last_mut().unwrap() = 11;
+            gpu.one_hot(&addresses).unwrap()
+        } else {
+            let mut digits = vec![0i8; len];
+            digits[3] = 1;
+            digits[len - 5] = -1;
+            gpu.digits(&digits).unwrap()
+        };
+        let committed = gpu
+            .commit_witness(&gpu.commitment_keys(&public, level).unwrap(), &source)
+            .unwrap();
+        let blocks = group.num_live_blocks();
+        let challenges = Challenges::from_sparse(
+            (0..blocks)
+                .map(|b| SparseChallenge {
+                    positions: vec![0, (7 + b % 23) as u32].into(),
+                    coeffs: vec![1, -1].into(),
+                })
+                .collect(),
+            blocks,
+            1,
+        )
+        .unwrap();
+        let point: Vec<_> = (0..len.next_power_of_two().ilog2() as usize)
+            .map(|i| value(i + 9101))
+            .collect();
+        let witness = gpu
+            .prepare_group(GroupOpening {
+                fold: lp,
+                plan: &relation,
+                group: lp.groups().len() - 1,
+                source: &source,
+                point: &point,
+                challenges: &challenges,
+                response: ResponseParameters {
+                    opening: OpeningParameters {
+                        degree: lp.d_a(),
+                        positions: group.num_positions_per_block(),
+                        bits: group.log_basis_open(),
+                        depth: group.num_digits_fold(),
+                    },
+                    coefficient_cap: 1 << 30,
+                    norm_cap: u128::MAX,
+                },
+            })
+            .unwrap();
+        let keys = gpu
+            .group_relation_keys(&group, public.descriptor())
+            .unwrap();
+        gpu.reset_metrics();
+        let quotients = gpu
+            .group_quotients(&keys, &witness, &committed, &challenges)
+            .unwrap();
+        assert_eq!(gpu.metrics().host_inspected_bytes, 0);
+        let d = lp.d_a();
+        let rows = group.a_rows_len();
+        let width = group.a_col_len();
+        let matrix = akita_types::derive_public_matrix_prefix::<F>(
+            rows * width * d,
+            &public.descriptor().setup_seed,
+        );
+        let subring = match group.opening_method() {
+            akita_params::OpeningMethod::EvaluationTrace => d,
+            akita_params::OpeningMethod::SubringCoefficientPacking {
+                challenge_subring_dimension,
+            } => challenge_subring_dimension,
+        };
+        let embedded = challenges
+            .embed_subring_positions(subring, d / subring, d)
+            .unwrap();
+        let t = gpu.public_values(&committed.images).unwrap();
+        let mut t_high = vec![F::zero(); rows * d];
+        let mut expected_a = vec![F::zero(); rows * d];
+        for (block, challenge) in embedded.as_slice().iter().enumerate() {
+            for row in 0..rows {
+                for (&shift, &coefficient) in challenge.positions.iter().zip(&challenge.coeffs) {
+                    for i in 0..shift as usize {
+                        t_high[row * d + i] += t[(block * rows + row) * d + d - shift as usize + i]
+                            * F::from_i64(i64::from(coefficient));
+                    }
+                }
+            }
+        }
+        let mut z = vec![F::zero(); width * d];
+        for response in &witness.responses {
+            for (sum, v) in z
+                .iter_mut()
+                .zip(gpu.public_values(&response.values).unwrap())
+            {
+                *sum += v;
+            }
+        }
+        // Independent ordinary products; exploit only the chosen sparse Z input.
+        for row in 0..rows {
+            for col in 0..width {
+                for j in 0..d {
+                    if z[col * d + j] == F::zero() {
+                        continue;
+                    }
+                    for i in d - j..d {
+                        expected_a[row * d + i + j - d] -=
+                            matrix.as_field_slice()[(row * width + col) * d + i] * z[col * d + j];
+                    }
+                }
+            }
+        }
+        for (value, high) in expected_a.iter_mut().zip(t_high) {
+            *value += high;
+        }
+        assert_eq!(gpu.public_values(&quotients.inner).unwrap(), expected_a);
+        let mut expected_consistency = vec![F::zero(); subring];
+        let e = gpu.public_values(&witness.openings[0].rows).unwrap();
+        for (block, challenge) in challenges.as_slice().iter().enumerate() {
+            for (&shift, &coefficient) in challenge.positions.iter().zip(&challenge.coeffs) {
+                for i in 0..shift as usize {
+                    expected_consistency[i] += e[block * subring + subring - shift as usize + i]
+                        * F::from_i64(i64::from(coefficient));
+                }
+            }
+        }
+        assert_eq!(
+            gpu.public_values(&quotients.consistency.quotient).unwrap(),
+            expected_consistency
+        );
+        let b = group.profile.outer.matrix;
+        let d_b = b.ring_dimension();
+        let b_matrix = akita_types::derive_public_matrix_prefix::<F>(
+            b.output_rank() * b.input_width() * d_b,
+            &public.descriptor().setup_seed,
+        );
+        let t = gpu.public_values(&committed.outer.input).unwrap();
+        let batches = t.len() / (b.input_width() * d_b);
+        let mut expected_b = vec![F::zero(); batches * b.output_rank() * d_b];
+        for batch in 0..batches {
+            for row in 0..b.output_rank() {
+                for col in 0..b.input_width() {
+                    for j in 0..d_b {
+                        let v = t[(batch * b.input_width() + col) * d_b + j];
+                        if v == F::zero() {
+                            continue;
+                        }
+                        for i in d_b - j..d_b {
+                            expected_b[(batch * b.output_rank() + row) * d_b + i + j - d_b] +=
+                                b_matrix.as_field_slice()[(row * b.input_width() + col) * d_b + i]
+                                    * v;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(gpu.public_values(&quotients.outer).unwrap(), expected_b);
+    }
+}
+
+#[test]
+fn complete_recursive_witness_includes_all_native_quotient_and_compression_spans() {
+    use akita_challenges::{Challenges, SparseChallenge};
+    use akita_gpu_prover::{GroupMaterial, GroupOpening, OpeningParameters, ResponseParameters};
+    let gpu = Gpu::new().unwrap();
+    let public = akita_gpu_prover::AkitaPlan::standard(16, 1).unwrap();
+    for level in [0, 2, 4] {
+        let fold = if level == 0 {
+            &public.schedule().root
+        } else {
+            &public.schedule().recursive_folds[level - 1]
+        };
+        let lp = &fold.params;
+        // Setup-prefix groups require their own public-source preparation.
+        assert_eq!(lp.groups().len(), 1);
+        let group = lp.final_group();
+        let plan = public.relation_plan(level).unwrap();
+        let source = if level == 0 {
+            let mut addresses = vec![16u8; fold.input_witness_len / 16];
+            addresses[0] = 3;
+            *addresses.last_mut().unwrap() = 11;
+            gpu.one_hot(&addresses).unwrap()
+        } else {
+            let mut digits = vec![0i8; fold.input_witness_len];
+            digits[3] = 1;
+            let last = digits.len() - 1;
+            digits[last] = -1;
+            gpu.digits(&digits).unwrap()
+        };
+        let committed = gpu
+            .commit_witness(&gpu.commitment_keys(&public, level).unwrap(), &source)
+            .unwrap();
+        let blocks = group.num_live_blocks();
+        let challenges = Challenges::from_sparse(
+            (0..blocks)
+                .map(|_| SparseChallenge {
+                    positions: vec![0, 7].into(),
+                    coeffs: vec![1, -1].into(),
+                })
+                .collect(),
+            blocks,
+            1,
+        )
+        .unwrap();
+        let point: Vec<_> = (0..fold.input_witness_len.next_power_of_two().ilog2() as usize)
+            .map(|i| value(i + 9403))
+            .collect();
+        let witness = gpu
+            .prepare_group(GroupOpening {
+                fold: lp,
+                plan: &plan,
+                group: 0,
+                source: &source,
+                point: &point,
+                challenges: &challenges,
+                response: ResponseParameters {
+                    opening: OpeningParameters {
+                        degree: lp.d_a(),
+                        positions: group.num_positions_per_block(),
+                        bits: group.log_basis_open(),
+                        depth: group.num_digits_fold(),
+                    },
+                    coefficient_cap: 1 << 30,
+                    norm_cap: u128::MAX,
+                },
+            })
+            .unwrap();
+        let q = if lp.ring_relation_mode == akita_params::RingRelationMode::QuotientLift {
+            Some(
+                gpu.group_quotients(
+                    &gpu.group_relation_keys(&group, public.descriptor())
+                        .unwrap(),
+                    &witness,
+                    &committed,
+                    &challenges,
+                )
+                .unwrap(),
+            )
+        } else {
+            None
+        };
+        let keys = gpu
+            .fold_relation_keys(lp, &plan, public.descriptor())
+            .unwrap();
+        gpu.reset_metrics();
+        let complete = gpu
+            .assemble_recursive(
+                lp,
+                &plan,
+                &keys,
+                &[GroupMaterial {
+                    witness: &witness,
+                    commitment: &committed,
+                    quotients: q.as_ref(),
+                }],
+            )
+            .unwrap();
+        // Only bounded decomposition carry flags are inspected by this pipeline.
+        assert!(gpu.metrics().host_inspected_bytes < 128);
+        assert_eq!(complete.source.len(), fold.output_witness_len);
+        assert_eq!(
+            complete.domain.len(),
+            plan.digit_witness_domain().domain_len()
+        );
+        assert_eq!(
+            complete.compression.is_some(),
+            lp.payload_mode.is_compressed()
+        );
+        for compression in committed
+            .compression
+            .iter()
+            .chain(complete.compression.iter())
+        {
+            assert!(compression
+                .stages
+                .iter()
+                .all(|stage| stage.quotient.is_some()
+                    == (lp.ring_relation_mode == akita_params::RingRelationMode::QuotientLift)));
+        }
+        let digits = gpu.public_values(&complete.domain).unwrap();
+        assert!(digits[complete.source.len()..]
+            .iter()
+            .all(|&v| v == F::zero()));
+        let decoded: Vec<i8> = digits
+            .iter()
+            .map(|&v| {
+                let unsigned = v.to_canonical_u128();
+                if unsigned < 128 {
+                    unsigned as i8
+                } else {
+                    -((-v).to_canonical_u128() as i8)
+                }
+            })
+            .collect();
+        for layer in plan.witness_layout().compression_layers() {
+            for (_, span) in layer.f_spans() {
+                assert!(decoded[span.range()].iter().all(|&d| d == 0 || d == -1));
+            }
+            assert!(decoded[layer.h_span().range()]
+                .iter()
+                .all(|&d| d == 0 || d == -1));
+        }
+        if let Some(native) = akita_types::PhysicalResponsePlan::new(lp, &plan).unwrap() {
+            let physical = gpu
+                .physical_response(&complete.domain, lp, &plan)
+                .unwrap()
+                .unwrap();
+            let reference = native
+                .materialize_virtual_integers(
+                    plan.witness_layout().live_coeff_len(),
+                    |start, out| {
+                        out.copy_from_slice(&decoded[start..start + out.len()]);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            let expected: Vec<_> = reference[0]
+                .iter()
+                .map(|&v| F::from_i128(v))
+                .chain(std::iter::repeat(F::zero()))
+                .take(complete.domain.len())
+                .collect();
+            assert_eq!(gpu.public_values(&physical).unwrap(), expected);
+            assert_eq!(
+                reference[0]
+                    .iter()
+                    .map(|v| v.unsigned_abs().pow(2))
+                    .sum::<u128>(),
+                witness.norm
+            );
+        } else {
+            assert!(gpu
+                .physical_response(&complete.domain, lp, &plan)
+                .unwrap()
+                .is_none());
+        }
+    }
+}
+
+#[test]
+fn full_field_ring_products_use_exact_small_digit_convolutions() {
+    let gpu = Gpu::new().unwrap();
+    for degree in [4, 32, 256] {
+        let (rows, cols, batches) = (2, 3, 2);
+        let matrix: Vec<_> = (0..rows * cols * degree).map(|i| -value(i + 1)).collect();
+        let input: Vec<_> = (0..batches * cols * degree)
+            .map(|i| match i % 6 {
+                0 => F::zero(),
+                1 => -F::one(),
+                2 => F::from_u128(1u128 << 127),
+                3 => -F::from_u128(1u128 << 126),
+                _ => value(i + 7),
+            })
+            .collect();
+        let key = gpu.ring_key(&matrix, rows, cols, degree).unwrap();
+        let source = gpu.fields(&input).unwrap();
+        let before = gpu.metrics().host_inspected_bytes;
+        let result = gpu.field_ring_product(&key, &source).unwrap();
+        assert_eq!(gpu.metrics().host_inspected_bytes - before, 4);
+        let mut expected = vec![F::zero(); batches * rows * degree];
+        for b in 0..batches {
+            for r in 0..rows {
+                for c in 0..cols {
+                    for i in 0..degree {
+                        for j in 0..degree {
+                            let product = matrix[(r * cols + c) * degree + i]
+                                * input[(b * cols + c) * degree + j];
+                            let target = (b * rows + r) * degree + (i + j) % degree;
+                            if i + j < degree {
+                                expected[target] += product;
+                            } else {
+                                expected[target] -= product;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            gpu.public_values(&result).unwrap(),
+            expected,
+            "degree {degree}"
+        );
+        assert!(gpu.inner_commit(&key, &source).is_err());
+    }
 }

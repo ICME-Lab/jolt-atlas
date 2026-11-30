@@ -193,3 +193,31 @@ storage is 4,096 and 65,536 bytes respectively. Retained bytes include A images,
 T digits, padded B inputs and images, compression bits/quotients and the terminal.
 They exclude temporary buffers and public keys and are not peak memory or proof
 size. Raw results: `measurements/admitted-root.csv`.
+
+## Native recursive-witness construction and successor commitment
+
+This component starts with a resident, already committed K=16 source, prepares
+Z/E/T, builds consistency/A/B quotients, constructs the shared D product and F/H
+compression material, assembles the complete numeric witness and commits it for
+the following native fold. It uses the admitted `(8, 2)` schedule and the native
+fold-challenge family, including its production weights. Challenge drawing and
+public key preparation occur before the timed interval.
+
+| Logical source entries | Total ms | Z/E/T ms | Group quotients ms | Remaining assembly ms | Next commitment ms |
+|---:|---:|---:|---:|---:|---:|
+| 65,536 | 34.175 | 6.295 | 6.734 | 4.150 | 16.996 |
+| 1,048,576 | 78.183 | 7.973 | 24.268 | 5.531 | 40.411 |
+
+At 1,048,576 entries, recorded GPU time is 65.273 ms, submission/wait time is
+75.126 ms and the padded packed successor source occupies 4,194,304 bytes. Host
+inspection is 280 bytes of evaluations, integer norms and carry/error flags,
+not private witness arrays. Public preparation of current/successor A/B,
+compression and relation transforms takes 34.897 ms and is excluded from the
+total above. GPU initialization, source upload and the initial root commitment
+are also excluded. One warm-up and three samples; the table uses the sample
+with median total wall time, and phase values belong to that same sample.
+
+This is not a complete Akita opening or model proof. It excludes the full
+transcript/grinding protocol, Stage-1/2/3 Sumchecks, terminal proof encoding and
+verification. Buffer bytes are not peak RAM or proof size. Raw results are in
+`measurements/recursive-witness.csv`.

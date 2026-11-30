@@ -358,7 +358,11 @@ kernel void commit_ntt(device const uint* input [[buffer(0)]],device const uint*
             uint kind=source.kind==31 ? source.reserved : source.kind;
             if(source.kind==31 && index>=source.period) value=0;
             else if(kind==32) value=((input[index/32]>>(index%32))&1u) ? q-1 : 0;
-            else if(kind==1) {int d=digit_at(input,index);value=d<0 ? q-uint(-d) : uint(d);}
+            else if(kind==1 || kind==36) {
+                uint at=index;
+                if(kind==36) {uint ring=index/n;at=((ring/(17*p.columns)*p.columns+ring%p.columns)*17+(ring/p.columns)%17)*n+rev;}
+                int d=digit_at(input,at);value=d<0 ? q-uint(-d) : uint(d);
+            }
             else {uint row=index/16;value=uint(((input[row/4]>>(8*(row%4)))&255)==index%16);}
             data[i]=uint(ulong(value)*roots[root_offset+rev]%q);
         }
@@ -741,11 +745,33 @@ kernel void negative_binary(device const uint* source [[buffer(0)]],device uint*
 }
 
 // Native T response: challenges lie in a subring embedded by the Rust driver.
-kernel void fold_images(device const uint* source [[buffer(0)]],device uint* output [[buffer(1)]],device const uint* offsets [[buffer(2)]],device const uint2* terms [[buffer(3)]],constant Meta& meta [[buffer(4)]],constant uint4& p [[buffer(5)]],uint i [[thread_position_in_grid]]) {
-    if(i>=p.x*p.y) return;uint row=i/p.x,coefficient=i%p.x;F sum=F::zero();
+kernel void fold_images(device const uint* source [[buffer(0)]],device uint* output [[buffer(1)]],device const uint* offsets [[buffer(2)]],device const uint2* terms [[buffer(3)]],constant Meta& meta [[buffer(4)]],constant uint4& p [[buffer(5)]],device uint* quotient [[buffer(6)]],uint i [[thread_position_in_grid]]) {
+    if(i>=p.x*p.y) return;uint row=i/p.x,coefficient=i%p.x;F sum=F::zero(),high=F::zero();
     for(uint block=0;block<p.z;++block) for(uint j=offsets[block];j<offsets[block+1];++j) {
         uint2 term=terms[j];uint at=(block*p.y+row)*p.x+(coefficient+p.x-term.x)%p.x;
-        F product=original(source,meta,at)*F::from_i64(int(term.y));sum=sum+(coefficient<term.x ? -product : product);
+        F product=original(source,meta,at)*F::from_i64(int(term.y));if(coefficient<term.x) {sum=sum-product;high=high+product;} else sum=sum+product;
     }
+    put_field(output,i,sum);put_field(quotient,i,high);
+}
+
+kernel void sum_blocks(device const uint* source [[buffer(0)]],device uint* output [[buffer(1)]],constant Meta& meta [[buffer(2)]],constant uint2& p [[buffer(3)]],uint i [[thread_position_in_grid]]) {
+    if(i>=p.x) return;F sum=F::zero();for(uint b=0;b<p.y;++b) sum=sum+original(source,meta,b*p.x+i);put_field(output,i,sum);
+}
+
+struct PhysicalResponse {uint len,segments,degree,depth,basis;};
+kernel void physical_response(device const uint* source [[buffer(0)]],device uint* output [[buffer(1)]],device const packed_uint3* segments [[buffer(2)]],constant PhysicalResponse& p [[buffer(3)]],uint i [[thread_position_in_grid]]) {
+    if(i>=p.len) return;
+    for(uint s=0;s<p.segments;++s) {uint3 v=uint3(segments[s]);if(i>=v.y && i-v.y<v.z) {
+        uint local=i-v.y,row=local/p.degree,coefficient=local%p.degree;F value=F::zero(),power=F::one();
+        for(uint j=0;j<p.depth;++j) {value=value+F::from_i64(digit_at(source,v.x+(row*p.depth+j)*p.degree+coefficient))*power;power=power*F::from_u64(p.basis);}
+        put_field(output,i,value);return;
+    }}
+}
+
+// Recombine signed byte-plane products only after exact CRT reduction.
+kernel void join_ring_planes(device const uint* source [[buffer(0)]],device uint* output [[buffer(1)]],constant uint2& p [[buffer(2)]],uint i [[thread_position_in_grid]]) {
+    if(i>=p.x) return;
+    F sum=F::zero(),base=F::from_u64(256);uint block=i/p.y,coefficient=i%p.y;
+    for(uint digit=17;digit>0;--digit) sum=sum*base+field_at(source,(block*17+digit-1)*p.y+coefficient);
     put_field(output,i,sum);
 }

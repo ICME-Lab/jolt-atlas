@@ -2399,6 +2399,12 @@ kernel void value_projection_seed(device const F *basis,device const F *rem,devi
 // each carry, so atomic update order cannot affect the field element.
 constant uint exp_shards=16,exp_bucket_count=4097;
 kernel void exp_hist_clear(device uint *bins,constant uint &n,uint i [[thread_position_in_grid]]){if(i<n)bins[i]=0;}
+inline void histogram_add(device atomic_uint *bins,uint bucket,F w){
+        for(uint limb=0;limb<4;limb++){
+            uint x=w[limb],old=atomic_fetch_add_explicit(bins+bucket+limb,x,memory_order_relaxed);
+            if(old>~x)atomic_fetch_add_explicit(bins+bucket+4+limb,1u,memory_order_relaxed);
+        }
+}
 kernel void causal_exp_hist(device const uint *gaps,device const long2 *mass,device const F *qe,device const F *he,
     device const F *ke,device atomic_uint *bins,device Quartic *rows,constant uint &live,
     uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
@@ -2406,10 +2412,7 @@ kernel void causal_exp_hist(device const uint *gaps,device const long2 *mass,dev
     for(uint k=j;k<=q;k+=128){
         uint gap=gaps[(8*q+h)*(q+1)+k],addr=min((gap+32)/64,4096u);uint2 b=gap_bounds(addr);
         F w=times(base,ke[k]);uint bucket=((g+k)%exp_shards*exp_bucket_count+addr)*8;
-        for(uint limb=0;limb<4;limb++){
-            uint x=w[limb],old=atomic_fetch_add_explicit(bins+bucket+limb,x,memory_order_relaxed);
-            if(old>~x)atomic_fetch_add_explicit(bins+bucket+4+limb,1u,memory_order_relaxed);
-        }
+        histogram_add(bins,bucket,w);
         v=plus4(v,{signed_scale(w,maximum),signed_scale(w,maximum-int(gap)),scale_word(w,gap-b.x),scale_word(w,b.y-gap)});
     }
     threadgroup Quartic tmp[128];sum4(tmp,v,j);if(!j)rows[g]=tmp[0];
@@ -2418,12 +2421,17 @@ kernel void causal_exp_bind(device const Quartic *rows,device F *record,device u
     Quartic v={};for(uint i=j;i<count;i+=128)v=plus4(v,rows[i]);threadgroup Quartic tmp[128];sum4(tmp,v,j);
     if(!j){*(device Quartic*)(record+1)=tmp[0];key_bind(digest,0x7078652d74746170ul,record,5);for(uint k=0;k<3;k++)record[5+k]=key_mix(digest,k);}
 }
+inline F histogram_value(device const uint *bins,uint stride,uint i){
+    F w=F(0);
+        for(uint j=0;j<exp_shards;j++){device const uint4 *p=(device const uint4*)(bins+8*(j*stride+i));
+            uint4 hi=p[1];F carry=field_add(F(0,hi.x,hi.y,hi.z),as_type<F>(ulong2(ulong(hi.w)*delta,0)));
+            w=field_add(w,field_add(field_add(p[0],F(0)),carry));}
+    return w;
+}
 kernel void causal_exp_pairs(device const uint *bins,device const uint *lut,device const F *mix,device F *a,device F *b,
     constant uint &unused,uint i [[thread_position_in_grid]]){
     F w=F(0),v=F(0);if(i<exp_bucket_count){
-        for(uint j=0;j<exp_shards;j++){device const uint4 *p=(device const uint4*)(bins+8*(j*exp_bucket_count+i));
-            uint4 hi=p[1];F carry=field_add(F(0,hi.x,hi.y,hi.z),as_type<F>(ulong2(ulong(hi.w)*delta,0)));
-            w=field_add(w,field_add(field_add(p[0],F(0)),carry));}
+        w=histogram_value(bins,exp_bucket_count,i);
         uint2 r=gap_bounds(i);v=field_add(field_add(scale_word(mix[0],r.x),scale_word(mix[1],r.y-r.x)),field_add(mix[2],i<4096?word(lut[i]):F(0)));
     }a[i]=w;b[i]=v;
 }
@@ -2496,4 +2504,23 @@ kernel void qkv_pairs(device const int *x,device const F *times_basis,device con
     device const F *mix,device F *a,device F *b,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
     uint t=i/1024,c=i%1024;a[i]=t<cfg.x?signed_scale(word(1),x[i]):F(0);
     F w=times(times_basis[t],channels[c]);for(uint s=1;s<3;s++)w=field_add(w,times(times(mix[s-1],times_basis[s*cfg.y+t]),channels[s*1024+c]));b[i]=w;
+}
+
+kernel void block_silu_hist(device const int *gate,device const int *lut,device const F *te,device const F *ce,
+    device atomic_uint *bins,device Quartic *parts,constant uint &unused,uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    uint i=g*128+j,t=i/3072,c=i%3072;int x=gate[i];uint key=silu_key(x);F w=times(te[t],ce[c]);
+    histogram_add(bins,8*((g%exp_shards)*8195+key),w);
+    uint4 v=silu_slacks(x,key,silu_interval(key,lut));threadgroup Quartic tmp[128];
+    sum4(tmp,{scale_word(w,v.x),scale_word(w,v.y),scale_word(w,v.z),scale_word(w,v.w)},j);
+    if(!j)parts[g]=tmp[0];
+}
+kernel void block_silu_bind(device const Quartic *parts,device F *out,device ulong *digest,
+    constant uint &n,uint j [[thread_index_in_threadgroup]]){
+    Quartic v={};for(uint i=j;i<n;i+=128)v=plus4(v,parts[i]);threadgroup Quartic tmp[128];sum4(tmp,v,j);
+    if(!j){*(device Quartic*)out=tmp[0];key_bind(digest,0x31756c69736b6c62ul,out,4);for(uint k=0;k<4;k++)out[4+k]=key_mix(digest,k);}
+}
+kernel void block_silu_pairs(device const uint *bins,device const int *lut,device const F *mix,device F *a,device F *b,
+    constant uint &unused,uint i [[thread_position_in_grid]]){
+    int4 c=silu_interval(i,lut);F v=F(0);for(uint k=0;k<4;k++)v=field_add(v,signed_scale(mix[k],c[k]));
+    a[i]=i<8195?histogram_value(bins,8195,i):F(0);b[i]=v;
 }

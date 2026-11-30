@@ -269,6 +269,9 @@ mod metal {
                     "qkv_remainders",
                     "qkv_seed",
                     "qkv_pairs",
+                    "block_silu_hist",
+                    "block_silu_bind",
+                    "block_silu_pairs",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2236,7 +2239,7 @@ mod metal {
         pub fn trace(&self, tokens: &[u32], positions: &[u32]) -> Result<Trace, String> {
             Ok(self.forward(tokens, positions, None)?.0)
         }
-        /// Reduce greedy selection through the final block on the resident trace.
+        /// Reduce greedy selection through all blocks to the input embeddings on Metal.
         pub fn trace_and_commit<'k>(
             &self,
             tokens: &[u32],
@@ -2454,7 +2457,8 @@ mod metal {
                 + 9
                 + 4 * input_rounds
                 + 1
-                + 10;
+                + 10
+                + 37;
             let input_records = commit
                 .map(|_| m.buffer(k * 27 * input_stride * 16, false))
                 .transpose()?;
@@ -4174,7 +4178,32 @@ mod metal {
                                 live,
                                 1024,
                             );
-                            debug_assert!(square + 4 * nrounds + 1 <= input_stride - 10);
+                            let lut = input_stride - 37;
+                            debug_assert!(square + 4 * nrounds + 1 <= lut);
+                            let bins = 16 * 8195 * 8u32;
+                            let parts = (wtiles, bins as usize * 4);
+                            let ce = (gb, 0);
+                            let te = (gb, 4096 * 16);
+                            m.dispatch(e, 4, &[rec(coord), te], time, time.div_ceil(128) as usize);
+                            m.dispatch(e, 4, &[rec(coord + t), ce], 4096u32, 32);
+                            m.dispatch(e, 153, &[(wtiles, 0)], bins, bins.div_ceil(128) as usize);
+                            m.dispatch(
+                                e,
+                                169,
+                                &[(g, 0), (&self.silu, 0), te, ce, (wtiles, 0), parts],
+                                0u32,
+                                live as usize * 24,
+                            );
+                            m.dispatch(e, 170, &[parts, rec(lut), (dc, 0)], live * 24, 1);
+                            m.dispatch(
+                                e,
+                                171,
+                                &[(wtiles, 0), (&self.silu, 0), rec(lut + 4), (ga, 0), (gb, 0)],
+                                0u32,
+                                128,
+                            );
+                            m.record_product(e, ga, gb, dc, dm, dp, 16384);
+                            m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(lut + 6)], 14u32, 1);
                             prior = Some(rec(square + 3 * nrounds));
                         }
                     }
@@ -4525,6 +4554,7 @@ mod metal {
                                                     value:out.add(3*rounds).read(),
                                                     rounds:std::slice::from_raw_parts(out.cast(),rounds).to_vec(),
                                                     blocks:(0..27).map(|layer|{
+                                                    let lookup=out.add((layer+1)*input_stride-37);
                                                     let stats=stats.add(layer*input_stride);
                                                 let square = stats.add(4 * t + 9);
                                                 let gate = square.add(4 * rounds + 1 + 27);
@@ -4540,6 +4570,9 @@ mod metal {
                                                 let joint=heads.add(span(0)+span(1));
                                                 let combined=joint.add(7+2*rounds);
                                                 super::BlockProduct {
+                                                    silu_slacks: lookup.cast::<[u128;4]>().read(),
+                                                    silu_rounds: lookup.add(8).cast::<[[u128;2];14]>().read(),
+                                                    silu_histogram: lookup.add(36).read(),
                                                     causal: super::CausalProduct {
                                                         qkv_remainders:joint.add(3).cast::<[u128;2]>().read(),
                                                         qkv:std::slice::from_raw_parts(joint.add(7).cast(),rounds).to_vec(),
@@ -5193,6 +5226,9 @@ pub struct InputProduct {
     pub value: u128,
 }
 pub struct BlockProduct {
+    pub silu_slacks: [u128; 4],
+    pub silu_rounds: [[u128; 2]; 14],
+    pub silu_histogram: u128,
     pub causal: CausalProduct,
     pub post: ResidualNorm,
     pub preactivation: u128,
@@ -5232,6 +5268,9 @@ pub struct DownProof {
     pub gate: u128,
 }
 pub struct BlockClaim {
+    pub silu_table_point: Vec<u128>,
+    pub silu_histogram: u128,
+    pub silu_slacks: [u128; 4],
     pub previous_input_point: Vec<u128>,
     pub previous_input_value: u128,
     pub previous_input_statistics: (Vec<u128>, [u128; 5]),
@@ -5335,8 +5374,64 @@ impl LayerWeights<'_> {
     }
 }
 
-/// Use trusted Q14 weights for the language head, final norm, and final block projections.
-/// Returns claims on the previous residual and outstanding division and range witnesses.
+fn verify_silu(
+    seed: [u8; 32],
+    slacks: [u128; 4],
+    preactivation: u128,
+    activated: u128,
+    mix: &[u128],
+    messages: &[[u128; 2]; 14],
+    histogram: u128,
+) -> Result<(Vec<u128>, [u8; 32]), String> {
+    if histogram >= MODULUS || slacks.iter().any(|&x| x >= MODULUS) {
+        return Err("noncanonical SiLU witness".into());
+    }
+    let [u0, v0, u1, v1] = slacks;
+    let column_claims = [
+        sub(preactivation, add(u0, u1)),
+        sub(activated, u1),
+        add(u0, v0),
+        add(u1, v1),
+    ];
+    let target = column_claims
+        .iter()
+        .zip(mix)
+        .fold(0, |acc, (&v, &m)| add(acc, mul(v, m)));
+    let (lookup_point, digest, value) = product_rounds(seed, target, messages)?;
+    let mut cols = [0; 4];
+    for (key, basis) in equality(&lookup_point).into_iter().enumerate() {
+        let values = match key {
+            8194 => [262176, 262176, 0, 0xfffffff - 262176],
+            8193.. => [-0xfffffff, 0, 0xfffffff - 262176, 0],
+            _ => {
+                let t = key as i32 - 4096;
+                let lo = t * 64 - 32 + i32::from(t <= 0);
+                let x = f64::from(t) / 256.;
+                [
+                    lo,
+                    (16384. * x / (1. + (-x).exp())).round() as i32,
+                    t * 64 + 32 - i32::from(t >= 0) - lo,
+                    0,
+                ]
+            }
+        };
+        for (col, v) in cols.iter_mut().zip(values) {
+            let m = mul(basis, u128::from(v.unsigned_abs()));
+            *col = if v < 0 { sub(*col, m) } else { add(*col, m) };
+        }
+    }
+    let table = cols
+        .into_iter()
+        .zip(mix)
+        .fold(0, |a, (v, &m)| add(a, mul(v, m)));
+    if value != mul(table, histogram) {
+        return Err("SiLU table sumcheck failed".into());
+    }
+    Ok((lookup_point, digest))
+}
+
+/// Reduce every block against trusted Q14 weights and the public embeddings.
+/// The returned lookup, division and range witnesses still require authentication.
 /// Each digit group needs an Akita opening at its returned point against the corresponding root.
 pub fn reduce_greedy_head(
     table: &[i16],
@@ -5796,47 +5891,15 @@ pub fn reduce_greedy_head(
             }
             let seed = hash(&seed);
             let mix = draw_fields(seed, 4);
-            let [u0, v0, u1, v1] = d.interval_slacks;
-            let column_claims = [
-                sub(d.preactivation, add(u0, u1)),
-                sub(d.factors[0], u1),
-                add(u0, v0),
-                add(u1, v1),
-            ];
-            let target = column_claims
-                .iter()
-                .zip(&mix)
-                .fold(0, |acc, (&v, &m)| add(acc, mul(v, m)));
-            let (lookup_point, digest, value) = product_rounds(seed, target, &d.lookup_rounds)?;
-            let mut cols = [0; 4];
-            for (key, basis) in equality(&lookup_point).into_iter().enumerate() {
-                let values = match key {
-                    8194 => [262176, 262176, 0, 0xfffffff - 262176],
-                    8193.. => [-0xfffffff, 0, 0xfffffff - 262176, 0],
-                    _ => {
-                        let t = key as i32 - 4096;
-                        let lo = t * 64 - 32 + i32::from(t <= 0);
-                        let x = f64::from(t) / 256.;
-                        [
-                            lo,
-                            (16384. * x / (1. + (-x).exp())).round() as i32,
-                            t * 64 + 32 - i32::from(t >= 0) - lo,
-                            0,
-                        ]
-                    }
-                };
-                for (col, v) in cols.iter_mut().zip(values) {
-                    let m = mul(basis, u128::from(v.unsigned_abs()));
-                    *col = if v < 0 { sub(*col, m) } else { add(*col, m) };
-                }
-            }
-            let table = cols
-                .into_iter()
-                .zip(&mix)
-                .fold(0, |a, (v, &m)| add(a, mul(v, m)));
-            if value != mul(table, d.lookup_value) {
-                return Err("SiLU table sumcheck failed".into());
-            }
+            let (lookup_point, digest) = verify_silu(
+                seed,
+                d.interval_slacks,
+                d.preactivation,
+                d.factors[0],
+                &mix,
+                &d.lookup_rounds,
+                d.lookup_value,
+            )?;
             let mut bytes = digest.to_vec();
             bytes.extend(d.lookup_value.to_le_bytes());
             let (selector_point, _, value) =
@@ -6826,7 +6889,20 @@ pub fn reduce_greedy_head(
                 previous_value_point.extend(att_channel);
                 let mut previous_hidden_point = ft.to_vec();
                 previous_hidden_point.extend(ch);
+                let lookup_seed = bind(digest_out, b"blksilu1", &input.silu_slacks);
+                let (silu_table_point, digest_out) = verify_silu(
+                    lookup_seed,
+                    input.silu_slacks,
+                    input.preactivation,
+                    input.factors[0],
+                    &draw_fields(lookup_seed, 4),
+                    &input.silu_rounds,
+                    input.silu_histogram,
+                )?;
                 blocks.push(BlockClaim {
+                    silu_table_point,
+                    silu_histogram: input.silu_histogram,
+                    silu_slacks: input.silu_slacks,
                     previous_input_point,
                     previous_input_value: cp.input_norm.residual,
                     previous_input_statistics: (rows, eval),

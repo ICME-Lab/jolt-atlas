@@ -269,7 +269,7 @@ with open(sys.argv[1],'rb') as f:
             let claims = reduction(roots).unwrap();
             let (point, claim) = (claims.hidden_point, claims.hidden_value);
             eprintln!(
-                "{} selected positions, CPU head reduction {:?}",
+                "{} selected positions, CPU model reduction through all blocks {:?}",
                 positions.len(),
                 start.elapsed()
             );
@@ -366,14 +366,21 @@ with open(sys.argv[1],'rb') as f:
                         top.previous_residual,
                     ),
                     (raw, &d.previous_attention_point, d.previous_block_input),
-                    (raw, &d.previous_input_point, d.previous_input_value),
                     (normalized.as_slice(), &d.qkv_input.0, d.qkv_input.1),
                     (
                         normalized.as_slice(),
                         &d.previous_v_input_point,
                         d.previous_v_input,
                     ),
-                ] {
+                ]
+                .into_iter()
+                .chain(top.blocks.iter().enumerate().map(|(i, block)| {
+                    (
+                        &cert.residual(26 - i).unwrap()[..n],
+                        &block.previous_input_point,
+                        block.previous_input_value,
+                    )
+                })) {
                     let mut v: Vec<_> = values
                         .iter()
                         .map(|&x| {
@@ -548,6 +555,9 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].weighted_values[0].remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].remainder ^= 1;
+    proof.down[0].input.blocks[26].silu_histogram ^= 1;
+    reject(proof);
+    proof.down[0].input.blocks[26].silu_histogram ^= 1;
     proof.down[0].input.blocks[26].causal.input_norm.residual ^= 1;
     reject(proof);
     proof.down[0].input.blocks[26].causal.input_norm.residual ^= 1;
@@ -750,7 +760,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         }
         eprintln!(
-            "1024-token CPU head and {} recursive range reductions {:?}",
+            "1024-token CPU model reduction to embeddings and {} recursive range prefixes {:?}",
             roots.len(),
             verification.elapsed()
         );

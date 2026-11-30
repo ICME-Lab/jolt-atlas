@@ -2111,10 +2111,10 @@ inline F key_mix(device const ulong *digest,uint i){
 }
 // Common reduction for 128-channel head and 1024-channel residual RMSNorm.
 kernel void norm_rows(device const int *raw,device const int *normalized,device const int *weights,
-    device const F *coords,device F *work,constant uint3 &cfg,uint t [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    device const F *coords,device F *work,constant uint4 &cfg,uint t [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
     uint r=ctz(cfg.y),width=cfg.z;device F *z=work+9*t;bool live=t<=cfg.x;
     threadgroup Pair part[128];threadgroup uint divisor;
-    ulong ss=0;for(uint i=j;live&&i<width;i+=128){long x=raw[t*1024+i];ss+=ulong(x*x);}
+    ulong ss=0;for(uint i=j;live&&i<width;i+=128){long x=raw[t*cfg.w+i];ss+=ulong(x*x);}
     reduce(part,{as_type<F>(ulong2(ss,0)),F(0)},j);
     if(!j){
         ss=as_type<ulong2>(part[0].zero).x;ulong sq=ss/width+(ss%width>=width/2)+268,d=ulong(sqrt(float(sq)));
@@ -2124,8 +2124,8 @@ kernel void norm_rows(device const int *raw,device const int *normalized,device 
         z[5]=part[0].zero;z[6]=live?as_type<F>(ulong2(lo,0)):F(0);z[7]=live?as_type<F>(ulong2(2*width*d+width-1-lo,0)):F(0);z[8]=word(live);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    Pair q={};for(uint i=j;live&&i<width;i+=128){F e=eq_index(coords+r,ctz(width),i);long num=long(raw[t*1024+i])*weights[i];
-        q=combine(q,{signed_long(e,num),signed_long(e,num-long(divisor)*normalized[t*1024+i])});}
+    Pair q={};for(uint i=j;live&&i<width;i+=128){F e=eq_index(coords+r,ctz(width),i);long num=long(raw[t*cfg.w+i])*weights[i];
+        q=combine(q,{signed_long(e,num),signed_long(e,num-long(divisor)*normalized[t*cfg.w+i])});}
     reduce(part,q,j);if(!j){z[3]=part[0].zero;z[4]=part[0].quadratic;}
 }
 inline F key_relation(thread const F *z,F a,F b,F c,uint width){
@@ -2247,22 +2247,22 @@ kernel void input_result(device const F *messages,device const F *x,device F *ou
 }
 
 kernel void input_division(device F *work,device F *out,device ulong *digest,device const F *value,
-    constant uint &time,uint j [[thread_index_in_threadgroup]]){
-    uint r=ctz(time);threadgroup Quartic sums[128];threadgroup F point,m[3];
+    constant uint2 &shape,uint j [[thread_index_in_threadgroup]]){
+    uint time=shape.x,r=ctz(time);threadgroup Quartic sums[128];threadgroup F point,m[3];
     if(!j){key_bind(digest,0x746174732d706e69ul,value,1);for(uint k=0;k<3;k++)m[k]=key_mix(digest,k);}
     threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
-    key_rounds<9>(work,time,out,out+3*r+7,digest,sums,point,m[0],m[1],m[2],j,1024);
+    key_rounds<9>(work,time,out,out+3*r+7,digest,sums,point,m[0],m[1],m[2],j,shape.y);
     if(j<7)out[3*r+j]=work[1+j];
     threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
     if(!j){key_bind(digest,0x7365726175717369ul,out+3*r,7);out[4*r+7]=key_mix(digest,0);out[4*r+8]=key_mix(digest,1);}
 }
 // Sum x * (eq(time) * (a*x + norm weight) + b*skip weight).
 kernel void input_squares(device const int *raw,device const int *weights,device const F *coords,
-    device const F *stats,device const F *mid,device const F *skip_time,device Quartic *work,constant uint3 &cfg,uint i [[thread_position_in_grid]]){
-    uint r=ctz(cfg.y),t=i/1024,c=i%1024;
+    device const F *stats,device const F *mid,device const F *skip_time,device Quartic *work,constant uint4 &cfg,uint i [[thread_position_in_grid]]){
+    uint r=ctz(cfg.y),t=i/cfg.w,c=i%cfg.w;
     F x=t<=cfg.x?signed_scale(word(1),raw[i]):F(0);
-    F y=field_add(times(stats[4*r+7],x),signed_scale(eq_index(coords+r,10,c),weights[c]));
-    work[i]={x,eq_index(stats+3*r+7,r,t),y,times(times(stats[4*r+8],eq_index(mid,10,c)),cfg.z?eq_index(skip_time,r,t):word(t==cfg.x))};
+    F y=field_add(times(stats[4*r+7],x),signed_scale(eq_index(coords+r,ctz(cfg.w),c),weights[c]));
+    work[i]={x,eq_index(stats+3*r+7,r,t),y,cfg.z==2?F(0):times(times(stats[4*r+8],eq_index(mid,ctz(cfg.w),c)),cfg.z?eq_index(skip_time,r,t):word(t==cfg.x))};
 }
 kernel void input_square_terms(device const Quartic *work,device Quartic *parts,constant uint &pairs,
     uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
@@ -2480,4 +2480,20 @@ kernel void block_rope_seed(device const F *parts,device const F *value,device F
         ulong s[25]={};for(uint i=0;i<4;i++)s[i]=digest[i];s[4]=0x65706f7276657270ul;
         for(uint i=0;i<2;i++){s[5+i]=as_type<ulong2>(v)[i];s[7+i]=as_type<ulong2>(out[1])[i];}
         head_hash(s,9);for(uint i=0;i<4;i++)digest[i]=s[i];}
+}
+
+kernel void qkv_remainders(device const int *rem,device const F *time,device const F *channels,device F *out,
+    constant uint &width,uint t [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    F s=F(0);for(uint c=j;c<width;c+=128)s=field_add(s,signed_scale(channels[c],rem[t*width+c]));
+    threadgroup Pair tmp[128];reduce(tmp,{s,F(0)},j);if(!j)out[t]=times(time[t],tmp[0].zero);
+}
+kernel void qkv_seed(device const F *qr,device const F *kr,device const F *q,device const F *k,device const F *v,
+    device F *out,device ulong *digest,constant uint &live,uint j [[thread_index_in_threadgroup]]){
+    Pair s={};for(uint t=j;t<live;t+=128)s=combine(s,{qr[t],kr[t]});threadgroup Pair tmp[128];reduce(tmp,s,j);
+    if(!j){out[0]=*q;out[1]=*k;out[2]=*v;out[3]=tmp[0].zero;out[4]=tmp[0].quadratic;key_bind(digest,0x7475706e69766b71ul,out,5);out[5]=key_mix(digest,0);out[6]=key_mix(digest,1);}
+}
+kernel void qkv_pairs(device const int *x,device const F *times_basis,device const F *channels,
+    device const F *mix,device F *a,device F *b,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    uint t=i/1024,c=i%1024;a[i]=t<cfg.x?signed_scale(word(1),x[i]):F(0);
+    F w=times(times_basis[t],channels[c]);for(uint s=1;s<3;s++)w=field_add(w,times(times(mix[s-1],times_basis[s*cfg.y+t]),channels[s*1024+c]));b[i]=w;
 }

@@ -236,30 +236,40 @@ with open(sys.argv[1],'rb') as f:
     let middle_weights: [i32; 1024] = norms[1280..2304].try_into().unwrap();
     let input_weights: [i32; 1024] = norms[2304..3328].try_into().unwrap();
     let previous_post_weights: [i32; 1024] = norms[3328..4352].try_into().unwrap();
-    let previous_input_weights = &norms[4352..5376];
+    let previous_qk_norm: [&[i32; 128]; 2] = [
+        norms[5376..5504].try_into().unwrap(),
+        norms[5504..5632].try_into().unwrap(),
+    ];
+    let previous_input_weights: &[i32; 1024] = norms[4352..5376].try_into().unwrap();
+    use akita_gpu_prover::LayerWeights;
+    let final_layer = LayerWeights {
+        qkv: [&query, &key_proj, &value],
+        head_norm: [&query_norm, &key_norm],
+        attention: &attention,
+        gate: &gate,
+        up: &up,
+        down: &down,
+        input_norm: &input_weights,
+        post_norm: &middle_weights,
+    };
+    let previous_layer = LayerWeights {
+        qkv: [&previous_qk[0], &previous_qk[1], &previous_value],
+        head_norm: previous_qk_norm,
+        attention: &previous_attention,
+        gate: &previous_gate,
+        up: &previous_up,
+        down: &previous_down,
+        input_norm: previous_input_weights,
+        post_norm: &previous_post_weights,
+    };
     let check =
         |tokens: &[u32], positions: &[u32], cert: &akita_gpu_prover::Trace, roots: &[[u8; 256]]| {
             let reduction = |r: &[[u8; 256]]| {
                 akita_gpu_prover::reduce_greedy_head(
                     &table,
                     &norm,
-                    &down,
-                    &up,
-                    &gate,
-                    &attention,
-                    &value,
-                    &query,
-                    &query_norm,
-                    &key_proj,
-                    &key_norm,
-                    &middle_weights,
-                    &input_weights,
-                    &previous_post_weights,
-                    &previous_attention,
-                    &previous_value,
-                    &previous_down,
-                    &previous_gate,
-                    &previous_up,
+                    &final_layer,
+                    &previous_layer,
                     [31; 32],
                     [19; 32],
                     tokens,
@@ -370,6 +380,8 @@ with open(sys.argv[1],'rb') as f:
                         d.previous_residual,
                     ),
                     (raw, &d.previous_attention_point, d.previous_block_input),
+                    (raw, &d.previous_input_point, d.previous_input_value),
+                    (normalized.as_slice(), &d.qkv_input.0, d.qkv_input.1),
                     (
                         normalized.as_slice(),
                         &d.previous_v_input_point,
@@ -490,23 +502,8 @@ with open(sys.argv[1],'rb') as f:
         assert!(akita_gpu_prover::reduce_greedy_head(
             &table,
             &norm,
-            &down,
-            &up,
-            &gate,
-            &attention,
-            &value,
-            &query,
-            &query_norm,
-            &key_proj,
-            &key_norm,
-            &middle_weights,
-            &input_weights,
-            &previous_post_weights,
-            &previous_attention,
-            &previous_value,
-            &previous_down,
-            &previous_gate,
-            &previous_up,
+            &final_layer,
+            &previous_layer,
             [31; 32],
             [19; 32],
             &ids[..8],
@@ -571,6 +568,12 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].input.causal.qk_remainders.swap(0, 1);
     reject(proof);
     proof.down[0].input.causal.qk_remainders.swap(0, 1);
+    proof.down[0].input.causal.qkv_remainders[0] ^= 1;
+    reject(proof);
+    proof.down[0].input.causal.qkv_remainders[0] ^= 1;
+    proof.down[0].input.causal.input_norm.residual ^= 1;
+    reject(proof);
+    proof.down[0].input.causal.input_norm.residual ^= 1;
     proof.down[0].input.causal.histogram ^= 1;
     reject(proof);
     proof.down[0].input.causal.histogram ^= 1;
@@ -688,7 +691,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         assert_eq!(groups.len(), 13);
         eprintln!(
-            "1024-token trace + partial reverse proof through block 26 causal QK, both rotary embeddings, exponential table and V projection wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + partial reverse proof through block 26 QKV projections and residual input wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected
@@ -727,23 +730,8 @@ with open(sys.argv[1],'rb') as f:
         let claims = akita_gpu_prover::reduce_greedy_head(
             &table,
             &norm,
-            &down,
-            &up,
-            &gate,
-            &attention,
-            &value,
-            &query,
-            &query_norm,
-            &key_proj,
-            &key_norm,
-            &middle_weights,
-            &input_weights,
-            &previous_post_weights,
-            &previous_attention,
-            &previous_value,
-            &previous_down,
-            &previous_gate,
-            &previous_up,
+            &final_layer,
+            &previous_layer,
             [31; 32],
             [19; 32],
             &tokens,

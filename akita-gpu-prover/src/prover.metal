@@ -245,32 +245,9 @@ kernel void reduce(device const F* in [[buffer(0)]], device F* out [[buffer(1)]]
     }
     if(t==0) out[c]=scratch[0];
 }
-kernel void bind_columns(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], constant Meta& m [[buffer(2)]], device const uint* point_words [[buffer(3)]], constant uint2& p [[buffer(4)]], uint i [[thread_position_in_grid]]) {
-    device const F* point=reinterpret_cast<device const F*>(point_words);
-    if(i<p.x) put_field(out,i,sample(in,m,i,point,p.y));
-}
 kernel void end_values(INPUTS, device const Meta* meta [[buffer(12)]], device const uint* point_words [[buffer(13)]], device F* out [[buffer(14)]], constant uint2& p [[buffer(15)]], uint i [[thread_position_in_grid]]) {
     device const F* point=reinterpret_cast<device const F*>(point_words);
     POINTERS; if(i<p.x) out[i]=sample(columns[i],meta[i],0,point,p.y);
-}
-kernel void gram(INPUTS, device const Meta* meta [[buffer(12)]], device const Term* terms [[buffer(13)]], device const uint* point_words [[buffer(14)]], device F* out [[buffer(15)]], constant Params& p [[buffer(16)]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
-    device const F* point=reinterpret_cast<device const F*>(point_words);
-    POINTERS;
-    uint width=1u<<p.degree, entry=group% (width*width), tile=group/(width*width);
-    uint high=tile*TG+t;
-    F sum=F::zero();
-    if(high<p.len) for(uint k=0;k<p.terms;++k) {
-        uint a=terms[k].factors[0], b=terms[k].factors[1];
-        sum=sum+terms[k].coefficient * sample(columns[a],meta[a],high*width+entry/width,point,p.round)
-            * sample(columns[b],meta[b],high*width+entry%width,point,p.round);
-    }
-    threadgroup F scratch[128]; scratch[t]=sum;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for(uint s=TG/2;s;s/=2) {
-        if(t<s) scratch[t]=scratch[t]+scratch[t+s];
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-    if(t==0) out[tile*width*width+entry]=scratch[0];
 }
 
 inline uint4 centered(F value) {
@@ -292,38 +269,6 @@ inline int take_digit(thread uint4& value, uint bits) {
     ulong c=uint(carry);
     for(uint j=0;j<4;++j) { c+=value[j]; value[j]=uint(c); c>>=32; }
     return digit;
-}
-kernel void decompose(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], device atomic_uint* failure [[buffer(2)]], constant uint4& p [[buffer(3)]], uint word [[thread_position_in_grid]]) {
-    if(word>=(p.w+3)/4) return;
-    uint packed=0;
-    for(uint b=0;b<4;++b) {
-        uint index=4*word+b;
-        if(index>=p.w) break;
-        uint cell=index/p.z, position=index%p.z;
-        uint4 value=centered(field_at(in,cell));
-        int digit=0;
-        for(uint j=0;j<=position;++j) digit=take_digit(value,p.y);
-        packed|=(uint(digit)&255u)<<(8*b);
-        if(position+1==p.z && any(value!=uint4(0))) atomic_store_explicit(failure,1u,memory_order_relaxed);
-    }
-    out[word]=packed;
-}
-kernel void recompose(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], constant uint4& p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
-    if(i>=p.x) return;
-    F value=F::zero(), base=F::from_u64(1ul<<p.y);
-    for(uint j=p.z;j>0;--j) value=value*base+F::from_i64(digit_at(in,i*p.z+j-1));
-    put_field(out,i,value);
-}
-kernel void digit_norm(device const uint* in [[buffer(0)]], device F* out [[buffer(1)]], constant uint& n [[buffer(2)]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {
-    uint i=group*TG+t;
-    long digit=i<n ? digit_at(in,i) : 0;
-    threadgroup F scratch[128]; scratch[t]=F::from_u64(ulong(digit*digit));
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for(uint s=TG/2;s;s/=2) {
-        if(t<s) scratch[t]=scratch[t]+scratch[t+s];
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-    if(t==0) out[group]=scratch[0];
 }
 
 kernel void ntt(device const uint* in [[buffer(0)]], device uint* out [[buffer(1)]], device const uint* params [[buffer(2)]], device const uint* roots [[buffer(3)]], constant uint4& p [[buffer(4)]], uint t [[thread_index_in_threadgroup]], uint group [[threadgroup_position_in_grid]]) {

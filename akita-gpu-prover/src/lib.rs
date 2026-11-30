@@ -13,8 +13,6 @@ use jolt_metal::{
     shaders::FIELD_HEADERS,
     MetalError,
 };
-use jolt_poly::UnivariatePoly;
-use jolt_sumcheck::{ProveRounds, SumcheckError};
 
 pub type F = jolt_field::solinas::Prime128OffsetA7F7;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -25,7 +23,6 @@ pub enum Error {
     Shape(&'static str),
     Arithmetic(&'static str),
     Protocol(String),
-    Sumcheck(SumcheckError<F>),
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -38,12 +35,6 @@ impl From<MetalError> for Error {
         Self::Metal(e)
     }
 }
-impl From<SumcheckError<F>> for Error {
-    fn from(e: SumcheckError<F>) -> Self {
-        Self::Sumcheck(e)
-    }
-}
-
 impl From<akita_error::AkitaError> for Error {
     fn from(e: akita_error::AkitaError) -> Self {
         Self::Protocol(e.to_string())
@@ -85,17 +76,12 @@ const KERNELS: &[&str] = &[
     "device_tail",
     "round_sum",
     "reduce",
-    "bind_columns",
     "end_values",
-    "gram",
-    "decompose",
-    "recompose",
     "ntt",
     "commit_ntt",
     "commit_reduce",
     "crt",
     "linear_map",
-    "digit_norm",
     "public_values",
     "response_norm",
     "response_norm_reduce",
@@ -178,7 +164,7 @@ impl Term {
     pub fn new(coefficient: F, factors: &[usize]) -> Result<Self> {
         if factors.len() > 5 || factors.iter().any(|&i| i >= COLUMNS) {
             return Err(Error::Shape(
-                "a term supports at most five factors and eight columns",
+                "a term supports at most five factors and twelve columns",
             ));
         }
         let mut ids = [0; 5];
@@ -236,6 +222,33 @@ pub struct GpuMetrics {
     pub gpu_seconds: f64,
     pub submit_wait_seconds: f64,
     pub host_inspected_bytes: u64,
+}
+struct Commands<'a> {
+    gpu: &'a Gpu,
+    batch: Batch<'a>,
+    count: usize,
+}
+impl<'a> Commands<'a> {
+    fn new(gpu: &'a Gpu) -> Result<Self> {
+        Ok(Self {
+            gpu,
+            batch: Batch::new(&gpu.device)?,
+            count: 0,
+        })
+    }
+    fn encode(&mut self, name: &str, bindings: &[Binding<'a>], grid: Grid) -> Result<()> {
+        // Private callers validate column ownership, lengths and disjoint writes.
+        // Ordered dispatches preserve every producer/consumer dependency.
+        unsafe {
+            self.batch
+                .dispatch_unchecked(self.gpu.library.pipeline(name)?, bindings, grid)?;
+        }
+        self.count += 1;
+        Ok(())
+    }
+    fn run(self) -> Result<()> {
+        self.gpu.submit(self.batch, self.count)
+    }
 }
 impl Gpu {
     pub fn new() -> Result<Self> {
@@ -316,6 +329,17 @@ impl Gpu {
             },
         })
     }
+    fn field_buffer(&self, len: usize) -> Result<Column> {
+        Self::size(len)?;
+        self.column(DeviceBuffer::zeroed(&self.device, len * 4)?, 0, len, 0)
+    }
+    fn check_failure(&self, flag: &mut DeviceBuffer<u32>, message: &'static str) -> Result<()> {
+        self.inspected(4);
+        if flag.read()?[0] != 0 {
+            return Err(Error::Arithmetic(message));
+        }
+        Ok(())
+    }
     fn dispatch(
         &self,
         name: &str,
@@ -323,17 +347,11 @@ impl Gpu {
         threads: usize,
         group: usize,
     ) -> Result<()> {
-        let mut batch = Batch::new(&self.device)?;
+        let mut batch = Commands::new(self)?;
         // Each private call below validates lengths, offsets and ownership. Kernels
         // write disjoint outputs, except explicitly atomic failure flags.
-        unsafe {
-            batch.dispatch_unchecked(
-                self.library.pipeline(name)?,
-                bindings,
-                Grid::linear(threads, group),
-            )?;
-        }
-        self.submit(batch, 1)?;
+        batch.encode(name, bindings, Grid::linear(threads, group))?;
+        batch.run()?;
         Ok(())
     }
     pub fn fields(&self, values: &[F]) -> Result<Column> {
@@ -413,223 +431,6 @@ impl Gpu {
         }
         Ok(DeviceBuffer::from_slice(&self.device, &meta)?)
     }
-    fn point(&self, point: &[F]) -> Result<DeviceBuffer<u32>> {
-        let zero = [F::zero()];
-        Ok(DeviceBuffer::from_slice(
-            &self.device,
-            bytemuck::cast_slice(if point.is_empty() { &zero } else { point }),
-        )?)
-    }
-    fn reduce(&self, input: &DeviceBuffer<F>, rows: usize, components: usize) -> Result<Vec<F>> {
-        let mut output = DeviceBuffer::<F>::zeroed(&self.device, components)?;
-        let p = [rows as u32, components as u32];
-        self.dispatch(
-            "reduce",
-            &[
-                Binding::buffer(input),
-                Binding::buffer(&output),
-                Binding::value(&p),
-            ],
-            components * THREADS,
-            THREADS,
-        )?;
-        let values = output.read()?.to_vec();
-        self.inspected(values.len() * 16);
-        Ok(values)
-    }
-    fn fold_column(&self, column: &Column, point: &[F]) -> Result<Column> {
-        self.same(column)?;
-        let base = column.meta.base_round as usize;
-        let extra = point
-            .len()
-            .checked_sub(base)
-            .ok_or(Error::Shape("fold goes backwards"))?;
-        if extra > 4 || column.len() >> extra == 0 {
-            return Err(Error::Shape("invalid deferred fold"));
-        }
-        let len = column.len() >> extra;
-        let output = DeviceBuffer::<u32>::zeroed(&self.device, len * 4)?;
-        let challenges = self.point(point)?;
-        let p = [len as u32, point.len() as u32];
-        self.dispatch(
-            "bind_columns",
-            &[
-                Binding::buffer(column.words.as_ref()),
-                Binding::buffer(&output),
-                Binding::value(&column.meta),
-                Binding::buffer(&challenges),
-                Binding::value(&p),
-            ],
-            len,
-            THREADS,
-        )?;
-        self.column(output, 0, len, point.len())
-    }
-    // Reference: FlashProve 9e2bdd8, prover/hiding/token_sumcheck.cuh:173-209.
-    // Keep pending folds and the next sums in one submission. Akita retains its
-    // CPU transcript; Metal uses command-buffer barriers instead of CUDA's
-    // resident-grid synchronization. No future challenge is predicted.
-    fn fused_round(
-        &self,
-        columns: &[Column],
-        terms: &DeviceBuffer<Term>,
-        point: &[F],
-        degree: usize,
-        domain: usize,
-        equality: Option<usize>,
-    ) -> Result<(Vec<Column>, Vec<F>)> {
-        let round = point.len();
-        let jobs: Vec<(usize, usize)> = columns
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| {
-                let extra = round - c.meta.base_round as usize;
-                let compact = matches!(c.meta.kind, 1 | 2 | 4 | 31 | 32 | 34 | 35);
-                let periodic = matches!(c.meta.kind, 21..=23);
-                let deferred_row = (c.meta.kind == 19 && round < c.meta.period.ilog2() as usize)
-                    || (matches!(c.meta.kind, 37 | 38) && round < c.meta.reserved.ilog2() as usize);
-                let fixed = matches!(c.meta.kind, 3 | 8 | 9 | 15 | 24 | 27 | 33)
-                    || (periodic && c.meta.period == 1);
-                (!fixed && !deferred_row && extra != 0 && (!compact || extra >= 4)).then(|| {
-                    (
-                        i,
-                        if c.meta.kind == 29 {
-                            (c.meta.period as usize).div_ceil(1usize << extra)
-                        } else if periodic {
-                            (c.meta.period as usize >> extra).max(1)
-                        } else {
-                            domain
-                        },
-                    )
-                })
-            })
-            .collect();
-        let storage_len = jobs
-            .iter()
-            .try_fold(0usize, |sum, &(_, len)| sum.checked_add(len))
-            .and_then(|n| n.checked_mul(4))
-            .filter(|&n| n <= u32::MAX as usize)
-            .ok_or(Error::Shape("folded workspace overflow"))?;
-        let storage = if jobs.is_empty() {
-            None
-        } else {
-            Some(Rc::new(DeviceBuffer::<u32>::zeroed(
-                &self.device,
-                storage_len,
-            )?))
-        };
-        let mut folded = columns.to_vec();
-        let mut offset = 0;
-        for &(i, len) in &jobs {
-            let periodic = matches!(columns[i].meta.kind, 21..=23);
-            let prefix = columns[i].meta.kind == 29;
-            folded[i] = Column {
-                words: storage.as_ref().unwrap().clone(),
-                device: self.identity.clone(),
-                meta: Meta {
-                    kind: if prefix {
-                        29
-                    } else if periodic {
-                        21
-                    } else {
-                        0
-                    },
-                    len: domain as u32,
-                    base_round: round as u32,
-                    reserved: offset as u32,
-                    period: if periodic || prefix { len as u32 } else { 0 },
-                },
-            };
-            offset += len;
-        }
-        let before = self.metadata(columns)?;
-        let after = self.metadata(&folded)?;
-        let challenges = self.point(point)?;
-        let mask = jobs.iter().fold(0u32, |mask, &(i, _)| mask | (1 << i));
-        let dummy = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
-        let destination = storage.as_deref().unwrap_or(&dummy);
-        let len = domain / 2;
-        let blocks = len.div_ceil(THREADS);
-        let partials = DeviceBuffer::<F>::zeroed(&self.device, blocks * (degree + 1))?;
-        let mut output = DeviceBuffer::<F>::zeroed(&self.device, degree + 1)?;
-        let params = Params {
-            len: len as u32,
-            round: round as u32,
-            columns: columns.len() as u32,
-            terms: terms.len() as u32,
-            degree: degree as u32,
-            extra: [equality.map_or(0, |i| i as u32 + 1), mask, 0],
-        };
-        let reduction = [blocks as u32, (degree + 1) as u32];
-        let mut batch = Batch::new(&self.device)?;
-        // The same thread computes bound pairs, writes the next state and
-        // accumulates its round polynomial; no second pass reads folded data.
-        unsafe {
-            let mut args = self.input_bindings(columns);
-            args.extend([
-                Binding::buffer(&before),
-                Binding::buffer(terms),
-                Binding::buffer(&challenges),
-                Binding::buffer(&partials),
-                Binding::value(&params),
-                Binding::buffer(destination),
-                Binding::buffer(&after),
-            ]);
-            batch.dispatch_unchecked(
-                self.library.pipeline("round_sum")?,
-                &args,
-                Grid::linear(blocks * THREADS, THREADS),
-            )?;
-            batch.dispatch_unchecked(
-                self.library.pipeline("reduce")?,
-                &[
-                    Binding::buffer(&partials),
-                    Binding::buffer(&output),
-                    Binding::value(&reduction),
-                ],
-                Grid::linear((degree + 1) * THREADS, THREADS),
-            )?;
-        }
-        self.submit(batch, 2)?;
-        let q = output.read()?.to_vec();
-        self.inspected(q.len() * 16);
-        Ok((folded, q))
-    }
-    /// Reads only one final evaluation per column. This is not a PCS opening.
-    pub fn evaluations(&self, columns: &[Column], point: &[F]) -> Result<Vec<F>> {
-        if columns.is_empty() || columns.len() > COLUMNS {
-            return Err(Error::Shape("invalid column count"));
-        }
-        for c in columns {
-            let extra = point
-                .len()
-                .checked_sub(c.meta.base_round as usize)
-                .ok_or(Error::Shape("fold goes backwards"))?;
-            if (!(matches!(c.meta.kind, 3 | 8 | 9 | 15 | 19 | 24 | 27 | 33 | 37 | 38)
-                || (matches!(c.meta.kind, 21..=23) && c.meta.period == 1))
-                && extra > 4)
-                || c.len() != 1usize << extra
-            {
-                return Err(Error::Shape("columns not reduced to terminal size"));
-            }
-        }
-        let meta = self.metadata(columns)?;
-        let challenges = self.point(point)?;
-        let mut output = DeviceBuffer::<F>::zeroed(&self.device, columns.len())?;
-        let p = [columns.len() as u32, point.len() as u32];
-        let mut bindings = self.input_bindings(columns);
-        bindings.extend([
-            Binding::buffer(&meta),
-            Binding::buffer(&challenges),
-            Binding::buffer(&output),
-            Binding::value(&p),
-        ]);
-        self.dispatch("end_values", &bindings, columns.len(), THREADS)?;
-        let values = output.read()?.to_vec();
-        self.inspected(values.len() * 16);
-        Ok(values)
-    }
-
     /// Fixed-point model values stay signed 32-bit on the device until a
     /// random fold requires field elements. No host field-array conversion.
     pub fn integers(&self, values: &[i32]) -> Result<Column> {
@@ -676,32 +477,31 @@ impl Gpu {
         let output = DeviceBuffer::<u32>::zeroed(&self.device, len * 4)?;
         let params = [inner as u32, axis as u32, len as u32, low_len as u32];
         let reduction = [len as u32, blocks as u32];
-        let mut batch = Batch::new(&self.device)?;
-        unsafe {
-            // Each block owns one [outer,feature] partial sum. Factor reuse
-            // avoids both a full equality table and per-cell O(log axis) work.
-            batch.dispatch_unchecked(
-                self.library.pipeline("contract_axis")?,
-                &[
-                    Binding::buffer(source.words.as_ref()),
-                    Binding::buffer(&partials),
-                    Binding::buffer(&weights),
-                    Binding::value(&source.meta),
-                    Binding::value(&params),
-                ],
-                Grid::linear(blocks * len, THREADS),
-            )?;
-            batch.dispatch_unchecked(
-                self.library.pipeline("contract_reduce")?,
-                &[
-                    Binding::buffer(&partials),
-                    Binding::buffer(&output),
-                    Binding::value(&reduction),
-                ],
-                Grid::linear(len * THREADS, THREADS),
-            )?;
-        }
-        self.submit(batch, 2)?;
+        let mut batch = Commands::new(self)?;
+
+        // Each block owns one [outer,feature] partial sum. Factor reuse
+        // avoids both a full equality table and per-cell O(log axis) work.
+        batch.encode(
+            "contract_axis",
+            &[
+                Binding::buffer(source.words.as_ref()),
+                Binding::buffer(&partials),
+                Binding::buffer(&weights),
+                Binding::value(&source.meta),
+                Binding::value(&params),
+            ],
+            Grid::linear(blocks * len, THREADS),
+        )?;
+        batch.encode(
+            "contract_reduce",
+            &[
+                Binding::buffer(&partials),
+                Binding::buffer(&output),
+                Binding::value(&reduction),
+            ],
+            Grid::linear(len * THREADS, THREADS),
+        )?;
+        batch.run()?;
         self.column(output, 0, len, 0)
     }
 
@@ -878,10 +678,7 @@ impl Gpu {
             span,
             THREADS,
         )?;
-        self.inspected(4);
-        if failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("fold response exceeds coefficient cap"));
-        }
+        self.check_failure(&mut failure, "fold response exceeds coefficient cap")?;
         let values = self.column(output, 0, span, 0)?;
         let norm = self.response_norm(&values)?;
         if norm > p.norm_cap {
@@ -965,18 +762,8 @@ impl Gpu {
         }
         let offsets = DeviceBuffer::from_slice(&self.device, &offsets)?;
         let terms = DeviceBuffer::from_slice(&self.device, &terms)?;
-        let output = self.column(
-            DeviceBuffer::<u32>::zeroed(&self.device, span * 4)?,
-            0,
-            span,
-            0,
-        )?;
-        let quotient = self.column(
-            DeviceBuffer::<u32>::zeroed(&self.device, span * 4)?,
-            0,
-            span,
-            0,
-        )?;
+        let output = self.field_buffer(span)?;
+        let quotient = self.field_buffer(span)?;
         self.dispatch(
             "fold_images",
             &[
@@ -1752,7 +1539,10 @@ impl Gpu {
         let index = kernel.columns.len();
         kernel.columns.push(response.clone());
         kernel.terms.push(Term::new(norm_merge, &[index, index])?);
-        kernel.term_buffer = DeviceBuffer::from_slice(&self.device, &kernel.terms)?;
+        #[cfg(test)]
+        {
+            kernel.term_buffer = DeviceBuffer::from_slice(&self.device, &kernel.terms)?;
+        }
         Ok(kernel)
     }
     /// Public linear weights that bind a direct physical response evaluation
@@ -2006,13 +1796,10 @@ impl Gpu {
         degree: usize,
     ) -> Result<Column> {
         let mut work = self.plane_work(source, bits, depth, degree)?;
-        let mut batch = Batch::new(&self.device)?;
+        let mut batch = Commands::new(self)?;
         self.encode_planes(source, &work, &mut batch)?;
-        self.submit(batch, 1)?;
-        self.inspected(4);
-        if work.failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("ring digit decomposition exceeds depth"));
-        }
+        batch.run()?;
+        self.check_failure(&mut work.failure, "ring digit decomposition exceeds depth")?;
         Ok(work.output)
     }
     fn plane_work(
@@ -2052,21 +1839,20 @@ impl Gpu {
         &'a self,
         source: &'a Column,
         work: &'a PlaneWork,
-        batch: &mut Batch<'a>,
+        batch: &mut Commands<'a>,
     ) -> Result<()> {
         // Each thread owns a complete packed word in every output digit plane.
-        unsafe {
-            batch.dispatch_unchecked(
-                self.library.pipeline("digit_planes")?,
-                &[
-                    Binding::buffer(source.words.as_ref()),
-                    Binding::buffer(work.output.words.as_ref()),
-                    Binding::buffer(&work.failure),
-                    Binding::value(&work.params),
-                ],
-                Grid::linear(source.len() / 4, THREADS),
-            )?;
-        }
+        batch.encode(
+            "digit_planes",
+            &[
+                Binding::buffer(source.words.as_ref()),
+                Binding::buffer(work.output.words.as_ref()),
+                Binding::buffer(&work.failure),
+                Binding::value(&work.params),
+            ],
+            Grid::linear(source.len() / 4, THREADS),
+        )?;
+
         Ok(())
     }
 
@@ -2171,15 +1957,15 @@ impl Gpu {
         let a = self.commit_work(inner, source)?;
         let mut planes = self.plane_work(&a.output, bits, depth, outer.degree)?;
         let b = self.commit_work(outer, &planes.output)?;
-        let mut batch = Batch::new(&self.device)?;
+        let mut batch = Commands::new(self)?;
         self.encode_commit(inner, source, &a, &mut batch)?;
         self.encode_planes(&a.output, &planes, &mut batch)?;
         self.encode_commit(outer, &planes.output, &b, &mut batch)?;
-        self.submit(batch, 9)?;
-        self.inspected(4);
-        if planes.failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("ring digit decomposition exceeds depth"));
-        }
+        batch.run()?;
+        self.check_failure(
+            &mut planes.failure,
+            "ring digit decomposition exceeds depth",
+        )?;
         Ok(Commitment {
             images: a.output,
             digits: planes.output,
@@ -2255,10 +2041,7 @@ impl Gpu {
             rows.div_ceil(8) * out.div_ceil(8) * 32,
             32,
         )?;
-        self.inspected(4);
-        if failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("projection exceeds i32"));
-        }
+        self.check_failure(&mut failure, "projection exceeds i32")?;
         Ok(Projected {
             output: self.column(output, 5, len, 0)?,
             remainder: self.column(remainder, rem_kind, len, 0)?,
@@ -2384,10 +2167,7 @@ impl Gpu {
             n,
             THREADS,
         )?;
-        self.inspected(4);
-        if failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("activation exceeds i32"));
-        }
+        self.check_failure(&mut failure, "activation exceeds i32")?;
         Ok(Activated {
             input: input.clone(),
             rows: 1,
@@ -2433,10 +2213,7 @@ impl Gpu {
             n,
             THREADS,
         )?;
-        self.inspected(4);
-        if failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("integer combination exceeds i32"));
-        }
+        self.check_failure(&mut failure, "integer combination exceeds i32")?;
         Ok(Projected {
             output: self.column(output, 5, n, 0)?,
             remainder: self.column(remainder, 6, n, 0)?,
@@ -2519,7 +2296,7 @@ impl Gpu {
         let right =
             self.projection_sumcheck(input, b.weights, b.bias, b.trace, b.point, b.value)?;
         if left.token_point != right.token_point
-            || left.kernel.num_rounds_value() != right.kernel.num_rounds_value()
+            || left.kernel.num_rounds() != right.kernel.num_rounds()
         {
             return Err(Error::Shape(
                 "projection pair requires the same input row point",
@@ -2615,10 +2392,7 @@ impl Gpu {
             addresses.div_ceil(4),
             THREADS,
         )?;
-        self.inspected(4);
-        if failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("integer exceeds range witness"));
-        }
+        self.check_failure(&mut failure, "integer exceeds range witness")?;
         Ok(RangeWitness {
             onehot: self.column(output, 2, logical, 0)?,
             bits,
@@ -2802,16 +2576,10 @@ impl Gpu {
             .checked_mul(9)
             .ok_or(Error::Shape("normalization statistics overflow"))?;
         Self::size(stats_len)?;
-        let statistics = self.column(
-            DeviceBuffer::<u32>::zeroed(&self.device, stats_len * 4)?,
-            0,
-            stats_len,
-            0,
-        )?;
+        let statistics = self.field_buffer(stats_len)?;
         let output = self.column(DeviceBuffer::<u32>::zeroed(&self.device, n)?, 5, n, 0)?;
-        let quotient = self.column(DeviceBuffer::<u32>::zeroed(&self.device, n * 4)?, 0, n, 0)?;
-        let division_remainder =
-            self.column(DeviceBuffer::<u32>::zeroed(&self.device, n * 4)?, 0, n, 0)?;
+        let quotient = self.field_buffer(n)?;
+        let division_remainder = self.field_buffer(n)?;
         let scale_remainder =
             self.column(DeviceBuffer::<u32>::zeroed(&self.device, n)?, 6, n, 0)?;
         let mut failure = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
@@ -2825,40 +2593,36 @@ impl Gpu {
             0,
             0,
         ];
-        let mut batch = Batch::new(&self.device)?;
-        unsafe {
-            // One group per row reduces sums and exact squared magnitudes.
-            batch.dispatch_unchecked(
-                self.library.pipeline("norm_statistics")?,
-                &[
-                    Binding::buffer(input.words.as_ref()),
-                    Binding::buffer(statistics.words.as_ref()),
-                    Binding::value(&params),
-                ],
-                Grid::linear(rows * THREADS, THREADS),
-            )?;
-            batch.dispatch_unchecked(
-                self.library.pipeline("normalize_integer")?,
-                &[
-                    Binding::buffer(input.words.as_ref()),
-                    Binding::buffer(p.gain.words.as_ref()),
-                    Binding::buffer(p.bias.words.as_ref()),
-                    Binding::buffer(statistics.words.as_ref()),
-                    Binding::buffer(output.words.as_ref()),
-                    Binding::buffer(quotient.words.as_ref()),
-                    Binding::buffer(division_remainder.words.as_ref()),
-                    Binding::buffer(scale_remainder.words.as_ref()),
-                    Binding::buffer(&failure),
-                    Binding::value(&params),
-                ],
-                Grid::linear(n, THREADS),
-            )?;
-        }
-        self.submit(batch, 2)?;
-        self.inspected(4);
-        if failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("normalization exceeds i32"));
-        }
+        let mut batch = Commands::new(self)?;
+
+        // One group per row reduces sums and exact squared magnitudes.
+        batch.encode(
+            "norm_statistics",
+            &[
+                Binding::buffer(input.words.as_ref()),
+                Binding::buffer(statistics.words.as_ref()),
+                Binding::value(&params),
+            ],
+            Grid::linear(rows * THREADS, THREADS),
+        )?;
+        batch.encode(
+            "normalize_integer",
+            &[
+                Binding::buffer(input.words.as_ref()),
+                Binding::buffer(p.gain.words.as_ref()),
+                Binding::buffer(p.bias.words.as_ref()),
+                Binding::buffer(statistics.words.as_ref()),
+                Binding::buffer(output.words.as_ref()),
+                Binding::buffer(quotient.words.as_ref()),
+                Binding::buffer(division_remainder.words.as_ref()),
+                Binding::buffer(scale_remainder.words.as_ref()),
+                Binding::buffer(&failure),
+                Binding::value(&params),
+            ],
+            Grid::linear(n, THREADS),
+        )?;
+        batch.run()?;
+        self.check_failure(&mut failure, "normalization exceeds i32")?;
         Ok(Normalized {
             output,
             quotient,
@@ -3173,12 +2937,7 @@ impl Gpu {
         let n = scores.len();
         let probabilities = self.column(DeviceBuffer::<u32>::zeroed(&self.device, n)?, 5, n, 0)?;
         let addresses = self.column(DeviceBuffer::<u32>::zeroed(&self.device, n)?, 6, n, 0)?;
-        let statistics = self.column(
-            DeviceBuffer::<u32>::zeroed(&self.device, rows * 3 * 4)?,
-            0,
-            rows * 3,
-            0,
-        )?;
+        let statistics = self.field_buffer(rows * 3)?;
         let params = [
             rows as u32,
             keys as u32,
@@ -3346,35 +3105,34 @@ impl Gpu {
             0,
             0,
         ];
-        let mut batch = Batch::new(&self.device)?;
-        unsafe {
-            batch.dispatch_unchecked(
-                self.library.pipeline("softmax_lookup")?,
-                &[
-                    Binding::buffer(index.words.as_ref()),
-                    Binding::buffer(tables.probabilities.words.as_ref()),
-                    Binding::buffer(tables.sums.words.as_ref()),
-                    Binding::buffer(tables.previous.words.as_ref()),
-                    Binding::buffer(probability.words.as_ref()),
-                    Binding::buffer(current.words.as_ref()),
-                    Binding::buffer(previous.words.as_ref()),
-                    Binding::value(&lookup),
-                ],
-                Grid::linear(n, THREADS),
-            )?;
-            batch.dispatch_unchecked(
-                self.library.pipeline("softmax_excess")?,
-                &[
-                    Binding::buffer(trace.scores.words.as_ref()),
-                    Binding::buffer(trace.addresses.words.as_ref()),
-                    Binding::buffer(trace.statistics.words.as_ref()),
-                    Binding::buffer(excess.words.as_ref()),
-                    Binding::value(&params),
-                ],
-                Grid::linear(n, THREADS),
-            )?;
-        }
-        self.submit(batch, 2)?;
+        let mut batch = Commands::new(self)?;
+
+        batch.encode(
+            "softmax_lookup",
+            &[
+                Binding::buffer(index.words.as_ref()),
+                Binding::buffer(tables.probabilities.words.as_ref()),
+                Binding::buffer(tables.sums.words.as_ref()),
+                Binding::buffer(tables.previous.words.as_ref()),
+                Binding::buffer(probability.words.as_ref()),
+                Binding::buffer(current.words.as_ref()),
+                Binding::buffer(previous.words.as_ref()),
+                Binding::value(&lookup),
+            ],
+            Grid::linear(n, THREADS),
+        )?;
+        batch.encode(
+            "softmax_excess",
+            &[
+                Binding::buffer(trace.scores.words.as_ref()),
+                Binding::buffer(trace.addresses.words.as_ref()),
+                Binding::buffer(trace.statistics.words.as_ref()),
+                Binding::buffer(excess.words.as_ref()),
+                Binding::value(&params),
+            ],
+            Grid::linear(n, THREADS),
+        )?;
+        batch.run()?;
         Ok(SoftmaxWitness {
             index,
             probability,
@@ -3532,10 +3290,7 @@ impl Gpu {
             n,
             THREADS,
         )?;
-        self.inspected(4);
-        if failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("rotary output exceeds i32"));
-        }
+        self.check_failure(&mut failure, "rotary output exceeds i32")?;
         Ok(Rotated {
             input: input.clone(),
             cos: cos.clone(),
@@ -3795,87 +3550,6 @@ impl Gpu {
             flipped_bit: width.ilog2() as usize - 1,
         })
     }
-    /// Balanced base-2^bits digits, value-major. Fails if the requested depth loses a carry.
-    pub fn decompose(&self, values: &Column, bits: u32, depth: usize) -> Result<Column> {
-        self.same(values)?;
-        if values.meta.kind != 0
-            || values.meta.base_round != 0
-            || !(2..=8).contains(&bits)
-            || depth == 0
-            || depth > 129
-        {
-            return Err(Error::Shape("invalid balanced decomposition"));
-        }
-        let len = values
-            .len()
-            .checked_mul(depth)
-            .ok_or(Error::Shape("digit size overflow"))?;
-        Self::size(len)?;
-        let output = DeviceBuffer::<u32>::zeroed(&self.device, len.div_ceil(4))?;
-        let mut failure = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
-        let p = [values.len() as u32, bits, depth as u32, len as u32];
-        self.dispatch(
-            "decompose",
-            &[
-                Binding::buffer(values.words.as_ref()),
-                Binding::buffer(&output),
-                Binding::buffer(&failure),
-                Binding::value(&p),
-            ],
-            len.div_ceil(4),
-            THREADS,
-        )?;
-        self.inspected(4);
-        if failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("balanced decomposition exceeds depth"));
-        }
-        self.column(output, 1, len, 0)
-    }
-    pub fn recompose(&self, digits: &Column, bits: u32, depth: usize) -> Result<Column> {
-        self.same(digits)?;
-        if digits.meta.kind != 1
-            || !(2..=8).contains(&bits)
-            || depth == 0
-            || !digits.len().is_multiple_of(depth)
-        {
-            return Err(Error::Shape("invalid digit recomposition"));
-        }
-        let n = digits.len() / depth;
-        let output = DeviceBuffer::<u32>::zeroed(&self.device, n * 4)?;
-        let p = [n as u32, bits, depth as u32, 0];
-        self.dispatch(
-            "recompose",
-            &[
-                Binding::buffer(digits.words.as_ref()),
-                Binding::buffer(&output),
-                Binding::value(&p),
-            ],
-            n,
-            THREADS,
-        )?;
-        self.column(output, 0, n, 0)
-    }
-    /// Exact squared norm of i8 digits; the admitted length makes the integer sum <= 2^44.
-    pub fn digit_norm(&self, digits: &Column) -> Result<F> {
-        self.same(digits)?;
-        if digits.meta.kind != 1 {
-            return Err(Error::Shape("norm requires packed signed digits"));
-        }
-        let blocks = digits.len().div_ceil(THREADS);
-        let partials = DeviceBuffer::<F>::zeroed(&self.device, blocks)?;
-        let n = digits.len() as u32;
-        self.dispatch(
-            "digit_norm",
-            &[
-                Binding::buffer(digits.words.as_ref()),
-                Binding::buffer(&partials),
-                Binding::value(&n),
-            ],
-            blocks * THREADS,
-            THREADS,
-        )?;
-        Ok(self.reduce(&partials, blocks, 1)?[0])
-    }
     /// Explicitly export public values, such as the short inner commitment.
     /// Proving paths export only their required scalars, not witness arrays.
     pub fn public_values(&self, values: &Column) -> Result<Vec<F>> {
@@ -3914,36 +3588,31 @@ impl Gpu {
         let mut failure = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
         let count = values.len() as u32;
         let rows = blocks as u32;
-        let mut batch = Batch::new(&self.device)?;
+        let mut batch = Commands::new(self)?;
         // A thread owns each partial. Both reduction levels detect 128-bit
         // overflow; a coefficient wider than u64 cannot have a u128 square.
-        unsafe {
-            batch.dispatch_unchecked(
-                self.library.pipeline("response_norm")?,
-                &[
-                    Binding::buffer(values.words.as_ref()),
-                    Binding::buffer(&partials),
-                    Binding::buffer(&failure),
-                    Binding::value(&count),
-                ],
-                Grid::linear(blocks * THREADS, THREADS),
-            )?;
-            batch.dispatch_unchecked(
-                self.library.pipeline("response_norm_reduce")?,
-                &[
-                    Binding::buffer(&partials),
-                    Binding::buffer(&output),
-                    Binding::buffer(&failure),
-                    Binding::value(&rows),
-                ],
-                Grid::linear(THREADS, THREADS),
-            )?;
-        }
-        self.submit(batch, 2)?;
-        self.inspected(4);
-        if failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("integer response norm exceeds u128"));
-        }
+        batch.encode(
+            "response_norm",
+            &[
+                Binding::buffer(values.words.as_ref()),
+                Binding::buffer(&partials),
+                Binding::buffer(&failure),
+                Binding::value(&count),
+            ],
+            Grid::linear(blocks * THREADS, THREADS),
+        )?;
+        batch.encode(
+            "response_norm_reduce",
+            &[
+                Binding::buffer(&partials),
+                Binding::buffer(&output),
+                Binding::buffer(&failure),
+                Binding::value(&rows),
+            ],
+            Grid::linear(THREADS, THREADS),
+        )?;
+        batch.run()?;
+        self.check_failure(&mut failure, "integer response norm exceeds u128")?;
         let [lo, hi] = output.read()?[0];
         self.inspected(16);
         Ok(u128::from(lo) | u128::from(hi) << 64)
@@ -4036,85 +3705,95 @@ impl Gpu {
         if parts.is_empty() {
             return self.column(output, 1, len, 0);
         }
-        let mut batch = Batch::new(&self.device)?;
+        let mut batch = Commands::new(self)?;
         for (part, p) in parts.iter().zip(&parameters) {
             let words = ((part.destination % 4) + (part.range.end - part.range.start)).div_ceil(4);
             // Each dispatch writes distinct packed words. Dispatch order preserves
             // bytes shared by adjacent unaligned intervals in different parts.
-            unsafe {
-                batch.dispatch_unchecked(
-                    self.library.pipeline("copy_digits")?,
-                    &[
-                        Binding::buffer(part.source.words.as_ref()),
-                        Binding::buffer(&output),
-                        Binding::value(p),
-                    ],
-                    Grid::linear(words, THREADS),
-                )?;
-            }
+            batch.encode(
+                "copy_digits",
+                &[
+                    Binding::buffer(part.source.words.as_ref()),
+                    Binding::buffer(&output),
+                    Binding::value(p),
+                ],
+                Grid::linear(words, THREADS),
+            )?;
         }
-        self.submit(batch, parts.len())?;
+        batch.run()?;
         self.column(output, 1, len, 0)
     }
 }
 
+fn relation_shape(gpu: &Gpu, columns: &[Column], terms: &[Term]) -> Result<(usize, usize)> {
+    let len = columns
+        .first()
+        .ok_or(Error::Shape("missing columns"))?
+        .len();
+    if columns.len() > COLUMNS
+        || !len.is_power_of_two()
+        || len < 2
+        || terms.is_empty()
+        || terms.len() > 64
+    {
+        return Err(Error::Shape("invalid Sumcheck shape"));
+    }
+    for c in columns {
+        gpu.same(c)?;
+        if c.len() != len || c.meta.base_round != 0 {
+            return Err(Error::Shape("Sumcheck input shape mismatch"));
+        }
+    }
+    if terms.iter().any(|t| {
+        t.degree > 5
+            || t.factors[..t.degree as usize]
+                .iter()
+                .any(|&i| i as usize >= columns.len())
+    }) {
+        return Err(Error::Shape("invalid product factor"));
+    }
+    Ok((
+        len,
+        terms
+            .iter()
+            .map(|t| t.degree as usize)
+            .max()
+            .unwrap()
+            .max(1),
+    ))
+}
 /// GPU Sumcheck for a public sum of products. Source order binds low index bits first.
 /// Its terminal values must be checked against a PCS or a public polynomial.
 pub struct Sumcheck<'a> {
     gpu: &'a Gpu,
     columns: Vec<Column>,
     terms: Vec<Term>,
+    #[cfg(test)]
     term_buffer: DeviceBuffer<Term>,
     original_len: usize,
     degree: usize,
+    #[cfg(test)]
     point: Vec<F>,
+    #[cfg(test)]
     pending: bool,
-    gram: Option<(Vec<F>, usize)>,
 }
 impl<'a> Sumcheck<'a> {
     pub fn new(gpu: &'a Gpu, columns: Vec<Column>, terms: Vec<Term>) -> Result<Self> {
-        let len = columns
-            .first()
-            .ok_or(Error::Shape("missing columns"))?
-            .len();
-        if columns.len() > COLUMNS
-            || !len.is_power_of_two()
-            || len < 2
-            || terms.is_empty()
-            || terms.len() > 64
-        {
-            return Err(Error::Shape("invalid Sumcheck shape"));
-        }
-        for c in &columns {
-            gpu.same(c)?;
-            if c.len() != len || c.meta.base_round != 0 {
-                return Err(Error::Shape("Sumcheck input shape mismatch"));
-            }
-        }
-        if terms.iter().any(|t| {
-            t.factors[..t.degree as usize]
-                .iter()
-                .any(|&i| i as usize >= columns.len())
-        }) {
-            return Err(Error::Shape("invalid product factor"));
-        }
-        let degree = terms
-            .iter()
-            .map(|t| t.degree as usize)
-            .max()
-            .unwrap()
-            .max(1);
+        let (len, degree) = relation_shape(gpu, &columns, &terms)?;
+        #[cfg(test)]
         let term_buffer = DeviceBuffer::from_slice(&gpu.device, &terms)?;
         Ok(Self {
             gpu,
             columns,
             terms,
+            #[cfg(test)]
             term_buffer,
             original_len: len,
             degree,
+            #[cfg(test)]
             point: vec![],
+            #[cfg(test)]
             pending: false,
-            gram: None,
         })
     }
 
@@ -4124,160 +3803,20 @@ impl<'a> Sumcheck<'a> {
         claim: &Column,
         site: akita_params::GrindingSite,
     ) -> Result<DeviceReduction> {
-        if !self.point.is_empty() || self.pending || self.gram.is_some() {
+        #[cfg(test)]
+        if !self.point.is_empty() || self.pending {
             return Err(Error::Shape("record requires a fresh model relation"));
         }
         program.sumcheck(self.columns, self.terms, claim, site)
+    }
+    pub fn num_rounds(&self) -> usize {
+        self.original_len.ilog2() as usize
     }
     pub fn degree(&self) -> usize {
         self.degree
     }
     pub fn columns(&self) -> &[Column] {
         &self.columns
-    }
-    pub fn point(&self) -> &[F] {
-        &self.point
-    }
-    /// Build the exact cross-inner-product matrix for up to three low variables.
-    /// This changes arithmetic only, not the verifier or challenge order.
-    pub fn prepare_gram(&mut self, variables: usize) -> Result<()> {
-        if self.pending
-            || self.gram.is_some()
-            || !(1..=3).contains(&variables)
-            || self.terms.iter().any(|t| t.degree != 2)
-            || variables > self.num_rounds() - self.point.len()
-        {
-            return Err(Error::Shape(
-                "Gram folding requires a fresh quadratic block",
-            ));
-        }
-        if !self.point.is_empty() {
-            for c in &mut self.columns {
-                if c.meta.kind != 3 && c.meta.base_round as usize != self.point.len() {
-                    *c = self.gpu.fold_column(c, &self.point)?;
-                }
-            }
-        }
-        let width = 1usize << variables;
-        let high_len = self.original_len >> (self.point.len() + variables);
-        let blocks = high_len.div_ceil(THREADS);
-        let partials = DeviceBuffer::<F>::zeroed(&self.gpu.device, blocks * width * width)?;
-        let meta = self.gpu.metadata(&self.columns)?;
-        let point = self.gpu.point(&self.point)?;
-        let p = Params {
-            len: high_len as u32,
-            round: self.point.len() as u32,
-            columns: self.columns.len() as u32,
-            terms: self.terms.len() as u32,
-            degree: variables as u32,
-            extra: [blocks as u32, 0, 0],
-        };
-        let mut bindings = self.gpu.input_bindings(&self.columns);
-        bindings.extend([
-            Binding::buffer(&meta),
-            Binding::buffer(&self.term_buffer),
-            Binding::buffer(&point),
-            Binding::buffer(&partials),
-            Binding::value(&p),
-        ]);
-        self.gpu
-            .dispatch("gram", &bindings, blocks * width * width * THREADS, THREADS)?;
-        self.gram = Some((self.gpu.reduce(&partials, blocks, width * width)?, width));
-        Ok(())
-    }
-    pub fn bind_challenge(&mut self, challenge: F) -> Result<()> {
-        if !self.pending {
-            return Err(Error::Shape("no pending Sumcheck round"));
-        }
-        self.point.push(challenge);
-        if let Some((matrix, width)) = self.gram.take() {
-            let next = width / 2;
-            if next > 1 {
-                let a = F::one() - challenge;
-                let mut folded = vec![F::zero(); next * next];
-                for i in 0..next {
-                    for j in 0..next {
-                        folded[i * next + j] = a * a * matrix[2 * i * width + 2 * j]
-                            + a * challenge
-                                * (matrix[2 * i * width + 2 * j + 1]
-                                    + matrix[(2 * i + 1) * width + 2 * j])
-                            + challenge * challenge * matrix[(2 * i + 1) * width + 2 * j + 1];
-                    }
-                }
-                self.gram = Some((folded, next));
-            }
-        }
-        self.pending = false;
-        Ok(())
-    }
-    fn num_rounds_value(&self) -> usize {
-        self.original_len.ilog2() as usize
-    }
-    pub fn terminal_values(&self) -> Result<Vec<F>> {
-        if self.pending || self.point.len() != self.num_rounds_value() {
-            return Err(Error::Shape("Sumcheck not finished"));
-        }
-        self.gpu.evaluations(&self.columns, &self.point)
-    }
-    pub fn terminal_expression(&self) -> Result<F> {
-        let values = self.terminal_values()?;
-        self.terms
-            .iter()
-            .try_fold(F::zero(), |sum, t| Ok(sum + t.evaluate(&values)?))
-    }
-}
-impl ProveRounds<F, Error> for Sumcheck<'_> {
-    fn num_rounds(&self) -> usize {
-        self.num_rounds_value()
-    }
-    fn prove_round(
-        &mut self,
-        bind: Option<F>,
-        round: usize,
-        previous_claim: F,
-    ) -> Result<UnivariatePoly<F>> {
-        if let Some(r) = bind {
-            self.bind_challenge(r)?;
-        }
-        if self.pending || round != self.point.len() || round >= self.num_rounds_value() {
-            return Err(Error::Shape("out-of-order Sumcheck round"));
-        }
-        let coefficients = if let Some((g, n)) = &self.gram {
-            let mut q = vec![F::zero(); 3];
-            for i in 0..n / 2 {
-                let a = g[(2 * i) * n + 2 * i];
-                let b = g[(2 * i) * n + 2 * i + 1] + g[(2 * i + 1) * n + 2 * i];
-                let c = g[(2 * i + 1) * n + 2 * i + 1];
-                q[0] += a;
-                q[1] += b - a - a;
-                q[2] += a - b + c;
-            }
-            q
-        } else {
-            let (columns, q) = self.gpu.fused_round(
-                &self.columns,
-                &self.term_buffer,
-                &self.point,
-                self.degree,
-                self.original_len >> round,
-                None,
-            )?;
-            self.columns = columns;
-            q
-        };
-        let sum = coefficients.iter().copied().sum::<F>() + coefficients[0];
-        if sum != previous_claim {
-            return Err(Error::Arithmetic("Sumcheck input claim does not hold"));
-        }
-        self.pending = true;
-        Ok(UnivariatePoly::new(coefficients))
-    }
-    fn finish_rounds(&mut self, bind: F) -> Result<()> {
-        self.bind_challenge(bind)?;
-        if self.point.len() != self.num_rounds_value() {
-            return Err(Error::Shape("Sumcheck finished early"));
-        }
-        Ok(())
     }
 }
 
@@ -4286,15 +3825,17 @@ impl ProveRounds<F, Error> for Sumcheck<'_> {
 /// already-bound and current equality factors are omitted, never divided out.
 pub struct EqSumcheck<'a> {
     kernel: Sumcheck<'a>,
+    #[cfg(test)]
     tau: Vec<F>,
     equality: usize,
 }
 impl<'a> EqSumcheck<'a> {
     pub fn new(mut kernel: Sumcheck<'a>, tau: &[F]) -> Result<Self> {
-        if !kernel.point.is_empty()
-            || kernel.pending
-            || kernel.gram.is_some()
-            || tau.len() != kernel.num_rounds_value()
+        #[cfg(test)]
+        if !kernel.point.is_empty() || kernel.pending {
+            return Err(Error::Shape("normalized relation already started"));
+        }
+        if tau.len() != kernel.original_len.ilog2() as usize
             || kernel.columns.len() == COLUMNS
             || kernel.degree == 5
         {
@@ -4306,9 +3847,13 @@ impl<'a> EqSumcheck<'a> {
             term.factors[term.degree as usize] = equality as u32;
             term.degree += 1;
         }
-        kernel.term_buffer = DeviceBuffer::from_slice(&kernel.gpu.device, &kernel.terms)?;
+        #[cfg(test)]
+        {
+            kernel.term_buffer = DeviceBuffer::from_slice(&kernel.gpu.device, &kernel.terms)?;
+        }
         Ok(Self {
             kernel,
+            #[cfg(test)]
             tau: tau.to_vec(),
             equality,
         })
@@ -4320,7 +3865,8 @@ impl<'a> EqSumcheck<'a> {
         claim: &Column,
         site: akita_params::GrindingSite,
     ) -> Result<DeviceReduction> {
-        if !self.kernel.point.is_empty() || self.kernel.pending || self.kernel.gram.is_some() {
+        #[cfg(test)]
+        if !self.kernel.point.is_empty() || self.kernel.pending {
             return Err(Error::Shape("record requires a fresh normalized relation"));
         }
         program.record(
@@ -4332,65 +3878,10 @@ impl<'a> EqSumcheck<'a> {
         )
     }
     pub fn num_rounds(&self) -> usize {
-        self.tau.len()
+        self.kernel.original_len.ilog2() as usize
     }
     pub fn degree(&self) -> usize {
         self.kernel.degree
-    }
-    pub fn current_tau(&self) -> F {
-        self.tau
-            .get(self.kernel.point.len())
-            .copied()
-            .unwrap_or(F::zero())
-    }
-    pub fn round_polynomial(
-        &mut self,
-        round: usize,
-        claim: F,
-    ) -> Result<jolt_poly::OmittedConstantPoly<F>> {
-        let k = &mut self.kernel;
-        if k.pending || round != k.point.len() || round >= self.tau.len() {
-            return Err(Error::Shape("out-of-order normalized round"));
-        }
-        let (columns, q) = k.gpu.fused_round(
-            &k.columns,
-            &k.term_buffer,
-            &k.point,
-            k.degree,
-            k.original_len >> round,
-            Some(self.equality),
-        )?;
-        if q[0] + self.tau[round] * q[1..].iter().copied().sum::<F>() != claim {
-            return Err(Error::Arithmetic("normalized input claim does not hold"));
-        }
-        k.columns = columns;
-        k.pending = true;
-        Ok(jolt_poly::OmittedConstantPoly::from_q_coefficients(q))
-    }
-    pub fn bind_challenge(&mut self, round: usize, challenge: F) -> Result<()> {
-        if round != self.kernel.point.len() {
-            return Err(Error::Shape("out-of-order normalized challenge"));
-        }
-        self.kernel.bind_challenge(challenge)
-    }
-    pub fn finish(&self) -> Result<()> {
-        if self.kernel.pending || self.kernel.point.len() != self.tau.len() {
-            return Err(Error::Shape("normalized Sumcheck not finished"));
-        }
-        Ok(())
-    }
-    pub fn terminal_values(&self) -> Result<Vec<F>> {
-        let mut values = self.kernel.terminal_values()?;
-        values.truncate(self.equality);
-        Ok(values)
-    }
-    pub fn terminal_expression(&self) -> Result<F> {
-        let mut values = self.kernel.terminal_values()?;
-        values[self.equality] = F::one();
-        self.kernel
-            .terms
-            .iter()
-            .try_fold(F::zero(), |sum, t| Ok(sum + t.evaluate(&values)?))
     }
 }
 
@@ -4542,9 +4033,9 @@ impl Gpu {
     /// A CRT result is centered before reduction, including negative convolutions.
     pub fn inner_commit(&self, key: &RingKey, digits: &Column) -> Result<Column> {
         let work = self.commit_work(key, digits)?;
-        let mut batch = Batch::new(&self.device)?;
+        let mut batch = Commands::new(self)?;
         self.encode_commit(key, digits, &work, &mut batch)?;
-        self.submit(batch, 4)?;
+        batch.run()?;
         Ok(work.output)
     }
     /// Full-field ring multiplication, not an Ajtai commitment to field data.
@@ -4569,71 +4060,59 @@ impl Gpu {
         view.meta.period = key.columns as u32;
         let work = self.commit_work(key, &view)?;
         let len = work.result_len / 17;
-        let output = self.column(
-            DeviceBuffer::<u32>::zeroed(&self.device, len * 4)?,
-            0,
-            len,
-            0,
-        )?;
+        let output = self.field_buffer(len)?;
         let params = [len as u32, (key.rows * key.degree) as u32];
-        let mut batch = Batch::new(&self.device)?;
+        let mut batch = Commands::new(self)?;
         self.encode_planes(source, &planes, &mut batch)?;
         self.encode_commit(key, &view, &work, &mut batch)?;
-        unsafe {
-            // One output coefficient per thread. All digit products precede
-            // this dispatch in the same ordered command buffer.
-            batch.dispatch_unchecked(
-                self.library.pipeline("join_ring_planes")?,
-                &[
-                    Binding::buffer(work.output.words.as_ref()),
-                    Binding::buffer(output.words.as_ref()),
-                    Binding::value(&params),
-                ],
-                Grid::linear(len, THREADS),
-            )?;
-        }
-        self.submit(batch, 6)?;
-        self.inspected(4);
-        if planes.failure.read()?[0] != 0 {
-            return Err(Error::Arithmetic("full-field byte decomposition overflow"));
-        }
+
+        // One output coefficient per thread. All digit products precede
+        // this dispatch in the same ordered command buffer.
+        batch.encode(
+            "join_ring_planes",
+            &[
+                Binding::buffer(work.output.words.as_ref()),
+                Binding::buffer(output.words.as_ref()),
+                Binding::value(&params),
+            ],
+            Grid::linear(len, THREADS),
+        )?;
+        batch.run()?;
+        self.check_failure(
+            &mut planes.failure,
+            "full-field byte decomposition overflow",
+        )?;
         Ok(output)
     }
     pub fn relation_product(&self, key: &RelationKey, source: &Column) -> Result<RelationProduct> {
         let negative = self.commit_work(&key.commitment, source)?;
         let cyclic = self.commit_work(&key.cyclic, source)?;
-        let quotient = self.column(
-            DeviceBuffer::<u32>::zeroed(&self.device, negative.result_len * 4)?,
-            0,
-            negative.result_len,
-            0,
-        )?;
+        let quotient = self.field_buffer(negative.result_len)?;
         let half = F::from_u64(2)
             .inverse()
             .ok_or(Error::Arithmetic("field has no half"))?;
         let scales = Scales { a: half, b: -half };
         let params = [negative.result_len as u32, 0];
-        let mut batch = Batch::new(&self.device)?;
+        let mut batch = Commands::new(self)?;
         self.encode_commit(&key.commitment, source, &negative, &mut batch)?;
         self.encode_commit(&key.cyclic, source, &cyclic, &mut batch)?;
-        unsafe {
-            // Pointwise writes are disjoint. Both earlier reductions are
-            // complete in this ordered command buffer before their use.
-            batch.dispatch_unchecked(
-                self.library.pipeline("linear_map")?,
-                &[
-                    Binding::buffer(cyclic.output.words.as_ref()),
-                    Binding::buffer(negative.output.words.as_ref()),
-                    Binding::buffer(quotient.words.as_ref()),
-                    Binding::value(&cyclic.output.meta),
-                    Binding::value(&negative.output.meta),
-                    Binding::value(&scales),
-                    Binding::value(&params),
-                ],
-                Grid::linear(negative.result_len, THREADS),
-            )?;
-        }
-        self.submit(batch, 9)?;
+
+        // Pointwise writes are disjoint. Both earlier reductions are
+        // complete in this ordered command buffer before their use.
+        batch.encode(
+            "linear_map",
+            &[
+                Binding::buffer(cyclic.output.words.as_ref()),
+                Binding::buffer(negative.output.words.as_ref()),
+                Binding::buffer(quotient.words.as_ref()),
+                Binding::value(&cyclic.output.meta),
+                Binding::value(&negative.output.meta),
+                Binding::value(&scales),
+                Binding::value(&params),
+            ],
+            Grid::linear(negative.result_len, THREADS),
+        )?;
+        batch.run()?;
         Ok(RelationProduct {
             reduced: negative.output,
             quotient,
@@ -4673,12 +4152,7 @@ impl Gpu {
         if source.len() == width {
             return Ok(source.clone());
         }
-        let output = self.column(
-            DeviceBuffer::<u32>::zeroed(&self.device, width * 4)?,
-            0,
-            width,
-            0,
-        )?;
+        let output = self.field_buffer(width)?;
         self.dispatch(
             "sum_blocks",
             &[
@@ -5133,12 +4607,7 @@ impl Gpu {
         }
         let degree = fold.d_a();
         let segments = DeviceBuffer::from_slice(&self.device, &segments)?;
-        let output = self.column(
-            DeviceBuffer::<u32>::zeroed(&self.device, physical_len * 4)?,
-            0,
-            physical_len,
-            0,
-        )?;
+        let output = self.field_buffer(physical_len)?;
         let params = [
             physical_len as u32,
             layout.units().len() as u32,
@@ -5209,23 +4678,23 @@ impl Gpu {
             size as u32,
         ];
         let work = self.commit_work(key, &input)?;
-        let mut batch = Batch::new(&self.device)?;
-        unsafe {
-            // Each output word belongs to one padded polynomial block. Native
-            // role-ring widths make block and slice boundaries word aligned.
-            batch.dispatch_unchecked(
-                self.library.pipeline("slice_outer_digits")?,
-                &[
-                    Binding::buffer(digits.words.as_ref()),
-                    Binding::buffer(input.words.as_ref()),
-                    Binding::buffer(&ranges),
-                    Binding::value(&params),
-                ],
-                Grid::linear(size / 4, THREADS),
-            )?;
-        }
+        let mut batch = Commands::new(self)?;
+
+        // Each output word belongs to one padded polynomial block. Native
+        // role-ring widths make block and slice boundaries word aligned.
+        batch.encode(
+            "slice_outer_digits",
+            &[
+                Binding::buffer(digits.words.as_ref()),
+                Binding::buffer(input.words.as_ref()),
+                Binding::buffer(&ranges),
+                Binding::value(&params),
+            ],
+            Grid::linear(size / 4, THREADS),
+        )?;
+
         self.encode_commit(key, &input, &work, &mut batch)?;
-        self.submit(batch, 5)?;
+        batch.run()?;
         Ok(OuterCommitment {
             input,
             root: work.output,
@@ -5269,21 +4738,20 @@ impl Gpu {
         source: &'a Column,
         output: &'a Column,
         params: &'a [u32; 4],
-        batch: &mut Batch<'a>,
+        batch: &mut Commands<'a>,
     ) -> Result<()> {
-        unsafe {
-            // Each thread owns one packed 32-bit word; padding bits are zero.
-            batch.dispatch_unchecked(
-                self.library.pipeline("negative_binary")?,
-                &[
-                    Binding::buffer(source.words.as_ref()),
-                    Binding::buffer(output.words.as_ref()),
-                    Binding::value(&source.meta),
-                    Binding::value(params),
-                ],
-                Grid::linear(output.len().div_ceil(32), THREADS),
-            )?;
-        }
+        // Each thread owns one packed 32-bit word; padding bits are zero.
+        batch.encode(
+            "negative_binary",
+            &[
+                Binding::buffer(source.words.as_ref()),
+                Binding::buffer(output.words.as_ref()),
+                Binding::value(&source.meta),
+                Binding::value(params),
+            ],
+            Grid::linear(output.len().div_ceil(32), THREADS),
+        )?;
+
         Ok(())
     }
     pub fn negative_binary(
@@ -5292,9 +4760,9 @@ impl Gpu {
         map: akita_params::CompressionMapPlan,
     ) -> Result<Column> {
         let (output, params) = self.binary_work(source, map)?;
-        let mut batch = Batch::new(&self.device)?;
+        let mut batch = Commands::new(self)?;
         self.encode_binary(source, &output, &params, &mut batch)?;
-        self.submit(batch, 1)?;
+        batch.run()?;
         Ok(output)
     }
     /// Native negative-binary compression, retaining one bit per logical
@@ -5315,10 +4783,10 @@ impl Gpu {
         }
         let (digits, params) = self.binary_work(source, map)?;
         let work = self.commit_work(key, &digits)?;
-        let mut batch = Batch::new(&self.device)?;
+        let mut batch = Commands::new(self)?;
         self.encode_binary(source, &digits, &params, &mut batch)?;
         self.encode_commit(key, &digits, &work, &mut batch)?;
-        self.submit(batch, 5)?;
+        batch.run()?;
         Ok(CompressedMap {
             digits,
             image: work.output,
@@ -5472,64 +4940,63 @@ impl Gpu {
         key: &'a RingKey,
         digits: &'a Column,
         work: &'a CommitWork,
-        batch: &mut Batch<'a>,
+        batch: &mut Commands<'a>,
     ) -> Result<()> {
         let n = key.degree;
         let batches = work.batches;
         let result_len = work.result_len;
         // All transforms use one threadgroup per polynomial and private shared
         // memory. The four dispatches share only producer/consumer buffers.
-        unsafe {
-            batch.dispatch_unchecked(
-                self.library.pipeline("commit_ntt")?,
-                &[
-                    Binding::buffer(digits.words.as_ref()),
-                    Binding::buffer(&key.transformed),
-                    Binding::buffer(&work.w),
-                    Binding::buffer(&key.parameters),
-                    Binding::buffer(&key.twiddles),
-                    Binding::value(&digits.meta),
-                    Binding::value(&work.forward),
-                ],
-                Grid::linear(
-                    6 * batches * work.forward[5] as usize * work.forward[6] as usize * n / 2,
-                    n / 2,
-                ),
-            )?;
-            batch.dispatch_unchecked(
-                self.library.pipeline("commit_reduce")?,
-                &[
-                    Binding::buffer(&work.w),
-                    Binding::buffer(&work.pointwise),
-                    Binding::buffer(&key.parameters),
-                    Binding::value(&work.forward),
-                ],
-                Grid::linear(6 * result_len, THREADS),
-            )?;
-            batch.dispatch_unchecked(
-                self.library.pipeline("ntt")?,
-                &[
-                    Binding::buffer(&work.pointwise),
-                    Binding::buffer(&work.pointwise),
-                    Binding::buffer(&key.parameters),
-                    Binding::buffer(&key.twiddles),
-                    Binding::value(&work.inverse),
-                ],
-                Grid::linear(6 * result_len / 2, n / 2),
-            )?;
-            batch.dispatch_unchecked(
-                self.library.pipeline("crt")?,
-                &[
-                    Binding::buffer(&work.pointwise),
-                    Binding::buffer(work.output.words.as_ref()),
-                    Binding::buffer(&key.parameters),
-                    Binding::buffer(&key.inverses),
-                    Binding::buffer(&key.products),
-                    Binding::value(&work.count),
-                ],
-                Grid::linear(result_len, THREADS),
-            )?;
-        }
+        batch.encode(
+            "commit_ntt",
+            &[
+                Binding::buffer(digits.words.as_ref()),
+                Binding::buffer(&key.transformed),
+                Binding::buffer(&work.w),
+                Binding::buffer(&key.parameters),
+                Binding::buffer(&key.twiddles),
+                Binding::value(&digits.meta),
+                Binding::value(&work.forward),
+            ],
+            Grid::linear(
+                6 * batches * work.forward[5] as usize * work.forward[6] as usize * n / 2,
+                n / 2,
+            ),
+        )?;
+        batch.encode(
+            "commit_reduce",
+            &[
+                Binding::buffer(&work.w),
+                Binding::buffer(&work.pointwise),
+                Binding::buffer(&key.parameters),
+                Binding::value(&work.forward),
+            ],
+            Grid::linear(6 * result_len, THREADS),
+        )?;
+        batch.encode(
+            "ntt",
+            &[
+                Binding::buffer(&work.pointwise),
+                Binding::buffer(&work.pointwise),
+                Binding::buffer(&key.parameters),
+                Binding::buffer(&key.twiddles),
+                Binding::value(&work.inverse),
+            ],
+            Grid::linear(6 * result_len / 2, n / 2),
+        )?;
+        batch.encode(
+            "crt",
+            &[
+                Binding::buffer(&work.pointwise),
+                Binding::buffer(work.output.words.as_ref()),
+                Binding::buffer(&key.parameters),
+                Binding::buffer(&key.inverses),
+                Binding::buffer(&key.products),
+                Binding::value(&work.count),
+            ],
+            Grid::linear(result_len, THREADS),
+        )?;
+
         Ok(())
     }
 
@@ -6294,12 +5761,7 @@ impl<'a> ProofProgram<'a> {
         let candidates = F::challenge_bytes(count)
             .ok_or(Error::Shape("unsupported device challenge pool"))?
             / 16;
-        let output = self.gpu.column(
-            DeviceBuffer::zeroed(&self.gpu.device, count * 4)?,
-            0,
-            count,
-            0,
-        )?;
+        let output = self.gpu.field_buffer(count)?;
         let bits = self.work_bits(site)?;
         self.operations.push(DeviceOperation::Draw {
             output: output.clone(),
@@ -6341,9 +5803,7 @@ impl<'a> ProofProgram<'a> {
         let split = point.len().min(7);
         let low = 1 << split;
         let blocks = axis / low;
-        let output =
-            self.gpu
-                .column(DeviceBuffer::zeroed(&self.gpu.device, len * 4)?, 0, len, 0)?;
+        let output = self.gpu.field_buffer(len)?;
         self.operations
             .push(DeviceOperation::Contract(Box::new(DeviceContract {
                 source: source.clone(),
@@ -6385,12 +5845,7 @@ impl<'a> ProofProgram<'a> {
         if left.len() != right.len() || left.meta.base_round != 0 || right.meta.base_round != 0 {
             return Err(Error::Shape("invalid device linear operation"));
         }
-        let output = self.gpu.column(
-            DeviceBuffer::zeroed(&self.gpu.device, left.len() * 4)?,
-            0,
-            left.len(),
-            0,
-        )?;
+        let output = self.gpu.field_buffer(left.len())?;
         self.operations.push(DeviceOperation::Linear {
             left: left.clone(),
             right: right.clone(),
@@ -6467,43 +5922,13 @@ impl<'a> ProofProgram<'a> {
         else {
             return Err(Error::Shape("expected first sumcheck grinding site"));
         };
-        let n = columns
-            .first()
-            .ok_or(Error::Shape("empty GPU sumcheck"))?
-            .len();
+        let (n, total_degree) = relation_shape(self.gpu, &columns, &terms)?;
         self.gpu.same(claim)?;
-        if claim.meta.kind != 0
-            || claim.len() != 1
-            || claim.meta.base_round != 0
-            || !n.is_power_of_two()
-            || n < 2
-            || columns.len() > COLUMNS
-            || terms.is_empty()
-            || terms.len() > 64
-        {
-            return Err(Error::Shape("invalid GPU proof shape"));
-        }
-        for column in &columns {
-            self.gpu.same(column)?;
-            if column.len() != n || column.meta.base_round != 0 {
-                return Err(Error::Shape("GPU sumcheck domains differ"));
-            }
-        }
-        for term in &terms {
-            if term.degree > 5
-                || term.factors[..term.degree as usize]
-                    .iter()
-                    .any(|&i| i as usize >= columns.len())
-            {
-                return Err(Error::Shape("invalid GPU proof term"));
-            }
+        if claim.meta.kind != 0 || claim.len() != 1 || claim.meta.base_round != 0 {
+            return Err(Error::Shape("invalid GPU proof claim"));
         }
         let rounds = n.ilog2() as usize;
-        let degree = terms
-            .iter()
-            .map(|t| t.degree as usize)
-            .max()
-            .unwrap()
+        let degree = total_degree
             .saturating_sub(usize::from(equality.is_some()))
             .max(1);
         let bits: Vec<_> = (0..rounds)
@@ -6627,21 +6052,9 @@ impl<'a> ProofProgram<'a> {
             }
         }
         let output = DeviceReduction {
-            point: self.gpu.column(
-                DeviceBuffer::zeroed(&self.gpu.device, rounds * 4)?,
-                0,
-                rounds,
-                0,
-            )?,
-            claim: self
-                .gpu
-                .column(DeviceBuffer::zeroed(&self.gpu.device, 4)?, 0, 1, 0)?,
-            values: self.gpu.column(
-                DeviceBuffer::zeroed(&self.gpu.device, columns.len() * 4)?,
-                0,
-                columns.len(),
-                0,
-            )?,
+            point: self.gpu.field_buffer(rounds)?,
+            claim: self.gpu.field_buffer(1)?,
+            values: self.gpu.field_buffer(columns.len())?,
         };
         let config = DeviceRoundConfig {
             round: prefix_count as u32,
@@ -6738,237 +6151,224 @@ impl<'a> ProofProgram<'a> {
         }
         let seed_count = self.seed.len() as u32;
         let send_flags = [0u32, 1];
-        let mut batch = Batch::new(&self.gpu.device)?;
-        let mut dispatches = usize::from(!self.started);
-        unsafe {
-            if !self.started {
-                batch.dispatch_unchecked(
-                    self.gpu.library.pipeline("device_init")?,
-                    &[
-                        Binding::buffer(&self.state),
-                        Binding::buffer(&self.seed),
-                        Binding::value(&seed_count),
-                    ],
-                    Grid::linear(1, 1),
-                )?;
-            }
-            for operation in &self.operations {
-                match operation {
-                    DeviceOperation::Words { words, count } => {
-                        batch.dispatch_unchecked(
-                            self.gpu.library.pipeline("device_words")?,
-                            &[
-                                Binding::buffer(&self.state),
-                                Binding::buffer(words),
-                                Binding::value(count),
-                            ],
-                            Grid::linear(1, 1),
-                        )?;
-                        dispatches += 1;
-                    }
-                    DeviceOperation::Draw {
-                        output,
-                        nonce,
-                        config,
-                        shape,
-                    } => {
-                        batch.dispatch_unchecked(
-                            self.gpu.library.pipeline("device_grind")?,
-                            &[
-                                Binding::buffer(&self.state),
-                                Binding::buffer(nonce),
-                                Binding::value(config),
-                            ],
-                            Grid::linear(THREADS, THREADS),
-                        )?;
-                        batch.dispatch_unchecked(
-                            self.gpu.library.pipeline("device_draw")?,
-                            &[
-                                Binding::buffer(&self.state),
-                                Binding::buffer(nonce),
-                                Binding::buffer(output.words.as_ref()),
-                                Binding::value(config),
-                                Binding::value(shape),
-                            ],
-                            Grid::linear(1, 1),
-                        )?;
-                        dispatches += 2;
-                    }
-                    DeviceOperation::Contract(work) => {
-                        let count =
-                            (1usize << work.shape[1]) + (1usize << (work.shape[0] - work.shape[1]));
-                        batch.dispatch_unchecked(
-                            self.gpu.library.pipeline("device_factors")?,
-                            &[
-                                Binding::buffer(work.point.words.as_ref()),
-                                Binding::value(&work.point.meta),
-                                Binding::buffer(&work.factors),
-                                Binding::value(&work.shape),
-                            ],
-                            Grid::linear(count, THREADS),
-                        )?;
-                        batch.dispatch_unchecked(
-                            self.gpu.library.pipeline("contract_axis")?,
-                            &[
-                                Binding::buffer(work.source.words.as_ref()),
-                                Binding::buffer(&work.partials),
-                                Binding::buffer(&work.factors),
-                                Binding::value(&work.source.meta),
-                                Binding::value(&work.params),
-                            ],
+        let mut batch = Commands::new(self.gpu)?;
+
+        if !self.started {
+            batch.encode(
+                "device_init",
+                &[
+                    Binding::buffer(&self.state),
+                    Binding::buffer(&self.seed),
+                    Binding::value(&seed_count),
+                ],
+                Grid::linear(1, 1),
+            )?;
+        }
+        for operation in &self.operations {
+            match operation {
+                DeviceOperation::Words { words, count } => {
+                    batch.encode(
+                        "device_words",
+                        &[
+                            Binding::buffer(&self.state),
+                            Binding::buffer(words),
+                            Binding::value(count),
+                        ],
+                        Grid::linear(1, 1),
+                    )?;
+                }
+                DeviceOperation::Draw {
+                    output,
+                    nonce,
+                    config,
+                    shape,
+                } => {
+                    batch.encode(
+                        "device_grind",
+                        &[
+                            Binding::buffer(&self.state),
+                            Binding::buffer(nonce),
+                            Binding::value(config),
+                        ],
+                        Grid::linear(THREADS, THREADS),
+                    )?;
+                    batch.encode(
+                        "device_draw",
+                        &[
+                            Binding::buffer(&self.state),
+                            Binding::buffer(nonce),
+                            Binding::buffer(output.words.as_ref()),
+                            Binding::value(config),
+                            Binding::value(shape),
+                        ],
+                        Grid::linear(1, 1),
+                    )?;
+                }
+                DeviceOperation::Contract(work) => {
+                    let count =
+                        (1usize << work.shape[1]) + (1usize << (work.shape[0] - work.shape[1]));
+                    batch.encode(
+                        "device_factors",
+                        &[
+                            Binding::buffer(work.point.words.as_ref()),
+                            Binding::value(&work.point.meta),
+                            Binding::buffer(&work.factors),
+                            Binding::value(&work.shape),
+                        ],
+                        Grid::linear(count, THREADS),
+                    )?;
+                    batch.encode(
+                        "contract_axis",
+                        &[
+                            Binding::buffer(work.source.words.as_ref()),
+                            Binding::buffer(&work.partials),
+                            Binding::buffer(&work.factors),
+                            Binding::value(&work.source.meta),
+                            Binding::value(&work.params),
+                        ],
+                        Grid::linear(
+                            work.reduction[0] as usize * work.reduction[1] as usize,
+                            THREADS,
+                        ),
+                    )?;
+                    batch.encode(
+                        "contract_reduce",
+                        &[
+                            Binding::buffer(&work.partials),
+                            Binding::buffer(work.output.words.as_ref()),
+                            Binding::value(&work.reduction),
+                        ],
+                        Grid::linear(work.output.len() * THREADS, THREADS),
+                    )?;
+                }
+                DeviceOperation::Fields { source, wire } => {
+                    batch.encode(
+                        "device_absorb",
+                        &[
+                            Binding::buffer(&self.state),
+                            Binding::buffer(source.words.as_ref()),
+                            wire.as_ref()
+                                .map_or_else(|| Binding::buffer(&self.dummy), Binding::buffer),
+                            Binding::value(&source.meta),
+                            Binding::value(&send_flags[usize::from(wire.is_some())]),
+                        ],
+                        Grid::linear(1, 1),
+                    )?;
+                }
+                DeviceOperation::Linear {
+                    left,
+                    right,
+                    output,
+                    scales,
+                    shape,
+                } => {
+                    batch.encode(
+                        "linear_map",
+                        &[
+                            Binding::buffer(left.words.as_ref()),
+                            Binding::buffer(right.words.as_ref()),
+                            Binding::buffer(output.words.as_ref()),
+                            Binding::value(&left.meta),
+                            Binding::value(&right.meta),
+                            Binding::value(scales),
+                            Binding::value(shape),
+                        ],
+                        Grid::linear(output.len(), THREADS),
+                    )?;
+                }
+                DeviceOperation::Sumcheck(work) => {
+                    batch.encode(
+                        "device_begin",
+                        &[
+                            Binding::buffer(&self.state),
+                            Binding::buffer(work.input.words.as_ref()),
+                            Binding::value(&work.input.meta),
+                            Binding::buffer(work.output.claim.words.as_ref()),
+                        ],
+                        Grid::linear(1, 1),
+                    )?;
+
+                    for round in &work.prefix {
+                        let mut arguments = self.gpu.input_bindings(&round.inputs);
+                        arguments.extend([
+                            Binding::buffer(&round.before),
+                            Binding::buffer(&work.terms),
+                            Binding::buffer(work.output.point.words.as_ref()),
+                            Binding::buffer(work.partials.as_ref()),
+                            Binding::value(&round.params),
+                            Binding::buffer(round.destination.as_ref()),
+                            Binding::buffer(&round.after),
+                        ]);
+                        batch.encode(
+                            "round_sum",
+                            &arguments,
                             Grid::linear(
-                                work.reduction[0] as usize * work.reduction[1] as usize,
+                                (round.params.len as usize).div_ceil(THREADS) * THREADS,
                                 THREADS,
                             ),
                         )?;
-                        batch.dispatch_unchecked(
-                            self.gpu.library.pipeline("contract_reduce")?,
+                        batch.encode(
+                            "reduce",
                             &[
-                                Binding::buffer(&work.partials),
-                                Binding::buffer(work.output.words.as_ref()),
-                                Binding::value(&work.reduction),
-                            ],
-                            Grid::linear(work.output.len() * THREADS, THREADS),
-                        )?;
-                        dispatches += 3;
-                    }
-                    DeviceOperation::Fields { source, wire } => {
-                        batch.dispatch_unchecked(
-                            self.gpu.library.pipeline("device_absorb")?,
-                            &[
-                                Binding::buffer(&self.state),
-                                Binding::buffer(source.words.as_ref()),
-                                wire.as_ref()
-                                    .map_or_else(|| Binding::buffer(&self.dummy), Binding::buffer),
-                                Binding::value(&source.meta),
-                                Binding::value(&send_flags[usize::from(wire.is_some())]),
-                            ],
-                            Grid::linear(1, 1),
-                        )?;
-                        dispatches += 1;
-                    }
-                    DeviceOperation::Linear {
-                        left,
-                        right,
-                        output,
-                        scales,
-                        shape,
-                    } => {
-                        batch.dispatch_unchecked(
-                            self.gpu.library.pipeline("linear_map")?,
-                            &[
-                                Binding::buffer(left.words.as_ref()),
-                                Binding::buffer(right.words.as_ref()),
-                                Binding::buffer(output.words.as_ref()),
-                                Binding::value(&left.meta),
-                                Binding::value(&right.meta),
-                                Binding::value(scales),
-                                Binding::value(shape),
-                            ],
-                            Grid::linear(output.len(), THREADS),
-                        )?;
-                        dispatches += 1;
-                    }
-                    DeviceOperation::Sumcheck(work) => {
-                        batch.dispatch_unchecked(
-                            self.gpu.library.pipeline("device_begin")?,
-                            &[
-                                Binding::buffer(&self.state),
-                                Binding::buffer(work.input.words.as_ref()),
-                                Binding::value(&work.input.meta),
-                                Binding::buffer(work.output.claim.words.as_ref()),
-                            ],
-                            Grid::linear(1, 1),
-                        )?;
-                        dispatches += 1;
-                        for round in &work.prefix {
-                            let mut arguments = self.gpu.input_bindings(&round.inputs);
-                            arguments.extend([
-                                Binding::buffer(&round.before),
-                                Binding::buffer(&work.terms),
-                                Binding::buffer(work.output.point.words.as_ref()),
                                 Binding::buffer(work.partials.as_ref()),
-                                Binding::value(&round.params),
-                                Binding::buffer(round.destination.as_ref()),
-                                Binding::buffer(&round.after),
-                            ]);
-                            batch.dispatch_unchecked(
-                                self.gpu.library.pipeline("round_sum")?,
-                                &arguments,
-                                Grid::linear(
-                                    (round.params.len as usize).div_ceil(THREADS) * THREADS,
-                                    THREADS,
-                                ),
-                            )?;
-                            batch.dispatch_unchecked(
-                                self.gpu.library.pipeline("reduce")?,
-                                &[
-                                    Binding::buffer(work.partials.as_ref()),
-                                    Binding::buffer(&work.polynomial),
-                                    Binding::value(&round.reduction),
-                                ],
-                                Grid::linear((work.tail.degree as usize + 1) * THREADS, THREADS),
-                            )?;
-                            batch.dispatch_unchecked(
-                                self.gpu.library.pipeline("device_prepare")?,
-                                &[
-                                    Binding::buffer(&self.state),
-                                    Binding::buffer(&work.polynomial),
-                                    Binding::buffer(work.output.claim.words.as_ref()),
-                                    Binding::buffer(&work.messages),
-                                    Binding::buffer(work.tau.words.as_ref()),
-                                    Binding::value(&round.config),
-                                ],
-                                Grid::linear(1, 1),
-                            )?;
-                            batch.dispatch_unchecked(
-                                self.gpu.library.pipeline("device_grind")?,
-                                &[
-                                    Binding::buffer(&self.state),
-                                    Binding::buffer(&work.nonces),
-                                    Binding::value(&round.config),
-                                ],
-                                Grid::linear(THREADS, THREADS),
-                            )?;
-                            batch.dispatch_unchecked(
-                                self.gpu.library.pipeline("device_finish")?,
-                                &[
-                                    Binding::buffer(&self.state),
-                                    Binding::buffer(&work.polynomial),
-                                    Binding::buffer(work.output.claim.words.as_ref()),
-                                    Binding::buffer(&work.nonces),
-                                    Binding::buffer(work.output.point.words.as_ref()),
-                                    Binding::value(&round.config),
-                                ],
-                                Grid::linear(1, 1),
-                            )?;
-                            dispatches += 5;
-                        }
-                        let mut arguments = self.gpu.input_bindings(&work.tail_inputs);
-                        arguments.extend([
-                            Binding::buffer(&work.tail_meta),
-                            Binding::buffer(&work.terms),
-                            Binding::buffer(&self.state),
-                            Binding::buffer(work.output.point.words.as_ref()),
-                            Binding::buffer(work.output.claim.words.as_ref()),
-                            Binding::buffer(&work.polynomial),
-                            Binding::buffer(&work.messages),
-                            Binding::buffer(&work.nonces),
-                            Binding::buffer(&work.bits),
-                            Binding::value(&work.tail),
-                            Binding::buffer(work.output.values.words.as_ref()),
-                        ]);
-                        batch.dispatch_unchecked(
-                            self.gpu.library.pipeline("device_tail")?,
-                            &arguments,
+                                Binding::buffer(&work.polynomial),
+                                Binding::value(&round.reduction),
+                            ],
+                            Grid::linear((work.tail.degree as usize + 1) * THREADS, THREADS),
+                        )?;
+                        batch.encode(
+                            "device_prepare",
+                            &[
+                                Binding::buffer(&self.state),
+                                Binding::buffer(&work.polynomial),
+                                Binding::buffer(work.output.claim.words.as_ref()),
+                                Binding::buffer(&work.messages),
+                                Binding::buffer(work.tau.words.as_ref()),
+                                Binding::value(&round.config),
+                            ],
+                            Grid::linear(1, 1),
+                        )?;
+                        batch.encode(
+                            "device_grind",
+                            &[
+                                Binding::buffer(&self.state),
+                                Binding::buffer(&work.nonces),
+                                Binding::value(&round.config),
+                            ],
                             Grid::linear(THREADS, THREADS),
                         )?;
-                        dispatches += 1;
+                        batch.encode(
+                            "device_finish",
+                            &[
+                                Binding::buffer(&self.state),
+                                Binding::buffer(&work.polynomial),
+                                Binding::buffer(work.output.claim.words.as_ref()),
+                                Binding::buffer(&work.nonces),
+                                Binding::buffer(work.output.point.words.as_ref()),
+                                Binding::value(&round.config),
+                            ],
+                            Grid::linear(1, 1),
+                        )?;
                     }
+                    let mut arguments = self.gpu.input_bindings(&work.tail_inputs);
+                    arguments.extend([
+                        Binding::buffer(&work.tail_meta),
+                        Binding::buffer(&work.terms),
+                        Binding::buffer(&self.state),
+                        Binding::buffer(work.output.point.words.as_ref()),
+                        Binding::buffer(work.output.claim.words.as_ref()),
+                        Binding::buffer(&work.polynomial),
+                        Binding::buffer(&work.messages),
+                        Binding::buffer(&work.nonces),
+                        Binding::buffer(&work.bits),
+                        Binding::value(&work.tail),
+                        Binding::buffer(work.output.values.words.as_ref()),
+                    ]);
+                    batch.encode("device_tail", &arguments, Grid::linear(THREADS, THREADS))?;
                 }
             }
         }
-        self.gpu.submit(batch, dispatches)?;
+        batch.run()?;
         self.started = true;
         self.gpu.inspected(std::mem::size_of::<DeviceSponge>());
         let error = self.state.read()?[0].error;
@@ -6981,16 +6381,9 @@ impl<'a> ProofProgram<'a> {
         for operation in &mut self.operations {
             match operation {
                 DeviceOperation::Draw { nonce, config, .. } if config.bits != 0 => {
-                    let mut nonce = nonce.read()?[0];
+                    let nonce = nonce.read()?[0];
                     self.gpu.inspected(8);
-                    loop {
-                        let byte = (nonce & 127) as u8;
-                        nonce >>= 7;
-                        proof.push(byte | if nonce != 0 { 128 } else { 0 });
-                        if nonce == 0 {
-                            break;
-                        }
-                    }
+                    write_nonce(&mut proof, nonce);
                 }
                 DeviceOperation::Fields {
                     wire: Some(wire), ..
@@ -7012,15 +6405,8 @@ impl<'a> ProofProgram<'a> {
                             proof.extend_from_slice(&field.to_canonical_u128().to_le_bytes());
                         }
                         if work.proof_bits[round] != 0 {
-                            let mut nonce = nonces[round];
-                            loop {
-                                let byte = (nonce & 127) as u8;
-                                nonce >>= 7;
-                                proof.push(byte | if nonce != 0 { 128 } else { 0 });
-                                if nonce == 0 {
-                                    break;
-                                }
-                            }
+                            let nonce = nonces[round];
+                            write_nonce(&mut proof, nonce);
                         }
                     }
                 }
@@ -7029,5 +6415,31 @@ impl<'a> ProofProgram<'a> {
         }
         self.operations.clear();
         Ok(proof)
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+extern crate self as akita_gpu_prover;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "../tests/device.rs"]
+mod device_tests;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "../tests/gpu.rs"]
+mod gpu_tests;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "../tests/measure.rs"]
+mod measurements;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "../tests/support/reference.rs"]
+mod reference;
+
+fn write_nonce(proof: &mut Vec<u8>, mut nonce: u64) {
+    loop {
+        let byte = (nonce & 127) as u8;
+        nonce >>= 7;
+        proof.push(byte | if nonce != 0 { 128 } else { 0 });
+        if nonce == 0 {
+            break;
+        }
     }
 }

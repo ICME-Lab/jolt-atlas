@@ -474,9 +474,7 @@ fn shared_prefix_scratch_and_streamed_sponge_preserve_proof() {
     );
 }
 
-#[allow(dead_code)]
-#[path = "support/reference.rs"]
-mod reference;
+use crate::reference;
 
 #[test]
 #[ignore = "component timing on the actual Metal device"]

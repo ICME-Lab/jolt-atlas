@@ -1,6 +1,6 @@
 // CPU protocol orchestration is retained solely as a test oracle. The
 // production crate has no CPU transcript progression or native callback driver.
-use akita_gpu_prover::*;
+use crate::*;
 use akita_types::GrindingReplay;
 use jolt_field::{One, Ring, Zero};
 use jolt_poly::UnivariatePoly;
@@ -358,6 +358,313 @@ impl EqReference for EqSumcheck<'_> {
             &mut channel,
             shape,
             0,
+        )?)
+    }
+}
+
+impl From<jolt_sumcheck::SumcheckError<F>> for Error {
+    fn from(e: jolt_sumcheck::SumcheckError<F>) -> Self {
+        Self::Protocol(e.to_string())
+    }
+}
+
+impl Gpu {
+    // Reference: FlashProve 9e2bdd8, prover/hiding/token_sumcheck.cuh:173-209.
+    // Keep pending folds and the next sums in one submission. Akita retains its
+    // CPU transcript; Metal uses command-buffer barriers instead of CUDA's
+    // resident-grid synchronization. No future challenge is predicted.
+    fn fused_round(
+        &self,
+        columns: &[Column],
+        terms: &DeviceBuffer<Term>,
+        point: &[F],
+        degree: usize,
+        domain: usize,
+        equality: Option<usize>,
+    ) -> Result<(Vec<Column>, Vec<F>)> {
+        let round = point.len();
+        let jobs: Vec<(usize, usize)> = columns
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| {
+                let extra = round - c.meta.base_round as usize;
+                let compact = matches!(c.meta.kind, 1 | 2 | 4 | 31 | 32 | 34 | 35);
+                let periodic = matches!(c.meta.kind, 21..=23);
+                let deferred_row = (c.meta.kind == 19 && round < c.meta.period.ilog2() as usize)
+                    || (matches!(c.meta.kind, 37 | 38) && round < c.meta.reserved.ilog2() as usize);
+                let fixed = matches!(c.meta.kind, 3 | 8 | 9 | 15 | 24 | 27 | 33)
+                    || (periodic && c.meta.period == 1);
+                (!fixed && !deferred_row && extra != 0 && (!compact || extra >= 4)).then(|| {
+                    (
+                        i,
+                        if c.meta.kind == 29 {
+                            (c.meta.period as usize).div_ceil(1usize << extra)
+                        } else if periodic {
+                            (c.meta.period as usize >> extra).max(1)
+                        } else {
+                            domain
+                        },
+                    )
+                })
+            })
+            .collect();
+        let storage_len = jobs
+            .iter()
+            .try_fold(0usize, |sum, &(_, len)| sum.checked_add(len))
+            .and_then(|n| n.checked_mul(4))
+            .filter(|&n| n <= u32::MAX as usize)
+            .ok_or(Error::Shape("folded workspace overflow"))?;
+        let storage = if jobs.is_empty() {
+            None
+        } else {
+            Some(Rc::new(DeviceBuffer::<u32>::zeroed(
+                &self.device,
+                storage_len,
+            )?))
+        };
+        let mut folded = columns.to_vec();
+        let mut offset = 0;
+        for &(i, len) in &jobs {
+            let periodic = matches!(columns[i].meta.kind, 21..=23);
+            let prefix = columns[i].meta.kind == 29;
+            folded[i] = Column {
+                words: storage.as_ref().unwrap().clone(),
+                device: self.identity.clone(),
+                meta: Meta {
+                    kind: if prefix {
+                        29
+                    } else if periodic {
+                        21
+                    } else {
+                        0
+                    },
+                    len: domain as u32,
+                    base_round: round as u32,
+                    reserved: offset as u32,
+                    period: if periodic || prefix { len as u32 } else { 0 },
+                },
+            };
+            offset += len;
+        }
+        let before = self.metadata(columns)?;
+        let after = self.metadata(&folded)?;
+        let challenges = self.point(point)?;
+        let mask = jobs.iter().fold(0u32, |mask, &(i, _)| mask | (1 << i));
+        let dummy = DeviceBuffer::<u32>::zeroed(&self.device, 1)?;
+        let destination = storage.as_deref().unwrap_or(&dummy);
+        let len = domain / 2;
+        let blocks = len.div_ceil(THREADS);
+        let partials = DeviceBuffer::<F>::zeroed(&self.device, blocks * (degree + 1))?;
+        let mut output = DeviceBuffer::<F>::zeroed(&self.device, degree + 1)?;
+        let params = Params {
+            len: len as u32,
+            round: round as u32,
+            columns: columns.len() as u32,
+            terms: terms.len() as u32,
+            degree: degree as u32,
+            extra: [equality.map_or(0, |i| i as u32 + 1), mask, 0],
+        };
+        let reduction = [blocks as u32, (degree + 1) as u32];
+        let mut batch = Batch::new(&self.device)?;
+        // The same thread computes bound pairs, writes the next state and
+        // accumulates its round polynomial; no second pass reads folded data.
+        unsafe {
+            let mut args = self.input_bindings(columns);
+            args.extend([
+                Binding::buffer(&before),
+                Binding::buffer(terms),
+                Binding::buffer(&challenges),
+                Binding::buffer(&partials),
+                Binding::value(&params),
+                Binding::buffer(destination),
+                Binding::buffer(&after),
+            ]);
+            batch.dispatch_unchecked(
+                self.library.pipeline("round_sum")?,
+                &args,
+                Grid::linear(blocks * THREADS, THREADS),
+            )?;
+            batch.dispatch_unchecked(
+                self.library.pipeline("reduce")?,
+                &[
+                    Binding::buffer(&partials),
+                    Binding::buffer(&output),
+                    Binding::value(&reduction),
+                ],
+                Grid::linear((degree + 1) * THREADS, THREADS),
+            )?;
+        }
+        self.submit(batch, 2)?;
+        let q = output.read()?.to_vec();
+        self.inspected(q.len() * 16);
+        Ok((folded, q))
+    }
+    /// Reads only one final evaluation per column. This is not a PCS opening.
+    pub fn evaluations(&self, columns: &[Column], point: &[F]) -> Result<Vec<F>> {
+        if columns.is_empty() || columns.len() > COLUMNS {
+            return Err(Error::Shape("invalid column count"));
+        }
+        for c in columns {
+            let extra = point
+                .len()
+                .checked_sub(c.meta.base_round as usize)
+                .ok_or(Error::Shape("fold goes backwards"))?;
+            if (!(matches!(c.meta.kind, 3 | 8 | 9 | 15 | 19 | 24 | 27 | 33 | 37 | 38)
+                || (matches!(c.meta.kind, 21..=23) && c.meta.period == 1))
+                && extra > 4)
+                || c.len() != 1usize << extra
+            {
+                return Err(Error::Shape("columns not reduced to terminal size"));
+            }
+        }
+        let meta = self.metadata(columns)?;
+        let challenges = self.point(point)?;
+        let mut output = DeviceBuffer::<F>::zeroed(&self.device, columns.len())?;
+        let p = [columns.len() as u32, point.len() as u32];
+        let mut bindings = self.input_bindings(columns);
+        bindings.extend([
+            Binding::buffer(&meta),
+            Binding::buffer(&challenges),
+            Binding::buffer(&output),
+            Binding::value(&p),
+        ]);
+        self.dispatch("end_values", &bindings, columns.len(), THREADS)?;
+        let values = output.read()?.to_vec();
+        self.inspected(values.len() * 16);
+        Ok(values)
+    }
+}
+
+impl Sumcheck<'_> {
+    pub fn point(&self) -> &[F] {
+        &self.point
+    }
+    pub fn bind_challenge(&mut self, challenge: F) -> Result<()> {
+        if !self.pending {
+            return Err(Error::Shape("no pending Sumcheck round"));
+        }
+        self.point.push(challenge);
+        self.pending = false;
+        Ok(())
+    }
+    pub fn terminal_values(&self) -> Result<Vec<F>> {
+        if self.pending || self.point.len() != self.num_rounds() {
+            return Err(Error::Shape("Sumcheck not finished"));
+        }
+        self.gpu.evaluations(&self.columns, &self.point)
+    }
+    pub fn terminal_expression(&self) -> Result<F> {
+        let values = self.terminal_values()?;
+        self.terms
+            .iter()
+            .try_fold(F::zero(), |sum, t| Ok(sum + t.evaluate(&values)?))
+    }
+}
+impl ProveRounds<F, Error> for Sumcheck<'_> {
+    fn num_rounds(&self) -> usize {
+        self.num_rounds()
+    }
+    fn prove_round(
+        &mut self,
+        bind: Option<F>,
+        round: usize,
+        previous_claim: F,
+    ) -> Result<UnivariatePoly<F>> {
+        if let Some(r) = bind {
+            self.bind_challenge(r)?;
+        }
+        if self.pending || round != self.point.len() || round >= self.num_rounds() {
+            return Err(Error::Shape("out-of-order Sumcheck round"));
+        }
+        let (columns, coefficients) = self.gpu.fused_round(
+            &self.columns,
+            &self.term_buffer,
+            &self.point,
+            self.degree,
+            self.original_len >> round,
+            None,
+        )?;
+        self.columns = columns;
+        let sum = coefficients.iter().copied().sum::<F>() + coefficients[0];
+        if sum != previous_claim {
+            return Err(Error::Arithmetic("Sumcheck input claim does not hold"));
+        }
+        self.pending = true;
+        Ok(UnivariatePoly::new(coefficients))
+    }
+    fn finish_rounds(&mut self, bind: F) -> Result<()> {
+        self.bind_challenge(bind)?;
+        if self.point.len() != self.num_rounds() {
+            return Err(Error::Shape("Sumcheck finished early"));
+        }
+        Ok(())
+    }
+}
+
+impl EqSumcheck<'_> {
+    pub fn current_tau(&self) -> F {
+        self.tau
+            .get(self.kernel.point.len())
+            .copied()
+            .unwrap_or(F::zero())
+    }
+    pub fn round_polynomial(
+        &mut self,
+        round: usize,
+        claim: F,
+    ) -> Result<jolt_poly::OmittedConstantPoly<F>> {
+        let k = &mut self.kernel;
+        if k.pending || round != k.point.len() || round >= self.tau.len() {
+            return Err(Error::Shape("out-of-order normalized round"));
+        }
+        let (columns, q) = k.gpu.fused_round(
+            &k.columns,
+            &k.term_buffer,
+            &k.point,
+            k.degree,
+            k.original_len >> round,
+            Some(self.equality),
+        )?;
+        if q[0] + self.tau[round] * q[1..].iter().copied().sum::<F>() != claim {
+            return Err(Error::Arithmetic("normalized input claim does not hold"));
+        }
+        k.columns = columns;
+        k.pending = true;
+        Ok(jolt_poly::OmittedConstantPoly::from_q_coefficients(q))
+    }
+    pub fn bind_challenge(&mut self, round: usize, challenge: F) -> Result<()> {
+        if round != self.kernel.point.len() {
+            return Err(Error::Shape("out-of-order normalized challenge"));
+        }
+        self.kernel.bind_challenge(challenge)
+    }
+    pub fn finish(&self) -> Result<()> {
+        if self.kernel.pending || self.kernel.point.len() != self.tau.len() {
+            return Err(Error::Shape("normalized Sumcheck not finished"));
+        }
+        Ok(())
+    }
+    pub fn terminal_values(&self) -> Result<Vec<F>> {
+        let mut values = self.kernel.terminal_values()?;
+        values.truncate(self.equality);
+        Ok(values)
+    }
+    pub fn terminal_expression(&self) -> Result<F> {
+        let mut values = self.kernel.terminal_values()?;
+        values[self.equality] = F::one();
+        self.kernel
+            .terms
+            .iter()
+            .try_fold(F::zero(), |sum, t| Ok(sum + t.evaluate(&values)?))
+    }
+}
+
+impl Gpu {
+    fn point(&self, point: &[F]) -> Result<DeviceBuffer<u32>> {
+        let zero = [F::zero()];
+        Ok(DeviceBuffer::from_slice(
+            &self.device,
+            bytemuck::cast_slice(if point.is_empty() { &zero } else { point }),
         )?)
     }
 }

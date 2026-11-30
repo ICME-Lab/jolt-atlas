@@ -40,7 +40,7 @@ wall time. Do not attribute another large speedup to that change. Individual
 small cases are noisy: the 16,384-element field case and the 262,144-element
 field case vary across runs. Three samples do not establish a stable crossover.
 
-The optional three-variable Gram path is substantially slower for large field
+The removed three-variable Gram path was substantially slower for large field
 and digit inputs (about 63–64 ms versus 23 ms at 1,048,576 elements). It performs
 exact 128-bit field cross products; FlashProve's specialized small-digit matrix
 multiplication machinery has not been reproduced. It is not enabled by default.
@@ -74,7 +74,7 @@ timing counters are unaffected. No complete PCS proof size is reported.
 AKITA_GPU_MEASURE_DIR=/absolute/output/directory \
 CARGO_TARGET_DIR="$PWD/model-specific-proving/target" \
 cargo test --offline --manifest-path akita-gpu-prover/Cargo.toml \
-  --test measure -- --ignored --nocapture
+  --lib measurements:: -- --ignored --nocapture
 ```
 
 ## Model arithmetic and reverse projection
@@ -257,6 +257,6 @@ Reproduce only this component:
 
 ```sh
 CARGO_TARGET_DIR="$PWD/model-specific-proving/target" cargo nextest run \
-  --offline --manifest-path akita-gpu-prover/Cargo.toml --test device \
+  --offline --manifest-path akita-gpu-prover/Cargo.toml --lib \
   --run-ignored ignored-only -E "test(measure_device_program)" --test-threads 1
 ```

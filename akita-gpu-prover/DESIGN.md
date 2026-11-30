@@ -34,9 +34,7 @@ Akita opening proof. No CPU proving fallback is allowed to be labelled GPU.
 Use the existing Akita field `2^128 - 0xffffa7f7`. Signed digits stay packed until
 random folding requires field values. Equality weights remain factored. Delay
 one-hot materialization through the first four rounds. Sumcheck reductions retain degree+1 values on GPU; do not read back whole
-witness arrays or return round coefficients to a CPU transcript. Two-factor relations
-may use a small Gram matrix for several rounds with unchanged challenge order.
-High-degree relations retain their original degree and use tiled reductions.
+witness arrays or return round coefficients to a CPU transcript. High-degree relations retain their original degree and use tiled reductions.
 
 Negacyclic commitments use small-prime CRT NTTs. Reconstruct centered integer
 convolutions before reducing to the Akita field; check the reconstruction bound.
@@ -69,7 +67,6 @@ Full PCS transcript integration remains unfinished.
 |---|---|---|
 | `Gpu::fused_round`, `round_sum` | [token_sumcheck.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh) (`tsc_pairs`, `k_tsc_resident`) | Compute pending folds and next polynomial from the same loaded values. Metal prefix reduction remains an ordered dispatch in the same submission. Transcript, PoW and challenges stay on GPU; the last rounds share one resident threadgroup. Metal does not offer a CUDA cooperative resident grid. |
 | `EqSumcheck` | Same source (`tsc_round`, normalized inner polynomial) | Omit current/past equality factors without division. Akita's omitted-constant representation is preserved; zero equality factors are explicitly tested. |
-| `prepare_gram` | [fold.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/fold.cuh) (Gram matrix and host rounds) | A small matrix serves several sequential challenges. Current exact field arithmetic is slower on large inputs, so this remains optional. |
 | Packed digits and deferred folding | [products.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/engine/products.cuh) | Keep small integers compact until necessary. No Tensor Core implementation or equivalent Metal matrix acceleration is claimed. |
 
 [Component measurements](BENCHMARKS.md) include unsuccessful Gram results and
@@ -348,3 +345,20 @@ controller only for correctness and same-work component comparisons.
 Complete recursive PCS statement binding, GPU challenge-dependent public
 relation compilation, authenticated model lookups and the final model verifier
 remain unfinished. A complete Akita opening is not claimed.
+
+## Code cleanup
+
+The measured-slower Gram path and its shader were removed. Scalar value-major
+digit decomposition/recomposition and standalone digit norms were also removed;
+Akita uses the ring-major `digit_planes` implementation. Tests reconstruct its
+values independently, including terminal-carry rejection. Historical component
+measurements remain in BENCHMARKS.md.
+
+CPU-stepped Sumcheck control and diagnostic evaluation live only in the private
+unit-test reference module. Production relations no longer allocate a duplicate
+term buffer or own a host challenge vector. Tests retain the old controller for
+exact native-protocol comparisons. No CPU proving switch is exposed.
+
+Command recording owns pipeline lookup and dispatch counting once. Kernel order,
+grids, shared scratch and synchronization boundaries stay unchanged. Allocation,
+failure-flag checking and nonce serialization share their implementations.

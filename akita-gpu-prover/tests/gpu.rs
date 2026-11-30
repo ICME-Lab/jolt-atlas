@@ -1,6 +1,5 @@
 #![cfg(target_os = "macos")]
-#[path = "support/reference.rs"]
-mod reference;
+use crate::reference;
 use reference::GpuReference;
 
 use akita_gpu_prover::{Column, DigitPart, Error, Gpu, Sumcheck, Term, F};
@@ -26,13 +25,7 @@ fn evaluate(values: &[F], point: &[F]) -> F {
         .sum()
 }
 
-fn check(
-    gpu: &Gpu,
-    columns: Vec<Column>,
-    reference: &[Vec<F>],
-    terms: &[Term],
-    gram: bool,
-) -> Vec<Vec<F>> {
+fn check(gpu: &Gpu, columns: Vec<Column>, reference: &[Vec<F>], terms: &[Term]) -> Vec<Vec<F>> {
     let sum = (0..reference[0].len())
         .map(|i| {
             let v: Vec<_> = reference.iter().map(|c| c[i]).collect();
@@ -40,9 +33,6 @@ fn check(
         })
         .sum();
     let mut kernel = Sumcheck::new(gpu, columns, terms.to_vec()).unwrap();
-    if gram {
-        kernel.prepare_gram(3).unwrap();
-    }
     let instance = SingleInstance {
         input_claim: sum,
         rounds: kernel.num_rounds(),
@@ -85,7 +75,7 @@ fn gpu_products_replay_in_the_cpu_sumcheck_verifier() {
         Term::new(value(3), &[1, 1]).unwrap(),
         Term::new(value(5), &[]).unwrap(),
     ];
-    check(&gpu, columns, &data, &terms, false);
+    check(&gpu, columns, &data, &terms);
 }
 
 #[test]
@@ -111,40 +101,7 @@ fn compact_sources_and_factored_equality_stay_exact() {
         Term::new(value(9), &[0, 1, 2]).unwrap(),
         Term::new(F::one(), &[0, 0, 2]).unwrap(),
     ];
-    check(
-        &gpu,
-        vec![hot, compact, equality],
-        &reference,
-        &terms,
-        false,
-    );
-}
-
-#[test]
-fn gram_rounds_produce_the_same_messages_as_direct_gpu_rounds() {
-    let gpu = Gpu::new().unwrap();
-    let data: Vec<_> = (0..3)
-        .map(|c| (0..1024).map(|i| value(i + 31 * c)).collect::<Vec<_>>())
-        .collect();
-    let terms = [
-        Term::new(value(2), &[0, 1]).unwrap(),
-        Term::new(value(7), &[1, 2]).unwrap(),
-    ];
-    let direct = check(
-        &gpu,
-        data.iter().map(|c| gpu.fields(c).unwrap()).collect(),
-        &data,
-        &terms,
-        false,
-    );
-    let gram = check(
-        &gpu,
-        data.iter().map(|c| gpu.fields(c).unwrap()).collect(),
-        &data,
-        &terms,
-        true,
-    );
-    assert_eq!(direct, gram);
+    check(&gpu, vec![hot, compact, equality], &reference, &terms);
 }
 
 #[test]
@@ -162,15 +119,23 @@ fn balanced_digits_roundtrip_and_reject_a_lost_carry() {
         F::from_u128(modulus - 1),
         value(712),
     ];
-    let fields = gpu.fields(&input).unwrap();
+    let degree = input.len().next_power_of_two().max(4);
+    let mut padded = input.clone();
+    padded.resize(degree, F::zero());
+    let fields = gpu.fields(&padded).unwrap();
     for bits in [2, 4, 6, 8] {
         let depth = 128usize.div_ceil(bits as usize) + 1;
-        let digits = gpu.decompose(&fields, bits, depth).unwrap();
-        let output = gpu.recompose(&digits, bits, depth).unwrap();
-        assert_eq!(gpu.public_values(&output).unwrap(), input);
+        let digits = gpu.digit_planes(&fields, bits, depth, degree).unwrap();
+        let values = gpu.public_values(&digits).unwrap();
+        for coefficient in 0..degree {
+            let actual = (0..depth).rev().fold(F::zero(), |sum, d| {
+                sum * F::from_u64(1u64 << bits) + values[d * degree + coefficient]
+            });
+            assert_eq!(actual, padded[coefficient]);
+        }
     }
     assert!(matches!(
-        gpu.decompose(&fields, 4, 1),
+        gpu.digit_planes(&fields, 4, 1, degree),
         Err(Error::Arithmetic(_))
     ));
 }
@@ -225,11 +190,6 @@ fn source_validation_and_wrong_sum_are_rejected() {
     assert!(gpu.one_hot(&[17]).is_err());
     assert!(gpu.fields(&[]).is_err());
     let digits = gpu.digits(&[-128, 127, -1, 0, 1, 2, 3, 4]).unwrap();
-    let expected = [-128i64, 127, -1, 0, 1, 2, 3, 4]
-        .iter()
-        .map(|&x| F::from_i64(x * x))
-        .sum::<F>();
-    assert_eq!(gpu.digit_norm(&digits).unwrap(), expected);
     let mut kernel =
         Sumcheck::new(&gpu, vec![digits], vec![Term::new(F::one(), &[0]).unwrap()]).unwrap();
     assert!(kernel.prove_round(None, 0, F::zero()).is_err());
@@ -259,7 +219,6 @@ fn linear_maps_feed_the_next_gpu_computation() {
         vec![combined],
         &[expected],
         &[Term::new(F::one(), &[0, 0]).unwrap()],
-        false,
     );
 }
 
@@ -293,7 +252,6 @@ fn virtual_range_image_needs_no_expanded_witness() {
         vec![image, gpu.equality(&point).unwrap()],
         &reference,
         &terms,
-        false,
     );
 }
 
@@ -348,7 +306,7 @@ fn one_hot_commit_and_gpu_generated_digits_feed_commitment_kernels() {
 
     let response: Vec<_> = (0..32).map(|i| F::from_i64(i - 16)).collect();
     let response = gpu.fields(&response).unwrap();
-    let generated = gpu.decompose(&response, 4, 4).unwrap();
+    let generated = gpu.digit_planes(&response, 4, 4, 16).unwrap();
     let next_matrix: Vec<_> = (0..128).map(|i| value(i + 712)).collect();
     let next_key = gpu.ring_key(&next_matrix, 1, 8, 16).unwrap();
     let committed = gpu.inner_commit(&next_key, &generated).unwrap();
@@ -1106,7 +1064,6 @@ fn real_model_widths_have_canonical_padding_in_reverse_relations() {
         vec![mask],
         &[reference],
         &[Term::new(F::one(), &[0]).unwrap()],
-        false,
     );
 }
 
@@ -1274,7 +1231,6 @@ fn repeated_features_and_row_statistics_fold_only_their_unique_storage() {
             Term::new(F::one(), &[0, 1]).unwrap(),
             Term::new(F::one(), &[0, 0, 2]).unwrap(),
         ],
-        false,
     );
     let constant = gpu
         .repeat_columns(&gpu.integers(&[-7]).unwrap(), 256)
@@ -1284,7 +1240,6 @@ fn repeated_features_and_row_statistics_fold_only_their_unique_storage() {
         vec![constant],
         &[vec![F::from_i64(-7); 256]],
         &[Term::new(F::one(), &[0, 0]).unwrap()],
-        false,
     );
 }
 
@@ -2351,7 +2306,6 @@ fn zero_extended_fields_fold_only_their_live_prefix_including_an_odd_length() {
         vec![extended, gpu.equality(&point).unwrap()],
         &[dense, eq],
         &[Term::new(F::one(), &[0, 0, 1]).unwrap()],
-        false,
     );
 }
 
@@ -4428,7 +4382,6 @@ fn native_packing_weights_remain_factored_and_fold_like_the_exact_event_table() 
             vec![gpu.digits(&digits).unwrap(), weights],
             &[field, expected],
             &[Term::new(F::one(), &[0, 1]).unwrap()],
-            false,
         );
         let bad = akita_types::RelationWeightEvent::new(
             n..n + block,

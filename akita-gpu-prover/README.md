@@ -63,11 +63,8 @@ protocol primitives. There is no CPU proving fallback.
   GPU-generated points can drive tensor contractions and subsequent Sumchecks.
   Tests compare exact proof bytes with the unchanged Akita driver and verifier;
   CPU round controllers exist only in test support.
-- An optional exact Gram calculation serving up to three quadratic rounds.
-  Direct and Gram paths produce the same round messages. This is an arithmetic
-  facility, not a measured claim that Gram is faster on Metal.
-- Balanced digit decomposition and recomposition entirely on GPU. A nonzero
-  terminal carry is an error. Range images share the compact digit buffer.
+- Balanced ring-major digit decomposition entirely on GPU. A nonzero terminal
+  carry is an error. Range images share the compact digit buffer.
 - Exact signed-digit Ajtai inner commitments in `F[X]/(X^D+1)`, using six
   small-prime negacyclic NTTs and centered CRT reconstruction. Public matrix
   transforms are reusable. The admitted dimensions bound reconstruction error
@@ -151,7 +148,8 @@ CARGO_TARGET_DIR="$PWD/model-specific-proving/target" cargo nextest run \
 On macOS this exercises the actual Metal device. Sumcheck messages are replayed
 with Jolt's CPU verifier and their final claims are checked against independent
 CPU polynomial evaluations. CRT/NTT results are compared with independent exact
-negacyclic convolutions, including negative coefficients. Tests also cover
+negacyclic convolutions, including negative coefficients. Tests compile as unit-test modules so the historical CPU controller stays
+out of the public API. Tests also cover
 compact inputs, virtual range images, balanced-digit overflow and false sums.
 Non-macOS targets have no GPU tests and cannot construct a working `Gpu`.
 

@@ -2,7 +2,7 @@
 
 use akita_gpu_prover::{Gpu, GpuMetrics, Sumcheck, Term, F};
 use jolt_field::{One, Ring};
-use jolt_sumcheck::{prove_single, verify_single, ProveRounds, SingleFormat, SingleInstance};
+use jolt_sumcheck::{prove_single, verify_single, SingleFormat, SingleInstance};
 use jolt_transcript::{protocol_tag, prover_transcript, verifier_transcript, Keccak};
 use std::{fs, time::Instant};
 
@@ -73,13 +73,10 @@ fn measure_components() {
             .map(|i| F::from_i64(i as i64 - 4) * equality(&point[..3], i))
             .sum::<F>();
         let addresses: Vec<_> = (0..n / 16).map(|i| ((i * 13 + 7) % 16) as u8).collect();
-        for (name, mode, use_gram) in [
-            ("field_direct", 0, false),
-            ("field_gram3", 0, true),
-            ("digits_direct", 1, false),
-            ("digits_gram3", 1, true),
-            ("onehot_direct", 2, false),
-            ("onehot_gram3", 2, true),
+        for (name, mode) in [
+            ("field_direct", 0),
+            ("digits_direct", 1),
+            ("onehot_direct", 2),
         ] {
             let mut samples = Vec::new();
             for repetition in 0..4 {
@@ -101,9 +98,6 @@ fn measure_components() {
                 let terms =
                     vec![Term::new(F::one(), if mode == 2 { &[0, 0] } else { &[0, 1] }).unwrap()];
                 let mut kernel = Sumcheck::new(&gpu, columns, terms).unwrap();
-                if use_gram {
-                    kernel.prepare_gram(3).unwrap();
-                }
                 let instance = SingleInstance {
                     input_claim: if mode == 2 {
                         F::from_u64((n / 16) as u64)

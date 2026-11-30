@@ -618,12 +618,18 @@ fn measure_qwen3_forward() {
         .collect();
     for n in lengths {
         let mut times = Vec::new();
+        let mut replays = Vec::new();
         for trial in 0..4 {
             let start = std::time::Instant::now();
             let trace = model.trace(&tokens[..n], &[n as u32 - 1]).unwrap();
             let elapsed = start.elapsed();
             assert_eq!(trace.selected.len(), 1);
             assert!(trace.selected[0] < 151936);
+            let start = std::time::Instant::now();
+            for layer in (0..28).rev() {
+                model.replay_layer(&trace, layer, n as u32 - 1).unwrap();
+            }
+            let replay = start.elapsed();
             if trial == 0 {
                 eprintln!(
                     "checkpoint load={load:?}, n={n}, token={}, residual bytes={}",
@@ -632,9 +638,15 @@ fn measure_qwen3_forward() {
                 );
             } else {
                 times.push(elapsed);
+                replays.push(replay);
             }
         }
         times.sort_unstable();
+        replays.sort_unstable();
         eprintln!("n={n}: forward median={:?}, samples={times:?}", times[1]);
+        eprintln!(
+            "n={n}: 28-layer replay median={:?}, samples={replays:?}",
+            replays[1]
+        );
     }
 }

@@ -6158,6 +6158,7 @@ impl LayerBuffers {
         model: &Qwen3<'_>,
         layer: &QwenLayer,
         before: &Buffer,
+        keep: Option<&ReplayColumns>,
     ) {
         let n = self.projection.rows;
         self.projection.record_qk(batch, layer, before);
@@ -6169,12 +6170,22 @@ impl LayerBuffers {
             1024,
             1024,
         );
-        for (projection, heads) in [(&self.projection.q, 16), (&self.projection.k, 8)] {
+        for (i, (projection, heads)) in [(&self.projection.q, 16), (&self.projection.k, 8)]
+            .into_iter()
+            .enumerate()
+        {
+            let snapshot = keep.map_or(projection, |columns| &columns.rotary[i]);
+            let mode = keep.map_or(0, |_| if i == 0 { 2 } else { 1 });
             batch.dispatch(
                 58,
-                &[projection, &self.projection.rope, &self.projection.status],
-                [n as u32, heads as u32],
-                (n * heads * 64).div_ceil(LANES),
+                &[
+                    projection,
+                    &self.projection.rope,
+                    &self.projection.status,
+                    snapshot,
+                ],
+                [n as u32, heads, mode],
+                (n * heads as usize * 64).div_ceil(LANES),
                 LANES,
             );
         }
@@ -6212,9 +6223,10 @@ impl LayerBuffers {
         layer: &QwenLayer,
         before: &Buffer,
         mid: &Buffer,
+        keep: Option<&ReplayColumns>,
     ) {
         let n = self.projection.rows;
-        self.record_attention(batch, model, layer, before);
+        self.record_attention(batch, model, layer, before, keep);
         self.projection.project(
             batch,
             &self.attention,
@@ -6238,11 +6250,11 @@ impl LayerBuffers {
         model: &Qwen3<'_>,
         layer: &QwenLayer,
         boundary: [&Buffer; 3],
-        mlp_rows: Option<[&Buffer; 2]>,
+        keep: Option<&ReplayColumns>,
     ) {
         let [before, mid, after] = boundary;
         let n = self.projection.rows;
-        self.record_mid(batch, model, layer, before, mid);
+        self.record_mid(batch, model, layer, before, mid, keep);
         self.projection.normalize(
             batch,
             mid,
@@ -6267,7 +6279,9 @@ impl LayerBuffers {
             1024,
             3072,
         );
-        let [raw, mapped] = mlp_rows.unwrap_or([&self.gate, &self.gate]);
+        let [raw, mapped] = keep.map_or([&self.gate, &self.gate], |cells| {
+            [&cells.mlp[0], &cells.mlp[1]]
+        });
         batch.dispatch(
             62,
             &[
@@ -6281,7 +6295,7 @@ impl LayerBuffers {
             [
                 (n * 3072) as u32,
                 ((n - 1) * 3072) as u32,
-                u32::from(mlp_rows.is_some()),
+                u32::from(keep.is_some()),
             ],
             (n * 3072).div_ceil(LANES),
             LANES,
@@ -6295,6 +6309,79 @@ impl LayerBuffers {
             (n * 1024).div_ceil(LANES),
             LANES,
         );
+    }
+}
+
+struct ReplayColumns {
+    mlp: [Buffer; 2],
+    rotary: [Buffer; 2],
+}
+
+/// Scratch for one causal layer prefix. Drop it after proving that layer.
+pub struct LayerReplay<'trace> {
+    owner: &'trace Object,
+    layer: usize,
+    position: u32,
+    before: &'trace Buffer,
+    mid: Buffer,
+    after: Buffer,
+    work: LayerBuffers,
+    columns: ReplayColumns,
+}
+
+impl LayerReplay<'_> {
+    fn ensure(&self, owner: &Object, layer: usize, position: u32) -> Result<()> {
+        if !std::ptr::eq(self.owner, owner) || self.layer != layer || self.position != position {
+            return Err(error("Qwen3 layer replay does not match proof statement"));
+        }
+        Ok(())
+    }
+}
+
+impl Qwen3<'_> {
+    pub fn replay_layer<'trace>(
+        &'trace self,
+        trace: &'trace QwenTrace,
+        layer: usize,
+        position: u32,
+    ) -> Result<LayerReplay<'trace>> {
+        let _pool = Pool::enter();
+        let weights = self
+            .layers
+            .get(layer)
+            .ok_or_else(|| error("invalid Qwen3 layer"))?;
+        let before = &trace.residuals[layer];
+        let rows = position as usize + 1;
+        if rows > before.words / QWEN_WIDTH {
+            return Err(error("invalid Qwen3 layer replay position"));
+        }
+        let alloc = |words| Buffer::new(&self.metal.device, words);
+        let replay = LayerReplay {
+            owner: &self.embed.object,
+            layer,
+            position,
+            before,
+            mid: alloc(rows * QWEN_WIDTH)?,
+            after: alloc(rows * QWEN_WIDTH)?,
+            work: LayerBuffers::new(self.metal, rows)?,
+            columns: ReplayColumns {
+                mlp: [alloc(QWEN_MLP)?, alloc(QWEN_MLP)?],
+                rotary: [alloc(2048)?, alloc(rows * 1024)?],
+            },
+        };
+        let batch = Batch::new(self.metal)?;
+        replay.work.record(
+            &batch,
+            self,
+            weights,
+            [before, &replay.mid, &replay.after],
+            Some(&replay.columns),
+        );
+        batch.finish()?;
+        if replay.work.projection.status.read()[0] != 0 {
+            return Err(error("Qwen3 layer replay exceeds fixed-point bounds"));
+        }
+        Ok(replay)
     }
 }
 
@@ -7479,14 +7566,41 @@ fn final_norm_denominator(squares: u128) -> u128 {
 impl Qwen3<'_> {
     /// Combine the normalization relation, its squared norm, and a
     /// second evaluation of the same input row in one Sumcheck.
-    pub fn reduce_norm(&self, trace: &QwenTrace, s: &NormStatement<'_>) -> Result<NormReduction> {
+    pub fn reduce_final_norm(
+        &self,
+        trace: &QwenTrace,
+        s: &NormStatement<'_>,
+    ) -> Result<NormReduction> {
+        let last = &trace.residuals[QWEN_LAYERS];
+        if s.layer.is_some() || s.position as usize >= last.words / QWEN_WIDTH {
+            return Err(error("invalid Qwen3 final normalization position"));
+        }
+        self.reduce_norm_row(s, [last, &trace.head, &self.norm])
+    }
+
+    pub fn reduce_norm(
+        &self,
+        replay: &LayerReplay<'_>,
+        s: &NormStatement<'_>,
+    ) -> Result<NormReduction> {
+        let layer = s
+            .layer
+            .ok_or_else(|| error("missing Qwen3 normalization layer"))?;
+        replay.ensure(&self.embed.object, layer, s.position)?;
+        self.reduce_norm_row(
+            s,
+            [
+                &replay.mid,
+                &replay.work.projection.hidden,
+                &self.layers[layer].mlp_norm,
+            ],
+        )
+    }
+
+    fn reduce_norm_row(&self, s: &NormStatement<'_>, row: [&Buffer; 3]) -> Result<NormReduction> {
         let _pool = Pool::enter();
         let preamble = norm_preamble(s)?;
-        let rows = s.position as usize + 1;
-        let last = &trace.residuals[QWEN_LAYERS];
-        if rows > last.words / QWEN_WIDTH {
-            return Err(error("invalid Qwen3 normalization position"));
-        }
+        let [residual, normalized, weights] = row;
         let device = &self.metal.device;
         let alloc = |words| Buffer::new(device, words);
         let mut public = alloc(preamble.len() / 4)?;
@@ -7531,37 +7645,7 @@ impl Qwen3<'_> {
         let mut status = alloc(1)?;
         status.upload(&[0]);
         let batch = Batch::new(self.metal)?;
-        let replay = s
-            .layer
-            .map(|index| -> Result<_> {
-                Ok((
-                    index,
-                    LayerBuffers::new(self.metal, rows)?,
-                    alloc(rows * QWEN_WIDTH)?,
-                ))
-            })
-            .transpose()?;
-        let (residual, normalized, weights, status) = match &replay {
-            Some((index, work, mid)) => {
-                let layer = &self.layers[*index];
-                work.record_mid(&batch, self, layer, &trace.residuals[*index], mid);
-                work.projection.normalize(
-                    &batch,
-                    mid,
-                    &layer.mlp_norm,
-                    &work.projection.hidden,
-                    1024,
-                    rows,
-                );
-                (
-                    mid,
-                    &work.projection.hidden,
-                    &layer.mlp_norm,
-                    &work.projection.status,
-                )
-            }
-            None => (last, &trace.head, &self.norm, &status),
-        };
+        let status = &status;
         batch.dispatch(
             75,
             &[
@@ -7692,21 +7776,15 @@ impl Qwen3<'_> {
     /// Consume either the model-layer output or the post-attention residual.
     pub fn reduce_layer(
         &self,
-        trace: &QwenTrace,
+        replay: &LayerReplay<'_>,
         s: &LayerStatement<'_>,
     ) -> Result<LayerReduction> {
         let _pool = Pool::enter();
         let preamble = layer_preamble(s)?;
-        let before = &trace.residuals[s.layer];
-        let rows = s.position as usize + 1;
-        if rows > before.words / QWEN_WIDTH {
-            return Err(error("invalid Qwen3 residual position"));
-        }
+        replay.ensure(&self.embed.object, s.layer, s.position)?;
+        let work = &replay.work;
         let layer = &self.layers[s.layer];
-        let work = LayerBuffers::new(self.metal, rows)?;
         let alloc = |words| Buffer::new(&self.metal.device, words);
-        let mid = alloc(rows * QWEN_WIDTH)?;
-        let after = alloc(rows * QWEN_WIDTH)?;
         let mut public = alloc(preamble.len() / 4)?;
         public.upload(
             &preamble
@@ -7742,14 +7820,13 @@ impl Qwen3<'_> {
         let status = &work.projection.status;
         let batch = Batch::new(self.metal)?;
         let [parent, output, projection, weights] = match s.branch {
-            ResidualBranch::Mlp => {
-                work.record(&batch, self, layer, [before, &mid, &after], None);
-                [&mid, &after, &work.gate, &layer.down]
-            }
-            ResidualBranch::Attention => {
-                work.record_mid(&batch, self, layer, before, &mid);
-                [before, &mid, &work.attention, &layer.attention_out]
-            }
+            ResidualBranch::Mlp => [&replay.mid, &replay.after, &work.gate, &layer.down],
+            ResidualBranch::Attention => [
+                replay.before,
+                &replay.mid,
+                &work.attention,
+                &layer.attention_out,
+            ],
         };
         batch.dispatch(
             64,
@@ -7851,20 +7928,18 @@ fn mlp_preamble(s: &MlpStatement<'_>) -> Result<Vec<u8>> {
 
 impl Qwen3<'_> {
     /// Reduce the product and both input projections in one Metal submission.
-    pub fn reduce_mlp(&self, trace: &QwenTrace, s: &MlpStatement<'_>) -> Result<MlpReduction> {
+    pub fn reduce_mlp(
+        &self,
+        replay: &LayerReplay<'_>,
+        s: &MlpStatement<'_>,
+    ) -> Result<MlpReduction> {
         let _pool = Pool::enter();
         let preamble = mlp_preamble(s)?;
-        let before = &trace.residuals[s.layer];
-        let rows = s.position as usize + 1;
-        if rows > before.words / QWEN_WIDTH {
-            return Err(error("invalid Qwen3 MLP position"));
-        }
+        replay.ensure(&self.embed.object, s.layer, s.position)?;
+        let work = &replay.work;
         let layer = &self.layers[s.layer];
-        let work = LayerBuffers::new(self.metal, rows)?;
+        let [raw, mapped] = &replay.columns.mlp;
         let alloc = |words| Buffer::new(&self.metal.device, words);
-        let mid = alloc(rows * QWEN_WIDTH)?;
-        let raw = alloc(QWEN_MLP)?;
-        let mapped = alloc(QWEN_MLP)?;
         let mut public = alloc(preamble.len() / 4)?;
         public.upload(
             &preamble
@@ -7902,17 +7977,9 @@ impl Qwen3<'_> {
         let scratch = alloc(4 * QWEN_WIDTH)?;
         let quadratic = alloc(8 * 10)?;
         let batch = Batch::new(self.metal)?;
-        // The post-MLP residual is dead for this reduction, so it can alias mid.
-        work.record(
-            &batch,
-            self,
-            layer,
-            [before, &mid, &mid],
-            Some([&raw, &mapped]),
-        );
         batch.dispatch(
             77,
-            &[&work.gate, &work.up, &mapped, &anchor, &product, &initial],
+            &[&work.gate, &work.up, mapped, &anchor, &product, &initial],
             [s.position],
             1,
             LANES,
@@ -7957,7 +8024,7 @@ impl Qwen3<'_> {
             81,
             &[
                 &work.projection.hidden,
-                &raw,
+                raw,
                 &eq,
                 &product,
                 &matrices,
@@ -8066,18 +8133,14 @@ impl Qwen3<'_> {
     /// receives claims for the exponential table outputs, scores and V.
     pub fn reduce_attention(
         &self,
-        trace: &QwenTrace,
+        replay: &LayerReplay<'_>,
         s: &AttentionStatement<'_>,
     ) -> Result<AttentionReduction> {
         let _pool = Pool::enter();
         let preamble = attention_preamble(s)?;
-        let before = &trace.residuals[s.layer];
-        let rows = s.position as usize + 1;
-        if rows > before.words / QWEN_WIDTH {
-            return Err(error("invalid Qwen3 attention position"));
-        }
-        let layer = &self.layers[s.layer];
-        let work = LayerBuffers::new(self.metal, rows)?;
+        replay.ensure(&self.embed.object, s.layer, s.position)?;
+        let work = &replay.work;
+        let rows = work.projection.rows;
         let alloc = |words| Buffer::new(&self.metal.device, words);
         let mut public = alloc(preamble.len() / 4)?;
         public.upload(
@@ -8116,7 +8179,6 @@ impl Qwen3<'_> {
         let score_rounds = alloc(12 * 11)?;
         let score_point = alloc(4 * 11)?;
         let batch = Batch::new(self.metal)?;
-        work.record_attention(&batch, self, layer, before);
         batch.dispatch(
             83,
             &[&work.scores, &self.exp, &factors, &raw, &scales, &initial],
@@ -8359,14 +8421,15 @@ impl RotaryWork {
         })
     }
 
-    fn record(&self, batch: &Batch<'_>, work: &ProjectionBuffers, position: u32, key: bool) {
-        let source = if key { &work.k } else { &work.q };
+    fn record(&self, batch: &Batch<'_>, replay: &LayerReplay<'_>, key: bool) {
+        let work = &replay.work.projection;
+        let source = &replay.columns.rotary[usize::from(key)];
         let groups = self.domain.div_ceil(LANES);
         let [x, w] = &self.operands;
         batch.dispatch(
             89,
             &[source, &work.rope, &self.factors, x, w, &self.partials],
-            [position, self.keys as u32, u32::from(key)],
+            [replay.position, self.keys as u32, u32::from(key)],
             groups,
             LANES,
         );
@@ -8424,22 +8487,17 @@ impl Qwen3<'_> {
     /// Share one Q/K replay, then close both linear rotary reductions on Metal.
     pub fn reduce_rope(
         &self,
-        trace: &QwenTrace,
+        replay: &LayerReplay<'_>,
         s: &RotaryStatement<'_>,
     ) -> Result<RotaryReduction> {
         let _pool = Pool::enter();
         let query = RotaryWork::new(self.metal, s, false)?;
         let key = RotaryWork::new(self.metal, s, true)?;
-        let before = &trace.residuals[s.layer];
-        let rows = s.position as usize + 1;
-        if rows > before.words / QWEN_WIDTH {
-            return Err(error("invalid Qwen3 rotary position"));
-        }
-        let work = ProjectionBuffers::new(self.metal, rows)?;
+        replay.ensure(&self.embed.object, s.layer, s.position)?;
+        let work = &replay.work.projection;
         let batch = Batch::new(self.metal)?;
-        work.record_qk(&batch, &self.layers[s.layer], before);
-        query.record(&batch, &work, s.position, false);
-        key.record(&batch, &work, s.position, true);
+        query.record(&batch, replay, false);
+        key.record(&batch, replay, true);
         batch.finish()?;
         if work.status.read()[0] != 0 {
             return Err(error("Qwen3 rotary replay or challenge rejection"));

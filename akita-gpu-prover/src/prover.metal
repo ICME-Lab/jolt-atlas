@@ -2657,13 +2657,19 @@ kernel void qwen_rms(device const int *input [[buffer(0)]],
 kernel void qwen_rope(device int *values [[buffer(0)]],
                       device const int *rope [[buffer(1)]],
                       device atomic_uint *status [[buffer(2)]],
-                      constant uint2 &dims [[buffer(4)]],
+                      device int *snapshot [[buffer(3)]],
+                      constant packed_uint3 &dims [[buffer(4)]],
                       uint i [[thread_position_in_grid]]) {
   if (i >= dims.x * dims.y * 64)
     return;
   uint head = i / 64, c = i % 64, pos = head / dims.y;
   uint off = head * 128 + c;
   long x = values[off], y = values[off + 64], ca = rope[128 * pos + 2 * c], sa = rope[128 * pos + 2 * c + 1];
+  if (dims.z == 1 || (dims.z == 2 && pos + 1 == dims.x)) {
+    uint offset = dims.z == 2 ? off - pos * dims.y * 128 : off;
+    snapshot[offset] = int(x);
+    snapshot[offset + 64] = int(y);
+  }
   values[off] = qwen_checked(qwen_round(x * ca - y * sa, 16384), status);
   values[off + 64] = qwen_checked(qwen_round(y * ca + x * sa, 16384), status);
 }
@@ -3552,7 +3558,7 @@ kernel void rope_operands(device const int *input [[buffer(0)]],
   x[j] = F(0);
   coeff[j] = F(0);
   if (position <= p.x) {
-    uint offset = (position * (p.z ? 8 : 16) + head) * 128;
+    uint offset = ((p.z ? position * 8 : 0) + head) * 128;
     int cos = rope[position * 128 + 2 * pair], sin = rope[position * 128 + 2 * pair + 1];
     int v = input[offset + feature], other = input[offset + (feature ^ 64u)];
     bool low = feature < 64;

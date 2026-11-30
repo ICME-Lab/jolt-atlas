@@ -92,6 +92,10 @@ the weighted normalization relation and carries a claim for the last
 layer's residual. The greedy bound across the vocabulary and the
 normalization rounding still require witness constraints.
 
+The reverse pass replays each causal layer prefix once. Its residual,
+MLP, normalization, attention, and rotary reductions share the
+resident buffers. The replay keeps the selected query row and the
+causal keys from before rotation for the rotary proof.
 The residual proofs follow the actual reverse dependency order.
 The down projection yields the MLP product and skip claims. After the
 MLP reduction, its RMSNorm combines the skip evaluation and the

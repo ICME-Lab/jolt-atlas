@@ -175,11 +175,11 @@ fn checkpoint_trace() {
         .unwrap();
     assert_eq!(cert.selected, [198]);
     assert_eq!(cert.scores, [250973]);
-    assert_eq!(groups.len(), 9);
+    assert_eq!(groups.len(), 10);
     // Quantize the verifier's public table independently of Metal.
     let location = Command::new("python3").args(["-c",r#"import json,sys
 with open(sys.argv[1],'rb') as f:
- n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight']))"#]).arg(&path).output().unwrap();
+ n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight','model.layers.27.mlp.up_proj.weight']))"#]).arg(&path).output().unwrap();
     assert!(location.status.success());
     use std::io::{Read, Seek};
     let mut checkpoint = std::fs::File::open(&path).unwrap();
@@ -204,6 +204,7 @@ with open(sys.argv[1],'rb') as f:
     };
     let table = read_weights(151936 * 1024);
     let down = read_weights(1024 * 3072);
+    let up = read_weights(3072 * 1024);
     let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
 with open(sys.argv[1],'rb') as f:
  n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n)); f.seek(8+n+h['model.norm.weight']['data_offsets'][0]); v=struct.unpack('<1024H',f.read(2048))
@@ -225,6 +226,7 @@ with open(sys.argv[1],'rb') as f:
                     &table,
                     &norm,
                     &down,
+                    &up,
                     [31; 32],
                     [19; 32],
                     tokens,
@@ -342,6 +344,7 @@ with open(sys.argv[1],'rb') as f:
             &table,
             &norm,
             &down,
+            &up,
             [31; 32],
             [19; 32],
             &ids[..8],
@@ -353,6 +356,12 @@ with open(sys.argv[1],'rb') as f:
         )
         .is_err());
     };
+    proof.down[0].hidden ^= 1;
+    reject(proof);
+    proof.down[0].hidden ^= 1;
+    proof.down[0].factors[0] ^= 1;
+    reject(proof);
+    proof.down[0].factors[0] ^= 1;
     proof.down[0].gate ^= 1;
     reject(proof);
     proof.down[0].gate ^= 1;
@@ -393,10 +402,10 @@ with open(sys.argv[1],'rb') as f:
     let digest = h.wait_with_output().unwrap();
     assert!(digest.status.success());
     // NumPy Q14 reference: project every token in the vocabulary, compute the
-    // integer margins and both rounding witnesses, then evaluate all 423 one-hot polynomials.
+    // integer margins and all four rounding witnesses, then evaluate all 470 one-hot polynomials.
     assert!(String::from_utf8(digest.stdout)
         .unwrap()
-        .contains("8db160336840ef4212b53811986b58d5a3e7b2f4ebee3819e4b75de34582eee3"));
+        .contains("139b486971735d2c4e448e587fbb4e311bfd950bf72e83e06ef89b12591ed55b"));
     if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
         let text = std::fs::read_to_string(path).unwrap();
         let tokens = text
@@ -408,9 +417,9 @@ with open(sys.argv[1],'rb') as f:
         let (trace, groups) = model
             .trace_and_commit(&tokens, &[1023], &key, [31; 32])
             .unwrap();
-        assert_eq!(groups.len(), 9);
+        assert_eq!(groups.len(), 10);
         eprintln!(
-            "1024-token trace + head, norm and last down projection wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + head, norm, gated product and last up/down projections wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected
@@ -450,6 +459,7 @@ with open(sys.argv[1],'rb') as f:
             &table,
             &norm,
             &down,
+            &up,
             [31; 32],
             [19; 32],
             &tokens,
@@ -473,7 +483,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         }
         eprintln!(
-            "1024-token CPU head and nine root relation reductions {:?}",
+            "1024-token CPU head and ten root relation reductions {:?}",
             verification.elapsed()
         );
     }

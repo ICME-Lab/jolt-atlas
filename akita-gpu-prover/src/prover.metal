@@ -1008,7 +1008,7 @@ kernel void write_quotient_digits(device const F *source [[buffer(0)]],
 }
 
 
-struct SwitchDraw { uint message_words, alpha_bits, tau0, tau0_bits, tau1, tau1_bits; };
+struct SwitchDraw { uint message_words, alpha_bits, tau0, tau0_bits, tau1, tau1_bits, payload_words; };
 kernel void ring_switch_draw(device const ulong *payload [[buffer(0)]],
                               device ulong *message [[buffer(1)]],
                               device F *challenges [[buffer(2)]], device uint *control [[buffer(3)]],
@@ -1022,7 +1022,7 @@ kernel void ring_switch_draw(device const ulong *payload [[buffer(0)]],
     s.words[i] = continuation[i];
   s.absorbed = uint(continuation[25]);
   s.squeezed = uint(continuation[26]);
-  for (uint i = 0; i < 32; ++i)
+  for (uint i = 0; i < (p.payload_words ? p.payload_words : 32); ++i)
     s.put(payload[i]);
 
   threadgroup uint best[4];
@@ -1375,7 +1375,7 @@ kernel void stage2_basis(device const F *challenges [[buffer(0)]],
   if (i < 128)
     table.binary[i] = field_pow(integer(2), i);
   uint n = ctz(p.lanes) + 4;
-  uint rows = p.ranks + p.slices + p.d_rows + 6;
+  uint rows = p.ranks + p.slices + p.d_rows + 6 - 4 * uint(p.ends[0] == 1);
   uint row_domain = 1u << (32u - clz(rows - 1));
   if (i < row_domain)
     table.beta[i] = eq_axis(challenges + 1 + n, i, row_domain);
@@ -1740,7 +1740,7 @@ kernel void recursive_value(device const F *partials [[buffer(0)]],
   }
 }
 
-struct ContinueDraw { uint input_words, output_words, rounds, nonce, work; };
+struct ContinueDraw { uint input_words, output_words, rounds, nonce, work, payload_fields; };
 kernel void recursive_draw(device const ulong *previous [[buffer(0)]],
                             device const F *point [[buffer(1)]],
                             device const F *claims [[buffer(2)]],
@@ -1762,7 +1762,7 @@ kernel void recursive_draw(device const ulong *previous [[buffer(0)]],
   for (uint i = 0; i < p.rounds; ++i)
     put_field(s, point[i]);
   put_field(s, claims[0]);
-  for (uint i = 0; i < 16; ++i)
+  for (uint i = 0; i < (p.payload_fields ? p.payload_fields : 16); ++i)
     put_field(s, payload[i]);
   s.put(p.nonce);
   threadgroup uint best[4];

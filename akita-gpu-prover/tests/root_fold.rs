@@ -393,7 +393,7 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
         let alpha = challenges[0];
         let beta = equality(&challenges[rounds + 1..]);
         let last = committed.root.profile.inner.rows + committed.root.profile.slices + 6;
-        let eval_payload = |alpha: Field, bytes: &[u8; 256]| {
+        let eval_payload = |alpha: Field, bytes: &[u8]| {
             bytes
                 .as_chunks::<16>()
                 .0
@@ -611,6 +611,15 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 (point, result)
             };
             for (&degree, record) in plan.product_stage_arities().iter().zip(&range.products) {
+                let bad = successor
+                    .digits
+                    .read()
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes)
+                    .map(|x| x as i8)
+                    .enumerate()
+                    .find(|&(_, x)| !(-32..32).contains(&x));
+                assert_eq!(bad, None, "live {}", successor.live);
                 let (point, expected) =
                     replay_rounds(verifier, &anchor, degree, claim, &record.rounds);
                 let values = receive_field_group::<Field>(verifier, site, record.children).unwrap();
@@ -620,7 +629,11 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                         a + w * values.iter().copied().fold(to_field(1), |a, b| a * b)
                     },
                 );
-                assert_eq!(expected, want, "recursive range product");
+                assert_eq!(
+                    expected, want,
+                    "recursive range product, live {}, degree {degree}",
+                    successor.live
+                );
                 verifier
                     .check_grind(if degree == 2 { 1 } else { 3 })
                     .unwrap();
@@ -671,7 +684,7 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
         let batching = to_field(scalar_from_words(&recursive.range.terminal.read()[12..16]));
         let joint = batching * image
             + beta[n - 1] * eval_payload(alpha, &super::payload(&recursive.products[2].image))
-            + beta[n - 2] * eval_payload(alpha, &folded.successor.payload())
+            + beta[n - 2] * eval_payload(alpha, folded.successor.payload())
             + beta[n] * w;
         let (point, evaluation) = replay_stage2(
             &mut verifier,
@@ -679,88 +692,122 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             &recursive.successor,
             joint,
         );
-        let reduced = &folded.reduced;
-        let plan = committed.root.profile.reduced();
-        public_fields(&mut verifier, site, &point).unwrap();
-        public_fields(&mut verifier, site, &[evaluation]).unwrap();
-        let h = receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
-        assert_eq!(
-            h.iter()
-                .flat_map(|f| f.to_canonical_u128().to_le_bytes())
-                .collect::<Vec<_>>(),
-            reduced.opening_payload()
+        let plans = std::iter::once(committed.root.profile.reduced()).chain(
+            ReducedStep::linf_suffix()
+                .into_iter()
+                .take(folded.linf_suffix.len()),
         );
-        assert!(receive_nonce(&mut verifier).unwrap() < 4096);
-        verifier
-            .check_grind(plan.blocks.next_power_of_two().ilog2())
+        let mut incoming = &recursive.successor;
+        let (mut point, mut evaluation) = (point, evaluation);
+        for (reduced, plan) in std::iter::once(&folded.reduced)
+            .chain(&folded.linf_suffix)
+            .zip(plans)
+        {
+            public_fields(&mut verifier, site, &point).unwrap();
+            public_fields(&mut verifier, site, &[evaluation]).unwrap();
+            let h =
+                receive_field_group::<Field>(&mut verifier, site, reduced.h.len() / 16).unwrap();
+            assert_eq!(
+                h.iter()
+                    .flat_map(|f| f.to_canonical_u128().to_le_bytes())
+                    .collect::<Vec<_>>(),
+                reduced.opening_payload()
+            );
+            assert!(receive_nonce(&mut verifier).unwrap() < 4096);
+            verifier
+                .check_grind(plan.blocks.next_power_of_two().ilog2())
+                .unwrap();
+            let family = FoldChallengeFamily::new(
+                FoldChallengeDrawDomain::EvaluationTrace,
+                64,
+                SparseChallengeConfig {
+                    count_pm1: 31,
+                    count_pm2: 10,
+                },
+                None,
+            )
             .unwrap();
-        let family = FoldChallengeFamily::new(
-            FoldChallengeDrawDomain::EvaluationTrace,
-            64,
-            SparseChallengeConfig {
-                count_pm1: 31,
-                count_pm2: 10,
-            },
-            None,
-        )
-        .unwrap();
-        let stream = family.stream(plan.blocks).unwrap();
-        let message = verifier
-            .challenge_message(stream.message_len(), |bytes| {
-                assert!(stream.decode(bytes)?.is_some());
-                Ok(bytes.to_vec())
-            })
+            let stream = family.stream(plan.blocks).unwrap();
+            let message = verifier
+                .challenge_message(stream.message_len(), |bytes| {
+                    assert!(stream.decode(bytes)?.is_some());
+                    Ok(bytes.to_vec())
+                })
+                .unwrap();
+            assert_eq!(
+                reduced.duplex.read()[..message.len() / 4]
+                    .iter()
+                    .flat_map(|x| x.to_le_bytes())
+                    .collect::<Vec<_>>(),
+                message
+            );
+            let outgoing = receive_field_group::<Field>(
+                &mut verifier,
+                site,
+                reduced.successor.payload().len() / 16,
+            )
             .unwrap();
-        assert_eq!(
-            reduced.duplex.read()[..message.len() / 4]
-                .iter()
-                .flat_map(|x| x.to_le_bytes())
-                .collect::<Vec<_>>(),
-            message
-        );
-        let outgoing = receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
-        assert_eq!(
-            outgoing
-                .iter()
-                .flat_map(|f| f.to_canonical_u128().to_le_bytes())
-                .collect::<Vec<_>>(),
-            reduced.successor.payload()
-        );
-        let width = reduced.successor.live.next_power_of_two().ilog2() as usize;
-        let row_count = plan.rank_a + plan.rank_b + 7;
-        let row_bits = row_count.next_power_of_two().ilog2() as usize;
-        let mut sw = Vec::new();
-        for (work, count) in [(7, 1), (5, width), (3, row_bits)] {
-            verifier.check_grind(work).unwrap();
-            sw.extend(verifier.challenges::<Field>(count).unwrap());
+            assert_eq!(
+                outgoing
+                    .iter()
+                    .flat_map(|f| f.to_canonical_u128().to_le_bytes())
+                    .collect::<Vec<_>>(),
+                reduced.successor.payload()
+            );
+            let width = reduced.successor.live.next_power_of_two().ilog2() as usize;
+            let row_count = plan.opening_rows();
+            let row_bits = row_count.next_power_of_two().ilog2() as usize;
+            let mut sw = Vec::new();
+            for (work, count) in [
+                (7, 1),
+                (width.ilog2() + 1, width),
+                (row_bits.ilog2() + 1, row_bits),
+            ] {
+                verifier.check_grind(work).unwrap();
+                sw.extend(verifier.challenges::<Field>(count).unwrap());
+            }
+            assert_eq!(
+                reduced
+                    .challenges
+                    .read()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|x| scalar_from_words(x))
+                    .collect::<Vec<_>>(),
+                sw.iter().map(|f| f.to_canonical_u128()).collect::<Vec<_>>()
+            );
+            let image = replay_range(
+                &mut verifier,
+                &reduced.range,
+                &sw,
+                &reduced.successor,
+                plan.basis,
+            );
+            let beta = equality(&sw[width + 1..]);
+            let alpha = sw[0];
+            let n = row_count - 1;
+            let batching = to_field(scalar_from_words(&reduced.range.terminal.read()[12..16]));
+            let bound = if plan.compression.is_some() {
+                beta[n - 2] * eval_payload(alpha, incoming.payload())
+            } else {
+                incoming
+                    .payload()
+                    .as_chunks::<1024>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .map(|(row, bytes)| beta[1 + plan.rank_a + row] * eval_payload(alpha, bytes))
+                    .fold(to_field(0), |sum, value| sum + value)
+            };
+            let joint = batching * image
+                + beta[n - 1] * eval_payload(alpha, &reduced.h)
+                + bound
+                + beta[n] * evaluation;
+            (point, evaluation) =
+                replay_stage2(&mut verifier, &reduced.sumcheck, &reduced.successor, joint);
+            incoming = &reduced.successor;
         }
-        assert_eq!(
-            reduced
-                .challenges
-                .read()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|x| scalar_from_words(x))
-                .collect::<Vec<_>>(),
-            sw.iter().map(|f| f.to_canonical_u128()).collect::<Vec<_>>()
-        );
-        let image = replay_range(
-            &mut verifier,
-            &reduced.range,
-            &sw,
-            &reduced.successor,
-            plan.basis,
-        );
-        let beta = equality(&sw[width + 1..]);
-        let alpha = sw[0];
-        let n = row_count - 1;
-        let batching = to_field(scalar_from_words(&reduced.range.terminal.read()[12..16]));
-        let joint = batching * image
-            + beta[n - 1] * eval_payload(alpha, &reduced.h)
-            + beta[n - 2] * eval_payload(alpha, &recursive.successor.payload())
-            + beta[n] * evaluation;
-        replay_stage2(&mut verifier, &reduced.sumcheck, &reduced.successor, joint);
         check_second_layout(&folded, &profile, rounds);
         let gpu_words = folded.duplex.read();
         assert_eq!(
@@ -1028,7 +1075,7 @@ fn check_successor(
             .collect();
     }
     assert_eq!(
-        successor.payload().as_slice(),
+        successor.payload(),
         packed
             .into_iter()
             .flat_map(u128::to_le_bytes)

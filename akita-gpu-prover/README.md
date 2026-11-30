@@ -46,6 +46,10 @@ the successor evaluation with a direct evaluation of the packed witness.
 The descriptor binds the setup seed, selected catalog row, effective schedule,
 grinding plan and opening layout.
 
-The full Qwen3 proof, remaining recursive levels and terminal verification
-are still under development. See [BENCHMARKS.md](BENCHMARKS.md) for the scope and
+The 2-column schedule continues through the transition to a raw
+commitment and completes Stage 2 of the fourth recursive level. The
+47-column schedule completes Stage 2 of the second recursive level.
+The remaining levels require the scheduled physical L2 norm proof.
+The full Qwen3 proof and terminal verification are still under
+development. See [BENCHMARKS.md](BENCHMARKS.md) for the scope and
 timings of the implemented components.

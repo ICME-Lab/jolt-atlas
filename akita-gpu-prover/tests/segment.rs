@@ -564,7 +564,7 @@ fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
     for (name, mut series) in [
         ("commit", samples),
         ("H", prepare),
-        ("fold through second recursive Stage 2", fold),
+        ("fold through recursive Stage 2 prefix", fold),
         ("total", totals),
     ] {
         series.sort_unstable();

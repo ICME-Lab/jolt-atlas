@@ -894,3 +894,20 @@ rebuild the descriptor, check the initial joint claim, and check the value
 carried to the next level against the packed witness. The linear factor
 at the Stage 2 terminal point still uses a value produced by the GPU in
 these tests. The measurements end before the later folds and terminal checks.
+
+## Transition to raw recursive commitments
+
+Same synthetic inputs, Mac, and median procedure. The column profiles
+end at different levels because the 47-column schedule requires the
+physical L2 norm proof at the third recursive level.
+
+| Columns | Last recursive Stage 2 | Setup ms | Root commit ms | Root H ms | Fold ms | Total ms | Prefix bytes |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 4 | 203.52 | 7.71 | 2.65 | 248.59 | 258.94 | 24,915 |
+| 47 | 2 | 313.35 | 70.53 | 8.29 | 294.66 | 372.91 | 8,952 |
+
+The total excludes setup. The 2-column prefix now includes two more
+commitments, range proofs and relation sumchecks. Its total increased by
+51.04 ms between runs. For the 47-column input the two runs cover the
+same operations. These measurements use synthetic commitments and exclude
+full model proof generation and terminal verification.

@@ -222,10 +222,25 @@ with open(sys.argv[1],'rb') as f:
             |_| vec![u32::try_from(n - 1).unwrap()],
             |s| s.split(',').map(|x| x.parse::<u32>().unwrap()).collect(),
         );
+        let digest = Command::new("openssl")
+            .args(["dgst", "-sha256", "-binary"])
+            .arg(&checkpoint)
+            .output()
+            .unwrap();
+        assert!(digest.status.success());
+        let checkpoint_digest = digest.stdout.try_into().unwrap();
         let verifier_key = akita_gpu_prover::VerifierKey::new([19; 32]);
         let verify = |file: &[u8], ids: &[u32]| {
             verifier_key.verify_model_bytes(
-                table, norm, &layers, embeddings, [31; 32], &tokens, &positions, ids, file,
+                table,
+                norm,
+                &layers,
+                embeddings,
+                checkpoint_digest,
+                &tokens,
+                &positions,
+                ids,
+                file,
             )
         };
         let (reference, bytes) = if let Some(path) = std::env::var_os("QWEN3_VERIFY_FILE") {
@@ -248,7 +263,7 @@ with open(sys.argv[1],'rb') as f:
                 None => Box::new(&mut bytes),
             };
             let (ids, times) = model
-                .prove(&tokens, &positions, &key, [31; 32], writer)
+                .prove(&tokens, &positions, &key, checkpoint_digest, writer)
                 .unwrap();
             let generation = start.elapsed();
             assert_eq!(ids, reference);

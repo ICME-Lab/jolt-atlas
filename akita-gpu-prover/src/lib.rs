@@ -3606,13 +3606,14 @@ mod metal {
             tokens: &[u32],
             positions: &[u32],
             key: &RootKey<'m>,
-            context: [u8; 32],
+            checkpoint_digest: [u8; 32],
             writer: impl std::io::Write,
         ) -> Result<(Vec<u32>, ProvingTimes), String> {
             use super::Wire;
             use std::io::Write;
             let start = std::time::Instant::now();
-            let (trace, groups) = self.trace_and_commit(tokens, positions, key, context)?;
+            let (trace, groups) =
+                self.trace_and_commit(tokens, positions, key, checkpoint_digest)?;
             let model = start.elapsed();
             let head = trace.head_proof.as_ref().ok_or("missing model proof")?;
             let mut out = std::io::BufWriter::new(writer);
@@ -8339,7 +8340,7 @@ impl VerifierKey {
         norm_weights: &[i32; 1024],
         layers: &[LayerWeights<'_>; 28],
         embeddings: &[i16],
-        context: [u8; 32],
+        checkpoint_digest: [u8; 32],
         tokens: &[u32],
         positions: &[u32],
         ids: &[u32],
@@ -8377,7 +8378,7 @@ impl VerifierKey {
             norm_weights,
             layers,
             embeddings,
-            context,
+            checkpoint_digest,
             tokens,
             positions,
             ids,

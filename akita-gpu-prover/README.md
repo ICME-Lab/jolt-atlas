@@ -65,8 +65,10 @@ the sign-dependent tie at an even divisor.
 writer. It returns the greedy token IDs and elapsed times for model execution
 and commitments, greedy openings, and lookup openings. The proof carries one
 winning score per requested position. `VerifierKey::verify_model_bytes` takes
-the public weights, context, input tokens, positions, selected IDs and proof
+the public weights, checkpoint digest, input tokens, positions, selected IDs and proof
 bytes, and checks the scores, model equations and openings independently.
+Use the same trusted 32-byte checkpoint digest when proving and verifying. The
+checkpoint benchmark computes SHA-256 over the safetensors file.
 Each completed opening is written before the next is generated. Passing a
 file writer bounds the prover’s memory for serialized openings to one group.
 The prover checks the device’s maximum buffer length and recommended working

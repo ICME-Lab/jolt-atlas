@@ -53,10 +53,13 @@ the terminal inner images before drawing its ring-switch challenges.
 Metal computes the terminal ring partials, digests and folded response.
 The host writes the Golomb-Rice payload.
 
-Tests replay the proof stream through EOF. The terminal test recomputes
-the two missing last-block values from the public key, received proof
-and challenges, checks their digests and compares the scalar opening.
-For every Stage 2, the CPU test reconstructs the linear and quadratic
-weights from the public key and transcript challenges. These checks run
-inside the test harness alongside prover diagnostics. A standalone verifier
-and the integrated Qwen3 proof remain outstanding. See [BENCHMARKS.md](BENCHMARKS.md) for scope and timings.
+The CPU-only `AkitaVerifier` prepares the seeded public matrices once
+per catalog profile. Its `verify` method takes the public commitment,
+session, evaluation point, claimed evaluations and proof bytes. It
+recomputes challenges and Stage 2 relation weights, checks the range and
+L2 claims, and recovers the two omitted terminal blocks before checking
+their digests and the final scalar opening. It rejects truncated and
+trailing proof bytes. It uses no Metal objects or prover state.
+
+The integrated Qwen3 proof remains outstanding. See
+[BENCHMARKS.md](BENCHMARKS.md) for the PCS benchmarks.

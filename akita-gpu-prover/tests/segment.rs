@@ -529,10 +529,14 @@ fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
         .prepare_akita_root(variables, columns, [17; 32])
         .unwrap();
     let setup = start.elapsed();
+    let start = std::time::Instant::now();
+    let verifier = akita_gpu_prover::AkitaVerifier::new(variables, columns, [17; 32]).unwrap();
+    let verifier_setup = start.elapsed();
     let mut samples = Vec::new();
     let mut prepare = Vec::new();
     let mut fold = Vec::new();
     let mut totals = Vec::new();
+    let mut verification = Vec::new();
     let point = vec![37; variables];
     for trial in 0..6 {
         let total = std::time::Instant::now();
@@ -547,10 +551,23 @@ fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
         let proof = opening.fold_native(b"root-fold-timing").unwrap();
         let fold_time = start.elapsed();
         let total_time = total.elapsed();
+        let started = std::time::Instant::now();
+        verifier
+            .verify(
+                akita_gpu_prover::AkitaOpening {
+                    session: b"root-fold-timing",
+                    commitment: &root.payload(),
+                    point: &point,
+                    values: &opening.values,
+                },
+                &proof.proof,
+            )
+            .unwrap();
+        let verification_time = started.elapsed();
         assert!(proof.resident_bytes() > 0);
         if trial == 0 {
             eprintln!(
-                "{variables} vars, {columns} cols: setup={setup:?}, proof={} B, retained={} B",
+                "{variables} vars, {columns} cols: setup={setup:?}, verifier setup={verifier_setup:?}, proof={} B, retained={} B",
                 proof.proof.len(),
                 proof.resident_bytes()
             );
@@ -559,6 +576,7 @@ fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
             samples.push(commit_time);
             prepare.push(prepare_time);
             totals.push(total_time);
+            verification.push(verification_time);
         }
     }
     for (name, mut series) in [
@@ -566,6 +584,7 @@ fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
         ("H", prepare),
         ("recursive folds and terminal opening", fold),
         ("total", totals),
+        ("independent CPU verification", verification),
     ] {
         series.sort_unstable();
         eprintln!(

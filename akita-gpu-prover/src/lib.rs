@@ -1343,6 +1343,81 @@ impl<'a> Batch<'a> {
     }
 }
 
+fn akita_matrices(profile: &RootProfile) -> Vec<Matrix> {
+    let polynomials = profile.polynomials;
+    let next = profile.successor();
+    let (_, second_a, second_b) = profile.second_commitment();
+    let reduced = profile.reduced();
+    let mut dimensions = vec![
+        Matrix { ..profile.inner },
+        Matrix { ..profile.outer },
+        Matrix {
+            rows: 1,
+            columns: profile.slices * profile.outer.degree * 4,
+            degree: 32,
+        },
+        Matrix {
+            rows: 1,
+            columns: 256,
+            degree: 16,
+        },
+        Matrix {
+            rows: 1,
+            columns: profile.blocks * profile.polynomials * (profile.inner.degree / 128) * 43,
+            degree: 128,
+        },
+        Matrix {
+            rows: 1,
+            columns: 512,
+            degree: 32,
+        },
+        next.inner,
+        next.outer,
+        next.opening,
+        Matrix {
+            rows: 1,
+            columns: next.opening.rows * 256,
+            degree: 32,
+        },
+        second_a,
+        second_b,
+    ];
+    let (a, b, width) = if polynomials == 2 {
+        (5, 2, 770)
+    } else {
+        (4, 1, 1664)
+    };
+    let matrix = |rows, columns, degree| Matrix {
+        rows,
+        columns,
+        degree,
+    };
+    dimensions.extend([
+        matrix(1, reduced.blocks * reduced.depth as usize, 64),
+        matrix(1, 256, 32),
+        matrix(a, 1024, 64),
+        matrix(b, width, 64),
+    ]);
+    if polynomials == 2 {
+        dimensions.extend([
+            matrix(1, 154, 64),
+            matrix(5, 512, 64),
+            matrix(4, 512, 64),
+            matrix(1, 352, 64),
+        ]);
+    } else {
+        dimensions.extend([
+            matrix(1, 416, 64),
+            matrix(4, 512, 64),
+            matrix(2, 792, 64),
+            matrix(1, 198, 64),
+            matrix(1, 352, 64),
+        ]);
+    }
+    dimensions.extend([matrix(1, 88, 64), matrix(4, 256, 64)]);
+    dimensions
+}
+
 impl Metal {
     /// Prepare the shared seeded public matrices for an explicitly supported
     /// K16 root. Preparation is reusable for every commitment under this seed.
@@ -1354,75 +1429,7 @@ impl Metal {
     ) -> Result<AkitaRoot<'_>> {
         let profile = RootProfile::catalog(variables, polynomials)?;
         let next = profile.successor();
-        let (_, second_a, second_b) = profile.second_commitment();
-        let reduced = profile.reduced();
-        let mut dimensions = vec![
-            Matrix { ..profile.inner },
-            Matrix { ..profile.outer },
-            Matrix {
-                rows: 1,
-                columns: profile.slices * profile.outer.degree * 4,
-                degree: 32,
-            },
-            Matrix {
-                rows: 1,
-                columns: 256,
-                degree: 16,
-            },
-            Matrix {
-                rows: 1,
-                columns: profile.blocks * profile.polynomials * (profile.inner.degree / 128) * 43,
-                degree: 128,
-            },
-            Matrix {
-                rows: 1,
-                columns: 512,
-                degree: 32,
-            },
-            next.inner,
-            next.outer,
-            next.opening,
-            Matrix {
-                rows: 1,
-                columns: next.opening.rows * 256,
-                degree: 32,
-            },
-            second_a,
-            second_b,
-        ];
-        let (a, b, width) = if polynomials == 2 {
-            (5, 2, 770)
-        } else {
-            (4, 1, 1664)
-        };
-        let matrix = |rows, columns, degree| Matrix {
-            rows,
-            columns,
-            degree,
-        };
-        dimensions.extend([
-            matrix(1, reduced.blocks * reduced.depth as usize, 64),
-            matrix(1, 256, 32),
-            matrix(a, 1024, 64),
-            matrix(b, width, 64),
-        ]);
-        if polynomials == 2 {
-            dimensions.extend([
-                matrix(1, 154, 64),
-                matrix(5, 512, 64),
-                matrix(4, 512, 64),
-                matrix(1, 352, 64),
-            ]);
-        } else {
-            dimensions.extend([
-                matrix(1, 416, 64),
-                matrix(4, 512, 64),
-                matrix(2, 792, 64),
-                matrix(1, 198, 64),
-                matrix(1, 352, 64),
-            ]);
-        }
-        dimensions.extend([matrix(1, 88, 64), matrix(4, 256, 64)]);
+        let dimensions = akita_matrices(&profile);
         let values = public_setup(seed, dimensions.iter().map(Matrix::len).max().unwrap());
         let mut setup = Buffer::new(&self.device, values.len())?;
         setup.upload(&values);
@@ -1862,11 +1869,7 @@ impl<'key, 'metal> CommittedRoot<'key, 'metal> {
     }
 
     pub fn digest(&self) -> [u8; 32] {
-        let mut message = b"akita-pcs/commitment-digest/v8".to_vec();
-        message.resize(32, 0);
-        message.extend(self.canonical_bytes());
-        let lanes = sponge(&message, 0x06);
-        std::array::from_fn(|i| (lanes[i / 8] >> (8 * (i % 8))) as u8)
+        commitment_digest(&self.root.profile, &self.payload)
     }
 
     /// Produce the packed root opening partial for the two supported q128 profiles.
@@ -3380,10 +3383,7 @@ impl OpeningPreparation<'_, '_, '_> {
         let mut digits = Some(Buffer::new(device, 16 * p.depth as usize * p.blocks)?);
         let candidates: usize = match (p.norm_cap, p.blocks) {
             (None, _) => 0,
-            (Some(_), 16) => 478,
-            (Some(_), 9) => 373,
-            (Some(_), 4) => 297,
-            _ => return Err(error("unsupported selective L2 pool size")),
+            (Some(_), count) => selective_pool(count)?,
         };
         let terms = if candidates == 0 { 41 } else { 42 };
         let message_words = if candidates == 0 {
@@ -3830,10 +3830,6 @@ impl OpeningPreparation<'_, '_, '_> {
     /// Produce the full admitted opening proof with the setup's canonical descriptor.
     /// Digit overflow advances the response nonce within the native 12-bit range.
     pub fn fold_native(&self, session: &[u8]) -> Result<NativeRootFold> {
-        const SESSION_ID: [u8; 32] = [
-            252, 53, 11, 200, 45, 234, 72, 91, 58, 24, 179, 26, 120, 69, 232, 160, 45, 134, 49,
-            237, 138, 221, 1, 52, 30, 69, 136, 30, 170, 195, 117, 126,
-        ];
         let root = self.source.root;
         let p = &root.profile;
         if session.len() > 1 << 20 {
@@ -3848,17 +3844,13 @@ impl OpeningPreparation<'_, '_, '_> {
         let count = p.polynomials * p.blocks;
         let message_words = (count * bits).div_ceil(64);
         let device = &root.metal.device;
-        let mut public = SESSION_ID.to_vec();
-        framed(session, &mut public);
-        let mut version = [0u8; 32];
-        let tag = b"akita-pcs/transcript/v8/sha3";
-        version[..tag.len()].copy_from_slice(tag);
-        public.extend(version);
-        framed(&root.descriptor, &mut public);
-        public.extend(self.source.digest());
-        for &v in self.point.iter().chain(&self.values) {
-            public.extend(v.to_le_bytes());
-        }
+        let mut public = akita_public(
+            session,
+            &root.descriptor,
+            self.source.digest(),
+            &self.point,
+            &self.values,
+        );
         public.extend(self.payload);
         let mut input = Buffer::new(device, public.len() / 4)?;
         input.upload(
@@ -4148,6 +4140,1392 @@ fn terminal_encode(words: &[u32]) -> Option<Vec<u8>> {
     (encoded.len() <= 24_576).then_some(encoded)
 }
 
+struct RangeState {
+    point: Vec<VerifyField>,
+    image: VerifyField,
+    virtual_claim: VerifyField,
+    eta: VerifyField,
+    rho: VerifyField,
+    mix: VerifyField,
+}
+
+fn verify_eq(point: &[VerifyField]) -> Vec<VerifyField> {
+    let mut weights = vec![VerifyField(1)];
+    for &coordinate in point {
+        let size = weights.len();
+        weights.resize(2 * size, VerifyField(0));
+        for index in 0..size {
+            let upper = weights[index] * coordinate;
+            weights[index + size] = upper;
+            weights[index] -= upper;
+        }
+    }
+    weights
+}
+
+fn verify_dot(a: &[VerifyField], b: &[VerifyField]) -> VerifyField {
+    a.iter()
+        .zip(b)
+        .fold(VerifyField(0), |sum, (&x, &y)| sum + x * y)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reduced_oracle(
+    step: &ReducedStep,
+    setup: &[VerifyField],
+    query: &[VerifyField],
+    switch: &[VerifyField],
+    coins: &[Vec<(usize, i8)>],
+    range: &RangeState,
+    target: &[VerifyField],
+) -> (VerifyField, VerifyField) {
+    let zero = VerifyField(0);
+    let one = VerifyField(1);
+    let beta = verify_eq(&switch[1 + target.len()..]);
+    let powers: Vec<_> = std::iter::successors(Some(one), |&a| Some(a * switch[0]))
+        .take(64)
+        .collect();
+    // Pair the evaluation weights of one witness ring with the projected
+    // multiplication by X^j. A wrapped coefficient changes sign.
+    let projection = |degree: usize| {
+        let local = verify_eq(&target[..degree.ilog2() as usize]);
+        (0..degree)
+            .map(|j| {
+                local.iter().enumerate().fold(zero, |out, (k, &weight)| {
+                    let slot = j + k;
+                    if slot < degree {
+                        out + weight * powers[slot]
+                    } else {
+                        out - weight * powers[slot - degree]
+                    }
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let project = projection(64);
+    let local = verify_eq(&target[..6]);
+    let high = verify_eq(&target[6..]);
+    let opening_lanes = verify_eq(&query[..6]);
+    let position_bits = step.positions.ilog2() as usize;
+    let positions = verify_eq(&query[6..6 + position_bits]);
+    let blocks = verify_eq(&query[6 + position_bits..]);
+    let r = verify_eq(&range.point[..6]);
+    let virtual_high = verify_eq(&range.point[6..]);
+    let same_local = verify_dot(&local, &opening_lanes);
+    let virtual_local = verify_dot(&local, &r);
+    let scalar = verify_dot(&local, &powers);
+    let gadget: Vec<_> =
+        std::iter::successors(Some(one), |&a| Some(a * VerifyField(1 << step.basis)))
+            .take(step.depth as usize)
+            .collect();
+    let a = step.rank_a;
+    let b = 1 + a;
+    let d = b + step.rank_b;
+    let opening_row = d + if step.compression.is_some() { 5 } else { 1 };
+    let fold_depth = step.fold_depth as usize;
+    let depth = step.depth as usize;
+    let mut linear = zero;
+    let mut weights = high.iter().copied();
+    let key =
+        |degree: usize, slot: usize, width: usize, rows: &[VerifyField], proj: &[VerifyField]| {
+            rows.iter().enumerate().fold(zero, |sum, (row, &weight)| {
+                let base = (row * width + slot) * degree;
+                sum + weight * verify_dot(&setup[base..base + degree], proj)
+            })
+        };
+    for (slot, &position) in positions.iter().take(step.positions).enumerate() {
+        let ring = key(64, slot, step.positions, &beta[1..b], &project);
+        let relation =
+            range.eta * virtual_high[slot] * virtual_local - ring - beta[0] * position * scalar;
+        for &digit in &gadget[..fold_depth] {
+            linear += weights.next().unwrap() * digit * relation;
+        }
+    }
+    let coin_values: Vec<_> = coins
+        .iter()
+        .map(|c| {
+            c.iter().fold(zero, |sum, &(pos, value)| {
+                let product = project[pos] * VerifyField(value.unsigned_abs() as u128);
+                if value < 0 {
+                    sum - product
+                } else {
+                    sum + product
+                }
+            })
+        })
+        .collect();
+    for (rank, row, row_weights) in [(1, 0, &beta[d..d + 1]), (a, 1, &beta[b..d])] {
+        let width = step.blocks * rank * depth;
+        for (block, &coin) in coin_values.iter().enumerate() {
+            for r in 0..rank {
+                let term = if row == 0 {
+                    beta[0] * coin + beta[opening_row] * blocks[block] * same_local
+                } else {
+                    beta[row + r] * coin
+                };
+                for (power, &digit) in gadget.iter().enumerate() {
+                    let slot = (block * rank + r) * depth + power;
+                    linear += weights.next().unwrap()
+                        * (digit * term + key(64, slot, width, row_weights, &project));
+                }
+            }
+        }
+    }
+    let body = 64 * (step.positions * fold_depth + step.blocks * depth * (1 + a));
+    if step.compression.is_some() {
+        let mut offset = body;
+        for (layer, degree) in [32usize, 16].into_iter().enumerate() {
+            let project = projection(degree);
+            let split = degree.ilog2() as usize;
+            let high = verify_eq(&target[split..]);
+            let low = verify_eq(&target[..split]);
+            for side in 0..2 {
+                let (source_degree, source_rank, row) = match (layer, side) {
+                    (0, 0) => (64, step.rank_b, b),
+                    (0, 1) => (64, 1, d),
+                    (_, _) => (32, 1, d + 1 + side),
+                };
+                let image = source_degree * source_rank;
+                let output_row = d + 1 + 2 * layer + side;
+                let mut binary = one;
+                for digit in 0..128 {
+                    for j in (0..image).step_by(degree) {
+                        let slot = (digit * image + j) / degree;
+                        let image_term = verify_dot(&low, &powers[j % source_degree..])
+                            * beta[row + j / source_degree]
+                            * binary;
+                        let projected = key(
+                            degree,
+                            slot,
+                            128 * image / degree,
+                            &beta[output_row..output_row + 1],
+                            &project,
+                        );
+                        linear +=
+                            high[(offset + slot * degree) / degree] * (projected - image_term);
+                    }
+                    binary += binary;
+                }
+                offset += 128 * image;
+            }
+        }
+        assert_eq!(offset, step.next.live);
+    } else {
+        assert_eq!(body, step.next.live);
+    }
+    let both = |from: usize, to: usize| {
+        let local = verify_dot(&local, &r);
+        high[from / 64..to / 64]
+            .iter()
+            .zip(&virtual_high[from / 64..to / 64])
+            .fold(zero, |s, (&a, &b)| s + a * b)
+            * local
+    };
+    let quadratic = range.mix * both(0, 1 << target.len()) + range.rho * both(body, step.next.live);
+    (linear, quadratic)
+}
+
+struct LiftPlan {
+    a: Matrix,
+    b: Matrix,
+    d: Matrix,
+    slices: usize,
+    polys: usize,
+    retained: usize,
+    basis: u32,
+    depth: usize,
+    fold_depth: usize,
+    chunk_ends: [u32; 9],
+    alignment: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lifted_oracle(
+    p: &LiftPlan,
+    setup: &[VerifyField],
+    query: &[VerifyField],
+    switch: &[VerifyField],
+    coins: &[Vec<(usize, i8)>],
+    gamma: &[VerifyField],
+    range: &RangeState,
+    target: &[VerifyField],
+) -> (VerifyField, VerifyField) {
+    let zero = VerifyField(0);
+    let one = VerifyField(1);
+    let alpha: Vec<_> = std::iter::successors(Some(one), |&a| Some(a * switch[0]))
+        .take(2 * p.a.degree + 1)
+        .collect();
+    let gadget: Vec<_> = std::iter::successors(Some(one), |&a| Some(a * VerifyField(1 << p.basis)))
+        .take(p.depth)
+        .collect();
+    let beta = verify_eq(&switch[1 + target.len()..]);
+    let target_low = verify_eq(&target[..4]);
+    let target_high = verify_eq(&target[4..]);
+    let range_low = verify_eq(&range.point[..4]);
+    let range_high = verify_eq(&range.point[4..]);
+    let codegree = p.a.degree.ilog2() as usize;
+    let pos_bits = p.a.columns.ilog2() as usize;
+    let pos = verify_eq(&query[codegree..codegree + pos_bits]);
+    let blocks = verify_eq(&query[codegree + pos_bits..]);
+    let embedding = p.a.degree / p.retained;
+    let lower_bits = embedding.ilog2() as usize;
+    let pack = verify_eq(&query[..lower_bits]);
+    let open = verify_eq(&query[lower_bits..codegree]);
+    let block_count = p.chunk_ends[8] as usize;
+    let slice_blocks = block_count / p.slices;
+    let b_row = 1 + p.a.rows;
+    let d_row = b_row + p.slices;
+    let f_row = d_row + p.d.rows;
+    let j_row = f_row + 3;
+    let mut linear = zero;
+    let mut binary = zero;
+    let mut offset = 0;
+    let pair = |offset: usize, n: usize, value: &dyn Fn(usize) -> VerifyField| {
+        let mut result = zero;
+        for j in (0..n).step_by(16) {
+            let local = (0..16).fold(zero, |sum, k| sum + target_low[k] * value(j + k));
+            result += target_high[(offset + j) / 16] * local;
+        }
+        result
+    };
+    let mut key_values = std::collections::HashMap::new();
+    let mut key = |degree: usize, slot: usize| {
+        *key_values
+            .entry((degree, slot))
+            .or_insert_with(|| verify_dot(&setup[degree * slot..degree * (slot + 1)], &alpha))
+    };
+    for owned in p.chunk_ends.windows(2) {
+        for (position, &pw) in pos.iter().take(p.a.columns).enumerate() {
+            let ax = (0..p.a.rows).fold(zero, |sum, row| {
+                sum + beta[1 + row] * key(p.a.degree, row * p.a.columns + position)
+            });
+            for &digit in &gadget[..p.fold_depth] {
+                linear -= digit
+                    * pair(offset, p.a.degree, &|k| {
+                        ax * alpha[k] + pw * beta[0] * pack[k % embedding] * alpha[k / embedding]
+                    });
+                offset += p.a.degree;
+            }
+        }
+        for is_t in [false, true] {
+            let (rank, source_degree, role, per_slice) = if is_t {
+                (p.a.rows, p.a.degree, p.b.degree, slice_blocks)
+            } else {
+                (1, p.retained, p.d.degree, block_count)
+            };
+            for (poly, &weight) in gamma.iter().take(p.polys).enumerate() {
+                for block in owned[0] as usize..owned[1] as usize {
+                    let c = coins[poly * block_count + block].iter().fold(
+                        zero,
+                        |sum, &(where_, coeff)| {
+                            let v = alpha[where_ * if is_t { embedding } else { 1 }]
+                                * VerifyField(coeff.unsigned_abs() as u128);
+                            if coeff < 0 {
+                                sum - v
+                            } else {
+                                sum + v
+                            }
+                        },
+                    );
+                    let source = (poly * per_slice + block % per_slice)
+                        * rank
+                        * (source_degree / role)
+                        * p.depth;
+                    for row in 0..rank {
+                        for piece in 0..source_degree / role {
+                            for (index, &digit) in gadget.iter().enumerate() {
+                                let slot = source
+                                    + (row * (source_degree / role) + piece) * p.depth
+                                    + index;
+                                let key = if is_t {
+                                    beta[b_row + block / slice_blocks] * key(role, slot)
+                                } else {
+                                    (0..p.d.rows).fold(zero, |sum, row| {
+                                        sum + beta[d_row + row]
+                                            * key(role, row * p.d.columns + slot)
+                                    })
+                                };
+                                let fold = c * beta[if is_t { 1 + row } else { 0 }] * digit;
+                                let open_weight = if is_t {
+                                    zero
+                                } else {
+                                    beta[j_row + 1] * weight * blocks[block] * digit
+                                };
+                                linear += pair(offset, role, &|k| {
+                                    let j = piece * role + k;
+                                    key * alpha[k]
+                                        + fold * alpha[j]
+                                        + open_weight * if is_t { zero } else { open[j] }
+                                });
+                                offset += role;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        offset = offset.next_multiple_of(p.alignment);
+    }
+    for row in 0..=j_row {
+        let degree = match row {
+            0 => p.retained,
+            r if r < b_row => p.a.degree,
+            r if r < d_row => p.b.degree,
+            r if r < f_row => p.d.degree,
+            r if r <= f_row + 1 => 32,
+            _ => 16,
+        };
+        if row == f_row || row == f_row + 2 {
+            let first = row == f_row;
+            if first {
+                offset = offset.next_multiple_of(p.retained.min(p.b.degree).min(p.d.degree));
+            }
+            for side in 0..2 {
+                let (source_degree, source_rows, source_row) = match (first, side) {
+                    (true, 0) => (p.b.degree, p.slices, b_row),
+                    (true, 1) => (p.d.degree, p.d.rows, d_row),
+                    (_, _) => (32, 1, f_row + side),
+                };
+                let image = source_degree * source_rows;
+                let mut binary_power = one;
+                for bit in 0..128 {
+                    for j in (0..image).step_by(degree) {
+                        let projected = beta[row + side] * key(degree, (bit * image + j) / degree);
+                        linear += pair(offset, degree, &|k| {
+                            let prev = j + k;
+                            projected * alpha[k]
+                                - beta[source_row + prev / source_degree]
+                                    * binary_power
+                                    * alpha[prev % source_degree]
+                        });
+                        offset += degree;
+                    }
+                    binary_power += binary_power;
+                }
+                for i in offset / 16 - 128 * image / 16..offset / 16 {
+                    binary += target_high[i] * range_high[i];
+                }
+            }
+        }
+        for &digit in &gadget {
+            linear -=
+                beta[row] * digit * (one + alpha[degree]) * pair(offset, degree, &|i| alpha[i]);
+            offset += degree;
+        }
+    }
+    let high = verify_dot(&target_high, &range_high);
+    let low = verify_dot(&target_low, &range_low);
+    (linear, low * (range.mix * high + range.rho * binary))
+}
+
 #[cfg(test)]
 #[path = "../tests/root_fold.rs"]
 mod root_fold;
+#[derive(Clone, Copy, Default, Eq, PartialEq, Debug)]
+struct VerifyField(u128);
+
+impl std::ops::Add for VerifyField {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self {
+        Self(add(self.0, rhs.0))
+    }
+}
+impl std::ops::Sub for VerifyField {
+    type Output = Self;
+    fn sub(self, rhs: Self) -> Self {
+        Self(sub(self.0, rhs.0))
+    }
+}
+impl std::ops::Mul for VerifyField {
+    type Output = Self;
+    fn mul(self, rhs: Self) -> Self {
+        let (a, b) = (self.0, rhs.0);
+        let (a0, a1, b0, b1) = (a as u64 as u128, a >> 64, b as u64 as u128, b >> 64);
+        let ll = a0 * b0;
+        let lh = a0 * b1;
+        let hl = a1 * b0;
+        let mid = (ll >> 64) + lh as u64 as u128 + hl as u64 as u128;
+        let lo = (mid << 64) | ll as u64 as u128;
+        let hi = a1 * b1 + (lh >> 64) + (hl >> 64) + (mid >> 64);
+        const C: u128 = u128::MAX - MODULUS + 1;
+        let top = (hi >> 64) * C;
+        let (low, carry) = (top << 64).overflowing_add((hi as u64 as u128) * C);
+        let (low, carry2) = low.overflowing_add(lo);
+        let excess = (top >> 64) + u128::from(carry) + u128::from(carry2);
+        let (low, carry) = low.overflowing_add(excess * C);
+        let v = if carry { low + C } else { low };
+        Self(if v >= MODULUS { v - MODULUS } else { v })
+    }
+}
+impl std::ops::AddAssign for VerifyField {
+    fn add_assign(&mut self, rhs: Self) {
+        *self = *self + rhs;
+    }
+}
+impl std::ops::SubAssign for VerifyField {
+    fn sub_assign(&mut self, rhs: Self) {
+        *self = *self - rhs;
+    }
+}
+impl std::ops::MulAssign for VerifyField {
+    fn mul_assign(&mut self, rhs: Self) {
+        *self = *self * rhs;
+    }
+}
+
+struct AkitaReader<'a> {
+    proof: &'a [u8],
+    lanes: [u64; 25],
+    absorb: usize,
+    squeeze: usize,
+}
+
+fn invalid_opening() -> Error {
+    error("invalid Akita opening proof")
+}
+
+impl<'a> AkitaReader<'a> {
+    fn new(proof: &'a [u8]) -> Self {
+        Self {
+            proof,
+            lanes: [0; 25],
+            absorb: 0,
+            squeeze: 17,
+        }
+    }
+
+    fn input<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let (head, tail) = self.proof.split_first_chunk().ok_or_else(invalid_opening)?;
+        self.proof = tail;
+        Ok(*head)
+    }
+
+    fn put(&mut self, word: u64) {
+        if self.absorb == 17 {
+            keccak(&mut self.lanes);
+            self.absorb = 0;
+        }
+        self.lanes[self.absorb] = word;
+        self.absorb += 1;
+        self.squeeze = 17;
+    }
+
+    fn take(&mut self) -> u64 {
+        self.absorb = 0;
+        if self.squeeze == 17 {
+            keccak(&mut self.lanes);
+            self.squeeze = 0;
+        }
+        let word = self.lanes[self.squeeze];
+        self.squeeze += 1;
+        word
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        let (words, remainder) = bytes.as_chunks::<8>();
+        for &word in words {
+            self.put(u64::from_le_bytes(word));
+        }
+        if !remainder.is_empty() {
+            let mut tail = [0; 8];
+            tail[..remainder.len()].copy_from_slice(remainder);
+            self.put(u64::from_le_bytes(tail));
+        }
+    }
+
+    fn value(&mut self) -> Result<VerifyField> {
+        let raw = self.input::<16>()?;
+        let field = u128::from_le_bytes(raw);
+        if field >= MODULUS {
+            return Err(invalid_opening());
+        }
+        self.bytes(&raw);
+        Ok(VerifyField(field))
+    }
+
+    fn values(&mut self, count: usize) -> Result<Vec<VerifyField>> {
+        (0..count).map(|_| self.value()).collect()
+    }
+
+    fn challenges(&mut self, count: usize) -> Result<Vec<VerifyField>> {
+        let mut out = Vec::with_capacity(count);
+        for _ in 0..=count {
+            let field = self.take() as u128 | ((self.take() as u128) << 64);
+            if field < MODULUS && out.len() < count {
+                out.push(VerifyField(field));
+            }
+        }
+        if out.len() != count {
+            return Err(invalid_opening());
+        }
+        Ok(out)
+    }
+
+    fn nonce(&mut self) -> Result<u32> {
+        let mut nonce = 0u32;
+        for shift in (0..=28).step_by(7) {
+            let [byte] = self.input()?;
+            if shift == 28 && byte > 15 {
+                return Err(invalid_opening());
+            }
+            nonce |= ((byte & 127) as u32) << shift;
+            if byte < 128 {
+                if byte == 0 && shift != 0 {
+                    return Err(invalid_opening());
+                }
+                self.put(nonce.into());
+                return Ok(nonce);
+            }
+        }
+        Err(invalid_opening())
+    }
+
+    fn grind(&mut self, bits: u32) -> Result<()> {
+        if bits != 0 {
+            self.nonce()?;
+            if self.take() & ((1u64 << bits) - 1) != 0 {
+                return Err(invalid_opening());
+            }
+        }
+        Ok(())
+    }
+
+    fn sampled(&mut self, count: usize, bits: u32) -> Result<Vec<VerifyField>> {
+        self.grind(bits)?;
+        self.challenges(count)
+    }
+
+    fn digest(&mut self) -> Result<[u8; 32]> {
+        let digest = self.input()?;
+        self.bytes(&digest);
+        Ok(digest)
+    }
+
+    fn sumcheck(
+        &mut self,
+        mut claim: VerifyField,
+        width: usize,
+        degree: usize,
+        anchor: Option<&[VerifyField]>,
+    ) -> Result<(Vec<VerifyField>, VerifyField)> {
+        let mut point = Vec::with_capacity(width);
+        for index in 0..width {
+            let coeff = self.values(degree)?;
+            let r = self.sampled(1, degree.ilog2() + 1)?[0];
+            let (constant, linear, higher) = if let Some(anchor) = anchor {
+                let sum = coeff.iter().fold(VerifyField(0), |sum, &v| sum + v);
+                (claim - anchor[index] * sum, coeff[0], &coeff[1..])
+            } else {
+                let sum = coeff[1..].iter().fold(VerifyField(0), |sum, &v| sum + v);
+                (coeff[0], claim - coeff[0] - coeff[0] - sum, &coeff[1..])
+            };
+            claim = constant + r * (linear + r * verify_poly(higher, r));
+            point.push(r);
+        }
+        Ok((point, claim))
+    }
+}
+
+fn verify_poly(coeff: &[VerifyField], point: VerifyField) -> VerifyField {
+    coeff
+        .iter()
+        .rev()
+        .fold(VerifyField(0), |v, &c| v * point + c)
+}
+
+type SparseCoins = Vec<Vec<(usize, i8)>>;
+
+fn selective_pool(blocks: usize) -> Result<usize> {
+    match blocks {
+        4 => Ok(297),
+        6 => Ok(327),
+        9 => Ok(373),
+        16 => Ok(478),
+        _ => Err(invalid_opening()),
+    }
+}
+
+fn verify_coins(
+    reader: &mut AkitaReader<'_>,
+    degree: usize,
+    ones: usize,
+    twos: usize,
+    rank_bits: usize,
+    blocks: usize,
+    selective: bool,
+) -> Result<SparseCoins> {
+    let candidates = if selective {
+        selective_pool(blocks)?
+    } else {
+        blocks
+    };
+    let bits = ones + twos + rank_bits;
+    let words: Vec<_> = (0..(candidates * bits).div_ceil(64))
+        .map(|_| reader.take())
+        .collect();
+    let read_bits = |start: usize, len: usize| {
+        (0..len).fold(0u128, |v, bit| {
+            let offset = start + bit;
+            v | (u128::from(words[offset / 64] >> (offset % 64) & 1) << bit)
+        })
+    };
+    let mut table = vec![vec![0u128; degree + 1]; ones + 1];
+    table[0].fill(1);
+    for k in 1..=ones {
+        for n in 1..=degree {
+            table[k][n] = table[k][n - 1].saturating_add(table[k - 1][n - 1]);
+        }
+    }
+    let unrank = |mut rank: u128, terms: usize, mut limit: usize| {
+        let mut positions = vec![0; terms];
+        for k in (1..=terms).rev() {
+            let position = table[k][..limit].partition_point(|&x| x <= rank) - 1;
+            positions[k - 1] = position;
+            rank -= table[k][position];
+            limit = position;
+        }
+        positions
+    };
+    let mut out = Vec::with_capacity(blocks);
+    for candidate in 0..candidates {
+        let start = bits * candidate;
+        let mut signs = read_bits(start, ones + twos);
+        let rank = read_bits(start + ones + twos, rank_bits);
+        let space = table[ones][degree];
+        let upper = rank / space;
+        if upper >= table[twos][degree - ones] {
+            continue;
+        }
+        let primary = unrank(rank % space, ones, degree);
+        let secondary = unrank(upper, twos, degree - ones);
+        let mut available = (0..degree).filter(|p| primary.binary_search(p).is_err());
+        let mut previous = 0;
+        let complement: Vec<_> = secondary
+            .into_iter()
+            .map(|i| {
+                let position = available
+                    .nth(i - previous)
+                    .expect("validated complement rank");
+                previous = i + 1;
+                position
+            })
+            .collect();
+        let coins: Vec<_> = primary
+            .into_iter()
+            .chain(complement)
+            .enumerate()
+            .map(|(i, position)| {
+                let magnitude = if i < ones { 1 } else { 2 };
+                let coeff = if signs & 1 == 0 {
+                    magnitude
+                } else {
+                    -magnitude
+                };
+                signs >>= 1;
+                (position, coeff)
+            })
+            .collect();
+        if !selective || bounded_operator(&coins) {
+            out.push(coins);
+            if out.len() == blocks {
+                return Ok(out);
+            }
+        }
+    }
+    Err(invalid_opening())
+}
+
+fn bounded_operator(coins: &[(usize, i8)]) -> bool {
+    // cos(pi*k/64), rounded to the nearest integer at scale 2^48.
+    const COS: [i128; 33] = [
+        281474976710656,
+        281135927774060,
+        280119597762857,
+        278428435105065,
+        276066513959654,
+        273039524401543,
+        269354758713711,
+        265021093819447,
+        260048969897066,
+        254450365228604,
+        248238767343086,
+        241429140523890,
+        234037889758477,
+        226082821217338,
+        217583099357370,
+        208559200753021,
+        199032864766430,
+        189027041175397,
+        178565834885359,
+        167674447858562,
+        156379118400326,
+        144707057948671,
+        132686385519577,
+        120346059965811,
+        107715810212518,
+        94826063637631,
+        81707872769660,
+        68392840479422,
+        54913043845964,
+        41300956880066,
+        27589372291508,
+        13811322488556,
+        0,
+    ];
+    let cos = |index: usize| {
+        let r = index & 127;
+        let k = r.min(128 - r);
+        if k <= 32 {
+            COS[k]
+        } else {
+            -COS[64 - k]
+        }
+    };
+    (0..32).all(|k| {
+        let (re, im) = coins.iter().fold((0, 0), |(re, im), &(position, coeff)| {
+            let angle = (2 * k + 1) * position % 128;
+            (
+                re + i128::from(coeff) * cos(angle),
+                im + i128::from(coeff) * cos(160 - angle),
+            )
+        });
+        // Each coordinate has at most one unit of rounding error per unit
+        // of coefficient mass. This shell has exact L1 mass 31 + 2*11.
+        (re.abs() + 53).pow(2) + (im.abs() + 53).pow(2) <= 324i128 << 96
+    })
+}
+
+fn verify_range(
+    reader: &mut AkitaReader<'_>,
+    switch: &[VerifyField],
+    width: usize,
+    ring: usize,
+    basis: u32,
+    compressed: bool,
+    cap: Option<u64>,
+) -> Result<RangeState> {
+    let mut point = switch[1..1 + width].to_vec();
+    point.rotate_right(ring);
+    let zero = VerifyField(0);
+    let one = VerifyField(1);
+    let mut claim = zero;
+    let mut weights = vec![one];
+    let stages: &[(usize, usize)] = match basis {
+        6 => &[(2, 2), (4, 8)],
+        5 => &[(4, 4)],
+        _ => &[],
+    };
+    for &(degree, children) in stages {
+        let (next, actual) = reader.sumcheck(claim, width, degree, Some(&point))?;
+        let leaf = reader.values(children)?;
+        let expected = weights
+            .iter()
+            .zip(leaf.chunks_exact(degree))
+            .fold(zero, |sum, (&w, values)| {
+                sum + w * values.iter().copied().fold(one, |p, x| p * x)
+            });
+        if expected != actual {
+            return Err(invalid_opening());
+        }
+        let mix = reader.sampled(1, children.ilog2())?[0];
+        weights = std::iter::successors(Some(one), |&x| Some(x * mix))
+            .take(children)
+            .collect();
+        claim = verify_dot(&weights, &leaf);
+        point = next;
+    }
+    let leaf = |image: VerifyField| {
+        weights.iter().enumerate().fold(zero, |sum, (index, &w)| {
+            let product = (4 * index..4 * index + 4).fold(one, |acc, k| {
+                acc * (image - VerifyField((k * (k + 1)) as u128))
+            });
+            sum + w * product
+        })
+    };
+    let (point, image, eta, virtual_claim) = if let Some(cap) = cap {
+        let sum = reader.value()?;
+        if sum.0 > cap as u128 {
+            return Err(invalid_opening());
+        }
+        let merge = reader.sampled(1, 1)?[0];
+        let (next, actual) = reader.sumcheck(claim + merge * sum, width, 5, None)?;
+        let response = reader.value()?;
+        let image = reader.value()?;
+        let eq = point
+            .iter()
+            .zip(&next)
+            .fold(one, |acc, (&a, &r)| acc * ((one - a) * (one - r) + a * r));
+        if actual != eq * leaf(image) + merge * response * response {
+            return Err(invalid_opening());
+        }
+        let eta = reader.sampled(1, 1)?[0];
+        (next, image, eta, eta * response)
+    } else {
+        let (next, actual) = reader.sumcheck(claim, width, 4, Some(&point))?;
+        let image = reader.value()?;
+        if actual != leaf(image) {
+            return Err(invalid_opening());
+        }
+        (next, image, zero, zero)
+    };
+    let rho = if compressed {
+        reader.sampled(1, 1)?[0]
+    } else {
+        zero
+    };
+    let mix = reader.sampled(1, 1)?[0];
+    Ok(RangeState {
+        point,
+        image,
+        virtual_claim,
+        eta,
+        rho,
+        mix,
+    })
+}
+
+fn verify_field_digest(fields: &[VerifyField]) -> [u8; 32] {
+    let mut bytes = b"akita-pcs/field-digest/v8".to_vec();
+    bytes.resize(32, 0);
+    bytes.extend(fields.iter().flat_map(|x| x.0.to_le_bytes()));
+    sha3_digest(&bytes)
+}
+
+fn sha3_digest(bytes: &[u8]) -> [u8; 32] {
+    let lanes = sponge(bytes, 6);
+    std::array::from_fn(|i| (lanes[i / 8] >> (8 * (i % 8))) as u8)
+}
+
+fn terminal_decode(bytes: &[u8]) -> Result<Vec<i64>> {
+    let mut index = 0;
+    let mut get = || {
+        let bit = bytes
+            .get(index / 8)
+            .map(|value| (value >> (index % 8)) & 1)
+            .ok_or_else(invalid_opening)?;
+        index += 1;
+        Ok::<_, Error>(bit)
+    };
+    let mut norm = 0u64;
+    let values = (0..16_384)
+        .map(|_| {
+            let mut upper = 0i64;
+            while get()? != 0 {
+                upper += 1;
+                if upper > 255 {
+                    return Err(invalid_opening());
+                }
+            }
+            let mut low = 0;
+            for shift in 0..8 {
+                low |= i64::from(get()?) << shift;
+            }
+            let value = (upper << 8) | low;
+            let signed = (value >> 1) ^ -(value & 1);
+            norm += signed.unsigned_abs().pow(2);
+            if norm > 1_668_080_247 {
+                return Err(invalid_opening());
+            }
+            Ok(signed)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if index.div_ceil(8) != bytes.len()
+        || (index..bytes.len() * 8).any(|i| bytes[i / 8] >> (i % 8) & 1 != 0)
+    {
+        return Err(invalid_opening());
+    }
+    Ok(values)
+}
+
+fn verify_terminal(
+    reader: &mut AkitaReader<'_>,
+    point: &[VerifyField],
+    opening: VerifyField,
+    t: &[VerifyField],
+    t_digest: [u8; 32],
+    key: &[VerifyField],
+) -> Result<()> {
+    let zero = VerifyField(0);
+    let one = VerifyField(1);
+    let signed = |v: i64| {
+        if v < 0 {
+            zero - VerifyField(v.unsigned_abs() as u128)
+        } else {
+            VerifyField(v as u128)
+        }
+    };
+    absorb_opening(reader, point, opening);
+    let e = reader.values(320)?;
+    let e_digest = reader.digest()?;
+    if reader.nonce()? >= 4096 {
+        return Err(invalid_opening());
+    }
+    reader.grind(3)?;
+    let challenges = verify_coins(reader, 64, 31, 11, 89, 6, true)?;
+    let len = u32::from_le_bytes(reader.input()?) as usize;
+    if len > 24_576 {
+        return Err(invalid_opening());
+    }
+    let (body, tail) = reader
+        .proof
+        .split_at_checked(len)
+        .ok_or_else(invalid_opening)?;
+    if !tail.is_empty() {
+        return Err(invalid_opening());
+    }
+    let z: Vec<_> = terminal_decode(body)?.into_iter().map(signed).collect();
+    let eq = |coordinates: &[VerifyField], index: usize| {
+        coordinates.iter().enumerate().fold(one, |v, (bit, &x)| {
+            v * if index >> bit & 1 == 1 { x } else { one - x }
+        })
+    };
+    let mut residual = [[zero; 64]; 5];
+    // A*z, reusing each response coefficient for all four public matrix rows.
+    for (column, coeffs) in z.as_chunks::<64>().0.iter().enumerate() {
+        let q = eq(&point[6..14], column);
+        for (coefficient, &v) in coeffs.iter().enumerate() {
+            residual[0][coefficient] += q * v;
+            for row in 0..4 {
+                let key = &key[(row * 256 + column) * 64..][..64];
+                for (j, &a) in key.iter().enumerate() {
+                    let k = j + coefficient;
+                    if k < 64 {
+                        residual[1 + row][k] += a * v;
+                    } else {
+                        residual[1 + row][k - 64] -= a * v;
+                    }
+                }
+            }
+        }
+    }
+    for (block, coin) in challenges.iter().take(5).enumerate() {
+        for (row, column) in residual.iter_mut().enumerate() {
+            let input = if row == 0 {
+                &e[64 * block..][..64]
+            } else {
+                &t[64 * (4 * block + row - 1)..][..64]
+            };
+            for &(shift, coefficient) in coin {
+                let c = signed(coefficient.into());
+                for (i, &v) in input.iter().enumerate() {
+                    let k = shift + i;
+                    if k < 64 {
+                        column[k] -= c * v;
+                    } else {
+                        column[k - 64] += c * v;
+                    }
+                }
+            }
+        }
+    }
+    // Invert multiplication by the last sparse challenge using one independent
+    // negacyclic linear system for both the opening and all four A images.
+    let mut system = [[zero; 69]; 64];
+    let coin = &challenges[5];
+    for &(shift, coefficient) in coin {
+        for (col, value) in (0..64).map(|col| (col, col + shift)) {
+            system[value % 64][col] = signed(if value < 64 {
+                coefficient.into()
+            } else {
+                -i64::from(coefficient)
+            });
+        }
+    }
+    for (i, row) in system.iter_mut().enumerate() {
+        for (j, rhs) in residual.iter().enumerate() {
+            row[64 + j] = rhs[i];
+        }
+    }
+    for i in 0..64 {
+        let pivot = (i..64)
+            .find(|&j| system[j][i] != zero)
+            .ok_or_else(invalid_opening)?;
+        system.swap(i, pivot);
+        let mut inv = one;
+        for bit in (0..128).rev() {
+            inv *= inv;
+            if (MODULUS - 2) >> bit & 1 == 1 {
+                inv *= system[i][i];
+            }
+        }
+        for x in &mut system[i][i..] {
+            *x *= inv;
+        }
+        let normalized = system[i];
+        for (j, row) in system.iter_mut().enumerate() {
+            if i == j {
+                continue;
+            }
+            let scale = row[i];
+            for (x, &p) in row[i..].iter_mut().zip(&normalized[i..]) {
+                *x -= scale * p;
+            }
+        }
+    }
+    let last_e: Vec<_> = system.iter().map(|row| row[64]).collect();
+    let last_t: Vec<_> = (65..69)
+        .flat_map(|j| system.iter().map(move |row| row[j]))
+        .collect();
+    if verify_field_digest(&last_e) != e_digest || verify_field_digest(&last_t) != t_digest {
+        return Err(invalid_opening());
+    }
+    let evaluation = e
+        .as_chunks::<64>()
+        .0
+        .iter()
+        .map(|v| v.as_slice())
+        .chain([last_e.as_slice()])
+        .enumerate()
+        .fold(zero, |sum, (block, values)| {
+            let dot = values
+                .iter()
+                .enumerate()
+                .fold(zero, |acc, (i, &v)| acc + v * eq(&point[..6], i));
+            sum + dot * eq(&point[14..], block)
+        });
+    if evaluation != opening {
+        return Err(invalid_opening());
+    }
+    Ok(())
+}
+
+fn absorb_opening(reader: &mut AkitaReader<'_>, point: &[VerifyField], value: VerifyField) {
+    for field in point.iter().chain([&value]) {
+        reader.bytes(&field.0.to_le_bytes());
+    }
+}
+
+fn verify_switch(
+    reader: &mut AkitaReader<'_>,
+    degree: usize,
+    width: usize,
+    rows: usize,
+) -> Result<Vec<VerifyField>> {
+    let row_bits = rows.next_power_of_two().ilog2() as usize;
+    let mut switch = reader.sampled(1, degree.ilog2() + 1)?;
+    switch.extend(reader.sampled(width, width.ilog2() + 1)?);
+    switch.extend(reader.sampled(row_bits, row_bits.ilog2() + 1)?);
+    Ok(switch)
+}
+
+fn verify_stage2(
+    reader: &mut AkitaReader<'_>,
+    joint: VerifyField,
+    width: usize,
+    oracle: impl FnOnce(&[VerifyField]) -> (VerifyField, VerifyField),
+) -> Result<(Vec<VerifyField>, VerifyField)> {
+    let (point, actual) = reader.sumcheck(joint, width, 3, None)?;
+    let value = reader.value()?;
+    let (linear, quadratic) = oracle(&point);
+    if actual != value * linear + value * (value + VerifyField(1)) * quadratic {
+        return Err(invalid_opening());
+    }
+    Ok((point, value))
+}
+
+fn verify_joint(
+    switch: &[VerifyField],
+    rows: usize,
+    raw_ranks: Option<(usize, usize)>,
+    commitment: &[VerifyField],
+    h: &[VerifyField],
+    opening: VerifyField,
+    range: &RangeState,
+) -> VerifyField {
+    let beta = verify_eq(&switch[1 + range.point.len()..]);
+    let alpha = switch[0];
+    let bound = if let Some((rank_a, rank_b)) = raw_ranks {
+        let b = commitment
+            .as_chunks::<64>()
+            .0
+            .iter()
+            .enumerate()
+            .fold(VerifyField(0), |sum, (i, row)| {
+                sum + beta[1 + rank_a + i] * verify_poly(row, alpha)
+            });
+        b + beta[1 + rank_a + rank_b] * verify_poly(h, alpha)
+    } else {
+        beta[rows - 3] * verify_poly(commitment, alpha) + beta[rows - 2] * verify_poly(h, alpha)
+    };
+    bound + beta[rows - 1] * opening + range.mix * range.image + range.virtual_claim
+}
+
+/// Public inputs to one catalog-admitted Akita batch opening, ordered as in the commitment.
+pub struct AkitaOpening<'a> {
+    pub session: &'a [u8],
+    pub commitment: &'a [u8; 256],
+    pub point: &'a [u128],
+    pub values: &'a [u128],
+}
+
+/// CPU verifier for a single public Akita setup and admitted commitment shape.
+pub struct AkitaVerifier {
+    profile: RootProfile,
+    descriptor: Vec<u8>,
+    setup: Vec<VerifyField>,
+}
+
+impl AkitaVerifier {
+    pub fn new(variables: usize, columns: usize, seed: [u8; 32]) -> Result<Self> {
+        let profile = RootProfile::catalog(variables, columns)?;
+        let fields = akita_matrices(&profile)
+            .into_iter()
+            .map(|m| m.len())
+            .max()
+            .unwrap();
+        let setup = public_setup(seed, fields)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|x| VerifyField(scalar_from_words(x)))
+            .collect();
+        Ok(Self {
+            profile,
+            setup,
+            descriptor: akita_instance_descriptor(variables, columns, seed)?,
+        })
+    }
+
+    /// Verify every stage of the opening, including the terminal response.
+    pub fn verify(&self, statement: AkitaOpening<'_>, proof: &[u8]) -> Result<()> {
+        let AkitaOpening {
+            session,
+            commitment,
+            point,
+            values,
+        } = statement;
+        let p = &self.profile;
+        let cols = p.polynomials;
+        let setup = self.setup.as_slice();
+        if session.len() > 1 << 20
+            || point.len() != p.values.ilog2() as usize
+            || values.len() != cols
+            || point.iter().chain(values).any(|&x| x >= MODULUS)
+            || commitment
+                .as_chunks::<16>()
+                .0
+                .iter()
+                .any(|&f| u128::from_le_bytes(f) >= MODULUS)
+        {
+            return Err(invalid_opening());
+        }
+        let root_point: Vec<_> = point.iter().copied().map(VerifyField).collect();
+        let root_values: Vec<_> = values.iter().copied().map(VerifyField).collect();
+        let root_commitment: Vec<_> = commitment
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(|&v| VerifyField(u128::from_le_bytes(v)))
+            .collect();
+        let mut reader = AkitaReader::new(proof);
+        reader.bytes(&akita_public(
+            session,
+            &self.descriptor,
+            commitment_digest(p, commitment),
+            point,
+            values,
+        ));
+        let h = reader.values(16)?;
+        let gamma = reader.sampled(cols, cols.ilog2() + 1)?;
+        if reader.nonce()? >= 4096 {
+            return Err(invalid_opening());
+        }
+        let (terms, depth, rank_bits, work) = if p.inner.degree == 512 {
+            (19, 2, 113, 0)
+        } else {
+            (31, 3, 98, 6)
+        };
+        reader.grind(work)?;
+        let coins = verify_coins(
+            &mut reader,
+            p.inner.degree,
+            terms,
+            0,
+            rank_bits,
+            p.blocks * cols,
+            false,
+        )?;
+        let first = p.successor();
+        let payload = reader.values(16)?;
+        let width = first.live.next_power_of_two().ilog2() as usize;
+        let rows = p.inner.rows + p.slices + 7;
+        let switch = verify_switch(&mut reader, p.inner.degree, width, rows)?;
+        let range = verify_range(&mut reader, &switch, width, 7, 3, true, None)?;
+        let joint = verify_joint(
+            &switch,
+            rows,
+            None,
+            &root_commitment,
+            &h,
+            verify_dot(&gamma, &root_values),
+            &range,
+        );
+        let lift = LiftPlan {
+            a: p.inner,
+            b: p.outer,
+            d: Matrix {
+                rows: 1,
+                columns: cols * p.blocks * p.inner.degree / 128 * 43,
+                degree: 128,
+            },
+            slices: p.slices,
+            polys: cols,
+            retained: p.inner.degree,
+            basis: 3,
+            depth: 43,
+            fold_depth: depth,
+            chunk_ends: std::array::from_fn(|i| (i * p.blocks / 8) as u32),
+            alignment: 32768,
+        };
+        let (query, claim) = verify_stage2(&mut reader, joint, width, |target| {
+            lifted_oracle(
+                &lift,
+                setup,
+                &root_point,
+                &switch,
+                &coins,
+                &gamma,
+                &range,
+                target,
+            )
+        })?;
+        absorb_opening(&mut reader, &query, claim);
+        let h = reader.values(16)?;
+        if reader.nonce()? >= 4096 {
+            return Err(invalid_opening());
+        }
+        reader.grind(first.blocks.next_power_of_two().ilog2())?;
+        let coins = verify_coins(&mut reader, 64, 31, 10, 87, first.blocks, false)?;
+        let mut incoming = reader.values(16)?;
+        let initial = p.reduced();
+        let width = initial.live.next_power_of_two().ilog2() as usize;
+        let rows = first.inner.rows + first.slices + first.opening.rows + 6;
+        let switch = verify_switch(&mut reader, first.inner.degree, width, rows)?;
+        let range = verify_range(&mut reader, &switch, width, 6, first.log_basis, true, None)?;
+        let joint = verify_joint(&switch, rows, None, &payload, &h, claim, &range);
+        let lift = LiftPlan {
+            a: first.inner,
+            b: first.outer,
+            d: first.opening,
+            slices: first.slices,
+            polys: 1,
+            retained: 64,
+            basis: first.log_basis,
+            depth: first.depth as usize,
+            fold_depth: first.response_depth as usize,
+            chunk_ends: first.chunks,
+            alignment: 65536,
+        };
+        let (mut query, mut claim) = verify_stage2(&mut reader, joint, width, |target| {
+            lifted_oracle(
+                &lift,
+                setup,
+                &query,
+                &switch,
+                &coins,
+                &[VerifyField(1)],
+                &range,
+                target,
+            )
+        })?;
+
+        let steps = [initial]
+            .into_iter()
+            .chain(ReducedStep::suffix(cols))
+            .chain([ReducedStep::final_nonterminal(cols)]);
+        let mut steps = steps.peekable();
+        while let Some(step) = steps.next() {
+            let compressed = step.compression.is_some();
+            absorb_opening(&mut reader, &query, claim);
+            let h = reader.values(if compressed { 16 } else { 64 })?;
+            if reader.nonce()? >= 4096 {
+                return Err(invalid_opening());
+            }
+            reader.grind(step.blocks.next_power_of_two().ilog2())?;
+            let selective = step.norm_cap.is_some();
+            let coins = verify_coins(
+                &mut reader,
+                64,
+                31,
+                if selective { 11 } else { 10 },
+                if selective { 89 } else { 87 },
+                step.blocks,
+                selective,
+            )?;
+            let terminal = step.next.outer_key.is_none();
+            let outgoing = reader.values(if terminal {
+                1280
+            } else if step.next.compression.is_some() {
+                16
+            } else {
+                64 * steps.peek().ok_or_else(invalid_opening)?.rank_b
+            })?;
+            let digest = if terminal {
+                Some(reader.digest()?)
+            } else {
+                None
+            };
+            let width = step.next.live.next_power_of_two().ilog2() as usize;
+            let rows = step.opening_rows();
+            let switch = verify_switch(&mut reader, 64, width, rows)?;
+            let range = verify_range(
+                &mut reader,
+                &switch,
+                width,
+                6,
+                step.basis,
+                compressed,
+                step.norm_cap,
+            )?;
+            let joint = verify_joint(
+                &switch,
+                rows,
+                (!compressed).then_some((step.rank_a, step.rank_b)),
+                &incoming,
+                &h,
+                claim,
+                &range,
+            );
+            (query, claim) = verify_stage2(&mut reader, joint, width, |target| {
+                reduced_oracle(&step, setup, &query, &switch, &coins, &range, target)
+            })?;
+            if let Some(digest) = digest {
+                return verify_terminal(&mut reader, &query, claim, &outgoing, digest, setup);
+            }
+            incoming = outgoing;
+        }
+        Err(invalid_opening())
+    }
+}
+
+fn akita_public(
+    session: &[u8],
+    descriptor: &[u8],
+    digest: [u8; 32],
+    point: &[u128],
+    values: &[u128],
+) -> Vec<u8> {
+    const SESSION_ID: [u8; 32] = [
+        252, 53, 11, 200, 45, 234, 72, 91, 58, 24, 179, 26, 120, 69, 232, 160, 45, 134, 49, 237,
+        138, 221, 1, 52, 30, 69, 136, 30, 170, 195, 117, 126,
+    ];
+    let mut public = SESSION_ID.to_vec();
+    framed(session, &mut public);
+    let mut version = [0u8; 32];
+    let tag = b"akita-pcs/transcript/v8/sha3";
+    version[..tag.len()].copy_from_slice(tag);
+    public.extend(version);
+    framed(descriptor, &mut public);
+    public.extend(digest);
+    for &v in point.iter().chain(values) {
+        public.extend(v.to_le_bytes());
+    }
+    public
+}
+
+fn commitment_digest(profile: &RootProfile, payload: &[u8; 256]) -> [u8; 32] {
+    let mut message = b"akita-pcs/commitment-digest/v8".to_vec();
+    message.resize(32, 0);
+    message.extend(profile.encode_commitment(payload));
+    sha3_digest(&message)
+}

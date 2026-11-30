@@ -157,6 +157,8 @@ mod metal {
                     "margin_terminal",
                     "opening_basis",
                     "relation_start",
+                    "relation_digit_terms",
+                    "relation_digit_round",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -520,7 +522,7 @@ mod metal {
                 self.buffer(commit_tiles.max(eval_tiles) as usize * 128 * 32, true)?,
             ];
             let (descriptor, profile) = super::profile(vars, seed);
-            let (spans, witness_size, span_groups) = witness_spans(layout);
+            let (spans, witness_size, span_groups) = super::witness_spans(layout);
             Ok(RootKey {
                 witness_size,
                 span_groups,
@@ -536,55 +538,6 @@ mod metal {
                 scratch,
             })
         }
-    }
-    // Each span selects one device source and its digit representation. Group offsets
-    // let one dispatch populate disjoint destinations, including all aligned gaps.
-    fn witness_spans([p, b, s, r, c, d]: [u32; 6]) -> (Vec<[u32; 6]>, u32, u32) {
-        let mut spans = Vec::new();
-        let mut groups = 0;
-        let mut cursor = 0;
-        let mut emit = |src, offset, n: u32, ring, depth| {
-            if n != 0 {
-                spans.push([groups, src, offset, n, ring, cursor]);
-                groups += n.div_ceil(128);
-                cursor += n * depth;
-            }
-            cursor
-        };
-        let z = c * d * if d == 512 { 2 } else { 3 };
-        for chunk in 0..8 {
-            let start = chunk * b / 8;
-            let end = (chunk + 1) * b / 8;
-            let mut at = emit(1, chunk * z, z, 1, 1);
-            for (src, ranks, slices) in [(2, 1, 1), (3, r, s)] {
-                for poly in 0..p {
-                    for block in start..end {
-                        let per = b / slices;
-                        let physical = (block / per * p + poly) * per + block % per;
-                        at = emit(src, physical * ranks * d, ranks * d, 128, 43);
-                    }
-                }
-            }
-            emit(0, 0, at.next_multiple_of(32768) - at, 1, 1);
-        }
-        emit(4, 0, (1 + r) * d, d, 43);
-        let mut at = 0;
-        for (ring, offset) in [(128, 0), (32, 128), (16, 160)] {
-            for (src, slices) in [(5, s), (6, 1)] {
-                let skip = if ring == 128 { 0 } else { (slices - 1) * 128 };
-                let width = if ring == 128 { slices * 128 } else { ring };
-                at = emit(src, 16 + skip + offset, width, ring, 43);
-            }
-            if ring != 16 {
-                for (src, slices) in [(7, s), (8, 1)] {
-                    let before = if ring == 32 { slices * 128 } else { 0 };
-                    let width = if ring == 32 { 32 } else { slices * 128 };
-                    at = emit(src, 16 + slices * 128 + 48 + before, width, width, 128);
-                }
-            }
-        }
-        let size = emit(0, 0, at.next_multiple_of(128) - at, 1, 1);
-        (spans, size, groups)
     }
     impl<'m> RootKey<'m> {
         // Dispatches share one command encoder. Intermediate coefficients remain on device.
@@ -694,6 +647,15 @@ mod metal {
         pub fn compression_quotients(&self) -> &[u128] {
             unsafe {
                 std::slice::from_raw_parts(Metal::contents::<u128>(&self.eval_root).add(16), 176)
+            }
+        }
+        /// Coefficients in ascending order for the digit constraints in relation round zero.
+        pub fn relation_digit_round(&self) -> [u128; 4] {
+            unsafe {
+                Metal::contents::<u128>(&self.range_end)
+                    .add(2)
+                    .cast::<[u128; 4]>()
+                    .read()
             }
         }
         pub fn relation_claim(&self) -> u128 {
@@ -813,7 +775,7 @@ mod metal {
             let range_messages = m.buffer(rounds as usize * 64, false)?;
             let range_nonces = m.buffer((rounds + 2) as usize * 4, false)?;
             let range_points = m.buffer((rounds + 2) as usize * 16, true)?;
-            let range_end = m.buffer(32, false)?;
+            let range_end = m.buffer(96, false)?;
             let domain = 1usize << rounds;
             let range_buffers = [m.buffer(domain * 8, true)?, m.buffer(domain * 4, true)?];
             let range_parts = m.buffer(domain.div_ceil(1024) * 64, true)?;
@@ -1100,6 +1062,34 @@ mod metal {
                         [rounds, p, key.layout[2] + key.layout[3] + 6, 0],
                         1,
                     );
+                    let low = 1u32 << (rounds / 2);
+                    let high = (domain as u32 / 2) / low;
+                    for (n, offset, bit) in [(low, 0, 1), (high, low as usize * 16, 1 + rounds / 2)]
+                    {
+                        m.dispatch(
+                            e,
+                            59,
+                            &[(&range_points, 0), (&range_basis, offset)],
+                            [n, bit, 0, 1],
+                            n.div_ceil(128) as usize,
+                        );
+                    }
+                    let groups = key.witness_size.div_ceil(1024);
+                    m.dispatch(
+                        e,
+                        61,
+                        &[
+                            (&successor, 0),
+                            (&key.spans, 0),
+                            (&range_basis, 0),
+                            (&range_points, rounds as usize * 16),
+                            (&range_parts, 0),
+                        ],
+                        [key.witness_size, key.span_count, low, 0],
+                        groups as usize,
+                    );
+                    m.dispatch(e, 42, &[(&range_parts, 0), (&range_end, 32)], groups, 1);
+                    m.dispatch(e, 62, &[(&range_end, 32), (&range_points, 0)], 0u32, 1);
                     Ok(())
                 })
             };
@@ -1778,6 +1768,104 @@ mod metal {
 }
 #[cfg(target_os = "macos")]
 pub use metal::{Committed, Metal, PreparedOpening, Qwen3, RootKey, Trace};
+
+// Each span selects one device source and its digit representation. Group offsets
+// let one dispatch populate disjoint destinations, including all aligned gaps.
+fn witness_spans([p, b, s, r, c, d]: [u32; 6]) -> (Vec<[u32; 6]>, u32, u32) {
+    let mut spans = Vec::new();
+    let mut groups = 0;
+    let mut cursor = 0;
+    let mut emit = |src, offset, n: u32, ring, depth| {
+        if n != 0 {
+            spans.push([groups, src, offset, n, ring, cursor]);
+            groups += n.div_ceil(128);
+            cursor += n * depth;
+        }
+        cursor
+    };
+    let z = c * d * if d == 512 { 2 } else { 3 };
+    for chunk in 0..8 {
+        let start = chunk * b / 8;
+        let end = (chunk + 1) * b / 8;
+        let mut at = emit(1, chunk * z, z, 1, 1);
+        for (src, ranks, slices) in [(2, 1, 1), (3, r, s)] {
+            for poly in 0..p {
+                for block in start..end {
+                    let per = b / slices;
+                    let physical = (block / per * p + poly) * per + block % per;
+                    at = emit(src, physical * ranks * d, ranks * d, 128, 43);
+                }
+            }
+        }
+        emit(0, 0, at.next_multiple_of(32768) - at, 1, 1);
+    }
+    emit(4, 0, (1 + r) * d, d, 43);
+    let mut at = 0;
+    for (ring, offset) in [(128, 0), (32, 128), (16, 160)] {
+        for (src, slices) in [(5, s), (6, 1)] {
+            let skip = if ring == 128 { 0 } else { (slices - 1) * 128 };
+            let width = if ring == 128 { slices * 128 } else { ring };
+            at = emit(src, 16 + skip + offset, width, ring, 43);
+        }
+        if ring != 16 {
+            for (src, slices) in [(7, s), (8, 1)] {
+                let before = if ring == 32 { slices * 128 } else { 0 };
+                let width = if ring == 32 { 32 } else { slices * 128 };
+                at = emit(src, 16 + slices * 128 + 48 + before, width, width, 128);
+            }
+        }
+    }
+    let size = emit(0, 0, at.next_multiple_of(128) - at, 1, 1);
+    (spans, size, groups)
+}
+
+/// Weight multiplying w(w+1) at a relation Sumcheck point (low bits first).
+pub fn root_digit_weight(
+    anchor: &[u128],
+    point: &[u128],
+    binary: u128,
+    mix: u128,
+) -> Result<u128, String> {
+    let layout = match anchor.len() {
+        20 => [2, 8, 4, 1, 2, 512],
+        22 => [47, 2, 2, 3, 256, 128],
+        _ => return Err("unknown root relation domain".into()),
+    };
+    if point.len() != anchor.len()
+        || anchor
+            .iter()
+            .chain(point)
+            .chain([&binary, &mix])
+            .any(|&x| x >= MODULUS)
+    {
+        return Err("invalid root digit evaluation".into());
+    }
+    // For a bound n, accumulate the product weights at all Boolean indices < n.
+    let prefix = |n: u32| {
+        let (mut less, mut total) = (0, 1);
+        for (i, (&r, &x)) in anchor.iter().zip(point).enumerate() {
+            let lo = mul(sub(1, r), sub(1, x));
+            let hi = mul(r, x);
+            less = if n & (1 << i) == 0 {
+                mul(lo, less)
+            } else {
+                add(mul(lo, total), mul(hi, less))
+            };
+            total = mul(total, add(lo, hi));
+        }
+        (less, total)
+    };
+    let mut restricted = 0;
+    for [_, kind, _, width, _, start] in witness_spans(layout).0 {
+        if kind >= 7 {
+            restricted = add(
+                restricted,
+                sub(prefix(start + 128 * width).0, prefix(start).0),
+            );
+        }
+    }
+    Ok(add(mul(mix, prefix(0).1), mul(binary, restricted)))
+}
 
 fn add(a: u128, b: u128) -> u128 {
     let (s, c) = a.overflowing_add(b);

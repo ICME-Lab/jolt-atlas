@@ -960,3 +960,30 @@ kernel void relation_start(device const F *ch,device const F *mix,device const F
     }
     range[1]=joint;
 }
+
+// First relation round: contract w(w+1) with the equality weights of all higher bits.
+// Binary compression spans use the independent binary-test challenge as well.
+kernel void relation_digit_terms(device const char *w,device const uint *spans,device const F *basis,
+    device const F *mix,device Quartic *parts,constant uint4 &p,uint group [[threadgroup_position_in_grid]],
+    uint lane [[thread_index_in_threadgroup]]){
+    Quartic acc={};
+    for(uint i=group*512+lane;i<min((group+1)*512,p.x/2);i+=128){
+        int a=w[2*i], delta=int(w[2*i+1])-a;
+        if(!delta && (a==0||a==-1))continue;
+        uint lo=0,hi=p.y;
+        while(lo+1<hi){uint m=(lo+hi)/2;if(spans[6*m+5]<=2*i)lo=m;else hi=m;}
+        F weight=times(basis[i%p.z],basis[p.z+i/p.z]);
+        weight=times(weight,spans[6*lo+1]>=7?field_add(mix[0],mix[1]):mix[1]);
+        acc.a=field_add(acc.a,signed_scale(weight,a*(a+1)));
+        acc.b=field_add(acc.b,signed_scale(weight,delta*(2*a+1)));
+        acc.c=field_add(acc.c,scale_word(weight,delta*delta));
+    }
+    threadgroup Quartic scratch[128];sum4(scratch,acc,lane);if(!lane)parts[group]=scratch[0];
+}
+kernel void relation_digit_round(device Quartic *out,device const F *r,constant uint &unused,
+    uint i [[thread_position_in_grid]]){
+    if(i)return;
+    Quartic q=*out;F a=field_sub(word(1),r[0]),b=field_sub(r[0],a);
+    *out={times(a,q.a),field_add(times(a,q.b),times(b,q.a)),
+          field_add(times(a,q.c),times(b,q.b)),times(b,q.c)};
+}

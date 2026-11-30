@@ -343,11 +343,12 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     wrong[0] ^= 1;
     assert!(reduce(&wrong, b"model/session").is_err());
 
-    let mut mix = field(0);
+    let mut batches = Vec::new();
     for _ in 0..2 {
         verifier.check_grind(1).unwrap();
-        mix = verifier.challenges::<Field>(1).unwrap()[0];
+        batches.push(verifier.challenges::<Field>(1).unwrap()[0]);
     }
+    let mix = batches[1];
     let eval = |payload: &[u8]| {
         payload
             .as_chunks::<16>()
@@ -615,6 +616,66 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     } else {
         (64, 512, 6, 92, 2, 3, 43)
     };
+    let binary = layout
+        .compression_layers()
+        .iter()
+        .flat_map(|l| {
+            l.f_spans()
+                .iter()
+                .map(|s| s.1.range())
+                .chain(std::iter::once(l.h_span().range()))
+        })
+        .collect::<Vec<_>>();
+    let anchor: Vec<_> = range_point.iter().map(|x| x.to_canonical_u128()).collect();
+    let target = vec![field(3); rounds];
+    let tlo = eq_table(&target[..half]);
+    let thi = eq_table(&target[half..]);
+    let restricted = binary
+        .iter()
+        .flat_map(|r| r.clone())
+        .fold(field(0), |v, i| {
+            v + lo[i % lo.len()] * hi[i / lo.len()] * tlo[i % lo.len()] * thi[i / lo.len()]
+        });
+    let total = target
+        .iter()
+        .zip(&range_point)
+        .fold(field(1), |v, (&x, &r)| {
+            v * ((field(1) - x) * (field(1) - r) + x * r)
+        });
+    assert_eq!(
+        akita_gpu_prover::root_digit_weight(
+            &anchor,
+            &vec![3; rounds],
+            batches[0].to_canonical_u128(),
+            mix.to_canonical_u128()
+        )
+        .unwrap(),
+        (mix * total + batches[0] * restricted).to_canonical_u128()
+    );
+    let low = eq_table(&range_point[1..half]);
+    let coeff = opening.relation_digit_round().map(field);
+    assert_eq!(coeff[0] + coeff.iter().copied().sum::<Field>(), mix * image);
+    for x in [2u128, 7] {
+        let mut at = field(0);
+        for (i, pair) in expected.chunks_exact(2).enumerate() {
+            let v = pair[0] as i64 + x as i64 * (pair[1] as i64 - pair[0] as i64);
+            let square = v * (v + 1);
+            if square != 0 {
+                let k = if binary.iter().any(|s| s.contains(&(2 * i))) {
+                    mix + batches[0]
+                } else {
+                    mix
+                };
+                at += k * field(square as u128) * low[i % low.len()] * hi[i / low.len()];
+            }
+        }
+        let r = range_point[0];
+        at *= (field(1) - r) * (field(1) - field(x)) + r * field(x);
+        assert_eq!(
+            at,
+            coeff.iter().rev().fold(field(0), |v, &c| v * field(x) + c)
+        );
+    }
     expected.resize(nb * nc * nd, 0);
     let mut next_outer = Vec::new();
     for slice in expected.chunks_exact(expected.len() / ns) {

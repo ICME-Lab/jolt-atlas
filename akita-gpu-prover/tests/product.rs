@@ -170,7 +170,7 @@ fn checkpoint_trace() {
         .unwrap()
         .contains("30e1343d2b7744f9710b12b58e78411edcaa527553042f5c3e2555bf4bdd0616"));
     let key = gpu.prepare_akita_root(16, 47, [19; 32]).unwrap();
-    let (cert, groups) = model
+    let (mut cert, groups) = model
         .trace_and_commit(&ids[..8], &[7], &key, [31; 32])
         .unwrap();
     assert_eq!(cert.selected, [198]);
@@ -244,13 +244,52 @@ with open(sys.argv[1],'rb') as f:
             x.truncate(n);
         }
         assert_eq!(x[0], field(claim));
+        claims.margin_points
     };
-    check(
+    let points = check(
         &ids[..8],
         &[7],
         &cert,
         &groups.iter().map(|g| g.payload()).collect::<Vec<_>>(),
     );
+    for ((g, point), margin) in groups
+        .iter()
+        .zip(&points)
+        .zip(&cert.head_proof.as_ref().unwrap().margins)
+    {
+        let prefix = g.prepare_margin_opening(b"greedy").unwrap();
+        assert_eq!(prefix.values.as_slice(), margin.values);
+        akita_gpu_prover::reduce_root_range(
+            [19; 32],
+            b"greedy",
+            &g.payload(),
+            point,
+            &margin.values,
+            &prefix.root_prefix(),
+        )
+        .unwrap();
+    }
+    let roots: Vec<_> = groups.iter().map(|g| g.payload()).collect();
+    let proof = cert.head_proof.as_mut().unwrap();
+    let reject = |proof: &akita_gpu_prover::HeadProof| {
+        assert!(model
+            .reduce_greedy_head(
+                [31; 32],
+                [19; 32],
+                &ids[..8],
+                &[7],
+                &cert.selected,
+                &cert.scores,
+                &roots,
+                proof,
+            )
+            .is_err());
+    };
+    proof.margins[0].values[0] ^= 1;
+    reject(proof);
+    proof.margins[0].values[0] ^= 1;
+    proof.margins[0].rounds[15][2] ^= 1;
+    reject(proof);
     let (multi, groups3) = model
         .trace_and_commit(&ids, &[31, 0, 7], &key, [31; 32])
         .unwrap();
@@ -298,6 +337,22 @@ with open(sys.argv[1],'rb') as f:
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected
+        );
+        let second = std::time::Instant::now();
+        let mut gpu_ms = 0.;
+        for (g, margin) in groups
+            .iter()
+            .zip(&trace.head_proof.as_ref().unwrap().margins)
+        {
+            let prep = g.prepare_margin_opening(b"greedy").unwrap();
+            assert_eq!(prep.values.as_slice(), margin.values);
+            gpu_ms += prep.gpu_seconds * 1000.;
+        }
+        eprintln!(
+            "1024-token greedy PCS through root range: {:?}, GPU {:.3} ms, combined wall {:?}",
+            second.elapsed(),
+            gpu_ms,
+            start.elapsed()
         );
     }
 }

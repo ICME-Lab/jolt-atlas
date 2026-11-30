@@ -147,6 +147,16 @@ mod metal {
                     "head_weight_tiles",
                     "head_factors",
                     "head_total",
+                    "margin_seed",
+                    "margin_weights",
+                    "margin_nibbles",
+                    "margin_address_round",
+                    "margin_rows",
+                    "margin_row_round",
+                    "margin_row_bind",
+                    "margin_round_end",
+                    "margin_terminal",
+                    "opening_basis",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -422,6 +432,7 @@ mod metal {
     pub struct Committed<'k, 'm> {
         key: &'k RootKey<'m>,
         addresses: Object,
+        margin_point: Option<Object>,
         images: Object,
         root: Object,
         pub gpu_seconds: Option<f64>,
@@ -641,6 +652,7 @@ mod metal {
             Ok(Committed {
                 key: self,
                 addresses,
+                margin_point: None,
                 images: self.metal.buffer((p * b * r * d * 16) as usize, true)?,
                 root: self
                     .metal
@@ -767,22 +779,27 @@ mod metal {
             if point.len() != key.vars || point.iter().any(|&v| v >= super::MODULUS) {
                 return Err("invalid opening point".into());
             }
+            self.open_at(&m.upload(point)?, session)
+        }
+        pub fn prepare_margin_opening(&self, session: &[u8]) -> Result<PreparedOpening, String> {
+            self.open_at(
+                self.margin_point
+                    .as_ref()
+                    .ok_or("missing greedy sumcheck point")?,
+                session,
+            )
+        }
+        fn open_at(
+            &self,
+            evaluation_point: &Object,
+            session: &[u8],
+        ) -> Result<PreparedOpening, String> {
+            let key = self.key;
+            let m = key.metal;
             let [p, b, _, _, c, d] = key.layout;
-            let db = d.ilog2() as usize;
-            let cb = c.ilog2() as usize;
-            let column = m.upload(&point[db..db + cb].iter().rev().copied().collect::<Vec<_>>())?;
-            let block = m.upload(
-                &point[db + cb..]
-                    .iter()
-                    .rev()
-                    .chain(point[..db].iter().rev())
-                    .copied()
-                    .collect::<Vec<_>>(),
-            )?;
             let instance = super::public_instance(&key.descriptor, session);
             let words = u32::try_from(instance.len() / 8).map_err(|_| "session too long")?;
             let instance = m.upload(&instance)?;
-            let evaluation_point = m.upload(point)?;
             let channel = m.buffer(208, true)?;
             let weights = m.buffer(p as usize * 16, false)?;
             let nonce = m.buffer(20, false)?;
@@ -833,12 +850,12 @@ mod metal {
             let values = m.buffer(p as usize * 16, false)?;
             let root = m.buffer(16 * (96 + 2 * 128), false)?;
             let gpu_seconds = m.submit(|e| unsafe {
-                for (source, target, size) in [(&column, &ce, c), (&block, &be, b * d)] {
+                for (target, size, column) in [(&ce, c, 1), (&be, b * d, 0)] {
                     m.dispatch(
                         e,
-                        4,
-                        &[(source, 0), (target, 0)],
-                        size,
+                        59,
+                        &[(evaluation_point, 0), (target, 0)],
+                        [size, d.ilog2(), c.ilog2(), column],
                         size.div_ceil(128) as usize,
                     );
                 }
@@ -864,7 +881,7 @@ mod metal {
                         (&key.header, 0),
                         (&self.root, 0),
                         (&instance, 0),
-                        (&evaluation_point, 0),
+                        (evaluation_point, 0),
                         (&values, 0),
                         (&root, 0),
                         (&channel, 0),
@@ -1123,17 +1140,20 @@ mod metal {
         exp: Object,
         silu: Object,
     }
-    /// Two claims remain after the output projection. The first is on the
-    /// normalized hidden states. The second is on the committed greedy margins.
+    /// Pending evaluation of the normalized hidden state and one opening point
+    /// for each group of 47 committed margin columns.
     pub struct HeadClaims {
         pub hidden_point: Vec<u128>,
         pub hidden_value: u128,
-        pub position_point: Vec<u128>,
-        pub vocabulary_point: Vec<u128>,
-        pub winner_weight: u128,
-        pub raw_value: u128,
+        pub margin_points: Vec<[u128; 16]>,
+    }
+    pub struct MarginProof {
+        pub claim: u128,
+        pub rounds: [[u128; 3]; 16],
+        pub values: [u128; 47],
     }
     pub struct HeadProof {
+        pub margins: Vec<MarginProof>,
         pub raw_claim: u128,
         pub product: ProductProof,
     }
@@ -1310,7 +1330,7 @@ mod metal {
         }
         /// Verify the head relation and return the pending MLE evaluation of the
         /// normalized hidden states at the requested positions. The caller must
-        /// also authenticate the raw claim against openings of the margin columns.
+        /// also verify each Akita opening against the corresponding margin values.
         pub fn reduce_greedy_head(
             &self,
             context: [u8; 32],
@@ -1354,14 +1374,7 @@ mod metal {
                 bytes.extend(root);
                 digest = super::hash(&bytes);
             }
-            let points: Vec<_> = (0..m + 19)
-                .map(|i| {
-                    let mut h = [0; 40];
-                    h[..32].copy_from_slice(&digest);
-                    h[32..].copy_from_slice(&(i as u64).to_le_bytes());
-                    u128::from_le_bytes(super::hash(&h)[..16].try_into().unwrap()) % super::MODULUS
-                })
-                .collect();
+            let points = super::draw_fields(digest, m + 19);
             bytes.clear();
             bytes.extend(digest);
             bytes.extend(proof.raw_claim.to_le_bytes());
@@ -1394,8 +1407,10 @@ mod metal {
             let vocab = super::equality(&points[m..m + 18]);
             let common = table
                 .chunks_exact(1024)
-                .zip(vocab)
-                .fold(0, |acc, (row, w)| super::add(acc, super::mul(w, eval(row))));
+                .zip(&vocab)
+                .fold(0, |acc, (row, w)| {
+                    super::add(acc, super::mul(*w, eval(row)))
+                });
             let mut expected = 0;
             for ((&id, p), r) in ids
                 .iter()
@@ -1412,13 +1427,33 @@ mod metal {
             if expected != proof.product.evaluations[1] {
                 return Err("head weight evaluation differs".into());
             }
+            if proof.margins.len() != roots.len()
+                || proof.margins.iter().any(|g| g.claim >= super::MODULUS)
+                || proof.margins.iter().fold(0, |v, g| super::add(v, g.claim)) != proof.raw_claim
+            {
+                return Err("greedy margin claims differ from the output projection".into());
+            }
+            let token = super::equality(&points[..m]);
+            let margin_points = proof
+                .margins
+                .iter()
+                .enumerate()
+                .map(|(g, group)| {
+                    group.reduce(
+                        proof.product.digest,
+                        g,
+                        &token,
+                        &vocab,
+                        points[m + 18],
+                        ids,
+                        scores,
+                    )
+                })
+                .collect::<Result<_, _>>()?;
             Ok(HeadClaims {
+                margin_points,
                 hidden_point: point,
                 hidden_value: proof.product.evaluations[0],
-                position_point: points[..m].to_vec(),
-                vocabulary_point: points[m..m + 18].to_vec(),
-                winner_weight: points[m + 18],
-                raw_value: proof.raw_claim,
             })
         }
         fn forward<'k>(
@@ -1480,7 +1515,9 @@ mod metal {
                     return Err("greedy address count exceeds Metal index range".into());
                 }
                 for _ in 0..digits.div_ceil(GROUP) {
-                    roots.push(key.committed(m.buffer(GROUP, true)?)?);
+                    let mut root = key.committed(m.buffer(GROUP, true)?)?;
+                    root.margin_point = Some(m.buffer(16 * 16, true)?);
+                    roots.push(root);
                 }
             }
             let row_bits = k.next_power_of_two().ilog2() as usize;
@@ -1503,6 +1540,20 @@ mod metal {
                         m.buffer(domain * 16, false)?,
                         m.buffer(domain.ilog2() as usize * 32, false)?,
                         m.buffer(domain.div_ceil(1024) * 32, true)?,
+                    ))
+                })
+                .transpose()?;
+            // One scratch allocation serves every commitment, regardless of the reply length.
+            let margin = commit
+                .map(|_| -> Result<_, String> {
+                    Ok((
+                        m.buffer(32, true)?,
+                        m.buffer(110 * 16, true)?,
+                        m.buffer(4096 * 16, true)?,
+                        m.buffer(16 * 80, true)?,
+                        m.buffer(tiles * 64, true)?,
+                        [m.buffer(GROUP * 64, true)?, m.buffer(GROUP * 64, true)?],
+                        m.buffer(roots.len() * (1 + 48 + 47) * 16, false)?,
                     ))
                 })
                 .transpose()?;
@@ -1685,6 +1736,103 @@ mod metal {
                         domain / 128,
                     );
                     m.record_product(e, a, b, chain, messages, parts, domain as u32);
+                    let (digest, anchors, eq, lut, work, tmp, proof) = margin.as_ref().unwrap();
+                    for (g, root) in roots.iter().enumerate() {
+                        let base = g * 96 * 16;
+                        let r = root.margin_point.as_ref().unwrap();
+                        m.dispatch(
+                            e,
+                            49,
+                            &[(partials, g * tiles * 16), (proof, base)],
+                            tiles as u32,
+                            1,
+                        );
+                        m.dispatch(
+                            e,
+                            50,
+                            &[(chain, 0), (proof, base), (digest, 0)],
+                            g as u32,
+                            1,
+                        );
+                        m.dispatch(e, 45, &[(digest, 0), (anchors, 0)], 110u32, 1);
+                        m.dispatch(e, 4, &[(anchors, 64), (eq, 0)], 4096u32, 32);
+                        m.dispatch(
+                            e,
+                            51,
+                            &[
+                                (&ids, 0),
+                                (&scores_out, 0),
+                                (row_eq, 0),
+                                (vocab_eq, 0),
+                                eta,
+                                (anchors, 0),
+                                (eq, 0),
+                                (&tmp[0], 0),
+                            ],
+                            [(g * GROUP) as u32, k as u32],
+                            GROUP / 128,
+                        );
+                        for j in 0..16usize {
+                            let pairs: u32 = if j < 4 { 4096 } else { 2048 >> (j - 4) };
+                            let groups = (47 * pairs as usize).div_ceil(512);
+                            if j <= 4 {
+                                m.dispatch(e, 52, &[(r, 0), (anchors, 0), (lut, 0)], j as u32, 1);
+                                if j == 4 {
+                                    m.dispatch(
+                                        e,
+                                        54,
+                                        &[
+                                            (&root.addresses, 0),
+                                            (&tmp[0], 0),
+                                            (lut, 0),
+                                            (&tmp[1], 0),
+                                        ],
+                                        0u32,
+                                        GROUP / 128,
+                                    );
+                                }
+                            }
+                            if j < 4 {
+                                m.dispatch(
+                                    e,
+                                    53,
+                                    &[(&root.addresses, 0), (&tmp[0], 0), (lut, 0), (work, 0)],
+                                    j as u32,
+                                    groups,
+                                );
+                            } else {
+                                m.dispatch(
+                                    e,
+                                    55,
+                                    &[(&tmp[(j + 1) % 2], 0), (work, 0)],
+                                    pairs,
+                                    groups,
+                                );
+                            }
+                            m.dispatch(
+                                e,
+                                57,
+                                &[
+                                    (work, 0),
+                                    (proof, base + 16 + j * 48),
+                                    (digest, 0),
+                                    (r, j * 16),
+                                ],
+                                groups as u32,
+                                1,
+                            );
+                            if j >= 4 {
+                                m.dispatch(
+                                    e,
+                                    56,
+                                    &[(&tmp[(j + 1) % 2], 0), (&tmp[j % 2], 0), (r, j * 16)],
+                                    pairs,
+                                    (47 * pairs).div_ceil(128) as usize,
+                                );
+                            }
+                        }
+                        m.dispatch(e, 58, &[(&tmp[1], 0), (proof, base + 49 * 16)], 0u32, 1);
+                    }
                 }
                 Ok(())
             })?;
@@ -1696,6 +1844,18 @@ mod metal {
                     Trace {
                         head_proof: head_prover.map(
                             |(chain, _, _, _, _, _, _, claim, a, b, messages, _)| HeadProof {
+                                margins: (0..roots.len())
+                                    .map(|g| {
+                                        let data =
+                                            Metal::contents::<u128>(&margin.as_ref().unwrap().6)
+                                                .add(g * 96);
+                                        MarginProof {
+                                            claim: data.read(),
+                                            rounds: data.add(1).cast::<[[u128; 3]; 16]>().read(),
+                                            values: data.add(49).cast::<[u128; 47]>().read(),
+                                        }
+                                    })
+                                    .collect(),
                                 raw_claim: Metal::contents::<u128>(&claim).read(),
                                 product: ProductProof {
                                     rounds: std::slice::from_raw_parts(
@@ -1727,7 +1887,8 @@ mod metal {
 }
 #[cfg(target_os = "macos")]
 pub use metal::{
-    Committed, HeadClaims, HeadProof, Metal, PreparedOpening, ProductProof, Qwen3, RootKey, Trace,
+    Committed, HeadClaims, HeadProof, MarginProof, Metal, PreparedOpening, ProductProof, Qwen3,
+    RootKey, Trace,
 };
 
 fn add(a: u128, b: u128) -> u128 {
@@ -1838,6 +1999,116 @@ fn hash(input: &[u8]) -> [u8; 32] {
     end[135] ^= 128;
     absorb(&end);
     std::array::from_fn(|i| state[i / 8].to_le_bytes()[i % 8])
+}
+fn draw_fields(digest: [u8; 32], count: usize) -> Vec<u128> {
+    (0..count)
+        .map(|i| {
+            let mut bytes = [0; 40];
+            bytes[..32].copy_from_slice(&digest);
+            bytes[32..].copy_from_slice(&(i as u64).to_le_bytes());
+            u128::from_le_bytes(hash(&bytes)[..16].try_into().unwrap()) % MODULUS
+        })
+        .collect()
+}
+#[cfg(target_os = "macos")]
+impl MarginProof {
+    fn reduce(
+        &self,
+        head: [u8; 32],
+        group: usize,
+        token: &[u128],
+        vocab: &[u128],
+        eta: u128,
+        ids: &[u32],
+        scores: &[i32],
+    ) -> Result<[u128; 16], String> {
+        if self
+            .values
+            .iter()
+            .chain(self.rounds.iter().flatten())
+            .any(|&v| v >= MODULUS)
+        {
+            return Err("noncanonical margin proof".into());
+        }
+        let mut seed = [0; 64];
+        seed[..32].copy_from_slice(&head);
+        seed[32..40].copy_from_slice(&0x76312d6e6967726du64.to_le_bytes());
+        seed[40..48].copy_from_slice(&(group as u64).to_le_bytes());
+        seed[48..].copy_from_slice(&self.claim.to_le_bytes());
+        let mut digest = hash(&seed);
+        let anchor = draw_fields(digest, 110);
+        let eq = equality(&anchor[4..16]);
+        let mut claim = self.claim;
+        let offset = group * 47 * 4096;
+        let live = ids.len() * 151937 * 11;
+        for p in 0..47 {
+            let n = live.saturating_sub(offset + p * 4096).min(4096);
+            let mass = if n == 4096 {
+                1
+            } else {
+                eq[..n].iter().copied().fold(0, add)
+            };
+            claim = add(claim, mul(anchor[16 + p], mass));
+        }
+        let mut point = [0; 16];
+        for (x, &[c0, c2, c3]) in point.iter_mut().zip(&self.rounds) {
+            let mut bytes = [0; 80];
+            bytes[..32].copy_from_slice(&digest);
+            for (slot, c) in bytes[32..].chunks_exact_mut(16).zip([c0, c2, c3]) {
+                slot.copy_from_slice(&c.to_le_bytes());
+            }
+            digest = hash(&bytes);
+            *x = u128::from_le_bytes(digest[..16].try_into().unwrap()) % MODULUS;
+            let c1 = sub(sub(sub(claim, add(c0, c0)), c2), c3);
+            claim = add(c0, mul(*x, add(c1, mul(*x, add(c2, mul(*x, c3))))));
+        }
+        let eq_at = |a: u128, b: u128| add(mul(a, b), mul(sub(1, a), sub(1, b)));
+        let eq_a = (0..4).fold(1, |v, j| mul(v, eq_at(point[j], anchor[j])));
+        let eq_t = (4..16).fold(1, |v, j| mul(v, eq_at(point[j], anchor[19 - j])));
+        let t = equality(&point[4..].iter().rev().copied().collect::<Vec<_>>());
+        let addr = (0..4).fold(0, |v, j| add(v, mul(1 << j, point[j])));
+        let mut terminal = 0;
+        for (p, &o) in self.values.iter().enumerate() {
+            let mut u = mul(anchor[16 + p], eq_t);
+            let v = mul(mul(anchor[63 + p], eq_t), eq_a);
+            for (j, &weight) in t
+                .iter()
+                .take(live.saturating_sub(offset + p * 4096))
+                .enumerate()
+            {
+                let digit = offset + p * 4096 + j;
+                let nibble = digit % 11;
+                let e = digit / 11;
+                let row = e / 151937;
+                let id = e % 151937;
+                let lower = id == 151936;
+                let basis = mul(token[row], if lower { eta } else { vocab[id] });
+                let mut term = mul(addr, 1 << (4 * nibble));
+                if !lower {
+                    term = sub(0, term);
+                }
+                if nibble == 0 {
+                    let y = i64::from(scores[row]) - i64::from(!lower && id < (ids[row] as usize));
+                    let cap = if lower {
+                        y * 16384 - 8192 + i64::from(y <= 0)
+                    } else {
+                        y * 16384 + 8192 - i64::from(y >= 0)
+                    };
+                    term = if cap < 0 {
+                        sub(term, cap.unsigned_abs() as u128)
+                    } else {
+                        add(term, cap as u128)
+                    };
+                }
+                u = add(u, mul(weight, mul(basis, term)));
+            }
+            terminal = add(terminal, mul(o, add(u, mul(v, sub(o, 1)))));
+        }
+        if terminal != claim {
+            return Err("greedy margin sumcheck failed".into());
+        }
+        Ok(point)
+    }
 }
 fn head_context(
     context: [u8; 32],

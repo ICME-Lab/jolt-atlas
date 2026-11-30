@@ -838,3 +838,103 @@ kernel void head_total(device const F *partial,device F *out,constant uint &coun
     for(uint n=64;n;n>>=1){if(lane<n)tmp[lane]=field_add(tmp[lane],tmp[lane+n]);threadgroup_barrier(mem_flags::mem_threadgroup);}
     if(!lane)*out=tmp[0];
 }
+
+kernel void margin_seed(device const ulong *head,device const ulong *claim,device ulong *digest,
+    constant uint &group,uint i [[thread_position_in_grid]]){
+    if(i)return;ulong s[25]={};for(uint j=0;j<4;j++)s[j]=head[j];
+    s[4]=0x76312d6e6967726dul;s[5]=group;s[6]=claim[0];s[7]=claim[1];head_hash(s,8);
+    for(uint j=0;j<4;j++)digest[j]=s[j];
+}
+inline F signed_long(F w,long v){
+    ulong m=abs(v);F x=times(w,F(uint(m),uint(m>>32),0,0));return v<0?field_sub(F(0),x):x;
+}
+// Per physical digit, L = constant + slope*address; B weights the Boolean check.
+kernel void margin_weights(device const uint *ids,device const int *scores,device const F *token_eq,
+    device const F *vocab_eq,device const F *eta,device const F *anchors,device const F *address_row_eq,
+    device Quartic *weights,constant uint2 &p,uint i [[thread_position_in_grid]]){
+    if(i>=47*4096)return;
+    uint ordinal=p.x+i,element=ordinal/11,digit=ordinal%11,row=element/151937,v=element%151937;
+    F c=0,w=0;
+    if(row<p.y){
+        bool lower=v==151936;
+        F basis=times(token_eq[row],lower?*eta:vocab_eq[v]);
+        long y=long(scores[row])-long(!lower&&v<ids[row]);
+        if(!digit)c=signed_long(basis,lower?y*16384-8192+long(y<=0):y*16384+8192-long(y>=0));
+        w=signed_long(basis,(lower?1l:-1l)*(1l<<(4*digit)));
+    }
+    F eq=address_row_eq[i%4096];uint poly=i/4096;
+    weights[i]={field_add(c,times(eq,anchors[16+poly])),w,times(eq,anchors[63+poly]),F(0)};
+}
+inline F bit_eq(F x,F y){return field_add(times(x,y),times(field_sub(word(1),x),field_sub(word(1),y)));}
+struct DigitPair {F o,od,v,vd,addr;};
+// All active positions sharing a nibble use the same five factors in each address round.
+kernel void margin_nibbles(device const F *r,device const F *anchor,device DigitPair *lut,
+    constant uint &j,uint a [[thread_position_in_grid]]){
+    if(a>=16)return;
+    F one=word(1),o=one,v=one,value=0;
+    for(uint bit=0;bit<4;bit++){
+        bool set=(a>>bit)&1; F t=anchor[bit];
+        if(bit<j){o=times(o,set?r[bit]:field_sub(one,r[bit]));v=times(v,bit_eq(r[bit],t));value=field_add(value,scale_word(r[bit],1u<<bit));}
+        if(bit>j){v=times(v,set?t:field_sub(one,t));if(set)value=field_add(value,word(1u<<bit));}
+    }
+    if(j==4){lut[a]={o,F(0),v,F(0),value};return;}
+    F t=anchor[j];bool set=(a>>j)&1;
+    lut[a]={set?F(0):o,set?o:field_sub(F(0),o),times(v,field_sub(one,t)),times(v,field_sub(field_add(t,t),one)),value};
+}
+inline Quartic margin_coeff(F a,F b,F u,F du,F v,F dv){
+    F one=word(1),b2=times(b,b);
+    return {times(a,field_add(u,times(v,field_sub(a,one)))),
+            field_add(times(b,du),field_add(times(v,b2),times(dv,times(b,field_sub(field_add(a,a),one))))),
+            times(dv,b2),F(0)};
+}
+kernel void margin_address_round(device const uchar *address,device const Quartic *weight,
+    device const DigitPair *lut,device Quartic *out,constant uint &j,
+    uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    Quartic sum={};
+    for(uint i=group*512+lane;i<(group+1)*512;i+=128){
+        uint a=address[i];if(a==16)continue;
+        DigitPair l=lut[a];Quartic w=weight[i];
+        sum=plus4(sum,margin_coeff(l.o,l.od,field_add(w.a,times(w.b,l.addr)),scale_word(w.b,1u<<j),times(w.c,l.v),times(w.c,l.vd)));
+    }
+    threadgroup Quartic tmp[128];sum4(tmp,sum,lane);if(!lane)out[group]=tmp[0];
+}
+kernel void margin_rows(device const uchar *addr,device const Quartic *weight,device const DigitPair *lut,
+    device Quartic *out,constant uint &unused,uint i [[thread_position_in_grid]]){
+    uint a=addr[i];DigitPair l=lut[a&15];Quartic w=weight[i];
+    out[i]={a==16?F(0):l.o,field_add(w.a,times(w.b,l.addr)),times(w.c,l.v),F(0)};
+}
+kernel void margin_row_round(device const Quartic *src,device Quartic *out,constant uint &pairs,
+    uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    Quartic sum={};
+    for(uint i=group*512+lane;i<min(47*pairs,(group+1)*512);i+=128){
+        Quartic x=src[2*i],y=src[2*i+1];
+        sum=plus4(sum,margin_coeff(x.a,field_sub(y.a,x.a),x.b,field_sub(y.b,x.b),x.c,field_sub(y.c,x.c)));
+    }
+    threadgroup Quartic tmp[128];sum4(tmp,sum,lane);if(!lane)out[group]=tmp[0];
+}
+kernel void margin_row_bind(device const Quartic *src,device Quartic *out,device const F *r,
+    constant uint &pairs,uint i [[thread_position_in_grid]]){
+    if(i>=47*pairs)return;Quartic x=src[2*i],y=src[2*i+1];
+    out[i]={fold(x.a,y.a,*r),fold(x.b,y.b,*r),fold(x.c,y.c,*r),F(0)};
+}
+kernel void margin_round_end(device const Quartic *parts,device F *messages,device ulong *digest,
+    device F *r,constant uint &groups,uint lane [[thread_index_in_threadgroup]]){
+    Quartic sum={};for(uint i=lane;i<groups;i+=128)sum=plus4(sum,parts[i]);
+    threadgroup Quartic tmp[128];sum4(tmp,sum,lane);if(lane)return;
+    sum=tmp[0];messages[0]=sum.a;messages[1]=sum.b;messages[2]=sum.c;
+    ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];
+    for(uint j=0;j<3;j++){ulong2 f=as_type<ulong2>(messages[j]);s[4+2*j]=f.x;s[5+2*j]=f.y;}
+    head_hash(s,10);for(uint j=0;j<4;j++)digest[j]=s[j];*r=field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
+}
+kernel void margin_terminal(device const Quartic *rows,device F *evals,constant uint &unused,uint i [[thread_position_in_grid]]){
+    if(i<47)evals[i]=rows[i].a;
+}
+
+kernel void opening_basis(device const F *point,device F *basis,constant uint4 &p,uint i [[thread_position_in_grid]]){
+    if(i>=p.x)return;F v=word(1);
+    for(uint bit=0;(1u<<bit)<p.x;bit++){
+        uint j=p.w?p.y+bit:(bit<p.y?bit:bit+p.z);
+        v=times(v,((i>>bit)&1)?point[j]:field_sub(word(1),point[j]));
+    }
+    basis[i]=v;
+}

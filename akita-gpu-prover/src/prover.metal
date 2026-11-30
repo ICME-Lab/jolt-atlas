@@ -334,3 +334,100 @@ kernel void norm_products(device const int *residual,device const ushort *scale,
 kernel void norm_mix(device F *maps,device const F *claims,constant uint &width,uint j [[thread_position_in_grid]]){
     maps[width+j]=add(maps[width+j],mul(claims[2],maps[j]));
 }
+
+inline ulong rol64(ulong x,uint n){return (x<<n)|(x>>((64-n)%64));}
+inline void keccak(thread ulong *a){
+    uchar rcbit=1;
+    for(uint round=0;round<24;++round){
+        ulong parity[5];for(uint x=0;x<5;++x)parity[x]=a[x]^a[x+5]^a[x+10]^a[x+15]^a[x+20];
+        for(uint x=0;x<5;++x){ulong d=parity[(x+4)%5]^rol64(parity[(x+1)%5],1);for(uint y=0;y<5;++y)a[5*y+x]^=d;}
+        uint x=1,y=0;ulong v=a[1];
+        for(uint t=0;t<24;++t){uint nx=y,ny=(2*x+3*y)%5;ulong old=a[5*ny+nx];a[5*ny+nx]=rol64(v,((t+1)*(t+2)/2)%64);v=old;x=nx;y=ny;}
+        for(uint j=0;j<25;j+=5){ulong b[5];for(uint i=0;i<5;++i)b[i]=a[j+i];for(uint i=0;i<5;++i)a[j+i]=b[i]^((~b[(i+1)%5])&b[(i+2)%5]);}
+        for(uint j=0;j<7;++j){if(rcbit&1)a[0]^=1ul<<((1u<<j)-1);rcbit=uchar((rcbit<<1)^((rcbit&128)?0x71:0));}
+    }
+}
+// SHAKE256 pages are independent; candidate words continue across rate blocks.
+kernel void akita_page(device const uchar *frame,device F *out,constant uint2 &p,uint page [[thread_position_in_grid]]){
+    if(page*4096>=p.x)return;
+    ulong a[25]={};uint off=0;
+    for(uint i=0;i<p.y+8;++i){
+        uchar b=i<p.y?frame[i]:uchar(ulong(page)>>(8*(i-p.y)));
+        a[off/8]^=ulong(b)<<(8*(off%8));if(++off==136){keccak(a);off=0;}
+    }
+    a[off/8]^=0x1ful<<(8*(off%8));a[16]^=1ul<<63;keccak(a);
+    uint word=0;
+    for(uint i=page*4096;i<min(p.x,(page+1)*4096);){
+        F v;
+        for(uint j=0;j<4;++j){if(word==34){keccak(a);word=0;}v[j]=uint(a[word/2]>>(32*(word%2)));++word;}
+        if(!all(v.yzw==uint3(~0u)) || v.x<0x5809u)out[i++]=v;
+    }
+}
+inline F group_sum(F v,threadgroup F *tmp,uint lane){
+    tmp[lane]=v;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint d=64;d;d/=2){if(lane<d)tmp[lane]=add(tmp[lane],tmp[lane+d]);threadgroup_barrier(mem_flags::mem_threadgroup);}
+    return tmp[0];
+}
+// Negacyclic products of sparse k=16 address columns.
+kernel void akita_inner(device const uchar *addr,device const F *key,device F *image,constant uint3 &p,
+                        uint2 id [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint degree=p.x,cols=p.y,ranks=p.z,rank=id.y%ranks,block=id.y/ranks;
+    F v=0;
+    for(uint j=lane;j<degree*cols/16;j+=128){
+        uint digit=addr[block*(degree*cols/16)+j];if(digit==16)continue;
+        uint k=16*(j%(degree/16))+digit, col=j/(degree/16);
+        F a=key[(rank*cols+col)*degree+((id.x-k)&(degree-1))];
+        v=id.x<k?subq(v,a):add(v,a);
+    }
+    threadgroup F tmp[128];v=group_sum(v,tmp,lane);if(!lane)image[id.y*degree+id.x]=v;
+}
+kernel void akita_digits(device const F *image,device char *digits,constant uint &count,uint i [[thread_position_in_grid]]){
+    if(i>=count)return;
+    F x=image[i];
+    if(x.w>0x7fffffffu || (x.w==0x7fffffffu && x.z==~0u && x.y==~0u && x.x>0x80002c04u)){
+        ulong c=complement;for(uint j=0;j<4;++j){c+=x[j];x[j]=uint(c);c>>=32;}
+    }
+    for(uint d=0;d<43;++d){
+        int digit=int((x.x+4)&7)-4;
+        digits[(i/128*43+d)*128+i%128]=char(digit);
+        uint neg=x.w&0x80000000u;
+        ulong c=4;for(uint j=0;j<4;++j){c+=x[j];x[j]=uint(c);c>>=32;}
+        x=F((x.x>>3)|(x.y<<29),(x.y>>3)|(x.z<<29),(x.z>>3)|(x.w<<29),(x.w>>3)|(neg && !c?0xe0000000u:0));
+    }
+}
+// Each outer slice reads the same contiguous block range from every polynomial.
+kernel void akita_outer(device const char *digits,device const F *key,device F *out,constant uint3 &p,
+                        uint2 id [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint per=p.x/p.y; F v=0;
+    for(uint j=lane;j<p.z*per;j+=128){
+        uint col=j/128, k=j%128;
+        int d=digits[(j/per)*p.x+id.y*per+j%per];
+        if(d)v=add(v,signed_scale(key[col*128+((id.x-k)&127)],id.x<k?-d:d));
+    }
+    threadgroup F tmp[128];v=group_sum(v,tmp,lane);if(!lane)out[id.y*128+id.x]=v;
+}
+kernel void akita_compress(device const F *input,device const F *key,device F *out,constant uint2 &p,
+                           uint j [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    F v=0;
+    for(uint i=lane;i<p.x*128;i+=128){
+        uint bit=i/p.x, index=i%p.x, k=i%p.y;F neg=subq(F(0),input[index]);
+        if((neg[bit/32]>>(bit%32))&1){
+            F a=key[(i/p.y)*p.y+((j-k)&(p.y-1))];v=j<k?add(v,a):subq(v,a);
+        }
+    }
+    threadgroup F tmp[128];v=group_sum(v,tmp,lane);if(!lane)out[j]=v;
+}
+
+kernel void akita_open_block(device const uchar *address,device const F *columns,device F *out,
+                             constant uint2 &shape,uint2 id [[thread_position_in_grid]]){
+    uint j=id.x,block=id.y,degree=shape.x;F x=0;
+    device const uchar *a=address+block*degree/16*shape.y+j/16;
+    for(uint col=0;col<shape.y;++col)if(a[col*degree/16]==j%16)x=add(x,columns[col]);
+    out[block*degree+j]=x;
+}
+kernel void akita_evaluation(device const F *blocks,device const F *channel,device const F *row,device F *out,
+                             constant uint2 &shape,uint poly [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    F x=0;uint n=shape.x*shape.y;
+    for(uint i=lane;i<n;i+=128)x=add(x,mul(blocks[poly*n+i],mul(channel[i%shape.x],row[i/shape.x])));
+    threadgroup F tmp[128];x=group_sum(x,tmp,lane);if(!lane)out[poly]=x;
+}

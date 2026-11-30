@@ -99,7 +99,7 @@ struct Grid(usize, usize, usize);
 pub struct Metal {
     device: Owned,
     queue: Owned,
-    kernels: [Owned; 23],
+    kernels: [Owned; 30],
 }
 impl Metal {
     pub fn new() -> Result<Self, String> {
@@ -146,6 +146,13 @@ impl Metal {
                     kernel("head_mix")?,
                     kernel("norm_products")?,
                     kernel("norm_mix")?,
+                    kernel("akita_page")?,
+                    kernel("akita_inner")?,
+                    kernel("akita_digits")?,
+                    kernel("akita_outer")?,
+                    kernel("akita_compress")?,
+                    kernel("akita_open_block")?,
+                    kernel("akita_evaluation")?,
                 ],
                 device,
                 queue,
@@ -1137,6 +1144,222 @@ impl HeadReduction {
                 mul(den, self.product.evaluations[0]),
             ),
             slack: sub(bounds, self.vocabulary_dot),
+        })
+    }
+}
+
+pub struct AkitaRoot<'a> {
+    gpu: &'a Metal,
+    key: Owned,
+    degree: usize,
+    columns: usize,
+    ranks: usize,
+    blocks: usize,
+    slices: usize,
+    polynomials: usize,
+}
+impl Metal {
+    pub fn prepare_akita_root(
+        &self,
+        variables: usize,
+        polynomials: usize,
+        seed: [u8; 32],
+    ) -> Result<AkitaRoot<'_>, String> {
+        let (degree, columns, ranks, blocks, slices, outer) = match (variables, polynomials) {
+            (13, 2) => (512, 2, 1, 8, 4, 688),
+            (16, 47) => (128, 256, 3, 2, 2, 6063),
+            _ => return Err("no admitted Akita root schedule for this shape".into()),
+        };
+        let mut modulus = [0; 32];
+        modulus[16..].copy_from_slice(&MODULUS.to_be_bytes());
+        let mut frame = Vec::new();
+        for (label, value) in [
+            (
+                b"domain".as_slice(),
+                b"akita/commitment/public-field-stream".as_slice(),
+            ),
+            (b"derivation", b"shake256-paged-v1"),
+            (b"page_field_elements", &4096u64.to_le_bytes()),
+            (b"seed", &seed),
+            (b"field", &modulus),
+            (b"page", &[0; 8]),
+        ] {
+            frame.extend((label.len() as u64).to_le_bytes());
+            frame.extend(label);
+            frame.extend((value.len() as u64).to_le_bytes());
+            frame.extend(value);
+        }
+        frame.truncate(frame.len() - 8);
+        let count = (outer * 128usize)
+            .max(polynomials * blocks * degree * 43)
+            .max(columns * degree * ranks);
+        let key = self.buffer(16 * count)?;
+        self.commands(|enc| unsafe {
+            self.dispatch(
+                enc,
+                23,
+                &[&self.upload(&frame)?, &key],
+                &[count as u32, frame.len() as u32],
+                Grid(count.div_ceil(4096).div_ceil(128), 1, 1),
+            );
+            Ok(())
+        })?;
+        Ok(AkitaRoot {
+            gpu: self,
+            key,
+            degree,
+            columns,
+            ranks,
+            blocks,
+            slices,
+            polynomials,
+        })
+    }
+}
+pub struct CommittedRoot<'a, 'm> {
+    key: &'a AkitaRoot<'m>,
+    addresses: Owned,
+    root: Owned,
+}
+pub struct OpeningPreparation {
+    pub values: Vec<u128>,
+    pub payload: [u8; 256],
+    _digits: Owned,
+}
+impl<'m> AkitaRoot<'m> {
+    fn compress(
+        &self,
+        enc: Id,
+        images: &Owned,
+        per_poly: usize,
+        slices: usize,
+    ) -> Result<(Owned, Owned), String> {
+        let g = self.gpu;
+        let count = self.polynomials * per_poly;
+        let digits = g.buffer(count * 43)?;
+        let outer = g.buffer(slices * 128 * 16)?;
+        let ring = g.buffer(32 * 16)?;
+        let root = g.buffer(256)?;
+        unsafe {
+            g.dispatch(
+                enc,
+                25,
+                &[images, &digits],
+                &[count as u32],
+                Grid(count.div_ceil(128), 1, 1),
+            );
+            g.dispatch(
+                enc,
+                26,
+                &[&digits, &self.key, &outer],
+                &[
+                    (per_poly * 43) as u32,
+                    slices as u32,
+                    self.polynomials as u32,
+                ],
+                Grid(128, slices, 1),
+            );
+            for (src, dst, n, d) in [(&outer, &ring, slices * 128, 32), (&ring, &root, 32, 16)] {
+                g.dispatch(
+                    enc,
+                    27,
+                    &[src, &self.key, dst],
+                    &[n as u32, d as u32],
+                    Grid(d, 1, 1),
+                );
+            }
+        }
+        Ok((root, digits))
+    }
+    pub fn commit_resident(&self, addresses: &[u8]) -> Result<CommittedRoot<'_, 'm>, String> {
+        if addresses.len() != self.polynomials * self.blocks * self.columns * self.degree / 16
+            || addresses.iter().any(|&a| a > 16)
+        {
+            return Err("invalid Akita addresses".into());
+        }
+        let addresses = self.gpu.upload(addresses)?;
+        let root = self
+            .gpu
+            .commands(|enc| self.record_commit(enc, &addresses))?;
+        Ok(CommittedRoot {
+            key: self,
+            addresses,
+            root,
+        })
+    }
+    fn record_commit(&self, enc: Id, addresses: &Owned) -> Result<Owned, String> {
+        let per = self.blocks * self.ranks * self.degree;
+        let image = self.gpu.buffer(16 * self.polynomials * per)?;
+        unsafe {
+            self.gpu.dispatch(
+                enc,
+                24,
+                &[addresses, &self.key, &image],
+                &[self.degree as u32, self.columns as u32, self.ranks as u32],
+                Grid(self.degree, self.polynomials * self.blocks * self.ranks, 1),
+            )
+        }
+        Ok(self.compress(enc, &image, per, self.slices)?.0)
+    }
+    pub fn commit(&self, addresses: &[u8]) -> Result<[u8; 256], String> {
+        Ok(self.commit_resident(addresses)?.payload())
+    }
+}
+impl CommittedRoot<'_, '_> {
+    pub fn payload(&self) -> [u8; 256] {
+        unsafe { self.root.contents().cast::<[u8; 256]>().read() }
+    }
+    pub fn prepare_opening(&self, point: &[u128]) -> Result<OpeningPreparation, String> {
+        let k = self.key;
+        let g = k.gpu;
+        let a = k.degree.ilog2() as usize;
+        let b = k.columns.ilog2() as usize;
+        if point.len() != a + b + k.blocks.ilog2() as usize || point.iter().any(|&v| v >= MODULUS) {
+            return Err("invalid Akita opening point".into());
+        }
+        let (root, digits, values) = g.commands(|enc| unsafe {
+            let eq = |p: &[u128]| -> Result<Owned, String> {
+                let n = 1usize << p.len();
+                let table = g.buffer(16 * n)?;
+                g.dispatch(
+                    enc,
+                    5,
+                    &[
+                        &g.upload(&p.iter().rev().copied().collect::<Vec<_>>())?,
+                        &table,
+                    ],
+                    &[n as u32, p.len() as u32],
+                    Grid(n.div_ceil(128), 1, 1),
+                );
+                Ok(table)
+            };
+            let cols = eq(&point[a..a + b])?;
+            let channels = eq(&point[..a])?;
+            let rows = eq(&point[a + b..])?;
+            let partial = g.buffer(16 * k.polynomials * k.blocks * k.degree)?;
+            let values = g.buffer(16 * k.polynomials)?;
+            g.dispatch(
+                enc,
+                28,
+                &[&self.addresses, &cols, &partial],
+                &[k.degree as u32, k.columns as u32],
+                Grid(k.degree / 128, k.blocks * k.polynomials, 1),
+            );
+            g.dispatch(
+                enc,
+                29,
+                &[&partial, &channels, &rows, &values],
+                &[k.degree as u32, k.blocks as u32],
+                Grid(k.polynomials, 1, 1),
+            );
+            let (root, digits) = k.compress(enc, &partial, k.blocks * k.degree, 1)?;
+            Ok((root, digits, values))
+        })?;
+        Ok(OpeningPreparation {
+            values: unsafe { std::slice::from_raw_parts(values.contents().cast(), k.polynomials) }
+                .to_vec(),
+            payload: unsafe { root.contents().cast::<[u8; 256]>().read() },
+            _digits: digits,
         })
     }
 }

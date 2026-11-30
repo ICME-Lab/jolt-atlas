@@ -260,3 +260,34 @@ fn qwen_trace() {
         );
     }
 }
+
+#[test]
+fn akita_public_stream_and_commitment() {
+    use akita_config::proof_optimized::fp128::Field;
+    use akita_types::{derive_public_matrix_prefix, AkitaSetupSeed};
+    let g = Metal::new().unwrap();
+    let seed = [17; 32];
+    for (vars, polys) in [(13, 2), (16, 47)] {
+        let start = std::time::Instant::now();
+        let key = g.prepare_akita_root(vars, polys, seed).unwrap();
+        let setup = start.elapsed();
+        let n = (key.polynomials * key.blocks * key.degree * 43)
+            .max(key.polynomials * key.blocks / key.slices * key.degree * key.ranks * 43);
+        let reference =
+            derive_public_matrix_prefix::<Field>(n, &AkitaSetupSeed::shake256_paged_v1(seed));
+        let public = reference.as_field_slice();
+        let a = unsafe { std::slice::from_raw_parts(key.key.contents().cast::<u128>(), n) };
+        for (i, (&x, y)) in a.iter().zip(public).enumerate() {
+            assert_eq!(x, y.to_canonical_u128(), "public coefficient {i}")
+        }
+        let mut addresses = vec![16; polys * (1 << (vars - 4))];
+        addresses[0] = 1;
+        let last = addresses.len() - 1;
+        addresses[last] = 9;
+        let start = std::time::Instant::now();
+        let root = key.commit(&addresses).unwrap();
+        let commit = start.elapsed();
+        assert_ne!(root, [0; 256]);
+        eprintln!("Akita ({vars},{polys}) setup {setup:?}, sparse commit {commit:?}");
+    }
+}

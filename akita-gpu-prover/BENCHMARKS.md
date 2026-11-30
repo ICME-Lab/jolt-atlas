@@ -785,3 +785,14 @@ quotient. Each value is a median of five runs after a warmup. Setup took
 The instance descriptor is still a fixture. Successor witness assembly,
 successor commitment, recursive verification, and model proof generation
 are outside this measurement.
+
+## First recursive commitment and ring-switch challenges
+
+The 47-column fixture measured 69.86 ms for the root commitment, 8.26 ms
+for opening preparation through H, and 101.74 ms for the root fold through
+successor commitment and ring-switch challenge generation. The last
+measurement includes assembly and commitment of 2,983,680 live witness
+digits, and completes in one Metal submission for the accepted nonce. Each
+value is the median of five runs after a warmup. Setup including the
+successor matrix transforms took 266.13 ms in one sample. These measurements
+exclude the Stage 1 and 2 sumchecks, recursive suffix, and model proof.

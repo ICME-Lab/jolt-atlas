@@ -474,7 +474,7 @@ kernel void ring_products(device const uint *source [[buffer(0)]],
   uint prime = group / (r.partitions * r.batches);
   device const uint *t = table + prime * (8 + 4 * n);
   threadgroup uint data[512];
-  uint2 acc[3] = {};
+  uint2 acc[6] = {};
   for (uint column = part * 16; column < min(part * 16 + 16, r.columns); ++column) {
     uint source_base = (b * r.columns + column) * n;
     for (uint i = lane; i < n; i += n / 2) {
@@ -567,7 +567,7 @@ kernel void ring_image(device const uint *partial [[buffer(0)]],
 }
 
 struct Outer {
-  uint inner_degree, outer_degree, rows, blocks, polynomials, slices, words;
+  uint inner_degree, outer_degree, rows, blocks, polynomials, slices, depth, basis;
 };
 inline F carry_four(F value, ulong carry) {
   for (uint k = 0; k < 4; ++k) {
@@ -577,51 +577,54 @@ inline F carry_four(F value, ulong carry) {
   }
   return value;
 }
+inline void write_balanced(device const F *source, device uint *dest,
+                           uint stride, uint depth, uint basis) {
+  F x[4];
+  for (uint j = 0; j < 4; ++j) {
+    x[j] = source[j];
+    F half_p = F(0x80002c04u, ~0u, ~0u, 0x7fffffffu);
+    for (int k = 3; k >= 0; --k)
+      if (x[j][k] != half_p[k]) {
+        if (x[j][k] > half_p[k])
+          x[j] = carry_four(x[j], C);
+        break;
+      }
+  }
+  uint base = 1u << basis;
+  for (uint k = 0; k < depth; ++k) {
+    uint packed = 0;
+    for (uint j = 0; j < 4; ++j) {
+      uint lo = x[j].x & (base - 1);
+      bool negative = lo >= base / 2;
+      packed |= (negative ? lo + 256 - base : lo) << (8 * j);
+      uint shift = 32 - basis;
+      x[j] = F((x[j].x >> basis) | (x[j].y << shift), (x[j].y >> basis) | (x[j].z << shift),
+               (x[j].z >> basis) | (x[j].w << shift), uint(int(x[j].w) >> basis));
+      if (negative)
+        x[j] = carry_four(x[j], 1);
+    }
+    dest[k * stride] = packed;
+  }
+}
+
 kernel void outer_digits(device const F *inner [[buffer(0)]], device uint *digits [[buffer(1)]],
                          constant Outer &p [[buffer(4)]], uint word [[thread_position_in_grid]]) {
   uint blocks_per_slice = p.blocks / p.slices;
-  uint rings = p.inner_degree / p.outer_degree;
+  uint block_width = p.rows * p.inner_degree;
+  uint rings = block_width / p.outer_degree;
   uint coefficient = 4 * word % p.outer_degree;
   uint index = 4 * word / p.outer_degree;
   uint ring = index % rings;
   index /= rings;
-  uint rank = index % p.rows;
-  index /= p.rows;
   uint block = index % blocks_per_slice;
   index /= blocks_per_slice;
   uint poly = index % p.polynomials, slice = index / p.polynomials;
   if (slice >= p.slices)
     return;
-  // Work is scheduled once per group of four original coefficients, not digit.
-  uint a =
-      (((poly * p.blocks + slice * blocks_per_slice + block) * p.rows + rank) * p.inner_degree) +
-      ring * p.outer_degree + coefficient;
-  F x[4];
-  for (uint j = 0; j < 4; ++j) {
-    x[j] = inner[a + j];
-    F half_p = F(0x80002c04u, ~0u, ~0u, 0x7fffffffu);
-    bool negative = false;
-    for (int k = 3; k >= 0; --k)
-      if (x[j][k] != half_p[k]) {
-        negative = x[j][k] > half_p[k];
-        break;
-      }
-    if (negative)
-      x[j] = carry_four(x[j], C);
-  }
-  uint out = word / (p.outer_degree / 4) * 43 * (p.outer_degree / 4) + coefficient / 4;
-  for (uint k = 0; k < 43; ++k) {
-    uint packed = 0;
-    for (uint j = 0; j < 4; ++j) {
-      uint lo = x[j].x & 7;
-      packed |= (lo >= 4 ? lo + 248 : lo) << (8 * j);
-      x[j] = F((x[j].x >> 3) | (x[j].y << 29), (x[j].y >> 3) | (x[j].z << 29),
-               (x[j].z >> 3) | (x[j].w << 29), uint(int(x[j].w) >> 3));
-      if (lo >= 4)
-        x[j] = carry_four(x[j], 1);
-    }
-    digits[out + k * p.outer_degree / 4] = packed;
-  }
+  uint a = (poly * p.blocks + slice * blocks_per_slice + block) * block_width
+           + ring * p.outer_degree + coefficient;
+  uint out = word / (p.outer_degree / 4) * p.depth * (p.outer_degree / 4) + coefficient / 4;
+  write_balanced(inner + a, digits + out, p.outer_degree / 4, p.depth, p.basis);
 }
 kernel void compression_digits(device const F *input [[buffer(0)]],
                                device uint *digits [[buffer(1)]],
@@ -955,4 +958,103 @@ kernel void inner_quotient(device F *cyclic [[buffer(0)]],
       }
     }
   cyclic[i] = sub(high, high_half(cyclic[i], negative[i]));
+}
+
+
+kernel void clear_witness(device uint *output [[buffer(0)]], constant uint &words [[buffer(4)]],
+                          uint i [[thread_position_in_grid]]) {
+  if (i < words)
+    output[i] = 0;
+}
+
+struct WitnessCopy { uint input, output, words; };
+kernel void copy_witness(device const uint *source [[buffer(0)]], device uint *dest [[buffer(1)]],
+                          constant WitnessCopy &p [[buffer(4)]],
+                          uint i [[thread_position_in_grid]]) {
+  if (i < p.words)
+    dest[p.output + i] = source[p.input + i];
+}
+
+struct RootDigits { uint output, words, block_words, first, owned, slice_blocks, polynomials; };
+kernel void gather_root_digits(device const uint *source [[buffer(0)]],
+                               device uint *dest [[buffer(1)]], constant RootDigits &p [[buffer(4)]],
+                               uint i [[thread_position_in_grid]]) {
+  if (i >= p.words)
+    return;
+  uint local = i / p.block_words;
+  uint block = p.first + local % p.owned, poly = local / p.owned;
+  uint global = (block / p.slice_blocks * p.polynomials + poly) * p.slice_blocks
+                + block % p.slice_blocks;
+  dest[p.output + i] = source[global * p.block_words + i % p.block_words];
+}
+
+struct QuotientDigits { uint output, coefficients, degree; };
+kernel void write_quotient_digits(device const F *source [[buffer(0)]],
+                                  device uint *dest [[buffer(1)]],
+                                  constant QuotientDigits &p [[buffer(4)]],
+                                  uint i [[thread_position_in_grid]]) {
+  if (4 * i >= p.coefficients)
+    return;
+  uint stride = p.degree / 4;
+  uint offset = p.output + (i / stride) * 43 * stride + i % stride;
+  write_balanced(source + 4 * i, dest + offset, stride, 43, 3);
+}
+
+
+struct SwitchDraw { uint message_words, alpha_bits, tau0, tau0_bits, tau1, tau1_bits; };
+kernel void ring_switch_draw(device const ulong *payload [[buffer(0)]],
+                              device ulong *message [[buffer(1)]],
+                              device F *challenges [[buffer(2)]], device uint *control [[buffer(3)]],
+                              constant SwitchDraw &p [[buffer(4)]],
+                              uint lane [[thread_index_in_threadgroup]]) {
+  if (control[0])
+    return;
+  device ulong *continuation = message + p.message_words;
+  Duplex s;
+  for (uint i = 0; i < 25; ++i)
+    s.words[i] = continuation[i];
+  s.absorbed = uint(continuation[25]);
+  s.squeezed = uint(continuation[26]);
+  for (uint i = 0; i < 32; ++i)
+    s.put(payload[i]);
+
+  threadgroup uint best[4];
+  uint counts[3] = {1u, p.tau0, p.tau1};
+  uint bits[3] = {p.alpha_bits, p.tau0_bits, p.tau1_bits};
+  uint offset = 0;
+  for (uint site = 0; site < 3; ++site) {
+    uint nonce = find_work(s, bits[site], lane, best);
+    if (nonce == ~0u) {
+      if (!lane)
+        control[0] = 3;
+      return;
+    }
+    if (lane) {
+      s.put(nonce);
+      (void)s.take();
+    } else {
+      control[3 + site] = nonce;
+    }
+    uint accepted = 0;
+    for (uint i = 0; i <= counts[site]; ++i) {
+      ulong lo = s.take(), hi = s.take();
+      if ((hi != ~0ul || lo < 0xffffffff00005809ul) && accepted < counts[site]) {
+        if (!lane)
+          challenges[offset + accepted] = pair_words(lo, hi);
+        ++accepted;
+      }
+    }
+    if (accepted != counts[site]) {
+      if (!lane)
+        control[0] = 3;
+      return;
+    }
+    offset += counts[site];
+  }
+  if (!lane) {
+    for (uint i = 0; i < 25; ++i)
+      continuation[i] = s.words[i];
+    continuation[25] = s.absorbed;
+    continuation[26] = s.squeezed;
+  }
 }

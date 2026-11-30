@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 20],
+    kernels: [Object; 25],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(20);
+            let mut kernels = Vec::with_capacity(25);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -257,6 +257,11 @@ impl Metal {
                 "unrank_sparse",
                 "relation_quotient",
                 "inner_quotient",
+                "clear_witness",
+                "copy_witness",
+                "gather_root_digits",
+                "write_quotient_digits",
+                "ring_switch_draw",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -758,11 +763,48 @@ impl RootProfile {
         bytes
     }
 }
+struct SuccessorProfile {
+    inner: Matrix,
+    outer: Matrix,
+    blocks: usize,
+    slices: usize,
+    live: usize,
+    log_basis: u32,
+    depth: u32,
+}
+impl RootProfile {
+    fn successor(&self) -> SuccessorProfile {
+        let (degree, ranks, positions, blocks, outer_width, slices, live, log_basis, depth) =
+            if self.inner.degree == 512 {
+                (128, 3, 256, 30, 1980, 1, 952320, 6, 22)
+            } else {
+                (64, 6, 512, 92, 11868, 2, 2983680, 3, 43)
+            };
+        SuccessorProfile {
+            inner: Matrix {
+                degree,
+                rows: ranks,
+                columns: positions,
+            },
+            outer: Matrix {
+                degree,
+                rows: 1,
+                columns: outer_width,
+            },
+            blocks,
+            slices,
+            live,
+            log_basis,
+            depth,
+        }
+    }
+}
+
 struct RingKey {
     matrix: Matrix,
     tables: Buffer,
     spectrum: Buffer,
-    cyclic: Buffer,
+    cyclic: Option<Buffer>,
 }
 
 struct RingProduct {
@@ -774,7 +816,7 @@ struct RingProduct {
 pub struct AkitaRoot<'a> {
     metal: &'a Metal,
     profile: RootProfile,
-    keys: [RingKey; 6],
+    keys: [RingKey; 8],
     combinations: Buffer,
 }
 
@@ -933,6 +975,7 @@ impl Metal {
         seed: [u8; 32],
     ) -> Result<AkitaRoot<'_>> {
         let profile = RootProfile::catalog(variables, polynomials)?;
+        let next = profile.successor();
         let dimensions = [
             Matrix { ..profile.inner },
             Matrix { ..profile.outer },
@@ -956,13 +999,15 @@ impl Metal {
                 columns: 512,
                 degree: 32,
             },
+            next.inner,
+            next.outer,
         ];
         let values = public_setup(seed, dimensions.iter().map(Matrix::len).max().unwrap());
         let mut setup = Buffer::new(&self.device, values.len())?;
         setup.upload(&values);
         let batch = Batch::new(self)?;
         let mut keys = Vec::with_capacity(dimensions.len());
-        for matrix in dimensions {
+        for (index, matrix) in dimensions.into_iter().enumerate() {
             let data = ring_tables(matrix.degree);
             let mut tables = Buffer::new(&self.device, data.len())?;
             tables.upload(&data);
@@ -975,14 +1020,19 @@ impl Metal {
                 6 * rings,
                 matrix.degree / 2,
             );
-            let cyclic = Buffer::new(&self.device, 6 * matrix.len())?;
-            batch.dispatch(
-                7,
-                &[&setup, &tables, &cyclic],
-                [matrix.degree as u32, rings as u32, 0, 0, 0, 0, 1, 0],
-                6 * rings,
-                matrix.degree / 2,
-            );
+            let cyclic = if index < 6 {
+                let cyclic = Buffer::new(&self.device, 6 * matrix.len())?;
+                batch.dispatch(
+                    7,
+                    &[&setup, &tables, &cyclic],
+                    [matrix.degree as u32, rings as u32, 0, 0, 0, 0, 1, 0],
+                    6 * rings,
+                    matrix.degree / 2,
+                );
+                Some(cyclic)
+            } else {
+                None
+            };
             keys.push(RingKey {
                 matrix,
                 tables,
@@ -1032,7 +1082,13 @@ impl AkitaRoot<'_> {
             cyclic as u32,
             0,
         ];
-        let spectrum = if cyclic { &key.cyclic } else { &key.spectrum };
+        let spectrum = if cyclic {
+            key.cyclic
+                .as_ref()
+                .ok_or_else(|| error("missing Akita cyclic key"))?
+        } else {
+            &key.spectrum
+        };
         batch.dispatch(
             8,
             &[source, &key.tables, spectrum, &products],
@@ -1149,8 +1205,8 @@ impl AkitaRoot<'_> {
                 p.blocks as u32,
                 p.polynomials as u32,
                 p.slices as u32,
-                outer_words as u32,
-                0,
+                43,
+                3,
             ],
             (outer_words / 43).div_ceil(LANES),
             LANES,
@@ -1267,8 +1323,8 @@ impl<'key, 'metal> CommittedRoot<'key, 'metal> {
                 p.blocks as u32,
                 p.polynomials as u32,
                 1,
-                digits.words as u32,
-                0,
+                43,
+                3,
             ],
             (coefficients / 4).div_ceil(LANES),
             LANES,
@@ -1407,23 +1463,56 @@ pub struct RootStatement<'a> {
     pub descriptor: &'a [u8],
 }
 
+/// The first recursive commitment. Its input remains packed on Metal.
+pub struct SuccessorCommitment {
+    digits: Buffer,
+    inner: Buffer,
+    products: [RingProduct; 3],
+    live: usize,
+    payload: [u8; 256],
+}
+
+impl SuccessorCommitment {
+    pub fn payload(&self) -> [u8; 256] {
+        self.payload
+    }
+
+    pub fn live_coefficients(&self) -> usize {
+        self.live
+    }
+
+    fn resident_bytes(&self) -> usize {
+        4 * (self.digits.words
+            + self.inner.words
+            + self
+                .products
+                .iter()
+                .map(|p| p.source.words + p.image.words)
+                .sum::<usize>())
+    }
+}
+
 pub struct NativeRootFold {
     pub witness: RootFold,
-    /// H payload followed by the evaluation-work, fold-response, and fold-work
-    /// nonces in Akita's canonical encoding.
+    pub successor: SuccessorCommitment,
+    /// Native proof bytes through the first recursive commitment and
+    /// the three ring-switch challenge work nonces.
     pub prefix: Vec<u8>,
     weights: Buffer,
     duplex: Buffer,
     relation_quotients: Vec<Buffer>,
     inner_quotient: Buffer,
+    ring_challenges: Buffer,
 }
 
 impl NativeRootFold {
     pub fn resident_bytes(&self) -> usize {
         self.witness.resident_bytes()
+            + self.successor.resident_bytes()
             + 4 * (self.weights.words
                 + self.duplex.words
                 + self.inner_quotient.words
+                + self.ring_challenges.words
                 + self
                     .relation_quotients
                     .iter()
@@ -1459,9 +1548,141 @@ fn binomials(degree: usize, terms: usize) -> Vec<u32> {
 }
 
 impl OpeningPreparation<'_, '_, '_> {
+    fn record_successor(
+        &self,
+        batch: &Batch<'_>,
+        fold: &RootFold,
+        inner_quotient: &Buffer,
+        quotients: &[Buffer],
+    ) -> Result<SuccessorCommitment> {
+        let root = self.source.root;
+        let p = &root.profile;
+        let next = p.successor();
+        let device = &root.metal.device;
+        let digits = Buffer::new(
+            device,
+            next.blocks * next.inner.columns * next.inner.degree / 4,
+        )?;
+        batch.dispatch(
+            20,
+            &[&digits],
+            [digits.words as u32, 0, 0, 0, 0, 0, 0, 0],
+            digits.words.div_ceil(LANES),
+            LANES,
+        );
+        let mut offset = 0;
+        let copy = |input: &Buffer, start: usize, size: usize, offset: &mut usize| {
+            batch.dispatch(
+                21,
+                &[input, &digits],
+                [start as u32, *offset as u32, size as u32, 0, 0, 0, 0, 0],
+                size.div_ceil(LANES),
+                LANES,
+            );
+            *offset += size;
+        };
+        let z_words = fold.response.words / 8;
+        for chunk in 0..8 {
+            copy(&fold.response, chunk * z_words, z_words, &mut offset);
+            let first = chunk * p.blocks / 8;
+            let owned = (chunk + 1) * p.blocks / 8 - first;
+            for (product, ranks, slices) in [
+                (&self.products[0], 1, 1),
+                (&self.source.products[0], p.inner.rows, p.slices),
+            ] {
+                let per_block = p.inner.degree * 43 * ranks / 4;
+                let size = owned * p.polynomials * per_block;
+                if size != 0 {
+                    batch.dispatch(
+                        22,
+                        &[&product.source, &digits],
+                        [
+                            offset as u32,
+                            size as u32,
+                            per_block as u32,
+                            first as u32,
+                            owned as u32,
+                            (p.blocks / slices) as u32,
+                            p.polynomials as u32,
+                            0,
+                        ],
+                        size.div_ceil(LANES),
+                        LANES,
+                    );
+                    offset += size;
+                }
+            }
+            offset = offset.next_multiple_of(8192);
+        }
+        let write = |input: &Buffer, degree: usize, offset: &mut usize| {
+            let coefficients = input.words / 4;
+            batch.dispatch(
+                23,
+                &[input, &digits],
+                [
+                    *offset as u32,
+                    coefficients as u32,
+                    degree as u32,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+                (coefficients / 4).div_ceil(LANES),
+                LANES,
+            );
+            *offset += 43 * coefficients / 4;
+        };
+        write(&fold.quotient, p.inner.degree, &mut offset);
+        write(inner_quotient, p.inner.degree, &mut offset);
+        write(&quotients[0], 128, &mut offset);
+        write(&quotients[3], 128, &mut offset);
+        offset = offset.next_multiple_of(32);
+        for (layer, degree) in [(1, 32), (2, 16)] {
+            for product in [&self.source.products[layer], &self.products[layer]] {
+                copy(&product.source, 0, product.source.words, &mut offset);
+            }
+            write(&quotients[layer], degree, &mut offset);
+            write(&quotients[3 + layer], degree, &mut offset);
+        }
+        if offset.next_multiple_of(32) * 4 != next.live {
+            return Err(error("Akita successor witness layout mismatch"));
+        }
+
+        let inner = root.image(batch, &digits, &root.keys[6], next.blocks, 0, false)?;
+        let words = next.slices * next.outer.len() / 4;
+        let outer = Buffer::new(device, words)?;
+        batch.dispatch(
+            10,
+            &[&inner, &outer],
+            [
+                next.inner.degree as u32,
+                next.outer.degree as u32,
+                next.inner.rows as u32,
+                next.blocks as u32,
+                1,
+                next.slices as u32,
+                next.depth,
+                next.log_basis,
+            ],
+            (words / next.depth as usize).div_ceil(LANES),
+            LANES,
+        );
+        let outer = root.record_product(batch, outer, 7, next.slices)?;
+        let products = root.compress(batch, outer, 5)?;
+        Ok(SuccessorCommitment {
+            digits,
+            inner,
+            products,
+            live: next.live,
+            payload: [0; 256],
+        })
+    }
+
     /// The supplied descriptor must describe the root that produced this
-    /// preparation. Each attempt derives its challenges and
-    /// folds the witness in one GPU submission. Digit overflow advances the
+    /// preparation. Each GPU submission derives the fold challenges,
+    /// creates the successor commitment, and binds it before the ring switch. Digit overflow advances the
     /// response nonce within the native 12-bit range.
     pub fn fold_native(&self, statement: RootStatement<'_>) -> Result<NativeRootFold> {
         const SESSION_ID: [u8; 32] = [
@@ -1505,7 +1726,12 @@ impl OpeningPreparation<'_, '_, '_> {
         );
         let message = Buffer::new(device, 2 * (message_words + 25 + 2))?;
         let weights = Buffer::new(device, 4 * p.polynomials)?;
-        let control = Buffer::new(device, 4)?;
+        let control = Buffer::new(device, 6)?;
+        let tau0 = p.successor().live.next_power_of_two().ilog2();
+        // A and B rows plus consistency, D, four compression rows,
+        // and the virtual row for the public evaluation.
+        let tau1 = (p.inner.rows + p.slices + 7).next_power_of_two().ilog2();
+        let ring_challenges = Buffer::new(device, 4 * (1 + tau0 + tau1) as usize)?;
         let coins = Buffer::new(device, count * terms)?;
         let mut relation_quotients = Vec::with_capacity(6);
         for nonce in 0..4096 {
@@ -1568,6 +1794,29 @@ impl OpeningPreparation<'_, '_, '_> {
                 fields.div_ceil(LANES),
                 LANES,
             );
+            let mut successor =
+                self.record_successor(&batch, &witness, &cyclic, &relation_quotients)?;
+            batch.dispatch(
+                24,
+                &[
+                    &successor.products[2].image,
+                    &message,
+                    &ring_challenges,
+                    &control,
+                ],
+                [
+                    message_words as u32,
+                    degree.ilog2() + 1,
+                    tau0,
+                    tau0.ilog2() + 1,
+                    tau1,
+                    tau1.ilog2() + 1,
+                    0,
+                    0,
+                ],
+                1,
+                LANES,
+            );
             batch.finish()?;
             let status = control.read();
             if status[0] == 1 {
@@ -1576,19 +1825,29 @@ impl OpeningPreparation<'_, '_, '_> {
             if status[0] == 2 || overflow.read()[0] != 0 {
                 continue;
             }
+            if status[0] == 3 {
+                return Err(error("Akita ring-switch challenge exhausted"));
+            }
+            successor.payload = payload(&successor.products[2].image);
             let mut prefix = self.payload.to_vec();
             leb128(status[1], &mut prefix);
             leb128(nonce, &mut prefix);
             if fold_work != 0 {
                 leb128(status[2], &mut prefix);
             }
+            prefix.extend(successor.payload);
+            for &nonce in &status[3..6] {
+                leb128(nonce, &mut prefix);
+            }
             return Ok(NativeRootFold {
                 witness,
+                successor,
                 prefix,
                 weights,
                 duplex: message,
                 relation_quotients,
                 inner_quotient: cyclic,
+                ring_challenges,
             });
         }
         Err(error("Akita root fold response search exhausted"))

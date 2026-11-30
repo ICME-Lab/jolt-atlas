@@ -554,7 +554,7 @@ fn measure_akita_root() {
     }
     fold.sort_unstable();
     eprintln!(
-        "Akita native root fold and relation quotients median: {:?}",
+        "Akita root fold through successor commitment and ring switch median: {:?}",
         fold[2]
     );
     prepare.sort_unstable();

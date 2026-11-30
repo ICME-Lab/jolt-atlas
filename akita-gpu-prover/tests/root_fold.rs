@@ -232,6 +232,7 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             }
         }
         assert!(quotients.next().is_none());
+        check_successor(&committed, &open, &folded, profile, terms);
         let site = ProtocolSiteId::default();
         let mut verifier = new_verifier_channel(b"metal-fold-replay", &folded.prefix);
         bind_instance(&mut verifier, b"test descriptor").unwrap();
@@ -293,6 +294,37 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 Ok((bytes.to_vec(), coins))
             })
             .unwrap();
+        let successor = receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
+        assert_eq!(
+            successor
+                .iter()
+                .flat_map(|x| x.to_canonical_u128().to_le_bytes())
+                .collect::<Vec<_>>(),
+            folded.successor.payload()
+        );
+        let mut challenges = Vec::new();
+        for (bits, count) in [
+            (degree.ilog2() + 1, 1),
+            (5, if degree == 512 { 20 } else { 22 }),
+            (3, 4),
+        ] {
+            verifier.check_grind(bits).unwrap();
+            challenges.extend(verifier.challenges::<Field>(count).unwrap());
+        }
+        assert_eq!(
+            folded
+                .ring_challenges
+                .read()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|x| scalar_from_words(x))
+                .collect::<Vec<_>>(),
+            challenges
+                .iter()
+                .map(|x| x.to_canonical_u128())
+                .collect::<Vec<_>>()
+        );
         let gpu_words = folded.duplex.read();
         assert_eq!(
             gpu_words[..bytes.len() / 4]
@@ -367,4 +399,273 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
         assert_eq!(folded.witness.response.read(), reference.response.read());
         assert_eq!(folded.witness.quotient.read(), reference.quotient.read());
     }
+}
+
+fn check_successor(
+    root: &CommittedRoot<'_, '_>,
+    open: &OpeningPreparation<'_, '_, '_>,
+    fold: &NativeRootFold,
+    profile: akita_params::GroupCommitPhaseParams,
+    terms: usize,
+) {
+    use akita_challenges::SparseChallengeConfig;
+    use akita_config::proof_optimized::fp128::Field;
+    use akita_params::{
+        ChunkedWitnessCfg, CommitmentPayloadMode, CommittedGroupParams, CommittedSourceEncoding,
+        GroupOpenPhaseParams, GroupOpeningPlan, OpenCommitMatrixParams, OpeningClaimsLayout,
+        OpeningMethod, RelationQuotientPlan, RelationWitnessGeometry, RingRelationMode,
+        SisMatrixRole, WitnessLayout,
+    };
+    let p = &root.root.profile;
+    let degree = p.inner.degree;
+    let mut d_key = profile.outer.matrix.sis_table_key();
+    d_key.role = SisMatrixRole::Open;
+    let d = OpenCommitMatrixParams::try_new_with_min_rank(
+        d_key,
+        p.polynomials * p.blocks * degree * 43 / 128,
+    )
+    .unwrap();
+    let mut params = CommittedGroupParams::try_new(
+        vec![GroupOpenPhaseParams {
+            profile,
+            opening: GroupOpeningPlan {
+                opening_method: OpeningMethod::SubringCoefficientPacking {
+                    challenge_subring_dimension: degree,
+                },
+                fold_challenge_config: SparseChallengeConfig::pm1_only(terms),
+                log_basis_open: 3,
+                num_digits_open: 43,
+                num_digits_fold: if degree == 512 { 2 } else { 3 },
+            },
+            setup_natural_len: None,
+        }],
+        d,
+        CommitmentPayloadMode::Compressed,
+        RingRelationMode::QuotientLift,
+        CommittedSourceEncoding::CanonicalCoefficientTable,
+        ChunkedWitnessCfg {
+            num_chunks: 8,
+            num_activated_levels: 2,
+        },
+    )
+    .unwrap();
+    params.successor_block_len = Some(32768);
+    let claims = OpeningClaimsLayout::new(p.values.ilog2() as usize, p.polynomials).unwrap();
+    let geometry = RelationWitnessGeometry::for_level(&params, &claims, 1).unwrap();
+    let layout = WitnessLayout::new(
+        &params,
+        &claims,
+        &geometry,
+        8,
+        RelationQuotientPlan::for_field_bits(&params, 128).unwrap(),
+    )
+    .unwrap();
+    let successor = &fold.successor;
+    let next = p.successor();
+    assert_eq!(layout.live_coeff_len(), successor.live_coefficients());
+    let bytes = |buffer: &Buffer| -> Vec<i8> {
+        buffer
+            .read()
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .map(|v| v as i8)
+            .collect()
+    };
+    let witness = bytes(&successor.digits);
+    let response = bytes(&fold.witness.response);
+    let e = bytes(&open.products[0].source);
+    let t = bytes(&root.products[0].source);
+    let mut expected = vec![0i8; witness.len()];
+    for unit in layout.units() {
+        let z = unit.z_range();
+        let start = z.len() * unit.chunk_index();
+        expected[z.clone()].copy_from_slice(&response[start..start + z.len()]);
+        for poly in 0..p.polynomials {
+            for block in unit.global_block_range() {
+                for (digits, role, ranks, slices) in
+                    [(&e, false, 1, 1), (&t, true, p.inner.rows, p.slices)]
+                {
+                    let slice_blocks = p.blocks / slices;
+                    let block_index = (block / slice_blocks * p.polynomials + poly) * slice_blocks
+                        + block % slice_blocks;
+                    for rank in 0..ranks {
+                        for sub in 0..degree / 128 {
+                            for digit in 0..43 {
+                                let start =
+                                    ((((block_index * ranks + rank) * (degree / 128) + sub) * 43)
+                                        + digit)
+                                        * 128;
+                                let index = if role {
+                                    unit.t_coefficient_index(
+                                        degree,
+                                        128,
+                                        p.polynomials,
+                                        ranks,
+                                        43,
+                                        poly,
+                                        block,
+                                        rank,
+                                        sub,
+                                        digit,
+                                        0,
+                                    )
+                                } else {
+                                    unit.e_coefficient_index(
+                                        128,
+                                        p.polynomials,
+                                        43,
+                                        poly,
+                                        block,
+                                        sub,
+                                        digit,
+                                        0,
+                                    )
+                                }
+                                .unwrap();
+                                expected[index..index + 128]
+                                    .copy_from_slice(&digits[start..start + 128]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut quotient_values = Vec::new();
+    let unpack = |b: &Buffer| -> Vec<u128> {
+        b.read()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| scalar_from_words(w))
+            .collect()
+    };
+    for buffer in [
+        &fold.witness.quotient,
+        &fold.inner_quotient,
+        &fold.relation_quotients[0],
+        &fold.relation_quotients[3],
+        &fold.relation_quotients[1],
+        &fold.relation_quotients[4],
+        &fold.relation_quotients[2],
+        &fold.relation_quotients[5],
+    ] {
+        quotient_values.extend(unpack(buffer));
+    }
+    let balanced = |n: u128, bits: u32, depth: usize| {
+        let base = 1i128 << bits;
+        let mut n = if n > MODULUS / 2 {
+            -((MODULUS - n) as i128)
+        } else {
+            n as i128
+        };
+        (0..depth).map(move |_| {
+            let d = (n + base / 2).rem_euclid(base) - base / 2;
+            n = (n - d) / base;
+            d as i8
+        })
+    };
+    let mut values = quotient_values.into_iter();
+    for row in layout.r_rows() {
+        for k in 0..row.geometry().physical_coefficient_width() {
+            for (digit, value) in balanced(values.next().unwrap(), 3, 43).enumerate() {
+                expected[row.coefficient_index(digit, 0, k).unwrap()] = value;
+            }
+        }
+    }
+    assert!(values.next().is_none());
+    for (index, layer) in layout.compression_layers().iter().enumerate() {
+        expected[layer.f_spans()[0].1.range()]
+            .copy_from_slice(&bytes(&root.products[index + 1].source));
+        expected[layer.h_span().range()].copy_from_slice(&bytes(&open.products[index + 1].source));
+    }
+    assert!(
+        witness == expected,
+        "successor table differs from native witness layout"
+    );
+
+    let key = akita_types::derive_public_matrix_prefix::<Field>(
+        next.inner.len().max(next.outer.len()),
+        &akita_types::AkitaSetupSeed::shake256_paged_v1([57; 32]),
+    );
+    let key = key.as_field_slice();
+    let to_field = |x| unsafe { Field::from_canonical_u128(x) };
+    let product = |position: usize, ring: usize, digits: &[i8], key: &[Field]| {
+        let mut value = to_field(0);
+        for (digits, key) in digits.chunks_exact(ring).zip(key.chunks_exact(ring)) {
+            for (j, &d) in digits.iter().enumerate() {
+                if d != 0 {
+                    let t =
+                        key[(ring + position - j) % ring] * to_field(u128::from(d.unsigned_abs()));
+                    value = if (d < 0) != (j > position) {
+                        value - t
+                    } else {
+                        value + t
+                    };
+                }
+            }
+        }
+        value
+    };
+    let inner = unpack(&successor.inner);
+    let w = next.inner.columns * next.inner.degree;
+    for block in [0, next.blocks / 2, next.blocks - 1] {
+        for row in 0..next.inner.rows {
+            let coeff = (13 * row + 7) % next.inner.degree;
+            assert_eq!(
+                inner[(block * next.inner.rows + row) * next.inner.degree + coeff],
+                product(
+                    coeff,
+                    next.inner.degree,
+                    &witness[block * w..(block + 1) * w],
+                    &key[row * w..]
+                )
+                .to_canonical_u128(),
+            );
+        }
+    }
+    let outer = &successor.products[0];
+    let actual = bytes(&outer.source);
+    let mut expected = vec![0i8; actual.len()];
+    for (i, &x) in inner.iter().enumerate() {
+        let n = next.outer.degree;
+        let base = (i / n) * n * next.depth as usize + i % n;
+        for (j, d) in balanced(x, next.log_basis, next.depth as usize).enumerate() {
+            expected[base + j * n] = d;
+        }
+    }
+    assert!(actual == expected, "successor outer digits differ");
+    let per_slice = next.outer.len();
+    let outer_values = unpack(&outer.image);
+    for slice in 0..next.slices {
+        for coeff in [0, next.outer.degree - 1] {
+            let d = &actual[slice * per_slice..(slice + 1) * per_slice];
+            assert_eq!(
+                outer_values[slice * next.outer.degree + coeff],
+                product(coeff, next.outer.degree, d, key).to_canonical_u128(),
+            );
+        }
+    }
+    let mut packed = outer_values;
+    for degree in [32, 16] {
+        let digits: Vec<_> = (0..128)
+            .flat_map(|bit| {
+                packed.iter().map(move |&x| {
+                    let neg = if x == 0 { 0 } else { MODULUS - x };
+                    -(((neg >> bit) & 1) as i8)
+                })
+            })
+            .collect();
+        packed = (0..degree)
+            .map(|k| product(k, degree, &digits, key).to_canonical_u128())
+            .collect();
+    }
+    assert_eq!(
+        successor.payload().as_slice(),
+        packed
+            .into_iter()
+            .flat_map(u128::to_le_bytes)
+            .collect::<Vec<_>>()
+    );
 }

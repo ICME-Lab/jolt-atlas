@@ -23,15 +23,15 @@ in one GPU submission. Tests independently derive the setup using Akita and
 recompute both root profiles with direct ring multiplication. The root opening
 path prepares the partials and H payload. It binds the supplied descriptor
 and the digest of the canonical root commitment. It derives the native batch
-and sparse challenges and computes the eight chunk-local responses and the
-packing quotient on Metal. It also computes the root quotients for the
-inner, outer, opening, and compression relations. Each attempt derives
-challenges and folds the witness in one submission. Digit overflow advances
-the response nonce within the 12-bit range. Tests compare the commitment
-digests and transcript replay with Akita and check the quotient coefficients
-against independent products. The recursive witness layout and commitment,
-remaining proof and verifier stages, and construction of the canonical
-instance descriptor are pending.
+and sparse challenges and computes the eight chunk-local responses, packing
+quotient, and relation quotients. Each attempt assembles the successor witness,
+commits it, binds the payload, and draws the three ring-switch challenges in
+the same Metal submission. Digit overflow advances the response nonce within
+the 12-bit range. Tests check the entire successor layout against Akita,
+compare samples of the ring products and the full final compression against
+independent products, and replay the emitted bytes with Akita's transcript.
+Stage 1, Stage 2, the recursive suffix, and construction of the canonical
+instance descriptor remain outstanding.
 
 The complete Qwen3 relations, authentication of output selection, and
 recursive Akita opening remain outstanding. The performance record for the

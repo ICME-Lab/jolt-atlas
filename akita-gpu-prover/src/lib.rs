@@ -166,6 +166,7 @@ mod metal {
                     "relation_linear_terms",
                     "relation_first_message",
                     "relation_first_bind",
+                    "successor_evaluation",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -464,6 +465,7 @@ mod metal {
         successor: Object,
         successor_len: usize,
         successor_root: Object,
+        successor_evaluation: Object,
         range_messages: Object,
         range_nonces: Object,
         range_end: Object,
@@ -737,6 +739,9 @@ mod metal {
             }
             bytes
         }
+        pub fn successor_evaluation_commitment(&self) -> [u8; 256] {
+            unsafe { Metal::contents::<[u8; 256]>(&self.successor_evaluation).read() }
+        }
         pub fn successor_commitment(&self) -> [u8; 256] {
             unsafe { Metal::contents::<[u8; 256]>(&self.successor_root).read() }
         }
@@ -852,6 +857,7 @@ mod metal {
             let outer = m.buffer((ss * sd) as usize * 16, true)?;
             let mid = m.buffer(32 * 16, true)?;
             let successor_root = m.buffer(256, false)?;
+            let successor_evaluation = m.buffer(256, false)?;
             let compression_high = m.buffer(32 * 16, true)?;
             let parts = m.buffer(
                 (ni * sc.div_ceil(16)).max(ss * sd * outer_columns.div_ceil(16)) as usize * 16,
@@ -1248,6 +1254,60 @@ mod metal {
                         }
                     }
                     m.dispatch(e, 39, &[(&channel, 0), (&relation_end, 0)], 1u32, 1);
+                    // The next PCS instance binds the reduced public point and scalar.
+                    m.dispatch(e, 39, &[(&channel, 0), (&relation_point, 0)], rounds, 1);
+                    m.dispatch(e, 39, &[(&channel, 0), (&relation_end, 0)], 1u32, 1);
+                    m.dispatch(
+                        e,
+                        59,
+                        &[(&relation_point, 0), (&range_basis, 0)],
+                        [sc, sd.ilog2(), 0, 1],
+                        sc.div_ceil(128) as usize,
+                    );
+                    m.dispatch(
+                        e,
+                        70,
+                        &[
+                            (&successor, 0),
+                            (&range_basis, 0),
+                            (&relation_point, 0),
+                            (&range_parts, 0),
+                        ],
+                        [sd, sc, key.witness_size, 0],
+                        (sb * 64) as usize,
+                    );
+                    m.dispatch(
+                        e,
+                        38,
+                        &[(&range_parts, 0), (&range_buffers[0], 0)],
+                        [sb * 64, 64, base, depth],
+                        (sb * 64).div_ceil(128) as usize,
+                    );
+                    let eval_ranks = sd / 64;
+                    mat(
+                        &range_buffers[0],
+                        &range_parts,
+                        [64, sb * depth, eval_ranks, 1, sb * depth * 64],
+                    );
+                    for (src, dst, n, ring) in [
+                        (&range_parts, &mid, 64 * eval_ranks, 32),
+                        (&mid, &successor_evaluation, 32, 16),
+                    ] {
+                        m.dispatch(
+                            e,
+                            13,
+                            &[(src, 0), (&key.key, 0), (dst, 0), (&compression_high, 0)],
+                            [n, ring],
+                            ring as usize,
+                        );
+                    }
+                    m.dispatch(
+                        e,
+                        39,
+                        &[(&channel, 0), (&successor_evaluation, 0)],
+                        16u32,
+                        1,
+                    );
                     Ok(())
                 })
             };
@@ -1322,6 +1382,7 @@ mod metal {
                     payload: Metal::contents::<[u8; 256]>(&root).read(),
                     eval_root: root,
                     successor_root,
+                    successor_evaluation,
                     successor,
                     successor_len: key.witness_size as usize,
                     gpu_seconds,

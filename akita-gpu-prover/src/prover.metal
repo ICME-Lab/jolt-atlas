@@ -1079,3 +1079,21 @@ kernel void relation_first_bind(device const char *w,device const F *linear,devi
     }
     out[i]={v,field_add(l,field_add(q,q)),q,F(0)};
 }
+
+// Contract the column coordinate of the successor witness. For degree 128 the
+// lowest coordinate selects between two coefficients of each degree-64 ring.
+kernel void successor_evaluation(device const char *digits,device const F *columns,
+    device const F *point,device F *evaluations,constant uint4 &shape,
+    uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint block=group/64,k=group%64,d=shape.x,cols=shape.y,stride=d/64;
+    Pair sums={};
+    for(uint col=lane;col<cols;col+=128){
+        uint j=(block*cols+col)*d+k*stride;
+        if(j>=shape.z)break;
+        sums.zero=field_add(sums.zero,signed_scale(columns[col],digits[j]));
+        if(stride==2)sums.quadratic=field_add(sums.quadratic,signed_scale(columns[col],digits[j+1]));
+    }
+    threadgroup Pair tmp[128];tmp[lane]=sums;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=64;n;n>>=1){if(lane<n)tmp[lane]=combine(tmp[lane],tmp[lane+n]);threadgroup_barrier(mem_flags::mem_threadgroup);}
+    if(!lane)evaluations[group]=stride==1?tmp[0].zero:fold(tmp[0].zero,tmp[0].quadratic,*point);
+}

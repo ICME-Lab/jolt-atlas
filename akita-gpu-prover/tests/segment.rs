@@ -688,6 +688,7 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
         })
         .collect::<Vec<_>>();
     let anchor: Vec<_> = range_point.iter().map(|x| x.to_canonical_u128()).collect();
+    let successor_point = target;
     let target = vec![field(3); rounds];
     let tlo = eq_table(&target[..half]);
     let thi = eq_table(&target[half..]);
@@ -738,6 +739,69 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
         );
     }
     expected.resize(nb * nc * nd, 0);
+    let columns = eq_table(
+        &successor_point[nd.ilog2() as usize..(nd * nc).ilog2() as usize]
+            .iter()
+            .copied()
+            .map(field)
+            .collect::<Vec<_>>(),
+    );
+    let mut e_digits = Vec::new();
+    for block in expected.chunks_exact(nc * nd) {
+        let mut ring = vec![field(0); 64];
+        for (col, row) in block.chunks_exact(nd).enumerate() {
+            for (k, digits) in row.chunks_exact(nd / 64).enumerate() {
+                let signed = |d: i8| {
+                    if d < 0 {
+                        field(0) - field(d.unsigned_abs() as u128)
+                    } else {
+                        field(d as u128)
+                    }
+                };
+                let mut v = signed(digits[0]);
+                if nd == 128 {
+                    v += (signed(digits[1]) - v) * field(successor_point[0]);
+                }
+                ring[k] += columns[col] * v;
+            }
+        }
+        let offset = e_digits.len();
+        e_digits.resize(offset + 64 * levels, 0);
+        for (k, v) in ring.into_iter().enumerate() {
+            let x = v.to_canonical_u128();
+            let mut val = if x > MODULUS / 2 {
+                -((MODULUS - x) as i128)
+            } else {
+                x as i128
+            };
+            for j in 0..levels {
+                let radix = 1i128 << bits;
+                let digit = (val + radix / 2).rem_euclid(radix) - radix / 2;
+                e_digits[offset + j * 64 + k] = digit as i8;
+                val = (val - digit) / radix;
+            }
+        }
+    }
+    let mut payload: Vec<_> = (0..nd / 64)
+        .flat_map(|row| product(&public[row * e_digits.len()..], &e_digits, 64))
+        .collect();
+    for degree in [32, 16] {
+        let digits: Vec<_> = (0..128)
+            .flat_map(|bit| {
+                payload
+                    .iter()
+                    .map(move |&v| -(((field(0) - v).to_canonical_u128() >> bit & 1) as i8))
+            })
+            .collect();
+        payload = product(public, &digits, degree);
+    }
+    assert_eq!(
+        payload
+            .iter()
+            .flat_map(|v| v.to_canonical_u128().to_le_bytes())
+            .collect::<Vec<_>>(),
+        opening.successor_evaluation_commitment()
+    );
     let mut next_outer = Vec::new();
     for slice in expected.chunks_exact(expected.len() / ns) {
         let mut digits = Vec::new();

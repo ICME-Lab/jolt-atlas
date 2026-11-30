@@ -379,6 +379,15 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].weighted_values[1].value_remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[1].value_remainder ^= 1;
+    proof.down[0].weighted_values[0].key_evaluations[3] ^= 1;
+    reject(proof);
+    proof.down[0].weighted_values[0].key_evaluations[3] ^= 1;
+    proof.down[0].weighted_values[1].score_interval[2] ^= 1;
+    reject(proof);
+    proof.down[0].weighted_values[1].score_interval[2] ^= 1;
+    proof.down[0].weighted_values[0].histogram ^= 1;
+    reject(proof);
+    proof.down[0].weighted_values[0].histogram ^= 1;
     proof.down[0].weighted_values[0].remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].remainder ^= 1;
@@ -446,7 +455,7 @@ with open(sys.argv[1],'rb') as f:
     // integer margins, MLP and attention rounding witnesses plus SiLU intervals and variable-divisor attention rounding, then evaluate all 564 one-hot polynomials.
     assert!(String::from_utf8(digest.stdout)
         .unwrap()
-        .contains("dcf92f50b50615d607c6812df0be275ae2e71882fbeb2599c437ba98eb2de91f"));
+        .contains("18297cc0a8562d45c0aa53f59432cd1a4066a0a50ef2720cfa44033c12cf6ba4"));
     if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
         let text = std::fs::read_to_string(path).unwrap();
         let tokens = text
@@ -458,9 +467,9 @@ with open(sys.argv[1],'rb') as f:
         let (trace, groups) = model
             .trace_and_commit(&tokens, &[1023], &key, [31; 32])
             .unwrap();
-        assert_eq!(groups.len(), 12);
+        assert_eq!(groups.len(), 13);
         eprintln!(
-            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down and attention output projections and causal weighted sums through V projection wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down and attention output projections and causal weighted sums, V projection and exponential lookup wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected

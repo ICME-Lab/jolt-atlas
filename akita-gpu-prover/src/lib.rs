@@ -212,6 +212,13 @@ mod metal {
                     "value_product",
                     "attention_digits",
                     "attention_coefficients",
+                    "exp_keys",
+                    "exp_bins",
+                    "exp_table_pairs",
+                    "exp_sumcheck",
+                    "exp_select",
+                    "exp_mix",
+                    "exp_interval",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2223,10 +2230,11 @@ mod metal {
             let head = m.buffer(k * 1024 * 4, true)?;
             let logits = m.buffer(k * 151936 * 8, true)?;
             let scores_out = m.buffer(k * 4, false)?;
+            let time_bound = (*positions.iter().max().unwrap() as usize + 1).next_power_of_two();
             const GROUP: usize = 47 * 4096;
             let mut roots = Vec::new();
             if let Some((key, _)) = commit {
-                let digits = k * (151937 * 11 + 486400);
+                let digits = k * (151937 * 11 + 486400 + 320 * time_bound);
                 if digits.div_ceil(GROUP) * GROUP > u32::MAX as usize {
                     return Err("greedy address count exceeds Metal index range".into());
                 }
@@ -2238,6 +2246,7 @@ mod metal {
             }
             let row_bits = k.next_power_of_two().ilog2() as usize;
             let domain = 1024usize << row_bits;
+
             let tile_count = 151936usize.div_ceil(256);
             let tiles = GROUP.div_ceil(512);
             let head_prover = commit
@@ -2248,7 +2257,12 @@ mod metal {
                         m.buffer((row_bits + 19) * 16, true)?,
                         m.buffer((1 << row_bits) * 16, true)?,
                         m.buffer((1 << 18) * 16, true)?,
-                        m.buffer(tile_count * 1024 * 16, true)?,
+                        m.buffer(
+                            (tile_count * 1024)
+                                .max(time_bound * 16 + (2 * 8192 * 16).max(5 * time_bound * 16))
+                                * 16,
+                            true,
+                        )?,
                         m.buffer(1024 * 16, true)?,
                         m.buffer(tiles * roots.len() * 16, true)?,
                         m.buffer(16, false)?,
@@ -2276,21 +2290,27 @@ mod metal {
             let rounding = commit
                 .map(|_| -> Result<_, String> {
                     Ok((
-                        m.buffer(k * 486400, true)?,
+                        m.buffer(k * (486400 + 320 * time_bound), true)?,
                         m.buffer(k * 1024 * 21 * 16, true)?,
                         m.buffer(32, true)?,
                     ))
                 })
                 .transpose()?;
-            let selector = commit.map(|_| m.buffer(k * 4128 * 16, true)).transpose()?;
+            let selector = commit
+                .map(|_| m.buffer(k * (4128 + 16 * (28 + 2 * time_bound)) * 16, true))
+                .transpose()?;
             let gate_basis = commit
                 .map(|_| m.buffer(k * (3 * 3079 + 4) * 16, true))
                 .transpose()?;
             let rms_rows = commit.map(|_| m.buffer(k * 35 * 16, false)).transpose()?;
-            let pv_stride = 29
-                + 3 * (1 + *positions.iter().max().unwrap())
+            let pv_stride = 81
+                + 9 * (1 + *positions.iter().max().unwrap())
                     .next_power_of_two()
                     .ilog2() as usize;
+
+            let exp_bins = commit
+                .map(|_| m.buffer(16 * (8192 + time_bound) * 4, true))
+                .transpose()?;
             let v_input = commit.map(|_| buf(1024)).transpose()?;
             let v_remainder = commit.map(|_| buf(1024)).transpose()?;
             let division = commit
@@ -2395,6 +2415,21 @@ mod metal {
                         run(20, &[tensor, &rope, &error], heads as u32, n * heads / 2);
                     }
                     run(21, &[&query, &key, &scores, &error], n as u32, n * 16);
+                    if let Some((digits, _, _)) = rounding.as_ref().filter(|_| l == 27) {
+                        m.dispatch(
+                            e,
+                            112,
+                            &[
+                                (&scores, 0),
+                                (&pos, 0),
+                                (digits, k * 486400),
+                                (digits, k * (486400 + 64 * time_bound)),
+                                (pv.as_ref().unwrap(), 0),
+                            ],
+                            [n as u32, time_bound as u32, pv_stride as u32],
+                            k * 16,
+                        );
+                    }
                     run(
                         22,
                         &[&scores, &value, &self.exp, &att, &error],
@@ -2515,7 +2550,7 @@ mod metal {
                             (&error, 0),
                             (&rounding.as_ref().unwrap().0, 0),
                         ],
-                        [(i * GROUP) as u32, k as u32, 151936, 0],
+                        [(i * GROUP) as u32, k as u32, 151936, time_bound as u32],
                         GROUP / 128,
                     );
                     group.key.record_commit(e, group)?;
@@ -2908,6 +2943,47 @@ mod metal {
                             128,
                         );
                         m.dispatch(e, 109, &[work, partial, row], [time, pv_stride as u32], 16);
+                        let keys = (
+                            &rounding.as_ref().unwrap().0,
+                            k * 486400 + i * 64 * time_bound,
+                        );
+                        let key_meta = (meta, (k * 4128 + i * 16 * (28 + 2 * time_bound)) * 16);
+                        let bins = exp_bins.as_ref().unwrap();
+                        let links = (bins, 16 * 8192 * 4);
+                        m.dispatch(e, 86, &[(bins, 0)], 0u32, 16 * 8192 / 128);
+                        m.dispatch(
+                            e,
+                            113,
+                            &[keys, (bins, 0), links],
+                            [time_bound as u32, pos, time],
+                            (16 * time as usize).div_ceil(128),
+                        );
+                        let gaps = (
+                            &rounding.as_ref().unwrap().0,
+                            k * (486400 + 64 * time_bound) + i * 256 * time_bound,
+                        );
+                        m.dispatch(
+                            e,
+                            118,
+                            &[keys, gaps, basis, row],
+                            [time_bound as u32, pos, time, pv_stride as u32],
+                            16,
+                        );
+                        m.dispatch(
+                            e,
+                            114,
+                            &[(bins, 0), links, basis, (&self.exp, 0), work, row],
+                            [time, pv_stride as u32],
+                            16 * 8192 / 128,
+                        );
+                        m.dispatch(e, 115, &[work, row], [time, pv_stride as u32], 16);
+                        m.dispatch(
+                            e,
+                            116,
+                            &[keys, basis, row, work, key_meta],
+                            [time_bound as u32, pos, time, pv_stride as u32],
+                            16,
+                        );
                     }
                     m.dispatch(
                         e,
@@ -2922,6 +2998,21 @@ mod metal {
                         &[(dc, 0), (pv.as_ref().unwrap(), 0), (dc, 0)],
                         [(k * 16) as u32, (pv_stride * 2) as u32, 10],
                         1,
+                    );
+                    let key_meta = (selector.as_ref().unwrap(), k * 4128 * 16);
+                    m.dispatch(
+                        e,
+                        73,
+                        &[(dc, 0), key_meta, (dc, 0)],
+                        [(k * 16) as u32, ((28 + 2 * time_bound) * 2) as u32, 12],
+                        1,
+                    );
+                    m.dispatch(
+                        e,
+                        117,
+                        &[(dc, 0), key_meta],
+                        [k as u32, time_bound as u32],
+                        (96 * k).div_ceil(128),
                     );
                     m.dispatch(
                         e,
@@ -2974,7 +3065,7 @@ mod metal {
                                     (selector.as_ref().unwrap(), 0),
                                     (division.as_ref().unwrap(), 0),
                                 ],
-                                [(g * GROUP) as u32, k as u32],
+                                [(g * GROUP) as u32, k as u32, time_bound as u32],
                                 tiles,
                             );
                         }
@@ -3005,7 +3096,7 @@ mod metal {
                                 (selector.as_ref().unwrap(), 0),
                                 (division.as_ref().unwrap(), 0),
                             ],
-                            [(g * GROUP) as u32, k as u32],
+                            [(g * GROUP) as u32, k as u32, time_bound as u32],
                             GROUP / 128,
                         );
                         for j in 0..16usize {
@@ -3025,7 +3116,7 @@ mod metal {
                                             (selector.as_ref().unwrap(), 0),
                                             (r, 0),
                                         ],
-                                        [(g * GROUP) as u32, k as u32],
+                                        [(g * GROUP) as u32, k as u32, time_bound as u32],
                                         GROUP / 128,
                                     );
                                 }
@@ -3042,7 +3133,7 @@ mod metal {
                                         (selector.as_ref().unwrap(), 0),
                                         (r, 0),
                                     ],
-                                    [j as u32, (g * GROUP) as u32, k as u32],
+                                    [j as u32, (g * GROUP) as u32, k as u32, time_bound as u32],
                                     groups,
                                 );
                             } else {
@@ -3115,7 +3206,25 @@ mod metal {
                                                 let rounds =
                                                     (positions[i] + 1).next_power_of_two().ilog2()
                                                         as usize;
+                                                let exp = at.add(29 + 3 * rounds);
                                                 super::AttentionProduct {
+                                                    score_interval: at
+                                                        .add(73 + 9 * rounds)
+                                                        .cast::<[u128; 5]>()
+                                                        .read(),
+                                                    exp_rounds: exp
+                                                        .cast::<[[u128; 2]; 13]>()
+                                                        .read(),
+                                                    histogram: exp.add(26).read(),
+                                                    key_rounds: std::slice::from_raw_parts(
+                                                        exp.add(40).cast(),
+                                                        rounds,
+                                                    )
+                                                    .to_vec(),
+                                                    key_evaluations: exp
+                                                        .add(40 + 5 * rounds)
+                                                        .cast::<[u128; 4]>()
+                                                        .read(),
                                                     value_remainder: at.add(7 + 3 * rounds).read(),
                                                     normalized: at.add(8 + 3 * rounds).read(),
                                                     projection: at
@@ -3523,6 +3632,12 @@ pub struct RmsClaim {
     pub residual: u128,
 }
 pub struct AttentionProduct {
+    /// Maximum, its key position, score evaluation and distances to both lookup boundaries.
+    pub score_interval: [u128; 5],
+    pub exp_rounds: [[u128; 2]; 13],
+    pub histogram: u128,
+    pub key_rounds: Vec<[u128; 5]>,
+    pub key_evaluations: [u128; 4],
     pub projection: [[u128; 2]; 10],
     pub normalized: u128,
     pub value_remainder: u128,
@@ -3537,6 +3652,13 @@ pub struct AttentionProduct {
 /// The row mass and weighted sum use the exponential weight at the returned time point.
 /// Division by the mass is checked against the committed attention digits.
 pub struct AttentionClaim {
+    pub score: u128,
+    pub max_score: u128,
+    pub max_position: u32,
+    pub gap_slacks: [u128; 2],
+    pub table_point: Vec<u128>,
+    pub key_point: Vec<u128>,
+    pub key_evaluations: [u128; 4],
     /// Evaluation of the normalized block input over the causal prefix, zero padded after position.
     pub input_point: Vec<u128>,
     pub normalized: u128,
@@ -3601,7 +3723,7 @@ pub struct HeadProof {
 }
 
 /// Use trusted Q14 weights for the language head, final norm, and final block projections.
-/// The input normalizations, exponential weights and value-projection rounding require earlier proofs.
+/// Input normalization, Q/K scores (including the maximum) and value-projection rounding require earlier proofs.
 /// Each digit group needs an Akita opening at its returned point against the corresponding root.
 pub fn reduce_greedy_head(
     table: &[i16],
@@ -3634,9 +3756,13 @@ pub fn reduce_greedy_head(
         || tokens.len() > 40960
         || tokens.iter().chain(ids).any(|&v| v >= 151936)
         || positions.iter().any(|&i| i as usize >= tokens.len())
-        || k.checked_mul(151937 * 11 + 486400)
-            .ok_or("head shape overflow")?
-            .div_ceil(47 * 4096)
+        || k.checked_mul(
+            151937 * 11
+                + 486400
+                + 320 * (1 + *positions.iter().max().unwrap() as usize).next_power_of_two(),
+        )
+        .ok_or("head shape overflow")?
+        .div_ceil(47 * 4096)
             != roots.len()
     {
         return Err("invalid greedy head statement".into());
@@ -3772,8 +3898,20 @@ pub fn reduce_greedy_head(
             division_transcript.extend(x.to_le_bytes());
         }
     }
-    let joint = hash(&division_transcript);
-    let mixes = draw_fields(joint, (38 + 16 * 5) * k);
+    let mut keys = hash(&division_transcript).to_vec();
+    for d in &proof.down {
+        for pv in &d.weighted_values {
+            for x in pv
+                .key_evaluations
+                .into_iter()
+                .chain(pv.score_interval[3..].iter().copied())
+            {
+                keys.extend(x.to_le_bytes());
+            }
+        }
+    }
+    let joint = hash(&keys);
+    let mixes = draw_fields(joint, 214 * k);
     let mut weights = Vec::with_capacity(k * 1024);
     let mut combined = proof.raw_claim;
     let norm = positions
@@ -3899,6 +4037,9 @@ pub fn reduce_greedy_head(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let exp_table: Vec<u32> = (0..4096)
+        .map(|i| ((-(i as f64) / 256.).exp() * 16777216.).round() as u32)
+        .collect();
     let down = proof
         .down
         .iter()
@@ -4044,23 +4185,9 @@ pub fn reduce_greedy_head(
             }
             let mut bytes = digest.to_vec();
             bytes.extend(d.lookup_value.to_le_bytes());
-            let mut digest = hash(&bytes);
-            let mut selector_point = [0; 12];
-            let mut value = d.lookup_value;
-            for (r, c) in selector_point.iter_mut().zip(&d.selector_rounds) {
-                let mut bytes = [0u8; 112];
-                bytes[..32].copy_from_slice(&digest);
-                for (dst, v) in bytes[32..].chunks_exact_mut(16).zip(c) {
-                    dst.copy_from_slice(&v.to_le_bytes());
-                }
-                digest = hash(&bytes);
-                *r = u128::from_le_bytes(digest[..16].try_into().unwrap()) % MODULUS;
-                let c1 = c[1..]
-                    .iter()
-                    .fold(sub(value, add(c[0], c[0])), |a, &v| sub(a, v));
-                let high = c[1..].iter().rev().fold(0, |a, &v| add(v, mul(*r, a)));
-                value = add(c[0], mul(*r, add(c1, mul(*r, high))));
-            }
+            let (selector_point, value) =
+                selector_reduction(hash(&bytes), d.lookup_value, &d.selector_rounds);
+            let selector_point: [u128; 12] = selector_point.try_into().unwrap();
             let row_eq = selector_point
                 .iter()
                 .zip(factor_point)
@@ -4131,7 +4258,8 @@ pub fn reduce_greedy_head(
                     bytes.extend(v.to_le_bytes());
                 }
                 let raw = add(mul(16384, pv.value), pv.value_remainder);
-                let (input_point, _, end) = product_rounds(hash(&bytes), raw, &pv.projection)?;
+                let (input_point, value_digest, end) =
+                    product_rounds(hash(&bytes), raw, &pv.projection)?;
                 let start = (h / 2) * 128 * 1024;
                 let w = matrix_eval(
                     &value_projection[start..start + 128 * 1024],
@@ -4142,7 +4270,93 @@ pub fn reduce_greedy_head(
                 if end != mul(w, pv.normalized) {
                     return Err("V projection failed".into());
                 }
+                if pv.key_rounds.len() != rounds
+                    || pv.histogram >= MODULUS
+                    || pv
+                        .key_evaluations
+                        .iter()
+                        .chain(pv.key_rounds.iter().flatten())
+                        .any(|&v| v >= MODULUS)
+                {
+                    return Err("invalid exponential lookup proof".into());
+                }
+                let mut bytes = value_digest.to_vec();
+                bytes.extend(0x31762d707865u64.to_le_bytes());
+                bytes.extend(pv.weight.to_le_bytes());
+                bytes.extend(pv.normalized.to_le_bytes());
+                let [max_score, at, score, low, high] = pv.score_interval;
+                if at > r.position.into()
+                    || (max_score > 0xfffffff && max_score < MODULUS - 0xfffffff)
+                    || pv.score_interval.iter().any(|&x| x >= MODULUS)
+                {
+                    return Err("invalid attention maximum or score evaluation".into());
+                }
+                let mut bytes = hash(&bytes).to_vec();
+                for x in pv.score_interval {
+                    bytes.extend(x.to_le_bytes());
+                }
+                let seed = hash(&bytes);
+                let mix = draw_fields(seed, 3);
+                let active = equality(&time)[..=r.position as usize]
+                    .iter()
+                    .copied()
+                    .fold(0, add);
+                let lower = sub(sub(mul(active, max_score), score), low);
+                let combined = add(
+                    pv.weight,
+                    add(
+                        mul(mix[0], lower),
+                        add(mul(mix[1], add(low, high)), mul(mix[2], active)),
+                    ),
+                );
+                let (table_point, digest, end) = product_rounds(seed, combined, &pv.exp_rounds)?;
+                let table_eval = equality(&table_point)
+                    .into_iter()
+                    .take(4097)
+                    .enumerate()
+                    .fold(0, |a, (j, w)| {
+                        let l = (64 * j).saturating_sub(32);
+                        let u = if j == 4096 {
+                            2 * 0xfffffff
+                        } else {
+                            64 * j + 31
+                        };
+                        let exp = u128::from(exp_table.get(j).copied().unwrap_or(0));
+                        add(
+                            a,
+                            mul(
+                                w,
+                                add(
+                                    exp,
+                                    add(
+                                        mix[2],
+                                        add(mul(mix[0], l as u128), mul(mix[1], (u - l) as u128)),
+                                    ),
+                                ),
+                            ),
+                        )
+                    });
+                if end != mul(pv.histogram, table_eval) {
+                    return Err("exponential table sumcheck failed".into());
+                }
+                let mut bytes = digest.to_vec();
+                bytes.extend(pv.histogram.to_le_bytes());
+                let (key_point, end) =
+                    selector_reduction(hash(&bytes), pv.histogram, &pv.key_rounds);
+                let row_eq = time.iter().zip(&key_point).fold(1, |a, (&t, &p)| {
+                    mul(a, add(mul(t, p), mul(sub(1, t), sub(1, p))))
+                });
+                if end != pv.key_evaluations.iter().copied().fold(row_eq, mul) {
+                    return Err("exponential selector sumcheck failed".into());
+                }
                 weighted_values.push(AttentionClaim {
+                    score,
+                    max_score,
+                    max_position: at as u32,
+                    gap_slacks: [low, high],
+                    table_point,
+                    key_point,
+                    key_evaluations: pv.key_evaluations,
                     input_point,
                     normalized: pv.normalized,
                     value_remainder: pv.value_remainder,
@@ -4260,6 +4474,23 @@ pub fn reduce_greedy_head(
             ]);
         }
     }
+    for (i, d) in down.iter().enumerate() {
+        for (h, pv) in d.weighted_values.iter().enumerate() {
+            let at = 118 * k + (i * 16 + h) * 6;
+            for (n, x) in pv
+                .key_evaluations
+                .into_iter()
+                .chain(pv.gap_slacks)
+                .enumerate()
+            {
+                combined = add(combined, mul(mixes[at + n], x));
+            }
+        }
+    }
+    let key_basis: Vec<_> = down
+        .iter()
+        .flat_map(|d| d.weighted_values.iter().map(|pv| equality(&pv.key_point)))
+        .collect();
     let division_basis: Vec<_> = down
         .iter()
         .map(|row| equality(&row.attention_point[4..]))
@@ -4292,6 +4523,7 @@ pub fn reduce_greedy_head(
                 &selector_basis,
                 &division_weights,
                 &division_basis,
+                &key_basis,
             )
         })
         .collect::<Result<_, _>>()?;
@@ -4340,6 +4572,7 @@ impl MarginProof {
         selector_basis: &[Vec<u128>],
         division_weights: &[[u128; 7]],
         division_basis: &[Vec<u128>],
+        key_basis: &[Vec<u128>],
     ) -> Result<[u128; 16], String> {
         if self
             .values
@@ -4364,7 +4597,15 @@ impl MarginProof {
         let slack_start = gate_start + gates.len() * 76800;
         let selector_start = slack_start + ids.len() * 3072 * 28;
         let division_start = selector_start + ids.len() * 12288;
-        let live = division_start + ids.len() * 75776;
+        let key_start = division_start + ids.len() * 75776;
+        let width =
+            (rows.iter().map(|r| r.position as usize).max().unwrap() + 1).next_power_of_two();
+        let gap_start = key_start + ids.len() * 64 * width;
+        let live = gap_start + ids.len() * 256 * width;
+        let time_basis: Vec<_> = rows
+            .iter()
+            .flat_map(|r| r.weighted_values.iter().map(|pv| equality(&pv.time)))
+            .collect();
         for p in 0..47 {
             let n = live.saturating_sub(offset + p * 4096).min(4096);
             let mass = if n == 4096 {
@@ -4393,6 +4634,22 @@ impl MarginProof {
                 })
             })
             .collect();
+        let key_weights: Vec<[u128; 4]> = rows
+            .iter()
+            .flat_map(|row| &row.weighted_values)
+            .enumerate()
+            .map(|(i, pv)| {
+                std::array::from_fn(|n| {
+                    (0..4).fold(mixes[118 * ids.len() + i * 6 + n], |w, b| {
+                        let j = 4 * n + b;
+                        mul(
+                            w,
+                            eq_at(point[b], if j < 13 { pv.table_point[12 - j] } else { 0 }),
+                        )
+                    })
+                })
+            })
+            .collect();
         let mut terminal = 0;
         for (p, &o) in self.values.iter().enumerate() {
             let mut u = mul(anchor[16 + p], eq_t);
@@ -4403,6 +4660,35 @@ impl MarginProof {
                 .enumerate()
             {
                 let digit = offset + p * 4096 + j;
+                if let Some(tail) = digit.checked_sub(gap_start) {
+                    let cell = tail / 16;
+                    let i = cell / width;
+                    let t = cell % width;
+                    if t <= rows[i / 16].position as usize {
+                        let basis = time_basis[i][t];
+                        let m = mixes[118 * ids.len() + i * 6 + 4 + (tail % 16) / 8];
+                        u = add(
+                            u,
+                            mul(
+                                weight,
+                                mul(addr, mul(basis, mul(m, 1u128 << (4 * (tail % 8))))),
+                            ),
+                        );
+                    }
+                    continue;
+                }
+                if let Some(tail) = digit.checked_sub(key_start) {
+                    let cell = tail / 4;
+                    let i = cell / width;
+                    let t = cell % width;
+                    if t <= rows[i / 16].position as usize {
+                        u = add(
+                            u,
+                            mul(weight, mul(key_basis[i][t], key_weights[i][tail % 4])),
+                        );
+                    }
+                    continue;
+                }
                 if let Some(tail) = digit.checked_sub(division_start) {
                     let cell = tail / 37;
                     let n = tail % 37;
@@ -4574,6 +4860,29 @@ fn cubic_rounds<const N: usize>(
         claim = add(c0, mul(*x, add(c1, mul(*x, add(c2, mul(*x, c3))))));
     }
     (point, digest, claim)
+}
+fn selector_reduction(
+    mut digest: [u8; 32],
+    mut value: u128,
+    messages: &[[u128; 5]],
+) -> (Vec<u128>, u128) {
+    let mut point = Vec::with_capacity(messages.len());
+    for c in messages {
+        let mut bytes = [0u8; 112];
+        bytes[..32].copy_from_slice(&digest);
+        for (dst, v) in bytes[32..].chunks_exact_mut(16).zip(c) {
+            dst.copy_from_slice(&v.to_le_bytes());
+        }
+        digest = hash(&bytes);
+        let r = u128::from_le_bytes(digest[..16].try_into().unwrap()) % MODULUS;
+        point.push(r);
+        let c1 = c[1..]
+            .iter()
+            .fold(sub(value, add(c[0], c[0])), |a, &v| sub(a, v));
+        let high = c[1..].iter().rev().fold(0, |a, &v| add(v, mul(r, a)));
+        value = add(c[0], mul(r, add(c1, mul(r, high))));
+    }
+    (point, value)
 }
 fn product_rounds(
     mut digest: [u8; 32],

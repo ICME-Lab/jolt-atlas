@@ -215,3 +215,34 @@ fn attention_division_encodes_both_signs_and_odd_masses() {
         assert_eq!(decode(14,24)+decode(24,34),2*((m-1)/2)+(1-m%2)*(p+n));
     }
 }
+
+#[test]
+fn exponential_addresses_round_clamp_and_exclude_future_scores() {
+    let gpu=Metal::new().unwrap();
+    let mut scores=vec![0i32;7*16*7];
+    for head in 0..16 {
+        scores[(5*16+head)*7..(5*16+head+1)*7].copy_from_slice(&[0,-31,-32,-262111,-262112,-300000,500000]);
+    }
+    let scores=gpu.upload(&scores).unwrap();let positions=gpu.upload(&[5u32,0]).unwrap();
+    let digits=gpu.buffer(2*16*8*4,false).unwrap();let slack=gpu.buffer(2*16*8*16,false).unwrap();let records=gpu.buffer(32*128*16,false).unwrap();
+    gpu.submit(|e|unsafe {
+        gpu.dispatch(e,112,&[(&scores,0),(&positions,0),(&digits,0),(&slack,0),(&records,0)],[7u32,8,128],32);Ok(())
+    }).unwrap();
+    let gaps=unsafe{std::slice::from_raw_parts(Metal::contents::<[u8;16]>(&slack),32*8)};
+    for (i,cell) in gaps.iter().enumerate() {
+        let value=|v:&[u8]|v.iter().rev().fold(0u32,|a,&b|a*16+u32::from(b));
+        let (lo,hi)=(value(&cell[..8]),value(&cell[8..]));
+        if i/8<16 && i%8<=5 {
+            let gap=[0,31,32,262111,262112,300000][i%8];
+            let key=((gap+32)/64u32).min(4096);
+            let lower=(64*key).saturating_sub(32);
+            let upper=if key==4096{2*0xfffffff}else{64*key+31};
+            assert_eq!((lo,hi),(gap-lower,upper-gap));
+        }
+    }
+    let rows=unsafe{std::slice::from_raw_parts(Metal::contents::<[u8;4]>(&digits),2*16*8)};
+    for (i,row) in rows.chunks_exact(8).enumerate(){
+        let ids:Vec<_>=row.iter().map(|v|v.iter().rev().fold(0u32,|a,&b|16*a+u32::from(b))).collect();
+        if i<16{assert_eq!(ids,[0,0,1,4095,4096,4096,0,0]);}else{assert_eq!(ids,[0;8]);}
+    }
+}

@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 55],
+    kernels: [Object; 64],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(49);
+            let mut kernels = Vec::with_capacity(64);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -292,6 +292,15 @@ impl Metal {
                 "norm_coefficients",
                 "norm_advance",
                 "terminal_binding",
+                "qwen_embedding",
+                "qwen_project",
+                "qwen_rms",
+                "qwen_rope",
+                "qwen_scores",
+                "qwen_attention",
+                "qwen_residual",
+                "qwen_mlp",
+                "qwen_head",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -5529,3 +5538,507 @@ fn commitment_digest(profile: &RootProfile, payload: &[u8; 256]) -> [u8; 32] {
     message.extend(profile.encode_commitment(payload));
     sha3_digest(&message)
 }
+
+const QWEN_WIDTH: usize = 1024;
+const QWEN_MLP: usize = 3072;
+const QWEN_VOCAB: usize = 151936;
+const QWEN_LAYERS: usize = 28;
+const QWEN_Q: f64 = 16384.0;
+
+struct TensorIndex<'a>(&'a [u8]);
+
+impl<'a> TensorIndex<'a> {
+    fn ws(&mut self) {
+        self.0 = self.0.trim_ascii_start();
+    }
+
+    fn eat(&mut self, byte: u8) -> bool {
+        self.ws();
+        if let Some(rest) = self.0.strip_prefix(&[byte]) {
+            self.0 = rest;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, byte: u8) -> Result<()> {
+        self.eat(byte)
+            .then_some(())
+            .ok_or_else(|| error("invalid safetensors header"))
+    }
+
+    fn name(&mut self) -> Result<&'a [u8]> {
+        self.expect(b'"')?;
+        let len = self
+            .0
+            .iter()
+            .position(|&b| b == b'"' || b == b'\\' || b < 32)
+            .ok_or_else(|| error("unterminated safetensors name"))?;
+        if self.0[len] != b'"' {
+            return Err(error("unsupported safetensors name"));
+        }
+        let value = &self.0[..len];
+        self.0 = &self.0[len + 1..];
+        Ok(value)
+    }
+
+    fn numbers(&mut self) -> Result<Vec<usize>> {
+        self.expect(b'[')?;
+        let mut values = Vec::with_capacity(2);
+        loop {
+            self.ws();
+            let n = self.0.iter().take_while(|b| b.is_ascii_digit()).count();
+            let value = std::str::from_utf8(&self.0[..n])
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| error("invalid tensor dimension or offset"))?;
+            values.push(value);
+            self.0 = &self.0[n..];
+            if self.eat(b']') {
+                return Ok(values);
+            }
+            if values.len() == 2 {
+                return Err(error("unexpected tensor rank"));
+            }
+            self.expect(b',')?;
+        }
+    }
+
+    fn object(&mut self, mut value: impl FnMut(&[u8], &mut Self) -> Result<()>) -> Result<()> {
+        self.expect(b'{')?;
+        if self.eat(b'}') {
+            return Ok(());
+        }
+        loop {
+            let key = self.name()?;
+            self.expect(b':')?;
+            value(key, self)?;
+            if self.eat(b'}') {
+                return Ok(());
+            }
+            self.expect(b',')?;
+        }
+    }
+}
+
+struct WeightFile {
+    file: std::fs::File,
+    body: usize,
+    tensors: std::collections::HashMap<Vec<u8>, (Vec<usize>, usize)>,
+}
+
+impl WeightFile {
+    fn open(path: &std::path::Path) -> Result<Self> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(path).map_err(|e| error(&e.to_string()))?;
+        let mut header_bytes = [0; 8];
+        file.read_exact(&mut header_bytes)
+            .map_err(|e| error(&e.to_string()))?;
+        let len = usize::try_from(u64::from_le_bytes(header_bytes))
+            .ok()
+            .filter(|&n| n <= 1 << 20)
+            .ok_or_else(|| error("safetensors header exceeds limit"))?;
+        let mut header = vec![0; len];
+        file.read_exact(&mut header)
+            .map_err(|e| error(&e.to_string()))?;
+        let body = len + 8;
+        let file_size = file.metadata().map_err(|e| error(&e.to_string()))?.len();
+        let mut index = TensorIndex(&header);
+        let mut tensors = std::collections::HashMap::new();
+        let mut spans = Vec::new();
+        index.object(|name, record| {
+            if name == b"__metadata__" {
+                return record.object(|_, value| value.name().map(|_| ()));
+            }
+            let (mut shape, mut offsets, mut dtype) = (None, None, None);
+            record.object(|key, value| {
+                match key {
+                    b"dtype" if dtype.is_none() => dtype = Some(value.name()?),
+                    b"shape" if shape.is_none() => shape = Some(value.numbers()?),
+                    b"data_offsets" if offsets.is_none() => offsets = Some(value.numbers()?),
+                    _ => return Err(error("unsupported tensor metadata")),
+                }
+                Ok(())
+            })?;
+            let shape = shape.ok_or_else(|| error("missing tensor dimensions"))?;
+            let offsets = offsets.ok_or_else(|| error("missing tensor offsets"))?;
+            let length = shape
+                .iter()
+                .try_fold(2usize, |size, &n| size.checked_mul(n));
+            let [start, end] = offsets.as_slice() else {
+                return Err(error("wrong tensor offset count"));
+            };
+            if dtype != Some(b"BF16".as_slice())
+                || *end <= *start
+                || end.checked_sub(*start) != length
+                || tensors.insert(name.to_vec(), (shape, *start)).is_some()
+            {
+                return Err(error("invalid BF16 tensor"));
+            }
+            spans.push((*start, *end));
+            Ok(())
+        })?;
+        spans.sort_unstable();
+        let mut offset = body as u64;
+        for (start, end) in spans {
+            if (body as u64).checked_add(start as u64) != Some(offset) {
+                return Err(error("noncontiguous tensor data"));
+            }
+            offset = (body as u64)
+                .checked_add(end as u64)
+                .ok_or_else(|| error("tensor offset overflow"))?;
+        }
+        if offset != file_size || !index.0.trim_ascii().is_empty() {
+            return Err(error("invalid safetensors file length"));
+        }
+        Ok(Self {
+            file,
+            body,
+            tensors,
+        })
+    }
+
+    fn check_qwen_head(&self) -> Result<()> {
+        use std::os::unix::fs::FileExt;
+        let separate = self.tensors.get(b"lm_head.weight".as_slice());
+        if self.tensors.len() != 2 + 11 * QWEN_LAYERS + usize::from(separate.is_some()) {
+            return Err(error("unexpected Qwen3 tensor count"));
+        }
+        let Some((shape, start)) = separate else {
+            return Ok(());
+        };
+        let embed = self
+            .tensors
+            .get(b"model.embed_tokens.weight".as_slice())
+            .ok_or_else(|| error("missing Qwen3 token embedding"))?;
+        if shape != &embed.0 || shape != &[QWEN_VOCAB, QWEN_WIDTH] {
+            return Err(error("wrong Qwen3 output head dimensions"));
+        }
+        let size = 2 * QWEN_VOCAB * QWEN_WIDTH;
+        let mut left = vec![0; 1 << 20];
+        let mut right = vec![0; left.len()];
+        for i in (0..size).step_by(left.len()) {
+            let count = left.len().min(size - i);
+            self.file
+                .read_exact_at(&mut left[..count], (self.body + embed.1 + i) as u64)
+                .and_then(|()| {
+                    self.file
+                        .read_exact_at(&mut right[..count], (self.body + start + i) as u64)
+                })
+                .map_err(|e| error(&e.to_string()))?;
+            if left[..count] != right[..count] {
+                return Err(error("Qwen3 output head does not share embedding weights"));
+            }
+        }
+        Ok(())
+    }
+
+    fn upload(&self, device: &Object, name: &str, shape: &[usize], narrow: bool) -> Result<Buffer> {
+        use std::os::unix::fs::FileExt;
+        let (dims, offset) = self
+            .tensors
+            .get(name.as_bytes())
+            .ok_or_else(|| error(&format!("missing tensor {name}")))?;
+        if dims != shape {
+            return Err(error(&format!("wrong dimensions for {name}")));
+        }
+        let count = shape.iter().product::<usize>();
+        let buffer = Buffer::new(device, if narrow { count.div_ceil(2) } else { count })?;
+        let base = unsafe { send!(buffer.object.id(), "contents", *mut u32) };
+        let mut raw = vec![0u8; (count * 2).min(1 << 20)];
+        for begin in (0..count).step_by(raw.len() / 2) {
+            let len = (count - begin).min(raw.len() / 2);
+            let bytes = &mut raw[..2 * len];
+            self.file
+                .read_exact_at(bytes, (self.body + offset + 2 * begin) as u64)
+                .map_err(|e| error(&e.to_string()))?;
+            for (index, &pair) in bytes.as_chunks::<2>().0.iter().enumerate() {
+                let bits = u32::from(u16::from_le_bytes(pair)) << 16;
+                let scaled = (f64::from(f32::from_bits(bits)) * QWEN_Q).round();
+                if !scaled.is_finite() || scaled.abs() > 4_194_303.0 {
+                    return Err(error("Qwen3 weight exceeds fixed-point range"));
+                }
+                unsafe {
+                    if narrow {
+                        let d = i16::try_from(scaled as i32)
+                            .map_err(|_| error("Qwen3 matrix weight exceeds i16"))?;
+                        base.cast::<i16>().add(begin + index).write(d);
+                    } else {
+                        base.cast::<i32>().add(begin + index).write(scaled as i32);
+                    }
+                }
+            }
+        }
+        Ok(buffer)
+    }
+}
+
+struct QwenLayer {
+    attention_norm: Buffer,
+    mlp_norm: Buffer,
+    q: Buffer,
+    k: Buffer,
+    v: Buffer,
+    q_norm: Buffer,
+    k_norm: Buffer,
+    attention_out: Buffer,
+    gate: Buffer,
+    up: Buffer,
+    down: Buffer,
+}
+
+/// Q14 execution of the Qwen3-0.6B architecture. Weight matrices and all
+/// residuals stay on Metal across the full forward pass.
+pub struct Qwen3<'a> {
+    metal: &'a Metal,
+    embed: Buffer,
+    layers: Vec<QwenLayer>,
+    norm: Buffer,
+    exp: Buffer,
+    silu: Buffer,
+}
+
+pub struct QwenTrace {
+    pub selected: Vec<u32>,
+    residuals: Vec<Buffer>,
+}
+
+impl QwenTrace {
+    /// Metal storage reserved for layer-boundary residuals, in bytes.
+    pub fn residual_bytes(&self) -> usize {
+        self.residuals.iter().map(|b| b.words * 4).sum::<usize>()
+    }
+}
+
+impl<'a> Qwen3<'a> {
+    /// Load the single-file BF16 checkpoint for the public Qwen3-0.6B geometry.
+    pub fn load(metal: &'a Metal, path: &std::path::Path) -> Result<Self> {
+        let _pool = Pool::enter();
+        let file = WeightFile::open(path)?;
+        file.check_qwen_head()?;
+        let embed = file.upload(
+            &metal.device,
+            "model.embed_tokens.weight",
+            &[QWEN_VOCAB, QWEN_WIDTH],
+            true,
+        )?;
+        let norm = file.upload(&metal.device, "model.norm.weight", &[QWEN_WIDTH], false)?;
+        let layers = (0..QWEN_LAYERS)
+            .map(|index| {
+                let prefix = format!("model.layers.{index}.");
+                let weight = |name, shape: &[usize]| {
+                    file.upload(
+                        &metal.device,
+                        &format!("{prefix}{name}.weight"),
+                        shape,
+                        shape.len() == 2,
+                    )
+                };
+                Ok(QwenLayer {
+                    attention_norm: weight("input_layernorm", &[QWEN_WIDTH])?,
+                    mlp_norm: weight("post_attention_layernorm", &[QWEN_WIDTH])?,
+                    q: weight("self_attn.q_proj", &[2048, QWEN_WIDTH])?,
+                    k: weight("self_attn.k_proj", &[1024, QWEN_WIDTH])?,
+                    v: weight("self_attn.v_proj", &[1024, QWEN_WIDTH])?,
+                    q_norm: weight("self_attn.q_norm", &[128])?,
+                    k_norm: weight("self_attn.k_norm", &[128])?,
+                    attention_out: weight("self_attn.o_proj", &[QWEN_WIDTH, 2048])?,
+                    gate: weight("mlp.gate_proj", &[QWEN_MLP, QWEN_WIDTH])?,
+                    up: weight("mlp.up_proj", &[QWEN_MLP, QWEN_WIDTH])?,
+                    down: weight("mlp.down_proj", &[QWEN_WIDTH, QWEN_MLP])?,
+                })
+            })
+            .collect::<Result<_>>()?;
+        let exp = qwen_table(
+            metal,
+            (0..4096).map(|j| ((-f64::from(j) / 256.0).exp() * (1 << 24) as f64).round() as i32),
+        )?;
+        let silu = qwen_table(
+            metal,
+            (-4096..=4096).map(|j| {
+                let x = f64::from(j) / 256.0;
+                (QWEN_Q * x / (1.0 + (-x).exp())).round() as i32
+            }),
+        )?;
+        Ok(Self {
+            metal,
+            embed,
+            layers,
+            norm,
+            exp,
+            silu,
+        })
+    }
+
+    /// Trace the complete causal forward pass. `positions` names the hidden
+    /// rows whose full-vocabulary greedy selections are required.
+    pub fn trace(&self, tokens: &[u32], positions: &[u32]) -> Result<QwenTrace> {
+        let n = tokens.len();
+        if n == 0
+            || n > 2048
+            || positions.is_empty()
+            || positions.len() > n
+            || tokens.iter().any(|&t| t as usize >= QWEN_VOCAB)
+            || positions.iter().any(|&p| p as usize >= n)
+        {
+            return Err(error("invalid Qwen3 token sequence or output positions"));
+        }
+        let device = &self.metal.device;
+        let alloc = |m| Buffer::new(device, m);
+        let mut ids = alloc(n)?;
+        ids.upload(tokens);
+        let mut requested = alloc(positions.len())?;
+        requested.upload(positions);
+        let rope = qwen_table(
+            self.metal,
+            (0..n).flat_map(|position| {
+                (0..64).flat_map(move |i| {
+                    let theta = position as f64 * 1_000_000f64.powf(-(i as f64) / 64.0);
+                    let (sin, cos) = theta.sin_cos();
+                    [(cos * QWEN_Q).round() as i32, (sin * QWEN_Q).round() as i32]
+                })
+            }),
+        )?;
+        let residuals: Vec<_> = (0..=QWEN_LAYERS)
+            .map(|_| alloc(n * QWEN_WIDTH))
+            .collect::<Result<_>>()?;
+        let hidden = alloc(n * QWEN_WIDTH)?;
+        let q = alloc(n * 2048)?;
+        let k = alloc(n * 1024)?;
+        let v = alloc(n * 1024)?;
+        let attention = alloc(n * 2048)?;
+        let scores = alloc(n * (n + 1) / 2 * 16)?;
+        let gate = alloc(n * QWEN_MLP)?;
+        let up = alloc(n * QWEN_MLP)?;
+        let product = alloc(n * QWEN_WIDTH)?;
+        let mut status = alloc(1)?;
+        status.upload(&[0]);
+        let batch = Batch::new(self.metal)?;
+        batch.dispatch(
+            55,
+            &[&self.embed, &ids, &residuals[0]],
+            [n as u32],
+            (n * QWEN_WIDTH).div_ceil(LANES),
+            LANES,
+        );
+        let project =
+            |input: &Buffer, weight: &Buffer, out: &Buffer, width: usize, outputs: usize| {
+                batch.dispatch(
+                    56,
+                    &[input, weight, out, &status],
+                    [n as u32, width as u32, outputs as u32],
+                    n.div_ceil(8) * outputs.div_ceil(16),
+                    LANES,
+                );
+            };
+        let normalize =
+            |input: &Buffer, weight: &Buffer, out: &Buffer, width: usize, rows: usize| {
+                batch.dispatch(
+                    57,
+                    &[input, weight, out, &status],
+                    [width as u32],
+                    rows,
+                    LANES,
+                );
+            };
+        for (layer, boundary) in self.layers.iter().zip(residuals.windows(2)) {
+            normalize(&boundary[0], &layer.attention_norm, &hidden, 1024, n);
+            for (weights, dst, width) in [
+                (&layer.q, &q, 2048),
+                (&layer.k, &k, 1024),
+                (&layer.v, &v, 1024),
+            ] {
+                project(&hidden, weights, dst, 1024, width);
+            }
+            for (projection, norm, heads) in [(&q, &layer.q_norm, 16), (&k, &layer.k_norm, 8)] {
+                normalize(projection, norm, projection, 128, n * heads);
+                batch.dispatch(
+                    58,
+                    &[projection, &rope, &status],
+                    [n as u32, heads as u32],
+                    (n * heads * 64).div_ceil(LANES),
+                    LANES,
+                );
+            }
+            batch.dispatch(
+                59,
+                &[&q, &k, &scores, &status],
+                [n as u32],
+                (16 * n * n).div_ceil(4),
+                LANES,
+            );
+            batch.dispatch(
+                60,
+                &[&scores, &v, &self.exp, &attention, &status],
+                [n as u32],
+                n * 16,
+                LANES,
+            );
+            project(&attention, &layer.attention_out, &product, 2048, 1024);
+            batch.dispatch(
+                61,
+                &[&boundary[0], &product, &boundary[1], &status],
+                [(n * 1024) as u32],
+                (n * 1024).div_ceil(LANES),
+                LANES,
+            );
+            normalize(&boundary[1], &layer.mlp_norm, &hidden, 1024, n);
+            project(&hidden, &layer.gate, &gate, 1024, 3072);
+            project(&hidden, &layer.up, &up, 1024, 3072);
+            batch.dispatch(
+                62,
+                &[&gate, &up, &self.silu, &status],
+                [(n * 3072) as u32],
+                (n * 3072).div_ceil(LANES),
+                LANES,
+            );
+            project(&gate, &layer.down, &product, 3072, 1024);
+            batch.dispatch(
+                61,
+                &[&boundary[1], &product, &boundary[1], &status],
+                [(n * 1024) as u32],
+                (n * 1024).div_ceil(LANES),
+                LANES,
+            );
+        }
+        normalize(&residuals[QWEN_LAYERS], &self.norm, &hidden, 1024, n);
+        let tiles = QWEN_VOCAB.div_ceil(32);
+        let candidates = alloc(positions.len() * tiles * 5)?;
+        let selected = alloc(positions.len())?;
+        batch.dispatch(
+            63,
+            &[&hidden, &self.embed, &candidates, &requested],
+            [1024, QWEN_VOCAB as u32, tiles as u32, 14],
+            positions.len() * tiles,
+            LANES,
+        );
+        // The greedy reduction shares the candidate format with the existing head.
+        batch.dispatch(
+            6,
+            &[&hidden, &self.embed, &candidates, &selected],
+            [1024, QWEN_VOCAB as u32, tiles as u32, 14],
+            positions.len(),
+            LANES,
+        );
+        batch.finish()?;
+        if status.read()[0] != 0 {
+            return Err(error("Qwen3 activation exceeds fixed-point range"));
+        }
+        Ok(QwenTrace {
+            selected: selected.read(),
+            residuals,
+        })
+    }
+}
+
+fn qwen_table(metal: &Metal, values: impl Iterator<Item = i32>) -> Result<Buffer> {
+    let words: Vec<_> = values.map(|x| x as u32).collect();
+    let mut b = Buffer::new(&metal.device, words.len())?;
+    b.upload(&words);
+    Ok(b)
+}
+
+#[cfg(test)]
+#[path = "../tests/qwen3.rs"]
+mod qwen3_tests;

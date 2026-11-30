@@ -28,6 +28,22 @@ message lengths from the public statement. A proof may not choose its own dimens
 degree bounds, commitment groups, or grinding parameters. This design does not
 provide zero knowledge.
 
+### Qwen3-0.6B arithmetic
+
+The implemented trace uses 14 fractional bits. Weights are rounded to
+nearest with ties away from zero when loading BF16. Projection dots are
+accumulated in signed 64-bit integers and rounded once at rescaling.
+RMSNorm divides by the integer square root of the rounded mean square
+plus 268 in Q28. The projection output and the final inverse-square-root
+attention scale (1,448 in Q14) are rounded separately. RoPE uses public
+Q14 sine and cosine values at the model's fixed positions. SiLU and
+negative exponential use a grid of 1/256, with Q14 and Q24 outputs
+respectively. Exponential differences that round to 16 or above contribute zero.
+SiLU uses zero or the input outside the table. The greedy output head
+rounds logits before comparing them, with ties resolved by token ID.
+Accepted activations have absolute value below 2^28 in Q14 units.
+These operations define the fixed-point statement for the trace.
+
 ## Data and execution
 
 | Data | Representation | Lifetime |

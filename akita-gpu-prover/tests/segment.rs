@@ -593,3 +593,48 @@ fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
         );
     }
 }
+
+#[test]
+#[ignore = "requires the public Qwen3-0.6B BF16 checkpoint"]
+fn measure_qwen3_forward() {
+    let path =
+        std::env::var_os("QWEN3_CHECKPOINT").expect("set QWEN3_CHECKPOINT to model.safetensors");
+    let path = std::path::Path::new(&path);
+    let metal = Metal::new().unwrap();
+    let start = std::time::Instant::now();
+    let model = akita_gpu_prover::Qwen3::load(&metal, path).unwrap();
+    let load = start.elapsed();
+    let tokens = std::fs::read_to_string(
+        std::env::var_os("QWEN3_TOKENS")
+            .expect("set QWEN3_TOKENS to a whitespace-delimited token file"),
+    )
+    .unwrap()
+    .split_whitespace()
+    .map(|token| token.parse::<u32>().unwrap())
+    .collect::<Vec<_>>();
+    let lengths: Vec<_> = [8, 32, 128, 512, 1024]
+        .into_iter()
+        .filter(|&n| n <= tokens.len())
+        .collect();
+    for n in lengths {
+        let mut times = Vec::new();
+        for trial in 0..4 {
+            let start = std::time::Instant::now();
+            let trace = model.trace(&tokens[..n], &[n as u32 - 1]).unwrap();
+            let elapsed = start.elapsed();
+            assert_eq!(trace.selected.len(), 1);
+            assert!(trace.selected[0] < 151936);
+            if trial == 0 {
+                eprintln!(
+                    "checkpoint load={load:?}, n={n}, token={}, residual bytes={}",
+                    trace.selected[0],
+                    trace.residual_bytes()
+                );
+            } else {
+                times.push(elapsed);
+            }
+        }
+        times.sort_unstable();
+        eprintln!("n={n}: forward median={:?}, samples={times:?}", times[1]);
+    }
+}

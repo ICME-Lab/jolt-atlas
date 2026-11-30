@@ -61,5 +61,10 @@ L2 claims, and recovers the two omitted terminal blocks before checking
 their digests and the final scalar opening. It rejects truncated and
 trailing proof bytes. It uses no Metal objects or prover state.
 
-The integrated Qwen3 proof remains outstanding. See
-[BENCHMARKS.md](BENCHMARKS.md) for the PCS benchmarks.
+`Qwen3::load` loads the public Qwen3-0.6B BF16 safetensors checkpoint
+and quantizes the weights to Q14. `Qwen3::trace` runs embeddings, all
+Transformer layers, and the full-vocabulary greedy head on Metal. It
+retains layer-boundary buffers on the device for the reverse proof pass.
+The trace test compares every layer boundary with an independent Q14
+reference. Model relation proofs and their Akita bindings remain
+outstanding. See [BENCHMARKS.md](BENCHMARKS.md) for measurements.

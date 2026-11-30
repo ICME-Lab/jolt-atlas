@@ -2547,3 +2547,239 @@ kernel void terminal_binding(device const uint *fields [[buffer(0)]],
     }
   }
 }
+
+// Qwen3 forward arithmetic uses Q14 activations and nearest rounding,
+// with signed ties rounded away from zero.
+inline long qwen_round(long x, long d) {
+  return x < 0 ? -((-x + d / 2) / d) : (x + d / 2) / d;
+}
+
+inline int qwen_checked(long x, device atomic_uint *status) {
+  if (x < -268435455L || x > 268435455L) {
+    atomic_store_explicit(status, 1u, memory_order_relaxed);
+    return 0;
+  }
+  return int(x);
+}
+
+kernel void qwen_embedding(device const short *weights [[buffer(0)]],
+                           device const uint *ids [[buffer(1)]],
+                           device int *out [[buffer(2)]],
+                           constant uint &rows [[buffer(4)]],
+                           uint i [[thread_position_in_grid]]) {
+  if (i < 1024 * rows)
+    out[i] = int(weights[1024 * ids[i / 1024] + i % 1024]);
+}
+
+struct QwenProjection { uint rows, input, output; };
+kernel void qwen_project(device const int *input [[buffer(0)]],
+                         device const short *weights [[buffer(1)]],
+                         device int *out [[buffer(2)]],
+                         device atomic_uint *status [[buffer(3)]],
+                         constant QwenProjection &p [[buffer(4)]],
+                         uint tile [[threadgroup_position_in_grid]],
+                         uint lane [[thread_index_in_threadgroup]]) {
+  uint columns = (p.output + 15) / 16;
+  uint row_start = 8 * (tile / columns), col_start = 16 * (tile % columns);
+  uint r = lane / 16, c = lane % 16;
+  threadgroup int x[128];
+  threadgroup short w[256];
+  long accumulator = 0;
+  for (uint start = 0; start < p.input; start += 16) {
+    x[lane] = row_start + r < p.rows ? input[(row_start + r) * p.input + start + c] : 0;
+    w[lane] = weights[(col_start + r) * p.input + start + c];
+    w[lane + 128] = weights[(col_start + r + 8) * p.input + start + c];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint j = 0; j < 16; ++j)
+      accumulator += long(x[16 * r + j]) * w[16 * c + j];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  if (row_start + r < p.rows)
+    out[(row_start + r) * p.output + col_start + c] = qwen_checked(qwen_round(accumulator, 16384), status);
+}
+
+inline ulong qwen_sqrt(ulong x) {
+  ulong y = 0, bit = 1ul << 62;
+  while (bit > x)
+    bit >>= 2;
+  for (; bit; bit >>= 2) {
+    ulong next = y + bit;
+    y >>= 1;
+    if (x >= next) {
+      x -= next;
+      y += bit;
+    }
+  }
+  return y;
+}
+
+kernel void qwen_rms(device const int *input [[buffer(0)]],
+                     device const int *weights [[buffer(1)]],
+                     device int *out [[buffer(2)]],
+                     device atomic_uint *status [[buffer(3)]],
+                     constant uint &width [[buffer(4)]],
+                     uint row [[threadgroup_position_in_grid]],
+                     uint lane [[thread_index_in_threadgroup]]) {
+  ulong whole = 0, remainder = 0;
+  for (uint j = lane; j < width; j += 128) {
+    long x = input[row * width + j];
+    ulong square = ulong(x * x);
+    whole += square >> ctz(width);
+    remainder += square & (width - 1);
+  }
+  for (uint k = 16; k > 0; k /= 2) {
+    whole += shuffle_word(whole, k);
+    remainder += shuffle_word(remainder, k);
+  }
+  threadgroup ulong2 partial[4];
+  threadgroup long denominator;
+  if (lane % 32 == 0)
+    partial[lane / 32] = ulong2(whole, remainder);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (!lane) {
+    ulong2 sum = partial[0] + partial[1] + partial[2] + partial[3];
+    denominator = long(qwen_sqrt(sum.x + (sum.y + width / 2) / width + 268));
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint j = lane; j < width; j += 128) {
+    uint id = row * width + j;
+    out[id] = qwen_checked(qwen_round(long(input[id]) * weights[j], denominator), status);
+  }
+}
+
+kernel void qwen_rope(device int *values [[buffer(0)]],
+                      device const int *rope [[buffer(1)]],
+                      device atomic_uint *status [[buffer(2)]],
+                      constant uint2 &dims [[buffer(4)]],
+                      uint i [[thread_position_in_grid]]) {
+  if (i >= dims.x * dims.y * 64)
+    return;
+  uint head = i / 64, c = i % 64, pos = head / dims.y;
+  uint off = head * 128 + c;
+  long x = values[off], y = values[off + 64], ca = rope[128 * pos + 2 * c], sa = rope[128 * pos + 2 * c + 1];
+  values[off] = qwen_checked(qwen_round(x * ca - y * sa, 16384), status);
+  values[off + 64] = qwen_checked(qwen_round(y * ca + x * sa, 16384), status);
+}
+
+kernel void qwen_scores(device const int *q [[buffer(0)]],
+                        device const int *k [[buffer(1)]],
+                        device int *score [[buffer(2)]],
+                        device atomic_uint *status [[buffer(3)]],
+                        constant uint &n [[buffer(4)]],
+                        uint group [[threadgroup_position_in_grid]],
+                        uint lane [[thread_index_in_simdgroup]],
+                        uint simd [[simdgroup_index_in_threadgroup]]) {
+  uint id = 4 * group + simd;
+  if (id >= 16 * n * n)
+    return;
+  uint key = id % n, row = id / (16 * n), head = (id / n) % 16;
+  if (key > row)
+    return;
+  uint qo = (16 * row + head) * 128, ko = (8 * key + head / 2) * 128;
+  long sum = 0;
+  for (uint j = lane; j < 128; j += 32)
+    sum += long(q[qo + j]) * k[ko + j];
+  for (uint step = 16; step > 0; step /= 2)
+    sum += long(shuffle_word(ulong(sum), step));
+  if (!lane)
+    score[(8 * row + head) * (row + 1) + key] = qwen_checked(qwen_round(qwen_round(sum, 16384) * 1448, 16384), status);
+}
+
+kernel void qwen_attention(device const int *scores [[buffer(0)]],
+                           device const int *values [[buffer(1)]],
+                           device const uint *table [[buffer(2)]],
+                           device int *out [[buffer(3)]],
+                           device atomic_uint *status [[buffer(5)]],
+                           uint group [[threadgroup_position_in_grid]],
+                           uint lane [[thread_index_in_threadgroup]]) {
+  uint row = group / 16, head = group % 16;
+  int peak = INT_MIN;
+  for (uint key = lane; key <= row; key += 128)
+    peak = max(peak, scores[(8 * row + head) * (row + 1) + key]);
+  threadgroup int peaks[4];
+  int p = simd_max(peak);
+  if (lane % 32 == 0)
+    peaks[lane / 32] = p;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  peak = max(max(peaks[0], peaks[1]), max(peaks[2], peaks[3]));
+  threadgroup uint weights[2048];
+  ulong sum = 0;
+  for (uint key = lane; key <= row; key += 128) {
+    uint gap = uint(peak - scores[(8 * row + head) * (row + 1) + key]);
+    uint index = (gap + 32) / 64;
+    uint weight = index < 4096 ? table[index] : 0;
+    weights[key] = weight;
+    sum += weight;
+  }
+  for (uint step = 16; step > 0; step /= 2)
+    sum += shuffle_word(sum, step);
+  threadgroup ulong totals[4];
+  if (lane % 32 == 0)
+    totals[lane / 32] = sum;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  long weighted = 0;
+  for (uint key = 0; key <= row; ++key)
+    weighted += long(values[(8 * key + head / 2) * 128 + lane]) * weights[key];
+  out[group * 128 + lane] = qwen_checked(qwen_round(weighted, long(totals[0] + totals[1] + totals[2] + totals[3])), status);
+}
+
+kernel void qwen_residual(device const int *a [[buffer(0)]],
+                          device const int *b [[buffer(1)]],
+                          device int *out [[buffer(2)]],
+                          device atomic_uint *status [[buffer(3)]],
+                          constant uint &n [[buffer(4)]],
+                          uint i [[thread_position_in_grid]]) {
+  if (i < n)
+    out[i] = qwen_checked(long(a[i]) + b[i], status);
+}
+
+kernel void qwen_mlp(device int *gate [[buffer(0)]],
+                     device const int *up [[buffer(1)]],
+                     device const int *silu [[buffer(2)]],
+                     device atomic_uint *status [[buffer(3)]],
+                     constant uint &n [[buffer(4)]],
+                     uint i [[thread_position_in_grid]]) {
+  if (i >= n)
+    return;
+  int x = gate[i];
+  int index = int(qwen_round(x, 64));
+  int mapped = index < -4096 ? 0 : index > 4096 ? x : silu[index + 4096];
+  gate[i] = qwen_checked(qwen_round(long(mapped) * up[i], 16384), status);
+}
+
+kernel void qwen_head(device const int *hidden [[buffer(0)]],
+                      device const short *weights [[buffer(1)]],
+                      device uint *candidates [[buffer(2)]],
+                      device const uint *rows [[buffer(3)]],
+                      constant Head &h [[buffer(4)]],
+                      uint tile [[threadgroup_position_in_grid]],
+                      uint lane [[thread_index_in_simdgroup]],
+                      uint simd [[simdgroup_index_in_threadgroup]]) {
+  uint row = rows[tile / h.tiles], begin = 32 * (tile % h.tiles);
+  Candidate candidate = none();
+  for (uint id = begin + simd; id < min(h.vocabulary, begin + 32); id += 4) {
+    long score = 0;
+    for (uint j = lane; j < h.width; j += 32)
+      score += long(hidden[row * h.width + j]) * weights[id * h.width + j];
+    for (uint step = 16; step > 0; step /= 2)
+      score += long(shuffle_word(ulong(score), step));
+    if (!lane) {
+      score = qwen_round(score, 16384);
+      candidate = best(candidate, {{ulong(score), score < 0 ? -1l : 0l}, id});
+    }
+  }
+  threadgroup Candidate partial[4];
+  if (!lane)
+    partial[simd] = candidate;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (!lane && !simd) {
+    for (uint i = 1; i < 4; ++i)
+      candidate = best(candidate, partial[i]);
+    device uint *out = candidates + 5 * tile;
+    out[0] = uint(candidate.score.low);
+    out[1] = uint(candidate.score.low >> 32);
+    out[2] = uint(candidate.score.high);
+    out[3] = uint(ulong(candidate.score.high) >> 32);
+    out[4] = candidate.token;
+  }
+}

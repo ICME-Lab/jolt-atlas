@@ -19,7 +19,7 @@ fn lookup_groups(live: usize, prefix: usize, m: u64) -> [usize; 4] {
         silu_groups(prefix),
         (prefix * (m as u32).count_ones() as usize).div_ceil(47),
         (4 * tiles).div_ceil(47),
-        (tiles * (m >> 32).count_ones() as usize).div_ceil(47),
+        (tiles * (52 + (m >> 32).count_ones() as usize)).div_ceil(47),
     ]
 }
 fn silu_root_slots(rows: usize) -> usize {
@@ -45,6 +45,7 @@ fn stored_words(live: usize, slots: &[usize; 28]) -> usize {
 }
 const ROW_WORDS: usize = NORM_ROWS + 27 * ATTENTION_WORDS;
 const FOLD_ATTEMPTS: u32 = 1 << 12;
+const INV_1448: u128 = 240406672210027657543530541020928972259;
 pub const MODULUS: u128 = u128::MAX - 0xffff_a7f6;
 
 #[cfg(target_os = "macos")]
@@ -346,6 +347,7 @@ mod metal {
                     "attention_gaps",
                     "attention_columns",
                     "attention_points",
+                    "final_qk_digits",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -3077,7 +3079,7 @@ mod metal {
             let m = key.metal;
             let group = key.committed(m.buffer(47 * 4096, true)?)?;
             let saved = self.attention.as_ref().ok_or("missing attention archive")?;
-            let gaps = m.buffer(live * (live + 1) * 32, true)?;
+            let gaps = m.buffer(64 * live * (live + 2), true)?;
             let point = m.buffer(256, true)?;
             const N: usize = 47 * 4096;
             let hash = m.upload(&super::hash(b"akita/silu/onehot/v1"))?;
@@ -3107,7 +3109,7 @@ mod metal {
                         let range = kind % 2 == 1;
                         let width = match kind {
                             1 => (mask as u32).count_ones(),
-                            3 => (mask >> 32).count_ones(),
+                            3 => 52 + (mask >> 32).count_ones(),
                             _ => 4,
                         };
                         for j in 0..count {
@@ -3510,7 +3512,7 @@ mod metal {
                 .map(|_| m.buffer(27 * live * 3088 * 4, true))
                 .transpose()?;
             let gap_scratch = commit
-                .map(|_| m.buffer(live * (live + 1) * 32, true))
+                .map(|_| m.buffer(64 * live * (live + 2), true))
                 .transpose()?;
             let table_rows = live;
             let row_words = super::row_words(live);
@@ -3622,14 +3624,14 @@ mod metal {
             let rounding = commit
                 .map(|_| -> Result<_, String> {
                     Ok((
-                        m.buffer(k * (486400 + 320 * time_bound), true)?,
+                        m.buffer(k * (486400 + 1152 * time_bound), true)?,
                         m.buffer(k * 1024 * 21 * 16, true)?,
                         m.buffer(32, true)?,
                     ))
                 })
                 .transpose()?;
             let selector = commit
-                .map(|_| m.buffer(k * (4128 + 16 * (28 + 2 * time_bound)) * 16, true))
+                .map(|_| m.buffer(k * (4128 + 16 * (45 + 2 * time_bound)) * 16, true))
                 .transpose()?;
             let gate_basis = commit
                 .map(|_| m.buffer(k * (3 * 3079 + 4) * 16, true))
@@ -3925,6 +3927,20 @@ mod metal {
                         n * 16,
                     );
                     if let Some((digits, _, _)) = rounding.as_ref().filter(|_| l == 27) {
+                        let (slots, rem) = score_ranges.as_ref().unwrap();
+                        m.dispatch(
+                            e,
+                            200,
+                            &[
+                                (scores, 0),
+                                (&pos, 0),
+                                (slots, 0),
+                                (rem, 0),
+                                (digits, k * (486400 + 320 * time_bound)),
+                            ],
+                            [n as u32, time_bound as u32],
+                            k * 16,
+                        );
                         m.dispatch(
                             e,
                             112,
@@ -4694,7 +4710,7 @@ mod metal {
                             &rounding.as_ref().unwrap().0,
                             k * 486400 + i * 64 * time_bound,
                         );
-                        let key_meta = (meta, (k * 4128 + i * 16 * (28 + 2 * time_bound)) * 16);
+                        let key_meta = (meta, (k * 4128 + i * 16 * (45 + 2 * time_bound)) * 16);
                         let bins = exp_bins.as_ref().unwrap();
                         let links = (bins, 16 * 8192 * 4);
                         m.dispatch(e, 86, &[(bins, 0)], 0u32, 16 * 8192 / 128);
@@ -4744,6 +4760,7 @@ mod metal {
                                     &score_ranges.as_ref().unwrap().1,
                                     slots[pos as usize] as usize * 16 * time_bound * 4,
                                 ),
+                                key_meta,
                             ],
                             [pos, time, pv_stride as u32, time_bound as u32],
                             16,
@@ -5961,7 +5978,14 @@ mod metal {
                         e,
                         73,
                         &[(dc, 0), key_meta, (dc, 0)],
-                        [(k * 16) as u32, ((28 + 2 * time_bound) * 2) as u32, 12],
+                        [(k * 16) as u32, ((45 + 2 * time_bound) * 2) as u32, 12],
+                        1,
+                    );
+                    m.dispatch(
+                        e,
+                        73,
+                        &[(dc, 0), (key_meta.0, key_meta.1 + 42 * 16), (dc, 0)],
+                        [(k * 16) as u32, ((45 + 2 * time_bound) * 2) as u32, 6],
                         1,
                     );
                     m.dispatch(
@@ -5969,7 +5993,7 @@ mod metal {
                         117,
                         &[(dc, 0), key_meta],
                         [k as u32, time_bound as u32],
-                        (96 * k).div_ceil(128),
+                        k,
                     );
                     m.dispatch(
                         e,
@@ -7207,6 +7231,7 @@ pub struct BlockClaim {
     pub previous_head_norm: [(Vec<u128>, u128); 2],
     pub previous_rope_remainders: [u128; 2],
     pub previous_qk_remainders: [u128; 2],
+    pub previous_causal_mass: u128,
     pub previous_rotated_query: (Vec<u128>, u128),
     pub previous_rotated_key: (Vec<u128>, u128),
     pub previous_exp_digit_point: Vec<u128>,
@@ -7514,7 +7539,7 @@ fn model_shape(positions: &[u32]) -> std::io::Result<(usize, usize)> {
     let live = max as usize + 1;
     let groups = positions
         .len()
-        .checked_mul(151937 * 11 + 486400 + 320 * live.next_power_of_two())
+        .checked_mul(151937 * 11 + 486400 + 1152 * live.next_power_of_two())
         .ok_or_else(wire_error)?
         .div_ceil(47 * 4096);
     Ok((live, groups))
@@ -7550,7 +7575,7 @@ impl<'a> HeadProof<'a> {
         {
             return Err(wire_error());
         }
-        out.write_all(b"AKQRED08")?;
+        out.write_all(b"AKQRED09")?;
         for (root, proof) in roots.iter().zip(openings) {
             out.write_all(root)?;
             out.write_all(
@@ -7730,7 +7755,7 @@ impl VerifierKey {
         file: &[u8],
     ) -> Result<HeadClaims, String> {
         let mut input = file
-            .strip_prefix(b"AKQRED08")
+            .strip_prefix(b"AKQRED09")
             .ok_or("wrong Qwen proof format")?;
         if positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
@@ -7914,8 +7939,8 @@ impl VerifierKey {
                     });
                     bits[12..].reverse();
                     let tiles = equality(&bits[12..]);
-                    let width = if range { planes.len() } else { 4 };
-                    let mut accum = [0; 4];
+                    let width = if range { planes.len() + 52 } else { 4 };
+                    let mut accum = [0; 16];
                     for group in 0..prefix[kind] {
                         let record = records.next().unwrap();
                         let root = head.silu_root(
@@ -7939,7 +7964,10 @@ impl VerifierKey {
                             }
                             let term = mul(v, tiles[col / width]);
                             let digit = col % width;
-                            let (index, scale) = if range {
+                            let (index, scale) = if range && digit >= planes.len() {
+                                let (side, col, scale) = qk_digit_column(digit - planes.len());
+                                (2 + 7 * side + col, scale)
+                            } else if range {
                                 (planes[digit] / 8, 1 << (4 * (planes[digit] % 8)))
                             } else {
                                 (digit, 1)
@@ -7951,7 +7979,27 @@ impl VerifierKey {
                         if accum[..2] != block.previous_exp_interval[2..] {
                             return Err("causal score gap outside its exponential interval".into());
                         }
-                    } else if accum != block.previous_exp_digits {
+                        let score = block.previous_exp_interval[1];
+                        let [r1, r2] = block.previous_qk_remainders;
+                        let first = mul(add(mul(16384, score), r2), INV_1448);
+                        let active = block.previous_causal_mass;
+                        for (base, quotient, rem, bound) in
+                            [(2, first, r1, 0xffff_ffff), (9, score, r2, 0x0fff_ffff)]
+                        {
+                            let (p, n, z) = (accum[base + 4], accum[base + 5], accum[base + 6]);
+                            if add(add(p, n), z) != active
+                                || accum[base..base + 4]
+                                    != [
+                                        add(sub(quotient, p), mul(bound, n)),
+                                        sub(sub(mul(bound, p), n), quotient),
+                                        add(add(mul(8191, active), rem), p),
+                                        add(sub(mul(8191, active), rem), n),
+                                    ]
+                            {
+                                return Err("causal QK quotient or rounding interval failed".into());
+                            }
+                        }
+                    } else if accum[..4] != block.previous_exp_digits {
                         return Err("exponential digits differ from Akita columns".into());
                     }
                 }
@@ -8173,8 +8221,18 @@ pub fn reduce_greedy_head(
             }
         }
     }
-    let joint = hash(&keys);
-    let mixes = draw_fields(joint, 214 * k);
+    let mut scores_transcript = hash(&keys).to_vec();
+    for pv in proof.down.iter().flat_map(|d| &d.weighted_values) {
+        for x in [
+            pv.score_interval[2],
+            pv.qk.remainders[0],
+            pv.qk.remainders[1],
+        ] {
+            scores_transcript.extend(x.to_le_bytes());
+        }
+    }
+    let joint = hash(&scores_transcript);
+    let mixes = draw_fields(joint, 374 * k);
     let mut weights = Vec::with_capacity(k * 1024);
     let mut combined = proof.raw_claim;
     let norm = positions
@@ -8275,7 +8333,7 @@ pub fn reduce_greedy_head(
                     add(sub(t, mul(a, 0xfffffff)), shift),
                     t,
                 ]);
-                coef[7..14].copy_from_slice(&rounding_coefficients(p, extra));
+                coef[7..14].copy_from_slice(&rounding_coefficients(p, extra, 0x0fff_ffff));
                 weights.push(coef);
             }
             Ok(RmsClaim {
@@ -8425,7 +8483,11 @@ pub fn reduce_greedy_head(
                         ),
                     ),
                 );
-                weights[i * 1024 + j][14..].copy_from_slice(&rounding_coefficients(p, att));
+                weights[i * 1024 + j][14..].copy_from_slice(&rounding_coefficients(
+                    p,
+                    att,
+                    0x0fff_ffff,
+                ));
             }
             if end != mul(middle.residual, add(middle.residual, coeff)) {
                 return Err("post-attention RMSNorm and residual failed".into());
@@ -8629,7 +8691,6 @@ pub fn reduce_greedy_head(
                     mul(16384 * 16384, combined(score, max_score)),
                     add(mul(1448, combined(a, c)), mul(16384, combined(b, d))),
                 );
-                const INV_1448: u128 = 240406672210027657543530541020928972259;
                 let (channel_point, mut rotation_digest, end) =
                     product_rounds(seed, mul(raw, INV_1448), &qk.rounds)?;
                 if qk.query >= MODULUS || qk.key >= MODULUS || end != mul(qk.query, qk.key) {
@@ -9642,6 +9703,7 @@ pub fn reduce_greedy_head(
                     previous_head_norm,
                     previous_rope_remainders: cp.rotations.each_ref().map(|r| r.remainder),
                     previous_qk_remainders: cp.qk_remainders,
+                    previous_causal_mass: mask,
                     previous_rotated_query: (qpoint, cp.rotated[0]),
                     previous_rotated_key: (kpoint, cp.rotated_key),
                     previous_exp_point: table_point,
@@ -9785,31 +9847,9 @@ pub fn reduce_greedy_head(
                     proof.down[i].up_remainder,
                 )
             };
-            let [q, span, rem, gap, flag]: [u128; 5] = mix.try_into().unwrap();
             let mass = sub(1, mul(point[0], point[1]));
-            combined = add(
-                combined,
-                add(
-                    mul(q, y),
-                    add(
-                        mul(rem, r),
-                        mul(mass, add(flag, add(mul(8191, rem), mul(16382, gap)))),
-                    ),
-                ),
-            );
-            let tag = sub(sub(flag, gap), mul(span, 0xffffffe));
-            gate_weights.push((
-                equality(point),
-                [
-                    add(q, span),
-                    span,
-                    add(rem, gap),
-                    gap,
-                    sub(add(tag, q), rem),
-                    sub(tag, mul(q, 0xfffffff)),
-                    flag,
-                ],
-            ));
+            combined = add(combined, rounding_target(y, r, mass, mix));
+            gate_weights.push((equality(point), rounding_coefficients(1, mix, 0x0fff_ffff)));
         }
     }
     for (i, d) in proof.down.iter().enumerate() {
@@ -9846,8 +9886,24 @@ pub fn reduce_greedy_head(
             ]);
         }
     }
+    let mut qk_weights = Vec::with_capacity(16 * k);
     for (i, d) in down.iter().enumerate() {
         for (h, pv) in d.weighted_values.iter().enumerate() {
+            let active = equality(&pv.time)[..=d.position as usize]
+                .iter()
+                .copied()
+                .fold(0, add);
+            let [r1, r2, _, _] = pv.score_remainders;
+            let first = mul(add(mul(16384, pv.score), r2), INV_1448);
+            let mut slopes = [[0; 7]; 2];
+            for (side, y, r, bound) in [(0, first, r1, 0xffff_ffff), (1, pv.score, r2, 0x0fff_ffff)]
+            {
+                let at = 214 * k + (i * 16 + h) * 10 + 5 * side;
+                let mix = &mixes[at..at + 5];
+                combined = add(combined, rounding_target(y, r, active, mix));
+                slopes[side] = rounding_coefficients(1, mix, bound);
+            }
+            qk_weights.push(slopes);
             let at = 118 * k + (i * 16 + h) * 6;
             for (n, x) in pv
                 .key_evaluations
@@ -9896,6 +9952,7 @@ pub fn reduce_greedy_head(
                 &division_weights,
                 &division_basis,
                 &key_basis,
+                &qk_weights,
             )
         })
         .collect::<Result<_, _>>()?;
@@ -9908,16 +9965,39 @@ pub fn reduce_greedy_head(
     })
 }
 
-fn rounding_coefficients(basis: u128, mix: &[u128]) -> [u128; 7] {
+fn qk_digit_column(d: usize) -> (usize, usize, u128) {
+    let (side, n, l) = if d < 27 { (0, d, 8) } else { (1, d - 27, 7) };
+    let (col, shift) = if n < 2 * l {
+        (n / l, n % l)
+    } else if n < 2 * l + 8 {
+        (2 + (n - 2 * l) / 4, (n - 2 * l) % 4)
+    } else {
+        (4 + n - 2 * l - 8, 0)
+    };
+    (side, col, 1u128 << (4 * shift))
+}
+fn rounding_target(y: u128, r: u128, active: u128, mix: &[u128]) -> u128 {
+    add(
+        mul(mix[0], y),
+        add(
+            mul(mix[2], r),
+            mul(
+                active,
+                add(mix[4], add(mul(8191, mix[2]), mul(16382, mix[3]))),
+            ),
+        ),
+    )
+}
+fn rounding_coefficients(basis: u128, mix: &[u128], bound: u128) -> [u128; 7] {
     let [q, span, rem, gap, flag] = std::array::from_fn(|j| mul(basis, mix[j]));
-    let tag = sub(sub(flag, gap), mul(span, 0xffffffe));
+    let tag = sub(sub(flag, gap), mul(span, bound - 1));
     [
         add(q, span),
         span,
         add(rem, gap),
         gap,
         sub(add(tag, q), rem),
-        sub(tag, mul(q, 0xfffffff)),
+        sub(tag, mul(q, bound)),
         flag,
     ]
 }
@@ -9958,6 +10038,7 @@ impl MarginProof {
         division_weights: &[[u128; 7]],
         division_basis: &[Vec<u128>],
         key_basis: &[Vec<u128>],
+        qk_weights: &[[[u128; 7]; 2]],
     ) -> Result<[u128; 16], String> {
         if self
             .values
@@ -9986,7 +10067,8 @@ impl MarginProof {
         let width =
             (rows.iter().map(|r| r.position as usize).max().unwrap() + 1).next_power_of_two();
         let gap_start = key_start + ids.len() * 64 * width;
-        let live = gap_start + ids.len() * 256 * width;
+        let qk_start = gap_start + ids.len() * 256 * width;
+        let live = qk_start + ids.len() * 832 * width;
         let time_basis: Vec<_> = rows
             .iter()
             .flat_map(|r| r.weighted_values.iter().map(|pv| equality(&pv.time)))
@@ -10045,6 +10127,26 @@ impl MarginProof {
                 .enumerate()
             {
                 let digit = offset + p * 4096 + j;
+                if let Some(tail) = digit.checked_sub(qk_start) {
+                    let cell = tail / 52;
+                    let h = cell / width;
+                    let t = cell % width;
+                    if t <= rows[h / 16].position as usize {
+                        let d = tail % 52;
+                        let (side, col, scale) = qk_digit_column(d);
+                        u = add(
+                            u,
+                            mul(
+                                weight,
+                                mul(
+                                    addr,
+                                    mul(time_basis[h][t], mul(qk_weights[h][side][col], scale)),
+                                ),
+                            ),
+                        );
+                    }
+                    continue;
+                }
                 if let Some(tail) = digit.checked_sub(gap_start) {
                     let cell = tail / 16;
                     let i = cell / width;

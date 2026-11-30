@@ -592,7 +592,8 @@ with open(sys.argv[1],'rb') as f:
     let slots = masks
         .iter()
         .map(|m| {
-            2 + (8 * (*m as u32).count_ones() as usize).div_ceil(47) + usize::from(m >> 32 != 0)
+            2 + (8 * (*m as u32).count_ones() as usize).div_ceil(47)
+                + (52 + (m >> 32).count_ones() as usize).div_ceil(47)
         })
         .sum::<usize>();
     assert_eq!(
@@ -787,10 +788,10 @@ with open(sys.argv[1],'rb') as f:
     let digest = h.wait_with_output().unwrap();
     assert!(digest.status.success());
     // NumPy Q14 reference: project every token in the vocabulary, compute the
-    // integer margins, MLP and attention rounding witnesses plus SiLU intervals and variable-divisor attention rounding, then evaluate all 564 one-hot polynomials.
+    // integer margins, MLP and attention rounding witnesses including both QK divisions, SiLU intervals and variable-divisor attention rounding, then evaluate all 564 one-hot polynomials.
     assert!(String::from_utf8(digest.stdout)
         .unwrap()
-        .contains("18297cc0a8562d45c0aa53f59432cd1a4066a0a50ef2720cfa44033c12cf6ba4"));
+        .contains("71f794fea48c4164bfb607ec5bb07a426adaba49e9e7acb1296b1c181d2a6bfa"));
     if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
         let text = std::fs::read_to_string(path).unwrap();
         let tokens = text

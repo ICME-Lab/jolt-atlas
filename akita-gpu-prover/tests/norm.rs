@@ -467,3 +467,70 @@ fn attention_lookup_queries_stop_inside_the_shared_tile() {
         }
     }
 }
+
+#[test]
+fn qk_digits_preserve_signed_ties_and_wide_first_quotients() {
+    let gpu = Metal::new().unwrap();
+    let dot = [
+        0i64,
+        8192,
+        -8192,
+        16384 * 1024 - 8192,
+        -16384 * 1024 + 8192,
+        16384 * 2_500_000_000,
+        -16384 * 2_500_000_000,
+    ];
+    let n = dot.len();
+    let nearest = |v: i64| v.signum() * ((v.abs() + 8192) / 16384);
+    let mut scores = vec![0i32; n * n * 16];
+    let mut rem = vec![[0i16; 2]; n * 16];
+    let mut expected = vec![];
+    for h in 0..16 {
+        for (k, &raw) in dot.iter().enumerate() {
+            let a = nearest(raw);
+            let b = nearest(a * 1448);
+            let r1 = raw - 16384 * a;
+            let r2 = 1448 * a - 16384 * b;
+            scores[((n - 1) * 16 + h) * n + k] = b as i32;
+            rem[h * n + k] = [r1 as i16, r2 as i16];
+            for (q, r, l) in [(a, r1, 8), (b, r2, 7)] {
+                let (p, n) = (i64::from(q > 0), i64::from(q < 0));
+                let bound = (1i64 << (4 * l)) - 1;
+                for (x, len) in [
+                    (q - p + bound * n, l),
+                    (bound * p - n - q, l),
+                    (8191 + r + p, 4),
+                    (8191 - r + n, 4),
+                ] {
+                    assert!((0..1i64 << (4 * len)).contains(&x));
+                    for j in 0..len {
+                        expected.push(((x >> (4 * j)) & 15) as u8);
+                    }
+                }
+                expected.extend([p as u8, n as u8, (1 - p - n) as u8]);
+            }
+        }
+    }
+    let (scores, pos, slots, rem) = (
+        gpu.upload(&scores).unwrap(),
+        gpu.upload(&[(n - 1) as u32]).unwrap(),
+        gpu.upload(&vec![0u32; n]).unwrap(),
+        gpu.upload(&rem).unwrap(),
+    );
+    let out = gpu.buffer(expected.len(), false).unwrap();
+    gpu.submit(|e| unsafe {
+        gpu.dispatch(
+            e,
+            200,
+            &[(&scores, 0), (&pos, 0), (&slots, 0), (&rem, 0), (&out, 0)],
+            [n as u32; 2],
+            16,
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        unsafe { std::slice::from_raw_parts(Metal::contents::<u8>(&out), expected.len()) },
+        expected
+    );
+}

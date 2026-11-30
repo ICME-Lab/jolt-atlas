@@ -83,9 +83,18 @@ Sumcheck batches the selected dot with the sum over causal scores, and its
 key reduction includes the sparse contribution from the selected indices.
 This proves the score is attained conditional on the Q and K input claims.
 The exponential lookup proves the gap from each causal score to this maximum
-lies inside the selected table interval. This dominance check relies on the
-QK reduction, whose two signed rounding remainders still need range proofs. The verifier checks each exponential sum's
-bounds and uses the same sums for the division and weighted-value reductions.
+lies inside the selected table interval. The verifier checks each exponential
+sum's bounds and uses the same sums for the division and weighted-value
+reductions.
+
+For each causal query/key pair in all 28 blocks, the QK reduction checks both
+Q14 divisions. If the rounded score is b and the second remainder is r2, the
+first quotient must equal (16384 b + r2) / 1448. Its signed interval witnesses
+force this field value to be an integer. Both remainders are bounded according
+to the sign of their own quotient, including ties away from zero.
+Metal supplies the digit witnesses through the existing Softmax range groups
+for inner layers and the greedy groups for the final layer. The first
+quotient can exceed the signed 32-bit range even when b fits in 28 bits.
 
 The gate reduction uses the public SiLU table. In each inner block Metal
 reduces the four address digits to evaluations at the same row and digit
@@ -118,6 +127,7 @@ layer's gaps on Metal. Multiple output positions share these commitments.
 Each output uses its own causal prefix, even when its last tile also contains
 rows belonging to a later output.
 
-The remaining fixed-point rounding claims prevent this reduction from serving
+RMSNorm, rotary embeddings, affine projections, MLP products and inner
+attention value divisions still have outstanding rounding claims. These prevent the reduction from serving
 as a complete proof of Qwen inference. See [BENCHMARKS.md](BENCHMARKS.md)
 for the scope of each timing.

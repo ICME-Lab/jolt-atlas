@@ -1509,3 +1509,31 @@ reverse reductions took 5.113 s, greedy openings 7.484 s and the 360 lookup
 openings 111.652 s. The file occupied 30,088,368 bytes and verification took
 221.089 s. Other host workloads ran concurrently, so these times do not
 establish how throughput scales with the number of requested outputs.
+
+### Two-stage QK rounding in every block
+
+Qwen3-0.6B, 16 tokens, one selected output. Both QK divisions now have
+authenticated quotient and remainder bounds over the causal keys. The inner
+27 layers pack the digits with the score-gap bounds. The final layer packs
+them with the greedy output witnesses. No intermediate Q or K commitment is
+needed.
+
+| Measured portion | Wall time |
+|---|---:|
+| Trace, model Sumchecks and commitments | 4.052 s |
+| 12 greedy openings | 3.969 s |
+| 208 lookup openings | 69.466 s |
+| Generation before serialization | 77.486 s |
+| Independent file verification | 88.145 s |
+
+The file occupied 17,329,397 bytes. The preceding measurement with the same
+input took 65.580 s to generate a 15,281,654-byte file and omitted the
+general QK rounding bounds. This change added one Akita group per inner
+layer at this length. These timings still measure a partial inference proof.
+
+A four-token run selected positions 2 and 3 in the same tile. The partial
+reduction returned output IDs 429 and 1459. Trace, reverse and commitments took
+3.901 s, the 23 greedy openings took 7.590 s, and the 276 lookup openings
+took 82.863 s (94.354 s before serialization). Independent verification took
+155.202 s for the 23,459,279-byte file. Selecting two positions changes the
+number of openings, so these times do not measure scaling with input length.

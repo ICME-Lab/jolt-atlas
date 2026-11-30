@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 73],
+    kernels: [Object; 76],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(73);
+            let mut kernels = Vec::with_capacity(76);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -310,6 +310,9 @@ impl Metal {
                 "projection_begin",
                 "pack_qkv_remainders",
                 "remainder_operands",
+                "head_contract",
+                "head_claims",
+                "norm_claims",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -5846,6 +5849,8 @@ pub struct Qwen3<'a> {
 pub struct QwenTrace {
     pub selected: Vec<u32>,
     residuals: Vec<Buffer>,
+    positions: Vec<u32>,
+    head: Buffer,
 }
 
 impl QwenTrace {
@@ -6072,6 +6077,8 @@ impl<'a> Qwen3<'a> {
         Ok(QwenTrace {
             selected: selected.read(),
             residuals,
+            positions: positions.to_vec(),
+            head: hidden,
         })
     }
 }
@@ -6285,15 +6292,8 @@ impl RemainderQuery {
         let mut reader = AkitaReader::new(proof);
         reader.bytes(&self.preamble);
         let beta: [VerifyField; 3] = reader.challenges(3)?.try_into().unwrap();
-        let mut claim = (0..3).fold(VerifyField(0), |sum, i| sum + beta[i] * self.encoded[i]);
-        let mut point = Vec::with_capacity(16);
-        for _ in 0..16 {
-            let constant = reader.value()?;
-            let quadratic = reader.value()?;
-            let r = reader.challenges(1)?[0];
-            claim = constant + r * (claim - constant - constant - quadratic + r * quadratic);
-            point.push(r);
-        }
+        let initial = (0..3).fold(VerifyField(0), |sum, i| sum + beta[i] * self.encoded[i]);
+        let (claim, point) = read_model_sumcheck(&mut reader, initial, 16)?;
         Ok((beta, point, claim))
     }
 
@@ -6382,14 +6382,13 @@ impl QkvRemainders<'_> {
             (3 * REMAINDER_ROWS).div_ceil(LANES),
             LANES,
         );
-        for round in 0..16 {
-            let count = domain >> (round + 1);
-            let groups = count.div_ceil(LANES);
-            let dims = [round as u32, count as u32, groups as u32, 3];
-            batch.dispatch(67, &[&digits, &weights, &partials], dims, groups, LANES);
-            batch.dispatch(68, &[&partials, &duplex, &proof, &status], dims, 1, LANES);
-            batch.dispatch(69, &[&digits, &weights, &duplex], dims, groups, LANES);
-        }
+        record_model_sumcheck(
+            &batch,
+            [&digits, &weights],
+            [&partials, &duplex, &proof, &status],
+            domain,
+            3,
+        );
         batch.finish()?;
         if status.read()[0] != 0 {
             return Err(error("QKV remainder challenge rejection"));
@@ -6664,15 +6663,14 @@ impl Qwen3<'_> {
             1,
             1,
         );
-        batch.dispatch(66, &[&matrices, &mixing, &scratch], [1024], 8, LANES);
-        for round in 0..10 {
-            let count: usize = 512 >> round;
-            let groups = count.div_ceil(LANES);
-            let dims = [round, count as u32, groups as u32, 1];
-            batch.dispatch(67, &[&input, &scratch, &partials], dims, groups, LANES);
-            batch.dispatch(68, &[&partials, &duplex, &records, &status], dims, 1, LANES);
-            batch.dispatch(69, &[&input, &scratch, &duplex], dims, groups, LANES);
-        }
+        batch.dispatch(66, &[&matrices, &mixing, &scratch], [1024, 3], 8, LANES);
+        record_model_sumcheck(
+            &batch,
+            [&input, &scratch],
+            [&partials, &duplex, &records, &status],
+            QWEN_WIDTH,
+            1,
+        );
         batch.finish()?;
         if status.read()[0] != 0 {
             return Err(error("QKV sumcheck challenge rejection"));
@@ -6696,6 +6694,423 @@ impl Qwen3<'_> {
     }
 }
 
+/// One requested output row. The vocabulary point must be bound by the
+/// enclosing proof after any commitments used to prove greedy selection.
+pub struct HeadStatement<'a> {
+    pub session: &'a [u8],
+    pub position: u32,
+    pub winner: u32,
+    pub vocabulary: &'a [u128],
+    /// Field encoding of the exact unrounded dot product at the winner.
+    pub dot: u128,
+    /// Multilinear evaluation of the unrounded logits, padded with zeros.
+    pub evaluation: u128,
+}
+
+pub struct HeadReduction {
+    pub position: u32,
+    pub winner: u32,
+    pub dot: u128,
+    pub evaluation: u128,
+    pub proof: Vec<u8>,
+    pub input: ActivationClaim,
+}
+
+pub struct HeadClaim {
+    pub input: ActivationClaim,
+    /// Evaluation of the signed differences from the upper rounding limit.
+    /// A greedy proof must establish that each difference is nonnegative.
+    pub slack: u128,
+    pub score: i64,
+}
+
+const LOG_VOCAB: usize = QWEN_VOCAB.next_power_of_two().ilog2() as usize;
+
+fn head_preamble(s: &HeadStatement<'_>) -> Result<Vec<u8>> {
+    if s.session.len() > 1 << 20
+        || s.position >= 2048
+        || s.winner as usize >= QWEN_VOCAB
+        || s.vocabulary.len() != LOG_VOCAB
+        || s.vocabulary
+            .iter()
+            .chain([&s.dot, &s.evaluation])
+            .any(|&x| x >= MODULUS)
+    {
+        return Err(error("invalid Qwen3 output statement"));
+    }
+    let mut bytes = b"qwen3/head/projection/v1".to_vec();
+    bytes.resize(32, 0);
+    framed(s.session, &mut bytes);
+    bytes.extend(s.position.to_le_bytes());
+    bytes.extend(s.winner.to_le_bytes());
+    for &x in s.vocabulary {
+        bytes.extend(x.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+fn rounded_dot(dot: u128) -> Result<i64> {
+    let negative = dot > MODULUS / 2;
+    let magnitude = if negative { MODULUS - dot } else { dot };
+    // 1024 products of a signed Q14 activation below 2^28 and an i16 weight.
+    if magnitude >= 1 << 53 {
+        return Err(error("Qwen3 output dot product outside integer bounds"));
+    }
+    let rounded = ((magnitude + 8192) / 16384) as i64;
+    Ok(if negative { -rounded } else { rounded })
+}
+
+fn upper_logit(score: i64) -> i64 {
+    16384 * score + 8192 - i64::from(score >= 0)
+}
+
+fn signed_field(x: i64) -> VerifyField {
+    let magnitude = VerifyField(x.unsigned_abs().into());
+    if x < 0 {
+        VerifyField(0) - magnitude
+    } else {
+        magnitude
+    }
+}
+
+impl Qwen3<'_> {
+    /// Batch the chosen dot product and an evaluation over the full vocabulary.
+    /// The remaining claim is an evaluation of the final normalized hidden row.
+    pub fn reduce_head(
+        &self,
+        trace: &QwenTrace,
+        output: usize,
+        session: &[u8],
+        vocabulary: &[u128],
+    ) -> Result<HeadReduction> {
+        let _pool = Pool::enter();
+        let position = *trace
+            .positions
+            .get(output)
+            .ok_or_else(|| error("invalid Qwen3 output position"))?;
+        let winner = *trace
+            .selected
+            .get(output)
+            .ok_or_else(|| error("invalid Qwen3 selected token"))?;
+        let preamble = head_preamble(&HeadStatement {
+            session,
+            position,
+            winner,
+            vocabulary,
+            dot: 0,
+            evaluation: 0,
+        })?;
+        let device = &self.metal.device;
+        let alloc = |words| Buffer::new(device, words);
+        let mut public = alloc(preamble.len() / 4)?;
+        public.upload(
+            &preamble
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&word| u32::from_le_bytes(word))
+                .collect::<Vec<_>>(),
+        );
+        let eql = verify_eq(
+            &vocabulary
+                .iter()
+                .copied()
+                .map(VerifyField)
+                .collect::<Vec<_>>(),
+        );
+        let mut vocab_eq = alloc(4 * QWEN_VOCAB)?;
+        vocab_eq.upload(
+            &eql[..QWEN_VOCAB]
+                .iter()
+                .flat_map(|a| scalar_words(a.0))
+                .collect::<Vec<_>>(),
+        );
+        let tiles = QWEN_VOCAB.div_ceil(256);
+        let contractions = alloc(4 * QWEN_WIDTH * tiles)?;
+        let inputs = alloc(4 * QWEN_WIDTH)?;
+        let matrices = alloc(8 * QWEN_WIDTH)?;
+        let claims = alloc(8)?;
+        let duplex = alloc(58)?;
+        let mixing = alloc(12)?;
+        let scratch = alloc(4 * QWEN_WIDTH)?;
+        let partials = alloc(8 * (QWEN_WIDTH / 2).div_ceil(LANES))?;
+        let records = alloc(8 * 10)?;
+        let mut status = alloc(1)?;
+        status.upload(&[0]);
+        let batch = Batch::new(self.metal)?;
+        batch.dispatch(
+            73,
+            &[&self.embed, &vocab_eq, &contractions],
+            [QWEN_VOCAB as u32],
+            8 * tiles,
+            LANES,
+        );
+        batch.dispatch(
+            74,
+            &[
+                &trace.head,
+                &self.embed,
+                &contractions,
+                &matrices,
+                &inputs,
+                &claims,
+            ],
+            [tiles as u32, position, winner],
+            1,
+            LANES,
+        );
+        batch.dispatch(
+            70,
+            &[&public, &claims, &mixing, &duplex, &status],
+            [(preamble.len() / 8) as u32, 2],
+            1,
+            1,
+        );
+        batch.dispatch(66, &[&matrices, &mixing, &scratch], [1024, 2], 8, LANES);
+        record_model_sumcheck(
+            &batch,
+            [&inputs, &scratch],
+            [&partials, &duplex, &records, &status],
+            QWEN_WIDTH,
+            1,
+        );
+        batch.finish()?;
+        if status.read()[0] != 0 {
+            return Err(error("Qwen3 output challenge rejection"));
+        }
+        let claims = claims.read();
+        let evaluation = scalar_from_words(&claims[..4]);
+        let dot = scalar_from_words(&claims[4..]);
+        let mut proof: Vec<_> = records
+            .read()
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        proof.extend(
+            inputs.read()[..4]
+                .iter()
+                .flat_map(|word| word.to_le_bytes()),
+        );
+        let mut reader = head_transcript(&preamble, evaluation, dot, &proof);
+        reader.challenges(3)?;
+        let (_, point) = read_model_sumcheck(&mut reader, VerifyField(0), 10)?;
+        let input = ActivationClaim {
+            channels: point.into_iter().map(|r| r.0).collect(),
+            value: reader.value()?.0,
+        };
+        Ok(HeadReduction {
+            position,
+            winner,
+            dot,
+            evaluation,
+            proof,
+            input,
+        })
+    }
+}
+
+fn head_transcript<'a>(
+    preamble: &[u8],
+    evaluation: u128,
+    dot: u128,
+    proof: &'a [u8],
+) -> AkitaReader<'a> {
+    let mut reader = AkitaReader::new(proof);
+    reader.bytes(preamble);
+    reader.bytes(&evaluation.to_le_bytes());
+    reader.bytes(&dot.to_le_bytes());
+    reader
+}
+
+fn read_model_sumcheck(
+    reader: &mut AkitaReader<'_>,
+    mut claim: VerifyField,
+    rounds: usize,
+) -> Result<(VerifyField, Vec<VerifyField>)> {
+    let mut point = Vec::with_capacity(rounds);
+    for _ in 0..rounds {
+        let c = reader.value()?;
+        let q = reader.value()?;
+        let r = reader.challenges(1)?[0];
+        claim = c + r * (claim - c - c - q + r * q);
+        point.push(r);
+    }
+    Ok((claim, point))
+}
+
+fn record_model_sumcheck(
+    batch: &Batch<'_>,
+    operands: [&Buffer; 2],
+    work: [&Buffer; 4],
+    domain: usize,
+    terms: u32,
+) {
+    let [x, y] = operands;
+    let [partials, duplex, proof, status] = work;
+    for round in 0..domain.ilog2() {
+        let count = domain >> (round + 1);
+        let groups = count.div_ceil(LANES);
+        let dims = [round, count as u32, groups as u32, terms];
+        batch.dispatch(67, &[x, y, partials], dims, groups, LANES);
+        batch.dispatch(68, &[partials, duplex, proof, status], dims, 1, LANES);
+        batch.dispatch(69, &[x, y, duplex], dims, groups, LANES);
+    }
+}
+
+/// Final RMSNorm at a concrete output position. The normalized evaluation is
+/// obtained from the output-head proof. The remainder requires a rounding proof.
+pub struct FinalNormStatement<'a> {
+    pub session: &'a [u8],
+    pub position: u32,
+    pub channels: &'a [u128],
+    pub normalized: u128,
+    pub remainder: u128,
+    pub squares: u128,
+}
+
+pub struct FinalNormReduction {
+    pub normalized: u128,
+    pub remainder: u128,
+    pub squares: u128,
+    pub proof: Vec<u8>,
+}
+
+fn final_norm_preamble(s: &FinalNormStatement<'_>) -> Result<Vec<u8>> {
+    if s.session.len() > 1 << 20
+        || s.position >= 2048
+        || s.channels.len() != 10
+        || s.squares >= 1 << 66
+        || s.channels
+            .iter()
+            .chain([&s.normalized, &s.remainder])
+            .any(|&x| x >= MODULUS)
+    {
+        return Err(error("invalid Qwen3 final normalization statement"));
+    }
+    let mut bytes = b"qwen3/final-norm/v1".to_vec();
+    bytes.resize(32, 0);
+    framed(s.session, &mut bytes);
+    bytes.extend(u64::from(s.position).to_le_bytes());
+    for &x in s.channels {
+        bytes.extend(x.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+fn final_norm_denominator(squares: u128) -> u128 {
+    (((squares + 512) / 1024) + 268).isqrt()
+}
+
+impl Qwen3<'_> {
+    pub fn reduce_final_norm(
+        &self,
+        trace: &QwenTrace,
+        position: u32,
+        session: &[u8],
+        channels: &[u128],
+    ) -> Result<FinalNormReduction> {
+        let _pool = Pool::enter();
+        let last = &trace.residuals[QWEN_LAYERS];
+        if position as usize >= last.words / QWEN_WIDTH {
+            return Err(error("invalid Qwen3 final normalization position"));
+        }
+        let preamble = final_norm_preamble(&FinalNormStatement {
+            session,
+            position,
+            channels,
+            normalized: 0,
+            remainder: 0,
+            squares: 0,
+        })?;
+        let device = &self.metal.device;
+        let alloc = |words| Buffer::new(device, words);
+        let mut public = alloc(preamble.len() / 4)?;
+        public.upload(
+            &preamble
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&word| u32::from_le_bytes(word))
+                .collect::<Vec<_>>(),
+        );
+        let mut anchor = alloc(4 * QWEN_WIDTH)?;
+        anchor.upload(
+            &verify_eq(
+                &channels
+                    .iter()
+                    .copied()
+                    .map(VerifyField)
+                    .collect::<Vec<_>>(),
+            )
+            .into_iter()
+            .flat_map(|x| scalar_words(x.0))
+            .collect::<Vec<_>>(),
+        );
+        let inputs = alloc(4 * QWEN_WIDTH)?;
+        let matrices = alloc(8 * QWEN_WIDTH)?;
+        let claims = alloc(12)?;
+        let duplex = alloc(58)?;
+        let mixing = alloc(12)?;
+        let scratch = alloc(4 * QWEN_WIDTH)?;
+        let partials = alloc(8 * (QWEN_WIDTH / 2).div_ceil(LANES))?;
+        let records = alloc(8 * 10)?;
+        let mut status = alloc(1)?;
+        status.upload(&[0]);
+        let batch = Batch::new(self.metal)?;
+        batch.dispatch(
+            75,
+            &[
+                last,
+                &trace.head,
+                &self.norm,
+                &anchor,
+                &inputs,
+                &matrices,
+                &claims,
+            ],
+            [position],
+            1,
+            LANES,
+        );
+        batch.dispatch(
+            70,
+            &[&public, &claims, &mixing, &duplex, &status],
+            [(preamble.len() / 8) as u32, 3],
+            1,
+            1,
+        );
+        batch.dispatch(66, &[&matrices, &mixing, &scratch], [1024, 2], 8, LANES);
+        record_model_sumcheck(
+            &batch,
+            [&inputs, &scratch],
+            [&partials, &duplex, &records, &status],
+            QWEN_WIDTH,
+            1,
+        );
+        batch.finish()?;
+        if status.read()[0] != 0 {
+            return Err(error("Qwen3 final normalization challenge rejection"));
+        }
+        let claims = claims.read();
+        let mut proof: Vec<_> = records
+            .read()
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        proof.extend(
+            inputs.read()[..4]
+                .iter()
+                .flat_map(|word| word.to_le_bytes()),
+        );
+        Ok(FinalNormReduction {
+            normalized: scalar_from_words(&claims[..4]),
+            remainder: scalar_from_words(&claims[4..8]),
+            squares: scalar_from_words(&claims[8..]),
+            proof,
+        })
+    }
+}
+
 /// CPU access to the public Qwen3 checkpoint for proof reductions.
 pub struct QwenVerifier {
     file: WeightFile,
@@ -6706,6 +7121,118 @@ impl QwenVerifier {
         let file = WeightFile::open(path)?;
         file.check_qwen_head()?;
         Ok(Self { file })
+    }
+
+    /// Verify the full-vocabulary linear reduction against the public weights.
+    /// The returned input and slack are consumed by the normalization and
+    /// greedy comparison proofs respectively.
+    pub fn verify_head(&self, s: &HeadStatement<'_>, proof: &[u8]) -> Result<HeadClaim> {
+        let preamble = head_preamble(s)?;
+        let score = rounded_dot(s.dot)?;
+        if proof.len() != 21 * 16 {
+            return Err(error("Qwen3 output proof length"));
+        }
+        let mut reader = head_transcript(&preamble, s.evaluation, s.dot, proof);
+        let beta = reader.challenges(3)?;
+        let initial = beta[0] * VerifyField(s.evaluation) + beta[1] * VerifyField(s.dot);
+        let (claim, point) = read_model_sumcheck(&mut reader, initial, 10)?;
+        let activation = reader.value()?;
+        let features = verify_eq(&point);
+        let vocabulary = verify_eq(
+            &s.vocabulary
+                .iter()
+                .copied()
+                .map(VerifyField)
+                .collect::<Vec<_>>(),
+        );
+        let winner = s.winner as usize;
+        let mut row = VerifyField(0);
+        let mut dot = VerifyField(0);
+        self.file.quantized(
+            "model.embed_tokens.weight",
+            &[QWEN_VOCAB, QWEN_WIDTH],
+            |index, w| {
+                let feature = index % QWEN_WIDTH;
+                row += features[feature] * signed_field(i64::from(qwen_weight(w)?));
+                if feature == QWEN_WIDTH - 1 {
+                    let token = index / QWEN_WIDTH;
+                    let coefficient = beta[0] * vocabulary[token]
+                        + if token == winner {
+                            beta[1]
+                        } else {
+                            VerifyField(0)
+                        };
+                    dot += coefficient * row;
+                    row = VerifyField(0);
+                }
+                Ok(())
+            },
+        )?;
+        if claim != activation * dot {
+            return Err(error("Qwen3 output terminal identity"));
+        }
+        let (earlier, rest) = vocabulary[..QWEN_VOCAB].split_at(winner);
+        let mass = |weights: &[VerifyField]| {
+            weights
+                .iter()
+                .copied()
+                .fold(VerifyField(0), |sum, value| sum + value)
+        };
+        let slack = signed_field(upper_logit(score - 1)) * mass(earlier)
+            + signed_field(upper_logit(score)) * mass(rest)
+            - VerifyField(s.evaluation);
+        Ok(HeadClaim {
+            input: ActivationClaim {
+                channels: point.into_iter().map(|r| r.0).collect(),
+                value: activation.0,
+            },
+            slack: slack.0,
+            score,
+        })
+    }
+
+    pub fn verify_final_norm(
+        &self,
+        s: &FinalNormStatement<'_>,
+        proof: &[u8],
+    ) -> Result<ActivationClaim> {
+        let preamble = final_norm_preamble(s)?;
+        if proof.len() != 21 * 16 {
+            return Err(error("Qwen3 final normalization proof length"));
+        }
+        let mut reader = AkitaReader::new(proof);
+        reader.bytes(&preamble);
+        for claim in [s.normalized, s.remainder, s.squares] {
+            reader.bytes(&claim.to_le_bytes());
+        }
+        let beta = reader.challenges(3)?;
+        let denominator = VerifyField(final_norm_denominator(s.squares));
+        let initial = beta[0]
+            * (denominator * VerifyField(s.normalized) + VerifyField(s.remainder))
+            + beta[1] * VerifyField(s.squares);
+        let (claim, point) = read_model_sumcheck(&mut reader, initial, 10)?;
+        let residual = reader.value()?;
+        let query = verify_eq(
+            &s.channels
+                .iter()
+                .copied()
+                .map(VerifyField)
+                .collect::<Vec<_>>(),
+        );
+        let point_eq = verify_eq(&point);
+        let mut weight = VerifyField(0);
+        self.file
+            .quantized("model.norm.weight", &[QWEN_WIDTH], |i, w| {
+                weight += signed_field(i64::from(w)) * query[i] * point_eq[i];
+                Ok(())
+            })?;
+        if claim != residual * (beta[0] * weight + beta[1] * residual) {
+            return Err(error("Qwen3 final normalization terminal identity"));
+        }
+        Ok(ActivationClaim {
+            channels: point.into_iter().map(|x| x.0).collect(),
+            value: residual.0,
+        })
     }
 
     /// Check the QKV product reduction and return its one remaining activation
@@ -6721,18 +7248,11 @@ impl QwenVerifier {
         reader.bytes(&preamble);
         let beta = reader.challenges(3)?;
         let q = VerifyField(16384);
-        let mut claim = (0..3).fold(VerifyField(0), |sum, i| {
+        let initial = (0..3).fold(VerifyField(0), |sum, i| {
             sum + beta[i]
                 * (q * VerifyField(statement.rounded[i]) + VerifyField(statement.remainder[i]))
         });
-        let mut point = Vec::with_capacity(10);
-        for _ in 0..10 {
-            let constant = reader.value()?;
-            let quadratic = reader.value()?;
-            let r = reader.challenges(1)?[0];
-            claim = constant + r * (claim - constant - constant - quadratic + r * quadratic);
-            point.push(r);
-        }
+        let (claim, point) = read_model_sumcheck(&mut reader, initial, 10)?;
         let activation = reader.value()?;
         let inner = verify_eq(&point);
         let mut weights = VerifyField(0);

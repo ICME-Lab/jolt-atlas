@@ -171,3 +171,153 @@ fn qkv_reduction_matches_the_normalized_activation() {
         result.proof.len()
     );
 }
+
+#[test]
+fn greedy_dot_limits_cover_signed_rounding_and_ties() {
+    for score in -3..=3 {
+        let max = upper_logit(score);
+        let min = -upper_logit(-score);
+        assert_eq!(rounded_dot(signed_field(min).0).unwrap(), score);
+        assert_eq!(rounded_dot(signed_field(max).0).unwrap(), score);
+        assert_eq!(rounded_dot(signed_field(min - 1).0).unwrap(), score - 1);
+        assert_eq!(rounded_dot(signed_field(max + 1).0).unwrap(), score + 1);
+        assert_eq!(upper_logit(score - 1), min - 1);
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned Qwen3-0.6B BF16 checkpoint"]
+fn head_reduction_matches_normalized_row() {
+    let path = std::env::var_os("QWEN3_CHECKPOINT").expect("set QWEN3_CHECKPOINT");
+    let path = std::path::Path::new(&path);
+    let metal = Metal::new().unwrap();
+    let model = Qwen3::load(&metal, path).unwrap();
+    let verifier = QwenVerifier::new(path).unwrap();
+    let tokens = [151644, 8948, 198, 2610, 525, 264, 11190, 18328];
+    let trace = model.trace(&tokens, &[7]).unwrap();
+    let session = b"qwen3-output-reduction";
+    let vocabulary = std::array::from_fn::<_, LOG_VOCAB, _>(|i| i as u128 + 3);
+
+    let start = Instant::now();
+    let reduction = model.reduce_head(&trace, 0, session, &vocabulary).unwrap();
+    let prove = start.elapsed();
+    let statement = HeadStatement {
+        session,
+        position: 7,
+        winner: 198,
+        vocabulary: &vocabulary,
+        dot: reduction.dot,
+        evaluation: reduction.evaluation,
+    };
+    let start = Instant::now();
+    let claim = verifier.verify_head(&statement, &reduction.proof).unwrap();
+    let verify = start.elapsed();
+    assert_eq!(claim.input.channels, reduction.input.channels);
+    assert_eq!(claim.input.value, reduction.input.value);
+    let start = Instant::now();
+    let norm = model
+        .reduce_final_norm(&trace, 7, session, &reduction.input.channels)
+        .unwrap();
+    let prove_norm = start.elapsed();
+    assert_eq!(norm.normalized, claim.input.value);
+    let norm_statement = FinalNormStatement {
+        session,
+        position: 7,
+        channels: &claim.input.channels,
+        normalized: claim.input.value,
+        remainder: norm.remainder,
+        squares: norm.squares,
+    };
+    let start = Instant::now();
+    let residual = verifier
+        .verify_final_norm(&norm_statement, &norm.proof)
+        .unwrap();
+    let verify_norm = start.elapsed();
+    let layer = trace.residuals[QWEN_LAYERS].read();
+    let row = &layer[7 * QWEN_WIDTH..8 * QWEN_WIDTH];
+    let expected_squares: u128 = row
+        .iter()
+        .map(|&x| i128::from(x as i32).unsigned_abs().pow(2))
+        .sum();
+    assert_eq!(expected_squares, norm.squares);
+    let output_point: Vec<_> = residual.channels.iter().copied().map(VerifyField).collect();
+    let evaluation = row
+        .iter()
+        .zip(verify_eq(&output_point))
+        .fold(VerifyField(0), |value, (&x, w)| {
+            value + signed_field(i64::from(x as i32)) * w
+        });
+    assert_eq!(evaluation.0, residual.value);
+    assert!(verifier
+        .verify_final_norm(
+            &FinalNormStatement {
+                squares: norm.squares + 1,
+                ..norm_statement
+            },
+            &norm.proof
+        )
+        .is_err());
+    eprintln!(
+        "Qwen3 final normalization reduction {prove_norm:?}, verify {verify_norm:?}, {} bytes",
+        norm.proof.len()
+    );
+
+    let hidden = trace.head.read();
+    let row = &hidden[7 * QWEN_WIDTH..8 * QWEN_WIDTH];
+    let point = claim
+        .input
+        .channels
+        .iter()
+        .copied()
+        .map(VerifyField)
+        .collect::<Vec<_>>();
+    let mut expected = VerifyField(0);
+    for (&x, w) in row.iter().zip(verify_eq(&point)) {
+        expected += signed_field(i64::from(x as i32)) * w;
+    }
+    assert_eq!(expected.0, claim.input.value);
+    let mut expected_dot = 0i64;
+    let mut score = 0i64;
+    let mut total = VerifyField(0);
+    let weights = verify_eq(&vocabulary.map(VerifyField));
+    verifier
+        .file
+        .quantized(
+            "model.embed_tokens.weight",
+            &[QWEN_VOCAB, QWEN_WIDTH],
+            |i, w| {
+                let channel = i % QWEN_WIDTH;
+                let token = i / QWEN_WIDTH;
+                score += i64::from(row[channel] as i32) * i64::from(w);
+                if channel == QWEN_WIDTH - 1 {
+                    if token == 198 {
+                        expected_dot = score;
+                    }
+                    let limit = upper_logit(claim.score - i64::from(token < 198));
+                    assert!(limit >= score);
+                    total += weights[token] * signed_field(limit - score);
+                    score = 0;
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(signed_field(expected_dot).0, reduction.dot);
+    assert_eq!(total.0, claim.slack);
+    assert!(verifier
+        .verify_head(&statement, &reduction.proof[..320])
+        .is_err());
+    assert!(verifier
+        .verify_head(
+            &HeadStatement {
+                winner: 199,
+                ..statement
+            },
+            &reduction.proof
+        )
+        .is_err());
+    eprintln!(
+        "Qwen3 output reduction {prove:?}, verify {verify:?}, {} bytes",
+        reduction.proof.len()
+    );
+}

@@ -2851,11 +2851,11 @@ kernel void projection_claims(device const int *projected [[buffer(0)]],
 kernel void projection_mix(device const F *weights [[buffer(0)]],
                             device const F *beta [[buffer(1)]],
                             device F *out [[buffer(2)]],
-                            constant uint &width [[buffer(4)]],
+                            constant uint2 &p [[buffer(4)]],
                             uint column [[thread_position_in_grid]]) {
   F value = F(0);
-  for (uint j = 0; j < 3; ++j)
-    value = add(value, mul(beta[j], weights[j * width + column]));
+  for (uint j = 0; j < p.y; ++j)
+    value = add(value, mul(beta[j], weights[j * p.x + column]));
   out[column] = value;
 }
 
@@ -2943,7 +2943,10 @@ kernel void projection_begin(device const ulong *preamble [[buffer(0)]],
   s.squeezed = 17;
   for (uint i = 0; i < shape.x; ++i)
     s.put(preamble[i]);
-  if (shape.y)
+  if (shape.y >= 2) {
+    for (uint i = 0; i < shape.y; ++i)
+      put_field(s, claims[i]);
+  } else if (shape.y == 1)
     for (uint part = 0; part < 2; ++part)
       for (uint projection = 0; projection < 3; ++projection)
         put_field(s, claims[2 * projection + part]);
@@ -3034,5 +3037,101 @@ kernel void remainder_operands(device const int *q [[buffer(0)]],
     uint cell = (16 * row + address) * 3 + projection;
     digits[cell] = sum[address];
     weights[cell] = scale_small(factor, address);
+  }
+}
+
+kernel void head_contract(device const short *weights [[buffer(0)]],
+                          device const F *equality [[buffer(1)]],
+                          device F *partial [[buffer(2)]],
+                          constant uint &vocab [[buffer(4)]],
+                          uint group [[threadgroup_position_in_grid]],
+                          uint lane [[thread_index_in_threadgroup]]) {
+  uint tile = group / 8, channel = (group % 8) * 128 + lane;
+  uint start = tile * 256, end = min(start + 256, vocab);
+  F value = F(0);
+  for (uint id = start; id < end; ++id)
+    value = add(value, scale_small(equality[id], weights[id * 1024 + channel]));
+  partial[tile * 1024 + channel] = value;
+}
+
+kernel void head_claims(device const int *hidden [[buffer(0)]],
+                        device const short *weights [[buffer(1)]],
+                        device const F *partial [[buffer(2)]],
+                        device F *matrix [[buffer(3)]],
+                        constant packed_uint3 &p [[buffer(4)]],
+                        device F *input [[buffer(5)]],
+                        device F *claims [[buffer(6)]],
+                        uint lane [[thread_index_in_threadgroup]]) {
+  F evaluation = F(0), winner = F(0);
+  for (uint j = lane; j < 1024; j += 128) {
+    F weight = F(0);
+    for (uint tile = 0; tile < p.x; ++tile)
+      weight = add(weight, partial[tile * 1024 + j]);
+    int x = hidden[p.y * 1024 + j];
+    int w = weights[p.z * 1024 + j];
+    matrix[j] = weight;
+    matrix[1024 + j] = integer(w);
+    input[j] = integer(x);
+    evaluation = add(evaluation, scale_small(weight, x));
+    winner = add(winner, scale_small(integer(w), x));
+  }
+  threadgroup F cache[4];
+  evaluation = reduce(evaluation, cache, lane);
+  winner = reduce(winner, cache, lane);
+  if (!lane) {
+    claims[0] = evaluation;
+    claims[1] = winner;
+  }
+}
+
+kernel void norm_claims(device const int *residual [[buffer(0)]],
+                        device const int *normalized [[buffer(1)]],
+                        device const int *weights [[buffer(2)]],
+                        device const F *anchor [[buffer(3)]],
+                        constant uint &row [[buffer(4)]],
+                        device F *input [[buffer(5)]],
+                        device F *matrix [[buffer(6)]],
+                        device F *claims [[buffer(7)]],
+                        uint lane [[thread_index_in_threadgroup]]) {
+  uint offset = row * 1024;
+  ulong whole = 0, rest = 0;
+  for (uint j = lane; j < 1024; j += 128) {
+    long x = residual[offset + j];
+    ulong square = ulong(x * x);
+    whole += square >> 10;
+    rest += square & 1023;
+  }
+  for (uint step = 16; step > 0; step /= 2) {
+    whole += shuffle_word(whole, step);
+    rest += shuffle_word(rest, step);
+  }
+  threadgroup ulong2 partial[4];
+  threadgroup long denominator;
+  threadgroup F cache[4];
+  if (lane % 32 == 0)
+    partial[lane / 32] = ulong2(whole, rest);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (!lane) {
+    ulong2 sum = partial[0] + partial[1] + partial[2] + partial[3];
+    denominator = long(qwen_sqrt(sum.x + (sum.y + 512) / 1024 + 268));
+    ulong upper = sum.x + sum.y / 1024, lower = (upper << 10) | (sum.y & 1023);
+    claims[2] = F(uint(lower), uint(lower >> 32), uint(upper >> 54), 0);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  F value = F(0), remainder = F(0);
+  for (uint j = lane; j < 1024; j += 128) {
+    int x = residual[offset + j], y = normalized[offset + j], w = weights[j];
+    input[j] = integer(x);
+    matrix[j] = scale_small(anchor[j], w);
+    matrix[1024 + j] = integer(x);
+    value = add(value, scale_small(anchor[j], y));
+    int error = int(long(x) * w - denominator * y);
+    remainder = add(remainder, scale_small(anchor[j], error));
+  }
+  value = reduce(value, cache, lane);
+  remainder = reduce(remainder, cache, lane);
+  if (!lane) {
+    claims[0] = value;
+    claims[1] = remainder;
   }
 }

@@ -76,4 +76,13 @@ Akita commitment in the same command buffer. The independent verifier
 checks the digit-polynomial openings and a batched Sumcheck tying those
 openings to the signed remainder claims consumed by the QKV reduction.
 The exact per-entry rounding and digit-validity constraints remain to
-be connected. See [BENCHMARKS.md](BENCHMARKS.md) for measurements.
+be connected.
+
+The reverse pass at a requested output row batches the winning raw dot
+product with a full-vocabulary evaluation. The CPU verifier streams
+the tied public weights and checks the reduction to the normalized
+hidden row. The next reduction combines the exact squared norm with
+the weighted normalization relation and carries a claim for the last
+layer's residual. The greedy bound across the vocabulary and the
+normalization rounding still require witness constraints. See
+[BENCHMARKS.md](BENCHMARKS.md) for measurements.

@@ -1067,3 +1067,22 @@ commitment payloads. Setup, model load, forward trace, and the separate
 QKV matrix-product reduction are excluded. The latter took 4.61 ms to
 prove and 48.32 ms to verify. The timings cover the remainder evaluation
 binding, before per-entry rounding constraints and the whole model proof.
+
+## Output head and final normalization reductions
+
+One sample from Qwen3-0.6B with eight input tokens and one requested
+output row. The output-head reduction includes the winner dot product
+and an evaluation of the raw logits across all 151,936 vocabulary
+entries. The CPU reads the public weight tensor from the checkpoint.
+The final normalization reduction consumes the normalized claim from
+the head and returns a claim for the last layer's residual at that row.
+
+| Relation | Metal wall time | CPU verification | Reduction bytes |
+|---|---:|---:|---:|
+| Output head | 15.55 ms | 1.599 s | 336 |
+| Final RMSNorm | 6.40 ms | 71.25 µs | 336 |
+
+The test checks both terminal evaluations explicitly and independently
+recomputes the winner dot product, the full-vocabulary limit differences
+and the normalization sum of squares. The timings exclude model loading,
+trace, the witness proofs of greedy selection and rounding, and PCS.

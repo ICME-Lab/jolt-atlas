@@ -257,6 +257,60 @@ fn head_reduction_matches_normalized_row() {
             &norm.proof
         )
         .is_err());
+    let mut incoming = residual;
+    let mut layer_prove = std::time::Duration::ZERO;
+    let mut layer_verify = std::time::Duration::ZERO;
+    let mut layer_bytes = 0;
+    for index in (0..QWEN_LAYERS).rev() {
+        let s = LayerStatement {
+            session,
+            layer: index,
+            position: 7,
+            output: &incoming,
+        };
+        let start = Instant::now();
+        let mut proof = model.reduce_layer(&trace, &s).unwrap();
+        layer_prove += start.elapsed();
+        let start = Instant::now();
+        let verified = verifier.verify_layer(&s, &proof).unwrap();
+        layer_verify += start.elapsed();
+        layer_bytes += proof.proof.len() + 4 * 16;
+        if index == QWEN_LAYERS - 1 {
+            proof.residual = add(proof.residual, 1);
+            assert!(verifier.verify_layer(&s, &proof).is_err());
+            let scratch = LayerBuffers::new(&metal, tokens.len()).unwrap();
+            let mid = Buffer::new(&metal.device, tokens.len() * QWEN_WIDTH).unwrap();
+            let after = Buffer::new(&metal.device, mid.words).unwrap();
+            let _pool = Pool::enter();
+            let batch = Batch::new(&metal).unwrap();
+            scratch.record(
+                &batch,
+                &model,
+                &model.layers[index],
+                [&trace.residuals[index], &mid, &after],
+            );
+            batch.finish().unwrap();
+            let evaluate = |buffer: &Buffer, width: usize, claim: &ActivationClaim| {
+                let words = buffer.read();
+                let row = &words[7 * width..8 * width];
+                let point: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
+                let actual = row
+                    .iter()
+                    .zip(verify_eq(&point))
+                    .fold(VerifyField(0), |sum, (&x, w)| {
+                        sum + signed_field(i64::from(x as i32)) * w
+                    });
+                assert_eq!(actual.0, claim.value);
+            };
+            evaluate(&scratch.attention, 2048, &verified.attention);
+            evaluate(&scratch.gate, 3072, &verified.mlp);
+            evaluate(&mid, 1024, &verified.intermediate);
+        }
+        incoming = verified.residual;
+    }
+    verifier.verify_embedding(tokens[7], &incoming).unwrap();
+    assert!(verifier.verify_embedding(tokens[6], &incoming).is_err());
+    eprintln!("Qwen3 28-layer residual projection reductions {layer_prove:?}, verify {layer_verify:?}, {layer_bytes} bytes");
     eprintln!(
         "Qwen3 final normalization reduction {prove_norm:?}, verify {verify_norm:?}, {} bytes",
         norm.proof.len()

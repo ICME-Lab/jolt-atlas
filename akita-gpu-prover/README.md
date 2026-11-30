@@ -84,5 +84,12 @@ the tied public weights and checks the reduction to the normalized
 hidden row. The next reduction combines the exact squared norm with
 the weighted normalization relation and carries a claim for the last
 layer's residual. The greedy bound across the vocabulary and the
-normalization rounding still require witness constraints. See
+normalization rounding still require witness constraints.
+
+Each layer can replay its causal prefix and batch both output
+projections in one Sumcheck. The residual claim feeds the preceding
+layer and closes against the public embedding at layer zero. The
+intermediate residual, MLP and attention claims feed their producer
+relations. Those producer proofs and authentication of the projection
+remainders are required for a complete chain. See
 [BENCHMARKS.md](BENCHMARKS.md) for measurements.

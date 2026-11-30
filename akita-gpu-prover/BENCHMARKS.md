@@ -1086,3 +1086,21 @@ The test checks both terminal evaluations explicitly and independently
 recomputes the winner dot product, the full-vocabulary limit differences
 and the normalization sum of squares. The timings exclude model loading,
 trace, the witness proofs of greedy selection and rounding, and PCS.
+
+## Chained residual projection reductions
+
+One sample from Qwen3-0.6B with eight tokens at one output position.
+Each layer replays the causal prefix and batches its MLP down projection
+and attention output projection in a single Sumcheck. The test passes
+the residual evaluation from the final RMSNorm through all 28 layers
+and checks the last claim against the public embedding. The verifier
+also rejects an altered residual claim or a different input token.
+
+| Portion | Metal wall time | CPU verification | Reduction bytes |
+|---|---:|---:|---:|
+| 28 layer reductions | 260.96 ms | 1.516 s | 13,440 |
+
+Bytes include the 416-byte Sumcheck record and four 16-byte claims per
+layer. Model loading, trace, final RMSNorm, output head, and embedding
+verification are separate. The measurement excludes the producer proofs
+for MLP and attention and the PCS authentication of rounding remainders.

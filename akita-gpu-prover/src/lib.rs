@@ -13,13 +13,15 @@ fn row_words(rows: usize) -> usize {
 fn attention_tiles(live: usize, prefix: usize) -> usize {
     (16 * live.next_power_of_two() * prefix).div_ceil(4096)
 }
-fn lookup_groups(live: usize, prefix: usize, m: u64) -> [usize; 6] {
+fn lookup_groups(live: usize, prefix: usize, m: u64) -> [usize; 8] {
     let tiles = attention_tiles(live, prefix);
     [
         silu_groups(prefix),
         (prefix * (m as u32).count_ones() as usize).div_ceil(47),
         (4 * tiles).div_ceil(47),
         (tiles * (52 + (m >> 32).count_ones() as usize)).div_ceil(47),
+        (11 * prefix).div_ceil(47),
+        (11 * prefix).div_ceil(47),
         (11 * prefix).div_ceil(47),
         (11 * prefix).div_ceil(47),
     ]
@@ -353,6 +355,7 @@ mod metal {
                     "post_columns",
                     "post_point",
                     "selected_projection_digits",
+                    "projection_archive",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -3122,7 +3125,7 @@ mod metal {
                         let width = match kind {
                             1 => (mask as u32).count_ones(),
                             3 => 52 + (mask >> 32).count_ones(),
-                            4 | 5 => 11,
+                            4..=7 => 11,
                             _ => 4,
                         };
                         for j in 0..count {
@@ -3155,7 +3158,7 @@ mod metal {
                                         if kind >= 4 {
                                             (
                                                 self.norm_archive.as_ref().unwrap(),
-                                                (2 * layer + kind - 4) * live * 2049 * 4,
+                                                (4 * layer + kind - 4) * live * 2049 * 4,
                                             )
                                         } else if kind >= 2 {
                                             (&gaps, 0)
@@ -3171,7 +3174,7 @@ mod metal {
                                 m.dispatch(
                                     e,
                                     163,
-                                    &[(points, (i * 27 + layer) * 1536 + kind * 256), (&point, 0)],
+                                    &[(points, (i * 27 + layer) * 2048 + kind * 256), (&point, 0)],
                                     16u32,
                                     1,
                                 );
@@ -3538,7 +3541,7 @@ mod metal {
             let gate_output = commit.map(|_| buf(3072)).transpose()?;
             let live = 1 + *positions.iter().max().unwrap() as usize;
             let norm_archive = commit
-                .map(|_| m.buffer(54 * live * 2049 * 4, true))
+                .map(|_| m.buffer(108 * live * 2049 * 4, true))
                 .transpose()?;
             let attention_archive = commit
                 .map(|_| m.buffer(27 * live * 3088 * 4, true))
@@ -3552,7 +3555,7 @@ mod metal {
                 .map(|(key, _)| -> Result<_, String> {
                     Ok((
                         m.buffer(27 * live * 3072 * 4, true)?,
-                        m.buffer(k * 27 * 1536, true)?,
+                        m.buffer(k * 27 * 2048, true)?,
                         key.committed(m.buffer(47 * 4096, true)?)?,
                     ))
                 })
@@ -3815,7 +3818,7 @@ mod metal {
                             if record == 3 {
                                 (
                                     norm_archive.as_ref().unwrap(),
-                                    (2 * (table.unwrap().0 / 26)
+                                    (4 * (table.unwrap().0 / 26)
                                         + usize::from(table.unwrap().0 % 26 == 25))
                                         * live
                                         * 2049
@@ -4096,17 +4099,27 @@ mod metal {
                             );
                         }
                     }
-                    mm(
-                        attention,
-                        &w[6],
-                        mid,
-                        n,
-                        2048,
-                        1024,
-                        (l == 27 && commit.is_some())
-                            .then_some(query)
-                            .or_else(|| previous.map(|v| &v.attention_rem)),
-                    );
+                    let archive_projection = |kind: usize, q: &Object, rem: Option<&Object>| {
+                        if let Some(archive) = norm_archive.as_ref().filter(|_| capture && l < 27) {
+                            m.dispatch(
+                                e,
+                                204,
+                                &[
+                                    (q, 0),
+                                    (rem.unwrap(), 0),
+                                    (archive, (4 * l + kind) * live * 2049 * 4),
+                                ],
+                                0u32,
+                                live * 8,
+                            );
+                        }
+                    };
+                    let o_rem = (l == 27 && commit.is_some())
+                        .then_some(query)
+                        .or_else(|| previous.map(|v| &v.attention_rem))
+                        .or_else(|| up_rem.as_ref().filter(|_| capture));
+                    mm(attention, &w[6], mid, n, 2048, 1024, o_rem);
+                    archive_projection(2, mid, o_rem);
                     run(23, &[mid, &residuals[l], mid, &error], 0, n * 8);
                     let post_norm = previous.map_or(&h, |v| &v.hidden);
                     norm(
@@ -4174,18 +4187,13 @@ mod metal {
                         previous.map_or(gate, |v| &v.activated)
                     };
                     run(24, &[gate, up, &self.silu, &error, result], 0, n * 24);
-                    mm(
-                        result,
-                        &w[10],
-                        &residuals[l + 1],
-                        n,
-                        3072,
-                        1024,
-                        down_rem
-                            .as_ref()
-                            .filter(|_| l == 27)
-                            .or_else(|| previous.map(|v| &v.down_rem)),
-                    );
+                    let mlp_rem = down_rem
+                        .as_ref()
+                        .filter(|_| l == 27)
+                        .or_else(|| previous.map(|v| &v.down_rem))
+                        .or_else(|| up_rem.as_ref().filter(|_| capture));
+                    mm(result, &w[10], &residuals[l + 1], n, 3072, 1024, mlp_rem);
+                    archive_projection(3, &residuals[l + 1], mlp_rem);
                     run(
                         23,
                         &[mid, &residuals[l + 1], &residuals[l + 1], &error],
@@ -4251,7 +4259,7 @@ mod metal {
                                     if kind >= 4 {
                                         (
                                             norm_archive.as_ref().unwrap(),
-                                            (2 * layer + kind - 4) * live * 2049 * 4,
+                                            (4 * layer + kind - 4) * live * 2049 * 4,
                                         )
                                     } else if kind >= 2 {
                                         (gaps, 0)
@@ -5140,7 +5148,7 @@ mod metal {
                                         (dm, (2 * nrounds + t) * 16),
                                         (
                                             &silu_witness.as_ref().unwrap().1,
-                                            (i * 27 + 26) * 1536 + 1280,
+                                            (i * 27 + 26) * 2048 + 1280,
                                         ),
                                     ],
                                     0u32,
@@ -5204,6 +5212,20 @@ mod metal {
                                  width: u32,
                                  time_point: usize,
                                  projection: usize| {
+                                    let kind = if width == 2048 { 6 } else { 7 };
+                                    m.dispatch(
+                                        e,
+                                        202,
+                                        &[
+                                            rec(time_point + t),
+                                            (
+                                                &silu_witness.as_ref().unwrap().1,
+                                                ((i * 27 + layer) * 8 + kind) * 256,
+                                            ),
+                                        ],
+                                        0u32,
+                                        1,
+                                    );
                                     let groups = (width / 128) as usize;
                                     let te = (ga, 4096 * 16);
                                     m.dispatch(
@@ -5409,7 +5431,7 @@ mod metal {
                                     (dm, 20 * 16),
                                     (
                                         &silu_witness.as_ref().unwrap().1,
-                                        (i * 27 + layer) * 1536 + 1024,
+                                        (i * 27 + layer) * 2048 + 1024,
                                     ),
                                 ],
                                 0u32,
@@ -5720,7 +5742,7 @@ mod metal {
                                         anchor(0),
                                         (
                                             &silu_witness.as_ref().unwrap().1,
-                                            (i * 27 + layer) * 1536 + 512,
+                                            (i * 27 + layer) * 2048 + 512,
                                         ),
                                     ],
                                     [t as u32, time_bound.ilog2()],
@@ -5970,7 +5992,7 @@ mod metal {
                                         (dm, (2 * nrounds + t) * 16),
                                         (
                                             &silu_witness.as_ref().unwrap().1,
-                                            (i * 27 + layer - 1) * 1536 + 1280,
+                                            (i * 27 + layer - 1) * 2048 + 1280,
                                         ),
                                     ],
                                     0u32,
@@ -6109,7 +6131,7 @@ mod metal {
                                     (dc, 0),
                                     rec(lut + 41 + 6 * depth),
                                     rec(addr_point + t),
-                                    (&silu_witness.as_ref().unwrap().1, (i * 27 + layer) * 1536),
+                                    (&silu_witness.as_ref().unwrap().1, (i * 27 + layer) * 2048),
                                     rec(coord + t),
                                 ],
                                 0u32,
@@ -7751,7 +7773,7 @@ impl<'a> HeadProof<'a> {
         {
             return Err(wire_error());
         }
-        out.write_all(b"AKQRED14")?;
+        out.write_all(b"AKQRED15")?;
         for (root, proof) in roots.iter().zip(openings) {
             out.write_all(root)?;
             out.write_all(
@@ -7931,7 +7953,7 @@ impl VerifierKey {
         file: &[u8],
     ) -> Result<HeadClaims, String> {
         let mut input = file
-            .strip_prefix(b"AKQRED14")
+            .strip_prefix(b"AKQRED15")
             .ok_or("wrong Qwen proof format")?;
         if positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
@@ -8193,7 +8215,7 @@ impl VerifierKey {
                     (
                         &row.normalized_point,
                         row.normalized,
-                        &row.input_statistics_point,
+                        &row.input_statistics_point[..],
                         row.input_statistics[2],
                         row.input_numerator,
                     )
@@ -8202,7 +8224,7 @@ impl VerifierKey {
                     (
                         &next.qkv_input.0,
                         next.qkv_input.1,
-                        &next.previous_input_statistics.0,
+                        &next.previous_input_statistics.0[..],
                         next.previous_input_statistics.1[2],
                         next.input_numerator,
                     )
@@ -8210,11 +8232,47 @@ impl VerifierKey {
                 let post = (
                     &block.previous_hidden_point,
                     block.previous_hidden,
-                    &block.previous_post_point,
+                    &block.previous_post_point[..],
                     block.previous_post_stats[2],
                     block.post_numerator,
                 );
-                for (kind, (qp, quotient, rp, rem, num)) in [(4, post), (5, next)] {
+                let (out_point, out) = if layer == 26 {
+                    (&row.previous_point, row.previous_residual)
+                } else {
+                    let next_block = &row.blocks[25 - layer];
+                    (
+                        &next_block.previous_input_point,
+                        next_block.previous_input_value,
+                    )
+                };
+                fn fixed(
+                    p: &Vec<u128>,
+                    depth: usize,
+                    q: u128,
+                    r: u128,
+                ) -> (&Vec<u128>, u128, &[u128], u128, u128) {
+                    (p, q, &p[..depth], r, add(mul(16384, q), r))
+                }
+                let attention = fixed(
+                    &block.previous_attention_point,
+                    depth,
+                    sub(
+                        block.previous_attention_residual,
+                        block.previous_block_input,
+                    ),
+                    block.previous_attention_remainder,
+                );
+                let mlp = fixed(
+                    out_point,
+                    depth,
+                    sub(out, block.previous_skip),
+                    block.previous_remainder,
+                );
+                for (kind, (qp, quotient, rp, rem, num)) in [post, next, attention, mlp]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, t)| (4 + i, t))
+                {
                     let (qt, channel) = qp.split_at(depth);
                     let mut point = [0; 16];
                     for (bit, &v) in channel.iter().rev().enumerate() {
@@ -8263,15 +8321,20 @@ impl VerifierKey {
                     let rt = equality(rp);
                     let mut totals = [0; 3];
                     for (row, [lo, hi, left, right, p, n, z]) in values.into_iter().enumerate() {
-                        let sum = head.row_statistics[(26 * layer + 25 * (kind - 4)) * live + row]
-                            as u128;
-                        let d = ((sum + 512) / 1024 + 268).isqrt();
+                        let d = if kind < 6 {
+                            let sum = head.row_statistics
+                                [(26 * layer + 25 * (kind - 4)) * live + row]
+                                as u128;
+                            ((sum + 512) / 1024 + 268).isqrt()
+                        } else {
+                            16384
+                        };
                         let q = sub(add(lo, p), mul(0xfffffff, n));
                         if add(add(p, n), z) != 1
                             || add(hi, q) != sub(mul(0xfffffff, p), n)
                             || add(left, right) != add(2 * (d - 1), add(p, n))
                         {
-                            return Err("residual RMSNorm sign or rounding range failed".into());
+                            return Err("residual branch sign or rounding range failed".into());
                         }
                         let twice_rem = sub(sub(left, d - 1), p);
                         totals[0] = add(totals[0], mul(qt[row], q));
@@ -8280,9 +8343,7 @@ impl VerifierKey {
                     }
 
                     if totals != [quotient, add(rem, rem), sub(num, rem)] {
-                        return Err(
-                            "residual RMSNorm differs from committed rounding digits".into()
-                        );
+                        return Err("residual branch differs from committed rounding digits".into());
                     }
                 }
                 if digits != block.digit_values {

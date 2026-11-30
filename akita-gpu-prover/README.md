@@ -138,7 +138,13 @@ layer's gaps on Metal. Multiple output positions share these commitments.
 Each output uses its own causal prefix, even when its last tile also contains
 rows belonging to a later output.
 
-Inner query and key head RMSNorm, rotary embeddings, affine projections, MLP products and inner
+The inner 27 blocks also check the rounded Attention output projection and
+MLP down projection against the two sides of each residual addition. Their
+quotient is the outgoing residual minus the skip input at the existing
+Sumcheck point. The opening authenticates its integer range and signed rounding
+remainder with divisor 16,384.
+
+Inner query and key head RMSNorm, rotary embeddings, other affine projections, MLP products and inner
 attention value divisions still have outstanding rounding claims. These prevent the reduction from serving
 as a complete proof of Qwen inference. See [BENCHMARKS.md](BENCHMARKS.md)
 for the scope of each timing.

@@ -131,8 +131,10 @@ fn down_projection_encodes_both_halfway_boundaries() {
     let skip = gpu.upload(&[0i32; 1024]).unwrap();
     let remainders = gpu.upload(&rem).unwrap();
     let positions = gpu.upload(&[0u32]).unwrap();
+    let archive = gpu.buffer(2049 * 4, false).unwrap();
     let digits = gpu.buffer(1024 * 80, false).unwrap();
     gpu.submit(|e| unsafe {
+        gpu.dispatch(e, 204, &[(&residual, 0), (&remainders, 0), (&archive, 0)], 0u32, 8);
         gpu.dispatch(
             e,
             78,
@@ -149,7 +151,10 @@ fn down_projection_encodes_both_halfway_boundaries() {
         Ok(())
     })
     .unwrap();
+    let archived = unsafe { std::slice::from_raw_parts(Metal::contents::<i32>(&archive), 2049) };
+    assert_eq!(archived[0], 16384);
     for i in 0..1024 {
+        assert_eq!(archived[1+2*i..3+2*i], [quotients[i], rem[i]]);
         let d = unsafe {
             std::slice::from_raw_parts(Metal::contents::<u8>(&digits).add(80 * i + 30), 25)
         };

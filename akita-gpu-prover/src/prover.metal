@@ -3013,3 +3013,9 @@ kernel void selected_projection_digits(device const int *q,device const int *rem
     uint at=pos[i/width]*width+i%width;
     rounding_digits(q[at],rem[at],digits+25*i);
 }
+
+kernel void projection_archive(device const int *q,device const int *rem,device int *out,constant uint &unused,uint i [[thread_position_in_grid]]){
+    device int *row=out+2049*(i/1024);uint c=i%1024;
+    if(!c)row[0]=16384;
+    row[1+2*c]=q[i];row[2+2*c]=rem[i];
+}

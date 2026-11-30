@@ -1607,3 +1607,17 @@ serialized partial proof occupied 33,789,053 bytes, up 75,201 bytes.
 The eight-token fixture matched 611 independently calculated polynomial
 evaluations. The 32-token fixture also checked the model reductions for
 three selected positions in nonmonotonic order.
+Independent verification of the 33,789,053-byte file took 276.312 s.
+
+### Residual projection rounding in the inner 27 layers
+
+On the same 16-token fixture, authenticating the Attention output and MLP down
+projection in each inner layer added 216 Akita openings, from 424 to 640 lookup
+openings. The residual fanout Sumcheck and its evaluation point are unchanged.
+There were 13 greedy openings. Trace, reverse reductions and commitments took
+11.434 s, greedy openings 4.481 s and lookup openings 222.718 s. Total generation
+before serialization took 238.634 s and the partial proof occupied 50,172,112
+bytes. The additional checks cost 83.836 s of prover time and 16,383,059 bytes
+on this input compared with the preceding run. These are single runs.
+Independent CPU verification of the serialized file took 931.718 s wall time
+while other jobs were active. Truncating the file or appending a byte was rejected.

@@ -592,7 +592,7 @@ with open(sys.argv[1],'rb') as f:
     let slots = masks
         .iter()
         .map(|m| {
-            2 + 2 * (8usize * 11).div_ceil(47)
+            2 + 4 * (8usize * 11).div_ceil(47)
                 + (8 * (*m as u32).count_ones() as usize).div_ceil(47)
                 + (52 + (m >> 32).count_ones() as usize).div_ceil(47)
         })

@@ -277,6 +277,76 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
         );
     }
     assert_eq!(points, opening.relation_challenges());
+    let mut claim = field(0);
+    let mut range_point = Vec::new();
+    for j in 0..rounds {
+        let a = field(points[1 + (j + rounds - 7) % rounds]);
+        let c = receive_field_group::<Field>(&mut verifier, site, 4).unwrap();
+        verifier.check_grind(3).unwrap();
+        let r = verifier.challenges::<Field>(1).unwrap()[0];
+        let sum = c.iter().fold(field(0), |acc, &x| acc + x);
+        claim = claim - a * sum + r * c.iter().rev().fold(field(0), |acc, &x| x + r * acc);
+        range_point.push(r);
+    }
+    let image = receive_field_group::<Field>(&mut verifier, site, 1).unwrap()[0];
+    assert_eq!(
+        claim,
+        [0, 2, 6, 12]
+            .into_iter()
+            .fold(field(1), |acc, v| acc * (image - field(v)))
+    );
+    let half = rounds / 2;
+    let eq_table = |r: &[Field]| {
+        let mut v = vec![field(1)];
+        for &x in r {
+            let n = v.len();
+            v.resize(2 * n, field(0));
+            for i in 0..n {
+                let hi = v[i] * x;
+                v[i] -= hi;
+                v[i + n] = hi;
+            }
+        }
+        v
+    };
+    let lo = eq_table(&range_point[..half]);
+    let hi = eq_table(&range_point[half..]);
+    let expected_image =
+        opening
+            .successor_digits()
+            .iter()
+            .enumerate()
+            .fold(field(0), |acc, (i, &d)| {
+                let v = i32::from(d) * (i32::from(d) + 1);
+                if v == 0 {
+                    acc
+                } else {
+                    acc + field(v as u128) * lo[i % lo.len()] * hi[i / lo.len()]
+                }
+            });
+    assert_eq!(expected_image, image);
+    let reduce = |proof: &[u8], session: &[u8]| {
+        akita_gpu_prover::reduce_root_range(seed, session, &actual, &point, &opening.values, proof)
+    };
+    let (r, v) = reduce(&proof, b"model/session").unwrap();
+    assert_eq!(
+        r,
+        range_point
+            .iter()
+            .map(|x| x.to_canonical_u128())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(v, image.to_canonical_u128());
+    assert!(reduce(&proof, b"wrong").is_err());
+    assert!(reduce(&proof[..proof.len() - 1], b"model/session").is_err());
+    let mut wrong = proof.clone();
+    wrong[0] ^= 1;
+    assert!(reduce(&wrong, b"model/session").is_err());
+
+    for _ in 0..2 {
+        verifier.check_grind(1).unwrap();
+        verifier.challenges::<Field>(1).unwrap();
+    }
     let signed: Vec<i16> = sparse
         .iter()
         .flat_map(|c| {

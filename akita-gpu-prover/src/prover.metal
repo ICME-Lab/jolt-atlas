@@ -695,3 +695,82 @@ kernel void channel_fields(device Channel *state,device const ulong *fields,cons
     if(i)return;
     Channel ch=*state;for(uint j=0;j<n*2;j++)absorb_word(ch,fields[j]);*state=ch;
 }
+
+// Heap levels store equality weights for successively longer prefixes of high bits.
+kernel void range_basis(device const F *points,device F *table,constant uint &rounds,uint i [[thread_position_in_grid]]){
+    uint low=rounds/2,hi_count=2u<<(rounds-low),node=i<hi_count?i:i-hi_count;
+    if(!node||i>=hi_count+(2u<<low))return;
+    uint bit=i<hi_count?rounds:low;
+    F weight=F(1,0,0,0);
+    for(uint mask=(1u<<(31-clz(node)))>>1;mask;mask>>=1){
+        uint j=(--bit+rounds-7)%rounds;F r=points[1+j];
+        weight=times(weight,(node&mask)?r:field_sub(F(1,0,0,0),r));
+    }
+    table[i]=weight;
+}
+struct Quartic {F a,b,c,d;};
+inline Quartic plus4(Quartic u,Quartic v){
+    return {field_add(u.a,v.a),field_add(u.b,v.b),field_add(u.c,v.c),field_add(u.d,v.d)};
+}
+inline F word(uint v){return F(v,0,0,0);}
+inline F signed_scale(F v,int k){F x=scale_word(v,abs(k));return k<0?field_sub(F(0),x):x;}
+inline int digit_image(device const char *digits,uint i,uint n){
+    int d=i<n?digits[i]:0;return d*(d+1);
+}
+inline void sum4(threadgroup Quartic *sh,Quartic v,uint lane){
+    sh[lane]=v;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=64;n;n>>=1){
+        if(lane<n)sh[lane]=plus4(sh[lane],sh[lane+n]);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+// Coefficients of P(a+bX), P(y)=y(y-2)(y-6)(y-12), excluding its constant.
+kernel void range_terms(device const char *digits,device const F *bound,device const F *table,
+    device Quartic *parts,constant uint4 &cfg,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint pairs=cfg.x,high=1u<<(cfg.y-cfg.y/2),low=max(1u,pairs/high);
+    Quartic sum={};
+    for(uint i=group*512+lane;i<min(pairs,(group+1)*512);i+=128){
+        int a=0,b=0;F x=0,delta_y=0;
+        if(cfg.z==0){
+            a=digit_image(digits,2*i,cfg.w); b=digit_image(digits,2*i+1,cfg.w)-a;
+            if(!b)continue;
+        }else{
+            x=bound[2*i];delta_y=field_sub(bound[2*i+1],x);
+            if(all(delta_y==0u))continue;
+        }
+        F w=table[min(high,pairs)+i/low];
+        if(low>1)w=times(w,table[2*high+low+i%low]);
+        Quartic v;
+        if(!cfg.z){
+            int b2=b*b;
+            v={signed_scale(w,b*(((4*a-60)*a+216)*a-144)),signed_scale(w,b2*((6*a-60)*a+108)),
+               signed_scale(w,b2*b*(4*a-20)),signed_scale(w,b2*b2)};
+        }else{
+            F u=times(w,delta_y);
+            v.a=times(u,field_sub(times(x,field_add(times(x,field_sub(scale_word(x,4),word(60))),word(216))),word(144)));
+            u=times(u,delta_y);
+            v.b=times(u,field_add(times(x,field_sub(scale_word(x,6),word(60))),word(108)));
+            u=times(u,delta_y);
+            v.c=times(u,field_sub(scale_word(x,4),word(20)));
+            v.d=times(u,delta_y);
+        }
+        sum=plus4(sum,v);
+    }
+    threadgroup Quartic tmp[128];sum4(tmp,sum,lane);if(!lane)parts[group]=tmp[0];
+}
+kernel void range_message(device const Quartic *parts,device Quartic *message,constant uint &n,
+    uint lane [[thread_index_in_threadgroup]]){
+    Quartic sum={};for(uint j=lane;j<n;j+=128)sum=plus4(sum,parts[j]);
+    threadgroup Quartic tmp[128];sum4(tmp,sum,lane);if(!lane)*message=tmp[0];
+}
+kernel void range_bind(device const char *digits,device const F *bound,device F *out,
+    device const F *point,constant uint3 &p,uint i [[thread_position_in_grid]]){
+    if(i>=p.x)return;
+    if(!p.y){
+        int a=digit_image(digits,2*i,p.z), b=digit_image(digits,2*i+1,p.z);
+        out[i]=field_add(word(a),signed_scale(*point,b-a));
+    }else{
+        F a=bound[2*i],b=bound[2*i+1];
+        out[i]=all(a==b)?a:field_add(a,times(*point,field_sub(b,a)));
+    }
+}

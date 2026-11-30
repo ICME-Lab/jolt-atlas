@@ -137,6 +137,10 @@ mod metal {
                     "matrix_sum",
                     "successor_decompose",
                     "channel_fields",
+                    "range_basis",
+                    "range_terms",
+                    "range_message",
+                    "range_bind",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -433,6 +437,9 @@ mod metal {
         successor: Object,
         successor_len: usize,
         successor_root: Object,
+        range_messages: Object,
+        range_nonces: Object,
+        range_end: Object,
         relation_points: Object,
         pub relation_nonces: [u32; 3],
         rounds: usize,
@@ -494,20 +501,7 @@ mod metal {
                 self.buffer(images as usize * 43, true)?,
                 self.buffer(commit_tiles.max(eval_tiles) as usize * 128 * 32, true)?,
             ];
-            let (mut descriptor, profile) = if vars == 13 {
-                (
-                    *include_bytes!("../parameters/onehot-13.descriptor"),
-                    include_bytes!("../parameters/onehot-13.header"),
-                )
-            } else {
-                (
-                    *include_bytes!("../parameters/onehot-16.descriptor"),
-                    include_bytes!("../parameters/onehot-16.header"),
-                )
-            };
-            let mut encoded_seed = [1; 33];
-            encoded_seed[1..].copy_from_slice(&seed);
-            descriptor[104..136].copy_from_slice(&super::hash(&encoded_seed));
+            let (descriptor, profile) = super::profile(vars, seed);
             let (spans, witness_size, span_groups) = witness_spans(layout);
             Ok(RootKey {
                 witness_size,
@@ -706,6 +700,18 @@ mod metal {
             for n in self.relation_nonces {
                 varint(&mut out, n);
             }
+            unsafe {
+                let messages = Metal::contents::<[u8; 64]>(&self.range_messages);
+                let nonces = Metal::contents::<u32>(&self.range_nonces);
+                for i in 0..self.rounds {
+                    out.extend(messages.add(i).read());
+                    varint(&mut out, nonces.add(i).read());
+                }
+                out.extend(Metal::contents::<[u8; 16]>(&self.range_end).read());
+                for i in self.rounds..self.rounds + 2 {
+                    varint(&mut out, nonces.add(i).read());
+                }
+            }
             out
         }
         pub fn successor_commitment(&self) -> [u8; 256] {
@@ -767,19 +773,7 @@ mod metal {
                     .copied()
                     .collect::<Vec<_>>(),
             )?;
-            let mut instance = vec![
-                252, 53, 11, 200, 45, 234, 72, 91, 58, 24, 179, 26, 120, 69, 232, 160, 45, 134, 49,
-                237, 138, 221, 1, 52, 30, 69, 136, 30, 170, 195, 117, 126,
-            ];
-            instance.extend((session.len() as u64).to_le_bytes());
-            instance.extend(session);
-            instance.resize(instance.len().next_multiple_of(8), 0);
-            let mut tag = [0; 32];
-            let domain = b"akita-pcs/transcript/v8/sha3";
-            tag[..domain.len()].copy_from_slice(domain);
-            instance.extend(tag);
-            instance.extend(320u64.to_le_bytes());
-            instance.extend(key.descriptor);
+            let instance = super::public_instance(&key.descriptor, session);
             let words = u32::try_from(instance.len() / 8).map_err(|_| "session too long")?;
             let instance = m.upload(&instance)?;
             let evaluation_point = m.upload(point)?;
@@ -787,6 +781,15 @@ mod metal {
             let weights = m.buffer(p as usize * 16, false)?;
             let nonce = m.buffer(20, false)?;
             let rounds = key.witness_size.next_power_of_two().ilog2();
+            let range_messages = m.buffer(rounds as usize * 64, false)?;
+            let range_nonces = m.buffer((rounds + 2) as usize * 4, false)?;
+            let range_points = m.buffer((rounds + 2) as usize * 16, true)?;
+            let range_end = m.buffer(16, false)?;
+            let domain = 1usize << rounds;
+            let range_buffers = [m.buffer(domain * 8, true)?, m.buffer(domain * 4, true)?];
+            let range_parts = m.buffer(domain.div_ceil(1024) * 64, true)?;
+            let basis_slots = (2usize << (rounds - rounds / 2)) + (2usize << (rounds / 2));
+            let range_basis = m.buffer(16 * basis_slots, true)?;
             let relation_points = m.buffer((rounds + 5) as usize * 16, false)?;
             let (terms, rank_bits, work) = if d == 512 { (19, 113, 0) } else { (31, 98, 6) };
             let fold_words = (p * b * (terms + rank_bits)).div_ceil(64);
@@ -983,6 +986,75 @@ mod metal {
                         1,
                     );
                 }
+                m.dispatch(
+                    e,
+                    40,
+                    &[(&relation_points, 0), (&range_basis, 0)],
+                    rounds,
+                    basis_slots.div_ceil(128),
+                );
+                for j in 0..rounds as usize {
+                    let pairs = domain >> (1 + j);
+                    let groups = pairs.div_ceil(512);
+                    let src = &range_buffers[(j + 1) % 2];
+                    let dst = if pairs == 1 {
+                        &range_end
+                    } else {
+                        &range_buffers[j % 2]
+                    };
+                    m.dispatch(
+                        e,
+                        41,
+                        &[
+                            (&successor, 0),
+                            (src, 0),
+                            (&range_basis, 0),
+                            (&range_parts, 0),
+                        ],
+                        [pairs as u32, rounds, j as u32, key.witness_size],
+                        groups,
+                    );
+                    m.dispatch(
+                        e,
+                        42,
+                        &[(&range_parts, 0), (&range_messages, j * 64)],
+                        groups as u32,
+                        1,
+                    );
+                    m.dispatch(e, 39, &[(&channel, 0), (&range_messages, j * 64)], 4u32, 1);
+                    m.dispatch(
+                        e,
+                        29,
+                        &[
+                            (&channel, 0),
+                            (&range_nonces, j * 4),
+                            (&range_points, j * 16),
+                        ],
+                        [1u32, 3],
+                        1,
+                    );
+                    m.dispatch(
+                        e,
+                        43,
+                        &[(&successor, 0), (src, 0), (dst, 0), (&range_points, j * 16)],
+                        [pairs as u32, j as u32, key.witness_size, 0],
+                        pairs.div_ceil(128),
+                    );
+                }
+                m.dispatch(e, 39, &[(&channel, 0), (&range_end, 0)], 1u32, 1);
+                for i in rounds as usize..rounds as usize + 2 {
+                    m.dispatch(
+                        e,
+                        29,
+                        &[
+                            (&channel, 0),
+                            (&range_nonces, i * 4),
+                            (&range_points, i * 16),
+                        ],
+                        [1u32, 1],
+                        1,
+                    );
+                }
                 Ok(())
             })?;
             unsafe {
@@ -1001,7 +1073,18 @@ mod metal {
                 if relation_nonces.contains(&u32::MAX) {
                     return Err("Akita relation challenge sampling exhausted".into());
                 }
+                if std::slice::from_raw_parts(
+                    Metal::contents::<u32>(&range_nonces),
+                    (rounds + 2) as usize,
+                )
+                .contains(&u32::MAX)
+                {
+                    return Err("Akita range challenge sampling exhausted".into());
+                }
                 Ok(PreparedOpening {
+                    range_messages,
+                    range_end,
+                    range_nonces,
                     relation_points,
                     relation_nonces,
                     rounds: rounds as usize,
@@ -1397,6 +1480,65 @@ fn mul(a: u128, b: u128) -> u128 {
         (t >> 64) * k,
     )
 }
+fn profile(vars: usize, seed: [u8; 32]) -> ([u8; 320], &'static [u8; 247]) {
+    let (mut descriptor, profile) = if vars == 13 {
+        (
+            *include_bytes!("../parameters/onehot-13.descriptor"),
+            include_bytes!("../parameters/onehot-13.header"),
+        )
+    } else {
+        (
+            *include_bytes!("../parameters/onehot-16.descriptor"),
+            include_bytes!("../parameters/onehot-16.header"),
+        )
+    };
+    let mut encoded_seed = [1; 33];
+    encoded_seed[1..].copy_from_slice(&seed);
+    descriptor[104..136].copy_from_slice(&hash(&encoded_seed));
+    (descriptor, profile)
+}
+fn public_instance(descriptor: &[u8; 320], session: &[u8]) -> Vec<u8> {
+    let mut instance = vec![
+        252, 53, 11, 200, 45, 234, 72, 91, 58, 24, 179, 26, 120, 69, 232, 160, 45, 134, 49, 237,
+        138, 221, 1, 52, 30, 69, 136, 30, 170, 195, 117, 126,
+    ];
+    instance.extend((session.len() as u64).to_le_bytes());
+    instance.extend(session);
+    instance.resize(instance.len().next_multiple_of(8), 0);
+    let mut tag = [0; 32];
+    let domain = b"akita-pcs/transcript/v8/sha3";
+    tag[..domain.len()].copy_from_slice(domain);
+    instance.extend(tag);
+    instance.extend(320u64.to_le_bytes());
+    instance.extend(descriptor);
+    instance
+}
+fn permute(state: &mut [u64; 25]) {
+    let mut lfsr = 1u8;
+    for _ in 0..24 {
+        let c: [u64; 5] = std::array::from_fn(|x| (0..5).fold(0, |a, y| a ^ state[5 * y + x]));
+        for (i, v) in state.iter_mut().enumerate() {
+            *v ^= c[(i + 4) % 5] ^ c[(i + 1) % 5].rotate_left(1);
+        }
+        let (mut x, mut y, mut prev) = (1, 0, state[1]);
+        for k in 1..=24 {
+            (x, y) = (y, (2 * x + 3 * y) % 5);
+            prev = std::mem::replace(&mut state[x + 5 * y], prev.rotate_left(k * (k + 1) / 2));
+        }
+        for row in state.chunks_exact_mut(5) {
+            let old: [u64; 5] = row[..].try_into().unwrap();
+            for x in 0..5 {
+                row[x] = old[x] ^ (!old[(x + 1) % 5] & old[(x + 2) % 5]);
+            }
+        }
+        for j in 0..7 {
+            if lfsr & 1 != 0 {
+                state[0] ^= 1u64 << ((1 << j) - 1);
+            }
+            lfsr = (lfsr << 1) ^ if lfsr >> 7 == 1 { 0x71 } else { 0 };
+        }
+    }
+}
 fn hash(input: &[u8]) -> [u8; 32] {
     let mut state = [0u64; 25];
     let mut blocks = input.chunks_exact(136);
@@ -1404,30 +1546,7 @@ fn hash(input: &[u8]) -> [u8; 32] {
         for (lane, b) in state.iter_mut().zip(bytes.chunks_exact(8)) {
             *lane ^= u64::from_le_bytes(b.try_into().unwrap())
         }
-        let mut lfsr = 1u8;
-        for _ in 0..24 {
-            let c: [u64; 5] = std::array::from_fn(|x| (0..5).fold(0, |a, y| a ^ state[5 * y + x]));
-            for (i, v) in state.iter_mut().enumerate() {
-                *v ^= c[(i + 4) % 5] ^ c[(i + 1) % 5].rotate_left(1);
-            }
-            let (mut x, mut y, mut prev) = (1, 0, state[1]);
-            for k in 1..=24 {
-                (x, y) = (y, (2 * x + 3 * y) % 5);
-                prev = std::mem::replace(&mut state[x + 5 * y], prev.rotate_left(k * (k + 1) / 2));
-            }
-            for row in state.chunks_exact_mut(5) {
-                let old: [u64; 5] = row[..].try_into().unwrap();
-                for x in 0..5 {
-                    row[x] = old[x] ^ (!old[(x + 1) % 5] & old[(x + 2) % 5]);
-                }
-            }
-            for j in 0..7 {
-                if lfsr & 1 != 0 {
-                    state[0] ^= 1u64 << ((1 << j) - 1);
-                }
-                lfsr = (lfsr << 1) ^ if lfsr >> 7 == 1 { 0x71 } else { 0 };
-            }
-        }
+        permute(&mut state);
     };
     for b in &mut blocks {
         absorb(b)
@@ -1538,4 +1657,163 @@ impl ProductProof {
         input_point.extend(point);
         Ok((input_point, self.evaluations[0]))
     }
+}
+
+struct Reader<'a> {
+    wire: &'a [u8],
+    sponge: [u64; 25],
+    input: usize,
+    output: usize,
+}
+impl Reader<'_> {
+    fn absorb(&mut self, bytes: &[u8]) {
+        for word in bytes.chunks_exact(8) {
+            if self.input == 17 {
+                permute(&mut self.sponge);
+                self.input = 0;
+            }
+            self.sponge[self.input] = u64::from_le_bytes(word.try_into().unwrap());
+            self.input += 1;
+        }
+        self.output = 17;
+    }
+    fn draw(&mut self) -> u64 {
+        if self.output == 17 {
+            permute(&mut self.sponge);
+            self.output = 0;
+        }
+        self.input = 0;
+        let x = self.sponge[self.output];
+        self.output += 1;
+        x
+    }
+    fn fields<const N: usize>(&mut self) -> Result<[u128; N], String> {
+        let (encoded, rest) = self
+            .wire
+            .split_at_checked(16 * N)
+            .ok_or("truncated field group")?;
+        let values = std::array::from_fn(|i| {
+            u128::from_le_bytes(encoded[16 * i..16 * i + 16].try_into().unwrap())
+        });
+        if values.iter().any(|&v| v >= MODULUS) {
+            return Err("noncanonical field group".into());
+        }
+        self.wire = rest;
+        self.absorb(encoded);
+        Ok(values)
+    }
+    fn nonce(&mut self) -> Result<u32, String> {
+        let mut n = 0;
+        for shift in (0..32).step_by(7) {
+            let (&b, rest) = self.wire.split_first().ok_or("missing nonce")?;
+            self.wire = rest;
+            if (shift == 28 && b > 15) || (shift != 0 && b == 0) {
+                return Err("noncanonical nonce".into());
+            }
+            n |= u32::from(b & 127) << shift;
+            if b < 128 {
+                self.absorb(&u64::from(n).to_le_bytes());
+                return Ok(n);
+            }
+        }
+        Err("nonce exceeds u32".into())
+    }
+    fn work(&mut self, bits: u32) -> Result<(), String> {
+        if self.nonce()? >= (128 << bits) || self.draw() & ((1 << bits) - 1) != 0 {
+            return Err("invalid Akita proof of work".into());
+        }
+        Ok(())
+    }
+    fn challenges(&mut self, bits: u32, n: usize) -> Result<Vec<u128>, String> {
+        self.work(bits)?;
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..=n {
+            let v = self.draw() as u128 | ((self.draw() as u128) << 64);
+            if v < MODULUS && out.len() < n {
+                out.push(v);
+            }
+        }
+        if out.len() != n {
+            return Err("insufficient canonical challenges".into());
+        }
+        Ok(out)
+    }
+}
+/// Check the root transcript through the digit-range reduction only. The returned
+/// claim still needs the relation sumcheck and recursive PCS verification.
+pub fn reduce_root_range(
+    seed: [u8; 32],
+    session: &[u8],
+    commitment: &[u8; 256],
+    point: &[u128],
+    values: &[u128],
+    prefix: &[u8],
+) -> Result<(Vec<u128>, u128), String> {
+    let (d, terms, rank_bits, blocks, rounds) = match (point.len(), values.len()) {
+        (13, 2) => (512u32, 19, 113, 8, 20usize),
+        (16, 47) => (128u32, 31, 98, 2, 22usize),
+        _ => return Err("unknown root profile".into()),
+    };
+    if point.iter().chain(values).any(|&v| v >= MODULUS)
+        || commitment
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .any(|&b| u128::from_le_bytes(b) >= MODULUS)
+    {
+        return Err("noncanonical public field".into());
+    }
+    let mut ch = Reader {
+        wire: prefix,
+        sponge: [0; 25],
+        input: 0,
+        output: 17,
+    };
+    let (desc, header) = profile(point.len(), seed);
+    ch.absorb(&public_instance(&desc, session));
+    let mut data = header.to_vec();
+    data.extend(commitment);
+    ch.absorb(&hash(&data));
+    for v in point.iter().chain(values) {
+        ch.absorb(&v.to_le_bytes());
+    }
+    ch.fields::<16>()?;
+    ch.challenges(values.len().ilog2() + 1, values.len())?;
+    if ch.nonce()? != 0 {
+        return Err("unsupported fold retry".into());
+    }
+    if d == 128 {
+        ch.work(6)?;
+    }
+    for _ in 0..(values.len() * blocks * (terms + rank_bits)).div_ceil(64) {
+        ch.draw();
+    }
+    ch.fields::<16>()?;
+    ch.challenges(d.ilog2() + 1, 1)?;
+    let mut tau = ch.challenges(5, rounds)?;
+    tau.rotate_right(7);
+    ch.challenges(3, 4)?;
+    let mut claim = 0;
+    let mut r = Vec::with_capacity(rounds);
+    for anchor in tau {
+        let coeff = ch.fields::<4>()?;
+        let x = ch.challenges(3, 1)?[0];
+        let sum = coeff.iter().copied().fold(0, add);
+        let at_x = coeff.iter().rev().fold(0, |acc, &v| add(v, mul(x, acc)));
+        claim = add(sub(claim, mul(anchor, sum)), mul(x, at_x));
+        r.push(x);
+    }
+    let [image] = ch.fields::<1>()?;
+    let terminal = [0, 2, 6, 12]
+        .into_iter()
+        .fold(1, |acc, k| mul(acc, sub(image, k)));
+    if terminal != claim {
+        return Err("invalid range sumcheck".into());
+    }
+    ch.challenges(1, 1)?;
+    ch.challenges(1, 1)?;
+    if !ch.wire.is_empty() {
+        return Err("trailing range proof data".into());
+    }
+    Ok((r, image))
 }

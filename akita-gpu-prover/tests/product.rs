@@ -388,6 +388,12 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].weighted_values[0].histogram ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].histogram ^= 1;
+    proof.down[0].weighted_values[0].qk.remainders[0] ^= 1;
+    reject(proof);
+    proof.down[0].weighted_values[0].qk.remainders[0] ^= 1;
+    proof.down[0].weighted_values[0].qk.query ^= 1;
+    reject(proof);
+    proof.down[0].weighted_values[0].qk.query ^= 1;
     proof.down[0].weighted_values[0].remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].remainder ^= 1;
@@ -469,7 +475,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         assert_eq!(groups.len(), 13);
         eprintln!(
-            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down and attention output projections and causal weighted sums, V projection and exponential lookup wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down and attention output projections and causal weighted sums, V projection, exponential lookup and QK product reduction wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected

@@ -219,6 +219,7 @@ mod metal {
                     "exp_select",
                     "exp_mix",
                     "exp_interval",
+                    "score_product",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2303,7 +2304,18 @@ mod metal {
                 .map(|_| m.buffer(k * (3 * 3079 + 4) * 16, true))
                 .transpose()?;
             let rms_rows = commit.map(|_| m.buffer(k * 35 * 16, false)).transpose()?;
-            let pv_stride = 81
+            let mut slots = vec![u32::MAX; n];
+            for (i, &position) in positions.iter().enumerate() {
+                slots[position as usize] = i as u32;
+            }
+            let score_ranges = commit
+                .map(|_| -> Result<_, String> {
+                    Ok((m.upload(&slots)?, m.buffer(k * 16 * time_bound * 4, true)?))
+                })
+                .transpose()?;
+            let saved_q = commit.map(|_| m.buffer(k * 2048 * 4, true)).transpose()?;
+            let down_rem = commit.map(|_| buf(1024)).transpose()?;
+            let pv_stride = 101
                 + 9 * (1 + *positions.iter().max().unwrap())
                     .next_power_of_two()
                     .ilog2() as usize;
@@ -2414,7 +2426,28 @@ mod metal {
                         norm(tensor, scale, tensor, 128, n * heads, false);
                         run(20, &[tensor, &rope, &error], heads as u32, n * heads / 2);
                     }
-                    run(21, &[&query, &key, &scores, &error], n as u32, n * 16);
+                    if let Some(q) = saved_q.as_ref().filter(|_| l == 27) {
+                        run(25, &[&query, &pos, q], 2048, k * 16);
+                    }
+                    let ranges = score_ranges.as_ref().filter(|_| l == 27);
+                    let (selected, remainders, bound) = ranges
+                        .map_or((&pos, &scores, 0), |(idx, rem)| {
+                            (idx, rem, time_bound as u32)
+                        });
+                    m.dispatch(
+                        e,
+                        21,
+                        &[
+                            (&query, 0),
+                            (&key, 0),
+                            (&scores, 0),
+                            (&error, 0),
+                            (selected, 0),
+                            (remainders, 0),
+                        ],
+                        [n as u32, bound],
+                        n * 16,
+                    );
                     if let Some((digits, _, _)) = rounding.as_ref().filter(|_| l == 27) {
                         m.dispatch(
                             e,
@@ -2480,7 +2513,7 @@ mod metal {
                         n,
                         3072,
                         1024,
-                        (l == 27 && commit.is_some()).then_some(&key),
+                        down_rem.as_ref().filter(|_| l == 27),
                     );
                     run(
                         23,
@@ -2507,7 +2540,18 @@ mod metal {
                         n as u32,
                         k * 16,
                     );
-                    run(78, &[&residuals[28], &mid, &key, &pos, digits], 30, k * 8);
+                    run(
+                        78,
+                        &[
+                            &residuals[28],
+                            &mid,
+                            down_rem.as_ref().unwrap(),
+                            &pos,
+                            digits,
+                        ],
+                        30,
+                        k * 8,
+                    );
                     run(78, &[&mid, &residuals[27], &query, &pos, digits], 55, k * 8);
                     m.dispatch(
                         e,
@@ -2747,7 +2791,14 @@ mod metal {
                                 );
                             };
                         let gated = gate_output.as_ref().unwrap();
-                        project_residual(&mid, &key, gated, self.weights.last().unwrap(), 3072, 0);
+                        project_residual(
+                            &mid,
+                            down_rem.as_ref().unwrap(),
+                            gated,
+                            self.weights.last().unwrap(),
+                            3072,
+                            0,
+                        );
                         m.dispatch(e, 4, &[(dm, 12 * 32), (wtiles, 0)], 4096u32, 32);
                         m.dispatch(
                             e,
@@ -2984,6 +3035,23 @@ mod metal {
                             [time_bound as u32, pos, time, pv_stride as u32],
                             16,
                         );
+                        m.dispatch(
+                            e,
+                            119,
+                            &[
+                                (saved_q.as_ref().unwrap(), i * 2048 * 4),
+                                (&key, 0),
+                                basis,
+                                row,
+                                work,
+                                (
+                                    &score_ranges.as_ref().unwrap().1,
+                                    slots[pos as usize] as usize * 16 * time_bound * 4,
+                                ),
+                            ],
+                            [pos, time, pv_stride as u32, time_bound as u32],
+                            16,
+                        );
                     }
                     m.dispatch(
                         e,
@@ -3208,6 +3276,10 @@ mod metal {
                                                         as usize;
                                                 let exp = at.add(29 + 3 * rounds);
                                                 super::AttentionProduct {
+                                                    qk: at
+                                                        .add(81 + 9 * rounds)
+                                                        .cast::<super::ScoreProduct>()
+                                                        .read(),
                                                     score_interval: at
                                                         .add(73 + 9 * rounds)
                                                         .cast::<[u128; 5]>()
@@ -3631,7 +3703,16 @@ pub struct RmsClaim {
     pub point: Vec<u128>,
     pub residual: u128,
 }
+#[repr(C)]
+pub struct ScoreProduct {
+    /// First and second rounding remainders at the time challenge, then at the maximum.
+    pub remainders: [u128; 4],
+    pub rounds: [[u128; 2]; 7],
+    pub query: u128,
+    pub key: u128,
+}
 pub struct AttentionProduct {
+    pub qk: ScoreProduct,
     /// Maximum, its key position, score evaluation and distances to both lookup boundaries.
     pub score_interval: [u128; 5],
     pub exp_rounds: [[u128; 2]; 13],
@@ -3652,6 +3733,11 @@ pub struct AttentionProduct {
 /// The row mass and weighted sum use the exponential weight at the returned time point.
 /// Division by the mass is checked against the committed attention digits.
 pub struct AttentionClaim {
+    /// Rotated Q and K at channel_point; K combines the time evaluation and the maximum position.
+    pub channel_point: Vec<u128>,
+    pub max_mix: u128,
+    pub rotated: [u128; 2],
+    pub score_remainders: [u128; 4],
     pub score: u128,
     pub max_score: u128,
     pub max_position: u32,
@@ -3723,7 +3809,7 @@ pub struct HeadProof {
 }
 
 /// Use trusted Q14 weights for the language head, final norm, and final block projections.
-/// Input normalization, Q/K scores (including the maximum) and value-projection rounding require earlier proofs.
+/// Input normalization, rotated Q/K evaluations and Q/K and value-projection rounding require earlier proofs.
 /// Each digit group needs an Akita opening at its returned point against the corresponding root.
 pub fn reduce_greedy_head(
     table: &[i16],
@@ -4185,7 +4271,7 @@ pub fn reduce_greedy_head(
             }
             let mut bytes = digest.to_vec();
             bytes.extend(d.lookup_value.to_le_bytes());
-            let (selector_point, value) =
+            let (selector_point, _, value) =
                 selector_reduction(hash(&bytes), d.lookup_value, &d.selector_rounds);
             let selector_point: [u128; 12] = selector_point.try_into().unwrap();
             let row_eq = selector_point
@@ -4341,7 +4427,7 @@ pub fn reduce_greedy_head(
                 }
                 let mut bytes = digest.to_vec();
                 bytes.extend(pv.histogram.to_le_bytes());
-                let (key_point, end) =
+                let (key_point, key_digest, end) =
                     selector_reduction(hash(&bytes), pv.histogram, &pv.key_rounds);
                 let row_eq = time.iter().zip(&key_point).fold(1, |a, (&t, &p)| {
                     mul(a, add(mul(t, p), mul(sub(1, t), sub(1, p))))
@@ -4349,7 +4435,57 @@ pub fn reduce_greedy_head(
                 if end != pv.key_evaluations.iter().copied().fold(row_eq, mul) {
                     return Err("exponential selector sumcheck failed".into());
                 }
+                let qk = &pv.qk;
+                let mut bytes = key_digest.to_vec();
+                bytes.extend(b"qkscore1");
+                for v in pv.key_evaluations.into_iter().chain(qk.remainders) {
+                    if v >= MODULUS {
+                        return Err("noncanonical QK evaluation".into());
+                    }
+                    bytes.extend(v.to_le_bytes());
+                }
+                for &v in &qk.remainders[2..] {
+                    if v > 8192 && v < MODULUS - 8192 {
+                        return Err("invalid QK remainder at maximum".into());
+                    }
+                }
+                // At a Boolean key position both divisions can be checked with signed integers.
+                let signed = |v: u128| {
+                    if v > MODULUS / 2 {
+                        -((MODULUS - v) as i64)
+                    } else {
+                        v as i64
+                    }
+                };
+                let maximum = signed(max_score);
+                let first_rem = signed(qk.remainders[2]);
+                let second_rem = signed(qk.remainders[3]);
+                let scaled = 16384 * maximum + second_rem;
+                let invalid_tie = |q: i64, r: i64| r.abs() == 8192 && r.signum() != -q.signum();
+                if scaled % 1448 != 0
+                    || invalid_tie(maximum, second_rem)
+                    || invalid_tie(scaled / 1448, first_rem)
+                {
+                    return Err("QK rounding at maximum failed".into());
+                }
+                let seed = hash(&bytes);
+                let max_mix = u128::from_le_bytes(seed[..16].try_into().unwrap()) % MODULUS;
+                let combined = |a, b| add(a, mul(max_mix, b));
+                let [a, b, c, d] = qk.remainders;
+                let raw = add(
+                    mul(16384 * 16384, combined(score, max_score)),
+                    add(mul(1448, combined(a, c)), mul(16384, combined(b, d))),
+                );
+                const INV_1448: u128 = 240406672210027657543530541020928972259;
+                let (channel_point, _, end) = product_rounds(seed, mul(raw, INV_1448), &qk.rounds)?;
+                if qk.query >= MODULUS || qk.key >= MODULUS || end != mul(qk.query, qk.key) {
+                    return Err("attention QK product failed".into());
+                }
                 weighted_values.push(AttentionClaim {
+                    channel_point,
+                    max_mix,
+                    rotated: [qk.query, qk.key],
+                    score_remainders: qk.remainders,
                     score,
                     max_score,
                     max_position: at as u32,
@@ -4865,7 +5001,7 @@ fn selector_reduction(
     mut digest: [u8; 32],
     mut value: u128,
     messages: &[[u128; 5]],
-) -> (Vec<u128>, u128) {
+) -> (Vec<u128>, [u8; 32], u128) {
     let mut point = Vec::with_capacity(messages.len());
     for c in messages {
         let mut bytes = [0u8; 112];
@@ -4882,7 +5018,7 @@ fn selector_reduction(
         let high = c[1..].iter().rev().fold(0, |a, &v| add(v, mul(r, a)));
         value = add(c[0], mul(r, add(c1, mul(r, high))));
     }
-    (point, value)
+    (point, digest, value)
 }
 fn product_rounds(
     mut digest: [u8; 32],

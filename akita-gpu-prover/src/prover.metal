@@ -424,12 +424,15 @@ kernel void rotate_qk(device int *x,device const int2 *table,device atomic_uint 
     x[base+64]=activation(nearest(b*cs.x+a*cs.y,16384),error);
 }
 kernel void causal_scores(device const int *q,device const int *k,device int *scores,device atomic_uint *error,
-                          constant uint &tokens,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
-    uint row=group/16,head=group%16;
+                          device const uint *selected,device short2 *remainders,constant uint2 &cfg,
+                          uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint row=group/16,head=group%16,slot=cfg.y?selected[row]:~0u;
     for(uint pos=lane;pos<=row;pos+=128){
         long dot=0;
         for(uint j=0;j<128;j++)dot+=long(q[group*128+j])*k[(pos*8+head/2)*128+j];
-        scores[group*tokens+pos]=activation(nearest(nearest(dot,16384)*1448,16384),error);
+        long a=nearest(dot,16384),scaled=a*1448,b=nearest(scaled,16384);
+        scores[group*cfg.x+pos]=activation(b,error);
+        if(slot!=~0u)remainders[(slot*16+head)*cfg.y+pos]=short2(dot-a*16384,scaled-b*16384);
     }
 }
 kernel void weighted_values(device int *scores,device const int *v,device const uint *exp_table,
@@ -1962,4 +1965,38 @@ kernel void exp_interval(device const uchar4 *keys,device const ulong *slack,dev
     head_hash(s,9);ulong a[25]={};for(uint j=0;j<4;j++)a[j]=s[j];
     for(uint j=0;j<10;j++)a[4+j]=((device ulong*)out)[j];head_hash(a,14);for(uint j=0;j<4;j++)digest[j]=a[j];
     for(uint i=0;i<3;i++){ulong m[25]={};for(uint j=0;j<4;j++)m[j]=a[j];m[4]=i;head_hash(m,5);out[5+i]=field_add(as_type<F>(ulong2(m[0],m[1])),F(0));}
+}
+
+kernel void score_product(device const int *query,device const int *keys,device const F *basis,
+    device F *records,device Pair *scratch,device const short2 *remainders,constant uint4 &cfg,
+    uint h [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint r=ctz(cfg.y);device F *row=records+h*cfg.z,*out=row+81+9*r;
+    device const int *q=query+h*128,*key=keys+(h/2)*128;
+    device ulong *digest=(device ulong*)(row+5);
+    uint at=row[74+9*r].x;threadgroup Quartic sums[128];threadgroup Pair partial[128];
+    threadgroup F point,mix;Quartic local={};
+    for(uint t=lane;t<=cfg.x;t+=128){
+        short2 rem=remainders[h*cfg.w+t];int rem1=rem.x,rem2=rem.y;
+        F e=basis[h*cfg.y+t];local.a=field_add(local.a,signed_scale(e,rem1));local.b=field_add(local.b,signed_scale(e,rem2));
+        if(t==at){local.c=signed_scale(word(1),rem1);local.d=signed_scale(word(1),rem2);}
+    }
+    sum4(sums,local,lane);
+    if(!lane){
+        out[0]=sums[0].a;out[1]=sums[0].b;out[2]=sums[0].c;out[3]=sums[0].d;
+        // Hash in two Keccak blocks, matching the verifier's 168-byte input.
+        ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];s[4]=0x3165726f63736b71ul;
+        device ulong *term=(device ulong*)(row+69+8*r);
+        for(uint j=0;j<8;j++)s[5+j]=term[j];
+        for(uint j=0;j<4;j++)s[13+j]=((device ulong*)out)[j];
+        permutation(s);
+        for(uint j=0;j<4;j++)s[j]^=((device ulong*)out)[4+j];
+        head_hash(s,4);for(uint j=0;j<4;j++)digest[j]=s[j];mix=field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
+    }
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    F k=signed_scale(mix,key[at*1024+lane]);
+    for(uint t=0;t<=cfg.x;t++)k=field_add(k,signed_scale(basis[h*cfg.y+t],key[t*1024+lane]));
+    device Pair *ab=scratch+128*h;ab[lane]={signed_scale(word(1),q[lane]),k};
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    pair_sumcheck(ab,128,digest,(device Pair*)(out+4),nullptr,partial,point,lane);
+    if(!lane){out[18]=ab[0].zero;out[19]=ab[0].quadratic;}
 }

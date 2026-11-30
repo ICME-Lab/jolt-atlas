@@ -220,6 +220,11 @@ mod metal {
                     "exp_mix",
                     "exp_interval",
                     "score_product",
+                    "rotation_factors",
+                    "rotation_product",
+                    "query_norm",
+                    "query_factors",
+                    "query_projection",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2201,18 +2206,7 @@ mod metal {
             let tok = m.upload(tokens)?;
             let pos = m.upload(positions)?;
             let error = m.upload(&[0u32])?;
-            let rope: Vec<_> = (0..n)
-                .flat_map(|p| {
-                    (0..64).map(move |i| {
-                        let angle = p as f64 * 1e6f64.powf(-(i as f64) / 64.);
-                        [
-                            (angle.cos() * 16384.).round() as i32,
-                            (angle.sin() * 16384.).round() as i32,
-                        ]
-                    })
-                })
-                .collect();
-            let rope = m.upload(&rope)?;
+            let rope = m.upload(&super::rope_table(n))?;
             let buf = |width: usize| m.buffer(n * width * 4, true);
             let residuals = (0..29)
                 .map(|_| m.buffer(n * 1024 * 4, false))
@@ -2260,7 +2254,7 @@ mod metal {
                         m.buffer((1 << 18) * 16, true)?,
                         m.buffer(
                             (tile_count * 1024)
-                                .max(time_bound * 16 + (2 * 8192 * 16).max(5 * time_bound * 16))
+                                .max(time_bound * 16 + (2 * 8192 * 16).max(257 * time_bound))
                                 * 16,
                             true,
                         )?,
@@ -2315,8 +2309,12 @@ mod metal {
                 .transpose()?;
             let saved_q = commit.map(|_| m.buffer(k * 2048 * 4, true)).transpose()?;
             let down_rem = commit.map(|_| buf(1024)).transpose()?;
-            let pv_stride = 101
-                + 9 * (1 + *positions.iter().max().unwrap())
+            let pre_rotation = commit
+                .map(|_| -> Result<_, String> { Ok([buf(2048)?, buf(1024)?]) })
+                .transpose()?;
+            let projected_q = commit.map(|_| m.buffer(k * 2048 * 4, true)).transpose()?;
+            let pv_stride = 194
+                + 11 * (1 + *positions.iter().max().unwrap())
                     .next_power_of_two()
                     .ilog2() as usize;
 
@@ -2422,9 +2420,21 @@ mod metal {
                     ] {
                         mm(norm_input, weight, dst, n, 1024, width, remainder);
                     }
+                    if let Some(raw) = projected_q.as_ref().filter(|_| l == 27) {
+                        run(25, &[&query, &pos, raw], 2048, k * 16);
+                    }
                     for (tensor, scale, heads) in [(&query, &w[4], 16), (&key, &w[5], 8)] {
-                        norm(tensor, scale, tensor, 128, n * heads, false);
-                        run(20, &[tensor, &rope, &error], heads as u32, n * heads / 2);
+                        let normalized = pre_rotation
+                            .as_ref()
+                            .filter(|_| l == 27)
+                            .map_or(tensor, |v| &v[usize::from(heads == 8)]);
+                        norm(tensor, scale, normalized, 128, n * heads, false);
+                        run(
+                            20,
+                            &[normalized, &rope, &error, tensor],
+                            heads as u32,
+                            n * heads / 2,
+                        );
                     }
                     if let Some(q) = saved_q.as_ref().filter(|_| l == 27) {
                         run(25, &[&query, &pos, q], 2048, k * 16);
@@ -3052,6 +3062,69 @@ mod metal {
                             [pos, time, pv_stride as u32, time_bound as u32],
                             16,
                         );
+                        let normalized = pre_rotation.as_ref().unwrap();
+                        for h in 0..16 {
+                            let rec = (row.0, row.1 + h * pv_stride * 16);
+                            for (is_key, len, input, rotated, stride) in [
+                                (0u32, 1u32, &normalized[0], &query, 2048usize),
+                                (1, time, &normalized[1], &key, 1024usize),
+                            ] {
+                                let first = if is_key == 0 {
+                                    pos as usize * stride + h * 128
+                                } else {
+                                    h / 2 * 128
+                                };
+                                let rotated = if is_key == 0 {
+                                    (saved_q.as_ref().unwrap(), (i * 2048 + h * 128) * 4)
+                                } else {
+                                    (rotated, first * 4)
+                                };
+                                let sums = (wtiles, work.1 + len as usize * 128 * 32);
+                                m.dispatch(
+                                    e,
+                                    120,
+                                    &[
+                                        (input, first * 4),
+                                        rotated,
+                                        (&rope, 0),
+                                        (basis.0, basis.1 + h * time as usize * 16),
+                                        rec,
+                                        work,
+                                        sums,
+                                    ],
+                                    [pos, time, is_key, len],
+                                    len as usize,
+                                );
+                                m.dispatch(e, 121, &[work, sums, rec], [time, is_key, len], 1);
+                            }
+                            let tail = self.weights.len();
+                            m.dispatch(
+                                e,
+                                122,
+                                &[
+                                    (projected_q.as_ref().unwrap(), (i * 2048 + h * 128) * 4),
+                                    (&normalized[0], (pos as usize * 2048 + h * 128) * 4),
+                                    (&self.weights[tail - 7], 0),
+                                    rec,
+                                    work,
+                                ],
+                                time,
+                                1,
+                            );
+                            m.dispatch(
+                                e,
+                                123,
+                                &[
+                                    (v_input.as_ref().unwrap(), pos as usize * 1024 * 4),
+                                    (&self.weights[tail - 10], h * 128 * 1024 * 2),
+                                    rec,
+                                    work,
+                                ],
+                                time,
+                                8,
+                            );
+                            m.dispatch(e, 124, &[rec, work], time, 1);
+                        }
                     }
                     m.dispatch(
                         e,
@@ -3280,6 +3353,24 @@ mod metal {
                                                         .add(81 + 9 * rounds)
                                                         .cast::<super::ScoreProduct>()
                                                         .read(),
+                                                    query: at
+                                                        .add(148 + 11 * rounds)
+                                                        .cast::<super::QueryProjection>()
+                                                        .read(),
+                                                    rotation: std::array::from_fn(|side| {
+                                                        let len = 7 + side * rounds;
+                                                        let out =
+                                                            at.add(109 + 9 * rounds + side * 16);
+                                                        super::RotationProduct {
+                                                            remainder: out.read(),
+                                                            rounds: std::slice::from_raw_parts(
+                                                                out.add(1).cast(),
+                                                                len,
+                                                            )
+                                                            .to_vec(),
+                                                            normalized: out.add(1 + 2 * len).read(),
+                                                        }
+                                                    }),
                                                     score_interval: at
                                                         .add(73 + 9 * rounds)
                                                         .cast::<[u128; 5]>()
@@ -3711,7 +3802,24 @@ pub struct ScoreProduct {
     pub query: u128,
     pub key: u128,
 }
+#[repr(C)]
+pub struct QueryProjection {
+    pub square: u128,
+    pub norm_remainder: u128,
+    pub norm_rounds: [[u128; 2]; 7],
+    pub projected: u128,
+    pub projection_remainder: u128,
+    pub projection_rounds: [[u128; 2]; 10],
+    pub block_normalized: u128,
+}
+pub struct RotationProduct {
+    pub remainder: u128,
+    pub rounds: Vec<[u128; 2]>,
+    pub normalized: u128,
+}
 pub struct AttentionProduct {
+    pub rotation: [RotationProduct; 2],
+    pub query: QueryProjection,
     pub qk: ScoreProduct,
     /// Maximum, its key position, score evaluation and distances to both lookup boundaries.
     pub score_interval: [u128; 5],
@@ -3738,6 +3846,13 @@ pub struct AttentionClaim {
     pub max_mix: u128,
     pub rotated: [u128; 2],
     pub score_remainders: [u128; 4],
+    /// Before RoPE, Q is evaluated on channels and K on time followed by channels.
+    pub rotation_points: [Vec<u128>; 2],
+    pub query_input_point: Vec<u128>,
+    pub query_input: u128,
+    pub query_remainders: [u128; 2],
+    pub pre_rotation: [u128; 2],
+    pub rotation_remainders: [u128; 2],
     pub score: u128,
     pub max_score: u128,
     pub max_position: u32,
@@ -3809,7 +3924,7 @@ pub struct HeadProof {
 }
 
 /// Use trusted Q14 weights for the language head, final norm, and final block projections.
-/// Input normalization, rotated Q/K evaluations and Q/K and value-projection rounding require earlier proofs.
+/// K normalization and projection, block normalization and the outstanding rounding claims remain to be proved.
 /// Each digit group needs an Akita opening at its returned point against the corresponding root.
 pub fn reduce_greedy_head(
     table: &[i16],
@@ -3819,6 +3934,8 @@ pub fn reduce_greedy_head(
     gate_projection: &[i16],
     attention_projection: &[i16],
     value_projection: &[i16],
+    query_projection: &[i16],
+    query_norm: &[i32; 128],
     context: [u8; 32],
     seed: [u8; 32],
     tokens: &[u32],
@@ -3829,7 +3946,8 @@ pub fn reduce_greedy_head(
     proof: &HeadProof,
 ) -> Result<HeadClaims, String> {
     let k = positions.len();
-    if value_projection.len() != 1024 * 1024
+    if query_projection.len() != 2048 * 1024
+        || value_projection.len() != 1024 * 1024
         || attention_projection.len() != 1024 * 2048
         || gate_projection.len() != 3072 * 1024
         || up_weights.len() != 3072 * 1024
@@ -3853,6 +3971,7 @@ pub fn reduce_greedy_head(
     {
         return Err("invalid greedy head statement".into());
     }
+    let rotations = rope_table(1 + *positions.iter().max().unwrap() as usize);
     let m = k.next_power_of_two().ilog2() as usize;
     if proof.product.rounds.len() != m + 10 {
         return Err("invalid head sumcheck length".into());
@@ -4477,11 +4596,138 @@ pub fn reduce_greedy_head(
                     add(mul(1448, combined(a, c)), mul(16384, combined(b, d))),
                 );
                 const INV_1448: u128 = 240406672210027657543530541020928972259;
-                let (channel_point, _, end) = product_rounds(seed, mul(raw, INV_1448), &qk.rounds)?;
+                let (channel_point, mut rotation_digest, end) =
+                    product_rounds(seed, mul(raw, INV_1448), &qk.rounds)?;
                 if qk.query >= MODULUS || qk.key >= MODULUS || end != mul(qk.query, qk.key) {
                     return Err("attention QK product failed".into());
                 }
+                let channel_eq = equality(&channel_point);
+                let time_eq = equality(&time);
+                let mut rotation_points = [Vec::new(), Vec::new()];
+                for (side, rot) in pv.rotation.iter().enumerate() {
+                    if rot.rounds.len() != 7 + side * time.len()
+                        || rot.remainder >= MODULUS
+                        || rot.normalized >= MODULUS
+                    {
+                        return Err("invalid rotation reduction".into());
+                    }
+                    let mut bytes = rotation_digest.to_vec();
+                    bytes.extend(b"rot-qk01");
+                    for x in [qk.query, qk.key, rot.remainder] {
+                        bytes.extend(x.to_le_bytes());
+                    }
+                    let raw = add(mul(16384, [qk.query, qk.key][side]), rot.remainder);
+                    let (point, digest, end) = product_rounds(hash(&bytes), raw, &rot.rounds)?;
+                    rotation_digest = digest;
+                    let (tp, cp) = point.split_at(point.len() - 7);
+                    let channel = equality(cp);
+                    let trig: [(u128, u128); 64] = std::array::from_fn(|j| {
+                        let a = channel[j];
+                        let b = channel[64 + j];
+                        let u = channel_eq[j];
+                        let v = channel_eq[64 + j];
+                        (add(mul(a, u), mul(b, v)), sub(mul(a, v), mul(b, u)))
+                    });
+                    let mut coeff = 0;
+                    for (t, e) in equality(tp)
+                        .into_iter()
+                        .enumerate()
+                        .take(r.position as usize + 1)
+                    {
+                        let (t, w) = if side == 0 {
+                            (r.position as usize, 1)
+                        } else {
+                            (
+                                t,
+                                mul(
+                                    e,
+                                    add(time_eq[t], if t == at as usize { max_mix } else { 0 }),
+                                ),
+                            )
+                        };
+                        let row = rotations[64 * t..64 * (t + 1)].iter().zip(&trig).fold(
+                            0,
+                            |sum, (&[c, s], &(a, b))| {
+                                add(sum, add(signed_product(a, c), signed_product(b, s)))
+                            },
+                        );
+                        coeff = add(coeff, mul(w, row));
+                    }
+                    if end != mul(coeff, rot.normalized) {
+                        return Err("RoPE product failed".into());
+                    }
+                    rotation_points[side] = point;
+                }
+                let q = &pv.query;
+                if q.square > 128 * 0xfffffffu128.pow(2)
+                    || [
+                        q.norm_remainder,
+                        q.projected,
+                        q.projection_remainder,
+                        q.block_normalized,
+                    ]
+                    .iter()
+                    .any(|&v| v >= MODULUS)
+                {
+                    return Err("invalid query normalization or projection".into());
+                }
+                let mut bytes = rotation_digest.to_vec();
+                bytes.extend(b"queryrms");
+                for x in [
+                    pv.rotation[0].normalized,
+                    pv.rotation[1].normalized,
+                    q.square,
+                    q.norm_remainder,
+                ] {
+                    bytes.extend(x.to_le_bytes());
+                }
+                let seed = hash(&bytes);
+                let mix = u128::from_le_bytes(seed[..16].try_into().unwrap()) % MODULUS;
+                let den = ((q.square + 64) / 128 + 268).isqrt();
+                let raw = add(
+                    q.square,
+                    mul(
+                        mix,
+                        add(mul(den, pv.rotation[0].normalized), q.norm_remainder),
+                    ),
+                );
+                let (qp, digest, end) = product_rounds(seed, raw, &q.norm_rounds)?;
+                let coefficient = equality(&qp)
+                    .into_iter()
+                    .zip(equality(&rotation_points[0]))
+                    .zip(query_norm)
+                    .fold(0, |sum, ((a, b), &w)| {
+                        add(sum, signed_product(mul(a, b), w))
+                    });
+                if end != mul(q.projected, add(q.projected, mul(mix, coefficient))) {
+                    return Err("query RMSNorm failed".into());
+                }
+                let mut bytes = digest.to_vec();
+                bytes.extend(b"queryprj");
+                for x in [q.projected, q.projection_remainder] {
+                    bytes.extend(x.to_le_bytes());
+                }
+                let (query_input_point, _, end) = product_rounds(
+                    hash(&bytes),
+                    add(mul(16384, q.projected), q.projection_remainder),
+                    &q.projection_rounds,
+                )?;
+                let w = matrix_eval(
+                    &query_projection[h * 128 * 1024..(h + 1) * 128 * 1024],
+                    1024,
+                    &qp,
+                    &query_input_point,
+                );
+                if end != mul(w, q.block_normalized) {
+                    return Err("query projection failed".into());
+                }
                 weighted_values.push(AttentionClaim {
+                    query_input_point,
+                    query_input: q.block_normalized,
+                    query_remainders: [q.norm_remainder, q.projection_remainder],
+                    rotation_points,
+                    pre_rotation: pv.rotation.each_ref().map(|r| r.normalized),
+                    rotation_remainders: pv.rotation.each_ref().map(|r| r.remainder),
                     channel_point,
                     max_mix,
                     rotated: [qk.query, qk.key],
@@ -4948,6 +5194,27 @@ fn projection_seed(context: [u8; 32], width: u32, p: &[u128], q: &[u128], claim:
     }
     bytes.extend(claim.to_le_bytes());
     hash(&bytes)
+}
+fn signed_product(value: u128, weight: i32) -> u128 {
+    let n = mul(value, weight.unsigned_abs() as u128);
+    if weight < 0 {
+        sub(0, n)
+    } else {
+        n
+    }
+}
+fn rope_table(tokens: usize) -> Vec<[i32; 2]> {
+    (0..tokens)
+        .flat_map(|p| {
+            (0..64).map(move |i| {
+                let angle = p as f64 * 1e6f64.powf(-(i as f64) / 64.);
+                [
+                    (angle.cos() * 16384.).round() as i32,
+                    (angle.sin() * 16384.).round() as i32,
+                ]
+            })
+        })
+        .collect()
 }
 fn matrix_eval(weights: &[i16], width: usize, output: &[u128], input: &[u128]) -> u128 {
     let inner = equality(input);

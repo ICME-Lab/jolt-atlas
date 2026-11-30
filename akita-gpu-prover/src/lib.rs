@@ -99,7 +99,7 @@ struct Grid(usize, usize, usize);
 pub struct Metal {
     device: Owned,
     queue: Owned,
-    kernels: [Owned; 4],
+    kernels: [Owned; 6],
 }
 impl Metal {
     pub fn new() -> Result<Self, String> {
@@ -127,6 +127,8 @@ impl Metal {
                     kernel("token_sum")?,
                     kernel("token_challenge")?,
                     kernel("token_fold")?,
+                    kernel("projection_maps")?,
+                    kernel("evaluation_weights")?,
                 ],
                 device,
                 queue,
@@ -172,7 +174,7 @@ pub struct TokenStatement<'a> {
 }
 impl TokenStatement<'_> {
     fn seed(&self) -> Result<[u8; 32], String> {
-        if !(1..=11).contains(&self.point.len())
+        if !(1..=12).contains(&self.point.len())
             || self.coefficients.is_empty()
             || self.coefficients.len() > 1024
             || self
@@ -205,6 +207,14 @@ pub struct TokenReduction {
     pub evaluations: Vec<u128>,
 }
 impl Metal {
+    unsafe fn dispatch(&self, enc: Id, kernel: usize, bufs: &[&Owned], args: &[u32], grid: Grid) {
+        msg!(enc,"setComputePipelineState:",(),self.kernels[kernel].0=>Id);
+        for (i, b) in bufs.iter().enumerate() {
+            msg!(enc,"setBuffer:offset:atIndex:",(),b.0=>Id,0=>usize,i=>usize);
+        }
+        msg!(enc,"setBytes:length:atIndex:",(),args.as_ptr()=>*const u32,std::mem::size_of_val(args)=>usize,bufs.len()=>usize);
+        msg!(enc,"dispatchThreadgroups:threadsPerThreadgroup:",(),grid=>Grid,Grid(128,1,1)=>Grid);
+    }
     // The next reduction can consume random and the folded maps in this encoder.
     unsafe fn record_tokens(
         &self,
@@ -215,14 +225,7 @@ impl Metal {
         let n = 1usize << bits;
         let eq = self.buffer(16 * (n - 1))?;
         let partial = self.buffer(48 * n / 2)?;
-        let dispatch = |kernel: usize, bufs: &[&Owned], args: &[u32], grid: Grid| {
-            msg!(enc,"setComputePipelineState:",(),self.kernels[kernel].0=>Id);
-            for (i, b) in bufs.iter().enumerate() {
-                msg!(enc,"setBuffer:offset:atIndex:",(),b.0=>Id,0=>usize,i=>usize);
-            }
-            msg!(enc,"setBytes:length:atIndex:",(),args.as_ptr()=>*const u32,std::mem::size_of_val(args)=>usize,bufs.len()=>usize);
-            msg!(enc,"dispatchThreadgroups:threadsPerThreadgroup:",(),grid=>Grid,Grid(128,1,1)=>Grid);
-        };
+        let dispatch = |k, bufs: &[&Owned], args: &[u32], g| self.dispatch(enc, k, bufs, args, g);
         dispatch(
             0,
             &[point, &eq],
@@ -261,15 +264,28 @@ impl Metal {
         if maps.len() != 2 * terms * n || maps.iter().any(|&v| v >= MODULUS) {
             return Err("invalid token maps".into());
         }
+        self.product_sumcheck(s, seed, |_, data| {
+            unsafe { data.put(maps) }
+            Ok(())
+        })
+    }
+    fn product_sumcheck(
+        &self,
+        s: &TokenStatement<'_>,
+        seed: [u8; 32],
+        prepare: impl FnOnce(Id, &Owned) -> Result<(), String>,
+    ) -> Result<TokenReduction, String> {
+        let bits = s.point.len();
+        let terms = s.coefficients.len();
+        let n = 1 << bits;
         let _pool = Pool::new();
-        let data = self.buffer(16 * maps.len())?;
+        let data = self.buffer(32 * terms * n)?;
         let point = self.buffer(16 * bits)?;
         let co = self.buffer(16 * terms)?;
         let digest = self.buffer(32)?;
         let proof = self.buffer(48 * bits)?;
         let random = self.buffer(16 * bits)?;
         unsafe {
-            data.put(maps);
             point.put(s.point);
             co.put(s.coefficients);
             digest.put(&seed);
@@ -278,6 +294,7 @@ impl Metal {
             if enc.is_null() {
                 return Err("could not encode token Sumcheck".into());
             }
+            prepare(enc, &data)?;
             self.record_tokens(
                 enc,
                 [bits, terms],
@@ -346,3 +363,143 @@ impl TokenReduction {
 #[cfg(test)]
 #[path = "../tests/token.rs"]
 mod token_tests;
+
+/// Raw dot-product evaluation. For a rounded Q14 output the enclosing
+/// relation binds value to 16384 * output + its authenticated remainder.
+pub struct Projection<'a> {
+    pub transcript: [u8; 32],
+    pub tokens: &'a [u128],
+    pub outputs: &'a [u128],
+    pub rows: usize,
+    pub width: usize,
+    pub weights: &'a [i16],
+    pub value: u128,
+}
+impl Projection<'_> {
+    fn dimensions(&self) -> Result<[usize; 4], String> {
+        if !(1..=2048).contains(&self.rows)
+            || !(2..=4096).contains(&self.width)
+            || self.weights.len() % self.width != 0
+        {
+            return Err("invalid projection shape".into());
+        }
+        let outputs = self.weights.len() / self.width;
+        if !(1..=151936).contains(&outputs)
+            || self.tokens.len() != self.rows.next_power_of_two().ilog2() as usize
+            || self.outputs.len() != outputs.next_power_of_two().ilog2() as usize
+            || self
+                .tokens
+                .iter()
+                .chain(self.outputs)
+                .any(|&v| v >= MODULUS)
+        {
+            return Err("invalid projection point".into());
+        }
+        Ok([
+            self.rows,
+            outputs,
+            self.width,
+            self.width.next_power_of_two(),
+        ])
+    }
+    fn digest(&self) -> [u8; 32] {
+        let mut buf = b"qwen3/akita/projection/v1".to_vec();
+        buf.extend(self.transcript);
+        for v in [self.rows, self.width, self.weights.len()] {
+            buf.extend((v as u64).to_le_bytes())
+        }
+        for x in self.tokens.iter().chain(self.outputs) {
+            buf.extend(x.to_le_bytes())
+        }
+        hash(&buf)
+    }
+}
+fn weights(point: &[u128]) -> Vec<u128> {
+    let mut v = vec![1];
+    for &p in point.iter().rev() {
+        let n = v.len();
+        v.resize(2 * n, 0);
+        for j in 0..n {
+            let hi = mul(v[j], p);
+            v[n + j] = hi;
+            v[j] = sub(v[j], hi)
+        }
+    }
+    v
+}
+impl Metal {
+    pub fn reduce_projection(
+        &self,
+        s: &Projection<'_>,
+        input: &[i32],
+    ) -> Result<TokenReduction, String> {
+        let [rows, outs, width, n] = s.dimensions()?;
+        if input.len() != rows * width {
+            return Err("invalid projection inputs".into());
+        }
+        let half = vec![MODULUS / 2 + 1; n.ilog2() as usize];
+        let st = TokenStatement {
+            transcript: s.digest(),
+            point: &half,
+            coefficients: &[n as u128],
+            value: s.value,
+        };
+        self.product_sumcheck(&st, st.seed()?, |enc, data| unsafe {
+            let x = self.buffer(std::mem::size_of_val(input))?;
+            x.put(input);
+            let w = self.buffer(std::mem::size_of_val(s.weights))?;
+            w.put(s.weights);
+            let axis = |p: &[u128], len: usize| -> Result<Owned, String> {
+                let point = self.buffer(16 * p.len().max(1))?;
+                point.put(p);
+                let out = self.buffer(16 * len)?;
+                self.dispatch(
+                    enc,
+                    5,
+                    &[&point, &out],
+                    &[len as u32, p.len() as u32],
+                    Grid(len.div_ceil(128), 1, 1),
+                );
+                Ok(out)
+            };
+            let a = axis(s.tokens, rows)?;
+            let b = axis(s.outputs, outs)?;
+            self.dispatch(
+                enc,
+                4,
+                &[&x, &w, &a, &b, data],
+                &[rows as u32, outs as u32, width as u32, n as u32],
+                Grid(n.div_ceil(128), 2, 1),
+            );
+            Ok(())
+        })
+    }
+}
+impl TokenReduction {
+    /// Check the public weight evaluation and return the input-channel
+    /// point and value. The input token point is exactly s.tokens.
+    pub fn verify_projection(&self, s: &Projection<'_>) -> Result<(Vec<u128>, u128), String> {
+        let [_, _, width, n] = s.dimensions()?;
+        let half = vec![MODULUS / 2 + 1; n.ilog2() as usize];
+        let point = self.verify(&TokenStatement {
+            transcript: s.digest(),
+            point: &half,
+            coefficients: &[n as u128],
+            value: s.value,
+        })?;
+        let inputs = weights(&point);
+        let mut total = 0;
+        for (row, scale) in s.weights.chunks_exact(width).zip(weights(s.outputs)) {
+            let mut v = 0;
+            for (&w, &p) in row.iter().zip(&inputs) {
+                let t = mul(p, u128::from(w.unsigned_abs()));
+                v = if w < 0 { sub(v, t) } else { add(v, t) };
+            }
+            total = add(total, mul(scale, v));
+        }
+        if self.evaluations[1] != total {
+            return Err("projection weight evaluation".into());
+        }
+        Ok((point, self.evaluations[0]))
+    }
+}

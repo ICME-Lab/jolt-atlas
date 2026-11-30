@@ -144,3 +144,31 @@ kernel void token_challenge(device const F *partial, device uint *digest, device
     for(uint i=0;i<8;++i) digest[i]=swap32(h[i]);
     random[s.round]=normalize(F(digest[0],digest[1],digest[2],digest[3]));
 }
+
+// Contract token rows of X and output rows of W independently. Their
+// remaining common axis is the input channel consumed by the sumcheck.
+kernel void projection_maps(device const int *x, device const short *w,
+                            device const F *token, device const F *channel,
+                            device F *maps, constant uint4 &shape,
+                            uint2 id [[thread_position_in_grid]]) {
+    uint j=id.x;
+    if(j>=shape.w) return;
+    uint rows=id.y ? shape.y : shape.x;
+    F sum=0;
+    for(uint i=0;j<shape.z && i<rows;++i) {
+        int v=id.y ? w[i*shape.z+j] : x[i*shape.z+j];
+        F product=mul(id.y ? channel[i] : token[i],F(uint(abs(v)),0,0,0));
+        sum=v<0 ? subq(sum,product) : add(sum,product);
+    }
+    maps[id.y*shape.w+j]=sum;
+}
+kernel void evaluation_weights(device const F *point, device F *out, constant uint2 &shape,
+                               uint i [[thread_position_in_grid]]) {
+    if(i>=shape.x) return;
+    F w=F(1,0,0,0);
+    for(uint j=0;j<shape.y;++j) {
+        F p=point[shape.y-1-j];
+        w=mul(w,(i>>j)&1 ? p : subq(F(1,0,0,0),p));
+    }
+    out[i]=w;
+}

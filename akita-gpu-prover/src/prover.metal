@@ -350,7 +350,7 @@ kernel void embedding(device const short *table,device const uint *tokens,device
     out[i]=table[tokens[i/width]*width+i%width];
 }
 kernel void rms(device const int *x,device const int *w,device int *y,device atomic_uint *error,
-                device uchar *digits,device F *records,constant uint2 &cfg,uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+                device uchar *digits,device F *records,device ulong *row_squares,constant uint3 &cfg,uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
     uint width=cfg.x;threadgroup ulong sums[128],den;
     ulong sum=0;
     for(uint j=lane;j<width;j+=128){long v=x[row*width+j];sum+=ulong(v*v);}
@@ -361,6 +361,7 @@ kernel void rms(device const int *x,device const int *w,device int *y,device ato
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     if(!lane){
+        if(row<cfg.z)row_squares[row]=sums[0];
         ulong square=sums[0]/width+((sums[0]%width)>=width/2)+268;
         ulong root=ulong(sqrt(float(square)));
         while((root+1)*(root+1)<=square)root++;
@@ -2711,4 +2712,15 @@ kernel void terminal_commit(device ulong *image,constant uint &unused,uint i [[t
     ulong s[25]={0x63702d6174696b61ul,0x2d646c6569662f73ul,0x762f747365676964ul,0x38ul};
     uint at=4;for(uint j=0;j<512;j++){s[at++]^=last[j];if(at==17){permutation(s);at=0;}}
     head_hash(s,at);for(uint k=0;k<4;k++)last[k]=s[k];
+}
+
+// Bind 256 squared norms per SHA3 leaf. All selected output rows share the same tables.
+kernel void norm_leaves(device const ulong *squares,device ulong *leaves,constant uint &count,
+                        uint i [[thread_position_in_grid]]) {
+    if(i >= (count+255)/256) return;
+    ulong s[25]={};uint at=0;
+    for(uint k=256*i;k<min(count,256*i+256);k++){
+        s[at]^=squares[k];if(++at==17){permutation(s);at=0;}
+    }
+    head_hash(s,at);for(uint j=0;j<4;j++)leaves[4*i+j]=s[j];
 }

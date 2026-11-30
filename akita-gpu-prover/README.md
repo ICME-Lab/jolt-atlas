@@ -60,6 +60,15 @@ At the embedding boundary, the verifier uses public input rows and the first
 layer’s public RMSNorm weights to check the divisor, inverse, signed rounding
 remainder and both square-root bounds. No witness commitment is needed there.
 
+For the other residual and head RMSNorms, the trace records one 64-bit sum of
+squares per row wherever the division proof mixes rows. The GPU hashes the
+rows before deriving any model challenge. The verifier reconstructs the
+integer divisor, its reciprocal and both square-root bounds and checks their
+evaluations along with the squared norm. The existing square Sumcheck ties
+the row sums to the activation. The tables are shared across selected
+positions and disclose 710 sums per token through the last selected position.
+Rounding remainders still require a separate range proof.
+
 The gate reduction uses the public SiLU table and returns four address
 evaluations per block. Those addresses and the remaining model lookup,
 rounding and range witnesses still need authentication. The measured

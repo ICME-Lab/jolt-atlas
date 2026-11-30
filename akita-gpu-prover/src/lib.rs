@@ -286,6 +286,7 @@ mod metal {
                     "physical_message",
                     "physical_fold",
                     "terminal_commit",
+                    "norm_leaves",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -3199,6 +3200,15 @@ mod metal {
             let up_rem = commit.map(|_| buf(3072)).transpose()?;
             let gate_output = commit.map(|_| buf(3072)).transpose()?;
             let live = 1 + *positions.iter().max().unwrap() as usize;
+            let norm_count = (27 * 26 + 8) * live;
+            let norm_tables = commit
+                .map(|_| -> Result<_, String> {
+                    Ok((
+                        m.buffer(norm_count * 8, false)?,
+                        m.buffer(norm_count.div_ceil(256) * 32, true)?,
+                    ))
+                })
+                .transpose()?;
             let previous = commit
                 .map(|_| -> Result<_, String> {
                     Ok(BlockTrace {
@@ -3423,7 +3433,8 @@ mod metal {
                             out: &Object,
                             width: u32,
                             rows: usize,
-                            record: bool| {
+                            record: bool,
+                            table: Option<(usize, usize)>| {
                     let digits = rounding.as_ref().map(|r| &r.0).unwrap_or(out);
                     let records = rms_rows.as_ref().unwrap_or(out);
                     m.dispatch(
@@ -3436,8 +3447,20 @@ mod metal {
                             (&error, 0),
                             (digits, 0),
                             (records, 0),
+                            norm_tables
+                                .as_ref()
+                                .zip(table)
+                                .map_or((out, 0), |((sums, _), (col, _))| (sums, col * live * 8)),
                         ],
-                        [width, u32::from(record)],
+                        [
+                            width,
+                            u32::from(record),
+                            if norm_tables.is_some() {
+                                table.map_or(0, |(_, heads)| (live * heads) as u32)
+                            } else {
+                                0
+                            },
+                        ],
                         rows,
                     );
                 };
@@ -3445,7 +3468,8 @@ mod metal {
                 let forward_block = |l: usize,
                                      n: usize,
                                      previous: Option<&BlockTrace>,
-                                     scores: &Object| {
+                                     scores: &Object,
+                                     capture: bool| {
                     let w = &self.weights[3 + 11 * l..][..11];
                     let query = previous.map_or(&query, |p| &p.rotary[0]);
                     let key = previous.map_or(&key, |p| &p.rotary[1]);
@@ -3458,7 +3482,15 @@ mod metal {
                     } else {
                         previous.map_or(&h, |p| &p.normalized)
                     };
-                    norm(&residuals[l], &w[0], norm_input, 1024, n, false);
+                    norm(
+                        &residuals[l],
+                        &w[0],
+                        norm_input,
+                        1024,
+                        n,
+                        false,
+                        (capture && l > 0).then(|| (26 * (l - 1) + 25, 1)),
+                    );
                     for (dst, weight, width, remainder) in [
                         (
                             previous.map_or(query, |p| &p.projected[0]),
@@ -3501,7 +3533,25 @@ mod metal {
                             .unwrap_or_else(|| {
                                 previous.map_or(tensor, |p| &p.projected[usize::from(heads == 8)])
                             });
-                        norm(raw, scale, normalized, 128, n * heads, false);
+                        norm(
+                            raw,
+                            scale,
+                            normalized,
+                            128,
+                            n * heads,
+                            false,
+                            (capture && (l < 27 || heads == 8)).then_some((
+                                26 * l
+                                    + if l == 27 {
+                                        0
+                                    } else if heads == 16 {
+                                        1
+                                    } else {
+                                        17
+                                    },
+                                heads,
+                            )),
+                        );
                         run(
                             20,
                             &[normalized, &rope, &error, tensor],
@@ -3590,7 +3640,15 @@ mod metal {
                     );
                     run(23, &[mid, &residuals[l], mid, &error], 0, n * 8);
                     let post_norm = previous.map_or(&h, |v| &v.hidden);
-                    norm(mid, &w[7], post_norm, 1024, n, false);
+                    norm(
+                        mid,
+                        &w[7],
+                        post_norm,
+                        1024,
+                        n,
+                        false,
+                        (capture && l < 27).then_some((26 * l, 1)),
+                    );
                     m.dispatch(
                         e,
                         81,
@@ -3644,10 +3702,18 @@ mod metal {
                     );
                 };
                 for l in 0..28 {
-                    forward_block(l, n, previous.as_ref().filter(|_| l == 26), &scores);
+                    forward_block(l, n, previous.as_ref().filter(|_| l == 26), &scores, true);
                 }
                 run(25, &[&residuals[28], &pos, &head], 1024, k * 8);
-                norm(&head, &self.weights[1], &head, 1024, k, commit.is_some());
+                norm(
+                    &head,
+                    &self.weights[1],
+                    &head,
+                    1024,
+                    k,
+                    commit.is_some(),
+                    None,
+                );
                 mm(&head, &self.weights[2], &logits, k, 1024, 151936, None);
                 run(26, &[&logits, &ids, &scores_out], 151936, k);
                 if let Some((digits, _, _)) = &rounding {
@@ -3743,6 +3809,22 @@ mod metal {
                         44,
                         &[(chain, 0), (&ids, 0), (&scores_out, 0)],
                         [k as u32, 1],
+                        1,
+                    );
+                    let (sums, leaves) = norm_tables.as_ref().unwrap();
+                    let count = norm_count.div_ceil(256);
+                    m.dispatch(
+                        e,
+                        186,
+                        &[(sums, 0), (leaves, 0)],
+                        norm_count as u32,
+                        count.div_ceil(128),
+                    );
+                    m.dispatch(
+                        e,
+                        44,
+                        &[(chain, 0), (leaves, 0), (leaves, 0)],
+                        [(4 * count) as u32, 0],
                         1,
                     );
                     for g in &roots {
@@ -4470,7 +4552,13 @@ mod metal {
                             };
                             let projection = square + 4 * nrounds + 1;
                             if layer != 26 || i != 0 {
-                                forward_block(layer, (pos + 1) as usize, previous.as_ref(), wtiles);
+                                forward_block(
+                                    layer,
+                                    (pos + 1) as usize,
+                                    previous.as_ref(),
+                                    wtiles,
+                                    false,
+                                );
                             }
                             let w = &self.weights[3 + 11 * layer..][..11];
                             let BlockTrace {
@@ -5376,6 +5464,7 @@ mod metal {
                     Trace {
                         head_proof: head_prover.map(
                             |(chain, _, _, _, _, _, _, claim, a, b, messages, _)| HeadProof {
+                                row_squares: std::slice::from_raw_parts(Metal::contents::<u64>(&norm_tables.as_ref().unwrap().0),norm_count).to_vec(),
                                 norm: (0..k)
                                     .map(|row| {
                                         let rec =
@@ -6431,6 +6520,7 @@ pub struct DownClaim {
     pub remainder: u128,
 }
 pub struct HeadProof {
+    pub row_squares: Vec<u64>,
     pub down: Vec<DownProof>,
     pub norm: Vec<RmsSquare>,
     pub margins: Vec<MarginProof>,
@@ -6616,7 +6706,11 @@ pub fn reduce_greedy_head(
     {
         return Err("invalid greedy head statement".into());
     }
-    let rotations = rope_table(1 + *positions.iter().max().unwrap() as usize);
+    let live = 1 + *positions.iter().max().unwrap() as usize;
+    if proof.row_squares.len() != (27 * 26 + 8) * live {
+        return Err("wrong RMSNorm table length".into());
+    }
+    let rotations = rope_table(live);
     let m = k.next_power_of_two().ilog2() as usize;
     if proof.product.rounds.len() != m + 10 {
         return Err("invalid head sumcheck length".into());
@@ -6626,6 +6720,16 @@ pub fn reduce_greedy_head(
     for (&id, &score) in ids.iter().zip(scores) {
         bytes.extend(id.to_le_bytes());
         bytes.extend(score.to_le_bytes());
+    }
+    digest = hash(&bytes);
+    bytes.clear();
+    bytes.extend(digest);
+    for chunk in proof.row_squares.chunks(256) {
+        let mut page = [0u8; 2048];
+        for (out, &sum) in page.chunks_exact_mut(8).zip(chunk) {
+            out.copy_from_slice(&sum.to_le_bytes());
+        }
+        bytes.extend(hash(&page[..chunk.len() * 8]));
     }
     digest = hash(&bytes);
     for root in roots {
@@ -7373,6 +7477,13 @@ pub fn reduce_greedy_head(
                     &key.time,
                 );
                 let [inv, den, num, rem, ss, sqrt_low, sqrt_high] = key.evaluations;
+                let sums = proof.row_squares[27 * 26 * live..]
+                    .chunks_exact(8)
+                    .take(r.position as usize + 1)
+                    .map(|row| row[h / 2]);
+                if !norm_statistics(sums, &stats, 128, [inv, den, ss, sqrt_low, sqrt_high]) {
+                    return Err("final key RMSNorm statistics disagree with row squares".into());
+                }
                 let mask = active(&stats);
                 let identity = add(
                     mul(inv, add(sub(num, rem), mul(mix[0], den))),
@@ -7522,7 +7633,8 @@ pub fn reduce_greedy_head(
                                input_weights: &[i32],
                                skip_value: u128,
                                skip_time: Option<&[u128]>,
-                               skip_channel: &[u128]|
+                               skip_channel: &[u128],
+                               table: Option<(usize, usize)>|
              -> Result<_, String> {
                 let rows = t.len();
                 let width = input_weights.len() as u128;
@@ -7547,6 +7659,16 @@ pub fn reduce_greedy_head(
                     &input.time,
                 );
                 let [inv, den, num, rem, ss, lo, hi] = input.evaluations;
+                if let Some((column, heads)) = table {
+                    let start = column * live;
+                    let sums = &proof.row_squares[start..start + (r.position as usize + 1) * heads];
+                    if !norm_statistics(sums.iter().copied(), &stats, width, [inv, den, ss, lo, hi])
+                    {
+                        return Err(
+                            "RMSNorm row statistics disagree with the bound sums of squares".into(),
+                        );
+                    }
+                }
                 let mask = active(&stats[..dimension]);
                 let algebra = add(
                     mul(inv, add(sub(num, rem), mul(mix[0], den))),
@@ -7616,6 +7738,7 @@ pub fn reduce_greedy_head(
                 d.block_input,
                 None,
                 &mid_point,
+                Some((26 * 26 + 25, 1)),
             )?;
             if input.blocks.len() != 27 {
                 return Err("wrong Qwen block count".into());
@@ -7625,6 +7748,7 @@ pub fn reduce_greedy_head(
             let mut digest_in = previous_digest;
             let mut value_in = input.norm.residual;
             for (input, previous_layer) in input.blocks.iter().zip(layers[..27].iter().rev()) {
+                let layer = 26 - blocks.len();
                 let previous_qk = previous_layer.qkv;
                 let previous_value = previous_qk[2];
                 let LayerWeights {
@@ -7755,6 +7879,7 @@ pub fn reduce_greedy_head(
                     proj.skip,
                     Some(st),
                     sc,
+                    Some((26 * layer, 1)),
                 )?;
                 let o = &input.attention_projection;
                 let (ot, oc) = previous_attention_point.split_at(dimension);
@@ -7967,6 +8092,7 @@ pub fn reduce_greedy_head(
                         0,
                         None,
                         &[],
+                        Some((26 * layer + if side == 0 { 1 } else { 17 }, 16 >> side)),
                     )?;
                     previous_projected_qk[side] = (pt, cp.norms[side].residual);
                     previous_qk_stats[side] = (stats, eval);
@@ -8017,6 +8143,7 @@ pub fn reduce_greedy_head(
                     o.skip,
                     Some(ot),
                     oc,
+                    (layer > 0).then(|| (26 * (layer - 1) + 25, 1)),
                 )?;
                 let mut previous_v_input_point = pv_point[4..].to_vec();
                 previous_v_input_point.extend(channel);
@@ -8603,7 +8730,7 @@ fn head_context(
     tokens: &[u32],
     positions: &[u32],
 ) -> [u8; 32] {
-    let mut bytes = b"akita/qwen3/greedy-head/v1".to_vec();
+    let mut bytes = b"akita/qwen3/greedy-head/v2".to_vec();
     bytes.extend(context);
     bytes.extend(descriptor);
     for seq in [tokens, positions] {
@@ -8625,6 +8752,30 @@ fn projection_seed(context: [u8; 32], width: u32, p: &[u128], q: &[u128], claim:
     }
     bytes.extend(claim.to_le_bytes());
     hash(&bytes)
+}
+// Accumulate the interpolated reciprocal as one fraction without a field inversion per row.
+fn norm_statistics(
+    sums: impl Iterator<Item = u64>,
+    point: &[u128],
+    width: u128,
+    expected: [u128; 5],
+) -> bool {
+    let mut numerator = 0;
+    let mut product = 1;
+    let mut values = [0; 4];
+    for (weight, ss) in equality(point).into_iter().zip(sums) {
+        let ss = u128::from(ss);
+        let adjusted = ss + width * 268 + width / 2;
+        let den = (adjusted / width).isqrt();
+        let lo = adjusted - width * den * den;
+        let hi = 2 * width * den + width - 1 - lo;
+        numerator = add(mul(numerator, den), mul(weight, product));
+        product = mul(product, den);
+        for (sum, x) in values.iter_mut().zip([den, ss, lo, hi]) {
+            *sum = add(*sum, mul(weight, x));
+        }
+    }
+    numerator == mul(expected[0], product) && values == expected[1..]
 }
 fn inverse(x: u128) -> u128 {
     let mut z = 1;

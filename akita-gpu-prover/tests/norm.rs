@@ -13,6 +13,7 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
     let error = gpu.upload(&[0u32]).unwrap();
     let digits = gpu.buffer(2048 * 80, false).unwrap();
     let records = gpu.buffer(2 * 35 * 16, false).unwrap();
+    let sums = gpu.buffer(16, false).unwrap();
     gpu.submit(|e| unsafe {
         gpu.dispatch(
             e,
@@ -24,8 +25,9 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
                 (&error, 0),
                 (&digits, 0),
                 (&records, 0),
+                (&sums, 0),
             ],
-            [1024u32, 1],
+            [1024u32, 1, 2],
             2,
         );
         Ok(())
@@ -33,6 +35,7 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
     .unwrap();
     unsafe {
         assert_eq!(Metal::contents::<u32>(&error).read(), 0);
+        assert_eq!(Metal::contents::<[u64;2]>(&sums).read(), [1024, 36*1024]);
         for i in 0..2048 {
             let d = [16, 17][i / 1024];
             let n = x[i] * w[i % 1024];
@@ -244,5 +247,23 @@ fn exponential_addresses_round_clamp_and_exclude_future_scores() {
     for (i,row) in rows.chunks_exact(8).enumerate(){
         let ids:Vec<_>=row.iter().map(|v|v.iter().rev().fold(0u32,|a,&b|16*a+u32::from(b))).collect();
         if i<16{assert_eq!(ids,[0,0,1,4095,4096,4096,0,0]);}else{assert_eq!(ids,[0;8]);}
+    }
+}
+
+#[test]
+fn mixed_norm_rows_check_each_statistic_and_zero_padding() {
+    use crate::{add, inverse, mul, norm_statistics};
+    // The two live rows have integer divisors 16 and 17. The last two witness rows are zero.
+    let point = [3, 5];
+    let basis = crate::equality(&point);
+    let a = [inverse(16), 16, 1024, 13824, 19967];
+    let b = [inverse(17), 17, 36864, 15872, 19967];
+    let expected = std::array::from_fn(|i| add(mul(basis[0], a[i]), mul(basis[1], b[i])));
+    let check = |e| norm_statistics([1024, 36864].into_iter(), &point, 1024, e);
+    assert!(check(expected));
+    for i in 0..5 {
+        let mut corrupt = expected;
+        corrupt[i] = add(corrupt[i], 1);
+        assert!(!check(corrupt));
     }
 }

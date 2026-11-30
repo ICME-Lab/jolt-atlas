@@ -584,6 +584,13 @@ with open(sys.argv[1],'rb') as f:
         )
         .is_err());
     };
+    assert_eq!(proof.row_squares.len(), 710 * 8);
+    proof.row_squares[0] ^= 1;
+    reject(proof);
+    proof.row_squares[0] ^= 1;
+    let last = proof.row_squares.pop().unwrap();
+    reject(proof);
+    proof.row_squares.push(last);
     // Row 7, independently computed from the checkpoint with NumPy integer attention.
     assert_eq!(
         proof.down[0].weighted_values.each_ref().map(|p| p.mass),

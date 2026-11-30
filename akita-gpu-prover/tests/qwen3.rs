@@ -290,6 +290,8 @@ fn head_reduction_matches_normalized_row() {
     let mut replay_time = std::time::Duration::ZERO;
     let mut head_norm_prove = std::time::Duration::ZERO;
     let mut head_norm_verify = std::time::Duration::ZERO;
+    let mut prefix_prove = Duration::ZERO;
+    let mut prefix_verify = Duration::ZERO;
     let mut head_norm_bytes = 0;
     let mut qkv_prove = std::time::Duration::ZERO;
     let mut qkv_verify = std::time::Duration::ZERO;
@@ -433,6 +435,38 @@ fn head_reduction_matches_normalized_row() {
         let qkv_input = verifier.verify_qkv(&qkv_statement, &qkv.proof).unwrap();
         qkv_verify += start.elapsed();
         qkv_bytes += qkv.proof.len() + 48;
+        let prefix = AttentionNormStatement {
+            layer: index,
+            position: 7,
+            session,
+            normalized: &qkv_input,
+            residual: &after_attention.residual,
+        };
+        let started = Instant::now();
+        let norm = model.reduce_attention_norm(&replay, &prefix).unwrap();
+        prefix_prove += started.elapsed();
+        let started = Instant::now();
+        let mixed = verifier.verify_attention_norm(&prefix, &norm).unwrap();
+        prefix_verify += started.elapsed();
+        if index == 0 {
+            verifier.verify_embeddings(&tokens, &mixed).unwrap();
+            let mut altered = tokens.to_vec();
+            altered[0] = (altered[0] + 1) % QWEN_VOCAB as u32;
+            assert!(verifier.verify_embeddings(&altered, &mixed).is_err());
+            let wrong = ActivationClaim {
+                channels: prefix.residual.channels.clone(),
+                value: add(prefix.residual.value, 1),
+            };
+            assert!(verifier
+                .verify_attention_norm(
+                    &AttentionNormStatement {
+                        residual: &wrong,
+                        ..prefix
+                    },
+                    &norm
+                )
+                .is_err());
+        }
         if index == QWEN_LAYERS - 1 {
             proof.residual = add(proof.residual, 1);
             assert!(verifier.verify_layer(&s, &proof).is_err());
@@ -669,6 +703,7 @@ fn head_reduction_matches_normalized_row() {
         }
         incoming = after_attention.residual;
     }
+    eprintln!("prefix_norm_28_layers prove={prefix_prove:?} verify={prefix_verify:?}");
     verifier.verify_embedding(tokens[7], &incoming).unwrap();
     assert!(verifier.verify_embedding(tokens[6], &incoming).is_err());
     let total = replay_time
@@ -678,7 +713,8 @@ fn head_reduction_matches_normalized_row() {
         + attention_prove
         + rotary_prove
         + head_norm_prove
-        + qkv_prove;
+        + qkv_prove
+        + prefix_prove;
     eprintln!("Qwen3 28-layer shared replay {replay_time:?}; replay and reductions {total:?}");
     eprintln!("Qwen3 28-layer separate-point QKV reductions {qkv_prove:?}, verify {qkv_verify:?}, {qkv_bytes} bytes");
     eprintln!("Qwen3 28-layer head RMS reductions {head_norm_prove:?}, verify {head_norm_verify:?}, {head_norm_bytes} bytes");

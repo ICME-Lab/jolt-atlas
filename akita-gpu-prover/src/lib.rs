@@ -8525,8 +8525,51 @@ pub struct HeadNormReduction {
     pub proof: [Vec<u8>; 2],
 }
 
-struct HeadNormWork {
-    shape: [u32; 3],
+pub struct AttentionNormStatement<'a> {
+    pub layer: usize,
+    pub position: u32,
+    pub session: &'a [u8],
+    pub normalized: &'a ActivationClaim,
+    pub residual: &'a ActivationClaim,
+}
+
+pub struct PrefixNormReduction {
+    pub remainder: u128,
+    pub squares: Vec<u128>,
+    pub proof: Vec<u8>,
+}
+
+impl AttentionNormStatement<'_> {
+    fn preamble(&self) -> Result<Vec<u8>> {
+        if self.position >= 2048 || self.layer >= QWEN_LAYERS || self.session.len() > 1 << 20 {
+            return Err(error("invalid Qwen3 attention normalization dimensions"));
+        }
+        let bits = (self.position + 1).next_power_of_two().ilog2() as usize;
+        let mut public = b"qwen3/attention-rms/v1".to_vec();
+        public.resize(32, 0);
+        framed(self.session, &mut public);
+        public.extend((self.layer as u64).to_le_bytes());
+        public.extend(u64::from(self.position).to_le_bytes());
+        for (claim, dim) in [(self.normalized, 10 + bits), (self.residual, 10)] {
+            if claim.channels.len() != dim
+                || claim
+                    .channels
+                    .iter()
+                    .chain([&claim.value])
+                    .any(|&v| v >= MODULUS)
+            {
+                return Err(error("invalid Qwen3 attention normalization claim"));
+            }
+            for &r in &claim.channels {
+                public.extend(r.to_le_bytes());
+            }
+        }
+        Ok(public)
+    }
+}
+
+struct GroupedNormWork {
+    shape: [u32; 4],
     preamble: Buffer,
     anchor: Buffer,
     claims: Buffer,
@@ -8541,9 +8584,24 @@ struct HeadNormWork {
     proof: Buffer,
 }
 
-impl HeadNormWork {
-    fn new(metal: &Metal, statement: &QkStatement<'_>, key: bool) -> Result<Self> {
+impl GroupedNormWork {
+    fn head(metal: &Metal, statement: &QkStatement<'_>, key: bool) -> Result<Self> {
         let preamble = qk_preamble(statement, key, b"qwen3/head-rms/v1")?;
+        let (rows, heads, point) = if key {
+            (statement.position as usize + 1, 8, statement.key)
+        } else {
+            (1, 16, statement.query)
+        };
+        Self::new(metal, &preamble, [rows, heads, 128], point, None)
+    }
+
+    fn new(
+        metal: &Metal,
+        preamble: &[u8],
+        [rows, heads, width]: [usize; 3],
+        point: &ActivationClaim,
+        skip: Option<&ActivationClaim>,
+    ) -> Result<Self> {
         let alloc = |words| Buffer::new(&metal.device, words);
         let mut public = alloc(preamble.len() / 4)?;
         public.upload(
@@ -8554,36 +8612,46 @@ impl HeadNormWork {
                 .map(|&x| u32::from_le_bytes(x))
                 .collect::<Vec<_>>(),
         );
-        let heads = if key { 8 } else { 16 };
-        let rows = if key {
-            statement.position as usize + 1
-        } else {
-            1
-        };
         let padded = rows.next_power_of_two();
         let blocks = padded * heads;
-        let point = if key { statement.key } else { statement.query };
+        let bits = width.ilog2() as usize;
         let coordinates = point
             .channels
             .iter()
             .copied()
             .map(VerifyField)
             .collect::<Vec<_>>();
-        let mut anchor = alloc(4 * (128 + blocks))?;
+        let mut initial = vec![0; 4 * (2 + usize::from(skip.is_some()) + blocks)];
+        let mut skip_eq = Vec::new();
+        if let Some(skip) = skip {
+            initial[8..12].copy_from_slice(&scalar_words(skip.value));
+            skip_eq = verify_eq(
+                &skip
+                    .channels
+                    .iter()
+                    .copied()
+                    .map(VerifyField)
+                    .collect::<Vec<_>>(),
+            );
+        }
+        let mut claims = alloc(initial.len())?;
+        claims.upload(&initial);
+        let mut anchor = alloc(4 * (width + blocks + skip_eq.len()))?;
         anchor.upload(
-            &verify_eq(&coordinates[..7])
+            &verify_eq(&coordinates[..bits])
                 .into_iter()
-                .chain(verify_eq(&coordinates[7..]))
+                .chain(verify_eq(&coordinates[bits..]))
+                .chain(skip_eq)
                 .flat_map(|a| scalar_words(a.0))
                 .collect::<Vec<_>>(),
         );
-        let domain = 128 * blocks;
+        let domain = width * blocks;
         let rounds = domain.ilog2() as usize;
         Ok(Self {
-            shape: [rows as u32, padded as u32, heads as u32],
+            shape: [rows as u32, padded as u32, heads as u32, width as u32],
             preamble: public,
             anchor,
-            claims: alloc(4 * (2 + blocks))?,
+            claims,
             divisors: alloc(blocks)?,
             denominators: alloc(4 * blocks)?,
             row_claims: alloc(8 * blocks)?,
@@ -8596,11 +8664,16 @@ impl HeadNormWork {
         })
     }
 
-    fn record(&self, batch: &Batch<'_>, replay: &LayerReplay<'_>, weights: &Buffer, key: bool) {
-        let raw = &replay.columns.raw_qk[usize::from(key)];
-        let norm = &replay.columns.rotary[usize::from(key)];
+    fn record(
+        &self,
+        batch: &Batch<'_>,
+        status: &Buffer,
+        raw: &Buffer,
+        norm: &Buffer,
+        weights: &Buffer,
+    ) {
         let blocks = (self.shape[1] * self.shape[2]) as usize;
-        let status = &replay.work.projection.status;
+
         batch.dispatch(
             97,
             &[
@@ -8639,7 +8712,10 @@ impl HeadNormWork {
                 &self.duplex,
                 status,
             ],
-            [(self.preamble.words / 2) as u32, (2 + blocks) as u32],
+            [
+                (self.preamble.words / 2) as u32,
+                (self.claims.words / 4) as u32,
+            ],
             1,
             1,
         );
@@ -8667,21 +8743,22 @@ impl HeadNormWork {
                 &self.points,
                 status,
             ],
-            blocks * 128,
+            blocks * self.shape[3] as usize,
             4,
         );
     }
 
-    fn finish(self, output: &ActivationClaim) -> Result<(u128, Vec<u64>, Vec<u8>)> {
+    fn finish(self, output: &ActivationClaim) -> Result<PrefixNormReduction> {
         let claims = self.claims.read();
         if scalar_from_words(&claims[..4]) != output.value {
             return Err(error("Qwen3 head normalization output mismatch"));
         }
-        let squares = claims[8..]
+        let offset = if self.shape[3] == 1024 { 12 } else { 8 };
+        let squares = claims[offset..]
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|x| scalar_from_words(x) as u64)
+            .map(|x| scalar_from_words(x))
             .collect();
         let mut proof: Vec<_> = self
             .proof
@@ -8695,11 +8772,45 @@ impl HeadNormWork {
                 .iter()
                 .flat_map(|word| word.to_le_bytes()),
         );
-        Ok((scalar_from_words(&claims[4..8]), squares, proof))
+        Ok(PrefixNormReduction {
+            remainder: scalar_from_words(&claims[4..8]),
+            squares,
+            proof,
+        })
     }
 }
 
 impl Qwen3<'_> {
+    pub fn reduce_attention_norm(
+        &self,
+        replay: &LayerReplay<'_>,
+        s: &AttentionNormStatement<'_>,
+    ) -> Result<PrefixNormReduction> {
+        let _pool = Pool::enter();
+        replay.ensure(&self.embed.object, s.layer, s.position)?;
+        let work = GroupedNormWork::new(
+            self.metal,
+            &s.preamble()?,
+            [s.position as usize + 1, 1, QWEN_WIDTH],
+            s.normalized,
+            Some(s.residual),
+        )?;
+        let batch = Batch::new(self.metal)?;
+        let scratch = &replay.work.projection;
+        work.record(
+            &batch,
+            &scratch.status,
+            replay.before,
+            &scratch.hidden,
+            &self.layers[s.layer].attention_norm,
+        );
+        batch.finish()?;
+        if scratch.status.read()[0] != 0 {
+            return Err(error("Qwen3 attention normalization challenge rejection"));
+        }
+        work.finish(s.normalized)
+    }
+
     pub fn reduce_head_norm(
         &self,
         replay: &LayerReplay<'_>,
@@ -8707,30 +8818,45 @@ impl Qwen3<'_> {
     ) -> Result<HeadNormReduction> {
         let _pool = Pool::enter();
         replay.ensure(&self.embed.object, s.layer, s.position)?;
-        let query = HeadNormWork::new(self.metal, s, false)?;
-        let key = HeadNormWork::new(self.metal, s, true)?;
+        let query = GroupedNormWork::head(self.metal, s, false)?;
+        let key = GroupedNormWork::head(self.metal, s, true)?;
         let layer = &self.layers[s.layer];
         let batch = Batch::new(self.metal)?;
-        query.record(&batch, replay, &layer.q_norm, false);
-        key.record(&batch, replay, &layer.k_norm, true);
+        query.record(
+            &batch,
+            &replay.work.projection.status,
+            &replay.columns.raw_qk[0],
+            &replay.columns.rotary[0],
+            &layer.q_norm,
+        );
+        key.record(
+            &batch,
+            &replay.work.projection.status,
+            &replay.columns.raw_qk[1],
+            &replay.columns.rotary[1],
+            &layer.k_norm,
+        );
         batch.finish()?;
         if replay.work.projection.status.read()[0] != 0 {
             return Err(error("Qwen3 head normalization challenge rejection"));
         }
-        let (q, qs, qp) = query.finish(s.query)?;
-        let (k, ks, kp) = key.finish(s.key)?;
+        let q = query.finish(s.query)?;
+        let k = key.finish(s.key)?;
         Ok(HeadNormReduction {
-            remainder: [q, k],
-            squares: [qs, ks],
-            proof: [qp, kp],
+            remainder: [q.remainder, k.remainder],
+            squares: [
+                q.squares.into_iter().map(|v| v as u64).collect(),
+                k.squares.into_iter().map(|v| v as u64).collect(),
+            ],
+            proof: [q.proof, k.proof],
         })
     }
 }
 
-fn head_norm_inverses(squares: &[u64]) -> Vec<VerifyField> {
+fn norm_inverses(squares: &[u128], width: u128) -> Vec<VerifyField> {
     let divisors = squares
         .iter()
-        .map(|&s| VerifyField(((u128::from(s) + 64) / 128 + 268).isqrt()))
+        .map(|&s| VerifyField(((s + width / 2) / width + 268).isqrt()))
         .collect::<Vec<_>>();
     let mut products = Vec::with_capacity(divisors.len());
     let mut total = VerifyField(1);
@@ -8879,8 +9005,14 @@ impl QwenVerifier {
 
     /// Close a layer-zero residual claim against the public input token.
     pub fn verify_embedding(&self, token: u32, claim: &ActivationClaim) -> Result<()> {
-        if token as usize >= QWEN_VOCAB
-            || claim.channels.len() != 10
+        self.verify_embeddings(&[token], claim)
+    }
+
+    pub fn verify_embeddings(&self, tokens: &[u32], claim: &ActivationClaim) -> Result<()> {
+        if tokens.is_empty()
+            || tokens.len() > 2048
+            || tokens.iter().any(|&t| t as usize >= QWEN_VOCAB)
+            || claim.channels.len() != 10 + tokens.len().next_power_of_two().ilog2() as usize
             || claim
                 .channels
                 .iter()
@@ -8890,18 +9022,23 @@ impl QwenVerifier {
             return Err(error("invalid Qwen3 embedding claim"));
         }
         let point: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
-        let weights = verify_eq(&point);
-        let first = token as usize * QWEN_WIDTH;
+        let weights = verify_eq(&point[..10]);
+        let rows = verify_eq(&point[10..]);
         let mut expected = VerifyField(0);
-        self.file.quantized_range(
-            "model.embed_tokens.weight",
-            &[QWEN_VOCAB, QWEN_WIDTH],
-            first..first + QWEN_WIDTH,
-            |i, weight| {
-                expected += weights[i - first] * signed_field(i64::from(qwen_weight(weight)?));
-                Ok(())
-            },
-        )?;
+        for (&token, scale) in tokens.iter().zip(rows) {
+            let first = token as usize * QWEN_WIDTH;
+            let mut row = VerifyField(0);
+            self.file.quantized_range(
+                "model.embed_tokens.weight",
+                &[QWEN_VOCAB, QWEN_WIDTH],
+                first..first + QWEN_WIDTH,
+                |i, weight| {
+                    row += weights[i - first] * signed_field(i64::from(qwen_weight(weight)?));
+                    Ok(())
+                },
+            )?;
+            expected += row * scale;
+        }
         if expected.0 != claim.value {
             return Err(error("Qwen3 public embedding mismatch"));
         }
@@ -8920,75 +9057,131 @@ impl QwenVerifier {
             let index = usize::from(key);
             let heads = if key { 8 } else { 16 };
             let rows = if key { s.position as usize + 1 } else { 1 };
-            let padded = rows.next_power_of_two();
-            let blocks = padded * heads;
-            let rounds = (blocks * 128).ilog2() as usize;
-            let claim = if key { s.key } else { s.query };
-            let squares = &p.squares[index];
-            let remainder = p.remainder[index];
-            let proof = &p.proof[index];
-            if squares.len() != blocks
-                || remainder >= MODULUS
-                || proof.len() != 48 * rounds + 16
-                || squares
-                    .iter()
-                    .enumerate()
-                    .any(|(i, &v)| v >= 1 << 63 || (i % padded >= rows && v != 0))
-            {
-                return Err(error("invalid Qwen3 head normalization proof shape"));
-            }
-            let mut reader = head_transcript(&public, claim.value, remainder, proof);
-            for &sum in squares {
-                reader.bytes(&u128::from(sum).to_le_bytes());
-            }
-            let beta = reader.challenges(3)?;
-            let (rho, gamma) = (beta[0], beta[1]);
-            let mut power = rho;
-            let mut total = VerifyField(claim.value) + VerifyField(remainder);
-            for &sum in squares {
-                total += power * VerifyField(u128::from(sum));
-                power *= gamma;
-            }
-            let (expected, point) = read_cubic_sumcheck(&mut reader, total, rounds)?;
-            let input = reader.value()?;
-            let anchor: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
-            let feat_a = verify_eq(&anchor[..7]);
-            let feat_b = verify_eq(&point[..7]);
-            let mut features = VerifyField(0);
             let parameter = if key { "k_norm" } else { "q_norm" };
             let tensor = format!("model.layers.{}.self_attn.{parameter}.weight", s.layer);
-            self.file.quantized(&tensor, &[128], |i, w| {
-                features += feat_a[i] * feat_b[i] * signed_field(i64::from(w));
-                Ok(())
-            })?;
-            let row_a = verify_eq(&anchor[7..]);
-            let row_b = verify_eq(&point[7..]);
-            let inverses = head_norm_inverses(squares);
-            let linear = row_a.iter().zip(&row_b).zip(inverses).enumerate().fold(
-                VerifyField(0),
-                |sum, (i, ((a, b), inverse))| {
-                    sum + if i % padded < rows {
-                        *a * *b * inverse
-                    } else {
-                        VerifyField(0)
-                    }
-                },
-            ) * features;
-            let mut gamma_power = gamma;
-            let variance = point[7..].iter().fold(rho, |value, &r| {
-                let term = VerifyField(1) - r + r * gamma_power;
-                gamma_power *= gamma_power;
-                value * term
-            });
-            if expected != input * (input * variance + linear) {
-                return Err(error("Qwen3 head normalization terminal identity"));
-            }
-            Ok(ActivationClaim {
-                channels: point.into_iter().map(|r| r.0).collect(),
-                value: input.0,
-            })
+            self.verify_grouped_norm(
+                &public,
+                [rows, heads, 128],
+                if key { s.key } else { s.query },
+                None,
+                &tensor,
+                p.remainder[index],
+                &p.squares[index]
+                    .iter()
+                    .copied()
+                    .map(u128::from)
+                    .collect::<Vec<_>>(),
+                &p.proof[index],
+            )
         };
         Ok([verify(false)?, verify(true)?])
+    }
+
+    pub fn verify_attention_norm(
+        &self,
+        s: &AttentionNormStatement<'_>,
+        p: &PrefixNormReduction,
+    ) -> Result<ActivationClaim> {
+        self.verify_grouped_norm(
+            &s.preamble()?,
+            [s.position as usize + 1, 1, QWEN_WIDTH],
+            s.normalized,
+            Some(s.residual),
+            &format!("model.layers.{}.input_layernorm.weight", s.layer),
+            p.remainder,
+            &p.squares,
+            &p.proof,
+        )
+    }
+
+    fn verify_grouped_norm(
+        &self,
+        public: &[u8],
+        [rows, heads, width]: [usize; 3],
+        claim: &ActivationClaim,
+        skip: Option<&ActivationClaim>,
+        tensor: &str,
+        remainder: u128,
+        squares: &[u128],
+        proof: &[u8],
+    ) -> Result<ActivationClaim> {
+        let padded = rows.next_power_of_two();
+        let blocks = padded * heads;
+        let bits = width.ilog2() as usize;
+        let rounds = (blocks * width).ilog2() as usize;
+        if squares.len() != blocks
+            || remainder >= MODULUS
+            || proof.len() != 48 * rounds + 16
+            || squares
+                .iter()
+                .enumerate()
+                .any(|(i, &v)| v >= 1 << (56 + bits) || (i % padded >= rows && v != 0))
+        {
+            return Err(error("invalid Qwen3 head normalization proof shape"));
+        }
+        let mut reader = head_transcript(&public, claim.value, remainder, proof);
+        if let Some(skip) = skip {
+            reader.bytes(&skip.value.to_le_bytes());
+        }
+        for &sum in squares {
+            reader.bytes(&u128::from(sum).to_le_bytes());
+        }
+        let beta = reader.challenges(3)?;
+        let (rho, gamma) = (beta[0], beta[1]);
+        let mut power = rho;
+        let mut total = VerifyField(claim.value) + VerifyField(remainder);
+        if let Some(skip) = skip {
+            total += beta[2] * VerifyField(skip.value);
+        }
+        for &sum in squares {
+            total += power * VerifyField(u128::from(sum));
+            power *= gamma;
+        }
+        let (expected, point) = read_cubic_sumcheck(&mut reader, total, rounds)?;
+        let input = reader.value()?;
+        let anchor: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
+        let feat_a = verify_eq(&anchor[..bits]);
+        let feat_b = verify_eq(&point[..bits]);
+        let mut features = VerifyField(0);
+        self.file.quantized(tensor, &[width], |i, w| {
+            features += feat_a[i] * feat_b[i] * signed_field(i64::from(w));
+            Ok(())
+        })?;
+        let row_a = verify_eq(&anchor[bits..]);
+        let row_b = verify_eq(&point[bits..]);
+        let inverses = norm_inverses(squares, width as u128);
+        let mut linear = row_a.iter().zip(&row_b).zip(inverses).enumerate().fold(
+            VerifyField(0),
+            |sum, (i, ((a, b), inverse))| {
+                sum + if i % padded < rows {
+                    *a * *b * inverse
+                } else {
+                    VerifyField(0)
+                }
+            },
+        ) * features;
+        if let Some(skip) = skip {
+            let anchor = skip
+                .channels
+                .iter()
+                .copied()
+                .map(VerifyField)
+                .collect::<Vec<_>>();
+            linear += beta[2] * row_b[rows - 1] * verify_dot(&verify_eq(&anchor), &feat_b);
+        }
+        let mut gamma_power = gamma;
+        let variance = point[bits..].iter().fold(rho, |value, &r| {
+            let term = VerifyField(1) - r + r * gamma_power;
+            gamma_power *= gamma_power;
+            value * term
+        });
+        if expected != input * (input * variance + linear) {
+            return Err(error("Qwen3 head normalization terminal identity"));
+        }
+        Ok(ActivationClaim {
+            channels: point.into_iter().map(|r| r.0).collect(),
+            value: input.0,
+        })
     }
 
     pub fn verify_rope(

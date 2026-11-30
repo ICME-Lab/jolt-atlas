@@ -116,7 +116,9 @@ sine and cosine values and carry Q and K through the per-head
 normalization to their raw projections. The head normalization
 Sumcheck verifies the squared norms and the weighted normalization
 relation at once. The raw Q/K and V claims feed the joint projection
-reduction. The resulting causal-prefix evaluation still needs the
-preceding normalization and layer proofs on the token axis. Softmax
+reduction. The attention input normalization combines the causal-prefix QKV claim
+and the selected residual row in a single Sumcheck. Its input claim
+can be checked against every public embedding at layer zero. The other
+layers still need to consume this claim over the token axis. Softmax
 and exact rounding also remain outstanding. See
 [BENCHMARKS.md](BENCHMARKS.md) for measurements.

@@ -3810,44 +3810,55 @@ kernel void head_norm_rows(device const int *raw [[buffer(0)]],
                             device const int *normalized [[buffer(1)]],
                             device const int *weight [[buffer(2)]],
                             device const F *anchor [[buffer(3)]],
-                            constant packed_uint3 &p [[buffer(4)]],
+                            constant uint4 &p [[buffer(4)]],
                             device F *claims [[buffer(5)]],
                             device uint *divisors [[buffer(6)]],
                             device F *row_claims [[buffer(7)]],
                             uint group [[threadgroup_position_in_grid]],
                             uint lane [[thread_index_in_threadgroup]]) {
-  uint token = group % p.y, head = group / p.y, j = (token * p.z + head) * 128 + lane;
-  if (token >= p.x) {
-    if (!lane) {
-      claims[2 + group] = F(0);
-      divisors[group] = 0;
-      row_claims[2 * group] = F(0);
-      row_claims[2 * group + 1] = F(0);
+  uint token = group % p.y, head = group / p.y, width = p.w;
+  uint first = (token * p.z + head) * width;
+  uint offset = 2 + uint(width == 1024);
+  ulong whole = 0, rest = 0;
+  if (token < p.x) {
+    for (uint c = lane; c < width; c += 128) {
+      long x = raw[first + c];
+      ulong square = ulong(x*x);
+      whole += square / width;
+      rest += square % width;
     }
-    return;
   }
-  long x = raw[j], y = normalized[j];
-  ulong sum = ulong(x*x);
-  for (uint step = 16; step > 0; step /= 2)
-    sum += shuffle_word(sum, step);
-  threadgroup ulong values[4], divisor;
+  for (uint k = 16; k; k /= 2) {
+    whole += shuffle_word(whole, k);
+    rest += shuffle_word(rest, k);
+  }
+  threadgroup ulong2 partial[4];
+  threadgroup long divisor;
   threadgroup F cache[4];
-  if (!(lane & 31u))
-    values[lane / 32] = sum;
+  if (!(lane & 31u)) partial[lane / 32] = ulong2(whole, rest);
   threadgroup_barrier(mem_flags::mem_threadgroup);
   if (!lane) {
-    sum = values[0] + values[1] + values[2] + values[3];
-    divisor = qwen_sqrt((sum + 64) / 128 + 268);
-    claims[2 + group] = F(uint(sum), uint(sum >> 32), 0, 0);
+    ulong2 sum = partial[0] + partial[1] + partial[2] + partial[3];
+    ulong high = sum.x + sum.y / width;
+    ulong low = high * width + sum.y % width;
+    claims[offset + group] = F(uint(low), uint(low >> 32), uint(high >> (64 - ctz(width))), 0);
+    divisor = token < p.x ? long(qwen_sqrt(sum.x + (sum.y + width/2)/width + 268)) : 0;
     divisors[group] = uint(divisor);
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  int remainder = int(x * weight[lane] - long(divisor) * y);
-  F out = reduce(scale_small(anchor[lane], int(y)), cache, lane);
-  F rest = reduce(scale_small(anchor[lane], remainder), cache, lane);
+  F out = F(0), r = F(0);
+  if (token < p.x) {
+    for (uint c = lane; c < width; c += 128) {
+      long x = raw[first+c], y = normalized[first+c];
+      out = add(out, scale_small(anchor[c], int(y)));
+      r = add(r, scale_small(anchor[c], int(x*weight[c] - divisor*y)));
+    }
+  }
+  out = reduce(out, cache, lane);
+  r = reduce(r, cache, lane);
   if (!lane) {
-    row_claims[2 * group] = mul(out, anchor[128 + group]);
-    row_claims[2 * group + 1] = mul(rest, anchor[128 + group]);
+    row_claims[2*group] = mul(out, anchor[width+group]);
+    row_claims[2*group+1] = mul(r, anchor[width+group]);
   }
 }
 
@@ -3874,7 +3885,7 @@ kernel void head_norm_operands(device const int *raw [[buffer(0)]],
                                 device const int *weight [[buffer(1)]],
                                 device const F *anchor [[buffer(2)]],
                                 device const F *denominators [[buffer(3)]],
-                                constant packed_uint3 &p [[buffer(4)]],
+                                constant uint4 &p [[buffer(4)]],
                                 device const F *beta [[buffer(5)]],
                                 device F *terms [[buffer(6)]],
                                 uint group [[threadgroup_position_in_grid]],
@@ -3891,13 +3902,17 @@ kernel void head_norm_operands(device const int *raw [[buffer(0)]],
     factor = weight;
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  uint j = (group * 128 + lane) * 4;
-  F x = token < p.x ? integer(raw[(token * p.z + head) * 128 + lane]) : F(0);
-  terms[j] = x;
-  terms[j + 1] = x;
-  terms[j + 2] = factor;
-  terms[j + 3] = mul(scale_small(anchor[lane], weight[lane]),
-                     mul(anchor[128 + group], denominators[group]));
+  for (uint c = lane; c < p.w; c += 128) {
+    uint j = (group * p.w + c) * 4;
+    F x = token < p.x ? integer(raw[(token*p.z+head)*p.w+c]) : F(0);
+    terms[j] = x;
+    terms[j+1] = x;
+    terms[j+2] = factor;
+    F linear = mul(scale_small(anchor[c], weight[c]), mul(anchor[p.w+group], denominators[group]));
+    if (p.w == 1024 && token+1 == p.x)
+      linear = add(linear, mul(beta[2], anchor[p.w + p.y*p.z + c]));
+    terms[j+3] = linear;
+  }
 }
 
 kernel void cubic_challenge_parallel(device const F *partial [[buffer(0)]],

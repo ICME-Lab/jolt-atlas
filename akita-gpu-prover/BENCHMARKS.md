@@ -1319,3 +1319,8 @@ at distinct points with two Akita openings, in 748.78 ms to
 prove and 484.91 ms to verify, with 148,886 bytes. That test
 measures only one layer. These results exclude the proof of
 exact rounding and the remaining causal-prefix layer relations.
+
+On the eight-token checkpoint fixture, all 28 attention input normalization
+reductions together took 76.70 ms on Metal and 2.96 ms for CPU verification.
+The layer-zero input claim was checked against the public tokens. This timer
+excludes the other layer operations and PCS authentication of remainders.

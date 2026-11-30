@@ -61,12 +61,12 @@ MLP's channel point. The verifier derives the divisor from the row's proven
 sum of squares. The digit inequalities enforce nearest rounding, including
 the sign-dependent tie at an even divisor.
 
-Call `Trace::open_lookups` and then `HeadProof::write_to` to serialize the model
-reduction and the SiLU, causal exponential and greedy Akita openings. A verifier with the public weights,
-tokens, requested positions, output IDs and scores calls
-`VerifierKey::reduce_model_bytes` on that file. It returns the outstanding
-model claims. The file contains no GPU timing or setup matrix. Its shape
-comes from the public output positions.
+`Qwen3::prove` writes the model proof and its Akita openings to the supplied
+writer. It returns the greedy token IDs and elapsed times for model execution
+and commitments, greedy openings, and lookup openings. The proof carries one
+winning score per requested position. `VerifierKey::verify_model_bytes` takes
+the public weights, context, input tokens, positions, selected IDs and proof
+bytes, and checks the scores, model equations and openings independently.
 
 At the embedding boundary, the verifier uses public input rows and the first
 layer’s public RMSNorm weights to check the divisor, inverse, signed rounding

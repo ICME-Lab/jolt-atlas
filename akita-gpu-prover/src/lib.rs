@@ -3084,6 +3084,12 @@ mod metal {
         hidden: Object,
         rem: Object,
     }
+    pub struct ProvingTimes {
+        pub model: std::time::Duration,
+        pub greedy: std::time::Duration,
+        pub lookup: std::time::Duration,
+        pub lookup_groups: usize,
+    }
     pub struct Trace {
         silu: Option<(Object, Object, Vec<u32>)>,
         attention: Option<Object>,
@@ -3096,10 +3102,13 @@ mod metal {
         count: usize,
     }
     impl Trace {
-        /// Open the committed SiLU and exponential lookup columns for every requested causal prefix.
-        pub fn open_lookups(&mut self, key: &RootKey<'_>) -> Result<(), String> {
+        fn write_lookups(
+            &self,
+            key: &RootKey<'_>,
+            out: &mut impl std::io::Write,
+        ) -> Result<usize, String> {
             let (keys, points, positions) = self.silu.as_ref().ok_or("missing SiLU trace")?;
-            let head = self.head_proof.as_mut().ok_or("missing model proof")?;
+            let head = self.head_proof.as_ref().ok_or("missing model proof")?;
             let live = 1 + *positions.iter().max().unwrap() as usize;
             if key.vars != 16
                 || head.row_statistics.len()
@@ -3134,7 +3143,7 @@ mod metal {
             let masks = m.upload(
                 &head.row_statistics[super::ROW_WORDS * live..super::ROW_WORDS * live + 27],
             )?;
-            let mut records = Vec::new();
+            let mut count_written = 0;
             for (i, &pos) in positions.iter().enumerate() {
                 for (layer, h) in (0..27).map(|l| (l, 0)).chain((0..16).map(|h| (27, h))) {
                     let mask = head.row_statistics[super::ROW_WORDS * live + layer.min(26)];
@@ -3393,7 +3402,7 @@ mod metal {
                             {
                                 return Err("lookup commitment differs from forward pass".into());
                             }
-                            records.push(super::DigitOpening {
+                            super::DigitOpening {
                                 heads: if kind >= 24 {
                                     unsafe {
                                         std::slice::from_raw_parts(
@@ -3413,13 +3422,15 @@ mod metal {
                                 },
                                 values: opening.values.as_slice().try_into().unwrap(),
                                 proof: opening.proof().into(),
-                            });
+                            }
+                            .write_to(out)
+                            .map_err(|e| e.to_string())?;
+                            count_written += 1;
                         }
                     }
                 }
             }
-            head.digit_openings = records;
-            Ok(())
+            Ok(count_written)
         }
         pub fn residual(&self, layer: usize) -> Option<&[i32]> {
             let buffer = self.residuals.get(layer)?;
@@ -3570,6 +3581,51 @@ mod metal {
         pub fn trace(&self, tokens: &[u32], positions: &[u32]) -> Result<Trace, String> {
             Ok(self.forward(tokens, positions, None)?.0)
         }
+        /// Write the proof and return the selected IDs and timings for the three GPU phases.
+        pub fn prove(
+            &self,
+            tokens: &[u32],
+            positions: &[u32],
+            key: &RootKey<'m>,
+            context: [u8; 32],
+            writer: impl std::io::Write,
+        ) -> Result<(Vec<u32>, ProvingTimes), String> {
+            use super::Wire;
+            use std::io::Write;
+            let start = std::time::Instant::now();
+            let (trace, groups) = self.trace_and_commit(tokens, positions, key, context)?;
+            let model = start.elapsed();
+            let head = trace.head_proof.as_ref().ok_or("missing model proof")?;
+            let mut out = std::io::BufWriter::new(writer);
+            let io = |e: std::io::Error| e.to_string();
+            out.write_all(b"AKQRED23").map_err(io)?;
+            for score in &trace.scores {
+                out.write_all(&score.to_le_bytes()).map_err(io)?;
+            }
+            for group in groups {
+                out.write_all(&group.payload()).map_err(io)?;
+                let opening = group.prepare_margin_opening(b"greedy")?;
+                super::write_blob(&mut out, &opening.proof()).map_err(io)?;
+            }
+            let greedy = start.elapsed() - model;
+            for x in &head.row_statistics {
+                x.put(&mut out).map_err(io)?;
+            }
+            let lookup_groups = trace.write_lookups(key, &mut out)?;
+            let lookup = start.elapsed() - model - greedy;
+            head.write_relations(&mut out).map_err(io)?;
+            out.flush().map_err(io)?;
+            Ok((
+                trace.selected,
+                ProvingTimes {
+                    model,
+                    greedy,
+                    lookup,
+                    lookup_groups,
+                },
+            ))
+        }
+
         /// Reduce greedy selection through all blocks to the input embeddings on Metal.
         pub fn trace_and_commit<'k>(
             &self,
@@ -7044,7 +7100,7 @@ mod metal {
     }
 }
 #[cfg(target_os = "macos")]
-pub use metal::{Committed, Metal, PreparedOpening, Qwen3, RootKey, Trace};
+pub use metal::{Committed, Metal, PreparedOpening, ProvingTimes, Qwen3, RootKey, Trace};
 
 // Each span selects one device source and its digit representation. Group offsets
 // let one dispatch populate disjoint destinations, including all aligned gaps.
@@ -7798,6 +7854,16 @@ pub struct DigitOpening<'a> {
     pub proof: std::borrow::Cow<'a, [u8]>,
 }
 impl DigitOpening<'_> {
+    fn write_to(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        for head in &self.heads {
+            head.put(out)?;
+        }
+        self.original.put(out)?;
+        self.rounds.put(out)?;
+        self.values.put(out)?;
+        write_blob(out, &self.proof)
+    }
+
     fn bind_heads(&self, root: &[u8; 256], point: &mut [u128; 16]) -> Result<(), String> {
         if self.heads.len() != 47 || self.heads.iter().flatten().any(|&v| v >= MODULUS) {
             return Err("invalid per-head evaluations".into());
@@ -7972,6 +8038,11 @@ trait Wire: Sized {
     fn put(&self, out: &mut impl std::io::Write) -> std::io::Result<()>;
     fn get(input: &mut impl std::io::Read) -> std::io::Result<Self>;
 }
+fn write_blob(out: &mut impl std::io::Write, bytes: &[u8]) -> std::io::Result<()> {
+    let n = u32::try_from(bytes.len()).map_err(|_| wire_error())?;
+    out.write_all(&n.to_le_bytes())?;
+    out.write_all(bytes)
+}
 fn wire_error() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidData,
@@ -8089,52 +8160,7 @@ impl<'a> HeadProof<'a> {
         }
         root
     }
-    /// Write the Qwen reduction with its greedy Akita commitments and openings.
-    pub fn write_to(
-        &self,
-        mut out: impl std::io::Write,
-        positions: &[u32],
-        roots: &[[u8; 256]],
-        openings: &[Vec<u8>],
-    ) -> std::io::Result<()> {
-        let (live, groups) = model_shape(positions)?;
-        if !digit_opening_heads(positions, &self.row_statistics, live)?
-            .eq(self.digit_openings.iter().map(|r| r.heads.len()))
-            || roots.len() != groups
-            || openings.len() != groups
-            || self.margins.len() != groups
-            || self.norm.len() != positions.len()
-            || self.down.len() != positions.len()
-        {
-            return Err(wire_error());
-        }
-        out.write_all(b"AKQRED22")?;
-        for (root, proof) in roots.iter().zip(openings) {
-            out.write_all(root)?;
-            out.write_all(
-                &u32::try_from(proof.len())
-                    .map_err(|_| wire_error())?
-                    .to_le_bytes(),
-            )?;
-            out.write_all(proof)?;
-        }
-        for x in &self.row_statistics {
-            x.put(&mut out)?;
-        }
-        for record in &self.digit_openings {
-            for row in &record.heads {
-                row.put(&mut out)?;
-            }
-            record.original.put(&mut out)?;
-            record.rounds.put(&mut out)?;
-            record.values.put(&mut out)?;
-            out.write_all(
-                &u32::try_from(record.proof.len())
-                    .map_err(|_| wire_error())?
-                    .to_le_bytes(),
-            )?;
-            out.write_all(&record.proof)?;
-        }
+    fn write_relations(&self, mut out: impl std::io::Write) -> std::io::Result<()> {
         for x in &self.down {
             x.put(&mut out)?;
         }
@@ -8277,9 +8303,8 @@ fn verify_silu(
 }
 
 impl VerifierKey {
-    /// Reduce the serialized proof against the caller's public statement.
-    /// Outstanding inner-layer witnesses are returned exactly as in reduce_model.
-    pub fn reduce_model_bytes(
+    /// Verify a Qwen proof for the claimed greedy IDs using the public model and tokens.
+    pub fn verify_model_bytes(
         &self,
         table: &[i16],
         norm_weights: &[i32; 1024],
@@ -8289,16 +8314,23 @@ impl VerifierKey {
         tokens: &[u32],
         positions: &[u32],
         ids: &[u32],
-        scores: &[i32],
         file: &[u8],
-    ) -> Result<HeadClaims, String> {
+    ) -> Result<(), String> {
         let mut input = file
-            .strip_prefix(b"AKQRED22")
+            .strip_prefix(b"AKQRED23")
             .ok_or("wrong Qwen proof format")?;
-        if positions.iter().any(|&p| p as usize >= tokens.len()) {
+        if ids.len() != positions.len() || positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
         }
         let (live, groups) = model_shape(positions).map_err(|e| e.to_string())?;
+        let scores: Vec<_> = input
+            .split_off(..positions.len().checked_mul(4).ok_or("too many positions")?)
+            .ok_or("truncated selected scores")?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|v| i32::from_le_bytes(*v))
+            .collect();
         let mut roots = Vec::new();
         let mut openings = Vec::new();
         for _ in 0..groups {
@@ -8320,14 +8352,13 @@ impl VerifierKey {
             tokens,
             positions,
             ids,
-            scores,
+            &scores,
             &roots,
             &head,
             &openings,
         )
     }
-    /// Check every greedy PCS opening and return the outstanding model claims.
-    pub fn reduce_model(
+    fn reduce_model(
         &self,
         table: &[i16],
         norm_weights: &[i32; 1024],
@@ -8341,7 +8372,7 @@ impl VerifierKey {
         roots: &[[u8; 256]],
         head: &HeadProof,
         openings: &[impl AsRef<[u8]>],
-    ) -> Result<HeadClaims, String> {
+    ) -> Result<(), String> {
         if openings.len() != roots.len() {
             return Err("wrong number of greedy openings".into());
         }
@@ -8902,7 +8933,7 @@ impl VerifierKey {
                 proof.as_ref(),
             )?;
         }
-        Ok(claims)
+        Ok(())
     }
 }
 

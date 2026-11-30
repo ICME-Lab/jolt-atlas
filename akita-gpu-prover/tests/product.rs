@@ -226,91 +226,43 @@ with open(sys.argv[1],'rb') as f:
             |s| s.split(',').map(|x| x.parse::<u32>().unwrap()).collect(),
         );
         let verifier_key = akita_gpu_prover::VerifierKey::new([19; 32]);
-        let reduce = |file: &[u8], ids: &[u32], scores: &[i32]| {
-            verifier_key.reduce_model_bytes(
-                &table, norm, &layers, embeddings, [31; 32], &tokens, &positions, ids, scores, file,
+        let verify = |file: &[u8], ids: &[u32]| {
+            verifier_key.verify_model_bytes(
+                table, norm, &layers, embeddings, [31; 32], &tokens, &positions, ids, file,
             )
         };
-        if let Some(path) = std::env::var_os("QWEN3_VERIFY_FILE") {
-            let reference = model.trace(&tokens, &positions).unwrap();
-            let bytes = std::fs::read(path).unwrap();
+        let reference = model.trace(&tokens, &positions).unwrap().selected;
+        let bytes = if let Some(path) = std::env::var_os("QWEN3_VERIFY_FILE") {
+            std::fs::read(path).unwrap()
+        } else {
             let start = std::time::Instant::now();
-            reduce(&bytes, &reference.selected, &reference.scores).unwrap();
-            eprintln!("{n}-token saved proof verified in {:?}", start.elapsed());
-            return;
-        }
+            let path = std::env::var_os("QWEN3_PROOF_FILE");
+            let mut bytes = Vec::new();
+            let writer: Box<dyn Write + '_> = match &path {
+                Some(p) => Box::new(std::fs::File::create(p).unwrap()),
+                None => Box::new(&mut bytes),
+            };
+            let (ids, times) = model
+                .prove(&tokens, &positions, &key, [31; 32], writer)
+                .unwrap();
+            let generation = start.elapsed();
+            assert_eq!(ids, reference);
+            if let Some(p) = path {
+                bytes = std::fs::read(p).unwrap();
+            }
+            eprintln!("{n} tokens, greedy IDs {ids:?}: model and commitments {:?}, greedy openings {:?}, {} lookup openings {:?}, generation including write {:?}, {} bytes", times.model, times.greedy, times.lookup_groups, times.lookup, generation, bytes.len());
+            bytes
+        };
         let start = std::time::Instant::now();
-        let (mut trace, groups) = model
-            .trace_and_commit(&tokens, &positions, &key, [31; 32])
-            .unwrap();
-
-        eprintln!(
-            "{n}-token trace, commitments and reverse model Sumchecks through all 28 blocks to the embedding table wall {:?}, GPU {:.3} ms, token {:?}",
-            start.elapsed(),
-            trace.gpu_seconds * 1000.,
-            trace.selected
-        );
-        let second = std::time::Instant::now();
-        let mut gpu_ms = 0.;
-        let mut proofs = Vec::new();
-        for (g, margin) in groups
-            .iter()
-            .zip(&trace.head_proof.as_ref().unwrap().margins)
-        {
-            let prep = g.prepare_margin_opening(b"greedy").unwrap();
-            assert_eq!(prep.values.as_slice(), margin.values);
-            proofs.push(prep.proof());
-            gpu_ms += prep.gpu_seconds * 1000.;
-        }
-        eprintln!(
-            "{n}-token greedy PCS complete openings: {:?}, GPU {:.3} ms, combined wall {:?}",
-            second.elapsed(),
-            gpu_ms,
-            start.elapsed()
-        );
-        let roots: Vec<_> = groups.iter().map(|g| g.payload()).collect();
-        let digit_timer = std::time::Instant::now();
-        trace.open_lookups(&key).unwrap();
-        eprintln!(
-            "Lookup opening generation {:?}, {} openings",
-            digit_timer.elapsed(),
-            trace.head_proof.as_ref().unwrap().digit_openings.len()
-        );
-        let mut encoded = Vec::new();
-        let head = trace.head_proof.as_ref().unwrap();
-        assert!(head
-            .write_to(&mut encoded, &positions, &roots, &proofs[1..])
-            .is_err());
-        head.write_to(&mut encoded, &positions, &roots, &proofs)
-            .unwrap();
-        eprintln!(
-            "Qwen reduction with all lookup and greedy openings: {} bytes ({} greedy opening bytes)",
-            encoded.len(),
-            proofs.iter().map(Vec::len).sum::<usize>()
-        );
-        if let Some(path) = std::env::var_os("QWEN3_PROOF_FILE") {
-            std::fs::write(path, &encoded).unwrap();
-        }
-        eprintln!(
-            "{n}-token proof generation including serialization and requested file write {:?}",
-            start.elapsed()
-        );
-        assert!(reduce(
-            &encoded[..encoded.len() - 1],
-            &trace.selected,
-            &trace.scores
-        )
-        .is_err());
-        encoded.push(0);
-        assert!(reduce(&encoded, &trace.selected, &trace.scores).is_err());
-        encoded.pop();
-        let verification = std::time::Instant::now();
-        reduce(&encoded, &trace.selected, &trace.scores).unwrap();
-        eprintln!(
-            "{n}-token CPU model reduction to embeddings and all lookup openings plus {} head openings {:?}",
-            roots.len(),
-            verification.elapsed()
-        );
+        verify(&bytes, &reference).unwrap();
+        eprintln!("{n}-token independent verification {:?}", start.elapsed());
+        let mut bytes = bytes;
+        bytes.push(0);
+        assert!(verify(&bytes, &reference).is_err());
+        bytes.pop();
+        assert!(verify(&bytes[..bytes.len() - 1], &reference).is_err());
+        bytes[8] ^= 1;
+        assert!(verify(&bytes, &reference).is_err());
         return;
     }
     let ids = [

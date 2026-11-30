@@ -157,6 +157,8 @@ mod metal {
         device: Object,
         queue: Object,
         pipes: Vec<Object>,
+        max_buffer: usize,
+        working_set: usize,
     }
     impl Metal {
         pub fn new() -> Result<Self, String> {
@@ -383,16 +385,33 @@ mod metal {
                     pipes.push(Object::take(pipe).map_err(|_| error(err))?);
                 }
                 Ok(Self {
+                    max_buffer: send!(device.id(),"maxBufferLength";usize),
+                    working_set: send!(device.id(),"recommendedMaxWorkingSetSize";usize),
                     device,
                     queue,
                     pipes,
                 })
             }
         }
+        fn admit(&self, bytes: usize) -> Result<(), String> {
+            let used = unsafe { send!(self.device.id(),"currentAllocatedSize";usize) };
+            if bytes > self.working_set.saturating_sub(used) {
+                return Err(format!("Metal working set: {used} bytes allocated, {bytes} more requested, device recommends at most {} bytes", self.working_set));
+            }
+            Ok(())
+        }
         fn buffer(&self, n: usize, private: bool) -> Result<Object, String> {
+            let n = n.max(32);
+            if n > self.max_buffer {
+                return Err(format!(
+                    "Metal buffer requires {n} bytes, device limit is {}",
+                    self.max_buffer
+                ));
+            }
+            self.admit(n)?;
             unsafe {
                 Object::take(
-                    send!(self.device.id(),"newBufferWithLength:options:",usize=>n.max(32),usize=>if private {32} else {0};Id),
+                    send!(self.device.id(),"newBufferWithLength:options:",usize=>n,usize=>if private {32} else {0};Id),
                 )
             }
         }
@@ -3659,6 +3678,23 @@ mod metal {
             if n * n * 16 > u32::MAX as usize || k * 151936 > u32::MAX as usize {
                 return Err("trace exceeds Metal index range".into());
             }
+            let live = 1 + *positions.iter().max().unwrap() as usize;
+            let archive_bytes = (27 * ARCHIVE_SLOTS + 4) * live * 2056 * 4;
+            let (_, groups) = super::model_shape(positions).map_err(|e| e.to_string())?;
+            if commit.is_some() {
+                if groups > u32::MAX as usize / (47 * 4096) {
+                    return Err("greedy address count exceeds Metal index range".into());
+                }
+                // These archives, residuals, attention scores and logits coexist in the forward pass.
+                // Check their lower bound before allocating. Each later allocation also checks the live total.
+                m.admit(
+                    archive_bytes
+                        + 27 * live * (3088 + 3072) * 4
+                        + 29 * n * 1024 * 4
+                        + 64 * n * n
+                        + k * 151936 * 8,
+                )?;
+            }
             let tok = m.upload(tokens)?;
             let pos = m.upload(positions)?;
             let error = m.upload(&[0u32])?;
@@ -3678,10 +3714,7 @@ mod metal {
             let up = buf(3072)?;
             let up_rem = commit.map(|_| buf(3072)).transpose()?;
             let gate_output = commit.map(|_| buf(3072)).transpose()?;
-            let live = 1 + *positions.iter().max().unwrap() as usize;
-            let norm_archive = commit
-                .map(|_| m.buffer((27 * ARCHIVE_SLOTS + 4) * live * 2056 * 4, true))
-                .transpose()?;
+            let norm_archive = commit.map(|_| m.buffer(archive_bytes, true)).transpose()?;
             let attention_archive = commit
                 .map(|_| m.buffer(27 * live * 3088 * 4, true))
                 .transpose()?;
@@ -3740,10 +3773,6 @@ mod metal {
             const GROUP: usize = 47 * 4096;
             let mut roots = Vec::new();
             if let Some((key, _)) = commit {
-                let (_, groups) = super::model_shape(positions).map_err(|e| e.to_string())?;
-                if groups * GROUP > u32::MAX as usize {
-                    return Err("greedy address count exceeds Metal index range".into());
-                }
                 for _ in 0..groups {
                     let mut root = key.committed(m.buffer(GROUP, true)?)?;
                     root.margin_point = Some(m.buffer(16 * 16, true)?);

@@ -67,6 +67,11 @@ and commitments, greedy openings, and lookup openings. The proof carries one
 winning score per requested position. `VerifierKey::verify_model_bytes` takes
 the public weights, context, input tokens, positions, selected IDs and proof
 bytes, and checks the scores, model equations and openings independently.
+Each completed opening is written before the next is generated. Passing a
+file writer bounds the prover’s memory for serialized openings to one group.
+The prover checks the device’s maximum buffer length and recommended working
+set before allocating. For proving, it also checks the combined size of the
+main archives, residuals, scores and logits before the forward pass.
 
 At the embedding boundary, the verifier uses public input rows and the first
 layer’s public RMSNorm weights to check the divisor, inverse, signed rounding

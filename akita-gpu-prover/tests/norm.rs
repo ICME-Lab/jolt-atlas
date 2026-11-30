@@ -15,7 +15,7 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
     let records = gpu.buffer(2 * 35 * 16, false).unwrap();
     let sums = gpu.buffer(16, false).unwrap();
     let middle = gpu.buffer(2048 * 37, false).unwrap();
-    let archive = gpu.buffer(2 * 2049 * 4, true).unwrap();
+    let archive = gpu.buffer(2 * 2056 * 4, true).unwrap();
     let packed = gpu.buffer(47 * 4096, false).unwrap();
     let slots = gpu.upload(&[1u32, 0]).unwrap();
     gpu.submit(|e| unsafe {
@@ -676,4 +676,12 @@ fn attention_division_columns_preserve_wide_remainders_and_per_head_masses() {
         }
     }}
     assert!(out[26*4096..].iter().all(|&d|d==16));
+}
+
+#[test]
+fn device_limits_reject_impossible_allocations() {
+    let gpu = Metal::new().unwrap();
+    assert!(gpu.max_buffer > 0 && gpu.working_set > 0);
+    assert!(gpu.buffer(gpu.max_buffer + 1, true).err().unwrap().contains("device limit"));
+    assert!(gpu.admit(gpu.working_set + 1).unwrap_err().contains("working set"));
 }

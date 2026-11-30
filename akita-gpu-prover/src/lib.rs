@@ -352,6 +352,7 @@ mod metal {
                     "final_qk_digits",
                     "post_columns",
                     "post_point",
+                    "selected_projection_digits",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -3655,7 +3656,7 @@ mod metal {
             let rounding = commit
                 .map(|_| -> Result<_, String> {
                     Ok((
-                        m.buffer(k * (600064 + 1152 * time_bound), true)?,
+                        m.buffer(k * (702464 + 1152 * time_bound), true)?,
                         m.buffer(k * 1024 * 21 * 16, true)?,
                         m.buffer(32, true)?,
                     ))
@@ -3684,7 +3685,7 @@ mod metal {
                 .transpose()?;
             let projected_q = commit.map(|_| m.buffer(k * 2048 * 4, true)).transpose()?;
             let projected_k = commit.map(|_| buf(1024)).transpose()?;
-            let pv_stride = 300
+            let pv_stride = 318
                 + 20 * (1 + *positions.iter().max().unwrap())
                     .next_power_of_two()
                     .ilog2() as usize;
@@ -3706,7 +3707,7 @@ mod metal {
             let v_input = commit.map(|_| buf(1024)).transpose()?;
             let v_remainder = commit.map(|_| buf(1024)).transpose()?;
             let division = commit
-                .map(|_| m.buffer(k * 40 * 135 * 16, true))
+                .map(|_| m.buffer(k * 72 * 135 * 16, true))
                 .transpose()?;
             let pv = commit
                 .map(|_| m.buffer(k * 16 * pv_stride * 16, false))
@@ -3883,7 +3884,9 @@ mod metal {
                             previous.map_or(query, |p| &p.projected[0]),
                             &w[1],
                             2048,
-                            previous.map(|p| &p.projection_rem[0]),
+                            previous
+                                .map(|p| &p.projection_rem[0])
+                                .or((capture && commit.is_some() && l == 27).then_some(gate)),
                         ),
                         (
                             projected_k
@@ -3908,6 +3911,20 @@ mod metal {
                     }
                     if let Some(raw) = projected_q.as_ref().filter(|_| l == 27) {
                         run(25, &[query, &pos, raw], 2048, k * 16);
+                        if capture {
+                            m.dispatch(
+                                e,
+                                203,
+                                &[
+                                    (query, 0),
+                                    (gate, 0),
+                                    (&pos, 0),
+                                    (&rounding.as_ref().unwrap().0, k * 600064),
+                                ],
+                                2048u32,
+                                k * 16,
+                            );
+                        }
                     }
                     for (tensor, scale, heads) in [(query, &w[4], 16), (key, &w[5], 8)] {
                         let normalized = pre_rotation.as_ref().filter(|_| l == 27).map_or_else(
@@ -3939,10 +3956,22 @@ mod metal {
                                 heads,
                             )),
                         );
-                        run(
+                        let record = l == 27 && heads == 16 && capture && commit.is_some();
+                        m.dispatch(
+                            e,
                             20,
-                            &[normalized, &rope, &error, tensor],
-                            heads as u32,
+                            &[
+                                (normalized, 0),
+                                (&rope, 0),
+                                (&error, 0),
+                                (tensor, 0),
+                                score_ranges.as_ref().map_or((&pos, 0), |v| (&v.0, 0)),
+                                rounding
+                                    .as_ref()
+                                    .filter(|_| record)
+                                    .map_or((tensor, 0), |v| (&v.0, k * 651264)),
+                            ],
+                            [heads as u32, u32::from(record)],
                             n * heads / 2,
                         );
                     }
@@ -3988,7 +4017,7 @@ mod metal {
                                 (&pos, 0),
                                 (slots, 0),
                                 (rem, 0),
-                                (digits, k * (600064 + 320 * time_bound)),
+                                (digits, k * (702464 + 320 * time_bound)),
                             ],
                             [n as u32, time_bound as u32],
                             k * 16,
@@ -3999,8 +4028,8 @@ mod metal {
                             &[
                                 (scores, 0),
                                 (&pos, 0),
-                                (digits, k * 600064),
-                                (digits, k * (600064 + 64 * time_bound)),
+                                (digits, k * 702464),
+                                (digits, k * (702464 + 64 * time_bound)),
                                 (pv.as_ref().unwrap(), 0),
                             ],
                             [n as u32, time_bound as u32, pv_stride as u32],
@@ -4780,7 +4809,7 @@ mod metal {
                         m.dispatch(e, 109, &[work, partial, row], [time, pv_stride as u32], 16);
                         let keys = (
                             &rounding.as_ref().unwrap().0,
-                            k * 600064 + i * 64 * time_bound,
+                            k * 702464 + i * 64 * time_bound,
                         );
                         let key_meta = (meta, (k * 4128 + i * 16 * (45 + 2 * time_bound)) * 16);
                         let bins = exp_bins.as_ref().unwrap();
@@ -4795,7 +4824,7 @@ mod metal {
                         );
                         let gaps = (
                             &rounding.as_ref().unwrap().0,
-                            k * (600064 + 64 * time_bound) + i * 256 * time_bound,
+                            k * (702464 + 64 * time_bound) + i * 256 * time_bound,
                         );
                         m.dispatch(
                             e,
@@ -4883,7 +4912,8 @@ mod metal {
                                     rec,
                                     work,
                                     (division.as_ref().unwrap(), (24 * k + 16 * i + h) * 135 * 16),
-                                    (rec.0, rec.1 + (pv_stride - 10) * 16),
+                                    (rec.0, rec.1 + (pv_stride - 28) * 16),
+                                    (division.as_ref().unwrap(), (56 * k + 16 * i + h) * 135 * 16),
                                 ],
                                 time,
                                 1,
@@ -4946,7 +4976,21 @@ mod metal {
                                     [time, side, pos],
                                     8,
                                 );
-                                m.dispatch(e, 124, &[rec, work], [time, side], 1);
+                                m.dispatch(
+                                    e,
+                                    124,
+                                    &[
+                                        rec,
+                                        work,
+                                        (
+                                            division.as_ref().unwrap(),
+                                            (40 * k + 16 * i + h) * 135 * 16,
+                                        ),
+                                        (rec.0, rec.1 + (pv_stride - 18) * 16),
+                                    ],
+                                    [time, side],
+                                    1,
+                                );
                             }
                         }
                         let nrounds = (time.ilog2() + 10) as usize;
@@ -6115,10 +6159,10 @@ mod metal {
                         73,
                         &[
                             (dc, 0),
-                            (pv.as_ref().unwrap(), (pv_stride - 10) * 16),
+                            (pv.as_ref().unwrap(), (pv_stride - 28) * 16),
                             (common, 0),
                         ],
-                        [(k * 16) as u32, (pv_stride * 2) as u32, 20],
+                        [(k * 16) as u32, (pv_stride * 2) as u32, 56],
                         1,
                     );
                     m.dispatch(
@@ -6131,7 +6175,7 @@ mod metal {
                             (common, 0),
                         ],
                         [k as u32, pv_stride as u32],
-                        k * 40,
+                        k * 72,
                     );
                     m.dispatch(
                         e,
@@ -7206,6 +7250,7 @@ pub struct AttentionClaim {
     pub key_statistics: [u128; 5],
     pub key_projection_remainder: u128,
     pub query_input_point: Vec<u128>,
+    pub query_projected_point: Vec<u128>,
     pub query_input: u128,
     pub query_remainders: [u128; 2],
     pub pre_rotation: [u128; 2],
@@ -7670,7 +7715,7 @@ fn model_shape(positions: &[u32]) -> std::io::Result<(usize, usize)> {
     let live = max as usize + 1;
     let groups = positions
         .len()
-        .checked_mul(151937 * 11 + 600064 + 1152 * live.next_power_of_two())
+        .checked_mul(151937 * 11 + 702464 + 1152 * live.next_power_of_two())
         .ok_or_else(wire_error)?
         .div_ceil(47 * 4096);
     Ok((live, groups))
@@ -7706,7 +7751,7 @@ impl<'a> HeadProof<'a> {
         {
             return Err(wire_error());
         }
-        out.write_all(b"AKQRED13")?;
+        out.write_all(b"AKQRED14")?;
         for (root, proof) in roots.iter().zip(openings) {
             out.write_all(root)?;
             out.write_all(
@@ -7886,7 +7931,7 @@ impl VerifierKey {
         file: &[u8],
     ) -> Result<HeadClaims, String> {
         let mut input = file
-            .strip_prefix(b"AKQRED13")
+            .strip_prefix(b"AKQRED14")
             .ok_or("wrong Qwen proof format")?;
         if positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
@@ -9148,6 +9193,7 @@ pub fn reduce_greedy_head(
                     key_statistics: [inv, den, rem, sqrt_low, sqrt_high],
                     key_projection_remainder: key.remainder,
                     query_input_point,
+                    query_projected_point: qp,
                     query_input: q.block_normalized,
                     query_remainders: [q.norm_remainder, q.projection_remainder],
                     rotation_points,
@@ -10070,16 +10116,20 @@ pub fn reduce_greedy_head(
     let mut queries = joint.to_vec();
     for (row, raw) in down.iter().zip(&proof.down) {
         for (p, proof) in row.weighted_values.iter().zip(&raw.weighted_values) {
-            for x in p.rotation_points[0].iter().copied().chain([
-                p.pre_rotation[0],
-                proof.query.square,
-                p.query_remainders[0],
-            ]) {
+            for x in p.rotation_points[0]
+                .iter()
+                .copied()
+                .chain([p.pre_rotation[0], proof.query.square, p.query_remainders[0]])
+                .chain(p.query_projected_point.iter().copied())
+                .chain([proof.query.projected, p.query_remainders[1]])
+                .chain(p.channel_point.iter().copied())
+                .chain([p.rotated[0], p.rotation_remainders[0]])
+            {
                 queries.extend(x.to_le_bytes());
             }
         }
     }
-    mixes.extend(draw_fields(hash(&queries), 80 * k));
+    mixes.extend(draw_fields(hash(&queries), 240 * k));
     let mut gate_weights = Vec::with_capacity(3 * k);
     for op in 0..3 {
         for (i, claim) in down.iter().enumerate() {
@@ -10110,7 +10160,7 @@ pub fn reduce_greedy_head(
             combined = add(combined, mul(v, mixes[38 * i + 25 + n]))
         }
     }
-    let mut division_weights = Vec::with_capacity(k * 40);
+    let mut division_weights = Vec::with_capacity(k * 72);
     let mut division = |at: usize, mass: u128, quotient: u128, remainder: u128| {
         let [q, span, rem, gap, flag]: [u128; 5] = mixes[at..at + 5].try_into().unwrap();
         let bound = (mass - 1) / 2;
@@ -10168,6 +10218,26 @@ pub fn reduce_greedy_head(
             ));
         }
     }
+    for (i, row) in down.iter().enumerate() {
+        for (h, p) in row.weighted_values.iter().enumerate() {
+            division_weights.push(division(
+                459 * k + (16 * i + h) * 5,
+                16384,
+                proof.down[i].weighted_values[h].query.projected,
+                p.query_remainders[1],
+            ));
+        }
+    }
+    for (i, row) in down.iter().enumerate() {
+        for (h, p) in row.weighted_values.iter().enumerate() {
+            division_weights.push(division(
+                539 * k + (16 * i + h) * 5,
+                16384,
+                p.rotated[0],
+                p.rotation_remainders[0],
+            ));
+        }
+    }
     let mut qk_weights = Vec::with_capacity(16 * k);
     for (i, d) in down.iter().enumerate() {
         for (h, pv) in d.weighted_values.iter().enumerate() {
@@ -10209,6 +10279,16 @@ pub fn reduce_greedy_head(
             row.weighted_values
                 .iter()
                 .map(|p| equality(&p.rotation_points[0]))
+        }))
+        .chain(down.iter().flat_map(|row| {
+            row.weighted_values
+                .iter()
+                .map(|p| equality(&p.query_projected_point))
+        }))
+        .chain(down.iter().flat_map(|row| {
+            row.weighted_values
+                .iter()
+                .map(|p| equality(&p.channel_point))
         }))
         .collect();
     if proof.margins.iter().fold(0, |v, g| add(v, g.claim)) != combined {
@@ -10351,7 +10431,7 @@ impl MarginProof {
         let slack_start = gate_start + gates.len() * 76800;
         let selector_start = slack_start + ids.len() * 3072 * 28;
         let division_start = selector_start + ids.len() * 12288;
-        let key_start = division_start + ids.len() * 189440;
+        let key_start = division_start + ids.len() * 291840;
         let width =
             (rows.iter().map(|r| r.position as usize).max().unwrap() + 1).next_power_of_two();
         let gap_start = key_start + ids.len() * 64 * width;
@@ -10465,8 +10545,21 @@ impl MarginProof {
                     continue;
                 }
                 if let Some(tail) = digit.checked_sub(division_start) {
-                    let cell = tail / 37;
-                    let n = tail % 37;
+                    let (cell, n) = if let Some(j) = tail.checked_sub(ids.len() * 189440) {
+                        let n = j % 25;
+                        (
+                            5120 * ids.len() + j / 25,
+                            n + if n >= 22 {
+                                12
+                            } else if n >= 18 {
+                                6
+                            } else {
+                                0
+                            },
+                        )
+                    } else {
+                        (tail / 37, tail % 37)
+                    };
                     let (col, shift) = match n {
                         0..=6 => (0, n),
                         7..=13 => (1, n - 7),

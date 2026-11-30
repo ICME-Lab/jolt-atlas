@@ -175,7 +175,7 @@ fn checkpoint_trace() {
         .unwrap();
     assert_eq!(cert.selected, [198]);
     assert_eq!(cert.scores, [250973]);
-    assert_eq!(groups.len(), 12);
+    assert_eq!(groups.len(), 13);
     // Quantize the verifier's public table independently of Metal.
     use akita_gpu_prover::LayerWeights;
     use std::{
@@ -789,10 +789,10 @@ with open(sys.argv[1],'rb') as f:
     let digest = h.wait_with_output().unwrap();
     assert!(digest.status.success());
     // NumPy Q14 reference: project every token in the vocabulary, compute the
-    // integer margins, MLP and attention rounding witnesses including both QK divisions, post-attention and final query RMSNorm rounding, SiLU intervals and variable-divisor attention rounding, then evaluate all 564 one-hot polynomials.
+    // integer margins, MLP and attention rounding witnesses including both QK divisions, post-attention and final query projection, RMSNorm and RoPE rounding, SiLU intervals and variable-divisor attention rounding, then evaluate all 611 one-hot polynomials.
     assert!(String::from_utf8(digest.stdout)
         .unwrap()
-        .contains("756841dd5dfa9f4cd89ceb4fce9e9d154049de01f2363d8f798d8de389362f93"));
+        .contains("eb5e2cbe1c3d5c229f9b6748f8df9a2bd5f85f6241748bb6ee975376691733ed"));
     if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
         let text = std::fs::read_to_string(path).unwrap();
         let tokens = text

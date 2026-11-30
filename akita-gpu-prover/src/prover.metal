@@ -431,12 +431,17 @@ kernel void gate_up_matmul(device const int *x,device const short *g,device cons
     threadgroup int xx[8][32];threadgroup short gg[16][32],uu[16][32];
     project_tile<true>(x,g,gate,error,rem,s,group,lane,xx,gg,u,up,uu);
 }
+inline void rounding_digits(int q,int r,device uchar *out);
 kernel void rotate_qk(device const int *x,device const int2 *table,device atomic_uint *error,device int *dst,
-                      constant uint &heads,uint i [[thread_position_in_grid]]){
-    uint col=i%64,base=i/64*128+col;int2 cs=table[i/(heads*64)*64+col];
-    long a=x[base],b=x[base+64];
-    dst[base]=activation(nearest(a*cs.x-b*cs.y,16384),error);
-    dst[base+64]=activation(nearest(b*cs.x+a*cs.y,16384),error);
+                      device const uint *slots,device uchar *digits,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    uint col=i%64,base=i/64*128+col,row=i/(cfg.x*64);int2 cs=table[row*64+col];
+    long a=x[base],b=x[base+64],lo=a*cs.x-b*cs.y,hi=b*cs.x+a*cs.y;
+    int q=activation(nearest(lo,16384),error),v=activation(nearest(hi,16384),error);
+    dst[base]=q;dst[base+64]=v;
+    if(cfg.y && slots[row]!=~0u){
+        device uchar *out=digits+(slots[row]*2048+base%2048)*25;
+        rounding_digits(q,int(lo-long(q)*16384),out);rounding_digits(v,int(hi-long(v)*16384),out+64*25);
+    }
 }
 kernel void causal_scores(device const int *q,device const int *k,device int *scores,device atomic_uint *error,
                           device const uint *selected,device short2 *remainders,device short2 *past,constant uint4 &cfg,
@@ -535,7 +540,7 @@ kernel void greedy_addresses(device const long *raw,device const uint *ids,devic
                              device uchar *addresses,device atomic_uint *error,device const uchar *rounding,constant uint4 &s,
                              uint i [[thread_position_in_grid]]){
     uint element=(s.x+i)/11, digit=(s.x+i)%11,row=element/(s.z+1),token=element%(s.z+1);
-    if(row>=s.y){uint j=s.x+i-s.y*(s.z+1)*11;addresses[i]=j<s.y*(600064+1152*s.w)?rounding[j]:16;return;}
+    if(row>=s.y){uint j=s.x+i-s.y*(s.z+1)*11;addresses[i]=j<s.y*(702464+1152*s.w)?rounding[j]:16;return;}
     uint winner=ids[row];long y=scores[row];
     long diff;
     if(token==s.z){
@@ -959,7 +964,7 @@ inline device const F *exp_meta(device const F *meta,uint rows,uint width,uint c
     return meta+rows*4128+(cell/width)*(45+2*width);
 }
 inline device const F *selector_coords(device const F *meta,uint ordinal,uint rows,uint width){
-    uint start=rows*(151937*11+600064);
+    uint start=rows*(151937*11+702464);
     if(ordinal>=start){uint j=ordinal-start;return exp_meta(meta,rows,width,j/4)+6+4*(j%4);}
     uint j=ordinal-rows*(151937*11+398336);return meta+(j/12288)*4128+4*(j%4);
 }
@@ -987,8 +992,10 @@ inline F qk_digit_weight(device const F *meta,uint rows,uint width,uint j){
     return scale_word(times(m[28+7*side+col],m[45+width+cell%width]),1u<<(4*shift));
 }
 // Four bounded nonnegative integers and three sign flags characterize nearest division for any positive mass.
-inline F attention_digit_weight(device const F *basis,uint digit){
-    uint cell=digit/37,n=digit%37;device const F *row=basis+(cell/128)*135;
+inline F attention_digit_weight(device const F *basis,uint digit,uint rows){
+    uint cell=digit/37,n=digit%37;
+    if(digit>=rows*189440){uint j=digit-rows*189440;cell=rows*5120+j/25;n=j%25;n+=n>=22?12:n>=18?6:0;}
+    device const F *row=basis+(cell/128)*135;
     uint col=n<7?0:n<14?1:n<24?2:n<34?3:4+n-34;
     uint shift=n<14?n%7:n<34?(n-14)%10:0;
     return times(times(row[cell%128],row[128+col]),as_type<F>(ulong2(1ul<<(4*shift),0)));
@@ -997,17 +1004,17 @@ kernel void norm_total(device const uchar *address,device const NormWeights *wei
                        constant uint3 &p,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
     F sum=0;uint start=p.y*151937*11;
     for(uint i=group*512+lane;i<min(47u*4096,(group+1)*512);i+=128){
-        uint at=p.x+i;if(at<start||at-start>=p.y*(600064+1152*p.z))continue;
-        uint gap=p.y*(600064+64*p.z);
+        uint at=p.x+i;if(at<start||at-start>=p.y*(702464+1152*p.z))continue;
+        uint gap=p.y*(702464+64*p.z);
         uint qk=gap+256*p.y*p.z;
         if(at-start>=qk){sum=field_add(sum,scale_word(qk_digit_weight(meta,p.y,p.z,at-start-qk),address[i]));continue;}
         if(at-start>=gap){sum=field_add(sum,scale_word(gap_weight(meta,p.y,p.z,at-start-gap),address[i]));continue;}
-        if(at-start>=p.y*600064){
-            uint j=at-start-p.y*600064;device const F *m=selector_coords(meta,at,p.y,p.z);F v=word(1);
+        if(at-start>=p.y*702464){
+            uint j=at-start-p.y*702464;device const F *m=selector_coords(meta,at,p.y,p.z);F v=word(1);
             for(uint b=0;b<4;b++)v=times(v,address[i]&(1u<<b)?m[b]:field_sub(word(1),m[b]));
             sum=field_add(sum,times(v,exp_selector_weight(meta,p.y,p.z,j)));continue;
         }
-        if(at-start>=p.y*410624){sum=field_add(sum,scale_word(attention_digit_weight(division,at-start-p.y*410624),address[i]));continue;}
+        if(at-start>=p.y*410624){sum=field_add(sum,scale_word(attention_digit_weight(division,at-start-p.y*410624,p.y),address[i]));continue;}
         if(at-start>=p.y*398336){
             uint n=at-start-p.y*398336;device const F *m=meta+(n/(4*3072))*4128+4*(n%4);
             F val=word(1);for(uint b=0;b<4;b++)val=times(val,(address[i]&(1u<<b))?m[b]:field_sub(word(1),m[b]));
@@ -1036,8 +1043,8 @@ kernel void margin_weights(device const uint *ids,device const int *scores,devic
     F sel=0;uint first=p.y*(151937*11+398336);
     if(ordinal>=first && ordinal-first<p.y*12288)sel=selector_weight(meta,ordinal-first);
     if(row>=p.y && ordinal-p.y*151937*11<p.y*398336){Pair q=norm_digit_weight(norm,gates,p.y,ordinal-p.y*151937*11);c=q.zero;w=q.quadratic;}
-    uint tail=p.y*(151937*11+410624);if(ordinal>=tail && ordinal-tail<p.y*189440)w=attention_digit_weight(division,ordinal-tail);
-    uint key_start=p.y*(151937*11+600064);
+    uint tail=p.y*(151937*11+410624);if(ordinal>=tail && ordinal-tail<p.y*291840)w=attention_digit_weight(division,ordinal-tail,p.y);
+    uint key_start=p.y*(151937*11+702464);
     if(ordinal>=key_start && ordinal-key_start<64*p.y*p.z)sel=exp_selector_weight(meta,p.y,p.z,ordinal-key_start);
     uint gap=key_start+64*p.y*p.z;if(ordinal>=gap && ordinal-gap<256*p.y*p.z)w=gap_weight(meta,p.y,p.z,ordinal-gap);
     uint qk=gap+256*p.y*p.z;if(ordinal>=qk && ordinal-qk<832*p.y*p.z)w=qk_digit_weight(meta,p.y,p.z,ordinal-qk);
@@ -2096,10 +2103,12 @@ inline F channel_basis(device const F *coords,uint j){
     F e=word(1);for(uint i=0;i<7;i++)e=times(e,(j&(64>>i))?coords[i]:field_sub(word(1),coords[i]));return e;
 }
 kernel void query_norm(device const int *x,device const int *normalized,device const int *weight,
-    device F *row,device Pair *work,device F *division,device F *statement,constant uint &time,uint j [[thread_index_in_threadgroup]]){
+    device F *row,device Pair *work,device F *division,device F *statement,device F *rotation,constant uint &time,uint j [[thread_index_in_threadgroup]]){
     uint r=ctz(time);device F *coords=row+141+11*r,*out=coords+7;device ulong *digest=(device ulong*)(row+5);
     threadgroup Pair part[128];threadgroup F mix,point;threadgroup ulong den;
     int a=x[j]; F eq=channel_basis(coords,j);division[j]=eq;if(j<7)statement[j]=coords[j];
+    device F *qk=row+81+9*r;rotation[j]=channel_basis(qk+20,j);
+    if(j<7)statement[19+j]=qk[20+j];if(!j){rotation[128]=word(16384);statement[26]=qk[18];statement[27]=qk[28];}
     reduce(part,{as_type<F>(ulong2(ulong(long(a)*a),0)),F(0)},j);
     if(!j){
         ulong sum=as_type<ulong2>(part[0].zero).x,sq=(sum+64)/128+268;
@@ -2128,13 +2137,16 @@ kernel void projection_factors(device const int *input,device const short *weigh
     F x=F(0);if(cfg.y){for(uint t=0;t<=cfg.z;t++)x=field_add(x,signed_scale(basis[t],input[t*1024+j]));}
     else x=signed_scale(word(1),input[j]);work[j]={x,w};
 }
-kernel void head_projection(device F *row,device Pair *work,constant uint2 &cfg,uint j [[thread_index_in_threadgroup]]){
+kernel void head_projection(device F *row,device Pair *work,device F *division,device F *statement,constant uint2 &cfg,uint j [[thread_index_in_threadgroup]]){
     uint r=ctz(cfg.x);F projected=row[cfg.y?230+19*r:164+11*r];device F *out=row+(cfg.y?238+20*r:165+11*r);
     device ulong *digest=(device ulong*)(row+5);threadgroup Pair part[128];threadgroup F point;
+    if(!cfg.y){device F *coords=row+187+11*r;division[j]=channel_basis(coords,j);if(j<7)statement[j]=coords[j];}
     F raw=F(0);for(uint k=j;k<1024;k+=128)raw=field_add(raw,times(work[k].zero,work[k].quadratic));
     reduce(part,{raw,F(0)},j);
     if(!j){
-        out[0]=field_sub(part[0].zero,scale_word(projected,16384));ulong s[25]={};
+        out[0]=field_sub(part[0].zero,scale_word(projected,16384));
+        if(!cfg.y){division[128]=word(16384);statement[7]=projected;statement[8]=out[0];}
+        ulong s[25]={};
         for(uint i=0;i<4;i++)s[i]=digest[i];s[4]=cfg.y?0x6a72702d7379656bul:0x6a72707972657571ul;
         for(uint i=0;i<2;i++){s[5+i]=as_type<ulong2>(projected)[i];s[7+i]=as_type<ulong2>(out[0])[i];}
         head_hash(s,9);for(uint i=0;i<4;i++)digest[i]=s[i];
@@ -2994,4 +3006,10 @@ kernel void post_columns(device const int *archive,device uchar *out,device cons
 }
 kernel void post_point(device const F *channel,device F *out,constant uint &unused,uint j [[thread_index_in_threadgroup]]){
     if(j<16)out[j]=j<4?F(0):j<14?channel[13-j]:j==14?scale_word(inverse_word(17),16):scale_word(inverse_word(257),256);
+}
+
+kernel void selected_projection_digits(device const int *q,device const int *rem,device const uint *pos,
+    device uchar *digits,constant uint &width,uint i [[thread_position_in_grid]]){
+    uint at=pos[i/width]*width+i%width;
+    rounding_digits(q[at],rem[at],digits+25*i);
 }

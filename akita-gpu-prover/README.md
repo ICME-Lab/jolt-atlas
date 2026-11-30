@@ -82,8 +82,9 @@ positions and disclose 710 sums per token through the last selected position.
 For both 1,024-channel residual normalizations the verifier checks the
 quotient and remainder digits at the channel point supplied by the next
 projection and combines rows with their respective divisors. At each selected
-output position, the final layer's 16 query heads also bind their RMSNorm
-quotient and signed remainder in the greedy commitment.
+output position, the final layer's 16 query heads bind the quotient and signed
+remainder for the Q projection, RMSNorm and RoPE in the greedy commitments.
+Each check uses the channel point from the operation that consumes its output.
 The inner query heads and the key heads still have outstanding rounding claims.
 
 The inner 27 attention blocks also bind one exponential sum, one causal key

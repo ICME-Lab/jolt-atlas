@@ -1594,3 +1594,16 @@ all 564 greedy polynomial evaluations, including the new query-head digits.
 Independent verification succeeded in 725.909 s wall time. Other jobs
 were using the CPU during verification. This run does not isolate the
 verification cost of the added query checks.
+
+### Final-layer query projection and RoPE
+
+The 16-token fixture still selected token 504. Adding nearest-rounding
+checks for the Q projection and RoPE added 102,400 base-16 digits per
+selected position. On this fixture the greedy groups increased from 12 to
+13 and the lookup groups stayed at 424. Trace, reverse reductions and
+commitments took 7.853 s, greedy openings 4.327 s and lookup openings
+142.617 s. Total generation before serialization was 154.798 s. The
+serialized partial proof occupied 33,789,053 bytes, up 75,201 bytes.
+The eight-token fixture matched 611 independently calculated polynomial
+evaluations. The 32-token fixture also checked the model reductions for
+three selected positions in nonmonotonic order.

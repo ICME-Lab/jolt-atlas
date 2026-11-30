@@ -46,15 +46,15 @@ rounds logits before comparing them, with ties resolved by token ID.
 Accepted activations have absolute value below 2^28 in Q14 units.
 These operations define the fixed-point statement for the trace.
 
-### Post-attention RMSNorm
+### Residual-stream RMSNorm
 
-The inner MLP's normalized input is evaluated at (t, c). The existing
+The normalized input to each MLP or attention projection is evaluated at (t, c). The existing
 division Sumcheck returns a numerator and remainder at (s, c). Both claims
 use the same channel point c. Metal commits to the rounding witness with
 channels inside each column and a public token row per set of columns.
 Opening at c therefore gives a quotient and remainder evaluation for each
 row. The verifier uses the public interpolation weights for t to reconstruct
-the MLP input. With the weights for s it reconstructs the remainder and
+the normalized input. With the weights for s it reconstructs the remainder and
 the numerator minus the remainder, multiplying each row's quotient by that
 row's authenticated divisor. The division Sumcheck and the residual fanout
 Sumcheck stay unchanged.
@@ -72,7 +72,10 @@ channels. Its two extra coordinates are 16/17 and 256/257 in the field.
 After multiplying by 4,369 the evaluation yields the four digits weighted
 by 1, 16, 256 and 4,096. Each distance uses two such columns, and each flag
 uses one. Akita authenticates all eleven columns per row at the same point.
-The selected final-layer rows use the greedy groups' variable-divisor digits.
+The selected final-layer MLP rows use the greedy groups' variable-divisor
+digits. The first layer's attention input is public and checked directly.
+Each inner block's archive pairs its MLP normalization with the next layer's
+attention input normalization. They have distinct channel points and openings.
 
 ## Data and execution
 

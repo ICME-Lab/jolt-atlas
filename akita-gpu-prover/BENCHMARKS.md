@@ -1560,3 +1560,14 @@ on a shared machine. The additional 108 openings follow from the layout.
 Independent file verification succeeded in 335.077 s wall time. Other
 CPU-intensive jobs were present during verification, so this run cannot
 isolate how much of that wall time the extra openings added.
+
+### Attention input RMSNorm
+
+The same 16-token fixture selected token 504. Trace, reverse reductions and
+commitments took 7.800 s (7.707 s on Metal). The 12 greedy openings took
+4.297 s and the 424 lookup openings took 151.205 s. Total prover time before
+serialization was 163.302 s and the file occupied 33,713,082 bytes. The 27
+additional attention input normalizations contributed four openings each.
+Layer zero used the public embeddings. The MLP residual fanout used the
+existing Sumcheck throughout. Other CPU-intensive jobs ran on the same Mac.
+Independent CPU verification of the serialized partial proof took 361.386 s.

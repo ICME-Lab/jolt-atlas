@@ -13,13 +13,14 @@ fn row_words(rows: usize) -> usize {
 fn attention_tiles(live: usize, prefix: usize) -> usize {
     (16 * live.next_power_of_two() * prefix).div_ceil(4096)
 }
-fn lookup_groups(live: usize, prefix: usize, m: u64) -> [usize; 5] {
+fn lookup_groups(live: usize, prefix: usize, m: u64) -> [usize; 6] {
     let tiles = attention_tiles(live, prefix);
     [
         silu_groups(prefix),
         (prefix * (m as u32).count_ones() as usize).div_ceil(47),
         (4 * tiles).div_ceil(47),
         (tiles * (52 + (m >> 32).count_ones() as usize)).div_ceil(47),
+        (11 * prefix).div_ceil(47),
         (11 * prefix).div_ceil(47),
     ]
 }
@@ -3056,7 +3057,7 @@ mod metal {
     pub struct Trace {
         silu: Option<(Object, Object, Vec<u32>)>,
         attention: Option<Object>,
-        post: Option<Object>,
+        norm_archive: Option<Object>,
         pub head_proof: Option<HeadProof<'static>>,
         residuals: Vec<Object>,
         pub selected: Vec<u32>,
@@ -3110,17 +3111,17 @@ mod metal {
                         .into_iter()
                         .enumerate()
                     {
-                        let range = kind == 4 || kind % 2 == 1;
+                        let range = kind >= 4 || kind % 2 == 1;
                         let width = match kind {
                             1 => (mask as u32).count_ones(),
                             3 => 52 + (mask >> 32).count_ones(),
-                            4 => 11,
+                            4 | 5 => 11,
                             _ => 4,
                         };
                         for j in 0..count {
                             let query_layout = [
                                 (47 * j) as u32,
-                                if kind == 4 { 1 } else { kind as u32 },
+                                if kind >= 4 { 1 } else { kind as u32 },
                                 width,
                                 (16 * live.next_power_of_two() * (pos as usize + 1)) as u32,
                             ];
@@ -3136,7 +3137,7 @@ mod metal {
                                 }
                                 m.dispatch(
                                     e,
-                                    if kind == 4 {
+                                    if kind >= 4 {
                                         201
                                     } else if kind >= 2 {
                                         198
@@ -3144,8 +3145,11 @@ mod metal {
                                         190
                                     },
                                     &[
-                                        if kind == 4 {
-                                            (self.post.as_ref().unwrap(), layer * live * 2049 * 4)
+                                        if kind >= 4 {
+                                            (
+                                                self.norm_archive.as_ref().unwrap(),
+                                                (2 * layer + kind - 4) * live * 2049 * 4,
+                                            )
                                         } else if kind >= 2 {
                                             (&gaps, 0)
                                         } else {
@@ -3160,7 +3164,7 @@ mod metal {
                                 m.dispatch(
                                     e,
                                     163,
-                                    &[(points, (i * 27 + layer) * 1280 + kind * 256), (&point, 0)],
+                                    &[(points, (i * 27 + layer) * 1536 + kind * 256), (&point, 0)],
                                     16u32,
                                     1,
                                 );
@@ -3264,7 +3268,7 @@ mod metal {
                                                 rd as u32,
                                                 0,
                                                 0,
-                                                if kind == 4 { 1 } else { kind as u32 },
+                                                if kind >= 4 { 1 } else { kind as u32 },
                                             ],
                                             groups,
                                         );
@@ -3526,8 +3530,8 @@ mod metal {
             let up_rem = commit.map(|_| buf(3072)).transpose()?;
             let gate_output = commit.map(|_| buf(3072)).transpose()?;
             let live = 1 + *positions.iter().max().unwrap() as usize;
-            let post_archive = commit
-                .map(|_| m.buffer(27 * live * 2049 * 4, true))
+            let norm_archive = commit
+                .map(|_| m.buffer(54 * live * 2049 * 4, true))
                 .transpose()?;
             let attention_archive = commit
                 .map(|_| m.buffer(27 * live * 3088 * 4, true))
@@ -3541,7 +3545,7 @@ mod metal {
                 .map(|(key, _)| -> Result<_, String> {
                     Ok((
                         m.buffer(27 * live * 3072 * 4, true)?,
-                        m.buffer(k * 27 * 1280, true)?,
+                        m.buffer(k * 27 * 1536, true)?,
                         key.committed(m.buffer(47 * 4096, true)?)?,
                     ))
                 })
@@ -3803,8 +3807,12 @@ mod metal {
                             (&error, 0),
                             if record == 3 {
                                 (
-                                    post_archive.as_ref().unwrap(),
-                                    table.unwrap().0 / 26 * live * 2049 * 4,
+                                    norm_archive.as_ref().unwrap(),
+                                    (2 * (table.unwrap().0 / 26)
+                                        + usize::from(table.unwrap().0 % 26 == 25))
+                                        * live
+                                        * 2049
+                                        * 4,
                                 )
                             } else {
                                 (digits, if record == 2 { k * 486400 } else { 0 })
@@ -3852,7 +3860,7 @@ mod metal {
                         norm_input,
                         1024,
                         n,
-                        0,
+                        3 * u32::from(commit.is_some() && capture && l > 0),
                         (capture && l > 0).then(|| (26 * (l - 1) + 25, 1)),
                     );
                     for (dst, weight, width, remainder) in [
@@ -4188,7 +4196,7 @@ mod metal {
                             }
                             m.dispatch(
                                 e,
-                                if kind == 4 {
+                                if kind >= 4 {
                                     201
                                 } else if kind >= 2 {
                                     198
@@ -4196,8 +4204,11 @@ mod metal {
                                     190
                                 },
                                 &[
-                                    if kind == 4 {
-                                        (post_archive.as_ref().unwrap(), layer * live * 2049 * 4)
+                                    if kind >= 4 {
+                                        (
+                                            norm_archive.as_ref().unwrap(),
+                                            (2 * layer + kind - 4) * live * 2049 * 4,
+                                        )
                                     } else if kind >= 2 {
                                         (gaps, 0)
                                     } else {
@@ -5061,6 +5072,19 @@ mod metal {
                                 );
                                 square
                             } else {
+                                m.dispatch(
+                                    e,
+                                    202,
+                                    &[
+                                        (dm, (2 * nrounds + t) * 16),
+                                        (
+                                            &silu_witness.as_ref().unwrap().1,
+                                            (i * 27 + 26) * 1536 + 1280,
+                                        ),
+                                    ],
+                                    0u32,
+                                    1,
+                                );
                                 record_norm(
                                     &residuals[27],
                                     v_input.as_ref().unwrap(),
@@ -5324,7 +5348,7 @@ mod metal {
                                     (dm, 20 * 16),
                                     (
                                         &silu_witness.as_ref().unwrap().1,
-                                        (i * 27 + layer) * 1280 + 1024,
+                                        (i * 27 + layer) * 1536 + 1024,
                                     ),
                                 ],
                                 0u32,
@@ -5635,7 +5659,7 @@ mod metal {
                                         anchor(0),
                                         (
                                             &silu_witness.as_ref().unwrap().1,
-                                            (i * 27 + layer) * 1280 + 512,
+                                            (i * 27 + layer) * 1536 + 512,
                                         ),
                                     ],
                                     [t as u32, time_bound.ilog2()],
@@ -5877,6 +5901,21 @@ mod metal {
                                 1,
                             );
                             let combined = end + 7 + 2 * nrounds;
+                            if layer > 0 {
+                                m.dispatch(
+                                    e,
+                                    202,
+                                    &[
+                                        (dm, (2 * nrounds + t) * 16),
+                                        (
+                                            &silu_witness.as_ref().unwrap().1,
+                                            (i * 27 + layer - 1) * 1536 + 1280,
+                                        ),
+                                    ],
+                                    0u32,
+                                    1,
+                                );
+                            }
                             let square = record_norm(
                                 &residuals[layer],
                                 block_input,
@@ -6009,7 +6048,7 @@ mod metal {
                                     (dc, 0),
                                     rec(lut + 41 + 6 * depth),
                                     rec(addr_point + t),
-                                    (&silu_witness.as_ref().unwrap().1, (i * 27 + layer) * 1280),
+                                    (&silu_witness.as_ref().unwrap().1, (i * 27 + layer) * 1536),
                                     rec(coord + t),
                                 ],
                                 0u32,
@@ -6230,7 +6269,7 @@ mod metal {
                 }
                 Ok((
                     Trace {
-                        attention:attention_archive,post:post_archive,
+                        attention:attention_archive,norm_archive,
                         silu:silu_witness.map(|(keys,points,_)|(keys,points,positions.to_vec())),
                         head_proof: head_prover.map(
                             |(chain, _, _, _, _, _, _, claim, a, b, messages, _)| HeadProof {
@@ -7315,6 +7354,7 @@ pub struct BlockClaim {
     pub previous_attention_residual: u128,
     pub previous_post_point: Vec<u128>,
     pub post_numerator: u128,
+    pub input_numerator: u128,
     pub previous_post_stats: [u128; 5],
     pub previous_hidden_point: Vec<u128>,
     pub previous_hidden: u128,
@@ -7333,6 +7373,7 @@ pub struct DownClaim {
     pub previous_point: Vec<u128>,
     pub previous_residual: u128,
     pub input_statistics_point: Vec<u128>,
+    pub input_numerator: u128,
     pub input_statistics: [u128; 5],
     /// Evaluation of the normalized block input, zero beyond this causal prefix.
     pub normalized_point: Vec<u128>,
@@ -7636,7 +7677,7 @@ impl<'a> HeadProof<'a> {
         {
             return Err(wire_error());
         }
-        out.write_all(b"AKQRED11")?;
+        out.write_all(b"AKQRED12")?;
         for (root, proof) in roots.iter().zip(openings) {
             out.write_all(root)?;
             out.write_all(
@@ -7816,7 +7857,7 @@ impl VerifierKey {
         file: &[u8],
     ) -> Result<HeadClaims, String> {
         let mut input = file
-            .strip_prefix(b"AKQRED11")
+            .strip_prefix(b"AKQRED12")
             .ok_or("wrong Qwen proof format")?;
         if positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
@@ -8074,76 +8115,101 @@ impl VerifierKey {
                 }
                 // Each column holds four hexadecimal digits in its upper two row bits.
                 // eq at 16/17 and 256/257 weights them by [1,16,256,4096]/4369.
-                let (qt, channel) = block.previous_hidden_point.split_at(depth);
-                let mut point = [0; 16];
-                for (bit, &v) in channel.iter().rev().enumerate() {
-                    point[4 + bit] = v;
-                }
-                point[14] = mul(16, inverse(17));
-                point[15] = mul(256, inverse(257));
-                let mut values = vec![[0; 7]; pos as usize + 1];
-                for group in 0..prefix[4] {
-                    let record = records.next().unwrap();
-                    let root =
-                        head.silu_root(live, layer, counts[..4].iter().sum::<usize>() + group);
-                    let terminal =
-                        record.onehot(&root, &point, group, live, Some(11), None, true)?;
-                    verify_opening(
-                        self,
-                        b"silu",
-                        &root,
-                        &terminal,
-                        &record.values,
-                        &record.proof,
-                    )?;
-                    for (c, &v) in record.original.iter().enumerate() {
-                        let col = 47 * group + c;
-                        if let Some(row) = values.get_mut(col / 11) {
-                            let j = col % 11;
-                            let slot = if j < 8 { j / 2 } else { j - 4 };
-                            row[slot] = add(
-                                row[slot],
-                                mul(
-                                    if j < 8 && j % 2 == 1 {
-                                        4369 << 16
-                                    } else {
-                                        4369
-                                    },
-                                    v,
-                                ),
-                            );
+                let next = if layer == 26 {
+                    (
+                        &row.normalized_point,
+                        row.normalized,
+                        &row.input_statistics_point,
+                        row.input_statistics[2],
+                        row.input_numerator,
+                    )
+                } else {
+                    let next = &row.blocks[25 - layer];
+                    (
+                        &next.qkv_input.0,
+                        next.qkv_input.1,
+                        &next.previous_input_statistics.0,
+                        next.previous_input_statistics.1[2],
+                        next.input_numerator,
+                    )
+                };
+                let post = (
+                    &block.previous_hidden_point,
+                    block.previous_hidden,
+                    &block.previous_post_point,
+                    block.previous_post_stats[2],
+                    block.post_numerator,
+                );
+                for (kind, (qp, quotient, rp, rem, num)) in [(4, post), (5, next)] {
+                    let (qt, channel) = qp.split_at(depth);
+                    let mut point = [0; 16];
+                    for (bit, &v) in channel.iter().rev().enumerate() {
+                        point[4 + bit] = v;
+                    }
+                    point[14] = mul(16, inverse(17));
+                    point[15] = mul(256, inverse(257));
+                    let mut values = vec![[0; 7]; pos as usize + 1];
+                    for group in 0..prefix[kind] {
+                        let record = records.next().unwrap();
+                        let root = head.silu_root(
+                            live,
+                            layer,
+                            counts[..kind].iter().sum::<usize>() + group,
+                        );
+                        let terminal =
+                            record.onehot(&root, &point, group, live, Some(11), None, true)?;
+                        verify_opening(
+                            self,
+                            b"silu",
+                            &root,
+                            &terminal,
+                            &record.values,
+                            &record.proof,
+                        )?;
+                        for (c, &v) in record.original.iter().enumerate() {
+                            let col = 47 * group + c;
+                            if let Some(row) = values.get_mut(col / 11) {
+                                let j = col % 11;
+                                let slot = if j < 8 { j / 2 } else { j - 4 };
+                                row[slot] = add(
+                                    row[slot],
+                                    mul(
+                                        if j < 8 && j % 2 == 1 {
+                                            4369 << 16
+                                        } else {
+                                            4369
+                                        },
+                                        v,
+                                    ),
+                                );
+                            }
                         }
                     }
-                }
-                let qt = equality(qt);
-                let rt = equality(&block.previous_post_point);
-                let mut totals = [0; 3];
-                for (row, [lo, hi, left, right, p, n, z]) in values.into_iter().enumerate() {
-                    let sum = head.row_statistics[26 * layer * live + row] as u128;
-                    let d = ((sum + 512) / 1024 + 268).isqrt();
-                    let q = sub(add(lo, p), mul(0xfffffff, n));
-                    if add(add(p, n), z) != 1
-                        || add(hi, q) != sub(mul(0xfffffff, p), n)
-                        || add(left, right) != add(2 * (d - 1), add(p, n))
-                    {
-                        return Err("post-attention RMSNorm sign or rounding range failed".into());
+                    let qt = equality(qt);
+                    let rt = equality(rp);
+                    let mut totals = [0; 3];
+                    for (row, [lo, hi, left, right, p, n, z]) in values.into_iter().enumerate() {
+                        let sum = head.row_statistics[(26 * layer + 25 * (kind - 4)) * live + row]
+                            as u128;
+                        let d = ((sum + 512) / 1024 + 268).isqrt();
+                        let q = sub(add(lo, p), mul(0xfffffff, n));
+                        if add(add(p, n), z) != 1
+                            || add(hi, q) != sub(mul(0xfffffff, p), n)
+                            || add(left, right) != add(2 * (d - 1), add(p, n))
+                        {
+                            return Err("residual RMSNorm sign or rounding range failed".into());
+                        }
+                        let twice_rem = sub(sub(left, d - 1), p);
+                        totals[0] = add(totals[0], mul(qt[row], q));
+                        totals[1] = add(totals[1], mul(rt[row], twice_rem));
+                        totals[2] = add(totals[2], mul(rt[row], mul(d, q)));
                     }
-                    let twice_rem = sub(sub(left, d - 1), p);
-                    totals[0] = add(totals[0], mul(qt[row], q));
-                    totals[1] = add(totals[1], mul(rt[row], twice_rem));
-                    totals[2] = add(totals[2], mul(rt[row], mul(d, q)));
-                }
-                let rem = block.previous_post_stats[2];
-                if totals
-                    != [
-                        block.previous_hidden,
-                        add(rem, rem),
-                        sub(block.post_numerator, rem),
-                    ]
-                {
-                    return Err(
-                        "post-attention RMSNorm differs from committed rounding digits".into(),
-                    );
+
+                    if totals != [quotient, add(rem, rem), sub(num, rem)] {
+                        return Err(
+                            "residual RMSNorm differs from committed rounding digits".into()
+                        );
+                    }
                 }
                 if digits != block.digit_values {
                     return Err("SiLU digits differ from committed columns".into());
@@ -9871,6 +9937,7 @@ pub fn reduce_greedy_head(
                     previous_post_point,
                     previous_post_stats,
                     post_numerator: input.post.evaluations[2],
+                    input_numerator: cp.input_norm.evaluations[2],
                     previous_hidden_point,
                     previous_hidden: input.hidden,
                     previous_affine_remainders: input.affine_remainders,
@@ -9944,6 +10011,7 @@ pub fn reduce_greedy_head(
                 previous_point,
                 previous_residual: input.norm.residual,
                 input_statistics_point: stats,
+                input_numerator: input.norm.evaluations[2],
                 input_statistics: input_stats,
                 normalized_point,
                 normalized: d.input.value,

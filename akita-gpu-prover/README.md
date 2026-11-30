@@ -79,10 +79,10 @@ integer divisor, its reciprocal and both square-root bounds and checks their
 evaluations along with the squared norm. The existing square Sumcheck ties
 the row sums to the activation. The tables are shared across selected
 positions and disclose 710 sums per token through the last selected position.
-For the post-attention RMSNorm in every inner MLP, the verifier opens bounded
-quotient and remainder digits once at the shared channel point and combines
-rows with their respective divisors. The other inner and head RMSNorm
-remainders still require range proofs.
+For both 1,024-channel residual normalizations the verifier checks the
+quotient and remainder digits at the channel point supplied by the next
+projection and combines rows with their respective divisors. The 128-channel
+normalizations of the query and key heads still have outstanding rounding claims.
 
 The inner 27 attention blocks also bind one exponential sum, one causal key
 index and one signed QK dot product per head and row before challenges. The
@@ -135,7 +135,7 @@ layer's gaps on Metal. Multiple output positions share these commitments.
 Each output uses its own causal prefix, even when its last tile also contains
 rows belonging to a later output.
 
-RMSNorm, rotary embeddings, affine projections, MLP products and inner
+Head RMSNorm, rotary embeddings, affine projections, MLP products and inner
 attention value divisions still have outstanding rounding claims. These prevent the reduction from serving
 as a complete proof of Qwen inference. See [BENCHMARKS.md](BENCHMARKS.md)
 for the scope of each timing.

@@ -308,3 +308,110 @@ kernel void finish_segment(IO) {
   if (any(result != state[2]))
     *status = 1;
 }
+
+struct Wide {
+  ulong low;
+  long high;
+};
+inline Wide sum_wide(Wide a, Wide b) {
+  ulong lo = a.low + b.low;
+  return {lo, a.high + b.high + long(lo < a.low)};
+}
+inline ulong shuffle_word(ulong x, uint distance) {
+  uint2 parts = simd_shuffle_down(uint2(uint(x), uint(x >> 32)), distance);
+  return ulong(parts.x) | (ulong(parts.y) << 32);
+}
+struct Candidate {
+  Wide score;
+  uint token;
+};
+inline Candidate best(Candidate a, Candidate b) {
+  if (b.token == ~0u)
+    return a;
+  if (a.token == ~0u || b.score.high > a.score.high ||
+      (b.score.high == a.score.high &&
+       (b.score.low > a.score.low || (b.score.low == a.score.low && b.token < a.token))))
+    return b;
+  return a;
+}
+inline Candidate none() { return {{0, 0}, ~0u}; }
+inline Candidate simd_best(Candidate candidate) {
+  for (uint i = 16; i > 0; i /= 2) {
+    Candidate other = {
+        {shuffle_word(candidate.score.low, i), long(shuffle_word(ulong(candidate.score.high), i))},
+        simd_shuffle_down(candidate.token, i)};
+    candidate = best(candidate, other);
+  }
+  return candidate;
+}
+
+struct Head {
+  uint width, vocabulary, tiles, fraction;
+};
+kernel void vocabulary_tiles(device const int *hidden [[buffer(0)]],
+                             device const int *weights [[buffer(1)]],
+                             device uint *candidates [[buffer(2)]], constant Head &h [[buffer(4)]],
+                             uint tile [[threadgroup_position_in_grid]],
+                             uint lane [[thread_index_in_simdgroup]],
+                             uint simd [[simdgroup_index_in_threadgroup]]) {
+  uint row = tile / h.tiles;
+  uint begin = 32 * (tile % h.tiles);
+  Candidate candidate = none();
+  for (uint id = begin + simd; id < min(h.vocabulary, begin + 32); id += 4) {
+    Wide score = {0, 0};
+    for (uint j = lane; j < h.width; j += 32) {
+      long product = long(hidden[row * h.width + j]) * weights[id * h.width + j];
+      score = sum_wide(score, {ulong(product), product < 0 ? -1l : 0l});
+    }
+    for (uint d = 16; d > 0; d /= 2) {
+      Wide other = {shuffle_word(score.low, d), long(shuffle_word(ulong(score.high), d))};
+      score = sum_wide(score, other);
+    }
+    if (lane == 0) {
+      if (h.fraction) {
+        score.low = (score.low >> h.fraction) | (ulong(score.high) << (64 - h.fraction));
+        score.high >>= h.fraction;
+      }
+      candidate = best(candidate, {score, id});
+    }
+  }
+  threadgroup Candidate partial[4];
+  if (!lane)
+    partial[simd] = candidate;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (!lane && !simd) {
+    for (uint i = 1; i < 4; ++i)
+      candidate = best(candidate, partial[i]);
+    ulong lo = candidate.score.low, hi = ulong(candidate.score.high);
+    device uint *out = candidates + 5 * tile;
+    out[0] = uint(lo);
+    out[1] = uint(lo >> 32);
+    out[2] = uint(hi);
+    out[3] = uint(hi >> 32);
+    out[4] = candidate.token;
+  }
+}
+
+kernel void greedy_tokens(device const uint *candidates [[buffer(2)]],
+                          device uint *tokens [[buffer(3)]], constant Head &h [[buffer(4)]],
+                          uint row [[threadgroup_position_in_grid]],
+                          uint lane [[thread_index_in_simdgroup]],
+                          uint simd [[simdgroup_index_in_threadgroup]]) {
+  Candidate candidate = none();
+  for (uint tile = 32 * simd + lane; tile < h.tiles; tile += 128) {
+    device const uint *p = candidates + 5 * (row * h.tiles + tile);
+    candidate =
+        best(candidate,
+             {{ulong(p[0]) | (ulong(p[1]) << 32), long(ulong(p[2]) | (ulong(p[3]) << 32))}, p[4]});
+  }
+  candidate = simd_best(candidate);
+  threadgroup Candidate partial[4];
+  if (!lane)
+    partial[simd] = candidate;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (!lane && !simd) {
+    for (uint i = 1; i < 4; ++i)
+      candidate = best(candidate, partial[i]);
+    tokens[row] = candidate.token;
+  }
+}

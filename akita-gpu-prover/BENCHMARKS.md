@@ -730,3 +730,16 @@ and shader setup are excluded. On the local Mac, the median of five runs after
 one warmup was 4.35 ms (4.25, 4.31, 4.35, 4.77, and 6.90 ms). It dispatches 31
 kernels in one command buffer. This input is distinct from previous timings.
 No complete model or PCS timing is available for this implementation.
+
+The independent segment verifier took 36.9 microseconds on the same synthetic
+fixture. This includes proof decoding, transcript replay, and the terminal
+field identity with an already-known constant operand check. It excludes
+model verification and PCS authentication. In that run the segment prover
+took 4.42 ms.
+
+The greedy output head took 4.72 ms for four requested positions, width 256,
+and vocabulary size 32,768. This is the median of five runs after a warmup and
+includes weight upload, both GPU passes, and token readback. Each group of 32
+vocabulary entries leaves one 20-byte candidate. The temporary candidate
+buffer in this fixture is 80 KiB. The run measures fixed-point computation
+and selection, with no proof generation.

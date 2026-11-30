@@ -246,3 +246,84 @@ fn measure_segment() {
     times.sort_unstable();
     eprintln!("segment verifier wall median: {:?}", times[2]);
 }
+
+#[test]
+fn output_head_matches_exact_signed_scores_and_stable_ties() {
+    use akita_gpu_prover::OutputHead;
+    let metal = Metal::new().unwrap();
+    let (width, vocabulary) = (39, 131);
+    let hidden = [vec![i32::MAX; width], vec![i32::MIN; width], vec![0; width]].concat();
+    let mut weights = vec![0; width * vocabulary];
+    weights[31 * width..32 * width].fill(i32::MAX);
+    weights[100 * width..101 * width].fill(i32::MAX);
+    weights[130 * width..131 * width].fill(i32::MIN);
+    let check = |hidden: &[i32], weights: &[i32], fraction| {
+        let expected: Vec<_> = hidden
+            .chunks_exact(width)
+            .map(|row| {
+                weights
+                    .chunks_exact(width)
+                    .enumerate()
+                    .max_by_key(|(i, w)| {
+                        let score: i128 = row
+                            .iter()
+                            .zip(*w)
+                            .map(|(&a, &b)| i128::from(a) * i128::from(b))
+                            .sum();
+                        (score >> fraction, std::cmp::Reverse(*i))
+                    })
+                    .unwrap()
+                    .0 as u32
+            })
+            .collect();
+        assert_eq!(
+            metal
+                .greedy(OutputHead {
+                    hidden,
+                    weights,
+                    width,
+                    fraction
+                })
+                .unwrap(),
+            expected
+        );
+    };
+    check(&hidden, &weights, 30);
+    weights.fill(0);
+    weights[width] = 7;
+    weights[0] = 4;
+    let mut hidden = vec![0; width];
+    hidden[0] = 1;
+    check(&hidden, &weights, 2);
+}
+
+#[test]
+#[ignore = "Metal output-head timing"]
+fn measure_output_head() {
+    use akita_gpu_prover::OutputHead;
+    let metal = Metal::new().unwrap();
+    let width = 256;
+    let hidden = vec![2; 4 * width];
+    let mut weights = vec![-3; 32768 * width];
+    weights[12000 * width..12001 * width].fill(4);
+    let mut times = Vec::new();
+    for trial in 0..6 {
+        let start = std::time::Instant::now();
+        assert_eq!(
+            metal
+                .greedy(OutputHead {
+                    hidden: &hidden,
+                    weights: &weights,
+                    width,
+                    fraction: 2
+                })
+                .unwrap(),
+            [12000; 4]
+        );
+        if trial != 0 {
+            times.push(start.elapsed());
+        }
+    }
+    times.sort_unstable();
+    eprintln!("output head wall median: {:?}", times[2]);
+}

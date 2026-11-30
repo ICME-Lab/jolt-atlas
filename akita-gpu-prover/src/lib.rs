@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 5],
+    kernels: [Object; 7],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,13 +235,15 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(5);
+            let mut kernels = Vec::with_capacity(7);
             for name in [
                 "begin_segment",
                 "coefficients",
                 "advance",
                 "finish_segment",
                 "equality_tables",
+                "vocabulary_tiles",
+                "greedy_tokens",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -561,4 +563,86 @@ pub fn verify_segment(
         return Err(error("segment operand authentication"));
     }
     Ok(())
+}
+
+/// Bias-free, fixed-point output head. Only the requested hidden rows are
+/// supplied, and output scores tie in favor of the lowest vocabulary index.
+pub struct OutputHead<'a> {
+    pub hidden: &'a [i32],
+    pub weights: &'a [i32],
+    pub width: usize,
+    pub fraction: u32,
+}
+
+impl Metal {
+    pub fn greedy(&self, head: OutputHead<'_>) -> Result<Vec<u32>> {
+        let _pool = Pool::enter();
+        if head.width == 0
+            || head.fraction > 62
+            || head.hidden.is_empty()
+            || head.weights.is_empty()
+            || !head.hidden.len().is_multiple_of(head.width)
+            || !head.weights.len().is_multiple_of(head.width)
+            || head.hidden.len() > 1 << 28
+            || head.weights.len() > 1 << 28
+        {
+            return Err(error("invalid output head dimensions"));
+        }
+        let rows = head.hidden.len() / head.width;
+        let vocabulary = head.weights.len() / head.width;
+        let tiles = vocabulary.div_ceil(32);
+        let count = rows
+            .checked_mul(tiles)
+            .filter(|&n| n <= 1 << 24)
+            .ok_or_else(|| error("output candidate buffer too large"))?;
+        let upload = |values: &[i32]| -> Result<Buffer> {
+            let buffer = Buffer::new(&self.device, values.len())?;
+            unsafe {
+                let destination = send!(buffer.object.id(), "contents", *mut i32);
+                std::ptr::copy_nonoverlapping(values.as_ptr(), destination, values.len());
+            }
+            Ok(buffer)
+        };
+        let hidden = upload(head.hidden)?;
+        let weight = upload(head.weights)?;
+        let candidates = Buffer::new(&self.device, count * 5)?;
+        let tokens = Buffer::new(&self.device, rows)?;
+        let params = [
+            head.width as u32,
+            vocabulary as u32,
+            tiles as u32,
+            head.fraction,
+        ];
+        unsafe {
+            let command = send!(self.queue.id(), "commandBuffer", Id);
+            if command.is_null() {
+                return Err(error("Metal command buffer"));
+            }
+            let encoder = send!(command, "computeCommandEncoder", Id);
+            if encoder.is_null() {
+                return Err(error("Metal compute encoder"));
+            }
+            for (slot, buffer) in [&hidden, &weight, &candidates, &tokens]
+                .into_iter()
+                .enumerate()
+            {
+                send!(encoder, "setBuffer:offset:atIndex:", (), buffer.object.id() => Id, 0usize => usize, slot => usize);
+            }
+            send!(encoder, "setBytes:length:atIndex:", (), params.as_ptr() => *const u32, 16usize => usize, 4usize => usize);
+            for (kernel, groups) in [(5, count), (6, rows)] {
+                send!(encoder, "setComputePipelineState:", (), self.kernels[kernel].id() => Id);
+                send!(encoder, "dispatchThreadgroups:threadsPerThreadgroup:", (), Size::x(groups) => Size, Size::x(LANES) => Size);
+            }
+            send!(encoder, "endEncoding", ());
+            send!(command, "commit", ());
+            send!(command, "waitUntilCompleted", ());
+            if send!(command, "status", usize) != 4 {
+                return Err(metal_error(
+                    send!(command, "error", Id),
+                    "Metal output head failed",
+                ));
+            }
+        }
+        Ok(tokens.read())
+    }
 }

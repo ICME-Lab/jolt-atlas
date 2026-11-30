@@ -1481,3 +1481,31 @@ The file contained 11,152,154 bytes. The previous 23.237 s run did not
 prove the four inner interval inequalities. The forward and reverse phases
 keep the gate tensors and challenges on Metal. Between the phases the host
 reads one 64-bit mask for each of 27 layers to schedule the used groups.
+
+### Qwen3-0.6B with authenticated inner Softmax lookup intervals
+
+For 16 tokens and one selected output, the file now includes both the
+exponential table addresses and the two nonnegative distances that place
+each causal score gap in its table interval. The 27 inner layers add 54
+Akita openings to the 127 SiLU openings. The 12 greedy openings are unchanged.
+
+| Measured portion | Wall time |
+|---|---:|
+| Trace, model Sumchecks and commitments | 3.838 s |
+| Greedy openings | 4.105 s |
+| All 181 lookup openings | 57.637 s |
+| Generation before serialization | 65.580 s |
+| Independent CPU reduction and opening verification from the file | 72.967 s |
+
+The serialized file occupied 15,281,654 bytes. The preceding 48.383 s
+generation and 11,152,154-byte file covered SiLU but omitted these exponential
+constraints. Both measurements still exclude proofs for outstanding rounding
+conditions. These runs do not measure complete inference proofs.
+
+A second run selected zero-based positions 14 and 15 from the same 16-token
+sequence. Both prefixes occupy the same 4,096-row attention tile. File
+verification passed for both outputs against the shared commitments. Trace and
+reverse reductions took 5.113 s, greedy openings 7.484 s and the 360 lookup
+openings 111.652 s. The file occupied 30,088,368 bytes and verification took
+221.089 s. Other host workloads ran concurrently, so these times do not
+establish how throughput scales with the number of requested outputs.

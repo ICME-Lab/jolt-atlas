@@ -438,7 +438,7 @@ kernel void causal_scores(device const int *q,device const int *k,device int *sc
     }
 }
 kernel void weighted_values(device int *scores,device const int *v,device const uint *exp_table,
-                            device int *out,device atomic_uint *error,device uint *gaps,device long2 *masses,device long *numerators,device ulong *row_stats,device const int *query,device const int *key,constant uint3 &cfg,
+                            device int *out,device atomic_uint *error,device uint *gaps,device long2 *masses,device long *numerators,device ulong *row_stats,device const int *query,device const int *key,constant uint4 &cfg,
                             uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
     uint n=cfg.x,row=group/16,kv=group%16/2;device int *data=scores+group*n;
     threadgroup uint indices[128];threadgroup int maxima[128];threadgroup ulong totals[128];
@@ -458,12 +458,17 @@ kernel void weighted_values(device int *scores,device const int *v,device const 
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    ulong mass=0;
+    ulong mass=0;uint planes=0;
     for(uint i=lane;i<=row;i+=128){
         uint gap=uint(maxima[0]-data[i]),addr=(gap+32)/64;
         uint p=addr<4096?exp_table[addr]:0;data[i]=int(p);mass+=p;
+        if(cfg.w&&row<cfg.z){
+            uint a=min(4096u,addr),low=gap-(a?64*a-32:0),high=(a==4096?2*0xfffffffu:64*a+31)-gap;
+            for(uint d=0;d<8;d++){if((low>>(4*d))&15)planes|=1u<<d;if((high>>(4*d))&15)planes|=1u<<(8+d);}
+        }
         if(row<cfg.y)gaps[(8*row+group%16)*(row+1)+i]=gap;
     }
+    if(cfg.w&&row<cfg.z){planes=simd_or(planes);if(!(lane&31))atomic_fetch_or_explicit((device atomic_uint*)row_stats+cfg.w,planes,memory_order_relaxed);}
     totals[lane]=mass;threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
     for(uint s=64;s;s/=2){if(lane<s)totals[lane]+=totals[lane+s];threadgroup_barrier(mem_flags::mem_threadgroup);}
     long value=0;
@@ -1024,7 +1029,7 @@ kernel void margin_nibbles(device const F *r,device const F *anchor,device Digit
     uint j=mode&7;
     F one=word(1),o=one,v=one,value=0;
     for(uint bit=0;bit<4;bit++){
-        bool set=(a>>bit)&1; F t=anchor[bit];uint place=(mode&8)&&bit<2?0:1u<<bit;
+        bool set=(a>>bit)&1; F t=anchor[bit];uint place=((mode&16)&&bit<1)||((mode&8)&&bit<2)?0:1u<<bit;
         if(bit<j){o=times(o,set?r[bit]:field_sub(one,r[bit]));v=times(v,bit_eq(r[bit],t));value=field_add(value,scale_word(r[bit],place));}
         if(bit>j){v=times(v,set?t:field_sub(one,t));if(set)value=field_add(value,word(place));}
     }
@@ -1045,7 +1050,7 @@ kernel void margin_address_round(device const uchar *address,device const Quarti
     for(uint i=group*512+lane;i<(group+1)*512;i+=128){
         uint a=address[i];if(a==16)continue;
         DigitPair l=lut[a];Quartic w=weight[i];
-        F u=field_add(w.a,times(w.b,l.addr)),du=scale_word(w.b,!cfg.z&&!cfg.w&&j<2?0:1u<<j);
+        F u=field_add(w.a,times(w.b,l.addr)),du=scale_word(w.b,!cfg.z&&((cfg.w==0&&j<2)||(cfg.w==2&&j<1))?0:1u<<j);
         if(any(w.d!=F(0))){Pair q=selector_line(cfg.z?selector_coords(meta,cfg.y+i,cfg.z,cfg.w):meta,r,j,a);
             u=field_add(u,times(w.d,q.zero));du=field_add(du,times(w.d,q.quadratic));}
         sum=plus4(sum,margin_coeff(l.o,l.od,u,du,times(w.c,l.v),times(w.c,l.vd)));
@@ -2556,9 +2561,10 @@ kernel void block_silu_pairs(device const uint *bins,device const int *lut,devic
 // Fold the four address nibbles directly from the gate on the first round.
 // Equality on the token/channel point factors into the bound prefix and two suffix tables.
 kernel void address_basis(device const F *table_point,device const F *hist,device ulong *chain,device F *lut,
-    constant uint &unused,uint j [[thread_index_in_threadgroup]]){
-    if(!j){key_bind(chain,0x31726464616b6c62ul,hist,1);lut[64]=word(1);}
-    if(j<64){uint n=j/16,bits=n==3?2:4;lut[j]=(j%16)<(1u<<bits)?eq_index(table_point+14-min(14u,4*n+4),bits,j%16):F(0);}
+    constant uint &exp_bits,uint j [[thread_index_in_threadgroup]]){
+    uint depth=exp_bits?13:14;
+    if(!j){key_bind(chain,exp_bits?0x3172646461707865ul:0x31726464616b6c62ul,hist,1);lut[64]=word(1);}
+    if(j<64){uint n=j/16,bits=min(4u,depth-4*n);lut[j]=(j%16)<(1u<<bits)?eq_index(table_point+depth-min(depth,4*n+4),bits,j%16):F(0);}
 }
 inline Quartic address_row(device const int *gate,device const F *lut,uint i,uint live){
     uint t=i/4096,c=i%4096;if(t>=live||c>=3072)return {};
@@ -2760,7 +2766,7 @@ kernel void silu_digit_counts(device const int *gate,device const F *te,device c
 }
 kernel void silu_digit_reduce(device const uint *bins,device const F *lut,device ulong *chain,
     device F *out,device const F *channel,device F *opening,device const F *factor,constant uint &unused,uint j [[thread_index_in_threadgroup]]){
-    if(j<12){opening[4+j]=channel[11-j];opening[20+j]=factor[11-j];}if(j<4)opening[16+j]=0;
+    if(!unused && j<12){opening[4+j]=channel[11-j];opening[20+j]=factor[11-j];}if(!unused && j<4)opening[16+j]=0;
     threadgroup F counts[64],weights[64],mix[4],x;
     if(j<4)mix[j]=key_mix(chain,j);
     if(j<64){
@@ -2813,16 +2819,101 @@ kernel void silu_columns(device const int *gates,device uchar *columns,device co
     }
     columns[i]=digit;
 }
-kernel void silu_onehot_weights(device const F *anchor,device const F *row,device const F *query,
-    device Quartic *weights,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
-    uint p=i/4096,c=i%4096;F q=times(anchor[110+p],query[c]);
-    weights[i]={times(anchor[16+p],row[c]),cfg.y?q:(cfg.x+p)%4==3?times(anchor[157+p],row[c]):F(0),times(anchor[63+p],row[c]),cfg.y?F(0):q};
+inline bool lookup_in_prefix(uint4 cfg,uint column,uint row){
+    return cfg.y<2 || ulong((cfg.x+column)/cfg.z)*4096+row<cfg.w;
 }
-kernel void silu_range_values(device const uchar *cols,device const F *point,device const F *rows,device F *out,
-    constant uint &range,uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+kernel void lookup_onehot_weights(device const F *anchor,device const F *row,device const F *query,
+    device Quartic *weights,constant uint4 &cfg,uint i [[thread_position_in_grid]]){
+    uint p=i/4096,c=i%4096;F q=lookup_in_prefix(cfg,p,c)?times(anchor[110+p],query[c]):F(0);
+    weights[i]={times(anchor[16+p],row[c]),(cfg.y&1)?q:(cfg.x+p)%4==3?times(anchor[157+p],row[c]):F(0),times(anchor[63+p],row[c]),(cfg.y&1)?F(0):q};
+}
+kernel void lookup_query_values(device const uchar *cols,device const F *point,device const F *rows,device F *out,
+    constant uint4 &cfg,uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
     threadgroup F lut[16],s[128];if(j<16){F v=word(1);for(uint b=0;b<4;b++)v=times(v,(j>>b)&1?point[b]:field_sub(word(1),point[b]));lut[j]=v;}
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    F v=0;for(uint i=j;i<4096;i+=128){uint d=cols[g*4096+i];if(d<16)v=field_add(v,range?scale_word(rows[i],d):times(rows[i],lut[d]));}
+    F v=0;for(uint i=j;i<4096;i+=128){uint d=cols[g*4096+i];if(d<16 && lookup_in_prefix(cfg,g,i))v=field_add(v,(cfg.y&1)?scale_word(rows[i],d):times(rows[i],lut[d]));}
     s[j]=v;threadgroup_barrier(mem_flags::mem_threadgroup);
     for(uint n=64;n;n>>=1){if(j<n)s[j]=field_add(s[j],s[j+n]);threadgroup_barrier(mem_flags::mem_threadgroup);}if(!j)out[g]=s[0];
+}
+
+// Fold the head bits from triangular integer gaps before materializing a field array.
+inline Quartic exp_head_prefix(device const uint *gaps,device const F *lut,device const F *r,
+    uint round,uint head,uint q,uint k,uint live){
+    Quartic v={};if(q>=live||k>q)return v;
+    for(uint p=0;p<(1u<<round);p++){
+        uint h=(p<<(4-round))|head,at=(8*q+h)*(q+1)+k;
+        uint key=min((gaps[at]+32)/64,4096u);F w=eq_index(r,round,p);
+        v=plus4(v,{times(w,lut[key&15]),times(w,lut[16+(key>>4&15)]),
+                   times(w,lut[32+(key>>8&15)]),times(w,lut[48+(key>>12)])});
+    }
+    return v;
+}
+kernel void exp_head_terms(device const uint *gaps,device const F *lut,device const F *r,device const F *anchor,
+    device const F *qe,device const F *ke,device F *parts,constant uint3 &cfg,
+    uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    uint n=cfg.x,d=cfg.z,step=8>>d,count=step*n*n;F s[5]={};
+    for(uint i=g*512+j;i<min(count,512*(g+1));i+=128){
+        uint h=i/(n*n),q=(i/n)%n,k=i%n;
+        Quartic a=exp_head_prefix(gaps,lut,r,d,h,q,k,cfg.y);
+        Quartic b=exp_head_prefix(gaps,lut,r,d,h+step,q,k,cfg.y);
+        F weight=times(eq_index(anchor+d+1,3-d,h),times(qe[q],ke[k])),p[3],v[3];
+        address_product(a.a,b.a,a.b,b.b,p);address_product(a.c,b.c,a.d,b.d,v);
+        for(uint l=0;l<3;l++){F w=times(weight,p[l]);for(uint m=0;m<3;m++)s[l+m]=field_add(s[l+m],times(w,v[m]));}
+    }
+    threadgroup Quartic t[128];threadgroup Pair z[128];sum4(t,{s[0],s[1],s[2],s[3]},j);reduce(z,{s[4],F(0)},j);
+    if(!j){*(device Quartic*)(parts+5*g)=t[0];parts[5*g+4]=z[0].zero;}
+}
+kernel void exp_head_rows(device const uint *gaps,device const F *lut,device const F *r,device Quartic *work,
+    device F *leaf,device ulong *chain,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    if(i>=cfg.x*cfg.x)return;
+    Quartic v=exp_head_prefix(gaps,lut,r,4,0,i/cfg.x,i%cfg.x,cfg.y);work[i]=v;
+    if(cfg.x==1){*(device Quartic*)leaf=v;key_bind(chain,0x316661656c726461ul,leaf,4);}
+}
+
+kernel void exp_digit_counts(device const uint *gaps,device const F *he,device const F *qe,device const F *ke,
+    device atomic_uint *bins,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    uint k=i%cfg.x,q=(i/cfg.x)%cfg.x,h=i/(cfg.x*cfg.x);
+    if(h>=16||q>=cfg.y||k>q)return;
+    uint a=min((gaps[(8*q+h)*(q+1)+k]+32)/64,4096u),shard=(i/128)%256;
+    F w=times(he[h],times(qe[q],ke[k]));
+    for(uint n=0;n<4;n++,a>>=4)histogram_add(bins,8*(64*shard+16*n+(a&15)),w);
+}
+
+kernel void attention_capture(device const int *q,device const int *k,device const ulong *dots,device int *saved,
+    constant uint &live,uint i [[thread_position_in_grid]]){
+    if(i>=live*3088)return;uint t=i/3088,c=i%3088;
+    saved[i]=c<2048?q[2048*t+c]:c<3072?k[1024*t+c-2048]:int(nearest(nearest(as_type<long>(dots[16*t+c-3072]),16384)*1448,16384));
+}
+kernel void attention_gaps(device const int *saved,device uint *gaps,constant uint &live,
+    uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    uint t=g/16,h=g%16;device const int *q=saved+t*3088+h*128;
+    int mx=saved[t*3088+3072+h];
+    for(uint k=j;k<=t;k+=128){device const int *key=saved+k*3088+2048+h/2*128;long dot=0;
+        for(uint c=0;c<128;c++)dot+=long(q[c])*key[c];
+        gaps[(8*t+h)*(t+1)+k]=uint(mx-nearest(nearest(dot,16384)*1448,16384));
+    }
+}
+kernel void attention_columns(device const uint *gaps,device uchar *columns,device const uint *planes,constant uint3 &cfg,uint i [[thread_position_in_grid]]){
+    uint n=(cfg.y<=1?1u:1u<<(32-clz(cfg.y-1))),col=cfg.x+i/4096,mask=planes[1],width=cfg.z?popcount(mask):4;
+    uchar value=16;
+    if(width){
+        ulong index=ulong(col/width)*4096+i%4096;uint q=uint(index/(16*n)),h=uint(index/n%16),k=uint(index%n);
+        if(q<cfg.y&&k<=q){
+            uint gap=gaps[(8*q+h)*(q+1)+k],key=min((gap+32)/64,4096u),j=col%width;
+            if(cfg.z){for(uint b=0;b<j;b++)mask&=mask-1;uint p=ctz(mask);uint2 bounds=gap_bounds(key);
+                value=((p<8?gap-bounds.x:bounds.y-gap)>>(4*(p%8)))&15;
+            }else value=(key>>(4*j))&15;
+        }
+    }
+    columns[i]=value;
+}
+inline F attention_coord(device const F *point,uint j,uint t,uint global){
+    if(j<global)return j<t?point[3+2*t-j]:F(0);
+    j-=global;if(j<4)return point[3-j];
+    j-=4;return j<t?point[3+t-j]:F(0);
+}
+kernel void attention_points(device const F *digit,device const F *addr,device const F *anchor,device F *out,
+    constant uint2 &shape,uint j [[thread_index_in_threadgroup]]){
+    if(j<4){out[j]=digit[j];out[16+j]=F(0);}
+    if(j<12){out[4+j]=attention_coord(addr,j,shape.x,shape.y);out[20+j]=attention_coord(anchor,j,shape.x,shape.y);}
 }

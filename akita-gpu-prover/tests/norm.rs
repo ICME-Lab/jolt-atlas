@@ -390,7 +390,7 @@ fn causal_maximum_records_the_key_and_signed_dot_before_overwriting_scores() {
                 (&q, 0),
                 (&k, 0),
             ],
-            [n as u32, 0, n as u32],
+            [n as u32, 0, n as u32, 0],
             n * 16,
         );
         Ok(())
@@ -430,11 +430,40 @@ fn silu_group_distinguishes_live_and_padded_columns() {
     };
     let root = [0; 256];
     let point = [0; 16];
-    assert!(record.onehot(&root, &point, 1, 1, None).is_ok());
-    assert!(record.onehot(&root, &point, 0, 1, None).is_err());
+    assert!(record.onehot(&root, &point, 1, 1, None, None).is_ok());
+    assert!(record.onehot(&root, &point, 0, 1, None, None).is_err());
     record.original[0] = 1;
-    assert!(record.onehot(&root, &point, 1, 1, None).is_err());
+    assert!(record.onehot(&root, &point, 1, 1, None, None).is_err());
     record.original[0] = 0;
     record.values[3] = 1;
-    assert!(record.onehot(&root, &point, 1, 1, None).is_err());
+    assert!(record.onehot(&root, &point, 1, 1, None, None).is_err());
+}
+
+#[test]
+fn attention_lookup_queries_stop_inside_the_shared_tile() {
+    let gpu = Metal::new().unwrap();
+    let columns = gpu.upload(&vec![0u8; 47 * 4096]).unwrap();
+    let point = gpu.upload(&[0u128; 16]).unwrap();
+    let rows = gpu.upload(&[1u128; 4096]).unwrap();
+    let out = gpu.buffer(47 * 16, false).unwrap();
+    // Four digit columns share each tile. Group 1 starts at column 47,
+    // the final column of tile 11. Tile 12 is only partly in the query.
+    for limit in [12 * 4096, 12 * 4096 + 768, 13 * 4096] {
+        gpu.submit(|e| unsafe {
+            gpu.dispatch(
+                e,
+                192,
+                &[(&columns, 0), (&point, 0), (&rows, 0), (&out, 0)],
+                [47u32, 2, 4, limit],
+                47,
+            );
+            Ok(())
+        })
+        .unwrap();
+        let values = unsafe { Metal::contents::<[u128; 47]>(&out).read() };
+        for (i, value) in values.into_iter().enumerate() {
+            let start = (47 + i as u32) / 4 * 4096;
+            assert_eq!(value, u128::from(limit.saturating_sub(start).min(4096)));
+        }
+    }
 }

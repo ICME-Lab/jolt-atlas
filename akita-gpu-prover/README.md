@@ -56,8 +56,8 @@ The post-attention RMSNorm combines it with the weighted input and squared
 norm in one Sumcheck. Its single evaluation of the post-attention residual
 feeds the attention output projection. This fork adds no PCS commitment.
 
-Call `Trace::open_silu` and then `HeadProof::write_to` to serialize the model
-reduction and the SiLU and greedy Akita openings. A verifier with the public weights,
+Call `Trace::open_lookups` and then `HeadProof::write_to` to serialize the model
+reduction and the SiLU, causal exponential and greedy Akita openings. A verifier with the public weights,
 tokens, requested positions, output IDs and scores calls
 `VerifierKey::reduce_model_bytes` on that file. It returns the outstanding
 model claims. The file contains no GPU timing or setup matrix. Its shape
@@ -82,8 +82,9 @@ verifier reconstructs the two Q14 rounding steps at that key. The existing QK
 Sumcheck batches the selected dot with the sum over causal scores, and its
 key reduction includes the sparse contribution from the selected indices.
 This proves the score is attained conditional on the Q and K input claims.
-Proving it dominates every other score still requires the gap range and
-exponential lookup witnesses. The verifier checks each exponential sum's
+The exponential lookup proves the gap from each causal score to this maximum
+lies inside the selected table interval. This dominance check relies on the
+QK reduction, whose two signed rounding remainders still need range proofs. The verifier checks each exponential sum's
 bounds and uses the same sums for the division and weighted-value reductions.
 
 The gate reduction uses the public SiLU table. In each inner block Metal
@@ -91,7 +92,7 @@ reduces the four address digits to evaluations at the same row and digit
 point in four quadratic Sumcheck rounds. The verifier checks the transcript
 and derives the same point. The forward pass packs the actual gate indices and
 commits their four nibbles in columns indexed by token and digit. The root
-payloads enter the transcript before any model challenge. `Trace::open_silu`
+payloads enter the transcript before any model challenge. `Trace::open_lookups`
 evaluates each group's columns at the model query. Sixteen cubic Sumcheck
 rounds bind these evaluations to one active address per live channel, all-zero
 padding and a two-bit most significant digit. The verifier checks the final
@@ -108,6 +109,15 @@ transcript before its challenges. The verifier treats omitted digits as zero
 and reconstructs all four distances at the gate evaluation point using the
 opened digit columns. Thus an incorrect mask cannot excuse a negative distance.
 
-The inner exponential lookup, maximum dominance and remaining rounding
-witnesses still require proof. See [BENCHMARKS.md](BENCHMARKS.md)
+For the 27 inner attention blocks the same opening protocol checks the four
+hexadecimal digits of each exponential table index and the unsigned distances
+to the interval endpoints. The model Sumcheck folds the 16 heads directly from
+integer score gaps before allocating a field array over query/key pairs. The
+prover retains the rotated queries, keys and row maxima and rebuilds each
+layer's gaps on Metal. Multiple output positions share these commitments.
+Each output uses its own causal prefix, even when its last tile also contains
+rows belonging to a later output.
+
+The remaining fixed-point rounding claims prevent this reduction from serving
+as a complete proof of Qwen inference. See [BENCHMARKS.md](BENCHMARKS.md)
 for the scope of each timing.

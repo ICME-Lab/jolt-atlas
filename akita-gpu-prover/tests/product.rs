@@ -591,7 +591,9 @@ with open(sys.argv[1],'rb') as f:
     let masks = &proof.row_statistics[(710 + 27 * 32) * 8..][..27];
     let slots = masks
         .iter()
-        .map(|m| 1 + (8 * m.count_ones() as usize).div_ceil(47))
+        .map(|m| {
+            2 + (8 * (*m as u32).count_ones() as usize).div_ceil(47) + usize::from(m >> 32 != 0)
+        })
         .sum::<usize>();
     assert_eq!(
         proof.row_statistics.len(),
@@ -796,7 +798,10 @@ with open(sys.argv[1],'rb') as f:
             .map(|t| t.parse::<u32>().unwrap())
             .collect::<Vec<_>>();
         let n = tokens.len();
-        let positions = [u32::try_from(n - 1).unwrap()];
+        let positions = std::env::var("QWEN3_POSITIONS").map_or_else(
+            |_| vec![u32::try_from(n - 1).unwrap()],
+            |s| s.split(',').map(|x| x.parse::<u32>().unwrap()).collect(),
+        );
         let start = std::time::Instant::now();
         let (mut trace, groups) = model
             .trace_and_commit(&tokens, &positions, &key, [31; 32])
@@ -829,9 +834,9 @@ with open(sys.argv[1],'rb') as f:
         let verifier_key = akita_gpu_prover::VerifierKey::new([19; 32]);
         let roots: Vec<_> = groups.iter().map(|g| g.payload()).collect();
         let digit_timer = std::time::Instant::now();
-        trace.open_silu(&key).unwrap();
+        trace.open_lookups(&key).unwrap();
         eprintln!(
-            "SiLU opening generation {:?}, {} openings",
+            "Lookup opening generation {:?}, {} openings",
             digit_timer.elapsed(),
             trace.head_proof.as_ref().unwrap().digit_openings.len()
         );
@@ -843,7 +848,7 @@ with open(sys.argv[1],'rb') as f:
         head.write_to(&mut encoded, &positions, &roots, &proofs)
             .unwrap();
         eprintln!(
-            "Qwen reduction with all SiLU and greedy openings: {} bytes ({} greedy opening bytes)",
+            "Qwen reduction with all lookup and greedy openings: {} bytes ({} greedy opening bytes)",
             encoded.len(),
             proofs.iter().map(Vec::len).sum::<usize>()
         );
@@ -868,7 +873,7 @@ with open(sys.argv[1],'rb') as f:
         let verification = std::time::Instant::now();
         reduce(&encoded).unwrap();
         eprintln!(
-            "{n}-token CPU model reduction to embeddings and all SiLU openings plus {} head openings {:?}",
+            "{n}-token CPU model reduction to embeddings and all lookup openings plus {} head openings {:?}",
             roots.len(),
             verification.elapsed()
         );

@@ -73,5 +73,7 @@ normalized-input evaluation carried by that reduction.
 `Qwen3::qkv_remainders` replays the signed remainders on Metal. The
 remainder buffer can then feed a K16 packing dispatch and the native
 Akita commitment in the same command buffer. The independent verifier
-checks the digit-polynomial openings. The link between these openings
-and the projection claims, including exact rounding, remains open. See [BENCHMARKS.md](BENCHMARKS.md) for measurements.
+checks the digit-polynomial openings and a batched Sumcheck tying those
+openings to the signed remainder claims consumed by the QKV reduction.
+The exact per-entry rounding and digit-validity constraints remain to
+be connected. See [BENCHMARKS.md](BENCHMARKS.md) for measurements.

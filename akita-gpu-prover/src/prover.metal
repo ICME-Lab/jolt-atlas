@@ -2859,7 +2859,7 @@ kernel void projection_mix(device const F *weights [[buffer(0)]],
   out[column] = value;
 }
 
-struct ProjectionRound { uint round, count, groups; };
+struct ProjectionRound { uint round, count, groups, terms; };
 kernel void projection_round(device const F *x [[buffer(0)]],
                               device const F *y [[buffer(1)]],
                               device F *out [[buffer(2)]],
@@ -2870,8 +2870,12 @@ kernel void projection_round(device const F *x [[buffer(0)]],
   F constant_term = F(0), square = F(0);
   if (i < p.count) {
     uint a = (2 * i) << p.round, b = (2 * i + 1) << p.round;
-    constant_term = mul(x[a], y[a]);
-    square = mul(sub(x[b], x[a]), sub(y[b], y[a]));
+    a *= p.terms;
+    b *= p.terms;
+    for (uint j = 0; j < p.terms; ++j) {
+      constant_term = add(constant_term, mul(x[a + j], y[a + j]));
+      square = add(square, mul(sub(x[b + j], x[a + j]), sub(y[b + j], y[a + j])));
+    }
   }
   threadgroup F cache[4];
   constant_term = reduce(constant_term, cache, lane);
@@ -2919,25 +2923,30 @@ kernel void projection_bind(device F *x [[buffer(0)]],
     return;
   uint a = (2 * i) << p.round, b = (2 * i + 1) << p.round;
   F r = pair_words(duplex[27], duplex[28]);
-  x[a] = lerp(x[a], x[b], r);
-  y[a] = lerp(y[a], y[b], r);
+  a *= p.terms;
+  b *= p.terms;
+  for (uint j = 0; j < p.terms; ++j) {
+    x[a + j] = lerp(x[a + j], x[b + j], r);
+    y[a + j] = lerp(y[a + j], y[b + j], r);
+  }
 }
 
 kernel void projection_begin(device const ulong *preamble [[buffer(0)]],
                               device const F *claims [[buffer(1)]],
                               device F *beta [[buffer(2)]],
                               device ulong *duplex [[buffer(3)]],
-                              constant uint &words [[buffer(4)]],
+                              constant uint2 &shape [[buffer(4)]],
                               device uint *status [[buffer(5)]]) {
   if (status[0])
     return;
   Duplex s = {};
   s.squeezed = 17;
-  for (uint i = 0; i < words; ++i)
+  for (uint i = 0; i < shape.x; ++i)
     s.put(preamble[i]);
-  for (uint part = 0; part < 2; ++part)
-    for (uint projection = 0; projection < 3; ++projection)
-      put_field(s, claims[2 * projection + part]);
+  if (shape.y)
+    for (uint part = 0; part < 2; ++part)
+      for (uint projection = 0; projection < 3; ++projection)
+        put_field(s, claims[2 * projection + part]);
   uint accepted = 0;
   for (uint trial = 0; trial < 4; ++trial) {
     ulong lo = s.take(), hi = s.take();
@@ -2990,4 +2999,40 @@ kernel void pack_qkv_remainders(device const int *q [[buffer(0)]],
     result |= address << (8 * j);
   }
   packed[word] = result;
+}
+
+kernel void remainder_operands(device const int *q [[buffer(0)]],
+                               device const int *k [[buffer(1)]],
+                               device const int *v [[buffer(2)]],
+                               device const F *factors [[buffer(3)]],
+                               constant uint &tokens [[buffer(4)]],
+                               device const F *beta [[buffer(5)]],
+                               device F *digits [[buffer(6)]],
+                               device F *weights [[buffer(7)]],
+                               uint index [[thread_position_in_grid]]) {
+  constexpr uint rows = 4096;
+  uint projection = index / rows, row = index % rows;
+  if (projection >= 3)
+    return;
+  uint q_tiles = (tokens + 1) / 2, kv_tiles = (tokens + 3) / 4;
+  uint tiles = projection == 0 ? q_tiles : kv_tiles;
+  device const F *high = factors + 3 * rows +
+      (projection == 0 ? 0 : q_tiles + (projection - 1) * kv_tiles);
+  device const int *remainders = projection == 0 ? q : (projection == 1 ? k : v);
+  uint live = tokens * (projection == 0 ? 2048 : 1024);
+  F sum[16] = {};
+  for (uint tile = 0; tile < tiles && tile * rows + row < live; ++tile) {
+    uint code = uint(remainders[tile * rows + row] + 8192);
+    F h = high[tile];
+    for (uint digit = 0; digit < 4; ++digit) {
+      uint address = (code >> (4 * digit)) & 15;
+      sum[address] = add(sum[address], scale_small(h, 1 << (4 * digit)));
+    }
+  }
+  F factor = mul(beta[projection], factors[index]);
+  for (uint address = 0; address < 16; ++address) {
+    uint cell = (16 * row + address) * 3 + projection;
+    digits[cell] = sum[address];
+    weights[cell] = scale_small(factor, address);
+  }
 }

@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 72],
+    kernels: [Object; 73],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(72);
+            let mut kernels = Vec::with_capacity(73);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -309,6 +309,7 @@ impl Metal {
                 "projection_bind",
                 "projection_begin",
                 "pack_qkv_remainders",
+                "remainder_operands",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -6201,6 +6202,284 @@ impl QkvRemainders<'_> {
     }
 }
 
+/// Akita openings at the single evaluation point produced by the remainder
+/// Sumcheck. Entries follow the public commitment order.
+pub struct QkvRemainderProof {
+    pub sumcheck: Vec<u8>,
+    pub openings: Vec<(Vec<u128>, Vec<u8>)>,
+}
+
+struct RemainderQuery {
+    preamble: Vec<u8>,
+    rows: [Vec<VerifyField>; 3],
+    tiles: [Vec<VerifyField>; 3],
+    encoded: [VerifyField; 3],
+}
+
+impl RemainderQuery {
+    fn new(statement: &QkvStatement<'_>, rows: usize, commitments: &[[u8; 256]]) -> Result<Self> {
+        let projection = projection_preamble(statement)?;
+        if rows == 0
+            || rows > 2048
+            || rows.next_power_of_two().ilog2() as usize != statement.tokens.len()
+            || QKV_WIDTHS
+                .map(|width| (width * rows).div_ceil(REMAINDER_ROWS))
+                .into_iter()
+                .sum::<usize>()
+                .div_ceil(REMAINDER_TILES)
+                != commitments.len()
+        {
+            return Err(error("invalid QKV remainder geometry"));
+        }
+        let mut preamble = b"qwen3/qkv/remainders/v1".to_vec();
+        preamble.resize(32, 0);
+        framed(&projection, &mut preamble);
+        preamble.extend((rows as u64).to_le_bytes());
+        for root in commitments {
+            preamble.extend(root);
+        }
+        let tokens = statement
+            .tokens
+            .iter()
+            .copied()
+            .map(VerifyField)
+            .collect::<Vec<_>>();
+        // Flattening each projection puts channel bits first, then the token
+        // bits. Each 4,096-row tile fixes the high token bits.
+        let anchors = std::array::from_fn(|i| {
+            let mut anchor: Vec<_> = statement.channels[i]
+                .iter()
+                .copied()
+                .map(VerifyField)
+                .collect();
+            anchor.extend(tokens.iter().copied());
+            anchor.truncate(12);
+            anchor.resize(12, VerifyField(0));
+            anchor
+        });
+        let tiles = std::array::from_fn(|i| {
+            let low = 12 - statement.channels[i].len();
+            let n = (QKV_WIDTHS[i] * rows).div_ceil(REMAINDER_ROWS);
+            let mut weights = verify_eq(&tokens[low.min(tokens.len())..]);
+            weights.truncate(n);
+            weights
+        });
+        let live_mass = verify_eq(&tokens)[..rows]
+            .iter()
+            .copied()
+            .fold(VerifyField(0), |sum, value| sum + value);
+        Ok(Self {
+            preamble,
+            rows: anchors,
+            tiles,
+            encoded: statement
+                .remainder
+                .map(|r| VerifyField(r) + VerifyField(8192) * live_mass),
+        })
+    }
+
+    fn endpoint(&self, proof: &[u8]) -> Result<([VerifyField; 3], Vec<VerifyField>, VerifyField)> {
+        if proof.len() != 16 * 32 {
+            return Err(error("QKV remainder Sumcheck length"));
+        }
+        let mut reader = AkitaReader::new(proof);
+        reader.bytes(&self.preamble);
+        let beta: [VerifyField; 3] = reader.challenges(3)?.try_into().unwrap();
+        let mut claim = (0..3).fold(VerifyField(0), |sum, i| sum + beta[i] * self.encoded[i]);
+        let mut point = Vec::with_capacity(16);
+        for _ in 0..16 {
+            let constant = reader.value()?;
+            let quadratic = reader.value()?;
+            let r = reader.challenges(1)?[0];
+            claim = constant + r * (claim - constant - constant - quadratic + r * quadratic);
+            point.push(r);
+        }
+        Ok((beta, point, claim))
+    }
+
+    fn opening_session(&self, proof: &[u8]) -> [u8; 32] {
+        let mut transcript = self.preamble.clone();
+        transcript.extend(proof);
+        sha3_digest(&transcript)
+    }
+}
+
+impl QkvRemainders<'_> {
+    /// Reduce the three actual remainder evaluations and open every group at
+    /// the same point. The caller binds the ordered commitments before
+    /// sampling the input evaluation points.
+    pub fn prove_evaluations(
+        &self,
+        statement: &QkvStatement<'_>,
+        groups: &[CommittedRoot<'_, '_>],
+    ) -> Result<QkvRemainderProof> {
+        let _pool = Pool::enter();
+        let rows = self.columns[0].words / QKV_WIDTHS[0];
+        if groups.iter().any(|g| {
+            !std::ptr::eq(g.root.metal, self.metal)
+                || g.root.profile.values != 16 * REMAINDER_ROWS
+                || g.root.profile.polynomials != 47
+        }) {
+            return Err(error("invalid QKV remainder commitment profile"));
+        }
+        let roots: Vec<_> = groups.iter().map(CommittedRoot::payload).collect();
+        let query = RemainderQuery::new(statement, rows, &roots)?;
+        let upload = |words: &[u32]| -> Result<Buffer> {
+            let mut buffer = Buffer::new(&self.metal.device, words.len())?;
+            buffer.upload(words);
+            Ok(buffer)
+        };
+        let public = upload(
+            &query
+                .preamble
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&word| u32::from_le_bytes(word))
+                .collect::<Vec<_>>(),
+        )?;
+        let mut factors = Vec::new();
+        for anchor in &query.rows {
+            factors.extend(
+                verify_eq(anchor)
+                    .into_iter()
+                    .flat_map(|a| scalar_words(a.0)),
+            );
+        }
+        for weights in &query.tiles {
+            factors.extend(weights.iter().flat_map(|a| scalar_words(a.0)));
+        }
+        let factors = upload(&factors)?;
+        let device = &self.metal.device;
+        let status = upload(&[0])?;
+        let duplex = Buffer::new(device, 58)?;
+        let mixing = Buffer::new(device, 12)?;
+        let domain = 16 * REMAINDER_ROWS;
+        let digits = Buffer::new(device, 12 * domain)?;
+        let weights = Buffer::new(device, 12 * domain)?;
+        let partials = Buffer::new(device, 8 * (domain / 2).div_ceil(LANES))?;
+        let proof = Buffer::new(device, 8 * 16)?;
+        let batch = Batch::new(self.metal)?;
+        batch.dispatch(
+            70,
+            &[&public, &public, &mixing, &duplex, &status],
+            [(query.preamble.len() / 8) as u32, 0],
+            1,
+            1,
+        );
+        batch.dispatch(
+            72,
+            &[
+                &self.columns[0],
+                &self.columns[1],
+                &self.columns[2],
+                &factors,
+                &mixing,
+                &digits,
+                &weights,
+            ],
+            [rows as u32],
+            (3 * REMAINDER_ROWS).div_ceil(LANES),
+            LANES,
+        );
+        for round in 0..16 {
+            let count = domain >> (round + 1);
+            let groups = count.div_ceil(LANES);
+            let dims = [round as u32, count as u32, groups as u32, 3];
+            batch.dispatch(67, &[&digits, &weights, &partials], dims, groups, LANES);
+            batch.dispatch(68, &[&partials, &duplex, &proof, &status], dims, 1, LANES);
+            batch.dispatch(69, &[&digits, &weights, &duplex], dims, groups, LANES);
+        }
+        batch.finish()?;
+        if status.read()[0] != 0 {
+            return Err(error("QKV remainder challenge rejection"));
+        }
+        let sumcheck: Vec<_> = proof
+            .read()
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let (_, point, _) = query.endpoint(&sumcheck)?;
+        let point: Vec<_> = point.into_iter().map(|r| r.0).collect();
+        let session = query.opening_session(&sumcheck);
+        let openings = groups
+            .iter()
+            .map(|group| {
+                let open = group.prepare_opening(&point)?;
+                let proof = open.fold_native(&session)?.proof;
+                Ok((open.values, proof))
+            })
+            .collect::<Result<_>>()?;
+        Ok(QkvRemainderProof { sumcheck, openings })
+    }
+}
+
+impl AkitaVerifier {
+    /// Authenticate the three signed remainder evaluations in the projection
+    /// statement. Exact per-entry rounding and digit validity are separate
+    /// relations of the enclosing protocol.
+    pub fn verify_qkv_remainders(
+        &self,
+        statement: &QkvStatement<'_>,
+        rows: usize,
+        commitments: &[[u8; 256]],
+        proof: &QkvRemainderProof,
+    ) -> Result<()> {
+        if self.profile.values != 16 * REMAINDER_ROWS
+            || self.profile.polynomials != 47
+            || proof.openings.len() != commitments.len()
+        {
+            return Err(error("invalid QKV remainder commitment profile"));
+        }
+        let query = RemainderQuery::new(statement, rows, commitments)?;
+        let (beta, point, claim) = query.endpoint(&proof.sumcheck)?;
+        // The multilinear extension of the address is linear in its bits.
+        let address = (0..4).fold(VerifyField(0), |sum, i| {
+            sum + point[i] * VerifyField(1 << i)
+        });
+        let mut tiles = query.tiles.iter().enumerate().flat_map(|(i, high)| {
+            let row = query.rows[i]
+                .iter()
+                .zip(&point[4..])
+                .fold(beta[i], |w, (&a, &r)| {
+                    let ar = a * r;
+                    w * (VerifyField(1) - a - r + ar + ar)
+                })
+                * address;
+            high.iter().map(move |&h| row * h)
+        });
+        let session = query.opening_session(&proof.sumcheck);
+        let point: Vec<_> = point.iter().map(|r| r.0).collect();
+        let mut actual = VerifyField(0);
+        for (commitment, (values, opening)) in commitments.iter().zip(&proof.openings) {
+            self.verify(
+                AkitaOpening {
+                    session: &session,
+                    commitment,
+                    point: &point,
+                    values,
+                },
+                opening,
+            )?;
+            for (digits, weight) in values
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(tiles.by_ref().take(REMAINDER_TILES))
+            {
+                let digit = (0..4).fold(VerifyField(0), |sum, d| {
+                    sum + VerifyField(digits[d]) * VerifyField(1 << (4 * d))
+                });
+                actual += weight * digit;
+            }
+        }
+        if tiles.next().is_some() || actual != claim {
+            return Err(error("QKV remainder terminal identity"));
+        }
+        Ok(())
+    }
+}
+
 impl<'metal> Qwen3<'metal> {
     pub fn qkv_remainders(&self, trace: &QwenTrace, layer: usize) -> Result<QkvRemainders<'metal>> {
         let _pool = Pool::enter();
@@ -6381,7 +6660,7 @@ impl Qwen3<'_> {
         batch.dispatch(
             70,
             &[&public_bytes, &claims, &mixing, &duplex, &status],
-            [(preamble.len() / 8) as u32],
+            [(preamble.len() / 8) as u32, 1],
             1,
             1,
         );
@@ -6389,7 +6668,7 @@ impl Qwen3<'_> {
         for round in 0..10 {
             let count: usize = 512 >> round;
             let groups = count.div_ceil(LANES);
-            let dims = [round, count as u32, groups as u32];
+            let dims = [round, count as u32, groups as u32, 1];
             batch.dispatch(67, &[&input, &scratch, &partials], dims, groups, LANES);
             batch.dispatch(68, &[&partials, &duplex, &records, &status], dims, 1, LANES);
             batch.dispatch(69, &[&input, &scratch, &duplex], dims, groups, LANES);

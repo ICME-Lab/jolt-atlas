@@ -1049,3 +1049,21 @@ The 16-variable profile fits 11 tiles per group. A layer with 1,024
 tokens would require 94 groups for QKV remainders alone with this layout.
 The catalog also includes larger domains, such as 25 variables and
 34 columns. Those profiles are outside the current implementation.
+
+## Batched reduction to Qwen3 remainder openings
+
+One sample from Qwen3-0.6B layer 0, with 13 active tokens padded to
+a 16-token evaluation domain. One 16-round Sumcheck batches the Q, K,
+and V remainder evaluations across two Akita commitments. Both groups
+are opened at the same derived point.
+
+| Replay and two commitments | Sumcheck and two openings | CPU verify | Proof bytes |
+|---:|---:|---:|---:|
+| 89.50 ms | 736.21 ms | 469.22 ms | 148,685 |
+
+Proof bytes include 512 bytes of Sumcheck messages and the 47 field
+evaluations disclosed by each opening. They exclude the two public
+commitment payloads. Setup, model load, forward trace, and the separate
+QKV matrix-product reduction are excluded. The latter took 4.61 ms to
+prove and 48.32 ms to verify. The timings cover the remainder evaluation
+binding, before per-entry rounding constraints and the whole model proof.

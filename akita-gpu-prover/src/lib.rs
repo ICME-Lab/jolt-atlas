@@ -99,7 +99,7 @@ struct Grid(usize, usize, usize);
 pub struct Metal {
     device: Owned,
     queue: Owned,
-    kernels: [Owned; 6],
+    kernels: [Owned; 17],
 }
 impl Metal {
     pub fn new() -> Result<Self, String> {
@@ -129,6 +129,17 @@ impl Metal {
                     kernel("token_fold")?,
                     kernel("projection_maps")?,
                     kernel("evaluation_weights")?,
+                    kernel("quantize")?,
+                    kernel("embed_rows")?,
+                    kernel("rms")?,
+                    kernel("project_q14")?,
+                    kernel("rotate_pair")?,
+                    kernel("causal_scores")?,
+                    kernel("attend")?,
+                    kernel("gated")?,
+                    kernel("residual")?,
+                    kernel("winner")?,
+                    kernel("select_id")?,
                 ],
                 device,
                 queue,
@@ -502,4 +513,309 @@ impl TokenReduction {
         }
         Ok((point, self.evaluations[0]))
     }
+}
+
+const WIDTH: usize = 1024;
+const VOCAB: usize = 151936;
+const LAYERS: usize = 28;
+
+impl Metal {
+    fn upload<T: Copy>(&self, v: &[T]) -> Result<Owned, String> {
+        let b = self.buffer(std::mem::size_of_val(v))?;
+        unsafe { b.put(v) }
+        Ok(b)
+    }
+    fn commands<R>(&self, encode: impl FnOnce(Id) -> Result<R, String>) -> Result<R, String> {
+        let _pool = Pool::new();
+        unsafe {
+            let cb = msg!(self.queue.0, "commandBuffer", Id);
+            let enc = msg!(cb, "computeCommandEncoder", Id);
+            if enc.is_null() {
+                return Err("Metal encoder unavailable".into());
+            }
+            let result = encode(enc)?;
+            msg!(enc, "endEncoding", ());
+            msg!(cb, "commit", ());
+            msg!(cb, "waitUntilCompleted", ());
+            if msg!(cb, "status", usize) != 4 {
+                return Err("Metal command failed".into());
+            }
+            Ok(result)
+        }
+    }
+}
+
+pub struct Qwen3<'a> {
+    gpu: &'a Metal,
+    embed: Owned,
+    last: Owned,
+    layers: Vec<Vec<Owned>>,
+    exp: Owned,
+    silu: Owned,
+}
+pub struct QwenTrace {
+    pub selected: Vec<u32>,
+    residuals: Vec<Owned>,
+    rows: usize,
+}
+impl QwenTrace {
+    pub fn residual_bytes(&self) -> usize {
+        self.rows * WIDTH * 4 * self.residuals.len()
+    }
+}
+impl<'a> Qwen3<'a> {
+    pub fn load(gpu: &'a Metal, path: &std::path::Path) -> Result<Self, String> {
+        use std::io::{Read, Seek, SeekFrom};
+        let _pool = Pool::new();
+        let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut len = [0; 8];
+        f.read_exact(&mut len).map_err(|e| e.to_string())?;
+        let len = u64::from_le_bytes(len);
+        if len > 16 << 20 {
+            return Err("invalid safetensors header length".into());
+        }
+        let mut header = vec![0; len as usize];
+        f.read_exact(&mut header).map_err(|e| e.to_string())?;
+        let dict = unsafe {
+            let data = msg!(objc_getClass(c"NSData".as_ptr()),"dataWithBytes:length:",Id,header.as_ptr()=>*const u8,header.len()=>usize);
+            let obj = msg!(objc_getClass(c"NSJSONSerialization".as_ptr()),"JSONObjectWithData:options:error:",Id,data=>Id,0=>usize,ptr::null_mut()=>*mut Id);
+            if !kind(obj, c"NSDictionary") {
+                return Err("invalid safetensors dictionary".into());
+            }
+            obj
+        };
+        let status = gpu.upload(&[0u32])?;
+        let (embed, last, layers) = gpu.commands(|enc| unsafe {
+            let mut tensor = |name: &str, shape: &[usize]| -> Result<Owned, String> {
+                let entry = msg!(dict,"objectForKey:",Id,string(name)=>Id);
+                if !kind(entry, c"NSDictionary") {
+                    return Err(format!("missing tensor {name}"));
+                }
+                let get = |key| msg!(entry,"objectForKey:",Id,string(key)=>Id);
+                let dt = get("dtype");
+                let dims = get("shape");
+                let offsets = get("data_offsets");
+                if !kind(dt, c"NSString")
+                    || !msg!(dt,"isEqual:",bool,string("BF16")=>Id)
+                    || !kind(dims, c"NSArray")
+                    || msg!(dims, "count", usize) != shape.len()
+                    || !kind(offsets, c"NSArray")
+                    || msg!(offsets, "count", usize) != 2
+                {
+                    return Err(format!("invalid descriptor {name}"));
+                }
+                let num = |arr, i| -> Result<u64, String> {
+                    let v = msg!(arr,"objectAtIndex:",Id,i=>usize);
+                    if !kind(v, c"NSNumber") {
+                        return Err(format!("invalid integer {name}"));
+                    }
+                    Ok(msg!(v, "unsignedLongLongValue", u64))
+                };
+                for (i, &d) in shape.iter().enumerate() {
+                    if num(dims, i)? != d as u64 {
+                        return Err(format!("invalid shape {name}"));
+                    }
+                }
+                let n = shape.iter().product::<usize>();
+                let start = num(offsets, 0)?;
+                if num(offsets, 1)?.checked_sub(start) != Some(2 * n as u64) {
+                    return Err(format!("invalid tensor length {name}"));
+                }
+                let offset = start.checked_add(8 + len).ok_or("invalid tensor offset")?;
+                let b = gpu.buffer(2 * n)?;
+                f.seek(SeekFrom::Start(offset))
+                    .and_then(|_| f.read_exact(std::slice::from_raw_parts_mut(b.contents(), 2 * n)))
+                    .map_err(|e| e.to_string())?;
+                if shape.len() == 2 {
+                    gpu.dispatch(
+                        enc,
+                        6,
+                        &[&b, &status],
+                        &[n as u32],
+                        Grid(n.div_ceil(128), 1, 1),
+                    )
+                }
+                Ok(b)
+            };
+            let embed = tensor("model.embed_tokens.weight", &[VOCAB, WIDTH])?;
+            let last = tensor("model.norm.weight", &[WIDTH])?;
+            let mut layers = Vec::with_capacity(LAYERS);
+            for l in 0..LAYERS {
+                let mut w = Vec::new();
+                for (key, out, inp) in [
+                    ("input_layernorm", 1024, 0),
+                    ("self_attn.q_proj", 2048, 1024),
+                    ("self_attn.k_proj", 1024, 1024),
+                    ("self_attn.v_proj", 1024, 1024),
+                    ("self_attn.q_norm", 128, 0),
+                    ("self_attn.k_norm", 128, 0),
+                    ("self_attn.o_proj", 1024, 2048),
+                    ("post_attention_layernorm", 1024, 0),
+                    ("mlp.gate_proj", 3072, 1024),
+                    ("mlp.up_proj", 3072, 1024),
+                    ("mlp.down_proj", 1024, 3072),
+                ] {
+                    let dims = [out, inp];
+                    w.push(tensor(
+                        &format!("model.layers.{l}.{key}.weight"),
+                        &dims[..if inp == 0 { 1 } else { 2 }],
+                    )?);
+                }
+                layers.push(w);
+            }
+            Ok((embed, last, layers))
+        })?;
+        if unsafe { status.contents().cast::<u32>().read() } != 0 {
+            return Err("matrix exceeds Q14 i16".into());
+        }
+        let exp = gpu.upload(
+            &(0..4096)
+                .map(|i| ((-f64::from(i) / 256.).exp() * 16777216.).round() as i32)
+                .collect::<Vec<_>>(),
+        )?;
+        let silu = gpu.upload(
+            &(-4096..=4096)
+                .map(|i| {
+                    let x = f64::from(i) / 256.;
+                    (16384. * x / (1. + (-x).exp())).round() as i32
+                })
+                .collect::<Vec<_>>(),
+        )?;
+        Ok(Self {
+            gpu,
+            embed,
+            last,
+            layers,
+            exp,
+            silu,
+        })
+    }
+    pub fn trace(&self, tokens: &[u32], positions: &[u32]) -> Result<QwenTrace, String> {
+        let n = tokens.len();
+        if !(1..=2048).contains(&n)
+            || positions.is_empty()
+            || positions.len() > n
+            || tokens.iter().any(|&id| id as usize >= VOCAB)
+            || positions.iter().any(|&id| id as usize >= n)
+        {
+            return Err("invalid Qwen3 tokens or output positions".into());
+        }
+        let g = self.gpu;
+        let buf = |count| g.buffer(4 * count);
+        let boundaries = (0..=LAYERS)
+            .map(|_| buf(n * WIDTH))
+            .collect::<Result<Vec<_>, _>>()?;
+        let [hidden, k, v, mid, tmp] = [(); 5].map(|_| buf(n * 1024));
+        let (hidden, k, v, mid, tmp) = (hidden?, k?, v?, mid?, tmp?);
+        let q = buf(n * 2048)?;
+        let att = buf(n * 2048)?;
+        let gate = buf(n * 3072)?;
+        let up = buf(n * 3072)?;
+        let scores = buf(n * (n + 1) / 2 * 16)?;
+        let ids = g.upload(tokens)?;
+        let pos = g.upload(positions)?;
+        let rope = g.upload(
+            &(0..n)
+                .flat_map(|t| {
+                    (0..64).map(move |j| {
+                        let (s, c) = (t as f64 * 1e6f64.powf(-(j as f64) / 64.)).sin_cos();
+                        [(c * 16384.).round() as i32, (s * 16384.).round() as i32]
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )?;
+        let groups = VOCAB.div_ceil(128);
+        let tiles = g.buffer(16 * groups * positions.len())?;
+        let out = buf(positions.len())?;
+        let status = g.upload(&[0u32])?;
+        g.commands(|enc| unsafe {
+            let run = |kernel, b: &[&Owned], p: &[u32], x, y| {
+                g.dispatch(enc, kernel, b, p, Grid(x, y, 1))
+            };
+            let norm = |x, w, out, width, count| run(8, &[x, w, out, &status], &[width], count, 1);
+            let proj = |x, w, out, a, b| {
+                run(
+                    9,
+                    &[x, w, out, &status],
+                    &[n as u32, a, b],
+                    b as usize / 16,
+                    n.div_ceil(8),
+                )
+            };
+            let residual =
+                |a, b, out| run(14, &[a, b, out, &status], &[(n * 1024) as u32], n * 8, 1);
+            run(
+                7,
+                &[&self.embed, &ids, &boundaries[0]],
+                &[n as u32],
+                n * 8,
+                1,
+            );
+            for (l, w) in self.layers.iter().enumerate() {
+                norm(&boundaries[l], &w[0], &hidden, 1024, n);
+                for (dst, m, h) in [(&q, 1, 16), (&k, 2, 8)] {
+                    proj(&hidden, &w[m], dst, 1024, 128 * h);
+                    norm(dst, &w[m + 3], dst, 128, n * h as usize);
+                    run(
+                        10,
+                        &[dst, &rope, &status],
+                        &[n as u32, h],
+                        (n * h as usize * 64).div_ceil(128),
+                        1,
+                    );
+                }
+                proj(&hidden, &w[3], &v, 1024, 1024);
+                run(
+                    11,
+                    &[&q, &k, &scores, &status],
+                    &[n as u32],
+                    (16 * n * n).div_ceil(128),
+                    1,
+                );
+                run(12, &[&scores, &v, &self.exp, &att], &[n as u32], 16, n);
+                proj(&att, &w[6], &tmp, 2048, 1024);
+                residual(&boundaries[l], &tmp, &mid);
+                norm(&mid, &w[7], &hidden, 1024, n);
+                proj(&hidden, &w[8], &gate, 1024, 3072);
+                proj(&hidden, &w[9], &up, 1024, 3072);
+                run(
+                    13,
+                    &[&gate, &up, &self.silu, &status],
+                    &[(n * 3072) as u32],
+                    n * 24,
+                    1,
+                );
+                proj(&gate, &w[10], &tmp, 3072, 1024);
+                residual(&mid, &tmp, &boundaries[l + 1]);
+            }
+            norm(&boundaries[LAYERS], &self.last, &hidden, 1024, n);
+            run(
+                15,
+                &[&hidden, &self.embed, &pos, &tiles],
+                &[VOCAB as u32],
+                groups,
+                positions.len(),
+            );
+            run(
+                16,
+                &[&tiles, &out],
+                &[groups as u32, positions.len() as u32],
+                positions.len().div_ceil(128),
+                1,
+            );
+            Ok(())
+        })?;
+        if unsafe { status.contents().cast::<u32>().read() } != 0 {
+            return Err("Qwen3 activation outside Q14 range".into());
+        }
+        Ok(QwenTrace {
+            selected: unsafe { std::slice::from_raw_parts(out.contents().cast(), positions.len()) }
+                .to_vec(),
+            residuals: boundaries,
+            rows: n,
+        })
+    }
+}
+unsafe fn kind(obj: Id, class: &std::ffi::CStr) -> bool {
+    !obj.is_null() && msg!(obj,"isKindOfClass:",bool,objc_getClass(class.as_ptr())=>Id)
 }

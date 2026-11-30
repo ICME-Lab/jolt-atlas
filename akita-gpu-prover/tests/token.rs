@@ -137,3 +137,59 @@ fn checkpoint_projection() {
         .collect::<Vec<_>>();
     projection_reference(&x, 1024, &w, &[7, 9, 23], &(17..28).collect::<Vec<_>>());
 }
+
+#[test]
+#[ignore = "requires QWEN3_CHECKPOINT"]
+fn qwen_trace() {
+    let path = std::env::var_os("QWEN3_CHECKPOINT").unwrap();
+    let gpu = Metal::new().unwrap();
+    let start = std::time::Instant::now();
+    let model = Qwen3::load(&gpu, path.as_ref()).unwrap();
+    let load = start.elapsed();
+    let tokens = [
+        151644, 8948, 198, 2610, 525, 264, 11190, 18328, 13, 151645, 198, 151644, 872, 198, 3923,
+        279, 3410, 4723, 304, 279, 21437, 13, 151645, 198, 151644, 77091, 198, 151667, 271, 151668,
+        271, 32,
+    ];
+    let start = std::time::Instant::now();
+    let trace = model.trace(&tokens, &[7, 31]).unwrap();
+    eprintln!(
+        "real Qwen3 weight load {load:?}, 32-token full trace {:?}",
+        start.elapsed()
+    );
+    assert_eq!(trace.selected, [198, 3974]);
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut hash = Command::new("openssl")
+        .args(["dgst", "-sha3-256"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = hash.stdin.take().unwrap();
+    for buf in trace.residuals {
+        pipe.write_all(unsafe { std::slice::from_raw_parts(buf.contents(), 32 * 1024 * 4) })
+            .unwrap();
+    }
+    drop(pipe);
+    let out = hash.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8(out.stdout)
+        .unwrap()
+        .contains("30e1343d2b7744f9710b12b58e78411edcaa527553042f5c3e2555bf4bdd0616"));
+    if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
+        let text = std::fs::read_to_string(path).unwrap();
+        let ids: Vec<u32> = text
+            .split_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 1024);
+        let start = std::time::Instant::now();
+        let trace = model.trace(&ids, &[1023]).unwrap();
+        eprintln!(
+            "1024-token trace {:?}, last selection {:?}",
+            start.elapsed(),
+            trace.selected
+        );
+    }
+}

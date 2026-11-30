@@ -1,4 +1,5 @@
 use super::*;
+use std::time::{Duration, Instant};
 
 #[test]
 #[ignore = "requires the pinned Qwen3-0.6B BF16 checkpoint"]
@@ -284,15 +285,12 @@ fn head_reduction_matches_normalized_row() {
     let mut attention_prove = std::time::Duration::ZERO;
     let mut attention_verify = std::time::Duration::ZERO;
     let mut attention_bytes = 0;
-    let mut rotary_prove = std::time::Duration::ZERO;
     let mut rotary_verify = std::time::Duration::ZERO;
     let mut rotary_bytes = 0;
     let mut replay_time = std::time::Duration::ZERO;
-    let mut head_norm_prove = std::time::Duration::ZERO;
     let mut head_norm_verify = std::time::Duration::ZERO;
     let mut prefix_verify = Duration::ZERO;
     let mut head_norm_bytes = 0;
-    let mut qkv_prove = std::time::Duration::ZERO;
     let mut qkv_verify = std::time::Duration::ZERO;
     let mut qkv_bytes = 0;
     for index in (0..QWEN_LAYERS).rev() {
@@ -361,7 +359,9 @@ fn head_reduction_matches_normalized_row() {
             output: &after_attention.input,
         };
         let start = Instant::now();
-        let mut attention = model.reduce_attention(&replay, &att).unwrap();
+        let (mut attention, mut rotations, mut norms, qkv, norm) = model
+            .reduce_attention(&replay, &att, &after_attention.residual)
+            .unwrap();
         attention_prove += start.elapsed();
         let start = Instant::now();
         let attention_claims = verifier.verify_attention(&att, &attention).unwrap();
@@ -374,9 +374,6 @@ fn head_reduction_matches_normalized_row() {
             query: &attention_claims.query,
             key: &attention_claims.key,
         };
-        let start = Instant::now();
-        let mut rotations = model.reduce_rope(&replay, &rotary).unwrap();
-        rotary_prove += start.elapsed();
         let start = Instant::now();
         let [query, key] = verifier.verify_rope(&rotary, &rotations).unwrap();
         rotary_verify += start.elapsed();
@@ -392,9 +389,6 @@ fn head_reduction_matches_normalized_row() {
             query: &query,
             key: &key,
         };
-        let start = Instant::now();
-        let mut norms = model.reduce_head_norm(&replay, &head_norm).unwrap();
-        head_norm_prove += start.elapsed();
         let start = Instant::now();
         let [raw_q, raw_k] = verifier.verify_head_norm(&head_norm, &norms).unwrap();
         head_norm_verify += start.elapsed();
@@ -415,17 +409,6 @@ fn head_reduction_matches_normalized_row() {
             &attention_claims.values.channels[7..10],
         ];
         let channel_points: [&[u128]; 3] = [&raw_q.channels, &k, &v];
-        let start = Instant::now();
-        let (qkv, norm) = model
-            .reduce_qkv_and_norm(
-                &replay,
-                session,
-                token_points,
-                channel_points,
-                &after_attention.residual,
-            )
-            .unwrap();
-        qkv_prove += start.elapsed();
         let qkv_statement = QkvStatement {
             layer: index,
             position: 7,
@@ -622,30 +605,16 @@ fn head_reduction_matches_normalized_row() {
                 ..att
             };
             let short = model.replay_layer(&trace, index, 6).unwrap();
-            let padded = model.reduce_attention(&short, &earlier_statement).unwrap();
-            let padded_claims = verifier
-                .verify_attention(&earlier_statement, &padded)
+            let earlier_skip = benchmark_row_claim(
+                &trace.residuals[index],
+                6,
+                1024,
+                after_attention.residual.channels.clone(),
+            );
+            let reductions = model
+                .reduce_attention(&short, &earlier_statement, &earlier_skip)
                 .unwrap();
-            let earlier_rotary = QkStatement {
-                position: 6,
-                query: &padded_claims.query,
-                key: &padded_claims.key,
-                ..rotary
-            };
-            let earlier_proof = model.reduce_rope(&short, &earlier_rotary).unwrap();
-            let [earlier_q, earlier_k] = verifier
-                .verify_rope(&earlier_rotary, &earlier_proof)
-                .unwrap();
-            let earlier_norm = QkStatement {
-                position: 6,
-                query: &earlier_q,
-                key: &earlier_k,
-                ..head_norm
-            };
-            let padded_norm = model.reduce_head_norm(&short, &earlier_norm).unwrap();
-            assert!(verifier
-                .verify_head_norm(&earlier_norm, &padded_norm)
-                .is_ok());
+            verify_attention_path(&verifier, &earlier_statement, &earlier_skip, &reductions);
             attention.denominators[0] += 1;
             assert!(verifier.verify_attention(&att, &attention).is_err());
             let q = replay.columns.rotary[0].read();
@@ -708,19 +677,12 @@ fn head_reduction_matches_normalized_row() {
     eprintln!("prefix_norm_28_layers verify={prefix_verify:?}");
     verifier.verify_embedding(tokens[7], &incoming).unwrap();
     assert!(verifier.verify_embedding(tokens[6], &incoming).is_err());
-    let total = replay_time
-        + layer_prove
-        + mlp_prove
-        + mlp_norm_prove
-        + attention_prove
-        + rotary_prove
-        + head_norm_prove
-        + qkv_prove;
+    let total = replay_time + layer_prove + mlp_prove + mlp_norm_prove + attention_prove;
     eprintln!("Qwen3 28-layer shared replay {replay_time:?}; replay and reductions {total:?}");
-    eprintln!("Qwen3 28-layer QKV and attention input RMSNorm in one submission {qkv_prove:?}; QKV verifier {qkv_verify:?}, QKV {qkv_bytes} bytes");
-    eprintln!("Qwen3 28-layer head RMS reductions {head_norm_prove:?}, verify {head_norm_verify:?}, {head_norm_bytes} bytes");
-    eprintln!("Qwen3 28-layer rotary reductions {rotary_prove:?}, verify {rotary_verify:?}, {rotary_bytes} bytes");
-    eprintln!("Qwen3 28-layer Attention reductions {attention_prove:?}, verify {attention_verify:?}, {attention_bytes} bytes");
+    eprintln!("Qwen3 28-layer QKV verifier {qkv_verify:?}, QKV {qkv_bytes} bytes");
+    eprintln!("Qwen3 28-layer head RMS verify {head_norm_verify:?}, {head_norm_bytes} bytes");
+    eprintln!("Qwen3 28-layer rotary verify {rotary_verify:?}, {rotary_bytes} bytes");
+    eprintln!("Qwen3 28-layer Attention through QKV and input RMSNorm in one submission {attention_prove:?}; Attention verify {attention_verify:?}, {attention_bytes} bytes");
     eprintln!("Qwen3 28-layer MLP norm fanout {mlp_norm_prove:?}, verify {mlp_norm_verify:?}, {mlp_norm_bytes} bytes");
     eprintln!("Qwen3 28-layer MLP branch reductions {mlp_prove:?}, verify {mlp_verify:?}, {mlp_bytes} bytes");
     eprintln!("Qwen3 28-layer residual projection reductions {layer_prove:?}, verify {layer_verify:?}, {layer_bytes} bytes");
@@ -798,7 +760,7 @@ fn qkv_digit_packing_covers_every_biased_remainder() {
     let packed = Buffer::new(&metal.device, 47 * REMAINDER_ROWS / 4).unwrap();
     let batch = Batch::new(&metal).unwrap();
     batch.dispatch(
-        71,
+        Kernel::pack_qkv_remainders,
         &[&source, &source, &source, &packed],
         [16385, 0, 0],
         packed.words.div_ceil(LANES),
@@ -825,4 +787,184 @@ fn qkv_digit_packing_covers_every_biased_remainder() {
         assert_eq!(value, biased);
     }
     assert_eq!(bytes[16 * REMAINDER_ROWS + 1], 16);
+}
+
+fn benchmark_row_claim(
+    buffer: &Buffer,
+    row: usize,
+    width: usize,
+    channels: Vec<u128>,
+) -> ActivationClaim {
+    let point = channels
+        .iter()
+        .copied()
+        .map(VerifyField)
+        .collect::<Vec<_>>();
+    let words = buffer.read_prefix((row + 1) * width);
+    let eval = words[row * width..]
+        .iter()
+        .zip(verify_eq(&point))
+        .fold(VerifyField(0), |acc, (&w, r)| {
+            acc + signed_field(i64::from(w as i32)) * r
+        });
+    ActivationClaim {
+        channels,
+        value: eval.0,
+    }
+}
+
+fn verify_attention_path(
+    v: &QwenVerifier,
+    s: &AttentionStatement<'_>,
+    skip: &ActivationClaim,
+    (attention, rotate, heads, projection, prefix): &(
+        AttentionReduction,
+        RotaryReduction,
+        HeadNormReduction,
+        QkvReduction,
+        PrefixNormReduction,
+    ),
+) -> ActivationClaim {
+    let old = v.verify_attention(s, attention).unwrap();
+    let rot = QkStatement {
+        layer: s.layer,
+        position: s.position,
+        session: s.session,
+        query: &old.query,
+        key: &old.key,
+    };
+    let [q, k] = v.verify_rope(&rot, rotate).unwrap();
+    let [q, k] = v
+        .verify_head_norm(
+            &QkStatement {
+                query: &q,
+                key: &k,
+                ..rot
+            },
+            heads,
+        )
+        .unwrap();
+    let bits = qkv_token_bits(s.position);
+    let selected = (0..bits)
+        .map(|b| u128::from((s.position >> b) & 1))
+        .collect::<Vec<_>>();
+    let parts = |p: &ActivationClaim| {
+        p.channels[..7]
+            .iter()
+            .chain(&p.channels[7 + bits..])
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    let kc = parts(&k);
+    let vc = parts(&old.values);
+    let input = v
+        .verify_qkv(
+            &QkvStatement {
+                layer: s.layer,
+                position: s.position,
+                session: s.session,
+                tokens: [
+                    &selected,
+                    &k.channels[7..7 + bits],
+                    &old.values.channels[7..7 + bits],
+                ],
+                channels: [&q.channels, &kc, &vc],
+                rounded: [q.value, k.value, old.values.value],
+                remainder: projection.remainder,
+            },
+            &projection.proof,
+        )
+        .unwrap();
+    v.verify_attention_norm(
+        &AttentionNormStatement {
+            layer: s.layer,
+            position: s.position,
+            session: s.session,
+            normalized: &input,
+            residual: skip,
+        },
+        prefix,
+    )
+    .unwrap()
+}
+
+#[test]
+#[ignore = "requires QWEN3_CHECKPOINT and a 1024-token QWEN3_TOKENS file"]
+fn benchmark_full_prefix_attention() {
+    let path = std::env::var_os("QWEN3_CHECKPOINT").unwrap();
+    let tokens: Vec<u32> = std::fs::read_to_string(std::env::var_os("QWEN3_TOKENS").unwrap())
+        .unwrap()
+        .split_whitespace()
+        .map(|w| w.parse().unwrap())
+        .take(1024)
+        .collect();
+    assert_eq!(tokens.len(), 1024);
+    let metal = Metal::new().unwrap();
+    let model = Qwen3::load(&metal, std::path::Path::new(&path)).unwrap();
+    let verifier = QwenVerifier::new(std::path::Path::new(&path)).unwrap();
+    let start = Instant::now();
+    let trace = model.trace(&tokens, &[1023]).unwrap();
+    let forward = start.elapsed();
+    let mut replay_time = Duration::ZERO;
+    let mut prove = Duration::ZERO;
+    let mut verify = Duration::ZERO;
+    for layer in (0..QWEN_LAYERS).rev() {
+        let start = Instant::now();
+        let replay = model.replay_layer(&trace, layer, 1023).unwrap();
+        replay_time += start.elapsed();
+        let result = benchmark_row_claim(&replay.work.attention, 0, 2048, (2..13).collect());
+        let skip = benchmark_row_claim(replay.before, 1023, 1024, (13..23).collect());
+        let s = AttentionStatement {
+            layer,
+            position: 1023,
+            session: b"qwen3-attention-prefix-bench",
+            output: &result,
+        };
+        let start = Instant::now();
+        let path = model.reduce_attention(&replay, &s, &skip).unwrap();
+        prove += start.elapsed();
+        let start = Instant::now();
+        let input = verify_attention_path(&verifier, &s, &skip, &path);
+        verify += start.elapsed();
+        if layer == 0 {
+            verifier.verify_embeddings(&tokens, &input).unwrap();
+        }
+    }
+    eprintln!("1024 tokens, one query, 28 attention reductions: trace {forward:?}, replay {replay_time:?}, prove {prove:?}, verify {verify:?}");
+}
+
+#[test]
+fn model_head_orders_signed_scores_and_breaks_rounded_ties_by_token() {
+    let metal = Metal::new().unwrap();
+    let upload = |words: &[u32]| {
+        let mut b = Buffer::new(&metal.device, words.len()).unwrap();
+        b.upload(words);
+        b
+    };
+    let row = upload(&[1, 0, (-1i32) as u32, 0, 0, 0]);
+    let ids = upload(&[0, 1, 2]);
+    let mut weights = vec![0u32; 65];
+    weights[3] = 8192;
+    weights[35] = 8193;
+    weights[64] = (-8192i16) as u16 as u32;
+    let w = upload(&weights);
+    let cand = Buffer::new(&metal.device, 3 * 3 * 3).unwrap();
+    let out = Buffer::new(&metal.device, 3).unwrap();
+    let batch = Batch::new(&metal).unwrap();
+    batch.dispatch(
+        Kernel::qwen_head,
+        &[&row, &w, &cand, &ids],
+        [2, 65, 3, 14],
+        9,
+        LANES,
+    );
+    batch.dispatch(
+        Kernel::greedy_tokens,
+        &[&row, &w, &cand, &out],
+        [2, 65, 3, 14],
+        3,
+        LANES,
+    );
+    batch.finish().unwrap();
+    assert_eq!(out.read(), [3, 64, 0]);
 }

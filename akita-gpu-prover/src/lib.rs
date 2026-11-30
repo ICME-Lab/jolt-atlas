@@ -4,7 +4,6 @@ use std::{
     ffi::{c_char, c_void, CStr},
     fmt,
     ptr::NonNull,
-    time::{Duration, Instant},
 };
 
 pub const MODULUS: u128 = u128::MAX - 0xffff_a7f6;
@@ -147,69 +146,121 @@ impl Size {
     }
 }
 
+macro_rules! metal_kernels {
+    ($($name:ident),* $(,)?) => {
+        #[allow(non_camel_case_types)]
+        #[derive(Clone, Copy)]
+        enum Kernel { $($name),* }
+        impl Kernel { const NAMES: &[&str] = &[$(stringify!($name)),*]; }
+    };
+}
+metal_kernels! {
+    greedy_tokens,
+    transform_key,
+    ring_products,
+    ring_image,
+    outer_digits,
+    compression_digits,
+    opening_partial,
+    opening_value,
+    fold_root_source,
+    packing_quotient,
+    native_fold_draw,
+    unrank_sparse,
+    relation_quotient,
+    inner_quotient,
+    clear_witness,
+    copy_witness,
+    gather_root_digits,
+    write_quotient_digits,
+    ring_switch_draw,
+    range_equalities,
+    range_coefficients,
+    range_advance,
+    range_finish,
+    evaluate_keys,
+    stage2_basis,
+    stage2_lanes,
+    stage2_coefficients,
+    stage2_advance,
+    stage2_bind,
+    stage2_finish,
+    recursive_equalities,
+    recursive_partials,
+    recursive_value,
+    recursive_draw,
+    recursive_coins,
+    recursive_spectra,
+    recursive_response,
+    recursive_packing_quotient,
+    range_product,
+    range_product_finish,
+    batch_range_leaves,
+    reduced_relation,
+    reduced_quadratic,
+    selective_candidates,
+    selective_coins,
+    norm_start,
+    norm_coefficients,
+    norm_advance,
+    terminal_binding,
+    qwen_embedding,
+    qwen_project,
+    qwen_rms,
+    qwen_rope,
+    qwen_scores,
+    qwen_attention,
+    qwen_residual,
+    qwen_mlp,
+    qwen_head,
+    projection_axis,
+    projection_claims,
+    projection_mix,
+    projection_round,
+    projection_challenge,
+    projection_bind,
+    projection_begin,
+    pack_qkv_remainders,
+    remainder_operands,
+    head_contract,
+    head_claims,
+    norm_claims,
+    residual_claims,
+    mlp_operands,
+    mlp_round,
+    mlp_bind,
+    mlp_equality,
+    mlp_transition,
+    model_continue,
+    attention_scales,
+    attention_operands,
+    attention_initial,
+    attention_endpoint,
+    score_operands,
+    score_transition,
+    rope_operands,
+    rope_claims,
+    attention_denominator,
+    boolean_copy,
+    boolean_weights,
+    boolean_round,
+    boolean_challenge,
+    boolean_fold,
+    head_norm_rows,
+    head_norm_claims,
+    head_norm_operands,
+    cubic_challenge_parallel,
+    cubic_fold_parallel,
+    head_norm_inverses,
+    qkv_claims,
+    qkv_operands,
+    model_equality,
+}
+
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 106],
-}
-
-/// Public data for one model relation. The enclosing verifier derives the
-/// digest, equality point, weights and initial claim from its public statement
-/// and transcript, including the commitments that bind the operands.
-#[derive(Clone, Copy)]
-pub struct Statement<'a> {
-    pub digest: [u8; 32],
-    pub anchor: &'a [u128],
-    pub weights: &'a [u128],
-    pub claim: u128,
-}
-
-impl Statement<'_> {
-    fn shape(self) -> Result<(usize, usize)> {
-        let rounds = self.anchor.len();
-        let terms = self.weights.len();
-        if !(1..=24).contains(&rounds)
-            || !(1..=256).contains(&terms)
-            || terms * (1usize << rounds) > 1 << 26
-            || std::iter::once(&self.claim)
-                .chain(self.anchor)
-                .chain(self.weights)
-                .any(|&x| x >= MODULUS)
-        {
-            return Err(error("invalid segment statement"));
-        }
-        Ok((rounds, terms))
-    }
-}
-
-/// Terms of one segment over a common token domain. Buffers are term-major.
-pub struct Segment<'a> {
-    pub statement_digest: [u8; 32],
-    pub anchor: &'a [u128],
-    pub coefficients: &'a [u128],
-    pub left: &'a [i32],
-    pub right: &'a [i32],
-    pub claim: u128,
-}
-
-impl<'a> Segment<'a> {
-    pub fn statement(&self) -> Statement<'a> {
-        Statement {
-            digest: self.statement_digest,
-            anchor: self.anchor,
-            weights: self.coefficients,
-            claim: self.claim,
-        }
-    }
-}
-
-pub struct SegmentProof {
-    /// Per-round nonconstant coefficients, then the two vectors of folded term
-    /// evaluations. The verifier derives the point from the transcript.
-    pub coefficients: Vec<[u128; 2]>,
-    pub evaluations: Vec<[u128; 2]>,
-    pub elapsed: Duration,
-    pub dispatches: usize,
+    kernels: Vec<Object>,
 }
 
 fn scalar_words(x: u128) -> [u32; 4] {
@@ -249,115 +300,8 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(106);
-            for name in [
-                "begin_segment",
-                "coefficients",
-                "advance",
-                "finish_segment",
-                "equality_tables",
-                "vocabulary_tiles",
-                "greedy_tokens",
-                "transform_key",
-                "ring_products",
-                "ring_image",
-                "outer_digits",
-                "compression_digits",
-                "opening_partial",
-                "opening_value",
-                "fold_root_source",
-                "packing_quotient",
-                "native_fold_draw",
-                "unrank_sparse",
-                "relation_quotient",
-                "inner_quotient",
-                "clear_witness",
-                "copy_witness",
-                "gather_root_digits",
-                "write_quotient_digits",
-                "ring_switch_draw",
-                "range_equalities",
-                "range_coefficients",
-                "range_advance",
-                "range_finish",
-                "evaluate_keys",
-                "stage2_basis",
-                "stage2_lanes",
-                "stage2_coefficients",
-                "stage2_advance",
-                "stage2_bind",
-                "stage2_finish",
-                "recursive_equalities",
-                "recursive_partials",
-                "recursive_value",
-                "recursive_draw",
-                "recursive_coins",
-                "recursive_spectra",
-                "recursive_response",
-                "recursive_packing_quotient",
-                "range_product",
-                "range_product_finish",
-                "batch_range_leaves",
-                "reduced_relation",
-                "reduced_quadratic",
-                "selective_candidates",
-                "selective_coins",
-                "norm_start",
-                "norm_coefficients",
-                "norm_advance",
-                "terminal_binding",
-                "qwen_embedding",
-                "qwen_project",
-                "qwen_rms",
-                "qwen_rope",
-                "qwen_scores",
-                "qwen_attention",
-                "qwen_residual",
-                "qwen_mlp",
-                "qwen_head",
-                "projection_axis",
-                "projection_claims",
-                "projection_mix",
-                "projection_round",
-                "projection_challenge",
-                "projection_bind",
-                "projection_begin",
-                "pack_qkv_remainders",
-                "remainder_operands",
-                "head_contract",
-                "head_claims",
-                "norm_claims",
-                "residual_claims",
-                "mlp_operands",
-                "mlp_round",
-                "mlp_bind",
-                "mlp_equality",
-                "mlp_transition",
-                "model_continue",
-                "attention_scales",
-                "attention_operands",
-                "attention_initial",
-                "attention_endpoint",
-                "score_operands",
-                "score_transition",
-                "rope_operands",
-                "rope_claims",
-                "attention_denominator",
-                "boolean_copy",
-                "boolean_weights",
-                "boolean_round",
-                "boolean_challenge",
-                "boolean_fold",
-                "head_norm_rows",
-                "head_norm_claims",
-                "head_norm_operands",
-                "cubic_challenge_parallel",
-                "cubic_fold_parallel",
-                "head_norm_inverses",
-                "qkv_claims",
-                "qkv_operands",
-                "model_equality",
-            ] {
+            let mut kernels = Vec::with_capacity(Kernel::NAMES.len());
+            for name in Kernel::NAMES {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
                     send!(library.id(), "newFunctionWithName:", Id, name.id() => Id),
@@ -376,146 +320,12 @@ impl Metal {
                 }
                 kernels.push(pipeline);
             }
-            let kernels = kernels.try_into().map_err(|_| error("kernel count"))?;
             Ok(Self {
                 device,
                 queue,
                 kernels,
             })
         }
-    }
-
-    /// Reduce all segment products jointly. Opening the returned evaluations is
-    /// the enclosing protocol's responsibility.
-    pub fn reduce(&self, segment: &Segment<'_>) -> Result<SegmentProof> {
-        let _pool = Pool::enter();
-        let start = Instant::now();
-        let (rounds, terms) = segment.statement().shape()?;
-        let tokens = 1usize << rounds;
-        let entries = terms * tokens;
-        if segment.left.len() != entries || segment.right.len() != entries {
-            return Err(error("invalid operand dimensions"));
-        }
-        let mut constants: Vec<_> = segment
-            .statement_digest
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|c| u32::from_le_bytes(*c))
-            .collect();
-        for value in std::iter::once(&segment.claim)
-            .chain(segment.anchor)
-            .chain(segment.coefficients)
-        {
-            constants.extend(scalar_words(*value));
-        }
-        let mut public = Buffer::new(&self.device, constants.len())?;
-        public.upload(&constants);
-        let mut witness = Buffer::new(&self.device, entries * 2)?;
-        let encode: Vec<u32> = segment
-            .left
-            .iter()
-            .chain(segment.right)
-            .map(|&x| x as u32)
-            .collect();
-        witness.upload(&encode);
-        let scratch = Buffer::new(&self.device, 4 * entries.max(2))?;
-        let sums = Buffer::new(&self.device, 8 * (tokens / 2).div_ceil(LANES))?;
-        let equality_entries: usize = (0..rounds)
-            .map(|bits| (1usize << (bits / 2)) + (1usize << bits.div_ceil(2)))
-            .sum();
-        let equality = Buffer::new(&self.device, 4 * equality_entries)?;
-        let state = Buffer::new(&self.device, 16)?;
-        let proof = Buffer::new(&self.device, 8 * (rounds + terms))?;
-        let mut status = Buffer::new(&self.device, 1)?;
-        status.upload(&[0]);
-        unsafe {
-            let command = send!(self.queue.id(), "commandBuffer", Id);
-            if command.is_null() {
-                return Err(error("Metal command buffer"));
-            }
-            let encoder = send!(command, "computeCommandEncoder", Id);
-            if encoder.is_null() {
-                return Err(error("Metal compute encoder"));
-            }
-            for (i, buffer) in [
-                &public, &witness, &scratch, &sums, &state, &proof, &status, &equality,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                send!(encoder, "setBuffer:offset:atIndex:", (), buffer.object.id() => Id, 0usize => usize, if i == 7 { 8 } else { i } => usize);
-            }
-            let dispatch = |kernel: usize, round: usize, groups: usize, lanes: usize| {
-                let shape = [
-                    round as u32,
-                    rounds as u32,
-                    tokens as u32,
-                    terms as u32,
-                    groups as u32,
-                ];
-                send!(encoder, "setComputePipelineState:", (), self.kernels[kernel].id() => Id);
-                send!(encoder, "setBytes:length:atIndex:", (), shape.as_ptr() => *const u32, 20usize => usize, 7usize => usize);
-                send!(encoder, "dispatchThreadgroups:threadsPerThreadgroup:", (), Size::x(groups) => Size, Size::x(lanes) => Size);
-            };
-            dispatch(0, 0, 1, 1);
-            dispatch(4, 0, equality_entries.div_ceil(LANES), LANES);
-            for round in 0..rounds {
-                let groups = (tokens >> (round + 1)).div_ceil(LANES);
-                dispatch(1, round, groups, LANES);
-                // The message kernel needs the number of partial sums, not that many groups.
-                let shape = [
-                    round as u32,
-                    rounds as u32,
-                    tokens as u32,
-                    terms as u32,
-                    groups as u32,
-                ];
-                send!(encoder, "setComputePipelineState:", (), self.kernels[2].id() => Id);
-                send!(encoder, "setBytes:length:atIndex:", (), shape.as_ptr() => *const u32, 20usize => usize, 7usize => usize);
-                send!(encoder, "dispatchThreadgroups:threadsPerThreadgroup:", (), Size::x(1) => Size, Size::x(LANES) => Size);
-            }
-            dispatch(3, rounds, 1, 1);
-            send!(encoder, "endEncoding", ());
-            send!(command, "commit", ());
-            send!(command, "waitUntilCompleted", ());
-            if send!(command, "status", usize) != 4 {
-                return Err(metal_error(
-                    send!(command, "error", Id),
-                    "Metal command failed",
-                ));
-            }
-        }
-        if status.read()[0] != 0 {
-            return Err(error(
-                "segment claim does not match its terminal evaluation",
-            ));
-        }
-        let result: Vec<_> = proof
-            .read()
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|x| [scalar_from_words(&x[..4]), scalar_from_words(&x[4..])])
-            .collect();
-        Ok(SegmentProof {
-            coefficients: result[..rounds].to_vec(),
-            evaluations: result[rounds..].to_vec(),
-            elapsed: start.elapsed(),
-            dispatches: 2 * rounds + 3,
-        })
-    }
-}
-
-impl SegmentProof {
-    /// Fixed-width canonical encoding, with sizes determined by the statement.
-    pub fn write(&self, mut output: impl std::io::Write) -> std::io::Result<()> {
-        for pair in self.coefficients.iter().chain(&self.evaluations) {
-            for value in pair {
-                output.write_all(&value.to_le_bytes())?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -578,11 +388,6 @@ fn keccak(lanes: &mut [u64; 25]) {
     }
 }
 
-// SHAKE256 with a single squeeze block covers both transcript message types.
-fn shake<const N: usize>(message: &[u8]) -> [u8; N] {
-    let lanes = sponge(message, 0x1f);
-    std::array::from_fn(|i| (lanes[i / 8] >> (8 * (i % 8))) as u8)
-}
 fn sponge(message: &[u8], domain: u8) -> [u64; 25] {
     const RATE: usize = 136;
     let (blocks, remainder) = message.as_chunks::<RATE>();
@@ -602,166 +407,6 @@ fn sponge(message: &[u8], domain: u8) -> [u64; 25] {
     last[RATE - 1] |= 0x80;
     absorb(&last);
     lanes
-}
-
-/// Verify the model reduction and require the caller to authenticate every
-/// terminal pair at the derived point. In a whole-model verifier, the caller
-/// obtains these evaluations from public data, producer proofs or Akita.
-pub fn verify_segment(
-    statement: Statement<'_>,
-    proof: &[u8],
-    authenticate: impl FnOnce(&[u128], &[[u128; 2]]) -> bool,
-) -> Result<()> {
-    let (rounds, terms) = statement.shape()?;
-    if proof.len() != 32 * (rounds + terms) {
-        return Err(error("segment proof length"));
-    }
-    let mut pairs = Vec::with_capacity(rounds + terms);
-    for pair in proof.as_chunks::<32>().0 {
-        let lo = u128::from_le_bytes(pair[..16].try_into().unwrap());
-        let hi = u128::from_le_bytes(pair[16..].try_into().unwrap());
-        if lo >= MODULUS || hi >= MODULUS {
-            return Err(error("noncanonical segment proof value"));
-        }
-        pairs.push([lo, hi]);
-    }
-
-    let mut initial = Vec::with_capacity(64 + 16 * (rounds + terms));
-    initial.extend_from_slice(&0x5141544c41535431u64.to_le_bytes());
-    initial.extend_from_slice(&((terms as u64) << 32 | rounds as u64).to_le_bytes());
-    initial.extend_from_slice(&statement.digest);
-    for &value in std::iter::once(&statement.claim)
-        .chain(statement.anchor)
-        .chain(statement.weights)
-    {
-        initial.extend_from_slice(&value.to_le_bytes());
-    }
-
-    let mut digest = shake::<32>(&initial);
-    let mut claim = statement.claim;
-    let mut point = Vec::with_capacity(rounds);
-    let mut message = [0u8; 80];
-    message[..8].copy_from_slice(&0x5141544c41535432u64.to_le_bytes());
-    for (j, &[linear, quadratic]) in pairs[..rounds].iter().enumerate() {
-        message[8..40].copy_from_slice(&digest);
-        message[40..44].copy_from_slice(&(j as u32).to_le_bytes());
-        message[48..64].copy_from_slice(&linear.to_le_bytes());
-        message[64..80].copy_from_slice(&quadratic.to_le_bytes());
-        let challenge = (0..256u32)
-            .find_map(|attempt| {
-                message[44..48].copy_from_slice(&attempt.to_le_bytes());
-                let output = shake::<48>(&message);
-                let r = u128::from_le_bytes(output[..16].try_into().unwrap());
-                if r >= MODULUS {
-                    return None;
-                }
-                digest.copy_from_slice(&output[16..]);
-                Some(r)
-            })
-            .ok_or_else(|| error("segment challenge rejection limit"))?;
-        let constant = sub(claim, mul(statement.anchor[j], add(linear, quadratic)));
-        claim = add(
-            constant,
-            mul(challenge, add(linear, mul(challenge, quadratic))),
-        );
-        point.push(challenge);
-    }
-    let evaluations = &pairs[rounds..];
-    let terminal = evaluations
-        .iter()
-        .zip(statement.weights)
-        .fold(0, |sum, (&[left, right], &weight)| {
-            add(sum, mul(weight, mul(left, right)))
-        });
-    if terminal != claim {
-        return Err(error("segment terminal identity"));
-    }
-    if !authenticate(&point, evaluations) {
-        return Err(error("segment operand authentication"));
-    }
-    Ok(())
-}
-
-/// Bias-free, fixed-point output head. Only the requested hidden rows are
-/// supplied, and output scores tie in favor of the lowest vocabulary index.
-pub struct OutputHead<'a> {
-    pub hidden: &'a [i32],
-    pub weights: &'a [i32],
-    pub width: usize,
-    pub fraction: u32,
-}
-
-impl Metal {
-    pub fn greedy(&self, head: OutputHead<'_>) -> Result<Vec<u32>> {
-        let _pool = Pool::enter();
-        if head.width == 0
-            || head.fraction > 62
-            || head.hidden.is_empty()
-            || head.weights.is_empty()
-            || !head.hidden.len().is_multiple_of(head.width)
-            || !head.weights.len().is_multiple_of(head.width)
-            || head.hidden.len() > 1 << 28
-            || head.weights.len() > 1 << 28
-        {
-            return Err(error("invalid output head dimensions"));
-        }
-        let rows = head.hidden.len() / head.width;
-        let vocabulary = head.weights.len() / head.width;
-        let tiles = vocabulary.div_ceil(32);
-        let count = rows
-            .checked_mul(tiles)
-            .filter(|&n| n <= 1 << 24)
-            .ok_or_else(|| error("output candidate buffer too large"))?;
-        let upload = |values: &[i32]| -> Result<Buffer> {
-            let buffer = Buffer::new(&self.device, values.len())?;
-            unsafe {
-                let destination = send!(buffer.object.id(), "contents", *mut i32);
-                std::ptr::copy_nonoverlapping(values.as_ptr(), destination, values.len());
-            }
-            Ok(buffer)
-        };
-        let hidden = upload(head.hidden)?;
-        let weight = upload(head.weights)?;
-        let candidates = Buffer::new(&self.device, count * 5)?;
-        let tokens = Buffer::new(&self.device, rows)?;
-        let params = [
-            head.width as u32,
-            vocabulary as u32,
-            tiles as u32,
-            head.fraction,
-        ];
-        unsafe {
-            let command = send!(self.queue.id(), "commandBuffer", Id);
-            if command.is_null() {
-                return Err(error("Metal command buffer"));
-            }
-            let encoder = send!(command, "computeCommandEncoder", Id);
-            if encoder.is_null() {
-                return Err(error("Metal compute encoder"));
-            }
-            for (slot, buffer) in [&hidden, &weight, &candidates, &tokens]
-                .into_iter()
-                .enumerate()
-            {
-                send!(encoder, "setBuffer:offset:atIndex:", (), buffer.object.id() => Id, 0usize => usize, slot => usize);
-            }
-            send!(encoder, "setBytes:length:atIndex:", (), params.as_ptr() => *const u32, 16usize => usize, 4usize => usize);
-            for (kernel, groups) in [(5, count), (6, rows)] {
-                send!(encoder, "setComputePipelineState:", (), self.kernels[kernel].id() => Id);
-                send!(encoder, "dispatchThreadgroups:threadsPerThreadgroup:", (), Size::x(groups) => Size, Size::x(LANES) => Size);
-            }
-            send!(encoder, "endEncoding", ());
-            send!(command, "commit", ());
-            send!(command, "waitUntilCompleted", ());
-            if send!(command, "status", usize) != 4 {
-                return Err(metal_error(
-                    send!(command, "error", Id),
-                    "Metal output head failed",
-                ));
-            }
-        }
-        Ok(tokens.read())
-    }
 }
 
 const PRIMES: [(u32, u32); 6] = [
@@ -1374,6 +1019,26 @@ impl<'a> Batch<'a> {
             })
         }
     }
+    fn copy_coordinates(
+        &self,
+        src: &Buffer,
+        word: usize,
+        dest: &Buffer,
+        cursor: &mut usize,
+        count: usize,
+    ) {
+        if count != 0 {
+            self.dispatch(
+                Kernel::copy_witness,
+                &[src, dest],
+                [word as u32, *cursor as u32, 4 * count as u32],
+                (4 * count).div_ceil(LANES),
+                LANES,
+            );
+            *cursor += 4 * count;
+        }
+    }
+
     fn equality(
         &self,
         public: &Buffer,
@@ -1384,7 +1049,7 @@ impl<'a> Batch<'a> {
         bits: u32,
     ) {
         self.dispatch_at(
-            105,
+            Kernel::model_equality,
             &[public, table],
             [count as u32, bits],
             count.div_ceil(LANES),
@@ -1395,7 +1060,7 @@ impl<'a> Batch<'a> {
 
     fn dispatch<const N: usize>(
         &self,
-        k: usize,
+        k: Kernel,
         inputs: &[&Buffer],
         params: [u32; N],
         groups: usize,
@@ -1406,7 +1071,7 @@ impl<'a> Batch<'a> {
 
     fn dispatch_at<const N: usize>(
         &self,
-        k: usize,
+        k: Kernel,
         inputs: &[&Buffer],
         params: [u32; N],
         groups: usize,
@@ -1420,7 +1085,7 @@ impl<'a> Batch<'a> {
                 send!(self.encoder,"setBuffer:offset:atIndex:",(),b.object.id()=>Id,offset=>usize,binding=>usize);
             }
             send!(self.encoder,"setBytes:length:atIndex:",(),params.as_ptr()=>*const u32,4 * N=>usize,4usize=>usize);
-            send!(self.encoder,"setComputePipelineState:",(),self.metal.kernels[k].id()=>Id);
+            send!(self.encoder,"setComputePipelineState:",(),self.metal.kernels[k as usize].id()=>Id);
             send!(self.encoder,"dispatchThreadgroups:threadsPerThreadgroup:",(),Size::x(groups)=>Size,Size::x(lanes)=>Size);
         }
     }
@@ -1539,7 +1204,7 @@ impl Metal {
             let spectrum = Buffer::new(&self.device, 6 * matrix.len())?;
             let rings = matrix.rows * matrix.columns;
             batch.dispatch(
-                7,
+                Kernel::transform_key,
                 &[&setup, &tables, &spectrum],
                 [matrix.degree as u32, rings as u32, 0, 0, 0, 0, 0, 0],
                 6 * rings,
@@ -1548,7 +1213,7 @@ impl Metal {
             let cyclic = if index < 10 {
                 let cyclic = Buffer::new(&self.device, 6 * matrix.len())?;
                 batch.dispatch(
-                    7,
+                    Kernel::transform_key,
                     &[&setup, &tables, &cyclic],
                     [matrix.degree as u32, rings as u32, 0, 0, 0, 0, 1, 0],
                     6 * rings,
@@ -1624,14 +1289,14 @@ impl<'metal> AkitaRoot<'metal> {
             &key.spectrum
         };
         batch.dispatch(
-            8,
+            Kernel::ring_products,
             &[source, &key.tables, spectrum, &products],
             params,
             6 * count * tiles,
             degree / 2,
         );
         batch.dispatch(
-            9,
+            Kernel::ring_image,
             &[&products, &key.tables, &result],
             params,
             count * rows,
@@ -1664,7 +1329,7 @@ impl<'metal> AkitaRoot<'metal> {
         let fields = current.words / 4;
         let digits = Buffer::new(&self.metal.device, fields * 32)?;
         batch.dispatch(
-            11,
+            Kernel::compression_digits,
             &[current, &digits],
             [fields as u32, 0, 0, 0, 0, 0, 0, 0],
             (fields * 32).div_ceil(LANES),
@@ -1690,7 +1355,7 @@ impl<'metal> AkitaRoot<'metal> {
         let count = fields / (key.matrix.rows * key.matrix.degree);
         let cyclic = self.image(batch, &product.source, key, count, 0, true)?;
         batch.dispatch(
-            18,
+            Kernel::relation_quotient,
             &[&cyclic, &product.image],
             [fields as u32, 0, 0, 0, 0, 0, 0, 0],
             fields.div_ceil(LANES),
@@ -1709,7 +1374,7 @@ impl<'metal> AkitaRoot<'metal> {
         let device = &self.metal.device;
         let digits = Buffer::new(device, next.blocks * a.matrix.columns * a.matrix.degree / 4)?;
         batch.dispatch(
-            20,
+            Kernel::clear_witness,
             &[&digits],
             [digits.words as u32, 0, 0, 0, 0, 0, 0, 0],
             digits.words.div_ceil(LANES),
@@ -1718,7 +1383,7 @@ impl<'metal> AkitaRoot<'metal> {
         let mut offset = 0;
         let copy = |input: &Buffer, start: usize, size: usize, offset: &mut usize| {
             batch.dispatch(
-                21,
+                Kernel::copy_witness,
                 &[input, &digits],
                 [start as u32, *offset as u32, size as u32, 0, 0, 0, 0, 0],
                 size.div_ceil(LANES),
@@ -1745,7 +1410,7 @@ impl<'metal> AkitaRoot<'metal> {
                 }
                 if size != 0 {
                     batch.dispatch(
-                        22,
+                        Kernel::gather_root_digits,
                         &[&product.source, &digits],
                         [
                             offset as u32,
@@ -1768,7 +1433,7 @@ impl<'metal> AkitaRoot<'metal> {
         let write = |input: &Buffer, degree: usize, offset: &mut usize| {
             let coefficients = input.words / 4;
             batch.dispatch(
-                23,
+                Kernel::write_quotient_digits,
                 &[input, &digits],
                 [
                     *offset as u32,
@@ -1829,7 +1494,7 @@ impl<'metal> AkitaRoot<'metal> {
         let words = next.slices * b.matrix.columns * b.matrix.degree / 4;
         let outer = Buffer::new(device, words)?;
         batch.dispatch(
-            10,
+            Kernel::outer_digits,
             &[&successor.inner, &outer],
             [
                 a.matrix.degree as u32,
@@ -1861,7 +1526,7 @@ impl<'metal> AkitaRoot<'metal> {
         let prefix = fields.words - last * 4;
         let out = Buffer::new(&self.metal.device, prefix + 8)?;
         batch.dispatch(
-            54,
+            Kernel::terminal_binding,
             &[fields, &out],
             [prefix as u32, fields.words as u32],
             (prefix + 1).div_ceil(LANES),
@@ -1912,7 +1577,7 @@ impl<'metal> AkitaRoot<'metal> {
         let outer_words = p.slices * p.outer.len() / 4;
         let outer = Buffer::new(&self.metal.device, outer_words)?;
         batch.dispatch(
-            10,
+            Kernel::outer_digits,
             &[&inner, &outer],
             [
                 p.inner.degree as u32,
@@ -2020,14 +1685,14 @@ impl<'key, 'metal> CommittedRoot<'key, 'metal> {
             0,
         ];
         batch.dispatch(
-            12,
+            Kernel::opening_partial,
             &[&self.packed, &query, &partial],
             params,
             coefficients.div_ceil(LANES),
             LANES,
         );
         batch.dispatch(
-            13,
+            Kernel::opening_value,
             &[&partial, &query, &values],
             params,
             p.polynomials,
@@ -2035,7 +1700,7 @@ impl<'key, 'metal> CommittedRoot<'key, 'metal> {
         );
         let digits = Buffer::new(device, 43 * coefficients / 4)?;
         batch.dispatch(
-            10,
+            Kernel::outer_digits,
             &[&partial, &digits],
             [
                 p.inner.degree as u32,
@@ -2154,14 +1819,14 @@ impl OpeningPreparation<'_, '_, '_> {
             0,
         ];
         batch.dispatch(
-            14,
+            Kernel::fold_root_source,
             &[&self.source.packed, coins, &response, &overflow],
             knobs,
             (8 * width / 4).div_ceil(LANES),
             LANES,
         );
         batch.dispatch(
-            15,
+            Kernel::packing_quotient,
             &[&self.partial, coins, &quotient],
             knobs,
             degree.div_ceil(LANES),
@@ -2680,7 +2345,7 @@ impl OpeningPreparation<'_, '_, '_> {
                     None => (challenges, challenges),
                 };
                 batch.dispatch(
-                    25,
+                    Kernel::range_equalities,
                     &[point, &equality],
                     [
                         n as u32,
@@ -2711,7 +2376,7 @@ impl OpeningPreparation<'_, '_, '_> {
                         children | ((1 << (basis - 1)) << 8),
                     ];
                     batch.dispatch(
-                        44,
+                        Kernel::range_product,
                         &[
                             &successor.digits,
                             &folded,
@@ -2726,7 +2391,7 @@ impl OpeningPreparation<'_, '_, '_> {
                         LANES,
                     );
                     batch.dispatch(
-                        27,
+                        Kernel::range_advance,
                         &[partials, &rounds, transcript, control],
                         dims,
                         1,
@@ -2734,7 +2399,7 @@ impl OpeningPreparation<'_, '_, '_> {
                     );
                 }
                 batch.dispatch(
-                    45,
+                    Kernel::range_product_finish,
                     &[&folded, &rounds, transcript, control, &terminal],
                     [n as u32, message_words as u32, children, work, 0, 0, 0, 0],
                     1,
@@ -2747,7 +2412,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 });
             }
             batch.dispatch(
-                46,
+                Kernel::batch_range_leaves,
                 &[&tables[2], &products.last().unwrap().terminal, &leaf],
                 [1 << (basis - 3), 0, 0, 0, 0, 0, 0, 0],
                 1,
@@ -2756,7 +2421,7 @@ impl OpeningPreparation<'_, '_, '_> {
         }
         let anchor = products.last().map_or(challenges, |p| &p.rounds);
         batch.dispatch(
-            25,
+            Kernel::range_equalities,
             &[anchor, &equality],
             [
                 n as u32,
@@ -2786,7 +2451,7 @@ impl OpeningPreparation<'_, '_, '_> {
             }
             let z = Buffer::new(device, 2 * norm.coefficients as usize)?;
             batch.dispatch(
-                51,
+                Kernel::norm_start,
                 &[&successor.digits, transcript, control, &header],
                 [
                     norm.coefficients,
@@ -2819,7 +2484,7 @@ impl OpeningPreparation<'_, '_, '_> {
                     u32::from(wide),
                 ];
                 batch.dispatch(
-                    52,
+                    Kernel::norm_coefficients,
                     &[
                         &successor.digits,
                         first,
@@ -2836,7 +2501,7 @@ impl OpeningPreparation<'_, '_, '_> {
                     LANES,
                 );
                 batch.dispatch(
-                    53,
+                    Kernel::norm_advance,
                     &[
                         &partial, &rounds, transcript, control, &records, anchor, &header,
                     ],
@@ -2846,7 +2511,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 );
             }
             batch.dispatch(
-                28,
+                Kernel::range_finish,
                 &[
                     first, &rounds, transcript, control, &terminal, &z, &virtuals,
                 ],
@@ -2878,7 +2543,7 @@ impl OpeningPreparation<'_, '_, '_> {
                     (second, first)
                 };
                 batch.dispatch(
-                    26,
+                    Kernel::range_coefficients,
                     &[
                         &successor.digits,
                         previous,
@@ -2902,7 +2567,7 @@ impl OpeningPreparation<'_, '_, '_> {
                     LANES,
                 );
                 batch.dispatch(
-                    27,
+                    Kernel::range_advance,
                     &[partials, &rounds, transcript, control],
                     [
                         round as u32,
@@ -2924,7 +2589,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 first
             };
             batch.dispatch(
-                28,
+                Kernel::range_finish,
                 &[
                     final_table,
                     &rounds,
@@ -3003,7 +2668,7 @@ impl OpeningPreparation<'_, '_, '_> {
         let key_count = matrices.iter().map(|m| m.rows * m.columns).sum::<usize>();
         let key_values = Buffer::new(device, 4 * key_count)?;
         batch.dispatch(
-            29,
+            Kernel::evaluate_keys,
             &[&root.setup, challenges, &key_values],
             geometry,
             key_count.div_ceil(LANES),
@@ -3011,7 +2676,7 @@ impl OpeningPreparation<'_, '_, '_> {
         );
         let basis = Buffer::new(device, 4 * STAGE2_BASIS_FIELDS)?;
         batch.dispatch(
-            30,
+            Kernel::stage2_basis,
             &[challenges, query, &range.rounds, &basis],
             geometry,
             513usize.div_ceil(LANES),
@@ -3019,7 +2684,7 @@ impl OpeningPreparation<'_, '_, '_> {
         );
         let high = Buffer::new(device, 16 * lanes)?;
         batch.dispatch(
-            31,
+            Kernel::stage2_lanes,
             &[
                 &key_values,
                 &basis,
@@ -3035,7 +2700,7 @@ impl OpeningPreparation<'_, '_, '_> {
         );
         let low = Buffer::new(device, 16 * 16)?;
         batch.dispatch(
-            21,
+            Kernel::copy_witness,
             &[&basis, &low],
             [4 * STAGE2_BASIS_LOW as u32, 0, 16 * 16, 0, 0, 0, 0, 0],
             (16usize * 16).div_ceil(LANES),
@@ -3107,7 +2772,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 (first, second)
             };
             batch.dispatch(
-                32,
+                Kernel::stage2_coefficients,
                 &[
                     &successor.digits,
                     current,
@@ -3121,7 +2786,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 LANES,
             );
             batch.dispatch(
-                33,
+                Kernel::stage2_advance,
                 &[partials, &rounds, transcript, control],
                 knobs,
                 1,
@@ -3139,7 +2804,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 (previous, next)
             };
             batch.dispatch(
-                34,
+                Kernel::stage2_bind,
                 &[
                     &successor.digits,
                     current,
@@ -3156,7 +2821,7 @@ impl OpeningPreparation<'_, '_, '_> {
         }
         let last = if n.is_multiple_of(2) { second } else { first };
         batch.dispatch(
-            35,
+            Kernel::stage2_finish,
             &[last, transcript, &value],
             [message_words as u32, 0, 0, 0, 0, 0, 0, 0],
             1,
@@ -3222,21 +2887,21 @@ impl OpeningPreparation<'_, '_, '_> {
             let batch = Batch::new(root.metal)?;
             if nonce == 0 {
                 batch.dispatch(
-                    36,
+                    Kernel::recursive_equalities,
                     &[&claim.rounds, &point, &eq],
                     geometry,
                     weight_count.div_ceil(LANES),
                     LANES,
                 );
                 batch.dispatch(
-                    37,
+                    Kernel::recursive_partials,
                     &[&successor.digits, &eq, &partials],
                     geometry,
                     (64 * p.blocks).div_ceil(LANES),
                     LANES,
                 );
                 batch.dispatch(
-                    38,
+                    Kernel::recursive_value,
                     &[&partials, &eq, &values, &claim.value],
                     geometry,
                     1,
@@ -3246,7 +2911,7 @@ impl OpeningPreparation<'_, '_, '_> {
                     .take()
                     .ok_or_else(|| error("missing opening digits"))?;
                 batch.dispatch(
-                    10,
+                    Kernel::outer_digits,
                     &[&partials, &digits],
                     [64, 64, 1, block_count, 1, 1, p.depth, p.log_basis],
                     (16 * p.blocks).div_ceil(LANES),
@@ -3264,7 +2929,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 }
             }
             batch.dispatch(
-                39,
+                Kernel::recursive_draw,
                 &[
                     previous,
                     &point,
@@ -3288,7 +2953,7 @@ impl OpeningPreparation<'_, '_, '_> {
             );
             let count = [block_count, 0, 0, 0, 0, 0, 0, 0];
             batch.dispatch(
-                40,
+                Kernel::recursive_coins,
                 &[&duplex, &root.recursive_combinations, &coins, &control],
                 count,
                 p.blocks.div_ceil(LANES),
@@ -3296,14 +2961,14 @@ impl OpeningPreparation<'_, '_, '_> {
             );
             let tables = &root.keys[6].tables;
             batch.dispatch(
-                41,
+                Kernel::recursive_spectra,
                 &[&coins, tables, &spectra],
                 [degree as u32, 0, 0, 0, 0, 0, 0, 0],
                 p.blocks,
                 degree / 2,
             );
             batch.dispatch(
-                42,
+                Kernel::recursive_response,
                 &[
                     &successor.digits,
                     &spectra,
@@ -3316,13 +2981,19 @@ impl OpeningPreparation<'_, '_, '_> {
                 8 * side,
                 degree / 2,
             );
-            batch.dispatch(43, &[&partials, &coins, &quotient], count, 1, LANES);
+            batch.dispatch(
+                Kernel::recursive_packing_quotient,
+                &[&partials, &coins, &quotient],
+                count,
+                1,
+                LANES,
+            );
             let mode = (p.log_basis << 4) | p.response_depth;
             let a = &root.keys[6];
             let inner_quotient = root.image(&batch, &response, a, 1, mode, true)?;
             let negative = root.image(&batch, &response, a, 1, mode, false)?;
             batch.dispatch(
-                19,
+                Kernel::inner_quotient,
                 &[&inner_quotient, &negative, &successor.inner, &coins],
                 [
                     degree as u32,
@@ -3361,7 +3032,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 root.profile.second_commitment().0,
             )?;
             batch.dispatch(
-                24,
+                Kernel::ring_switch_draw,
                 &[&next.products[2].image, &duplex, &ring_challenges, &control],
                 [
                     message_words as u32,
@@ -3532,21 +3203,21 @@ impl OpeningPreparation<'_, '_, '_> {
             let batch = Batch::new(root.metal)?;
             if nonce == 0 {
                 batch.dispatch(
-                    36,
+                    Kernel::recursive_equalities,
                     &[&claim.rounds, &point, &eq],
                     geometry,
                     weight_count.div_ceil(LANES),
                     LANES,
                 );
                 batch.dispatch(
-                    37,
+                    Kernel::recursive_partials,
                     &[&incoming.digits, &eq, &partials],
                     geometry,
                     (64 * p.blocks).div_ceil(LANES),
                     LANES,
                 );
                 batch.dispatch(
-                    38,
+                    Kernel::recursive_value,
                     &[&partials, &eq, &values, &claim.value],
                     geometry,
                     1,
@@ -3556,7 +3227,7 @@ impl OpeningPreparation<'_, '_, '_> {
                     .take()
                     .ok_or_else(|| error("missing reduced opening digits"))?;
                 batch.dispatch(
-                    10,
+                    Kernel::outer_digits,
                     &[&partials, &digits],
                     [64, 64, 1, p.blocks as u32, 1, 1, p.depth, p.basis],
                     (16 * p.blocks).div_ceil(LANES),
@@ -3573,7 +3244,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 .ok_or_else(|| error("missing reduced opening material"))?;
             let h = &open.last().expect("recursive opening image").image;
             batch.dispatch(
-                39,
+                Kernel::recursive_draw,
                 &[previous_duplex, &point, &values, h, &duplex, &control],
                 [
                     previous_words as u32,
@@ -3591,14 +3262,14 @@ impl OpeningPreparation<'_, '_, '_> {
             let count = [p.blocks as u32, 0, 0, 0, 0, 0, 0, 0];
             if let Some((decoded, admitted)) = &pool {
                 batch.dispatch(
-                    49,
+                    Kernel::selective_candidates,
                     &[&duplex, &root.recursive_combinations, decoded, admitted],
                     [0; 8],
                     candidates,
                     32,
                 );
                 batch.dispatch(
-                    50,
+                    Kernel::selective_coins,
                     &[decoded, admitted, &coins, &control],
                     [candidates as u32, p.blocks as u32],
                     1,
@@ -3606,7 +3277,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 );
             } else {
                 batch.dispatch(
-                    40,
+                    Kernel::recursive_coins,
                     &[&duplex, &root.recursive_combinations, &coins, &control],
                     count,
                     p.blocks.div_ceil(LANES),
@@ -3615,14 +3286,14 @@ impl OpeningPreparation<'_, '_, '_> {
             }
             let tables = &root.keys[10].tables;
             batch.dispatch(
-                41,
+                Kernel::recursive_spectra,
                 &[&coins, tables, &spectra],
                 [64, terms as u32, 0, 0, 0, 0, 0, 0],
                 p.blocks,
                 32,
             );
             batch.dispatch(
-                42,
+                Kernel::recursive_response,
                 &[
                     &incoming.digits,
                     &spectra,
@@ -3661,7 +3332,7 @@ impl OpeningPreparation<'_, '_, '_> {
             // The native ring-switch work price is based on the A ring's degree,
             // even though this level checks reduced rather than lifted products.
             batch.dispatch(
-                24,
+                Kernel::ring_switch_draw,
                 &[next.image(), &duplex, &challenges, &control],
                 [
                     message_words as u32,
@@ -3719,7 +3390,7 @@ impl OpeningPreparation<'_, '_, '_> {
             dims[16] = p.compression.is_none() as u32;
             let basis = Buffer::new(device, 4 * STAGE2_BASIS_FIELDS)?;
             batch.dispatch(
-                30,
+                Kernel::stage2_basis,
                 &[&challenges, &point, &range.rounds, &basis],
                 dims,
                 8,
@@ -3742,7 +3413,7 @@ impl OpeningPreparation<'_, '_, '_> {
             ];
             let linear = Buffer::new(device, 4 * size)?;
             batch.dispatch(
-                47,
+                Kernel::reduced_relation,
                 &[
                     &root.setup,
                     &point,
@@ -3758,7 +3429,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 LANES,
             );
             batch.dispatch(
-                48,
+                Kernel::reduced_quadratic,
                 &[&range.rounds, &range.terminal, &high],
                 residues,
                 lanes.div_ceil(LANES),
@@ -3766,7 +3437,7 @@ impl OpeningPreparation<'_, '_, '_> {
             );
             let low = Buffer::new(device, 16 * 16)?;
             batch.dispatch(
-                21,
+                Kernel::copy_witness,
                 &[&basis, &low],
                 [4 * STAGE2_BASIS_LOW as u32, 0, 16 * 16, 0, 0, 0, 0, 0],
                 2,
@@ -3846,21 +3517,21 @@ impl OpeningPreparation<'_, '_, '_> {
         ];
         let batch = Batch::new(root.metal)?;
         batch.dispatch(
-            36,
+            Kernel::recursive_equalities,
             &[&incoming.sumcheck.rounds, &point, &eq],
             geometry,
             count.div_ceil(LANES),
             LANES,
         );
         batch.dispatch(
-            37,
+            Kernel::recursive_partials,
             &[&incoming.successor.digits, &eq, &partials],
             geometry,
             (64 * BLOCKS).div_ceil(LANES),
             LANES,
         );
         batch.dispatch(
-            38,
+            Kernel::recursive_value,
             &[&partials, &eq, &values, &incoming.sumcheck.value],
             geometry,
             1,
@@ -3880,7 +3551,7 @@ impl OpeningPreparation<'_, '_, '_> {
         for nonce in 0..4096 {
             let batch = Batch::new(root.metal)?;
             batch.dispatch(
-                39,
+                Kernel::recursive_draw,
                 &[&incoming.duplex, &point, &values, &bound, &duplex, &control],
                 [
                     incoming.message_words as u32,
@@ -3894,22 +3565,28 @@ impl OpeningPreparation<'_, '_, '_> {
                 LANES,
             );
             batch.dispatch(
-                49,
+                Kernel::selective_candidates,
                 &[&duplex, &root.recursive_combinations, &decoded, &admitted],
                 [0; 8],
                 CANDIDATES,
                 32,
             );
             batch.dispatch(
-                50,
+                Kernel::selective_coins,
                 &[&decoded, &admitted, &coins, &control],
                 [CANDIDATES as u32, BLOCKS as u32],
                 1,
                 32,
             );
-            batch.dispatch(41, &[&coins, tables, &spectra], [64, 42], BLOCKS, 32);
             batch.dispatch(
-                42,
+                Kernel::recursive_spectra,
+                &[&coins, tables, &spectra],
+                [64, 42],
+                BLOCKS,
+                32,
+            );
+            batch.dispatch(
+                Kernel::recursive_response,
                 &[
                     &incoming.successor.digits,
                     &spectra,
@@ -3995,7 +3672,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 }
             }
             batch.dispatch(
-                16,
+                Kernel::native_fold_draw,
                 &[&input, &message, &weights, &control],
                 [
                     (public.len() / 8) as u32,
@@ -4011,7 +3688,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 LANES,
             );
             batch.dispatch(
-                17,
+                Kernel::unrank_sparse,
                 &[&message, &root.combinations, &coins, &control],
                 [
                     degree as u32,
@@ -4032,7 +3709,7 @@ impl OpeningPreparation<'_, '_, '_> {
             let negacyclic = root.image(&batch, &witness.response, a, 1, depth as u32, false)?;
             let fields = p.inner.rows * degree;
             batch.dispatch(
-                19,
+                Kernel::inner_quotient,
                 &[&cyclic, &negacyclic, &self.source.inner, &coins],
                 [
                     degree as u32,
@@ -4050,7 +3727,7 @@ impl OpeningPreparation<'_, '_, '_> {
             let mut successor =
                 self.record_successor(&batch, &witness, &cyclic, &relation_quotients)?;
             batch.dispatch(
-                24,
+                Kernel::ring_switch_draw,
                 &[
                     &successor.products[2].image,
                     &message,
@@ -6033,7 +5710,7 @@ impl<'a> Qwen3<'a> {
         let work = LayerBuffers::new(self.metal, n, false)?;
         let batch = Batch::new(self.metal)?;
         batch.dispatch(
-            55,
+            Kernel::qwen_embedding,
             &[&self.embed, &ids, &residuals[0]],
             [n as u32],
             (n * QWEN_WIDTH).div_ceil(LANES),
@@ -6049,7 +5726,7 @@ impl<'a> Qwen3<'a> {
             );
         }
         batch.dispatch(
-            57,
+            Kernel::qwen_rms,
             &[
                 &residuals[QWEN_LAYERS],
                 &self.norm,
@@ -6061,10 +5738,10 @@ impl<'a> Qwen3<'a> {
             LANES,
         );
         let tiles = QWEN_VOCAB.div_ceil(32);
-        let candidates = alloc(positions.len() * tiles * 5)?;
+        let candidates = alloc(positions.len() * tiles * 3)?;
         let selected = alloc(positions.len())?;
         batch.dispatch(
-            63,
+            Kernel::qwen_head,
             &[
                 &work.projection.hidden,
                 &self.embed,
@@ -6075,9 +5752,8 @@ impl<'a> Qwen3<'a> {
             positions.len() * tiles,
             LANES,
         );
-        // The greedy reduction shares the candidate format with the existing head.
         batch.dispatch(
-            6,
+            Kernel::greedy_tokens,
             &[&work.projection.hidden, &self.embed, &candidates, &selected],
             [1024, QWEN_VOCAB as u32, tiles as u32, 14],
             positions.len(),
@@ -6134,7 +5810,7 @@ impl ProjectionBuffers {
         rows: usize,
     ) {
         batch.dispatch(
-            57,
+            Kernel::qwen_rms,
             &[input, weight, out, &self.status],
             [width as u32],
             rows,
@@ -6151,7 +5827,7 @@ fn record_projection(
 ) {
     let [input, weight, output, status] = buffers;
     batch.dispatch_at(
-        56,
+        Kernel::qwen_project,
         &[input, weight, output, status, output],
         [shape[0] as u32, shape[1] as u32, shape[2] as u32, 0],
         shape[0].div_ceil(8) * shape[2].div_ceil(16),
@@ -6222,7 +5898,7 @@ impl LayerBuffers {
             if let Some(columns) = keep {
                 let words = n * heads * 128;
                 batch.dispatch(
-                    92,
+                    Kernel::boolean_copy,
                     &[dst, &columns.raw_qk[i]],
                     [words as u32, 0],
                     words.div_ceil(LANES),
@@ -6232,7 +5908,7 @@ impl LayerBuffers {
             p.normalize(batch, dst, norm, dst, 128, n * heads);
             let snapshot = keep.map_or(dst, |columns| &columns.rotary[i]);
             batch.dispatch(
-                58,
+                Kernel::qwen_rope,
                 &[dst, &p.rope, &p.status, snapshot],
                 [n as u32, heads as u32, selected, start as u32],
                 (n * heads * 64).div_ceil(LANES),
@@ -6240,14 +5916,14 @@ impl LayerBuffers {
             );
         }
         batch.dispatch(
-            59,
+            Kernel::qwen_scores,
             &[&p.q, &p.k, &self.scores, &p.status],
             [rows as u32, selected],
             (16 * queries * rows).div_ceil(4),
             LANES,
         );
         batch.dispatch(
-            60,
+            Kernel::qwen_attention,
             &[
                 &self.scores,
                 &self.v,
@@ -6268,7 +5944,7 @@ impl LayerBuffers {
         );
         let hidden_words = queries * 1024;
         batch.dispatch_at(
-            61,
+            Kernel::qwen_residual,
             &[before, &self.product, mid, &p.status],
             [hidden_words as u32],
             hidden_words.div_ceil(LANES),
@@ -6289,7 +5965,7 @@ impl LayerBuffers {
             [&cells.mlp[0], &cells.mlp[1]]
         });
         batch.dispatch(
-            62,
+            Kernel::qwen_mlp,
             &[&self.gate, &self.up, &model.silu, &p.status, raw, mapped],
             [(queries * QWEN_MLP) as u32, 0, selected],
             (queries * QWEN_MLP).div_ceil(LANES),
@@ -6304,7 +5980,7 @@ impl LayerBuffers {
                 0,
             );
             batch.dispatch(
-                61,
+                Kernel::qwen_residual,
                 &[mid, &self.product, after, &p.status],
                 [hidden_words as u32],
                 hidden_words.div_ceil(LANES),
@@ -6455,11 +6131,7 @@ fn projection_preamble(statement: &QkvStatement<'_>) -> Result<Vec<u8>> {
     {
         return Err(error("invalid Qwen3 projection statement"));
     }
-    let mut preamble = b"qwen3/qkv/projection/v2".to_vec();
-    preamble.resize(32, 0);
-    framed(statement.session, &mut preamble);
-    preamble.extend((statement.layer as u64).to_le_bytes());
-    preamble.extend(u64::from(statement.position).to_le_bytes());
+    let mut preamble = projection_header(statement.session, statement.layer, statement.position);
     for &value in statement
         .tokens
         .into_iter()
@@ -6471,6 +6143,15 @@ fn projection_preamble(statement: &QkvStatement<'_>) -> Result<Vec<u8>> {
         preamble.extend(value.to_le_bytes());
     }
     Ok(preamble)
+}
+
+fn projection_header(session: &[u8], layer: usize, position: u32) -> Vec<u8> {
+    let mut preamble = b"qwen3/qkv/projection/v2".to_vec();
+    preamble.resize(32, 0);
+    framed(session, &mut preamble);
+    preamble.extend((layer as u64).to_le_bytes());
+    preamble.extend(u64::from(position).to_le_bytes());
+    preamble
 }
 
 fn qkv_token_bits(position: u32) -> usize {
@@ -6518,7 +6199,7 @@ impl QkvRemainders<'_> {
         let packed = Buffer::new(&self.metal.device, words)?;
         let batch = Batch::new(self.metal)?;
         batch.dispatch(
-            71,
+            Kernel::pack_qkv_remainders,
             &[
                 &self.columns[0],
                 &self.columns[1],
@@ -6810,14 +6491,14 @@ impl QkvRemainders<'_> {
         )?;
         let batch = Batch::new(self.metal)?;
         batch.dispatch(
-            70,
+            Kernel::projection_begin,
             &[&public, &public, &mixing, &duplex, &status],
             [(query.preamble.len() / 8) as u32, 0],
             1,
             1,
         );
         batch.dispatch(
-            72,
+            Kernel::remainder_operands,
             &[
                 &self.columns[0],
                 &self.columns[1],
@@ -6834,7 +6515,7 @@ impl QkvRemainders<'_> {
         let group_words = 47 * REMAINDER_ROWS / 4;
         for (index, group) in groups.iter().enumerate() {
             batch.dispatch(
-                92,
+                Kernel::boolean_copy,
                 &[&group.packed, &packed],
                 [group_words as u32, index as u32],
                 group_words.div_ceil(LANES),
@@ -6847,9 +6528,15 @@ impl QkvRemainders<'_> {
             let items = columns * if round < 4 { REMAINDER_ROWS } else { pairs };
             let binary_groups = items.div_ceil(LANES);
             let inputs = [round, pairs as u32, spatial as u32, 7];
-            batch.dispatch(67, &[&digits, &weights, &partials], inputs, spatial, LANES);
             batch.dispatch(
-                93,
+                Kernel::projection_round,
+                &[&digits, &weights, &partials],
+                inputs,
+                spatial,
+                LANES,
+            );
+            batch.dispatch(
+                Kernel::boolean_weights,
                 &[&binary, &points, &equality],
                 [round, pairs as u32],
                 pairs.max(16).div_ceil(LANES),
@@ -6858,14 +6545,14 @@ impl QkvRemainders<'_> {
             let previous = &dense[((round + 1) % 2) as usize];
             let next = &dense[(round % 2) as usize];
             batch.dispatch(
-                94,
+                Kernel::boolean_round,
                 &[&packed, previous, &binary, &equality, &binary_partials],
                 [round, pairs as u32, items as u32],
                 binary_groups,
                 LANES,
             );
             batch.dispatch(
-                95,
+                Kernel::boolean_challenge,
                 &[
                     &partials,
                     &binary_partials,
@@ -6878,10 +6565,16 @@ impl QkvRemainders<'_> {
                 1,
                 LANES,
             );
-            batch.dispatch(69, &[&digits, &weights, &duplex], inputs, spatial, LANES);
+            batch.dispatch(
+                Kernel::projection_bind,
+                &[&digits, &weights, &duplex],
+                inputs,
+                spatial,
+                LANES,
+            );
             if (4..15).contains(&round) {
                 batch.dispatch(
-                    96,
+                    Kernel::boolean_fold,
                     &[&packed, previous, &equality, &points, next],
                     [round, pairs as u32, items as u32],
                     binary_groups,
@@ -7042,7 +6735,7 @@ impl<'metal> Qwen3<'metal> {
         ];
         let batch = Batch::new(self.metal)?;
         batch.dispatch(
-            57,
+            Kernel::qwen_rms,
             &[residual, &weights.attention_norm, &hidden, &status],
             [1024],
             rows,
@@ -7054,7 +6747,7 @@ impl<'metal> Qwen3<'metal> {
             .zip(&columns)
         {
             batch.dispatch(
-                56,
+                Kernel::qwen_project,
                 &[&hidden, weights, column, &status, column],
                 [rows as u32, 1024, width as u32, 2],
                 rows.div_ceil(8) * width / 16,
@@ -7082,19 +6775,33 @@ impl Qwen3<'_> {
         tokens: [&[u128]; 3],
         channels: [&[u128]; 3],
     ) -> Result<QkvReduction> {
-        Ok(self
-            .reduce_projections(replay, session, tokens, channels, None)?
-            .0)
+        let _pool = Pool::enter();
+        let mut preamble = projection_preamble(&QkvStatement {
+            layer: replay.layer,
+            position: replay.position,
+            session,
+            tokens,
+            channels,
+            rounded: [0; 3],
+            remainder: [0; 3],
+        })?;
+        preamble.truncate(preamble.len() - 96);
+        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
+        let batch = Batch::new(self.metal)?;
+        let outputs = self.record_projections(&batch, replay, &public, None)?;
+        batch.finish()?;
+        if replay.work.projection.status.read()[0] != 0 {
+            return Err(error("QKV challenge rejection"));
+        }
+        Ok(finish_projections(outputs).0)
     }
 
-    pub fn reduce_qkv_and_norm(
+    fn attention_input_norm(
         &self,
         replay: &LayerReplay<'_>,
         session: &[u8],
-        tokens: [&[u128]; 3],
-        channels: [&[u128]; 3],
         residual: &ActivationClaim,
-    ) -> Result<(QkvReduction, PrefixNormReduction)> {
+    ) -> Result<GroupedNormWork> {
         let rounds = 10 + qkv_token_bits(replay.position);
         let placeholder = ActivationClaim {
             channels: vec![0; rounds],
@@ -7107,40 +6814,25 @@ impl Qwen3<'_> {
             normalized: &placeholder,
             residual,
         };
-        let work = GroupedNormWork::new(
+        GroupedNormWork::new(
             self.metal,
             &s.preamble()?,
             [replay.position as usize + 1, 1, QWEN_WIDTH],
             Some(residual),
-        )?;
-        let (qkv, norm) = self.reduce_projections(replay, session, tokens, channels, Some(work))?;
-        Ok((qkv, norm.expect("normalization requested")))
+        )
     }
 
-    fn reduce_projections(
+    fn record_projections(
         &self,
+        batch: &Batch<'_>,
         replay: &LayerReplay<'_>,
-        session: &[u8],
-        tokens: [&[u128]; 3],
-        channels: [&[u128]; 3],
-        norm: Option<GroupedNormWork>,
-    ) -> Result<(QkvReduction, Option<PrefixNormReduction>)> {
-        let _pool = Pool::enter();
+        public: &Buffer,
+        norm: Option<&GroupedNormWork>,
+    ) -> Result<[Buffer; 3]> {
         let layer = replay.layer;
         let position = replay.position;
         replay.ensure(&self.embed.object, layer, position)?;
         let row_count = position as usize + 1;
-        let mut statement = QkvStatement {
-            layer,
-            position,
-            session,
-            tokens,
-            channels,
-            rounded: [0; 3],
-            remainder: [0; 3],
-        };
-        let mut preamble = projection_preamble(&statement)?;
-        preamble.truncate(preamble.len() - 6 * 16);
         let weights = &self.layers[layer];
         let work = &replay.work;
         let hidden = &work.projection.hidden;
@@ -7154,7 +6846,6 @@ impl Qwen3<'_> {
         let claims = alloc(24)?;
         let input = alloc(4 * domain)?;
         let matrices = alloc(12 * QWEN_WIDTH)?;
-        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
         let duplex = alloc(58)?;
         let mixing = alloc(12)?;
         let scratch = alloc(4 * domain)?;
@@ -7162,14 +6853,13 @@ impl Qwen3<'_> {
         let initial = alloc(3 * 8 * groups)?;
         let partials = alloc(8 * (domain / 2).div_ceil(LANES))?;
         let records = alloc(8 * rounds)?;
-        let batch = Batch::new(self.metal)?;
         let bits = qkv_token_bits(position);
         let start = public.words - 4 * (3 * bits + 31);
         let mut feature = start + 12 * bits;
         for (i, buf) in channel_eq.iter().enumerate() {
             // A one-row prefix has no token coordinate.
             batch.equality(
-                &public,
+                public,
                 start + 4 * i * bits,
                 &token_eq,
                 i * padded,
@@ -7177,7 +6867,7 @@ impl Qwen3<'_> {
                 bits as u32,
             );
             let width = QKV_WIDTHS[i];
-            batch.equality(&public, feature, buf, 0, width, width.ilog2());
+            batch.equality(public, feature, buf, 0, width, width.ilog2());
             feature += 4 * width.ilog2() as usize;
         }
         let rounded = [
@@ -7188,14 +6878,14 @@ impl Qwen3<'_> {
         for (i, weight) in [&weights.q, &weights.k, &weights.v].into_iter().enumerate() {
             let width = QKV_WIDTHS[i] as u32;
             batch.dispatch(
-                64,
+                Kernel::projection_axis,
                 &[weight, &channel_eq[i], &matrices],
                 [1024, width, i as u32, 1],
                 8,
                 LANES,
             );
             batch.dispatch(
-                65,
+                Kernel::projection_claims,
                 &[
                     rounded[i],
                     hidden,
@@ -7209,23 +6899,29 @@ impl Qwen3<'_> {
                 LANES,
             );
         }
-        batch.dispatch(103, &[&initial, &claims], [groups as u32], 3, LANES);
         batch.dispatch(
-            70,
-            &[&public, &claims, &mixing, &duplex, status],
-            [(preamble.len() / 8) as u32, 1],
+            Kernel::qkv_claims,
+            &[&initial, &claims],
+            [groups as u32],
+            3,
+            LANES,
+        );
+        batch.dispatch(
+            Kernel::projection_begin,
+            &[public, &claims, &mixing, &duplex, status],
+            [(public.words / 2) as u32, 1],
             1,
             1,
         );
         batch.dispatch(
-            104,
+            Kernel::qkv_operands,
             &[hidden, &token_eq, &matrices, &mixing, &input, &scratch],
             [row_count as u32, row_count.next_power_of_two() as u32],
             domain.div_ceil(LANES),
             LANES,
         );
         record_projection_rounds(
-            &batch,
+            batch,
             [&input, &scratch],
             [&partials, &duplex, &records, status],
             domain,
@@ -7234,41 +6930,36 @@ impl Qwen3<'_> {
         );
         if let Some(n) = &norm {
             n.record(
-                &batch,
+                batch,
                 status,
                 replay.before,
                 hidden,
                 &weights.attention_norm,
             );
         }
-        batch.finish()?;
-        if status.read()[0] != 0 {
-            return Err(error("QKV sumcheck challenge rejection"));
-        }
-        let claims = claims.read();
-        for i in 0..3 {
-            statement.rounded[i] = scalar_from_words(&claims[i * 8..i * 8 + 4]);
-            statement.remainder[i] = scalar_from_words(&claims[i * 8 + 4..i * 8 + 8]);
-        }
-        let mut proof: Vec<_> = records
-            .read()
-            .into_iter()
-            .flat_map(u32::to_le_bytes)
-            .collect();
-        let endpoint = input.read_prefix(4);
-        proof.extend(endpoint.iter().flat_map(|x| x.to_le_bytes()));
-        let norm = norm
-            .map(|n| n.finish(scalar_from_words(&endpoint)))
-            .transpose()?;
-        Ok((
-            QkvReduction {
-                proof,
-                rounded: statement.rounded,
-                remainder: statement.remainder,
-            },
-            norm,
-        ))
+        Ok([claims, records, input])
     }
+}
+
+fn finish_projections([claims, records, input]: [Buffer; 3]) -> (QkvReduction, u128) {
+    let claims = claims.read();
+    let rounded = std::array::from_fn(|i| scalar_from_words(&claims[i * 8..i * 8 + 4]));
+    let remainder = std::array::from_fn(|i| scalar_from_words(&claims[i * 8 + 4..i * 8 + 8]));
+    let end = input.read_prefix(4);
+    let proof = records
+        .read()
+        .into_iter()
+        .chain(end.iter().copied())
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    (
+        QkvReduction {
+            rounded,
+            remainder,
+            proof,
+        },
+        scalar_from_words(&end),
+    )
 }
 
 /// One requested output row. The vocabulary point must be bound by the
@@ -7403,14 +7094,14 @@ impl Qwen3<'_> {
             LOG_VOCAB as u32,
         );
         batch.dispatch(
-            73,
+            Kernel::head_contract,
             &[&self.embed, &vocab_eq, &contractions],
             [QWEN_VOCAB as u32],
             8 * tiles,
             LANES,
         );
         batch.dispatch(
-            74,
+            Kernel::head_claims,
             &[
                 &trace.head,
                 &self.embed,
@@ -7424,13 +7115,19 @@ impl Qwen3<'_> {
             LANES,
         );
         batch.dispatch(
-            70,
+            Kernel::projection_begin,
             &[&public, &claims, &mixing, &duplex, &status],
             [(preamble.len() / 8) as u32, 2],
             1,
             1,
         );
-        batch.dispatch(66, &[&matrices, &mixing, &scratch], [1024, 2], 8, LANES);
+        batch.dispatch(
+            Kernel::projection_mix,
+            &[&matrices, &mixing, &scratch],
+            [1024, 2],
+            8,
+            LANES,
+        );
         record_model_sumcheck(
             &batch,
             [&inputs, &scratch],
@@ -7532,19 +7229,25 @@ fn record_cubic_sumcheck(
         let count = domain >> (round + 1);
         let groups = count.div_ceil(LANES);
         let dims = [round, count as u32, groups as u32, terms];
-        batch.dispatch(78, &[product, partials], dims, groups, LANES);
+        batch.dispatch(Kernel::mlp_round, &[product, partials], dims, groups, LANES);
         if count > 2048 {
             batch.dispatch(
-                100,
+                Kernel::cubic_challenge_parallel,
                 &[partials, duplex, proof, points, status],
                 dims,
                 1,
                 LANES,
             );
-            batch.dispatch(101, &[product, points], dims, groups, LANES);
+            batch.dispatch(
+                Kernel::cubic_fold_parallel,
+                &[product, points],
+                dims,
+                groups,
+                LANES,
+            );
         } else {
             batch.dispatch(
-                79,
+                Kernel::mlp_bind,
                 &[product, partials, duplex, proof, points, status],
                 dims,
                 1,
@@ -7578,19 +7281,31 @@ fn record_projection_rounds(
         let count = domain >> (round + 1);
         let groups = count.div_ceil(LANES);
         let dims = [round, count as u32, groups as u32, terms];
-        batch.dispatch(67, &[x, y, partials], dims, groups, LANES);
+        batch.dispatch(
+            Kernel::projection_round,
+            &[x, y, partials],
+            dims,
+            groups,
+            LANES,
+        );
         let (next, offset) = destination.map_or((duplex, 54), |(buf, start)| {
             (buf, start + 4 * round as usize)
         });
         batch.dispatch_at(
-            68,
+            Kernel::projection_challenge,
             &[partials, duplex, proof, status, next],
             dims,
             1,
             LANES,
             &[0, 0, 0, 0, offset],
         );
-        batch.dispatch(69, &[x, y, duplex], dims, groups, LANES);
+        batch.dispatch(
+            Kernel::projection_bind,
+            &[x, y, duplex],
+            dims,
+            groups,
+            LANES,
+        );
     }
 }
 
@@ -7712,7 +7427,7 @@ impl Qwen3<'_> {
         batch.equality(&public, word, &anchor, QWEN_WIDTH, QWEN_WIDTH, bits);
         let status = &status;
         batch.dispatch(
-            75,
+            Kernel::norm_claims,
             &[
                 residual, normalized, weights, &anchor, &inputs, &matrices, &claims,
             ],
@@ -7721,13 +7436,19 @@ impl Qwen3<'_> {
             LANES,
         );
         batch.dispatch(
-            70,
+            Kernel::projection_begin,
             &[&public, &claims, &mixing, &duplex, status],
             [(preamble.len() / 8) as u32, 4],
             1,
             1,
         );
-        batch.dispatch(66, &[&matrices, &mixing, &scratch], [1024, 3], 8, LANES);
+        batch.dispatch(
+            Kernel::projection_mix,
+            &[&matrices, &mixing, &scratch],
+            [1024, 3],
+            8,
+            LANES,
+        );
         record_model_sumcheck(
             &batch,
             [&inputs, &scratch],
@@ -7889,14 +7610,14 @@ impl Qwen3<'_> {
         };
         let [parent, output, projection, weights] = operands;
         batch.dispatch(
-            64,
+            Kernel::projection_axis,
             &[weights, &anchor, &matrix],
             [width as u32, 1024, 0, 1],
             width.div_ceil(LANES),
             LANES,
         );
         batch.dispatch_at(
-            76,
+            Kernel::residual_claims,
             &[
                 parent, output, projection, &anchor, &inputs, &matrix, &claims,
             ],
@@ -7906,7 +7627,7 @@ impl Qwen3<'_> {
             &offsets,
         );
         batch.dispatch(
-            70,
+            Kernel::projection_begin,
             &[&public, &claims, &mixing, &duplex, status],
             [(preamble.len() / 8) as u32, 3],
             1,
@@ -8026,14 +7747,14 @@ impl Qwen3<'_> {
             LAYER_ROUNDS as u32,
         );
         batch.dispatch(
-            77,
+            Kernel::mlp_operands,
             &[&work.gate, &work.up, mapped, &anchor, &product, &initial],
             [0],
             1,
             LANES,
         );
         batch.dispatch(
-            70,
+            Kernel::projection_begin,
             &[&public, &initial, &mixing, &duplex, &work.projection.status],
             [(preamble.len() / 8) as u32, 2],
             1,
@@ -8053,7 +7774,7 @@ impl Qwen3<'_> {
             3,
         );
         batch.dispatch(
-            80,
+            Kernel::mlp_equality,
             &[&challenges, &eq],
             [LAYER_DOMAIN as u32],
             LAYER_DOMAIN.div_ceil(LANES),
@@ -8061,7 +7782,7 @@ impl Qwen3<'_> {
         );
         for (i, weight) in [&layer.gate, &layer.up].into_iter().enumerate() {
             batch.dispatch(
-                64,
+                Kernel::projection_axis,
                 &[weight, &eq, &matrices],
                 [1024, 3072, i as u32, 1],
                 8,
@@ -8069,7 +7790,7 @@ impl Qwen3<'_> {
             );
         }
         batch.dispatch(
-            81,
+            Kernel::mlp_transition,
             &[
                 &replay.columns.mlp_hidden,
                 raw,
@@ -8084,13 +7805,19 @@ impl Qwen3<'_> {
             LANES,
         );
         batch.dispatch(
-            82,
+            Kernel::model_continue,
             &[&transition, &duplex, &mixing, &work.projection.status],
             [5],
             1,
             1,
         );
-        batch.dispatch(66, &[&matrices, &mixing, &scratch], [1024, 2], 8, LANES);
+        batch.dispatch(
+            Kernel::projection_mix,
+            &[&matrices, &mixing, &scratch],
+            [1024, 2],
+            8,
+            LANES,
+        );
         record_model_sumcheck(
             &batch,
             [&input, &scratch],
@@ -8183,7 +7910,14 @@ impl Qwen3<'_> {
         &self,
         replay: &LayerReplay<'_>,
         s: &AttentionStatement<'_>,
-    ) -> Result<AttentionReduction> {
+        residual: &ActivationClaim,
+    ) -> Result<(
+        AttentionReduction,
+        RotaryReduction,
+        HeadNormReduction,
+        QkvReduction,
+        PrefixNormReduction,
+    )> {
         let _pool = Pool::enter();
         let preamble = attention_preamble(s)?;
         replay.ensure(&self.embed.object, s.layer, s.position)?;
@@ -8214,35 +7948,35 @@ impl Qwen3<'_> {
         batch.equality(&public, public.words - 44, &factors, 0, 128, 7);
         batch.equality(&public, public.words - 16, &factors, 128, 16, 4);
         batch.dispatch(
-            83,
+            Kernel::attention_scales,
             &[&work.scores, &self.exp, &factors, &raw, &scales, &initial],
             [s.position, keys as u32],
             16,
             LANES,
         );
         batch.dispatch(
-            84,
+            Kernel::attention_operands,
             &[&raw, &work.v, &factors, &scales, &product],
             [rows as u32, keys as u32],
             domain.div_ceil(LANES),
             LANES,
         );
         batch.dispatch(
-            85,
+            Kernel::attention_initial,
             &[&work.attention, &product, &factors, &initial],
             [s.position, domain as u32],
             1,
             LANES,
         );
         batch.dispatch(
-            70,
+            Kernel::projection_begin,
             &[&public, &initial, &mixing, &duplex, &work.projection.status],
             [(preamble.len() / 8) as u32, 18],
             1,
             1,
         );
         batch.dispatch(
-            91,
+            Kernel::attention_denominator,
             &[&mixing, &duplex, &product, &work.projection.status],
             [keys as u32],
             1,
@@ -8262,21 +7996,21 @@ impl Qwen3<'_> {
             4,
         );
         batch.dispatch(
-            86,
+            Kernel::attention_endpoint,
             &[&work.scores, &challenges, &score],
             [rows as u32, domain as u32],
             1,
             LANES,
         );
         batch.dispatch(
-            80,
+            Kernel::mlp_equality,
             &[&challenges, &key_eq],
             [keys as u32],
             keys.div_ceil(LANES),
             LANES,
         );
         batch.dispatch(
-            87,
+            Kernel::score_operands,
             &[
                 &work.projection.q,
                 &work.projection.k,
@@ -8289,14 +8023,14 @@ impl Qwen3<'_> {
             LANES,
         );
         batch.dispatch(
-            88,
+            Kernel::score_transition,
             &[&score_product, &product, &score, &transition],
             [2048],
             1,
             LANES,
         );
         batch.dispatch(
-            82,
+            Kernel::model_continue,
             &[&transition, &duplex, &mixing, &work.projection.status],
             [4],
             1,
@@ -8315,6 +8049,59 @@ impl Qwen3<'_> {
             2048,
             3,
         );
+        let rotary = [
+            RotaryWork::new(self.metal, s, false)?,
+            RotaryWork::new(self.metal, s, true)?,
+        ];
+        let norms = [
+            GroupedNormWork::head(self.metal, s, false)?,
+            GroupedNormWork::head(self.metal, s, true)?,
+        ];
+        let layer = &self.layers[s.layer];
+        for (i, weight) in [&layer.q_norm, &layer.k_norm].into_iter().enumerate() {
+            let rot = &rotary[i];
+            let mut dst = rot.preamble.words - 4 * rot.domain.ilog2() as usize;
+            let mut copy = |src: &Buffer, offset: usize, count: usize| {
+                batch.copy_coordinates(src, 4 * offset, &rot.preamble, &mut dst, count)
+            };
+            if i == 0 {
+                copy(&score_point, 0, 11);
+            } else {
+                copy(&score_point, 0, 7);
+                copy(&challenges, 0, keys.ilog2() as usize);
+                copy(&score_point, 8, 3);
+            }
+            rot.record(&batch, replay, i == 1, &norms[i]);
+            norms[i].record(
+                &batch,
+                &work.projection.status,
+                &replay.columns.raw_qk[i],
+                &replay.columns.rotary[i],
+                weight,
+            );
+        }
+        let bits = keys.ilog2() as usize;
+        let mut header = projection_header(s.session, s.layer, s.position);
+        for bit in 0..bits {
+            header.extend(u128::from((s.position >> bit) & 1).to_le_bytes());
+        }
+        let mut dst = header.len() / 4;
+        header.resize(header.len() + 16 * (2 * bits + 31), 0);
+        let projection = Buffer::from_bytes(&self.metal.device, &header)?;
+        // Token points K, V, then channel points Q, K, V in transcript order.
+        let mut copy = |src: &Buffer, word: usize, count: usize| {
+            batch.copy_coordinates(src, word, &projection, &mut dst, count)
+        };
+        copy(&norms[1].points, 28, bits);
+        copy(&challenges, 0, bits);
+        copy(&norms[0].points, 0, 11);
+        copy(&norms[1].points, 0, 7);
+        copy(&norms[1].points, 4 * (7 + bits), 3);
+        copy(&public, public.words - 44, 7);
+        copy(&challenges, 4 * (bits + 1), 3);
+        let input_norm = self.attention_input_norm(replay, s.session, residual)?;
+        let projections =
+            self.record_projections(&batch, replay, &projection, Some(&input_norm))?;
         batch.finish()?;
         let claims = initial.read();
         if work.projection.status.read()[0] != 0
@@ -8329,17 +8116,37 @@ impl Qwen3<'_> {
             .into_iter()
             .flat_map(|buffer| buffer.read().into_iter().flat_map(u32::to_le_bytes))
             .collect();
-        proof.extend(
-            score_product
-                .read_prefix(8)
-                .iter()
-                .flat_map(|word| word.to_le_bytes()),
-        );
-        Ok(AttentionReduction {
-            denominators,
-            remainder,
-            proof,
-        })
+        let ends = score_product.read_prefix(8);
+        proof.extend(ends.iter().flat_map(|w| w.to_le_bytes()));
+        let [qr, kr] = rotary;
+        let [qn, kn] = norms;
+        let (a, ap, q) = qr.finish(scalar_from_words(&ends[..4]))?;
+        let (b, bp, k) = kr.finish(scalar_from_words(&ends[4..]))?;
+        let q = qn.finish(q)?;
+        let k = kn.finish(k)?;
+        let (qkv, endpoint) = finish_projections(projections);
+        let prefix = input_norm.finish(endpoint)?;
+        Ok((
+            AttentionReduction {
+                denominators,
+                remainder,
+                proof,
+            },
+            RotaryReduction {
+                remainder: [a, b],
+                proof: [ap, bp],
+            },
+            HeadNormReduction {
+                remainder: [q.remainder, k.remainder],
+                squares: [
+                    q.squares.into_iter().map(|v| v as u64).collect(),
+                    k.squares.into_iter().map(|v| v as u64).collect(),
+                ],
+                proof: [q.proof, k.proof],
+            },
+            qkv,
+            prefix,
+        ))
     }
 }
 
@@ -8375,16 +8182,30 @@ fn qk_preamble(s: &QkStatement<'_>, key: bool, domain: &[u8]) -> Result<Vec<u8>>
     {
         return Err(error("noncanonical Qwen3 query and key claim"));
     }
-    let mut bytes = domain.to_vec();
-    bytes.resize(32, 0);
-    framed(s.session, &mut bytes);
-    for x in [s.layer as u64, u64::from(s.position), u64::from(key)] {
-        bytes.extend(x.to_le_bytes());
-    }
+    let mut bytes = qk_header(s.session, s.layer, s.position, key, domain);
     for &x in &claim.channels {
         bytes.extend(x.to_le_bytes());
     }
     Ok(bytes)
+}
+
+fn qk_header(session: &[u8], layer: usize, position: u32, key: bool, domain: &[u8]) -> Vec<u8> {
+    let mut bytes = domain.to_vec();
+    bytes.resize(32, 0);
+    framed(session, &mut bytes);
+    for x in [layer as u64, u64::from(position), u64::from(key)] {
+        bytes.extend(x.to_le_bytes());
+    }
+    bytes
+}
+
+fn qk_template(s: &AttentionStatement<'_>, key: bool, domain: &[u8]) -> Vec<u8> {
+    let mut bytes = qk_header(s.session, s.layer, s.position, key, domain);
+    bytes.resize(
+        bytes.len() + 16 * rotary_shape(s.position, key).ilog2() as usize,
+        0,
+    );
+    bytes
 }
 
 fn rotary_shape(position: u32, key: bool) -> usize {
@@ -8409,30 +8230,13 @@ struct RotaryWork {
 }
 
 impl RotaryWork {
-    fn new(metal: &Metal, s: &QkStatement<'_>, key: bool) -> Result<Self> {
-        let preamble = qk_preamble(s, key, b"qwen3/rotary/v1")?;
+    fn new(metal: &Metal, s: &AttentionStatement<'_>, key: bool) -> Result<Self> {
+        let preamble = qk_template(s, key, b"qwen3/rotary/v1");
         let alloc = |words| Buffer::new(&metal.device, words);
         let public = Buffer::from_bytes(&metal.device, &preamble)?;
         let domain = rotary_shape(s.position, key);
         let keys = if key { domain / 1024 } else { 1 };
-        let point = if key { s.key } else { s.query };
-        let point = point
-            .channels
-            .iter()
-            .copied()
-            .map(VerifyField)
-            .collect::<Vec<_>>();
-        let split = 7 + keys.ilog2() as usize;
-        let weights: Vec<_> = [&point[..7], &point[7..split], &point[split..]]
-            .into_iter()
-            .flat_map(verify_eq)
-            .flat_map(|w| scalar_words(w.0))
-            .collect();
-        let mut factors = alloc(weights.len())?;
-        factors.upload(&weights);
-        if factors.words != 4 * (128 + keys + if key { 8 } else { 16 }) {
-            return Err(error("invalid Qwen3 rotary factors"));
-        }
+        let factors = alloc(4 * (128 + keys + if key { 8 } else { 16 }))?;
         Ok(Self {
             preamble: public,
             factors,
@@ -8447,27 +8251,47 @@ impl RotaryWork {
         })
     }
 
-    fn record(&self, batch: &Batch<'_>, replay: &LayerReplay<'_>, key: bool) {
+    fn record(
+        &self,
+        batch: &Batch<'_>,
+        replay: &LayerReplay<'_>,
+        key: bool,
+        norm: &GroupedNormWork,
+    ) {
         let work = &replay.work.projection;
         let source = &replay.columns.rotary[usize::from(key)];
         let groups = self.domain.div_ceil(LANES);
         let [x, w] = &self.operands;
+        let mut word = self.preamble.words - 4 * self.domain.ilog2() as usize;
+        let mut offset = 0;
+        for size in [128, self.keys, if key { 8 } else { 16 }] {
+            batch.equality(
+                &self.preamble,
+                word,
+                &self.factors,
+                offset,
+                size,
+                size.ilog2(),
+            );
+            offset += size;
+            word += 4 * size.ilog2() as usize;
+        }
         batch.dispatch(
-            89,
+            Kernel::rope_operands,
             &[source, &work.rope, &self.factors, x, w, &self.partials],
             [replay.position, self.keys as u32, u32::from(key)],
             groups,
             LANES,
         );
         batch.dispatch(
-            90,
+            Kernel::rope_claims,
             &[&self.partials, &self.claims],
             [groups as u32],
             1,
             LANES,
         );
         batch.dispatch(
-            70,
+            Kernel::projection_begin,
             &[
                 &self.preamble,
                 &self.claims,
@@ -8479,18 +8303,19 @@ impl RotaryWork {
             1,
             1,
         );
-        record_model_sumcheck(
+        record_projection_rounds(
             batch,
             [x, w],
             [&self.partials, &self.duplex, &self.proof, &work.status],
             self.domain,
             1,
+            Some((&norm.preamble, norm.coordinate_offset())),
         );
     }
 
-    fn finish(self, output: &ActivationClaim) -> Result<(u128, Vec<u8>)> {
+    fn finish(self, output: u128) -> Result<(u128, Vec<u8>, u128)> {
         let claims = self.claims.read();
-        if scalar_from_words(&claims[..4]) != output.value {
+        if scalar_from_words(&claims[..4]) != output {
             return Err(error("Qwen3 rotary output evaluation mismatch"));
         }
         let mut proof: Vec<_> = self
@@ -8499,41 +8324,13 @@ impl RotaryWork {
             .into_iter()
             .flat_map(u32::to_le_bytes)
             .collect();
-        proof.extend(
-            self.operands[0]
-                .read_prefix(4)
-                .iter()
-                .flat_map(|w| w.to_le_bytes()),
-        );
-        Ok((scalar_from_words(&claims[4..]), proof))
-    }
-}
-
-impl Qwen3<'_> {
-    /// Share one Q/K replay, then close both linear rotary reductions on Metal.
-    pub fn reduce_rope(
-        &self,
-        replay: &LayerReplay<'_>,
-        s: &QkStatement<'_>,
-    ) -> Result<RotaryReduction> {
-        let _pool = Pool::enter();
-        let query = RotaryWork::new(self.metal, s, false)?;
-        let key = RotaryWork::new(self.metal, s, true)?;
-        replay.ensure(&self.embed.object, s.layer, s.position)?;
-        let work = &replay.work.projection;
-        let batch = Batch::new(self.metal)?;
-        query.record(&batch, replay, false);
-        key.record(&batch, replay, true);
-        batch.finish()?;
-        if work.status.read()[0] != 0 {
-            return Err(error("Qwen3 rotary replay or challenge rejection"));
-        }
-        let (a, ap) = query.finish(s.query)?;
-        let (b, bp) = key.finish(s.key)?;
-        Ok(RotaryReduction {
-            remainder: [a, b],
-            proof: [ap, bp],
-        })
+        let end = self.operands[0].read_prefix(4);
+        proof.extend(end.iter().flat_map(|w| w.to_le_bytes()));
+        Ok((
+            scalar_from_words(&claims[4..]),
+            proof,
+            scalar_from_words(&end),
+        ))
     }
 }
 
@@ -8603,8 +8400,8 @@ struct GroupedNormWork {
 }
 
 impl GroupedNormWork {
-    fn head(metal: &Metal, statement: &QkStatement<'_>, key: bool) -> Result<Self> {
-        let preamble = qk_preamble(statement, key, b"qwen3/head-rms/v1")?;
+    fn head(metal: &Metal, statement: &AttentionStatement<'_>, key: bool) -> Result<Self> {
+        let preamble = qk_template(statement, key, b"qwen3/head-rms/v1");
         let (rows, heads) = if key {
             (statement.position as usize + 1, 8)
         } else {
@@ -8688,7 +8485,7 @@ impl GroupedNormWork {
             );
         }
         batch.dispatch(
-            97,
+            Kernel::head_norm_rows,
             &[
                 raw,
                 norm,
@@ -8703,21 +8500,21 @@ impl GroupedNormWork {
             LANES,
         );
         batch.dispatch(
-            102,
+            Kernel::head_norm_inverses,
             &[&self.divisors, &self.denominators],
             [blocks as u32],
             blocks.div_ceil(LANES),
             LANES,
         );
         batch.dispatch(
-            98,
+            Kernel::head_norm_claims,
             &[&self.row_claims, &self.denominators, &self.claims],
             [blocks as u32],
             1,
             LANES,
         );
         batch.dispatch(
-            70,
+            Kernel::projection_begin,
             &[
                 &self.preamble,
                 &self.claims,
@@ -8733,7 +8530,7 @@ impl GroupedNormWork {
             1,
         );
         batch.dispatch(
-            99,
+            Kernel::head_norm_operands,
             &[
                 raw,
                 weights,
@@ -8789,49 +8586,6 @@ impl GroupedNormWork {
             remainder: scalar_from_words(&claims[4..8]),
             squares,
             proof,
-        })
-    }
-}
-
-impl Qwen3<'_> {
-    pub fn reduce_head_norm(
-        &self,
-        replay: &LayerReplay<'_>,
-        s: &QkStatement<'_>,
-    ) -> Result<HeadNormReduction> {
-        let _pool = Pool::enter();
-        replay.ensure(&self.embed.object, s.layer, s.position)?;
-        let query = GroupedNormWork::head(self.metal, s, false)?;
-        let key = GroupedNormWork::head(self.metal, s, true)?;
-        let layer = &self.layers[s.layer];
-        let batch = Batch::new(self.metal)?;
-        query.record(
-            &batch,
-            &replay.work.projection.status,
-            &replay.columns.raw_qk[0],
-            &replay.columns.rotary[0],
-            &layer.q_norm,
-        );
-        key.record(
-            &batch,
-            &replay.work.projection.status,
-            &replay.columns.raw_qk[1],
-            &replay.columns.rotary[1],
-            &layer.k_norm,
-        );
-        batch.finish()?;
-        if replay.work.projection.status.read()[0] != 0 {
-            return Err(error("Qwen3 head normalization challenge rejection"));
-        }
-        let q = query.finish(s.query.value)?;
-        let k = key.finish(s.key.value)?;
-        Ok(HeadNormReduction {
-            remainder: [q.remainder, k.remainder],
-            squares: [
-                q.squares.into_iter().map(|v| v as u64).collect(),
-                k.squares.into_iter().map(|v| v as u64).collect(),
-            ],
-            proof: [q.proof, k.proof],
         })
     }
 }

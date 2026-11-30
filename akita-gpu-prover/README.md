@@ -4,13 +4,11 @@
 The previous prototype is available at `akita-gpu-before-segment-rewrite`.
 Its source was deleted in `80270ddad` before the current implementation.
 
-The crate implements a Metal Sumcheck for a batch of products sharing one
-token-axis equality point. It uses the Akita base field and a separate
-SHAKE256 transcript for the model reduction. After operand upload, one
-command buffer combines the products into round messages and folds in place.
-An independent verifier replays the canonical proof bytes and hands the
-terminal evaluations to a required authentication callback. Tests check them
-against independent operand evaluations.
+For one selected query row, the attention proof records the weighted value,
+score, RoPE, Q/K normalization, joint QKV projection and attention input
+normalization in one Metal command buffer. Each consumer reads the point
+derived by its producer on the GPU. The CPU verifier derives the same points
+independently from the emitted messages.
 
 The integer output head computes greedy selection with signed wide
 accumulation and lowest-ID tie breaking after rescaling. It keeps one candidate

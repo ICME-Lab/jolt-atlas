@@ -1331,3 +1331,13 @@ eight tokens. QKV writes its challenge coordinates directly into the next
 transcript. The prover issues one completion wait per pair. The CPU verifier
 runs after collecting the pair and is excluded from this timing. This is a
 partial-proof benchmark.
+
+For a 1,024-token Qwen3-0.6B input with the final query selected, the 28
+attention reductions took 2.961 s in total, issuing one Metal command buffer
+per layer for the value and score relations, RoPE, Q/K RMSNorm, joint QKV
+projection and input RMSNorm. The forward trace took 4.802 s, layer replay
+409 ms, and independent CPU verification of these reductions 1.727 s.
+The fixture supplies a separate output and residual claim per layer. Their
+construction and the final public embedding check are outside these timers.
+The measurement covers one query per layer and excludes lookup, rounding,
+greedy selection and Akita authentication. It is not an end-to-end proof time.

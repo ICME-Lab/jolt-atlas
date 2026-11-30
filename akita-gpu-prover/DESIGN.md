@@ -4,8 +4,10 @@ Design the Qwen3 proof as a standalone Metal pipeline. Akita is the PCS.
 Define the model relations, transcript, proof format, evaluation order, and
 device layout for this pipeline. Existing Jolt Atlas operators, graph
 interfaces, proof bytes, commitment grouping, and code structure impose no
-compatibility requirements. Use FlashProve's model-side organization where it
-fits the public statement. Implement that organization independently.
+compatibility requirements. Follow FlashProve's GPU-resident model proving flow. The CPU encodes dispatches
+and drains completed proof records. Derive and consume all intermediate
+Sumcheck points and evaluations on the GPU. The independent CPU verifier
+runs on a completed proof and supplies no inputs to the prover.
 The crate keeps its Rust in `src/lib.rs`, its kernels in Metal, and the approved
 Akita crates in tests only.
 

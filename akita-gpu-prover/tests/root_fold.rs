@@ -1788,7 +1788,11 @@ fn selective_challenges_match_native_pool() {
         assert_eq!(stream.candidate_bits(), 131);
         let mut bytes = Vec::new();
         for page in 0..stream.message_len().div_ceil(128) {
-            bytes.extend(shake::<128>(&[blocks as u8, page as u8]));
+            bytes.extend(
+                sponge(&[blocks as u8, page as u8], 0x1f)[..16]
+                    .iter()
+                    .flat_map(|w| w.to_le_bytes()),
+            );
         }
         bytes.truncate(stream.message_len());
         let mut message = Buffer::new(device, bytes.len() / 4 + 1).unwrap();
@@ -1813,14 +1817,14 @@ fn selective_challenges_match_native_pool() {
             control.upload(&[0]);
             let batch = Batch::new(&metal).unwrap();
             batch.dispatch(
-                49,
+                Kernel::selective_candidates,
                 &[&message, &choose, &candidates, &admitted],
                 [0; 8],
                 count,
                 32,
             );
             batch.dispatch(
-                50,
+                Kernel::selective_coins,
                 &[&candidates, &admitted, &output, &control],
                 [count as u32, blocks as u32],
                 1,

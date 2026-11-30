@@ -139,6 +139,35 @@ pub struct Metal {
     kernels: [Object; 5],
 }
 
+/// Public data for one model relation. The enclosing verifier derives the
+/// digest, equality point, weights and initial claim from its public statement
+/// and transcript, including the commitments that bind the operands.
+#[derive(Clone, Copy)]
+pub struct Statement<'a> {
+    pub digest: [u8; 32],
+    pub anchor: &'a [u128],
+    pub weights: &'a [u128],
+    pub claim: u128,
+}
+
+impl Statement<'_> {
+    fn shape(self) -> Result<(usize, usize)> {
+        let rounds = self.anchor.len();
+        let terms = self.weights.len();
+        if !(1..=24).contains(&rounds)
+            || !(1..=256).contains(&terms)
+            || terms * (1usize << rounds) > 1 << 26
+            || std::iter::once(&self.claim)
+                .chain(self.anchor)
+                .chain(self.weights)
+                .any(|&x| x >= MODULUS)
+        {
+            return Err(error("invalid segment statement"));
+        }
+        Ok((rounds, terms))
+    }
+}
+
 /// Terms of one segment over a common token domain. Buffers are term-major.
 pub struct Segment<'a> {
     pub statement_digest: [u8; 32],
@@ -147,6 +176,17 @@ pub struct Segment<'a> {
     pub left: &'a [i32],
     pub right: &'a [i32],
     pub claim: u128,
+}
+
+impl<'a> Segment<'a> {
+    pub fn statement(&self) -> Statement<'a> {
+        Statement {
+            digest: self.statement_digest,
+            anchor: self.anchor,
+            weights: self.coefficients,
+            claim: self.claim,
+        }
+    }
 }
 
 pub struct SegmentProof {
@@ -235,22 +275,11 @@ impl Metal {
     pub fn reduce(&self, segment: &Segment<'_>) -> Result<SegmentProof> {
         let _pool = Pool::enter();
         let start = Instant::now();
-        let rounds = segment.anchor.len();
-        let terms = segment.coefficients.len();
-        if !(1..=24).contains(&rounds) || terms == 0 || terms > 256 {
-            return Err(error("invalid segment dimensions"));
-        }
+        let (rounds, terms) = segment.statement().shape()?;
         let tokens = 1usize << rounds;
         let entries = terms * tokens;
-        if entries > (1 << 26)
-            || segment.left.len() != entries
-            || segment.right.len() != entries
-            || std::iter::once(&segment.claim)
-                .chain(segment.anchor)
-                .chain(segment.coefficients)
-                .any(|&x| x >= MODULUS)
-        {
-            return Err(error("invalid segment statement"));
+        if segment.left.len() != entries || segment.right.len() != entries {
+            return Err(error("invalid operand dimensions"));
         }
         let mut constants: Vec<_> = segment
             .statement_digest
@@ -361,4 +390,175 @@ impl Metal {
             dispatches: 2 * rounds + 3,
         })
     }
+}
+
+impl SegmentProof {
+    /// Fixed-width canonical encoding, with sizes determined by the statement.
+    pub fn write(&self, mut output: impl std::io::Write) -> std::io::Result<()> {
+        for pair in self.coefficients.iter().chain(&self.evaluations) {
+            for value in pair {
+                output.write_all(&value.to_le_bytes())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn add(a: u128, b: u128) -> u128 {
+    if a >= MODULUS - b {
+        a - (MODULUS - b)
+    } else {
+        a + b
+    }
+}
+fn sub(a: u128, b: u128) -> u128 {
+    if a >= b {
+        a - b
+    } else {
+        MODULUS - (b - a)
+    }
+}
+// The verifier multiplies only scalar claims. Doubling keeps intermediate
+// values canonical and is independent of the shader's limb arithmetic.
+fn mul(mut a: u128, mut b: u128) -> u128 {
+    let mut acc = 0;
+    while b != 0 {
+        if b & 1 != 0 {
+            acc = add(acc, a);
+        }
+        a = add(a, a);
+        b >>= 1;
+    }
+    acc
+}
+
+fn keccak(lanes: &mut [u64; 25]) {
+    let mut lfsr = 1u8;
+    for _ in 0..24 {
+        let parity: [u64; 5] = std::array::from_fn(|x| (0..5).fold(0, |p, y| p ^ lanes[x + 5 * y]));
+        for x in 0..5 {
+            let delta = parity[(x + 4) % 5] ^ parity[(x + 1) % 5].rotate_left(1);
+            for y in 0..5 {
+                lanes[x + 5 * y] ^= delta;
+            }
+        }
+        let (mut x, mut y, mut previous) = (1, 0, lanes[1]);
+        for t in 1..=24 {
+            (x, y) = (y, (2 * x + 3 * y) % 5);
+            previous =
+                std::mem::replace(&mut lanes[x + 5 * y], previous.rotate_left(t * (t + 1) / 2));
+        }
+        for row in lanes.as_chunks_mut::<5>().0 {
+            let before = *row;
+            for x in 0..5 {
+                row[x] ^= !before[(x + 1) % 5] & before[(x + 2) % 5];
+            }
+        }
+        for j in 0..7 {
+            if lfsr & 1 != 0 {
+                lanes[0] ^= 1 << ((1 << j) - 1);
+            }
+            lfsr = (lfsr << 1) ^ if lfsr & 0x80 != 0 { 0x71 } else { 0 };
+        }
+    }
+}
+
+// SHAKE256 with a single squeeze block covers both transcript message types.
+fn shake<const N: usize>(message: &[u8]) -> [u8; N] {
+    const RATE: usize = 136;
+    let (blocks, remainder) = message.as_chunks::<RATE>();
+    let mut lanes = [0u64; 25];
+    let mut absorb = |block: &[u8; RATE]| {
+        for (lane, bytes) in lanes.iter_mut().zip(block.as_chunks::<8>().0) {
+            *lane ^= u64::from_le_bytes(*bytes);
+        }
+        keccak(&mut lanes);
+    };
+    for block in blocks {
+        absorb(block);
+    }
+    let mut last = [0u8; RATE];
+    last[..remainder.len()].copy_from_slice(remainder);
+    last[remainder.len()] = 0x1f;
+    last[RATE - 1] |= 0x80;
+    absorb(&last);
+    std::array::from_fn(|i| (lanes[i / 8] >> (8 * (i % 8))) as u8)
+}
+
+/// Verify the model reduction and require the caller to authenticate every
+/// terminal pair at the derived point. In a whole-model verifier, the caller
+/// obtains these evaluations from public data, producer proofs or Akita.
+pub fn verify_segment(
+    statement: Statement<'_>,
+    proof: &[u8],
+    authenticate: impl FnOnce(&[u128], &[[u128; 2]]) -> bool,
+) -> Result<()> {
+    let (rounds, terms) = statement.shape()?;
+    if proof.len() != 32 * (rounds + terms) {
+        return Err(error("segment proof length"));
+    }
+    let mut pairs = Vec::with_capacity(rounds + terms);
+    for pair in proof.as_chunks::<32>().0 {
+        let lo = u128::from_le_bytes(pair[..16].try_into().unwrap());
+        let hi = u128::from_le_bytes(pair[16..].try_into().unwrap());
+        if lo >= MODULUS || hi >= MODULUS {
+            return Err(error("noncanonical segment proof value"));
+        }
+        pairs.push([lo, hi]);
+    }
+
+    let mut initial = Vec::with_capacity(64 + 16 * (rounds + terms));
+    initial.extend_from_slice(&0x5141544c41535431u64.to_le_bytes());
+    initial.extend_from_slice(&((terms as u64) << 32 | rounds as u64).to_le_bytes());
+    initial.extend_from_slice(&statement.digest);
+    for &value in std::iter::once(&statement.claim)
+        .chain(statement.anchor)
+        .chain(statement.weights)
+    {
+        initial.extend_from_slice(&value.to_le_bytes());
+    }
+
+    let mut digest = shake::<32>(&initial);
+    let mut claim = statement.claim;
+    let mut point = Vec::with_capacity(rounds);
+    let mut message = [0u8; 80];
+    message[..8].copy_from_slice(&0x5141544c41535432u64.to_le_bytes());
+    for (j, &[linear, quadratic]) in pairs[..rounds].iter().enumerate() {
+        message[8..40].copy_from_slice(&digest);
+        message[40..44].copy_from_slice(&(j as u32).to_le_bytes());
+        message[48..64].copy_from_slice(&linear.to_le_bytes());
+        message[64..80].copy_from_slice(&quadratic.to_le_bytes());
+        let challenge = (0..256u32)
+            .find_map(|attempt| {
+                message[44..48].copy_from_slice(&attempt.to_le_bytes());
+                let output = shake::<48>(&message);
+                let r = u128::from_le_bytes(output[..16].try_into().unwrap());
+                if r >= MODULUS {
+                    return None;
+                }
+                digest.copy_from_slice(&output[16..]);
+                Some(r)
+            })
+            .ok_or_else(|| error("segment challenge rejection limit"))?;
+        let constant = sub(claim, mul(statement.anchor[j], add(linear, quadratic)));
+        claim = add(
+            constant,
+            mul(challenge, add(linear, mul(challenge, quadratic))),
+        );
+        point.push(challenge);
+    }
+    let evaluations = &pairs[rounds..];
+    let terminal = evaluations
+        .iter()
+        .zip(statement.weights)
+        .fold(0, |sum, (&[left, right], &weight)| {
+            add(sum, mul(weight, mul(left, right)))
+        });
+    if terminal != claim {
+        return Err(error("segment terminal identity"));
+    }
+    if !authenticate(&point, evaluations) {
+        return Err(error("segment operand authentication"));
+    }
+    Ok(())
 }

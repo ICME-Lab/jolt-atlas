@@ -1,5 +1,5 @@
 #![cfg(target_os = "macos")]
-use akita_gpu_prover::{Metal, Segment, MODULUS};
+use akita_gpu_prover::{verify_segment, Metal, Segment, MODULUS};
 
 // Golden transcript vectors use independent integer arithmetic and hashlib's
 // SHAKE256. They cover one round and both unbound and multi-group reductions.
@@ -152,6 +152,49 @@ fn check(
     let proof = metal.reduce(&segment).unwrap();
     assert_eq!(proof.coefficients, messages);
     assert_eq!(proof.evaluations, evaluations);
+    let mut wire = Vec::new();
+    proof.write(&mut wire).unwrap();
+    type F = akita_config::proof_optimized::fp128::Field;
+    let scalar = |value| unsafe { F::from_canonical_u128(value) };
+    let fold = |array: &[i32], point: &[u128]| {
+        let mut values: Vec<_> = array
+            .iter()
+            .map(|&v| {
+                scalar(if v < 0 {
+                    MODULUS - (-v as i64) as u128
+                } else {
+                    v as u128
+                })
+            })
+            .collect();
+        for &r in point {
+            let half = values.len() / 2;
+            for i in 0..half {
+                values[i] = values[i] + scalar(r) * (values[i + half] - values[i]);
+            }
+            values.truncate(half);
+        }
+        values[0].to_canonical_u128()
+    };
+    let authentic = |point: &[u128], claimed: &[[u128; 2]]| {
+        claimed
+            .iter()
+            .zip(left.chunks_exact(tokens).zip(right.chunks_exact(tokens)))
+            .all(|(pair, (a, b))| *pair == [fold(a, point), fold(b, point)])
+    };
+    let statement = segment.statement();
+    verify_segment(statement, &wire, authentic).unwrap();
+    assert!(verify_segment(statement, &wire, |_, _| false).is_err());
+    assert!(verify_segment(statement, &wire[..wire.len() - 1], authentic).is_err());
+    let last = wire.len() - 16;
+    wire[last..].copy_from_slice(&MODULUS.to_le_bytes());
+    assert!(verify_segment(statement, &wire, authentic).is_err());
+    wire[last..].copy_from_slice(&evaluations[terms - 1][1].to_le_bytes());
+    wire[0] ^= 1;
+    assert!(verify_segment(statement, &wire, authentic).is_err());
+    wire[0] ^= 1;
+    wire.push(0);
+    assert!(verify_segment(statement, &wire, authentic).is_err());
     segment.claim = (segment.claim + 1) % MODULUS;
     assert!(metal.reduce(&segment).is_err());
 }
@@ -186,4 +229,20 @@ fn measure_segment() {
         "segment wall median: {:?}, samples: {:?}",
         samples[2], samples
     );
+    let proof = metal.reduce(&segment).unwrap();
+    let mut bytes = Vec::new();
+    proof.write(&mut bytes).unwrap();
+    let mut times = Vec::new();
+    for i in 0..6 {
+        let start = std::time::Instant::now();
+        verify_segment(segment.statement(), &bytes, |_, values| {
+            values.iter().all(|p| *p == [2, 3])
+        })
+        .unwrap();
+        if i != 0 {
+            times.push(start.elapsed());
+        }
+    }
+    times.sort_unstable();
+    eprintln!("segment verifier wall median: {:?}", times[2]);
 }

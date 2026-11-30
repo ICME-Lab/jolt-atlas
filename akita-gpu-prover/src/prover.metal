@@ -2571,12 +2571,13 @@ kernel void qwen_embedding(device const short *weights [[buffer(0)]],
     out[i] = int(weights[1024 * ids[i / 1024] + i % 1024]);
 }
 
-struct QwenProjection { uint rows, input, output; };
+struct QwenProjection { uint rows, input, output, residues; };
 kernel void qwen_project(device const int *input [[buffer(0)]],
                          device const short *weights [[buffer(1)]],
                          device int *out [[buffer(2)]],
                          device atomic_uint *status [[buffer(3)]],
                          constant QwenProjection &p [[buffer(4)]],
+                         device int *remainder [[buffer(5)]],
                          uint tile [[threadgroup_position_in_grid]],
                          uint lane [[thread_index_in_threadgroup]]) {
   uint columns = (p.output + 15) / 16;
@@ -2594,8 +2595,13 @@ kernel void qwen_project(device const int *input [[buffer(0)]],
       accumulator += long(x[16 * r + j]) * w[16 * c + j];
     threadgroup_barrier(mem_flags::mem_threadgroup);
   }
-  if (row_start + r < p.rows)
-    out[(row_start + r) * p.output + col_start + c] = qwen_checked(qwen_round(accumulator, 16384), status);
+  if (row_start + r < p.rows) {
+    uint i = (row_start + r) * p.output + col_start + c;
+    int rounded = qwen_checked(qwen_round(accumulator, 16384), status);
+    out[i] = rounded;
+    if (p.residues)
+      remainder[i] = int(accumulator - long(rounded) * 16384);
+  }
 }
 
 inline ulong qwen_sqrt(ulong x) {
@@ -2782,4 +2788,164 @@ kernel void qwen_head(device const int *hidden [[buffer(0)]],
     out[3] = uint(ulong(candidate.score.high) >> 32);
     out[4] = candidate.token;
   }
+}
+
+inline F scale_small(F x, int y) {
+  uint magnitude = y < 0 ? 0u - uint(y) : uint(y);
+  F product;
+  ulong excess = 0;
+  for (uint j = 0; j < 4; ++j) {
+    excess += ulong(x[j]) * magnitude;
+    product[j] = uint(excess);
+    excess >>= 32;
+  }
+  ulong folded = excess * C;
+  product = add(product, F(uint(folded), uint(folded >> 32), 0, 0));
+  return y < 0 ? sub(F(0), product) : product;
+}
+
+struct ProjectionAxis { uint width, rows, index, narrow; };
+kernel void projection_axis(device const int *source [[buffer(0)]],
+                             device const F *eq [[buffer(1)]],
+                             device F *out [[buffer(2)]],
+                             constant ProjectionAxis &p [[buffer(4)]],
+                             uint column [[thread_position_in_grid]]) {
+  F value = F(0);
+  for (uint row = 0; row < p.rows; ++row) {
+    uint offset = row * p.width + column;
+    int x = p.narrow ? int(((device const short *)source)[offset]) : source[offset];
+    value = add(value, scale_small(eq[row], x));
+  }
+  out[p.index * p.width + column] = value;
+}
+
+struct ProjectionOutput { uint tokens, channels, index; };
+kernel void projection_claims(device const int *projected [[buffer(0)]],
+                               device const int *remainder [[buffer(1)]],
+                               device const F *tokens [[buffer(2)]],
+                               device const F *channels [[buffer(3)]],
+                               constant ProjectionOutput &p [[buffer(4)]],
+                               device F *claims [[buffer(5)]],
+                               uint lane [[thread_index_in_threadgroup]]) {
+  F rounded = F(0), residue = F(0);
+  for (uint channel = lane; channel < p.channels; channel += 128) {
+    F y = F(0), r = F(0);
+    for (uint token = 0; token < p.tokens; ++token) {
+      uint i = token * p.channels + channel;
+      y = add(y, scale_small(tokens[token], projected[i]));
+      r = add(r, scale_small(tokens[token], remainder[i]));
+    }
+    rounded = add(rounded, mul(channels[channel], y));
+    residue = add(residue, mul(channels[channel], r));
+  }
+  threadgroup F partial[4];
+  rounded = reduce(rounded, partial, lane);
+  residue = reduce(residue, partial, lane);
+  if (!lane) {
+    claims[2 * p.index] = rounded;
+    claims[2 * p.index + 1] = residue;
+  }
+}
+
+kernel void projection_mix(device const F *weights [[buffer(0)]],
+                            device const F *beta [[buffer(1)]],
+                            device F *out [[buffer(2)]],
+                            constant uint &width [[buffer(4)]],
+                            uint column [[thread_position_in_grid]]) {
+  F value = F(0);
+  for (uint j = 0; j < 3; ++j)
+    value = add(value, mul(beta[j], weights[j * width + column]));
+  out[column] = value;
+}
+
+struct ProjectionRound { uint round, count, groups; };
+kernel void projection_round(device const F *x [[buffer(0)]],
+                              device const F *y [[buffer(1)]],
+                              device F *out [[buffer(2)]],
+                              constant ProjectionRound &p [[buffer(4)]],
+                              uint i [[thread_position_in_grid]],
+                              uint group [[threadgroup_position_in_grid]],
+                              uint lane [[thread_index_in_threadgroup]]) {
+  F constant_term = F(0), square = F(0);
+  if (i < p.count) {
+    uint a = (2 * i) << p.round, b = (2 * i + 1) << p.round;
+    constant_term = mul(x[a], y[a]);
+    square = mul(sub(x[b], x[a]), sub(y[b], y[a]));
+  }
+  threadgroup F cache[4];
+  constant_term = reduce(constant_term, cache, lane);
+  square = reduce(square, cache, lane);
+  if (!lane) {
+    out[2 * group] = constant_term;
+    out[2 * group + 1] = square;
+  }
+}
+
+kernel void projection_challenge(device const F *partial [[buffer(0)]],
+                                  device ulong *duplex [[buffer(1)]],
+                                  device F *proof [[buffer(2)]],
+                                  device uint *status [[buffer(3)]],
+                                  constant ProjectionRound &p [[buffer(4)]],
+                                  uint lane [[thread_index_in_threadgroup]]) {
+  if (lane != 0 || status[0])
+    return;
+  F a = F(0), b = F(0), r;
+  for (uint j = 0; j < p.groups; ++j) {
+    a = add(a, partial[2 * j]);
+    b = add(b, partial[2 * j + 1]);
+  }
+  Duplex s = range_duplex(duplex);
+  put_field(s, a);
+  put_field(s, b);
+  if (!draw_field(s, r)) {
+    status[0] = 1;
+    return;
+  }
+  proof[2 * p.round] = a;
+  proof[2 * p.round + 1] = b;
+  save_range_duplex(s, duplex);
+  // Additional scratch at the end of the unchanged 27-word duplex state.
+  duplex[27] = (ulong(r.y) << 32) | r.x;
+  duplex[28] = (ulong(r.w) << 32) | r.z;
+}
+
+kernel void projection_bind(device F *x [[buffer(0)]],
+                             device F *y [[buffer(1)]],
+                             device const ulong *duplex [[buffer(2)]],
+                             constant ProjectionRound &p [[buffer(4)]],
+                             uint i [[thread_position_in_grid]]) {
+  if (i >= p.count)
+    return;
+  uint a = (2 * i) << p.round, b = (2 * i + 1) << p.round;
+  F r = pair_words(duplex[27], duplex[28]);
+  x[a] = lerp(x[a], x[b], r);
+  y[a] = lerp(y[a], y[b], r);
+}
+
+kernel void projection_begin(device const ulong *preamble [[buffer(0)]],
+                              device const F *claims [[buffer(1)]],
+                              device F *beta [[buffer(2)]],
+                              device ulong *duplex [[buffer(3)]],
+                              constant uint &words [[buffer(4)]],
+                              device uint *status [[buffer(5)]]) {
+  if (status[0])
+    return;
+  Duplex s = {};
+  s.squeezed = 17;
+  for (uint i = 0; i < words; ++i)
+    s.put(preamble[i]);
+  for (uint part = 0; part < 2; ++part)
+    for (uint projection = 0; projection < 3; ++projection)
+      put_field(s, claims[2 * projection + part]);
+  uint accepted = 0;
+  for (uint trial = 0; trial < 4; ++trial) {
+    ulong lo = s.take(), hi = s.take();
+    if ((hi != ~0ul || lo < 0xffffffff00005809ul) && accepted < 3)
+      beta[accepted++] = pair_words(lo, hi);
+  }
+  if (accepted != 3) {
+    status[0] = 1;
+    return;
+  }
+  save_range_duplex(s, duplex);
 }

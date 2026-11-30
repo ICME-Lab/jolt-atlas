@@ -34,3 +34,86 @@ fn qwen3_matches_independent_fixed_point_forward() {
         assert_eq!(short.read(), long.read()[..8 * QWEN_WIDTH]);
     }
 }
+
+#[test]
+#[ignore = "requires the pinned Qwen3-0.6B BF16 checkpoint"]
+fn qkv_reduction_matches_the_normalized_activation() {
+    let path = std::env::var_os("QWEN3_CHECKPOINT").expect("set QWEN3_CHECKPOINT");
+    let path = std::path::Path::new(&path);
+    let metal = Metal::new().unwrap();
+    let model = Qwen3::load(&metal, path).unwrap();
+    let verifier = QwenVerifier::new(path).unwrap();
+    let tokens = [151644, 8948, 198, 2610, 525, 264, 11190, 18328];
+    let trace = model.trace(&tokens, &[7]).unwrap();
+    let session = b"qkv-real-qwen3-fixed-point";
+    let point = [7, 23, 47];
+    let q = [13; 11];
+    let k = [29; 10];
+    let v = [37; 10];
+    let channels: [&[u128]; 3] = [&q, &k, &v];
+    let start = Instant::now();
+    let result = model
+        .reduce_qkv(&trace, 0, session, &point, channels)
+        .unwrap();
+    let elapsed = start.elapsed();
+    let statement = QkvStatement {
+        layer: 0,
+        session,
+        tokens: &point,
+        channels,
+        rounded: result.rounded,
+        remainder: result.remainder,
+    };
+    let start = Instant::now();
+    let claim = verifier.verify_qkv(&statement, &result.proof).unwrap();
+    let verify = start.elapsed();
+
+    let x = trace.residuals[0].read();
+    let norm = model.layers[0].attention_norm.read();
+    let t = verify_eq(&point.map(VerifyField));
+    let u = verify_eq(
+        &claim
+            .channels
+            .iter()
+            .copied()
+            .map(VerifyField)
+            .collect::<Vec<_>>(),
+    );
+    let mut expected = VerifyField(0);
+    for (row, &tw) in x.as_chunks::<1024>().0.iter().zip(&t) {
+        let sum = row
+            .iter()
+            .map(|&x| (x as i32 as i64).unsigned_abs().pow(2))
+            .sum::<u64>();
+        let den = ((sum + 512) / 1024 + 268).isqrt() as i64;
+        for ((&x, &w), &uw) in row.iter().zip(&norm).zip(&u) {
+            let product = (x as i32 as i64) * (w as i32 as i64);
+            let y = VerifyField(((product.unsigned_abs() + den as u64 / 2) / den as u64) as u128);
+            let contribution = y * tw * uw;
+            if product >= 0 {
+                expected += contribution;
+            } else {
+                expected -= contribution;
+            }
+        }
+    }
+    assert_eq!(claim.value, expected.0);
+    let mut changed = statement.remainder;
+    changed[0] = add(changed[0], 1);
+    assert!(verifier
+        .verify_qkv(
+            &QkvStatement {
+                remainder: changed,
+                ..statement
+            },
+            &result.proof
+        )
+        .is_err());
+    assert!(verifier
+        .verify_qkv(&statement, &result.proof[..result.proof.len() - 1])
+        .is_err());
+    eprintln!(
+        "QKV reduction {elapsed:?}, verify {verify:?}, {} bytes",
+        result.proof.len()
+    );
+}

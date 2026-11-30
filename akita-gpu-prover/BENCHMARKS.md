@@ -1010,3 +1010,20 @@ An independent NumPy implementation of the Q14 equations produced the
 same layer-boundary digest and both selected token IDs for a separate
 32-token fixture. The test also checks that the same first eight tokens
 produce identical layer outputs when traced alone.
+
+## Qwen3 QKV projection reduction
+
+One measured sample on the real checkpoint, layer 0, 8 tokens, and
+non-Boolean field evaluation points. The GPU replays the pre-attention
+RMS and QKV projections, then proves their batched linear relation
+in one Metal command buffer. CPU verification includes reading the
+three public weight tensors. Model load and forward trace are separate.
+
+| GPU wall time | CPU verifier wall time | Reduction bytes |
+|---:|---:|---:|
+| 4.27 ms | 49.24 ms | 336 |
+
+The test independently evaluates the normalized input and rejects a changed
+remainder claim and a truncated reduction. This measurement covers the
+linear reduction. Exact rounding constraints and authentication of the
+rounded-output and remainder claims are pending.

@@ -66,5 +66,9 @@ and quantizes the weights to Q14. `Qwen3::trace` runs embeddings, all
 Transformer layers, and the full-vocabulary greedy head on Metal. It
 retains layer-boundary buffers on the device for the reverse proof pass.
 The trace test compares every layer boundary with an independent Q14
-reference. Model relation proofs and their Akita bindings remain
-outstanding. See [BENCHMARKS.md](BENCHMARKS.md) for measurements.
+reference. `Qwen3::reduce_qkv` batches the three pre-attention projections
+in one ten-round Metal Sumcheck. `QwenVerifier::verify_qkv` recomputes the
+public weight evaluations from the checkpoint and returns the single
+normalized-input evaluation carried by that reduction. The rounded
+output and remainder claims still require authentication and exact
+rounding constraints. See [BENCHMARKS.md](BENCHMARKS.md) for measurements.

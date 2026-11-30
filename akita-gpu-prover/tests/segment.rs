@@ -922,15 +922,15 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     *proof3.last_mut().unwrap() ^= 1;
     assert!(verify3(&proof3).is_err());
     let mut full = opening.proof();
+    let verifier_key = akita_gpu_prover::VerifierKey::new(seed);
     let verify_full = |proof: &[u8]| {
         akita_gpu_prover::verify_opening(
-            seed,
+            &verifier_key,
             b"model/session",
             &actual,
             &point,
             &opening.values,
             proof,
-            &matrix,
         )
     };
     verify_full(&full).unwrap();

@@ -798,46 +798,28 @@ with open(sys.argv[1],'rb') as f:
             gpu_ms,
             start.elapsed()
         );
-        use akita_config::proof_optimized::fp128::Field;
-        let matrix = akita_types::derive_public_matrix_prefix::<Field>(
-            6063 * 128,
-            &akita_types::AkitaSetupSeed::shake256_paged_v1([19; 32]),
-        );
-        let matrix: Vec<_> = matrix
-            .as_field_slice()
-            .iter()
-            .map(|x| x.to_canonical_u128())
-            .collect();
+        let verifier_key = akita_gpu_prover::VerifierKey::new([19; 32]);
         let roots: Vec<_> = groups.iter().map(|g| g.payload()).collect();
         let head = trace.head_proof.as_ref().unwrap();
         let verification = std::time::Instant::now();
-        let claims = akita_gpu_prover::reduce_greedy_head(
-            &table,
-            norm,
-            &layers,
-            embeddings,
-            [31; 32],
-            [19; 32],
-            &tokens,
-            &[1023],
-            &trace.selected,
-            &trace.scores,
-            &roots,
-            head,
-        )
-        .unwrap();
-        for (i, proof) in proofs.iter().enumerate() {
-            akita_gpu_prover::verify_opening(
-                [19; 32],
-                b"greedy",
-                &roots[i],
-                &claims.margin_points[i],
-                &head.margins[i].values,
-                proof,
-                &matrix,
+        let reduce = |openings: &[Vec<u8>]| {
+            verifier_key.reduce_model(
+                &table,
+                norm,
+                &layers,
+                embeddings,
+                [31; 32],
+                &tokens,
+                &[1023],
+                &trace.selected,
+                &trace.scores,
+                &roots,
+                head,
+                openings,
             )
-            .unwrap();
-        }
+        };
+        assert!(reduce(&proofs[1..]).is_err());
+        reduce(&proofs).unwrap();
         eprintln!(
             "1024-token CPU model reduction to embeddings and {} complete openings {:?}",
             roots.len(),

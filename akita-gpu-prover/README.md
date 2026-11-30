@@ -45,7 +45,8 @@ uses that point on Metal, applies the scheduled response bound, and commits
 the next witness as two uncompressed ring elements. Tests independently
 derive its folded response and recompute both commitment elements. Metal proves the remaining digit ranges and evaluation relations and emits the
 terminal opening. The independent CPU verifier replays all six folds and checks
-the terminal commitment against the final evaluation.
+the terminal commitment against the final evaluation. The independent verifier derives its
+public matrix from the setup seed.
 
 `Qwen3::trace_and_commit` loads the GPU proof pipeline with the public Q14
 weights and the supplied tokens and output positions. The Metal reverse pass
@@ -54,6 +55,10 @@ embeddings. At the MLP fork, the down projection supplies a residual claim.
 The post-attention RMSNorm combines it with the weighted input and squared
 norm in one Sumcheck. Its single evaluation of the post-attention residual
 feeds the attention output projection. This fork adds no PCS commitment.
+
+At the embedding boundary, the verifier uses public input rows and the first
+layer’s public RMSNorm weights to check the divisor, inverse, signed rounding
+remainder and both square-root bounds. No witness commitment is needed there.
 
 The gate reduction uses the public SiLU table and returns four address
 evaluations per block. Those addresses and the remaining model lookup,

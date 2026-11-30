@@ -779,22 +779,7 @@ mod metal {
                 .max(r * c * d)
                 .max(if vars == 13 { 8 } else { 5 } * 1024 * 64)
                 .max(s * 128 * 128);
-            let mut prefix = Vec::new();
-            let mut entry = |name: &[u8], v: &[u8]| {
-                prefix.extend((name.len() as u64).to_le_bytes());
-                prefix.extend(name);
-                prefix.extend((v.len() as u64).to_le_bytes());
-                prefix.extend(v);
-            };
-            entry(b"domain", b"akita/commitment/public-field-stream");
-            entry(b"derivation", b"shake256-paged-v1");
-            entry(b"page_field_elements", &4096u64.to_le_bytes());
-            entry(b"seed", &seed);
-            let mut modulus = [0; 32];
-            modulus[16..].copy_from_slice(&super::MODULUS.to_be_bytes());
-            entry(b"field", &modulus);
-            entry(b"page", &[0; 8]);
-            prefix.truncate(prefix.len() - 8);
+            let prefix = super::setup_prefix(seed);
             let header = self.upload(&prefix)?;
             let key = self.buffer(len as usize * 16, true)?;
             let terms = if d == 512 { 19 } else { 31 };
@@ -6051,7 +6036,65 @@ fn permute(state: &mut [u64; 25]) {
         }
     }
 }
-fn hash(input: &[u8]) -> [u8; 32] {
+fn setup_prefix(seed: [u8; 32]) -> Vec<u8> {
+    let mut prefix = Vec::new();
+    let mut entry = |name: &[u8], v: &[u8]| {
+        prefix.extend((name.len() as u64).to_le_bytes());
+        prefix.extend(name);
+        prefix.extend((v.len() as u64).to_le_bytes());
+        prefix.extend(v);
+    };
+    entry(b"domain", b"akita/commitment/public-field-stream");
+    entry(b"derivation", b"shake256-paged-v1");
+    entry(b"page_field_elements", &4096u64.to_le_bytes());
+    entry(b"seed", &seed);
+    let mut modulus = [0; 32];
+    modulus[16..].copy_from_slice(&MODULUS.to_be_bytes());
+    entry(b"field", &modulus);
+    entry(b"page", &[0; 8]);
+    prefix.truncate(prefix.len() - 8);
+    prefix
+}
+
+pub struct VerifierKey {
+    seed: [u8; 32],
+    matrix: Vec<u128>,
+}
+
+impl VerifierKey {
+    /// Derive the public matrix for both supported schedules once per setup seed.
+    pub fn new(seed: [u8; 32]) -> Self {
+        let mut header = setup_prefix(seed);
+        let offset = header.len();
+        header.resize(offset + 8, 0);
+        let mut matrix = vec![0; 6063 * 128];
+        for (page, fields) in matrix.chunks_mut(4096).enumerate() {
+            header[offset..].copy_from_slice(&(page as u64).to_le_bytes());
+            let mut state = sponge(&header, 0x1f);
+            let mut cursor = 0;
+            let mut word = || {
+                if cursor == 17 {
+                    permute(&mut state);
+                    cursor = 0;
+                }
+                cursor += 1;
+                state[cursor - 1] as u128
+            };
+            for value in fields {
+                loop {
+                    let candidate = word() | (word() << 64);
+                    if candidate < MODULUS {
+                        *value = candidate;
+                        break;
+                    }
+                }
+            }
+        }
+        Self { seed, matrix }
+    }
+}
+
+fn sponge(input: &[u8], domain: u8) -> [u64; 25] {
     let mut state = [0u64; 25];
     let mut blocks = input.chunks_exact(136);
     let mut absorb = |bytes: &[u8]| {
@@ -6066,9 +6109,13 @@ fn hash(input: &[u8]) -> [u8; 32] {
     let tail = blocks.remainder();
     let mut end = [0u8; 136];
     end[..tail.len()].copy_from_slice(tail);
-    end[tail.len()] ^= 6;
+    end[tail.len()] ^= domain;
     end[135] ^= 128;
     absorb(&end);
+    state
+}
+fn hash(input: &[u8]) -> [u8; 32] {
+    let state = sponge(input, 6);
     std::array::from_fn(|i| state[i / 8].to_le_bytes()[i % 8])
 }
 fn draw_fields(digest: [u8; 32], count: usize) -> Vec<u128> {
@@ -6468,6 +6515,54 @@ fn verify_silu(
         return Err("SiLU table sumcheck failed".into());
     }
     Ok((lookup_point, digest))
+}
+
+impl VerifierKey {
+    /// Check every greedy PCS opening and return the outstanding model claims.
+    pub fn reduce_model(
+        &self,
+        table: &[i16],
+        norm_weights: &[i32; 1024],
+        layers: &[LayerWeights<'_>; 28],
+        embeddings: &[i16],
+        context: [u8; 32],
+        tokens: &[u32],
+        positions: &[u32],
+        ids: &[u32],
+        scores: &[i32],
+        roots: &[[u8; 256]],
+        head: &HeadProof,
+        openings: &[Vec<u8>],
+    ) -> Result<HeadClaims, String> {
+        if openings.len() != roots.len() {
+            return Err("wrong number of greedy openings".into());
+        }
+        let claims = reduce_greedy_head(
+            table,
+            norm_weights,
+            layers,
+            embeddings,
+            context,
+            self.seed,
+            tokens,
+            positions,
+            ids,
+            scores,
+            roots,
+            head,
+        )?;
+        for (i, proof) in openings.iter().enumerate() {
+            verify_opening(
+                self,
+                b"greedy",
+                &roots[i],
+                &claims.margin_points[i],
+                &head.margins[i].values,
+                proof,
+            )?;
+        }
+        Ok(claims)
+    }
 }
 
 /// Reduce every block against trusted Q14 weights and the public embeddings.
@@ -8014,21 +8109,56 @@ pub fn reduce_greedy_head(
                 digest_in = digest_out;
             }
             let (time, channel) = incoming.split_at(dimension);
+            // The first block's input and RMSNorm weights are public. Evaluate its
+            // division witnesses while checking the embedding at the residual point.
+            let first = blocks.last().ok_or("missing embedding block")?;
+            let (stats_point, claimed_stats) = &first.previous_input_statistics;
+            let stats_basis = equality(stats_point);
+            let norm_basis = equality(&first.qkv_input.0[dimension..]);
             let basis = equality(channel);
-            let embedded = equality(time)
+            let mut embedding_stats = [0; 5];
+            let mut embedded = 0;
+            for (t, (w, &id)) in equality(time)
                 .into_iter()
                 .zip(tokens)
                 .take(r.position as usize + 1)
-                .fold(0, |sum, (w, &id)| {
-                    let offset = id as usize * 1024;
-                    let row = basis
-                        .iter()
-                        .zip(&embeddings[offset..offset + 1024])
-                        .fold(0, |a, (&b, &v)| add(a, signed_product(b, i32::from(v))));
-                    add(sum, mul(w, row))
-                });
-            if value_in != embedded {
-                return Err("embedding evaluation failed".into());
+                .enumerate()
+            {
+                let start = id as usize * 1024;
+                let row = &embeddings[start..start + 1024];
+                let squares: u64 = row.iter().map(|&x| i64::from(x).pow(2) as u64).sum();
+                let adjusted = squares + 1024 * 268 + 512;
+                let den = (adjusted / 1024).isqrt();
+                let lower = adjusted - 1024 * den * den;
+                let upper = 2048 * den + 1023 - lower;
+                let mut residual = 0;
+                let mut remainder = 0;
+                for (c, &x) in row.iter().enumerate() {
+                    residual = add(residual, signed_product(basis[c], i32::from(x)));
+                    let n = i64::from(x) * i64::from(layers[0].input_norm[c]);
+                    let q = n.signum() * ((n.abs() + den as i64 / 2) / den as i64);
+                    if q.unsigned_abs() >= 1 << 28 {
+                        return Err("embedding normalization exceeds activation range".into());
+                    }
+                    remainder = add(
+                        remainder,
+                        signed_product(norm_basis[c], (n - q * den as i64) as i32),
+                    );
+                }
+                embedded = add(embedded, mul(w, residual));
+                let d = u128::from(den);
+                for (sum, value) in embedding_stats.iter_mut().zip([
+                    inverse(d),
+                    d,
+                    remainder,
+                    lower.into(),
+                    upper.into(),
+                ]) {
+                    *sum = add(*sum, mul(stats_basis[t], value));
+                }
+            }
+            if value_in != embedded || embedding_stats != *claimed_stats {
+                return Err("embedding or input RMSNorm evaluation failed".into());
             }
             Ok(DownClaim {
                 blocks,
@@ -8495,6 +8625,16 @@ fn projection_seed(context: [u8; 32], width: u32, p: &[u128], q: &[u128], claim:
     }
     bytes.extend(claim.to_le_bytes());
     hash(&bytes)
+}
+fn inverse(x: u128) -> u128 {
+    let mut z = 1;
+    for b in (0..128).rev() {
+        z = mul(z, z);
+        if (MODULUS - 2) >> b & 1 != 0 {
+            z = mul(z, x);
+        }
+    }
+    z
 }
 fn signed_product(value: u128, weight: i32) -> u128 {
     let n = mul(value, weight.unsigned_abs() as u128);
@@ -9208,14 +9348,15 @@ fn read_third_relation<'a>(
 }
 /// Verify the complete opening of one packed one-hot group against its public commitment.
 pub fn verify_opening(
-    seed: [u8; 32],
+    key: &VerifierKey,
     session: &[u8],
     root: &[u8; 256],
     query: &[u128],
     values: &[u128],
     proof: &[u8],
-    matrix: &[u128],
 ) -> Result<(), String> {
+    let seed = key.seed;
+    let matrix = &key.matrix;
     let (mut ch, current, mut point, mut value) =
         read_third_relation(seed, session, root, query, values, proof, matrix)?;
     let mut prior = current.to_vec();
@@ -10274,14 +10415,7 @@ fn ring64_inv(a: &[u128]) -> Result<Vec<u128>, String> {
         if a[0] == 0 {
             return Err("noninvertible terminal challenge".into());
         }
-        let mut z = 1;
-        for b in (0..128).rev() {
-            z = mul(z, z);
-            if (MODULUS - 2) >> b & 1 != 0 {
-                z = mul(z, a[0])
-            }
-        }
-        return Ok(vec![z]);
+        return Ok(vec![inverse(a[0])]);
     }
     let conjugate: Vec<_> = a
         .iter()

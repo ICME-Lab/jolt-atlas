@@ -280,6 +280,7 @@ mod metal {
                     "recursive_coin_values",
                     "reduced_rotations",
                     "reduced_linear",
+                    "response_norm",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -598,6 +599,11 @@ mod metal {
         trace_range: Vec<u8>,
         trace_relation: Vec<u8>,
         trace_payload: Object,
+        next_payload: Object,
+        next_root: Object,
+        next_witness: Object,
+        next_len: usize,
+        next_nonces: [u32; 2],
         trace_witness: Object,
         trace_len: usize,
         trace_root: Object,
@@ -699,7 +705,7 @@ mod metal {
                         e,
                         95,
                         &[(&valid, 0), (&pool, 0), (&coins, 0), (&status, 0)],
-                        0u32,
+                        [327u32, 6],
                         1,
                     );
                     m.dispatch(
@@ -1063,6 +1069,28 @@ mod metal {
         pub fn trace_payload(&self) -> [u8; 256] {
             unsafe { Metal::contents::<[u8; 256]>(&self.trace_payload).read() }
         }
+        pub fn next_evaluation_commitment(&self) -> [u8; 256] {
+            unsafe { Metal::contents::<[u8; 256]>(&self.next_payload).read() }
+        }
+        pub fn third_fold_prefix(&self) -> Vec<u8> {
+            let mut wire = self.trace_relation_prefix();
+            wire.extend(self.next_evaluation_commitment());
+            for nonce in self.next_nonces {
+                varint(&mut wire, nonce);
+            }
+            unsafe {
+                wire.extend_from_slice(std::slice::from_raw_parts(
+                    Metal::contents(&self.next_root),
+                    128 * 16,
+                ));
+            }
+            wire
+        }
+        pub fn third_witness(&self) -> &[i8] {
+            unsafe {
+                std::slice::from_raw_parts(Metal::contents(&self.next_witness), self.next_len)
+            }
+        }
         pub fn trace_fold_prefix(&self) -> Vec<u8> {
             let mut wire = self.recursive_relation_prefix();
             wire.extend(self.trace_payload());
@@ -1295,7 +1323,9 @@ mod metal {
                                 sd: u32,
                                 sc: u32,
                                 sb: u32,
-                                live: u32| unsafe {
+                                live: u32,
+                                radix: u32,
+                                planes: u32| unsafe {
                 // The next PCS instance binds the reduced public point and scalar.
                 m.dispatch(e, 39, &[(&channel, 0), (point, 0)], bits, 1);
                 m.dispatch(e, 39, &[(&channel, 0), (value, 0)], 1u32, 1);
@@ -1317,7 +1347,7 @@ mod metal {
                     e,
                     38,
                     &[(&eval_rows, 0), (&range_buffers[0], 0)],
-                    [sb * 64, 64, base, depth],
+                    [sb * 64, 64, radix, planes],
                     (sb * 64).div_ceil(128) as usize,
                 );
                 compress(
@@ -1325,7 +1355,7 @@ mod metal {
                     &range_buffers[0],
                     &eval_aux,
                     payload,
-                    [64, sb * depth, sd / 64, 1, sb * 64 * depth],
+                    [64, sb * planes, sd / 64, 1, sb * 64 * planes],
                 );
                 m.dispatch(e, 39, &[(&channel, 0), (payload, 0)], 16u32, 1);
             };
@@ -1735,6 +1765,8 @@ mod metal {
                         sc,
                         sb,
                         key.witness_size,
+                        base,
+                        depth,
                     );
                     Ok(())
                 })
@@ -1795,6 +1827,8 @@ mod metal {
                             sd: u32,
                             sc: u32,
                             depth2: u32,
+                            radix: u32,
+                            cap: u32,
                             chunks: &[u32]|
                  -> Result<_, String> {
                     let sb = *chunks.last().unwrap();
@@ -1805,9 +1839,17 @@ mod metal {
                     let ends = m.upload(chunks)?;
 
                     let snapshot = m.buffer(208, true)?;
-                    let rng = m.buffer(sb as usize * 16, true)?;
-                    let flags = m.buffer(sb as usize * 4, true)?;
-                    let recursive_nonces = m.upload(&[0u32; 2])?;
+                    let candidates = if cap == 0 { sb } else { 478 };
+                    let words = if cap == 0 {
+                        sb * 2
+                    } else {
+                        (candidates * 131).div_ceil(64)
+                    };
+                    let rng = m.buffer(words as usize * 8, true)?;
+                    let pool = m.buffer(candidates as usize * 64, true)?;
+                    let trig = m.upload(super::TERMINAL_COS)?;
+                    let flags = m.buffer(candidates as usize * 4, true)?;
+                    let recursive_nonces = m.upload(&[0u32; 3])?;
                     let mut seconds = 0.;
                     let mut retry = 0;
                     loop {
@@ -1822,7 +1864,7 @@ mod metal {
                                 e,
                                 30,
                                 &[(&channel, 0), (&recursive_nonces, 0), (&rng, 0)],
-                                [sb.next_power_of_two().ilog2(), sb * 2, retry, 0],
+                                [sb.next_power_of_two().ilog2(), words, retry, 0],
                                 1,
                             );
                             m.dispatch(
@@ -1831,13 +1873,27 @@ mod metal {
                                 &[
                                     (&rng, 0),
                                     (&choose, 0),
-                                    (&choose, 0),
-                                    (&recursive_coins, 0),
+                                    (&trig, 0),
+                                    (if cap == 0 { &recursive_coins } else { &pool }, 0),
                                     (&flags, 0),
                                 ],
-                                [sb, 10],
-                                sb.div_ceil(128) as usize,
+                                [candidates, if cap == 0 { 10 } else { 11 }],
+                                candidates.div_ceil(128) as usize,
                             );
+                            if cap != 0 {
+                                m.dispatch(
+                                    e,
+                                    95,
+                                    &[
+                                        (&flags, 0),
+                                        (&pool, 0),
+                                        (&recursive_coins, 0),
+                                        (&recursive_nonces, 0),
+                                    ],
+                                    [candidates, sb],
+                                    1,
+                                );
+                            }
                             m.dispatch(
                                 e,
                                 99,
@@ -1849,12 +1905,16 @@ mod metal {
                                     (&bounds, 0),
                                     (&ends, 0),
                                 ],
-                                [sd, sc, base | (depth2 << 8), live],
+                                [sd, sc, radix | (depth2 << 8), live],
                                 count.div_ceil(128) as usize,
                             );
+                            if cap != 0 {
+                                m.dispatch(e, 180, &[(&raw, 0), (&bounds, 0)], [count, cap], 1);
+                            }
                             Ok(())
                         })?;
                         if Metal::contents::<u32>(&bounds).read() == 0
+                            && Metal::contents::<u32>(&recursive_nonces).add(2).read() == 0
                             && Metal::contents::<u32>(&recursive_nonces).add(1).read() != u32::MAX
                         {
                             break;
@@ -1870,8 +1930,16 @@ mod metal {
                     ];
                     Ok((recursive_response, recursive_coins, raw, nonces, seconds))
                 };
-                let (recursive_response, recursive_coins, raw, recursive_nonces, seconds) =
-                    fold(&successor, key.witness_size, sd, sc, depth2, &chunks)?;
+                let (recursive_response, recursive_coins, raw, recursive_nonces, seconds) = fold(
+                    &successor,
+                    key.witness_size,
+                    sd,
+                    sc,
+                    depth2,
+                    base,
+                    0,
+                    &chunks,
+                )?;
                 gpu_seconds += seconds;
                 let (mapping, live, groups) =
                     super::recursive_spans(sd, sr, depth, sc * sd * depth2, &chunks);
@@ -2217,6 +2285,8 @@ mod metal {
                         1024,
                         blocks,
                         live,
+                        base,
+                        depth,
                     );
                     Ok(())
                 })?;
@@ -2263,8 +2333,16 @@ mod metal {
                 };
                 let recursive_relation = read_relation(h)?;
                 let fold_depth = if sd == 128 { 3 } else { 4 };
-                let (trace_digits, trace_coins, _, trace_nonces, seconds) =
-                    fold(&recursive_witness, live, 64, 1024, fold_depth, &[0, blocks])?;
+                let (trace_digits, trace_coins, _, trace_nonces, seconds) = fold(
+                    &recursive_witness,
+                    live,
+                    64,
+                    1024,
+                    fold_depth,
+                    base,
+                    0,
+                    &[0, blocks],
+                )?;
                 gpu_seconds += seconds;
                 // The reduced evaluation relation needs Z/E/T and the two compressed
                 // image bit-decompositions. Quotient witnesses stop at the preceding level.
@@ -2273,6 +2351,7 @@ mod metal {
                 let map = m.upload(&layout)?;
                 let trace_witness = m.buffer(dst as usize, false)?;
                 let trace_root = m.buffer(256, false)?;
+                let next_payload = m.buffer(256, false)?;
                 let (rank, radix, planes) = if sd == 128 { (5, 6, 22) } else { (4, 5, 26) };
                 let blocks = dst.div_ceil(65536);
                 let inner = blocks * rank * 64;
@@ -2393,12 +2472,84 @@ mod metal {
                         &switches,
                         &recursive_end,
                     );
+                    bind_opening(
+                        e,
+                        &trace_witness,
+                        &switches,
+                        &recursive_end,
+                        &next_payload,
+                        rounds,
+                        64,
+                        1024,
+                        blocks,
+                        dst,
+                        radix,
+                        planes,
+                    );
+                    Ok(())
+                })?;
+                let cap = if sd == 128 { 0 } else { 402091717 };
+                let (response3, _, _, next_nonces, dt) =
+                    fold(&trace_witness, dst, 64, 1024, 2, radix, cap, &[0, blocks])?;
+                gpu_seconds += dt;
+                let (spans, next_len, count) =
+                    super::trace_spans(blocks, rank, outer_ranks, planes, 2);
+                let next_map = m.upload(&spans)?;
+                let next_witness = m.buffer(next_len as usize, false)?;
+                let next_root = m.buffer(128 * 16, false)?;
+                let next_blocks = next_len.div_ceil(32768);
+                let next_rank = if sd == 128 { 5 } else { 4 };
+                let inner = next_blocks * next_rank * 64;
+                gpu_seconds += m.submit(|e| {
+                    m.dispatch(
+                        e,
+                        35,
+                        &[
+                            (&next_map, 0),
+                            (&response3, 0),
+                            (&eval_rows, 0),
+                            (&images, 0),
+                            (&quot, 0),
+                            (&aux, 0),
+                            (&eval_aux, 0),
+                            (&next_witness, 0),
+                        ],
+                        [spans.len() as u32, radix, planes, 0],
+                        count as usize,
+                    );
+                    mat(
+                        e,
+                        &next_witness,
+                        &images,
+                        0,
+                        [64, 512, next_rank, next_blocks, next_len],
+                    );
+                    m.dispatch(
+                        e,
+                        38,
+                        &[(&images, 0), (&digits, 0)],
+                        [inner, 64, 6, 22],
+                        inner.div_ceil(128) as usize,
+                    );
+                    mat(
+                        e,
+                        &digits,
+                        &next_root,
+                        0,
+                        [64, next_blocks * next_rank * 22, 2, 1, inner * 22],
+                    );
+                    m.dispatch(e, 39, &[(&channel, 0), (&next_root, 0)], 128u32, 1);
                     Ok(())
                 })?;
                 Ok(PreparedOpening {
                     trace_relation: read_relation(dst.next_power_of_two().ilog2() as usize)?,
                     trace_range: read_range(&trace_layout)?,
                     trace_payload,
+                    next_payload,
+                    next_root,
+                    next_witness,
+                    next_len: next_len as usize,
+                    next_nonces,
                     trace_witness,
                     trace_len: dst as usize,
                     trace_root,
@@ -8575,7 +8726,48 @@ fn recursive_check(
     stop: RecursiveStop,
 ) -> Result<([u128; 16], Vec<u128>, u128, u128), String> {
     let mut st = replay_range(seed, session, commitment, query, values, proof)?;
-    let (target, w) = verify_root_relation(&mut st, query, public_matrix)?;
+    let result = read_recursive(&mut st, query, public_matrix, stop)?;
+    if !st.ch.wire.is_empty() {
+        return Err("trailing recursive proof bytes".into());
+    }
+    Ok(result)
+}
+
+/// Read the third fold and derive its sparse challenges. Its raw commitment
+/// remains an obligation for the following range, relation and terminal proof.
+pub fn read_third_fold(
+    seed: [u8; 32],
+    session: &[u8],
+    root: &[u8; 256],
+    query: &[u128],
+    values: &[u128],
+    proof: &[u8],
+    matrix: &[u128],
+) -> Result<([u128; 128], Vec<[i8; 64]>), String> {
+    let mut st = replay_range(seed, session, root, query, values, proof)?;
+    let (_, point, value, _) =
+        read_recursive(&mut st, query, matrix, RecursiveStop::TraceRelation)?;
+    let ch = &mut st.ch;
+    let blocks: usize = if query.len() == 13 { 7 } else { 16 };
+    let _payload = ch.fold_payload(&point, value, blocks)?;
+    let coins = if blocks == 7 {
+        fold_coins(&(0..blocks * 2).map(|_| ch.draw()).collect::<Vec<_>>())
+    } else {
+        filtered_coins(ch, 16, 478)?
+    };
+    let root = ch.fields::<128>()?;
+    if !ch.wire.is_empty() {
+        return Err("trailing third fold bytes".into());
+    }
+    Ok((root, coins))
+}
+fn read_recursive(
+    st: &mut RootReplay<'_>,
+    query: &[u128],
+    public_matrix: &[u128],
+    stop: RecursiveStop,
+) -> Result<([u128; 16], Vec<u128>, u128, u128), String> {
+    let (target, w) = verify_root_relation(st, query, public_matrix)?;
     let ch = &mut st.ch;
     let (blocks, sd, stages, rounds) = if query.len() == 13 {
         (30usize, 128u32, &[2, 4, 4][..], 21)
@@ -8584,9 +8776,6 @@ fn recursive_check(
     };
     let (evaluation, words, root) = ch.read_fold(&target, w, blocks)?;
     let (alpha, anchor, beta, image, binary, mix) = read_digit_range(ch, sd, rounds, 4, stages)?;
-    if matches!(stop, RecursiveStop::Range) && !ch.wire.is_empty() {
-        return Err("trailing recursive range data".into());
-    }
     let row = if sd == 128 { 11 } else { 14 };
     let joint = relation_claim(alpha, &beta, row, &st.successor, &evaluation, w, mix, image);
     if matches!(stop, RecursiveStop::Range) {
@@ -8594,9 +8783,6 @@ fn recursive_check(
     }
     let (point, value) = {
         let (point, value, claim) = ch.relation_rounds(joint, rounds)?;
-        if matches!(stop, RecursiveStop::Relation) && !ch.wire.is_empty() {
-            return Err("trailing recursive relation data".into());
-        }
         let (linear, spans) = recursive_linear_at(
             sd as usize,
             alpha,
@@ -8639,13 +8825,10 @@ fn recursive_check(
             let (l, spans) =
                 trace_linear_at(blocks, alpha, &beta, &point, &x, &coins, public_matrix)?;
             let q = digit_weight(&anchor, &x, binary, mix, &spans);
-            if !ch.wire.is_empty() || end != mul(v, add(l, mul(add(v, 1), q))) {
+            if end != mul(v, add(l, mul(add(v, 1), q))) {
                 return Err("evaluation-trace relation failed".into());
             }
             return Ok((commitment, x, v, joint));
-        }
-        if !ch.wire.is_empty() {
-            return Err("trailing evaluation-trace range data".into());
         }
         return Ok((commitment, anchor, image, joint));
     }
@@ -8693,12 +8876,12 @@ impl Reader<'_> {
         let [value] = self.fields::<1>()?;
         Ok((point, value, claim))
     }
-    fn read_fold(
+    fn fold_payload(
         &mut self,
         point: &[u128],
         value: u128,
         blocks: usize,
-    ) -> Result<([u128; 16], Vec<u64>, [u128; 16]), String> {
+    ) -> Result<[u128; 16], String> {
         for x in point.iter().copied().chain([value]) {
             self.absorb(&x.to_le_bytes());
         }
@@ -8707,6 +8890,15 @@ impl Reader<'_> {
             return Err("recursive response nonce out of range".into());
         }
         self.work(blocks.next_power_of_two().ilog2())?;
+        Ok(payload)
+    }
+    fn read_fold(
+        &mut self,
+        point: &[u128],
+        value: u128,
+        blocks: usize,
+    ) -> Result<([u128; 16], Vec<u64>, [u128; 16]), String> {
+        let payload = self.fold_payload(point, value, blocks)?;
         let words = (0..blocks * 2).map(|_| self.draw()).collect();
         Ok((payload, words, self.fields::<16>()?))
     }
@@ -8911,50 +9103,48 @@ fn trace_linear_at(
     Ok((total, spans))
 }
 
-fn fold_coins(words: &[u64]) -> Vec<[i8; 64]> {
-    let choose = terminal_binomials();
-    let unrank = |mut n: usize, mut k: usize, mut rank: u64| {
+fn sparse_coin(table: &[u64], twos: usize, rank: u128, sign: impl Fn(usize) -> i8) -> [i8; 64] {
+    let choose = |mut n: usize, mut k: usize, mut index: u64| {
         let mut mask = 0u64;
         while k > 0 {
             n -= 1;
-            let v = choose[32 * n + k];
-            if rank >= v {
+            let size = table[n * 32 + k];
+            if index >= size {
                 mask |= 1 << n;
-                rank -= v;
+                index -= size;
                 k -= 1;
             }
         }
         mask
     };
-    let mut coins = Vec::new();
-    for pair in words.chunks_exact(2) {
-        let x = u128::from(pair[0]) | (u128::from(pair[1]) << 64);
-        let rank = x >> 41;
-        let radix = u128::from(choose[64 * 32 + 31]);
-        let ones = unrank(64, 31, (rank % radix) as u64);
-        let twos = unrank(33, 10, (rank / radix) as u64);
-        let (mut u, mut v, mut free) = (0, 31, 0);
-        let mut vals = [0i8; 64];
-        for (i, c) in vals.iter_mut().enumerate() {
-            let sign = if ones >> i & 1 != 0 {
-                u += 1;
-                Some((u - 1, 1))
+    let base = u128::from(table[64 * 32 + 31]);
+    let one = choose(64, 31, (rank % base) as u64);
+    let two = choose(33, twos, (rank / base) as u64);
+    let (mut a, mut b, mut free) = (0, 31, 0);
+    std::array::from_fn(|i| {
+        if one >> i & 1 != 0 {
+            a += 1;
+            sign(a - 1)
+        } else {
+            free += 1;
+            if two >> (free - 1) & 1 != 0 {
+                b += 1;
+                2 * sign(b - 1)
             } else {
-                free += 1;
-                if twos >> (free - 1) & 1 != 0 {
-                    v += 1;
-                    Some((v - 1, 2))
-                } else {
-                    None
-                }
-            };
-            if let Some((bit, n)) = sign {
-                *c = if x >> bit & 1 == 0 { n } else { -n };
+                0
             }
         }
-        coins.push(vals);
-    }
-    coins
+    })
+}
+fn fold_coins(words: &[u64]) -> Vec<[i8; 64]> {
+    let table = terminal_binomials();
+    words
+        .chunks_exact(2)
+        .map(|pair| {
+            let x = u128::from(pair[0]) | (u128::from(pair[1]) << 64);
+            sparse_coin(&table, 10, x >> 41, |i| 1 - 2 * ((x >> i) & 1) as i8)
+        })
+        .collect()
 }
 
 fn recursive_linear_at(
@@ -9329,27 +9519,20 @@ fn terminal_binomials() -> Vec<u64> {
     }
     c
 }
-fn terminal_coins(reader: &mut Reader<'_>) -> Result<[[i8; 64]; 6], String> {
-    let words: Vec<_> = (0..670).map(|_| reader.draw()).collect();
+fn filtered_coins(
+    reader: &mut Reader<'_>,
+    count: usize,
+    pool: usize,
+) -> Result<Vec<[i8; 64]>, String> {
+    let words: Vec<_> = (0..(pool * 131).div_ceil(64))
+        .map(|_| reader.draw())
+        .collect();
     let bit = |i: usize| (words[i / 64] >> (i % 64)) & 1;
     let c = terminal_binomials();
-    let unrank = |mut rank: u64, mut n: usize, mut k: usize| {
-        let mut mask = 0u64;
-        while k > 0 {
-            n -= 1;
-            let v = c[n * 32 + k];
-            if rank >= v {
-                mask |= 1 << n;
-                rank -= v;
-                k -= 1;
-            }
-        }
-        mask
-    };
     let cos = |n: usize| i64::from_le_bytes(TERMINAL_COS[(n % 128) * 8..][..8].try_into().unwrap());
-    let mut out = [[0i8; 64]; 6];
+    let mut out = vec![[0i8; 64]; count];
     let mut found = 0;
-    for start in (0..327 * 131).step_by(131) {
+    for start in (0..pool * 131).step_by(131) {
         let rank = (0..89)
             .rev()
             .fold(0u128, |x, i| 2 * x + u128::from(bit(start + 42 + i)));
@@ -9357,22 +9540,7 @@ fn terminal_coins(reader: &mut Reader<'_>) -> Result<[[i8; 64]; 6], String> {
         if rank >= radix * u128::from(c[33 * 32 + 11]) {
             continue;
         }
-        let ones = unrank((rank % radix) as u64, 64, 31);
-        let twos = unrank((rank / radix) as u64, 33, 11);
-        let (mut p, mut q, mut n) = (0, 31, 0);
-        let mut poly = [0i8; 64];
-        for (i, v) in poly.iter_mut().enumerate() {
-            if ones >> i & 1 != 0 {
-                *v = 1 - 2 * bit(start + p) as i8;
-                p += 1;
-            } else {
-                if twos >> n & 1 != 0 {
-                    *v = 2 - 4 * bit(start + q) as i8;
-                    q += 1;
-                }
-                n += 1;
-            }
-        }
+        let poly = sparse_coin(&c, 11, rank, |i| 1 - 2 * bit(start + i) as i8);
         if (1..64).step_by(2).all(|k| {
             let component = |off| {
                 i128::from(
@@ -9388,7 +9556,7 @@ fn terminal_coins(reader: &mut Reader<'_>) -> Result<[[i8; 64]; 6], String> {
         }) {
             out[found] = poly;
             found += 1;
-            if found == 6 {
+            if found == count {
                 return Ok(out);
             }
         }
@@ -9514,7 +9682,7 @@ fn verify_terminal(
         return Err("invalid terminal retry".into());
     }
     ch.work(3)?;
-    let coins = terminal_coins(&mut ch)?;
+    let coins = filtered_coins(&mut ch, 6, 327)?;
     let (len, wire) = ch
         .wire
         .split_at_checked(4)

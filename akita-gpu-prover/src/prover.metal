@@ -1603,10 +1603,10 @@ kernel void terminal_candidates(device const ulong *bits,device const ulong *cho
     for(uint j=0;j<64;j++)pool[64*i+j]=coin[j];valid[i]=1;
 }
 kernel void terminal_choose(device const uint *valid,device const char *pool,device char *coins,device uint *status,
-                            constant uint &unused,uint lane [[thread_position_in_grid]]){
+                            constant uint2 &size,uint lane [[thread_position_in_grid]]){
     if(lane>=64)return;uint n=0;
-    for(uint i=0;i<327&&n<6;i++)if(valid[i])coins[(n++)*64+lane]=pool[i*64+lane];
-    if(!lane)status[2]=n!=6;
+    for(uint i=0;i<size.x&&n<size.y;i++)if(valid[i])coins[(n++)*64+lane]=pool[i*64+lane];
+    if(!lane)status[2]=n!=size.y;
 }
 kernel void terminal_response(device const char *w,device const char *coins,device int *z,device ulong2 *stats,
                               constant uint &live,uint g [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
@@ -2657,4 +2657,13 @@ kernel void reduced_linear(device const uint *spans,device const F *p,device con
     F pow2={};pow2[bit/32]=1u<<(bit%32);
     out[i]=field_sub(times(beta[to],key[large+(first?0:512*32)+j]),
                      times(beta[from],times(pow2,p[off%(first?64:32)])));
+}
+
+kernel void response_norm(device const int *response,device atomic_uint *failure,
+                          constant uint2 &size,uint lane [[thread_index_in_threadgroup]]){
+    ulong sum=0;
+    for(uint i=lane;i<size.x;i+=128){long x=response[i];sum+=ulong(x*x);}
+    threadgroup ulong parts[128];parts[lane]=sum;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=64;n;n/=2){if(lane<n)parts[lane]+=parts[lane+n];threadgroup_barrier(mem_flags::mem_threadgroup);}
+    if(!lane&&parts[0]>size.y)atomic_store_explicit(failure,1u,memory_order_relaxed);
 }

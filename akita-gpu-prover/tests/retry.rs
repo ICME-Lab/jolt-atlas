@@ -100,7 +100,7 @@ fn terminal_opening_matches_native_challenges_and_checks_public_evaluation() {
     ch.absorb(dig);
     ch.nonce().unwrap();
     ch.work(3).unwrap();
-    let stream = FoldChallengeFamily::new(
+    let family = FoldChallengeFamily::new(
         FoldChallengeDrawDomain::EvaluationTrace,
         64,
         SparseChallengeConfig {
@@ -109,20 +109,24 @@ fn terminal_opening_matches_native_challenges_and_checks_public_evaluation() {
         },
         Some(OperatorNormRejection::D64_SELECTIVE_L2),
     )
-    .unwrap()
-    .stream(6)
     .unwrap();
-    assert_eq!(stream.message_len(), 670 * 8);
-    let mut refch = crate::Reader { wire: &[], ..ch };
-    let message: Vec<_> = (0..670).flat_map(|_| refch.draw().to_le_bytes()).collect();
-    let native = stream.decode(&message).unwrap().unwrap();
-    let actual = crate::terminal_coins(&mut ch).unwrap();
-    for (a, n) in actual.iter().zip(native) {
-        let mut c = [0i8; 64];
-        for (&j, &v) in n.positions.iter().zip(n.coeffs.iter()) {
-            c[j as usize] = v;
+    for (count, pool) in [(6usize, 327usize), (16, 478)] {
+        let stream = family.stream(count).unwrap();
+        assert_eq!(stream.candidates(), pool);
+        let mut reference = crate::Reader { wire: &[], ..ch };
+        let mut local = crate::Reader { wire: &[], ..ch };
+        let message: Vec<_> = (0..stream.message_len() / 8)
+            .flat_map(|_| reference.draw().to_le_bytes())
+            .collect();
+        let native = stream.decode(&message).unwrap().unwrap();
+        let actual = crate::filtered_coins(&mut local, count, pool).unwrap();
+        for (a, n) in actual.iter().zip(native) {
+            let mut c = [0i8; 64];
+            for (&j, &v) in n.positions.iter().zip(n.coeffs.iter()) {
+                c[j as usize] = v;
+            }
+            assert_eq!(a, &c);
         }
-        assert_eq!(a, &c);
     }
     let wall = std::time::Instant::now();
     crate::verify_terminal(reader(&proof), &commitment, &point, value, &key).unwrap();

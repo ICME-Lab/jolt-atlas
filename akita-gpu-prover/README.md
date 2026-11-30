@@ -33,15 +33,18 @@ claim and terminal identity, and independently evaluate the packed witness
 at the resulting point. The first recursive level consumes that point on
 Metal, checks the carried value, and commits the packed opening partials.
 It decodes the native mixed-sign sparse challenges and folds the digit
-witness using a single-prime NTT. It prepares the relation quotients and
+witness in the polynomial ring. It prepares the relation quotients and
 assembles and commits the next witness using the same layout routine as the
 root. Tests compare both layouts with Akita and replay through the first
 recursive Stage 2. In the second recursion Metal consumes the point and
 scalar from Stage 2, commits the folded evaluation rows, derives the sparse
 challenges and constructs the next signed witness. It commits this witness
 and proves its digit range and evaluation relation. The independent verifier
-checks both and derives one evaluation of the new witness. The remaining
-recursive folds and terminal check still need to be connected.
+checks both and derives one evaluation of the new witness. The third fold
+uses that point on Metal, applies the scheduled response bound, and commits
+the next witness as two uncompressed ring elements. Tests independently
+derive its folded response and recompute both commitment elements. The third
+range and relation, subsequent folds and terminal check remain to be connected.
 
 `Qwen3::trace_and_commit` loads the GPU proof pipeline with the public Q14
 weights and the supplied tokens and output positions. The Metal reverse pass

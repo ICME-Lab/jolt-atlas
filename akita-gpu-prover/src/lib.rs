@@ -257,6 +257,15 @@ mod metal {
                     "causal_exp_hist",
                     "causal_exp_bind",
                     "causal_exp_pairs",
+                    "causal_qk_remainders",
+                    "causal_qk_seed",
+                    "causal_qk_pairs",
+                    "causal_qk_end",
+                    "causal_key_suffix",
+                    "causal_key_pairs",
+                    "point_snapshot",
+                    "block_rope_pairs",
+                    "block_rope_seed",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2045,6 +2054,9 @@ mod metal {
         silu: Object,
     }
     struct BlockTrace {
+        rotary: [Object; 2],
+        head_norm: [Object; 2],
+        qk_rem: Object,
         keys: Object,
         masses: Object,
         numerators: Object,
@@ -2275,6 +2287,9 @@ mod metal {
             let previous = commit
                 .map(|_| -> Result<_, String> {
                     Ok(BlockTrace {
+                        rotary: [buf(2048)?, buf(1024)?],
+                        head_norm: [buf(2048)?, buf(1024)?],
+                        qk_rem: m.buffer(32 * live * (live + 1), true)?,
                         keys: m.buffer(32 * live * (live + 1), true)?,
                         masses: m.buffer(16 * live * 16, true)?,
                         numerators: m.buffer(2048 * live * 8, true)?,
@@ -2418,17 +2433,22 @@ mod metal {
                 + 8 * (input_rounds - 6)
                 + 7
                 + 22
-                + 34;
+                + 34
+                + 6
+                + 2 * (input_rounds + 1)
+                + 2 * input_rounds
+                + 4 * input_rounds
+                + 8;
             let input_records = commit
                 .map(|_| m.buffer(k * input_stride * 16, false))
                 .transpose()?;
             let down = commit
                 .map(|_| -> Result<_, String> {
                     Ok((
+                        m.buffer(16384.max(time_bound * 2048) * 16, true)?,
                         m.buffer(16384.max(time_bound * 1024) * 16, true)?,
-                        m.buffer(16384.max(time_bound * 1024) * 16, true)?,
-                        m.buffer(14.max(input_rounds) * 48, true)?,
-                        m.buffer(16.max(time_bound) * 32, true)?,
+                        m.buffer(14.max(input_rounds + 1) * 48, true)?,
+                        m.buffer(16.max(2 * time_bound) * 32, true)?,
                         m.buffer(32, true)?,
                         m.buffer(k * 247 * 16, false)?,
                     ))
@@ -2496,6 +2516,8 @@ mod metal {
                 run(17, &[&self.weights[0], &tok, &residuals[0]], 1024, n * 8);
                 for (l, w) in self.weights[3..].chunks_exact(11).enumerate() {
                     let previous = previous.as_ref().filter(|_| l == 26);
+                    let query = previous.map_or(&query, |p| &p.rotary[0]);
+                    let key = previous.map_or(&key, |p| &p.rotary[1]);
                     let values = previous.map_or(&value, |v| &v.values);
                     let mid = previous.map_or(&mid, |v| &v.skip);
                     let gate = previous.map_or(&gate, |v| &v.gate);
@@ -2507,9 +2529,9 @@ mod metal {
                     };
                     norm(&residuals[l], &w[0], norm_input, 1024, n, false);
                     for (dst, weight, width, remainder) in [
-                        (&query, &w[1], 2048, None),
+                        (query, &w[1], 2048, None),
                         (
-                            projected_k.as_ref().filter(|_| l == 27).unwrap_or(&key),
+                            projected_k.as_ref().filter(|_| l == 27).unwrap_or(key),
                             &w[2],
                             1024,
                             None,
@@ -2527,13 +2549,13 @@ mod metal {
                         mm(norm_input, weight, dst, n, 1024, width, remainder);
                     }
                     if let Some(raw) = projected_q.as_ref().filter(|_| l == 27) {
-                        run(25, &[&query, &pos, raw], 2048, k * 16);
+                        run(25, &[query, &pos, raw], 2048, k * 16);
                     }
-                    for (tensor, scale, heads) in [(&query, &w[4], 16), (&key, &w[5], 8)] {
-                        let normalized = pre_rotation
-                            .as_ref()
-                            .filter(|_| l == 27)
-                            .map_or(tensor, |v| &v[usize::from(heads == 8)]);
+                    for (tensor, scale, heads) in [(query, &w[4], 16), (key, &w[5], 8)] {
+                        let normalized = pre_rotation.as_ref().filter(|_| l == 27).map_or_else(
+                            || previous.map_or(tensor, |p| &p.head_norm[usize::from(heads == 8)]),
+                            |v| &v[usize::from(heads == 8)],
+                        );
                         let raw = projected_k
                             .as_ref()
                             .filter(|_| l == 27 && heads == 8)
@@ -2547,7 +2569,7 @@ mod metal {
                         );
                     }
                     if let Some(q) = saved_q.as_ref().filter(|_| l == 27) {
-                        run(25, &[&query, &pos, q], 2048, k * 16);
+                        run(25, &[query, &pos, q], 2048, k * 16);
                     }
                     let ranges = score_ranges.as_ref().filter(|_| l == 27);
                     let (selected, remainders, bound) = ranges
@@ -2558,14 +2580,20 @@ mod metal {
                         e,
                         21,
                         &[
-                            (&query, 0),
-                            (&key, 0),
+                            (query, 0),
+                            (key, 0),
                             (&scores, 0),
                             (&error, 0),
                             (selected, 0),
                             (remainders, 0),
+                            (previous.map_or(&scores, |p| &p.qk_rem), 0),
                         ],
-                        [n as u32, bound],
+                        [
+                            n as u32,
+                            bound,
+                            if previous.is_some() { live as u32 } else { 0 },
+                            0,
+                        ],
                         n * 16,
                     );
                     if let Some((digits, _, _)) = rounding.as_ref().filter(|_| l == 27) {
@@ -2612,7 +2640,7 @@ mod metal {
                         2048,
                         1024,
                         (l == 27 && commit.is_some())
-                            .then_some(&query)
+                            .then_some(query)
                             .or_else(|| previous.map(|v| &v.attention_rem)),
                     );
                     run(23, &[mid, &residuals[l], mid, &error], 0, n * 8);
@@ -3464,6 +3492,9 @@ mod metal {
                         );
                         let projection = square + 4 * nrounds + 1;
                         let BlockTrace {
+                            rotary,
+                            head_norm,
+                            qk_rem,
                             keys,
                             masses,
                             numerators,
@@ -3816,6 +3847,112 @@ mod metal {
                         );
                         m.record_product(e, ga, gb, dc, dm, dp, 8192);
                         m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(ex + 5)], 13u32, 1);
+                        let rem = ex + 34;
+                        let rounds = t + 11;
+                        let qend = rem + 2 + 2 * rounds;
+                        let kend = qend + 2 + 2 * (rounds - 1);
+                        let qe = (gb, 0);
+                        let ke = (gb, time as usize * 16);
+                        let he = (gb, time as usize * 32);
+                        let sums = (gb, (2 * time as usize + 16) * 16);
+                        for (coords, dst, len) in [
+                            (rec(division + 3 * depth), qe, time),
+                            (rec(pt + 4), ke, time),
+                            (rec(pt), he, 16),
+                        ] {
+                            m.dispatch(e, 4, &[coords, dst], len, len.div_ceil(128) as usize);
+                        }
+                        m.dispatch(
+                            e,
+                            157,
+                            &[(qk_rem, 0), qe, ke, he, sums],
+                            live,
+                            16 * live as usize,
+                        );
+                        m.dispatch(e, 158, &[sums, rec(rem - 1), (dc, 0)], live * 16, 1);
+                        m.dispatch(
+                            e,
+                            159,
+                            &[
+                                (&rotary[0], 0),
+                                (&rotary[1], 0),
+                                qe,
+                                ke,
+                                he,
+                                (wtiles, 0),
+                                (ga, 0),
+                            ],
+                            [live, time],
+                            16,
+                        );
+                        m.record_product(e, wtiles, ga, dc, dm, dp, 2048 * time);
+                        m.dispatch(e, 77, &[(dm, 0), (wtiles, 0), rec(rem)], rounds as u32, 1);
+                        m.dispatch(e, 160, &[(ga, 0), rec(qend), (dc, 0)], 0u32, 1);
+                        let point = (dm, rounds * 32);
+                        let saved =
+                            |side: usize| (gb, (time as usize * 64 + 128 + side * rounds) * 16);
+                        m.dispatch(e, 163, &[point, saved(0)], rounds as u32, 1);
+                        m.dispatch(e, 161, &[point, qe, ke, sums], [live, time], 1);
+                        m.dispatch(
+                            e,
+                            162,
+                            &[(&rotary[1], 0), point, he, sums, (wtiles, 0), (ga, 0)],
+                            [live, time],
+                            8 * time as usize,
+                        );
+                        m.record_product(e, wtiles, ga, dc, dm, dp, 1024 * time);
+                        m.dispatch(
+                            e,
+                            77,
+                            &[(dm, 0), (wtiles, 0), rec(qend)],
+                            (rounds - 1) as u32,
+                            1,
+                        );
+                        m.dispatch(
+                            e,
+                            163,
+                            &[(dm, (rounds - 1) * 32), saved(1)],
+                            (rounds - 1) as u32,
+                            1,
+                        );
+                        let mut end = kend;
+                        for side in 0..2 {
+                            let heads = 16 >> side;
+                            let dim = rounds - side;
+                            let n = time * heads * 128;
+                            let groups = n / 128;
+                            m.dispatch(
+                                e,
+                                164,
+                                &[
+                                    (&head_norm[side], 0),
+                                    (&rotary[side], 0),
+                                    (&rope, 0),
+                                    saved(side),
+                                    (wtiles, 0),
+                                    (ga, 0),
+                                    (gb, 0),
+                                ],
+                                [live, time, heads, 0],
+                                groups as usize,
+                            );
+                            m.dispatch(
+                                e,
+                                165,
+                                &[
+                                    (gb, 0),
+                                    rec(if side == 0 { qend } else { kend }),
+                                    rec(end),
+                                    (dc, 0),
+                                ],
+                                groups,
+                                1,
+                            );
+                            m.record_product(e, wtiles, ga, dc, dm, dp, n);
+                            m.dispatch(e, 77, &[(dm, 0), (wtiles, 0), rec(end)], dim as u32, 1);
+                            end += 2 * dim + 3;
+                        }
+                        debug_assert!(end <= input_stride);
                     }
                     m.dispatch(
                         e,
@@ -4169,6 +4306,54 @@ mod metal {
                                                 let pv = div.add(4 * d + 5);
                                                 super::InputProduct {
                                                     causal: super::CausalProduct {
+                                                        rotations: std::array::from_fn(|side| {
+                                                            let n = t + 11 - side;
+                                                            let end = pv.add(
+                                                                4 * d
+                                                                    + 62
+                                                                    + 2 * (t + 11)
+                                                                    + 2 * (t + 10)
+                                                                    + side * (2 * (t + 11) + 3),
+                                                            );
+                                                            super::RotationProduct {
+                                                                remainder: end.add(1).read(),
+                                                                rounds: std::slice::from_raw_parts(
+                                                                    end.add(2).cast(),
+                                                                    n,
+                                                                )
+                                                                .to_vec(),
+                                                                normalized: end
+                                                                    .add(2 + 2 * n)
+                                                                    .read(),
+                                                            }
+                                                        }),
+                                                        qk_remainders: pv
+                                                            .add(4 * d + 58)
+                                                            .cast::<[u128; 2]>()
+                                                            .read(),
+                                                        qk: std::slice::from_raw_parts(
+                                                            pv.add(4 * d + 60).cast(),
+                                                            t + 11,
+                                                        )
+                                                        .to_vec(),
+                                                        rotated: pv
+                                                            .add(4 * d + 60 + 2 * (t + 11))
+                                                            .cast::<[u128; 2]>()
+                                                            .read(),
+                                                        key: std::slice::from_raw_parts(
+                                                            pv.add(4 * d + 62 + 2 * (t + 11))
+                                                                .cast(),
+                                                            t + 10,
+                                                        )
+                                                        .to_vec(),
+                                                        rotated_key: pv
+                                                            .add(
+                                                                4 * d
+                                                                    + 62
+                                                                    + 2 * (t + 11)
+                                                                    + 2 * (t + 10),
+                                                            )
+                                                            .read(),
                                                         interval: pv
                                                             .add(4 * d + 24)
                                                             .cast::<[u128; 4]>()
@@ -4744,6 +4929,12 @@ pub struct ResidualNorm {
     pub residual: u128,
 }
 pub struct CausalProduct {
+    pub rotations: [RotationProduct; 2],
+    pub qk_remainders: [u128; 2],
+    pub qk: Vec<[u128; 2]>,
+    pub rotated: [u128; 2],
+    pub key: Vec<[u128; 2]>,
+    pub rotated_key: u128,
     pub interval: [u128; 4],
     pub exp: [[u128; 2]; 13],
     pub histogram: u128,
@@ -4798,6 +4989,11 @@ pub struct DownProof {
     pub gate: u128,
 }
 pub struct DownClaim {
+    pub previous_head_norm: [(Vec<u128>, u128); 2],
+    pub previous_rope_remainders: [u128; 2],
+    pub previous_qk_remainders: [u128; 2],
+    pub previous_rotated_query: (Vec<u128>, u128),
+    pub previous_rotated_key: (Vec<u128>, u128),
     pub previous_exp_point: Vec<u128>,
     pub previous_exp_histogram: u128,
     pub previous_exp_interval: [u128; 4],
@@ -5586,14 +5782,7 @@ pub fn reduce_greedy_head(
                     let (point, digest, end) = product_rounds(hash(&bytes), raw, &rot.rounds)?;
                     rotation_digest = digest;
                     let (tp, cp) = point.split_at(point.len() - 7);
-                    let channel = equality(cp);
-                    let trig: [(u128, u128); 64] = std::array::from_fn(|j| {
-                        let a = channel[j];
-                        let b = channel[64 + j];
-                        let u = channel_eq[j];
-                        let v = channel_eq[64 + j];
-                        (add(mul(a, u), mul(b, v)), sub(mul(a, v), mul(b, u)))
-                    });
+                    let trig = rope_coefficients(&channel_eq, cp, &rotations);
                     let mut coeff = 0;
                     for (t, e) in equality(tp)
                         .into_iter()
@@ -5611,13 +5800,7 @@ pub fn reduce_greedy_head(
                                 ),
                             )
                         };
-                        let row = rotations[64 * t..64 * (t + 1)].iter().zip(&trig).fold(
-                            0,
-                            |sum, (&[c, s], &(a, b))| {
-                                add(sum, add(signed_product(a, c), signed_product(b, s)))
-                            },
-                        );
-                        coeff = add(coeff, mul(w, row));
+                        coeff = add(coeff, mul(w, trig(t)));
                     }
                     if end != mul(coeff, rot.normalized) {
                         return Err("RoPE product failed".into());
@@ -6187,7 +6370,7 @@ pub fn reduce_greedy_head(
                     add(mul(mix[1], add(low, high)), mul(mix[2], mask)),
                 ),
             );
-            let (table_point, _, end) = product_rounds(seed, target, &cp.exp)?;
+            let (table_point, exp_digest, end) = product_rounds(seed, target, &cp.exp)?;
             if end
                 != mul(
                     cp.histogram,
@@ -6196,6 +6379,86 @@ pub fn reduce_greedy_head(
             {
                 return Err("causal exponential table failed".into());
             }
+            if cp.qk.len() != dimension + 11
+                || cp.key.len() != dimension + 10
+                || cp
+                    .qk_remainders
+                    .iter()
+                    .chain(&cp.rotated)
+                    .chain([&cp.rotated_key])
+                    .any(|&x| x >= MODULUS)
+            {
+                return Err("invalid causal QK proof".into());
+            }
+            let [r1, r2] = cp.qk_remainders;
+            let seed = bind(exp_digest, b"patt-qkr", &[cp.histogram, r1, r2]);
+            let target = add(mul(16384, add(mul(16384, score), r2)), mul(1448, r1));
+            let (qpoint, digest, end) = product_rounds(seed, target, &cp.qk)?;
+            if end != mul(cp.rotated[0], cp.rotated[1]) {
+                return Err("causal QK product failed".into());
+            }
+            let seed = bind(digest, b"patt-key", &cp.rotated);
+            let (kpoint, mut digest, end) = product_rounds(seed, cp.rotated[1], &cp.key)?;
+            let q = equality(query_time);
+            let qs = equality(&qpoint[..dimension]);
+            let k = equality(&pv_point[4..]);
+            let ks = equality(&kpoint[..dimension]);
+            let mut suffix = 0;
+            let mut time_weight = 0;
+            for i in (0..=r.position as usize).rev() {
+                suffix = add(suffix, mul(q[i], qs[i]));
+                time_weight = add(time_weight, mul(suffix, mul(k[i], ks[i])));
+            }
+            let h = equality(&pv_point[..4]);
+            let hs = equality(&qpoint[dimension..dimension + 4]);
+            let kh = equality(&kpoint[dimension..dimension + 3]);
+            let heads = (0..16).fold(0, |a, i| add(a, mul(mul(h[i], hs[i]), kh[i / 2])));
+            let coefficient = mul(
+                1448,
+                mul(
+                    time_weight,
+                    mul(
+                        heads,
+                        eq(&qpoint[dimension + 4..], &kpoint[dimension + 3..]),
+                    ),
+                ),
+            );
+            if end != mul(coefficient, cp.rotated_key) {
+                return Err("causal key prefix failed".into());
+            }
+            let mut previous_head_norm = [(Vec::new(), 0), (Vec::new(), 0)];
+            for (side, (old, value)) in [(&qpoint, cp.rotated[0]), (&kpoint, cp.rotated_key)]
+                .into_iter()
+                .enumerate()
+            {
+                let rot = &cp.rotations[side];
+                if rot.rounds.len() != old.len()
+                    || rot.remainder >= MODULUS
+                    || rot.normalized >= MODULUS
+                {
+                    return Err("invalid block RoPE proof".into());
+                }
+                let seed = bind(digest, b"prevrope", &[value, rot.remainder]);
+                let (point, next, end) =
+                    product_rounds(seed, add(mul(16384, value), rot.remainder), &rot.rounds)?;
+                let c = old.len() - 7;
+                let u = equality(&old[c..]);
+                let trig = rope_coefficients(&u, &point[c..], &rotations);
+                let te = equality(&old[..dimension]);
+                let ts = equality(&point[..dimension]);
+                let coeff = (0..=r.position as usize)
+                    .fold(0, |a, t| add(a, mul(mul(te[t], ts[t]), trig(t))));
+                if end
+                    != mul(
+                        rot.normalized,
+                        mul(coeff, eq(&old[dimension..c], &point[dimension..c])),
+                    )
+                {
+                    return Err("block RoPE product failed".into());
+                }
+                previous_head_norm[side] = (point, rot.normalized);
+                digest = next;
+            }
             let mut previous_v_input_point = pv_point[4..].to_vec();
             previous_v_input_point.extend(channel);
             let mut previous_value_point = ot.to_vec();
@@ -6203,6 +6466,11 @@ pub fn reduce_greedy_head(
             let mut previous_hidden_point = ft.to_vec();
             previous_hidden_point.extend(ch);
             Ok(DownClaim {
+                previous_head_norm,
+                previous_rope_remainders: cp.rotations.each_ref().map(|r| r.remainder),
+                previous_qk_remainders: cp.qk_remainders,
+                previous_rotated_query: (qpoint, cp.rotated[0]),
+                previous_rotated_key: (kpoint, cp.rotated_key),
                 previous_exp_point: table_point,
                 previous_exp_histogram: cp.histogram,
                 previous_exp_interval: cp.interval,
@@ -6731,6 +6999,27 @@ fn exp_interval_eval(table_point: &[u128], mix: &[u128], exp_table: &[u32]) -> u
                 ),
             )
         })
+}
+fn rope_coefficients<'a>(
+    u: &[u128],
+    point: &[u128],
+    rotations: &'a [[i32; 2]],
+) -> impl Fn(usize) -> u128 + 'a {
+    let v = equality(point);
+    let terms: [(u128, u128); 64] = std::array::from_fn(|i| {
+        (
+            add(mul(v[i], u[i]), mul(v[64 + i], u[64 + i])),
+            sub(mul(v[i], u[64 + i]), mul(v[64 + i], u[i])),
+        )
+    });
+    move |t| {
+        rotations[64 * t..64 * (t + 1)]
+            .iter()
+            .zip(&terms)
+            .fold(0, |a, (&[cos, sin], &(cw, sw))| {
+                add(a, add(signed_product(cw, cos), signed_product(sw, sin)))
+            })
+    }
 }
 fn rope_table(tokens: usize) -> Vec<[i32; 2]> {
     (0..tokens)

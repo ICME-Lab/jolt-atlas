@@ -424,7 +424,7 @@ kernel void rotate_qk(device const int *x,device const int2 *table,device atomic
     dst[base+64]=activation(nearest(b*cs.x+a*cs.y,16384),error);
 }
 kernel void causal_scores(device const int *q,device const int *k,device int *scores,device atomic_uint *error,
-                          device const uint *selected,device short2 *remainders,constant uint2 &cfg,
+                          device const uint *selected,device short2 *remainders,device short2 *past,constant uint4 &cfg,
                           uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
     uint row=group/16,head=group%16,slot=cfg.y?selected[row]:~0u;
     for(uint pos=lane;pos<=row;pos+=128){
@@ -432,6 +432,7 @@ kernel void causal_scores(device const int *q,device const int *k,device int *sc
         for(uint j=0;j<128;j++)dot+=long(q[group*128+j])*k[(pos*8+head/2)*128+j];
         long a=nearest(dot,16384),scaled=a*1448,b=nearest(scaled,16384);
         scores[group*cfg.x+pos]=activation(b,error);
+        if(row<cfg.z)past[(8*row+head)*(row+1)+pos]=short2(dot-a*16384,scaled-b*16384);
         if(slot!=~0u)remainders[(slot*16+head)*cfg.y+pos]=short2(dot-a*16384,scaled-b*16384);
     }
 }
@@ -2425,4 +2426,58 @@ kernel void causal_exp_pairs(device const uint *bins,device const uint *lut,devi
             w=field_add(w,field_add(field_add(p[0],F(0)),carry));}
         uint2 r=gap_bounds(i);v=field_add(field_add(scale_word(mix[0],r.x),scale_word(mix[1],r.y-r.x)),field_add(mix[2],i<4096?word(lut[i]):F(0)));
     }a[i]=w;b[i]=v;
+}
+
+kernel void causal_qk_remainders(device const short2 *rem,device const F *q,device const F *k,device const F *head,
+    device Pair *out,constant uint &live,uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    uint t=g/16,h=g%16; F w=times(q[t],head[h]);Pair v={};
+    for(uint i=j;i<=t;i+=128){F e=times(w,k[i]);short2 r=rem[(8*t+h)*(t+1)+i];v=combine(v,{signed_scale(e,r.x),signed_scale(e,r.y)});}
+    threadgroup Pair p[128];reduce(p,v,j);if(!j)out[g]=p[0];
+}
+kernel void causal_qk_seed(device const Pair *parts,device F *out,device ulong *digest,constant uint &n,uint j [[thread_index_in_threadgroup]]){
+    Pair v={};for(uint i=j;i<n;i+=128)v=combine(v,parts[i]);threadgroup Pair p[128];reduce(p,v,j);
+    if(!j){out[1]=p[0].zero;out[2]=p[0].quadratic;key_bind(digest,0x726b712d74746170ul,out,3);}
+}
+kernel void causal_qk_pairs(device const int *query,device const int *key,device const F *q,device const F *k,device const F *head,
+    device F *a,device F *b,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    uint h=i/128,c=i%128;F prefix=F(0),hw=scale_word(head[h],1448);
+    for(uint t=0;t<cfg.y;t++){uint at=t*2048+i;
+        if(t<cfg.x){prefix=field_add(prefix,signed_scale(k[t],key[(t*8+h/2)*128+c]));
+            a[at]=signed_scale(word(1),query[at]);b[at]=times(times(hw,q[t]),prefix);}
+        else{a[at]=F(0);b[at]=F(0);}
+    }
+}
+kernel void causal_qk_end(device const F *b,device F *out,device ulong *digest,constant uint &unused,uint j [[thread_index_in_threadgroup]]){
+    if(!j){out[1]=b[0];key_bind(digest,0x79656b2d74746170ul,out,2);}
+}
+kernel void causal_key_suffix(device const F *point,device const F *q,device const F *k,device F *out,constant uint2 &cfg,uint j [[thread_index_in_threadgroup]]){
+    if(!j){F s=F(0);for(uint t=cfg.x;t--;){s=field_add(s,times(q[t],eq_index(point,ctz(cfg.y),t)));out[t]=times(s,k[t]);}}
+}
+kernel void causal_key_pairs(device const int *key,device const F *point,device const F *head,device const F *suffix,
+    device F *a,device F *b,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    uint t=i/1024,h=i/128%8,c=i%128;uint d=ctz(cfg.y);if(t>=cfg.x){a[i]=F(0);b[i]=F(0);return;}
+    F hw=field_add(times(head[2*h],eq_index(point+d,4,2*h)),times(head[2*h+1],eq_index(point+d,4,2*h+1)));
+    a[i]=signed_scale(word(1),key[i]);b[i]=scale_word(times(times(hw,suffix[t]),eq_index(point+d+4,7,c)),1448);
+}
+
+kernel void point_snapshot(device const F *p,device F *out,constant uint &n,uint i [[thread_index_in_threadgroup]]){if(i<n)out[i]=p[i];}
+kernel void block_rope_pairs(device const int *x,device const int *y,device const int2 *table,device const F *p,
+    device F *a,device F *b,device F *parts,constant uint4 &cfg,uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    uint h=g%cfg.z,t=g/cfg.z,td=ctz(cfg.y),hd=ctz(cfg.z),at=g*128+j;
+    F rem=F(0),coef=F(0);int v=0;
+    if(t<cfg.x){uint c=j%64,base=g*128+c;int2 cs=table[t*64+c];v=x[at];
+        F row=times(eq_index(p,td,t),eq_index(p+td,hd,h));F w=times(row,eq_index(p+td+hd+1,6,c));
+        F hi=p[td+hd],lo=field_sub(word(1),hi);
+        coef=times(w,j<64?field_add(signed_scale(lo,cs.x),signed_scale(hi,cs.y)):field_sub(signed_scale(hi,cs.x),signed_scale(lo,cs.y)));
+        long raw=j<64?long(x[base])*cs.x-long(x[base+64])*cs.y:long(x[base])*cs.y+long(x[base+64])*cs.x;
+        rem=signed_long(times(w,j<64?lo:hi),raw-long(y[at])*16384);
+    }
+    a[at]=signed_scale(word(1),v);b[at]=coef;threadgroup Pair tmp[128];reduce(tmp,{rem,F(0)},j);if(!j)parts[g]=tmp[0].zero;
+}
+kernel void block_rope_seed(device const F *parts,device const F *value,device F *out,device ulong *digest,constant uint &n,uint j [[thread_index_in_threadgroup]]){
+    F sum=F(0);for(uint i=j;i<n;i+=128)sum=field_add(sum,parts[i]);threadgroup Pair tmp[128];reduce(tmp,{sum,F(0)},j);
+    if(!j){F v=*value;out[1]=tmp[0].zero;
+        ulong s[25]={};for(uint i=0;i<4;i++)s[i]=digest[i];s[4]=0x65706f7276657270ul;
+        for(uint i=0;i<2;i++){s[5+i]=as_type<ulong2>(v)[i];s[7+i]=as_type<ulong2>(out[1])[i];}
+        head_hash(s,9);for(uint i=0;i<4;i++)digest[i]=s[i];}
 }

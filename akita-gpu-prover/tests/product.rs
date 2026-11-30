@@ -179,7 +179,7 @@ fn checkpoint_trace() {
     // Quantize the verifier's public table independently of Metal.
     let location = Command::new("python3").args(["-c",r#"import json,sys
 with open(sys.argv[1],'rb') as f:
- n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight','model.layers.27.mlp.up_proj.weight','model.layers.27.mlp.gate_proj.weight','model.layers.27.self_attn.o_proj.weight','model.layers.27.self_attn.v_proj.weight','model.layers.27.self_attn.q_proj.weight','model.layers.27.self_attn.k_proj.weight','model.layers.26.mlp.down_proj.weight','model.layers.26.mlp.gate_proj.weight','model.layers.26.mlp.up_proj.weight','model.layers.26.self_attn.o_proj.weight','model.layers.26.self_attn.v_proj.weight']))"#]).arg(&path).output().unwrap();
+ n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight','model.layers.27.mlp.up_proj.weight','model.layers.27.mlp.gate_proj.weight','model.layers.27.self_attn.o_proj.weight','model.layers.27.self_attn.v_proj.weight','model.layers.27.self_attn.q_proj.weight','model.layers.27.self_attn.k_proj.weight','model.layers.26.mlp.down_proj.weight','model.layers.26.mlp.gate_proj.weight','model.layers.26.mlp.up_proj.weight','model.layers.26.self_attn.o_proj.weight','model.layers.26.self_attn.v_proj.weight','model.layers.26.self_attn.q_proj.weight','model.layers.26.self_attn.k_proj.weight']))"#]).arg(&path).output().unwrap();
     assert!(location.status.success());
     use std::io::{Read, Seek};
     let mut checkpoint = std::fs::File::open(&path).unwrap();
@@ -215,10 +215,11 @@ with open(sys.argv[1],'rb') as f:
     let previous_up = read_weights(3072 * 1024);
     let previous_attention = read_weights(1024 * 2048);
     let previous_value = read_weights(1024 * 1024);
+    let previous_qk = [read_weights(2048 * 1024), read_weights(1024 * 1024)];
     let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
 with open(sys.argv[1],'rb') as f:
  n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));
- for name,count in [('model.norm.weight',1024),('model.layers.27.self_attn.q_norm.weight',128),('model.layers.27.self_attn.k_norm.weight',128),('model.layers.27.post_attention_layernorm.weight',1024),('model.layers.27.input_layernorm.weight',1024),('model.layers.26.post_attention_layernorm.weight',1024),('model.layers.26.input_layernorm.weight',1024)]:
+ for name,count in [('model.norm.weight',1024),('model.layers.27.self_attn.q_norm.weight',128),('model.layers.27.self_attn.k_norm.weight',128),('model.layers.27.post_attention_layernorm.weight',1024),('model.layers.27.input_layernorm.weight',1024),('model.layers.26.post_attention_layernorm.weight',1024),('model.layers.26.input_layernorm.weight',1024),('model.layers.26.self_attn.q_norm.weight',128),('model.layers.26.self_attn.k_norm.weight',128)]:
   f.seek(8+n+h[name]['data_offsets'][0]); v=struct.unpack('<%dH'%count,f.read(2*count))
   vals=[struct.unpack('<f',struct.pack('<I',i<<16))[0]*16384 for i in v];sys.stdout.buffer.write(struct.pack('<%di'%count,*(int(x+0.5) if x>=0 else int(x-0.5) for x in vals)))"#]).arg(&path).output().unwrap();
     assert!(weights.status.success());
@@ -235,7 +236,7 @@ with open(sys.argv[1],'rb') as f:
     let middle_weights: [i32; 1024] = norms[1280..2304].try_into().unwrap();
     let input_weights: [i32; 1024] = norms[2304..3328].try_into().unwrap();
     let previous_post_weights: [i32; 1024] = norms[3328..4352].try_into().unwrap();
-    let previous_input_weights = &norms[4352..];
+    let previous_input_weights = &norms[4352..5376];
     let check =
         |tokens: &[u32], positions: &[u32], cert: &akita_gpu_prover::Trace, roots: &[[u8; 256]]| {
             let reduction = |r: &[[u8; 256]]| {
@@ -287,9 +288,10 @@ with open(sys.argv[1],'rb') as f:
                     // Every head attends to the same single key, whose gap from the maximum is zero.
                     let [maximum, score, lower, upper] = d.previous_exp_interval;
                     assert_eq!((maximum, lower, upper), (score, 0, 31));
-                    let at_zero = d.previous_exp_point.iter().fold(field(1), |w, &x| {
-                        w * (field(1) - field(x))
-                    });
+                    let at_zero = d
+                        .previous_exp_point
+                        .iter()
+                        .fold(field(1), |w, &x| w * (field(1) - field(x)));
                     assert_eq!(field(d.previous_exp_histogram), at_zero);
                 }
                 let n = (pos as usize + 1) * 1024;
@@ -308,6 +310,59 @@ with open(sys.argv[1],'rb') as f:
                         })
                     })
                     .collect();
+                if pos == 0 {
+                    // Rotation is the identity at position zero. Reconstruct both
+                    // projections from checkpoint weights and check all four claims.
+                    let round = |v: i64, d: i64| v.signum() * ((v.abs() + d / 2) / d);
+                    for (side, (point, value)) in d.previous_head_norm.iter().enumerate() {
+                        let weights = &norms[5376 + 128 * side..][..128];
+                        let proj: Vec<_> = previous_qk[side]
+                            .chunks_exact(1024)
+                            .map(|w| {
+                                round(
+                                    w.iter()
+                                        .zip(&normalized)
+                                        .map(|(&w, &x)| i64::from(w) * i64::from(x))
+                                        .sum(),
+                                    16384,
+                                )
+                            })
+                            .collect();
+                        let heads: Vec<_> = proj
+                            .chunks_exact(128)
+                            .flat_map(|head| {
+                                let den = ((head.iter().map(|x| (x * x) as u64).sum::<u64>() + 64)
+                                    / 128
+                                    + 268)
+                                    .isqrt() as i64;
+                                head.iter()
+                                    .zip(weights)
+                                    .map(move |(&x, &w)| round(x * i64::from(w), den))
+                            })
+                            .collect();
+                        let rotated = [&d.previous_rotated_query, &d.previous_rotated_key][side];
+                        for (coords, expected) in [(point, value), (&rotated.0, &rotated.1)] {
+                            let mut a: Vec<_> = heads
+                                .iter()
+                                .map(|&x| {
+                                    if x < 0 {
+                                        field(0) - field(x.unsigned_abs() as u128)
+                                    } else {
+                                        field(x as u128)
+                                    }
+                                })
+                                .collect();
+                            for &r in coords {
+                                let half = a.len() / 2;
+                                for i in 0..half {
+                                    a[i] = a[i] + field(r) * (a[i + half] - a[i]);
+                                }
+                                a.truncate(half);
+                            }
+                            assert_eq!(a.as_slice(), &[field(*expected)]);
+                        }
+                    }
+                }
                 for (values, coords, value) in [
                     (
                         &cert.residual(27).unwrap()[..n],
@@ -510,6 +565,12 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].weighted_values[0].remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].remainder ^= 1;
+    proof.down[0].input.causal.rotated_key ^= 1;
+    reject(proof);
+    proof.down[0].input.causal.rotated_key ^= 1;
+    proof.down[0].input.causal.qk_remainders.swap(0, 1);
+    reject(proof);
+    proof.down[0].input.causal.qk_remainders.swap(0, 1);
     proof.down[0].input.causal.histogram ^= 1;
     reject(proof);
     proof.down[0].input.causal.histogram ^= 1;
@@ -627,7 +688,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         assert_eq!(groups.len(), 13);
         eprintln!(
-            "1024-token trace + partial reverse proof through block 26 causal exponential table and V projection wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + partial reverse proof through block 26 causal QK, both rotary embeddings, exponential table and V projection wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected

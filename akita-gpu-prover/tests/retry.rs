@@ -7,7 +7,7 @@ fn replay_multibyte_fold_nonce() {
     let committed = key.commit_resident(&[16; 1024]).unwrap();
     let point = [3u128; 13];
     let opening = committed
-        .open_at(&gpu.upload(&point).unwrap(), b"retry", 130)
+        .open_at(&gpu.upload(&point).unwrap(), b"retry", 130, &|_| Ok(()))
         .unwrap();
     assert_eq!(opening.fold_nonce, 130);
     let mut proof = opening.root_prefix();

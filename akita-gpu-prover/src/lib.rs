@@ -1245,7 +1245,7 @@ mod metal {
             if point.len() != key.vars || point.iter().any(|&v| v >= super::MODULUS) {
                 return Err("invalid opening point".into());
             }
-            self.open_at(&m.upload(point)?, session, 0)
+            self.open_at(&m.upload(point)?, session, 0, &|_| Ok(()))
         }
         pub fn prepare_margin_opening(&self, session: &[u8]) -> Result<PreparedOpening, String> {
             self.open_at(
@@ -1254,6 +1254,7 @@ mod metal {
                     .ok_or("missing greedy sumcheck point")?,
                 session,
                 0,
+                &|_| Ok(()),
             )
         }
         fn open_at(
@@ -1261,6 +1262,7 @@ mod metal {
             evaluation_point: &Object,
             session: &[u8],
             mut fold_nonce: u32,
+            record_query: &dyn Fn(Id) -> Result<(), String>,
         ) -> Result<PreparedOpening, String> {
             let key = self.key;
             let m = key.metal;
@@ -1539,8 +1541,12 @@ mod metal {
                 }
                 m.dispatch(e, 39, &[(&channel, 0), (end, 0)], 1u32, 1);
             };
+            let first_nonce = fold_nonce;
             let attempt = |candidate| {
                 m.submit(|e| unsafe {
+                    if candidate == first_nonce {
+                        record_query(e)?;
+                    }
                     for (target, size, column) in [(&ce, c, 1), (&be, b * d, 0)] {
                         m.dispatch(
                             e,
@@ -3125,7 +3131,7 @@ mod metal {
                                 width,
                                 (16 * live.next_power_of_two() * (pos as usize + 1)) as u32,
                             ];
-                            m.submit(|e| unsafe {
+                            let record_query = |e| unsafe {
                                 if kind == 2 && j == 0 {
                                     m.dispatch(
                                         e,
@@ -3300,7 +3306,8 @@ mod metal {
                                     }
                                 }
                                 Ok(())
-                            })?;
+                            };
+                            let opening = group.open_at(&round_point, b"silu", 0, &record_query)?;
                             if group.payload()
                                 != head.silu_root(
                                     live,
@@ -3310,7 +3317,6 @@ mod metal {
                             {
                                 return Err("lookup commitment differs from forward pass".into());
                             }
-                            let opening = group.open_at(&round_point, b"silu", 0)?;
                             records.push(super::DigitOpening {
                                 original: unsafe {
                                     Metal::contents::<[u128; 47]>(&original).read()
@@ -3649,7 +3655,7 @@ mod metal {
             let rounding = commit
                 .map(|_| -> Result<_, String> {
                     Ok((
-                        m.buffer(k * (524288 + 1152 * time_bound), true)?,
+                        m.buffer(k * (600064 + 1152 * time_bound), true)?,
                         m.buffer(k * 1024 * 21 * 16, true)?,
                         m.buffer(32, true)?,
                     ))
@@ -3678,7 +3684,7 @@ mod metal {
                 .transpose()?;
             let projected_q = commit.map(|_| m.buffer(k * 2048 * 4, true)).transpose()?;
             let projected_k = commit.map(|_| buf(1024)).transpose()?;
-            let pv_stride = 290
+            let pv_stride = 300
                 + 20 * (1 + *positions.iter().max().unwrap())
                     .next_power_of_two()
                     .ilog2() as usize;
@@ -3700,7 +3706,7 @@ mod metal {
             let v_input = commit.map(|_| buf(1024)).transpose()?;
             let v_remainder = commit.map(|_| buf(1024)).transpose()?;
             let division = commit
-                .map(|_| m.buffer(k * 24 * 135 * 16, true))
+                .map(|_| m.buffer(k * 40 * 135 * 16, true))
                 .transpose()?;
             let pv = commit
                 .map(|_| m.buffer(k * 16 * pv_stride * 16, false))
@@ -3815,7 +3821,16 @@ mod metal {
                                         * 4,
                                 )
                             } else {
-                                (digits, if record == 2 { k * 486400 } else { 0 })
+                                (
+                                    digits,
+                                    if record == 2 {
+                                        k * 486400
+                                    } else if record == 4 {
+                                        k * 524288
+                                    } else {
+                                        0
+                                    },
+                                )
                             },
                             (records, 0),
                             row_tables
@@ -3911,7 +3926,7 @@ mod metal {
                             normalized,
                             128,
                             n * heads,
-                            0,
+                            4 * u32::from(commit.is_some() && capture && l == 27 && heads == 16),
                             (capture && (l < 27 || heads == 8)).then_some((
                                 26 * l
                                     + if l == 27 {
@@ -3973,7 +3988,7 @@ mod metal {
                                 (&pos, 0),
                                 (slots, 0),
                                 (rem, 0),
-                                (digits, k * (524288 + 320 * time_bound)),
+                                (digits, k * (600064 + 320 * time_bound)),
                             ],
                             [n as u32, time_bound as u32],
                             k * 16,
@@ -3984,8 +3999,8 @@ mod metal {
                             &[
                                 (scores, 0),
                                 (&pos, 0),
-                                (digits, k * 524288),
-                                (digits, k * (524288 + 64 * time_bound)),
+                                (digits, k * 600064),
+                                (digits, k * (600064 + 64 * time_bound)),
                                 (pv.as_ref().unwrap(), 0),
                             ],
                             [n as u32, time_bound as u32, pv_stride as u32],
@@ -4765,7 +4780,7 @@ mod metal {
                         m.dispatch(e, 109, &[work, partial, row], [time, pv_stride as u32], 16);
                         let keys = (
                             &rounding.as_ref().unwrap().0,
-                            k * 524288 + i * 64 * time_bound,
+                            k * 600064 + i * 64 * time_bound,
                         );
                         let key_meta = (meta, (k * 4128 + i * 16 * (45 + 2 * time_bound)) * 16);
                         let bins = exp_bins.as_ref().unwrap();
@@ -4780,7 +4795,7 @@ mod metal {
                         );
                         let gaps = (
                             &rounding.as_ref().unwrap().0,
-                            k * (524288 + 64 * time_bound) + i * 256 * time_bound,
+                            k * (600064 + 64 * time_bound) + i * 256 * time_bound,
                         );
                         m.dispatch(
                             e,
@@ -4867,6 +4882,8 @@ mod metal {
                                     (&self.weights[tail - 7], 0),
                                     rec,
                                     work,
+                                    (division.as_ref().unwrap(), (24 * k + 16 * i + h) * 135 * 16),
+                                    (rec.0, rec.1 + (pv_stride - 10) * 16),
                                 ],
                                 time,
                                 1,
@@ -6095,14 +6112,26 @@ mod metal {
                     );
                     m.dispatch(
                         e,
+                        73,
+                        &[
+                            (dc, 0),
+                            (pv.as_ref().unwrap(), (pv_stride - 10) * 16),
+                            (common, 0),
+                        ],
+                        [(k * 16) as u32, (pv_stride * 2) as u32, 20],
+                        1,
+                    );
+                    m.dispatch(
+                        e,
                         111,
                         &[
                             (dc, 0),
                             (pv.as_ref().unwrap(), 0),
                             (division.as_ref().unwrap(), 0),
+                            (common, 0),
                         ],
                         [k as u32, pv_stride as u32],
-                        k * 24,
+                        k * 40,
                     );
                     m.dispatch(
                         e,
@@ -7641,7 +7670,7 @@ fn model_shape(positions: &[u32]) -> std::io::Result<(usize, usize)> {
     let live = max as usize + 1;
     let groups = positions
         .len()
-        .checked_mul(151937 * 11 + 524288 + 1152 * live.next_power_of_two())
+        .checked_mul(151937 * 11 + 600064 + 1152 * live.next_power_of_two())
         .ok_or_else(wire_error)?
         .div_ceil(47 * 4096);
     Ok((live, groups))
@@ -7677,7 +7706,7 @@ impl<'a> HeadProof<'a> {
         {
             return Err(wire_error());
         }
-        out.write_all(b"AKQRED12")?;
+        out.write_all(b"AKQRED13")?;
         for (root, proof) in roots.iter().zip(openings) {
             out.write_all(root)?;
             out.write_all(
@@ -7857,7 +7886,7 @@ impl VerifierKey {
         file: &[u8],
     ) -> Result<HeadClaims, String> {
         let mut input = file
-            .strip_prefix(b"AKQRED12")
+            .strip_prefix(b"AKQRED13")
             .ok_or("wrong Qwen proof format")?;
         if positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
@@ -8440,7 +8469,7 @@ pub fn reduce_greedy_head(
         }
     }
     let joint = hash(&scores_transcript);
-    let mixes = draw_fields(joint, 379 * k);
+    let mut mixes = draw_fields(joint, 379 * k);
     let mut weights = Vec::with_capacity(k * 1024);
     let mut combined = proof.raw_claim;
     let norm = positions
@@ -10038,6 +10067,19 @@ pub fn reduce_greedy_head(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let mut queries = joint.to_vec();
+    for (row, raw) in down.iter().zip(&proof.down) {
+        for (p, proof) in row.weighted_values.iter().zip(&raw.weighted_values) {
+            for x in p.rotation_points[0].iter().copied().chain([
+                p.pre_rotation[0],
+                proof.query.square,
+                p.query_remainders[0],
+            ]) {
+                queries.extend(x.to_le_bytes());
+            }
+        }
+    }
+    mixes.extend(draw_fields(hash(&queries), 80 * k));
     let mut gate_weights = Vec::with_capacity(3 * k);
     for op in 0..3 {
         for (i, claim) in down.iter().enumerate() {
@@ -10068,7 +10110,7 @@ pub fn reduce_greedy_head(
             combined = add(combined, mul(v, mixes[38 * i + 25 + n]))
         }
     }
-    let mut division_weights = Vec::with_capacity(k * 24);
+    let mut division_weights = Vec::with_capacity(k * 40);
     let mut division = |at: usize, mass: u128, quotient: u128, remainder: u128| {
         let [q, span, rem, gap, flag]: [u128; 5] = mixes[at..at + 5].try_into().unwrap();
         let bound = (mass - 1) / 2;
@@ -10115,6 +10157,17 @@ pub fn reduce_greedy_head(
         );
         division_weights.extend([w; 8]);
     }
+    for (i, row) in down.iter().enumerate() {
+        for (h, p) in row.weighted_values.iter().enumerate() {
+            let square = proof.down[i].weighted_values[h].query.square;
+            division_weights.push(division(
+                379 * k + (16 * i + h) * 5,
+                ((square + 64) / 128 + 268).isqrt(),
+                p.pre_rotation[0],
+                p.query_remainders[0],
+            ));
+        }
+    }
     let mut qk_weights = Vec::with_capacity(16 * k);
     for (i, d) in down.iter().enumerate() {
         for (h, pv) in d.weighted_values.iter().enumerate() {
@@ -10152,6 +10205,11 @@ pub fn reduce_greedy_head(
         .iter()
         .map(|row| equality(&row.attention_point[4..]))
         .chain(down.iter().map(|row| equality(&row.hidden_point)))
+        .chain(down.iter().flat_map(|row| {
+            row.weighted_values
+                .iter()
+                .map(|p| equality(&p.rotation_points[0]))
+        }))
         .collect();
     if proof.margins.iter().fold(0, |v, g| add(v, g.claim)) != combined {
         return Err("committed digits disagree with the head or RMS rounding".into());
@@ -10293,7 +10351,7 @@ impl MarginProof {
         let slack_start = gate_start + gates.len() * 76800;
         let selector_start = slack_start + ids.len() * 3072 * 28;
         let division_start = selector_start + ids.len() * 12288;
-        let key_start = division_start + ids.len() * 113664;
+        let key_start = division_start + ids.len() * 189440;
         let width =
             (rows.iter().map(|r| r.position as usize).max().unwrap() + 1).next_power_of_two();
         let gap_start = key_start + ids.len() * 64 * width;
@@ -10419,6 +10477,9 @@ impl MarginProof {
                     let slope = mul(
                         if cell < ids.len() * 2048 {
                             division_basis[cell / 2048][cell % 128]
+                        } else if cell >= ids.len() * 3072 {
+                            let j = cell - ids.len() * 3072;
+                            division_basis[2 * ids.len() + j / 128][j % 128]
                         } else {
                             let j = cell - ids.len() * 2048;
                             division_basis[ids.len() + j / 1024][j % 1024]

@@ -1571,3 +1571,26 @@ additional attention input normalizations contributed four openings each.
 Layer zero used the public embeddings. The MLP residual fanout used the
 existing Sumcheck throughout. Other CPU-intensive jobs ran on the same Mac.
 Independent CPU verification of the serialized partial proof took 361.386 s.
+
+### Device handoff from lookup to Akita
+
+On the same 16-token statement and proof format, encoding the lookup Sumcheck
+and the start of its Akita opening in one submission removed 424 host waits.
+The 424 lookup openings took 152.462 s, compared with 151.205 s with a host
+wait between the two operations. Both files were 33,713,082 bytes. This
+change removes CPU synchronization without a measured speedup on this input.
+
+### Final-layer query RMSNorm
+
+For 16 tokens and one selected position, 75,776 additional base-16 witness
+digits fit in the same 12 greedy groups. They authenticate nearest rounding
+for all 16 query heads at the selected position. Lookup groups stayed at 424.
+Trace, reverse reductions and commitments took 7.809 s, greedy openings
+4.166 s and lookup openings 146.273 s. The partial proof took 158.247 s
+before serialization and occupied 33,713,852 bytes, 770 bytes more than the
+previous format on this fixture. Group counts can change for larger batches.
+The eight-token fixture also matched the separate NumPy calculation of
+all 564 greedy polynomial evaluations, including the new query-head digits.
+Independent verification succeeded in 725.909 s wall time. Other jobs
+were using the CPU during verification. This run does not isolate the
+verification cost of the added query checks.

@@ -77,6 +77,16 @@ digits. The first layer's attention input is public and checked directly.
 Each inner block's archive pairs its MLP normalization with the next layer's
 attention input normalization. They have distinct channel points and openings.
 
+In the final attention layer, each requested token already has a public
+query-head sum of squares and a seven-coordinate point from the RoPE
+reduction. For each of its 16 heads, use that point for both the normalized
+value and the division remainder. The Metal normalization kernel writes
+37 address digits per channel, adjacent to the other variable-divisor
+witnesses in the greedy groups. Both parties extend the greedy transcript
+with the seven channel coordinates, normalized value, sum of squares and
+remainder for every selected query head. Five coefficients per head then
+combine the two evaluations, the sign partition and the range identities.
+
 ## Data and execution
 
 | Data | Representation | Lifetime |

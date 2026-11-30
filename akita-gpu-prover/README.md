@@ -81,8 +81,10 @@ the row sums to the activation. The tables are shared across selected
 positions and disclose 710 sums per token through the last selected position.
 For both 1,024-channel residual normalizations the verifier checks the
 quotient and remainder digits at the channel point supplied by the next
-projection and combines rows with their respective divisors. The 128-channel
-normalizations of the query and key heads still have outstanding rounding claims.
+projection and combines rows with their respective divisors. At each selected
+output position, the final layer's 16 query heads also bind their RMSNorm
+quotient and signed remainder in the greedy commitment.
+The inner query heads and the key heads still have outstanding rounding claims.
 
 The inner 27 attention blocks also bind one exponential sum, one causal key
 index and one signed QK dot product per head and row before challenges. The
@@ -135,7 +137,7 @@ layer's gaps on Metal. Multiple output positions share these commitments.
 Each output uses its own causal prefix, even when its last tile also contains
 rows belonging to a later output.
 
-Head RMSNorm, rotary embeddings, affine projections, MLP products and inner
+Inner query and key head RMSNorm, rotary embeddings, affine projections, MLP products and inner
 attention value divisions still have outstanding rounding claims. These prevent the reduction from serving
 as a complete proof of Qwen inference. See [BENCHMARKS.md](BENCHMARKS.md)
 for the scope of each timing.

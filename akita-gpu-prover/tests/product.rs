@@ -789,10 +789,10 @@ with open(sys.argv[1],'rb') as f:
     let digest = h.wait_with_output().unwrap();
     assert!(digest.status.success());
     // NumPy Q14 reference: project every token in the vocabulary, compute the
-    // integer margins, MLP and attention rounding witnesses including both QK divisions, post-attention RMSNorm rounding, SiLU intervals and variable-divisor attention rounding, then evaluate all 564 one-hot polynomials.
+    // integer margins, MLP and attention rounding witnesses including both QK divisions, post-attention and final query RMSNorm rounding, SiLU intervals and variable-divisor attention rounding, then evaluate all 564 one-hot polynomials.
     assert!(String::from_utf8(digest.stdout)
         .unwrap()
-        .contains("e6d56d5e50a40baecae3c0827195edb2275a8dd721409c3cfb2cf142d5d29de9"));
+        .contains("756841dd5dfa9f4cd89ceb4fce9e9d154049de01f2363d8f798d8de389362f93"));
     if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
         let text = std::fs::read_to_string(path).unwrap();
         let tokens = text

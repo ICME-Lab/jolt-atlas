@@ -1,180 +1,196 @@
-# GPU-resident rewrite
+# Qwen3 proof generation on Metal with Akita
 
-The old Rust, shaders and tests were removed before this independently authored
-implementation. FlashProve supplies execution ideas, not source or a different
-PCS. Akita dependencies are test-only; production uses std and macOS frameworks.
+This document specifies the intended replacement, from the public statement to
+verification. The pre-redesign implementation is preserved at `f1dade752`.
+The crate remains independent, with Rust in `src/lib.rs`, Metal in its shader
+file, and the approved Akita dependencies used only as test references.
 
-## Execution
+## Public statement
 
-A `Program` records numerical kernels, transcript updates, challenge generation
-and proof reductions. A helper never submits or waits. `flush` is the single
-explicit submission/readback boundary; `execute` consumes a program through it.
-A caller can finish a bounded streaming window while retaining GPU weights,
-transcript and live claims. Retired allocations are freed only after completion.
-A failed program is poisoned and cannot be reused. Output reads require explicit
-handles and happen only after a successful status check.
+Given a particular fixed-point Qwen3 checkpoint, input tokens, and the
+positions and token selections to certify, prove the corresponding model
+execution and selection rule. Bind the checkpoint identity, quantization,
+public tables, input and padding, output positions and selection rule before
+drawing any model challenges. Use a specified tie-break for greedy selection.
+Only the claimed token selections are public outputs. The verifier checks the
+selection against the full vocabulary through the output-head relation.
 
-The Qwen3 decoder body is written directly as embeddings, repeated RMSNorm,
-GQA/QK normalization/RoPE/Softmax/PV, residual, RMSNorm, gated MLP and residual,
-then final RMSNorm. Tile and layer callbacks delimit storage windows; they do
-not create committed hidden-state boundaries. Output selection and reverse
-proofs are separate unfinished work.
+The supported configuration uses the Akita q128 field and a checked-in catalog
+of admitted schedules. The verifier derives the accepted schedule and message
+lengths from the public statement. A proof may not choose its own dimensions,
+degree bounds, commitment groups, or grinding parameters. This design does not
+provide zero knowledge.
 
-Inputs remain compact: K16 one-hot uses one address byte per 16 logical values,
-balanced digits use signed bytes, activations use i32. Projection, activation,
-rotary and PV remainders use 32-bit storage. Wider QK remainders and normalization
-division remainders use u64; signed normalization quotients use i64. Field arrays
-are allocated when field operations need them, not as a general tensor format.
-Opaque metadata cannot be passed as a numeric tensor. No hidden-state
-commitment is introduced to resolve fanout.
+## Data and execution
 
-## Transcript and arithmetic
+| Data | Representation | Lifetime |
+| --- | --- | --- |
+| Public weights and tables | Exact fixed-point weights packed by signed limbs where profitable, public LUTs, shared setup prefixes | Shared across layers or requests as appropriate |
+| Residual checkpoint | One fixed-point activation at each layer boundary | Forward pass through reverse consumption of its layer |
+| Layer arithmetic | Matrix tiles, row statistics, shared K/V per KV head | One layer or tile |
+| Lookup and range witnesses | Packed K16 addresses in canonical PCS order | Commitment through opening of their group |
+| Recursive witness | Packed signed digits in canonical schedule order | One fold and its successor |
+| Sumcheck working values | Reused field buffers, with known factors represented by their axes or generating parameters | One relation |
+| Transcript, live evaluation claims and proof messages | GPU state, field scalars, and bounded output buffers | Across dispatches, with completed proof bytes drained in protocol order |
 
-The independent overwrite-mode Keccak transcript reproduces Akita's session and
-instance binding, field messages, bounded PoW, canonical LEB128 nonces and
-fixed-budget rejection pools. Test references compare actual proof bytes and
-challenges, not only successful round trips. Public SHAKE256PagedV1 setup uses
-XOR absorption, a separate convention from the transcript, and matches native
-page boundaries and prefix reuse.
+Compile the execution plan from public shapes and selected catalog rows.
+The plan fixes buffer sizes, layouts, reuse points and the order of GPU
+dispatches. GPU-produced values can change the arithmetic within the plan.
+They do not tell the CPU which relation to execute next. Encode contiguous
+parts of the plan in ordered Metal command buffers. Wait on the CPU for
+output-buffer reuse and final completion. The GPU produces complete proof
+records, including variable-length nonces, in ordered output slots. The host
+can write drained records and report failures without reading challenges,
+partial sums or entire working tensors. Bound outstanding buffers to limit
+memory and backpressure.
 
-Quadratic Sumcheck sends q0 and q2, reconstructs q1 from the current claim, then
-samples and applies a resident challenge. Equal operand handles share a fold.
-The final domain of at most 256 entries is folded in threadgroup memory through
-all remaining rounds; wire format and transcript order are unchanged. Final
-values remain handles for successor relations. This does not authenticate the
-initial arrays or replace PCS terminal checks.
+### Forward execution and witness commitments
 
-Ring images use six independently generated NTT primes and centered CRT
-reconstruction. Balanced decomposition can feed the next ring image without
-CPU readback. This does not yet implement Akita's full commitment payload or
-opening protocol.
+1. Run the fixed model from embeddings through the output head. Use tiled
+   integer matrix multiplication with exact accumulation and rescaling.
+   Tile the causal region by valid query/key blocks and share K/V across GQA
+   heads. Generate the rounded output and required witness data in the tile
+   that computes them. Write addresses directly into the packed PCS layout.
+2. Accumulate each Akita commitment by its planned blocks. Once its group is
+   ready, compute the public payload and store the compact witness and
+   opening hints on the GPU. Stage only the state required by later opening.
+   The model transcript absorbs the complete ordered commitment list before
+   drawing challenges that query committed data.
+3. Keep layer boundary residuals in GPU memory for deterministic replay. In
+   the reverse pass, reconstruct the working activations for one layer from
+   its checkpoint and discard them once its consumer claims are reduced.
+   Reuse the committed packed witness columns. This trades one local replay
+   for removing the lifetime of full projection and attention trace tensors.
 
-## Complete proof requirements
+### Model relations and batching
 
-1. Execute the fixed model, producing compact lookup/range addresses. Commit
-   only required witness columns, without hidden-state commitments for fanout.
-2. Consume output claims in reverse model order. Bind all independently batched
-   constraints after their claims and witnesses. Preserve the Sumcheck chain.
-3. Group actual witness columns and opening points using admitted Akita
-   schedules. Do not infer proof counts from a BitZ capacity limit.
-4. Implement root/recursive payloads, responses, lifted relations, native
-   Stage 1/2/3 and terminal equations with the original transcript semantics.
-5. Stream proof windows without retaining the whole proof. An independent full
-   verifier must close every claim before any full-proof result is reported.
+Start at the requested output selections and traverse the model in reverse.
+Reduce the output head and selection constraints in vocabulary tiles. Each
+layer consumes its output evaluation and emits input evaluations. Public
+weight, embedding and RoPE evaluations close against known tables. Nonlinear
+lookup and fixed-point remainder claims close against packed witness columns
+through Akita. In particular, lookup evaluation binds the table value and
+address, including support and validity constraints required for the K16
+encoding. The address representation alone cannot establish these constraints
+for a verifier.
 
-Steps 2–5 remain incomplete. Projection reductions and basis-4/8 range leaves
-now exist, but their outstanding input/remainder/image claims still need the
-other producer relations and PCS authentication. Execution tests and standalone
-reductions do not establish model proof soundness. There is no CPU proving fallback or substitute
-PCS. Setup generation and raw ring-image timings are not full opening timings.
+Resolve fanout at the producer. Batch already-bound claims with independent
+transcript weights and the respective equality factors. At a shared point,
+combine the claims directly. For distinct points, combine the weighted
+relations, deriving a common point by a sound evaluation reduction where
+necessary. Never equate distinct evaluations or use a hidden-state commitment
+as the connection between layers.
 
-## Schedule observation
+Choose groups and shared evaluation axes together. Q/K/V and gate/up reuse
+the same contracted input when its evaluation coordinates agree. Attention
+uses the same causal tiles for QK rounding, Softmax and the weighted sum of
+V. The output and Softmax row constraints carry independently sampled batch
+weights. Compute contributions from multiple heads or compatible relations in
+parallel, then reduce them into one round message only where they share the
+round domain and transcript timing.
 
-The retained public catalog has 39 entries. At a root, `input_witness_len` is
-per polynomial, so total source length must include the polynomial count.
-For 16 variables and one polynomial, 65,536 source values lead to a first
-successor witness of 943,808 values (14.4 times larger). With 47 polynomials,
-3,080,192 source values lead to 2,983,680 successor values (about 0.97 times).
-For 20 variables and one polynomial, 1,048,576 values lead to 2,232,768 values.
-Grouping changes how fixed recursive overhead is amortized. Multiplying a
-singleton opening time by an estimated column count is not a valid whole-model
-estimate. The earlier 1–3 hour prediction for 1,024 tokens is withdrawn.
-Actual witness dimensions, opening-point groups and admitted schedules must be
-counted before replacing that estimate.
+Only compatible committed columns share an Akita opening. Where the model
+chain leaves different points, reduce the evaluation claims onto the opening
+point prescribed for that group. The reduction begins after the original
+claims are bound and ends with a claim tied to the same commitments. The
+commit partition is fixed from public shapes before forward execution. Every
+witness column must have an admitted group and a verifier-visible route to
+authentication. A workload without such coverage fails admission.
 
-## Resident range and projection reductions
+For committed columns P_j and their bound claims v_jk = P_j(r_jk), draw an
+independent batching vector and reduce the weighted sum of the v_jk through
+one Sumcheck over the group domain. Its summand is the sum of
+P_j(x) * sum_k beta_jk * eq(r_jk, x). At the final point s, the verifier
+evaluates the public equality combinations and uses the P_j(s) values returned
+by a single grouped Akita opening. A group that already shares an opening
+point skips this reduction. The same calculation resolves fanout of an
+uncommitted tensor by passing one P(s) claim back to its producer.
 
-The next implementation connects the existing quadratic driver to two required
-relations without adding a CPU round controller:
+## Akita commitment and recursive opening
 
-- Equality-factored polynomial Sumcheck over one folded oracle. Store q1..qd,
-  recover q0 = claim - tau*(q1+...+qd), and advance to q(r) without division.
-  GPU split suffix tables require O(sqrt(N)) equality storage, not O(N).
-  The basis-4/8 digit-range leaf applies this to the virtual image w(w+1).
-  The final image evaluation must still be linked to committed w in Stage 2.
-- Reverse fixed-point projection: at the claimed output point, bind the rounding
-  remainder, reduce 2^fraction*(y - bias) + remainder to an inner product of
-  contracted input/weights, then pass the input evaluation to its producer.
-  Weight evaluation is public; remainder evaluations must later be opened and
-  range checked. No hidden-state commitment is introduced.
+The commitment path consumes the witness's packed blocks directly. Compute
+inner images, assemble each scheduled outer slice, then apply native
+compression for the admitted payload mode. Build public keys once per
+required shape from shared setup prefixes. Keep each public commitment and
+only the opening hint needed to avoid repeating expensive work.
 
-Point order is least-significant axis first, with output channels before rows
-for row-major projection outputs. Every public shape, degree and grinding loss
-must be bound by the caller's protocol descriptor before the reduction. A fresh
-remainder evaluation is absorbed before the inner-product challenges. These
-are reductions with outstanding authentication obligations, not complete PCS
-or independently verifiable model proofs. Tests must compare coefficients,
-challenges and terminal values to independently computed field equations and
-native transcript replay, including Boolean/degenerate equality points.
+For each admitted opening group, run the complete schedule on the GPU:
 
-### Checks and observations, 2026-11-30
+1. Bind the existing commitment and its opening claim. Generate the scheduled
+   fold challenges and compute source partial evaluations and response
+   coefficients. Respect each role's ring geometry, live block count,
+   projection map, and slice boundaries.
+2. Emit the packed successor in the canonical Z/E/T layout, with compression
+   digits and quotient digits only where the schedule calls for them.
+   Generate digit blocks as their source values become ready, feeding the
+   successor commitment without a field-width copy of the whole witness.
+   Commit the successor before drawing the challenges that check it.
+3. Carry the native range and norm proof output into Stage 2. Generate public
+   linear weights at their point of consumption from opening factors, public
+   setup, row weights and ring powers. Preserve the difference between
+   quotient lifting and reduced evaluation. Do not construct a dense
+   relation matrix. Treat each restricted equality factor as the MLE of the
+   restricted Boolean table. Fuse the linear relation, opening consistency,
+   range image and scheduled compression constraints into Stage 2. Follow
+   the scheduled setup contribution, including its separate Stage 3 opening
+   claim where applicable.
+4. Hand the new commitments, points and evaluations to the successor while
+   the transcript remains on the GPU. Release the prior level's buffers
+   when the successor owns the last values needed from them. At the terminal
+   level, emit the canonical response and close the scheduled consistency,
+   norm, ring and evaluation checks in the verifier.
 
-A two-projection test passes one reduction's GPU input claim directly into the
-preceding projection and submits once for both forward and reverse operations.
-Its independent integer/field calculation includes nonzero biases, full-range
-signed inputs, large field coordinates and non-power-of-two channel widths.
-Changing the claimed final output makes the GPU consistency check reject.
-This is not a substitute for an independent proof verifier: the remainder
-claims are not authenticated or range-checked by this reduction alone.
+Commitment and opening cannot be parallelized across transcript dependencies.
+Parallelize coefficient work, independent ring products and preparation of
+workspace with no dependency on the next challenge. Never move a challenge
+before its commitment or replace the native transcript order to gain overlap.
 
-Normalized factored coefficients and challenges are compared byte-for-byte with
-native transcript replay for degrees 1, 2 and 4, including Boolean equality
-anchors. A division-based normalization would fail at degenerate equality
-factors; subtraction of the omitted constant needs no such exceptional path.
-The digit-range test checks the MLE of the pointwise image w(w+1), rather than
-incorrectly using w(r)(w(r)+1). This evaluation is the Stage-2 handoff.
+## GPU work within a relation
 
-At 2^20 entries the largest split suffix cache is 1,536 fields (24 KiB),
-and retaining every round's suffix caches totals 5,115 fields (about 80 KiB).
-A full equality table would be 16 MiB. The virtual image and its folded data
-still require field storage; this equality-cache saving is not a claim that
-Stage 1 as a whole needs only 80 KiB.
+FlashProve's token Sumcheck uses batched terms, in-place/pending folds, and a
+resident final set of rounds. Adopt the same data-flow principles for the
+model relations and PCS, while deriving Akita messages from its own equations.
 
-## Fused Stage-2 reduction
+- Large rounds read compact operands and generate field values only when the
+  consumer needs them. Combine the pending fold with the coefficient
+  calculation, write only values read by a later round, and use fixed scratch
+  areas. Once a domain fits in a threadgroup, finish the dependent rounds in
+  threadgroup memory. Use multiple threadgroups for the early domain rather
+  than serializing large reductions into a single group.
+- Treat equality factors, padding, constant coefficients and fixed tables as
+  structured inputs. Generate a relation weight from its parameters at first
+  use, with a compact cache or folded state for reuse. A dense field vector
+  is reserved for a genuinely folded operand whose later evaluations need it.
+- Use the same physical tiling for packing, multiplication and downstream
+  contractions. Select layouts by the total reads and writes across these
+  consumers. One command-buffer submission alone is not a throughput metric.
 
-Implement the native cubic identity in one Sumcheck:
+[FlashProve token Sumcheck](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh) ·
+[FlashProve proof format](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-1-machinery.md)
 
-    gamma*S(r1) + relation_target
-      = sum_x w(x)*R(x) + C(x)*w(x)*(w(x)+1)
-    C(x) = eq(r1,x)*(gamma + rho*1_support(x)) on Boolean x.
+## Resource admission and finished result
 
-R includes the public relation, compression and opening-consistency weights.
-Support consists of the two scheduled compression-digit intervals, excluding
-quotients and alignment. C is its full multilinear extension, not the product
-of separately extended equality and support indicators. It must never be
-materialized as an N-field table. For each bound prefix, compute the weighted
-prefix mass of its interval intersection by a binary digit walk using O(log N)
-resident prefix products. Split equality caches cover the remaining suffix.
-The ordinary cubic wire omits the linear coefficient, unlike the factored
-Stage-1 wire. After every draw, update the normalized claim, bound prefix
-products and data folds on GPU. The resulting witness claim is the recursive
-handoff; authenticating it and constructing R are still the fold driver's job.
+Compute a live-byte budget for each dispatch interval before allocating GPU
+buffers. Include resident weights, cached transforms, saved activations,
+packed commitments and witnesses, both recursive levels at their overlap,
+working field arrays, and in-flight proof output. The model profile is
+admitted only if its largest live interval fits the memory budget and each
+buffer/index range fits Metal. Size groups by complete schedule cost, including
+every successor, rather than by root size alone. For the catalog example with
+16 variables, a single polynomial expands from 65,536 values to a 943,808-slot
+successor, while 47 polynomials go from 3,080,192 total values to 2,983,680
+successor slots. These are schedule counts, not predictions of system RAM or
+time. At 1,024 padded tokens and width 1,024, keeping 28 i32 residual
+checkpoints costs 112 MiB before weights or any proof work.
 
-## Catalog-bound root commitment
-
-Read only the retained, trusted catalog in production, using a small std-only
-reader. Public constructors select existing (variables, polynomial count) rows;
-callers cannot construct altered profiles. Prepare overlapping public A/B/F
-setup prefixes once. Pad partial source blocks as compact K16 addresses, form
-A images, project to the native B coefficient blocks before outer decomposition,
-assemble each dyadic B slice with per-polynomial zero suffixes, then apply B.
-Compress the complete B stack in bit-major negative-binary order through the
-current q128 32->16 ring ladder, yielding 16 fields (256 bytes). Retain required
-GPU hints for opening, not CPU copies. These are current v169-policy dimensions;
-archived v128-policy notes describe an older 16->8 ladder and are not authority.
-Root commitment still needs the recursive opening driver before it proves any
-evaluation. Resource limits may reject a trusted profile's large allocations;
-this must not silently substitute a different security profile.
-
-Stage 2 delays each fold until the next coefficient kernel consumes it. The
-kernel reads the previous values, folds in registers and uses those values
-for coefficient accumulation before writing them out for the following round.
-Two alternating scratch buffers hold the shrinking operands and partial sums.
-The final consistency kernel performs the last fold and emits the two terminal
-evaluations. The compact original tables remain available for the opening.
-
-The root compression quotients stay on the device. A cyclic product supplies
-the sum of the low and high halves of the ordinary product. The stored
-negacyclic image supplies their difference. Half of the difference between
-the two images gives the quotient by X^D + 1. The test uses direct ordinary
-polynomial multiplication to check both quotient vectors.
+The deliverable is a proof over actual Qwen3 weights and tokens that the
+independent verifier accepts from public inputs and proof bytes. The verifier
+reconstructs the public plan, checks the complete model and PCS transcript,
+rejects missing or extra records, and closes every claim against public data
+or an authenticated opening. Production keeps zero external Rust dependencies.
+Measure total elapsed proof generation and peak live memory on the Mac,
+including output selection and writing. Report forward execution, reverse
+relations, commitments and complete openings alongside the total, with
+overlapping times distinguished from elapsed time. Compare to BitZ only with
+the same model, tokens and selection statement. FlashProve's H100 timings
+describe a different machine and workload. [FlashProve measurements](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/guide/performance.md)

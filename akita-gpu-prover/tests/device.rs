@@ -657,3 +657,176 @@ fn measure_device_bottlenecks() {
     std::fs::write("measurements/device-dispatches.csv", &stages).unwrap();
     eprintln!("{samples}");
 }
+
+#[test]
+#[ignore = "compare degree-priced native Sumcheck with the historical PoW stress case"]
+fn measure_degree_priced_sumcheck() {
+    use akita_gpu_prover::{AkitaConfig, AkitaPlan, Sumcheck};
+    use reference::StandardReference;
+    use std::time::Instant;
+    let gpu = Gpu::new().unwrap();
+    let order =
+        ChallengeFieldOrder::from_field(128, 1, (-F::one()).to_canonical_u128() + 1).unwrap();
+    let mut csv=String::from("log,degree,loss,grind_bits,trial,path,prepare_ms,execute_ms,gpu_ms,submissions,proof_bytes\n");
+    for log in [14usize, 20] {
+        let n = 1 << log;
+        let digits: Vec<_> = (0..n).map(|i| (i % 17) as i8 - 8).collect();
+        let column = gpu.digits(&digits).unwrap();
+        for (degree, loss) in [(2, 2), (2, 256), (3, 3), (4, 4), (5, 5)] {
+            assert!(loss >= akita_params::polynomial_identity_loss_factor(degree).unwrap());
+            let schedule = GrindingPlan::new(
+                (0..log)
+                    .map(|r| GrindingRun::proof_of_work(site(0, r as u32), loss, order).unwrap())
+                    .collect(),
+                order,
+            )
+            .unwrap();
+            let claim: F = (0..17)
+                .map(|i| {
+                    let x = F::from_i64(i as i64 - 8);
+                    let power = (0..degree).fold(F::one(), |a, _| a * x);
+                    power * F::from_u64((n / 17 + usize::from(i < n % 17)) as u64)
+                })
+                .sum();
+            let input = gpu.fields(&[claim]).unwrap();
+            let terms = vec![Term::new(F::one(), &vec![0; degree]).unwrap()];
+            for trial in 0..4 {
+                let mut proofs = Vec::new();
+                for offset in 0..2 {
+                    let device = (trial + offset) % 2 == 0;
+                    gpu.reset_metrics();
+                    let start = Instant::now();
+                    let (prepare, execute, proof) = if device {
+                        let mut program =
+                            ProofProgram::new(&gpu, b"degree-priced", &schedule).unwrap();
+                        Sumcheck::new(&gpu, vec![column.clone()], terms.clone())
+                            .unwrap()
+                            .record(&mut program, &input, site(0, 0))
+                            .unwrap();
+                        let prepare = start.elapsed().as_secs_f64() * 1000.;
+                        let run = Instant::now();
+                        let proof = program.run().unwrap();
+                        (prepare, run.elapsed().as_secs_f64() * 1000., proof)
+                    } else {
+                        let mut state = akita_transcript::new_prover_channel(b"degree-priced");
+                        let mut grinding = ProverGrinding::new(&mut state, &schedule);
+                        let mut kernel =
+                            Sumcheck::new(&gpu, vec![column.clone()], terms.clone()).unwrap();
+                        let prepare = start.elapsed().as_secs_f64() * 1000.;
+                        let run = Instant::now();
+                        kernel
+                            .prove_native(claim, &mut grinding, SumcheckProtocol::Stage2, 0, 0)
+                            .unwrap();
+                        grinding.finish().unwrap();
+                        (
+                            prepare,
+                            run.elapsed().as_secs_f64() * 1000.,
+                            state.narg_string().to_vec(),
+                        )
+                    };
+                    let m = gpu.metrics();
+                    if trial != 0 {
+                        csv.push_str(&format!("{log},{degree},{loss},{},{trial},{},{prepare:.6},{execute:.6},{:.6},{},{}\n",schedule.runs()[0].grind_bits(),if device {"device"}else{"host"},m.gpu_seconds*1000.,m.submissions,proof.len()));
+                    }
+                    proofs.push(proof);
+                }
+                assert_eq!(proofs[0], proofs[1]);
+            }
+        }
+    }
+    let mut plans = String::from("variables,kind,site,grind_bits,loss,multiplicity\n");
+    for variables in [16, 20] {
+        let plan = AkitaPlan::standard(variables, 1).unwrap();
+        let root = &plan.schedule().root.params;
+        let layout = root
+            .opening_layout_for_final_group(root.final_group().profile.group)
+            .unwrap();
+        let grinding = akita_config::derive_transcript_grinding_plan::<AkitaConfig>(
+            plan.schedule(),
+            &layout,
+            None,
+        )
+        .unwrap();
+        for run in grinding.runs() {
+            // Debug site contains commas; quote that CSV field.
+            plans.push_str(&format!(
+                "{variables},{:?},\"{:?}\",{},{},{}\n",
+                run.kind(),
+                run.site(),
+                run.grind_bits(),
+                run.loss_factor(),
+                run.multiplicity()
+            ));
+        }
+    }
+    std::fs::write("measurements/degree-priced-sumcheck.csv", &csv).unwrap();
+    std::fs::write("measurements/native-grinding-plans.csv", &plans).unwrap();
+    eprintln!("{csv}");
+}
+
+#[test]
+#[ignore = "isolate hash overhead at native difficulty and inspect compiled pipeline resources"]
+fn measure_native_hash_cost() {
+    use akita_gpu_prover::Sumcheck;
+    let gpu = Gpu::new().unwrap();
+    let log = 20;
+    let n = 1 << log;
+    let digits: Vec<_> = (0..n).map(|i| (i % 17) as i8 - 8).collect();
+    let column = gpu.digits(&digits).unwrap();
+    let claim: F = (0..17)
+        .map(|i| {
+            F::from_i64(i as i64 - 8)
+                * F::from_i64(i as i64 - 8)
+                * F::from_u64((n / 17 + usize::from(i < n % 17)) as u64)
+        })
+        .sum();
+    let input = gpu.fields(&[claim]).unwrap();
+    let mut csv = String::from("loss,grind_bits,trial,kernel,gpu_ms\n");
+    for (loss, exponent) in [(2, 1), (256, 8)] {
+        let schedule = plan(&[log], exponent);
+        for trial in 0..4 {
+            reference::TAIL_LIMIT.set(1);
+            let mut program = ProofProgram::new(&gpu, b"degree-priced", &schedule).unwrap();
+            Sumcheck::new(
+                &gpu,
+                vec![column.clone()],
+                vec![Term::new(F::one(), &[0, 0]).unwrap()],
+            )
+            .unwrap()
+            .record(&mut program, &input, site(0, 0))
+            .unwrap();
+            reference::dispatch_profile(true);
+            program.run().unwrap();
+            let profile = reference::dispatch_profile(false);
+            if trial != 0 {
+                for (kernel, seconds) in profile {
+                    csv.push_str(&format!(
+                        "{loss},{},{trial},{kernel},{:.6}\n",
+                        schedule.runs()[0].grind_bits(),
+                        seconds * 1000.
+                    ));
+                }
+            }
+        }
+    }
+    reference::TAIL_LIMIT.set(512);
+    let mut resources = String::from("kernel,simd_width,max_threads,static_shared_bytes\n");
+    for name in [
+        "round_sum",
+        "reduce",
+        "device_prepare",
+        "device_grind",
+        "device_finish",
+        "device_tail",
+    ] {
+        let p = gpu.library.pipeline(name).unwrap();
+        resources.push_str(&format!(
+            "{name},{},{},{}\n",
+            p.thread_execution_width(),
+            p.max_total_threads_per_threadgroup(),
+            p.static_threadgroup_memory_length()
+        ));
+    }
+    std::fs::write("measurements/native-hash-cost.csv", csv).unwrap();
+    std::fs::write("measurements/pipeline-resources.csv", resources).unwrap();
+}

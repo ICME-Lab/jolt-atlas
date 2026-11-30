@@ -1,0 +1,7 @@
+kernel,simd_width,max_threads,static_shared_bytes
+round_sum,32,1024,12288
+reduce,32,1024,2048
+device_prepare,32,1024,0
+device_grind,32,1024,1536
+device_finish,32,1024,0
+device_tail,32,1024,28160

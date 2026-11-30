@@ -98,8 +98,9 @@ rounds or Sumchecks. Callers still determine the native protocol sequence.
 
 The GPU implementation preserves Akita's overwrite-mode Keccak, fixed rejection
 tape, compressed coefficients, canonical nonce encoding and native grinding
-budget. It does not substitute a cheaper transcript. Component timing currently
-shows no speedup over the previous host-controlled GPU arithmetic; see
+budget. It does not substitute a cheaper transcript. Degree-priced component
+comparisons favor the GPU controller, while the earlier 9-bit stress case favors
+the host controller. Neither is a full-model performance result; see
 [BENCHMARKS.md](BENCHMARKS.md). This is not a complete GPU model proof.
 
 ## Incomplete integration

@@ -1,5 +1,11 @@
 # Metal component measurements
 
+Latest correction: the earlier 9-bit transcript comparison used loss factor
+256 for a quadratic relation. Native degree pricing uses loss 2 (2 work bits),
+and native PCS Stage 2 uses degree/loss 3 (also 2 work bits). That stress case
+does not establish that GPU execution is slower or PoW dominates production.
+See "Degree-priced comparison and broader investigation" below.
+
 Apple M3 Pro, 2026-11-29. Synthetic arithmetic inputs, not model proofs or
 complete Akita openings. Each timed case has one warm-up and three repetitions;
 the reported sample is the median by host wall time. Public-key setup is a
@@ -349,3 +355,172 @@ Raw data: [unsplit samples](measurements/device-bottlenecks.csv) and
 [individually submitted kernels](measurements/device-dispatches.csv).
 Reproduce with the ignored `measure_device_bottlenecks` unit test. All cutoff
 and profiling controls are test-only; production has no added switch.
+
+## Degree-priced comparison and broader investigation (2026-11-30)
+
+### Correction to the PoW conclusion
+
+The historical `plan(rounds, 8)` helper assigns loss factor `2^8 = 256`, which
+requires 9 work bits in the exact Akita field. This was a stress case, not the
+native price of a quadratic Sumcheck. Akita's `polynomial_identity_loss_factor`
+returns the declared degree; Stage 1 adds the equality factor's degree, Stage 2
+uses full degree 3, and direct physical-L2 uses its native degree. Degrees 2–3
+price to 2 bits, and degrees 4–5 to 3 bits. No security target was lowered.
+
+The earlier conclusion that PoW is the main production bottleneck was too broad.
+It described the synthetic 9-bit case only. Both the stress result and its raw
+values remain above, with this qualification. Component results are not complete
+model or complete Akita opening performance.
+
+The same signed-digit workload was rerun for degrees 2–5, with loss equal to the
+degree, plus the old quadratic loss-256 case. Each pair uses identical input,
+claim, session and native proof bytes, with one warm-up pair and three
+alternating measured pairs. Times below include preparation and execution.
+
+| Elements | Degree | Loss | Work bits | Host controller | GPU controller |
+|---:|---:|---:|---:|---:|---:|
+| 16,384 | 2 | 2 | 2 | 5.107 ms | 3.296 ms |
+| 16,384 | 2 | 256 | 9 | 3.938 ms | 5.688 ms |
+| 16,384 | 3 | 3 | 2 | 2.922 ms | 2.250 ms |
+| 16,384 | 4 | 4 | 3 | 3.017 ms | 2.237 ms |
+| 16,384 | 5 | 5 | 3 | 2.886 ms | 2.348 ms |
+| 1,048,576 | 2 | 2 | 2 | 7.316 ms | 5.904 ms |
+| 1,048,576 | 2 | 256 | 9 | 8.766 ms | 9.528 ms |
+| 1,048,576 | 3 | 3 | 2 | 7.963 ms | 6.875 ms |
+| 1,048,576 | 4 | 4 | 3 | 8.887 ms | 7.621 ms |
+| 1,048,576 | 5 | 5 | 3 | 9.931 ms | 8.651 ms |
+
+At 1,048,576 elements, degree-priced quadratic execution is about 19% faster
+with the GPU controller. Cubic through quintic cases are about 13–14% faster.
+The stress case remains slower. The short-input measurements vary more between
+cases; three samples do not establish a universal crossover or throughput.
+
+### Actual native PCS work distribution
+
+The admitted K16 `(8,2)` catalog was resolved for 16 and 20 variables and one
+polynomial, then `derive_transcript_grinding_plan::<AkitaConfig>` was called on
+its public opening layout. This creates metadata only, with no witness or proof.
+A 24-variable singleton row was not present and is not extrapolated here.
+
+For the 20-variable singleton plan:
+
+| Site family | Work bits and count | Expected serial candidate hashes |
+|---|---|---:|
+| Stage-1 Sumcheck | 3 bits × 157; 2 bits × 34 | 1,392 |
+| Stage-2 Sumcheck | 2 bits × 116 | 464 |
+| Physical-L2 Sumcheck | 3 bits × 53 | 424 |
+| Ring-switch alpha | 10 bits × 2; 7 bits × 4 | 2,560 |
+| Other field/fold PoW sites combined | 1–6 bits | 472 |
+
+These expectations are `count * 2^bits`, not measured elapsed times. They omit
+bounded fold-response rejection, witness computation and all Sumcheck arithmetic.
+The 360 low-difficulty Sumcheck rounds account for 2,280 expected serial hashes;
+six ring-switch sites account for more expected hashes (2,560). Thus both query
+count and difficulty matter. Treating every round as a 9-bit search distorts the
+cost distribution. This is one PCS shape, not a whole Transformer model.
+
+The current GPU searches 128 candidates before it can observe any success.
+For independent success probability p, its expected candidate work is
+`128 / (1 - (1-p)^128)`, ignoring the negligible final-budget truncation.
+For 2 bits that is approximately 128 hashes versus serial expectation 4; for
+3 bits it is 128 versus 8. This is 32x/16x more candidate work, not necessarily
+32x/16x more time. Those 360 rounds therefore execute about 46,080 candidate
+hashes in expectation under the current batching, although their serial
+expectation is only 2,280. Minimum-nonce selection adds group reductions on top.
+Low-difficulty sites need a latency-oriented mapping, not the same batch size as
+rare, harder searches. Maximizing candidate throughput is not the same objective
+as minimizing the next challenge's latency.
+
+### New information from external implementations
+
+- Team Keccak's [implementation overview](https://keccak.team/files/Keccak-implementation-3.2.pdf),
+  sections 2.1 and 2.4, describes 32-bit even/odd bit interleaving and
+  plane-oriented processing. This changes representation, not Keccak-f1600.
+  Interleaved absorption, nonce injection, squeezing and canonical conversion
+  must preserve the existing overwrite duplex byte-for-byte; SHA3 padding is
+  not applicable to this transcript.
+- [saltmill at 5ee91f57839feb407569163163cea48c04af5b11](https://github.com/ccashwell/saltmill/tree/5ee91f57839feb407569163163cea48c04af5b11)
+  implements that representation in `src/kernels/keccak_bi_core.cl`, shared by
+  its Metal wrapper. It uses one thread per candidate, constant-index rounds,
+  32-bit rotations and atomic reporting of any successful candidate. Its input
+  templates and CREATE address protocol cannot replace our transcript. The
+  published M4 Max rates are large-batch throughput, not predictions for our
+  M3 Pro's sequential low-difficulty searches. No code was imported.
+- [Non-Full Sbox Linearization, CRYPTO 2017](https://www.iacr.org/archive/crypto2017/10401362/10401362.pdf),
+  section 5.2, compared one thread per Keccak and one warp per Keccak, favoring
+  the former for throughput on the tested NVIDIA device. This contradicts the
+  idea that distributing one hash across a SIMD group is automatically better.
+  Our latency objective is different, so cooperative hashing is a candidate,
+  not an established win.
+- [Metal Benchmarks at dc2adc640a1588246f4471d415aa6873cb6e3499](https://github.com/philipturner/metal-benchmarks/tree/dc2adc640a1588246f4471d415aa6873cb6e3499)
+  reports instruction and register behavior on M1/M2. It informs hypotheses
+  about expensive wide arithmetic, but is not a measurement of our M3 Pro or
+  evidence that our compiled shader spills registers.
+- Apple's [Metal counter guidance](https://developer.apple.com/videos/play/tech-talks/10001/)
+  provides GPU-side boundary timestamps without requiring a CPU round trip.
+  Counter support and sampling granularity must be queried on the actual device.
+
+### What is still missing from the FlashProve execution pattern
+
+The pinned FlashProve sources above show more than residency:
+
+- Prefix `k_tsc_msg` combines reduction and transcript progression. We still
+  dispatch round_sum, reduce, prepare, grind and finish separately (five ordered
+  dispatches), although all are in one command buffer. Combining the endpoint
+  can remove dispatch and intermediate-buffer dependencies without changing
+  the native challenge order.
+- Quadratic TSC accumulates q(0) and the leading coefficient, with compile-time
+  forms and fused pending folds. Our generic polynomial convolution computes
+  every coefficient. Ordinary native compression omits the linear coefficient,
+  so computing it only to send the other coefficients is avoidable. Recovering
+  it from the current claim requires retaining the final polynomial/PCS check;
+  an early prover consistency assertion is not itself a verifier soundness
+  condition. The normalized case must keep its native omitted-constant rules.
+- FlashProve has scalar and four-lane transcript paths and cooperative resident
+  blocks where its term count provides work. It does not imply that every
+  small kernel should span the whole GPU. Its GPU stretch uses no-PoW rounds
+  and a different hash/field; those protocol choices cannot just be copied.
+
+### Measurement caveat discovered during this investigation
+
+`native-hash-cost.csv` contains per-dispatch submissions, three samples per
+configuration. In its low-difficulty phase, even unchanged arithmetic takes a
+median about 9.99 ms, versus 3.75 ms in the later stress phase; the unsplit
+workload's arithmetic baseline is around 3.47 ms. That attribution method
+changes the execution regime substantially. GPU clock/load scheduling is a
+plausible explanation but was not sampled, so it is not established as the
+cause. Do not use these split timings to claim the production PoW percentage.
+Use the unsplit comparisons above for speed conclusions. Accurate remaining
+attribution needs GPU-side timestamps in the original command sequence.
+
+The compiled resource queries report SIMD width 32 and maximum threadgroup
+size 1,024 for all six inspected pipelines. Static shared memory is 12,288
+bytes for round_sum, 2,048 for reduce, 1,536 for grind and 28,160 for the
+resident tail. These figures do not report actual occupancy or register spills.
+
+### Integrated implementation direction
+
+Keep native equations, security pricing, Keccak and CPU-free challenge chaining.
+Use degree-aware compressed polynomial arithmetic and one reduction/transcript
+endpoint per prefix round. Keep the successful nonce's post-check sponge state
+instead of replaying its hash. Use 32-bit interleaved Keccak as the first
+well-supported representation candidate. Low-difficulty inline search should
+minimize challenge latency; rare harder sites can use a wider independent
+search kernel followed by a GPU continuation. Any winning in-range nonce is
+valid: the native spec explicitly forbids requiring the first solution.
+
+A wider search can write a separate winning-state buffer after claiming an
+atomic flag, then let a later ordered dispatch consume it. Other search threads
+only stop; they must not read an unfinished winner payload or wait for
+unscheduled groups. The original input state must remain immutable until all
+candidate threads finish. This avoids a global in-kernel barrier and preserves
+GPU-only sequencing on Metal. Difficulty and candidate-budget caps remain native.
+
+This is a combined design direction, not a claim that all components are already
+implemented or that a whole-model speedup has been measured. Production code
+was not changed during this investigation.
+
+Raw evidence: [degree-priced comparison](measurements/degree-priced-sumcheck.csv),
+[native plan entries](measurements/native-grinding-plans.csv),
+[split attribution](measurements/native-hash-cost.csv), and
+[compiled resources](measurements/pipeline-resources.csv).

@@ -363,3 +363,19 @@ exact native-protocol comparisons. No CPU proving switch is exposed.
 Command recording owns pipeline lookup and dispatch counting once. Kernel order,
 grids, shared scratch and synchronization boundaries stay unchanged. Allocation,
 failure-flag checking and nonce serialization share their implementations.
+
+## Native difficulty changes the optimization target
+
+The 9-bit scalar Sumcheck benchmark is stress-only; native degree pricing in
+this field generally gives 2–3 bits for our supported Sumcheck relations. The
+latest component comparisons, full native plan histogram, external-source
+investigation and measurement caveats are recorded in BENCHMARKS.md. Preserve
+those distinctions when proposing changes. Do not carry the stress-only PoW
+percentage into model estimates.
+
+The combined target is compressed-coefficient arithmetic, a fused reduction /
+transcript endpoint, exact 32-bit-interleaved Keccak, retention of the winning
+sponge state and search granularity appropriate to the public difficulty. This
+preserves the CPU-free chain. A mining kernel's bulk hashes/second is not a
+prediction of low-difficulty challenge latency. No new production path was
+added by this investigation.

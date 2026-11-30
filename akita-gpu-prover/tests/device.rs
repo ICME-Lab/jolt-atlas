@@ -814,9 +814,8 @@ fn measure_native_hash_cost() {
     for name in [
         "round_sum",
         "reduce",
-        "device_prepare",
-        "device_grind",
-        "device_finish",
+        "device_round",
+        "device_draw",
         "device_tail",
     ] {
         let p = gpu.library.pipeline(name).unwrap();
@@ -829,4 +828,228 @@ fn measure_native_hash_cost() {
     }
     std::fs::write("measurements/native-hash-cost.csv", csv).unwrap();
     std::fs::write("measurements/pipeline-resources.csv", resources).unwrap();
+}
+
+#[test]
+fn compressed_quadratics_preserve_mixed_terms_and_reject_false_claims() {
+    use akita_gpu_prover::{EqSumcheck, Sumcheck};
+    use reference::{EqReference, StandardReference};
+    let gpu = Gpu::new().unwrap();
+    let log = 12;
+    let n = 1 << log;
+    let fields: Vec<Vec<F>> = (0..3)
+        .map(|c| {
+            (0..n)
+                .map(|i| {
+                    F::from_u128(
+                        (i as u128 + 1) * 0x513577abcdefu128 + (c as u128 + 1) * 0x7583315791u128,
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    let columns: Vec<_> = fields.iter().map(|v| gpu.fields(v).unwrap()).collect();
+    let terms = vec![
+        Term::new(F::from_u64(7), &[]).unwrap(),
+        Term::new(-F::one(), &[0]).unwrap(),
+        Term::new(F::from_u64(3), &[0, 1]).unwrap(),
+        Term::new(F::from_u64(11), &[2, 2]).unwrap(),
+    ];
+    let values: Vec<F> = (0..n)
+        .map(|i| {
+            terms
+                .iter()
+                .map(|t| {
+                    t.evaluate(&fields.iter().map(|v| v[i]).collect::<Vec<_>>())
+                        .unwrap()
+                })
+                .sum()
+        })
+        .collect();
+    for mode in 0..3 {
+        let mut tau: Vec<F> = (0..log).map(|i| F::from_u64((i + 3) as u64)).collect();
+        tau[0] = if mode == 1 { F::zero() } else { F::one() };
+        let claim: F = values
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| {
+                v * if mode == 0 {
+                    F::one()
+                } else {
+                    tau.iter()
+                        .enumerate()
+                        .map(|(j, &r)| if i & (1 << j) == 0 { F::one() - r } else { r })
+                        .product()
+                }
+            })
+            .sum();
+        let protocol = if mode == 0 {
+            SumcheckProtocol::Stage2
+        } else {
+            SumcheckProtocol::Stage1
+        };
+        let first_site = GrindingSite::SumcheckRound {
+            protocol,
+            level: 0,
+            stage: 0,
+            round: 0,
+        };
+        let order =
+            ChallengeFieldOrder::from_field(128, 1, (-F::one()).to_canonical_u128() + 1).unwrap();
+        let schedule = GrindingPlan::new(
+            (0..log)
+                .map(|round| {
+                    GrindingRun::proof_of_work(
+                        GrindingSite::SumcheckRound {
+                            protocol,
+                            level: 0,
+                            stage: 0,
+                            round: round as u32,
+                        },
+                        if mode == 0 { 2 } else { 3 },
+                        order,
+                    )
+                    .unwrap()
+                })
+                .collect(),
+            order,
+        )
+        .unwrap();
+        let mut program = ProofProgram::new(&gpu, b"mixed-quadratic", &schedule).unwrap();
+        let kernel = Sumcheck::new(&gpu, columns.clone(), terms.clone()).unwrap();
+        let output = if mode == 0 {
+            kernel
+                .record(&mut program, &gpu.fields(&[claim]).unwrap(), first_site)
+                .unwrap()
+        } else {
+            EqSumcheck::new(kernel, &tau)
+                .unwrap()
+                .record(&mut program, &gpu.fields(&[claim]).unwrap(), first_site)
+                .unwrap()
+        };
+        let proof = program.run().unwrap();
+        let mut channel = akita_transcript::new_prover_channel(b"mixed-quadratic");
+        let mut grinding = ProverGrinding::new(&mut channel, &schedule);
+        let mut kernel = Sumcheck::new(&gpu, columns.clone(), terms.clone()).unwrap();
+        let (point, end) = if mode == 0 {
+            kernel
+                .prove_native(claim, &mut grinding, SumcheckProtocol::Stage2, 0, 0)
+                .unwrap()
+        } else {
+            EqSumcheck::new(kernel, &tau)
+                .unwrap()
+                .prove_native(claim, &mut grinding, 0, 0)
+                .unwrap()
+        };
+        grinding.finish().unwrap();
+        assert_eq!(proof, channel.narg_string());
+        assert_eq!(gpu.public_values(&output.point).unwrap(), point);
+        assert_eq!(gpu.public_values(&output.claim).unwrap(), [end]);
+        let mut invalid = ProofProgram::new(&gpu, b"mixed-quadratic", &schedule).unwrap();
+        let kernel = Sumcheck::new(&gpu, columns.clone(), terms.clone()).unwrap();
+        if mode == 0 {
+            kernel
+                .record(
+                    &mut invalid,
+                    &gpu.fields(&[claim + F::one()]).unwrap(),
+                    first_site,
+                )
+                .unwrap();
+        } else {
+            EqSumcheck::new(kernel, &tau)
+                .unwrap()
+                .record(
+                    &mut invalid,
+                    &gpu.fields(&[claim + F::one()]).unwrap(),
+                    first_site,
+                )
+                .unwrap();
+        }
+        assert!(invalid.run().is_err());
+    }
+}
+
+#[test]
+#[ignore = "compare fused shader components without production switches"]
+fn measure_fused_variants() {
+    use std::time::Instant;
+    let current = include_str!("../src/prover.metal");
+    let a = current.find("struct DeviceState {").unwrap();
+    let b = current.find("inline void device_absorb_field").unwrap();
+    let interleaved = format!(
+        "{}{}{}",
+        &current[..a],
+        include_str!("support/keccak32.metal"),
+        &current[b..]
+    );
+    let generic = current.replace("if(compressed && degree==2) {", "if(false) {");
+    let batches = current.replace("uint width=p.bits<=5 ? 32 : TG;", "uint width=TG;");
+    let sources = [
+        ("fused", current.to_owned()),
+        ("keccak32", interleaved),
+        ("generic_quadratic", generic),
+        ("fixed_batch128", batches),
+    ];
+    let gpus: Vec<_> = sources
+        .iter()
+        .map(|(_, source)| Gpu::compile(source).unwrap())
+        .collect();
+    let log = 20;
+    let n = 1 << log;
+    let digits: Vec<_> = (0..n).map(|i| (i % 17) as i8 - 8).collect();
+    let columns: Vec<_> = gpus.iter().map(|g| g.digits(&digits).unwrap()).collect();
+    let mut csv = String::from(
+        "variant,degree,loss,grind_bits,trial,total_ms,gpu_ms,dispatches,submissions\n",
+    );
+    for (degree, loss, exponent) in [(2, 2, 1), (2, 256, 8), (3, 4, 2)] {
+        let claim: F = (0..17)
+            .map(|i| {
+                (0..degree).fold(F::one(), |v, _| v * F::from_i64(i as i64 - 8))
+                    * F::from_u64((n / 17 + usize::from(i < n % 17)) as u64)
+            })
+            .sum();
+        let inputs: Vec<_> = gpus.iter().map(|g| g.fields(&[claim]).unwrap()).collect();
+        let schedule = plan(&[log], exponent);
+        for trial in 0..5 {
+            let mut proofs = Vec::new();
+            let indices: Vec<_> = if trial % 2 == 0 {
+                (0..4).collect()
+            } else {
+                (0..4).rev().collect()
+            };
+            for i in indices {
+                let gpu = &gpus[i];
+                gpu.reset_metrics();
+                let started = Instant::now();
+                let mut program = ProofProgram::new(gpu, b"degree-priced", &schedule).unwrap();
+                program
+                    .sumcheck(
+                        vec![columns[i].clone()],
+                        vec![Term::new(F::one(), &vec![0; degree]).unwrap()],
+                        &inputs[i],
+                        site(0, 0),
+                    )
+                    .unwrap();
+                let proof = program.run().unwrap();
+                let total = started.elapsed().as_secs_f64() * 1000.;
+                let m = gpu.metrics();
+                assert_eq!(m.submissions, 1);
+                if trial != 0 {
+                    csv.push_str(&format!(
+                        "{},{degree},{loss},{},{trial},{total:.6},{:.6},{},{}\n",
+                        sources[i].0,
+                        schedule.runs()[0].grind_bits(),
+                        m.gpu_seconds * 1000.,
+                        m.dispatches,
+                        m.submissions
+                    ));
+                }
+                proofs.push(proof);
+            }
+            for p in &proofs[1..] {
+                assert_eq!(p, &proofs[0]);
+            }
+        }
+    }
+    std::fs::write("measurements/fused-variants.csv", csv).unwrap();
 }

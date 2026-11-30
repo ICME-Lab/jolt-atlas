@@ -520,7 +520,77 @@ This is a combined design direction, not a claim that all components are already
 implemented or that a whole-model speedup has been measured. Production code
 was not changed during this investigation.
 
-Raw evidence: [degree-priced comparison](measurements/degree-priced-sumcheck.csv),
+Raw evidence: [degree-priced comparison before fusion](measurements/degree-priced-before-fusion.csv),
 [native plan entries](measurements/native-grinding-plans.csv),
 [split attribution](measurements/native-hash-cost.csv), and
 [compiled resources](measurements/pipeline-resources.csv).
+
+
+## Fused native Sumcheck implementation
+
+The investigation above led to the following production changes. Prefix rounds
+now use round_sum plus one fused reduction/transcript/PoW/challenge kernel,
+instead of five dispatches. The resident tail uses the same polynomial and
+transcript helpers. SIMD reductions shuffle four field limbs and exchange four
+SIMD-group partials per coefficient, rather than reducing 128 full polynomials
+through shared-memory barriers. Quadratics compute only the two coefficients
+needed by native compression: q0 and q2 for ordinary relations; q1 and q2 for
+normalized relations. The omitted coefficient is recovered from the current
+claim, without division by tau. As in native compressed Sumcheck, a false
+quadratic claim must be rejected by the terminal relation check.
+
+PoW uses SIMD ballots instead of a 64-bit minimum reduction, searches 32
+candidates at low difficulty and 128 otherwise, and retains the successful
+post-check sponge state. Nonce selection remains deterministic and byte-equal
+to the native controller. Native security pricing, nonce caps, Keccak framing
+and challenge extraction are unchanged. No CPU round trips were added.
+
+### Paired before/after comparison
+
+One warm-up followed by eight alternating pairs in the same process, with
+1,048,576 input elements. Medians include the GPU wait. Each pair produced
+identical native proof bytes. Both paths submitted one command buffer.
+
+| Degree | Native loss | Before (ms) | After (ms) | Time reduction |
+| --- | --- | --- | --- | --- |
+| 2 | 2 | 6.172 | 4.624 | 25.1% |
+| 2 | 256 (stress) | 9.810 | 8.199 | 16.4% |
+| 3 | 3 | 6.806 | 6.058 | 11.0% |
+| 4 | 4 | 7.886 | 7.345 | 6.9% |
+| 5 | 5 | 8.946 | 8.588 | 4.0% |
+
+Dispatches fell from 58 to 25. GPU medians for the ordinary quadratic fell
+from 5.420 to 3.970 ms. The stress row is not the production degree price.
+Raw samples: [paired comparison](measurements/paired-before-after.csv).
+Reproduction: `python3 akita-gpu-prover/tests/support/compare-fusion.py` from
+the repository checkout, without concurrent edits or Cargo jobs. The script
+temporarily injects a test-only controller and restores the source files.
+The baseline is commit `1a7b03d9a`; both endpoints were compiled into one test
+process with the same buffers and protocol plan. This isolates the complete
+round implementation, rather than comparing separate runs under different GPU
+clock/load conditions. It does not establish a whole-model speedup.
+
+### Representation and component selection
+
+A bit-interleaved 32-bit Keccak candidate passed native transcript checks, but
+had no reliable advantage over the smaller 64-bit implementation. Production
+keeps 64-bit Keccak. The rejected candidate remains test-only, together with
+an ignored benchmark comparing it, generic quadratic arithmetic and fixed
+128-candidate PoW. Component GPU timings support compressed quadratic
+arithmetic; the smaller PoW batch saves candidate work but has a small timing
+effect. Several wall samples had approximately 8 ms of additional host wake-up
+latency without a corresponding GPU increase. They are retained in the CSVs.
+
+Raw samples: [selected implementation and variants](measurements/fused-variants.csv),
+[initial representation comparison](measurements/fused-variants-before-selection.csv),
+[separate baseline](measurements/degree-priced-immediate-baseline.csv), and
+[selected degree-priced sweep](measurements/degree-priced-sumcheck.csv).
+Use the paired comparison for before/after conclusions, not independent sweeps.
+The complete PCS transcript and model proof remain unfinished.
+
+
+Validation after selecting the 64-bit implementation: 64 tests passed on the
+actual Metal device; 11 measurement tests were skipped. Formatting and
+all-target Clippy with warnings denied passed. Coverage includes exact native
+transcript bytes, mixed quadratic terms, normalized rounds with tau zero/one,
+and rejection of false claims at the terminal relation.

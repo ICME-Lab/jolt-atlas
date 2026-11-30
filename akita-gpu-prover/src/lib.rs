@@ -70,9 +70,7 @@ const KERNELS: &[&str] = &[
     "device_init",
     "device_absorb",
     "device_begin",
-    "device_prepare",
-    "device_grind",
-    "device_finish",
+    "device_round",
     "device_tail",
     "round_sum",
     "reduce",
@@ -256,16 +254,22 @@ impl<'a> Commands<'a> {
 }
 impl Gpu {
     pub fn new() -> Result<Self> {
+        Self::compile(include_str!("prover.metal"))
+    }
+    fn compile(source: &str) -> Result<Self> {
         let device = Device::system_default()?;
         let mut spec = LibrarySpec::new();
         for (name, text) in FIELD_HEADERS {
             spec = spec.source(name, text);
         }
-        spec = spec.source("akita-gpu-prover.metal", include_str!("prover.metal"));
+        spec = spec.source("akita-gpu-prover.metal", source);
         for name in KERNELS {
             spec = spec.kernel(name);
         }
         let library = ShaderLibrary::compile(&device, &spec)?;
+        if library.pipeline("device_round")?.thread_execution_width() != 32 {
+            return Err(Error::Shape("GPU prover requires 32-lane SIMD groups"));
+        }
         Ok(Self {
             device,
             library,
@@ -5678,7 +5682,6 @@ struct DeviceRound {
     after: DeviceBuffer<Meta>,
     destination: Rc<DeviceBuffer<u32>>,
     params: Params,
-    reduction: [u32; 2],
     config: DeviceRoundConfig,
 }
 struct DeviceContract {
@@ -6026,7 +6029,7 @@ impl<'a> ProofProgram<'a> {
                 degree: degree as u32,
                 columns: columns.len() as u32,
                 terms: terms.len() as u32,
-                len: tail_len as u32,
+                len: blocks as u32,
                 rounds: rounds as u32,
                 equality: equality.map_or(0, |i| i as u32 + 1),
                 bits: bits[round],
@@ -6042,9 +6045,8 @@ impl<'a> ProofProgram<'a> {
                     columns: columns.len() as u32,
                     terms: terms.len() as u32,
                     degree: degree as u32,
-                    extra: [config.equality, mask, 0],
+                    extra: [config.equality, mask, 1],
                 },
-                reduction: [blocks as u32, degree as u32 + 1],
                 config,
             });
             for i in 0..current.len() {
@@ -6190,15 +6192,6 @@ impl<'a> ProofProgram<'a> {
                     shape,
                 } => {
                     batch.encode(
-                        "device_grind",
-                        &[
-                            Binding::buffer(&self.state),
-                            Binding::buffer(nonce),
-                            Binding::value(config),
-                        ],
-                        Grid::linear(THREADS, THREADS),
-                    )?;
-                    batch.encode(
                         "device_draw",
                         &[
                             Binding::buffer(&self.state),
@@ -6207,7 +6200,7 @@ impl<'a> ProofProgram<'a> {
                             Binding::value(config),
                             Binding::value(shape),
                         ],
-                        Grid::linear(1, 1),
+                        Grid::linear(THREADS, THREADS),
                     )?;
                 }
                 DeviceOperation::Contract(work) => {
@@ -6314,46 +6307,19 @@ impl<'a> ProofProgram<'a> {
                             ),
                         )?;
                         batch.encode(
-                            "reduce",
-                            &[
-                                Binding::buffer(work.partials.as_ref()),
-                                Binding::buffer(&work.polynomial),
-                                Binding::value(&round.reduction),
-                            ],
-                            Grid::linear((work.tail.degree as usize + 1) * THREADS, THREADS),
-                        )?;
-                        batch.encode(
-                            "device_prepare",
+                            "device_round",
                             &[
                                 Binding::buffer(&self.state),
+                                Binding::buffer(work.partials.as_ref()),
                                 Binding::buffer(&work.polynomial),
                                 Binding::buffer(work.output.claim.words.as_ref()),
                                 Binding::buffer(&work.messages),
                                 Binding::buffer(work.tau.words.as_ref()),
-                                Binding::value(&round.config),
-                            ],
-                            Grid::linear(1, 1),
-                        )?;
-                        batch.encode(
-                            "device_grind",
-                            &[
-                                Binding::buffer(&self.state),
-                                Binding::buffer(&work.nonces),
-                                Binding::value(&round.config),
-                            ],
-                            Grid::linear(THREADS, THREADS),
-                        )?;
-                        batch.encode(
-                            "device_finish",
-                            &[
-                                Binding::buffer(&self.state),
-                                Binding::buffer(&work.polynomial),
-                                Binding::buffer(work.output.claim.words.as_ref()),
                                 Binding::buffer(&work.nonces),
                                 Binding::buffer(work.output.point.words.as_ref()),
                                 Binding::value(&round.config),
                             ],
-                            Grid::linear(1, 1),
+                            Grid::linear(THREADS, THREADS),
                         )?;
                     }
                     let mut arguments = self.gpu.input_bindings(&work.tail_inputs);

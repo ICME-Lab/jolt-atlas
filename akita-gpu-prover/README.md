@@ -154,6 +154,12 @@ out of the public API. Tests also cover
 compact inputs, virtual range images, balanced-digit overflow and false sums.
 Non-macOS targets have no GPU tests and cannot construct a working `Gpu`.
 
+Native Sumcheck prefix rounds fuse reduction, transcript, PoW and challenge
+extraction into one endpoint after the polynomial pass. Quadratic compression
+avoids computing the omitted coefficient. The GPU-only chain preserves native
+proof bytes; paired component measurements reduced quadratic time by 25%.
+This is not a whole-model performance claim.
+
 Component results and their limits are recorded in [BENCHMARKS.md](BENCHMARKS.md).
 FlashProve source references and differences are recorded in [DESIGN.md](DESIGN.md).
 

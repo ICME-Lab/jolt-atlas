@@ -373,9 +373,11 @@ investigation and measurement caveats are recorded in BENCHMARKS.md. Preserve
 those distinctions when proposing changes. Do not carry the stress-only PoW
 percentage into model estimates.
 
-The combined target is compressed-coefficient arithmetic, a fused reduction /
-transcript endpoint, exact 32-bit-interleaved Keccak, retention of the winning
-sponge state and search granularity appropriate to the public difficulty. This
-preserves the CPU-free chain. A mining kernel's bulk hashes/second is not a
-prediction of low-difficulty challenge latency. No new production path was
-added by this investigation.
+The implemented endpoint combines compressed-coefficient arithmetic, SIMD
+reduction, transcript preparation, difficulty-sized PoW search, reuse of the
+winning sponge state and challenge extraction. Prefix rounds use two ordered
+dispatches and no CPU return. The 32-bit-interleaved Keccak candidate did not
+beat the smaller 64-bit implementation and remains test-only. Native transcript
+bytes and verifier equations are unchanged. See the paired before/after results
+and selection rationale in BENCHMARKS.md. A mining kernel's bulk hashes/second
+is not a prediction of low-difficulty challenge latency.

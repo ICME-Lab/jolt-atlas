@@ -327,3 +327,146 @@ fn measure_output_head() {
     times.sort_unstable();
     eprintln!("output head wall median: {:?}", times[2]);
 }
+
+#[test]
+fn akita_root_matches_native_setup_and_schoolbook_ring_products() {
+    let metal = Metal::new().unwrap();
+    root_reference(&metal, [13, 2, 8, 4, 1, 2, 512, 688]);
+    root_reference(&metal, [16, 47, 2, 2, 3, 256, 128, 6063]);
+}
+
+fn root_reference(metal: &Metal, layout: [usize; 8]) {
+    use akita_config::proof_optimized::fp128::Field;
+    use akita_types::{derive_public_matrix_prefix, AkitaSetupSeed};
+    let [variables, polynomials, blocks, slices, ranks, columns, degree, outer_columns] = layout;
+    let seed = [17; 32];
+    let key = metal
+        .prepare_akita_root(variables, polynomials, seed)
+        .unwrap();
+    let positions: Vec<_> = (0..polynomials * (1 << (variables - 4)))
+        .map(|i| {
+            if polynomials > 2 && !i.is_multiple_of(8195) {
+                16
+            } else {
+                ((i * 19 + i / 7) % 16) as u8
+            }
+        })
+        .collect();
+    let actual = key.commit(&positions).unwrap();
+    let public = derive_public_matrix_prefix::<Field>(
+        (outer_columns * 128).max(columns * degree * ranks),
+        &AkitaSetupSeed::shake256_paged_v1(seed),
+    );
+    let public = public.as_field_slice();
+    let field = |n| unsafe { Field::from_canonical_u128(n) };
+    let product = |key: &[Field], digits: &[i8], degree: usize| {
+        let mut result = vec![field(0); degree];
+        for (key, values) in key.chunks_exact(degree).zip(digits.chunks_exact(degree)) {
+            for (j, &digit) in values.iter().enumerate().filter(|(_, d)| **d != 0) {
+                for (i, &k) in key.iter().enumerate() {
+                    let scaled = match digit {
+                        1 => k,
+                        -1 => field(0) - k,
+                        n => {
+                            k * field(if n < 0 {
+                                MODULUS - u128::from(n.unsigned_abs())
+                            } else {
+                                n as u128
+                            })
+                        }
+                    };
+                    if i + j < degree {
+                        result[i + j] += scaled;
+                    } else {
+                        result[i + j - degree] -= scaled;
+                    }
+                }
+            }
+        }
+        result
+    };
+    let images: Vec<Vec<Field>> = positions
+        .chunks_exact(columns * degree / 16)
+        .map(|block| {
+            let dense: Vec<_> = block
+                .iter()
+                .flat_map(|&address| (0..16).map(move |i| i8::from(i == address)))
+                .collect();
+            (0..ranks)
+                .flat_map(|rank| product(&public[rank * columns * degree..], &dense, degree))
+                .collect()
+        })
+        .collect();
+    let mut outer = Vec::new();
+    for slice in 0..slices {
+        let mut all = Vec::new();
+        for polynomial in 0..polynomials {
+            for block in slice * blocks / slices..(slice + 1) * blocks / slices {
+                for ring in images[blocks * polynomial + block].as_chunks::<128>().0 {
+                    let mut digits = [[0i8; 128]; 43];
+                    for (i, &x) in ring.iter().enumerate() {
+                        let value = x.to_canonical_u128();
+                        let mut signed = if value > MODULUS / 2 {
+                            -((MODULUS - value) as i128)
+                        } else {
+                            value as i128
+                        };
+                        for row in &mut digits {
+                            let d = (signed + 4).rem_euclid(8) - 4;
+                            row[i] = d as i8;
+                            signed = (signed - d) / 8;
+                        }
+                    }
+                    all.extend(digits.into_iter().flatten());
+                }
+            }
+        }
+        outer.extend(product(public, &all, 128));
+    }
+    for degree in [32, 16] {
+        let mut digits = Vec::with_capacity(outer.len() * 128);
+        for i in 0..128 {
+            digits.extend(
+                outer
+                    .iter()
+                    .map(|&f| -((((field(0) - f).to_canonical_u128() >> i) & 1) as i8)),
+            );
+        }
+        outer = product(public, &digits, degree);
+    }
+    let want: Vec<_> = outer
+        .into_iter()
+        .flat_map(|x| x.to_canonical_u128().to_le_bytes())
+        .collect();
+    assert_eq!(actual.as_slice(), want);
+    assert_ne!(actual, [0; 256]);
+    if polynomials == 2 {
+        assert!(key.commit(&[17; 1024]).is_err());
+        assert_eq!(key.commit(&[16; 1024]).unwrap(), [0; 256]);
+    }
+}
+
+#[test]
+#[ignore = "Metal Akita root commitment timing"]
+fn measure_akita_root() {
+    let metal = Metal::new().unwrap();
+    let addresses: Vec<_> = (0..47 * 4096)
+        .map(|i| ((i * 19 + i / 7) % 17) as u8)
+        .collect();
+    let start = std::time::Instant::now();
+    let key = metal.prepare_akita_root(16, 47, [17; 32]).unwrap();
+    eprintln!("Akita root setup: {:?}", start.elapsed());
+    let mut samples = Vec::new();
+    for trial in 0..6 {
+        let start = std::time::Instant::now();
+        assert_ne!(key.commit(&addresses).unwrap(), [0; 256]);
+        if trial != 0 {
+            samples.push(start.elapsed());
+        }
+    }
+    samples.sort_unstable();
+    eprintln!(
+        "Akita root commitment median: {:?}, samples: {:?}",
+        samples[2], samples
+    );
+}

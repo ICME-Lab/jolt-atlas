@@ -16,6 +16,12 @@ The integer output head computes greedy selection with signed wide
 accumulation and lowest-ID tie breaking after rescaling. It keeps one candidate
 per vocabulary tile and returns only the selected token IDs.
 
-The complete Qwen3 relations, authentication of output selection, and the
-Akita commitment and opening path remain outstanding. The performance record
-for the current code is at the end of [BENCHMARKS.md](BENCHMARKS.md).
+The Akita root commitment supports the catalog's 13-variable/2-column and
+16-variable/47-column K16 profiles. It prepares the public setup once per
+seed and shape, consumes packed addresses, and produces the 256-byte payload
+in one GPU submission. Tests independently derive the setup using Akita and
+recompute both root profiles with direct ring multiplication.
+
+The complete Qwen3 relations, authentication of output selection, and
+recursive Akita opening remain outstanding. The performance record for the
+current code is at the end of [BENCHMARKS.md](BENCHMARKS.md).

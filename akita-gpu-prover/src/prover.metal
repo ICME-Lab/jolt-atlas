@@ -415,3 +415,211 @@ kernel void greedy_tokens(device const uint *candidates [[buffer(2)]],
     tokens[row] = candidate.token;
   }
 }
+
+struct Ring {
+  uint degree, rows, columns, batches, partitions, one_hot;
+};
+inline uint product_mod(uint a, uint b, uint modulus) { return uint(ulong(a) * b % modulus); }
+inline void fft(threadgroup uint *data, device const uint *roots, uint degree, uint p, uint lane) {
+  for (uint half_width = 1; half_width < degree; half_width *= 2) {
+    uint j = lane % half_width;
+    uint left = 2 * (lane - j) + j;
+    uint a = data[left];
+    uint b = product_mod(data[left + half_width], roots[j * degree / (2 * half_width)], p);
+    uint sum = a + b;
+    data[left] = sum < p ? sum : sum - p;
+    data[left + half_width] = a >= b ? a - b : a + p - b;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+}
+inline uint bit_reverse(uint i, uint degree) { return reverse_bits(i) >> (32 - ctz(degree)); }
+inline uint scalar_mod(F x, uint p) {
+  ulong v = x.w % p;
+  for (int i = 2; i >= 0; --i)
+    v = ((v << 32) | x[i]) % p;
+  return uint(v);
+}
+
+kernel void transform_key(device const F *source [[buffer(0)]],
+                          device const uint *table [[buffer(1)]],
+                          device uint *transformed [[buffer(2)]], constant Ring &r [[buffer(4)]],
+                          uint group [[threadgroup_position_in_grid]],
+                          uint lane [[thread_index_in_threadgroup]]) {
+  uint n = r.degree, rings = r.rows, prime = group / rings;
+  device const uint *t = table + prime * (8 + 4 * n);
+  threadgroup uint data[512];
+  for (uint i = lane; i < n; i += n / 2) {
+    uint x = bit_reverse(i, n);
+    data[i] = product_mod(scalar_mod(source[(group % rings) * n + x], t[0]), t[8 + x], t[0]);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  fft(data, t + 8 + n, n, t[0], lane);
+  transformed[group * n + lane] = data[lane];
+  transformed[group * n + lane + n / 2] = data[lane + n / 2];
+}
+
+inline uint read_byte(device const uint *source, uint i) {
+  return (source[i / 4] >> (8 * (i % 4))) & 255u;
+}
+kernel void ring_products(device const uint *source [[buffer(0)]],
+                          device const uint *table [[buffer(1)]],
+                          device const uint *transformed [[buffer(2)]],
+                          device uint *partial [[buffer(3)]], constant Ring &r [[buffer(4)]],
+                          uint group [[threadgroup_position_in_grid]],
+                          uint lane [[thread_index_in_threadgroup]]) {
+  uint n = r.degree;
+  uint part = group % r.partitions;
+  uint b = (group / r.partitions) % r.batches;
+  uint prime = group / (r.partitions * r.batches);
+  device const uint *t = table + prime * (8 + 4 * n);
+  threadgroup uint data[512];
+  uint2 acc[3] = {};
+  for (uint column = part * 16; column < min(part * 16 + 16, r.columns); ++column) {
+    uint source_base = (b * r.columns + column) * n;
+    for (uint i = lane; i < n; i += n / 2) {
+      uint j = bit_reverse(i, n), index = source_base + j;
+      int d = r.one_hot ? int(read_byte(source, index / 16) == index % 16)
+                        : int(char(read_byte(source, index)));
+      uint value = d < 0 ? t[0] - uint(-d) : uint(d);
+      data[i] = product_mod(value, t[8 + j], t[0]);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    fft(data, t + 8 + n, n, t[0], lane);
+    for (uint row = 0; row < r.rows; ++row) {
+      uint key = ((prime * r.rows + row) * r.columns + column) * n + lane;
+      acc[row].x = (acc[row].x + product_mod(data[lane], transformed[key], t[0])) % t[0];
+      acc[row].y =
+          (acc[row].y + product_mod(data[lane + n / 2], transformed[key + n / 2], t[0])) % t[0];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  for (uint row = 0; row < r.rows; ++row) {
+    uint dst = ((prime * r.batches + b) * r.rows + row) * r.partitions + part;
+    partial[dst * n + lane] = acc[row].x;
+    partial[dst * n + lane + n / 2] = acc[row].y;
+  }
+}
+
+// Mixed-radix digits identify the centered integer without a 180-bit
+// intermediate. Half the odd CRT product has digits (p_i-1)/2.
+inline F decode_crt(thread uint *digit, device const uint *table, uint stride) {
+  for (uint i = 0; i < 6; ++i) {
+    device const uint *t = table + i * stride;
+    uint p = t[0];
+    for (uint j = 0; j < i; ++j)
+      digit[i] = product_mod((digit[i] + p - digit[j] % p) % p, t[2 + j], p);
+  }
+  bool negative = false;
+  for (int i = 5; i >= 0; --i) {
+    uint middle = table[i * stride] / 2;
+    if (digit[i] != middle) {
+      negative = digit[i] > middle;
+      break;
+    }
+  }
+  F out = F(0);
+  for (int i = 5; i >= 0; --i) {
+    uint p = table[i * stride];
+    out = add(mul(out, F(p, 0, 0, 0)), F(negative ? p - 1 - digit[i] : digit[i], 0, 0, 0));
+  }
+  return negative ? sub(F(0), add(out, ONE)) : out;
+}
+kernel void ring_image(device const uint *partial [[buffer(0)]],
+                       device const uint *table [[buffer(1)]], device F *output [[buffer(2)]],
+                       constant Ring &r [[buffer(4)]], uint group [[threadgroup_position_in_grid]],
+                       uint lane [[thread_index_in_threadgroup]]) {
+  uint n = r.degree, stride = 8 + 4 * n;
+  threadgroup uint data[512];
+  uint a[6], b[6];
+  for (uint prime = 0; prime < 6; ++prime) {
+    device const uint *t = table + prime * stride;
+    for (uint i = lane; i < n; i += n / 2) {
+      uint j = bit_reverse(i, n);
+      uint base = (prime * r.batches * r.rows + group) * r.partitions * n + j;
+      ulong total = 0;
+      for (uint part = 0; part < r.partitions; ++part)
+        total += partial[base + part * n];
+      data[i] = uint(total % t[0]);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    fft(data, t + 8 + 2 * n, n, t[0], lane);
+    a[prime] = product_mod(product_mod(data[lane], t[1], t[0]), t[8 + 3 * n + lane], t[0]);
+    b[prime] =
+        product_mod(product_mod(data[lane + n / 2], t[1], t[0]), t[8 + 3 * n + lane + n / 2], t[0]);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  output[group * n + lane] = decode_crt(a, table, stride);
+  output[group * n + lane + n / 2] = decode_crt(b, table, stride);
+}
+
+struct Outer {
+  uint inner_degree, outer_degree, rows, blocks, polynomials, slices, words;
+};
+inline F carry_four(F value, ulong carry) {
+  for (uint k = 0; k < 4; ++k) {
+    carry += value[k];
+    value[k] = uint(carry);
+    carry >>= 32;
+  }
+  return value;
+}
+kernel void outer_digits(device const F *inner [[buffer(0)]], device uint *digits [[buffer(1)]],
+                         constant Outer &p [[buffer(4)]], uint word [[thread_position_in_grid]]) {
+  uint blocks_per_slice = p.blocks / p.slices;
+  uint rings = p.inner_degree / p.outer_degree;
+  uint coefficient = 4 * word % p.outer_degree;
+  uint index = 4 * word / p.outer_degree;
+  uint ring = index % rings;
+  index /= rings;
+  uint rank = index % p.rows;
+  index /= p.rows;
+  uint block = index % blocks_per_slice;
+  index /= blocks_per_slice;
+  uint poly = index % p.polynomials, slice = index / p.polynomials;
+  if (slice >= p.slices)
+    return;
+  // Work is scheduled once per group of four original coefficients, not digit.
+  uint a =
+      (((poly * p.blocks + slice * blocks_per_slice + block) * p.rows + rank) * p.inner_degree) +
+      ring * p.outer_degree + coefficient;
+  F x[4];
+  for (uint j = 0; j < 4; ++j) {
+    x[j] = inner[a + j];
+    F half_p = F(0x80002c04u, ~0u, ~0u, 0x7fffffffu);
+    bool negative = false;
+    for (int k = 3; k >= 0; --k)
+      if (x[j][k] != half_p[k]) {
+        negative = x[j][k] > half_p[k];
+        break;
+      }
+    if (negative)
+      x[j] = carry_four(x[j], C);
+  }
+  uint out = word / (p.outer_degree / 4) * 43 * (p.outer_degree / 4) + coefficient / 4;
+  for (uint k = 0; k < 43; ++k) {
+    uint packed = 0;
+    for (uint j = 0; j < 4; ++j) {
+      uint lo = x[j].x & 7;
+      packed |= (lo >= 4 ? lo + 248 : lo) << (8 * j);
+      x[j] = F((x[j].x >> 3) | (x[j].y << 29), (x[j].y >> 3) | (x[j].z << 29),
+               (x[j].z >> 3) | (x[j].w << 29), uint(int(x[j].w) >> 3));
+      if (lo >= 4)
+        x[j] = carry_four(x[j], 1);
+    }
+    digits[out + k * p.outer_degree / 4] = packed;
+  }
+}
+kernel void compression_digits(device const F *input [[buffer(0)]],
+                               device uint *digits [[buffer(1)]],
+                               constant uint &fields [[buffer(4)]],
+                               uint word [[thread_position_in_grid]]) {
+  if (word >= fields * 32)
+    return;
+  uint bit = 4 * word / fields, base = 4 * word % fields, result = 0;
+  for (uint j = 0; j < 4; ++j) {
+    F negative = sub(F(0), input[base + j]);
+    if ((negative[bit / 32] >> (bit % 32)) & 1)
+      result |= 255u << (8 * j);
+  }
+  digits[word] = result;
+}

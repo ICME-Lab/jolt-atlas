@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 7],
+    kernels: [Object; 12],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(7);
+            let mut kernels = Vec::with_capacity(12);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -244,6 +244,11 @@ impl Metal {
                 "equality_tables",
                 "vocabulary_tiles",
                 "greedy_tokens",
+                "transform_key",
+                "ring_products",
+                "ring_image",
+                "outer_digits",
+                "compression_digits",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -467,6 +472,10 @@ fn keccak(lanes: &mut [u64; 25]) {
 
 // SHAKE256 with a single squeeze block covers both transcript message types.
 fn shake<const N: usize>(message: &[u8]) -> [u8; N] {
+    let lanes = shake_state(message);
+    std::array::from_fn(|i| (lanes[i / 8] >> (8 * (i % 8))) as u8)
+}
+fn shake_state(message: &[u8]) -> [u64; 25] {
     const RATE: usize = 136;
     let (blocks, remainder) = message.as_chunks::<RATE>();
     let mut lanes = [0u64; 25];
@@ -484,7 +493,7 @@ fn shake<const N: usize>(message: &[u8]) -> [u8; N] {
     last[remainder.len()] = 0x1f;
     last[RATE - 1] |= 0x80;
     absorb(&last);
-    std::array::from_fn(|i| (lanes[i / 8] >> (8 * (i % 8))) as u8)
+    lanes
 }
 
 /// Verify the model reduction and require the caller to authenticate every
@@ -644,5 +653,382 @@ impl Metal {
             }
         }
         Ok(tokens.read())
+    }
+}
+
+const PRIMES: [(u32, u32); 6] = [
+    (1073707009, 110668061),
+    (1073698817, 1001574163),
+    (1073692673, 295993548),
+    (1073682433, 799212603),
+    (1073668097, 409813024),
+    (1073655809, 114328893),
+];
+
+struct Matrix {
+    rows: usize,
+    columns: usize,
+    degree: usize,
+}
+impl Matrix {
+    fn len(&self) -> usize {
+        self.rows * self.columns * self.degree
+    }
+}
+struct RootProfile {
+    values: usize,
+    polynomials: usize,
+    blocks: usize,
+    slices: usize,
+    inner: Matrix,
+    outer: Matrix,
+}
+impl RootProfile {
+    // Exact root geometries from the local q128 K16 W8R2 catalog. Full
+    // recursive schedule admission belongs to the opening verifier.
+    fn catalog(variables: usize, polynomials: usize) -> Result<Self> {
+        let (blocks, slices, rows, columns, degree, outer_cols) = match (variables, polynomials) {
+            (13, 2) => (8, 4, 1, 2, 512, 688),
+            (16, 47) => (2, 2, 3, 256, 128, 6063),
+            _ => return Err(error("K16 commitment shape is not implemented")),
+        };
+        Ok(Self {
+            values: 1 << variables,
+            polynomials,
+            blocks,
+            slices,
+            inner: Matrix {
+                rows,
+                columns,
+                degree,
+            },
+            outer: Matrix {
+                rows: 1,
+                columns: outer_cols,
+                degree: 128,
+            },
+        })
+    }
+}
+struct RingKey {
+    matrix: Matrix,
+    tables: Buffer,
+    spectrum: Buffer,
+}
+pub struct AkitaRoot<'a> {
+    metal: &'a Metal,
+    profile: RootProfile,
+    keys: [RingKey; 4],
+}
+
+fn public_setup(seed: [u8; 32], fields: usize) -> Vec<u32> {
+    const PAGE: usize = 4096;
+    let mut result = Vec::with_capacity(4 * fields);
+    let mut modulus = [0u8; 32];
+    modulus[16..].copy_from_slice(&MODULUS.to_be_bytes());
+    for page in 0..fields.div_ceil(PAGE) {
+        let mut message = Vec::new();
+        for (label, value) in [
+            (
+                b"domain".as_slice(),
+                b"akita/commitment/public-field-stream".as_slice(),
+            ),
+            (b"derivation", b"shake256-paged-v1"),
+            (b"page_field_elements", &(PAGE as u64).to_le_bytes()),
+            (b"seed", &seed),
+            (b"field", &modulus),
+            (b"page", &(page as u64).to_le_bytes()),
+        ] {
+            message.extend_from_slice(&(label.len() as u64).to_le_bytes());
+            message.extend_from_slice(label);
+            message.extend_from_slice(&(value.len() as u64).to_le_bytes());
+            message.extend_from_slice(value);
+        }
+        let mut sponge = shake_state(&message);
+        let mut word = 0;
+        let mut next = || {
+            if word == 17 {
+                keccak(&mut sponge);
+                word = 0;
+            }
+            let value = sponge[word];
+            word += 1;
+            value
+        };
+        for _ in 0..(fields - page * PAGE).min(PAGE) {
+            loop {
+                let value = next() as u128 | ((next() as u128) << 64);
+                if value < MODULUS {
+                    result.extend(scalar_words(value));
+                    break;
+                }
+            }
+        }
+    }
+    result
+}
+fn mod_pow(mut x: u64, mut exponent: u64, p: u64) -> u32 {
+    let mut out = 1;
+    while exponent != 0 {
+        if exponent & 1 == 1 {
+            out = out * x % p;
+        }
+        x = x * x % p;
+        exponent >>= 1;
+    }
+    out as u32
+}
+fn ring_tables(degree: usize) -> Vec<u32> {
+    let mut out = Vec::with_capacity(6 * (8 + 4 * degree));
+    for (i, (prime, root)) in PRIMES.into_iter().enumerate() {
+        let p = prime as u64;
+        let psi = mod_pow(root as u64, (1024 / degree) as u64, p) as u64;
+        out.extend([prime, mod_pow(degree as u64, p - 2, p)]);
+        for (j, (q, _)) in PRIMES.into_iter().enumerate() {
+            out.push(if j < i {
+                mod_pow(q as u64 % p, p - 2, p)
+            } else {
+                0
+            });
+        }
+        for factor in [
+            psi,
+            psi * psi % p,
+            mod_pow(psi * psi % p, p - 2, p) as u64,
+            mod_pow(psi, p - 2, p) as u64,
+        ] {
+            let mut value = 1;
+            for _ in 0..degree {
+                out.push(value as u32);
+                value = value * factor % p;
+            }
+        }
+    }
+    out
+}
+
+struct Batch<'a> {
+    metal: &'a Metal,
+    command: Id,
+    encoder: Id,
+    _pool: Pool,
+}
+impl<'a> Batch<'a> {
+    fn new(metal: &'a Metal) -> Result<Self> {
+        let pool = Pool::enter();
+        unsafe {
+            let command = send!(metal.queue.id(), "commandBuffer", Id);
+            if command.is_null() {
+                return Err(error("Metal command buffer"));
+            }
+            let encoder = send!(command, "computeCommandEncoder", Id);
+            if encoder.is_null() {
+                return Err(error("Metal compute encoder"));
+            }
+            Ok(Self {
+                metal,
+                command,
+                encoder,
+                _pool: pool,
+            })
+        }
+    }
+    fn dispatch(
+        &self,
+        k: usize,
+        inputs: &[&Buffer],
+        params: [u32; 8],
+        groups: usize,
+        lanes: usize,
+    ) {
+        unsafe {
+            for (i, b) in inputs.iter().enumerate() {
+                send!(self.encoder,"setBuffer:offset:atIndex:",(),b.object.id()=>Id,0usize=>usize,i=>usize);
+            }
+            send!(self.encoder,"setBytes:length:atIndex:",(),params.as_ptr()=>*const u32,32usize=>usize,4usize=>usize);
+            send!(self.encoder,"setComputePipelineState:",(),self.metal.kernels[k].id()=>Id);
+            send!(self.encoder,"dispatchThreadgroups:threadsPerThreadgroup:",(),Size::x(groups)=>Size,Size::x(lanes)=>Size);
+        }
+    }
+    fn finish(self) -> Result<()> {
+        unsafe {
+            send!(self.encoder, "endEncoding", ());
+            send!(self.command, "commit", ());
+            send!(self.command, "waitUntilCompleted", ());
+            if send!(self.command, "status", usize) != 4 {
+                return Err(metal_error(
+                    send!(self.command, "error", Id),
+                    "Metal ring work failed",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Metal {
+    /// Prepare the shared seeded public matrices for an explicitly supported
+    /// K16 root. Preparation is reusable for every commitment under this seed.
+    pub fn prepare_akita_root(
+        &self,
+        variables: usize,
+        polynomials: usize,
+        seed: [u8; 32],
+    ) -> Result<AkitaRoot<'_>> {
+        let profile = RootProfile::catalog(variables, polynomials)?;
+        let dimensions = [
+            Matrix { ..profile.inner },
+            Matrix { ..profile.outer },
+            Matrix {
+                rows: 1,
+                columns: profile.slices * profile.outer.degree * 4,
+                degree: 32,
+            },
+            Matrix {
+                rows: 1,
+                columns: 256,
+                degree: 16,
+            },
+        ];
+        let values = public_setup(seed, dimensions.iter().map(Matrix::len).max().unwrap());
+        let mut setup = Buffer::new(&self.device, values.len())?;
+        setup.upload(&values);
+        let batch = Batch::new(self)?;
+        let mut keys = Vec::with_capacity(4);
+        for matrix in dimensions {
+            let data = ring_tables(matrix.degree);
+            let mut tables = Buffer::new(&self.device, data.len())?;
+            tables.upload(&data);
+            let spectrum = Buffer::new(&self.device, 6 * matrix.len())?;
+            let rings = matrix.rows * matrix.columns;
+            batch.dispatch(
+                7,
+                &[&setup, &tables, &spectrum],
+                [matrix.degree as u32, rings as u32, 0, 0, 0, 0, 0, 0],
+                6 * rings,
+                matrix.degree / 2,
+            );
+            keys.push(RingKey {
+                matrix,
+                tables,
+                spectrum,
+            });
+        }
+        batch.finish()?;
+        Ok(AkitaRoot {
+            metal: self,
+            profile,
+            keys: keys.try_into().map_err(|_| error("Akita key count"))?,
+        })
+    }
+}
+
+impl AkitaRoot<'_> {
+    /// Canonical 256-byte root payload. Address 16 denotes a zero K16 row.
+    /// Polynomials are supplied in catalog order.
+    pub fn commit(&self, addresses: &[u8]) -> Result<[u8; 256]> {
+        let p = &self.profile;
+        if addresses.len() != p.values / 16 * p.polynomials || addresses.iter().any(|&x| x > 16) {
+            return Err(error("invalid K16 address table"));
+        }
+        let mut packed = Buffer::new(&self.metal.device, addresses.len() / 4)?;
+        let words: Vec<_> = addresses
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&x| u32::from_le_bytes(x))
+            .collect();
+        packed.upload(&words);
+        let batch = Batch::new(self.metal)?;
+        let mut scratch = Vec::with_capacity(11);
+        let image = |source: &Buffer,
+                     key: &RingKey,
+                     count: usize,
+                     one_hot: bool,
+                     scratch: &mut Vec<Buffer>|
+         -> Result<Buffer> {
+            let Matrix {
+                rows,
+                columns,
+                degree,
+            } = key.matrix;
+            let tiles = columns.div_ceil(16);
+            let products = Buffer::new(&self.metal.device, 6 * count * rows * degree * tiles)?;
+            let result = Buffer::new(&self.metal.device, 4 * count * rows * degree)?;
+            let params = [
+                degree as u32,
+                rows as u32,
+                columns as u32,
+                count as u32,
+                tiles as u32,
+                one_hot as u32,
+                0,
+                0,
+            ];
+            batch.dispatch(
+                8,
+                &[source, &key.tables, &key.spectrum, &products],
+                params,
+                6 * count * tiles,
+                degree / 2,
+            );
+            batch.dispatch(
+                9,
+                &[&products, &key.tables, &result],
+                params,
+                count * rows,
+                degree / 2,
+            );
+            scratch.push(products);
+            Ok(result)
+        };
+        let inner = image(
+            &packed,
+            &self.keys[0],
+            p.blocks * p.polynomials,
+            true,
+            &mut scratch,
+        )?;
+        let outer_words = p.slices * p.outer.len() / 4;
+        let outer = Buffer::new(&self.metal.device, outer_words)?;
+        batch.dispatch(
+            10,
+            &[&inner, &outer],
+            [
+                p.inner.degree as u32,
+                p.outer.degree as u32,
+                p.inner.rows as u32,
+                p.blocks as u32,
+                p.polynomials as u32,
+                p.slices as u32,
+                outer_words as u32,
+                0,
+            ],
+            (outer_words / 43).div_ceil(LANES),
+            LANES,
+        );
+        let mut current = image(&outer, &self.keys[1], p.slices, false, &mut scratch)?;
+        for key in &self.keys[2..] {
+            let fields = current.words / 4;
+            let packed_digits = Buffer::new(&self.metal.device, fields * 32)?;
+            batch.dispatch(
+                11,
+                &[&current, &packed_digits],
+                [fields as u32, 0, 0, 0, 0, 0, 0, 0],
+                (fields * 32).div_ceil(LANES),
+                LANES,
+            );
+            let next = image(&packed_digits, key, 1, false, &mut scratch)?;
+            scratch.push(packed_digits);
+            scratch.push(current);
+            current = next;
+        }
+        batch.finish()?;
+        let words = current.read();
+        let mut bytes = [0u8; 256];
+        for (dst, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+            *dst = word.to_le_bytes();
+        }
+        Ok(bytes)
     }
 }

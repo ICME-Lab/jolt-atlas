@@ -743,3 +743,12 @@ includes weight upload, both GPU passes, and token readback. Each group of 32
 vocabulary entries leaves one 20-byte candidate. The temporary candidate
 buffer in this fixture is 80 KiB. The run measures fixed-point computation
 and selection, with no proof generation.
+
+The new Akita root implementation used 218.29 ms for one 47-column key setup
+sample and a 69.10 ms median for a root commitment with those keys cached.
+The five commitment samples after warmup were 69.07, 69.07, 69.10, 69.31 and
+69.36 ms. The input has 47 columns of 65,536 logical K16 entries. Commitment
+time includes address upload, both Ajtai tiers, both compression maps, and
+the 256-byte payload readback in one submission. Setup includes CPU generation
+of the public coefficient prefix and GPU transforms. Opening and full-model
+proof generation are outside this measurement.

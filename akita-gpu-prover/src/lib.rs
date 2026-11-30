@@ -247,6 +247,12 @@ mod metal {
                     "mlp_projection_bind",
                     "mlp_projection_weights",
                     "join_point",
+                    "causal_division_rows",
+                    "causal_division",
+                    "causal_pv_rows",
+                    "causal_pv_sum",
+                    "value_channel",
+                    "value_projection_seed",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2035,6 +2041,12 @@ mod metal {
         silu: Object,
     }
     struct BlockTrace {
+        keys: Object,
+        masses: Object,
+        numerators: Object,
+        values: Object,
+        value_rem: Object,
+        normalized: Object,
         attention: Object,
         attention_rem: Object,
         skip: Object,
@@ -2255,9 +2267,16 @@ mod metal {
             let up = buf(3072)?;
             let up_rem = commit.map(|_| buf(3072)).transpose()?;
             let gate_output = commit.map(|_| buf(3072)).transpose()?;
+            let live = 1 + *positions.iter().max().unwrap() as usize;
             let previous = commit
                 .map(|_| -> Result<_, String> {
                     Ok(BlockTrace {
+                        keys: m.buffer(16 * live * (live + 1), true)?,
+                        masses: m.buffer(16 * live * 8, true)?,
+                        numerators: m.buffer(2048 * live * 8, true)?,
+                        values: buf(1024)?,
+                        value_rem: buf(1024)?,
+                        normalized: buf(1024)?,
                         attention: buf(2048)?,
                         attention_rem: buf(1024)?,
                         skip: buf(1024)?,
@@ -2391,7 +2410,10 @@ mod metal {
                 + 4 * (input_rounds - 10)
                 + 9
                 + 4 * input_rounds
-                + 1;
+                + 1
+                + 8 * (input_rounds - 6)
+                + 7
+                + 22;
             let input_records = commit
                 .map(|_| m.buffer(k * input_stride * 16, false))
                 .transpose()?;
@@ -2469,13 +2491,14 @@ mod metal {
                 run(17, &[&self.weights[0], &tok, &residuals[0]], 1024, n * 8);
                 for (l, w) in self.weights[3..].chunks_exact(11).enumerate() {
                     let previous = previous.as_ref().filter(|_| l == 26);
+                    let values = previous.map_or(&value, |v| &v.values);
                     let mid = previous.map_or(&mid, |v| &v.skip);
                     let gate = previous.map_or(&gate, |v| &v.gate);
                     let up = previous.map_or(&up, |v| &v.up);
                     let norm_input = if l == 27 {
                         v_input.as_ref().unwrap_or(&h)
                     } else {
-                        &h
+                        previous.map_or(&h, |p| &p.normalized)
                     };
                     norm(&residuals[l], &w[0], norm_input, 1024, n, false);
                     for (dst, weight, width, remainder) in [
@@ -2487,10 +2510,13 @@ mod metal {
                             None,
                         ),
                         (
-                            &value,
+                            values,
                             &w[3],
                             1024,
-                            v_remainder.as_ref().filter(|_| l == 27),
+                            v_remainder
+                                .as_ref()
+                                .filter(|_| l == 27)
+                                .or_else(|| previous.map(|p| &p.value_rem)),
                         ),
                     ] {
                         mm(norm_input, weight, dst, n, 1024, width, remainder);
@@ -2553,10 +2579,24 @@ mod metal {
                         );
                     }
                     let attention = previous.map_or(&att, |v| &v.attention);
-                    run(
+                    let (keys, masses, numerators, count) = previous
+                        .map_or((&scores, &scores, &scores, 0), |p| {
+                            (&p.keys, &p.masses, &p.numerators, live as u32)
+                        });
+                    m.dispatch(
+                        e,
                         22,
-                        &[&scores, &value, &self.exp, attention, &error],
-                        n as u32,
+                        &[
+                            (&scores, 0),
+                            (values, 0),
+                            (&self.exp, 0),
+                            (attention, 0),
+                            (&error, 0),
+                            (keys, 0),
+                            (masses, 0),
+                            (numerators, 0),
+                        ],
+                        [n as u32, count],
                         n * 16,
                     );
                     mm(
@@ -3419,6 +3459,12 @@ mod metal {
                         );
                         let projection = square + 4 * nrounds + 1;
                         let BlockTrace {
+                            keys,
+                            masses,
+                            numerators,
+                            values,
+                            value_rem,
+                            normalized: block_input,
                             attention,
                             attention_rem,
                             skip: mid,
@@ -3637,6 +3683,90 @@ mod metal {
                             post_square + 3 * nrounds + 1,
                             post_square + 4 * nrounds + 1,
                         );
+                        let ot = post_square + 3 * nrounds + 1;
+                        let head = (dm, 22 * 16);
+                        let division = post_square + 4 * nrounds + 1 + 25;
+                        let depth = t + 4;
+                        m.dispatch(
+                            e,
+                            147,
+                            &[
+                                (numerators, 0),
+                                (masses, 0),
+                                (attention, 0),
+                                rec(ot),
+                                head,
+                                (wtiles, 0),
+                            ],
+                            [live, time],
+                            time as usize * 16,
+                        );
+                        m.dispatch(e, 148, &[(wtiles, 0), rec(division - 1), (dc, 0)], time, 1);
+                        m.dispatch(
+                            e,
+                            4,
+                            &[rec(division + 3 * depth), (ga, 0)],
+                            time,
+                            time.div_ceil(128) as usize,
+                        );
+                        m.dispatch(e, 4, &[(dm, 26 * 16), (common, 0)], 128u32, 1);
+                        m.dispatch(
+                            e,
+                            149,
+                            &[
+                                (keys, 0),
+                                (&self.exp, 0),
+                                (values, 0),
+                                (ga, 0),
+                                (common, 0),
+                                rec(division),
+                                (wtiles, 0),
+                            ],
+                            [live, time],
+                            (time as usize * 16).div_ceil(128),
+                        );
+                        m.dispatch(e, 150, &[(wtiles, 0), rec(division), (dc, 0)], time, 1);
+                        let pv = division + 4 * depth + 5;
+                        let pt = pv + 3 * depth;
+                        let factors = pv + 4 * depth;
+                        let te = (ga, 4096 * 16);
+                        m.dispatch(e, 4, &[rec(pt + 4), te], time, time.div_ceil(128) as usize);
+                        m.dispatch(e, 151, &[rec(pt), (dm, 26 * 16), (common, 0)], 0u32, 8);
+                        let contract = |matrix: &Object, out: &Object| {
+                            m.dispatch(
+                                e,
+                                5,
+                                &[(matrix, 0), te, (wtiles, 0)],
+                                [live, 1024],
+                                live.div_ceil(32) as usize * 8,
+                            );
+                            m.dispatch(
+                                e,
+                                7,
+                                &[(wtiles, 0), (out, 0)],
+                                [live.div_ceil(32), 1024],
+                                8,
+                            );
+                        };
+                        contract(value_rem, gb);
+                        m.dispatch(
+                            e,
+                            152,
+                            &[(common, 0), (gb, 0), rec(factors), (dc, 0)],
+                            0u32,
+                            1,
+                        );
+                        contract(block_input, ga);
+                        m.dispatch(
+                            e,
+                            6,
+                            &[(&self.weights[tail - 19], 0), (common, 0), (wtiles, 0)],
+                            [1024u32, 1024],
+                            32 * 8,
+                        );
+                        m.dispatch(e, 7, &[(wtiles, 0), (gb, 0)], [32u32, 1024], 8);
+                        m.record_product(e, ga, gb, dc, dm, dp, 1024);
+                        m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(factors + 1)], 10u32, 1);
                     }
                     m.dispatch(
                         e,
@@ -3984,7 +4114,37 @@ mod metal {
                                                         residual: square.add(3 * rounds).read(),
                                                     }
                                                 };
+                                                let div =
+                                                    f.add(27 + 4 * t + 9 + 4 * rounds + 1 + 25);
+                                                let d = t + 4;
+                                                let pv = div.add(4 * d + 5);
                                                 super::InputProduct {
+                                                    causal: super::CausalProduct {
+                                                        value_remainder: pv.add(4 * d + 2).read(),
+                                                        projection: pv
+                                                            .add(4 * d + 3)
+                                                            .cast::<[[u128; 2]; 10]>()
+                                                            .read(),
+                                                        normalized: pv.add(4 * d + 23).read(),
+                                                        division: std::slice::from_raw_parts(
+                                                            div.cast(),
+                                                            d,
+                                                        )
+                                                        .to_vec(),
+                                                        statistics: div
+                                                            .add(4 * d)
+                                                            .cast::<[u128; 4]>()
+                                                            .read(),
+                                                        product: std::slice::from_raw_parts(
+                                                            pv.cast(),
+                                                            d,
+                                                        )
+                                                        .to_vec(),
+                                                        factors: pv
+                                                            .add(4 * d)
+                                                            .cast::<[u128; 2]>()
+                                                            .read(),
+                                                    },
                                                     norm: read_norm(stats),
                                                     post: read_norm(f.add(27)),
                                                     attention_projection: f
@@ -4525,7 +4685,17 @@ pub struct ResidualNorm {
     pub squares: Vec<[u128; 3]>,
     pub residual: u128,
 }
+pub struct CausalProduct {
+    pub value_remainder: u128,
+    pub projection: [[u128; 2]; 10],
+    pub normalized: u128,
+    pub division: Vec<[u128; 3]>,
+    pub statistics: [u128; 4],
+    pub product: Vec<[u128; 3]>,
+    pub factors: [u128; 2],
+}
 pub struct InputProduct {
+    pub causal: CausalProduct,
     pub norm: ResidualNorm,
     pub post: ResidualNorm,
     pub preactivation: u128,
@@ -4567,6 +4737,13 @@ pub struct DownProof {
     pub gate: u128,
 }
 pub struct DownClaim {
+    pub previous_v_input_point: Vec<u128>,
+    pub previous_v_input: u128,
+    pub previous_v_remainder: u128,
+    pub previous_statistics_point: Vec<u128>,
+    pub previous_attention_statistics: [u128; 4],
+    pub previous_pv_point: Vec<u128>,
+    pub previous_pv_factors: [u128; 2],
     pub previous_value_point: Vec<u128>,
     pub previous_attention_value: u128,
     pub previous_block_input: u128,
@@ -4641,6 +4818,7 @@ pub fn reduce_greedy_head(
     input_weights: &[i32; 1024],
     previous_post_weights: &[i32; 1024],
     previous_attention: &[i16],
+    previous_value: &[i16],
     previous_down: &[i16],
     previous_gate: &[i16],
     previous_up: &[i16],
@@ -4654,7 +4832,8 @@ pub fn reduce_greedy_head(
     proof: &HeadProof,
 ) -> Result<HeadClaims, String> {
     let k = positions.len();
-    if previous_attention.len() != 1024 * 2048
+    if previous_value.len() != 1024 * 1024
+        || previous_attention.len() != 1024 * 2048
         || previous_gate.len() != 3072 * 1024
         || previous_up.len() != 3072 * 1024
         || previous_down.len() != 1024 * 3072
@@ -5863,7 +6042,7 @@ pub fn reduce_greedy_head(
                 )?;
             let o = &input.attention_projection;
             let (ot, oc) = previous_attention_point.split_at(dimension);
-            let (att_channel, _) = check_projection(
+            let (att_channel, att_digest) = check_projection(
                 o.skip,
                 o.remainder,
                 o.activated,
@@ -5874,11 +6053,83 @@ pub fn reduce_greedy_head(
                 2048,
                 oc,
             )?;
+            let cp = &input.causal;
+            if cp.division.len() != dimension + 4
+                || cp.product.len() != dimension + 4
+                || cp
+                    .division
+                    .iter()
+                    .chain(&cp.product)
+                    .flatten()
+                    .chain(&cp.statistics)
+                    .chain(&cp.factors)
+                    .any(|&x| x >= MODULUS)
+            {
+                return Err("invalid causal attention proof".into());
+            }
+            let seed = bind(att_digest, b"patt-div", &[o.activated]);
+            let alpha = draw_fields(seed, 1)[0];
+            let (stats_point, digest, end) =
+                cubic_rounds(seed, add(o.activated, mul(alpha, active(ot))), &cp.division);
+            let (query_time, heads) = stats_point.split_at(dimension);
+            let [inv, mass, num, rem] = cp.statistics;
+            if end
+                != mul(
+                    mul(eq(ot, query_time), eq(&att_channel[..4], heads)),
+                    mul(inv, add(sub(num, rem), mul(alpha, mass))),
+                )
+            {
+                return Err("causal attention division failed".into());
+            }
+            let seed = bind(digest, b"patt-sum", &cp.statistics);
+            let beta = draw_fields(seed, 1)[0];
+            let (pv_point, pv_digest, end) =
+                cubic_rounds(seed, add(num, mul(beta, mass)), &cp.product);
+            if end
+                != mul(
+                    eq(heads, &pv_point[..4]),
+                    mul(cp.factors[0], add(cp.factors[1], beta)),
+                )
+            {
+                return Err("causal attention weighted sum failed".into());
+            }
+            if cp.normalized >= MODULUS || cp.value_remainder >= MODULUS {
+                return Err("noncanonical causal V projection".into());
+            }
+            let seed = bind(
+                pv_digest,
+                b"pattvprj",
+                &[cp.factors[0], cp.factors[1], cp.value_remainder],
+            );
+            let (channel, _, end) = product_rounds(
+                seed,
+                add(mul(16384, cp.factors[1]), cp.value_remainder),
+                &cp.projection,
+            )?;
+            let mut hv = pv_point[..3].to_vec();
+            hv.extend_from_slice(&att_channel[4..]);
+            if end
+                != mul(
+                    cp.normalized,
+                    matrix_eval(previous_value, 1024, &hv, &channel),
+                )
+            {
+                return Err("causal V projection failed".into());
+            }
+            let mut previous_v_input_point = pv_point[4..].to_vec();
+            previous_v_input_point.extend(channel);
             let mut previous_value_point = ot.to_vec();
             previous_value_point.extend(att_channel);
             let mut previous_hidden_point = ft.to_vec();
             previous_hidden_point.extend(ch);
             Ok(DownClaim {
+                previous_v_input_point,
+                previous_v_input: cp.normalized,
+                previous_v_remainder: cp.value_remainder,
+                previous_statistics_point: stats_point,
+                previous_attention_statistics: cp.statistics,
+                previous_pv_point: pv_point,
+                previous_pv_factors: cp.factors,
                 previous_value_point,
                 previous_attention_value: o.activated,
                 previous_block_input: o.skip,

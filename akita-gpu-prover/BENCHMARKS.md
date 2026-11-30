@@ -1621,3 +1621,28 @@ bytes. The additional checks cost 83.836 s of prover time and 16,383,059 bytes
 on this input compared with the preceding run. These are single runs.
 Independent CPU verification of the serialized file took 931.718 s wall time
 while other jobs were active. Truncating the file or appending a byte was rejected.
+
+### Inner K and V projection rounding
+
+At 16 tokens with one selected position, the prover returned token 504. The
+54 additional K and V projection checks brought the lookup openings from 640
+to 856. Trace, reverse reductions and commitments took 15.073 s, 13 greedy
+openings took 4.466 s and lookup openings took 302.141 s. Total generation
+before serialization took 321.680 s. The serialized partial proof occupied
+66,556,424 bytes. Compared with the preceding run, 79.423 s of the 83.046 s
+increase was in lookup openings.
+
+For the CPU verifier, collecting repeated terms by matrix column and ring
+gave identical recursive relation evaluations on two input sets for each
+of the two supported ring degrees. The 64-coefficient evaluation took
+194.6–200.4 ms before and 11.7–11.8 ms after. The 128-coefficient evaluation
+took 56.1–63.8 ms before and 5.8–7.4 ms after. These are isolated evaluations
+with the same inputs to both implementations. The 16-token prover timings
+above exclude verification.
+
+The trace-relation evaluator was compared against its scalar formula for
+six layouts, each with and without the physical witness term. All twelve
+field results and span lists matched. The old evaluator took 13.3–116.7 ms
+and the new one took 1.1–6.3 ms across these cases. The independent
+schoolbook-ring and Akita opening regression passed for both schedules after
+both verifier changes.

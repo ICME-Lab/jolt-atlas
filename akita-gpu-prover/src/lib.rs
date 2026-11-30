@@ -13,18 +13,21 @@ fn row_words(rows: usize) -> usize {
 fn attention_tiles(live: usize, prefix: usize) -> usize {
     (16 * live.next_power_of_two() * prefix).div_ceil(4096)
 }
-fn lookup_groups(live: usize, prefix: usize, m: u64) -> [usize; 8] {
+const ROUNDING_INPUTS: usize = 20;
+const LOOKUP_INPUTS: usize = 4 + ROUNDING_INPUTS;
+fn lookup_point_offset(row: usize, layer: usize, input: usize) -> usize {
+    ((row * 27 + layer) * LOOKUP_INPUTS + input) * 256
+}
+fn lookup_groups(live: usize, prefix: usize, m: u64) -> [usize; LOOKUP_INPUTS] {
     let tiles = attention_tiles(live, prefix);
-    [
+    let mut counts = [(11 * prefix).div_ceil(47); LOOKUP_INPUTS];
+    counts[..4].copy_from_slice(&[
         silu_groups(prefix),
         (prefix * (m as u32).count_ones() as usize).div_ceil(47),
         (4 * tiles).div_ceil(47),
         (tiles * (52 + (m >> 32).count_ones() as usize)).div_ceil(47),
-        (11 * prefix).div_ceil(47),
-        (11 * prefix).div_ceil(47),
-        (11 * prefix).div_ceil(47),
-        (11 * prefix).div_ceil(47),
-    ]
+    ]);
+    counts
 }
 fn silu_root_slots(rows: usize) -> usize {
     lookup_groups(rows, rows, 0x0000_ffff_0fff_ffff)
@@ -55,7 +58,8 @@ pub const MODULUS: u128 = u128::MAX - 0xffff_a7f6;
 #[cfg(target_os = "macos")]
 mod metal {
     use super::{
-        HeadProof, MarginProof, ProductProof, RmsSquare, ATTENTION_WORDS, NORM_ROWS, ROW_WORDS,
+        lookup_point_offset, HeadProof, MarginProof, ProductProof, RmsSquare, ATTENTION_WORDS,
+        LOOKUP_INPUTS, NORM_ROWS, ROUNDING_INPUTS, ROW_WORDS,
     };
     #[cfg(test)]
     mod retry {
@@ -356,6 +360,7 @@ mod metal {
                     "post_point",
                     "selected_projection_digits",
                     "projection_archive",
+                    "mlp_rounding_archive",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -3125,7 +3130,7 @@ mod metal {
                         let width = match kind {
                             1 => (mask as u32).count_ones(),
                             3 => 52 + (mask >> 32).count_ones(),
-                            4..=7 => 11,
+                            4.. => 11,
                             _ => 4,
                         };
                         for j in 0..count {
@@ -3158,7 +3163,10 @@ mod metal {
                                         if kind >= 4 {
                                             (
                                                 self.norm_archive.as_ref().unwrap(),
-                                                (4 * layer + kind - 4) * live * 2049 * 4,
+                                                (ROUNDING_INPUTS * layer + kind - 4)
+                                                    * live
+                                                    * 2049
+                                                    * 4,
                                             )
                                         } else if kind >= 2 {
                                             (&gaps, 0)
@@ -3174,7 +3182,7 @@ mod metal {
                                 m.dispatch(
                                     e,
                                     163,
-                                    &[(points, (i * 27 + layer) * 2048 + kind * 256), (&point, 0)],
+                                    &[(points, lookup_point_offset(i, layer, kind)), (&point, 0)],
                                     16u32,
                                     1,
                                 );
@@ -3541,7 +3549,7 @@ mod metal {
             let gate_output = commit.map(|_| buf(3072)).transpose()?;
             let live = 1 + *positions.iter().max().unwrap() as usize;
             let norm_archive = commit
-                .map(|_| m.buffer(108 * live * 2049 * 4, true))
+                .map(|_| m.buffer(27 * ROUNDING_INPUTS * live * 2049 * 4, true))
                 .transpose()?;
             let attention_archive = commit
                 .map(|_| m.buffer(27 * live * 3088 * 4, true))
@@ -3555,7 +3563,7 @@ mod metal {
                 .map(|(key, _)| -> Result<_, String> {
                     Ok((
                         m.buffer(27 * live * 3072 * 4, true)?,
-                        m.buffer(k * 27 * 2048, true)?,
+                        m.buffer(k * 27 * LOOKUP_INPUTS * 256, true)?,
                         key.committed(m.buffer(47 * 4096, true)?)?,
                     ))
                 })
@@ -3818,7 +3826,7 @@ mod metal {
                             if record == 3 {
                                 (
                                     norm_archive.as_ref().unwrap(),
-                                    (4 * (table.unwrap().0 / 26)
+                                    (ROUNDING_INPUTS * (table.unwrap().0 / 26)
                                         + usize::from(table.unwrap().0 % 26 == 25))
                                         * live
                                         * 2049
@@ -3882,7 +3890,29 @@ mod metal {
                         3 * u32::from(commit.is_some() && capture && l > 0),
                         (capture && l > 0).then(|| (26 * (l - 1) + 25, 1)),
                     );
-                    for (dst, weight, width, remainder) in [
+                    let archive_projection =
+                        |kind: usize,
+                         q: &Object,
+                         rem: Option<&Object>,
+                         stride: usize,
+                         half: usize| {
+                            if let Some(archive) =
+                                norm_archive.as_ref().filter(|_| capture && l < 27)
+                            {
+                                m.dispatch(
+                                    e,
+                                    204,
+                                    &[
+                                        (q, half * 4096),
+                                        (rem.unwrap(), half * 4096),
+                                        (archive, (ROUNDING_INPUTS * l + kind) * live * 2049 * 4),
+                                    ],
+                                    stride as u32,
+                                    live * 8,
+                                );
+                            }
+                        };
+                    for (side, (dst, weight, width, remainder)) in [
                         (
                             previous.map_or(query, |p| &p.projected[0]),
                             &w[1],
@@ -3909,8 +3939,20 @@ mod metal {
                                 .filter(|_| l == 27)
                                 .or_else(|| previous.map(|p| &p.value_rem)),
                         ),
-                    ] {
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let remainder =
+                            remainder.or_else(|| up_rem.as_ref().filter(|_| capture && l < 27));
                         mm(norm_input, weight, dst, n, 1024, width, remainder);
+                        if side > 0 {
+                            archive_projection(3 + side, dst, remainder, width, 0);
+                        } else {
+                            for half in 0..2 {
+                                archive_projection(6 + half, dst, remainder, width, half);
+                            }
+                        }
                     }
                     if let Some(raw) = projected_q.as_ref().filter(|_| l == 27) {
                         run(25, &[query, &pos, raw], 2048, k * 16);
@@ -3960,6 +4002,7 @@ mod metal {
                             )),
                         );
                         let record = l == 27 && heads == 16 && capture && commit.is_some();
+                        let inner = l < 27 && capture && commit.is_some();
                         m.dispatch(
                             e,
                             20,
@@ -3969,12 +4012,27 @@ mod metal {
                                 (&error, 0),
                                 (tensor, 0),
                                 score_ranges.as_ref().map_or((&pos, 0), |v| (&v.0, 0)),
-                                rounding
-                                    .as_ref()
-                                    .filter(|_| record)
-                                    .map_or((tensor, 0), |v| (&v.0, k * 651264)),
+                                if inner {
+                                    (
+                                        norm_archive.as_ref().unwrap(),
+                                        (ROUNDING_INPUTS * l + if heads == 16 { 17 } else { 19 })
+                                            * live
+                                            * 2049
+                                            * 4,
+                                    )
+                                } else {
+                                    rounding
+                                        .as_ref()
+                                        .filter(|_| record)
+                                        .map_or((tensor, 0), |v| (&v.0, k * 651264))
+                                },
                             ],
-                            [heads as u32, u32::from(record)],
+                            [
+                                heads as u32,
+                                u32::from(record) + 2 * u32::from(inner),
+                                live as u32,
+                                0,
+                            ],
                             n * heads / 2,
                         );
                     }
@@ -4099,27 +4157,12 @@ mod metal {
                             );
                         }
                     }
-                    let archive_projection = |kind: usize, q: &Object, rem: Option<&Object>| {
-                        if let Some(archive) = norm_archive.as_ref().filter(|_| capture && l < 27) {
-                            m.dispatch(
-                                e,
-                                204,
-                                &[
-                                    (q, 0),
-                                    (rem.unwrap(), 0),
-                                    (archive, (4 * l + kind) * live * 2049 * 4),
-                                ],
-                                0u32,
-                                live * 8,
-                            );
-                        }
-                    };
                     let o_rem = (l == 27 && commit.is_some())
                         .then_some(query)
                         .or_else(|| previous.map(|v| &v.attention_rem))
                         .or_else(|| up_rem.as_ref().filter(|_| capture));
                     mm(attention, &w[6], mid, n, 2048, 1024, o_rem);
-                    archive_projection(2, mid, o_rem);
+                    archive_projection(2, mid, o_rem, 1024, 0);
                     run(23, &[mid, &residuals[l], mid, &error], 0, n * 8);
                     let post_norm = previous.map_or(&h, |v| &v.hidden);
                     norm(
@@ -4158,7 +4201,10 @@ mod metal {
                             n as u32,
                             1024,
                             3072,
-                            if previous.is_some() || l == 27 && commit.is_some() {
+                            if previous.is_some()
+                                || capture && commit.is_some()
+                                || l == 27 && commit.is_some()
+                            {
                                 2
                             } else {
                                 0
@@ -4184,16 +4230,38 @@ mod metal {
                     let result = if l == 27 {
                         gate_output.as_ref().unwrap_or(gate)
                     } else {
-                        previous.map_or(gate, |v| &v.activated)
+                        previous.map_or_else(
+                            || gate_output.as_ref().filter(|_| capture).unwrap_or(gate),
+                            |v| &v.activated,
+                        )
                     };
                     run(24, &[gate, up, &self.silu, &error, result], 0, n * 24);
+                    if let Some(archive) = norm_archive.as_ref().filter(|_| capture && l < 27) {
+                        m.dispatch(
+                            e,
+                            205,
+                            &[
+                                (gate, 0),
+                                (up, 0),
+                                (result, 0),
+                                (&self.silu, 0),
+                                (
+                                    previous.map_or_else(|| up_rem.as_ref().unwrap(), |v| &v.rem),
+                                    0,
+                                ),
+                                (archive, (ROUNDING_INPUTS * l + 8) * live * 2049 * 4),
+                            ],
+                            live as u32,
+                            live * 24,
+                        );
+                    }
                     let mlp_rem = down_rem
                         .as_ref()
                         .filter(|_| l == 27)
                         .or_else(|| previous.map(|v| &v.down_rem))
                         .or_else(|| up_rem.as_ref().filter(|_| capture));
                     mm(result, &w[10], &residuals[l + 1], n, 3072, 1024, mlp_rem);
-                    archive_projection(3, &residuals[l + 1], mlp_rem);
+                    archive_projection(3, &residuals[l + 1], mlp_rem, 1024, 0);
                     run(
                         23,
                         &[mid, &residuals[l + 1], &residuals[l + 1], &error],
@@ -4259,7 +4327,7 @@ mod metal {
                                     if kind >= 4 {
                                         (
                                             norm_archive.as_ref().unwrap(),
-                                            (4 * layer + kind - 4) * live * 2049 * 4,
+                                            (ROUNDING_INPUTS * layer + kind - 4) * live * 2049 * 4,
                                         )
                                     } else if kind >= 2 {
                                         (gaps, 0)
@@ -5148,7 +5216,7 @@ mod metal {
                                         (dm, (2 * nrounds + t) * 16),
                                         (
                                             &silu_witness.as_ref().unwrap().1,
-                                            (i * 27 + 26) * 2048 + 1280,
+                                            lookup_point_offset(i, 26, 5),
                                         ),
                                     ],
                                     0u32,
@@ -5220,7 +5288,7 @@ mod metal {
                                             rec(time_point + t),
                                             (
                                                 &silu_witness.as_ref().unwrap().1,
-                                                ((i * 27 + layer) * 8 + kind) * 256,
+                                                lookup_point_offset(i, layer, kind),
                                             ),
                                         ],
                                         0u32,
@@ -5309,7 +5377,23 @@ mod metal {
                                         1,
                                     );
                                 };
+                            let rounding_points = |kind, groups, channel| {
+                                m.dispatch(
+                                    e,
+                                    202,
+                                    &[
+                                        channel,
+                                        (
+                                            &silu_witness.as_ref().unwrap().1,
+                                            lookup_point_offset(i, layer, kind),
+                                        ),
+                                    ],
+                                    0u32,
+                                    groups,
+                                );
+                            };
                             project(mid, rem, activated, &w[10], 3072, time_point, projection);
+                            rounding_points(18, 3, (dm, 26 * 16));
                             let gate = projection + 27;
                             let depth = t + 12;
                             for rd in 0..depth {
@@ -5382,6 +5466,7 @@ mod metal {
                             }
                             let factor = gate + 1 + 4 * depth;
                             let coord = gate + 1 + 3 * depth;
+                            rounding_points(12, 6, rec(coord + t + 2));
                             let te = (ga, 4096 * 16);
                             m.dispatch(e, 4, &[rec(coord), te], time, time.div_ceil(128) as usize);
                             m.dispatch(e, 4, &[rec(coord + t), (gb, 0)], 4096u32, 32);
@@ -5431,7 +5516,7 @@ mod metal {
                                     (dm, 20 * 16),
                                     (
                                         &silu_witness.as_ref().unwrap().1,
-                                        (i * 27 + layer) * 2048 + 1024,
+                                        lookup_point_offset(i, layer, 4),
                                     ),
                                 ],
                                 0u32,
@@ -5508,6 +5593,21 @@ mod metal {
                             let factors = pv + 4 * depth;
                             let te = (ga, 4096 * 16);
                             m.dispatch(e, 4, &[rec(pt + 4), te], time, time.div_ceil(128) as usize);
+                            m.dispatch(e, 163, &[rec(pt), (gb, 0)], 3u32, 1);
+                            m.dispatch(e, 163, &[(dm, 26 * 16), (gb, 3 * 16)], 7u32, 1);
+                            m.dispatch(
+                                e,
+                                202,
+                                &[
+                                    (gb, 0),
+                                    (
+                                        &silu_witness.as_ref().unwrap().1,
+                                        lookup_point_offset(i, layer, 9),
+                                    ),
+                                ],
+                                0u32,
+                                1,
+                            );
                             m.dispatch(e, 151, &[rec(pt), (dm, 26 * 16), (common, 0)], 0u32, 8);
                             let contract = |matrix: &Object, out: &Object| {
                                 m.dispatch(
@@ -5742,7 +5842,7 @@ mod metal {
                                         anchor(0),
                                         (
                                             &silu_witness.as_ref().unwrap().1,
-                                            (i * 27 + layer) * 2048 + 512,
+                                            lookup_point_offset(i, layer, 2),
                                         ),
                                     ],
                                     [t as u32, time_bound.ilog2()],
@@ -5839,6 +5939,12 @@ mod metal {
                             let mut end = kend;
                             for side in 0..2 {
                                 let heads = 16 >> side;
+                                let (buf, off) = saved(side);
+                                rounding_points(
+                                    if side == 0 { 21 } else { 23 },
+                                    2 - side,
+                                    (buf, off + (t + usize::from(side == 0)) * 16),
+                                );
                                 let dim = rounds - side;
                                 let n = time * heads * 128;
                                 let groups = n / 128;
@@ -5903,6 +6009,11 @@ mod metal {
                             for side in 0..2 {
                                 let width = 2048u32 >> side;
                                 let coord = qk_values[side] + 1;
+                                rounding_points(
+                                    if side == 0 { 10 } else { 8 },
+                                    2 - side,
+                                    rec(coord + t + usize::from(side == 0)),
+                                );
                                 m.dispatch(
                                     e,
                                     4,
@@ -5992,7 +6103,7 @@ mod metal {
                                         (dm, (2 * nrounds + t) * 16),
                                         (
                                             &silu_witness.as_ref().unwrap().1,
-                                            (i * 27 + layer - 1) * 2048 + 1280,
+                                            lookup_point_offset(i, layer - 1, 5),
                                         ),
                                     ],
                                     0u32,
@@ -6131,7 +6242,10 @@ mod metal {
                                     (dc, 0),
                                     rec(lut + 41 + 6 * depth),
                                     rec(addr_point + t),
-                                    (&silu_witness.as_ref().unwrap().1, (i * 27 + layer) * 2048),
+                                    (
+                                        &silu_witness.as_ref().unwrap().1,
+                                        lookup_point_offset(i, layer, 0),
+                                    ),
                                     rec(coord + t),
                                 ],
                                 0u32,
@@ -7773,7 +7887,7 @@ impl<'a> HeadProof<'a> {
         {
             return Err(wire_error());
         }
-        out.write_all(b"AKQRED15")?;
+        out.write_all(b"AKQRED19")?;
         for (root, proof) in roots.iter().zip(openings) {
             out.write_all(root)?;
             out.write_all(
@@ -7953,7 +8067,7 @@ impl VerifierKey {
         file: &[u8],
     ) -> Result<HeadClaims, String> {
         let mut input = file
-            .strip_prefix(b"AKQRED15")
+            .strip_prefix(b"AKQRED19")
             .ok_or("wrong Qwen proof format")?;
         if positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
@@ -8268,82 +8382,139 @@ impl VerifierKey {
                     sub(out, block.previous_skip),
                     block.previous_remainder,
                 );
-                for (kind, (qp, quotient, rp, rem, num)) in [post, next, attention, mlp]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, t)| (4 + i, t))
-                {
+                let (kp, kq) = &block.previous_projected_qk[1];
+                let key = fixed(kp, depth, *kq, block.qkv_remainders[1]);
+                let pv = &block.previous_pv_point;
+                let mut vp = pv[4..].to_vec();
+                vp.extend_from_slice(&pv[..3]);
+                vp.extend_from_slice(&block.previous_value_point[depth + 4..]);
+                let value = fixed(
+                    &vp,
+                    depth,
+                    block.previous_pv_factors[1],
+                    block.previous_v_remainder,
+                );
+                let (qp, q) = &block.previous_projected_qk[0];
+                let query = fixed(qp, depth, *q, block.qkv_remainders[0]);
+                let gate = fixed(
+                    &block.previous_factor_point,
+                    depth,
+                    block.previous_preactivation,
+                    block.previous_affine_remainders[0],
+                );
+                let up = fixed(
+                    &block.previous_factor_point,
+                    depth,
+                    block.previous_factors[1],
+                    block.previous_affine_remainders[1],
+                );
+                let product = fixed(
+                    &block.previous_mlp_point,
+                    depth,
+                    block.previous_mlp,
+                    block.previous_gate_remainder,
+                );
+                let (point, q) = &block.previous_rotated_query;
+                let rq = fixed(point, depth, *q, block.previous_rope_remainders[0]);
+                let (point, q) = &block.previous_rotated_key;
+                let rk = fixed(point, depth, *q, block.previous_rope_remainders[1]);
+                let mut kind = 3;
+                for (relation, sections) in [
+                    (post, 1),
+                    (next, 1),
+                    (attention, 1),
+                    (mlp, 1),
+                    (key, 1),
+                    (value, 1),
+                    (query, 2),
+                    (gate, 3),
+                    (up, 3),
+                    (product, 3),
+                    (rq, 2),
+                    (rk, 1),
+                ] {
+                    let (qp, quotient, rp, rem, num) = relation;
                     let (qt, channel) = qp.split_at(depth);
-                    let mut point = [0; 16];
-                    for (bit, &v) in channel.iter().rev().enumerate() {
-                        point[4 + bit] = v;
-                    }
-                    point[14] = mul(16, inverse(17));
-                    point[15] = mul(256, inverse(257));
-                    let mut values = vec![[0; 7]; pos as usize + 1];
-                    for group in 0..prefix[kind] {
-                        let record = records.next().unwrap();
-                        let root = head.silu_root(
-                            live,
-                            layer,
-                            counts[..kind].iter().sum::<usize>() + group,
-                        );
-                        let terminal =
-                            record.onehot(&root, &point, group, live, Some(11), None, true)?;
-                        verify_opening(
-                            self,
-                            b"silu",
-                            &root,
-                            &terminal,
-                            &record.values,
-                            &record.proof,
-                        )?;
-                        for (c, &v) in record.original.iter().enumerate() {
-                            let col = 47 * group + c;
-                            if let Some(row) = values.get_mut(col / 11) {
-                                let j = col % 11;
-                                let slot = if j < 8 { j / 2 } else { j - 4 };
-                                row[slot] = add(
-                                    row[slot],
-                                    mul(
-                                        if j < 8 && j % 2 == 1 {
-                                            4369 << 16
-                                        } else {
-                                            4369
-                                        },
-                                        v,
-                                    ),
-                                );
+                    let (upper, channel) = channel.split_at(channel.len() - 10);
+                    let weights = equality(upper);
+                    let mut reconstructed = [0; 3];
+                    for &weight in &weights[..sections] {
+                        kind += 1;
+                        let mut point = [0; 16];
+                        for (bit, &v) in channel.iter().rev().enumerate() {
+                            point[4 + bit] = v;
+                        }
+                        point[14] = mul(16, inverse(17));
+                        point[15] = mul(256, inverse(257));
+                        let mut values = vec![[0; 7]; pos as usize + 1];
+                        for group in 0..prefix[kind] {
+                            let record = records.next().unwrap();
+                            let root = head.silu_root(
+                                live,
+                                layer,
+                                counts[..kind].iter().sum::<usize>() + group,
+                            );
+                            let terminal =
+                                record.onehot(&root, &point, group, live, Some(11), None, true)?;
+                            verify_opening(
+                                self,
+                                b"silu",
+                                &root,
+                                &terminal,
+                                &record.values,
+                                &record.proof,
+                            )?;
+                            for (c, &v) in record.original.iter().enumerate() {
+                                let col = 47 * group + c;
+                                if let Some(row) = values.get_mut(col / 11) {
+                                    let j = col % 11;
+                                    let slot = if j < 8 { j / 2 } else { j - 4 };
+                                    row[slot] = add(
+                                        row[slot],
+                                        mul(
+                                            if j < 8 && j % 2 == 1 {
+                                                4369 << 16
+                                            } else {
+                                                4369
+                                            },
+                                            v,
+                                        ),
+                                    );
+                                }
                             }
                         }
-                    }
-                    let qt = equality(qt);
-                    let rt = equality(rp);
-                    let mut totals = [0; 3];
-                    for (row, [lo, hi, left, right, p, n, z]) in values.into_iter().enumerate() {
-                        let d = if kind < 6 {
-                            let sum = head.row_statistics
-                                [(26 * layer + 25 * (kind - 4)) * live + row]
-                                as u128;
-                            ((sum + 512) / 1024 + 268).isqrt()
-                        } else {
-                            16384
-                        };
-                        let q = sub(add(lo, p), mul(0xfffffff, n));
-                        if add(add(p, n), z) != 1
-                            || add(hi, q) != sub(mul(0xfffffff, p), n)
-                            || add(left, right) != add(2 * (d - 1), add(p, n))
+                        let qt = equality(qt);
+                        let rt = equality(rp);
+                        let mut totals = [0; 3];
+                        for (row, [lo, hi, left, right, p, n, z]) in values.into_iter().enumerate()
                         {
-                            return Err("residual branch sign or rounding range failed".into());
+                            let d = if kind < 6 {
+                                let sum = head.row_statistics
+                                    [(26 * layer + 25 * (kind - 4)) * live + row]
+                                    as u128;
+                                ((sum + 512) / 1024 + 268).isqrt()
+                            } else {
+                                16384
+                            };
+                            let q = sub(add(lo, p), mul(0xfffffff, n));
+                            if add(add(p, n), z) != 1
+                                || add(hi, q) != sub(mul(0xfffffff, p), n)
+                                || add(left, right) != add(2 * (d - 1), add(p, n))
+                            {
+                                return Err("residual branch sign or rounding range failed".into());
+                            }
+                            let twice_rem = sub(sub(left, d - 1), p);
+                            totals[0] = add(totals[0], mul(qt[row], q));
+                            totals[1] = add(totals[1], mul(rt[row], twice_rem));
+                            totals[2] = add(totals[2], mul(rt[row], mul(d, q)));
                         }
-                        let twice_rem = sub(sub(left, d - 1), p);
-                        totals[0] = add(totals[0], mul(qt[row], q));
-                        totals[1] = add(totals[1], mul(rt[row], twice_rem));
-                        totals[2] = add(totals[2], mul(rt[row], mul(d, q)));
-                    }
 
-                    if totals != [quotient, add(rem, rem), sub(num, rem)] {
-                        return Err("residual branch differs from committed rounding digits".into());
+                        for (v, part) in reconstructed.iter_mut().zip(totals) {
+                            *v = add(*v, mul(weight, part));
+                        }
+                    }
+                    if reconstructed != [quotient, add(rem, rem), sub(num, rem)] {
+                        return Err(format!("rounded value or remainder differs at layer {layer}, group kind {kind}"));
                     }
                 }
                 if digits != block.digit_values {
@@ -11925,39 +12096,53 @@ fn trace_linear_at(
     };
     let ap = powers(alpha, 65);
     let gadget = powers(radix, depth);
-    let rotations = |data: &[u128], d: usize| {
-        let mut out = Vec::with_capacity(data.len());
-        for ring in data.chunks_exact(d) {
-            let mut y = ring.iter().rev().fold(0, |s, &v| add(v, mul(alpha, s)));
-            for &v in ring.iter().rev() {
-                out.push(y);
-                y = sub(mul(alpha, y), mul(v, add(1, ap[d])));
-            }
-        }
-        out
+    let eq = |v: &[u128]| equality(&v.iter().rev().copied().collect::<Vec<_>>());
+    let dot = |a: &[u128], b: &[u128]| a.iter().zip(b).fold(0, |s, (&x, &y)| add(s, mul(x, y)));
+    // Contract a full ring before applying its outer equality weight. Moving the
+    // negacyclic rotations onto the shared lane basis makes each matrix row a dot product.
+    let lanes = [16usize, 32, 64].map(|d| eq(&point[..d.ilog2() as usize]));
+    let power = lanes.each_ref().map(|w| dot(w, &ap));
+    let rotations = std::array::from_fn::<_, 3, _>(|i| {
+        let w = &lanes[i];
+        let mut v = power[i];
+        w.iter()
+            .rev()
+            .map(|&x| {
+                let y = v;
+                v = sub(mul(alpha, v), mul(x, add(1, ap[w.len()])));
+                y
+            })
+            .collect::<Vec<_>>()
+    });
+    let key = |i: usize, n| {
+        let weights = &rotations[i];
+        let d = weights.len();
+        Ok::<Vec<u128>, String>(
+            matrix
+                .get(..d * n)
+                .ok_or("short evaluation-trace matrix")?
+                .chunks_exact(d)
+                .map(|row| dot(row, weights))
+                .collect(),
+        )
     };
-    let key = |d, n| {
-        matrix
-            .get(..d * n)
-            .map(|x| rotations(x, d))
-            .ok_or("short evaluation-trace matrix")
-    };
-    let large = key(64, (cols * ranks).max(outer * ranks * blocks * depth))?;
-    let mid = key(32, 512)?;
-    let last = key(16, 256)?;
+    let large = key(2, (cols * ranks).max(outer * ranks * blocks * depth))?;
+    let mid = key(1, 512)?;
+    let last = key(0, 256)?;
     let coins = challenges
         .iter()
-        .flatten()
-        .map(|v| signed_product(1, i32::from(*v)))
+        .map(|c| {
+            c.iter()
+                .zip(&rotations[2])
+                .fold(0, |s, (&v, &w)| add(s, signed_product(w, i32::from(v))))
+        })
         .collect::<Vec<_>>();
-    let coins = rotations(&coins, 64);
-    let eq = |v: &[u128]| equality(&v.iter().rev().copied().collect::<Vec<_>>());
-    let lane = eq(&query[..6]);
+    let lane = dot(&lanes[2], &eq(&query[..6]));
     let split = 6 + cols.ilog2() as usize;
     let col = eq(&query[6..split]);
     let block = eq(&query[split..]);
-    let z_basis = physical.map(|(eta, p)| (eta, eq(&p[..8]), eq(&p[8..])));
-    let low = eq(&point[..8]);
+    let z_basis = physical.map(|(eta, p)| (mul(eta, dot(&lanes[2], &eq(&p[..6]))), eq(&p[6..])));
+    let low = [4, 5, 6].map(|b| eq(&point[b..8]));
     let high = eq(&point[8..]);
     let (spans, _, _) = trace_spans(
         cols as u32,
@@ -11973,45 +12158,42 @@ fn trace_linear_at(
     let mut total = 0;
     for (seg, &[_, _, _, n, _, start]) in spans.iter().enumerate() {
         let n = n as usize;
-        for j in 0..n * ([1, depth, depth, 128, 128, 128, 128][seg]) {
-            let k = j % 64;
+        let basis = if seg < 3 { 2 } else { usize::from(seg < 5) };
+        let d = lanes[basis].len();
+        let planes = [1, depth, depth, 128, 128, 128, 128][seg];
+        for j in (0..n * planes).step_by(d) {
             let v = match seg {
                 0 => {
                     let c = j / 64 / fold;
-                    let w = (0..ranks).fold(mul(beta[0], mul(col[c], ap[k])), |s, r| {
-                        add(s, mul(beta[1 + r], large[(r * cols + c) * 64 + k]))
+                    let w = (0..ranks).fold(mul(beta[0], mul(col[c], power[2])), |s, r| {
+                        add(s, mul(beta[1 + r], large[r * cols + c]))
                     });
-                    let z = c * 64 + k;
-                    let l = z_basis
-                        .as_ref()
-                        .map_or(0, |(eta, lo, hi)| mul(*eta, mul(lo[z % 256], hi[z / 256])));
-                    mul(gadget[j / 64 % fold], sub(l, w))
+                    let z = z_basis.as_ref().map_or(0, |(scale, w)| mul(*scale, w[c]));
+                    mul(gadget[j / 64 % fold], sub(z, w))
                 }
                 1 | 2 => {
                     let inner = seg == 2;
                     let r = if inner { j / 64 / depth % ranks } else { 0 };
                     let b = j / 64 / depth / if inner { ranks } else { 1 };
-                    let w = mul(beta[if inner { 1 + r } else { 0 }], coins[b * 64 + k]);
-                    let w = if inner {
-                        w
-                    } else {
-                        add(
+                    let mut w = mul(beta[if inner { 1 + r } else { 0 }], coins[b]);
+                    if !inner {
+                        w = add(
                             w,
                             mul(
                                 beta[fr + if raw.is_some() { 0 } else { 4 }],
-                                mul(block[b], lane[k]),
+                                mul(block[b], lane),
                             ),
-                        )
-                    };
+                        );
+                    }
                     let v = if inner {
                         (0..outer).fold(0, |s, r| {
                             add(
                                 s,
-                                mul(beta[br + r], large[r * blocks * ranks * depth * 64 + j]),
+                                mul(beta[br + r], large[r * blocks * ranks * depth + j / 64]),
                             )
                         })
                     } else {
-                        mul(beta[er], large[j])
+                        mul(beta[er], large[j / 64])
                     };
                     add(v, mul(gadget[j / 64 % depth], w))
                 }
@@ -12028,18 +12210,19 @@ fn trace_linear_at(
                         fr + usize::from(!is_root)
                     };
                     let to = fr + 2 * usize::from(!first) + usize::from(!is_root);
-                    let power = (1u128 << (j / n)) % MODULUS;
+                    let bit = (1u128 << (j / n)) % MODULUS;
                     sub(
-                        mul(beta[to], if first { mid[j] } else { last[j] }),
+                        mul(beta[to], if first { mid[j / d] } else { last[j / d] }),
                         mul(
                             beta[from],
-                            mul(power, ap[(j % n) % if first { 64 } else { 32 }]),
+                            mul(bit, mul(ap[(j % n) % (2 * d)], power[basis])),
                         ),
                     )
                 }
             };
             let i = start as usize + j;
-            total = add(total, mul(v, mul(low[i % 256], high[i / 256])));
+            debug_assert_eq!(i % d, 0);
+            total = add(total, mul(v, mul(low[basis][i % 256 / d], high[i / 256])));
         }
     }
     Ok((total, spans))
@@ -12145,62 +12328,103 @@ fn recursive_linear_at(
         .collect();
     let low = eq(&point[..8]);
     let high = eq(&point[8..]);
+    // Each 256-entry column has the same low-coordinate weights in every span.
+    let mut a_weight = 0;
+    let mut q_weight = 0;
+    for (j, &weight) in low.iter().enumerate() {
+        let pos = j % d;
+        let w = mul(weight, gadget[j / d]);
+        let parity = if pack == 1 {
+            1
+        } else if pos % 2 == 0 {
+            sub(1, query[0])
+        } else {
+            query[0]
+        };
+        a_weight = add(a_weight, mul(w, ap[pos]));
+        q_weight = add(q_weight, mul(w, mul(parity, ap[pos / pack])));
+    }
+    let columns: Vec<_> = col
+        .iter()
+        .enumerate()
+        .map(|(j, &w)| {
+            let a = (0..r).fold(0, |s, i| add(s, mul(inner[i * c + j], beta[1 + i])));
+            add(mul(a, a_weight), mul(mul(beta[0], w), q_weight))
+        })
+        .collect();
+    // The matrix, gadget and fold coefficients are constant across a ring.
+    let contract = |basis: &[u128], ring| {
+        low.chunks_exact(ring)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .zip(basis)
+                    .fold(0, |s, (&x, &w)| add(s, mul(x, w)))
+            })
+            .collect::<Vec<_>>()
+    };
+    let ring_ap = [contract(&ap, 64), contract(&ap, d)];
+    let ring_lane = contract(&lane, 64);
     let mut total = 0;
     for &[_, kind, src, n, ring, start] in &spans {
         let (src, n, ring, start) = (src as usize, n as usize, ring as usize, start as usize);
-        let len = n * match kind {
-            0 => 0,
-            1 => 1,
-            7 | 8 => 128,
-            _ => depth,
-        };
+        if kind == 0 {
+            continue;
+        }
+        if kind == 1 {
+            debug_assert_eq!(start % 256, 0);
+            debug_assert_eq!(n, columns.len() * 256);
+            for (&a, &w) in columns.iter().zip(&high[start / 256..][..c]) {
+                total = sub(total, mul(a, w));
+            }
+            continue;
+        }
+        if kind == 2 || kind == 3 {
+            let image = kind == 3;
+            let nr = if image { r } else { 1 };
+            debug_assert_eq!(start % ring, 0);
+            for group in 0..n * depth / ring {
+                let h = group % depth;
+                let row = group / depth % nr;
+                let bidx = (src / ring + group / depth) / nr;
+                let slot = (bidx % (if image { b / ns } else { b }) * nr + row) * depth + h;
+                let w = if image {
+                    mul(beta[br + bidx / (b / ns)], outer[slot])
+                } else {
+                    (0..pack).fold(0, |a, i| {
+                        add(a, mul(beta[er + i], eval[i * b * depth + slot]))
+                    })
+                };
+                let idx = start + group * ring;
+                let lane_group = idx % 256 / ring;
+                let fold = mul(
+                    coins[bidx][usize::from(image)],
+                    beta[if image { 1 + row } else { 0 }],
+                );
+                let a = mul(
+                    ring_ap[usize::from(image)][lane_group],
+                    add(w, mul(gadget[h], fold)),
+                );
+                let v = if image {
+                    a
+                } else {
+                    add(
+                        a,
+                        mul(
+                            ring_lane[lane_group],
+                            mul(gadget[h], mul(beta[fr + 4], block[bidx])),
+                        ),
+                    )
+                };
+                total = add(total, mul(high[idx / 256], v));
+            }
+            continue;
+        }
+        let len = n * if kind >= 7 { 128 } else { depth };
         for j in 0..len {
             let k = j % ring;
             let h = j / ring % depth;
             let v = match kind {
-                1 => {
-                    let colid = j / d / fd % c;
-                    let pos = j % d;
-                    let a =
-                        (0..r).fold(0, |acc, i| add(acc, mul(inner[i * c + colid], beta[1 + i])));
-                    let parity = if pack == 1 {
-                        1
-                    } else if pos % 2 == 0 {
-                        sub(1, query[0])
-                    } else {
-                        query[0]
-                    };
-                    sub(
-                        0,
-                        mul(
-                            gadget[j / d % fd],
-                            add(
-                                mul(a, ap[pos]),
-                                mul(mul(beta[0], col[colid]), mul(parity, ap[pos / pack])),
-                            ),
-                        ),
-                    )
-                }
-                2 | 3 => {
-                    let image = kind == 3;
-                    let nr = if image { r } else { 1 };
-                    let row = j / (ring * depth) % nr;
-                    let bidx = (src + j / (ring * depth) * ring) / (nr * ring);
-                    let slot = ((bidx % (if image { b / ns } else { b })) * nr + row) * depth + h;
-                    let matrix = if image {
-                        mul(beta[br + bidx / (b / ns)], outer[slot])
-                    } else {
-                        (0..pack).fold(0, |a, i| {
-                            add(a, mul(beta[er + i], eval[i * b * depth + slot]))
-                        })
-                    };
-                    let coin = coins[bidx][usize::from(image)];
-                    let mut fold = mul(ap[k], mul(coin, beta[if image { 1 + row } else { 0 }]));
-                    if !image {
-                        fold = add(fold, mul(beta[fr + 4], mul(block[bidx], lane[k])));
-                    }
-                    add(mul(matrix, ap[k]), mul(gadget[h], fold))
-                }
                 4..=6 => {
                     let row = if kind == 4 {
                         if src == 0 {

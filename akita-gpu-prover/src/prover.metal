@@ -433,14 +433,20 @@ kernel void gate_up_matmul(device const int *x,device const short *g,device cons
 }
 inline void rounding_digits(int q,int r,device uchar *out);
 kernel void rotate_qk(device const int *x,device const int2 *table,device atomic_uint *error,device int *dst,
-                      device const uint *slots,device uchar *digits,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+                      device const uint *slots,device uchar *digits,constant uint4 &cfg,uint i [[thread_position_in_grid]]){
     uint col=i%64,base=i/64*128+col,row=i/(cfg.x*64);int2 cs=table[row*64+col];
     long a=x[base],b=x[base+64],lo=a*cs.x-b*cs.y,hi=b*cs.x+a*cs.y;
     int q=activation(nearest(lo,16384),error),v=activation(nearest(hi,16384),error);
     dst[base]=q;dst[base+64]=v;
-    if(cfg.y && slots[row]!=~0u){
+    if(cfg.y==1 && slots[row]!=~0u){
         device uchar *out=digits+(slots[row]*2048+base%2048)*25;
         rounding_digits(q,int(lo-long(q)*16384),out);rounding_digits(v,int(hi-long(v)*16384),out+64*25);
+    }else if(cfg.y==2 && row<cfg.z){
+        uint channel=base%(128*cfg.x),c=channel%1024;
+        device int *cell=((device int*)digits)+((channel/1024)*cfg.z+row)*2049;
+        if(c==0)cell[0]=16384;
+        cell[1+2*c]=q;cell[2+2*c]=int(lo-long(q)*16384);
+        cell[1+2*(c+64)]=v;cell[2+2*(c+64)]=int(hi-long(v)*16384);
     }
 }
 kernel void causal_scores(device const int *q,device const int *k,device int *scores,device atomic_uint *error,
@@ -3004,8 +3010,8 @@ kernel void post_columns(device const int *archive,device uchar *out,device cons
     }
     out[i]=digit;
 }
-kernel void post_point(device const F *channel,device F *out,constant uint &unused,uint j [[thread_index_in_threadgroup]]){
-    if(j<16)out[j]=j<4?F(0):j<14?channel[13-j]:j==14?scale_word(inverse_word(17),16):scale_word(inverse_word(257),256);
+kernel void post_point(device const F *channel,device F *out,constant uint &unused,uint j [[thread_index_in_threadgroup]],uint group [[threadgroup_position_in_grid]]){
+    if(j<16)out[16*group+j]=j<4?F(0):j<14?channel[13-j]:j==14?scale_word(inverse_word(17),16):scale_word(inverse_word(257),256);
 }
 
 kernel void selected_projection_digits(device const int *q,device const int *rem,device const uint *pos,
@@ -3014,8 +3020,21 @@ kernel void selected_projection_digits(device const int *q,device const int *rem
     rounding_digits(q[at],rem[at],digits+25*i);
 }
 
-kernel void projection_archive(device const int *q,device const int *rem,device int *out,constant uint &unused,uint i [[thread_position_in_grid]]){
+kernel void projection_archive(device const int *q,device const int *rem,device int *out,constant uint &stride,uint i [[thread_position_in_grid]]){
     device int *row=out+2049*(i/1024);uint c=i%1024;
     if(!c)row[0]=16384;
-    row[1+2*c]=q[i];row[2+2*c]=rem[i];
+    uint at=(i/1024)*stride+c;
+    row[1+2*c]=q[at];row[2+2*c]=rem[at];
+}
+
+kernel void mlp_rounding_archive(device const int *gate,device const int *up,device const int *product,
+    device const int *lut,device const short2 *rem,device int *out,constant uint &rows,uint i [[thread_position_in_grid]]){
+    uint row=i/3072,c=i%1024,section=(i%3072)/1024;
+    int g=gate[i],u=up[i],v=product[i];
+    int3 q=int3(g,u,v),r=int3(rem[i].x,rem[i].y,int(long(silu_value(g,lut))*u-long(v)*16384));
+    for(uint k=0;k<3;k++){
+        device int *dst=out+((3*k+section)*rows+row)*2049;
+        if(c==0)dst[0]=16384;
+        dst[1+2*c]=q[k];dst[2+2*c]=r[k];
+    }
 }

@@ -142,9 +142,16 @@ The inner 27 blocks also check the rounded Attention output projection and
 MLP down projection against the two sides of each residual addition. Their
 quotient is the outgoing residual minus the skip input at the existing
 Sumcheck point. The opening authenticates its integer range and signed rounding
-remainder with divisor 16,384.
+remainder with divisor 16,384. The same check covers the Q, K and V projections, both rotary embeddings,
+the two MLP input projections and the gated product in each inner layer.
+The prover records the integer results and signed remainders on Metal. Wider
+outputs are split into 1,024-channel sections and reconstructed at the
+consumer’s evaluation point. The fourth section of the 3,072-channel MLP is
+zero padding. K uses the time, head and channel point from key RMSNorm.
+For V the time and grouped head come from the attention weighted sum and the
+seven within-head coordinates come from the output projection.
 
-Inner query and key head RMSNorm, rotary embeddings, other affine projections, MLP products and inner
-attention value divisions still have outstanding rounding claims. These prevent the reduction from serving
+Inner query and key head RMSNorm, inner attention divisions and the final
+layer’s key and value branches still have outstanding rounding claims. These prevent the reduction from serving
 as a complete proof of Qwen inference. See [BENCHMARKS.md](BENCHMARKS.md)
 for the scope of each timing.

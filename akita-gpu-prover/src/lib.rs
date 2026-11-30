@@ -200,6 +200,7 @@ mod metal {
                     "terminal_pack",
                     "copy_channel",
                     "recursive_response",
+                    "recursive_quotients",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -510,6 +511,9 @@ mod metal {
         successor: Object,
         successor_len: usize,
         successor_root: Object,
+        recursive_witness: Object,
+        recursive_len: usize,
+        recursive_root: Object,
         recursive_response: Object,
         recursive_response_len: usize,
         recursive_coins: Object,
@@ -669,6 +673,7 @@ mod metal {
             let len = (p * b * d * 43)
                 .max(p * b / s * r * d * 43)
                 .max(r * c * d)
+                .max(if vars == 13 { 8 } else { 5 } * 1024 * 64)
                 .max(s * 128 * 128);
             let mut prefix = Vec::new();
             let mut entry = |name: &[u8], v: &[u8]| {
@@ -914,6 +919,17 @@ mod metal {
             }
             bytes
         }
+        pub fn recursive_witness(&self) -> &[i8] {
+            unsafe {
+                std::slice::from_raw_parts(
+                    Metal::contents(&self.recursive_witness),
+                    self.recursive_len,
+                )
+            }
+        }
+        pub fn recursive_commitment(&self) -> [u8; 256] {
+            unsafe { Metal::contents::<[u8; 256]>(&self.recursive_root).read() }
+        }
         pub fn recursive_response_digits(&self) -> &[i8] {
             unsafe {
                 std::slice::from_raw_parts(
@@ -930,13 +946,14 @@ mod metal {
                 )
             }
         }
-        /// Wire prefix up to the first recursive signed-witness fold challenges.
+        /// Wire prefix through the first recursive signed-witness commitment.
         pub fn recursive_fold_prefix(&self) -> Vec<u8> {
             let mut out = self.root_relation_prefix();
             out.extend(self.successor_evaluation_commitment());
             for nonce in self.recursive_nonces {
                 varint(&mut out, nonce);
             }
+            out.extend(self.recursive_commitment());
             out
         }
         pub fn successor_evaluation_commitment(&self) -> [u8; 256] {
@@ -1054,13 +1071,20 @@ mod metal {
             let outer_columns = sr * sb * depth / ss;
             let next_inner = m.buffer(ni as usize * 16, true)?;
             let next_digits = m.buffer((ni * depth) as usize, true)?;
-            let outer = m.buffer((ss * sd) as usize * 16, true)?;
-            let mid = m.buffer(32 * 16, true)?;
+            let commit_aux = m.buffer((2 * ss * sd + 80) as usize * 16, true)?;
+            let eval_aux = m.buffer((2 * sd + 80) as usize * 16, true)?;
+            let eval_rows = m.buffer((sb * 64) as usize * 16, true)?;
             let successor_root = m.buffer(256, false)?;
             let successor_evaluation = m.buffer(256, false)?;
-            let compression_high = m.buffer(32 * 16, true)?;
             let parts = m.buffer(
-                (ni * sc.div_ceil(16)).max(ss * sd * outer_columns.div_ceil(16)) as usize * 16,
+                (ni * sc.div_ceil(16))
+                    .max(2 * ss * sd * outer_columns.div_ceil(16))
+                    .max(if sd == 128 {
+                        18 * 8 * 64 * 64
+                    } else {
+                        46 * 5 * 64 * 64
+                    }) as usize
+                    * 16,
                 true,
             )?;
             let bounds = m.upload(&[0u32])?;
@@ -1071,6 +1095,55 @@ mod metal {
             let rows = m.buffer(n as usize * 16, true)?;
             let values = m.buffer(p as usize * 16, false)?;
             let root = m.buffer(16 * (96 + 2 * 128), false)?;
+            let mat = |e, src: &Object, dst: &Object, offset: usize, shape: [u32; 5]| unsafe {
+                let [degree, columns, ranks, blocks, _] = shape;
+                let n = degree * ranks * blocks;
+                m.dispatch(
+                    e,
+                    36,
+                    &[(src, 0), (&key.key, 0), (&parts, 0)],
+                    shape,
+                    (n * columns.div_ceil(16)).div_ceil(128) as usize,
+                );
+                m.dispatch(
+                    e,
+                    37,
+                    &[(&parts, 0), (dst, 16 * offset)],
+                    shape,
+                    n.div_ceil(128) as usize,
+                );
+            };
+            let compress = |e, src: &Object, aux: &Object, root: &Object, mut shape: [u32; 5]| unsafe {
+                let n = (shape[0] * shape[2] * shape[3]) as usize;
+                let outer = n + 48;
+                let mid = outer + n;
+                shape[4] |= 1 << 31;
+                mat(e, src, aux, 0, shape);
+                m.dispatch(
+                    e,
+                    13,
+                    &[
+                        (aux, outer * 16),
+                        (&key.key, 0),
+                        (aux, mid * 16),
+                        (aux, n * 16),
+                    ],
+                    [n as u32, 32],
+                    32,
+                );
+                m.dispatch(
+                    e,
+                    13,
+                    &[
+                        (aux, mid * 16),
+                        (&key.key, 0),
+                        (root, 0),
+                        (aux, (n + 32) * 16),
+                    ],
+                    [32u32, 16],
+                    16,
+                );
+            };
             let attempt = |candidate| {
                 m.submit(|e| unsafe {
                     for (target, size, column) in [(&ce, c, 1), (&be, b * d, 0)] {
@@ -1173,28 +1246,16 @@ mod metal {
                             (&root, 0),
                             (&successor, 0),
                         ],
-                        key.span_count,
+                        [key.span_count, 3, 43, 0],
                         key.span_groups as usize,
                     );
-                    let mat = |src: &Object, dst: &Object, shape: [u32; 5]| {
-                        let [degree, columns, ranks, blocks, _] = shape;
-                        let n = degree * ranks * blocks;
-                        m.dispatch(
-                            e,
-                            36,
-                            &[(src, 0), (&key.key, 0), (&parts, 0)],
-                            shape,
-                            (n * columns.div_ceil(16)).div_ceil(128) as usize,
-                        );
-                        m.dispatch(
-                            e,
-                            37,
-                            &[(&parts, 0), (dst, 0)],
-                            shape,
-                            n.div_ceil(128) as usize,
-                        );
-                    };
-                    mat(&successor, &next_inner, [sd, sc, sr, sb, key.witness_size]);
+                    mat(
+                        e,
+                        &successor,
+                        &next_inner,
+                        0,
+                        [sd, sc, sr, sb, key.witness_size],
+                    );
                     m.dispatch(
                         e,
                         38,
@@ -1202,18 +1263,13 @@ mod metal {
                         [ni, sd, base, depth],
                         ni.div_ceil(128) as usize,
                     );
-                    mat(&next_digits, &outer, [sd, outer_columns, 1, ss, ni * depth]);
-                    for (src, dst, n, degree) in
-                        [(&outer, &mid, ss * sd, 32), (&mid, &successor_root, 32, 16)]
-                    {
-                        m.dispatch(
-                            e,
-                            13,
-                            &[(src, 0), (&key.key, 0), (dst, 0), (&compression_high, 0)],
-                            [n, degree],
-                            degree as usize,
-                        );
-                    }
+                    compress(
+                        e,
+                        &next_digits,
+                        &commit_aux,
+                        &successor_root,
+                        [sd, outer_columns, 1, ss, ni * depth],
+                    );
                     m.dispatch(e, 39, &[(&channel, 0), (&successor_root, 0)], 16u32, 1);
                     for (i, (bits, count, offset)) in
                         [(d.ilog2() + 1, 1, 0), (5, rounds, 1), (3, 4, 1 + rounds)]
@@ -1471,7 +1527,7 @@ mod metal {
                             (&successor, 0),
                             (&range_basis, 0),
                             (&relation_point, 0),
-                            (&range_parts, 0),
+                            (&eval_rows, 0),
                         ],
                         [sd, sc, key.witness_size, 0],
                         (sb * 64) as usize,
@@ -1479,28 +1535,17 @@ mod metal {
                     m.dispatch(
                         e,
                         38,
-                        &[(&range_parts, 0), (&range_buffers[0], 0)],
+                        &[(&eval_rows, 0), (&range_buffers[0], 0)],
                         [sb * 64, 64, base, depth],
                         (sb * 64).div_ceil(128) as usize,
                     );
-                    let eval_ranks = sd / 64;
-                    mat(
+                    compress(
+                        e,
                         &range_buffers[0],
-                        &range_parts,
-                        [64, sb * depth, eval_ranks, 1, sb * depth * 64],
+                        &eval_aux,
+                        &successor_evaluation,
+                        [64, sb * depth, sd / 64, 1, sb * 64 * depth],
                     );
-                    for (src, dst, n, ring) in [
-                        (&range_parts, &mid, 64 * eval_ranks, 32),
-                        (&mid, &successor_evaluation, 32, 16),
-                    ] {
-                        m.dispatch(
-                            e,
-                            13,
-                            &[(src, 0), (&key.key, 0), (dst, 0), (&compression_high, 0)],
-                            [n, ring],
-                            ring as usize,
-                        );
-                    }
                     m.dispatch(
                         e,
                         39,
@@ -1625,11 +1670,83 @@ mod metal {
                         return Err("recursive fold response sampling exhausted".into());
                     }
                 }
+                let (mapping, live, groups) =
+                    super::recursive_spans(sd, sr, depth, sc * sd * depth2, &chunks);
+                let map = m.upload(&mapping)?;
+                let recursive_witness = m.buffer(live as usize, false)?;
+                let recursive_root = m.buffer(256, false)?;
+                let quot = m.buffer((64 + sr * sd) as usize * 16, true)?;
+                let ranks = if sd == 128 { 8 } else { 5 };
+                let blocks = live.div_ceil(65536);
+                let inner_n = blocks * ranks * 64;
+                let columns = blocks * ranks * depth;
+                let outer_ranks = if sd == 128 { 2 } else { 1 };
+                let images = m.buffer(inner_n as usize * 16, true)?;
+                let digits = m.buffer((inner_n * depth) as usize, true)?;
+                let aux = m.buffer((2 * outer_ranks * 64 + 80) as usize * 16, true)?;
+                gpu_seconds += m.submit(|e| {
+                    m.dispatch(
+                        e,
+                        100,
+                        &[
+                            (&recursive_coins, 0),
+                            (&eval_rows, 0),
+                            (&next_inner, 0),
+                            (&key.key, 0),
+                            (&raw, 0),
+                            (&quot, 0),
+                        ],
+                        [sd, sc, sr, sb],
+                        (64 + sr * sd) as usize,
+                    );
+                    m.dispatch(
+                        e,
+                        35,
+                        &[
+                            (&map, 0),
+                            (&recursive_response, 0),
+                            (&eval_rows, 0),
+                            (&next_inner, 0),
+                            (&quot, 0),
+                            (&commit_aux, 0),
+                            (&eval_aux, 0),
+                            (&recursive_witness, 0),
+                        ],
+                        [mapping.len() as u32, base, depth, 0],
+                        groups as usize,
+                    );
+                    mat(
+                        e,
+                        &recursive_witness,
+                        &images,
+                        0,
+                        [64, 1024, ranks, blocks, live],
+                    );
+                    m.dispatch(
+                        e,
+                        38,
+                        &[(&images, 0), (&digits, 0)],
+                        [inner_n, 64, base, depth],
+                        inner_n.div_ceil(128) as usize,
+                    );
+                    compress(
+                        e,
+                        &digits,
+                        &aux,
+                        &recursive_root,
+                        [64, columns, outer_ranks, 1, inner_n * depth],
+                    );
+                    m.dispatch(e, 39, &[(&channel, 0), (&recursive_root, 0)], 16u32, 1);
+                    Ok(())
+                })?;
                 let recursive_nonces = [
                     retry,
                     Metal::contents::<u32>(&recursive_nonces).add(1).read(),
                 ];
                 Ok(PreparedOpening {
+                    recursive_root,
+                    recursive_witness,
+                    recursive_len: live as usize,
                     recursive_nonces,
                     recursive_response,
                     recursive_response_len: (count * depth2) as usize,
@@ -2701,6 +2818,59 @@ pub use metal::{Committed, Metal, PreparedOpening, Qwen3, RootKey, Trace};
 
 // Each span selects one device source and its digit representation. Group offsets
 // let one dispatch populate disjoint destinations, including all aligned gaps.
+fn recursive_spans(
+    d: u32,
+    ranks: u32,
+    depth: u32,
+    z: u32,
+    ends: &[u32; 9],
+) -> (Vec<[u32; 6]>, u32, u32) {
+    let mut spans = Vec::new();
+    let (mut groups, mut at) = (0u32, 0u32);
+    let mut push = |kind, offset, width: u32, ring, digits| {
+        if width != 0 {
+            spans.push([groups, kind, offset, width, ring, at]);
+            at += width * digits;
+            groups += width.div_ceil(128);
+        }
+        at
+    };
+    for (i, blocks) in ends.windows(2).enumerate() {
+        push(1, i as u32 * z, z, 1, 1);
+        let n = blocks[1] - blocks[0];
+        push(2, blocks[0] * 64, n * 64, 64, depth);
+        let end = push(3, blocks[0] * ranks * d, n * ranks * d, d, depth);
+        push(0, 0, end.next_multiple_of(65536) - end, 1, 1);
+    }
+    push(4, 0, 64, 64, depth);
+    push(4, 64, ranks * d, d, depth);
+    for stage in 0..3 {
+        for (kind, outer, ring) in [(5, 128, d), (6, d, 64)] {
+            let (start, n, degree) = match stage {
+                0 => (0, outer, ring),
+                1 => (outer, 32, 32),
+                _ => (outer + 32, 16, 16),
+            };
+            push(kind, start, n, degree, depth);
+        }
+        if stage < 2 {
+            for (kind, outer) in [(7, 128), (8, d)] {
+                let n = if stage == 0 { outer } else { 32 };
+                push(
+                    kind,
+                    outer + 48 + if stage == 0 { 0 } else { outer },
+                    n,
+                    n,
+                    128,
+                );
+            }
+        }
+    }
+    let cursor = push(0, 0, 0, 1, 1);
+    let end = push(0, 0, cursor.next_multiple_of(64) - cursor, 1, 1);
+    (spans, end, groups)
+}
+
 fn witness_spans([p, b, s, r, c, d]: [u32; 6]) -> (Vec<[u32; 6]>, u32, u32) {
     let mut spans = Vec::new();
     let mut groups = 0;

@@ -31,7 +31,8 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     let public = derive_public_matrix_prefix::<Field>(
         (outer_columns * 128)
             .max(columns * degree * ranks)
-            .max(opening_fields),
+            .max(opening_fields)
+            .max(8 * 1024 * 64),
         &AkitaSetupSeed::shake256_paged_v1(seed),
     );
     let public = public.as_field_slice();
@@ -482,7 +483,7 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     let z = opening.recursive_response_digits();
     let digits = opening.successor_digits();
     for chunk in 0..8 {
-        for col in [0, c / 2, c - 1] {
+        for col in 0..c {
             for k in 0..n {
                 let want = (ends[chunk]..ends[chunk + 1]).fold(0, |acc, block| {
                     native[block]
@@ -505,6 +506,18 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             }
         }
     }
+    let wire_root = receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
+    assert_eq!(
+        wire_root
+            .iter()
+            .flat_map(|f| f.to_canonical_u128().to_le_bytes())
+            .collect::<Vec<_>>(),
+        opening.recursive_commitment()
+    );
+    assert_eq!(
+        opening.recursive_witness().len(),
+        if variables == 13 { 1172672 } else { 3013568 }
+    );
     let halves = target
         .chunks(rounds.div_ceil(2))
         .map(|v| eq_table(&v.iter().copied().map(field).collect::<Vec<_>>()))
@@ -827,6 +840,8 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             .collect::<Vec<_>>(),
     );
     let mut e_digits = Vec::new();
+    let mut eval_source = Vec::new();
+    let mut inner_source = Vec::new();
     for block in expected.chunks_exact(nc * nd) {
         let mut ring = vec![field(0); 64];
         for (col, row) in block.chunks_exact(nd).enumerate() {
@@ -845,6 +860,7 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
                 ring[k] += columns[col] * v;
             }
         }
+        eval_source.extend_from_slice(&ring);
         let offset = e_digits.len();
         e_digits.resize(offset + 64 * levels, 0);
         for (k, v) in ring.into_iter().enumerate() {
@@ -862,6 +878,48 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             }
         }
     }
+    let second = opening.recursive_witness();
+    let chunk_z = opening.recursive_response_digits().len() / 8;
+    let mut cursor = 0usize;
+    let mut t_start = [0usize; 8];
+    for (chunk, blocks) in ends.windows(2).enumerate() {
+        assert_eq!(
+            &second[cursor..cursor + chunk_z],
+            &opening.recursive_response_digits()[chunk * chunk_z..(chunk + 1) * chunk_z]
+        );
+        cursor += chunk_z;
+        let e = &e_digits[blocks[0] * 64 * levels..blocks[1] * 64 * levels];
+        assert_eq!(&second[cursor..cursor + e.len()], e);
+        cursor += e.len();
+        t_start[chunk] = cursor;
+        cursor += (blocks[1] - blocks[0]) * nr * nd * levels;
+        let aligned = cursor.next_multiple_of(65536);
+        assert!(second[cursor..aligned].iter().all(|&v| v == 0));
+        cursor = aligned;
+    }
+    let high = |key: &[Field], data: &[i8], degree: usize| {
+        let mut out = vec![field(0); degree];
+        for (ring, a) in data.chunks_exact(degree).zip(key.chunks_exact(degree)) {
+            for (j, &d) in ring.iter().enumerate().filter(|(_, d)| **d != 0) {
+                let weight = if d < 0 {
+                    field(0) - field(d.unsigned_abs() as u128)
+                } else {
+                    field(d as u128)
+                };
+                for k in 0..j {
+                    out[k] += weight * a[degree + k - j];
+                }
+            }
+        }
+        out
+    };
+    let mut compressed: [Vec<Vec<i8>>; 2] = Default::default();
+    let mut high_rows: [Vec<Vec<Field>>; 2] = Default::default();
+    high_rows[1].push(
+        (0..nd / 64)
+            .flat_map(|rank| high(&public[rank * e_digits.len()..], &e_digits, 64))
+            .collect(),
+    );
     let mut payload: Vec<_> = (0..nd / 64)
         .flat_map(|row| product(&public[row * e_digits.len()..], &e_digits, 64))
         .collect();
@@ -873,6 +931,8 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
                     .map(move |&v| -(((field(0) - v).to_canonical_u128() >> bit & 1) as i8))
             })
             .collect();
+        high_rows[1].push(high(public, &digits, degree));
+        compressed[1].push(digits.clone());
         payload = product(public, &digits, degree);
     }
     assert_eq!(
@@ -882,47 +942,189 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             .collect::<Vec<_>>(),
         opening.successor_evaluation_commitment()
     );
-    let mut next_outer = Vec::new();
-    for slice in expected.chunks_exact(expected.len() / ns) {
-        let mut digits = Vec::new();
-        for block in slice.chunks_exact(nc * nd) {
-            for r in 0..nr {
-                let image = product(&public[r * nc * nd..], block, nd);
-                let first = digits.len();
-                digits.resize(first + levels * nd, 0);
-                for (k, v) in image.into_iter().enumerate() {
-                    let x = v.to_canonical_u128();
-                    let mut v = if x > MODULUS / 2 {
-                        -((MODULUS - x) as i128)
-                    } else {
-                        x as i128
-                    };
-                    for j in 0..levels {
-                        let base = 1i128 << bits;
-                        let digit = (v + base / 2).rem_euclid(base) - base / 2;
-                        v = (v - digit) / base;
-                        digits[first + j * nd + k] = digit as i8;
+    for (input, nd, nc, nr, ns, outer_ranks, commitment) in [
+        (
+            expected.as_slice(),
+            nd,
+            nc,
+            nr,
+            ns,
+            1,
+            opening.successor_commitment(),
+        ),
+        (
+            opening.recursive_witness(),
+            64,
+            1024,
+            if variables == 13 { 8 } else { 5 },
+            1,
+            if variables == 13 { 2 } else { 1 },
+            opening.recursive_commitment(),
+        ),
+    ] {
+        let first = nc == c && nd == n;
+        let mut outer_high = Vec::new();
+        let mut next_outer = Vec::new();
+        let mut padded = input.to_vec();
+        padded.resize(padded.len().next_multiple_of(ns * nc * nd), 0);
+        let mut global_block = 0;
+        for slice in padded.chunks_exact(padded.len() / ns) {
+            let mut digits = Vec::new();
+            for block in slice.chunks_exact(nc * nd) {
+                for r in 0..nr {
+                    let image = product(&public[r * nc * nd..], block, nd);
+                    if first {
+                        inner_source.extend_from_slice(&image);
                     }
+                    let first = digits.len();
+                    digits.resize(first + levels * nd, 0);
+                    for (k, v) in image.into_iter().enumerate() {
+                        let x = v.to_canonical_u128();
+                        let mut v = if x > MODULUS / 2 {
+                            -((MODULUS - x) as i128)
+                        } else {
+                            x as i128
+                        };
+                        for j in 0..levels {
+                            let base = 1i128 << bits;
+                            let digit = (v + base / 2).rem_euclid(base) - base / 2;
+                            v = (v - digit) / base;
+                            digits[first + j * nd + k] = digit as i8;
+                        }
+                    }
+                }
+                if nd == n && nc == c {
+                    let chunk = ends.partition_point(|&start| start <= global_block) - 1;
+                    let width = nr * levels * nd;
+                    let offset = t_start[chunk] + (global_block - ends[chunk]) * width;
+                    assert_eq!(
+                        &second[offset..offset + width],
+                        &digits[digits.len() - width..]
+                    );
+                }
+                global_block += 1;
+            }
+            for row in 0..outer_ranks {
+                if first {
+                    outer_high.extend(high(&public[row * digits.len()..], &digits, nd));
+                }
+                next_outer.extend(product(&public[row * digits.len()..], &digits, nd));
+            }
+        }
+        if first {
+            high_rows[0].push(outer_high);
+        }
+        for d in [32, 16] {
+            let bits: Vec<_> = (0..128)
+                .flat_map(|j| {
+                    next_outer
+                        .iter()
+                        .map(move |&v| -((((field(0) - v).to_canonical_u128() >> j) & 1) as i8))
+                })
+                .collect();
+            if first {
+                high_rows[0].push(high(public, &bits, d));
+                compressed[0].push(bits.clone());
+            }
+            next_outer = product(public, &bits, d);
+        }
+        let want: Vec<_> = next_outer
+            .into_iter()
+            .flat_map(|v| v.to_canonical_u128().to_le_bytes())
+            .collect();
+        assert_eq!(commitment.as_slice(), want);
+    }
+    let fold_high = |source: &[Field], ranks: usize, degree: usize, rank: usize| {
+        let mut out = vec![field(0); degree];
+        for (block, coin) in native.iter().enumerate() {
+            for (&p, &v) in coin.positions.iter().zip(coin.coeffs.iter()) {
+                let shift = p as usize * degree / 64;
+                let weight = if v < 0 {
+                    field(0) - field(v.unsigned_abs() as u128)
+                } else {
+                    field(v as u128)
+                };
+                for k in 0..shift {
+                    out[k] += weight * source[(block * ranks + rank) * degree + degree + k - shift];
                 }
             }
         }
-        next_outer.extend(product(public, &digits, nd));
+        out
+    };
+    let response = opening.recursive_response_digits();
+    let depth = chunk_z / (nd * nc);
+    let mut unfolded = vec![0i32; nc * nd];
+    for chunk in response.chunks_exact(chunk_z) {
+        for (col, ring) in chunk.chunks_exact(depth * nd).enumerate() {
+            for k in 0..nd {
+                for j in 0..depth {
+                    unfolded[col * nd + k] += i32::from(ring[j * nd + k]) << (j * bits);
+                }
+            }
+        }
     }
-    for d in [32, 16] {
-        let bits: Vec<_> = (0..128)
-            .flat_map(|j| {
-                next_outer
-                    .iter()
-                    .map(move |&v| -((((field(0) - v).to_canonical_u128() >> j) & 1) as i8))
-            })
-            .collect();
-        next_outer = product(public, &bits, d);
+    let check_r = |cursor: &mut usize, values: &[Field], degree: usize| {
+        for row in values.chunks_exact(degree) {
+            for (k, v) in row.iter().enumerate() {
+                let x = v.to_canonical_u128();
+                let mut x = if x > MODULUS / 2 {
+                    -((MODULUS - x) as i128)
+                } else {
+                    x as i128
+                };
+                let radix = 1i128 << bits;
+                for j in 0..levels {
+                    let digit = (x + radix / 2).rem_euclid(radix) - radix / 2;
+                    assert_eq!(second[*cursor + j * degree + k], digit as i8);
+                    x = (x - digit) / radix;
+                }
+            }
+            *cursor += levels * degree;
+        }
+    };
+    check_r(&mut cursor, &fold_high(&eval_source, 1, 64, 0), 64);
+    for rank in 0..nr {
+        let mut q = fold_high(&inner_source, nr, nd, rank);
+        for (col, ring) in unfolded.chunks_exact(nd).enumerate() {
+            let key = &public[(rank * nc + col) * nd..];
+            for (j, &z) in ring.iter().enumerate().filter(|(_, z)| **z != 0) {
+                let weight = if z < 0 {
+                    field(0) - field(z.unsigned_abs() as u128)
+                } else {
+                    field(z as u128)
+                };
+                for k in 0..j {
+                    q[k] -= key[nd + k - j] * weight;
+                }
+            }
+        }
+        check_r(&mut cursor, &q, nd);
     }
-    let want: Vec<_> = next_outer
-        .into_iter()
-        .flat_map(|v| v.to_canonical_u128().to_le_bytes())
-        .collect();
-    assert_eq!(opening.successor_commitment().as_slice(), want);
+    for stage in 0..3 {
+        for (role, r) in high_rows.iter().enumerate() {
+            let degree = match stage {
+                0 => {
+                    if role == 0 {
+                        nd
+                    } else {
+                        64
+                    }
+                }
+                1 => 32,
+                _ => 16,
+            };
+            check_r(&mut cursor, &r[stage], degree);
+        }
+        if stage < 2 {
+            for f in &compressed {
+                let bytes = &f[stage];
+                assert_eq!(&second[cursor..cursor + bytes.len()], bytes);
+                cursor += bytes.len();
+            }
+        }
+    }
+    assert_eq!(second.len(), cursor.next_multiple_of(64));
+    assert!(second[cursor..].iter().all(|&v| v == 0));
     if polynomials == 2 {
         assert!(key.commit(&[17; 1024]).is_err());
         assert_eq!(key.commit(&[16; 1024]).unwrap(), [0; 256]);

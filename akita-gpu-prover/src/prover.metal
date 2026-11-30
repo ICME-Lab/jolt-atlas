@@ -676,9 +676,9 @@ kernel void fold_quotients(device const short *coins,device const F *rows,
 
 kernel void successor_witness(device const uint *spans,device const char *z,device const F *rows,
     device const F *images,device const F *quotients,device const F *root,device const F *opening,
-    device char *out,constant uint &count,uint group [[threadgroup_position_in_grid]],
+    device char *out,constant uint4 &cfg,uint group [[threadgroup_position_in_grid]],
     uint lane [[thread_index_in_threadgroup]]) {
-    uint lo=0,hi=count;
+    uint lo=0,hi=cfg.x;
     while(lo+1<hi){uint mid=(lo+hi)/2;if(spans[6*mid]<=group)lo=mid;else hi=mid;}
     device const uint *span=spans+6*lo;
     uint i=(group-span[0])*128+lane, kind=span[1],source=span[2]+i,n=span[3],ring=span[4];
@@ -692,7 +692,7 @@ kernel void successor_witness(device const uint *spans,device const char *z,devi
         for(uint j=0;j<128;j++)dst[j*n+i]=-char((neg[j/32]>>(j%32))&1);
         return;
     }
-    write_balanced(v,dst+(i/ring)*43*ring+i%ring,ring);
+    write_balanced(v,dst+(i/ring)*cfg.z*ring+i%ring,ring,cfg.y,cfg.z);
 }
 
 struct MatrixProduct { uint degree, columns, ranks, blocks, live; };
@@ -701,22 +701,28 @@ kernel void matrix_tiles(device const char *src,device const F *key,device F *pa
     uint d=p.degree,tiles=(p.columns+15)/16,k=i%d,tile=i/d%tiles;
     uint output=i/(tiles*d),rank=output%p.ranks,block=output/p.ranks;
     if(block>=p.blocks)return;
-    F acc=0;
+    F acc=0,high=0;
     for(uint c=tile*16;c<min(p.columns,tile*16+16);c++){
-        uint base=(block*p.columns+c)*d;if(base>=p.live)break;
+        uint base=(block*p.columns+c)*d;if(base>=(p.live&0x7fffffffu))break;
         for(uint j=0;j<d;j++){
             int digit=src[base+j];if(!digit)continue;
             F v=scale_word(key[(rank*p.columns+c)*d+((k-j)&(d-1))],abs(digit));
+            if((p.live>>31)&&k<j)high=digit<0?field_sub(high,v):field_add(high,v);
             acc=((k<j)!=(digit<0))?field_sub(acc,v):field_add(acc,v);
         }
     }
     parts[i]=acc;
+    if(p.live>>31)parts[p.blocks*p.ranks*d*tiles+i]=high;
 }
 kernel void matrix_sum(device const F *parts,device F *image,constant MatrixProduct &p,
     uint i [[thread_position_in_grid]]) {
     uint d=p.degree,tiles=(p.columns+15)/16,g=i/d;if(g>=p.ranks*p.blocks)return;
     F acc=0; for(uint t=0;t<tiles;t++)acc=field_add(acc,parts[(g*tiles+t)*d+i%d]);
-    image[i]=acc;
+    if(p.live>>31){
+        uint n=p.blocks*p.ranks*d;image[n+48+i]=acc;
+        F high=0;for(uint t=0;t<tiles;t++)high=field_add(high,parts[n*tiles+(g*tiles+t)*d+i%d]);
+        image[i]=high;
+    }else image[i]=acc;
 }
 kernel void successor_decompose(device const F *image,device char *digits,constant uint4 &p,
     uint i [[thread_position_in_grid]]){
@@ -1605,4 +1611,29 @@ kernel void recursive_response(device const char *w,device const char *coins,dev
         digits[((chunk*cols+col)*depth+j)*d+k]=char(v);z=(z-v)/int(base);
     }
     if(z)atomic_store_explicit(error,1u,memory_order_relaxed);
+}
+
+kernel void recursive_quotients(device const char *coins,device const F *eval,device const F *inner,
+    device const F *key,device const int *z,device F *out,constant uint4 &cfg,
+    uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint d=cfg.x,c=cfg.y,r=cfg.z,b=cfg.w,role=row<64?0:1+(row-64)/d;
+    uint degree=role?d:64,k=role?(row-64)%d:row;
+    F sum=0;
+    for(uint i=lane;i<b*64;i+=128){
+        uint shift=(i%64)*(degree/64); int coin=coins[i];
+        if(shift<=k||!coin)continue;
+        uint j=degree+k-shift;
+        F v=role?inner[((i/64)*r+role-1)*d+j]:eval[(i/64)*64+j];
+        v=scale_word(v,abs(coin));sum=coin<0?field_sub(sum,v):field_add(sum,v);
+    }
+    if(role)for(uint j=lane;j<c*d;j+=128){
+        uint t=j%d;if(t<=k)continue;
+        int h=0;for(uint chunk=0;chunk<8;chunk++)h+=z[chunk*c*d+j];
+        F v=scale_word(key[((role-1)*c+j/d)*d+d+k-t],abs(h));
+        sum=h<0?field_add(sum,v):field_sub(sum,v);
+    }
+    threadgroup F part[128];part[lane]=sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=64;n;n>>=1){if(lane<n)part[lane]=field_add(part[lane],part[lane+n]);threadgroup_barrier(mem_flags::mem_threadgroup);}
+    if(!lane)out[row]=part[0];
 }

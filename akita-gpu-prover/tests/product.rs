@@ -452,7 +452,7 @@ with open(sys.argv[1],'rb') as f:
             gpu_ms += prep.gpu_seconds * 1000.;
         }
         eprintln!(
-            "1024-token greedy PCS through first recursive response: {:?}, GPU {:.3} ms, combined wall {:?}",
+            "1024-token greedy PCS through second successor commitment: {:?}, GPU {:.3} ms, combined wall {:?}",
             second.elapsed(),
             gpu_ms,
             start.elapsed()

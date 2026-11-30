@@ -177,11 +177,7 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
         assert_eq!(&committed.digest(), native.digest().as_bytes());
         let point: Vec<_> = (0..variables).map(|i| i as u128 + 7).collect();
         let open = committed.prepare_opening(&point).unwrap();
-        let statement = RootStatement {
-            session: b"metal-fold-replay",
-            descriptor: b"test descriptor",
-        };
-        let folded = open.fold_native(statement).unwrap();
+        let folded = open.fold_native(b"metal-fold-replay").unwrap();
         // Independently evaluate coefficients in the high half of the
         // unreduced products, including the identically zero last coefficient.
         let reference = akita_types::derive_public_matrix_prefix::<Field>(
@@ -235,7 +231,11 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
         check_successor(&committed, &open, &folded, profile, terms);
         let site = ProtocolSiteId::default();
         let mut verifier = new_verifier_channel(b"metal-fold-replay", &folded.prefix);
-        bind_instance(&mut verifier, b"test descriptor").unwrap();
+        bind_instance(
+            &mut verifier,
+            &reference_descriptor(variables, polynomials, [57; 32]),
+        )
+        .unwrap();
         public_bytes(&mut verifier, site, native.digest().as_bytes()).unwrap();
         public_fields(
             &mut verifier,
@@ -446,8 +446,11 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             let basis = proof.weight_basis.read();
             let a = evaluate(&basis[4 * STAGE2_BASIS_LOW..], &low_point);
             let b = evaluate(&proof.weight_lanes.read(), &high_point);
-            let want =
-                w * (a[0] * b[0] + a[1] * b[1] + a[3] * b[3]) + w * (w + to_field(1)) * a[2] * b[2];
+            let linear = proof.reduced_linear.as_ref().map_or_else(
+                || a[0] * b[0] + a[1] * b[1] + a[3] * b[3],
+                |buffer| to_field(scalar_from_words(&buffer.read()[..4])),
+            );
+            let want = w * linear + w * (w + to_field(1)) * a[2] * b[2];
             assert_eq!(joint, want, "Stage 2 combined output");
             let mut witness_eval = to_field(0);
             for (i, packed) in successor.digits.read().into_iter().enumerate() {
@@ -569,86 +572,99 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 .map(|x| x.to_canonical_u128())
                 .collect::<Vec<_>>()
         );
-        let range = &recursive.range;
-        let plan = akita_params::DigitRangePlan::new(1 << profile.log_basis).unwrap();
-        let mut anchor = ring_switch[1..next_rounds + 1].to_vec();
-        anchor.rotate_right(6);
-        let mut claim = to_field(0);
-        let mut batch = vec![to_field(1)];
-        let replay_rounds = |stream: &mut akita_transcript::VerifierChannel<'_>,
-                             anchor: &[Field],
-                             degree: usize,
-                             initial: Field,
-                             records: &Buffer|
-         -> (Vec<Field>, Field) {
-            let mut result = initial;
-            let mut point = Vec::with_capacity(anchor.len());
-            let records = records.read();
-            for (j, &anchor) in anchor.iter().enumerate() {
-                let coefficients = receive_field_group::<Field>(stream, site, degree).unwrap();
-                stream.check_grind(if degree == 2 { 2 } else { 3 }).unwrap();
-                let r = stream.challenges::<Field>(1).unwrap()[0];
-                assert_eq!(
-                    r.to_canonical_u128(),
-                    scalar_from_words(&records[21 * j + 17..21 * j + 21])
+        let replay_range = |verifier: &mut akita_transcript::VerifierChannel<'_>,
+                            range: &RangeProof,
+                            challenges: &[Field],
+                            successor: &SuccessorCommitment,
+                            log_basis: u32|
+         -> Field {
+            let plan = akita_params::DigitRangePlan::new(1 << log_basis).unwrap();
+            let mut anchor = challenges[1..range.rounds.words / 21 + 1].to_vec();
+            anchor.rotate_right(6);
+            let mut claim = to_field(0);
+            let mut batch = vec![to_field(1)];
+            let replay_rounds = |stream: &mut akita_transcript::VerifierChannel<'_>,
+                                 anchor: &[Field],
+                                 degree: usize,
+                                 initial: Field,
+                                 records: &Buffer|
+             -> (Vec<Field>, Field) {
+                let mut result = initial;
+                let mut point = Vec::with_capacity(anchor.len());
+                let records = records.read();
+                for (j, &anchor) in anchor.iter().enumerate() {
+                    let coefficients = receive_field_group::<Field>(stream, site, degree).unwrap();
+                    stream.check_grind(if degree == 2 { 2 } else { 3 }).unwrap();
+                    let r = stream.challenges::<Field>(1).unwrap()[0];
+                    assert_eq!(
+                        r.to_canonical_u128(),
+                        scalar_from_words(&records[21 * j + 17..21 * j + 21])
+                    );
+                    let sum = coefficients.iter().copied().fold(to_field(0), |a, b| a + b);
+                    let value = coefficients
+                        .iter()
+                        .rev()
+                        .fold(to_field(0), |a, &b| a * r + b);
+                    result = result - anchor * sum + r * value;
+                    point.push(r);
+                }
+                (point, result)
+            };
+            for (&degree, record) in plan.product_stage_arities().iter().zip(&range.products) {
+                let (point, expected) =
+                    replay_rounds(verifier, &anchor, degree, claim, &record.rounds);
+                let values = receive_field_group::<Field>(verifier, site, record.children).unwrap();
+                let want = batch.iter().zip(values.chunks_exact(degree)).fold(
+                    to_field(0),
+                    |a, (&w, values)| {
+                        a + w * values.iter().copied().fold(to_field(1), |a, b| a * b)
+                    },
                 );
-                let sum = coefficients.iter().copied().fold(to_field(0), |a, b| a + b);
-                let value = coefficients
-                    .iter()
-                    .rev()
-                    .fold(to_field(0), |a, &b| a * r + b);
-                result = result - anchor * sum + r * value;
-                point.push(r);
+                assert_eq!(expected, want, "recursive range product");
+                verifier
+                    .check_grind(if degree == 2 { 1 } else { 3 })
+                    .unwrap();
+                let gamma = verifier.challenges::<Field>(1).unwrap()[0];
+                batch = plan.interstage_batch_weights(gamma, values.len());
+                claim = plan.batch_claims(&batch, &values).unwrap();
+                anchor = point;
             }
-            (point, result)
-        };
-        for (&degree, record) in plan.product_stage_arities().iter().zip(&range.products) {
-            let (point, expected) =
-                replay_rounds(&mut verifier, &anchor, degree, claim, &record.rounds);
-            let values =
-                receive_field_group::<Field>(&mut verifier, site, record.children).unwrap();
-            let want = batch
-                .iter()
-                .zip(values.chunks_exact(degree))
-                .fold(to_field(0), |a, (&w, values)| {
-                    a + w * values.iter().copied().fold(to_field(1), |a, b| a * b)
-                });
-            assert_eq!(expected, want, "recursive range product");
-            verifier
-                .check_grind(if degree == 2 { 1 } else { 3 })
+            let (range_point, residual) = replay_rounds(verifier, &anchor, 4, claim, &range.rounds);
+            let image = receive_field_group::<Field>(verifier, site, 1).unwrap()[0];
+            let coefficients = plan
+                .batch_leaf_polynomials(&batch, &plan.leaf_coeffs())
                 .unwrap();
-            let gamma = verifier.challenges::<Field>(1).unwrap()[0];
-            batch = plan.interstage_batch_weights(gamma, values.len());
-            claim = plan.batch_claims(&batch, &values).unwrap();
-            anchor = point;
-        }
-        let (range_point, residual) =
-            replay_rounds(&mut verifier, &anchor, 4, claim, &range.rounds);
-        let image = receive_field_group::<Field>(&mut verifier, site, 1).unwrap()[0];
-        let coefficients = plan
-            .batch_leaf_polynomials(&batch, &plan.leaf_coeffs())
-            .unwrap();
-        assert_eq!(
-            residual,
-            plan.evaluate_leaf_polynomial(&coefficients, image)
-        );
-        let low = equality(&range_point[..8]);
-        let high = equality(&range_point[8..]);
-        let mut direct = to_field(0);
-        for (i, word) in recursive.successor.digits.read().into_iter().enumerate() {
-            for (k, byte) in word.to_le_bytes().into_iter().enumerate() {
-                let d = i32::from(byte as i8);
-                if d != 0 && d != -1 {
-                    let addr = 4 * i + k;
-                    direct += low[addr % 256] * high[addr / 256] * to_field((d * (d + 1)) as u128);
+            assert_eq!(
+                residual,
+                plan.evaluate_leaf_polynomial(&coefficients, image)
+            );
+            let low = equality(&range_point[..8]);
+            let high = equality(&range_point[8..]);
+            let mut direct = to_field(0);
+            for (i, word) in successor.digits.read().into_iter().enumerate() {
+                for (k, byte) in word.to_le_bytes().into_iter().enumerate() {
+                    let d = i32::from(byte as i8);
+                    if d != 0 && d != -1 {
+                        let addr = 4 * i + k;
+                        direct +=
+                            low[addr % 256] * high[addr / 256] * to_field((d * (d + 1)) as u128);
+                    }
                 }
             }
-        }
-        assert_eq!(direct, image, "recursive range image");
-        for _ in 0..2 {
-            verifier.check_grind(1).unwrap();
-            let _ = verifier.challenges::<Field>(1).unwrap();
-        }
+            assert_eq!(direct, image, "recursive range image");
+            for _ in 0..2 {
+                verifier.check_grind(1).unwrap();
+                let _ = verifier.challenges::<Field>(1).unwrap();
+            }
+            image
+        };
+        let image = replay_range(
+            &mut verifier,
+            &recursive.range,
+            &ring_switch,
+            &recursive.successor,
+            profile.log_basis,
+        );
         let n = profile.inner.rows + profile.slices + profile.opening.rows + 5;
         let beta = equality(&ring_switch[next_rounds + 1..]);
         let alpha = ring_switch[0];
@@ -657,12 +673,94 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             + beta[n - 1] * eval_payload(alpha, &super::payload(&recursive.products[2].image))
             + beta[n - 2] * eval_payload(alpha, &folded.successor.payload())
             + beta[n] * w;
-        replay_stage2(
+        let (point, evaluation) = replay_stage2(
             &mut verifier,
             &recursive.sumcheck,
             &recursive.successor,
             joint,
         );
+        let reduced = &folded.reduced;
+        let plan = committed.root.profile.reduced();
+        public_fields(&mut verifier, site, &point).unwrap();
+        public_fields(&mut verifier, site, &[evaluation]).unwrap();
+        let h = receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
+        assert_eq!(
+            h.iter()
+                .flat_map(|f| f.to_canonical_u128().to_le_bytes())
+                .collect::<Vec<_>>(),
+            reduced.opening_payload()
+        );
+        assert!(receive_nonce(&mut verifier).unwrap() < 4096);
+        verifier
+            .check_grind(plan.blocks.next_power_of_two().ilog2())
+            .unwrap();
+        let family = FoldChallengeFamily::new(
+            FoldChallengeDrawDomain::EvaluationTrace,
+            64,
+            SparseChallengeConfig {
+                count_pm1: 31,
+                count_pm2: 10,
+            },
+            None,
+        )
+        .unwrap();
+        let stream = family.stream(plan.blocks).unwrap();
+        let message = verifier
+            .challenge_message(stream.message_len(), |bytes| {
+                assert!(stream.decode(bytes)?.is_some());
+                Ok(bytes.to_vec())
+            })
+            .unwrap();
+        assert_eq!(
+            reduced.duplex.read()[..message.len() / 4]
+                .iter()
+                .flat_map(|x| x.to_le_bytes())
+                .collect::<Vec<_>>(),
+            message
+        );
+        let outgoing = receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
+        assert_eq!(
+            outgoing
+                .iter()
+                .flat_map(|f| f.to_canonical_u128().to_le_bytes())
+                .collect::<Vec<_>>(),
+            reduced.successor.payload()
+        );
+        let width = reduced.successor.live.next_power_of_two().ilog2() as usize;
+        let row_count = plan.rank_a + plan.rank_b + 7;
+        let row_bits = row_count.next_power_of_two().ilog2() as usize;
+        let mut sw = Vec::new();
+        for (work, count) in [(7, 1), (5, width), (3, row_bits)] {
+            verifier.check_grind(work).unwrap();
+            sw.extend(verifier.challenges::<Field>(count).unwrap());
+        }
+        assert_eq!(
+            reduced
+                .challenges
+                .read()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|x| scalar_from_words(x))
+                .collect::<Vec<_>>(),
+            sw.iter().map(|f| f.to_canonical_u128()).collect::<Vec<_>>()
+        );
+        let image = replay_range(
+            &mut verifier,
+            &reduced.range,
+            &sw,
+            &reduced.successor,
+            plan.basis,
+        );
+        let beta = equality(&sw[width + 1..]);
+        let alpha = sw[0];
+        let n = row_count - 1;
+        let batching = to_field(scalar_from_words(&reduced.range.terminal.read()[12..16]));
+        let joint = batching * image
+            + beta[n - 1] * eval_payload(alpha, &reduced.h)
+            + beta[n - 2] * eval_payload(alpha, &recursive.successor.payload())
+            + beta[n] * evaluation;
+        replay_stage2(&mut verifier, &reduced.sumcheck, &reduced.successor, joint);
         check_second_layout(&folded, &profile, rounds);
         let gpu_words = folded.duplex.read();
         assert_eq!(
@@ -1300,4 +1398,95 @@ fn check_layout(
         "successor table differs from native witness layout"
     );
     witness
+}
+
+fn reference_descriptor(variables: usize, columns: usize, seed: [u8; 32]) -> Vec<u8> {
+    use akita_config::{
+        proof_optimized::fp128::{Field, OneHot},
+        recursive_commitment::RecursiveScheduleConfig,
+        CommitmentConfig, RecursiveCommitmentConfig, TrustedScheduleCatalog,
+    };
+    #[derive(Clone)]
+    struct K16;
+    impl CommitmentConfig for K16 {
+        type Field = Field;
+        type ExtField = <OneHot as CommitmentConfig>::ExtField;
+        const RING_DIMENSION_SCHEDULE: akita_schedules::RingDimensionSchedule =
+            OneHot::RING_DIMENSION_SCHEDULE;
+
+        fn schedule_family_name() -> &'static str {
+            "jolt-fp128-onehot-k16-direct-planner"
+        }
+        fn decomposition() -> akita_params::DecompositionParams {
+            OneHot::decomposition()
+        }
+        fn ring_challenge_config(
+            d: usize,
+        ) -> std::result::Result<akita_challenges::SparseChallengeConfig, akita_error::AkitaError>
+        {
+            OneHot::ring_challenge_config(d)
+        }
+        fn sis_modulus_profile() -> akita_params::SisModulusProfileId {
+            OneHot::sis_modulus_profile()
+        }
+        fn opening_basis_range() -> (u32, u32) {
+            OneHot::opening_basis_range()
+        }
+        fn inner_basis_range() -> (u32, u32) {
+            OneHot::inner_basis_range()
+        }
+        fn committed_source_class() -> akita_params::sis::CommittedSourceClass {
+            akita_params::sis::CommittedSourceClass::UnitOneHot {
+                source_chunk_size: 16,
+            }
+        }
+    }
+    impl RecursiveScheduleConfig for K16 {
+        const RECURSIVE_SCHEDULE_FAMILY_NAME: &'static str = "jolt-fp128-onehot-k16";
+    }
+    type CatalogConfig = RecursiveCommitmentConfig<K16>;
+    use akita_params::{BasisMode, ChunkedWitnessCfg, OpeningClaimsLayout};
+    let catalog = TrustedScheduleCatalog::<CatalogConfig>::from_artifact_bytes(
+        include_bytes!("../parameters/jolt-fp128-onehot-k16-w8r2.aks"),
+        ChunkedWitnessCfg {
+            num_chunks: 8,
+            num_activated_levels: 2,
+        },
+    )
+    .unwrap();
+    let layout = OpeningClaimsLayout::new(variables, columns).unwrap();
+    let row = catalog
+        .catalog()
+        .rows()
+        .find(|row| row.validate_opening_layout(&layout).is_ok())
+        .unwrap();
+    let setup = akita_types::AkitaSetupDescriptor {
+        max_num_vars: variables,
+        max_num_batched_polys: columns,
+        num_field_elements: 0,
+        setup_seed: akita_types::AkitaSetupSeed::shake256_paged_v1(seed),
+    };
+    akita_config::transcript_instance_descriptor::<Field, CatalogConfig>(
+        &setup,
+        &layout,
+        row.selection(),
+        row.schedule(),
+        BasisMode::Lagrange,
+        None,
+    )
+    .unwrap()
+    .1
+}
+
+#[test]
+fn native_descriptor_matches_catalog() {
+    for (variables, columns) in [(13, 2), (16, 47)] {
+        for seed in [[0; 32], [1; 32], std::array::from_fn(|i| i as u8)] {
+            assert_eq!(
+                akita_instance_descriptor(variables, columns, seed).unwrap(),
+                reference_descriptor(variables, columns, seed),
+            );
+        }
+    }
+    assert!(akita_instance_descriptor(13, 47, [0; 32]).is_err());
 }

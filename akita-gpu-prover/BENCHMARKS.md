@@ -876,3 +876,21 @@ The basis-64 product substages share 64 MiB of field scratch. Their first
 three rounds read the packed digits and a lookup table directly before
 materializing the folded values. Complete model proof timings remain
 unavailable.
+
+## Second recursive Stage 2
+
+Same synthetic inputs, Mac, and median procedure as the previous run.
+This run uses the canonical instance descriptor for each catalog row and
+setup seed.
+
+| Columns | Setup ms | Root commit ms | Root H ms | Fold through second recursive Stage 2 ms | Total ms | Prefix bytes |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 209.18 | 7.74 | 2.62 | 197.59 | 207.90 | 12,740 |
+| 47 | 328.73 | 72.66 | 8.40 | 304.89 | 384.64 | 8,952 |
+
+The total excludes setup. The second recursive level uses reduced evaluation
+and skips construction of the relation quotients. Replay tests independently
+rebuild the descriptor, check the initial joint claim, and check the value
+carried to the next level against the packed witness. The linear factor
+at the Stage 2 terminal point still uses a value produced by the GPU in
+these tests. The measurements end before the later folds and terminal checks.

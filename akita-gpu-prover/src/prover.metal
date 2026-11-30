@@ -1347,8 +1347,8 @@ kernel void evaluate_keys(device const F *setup [[buffer(0)]],
 
 struct Stage2Factor { F ordinary, opening, quadratic, packing; };
 struct Stage2Basis {
-  F alpha[513], gadget[43], binary[128], beta[16];
-  F opening_lanes[32], positions[512], blocks[128];
+  F alpha[513], gadget[43], binary[128], beta[32];
+  F opening_lanes[32], positions[1024], blocks[128];
   Stage2Factor low[16];
 };
 
@@ -1375,8 +1375,10 @@ kernel void stage2_basis(device const F *challenges [[buffer(0)]],
   if (i < 128)
     table.binary[i] = field_pow(integer(2), i);
   uint n = ctz(p.lanes) + 4;
-  if (i < 16)
-    table.beta[i] = eq_axis(challenges + 1 + n, i, 16);
+  uint rows = p.ranks + p.slices + p.d_rows + 6;
+  uint row_domain = 1u << (32u - clz(rows - 1));
+  if (i < row_domain)
+    table.beta[i] = eq_axis(challenges + 1 + n, i, row_domain);
   uint embedding = d / p.retained;
   if (i < p.retained / 16)
     table.opening_lanes[i] = eq_axis(query + ctz(embedding) + 4, i, p.retained / 16);
@@ -1519,7 +1521,7 @@ kernel void stage2_lanes(device const F *keys [[buffer(0)]],
   out[i] = {ordinary, opening, mul(eq, bin ? add(mixing, rho) : mixing), packing};
 }
 
-struct Stage2Round { uint round, count, live, low, groups, message_words; };
+struct Stage2Round { uint round, count, live, low, groups, message_words, reduced; };
 
 inline Stage2Factor combine_factors(device const Stage2Factor *lo, device const Stage2Factor *hi,
                                     uint i, uint low) {
@@ -1534,6 +1536,7 @@ kernel void stage2_coefficients(device const uint *digits [[buffer(0)]],
                                  device const Stage2Factor *hi [[buffer(3)]],
                                  constant Stage2Round &p [[buffer(4)]],
                                  device F *partial [[buffer(5)]],
+                                 device const F *linear [[buffer(6)]],
                                  uint i [[thread_position_in_grid]],
                                  uint lane [[thread_index_in_threadgroup]],
                                  uint group [[threadgroup_position_in_grid]]) {
@@ -1545,7 +1548,12 @@ kernel void stage2_coefficients(device const uint *digits [[buffer(0)]],
     b = sub(b, a);
     Stage2Factor x = combine_factors(lo, hi, j, p.low), y = combine_factors(lo, hi, j + 1, p.low);
     F m = add(add(x.ordinary, x.opening), x.packing);
-    F dm = sub(add(add(y.ordinary, y.opening), y.packing), m), e = x.quadratic, f = sub(y.quadratic, e);
+    F hi_m = add(add(y.ordinary, y.opening), y.packing);
+    if (p.reduced) {
+      m = linear[j << p.round];
+      hi_m = linear[(j + 1) << p.round];
+    }
+    F dm = sub(hi_m, m), e = x.quadratic, f = sub(y.quadratic, e);
     F b2 = mul(b, b);
     q[0] = add(mul(a, m), mul(e, mul(a, add(a, ONE))));
     q[1] = add(add(mul(b, dm), mul(e, b2)), mul(f, mul(b, add(add(a, a), ONE))));
@@ -1611,6 +1619,7 @@ kernel void stage2_bind(device const uint *digits [[buffer(0)]],
                          constant Stage2Round &p [[buffer(4)]],
                          device const Stage2Factor *factors [[buffer(5)]],
                          device Stage2Factor *bound [[buffer(6)]],
+                         device F *linear [[buffer(7)]],
                          uint i [[thread_position_in_grid]]) {
   F r = stage2_challenge(proof, p.round);
   if (i < p.count) {
@@ -1618,6 +1627,8 @@ kernel void stage2_bind(device const uint *digits [[buffer(0)]],
     F a = p.round ? current[j] : integer(j < p.live ? int(char(read_byte(digits, j))) : 0);
     F b = p.round ? current[j + 1] : integer(j + 1 < p.live ? int(char(read_byte(digits, j + 1))) : 0);
     next[i] = lerp(a, b, r);
+    if (p.reduced)
+      linear[j << p.round] = lerp(linear[j << p.round], linear[(j + 1) << p.round], r);
   }
   uint factor_count = p.low > 1 ? p.low / 2 : p.count;
   if (i < factor_count) {
@@ -2063,4 +2074,124 @@ kernel void batch_range_leaves(device const F *leaf [[buffer(0)]],
     power = mul(power, gamma);
   }
   out[i] = v;
+}
+
+// All levels in the reduced-evaluation suffix use degree-64 A, B and D.
+struct Residues {
+  uint positions, rank_a, rank_b, blocks, depth, fold_depth, basis;
+  uint live, rounds, compressed;
+};
+
+inline F reduced_key(device const F *setup, uint position, uint width, uint rows,
+                     device const F *beta, uint n, uint j) {
+  F value = F(0);
+  for (uint row = 0; row < rows; ++row)
+    value = add(value, mul(beta[row], setup[(row * width + position) * n + j]));
+  return value;
+}
+kernel void reduced_relation(device const F *setup [[buffer(0)]],
+                              device const F *point [[buffer(1)]],
+                              device const F *challenge [[buffer(2)]],
+                              device const int *coins [[buffer(3)]],
+                              constant Residues &p [[buffer(4)]],
+                              device F *linear [[buffer(5)]],
+                              device const Stage2Basis &table [[buffer(6)]],
+                              uint i [[thread_position_in_grid]]) {
+  uint z = p.positions * p.fold_depth * 64, e = p.blocks * p.depth * 64;
+  uint t = e * p.rank_a;
+  uint index = 64 * i;
+  if (index >= (1u << p.rounds))
+    return;
+  device const F *beta = table.beta;
+  uint b = 1 + p.rank_a, d = b + p.rank_b;
+  uint open = d + (p.compressed ? 5 : 1);
+  if (index >= p.live) {
+    for (uint k = 0; k < 64; ++k)
+      linear[index + k] = F(0);
+    return;
+  }
+  F alpha = challenge[0];
+  if (index < z + e + t) {
+    uint relative = index < z ? index : index < z + e ? index - z : index - z - e;
+    uint ring = relative / 64, depth = index < z ? p.fold_depth : p.depth;
+    uint block = ring / (p.depth * (index < z + e ? 1 : p.rank_a));
+    F gadget = table.gadget[ring % depth];
+    uint width = index < z ? p.positions : index < z + e ? e / 64 : t / 64;
+    uint rows = index < z ? p.rank_a : index < z + e ? 1u : p.rank_b;
+    device const F *weights = beta + (index < z ? 1 : index < z + e ? d : b);
+    uint slot = index < z ? ring / depth : ring;
+    F c[64];
+    for (uint j = 0; j < 64; ++j)
+      c[j] = F(0);
+    if (index >= z) {
+      for (uint j = 0; j < 41; ++j) {
+        int coin = coins[41 * block + j];
+        uint code = uint(abs(coin)) - 1;
+        if (coin)
+          c[code % 64] = integer((code >= 64 ? 2 : 1) * (coin < 0 ? -1 : 1));
+      }
+    }
+    F c_scale = mul(beta[index < z + e ? 0 : 1 + (ring / p.depth) % p.rank_a], gadget);
+    F kappa = F(0), kappa_c = F(0);
+    for (uint j = 64; j > 0; --j) {
+      kappa = add(mul(alpha, kappa), reduced_key(setup, slot, width, rows, weights, 64, j - 1));
+      kappa_c = add(mul(alpha, kappa_c), c[j - 1]);
+    }
+    F block_w = index >= z && index < z + e
+      ? mul(mul(beta[open], table.blocks[block]), gadget) : F(0);
+    F position_w = index < z ? mul(mul(beta[0], table.positions[slot]), gadget) : F(0);
+    F correction = add(ONE, table.alpha[64]);
+    for (uint k = 0; k < 64; ++k) {
+      if (index < z) {
+        linear[index + k] = sub(F(0), add(mul(gadget, kappa), mul(position_w, table.alpha[k])));
+      } else {
+        F inner = eq_axis(point, k, 64);
+        linear[index + k] = add(add(kappa, mul(c_scale, kappa_c)), mul(block_w, inner));
+      }
+      uint j = 63 - k;
+      kappa = sub(mul(alpha, kappa), mul(correction, reduced_key(setup, slot, width, rows, weights, 64, j)));
+      kappa_c = sub(mul(alpha, kappa_c), mul(correction, c[j]));
+    }
+    return;
+  }
+
+  uint base = z + e + t;
+  uint row = d + 1, map = 32;
+  for (uint layer = 0; layer < 2; ++layer, map /= 2, row += 2) {
+    for (uint side = 0; side < 2; ++side) {
+      uint image = layer ? 32u : side ? 64u : 64u * p.rank_b;
+      uint prior_row = layer ? d + 1 + side : side ? d : b;
+      uint prior_ring = layer ? 32u : 64u;
+      uint end = base + 128 * image;
+      for (uint j = 0; j < 64 && index + j >= base && index + j < end; j += map) {
+        uint relative = index + j - base, key = relative / map;
+        F x = F(0);
+        for (uint k = map; k > 0; --k)
+          x = add(mul(x, alpha), setup[key * map + k - 1]);
+        F correction = add(ONE, table.alpha[map]);
+        for (uint k = 0; k < map; ++k) {
+          uint addr = relative + k, power = addr / image, source = addr % image;
+          F rec = mul(beta[prior_row + source / prior_ring],
+                      mul(table.binary[power], table.alpha[source % prior_ring]));
+          linear[index + j + k] = sub(mul(beta[row + side], x), rec);
+          x = sub(mul(alpha, x), mul(correction, setup[key * map + map - 1 - k]));
+        }
+      }
+      base = end;
+    }
+  }
+}
+
+kernel void reduced_quadratic(device const uint *range [[buffer(0)]],
+                               device const uint *terminal [[buffer(1)]],
+                               device Stage2Factor *out [[buffer(2)]],
+                               constant Residues &p [[buffer(4)]],
+                               uint i [[thread_position_in_grid]]) {
+  if (i >= (1u << (p.rounds - 4)))
+    return;
+  uint body = 64 * (p.positions * p.fold_depth + p.blocks * p.depth * (1 + p.rank_a));
+  F rho = F(terminal[8], terminal[9], terminal[10], terminal[11]);
+  F mixing = F(terminal[12], terminal[13], terminal[14], terminal[15]);
+  F w = p.compressed && 16 * i >= body && 16 * i < p.live ? add(mixing, rho) : mixing;
+  out[i] = {F(0), F(0), mul(w, equality_stage1_bit(range, i, 4, p.rounds - 4)), F(0)};
 }

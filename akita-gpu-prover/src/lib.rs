@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 47],
+    kernels: [Object; 49],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(47);
+            let mut kernels = Vec::with_capacity(49);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -284,6 +284,8 @@ impl Metal {
                 "range_product",
                 "range_product_finish",
                 "batch_range_leaves",
+                "reduced_relation",
+                "reduced_quadratic",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -867,6 +869,81 @@ impl RootProfile {
     }
 }
 
+struct ReducedStep {
+    blocks: usize,
+    live: usize,
+    rank_a: usize,
+    rank_b: usize,
+    fold_depth: u32,
+    basis: u32,
+    depth: u32,
+    next: CommitGeometry,
+    matrices: [Matrix; 4],
+}
+
+impl RootProfile {
+    fn reduced(&self) -> ReducedStep {
+        let (
+            blocks,
+            live,
+            rank_a,
+            rank_b,
+            fold_depth,
+            basis,
+            depth,
+            blocks_next,
+            live_next,
+            a,
+            b,
+            bw,
+        ) = if self.inner.degree == 512 {
+            (18, 1172672, 8, 2, 3, 6, 22, 7, 457472, 5, 2, 770)
+        } else {
+            (46, 3013568, 5, 1, 4, 3, 43, 16, 1046272, 4, 1, 1664)
+        };
+        ReducedStep {
+            blocks,
+            live,
+            rank_a,
+            rank_b,
+            fold_depth,
+            basis,
+            depth,
+            next: CommitGeometry {
+                keys: [14, 15, if b == rank_b { 9 } else { 13 }],
+                blocks: blocks_next,
+                slices: 1,
+                live: live_next,
+                basis: if basis == 6 { 6 } else { 5 },
+                depth: if basis == 6 { 22 } else { 26 },
+            },
+            matrices: [
+                Matrix {
+                    rows: 1,
+                    columns: blocks * depth as usize,
+                    degree: 64,
+                },
+                Matrix {
+                    rows: 1,
+                    columns: 256,
+                    degree: 32,
+                },
+                Matrix {
+                    rows: a,
+                    columns: 1024,
+                    degree: 64,
+                },
+                Matrix {
+                    rows: b,
+                    columns: bw,
+                    degree: 64,
+                },
+            ],
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct CommitGeometry {
     keys: [usize; 3],
     blocks: usize,
@@ -896,6 +973,93 @@ struct WitnessDigits<'a> {
     alignment: usize,
 }
 
+/// Akita v6 transcript descriptor for one K16 group in the Lagrange basis.
+/// The schedule and grinding digests come from the checked-in w8r2 catalog.
+/// The supplied seed identifies the public matrix and is hashed per instance.
+pub fn akita_instance_descriptor(
+    variables: usize,
+    columns: usize,
+    seed: [u8; 32],
+) -> Result<Vec<u8>> {
+    RootProfile::catalog(variables, columns)?;
+    // Digests in order: catalog row, effective schedule, grinding plan,
+    // and opening layout. Written as little-endian words.
+    let (plan, layout): ([u64; 12], [u64; 4]) = if columns == 2 {
+        (
+            [
+                0x8db8f2b2ba02ba51,
+                0x33de7f529b47e157,
+                0x573c6523888146b5,
+                0xcb6f72c06faf2f4a,
+                0xff3546fa0cc5cd0e,
+                0xad75b3ed2e92559a,
+                0x68860a533c16306e,
+                0x324e39dd6b9ea510,
+                0xd451c584491b2ff9,
+                0xd39c2a37c4010b90,
+                0x232ea5b3b7673437,
+                0xbd788b3be90494a9,
+            ],
+            [
+                0xd0941bce90afd580,
+                0x08228a48a9a4a743,
+                0xd8b999beea1a5e9f,
+                0xa6f0e416aa5f0465,
+            ],
+        )
+    } else {
+        (
+            [
+                0x9423ec3071454401,
+                0xf18e85a8cc6b591b,
+                0x13d60a20e0dd3972,
+                0x4a942f753cd1a26e,
+                0xf144fe0e32a40d02,
+                0x03c6e1b03eea94b0,
+                0x76fa49b28411599d,
+                0x3db60f3c6c6dec4a,
+                0xe2adadcb42236bf1,
+                0x150a8f7c36e592b8,
+                0x65c6f5163e828678,
+                0xd32d8261e05b48e2,
+            ],
+            [
+                0x1314724b2631c276,
+                0xd1cb8b6967e40b95,
+                0x9d05a539ab33c12f,
+                0x62579662e8eac511,
+            ],
+        )
+    };
+    let mut descriptor = Vec::with_capacity(320);
+    descriptor.extend(6u64.to_le_bytes());
+    descriptor.extend([0; 16]);
+    descriptor.extend(MODULUS.to_be_bytes());
+    // Base-field opening, decomposition, SIS family, compression policy.
+    descriptor.extend(
+        [1u64, 1, 3, 1, 1, 128, 2, 4]
+            .into_iter()
+            .flat_map(u64::to_le_bytes),
+    );
+    let mut setup = [1; 33];
+    setup[1..].copy_from_slice(&seed);
+    descriptor.extend(
+        sponge(&setup, 0x06)[..4]
+            .iter()
+            .flat_map(|x| x.to_le_bytes()),
+    );
+    descriptor.extend(0u64.to_le_bytes()); // Transparent protocol.
+    descriptor.extend(plan.into_iter().flat_map(u64::to_le_bytes));
+    // One group, one arity, one polynomial count, Lagrange basis.
+    descriptor.extend(
+        [1, 1, variables as u64, 1, columns as u64, 0]
+            .into_iter()
+            .flat_map(u64::to_le_bytes),
+    );
+    descriptor.extend(layout.into_iter().flat_map(u64::to_le_bytes));
+    Ok(descriptor)
+}
+
 struct RingKey {
     matrix: Matrix,
     tables: Buffer,
@@ -912,7 +1076,8 @@ struct RingProduct {
 pub struct AkitaRoot<'a> {
     metal: &'a Metal,
     profile: RootProfile,
-    keys: [RingKey; 12],
+    keys: [RingKey; 16],
+    descriptor: Vec<u8>,
     setup: Buffer,
     combinations: Buffer,
     recursive_combinations: Buffer,
@@ -1077,6 +1242,7 @@ impl Metal {
         let profile = RootProfile::catalog(variables, polynomials)?;
         let next = profile.successor();
         let (_, second_a, second_b) = profile.second_commitment();
+        let reduced = profile.reduced();
         let dimensions = [
             Matrix { ..profile.inner },
             Matrix { ..profile.outer },
@@ -1110,6 +1276,10 @@ impl Metal {
             },
             second_a,
             second_b,
+            reduced.matrices[0],
+            reduced.matrices[1],
+            reduced.matrices[2],
+            reduced.matrices[3],
         ];
         let values = public_setup(seed, dimensions.iter().map(Matrix::len).max().unwrap());
         let mut setup = Buffer::new(&self.device, values.len())?;
@@ -1162,6 +1332,7 @@ impl Metal {
         Ok(AkitaRoot {
             metal: self,
             profile,
+            descriptor: akita_instance_descriptor(variables, polynomials, seed)?,
             keys: keys.try_into().map_err(|_| error("Akita key count"))?,
             setup,
             combinations,
@@ -1311,8 +1482,10 @@ impl AkitaRoot<'_> {
             *offset += size;
         };
         let total_blocks = w.chunks[8] as usize;
-        let z_words = w.z.words / 8;
-        for (chunk, span) in w.chunks.windows(2).enumerate() {
+        let lifted = !w.quotients.is_empty();
+        let units = if lifted { 8 } else { 1 };
+        let z_words = w.z.words / units;
+        for (chunk, span) in w.chunks.windows(2).take(units).enumerate() {
             copy(w.z, chunk * z_words, z_words, &mut offset);
             let first = span[0];
             let owned = span[1] - first;
@@ -1364,13 +1537,15 @@ impl AkitaRoot<'_> {
             );
             *offset += w.depth as usize * coefficients / 4;
         };
-        for (q, degree) in [
-            (w.packing, w.retained),
-            (w.a, w.a_degree),
-            (&w.quotients[0], w.b_degree),
-            (&w.quotients[3], w.d_degree),
-        ] {
-            write(q, degree, &mut offset);
+        if lifted {
+            for (q, degree) in [
+                (w.packing, w.retained),
+                (w.a, w.a_degree),
+                (&w.quotients[0], w.b_degree),
+                (&w.quotients[3], w.d_degree),
+            ] {
+                write(q, degree, &mut offset);
+            }
         }
         let block_alignment = w.retained.min(w.b_degree).min(w.d_degree) / 4;
         offset = offset.next_multiple_of(block_alignment);
@@ -1379,8 +1554,10 @@ impl AkitaRoot<'_> {
             for product in [&w.commit[layer], &w.open[layer]] {
                 copy(&product.source, 0, product.source.words, &mut offset);
             }
-            write(&w.quotients[layer], degree, &mut offset);
-            write(&w.quotients[3 + layer], degree, &mut offset);
+            if lifted {
+                write(&w.quotients[layer], degree, &mut offset);
+                write(&w.quotients[3 + layer], degree, &mut offset);
+            }
         }
         if offset.next_multiple_of(block_alignment) * 4 != next.live {
             return Err(error("Akita successor witness layout mismatch"));
@@ -1710,12 +1887,6 @@ fn check_fold_capacity(overflow: &Buffer) -> Result<()> {
     }
 }
 
-pub struct RootStatement<'a> {
-    pub session: &'a [u8],
-    /// Canonical instance descriptor for the configured schedule and setup.
-    pub descriptor: &'a [u8],
-}
-
 /// The first recursive commitment. Its input remains packed on Metal.
 pub struct SuccessorCommitment {
     digits: Buffer,
@@ -1797,7 +1968,7 @@ impl RangeProof {
 }
 
 // Field counts in the Metal Stage2Basis structure, ending with 16 groups of four.
-const STAGE2_BASIS_LOW: usize = 513 + 43 + 128 + 16 + 32 + 512 + 128;
+const STAGE2_BASIS_LOW: usize = 513 + 43 + 128 + 32 + 32 + 1024 + 128;
 const STAGE2_BASIS_FIELDS: usize = STAGE2_BASIS_LOW + 4 * 16;
 
 struct RelationProfile {
@@ -1820,6 +1991,8 @@ struct FoldSumcheck {
     weight_basis: Buffer,
     #[cfg(test)]
     weight_lanes: Buffer,
+    #[cfg(test)]
+    reduced_linear: Option<Buffer>,
 }
 
 impl FoldSumcheck {
@@ -1907,11 +2080,40 @@ impl RecursiveFold {
     }
 }
 
+pub struct ReducedFold {
+    pub successor: SuccessorCommitment,
+    duplex: Buffer,
+    range: RangeProof,
+    sumcheck: FoldSumcheck,
+    h: [u8; 256],
+    challenges: Buffer,
+}
+
+impl ReducedFold {
+    pub fn successor_evaluation(&self) -> (Vec<u128>, u128) {
+        self.sumcheck.evaluation()
+    }
+
+    pub fn opening_payload(&self) -> [u8; 256] {
+        self.h
+    }
+
+    pub fn resident_bytes(&self) -> usize {
+        self.successor.resident_bytes()
+            + 4 * (self.duplex.words
+                + self.range.words()
+                + self.sumcheck.rounds.words
+                + self.sumcheck.value.words
+                + self.challenges.words)
+    }
+}
+
 pub struct NativeRootFold {
     pub witness: RootFold,
     pub successor: SuccessorCommitment,
     pub recursive: RecursiveFold,
-    /// Native proof bytes through Stage 2 of the first recursive level.
+    pub reduced: ReducedFold,
+    /// Native proof bytes through Stage 2 of the second recursive level.
     pub prefix: Vec<u8>,
     weights: Buffer,
     duplex: Buffer,
@@ -1933,6 +2135,7 @@ impl NativeRootFold {
         self.witness.resident_bytes()
             + self.successor.resident_bytes()
             + self.recursive.resident_bytes()
+            + self.reduced.resident_bytes()
             + 4 * (self.weights.words
                 + self.duplex.words
                 + self.inner_quotient.words
@@ -2296,7 +2499,6 @@ impl OpeningPreparation<'_, '_, '_> {
         let [a, b, _, _, d, _] = matrices;
         let device = &root.metal.device;
         let size = successor.live.next_power_of_two();
-        let n = size.ilog2() as usize;
         let lanes = size / 16;
         let mut geometry = [0u32; 25];
         geometry[..16].copy_from_slice(&[
@@ -2359,7 +2561,39 @@ impl OpeningPreparation<'_, '_, '_> {
             (16usize * 16).div_ceil(LANES),
             LANES,
         );
+        self.record_stage2(
+            batch,
+            successor,
+            transcript,
+            control,
+            message_words,
+            scratch,
+            &low,
+            high,
+            basis,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_stage2(
+        &self,
+        batch: &Batch<'_>,
+        successor: &SuccessorCommitment,
+        transcript: &Buffer,
+        control: &Buffer,
+        message_words: usize,
+        scratch: &SumcheckScratch,
+        low: &Buffer,
+        high: Buffer,
+        basis: Buffer,
+        linear: Option<Buffer>,
+    ) -> Result<FoldSumcheck> {
+        let device = &self.source.root.metal.device;
         let low_scratch = [Buffer::new(device, 16 * 8)?, Buffer::new(device, 16 * 4)?];
+        let size = successor.live.next_power_of_two();
+        let n = size.ilog2() as usize;
+        let lanes = size / 16;
         let high_scratch = [
             Buffer::new(device, 16 * lanes / 2)?,
             Buffer::new(device, 16 * lanes / 4)?,
@@ -2371,7 +2605,7 @@ impl OpeningPreparation<'_, '_, '_> {
         } = scratch;
         let rounds = Buffer::new(device, 17 * n)?;
         let value = Buffer::new(device, 4)?;
-        let mut lo = &low;
+        let mut lo = low;
         let mut hi = &high;
         for round in 0..n {
             let count = size >> (round + 1);
@@ -2384,7 +2618,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 low_width as u32,
                 groups as u32,
                 message_words as u32,
-                0,
+                u32::from(linear.is_some()),
                 0,
             ];
             let (current, next) = if round.is_multiple_of(2) {
@@ -2394,7 +2628,14 @@ impl OpeningPreparation<'_, '_, '_> {
             };
             batch.dispatch(
                 32,
-                &[&successor.digits, current, lo, hi, partials],
+                &[
+                    &successor.digits,
+                    current,
+                    lo,
+                    hi,
+                    partials,
+                    linear.as_ref().unwrap_or(&basis),
+                ],
                 knobs,
                 groups,
                 LANES,
@@ -2419,7 +2660,15 @@ impl OpeningPreparation<'_, '_, '_> {
             };
             batch.dispatch(
                 34,
-                &[&successor.digits, current, next, &rounds, source, target],
+                &[
+                    &successor.digits,
+                    current,
+                    next,
+                    &rounds,
+                    source,
+                    target,
+                    linear.as_ref().unwrap_or(&basis),
+                ],
                 knobs,
                 groups,
                 LANES,
@@ -2440,6 +2689,8 @@ impl OpeningPreparation<'_, '_, '_> {
             weight_basis: basis,
             #[cfg(test)]
             weight_lanes: high,
+            #[cfg(test)]
+            reduced_linear: linear,
         })
     }
 
@@ -2743,18 +2994,315 @@ impl OpeningPreparation<'_, '_, '_> {
         Err(error("Akita recursive response search exhausted"))
     }
 
-    /// The supplied descriptor must describe the root that produced this
-    /// preparation. Each GPU submission derives the fold challenges,
-    /// creates the successor commitment, and binds it before the ring switch. Digit overflow advances the
-    /// response nonce within the native 12-bit range.
-    pub fn fold_native(&self, statement: RootStatement<'_>) -> Result<NativeRootFold> {
+    fn second_recursive_fold(
+        &self,
+        incoming: &RecursiveFold,
+        prefix: &mut Vec<u8>,
+    ) -> Result<ReducedFold> {
+        let root = self.source.root;
+        let p = root.profile.reduced();
+        let device = &root.metal.device;
+        let batches = p.blocks.next_power_of_two();
+        let rounds = (65536 * batches).ilog2();
+        let geometry = [
+            64,
+            1024,
+            p.blocks as u32,
+            p.live as u32,
+            p.basis,
+            p.fold_depth,
+            0,
+            0,
+        ];
+        let weight_count = 64 + 1024 + batches + 66;
+        let point = Buffer::new(device, 4 * rounds as usize)?;
+        let eq = Buffer::new(device, 4 * weight_count)?;
+        let partials = Buffer::new(device, 4 * 64 * p.blocks)?;
+        let values = Buffer::new(device, 8)?;
+        let mut digits = Some(Buffer::new(device, 16 * p.depth as usize * p.blocks)?);
+        let message_words = p.blocks * 2;
+        let duplex = Buffer::new(device, 2 * (message_words + 27))?;
+        let control = Buffer::new(device, 6)?;
+        let coins = Buffer::new(device, p.blocks * 41)?;
+        let spectra = Buffer::new(device, p.blocks * 64)?;
+        let response = Buffer::new(device, 16 * 1024 * p.fold_depth as usize)?;
+        let mut bounds = Buffer::new(device, 2)?;
+        bounds.upload(&[0, p.blocks as u32]);
+        let mut overflow = Buffer::new(device, 1)?;
+        let mut products = None;
+        let next_rounds = p.next.live.next_power_of_two().ilog2();
+        let row_bits = (p.rank_a + p.rank_b + 7).next_power_of_two().ilog2();
+        let challenges = Buffer::new(device, 4 * (1 + next_rounds + row_bits) as usize)?;
+        for nonce in 0..4096 {
+            overflow.upload(&[0]);
+            let batch = Batch::new(root.metal)?;
+            if nonce == 0 {
+                batch.dispatch(
+                    36,
+                    &[&incoming.sumcheck.rounds, &point, &eq],
+                    geometry,
+                    weight_count.div_ceil(LANES),
+                    LANES,
+                );
+                batch.dispatch(
+                    37,
+                    &[&incoming.successor.digits, &eq, &partials],
+                    geometry,
+                    (64 * p.blocks).div_ceil(LANES),
+                    LANES,
+                );
+                batch.dispatch(
+                    38,
+                    &[&partials, &eq, &values, &incoming.sumcheck.value],
+                    geometry,
+                    1,
+                    LANES,
+                );
+                let digits = digits
+                    .take()
+                    .ok_or_else(|| error("missing reduced opening digits"))?;
+                batch.dispatch(
+                    10,
+                    &[&partials, &digits],
+                    [64, 64, 1, p.blocks as u32, 1, 1, p.depth, p.basis],
+                    (16 * p.blocks).div_ceil(LANES),
+                    LANES,
+                );
+                let opening = root.record_product(&batch, digits, 12, 1)?;
+                products = Some(root.compress(&batch, opening, 13)?);
+            }
+            let open = products
+                .as_ref()
+                .ok_or_else(|| error("missing reduced opening material"))?;
+            let previous_words = 2 * root.profile.successor().blocks;
+            batch.dispatch(
+                39,
+                &[
+                    &incoming.duplex,
+                    &point,
+                    &values,
+                    &open[2].image,
+                    &duplex,
+                    &control,
+                ],
+                [
+                    previous_words as u32,
+                    message_words as u32,
+                    rounds,
+                    nonce,
+                    batches.ilog2(),
+                    0,
+                    0,
+                    0,
+                ],
+                1,
+                LANES,
+            );
+            let count = [p.blocks as u32, 0, 0, 0, 0, 0, 0, 0];
+            batch.dispatch(
+                40,
+                &[&duplex, &root.recursive_combinations, &coins, &control],
+                count,
+                p.blocks.div_ceil(LANES),
+                LANES,
+            );
+            let tables = &root.keys[10].tables;
+            batch.dispatch(
+                41,
+                &[&coins, tables, &spectra],
+                [64, 0, 0, 0, 0, 0, 0, 0],
+                p.blocks,
+                32,
+            );
+            batch.dispatch(
+                42,
+                &[
+                    &incoming.successor.digits,
+                    &spectra,
+                    tables,
+                    &response,
+                    &bounds,
+                    &overflow,
+                ],
+                geometry,
+                1024,
+                32,
+            );
+            let mut next = root.record_witness_commitment(
+                &batch,
+                WitnessDigits {
+                    z: &response,
+                    packing: &response,
+                    a: &response,
+                    quotients: &[],
+                    commit: &incoming.successor.products,
+                    open,
+                    chunks: std::array::from_fn(|i| if i == 0 { 0 } else { p.blocks as u32 }),
+                    polynomials: 1,
+                    a_rows: p.rank_a,
+                    a_degree: 64,
+                    b_degree: 64,
+                    d_degree: 64,
+                    b_slices: 1,
+                    retained: 64,
+                    depth: p.depth,
+                    basis: p.basis,
+                    alignment: 64,
+                },
+                p.next,
+            )?;
+            // The native ring-switch work price is based on the A ring's degree,
+            // even though this level checks reduced rather than lifted products.
+            batch.dispatch(
+                24,
+                &[&next.products[2].image, &duplex, &challenges, &control],
+                [
+                    message_words as u32,
+                    7,
+                    next_rounds,
+                    next_rounds.ilog2() + 1,
+                    row_bits,
+                    row_bits.ilog2() + 1,
+                    0,
+                    0,
+                ],
+                1,
+                LANES,
+            );
+            let size = next.live.next_power_of_two();
+            let scratch = SumcheckScratch::new(device, size)?;
+            let range = self.record_range(
+                &batch,
+                &next,
+                &duplex,
+                &challenges,
+                &control,
+                message_words,
+                &scratch,
+                6,
+                p.basis,
+            )?;
+            let lanes = size / 16;
+            let mut dims = [0u32; 25];
+            dims[..16].copy_from_slice(&[
+                64,
+                1024,
+                p.rank_a as u32,
+                p.blocks as u32,
+                1,
+                p.rank_b as u32,
+                p.fold_depth,
+                lanes as u32,
+                64,
+                64,
+                1,
+                p.depth,
+                p.basis,
+                41,
+                64,
+                4,
+            ]);
+            let basis = Buffer::new(device, 4 * STAGE2_BASIS_FIELDS)?;
+            batch.dispatch(
+                30,
+                &[&challenges, &point, &range.rounds, &basis],
+                dims,
+                8,
+                LANES,
+            );
+            let high = Buffer::new(device, 16 * lanes)?;
+            let residues = [
+                1024,
+                p.rank_a as u32,
+                p.rank_b as u32,
+                p.blocks as u32,
+                p.depth,
+                p.fold_depth,
+                p.basis,
+                next.live as u32,
+                next_rounds,
+                1,
+                0,
+            ];
+            let linear = Buffer::new(device, 4 * size)?;
+            batch.dispatch(
+                47,
+                &[&root.setup, &point, &challenges, &coins, &linear, &basis],
+                residues,
+                (size / 64).div_ceil(LANES),
+                LANES,
+            );
+            batch.dispatch(
+                48,
+                &[&range.rounds, &range.terminal, &high],
+                residues,
+                lanes.div_ceil(LANES),
+                LANES,
+            );
+            let low = Buffer::new(device, 16 * 16)?;
+            batch.dispatch(
+                21,
+                &[&basis, &low],
+                [4 * STAGE2_BASIS_LOW as u32, 0, 16 * 16, 0, 0, 0, 0, 0],
+                2,
+                LANES,
+            );
+            let sumcheck = self.record_stage2(
+                &batch,
+                &next,
+                &duplex,
+                &control,
+                message_words,
+                &scratch,
+                &low,
+                high,
+                basis,
+                Some(linear),
+            )?;
+            batch.finish()?;
+            let status = control.read();
+            if status[0] == 2 {
+                return Err(error("reduced opening differs from incoming claim"));
+            }
+            if status[0] == 1 || overflow.read()[0] != 0 {
+                continue;
+            }
+            if status[0] != 0 {
+                return Err(error("Akita reduced transcript challenge exhausted"));
+            }
+            let h = payload(&open[2].image);
+            prefix.extend(h);
+            leb128(nonce, prefix);
+            leb128(status[1], prefix);
+            next.payload = payload(&next.products[2].image);
+            prefix.extend(next.payload);
+            for &work in &status[3..6] {
+                leb128(work, prefix);
+            }
+            range.append(prefix);
+            sumcheck.append(prefix);
+            return Ok(ReducedFold {
+                successor: next,
+                duplex,
+                range,
+                sumcheck,
+                h,
+                challenges,
+            });
+        }
+        Err(error("Akita reduced response search exhausted"))
+    }
+
+    /// Fold through the second recursive level with the setup's canonical descriptor.
+    /// Digit overflow advances the response nonce within the native 12-bit range.
+    pub fn fold_native(&self, session: &[u8]) -> Result<NativeRootFold> {
         const SESSION_ID: [u8; 32] = [
             252, 53, 11, 200, 45, 234, 72, 91, 58, 24, 179, 26, 120, 69, 232, 160, 45, 134, 49,
             237, 138, 221, 1, 52, 30, 69, 136, 30, 170, 195, 117, 126,
         ];
         let root = self.source.root;
         let p = &root.profile;
-        if statement.descriptor.len() > 1 << 20 || statement.session.len() > 1 << 20 {
+        if session.len() > 1 << 20 {
             return Err(error("invalid Akita transcript input"));
         }
         let degree = p.inner.degree;
@@ -2767,12 +3315,12 @@ impl OpeningPreparation<'_, '_, '_> {
         let message_words = (count * bits).div_ceil(64);
         let device = &root.metal.device;
         let mut public = SESSION_ID.to_vec();
-        framed(statement.session, &mut public);
+        framed(session, &mut public);
         let mut version = [0u8; 32];
         let tag = b"akita-pcs/transcript/v8/sha3";
         version[..tag.len()].copy_from_slice(tag);
         public.extend(version);
-        framed(statement.descriptor, &mut public);
+        framed(&root.descriptor, &mut public);
         public.extend(self.source.digest());
         for &v in self.point.iter().chain(&self.values) {
             public.extend(v.to_le_bytes());
@@ -2961,10 +3509,12 @@ impl OpeningPreparation<'_, '_, '_> {
                 message_words,
                 &mut prefix,
             )?;
+            let reduced = self.second_recursive_fold(&recursive, &mut prefix)?;
             return Ok(NativeRootFold {
                 witness,
                 successor,
                 recursive,
+                reduced,
                 prefix,
                 weights,
                 duplex: message,

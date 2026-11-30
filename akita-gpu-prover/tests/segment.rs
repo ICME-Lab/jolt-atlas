@@ -533,11 +533,6 @@ fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
     let mut prepare = Vec::new();
     let mut fold = Vec::new();
     let mut totals = Vec::new();
-    let descriptor: &[u8] = if columns == 47 {
-        b"47 column timing fixture"
-    } else {
-        b"2 column timing fixture"
-    };
     let point = vec![37; variables];
     for trial in 0..6 {
         let total = std::time::Instant::now();
@@ -549,12 +544,7 @@ fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
         let prepare_time = start.elapsed();
         assert_ne!(opening.payload, [0; 256]);
         let start = std::time::Instant::now();
-        let proof = opening
-            .fold_native(akita_gpu_prover::RootStatement {
-                session: b"root-fold-timing",
-                descriptor,
-            })
-            .unwrap();
+        let proof = opening.fold_native(b"root-fold-timing").unwrap();
         let fold_time = start.elapsed();
         let total_time = total.elapsed();
         assert!(proof.resident_bytes() > 0);
@@ -574,7 +564,7 @@ fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
     for (name, mut series) in [
         ("commit", samples),
         ("H", prepare),
-        ("fold through first recursive Stage 2", fold),
+        ("fold through second recursive Stage 2", fold),
         ("total", totals),
     ] {
         series.sort_unstable();

@@ -1384,3 +1384,16 @@ outputs share them. The last two measurements used 13 head PCS groups and one ru
 The four SiLU address evaluations in each inner block are outstanding claims.
 The timings exclude authentication of the remaining block lookup, rounding
 and range witnesses.
+
+## Serialized Qwen reduction and greedy Akita openings
+
+Qwen3-0.6B, 1,024 input tokens, greedy output at position 1,023, one sample.
+Trace and model reduction took 10.152 s. Producing the 13 complete output-head
+openings took 4.219 s, for 14.371 s combined before serialization. Reading
+the bytes, reducing the model to the embedding and checking all 13 openings
+took 8.278 s with the public verifier key already prepared.
+
+The file occupied 14,429,914 bytes. Of these, 953,206 bytes held Akita
+openings and 12,894,208 bytes held disclosed RMSNorm and attention row
+statistics. The test also rejected a missing byte and an appended byte.
+These numbers exclude the outstanding inner-layer lookup and rounding proofs.

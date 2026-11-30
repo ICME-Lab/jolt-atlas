@@ -3250,11 +3250,11 @@ mod metal {
             const GROUP: usize = 47 * 4096;
             let mut roots = Vec::new();
             if let Some((key, _)) = commit {
-                let digits = k * (151937 * 11 + 486400 + 320 * time_bound);
-                if digits.div_ceil(GROUP) * GROUP > u32::MAX as usize {
+                let (_, groups) = super::model_shape(positions).map_err(|e| e.to_string())?;
+                if groups * GROUP > u32::MAX as usize {
                     return Err("greedy address count exceeds Metal index range".into());
                 }
-                for _ in 0..digits.div_ceil(GROUP) {
+                for _ in 0..groups {
                     let mut root = key.committed(m.buffer(GROUP, true)?)?;
                     root.margin_point = Some(m.buffer(16 * 16, true)?);
                     roots.push(root);
@@ -6276,17 +6276,39 @@ pub struct HeadClaims {
     pub margin_points: Vec<[u128; 16]>,
     pub norm: Vec<RmsClaim>,
 }
+macro_rules! fields {
+    ($($f:ident),+) => {
+        fn put(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+            $(self.$f.put(out)?;)+ Ok(())
+        }
+        fn get(input: &mut impl std::io::Read) -> std::io::Result<Self> {
+            Ok(Self { $($f: Wire::get(input)?),+ })
+        }
+    };
+}
+macro_rules! wire_record {
+    ($(#[$attr:meta])* pub struct $name:ident {
+        $($(#[$doc:meta])* pub $field:ident: $ty:ty,)+
+    }) => {
+        $(#[$attr])* pub struct $name { $($(#[$doc])* pub $field: $ty,)+ }
+        impl Wire for $name { fields!($($field),+); }
+    };
+}
+wire_record! {
 pub struct MarginProof {
     pub claim: u128,
     pub rounds: [[u128; 3]; 16],
     pub values: [u128; 47],
 }
+}
+wire_record! {
 pub struct RmsSquare {
     pub normalized: u128,
     pub remainder: u128,
     pub sum: u64,
     pub rounds: [[u128; 2]; 10],
     pub residual: u128,
+}
 }
 pub struct RmsClaim {
     /// At the last ten coordinates of hidden_point: MLE of residual * norm_weight.
@@ -6298,6 +6320,7 @@ pub struct RmsClaim {
     pub point: Vec<u128>,
     pub residual: u128,
 }
+wire_record! {
 #[repr(C)]
 pub struct ScoreProduct {
     /// First and second rounding remainders at the time challenge, then at the maximum.
@@ -6306,6 +6329,8 @@ pub struct ScoreProduct {
     pub query: u128,
     pub key: u128,
 }
+}
+wire_record! {
 #[repr(C)]
 pub struct QueryProjection {
     pub square: u128,
@@ -6316,11 +6341,15 @@ pub struct QueryProjection {
     pub projection_rounds: [[u128; 2]; 10],
     pub block_normalized: u128,
 }
+}
+wire_record! {
 pub struct RotationProduct {
     pub remainder: u128,
     pub rounds: Vec<[u128; 2]>,
     pub normalized: u128,
 }
+}
+wire_record! {
 pub struct KeyProjection {
     pub time: Vec<[u128; 3]>,
     pub evaluations: [u128; 7],
@@ -6330,6 +6359,8 @@ pub struct KeyProjection {
     pub projection: [[u128; 2]; 10],
     pub normalized: u128,
 }
+}
+wire_record! {
 pub struct AttentionProduct {
     pub key: KeyProjection,
     pub rotation: [RotationProduct; 2],
@@ -6350,6 +6381,7 @@ pub struct AttentionProduct {
     pub weight: u128,
     pub value: u128,
     pub rounds: Vec<[u128; 2]>,
+}
 }
 /// The value projection leaves a claim on the normalized input and its Q14 remainder.
 /// The row mass and weighted sum use the exponential weight at the returned time point.
@@ -6391,12 +6423,14 @@ pub struct AttentionClaim {
     pub quotient: u128,
     pub mass: u128,
 }
+wire_record! {
 #[repr(C)]
 pub struct MiddleNorm {
     pub square: u128,
     pub remainder: u128,
     pub rounds: [[u128; 2]; 10],
     pub residual: u128,
+}
 }
 #[repr(C)]
 pub struct ResidualProjection<const N: usize> {
@@ -6405,12 +6439,15 @@ pub struct ResidualProjection<const N: usize> {
     pub rounds: [[u128; 2]; N],
     pub activated: u128,
 }
+wire_record! {
 pub struct ResidualNorm {
     pub time: Vec<[u128; 3]>,
     pub evaluations: [u128; 7],
     pub squares: Vec<[u128; 3]>,
     pub residual: u128,
 }
+}
+wire_record! {
 pub struct CausalProduct {
     pub qkv_remainders: [u128; 2],
     pub qkv: Vec<[u128; 2]>,
@@ -6434,12 +6471,16 @@ pub struct CausalProduct {
     pub product: Vec<[u128; 3]>,
     pub factors: [u128; 2],
 }
+}
+wire_record! {
 pub struct InputProduct {
     pub blocks: Vec<BlockProduct>,
     pub norm: ResidualNorm,
     pub rounds: Vec<[u128; 2]>,
     pub value: u128,
 }
+}
+wire_record! {
 pub struct BlockProduct {
     pub address_rounds: Vec<[u128; 5]>,
     pub addresses: [u128; 4],
@@ -6458,6 +6499,8 @@ pub struct BlockProduct {
     pub projection: ResidualProjection<12>,
     pub attention_projection: ResidualProjection<11>,
 }
+}
+wire_record! {
 pub struct DownProof {
     pub input: InputProduct,
     pub middle: MiddleNorm,
@@ -6483,6 +6526,7 @@ pub struct DownProof {
     pub remainder: u128,
     pub rounds: [[u128; 2]; 12],
     pub gate: u128,
+}
 }
 pub struct BlockClaim {
     pub address_point: Vec<u128>,
@@ -6571,6 +6615,158 @@ pub struct HeadProof {
     pub product: ProductProof,
 }
 
+// The model reduction uses fixed-width little-endian words. Only round lists
+// and the 27 inner blocks have an encoded length; both fit in one byte.
+trait Wire: Sized {
+    fn put(&self, out: &mut impl std::io::Write) -> std::io::Result<()>;
+    fn get(input: &mut impl std::io::Read) -> std::io::Result<Self>;
+}
+fn wire_error() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "invalid Qwen proof encoding",
+    )
+}
+macro_rules! wire_word {
+    ($t:ty) => {
+        impl Wire for $t {
+            fn put(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+                out.write_all(&self.to_le_bytes())
+            }
+            fn get(input: &mut impl std::io::Read) -> std::io::Result<Self> {
+                let mut bytes = [0; std::mem::size_of::<Self>()];
+                input.read_exact(&mut bytes)?;
+                Ok(Self::from_le_bytes(bytes))
+            }
+        }
+    };
+}
+wire_word!(u128);
+wire_word!(u64);
+wire_word!(u8);
+impl<T: Wire, const N: usize> Wire for [T; N] {
+    fn put(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        for x in self {
+            x.put(out)?;
+        }
+        Ok(())
+    }
+    fn get(input: &mut impl std::io::Read) -> std::io::Result<Self> {
+        // Use a fallible iterator to avoid unsafe partial array initialization.
+        read_items(N, input)?
+            .try_into()
+            .map_err(|_: Vec<T>| wire_error())
+    }
+}
+fn read_items<T: Wire>(count: usize, input: &mut impl std::io::Read) -> std::io::Result<Vec<T>> {
+    // Allocate as bytes arrive, including when the supplied file is truncated.
+    let mut v = Vec::new();
+    for _ in 0..count {
+        v.push(T::get(input)?);
+    }
+    Ok(v)
+}
+impl<T: Wire> Wire for Vec<T> {
+    fn put(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        if self.len() > 32 {
+            return Err(wire_error());
+        }
+        (self.len() as u8).put(out)?;
+        for x in self {
+            x.put(out)?;
+        }
+        Ok(())
+    }
+    fn get(input: &mut impl std::io::Read) -> std::io::Result<Self> {
+        let n = u8::get(input)?;
+        if n > 32 {
+            return Err(wire_error());
+        }
+        read_items(n.into(), input)
+    }
+}
+impl<const N: usize> Wire for ResidualProjection<N> {
+    fields!(skip, remainder, rounds, activated);
+}
+fn model_shape(positions: &[u32]) -> std::io::Result<(usize, usize)> {
+    let max = *positions.iter().max().ok_or_else(wire_error)?;
+    if max >= 40960 {
+        return Err(wire_error());
+    }
+    let live = max as usize + 1;
+    let groups = positions
+        .len()
+        .checked_mul(151937 * 11 + 486400 + 320 * live.next_power_of_two())
+        .ok_or_else(wire_error)?
+        .div_ceil(47 * 4096);
+    Ok((live, groups))
+}
+impl HeadProof {
+    /// Write the Qwen reduction with its greedy Akita commitments and openings.
+    pub fn write_to(
+        &self,
+        mut out: impl std::io::Write,
+        positions: &[u32],
+        roots: &[[u8; 256]],
+        openings: &[Vec<u8>],
+    ) -> std::io::Result<()> {
+        let (live, groups) = model_shape(positions)?;
+        if roots.len() != groups
+            || openings.len() != groups
+            || self.margins.len() != groups
+            || self.norm.len() != positions.len()
+            || self.down.len() != positions.len()
+            || self.row_statistics.len() != ROW_WORDS * live
+        {
+            return Err(wire_error());
+        }
+        out.write_all(b"AKQRED03")?;
+        for (root, proof) in roots.iter().zip(openings) {
+            out.write_all(root)?;
+            out.write_all(
+                &u32::try_from(proof.len())
+                    .map_err(|_| wire_error())?
+                    .to_le_bytes(),
+            )?;
+            out.write_all(proof)?;
+        }
+        for x in &self.row_statistics {
+            x.put(&mut out)?;
+        }
+        for x in &self.down {
+            x.put(&mut out)?;
+        }
+        for x in &self.norm {
+            x.put(&mut out)?;
+        }
+        for x in &self.margins {
+            x.put(&mut out)?;
+        }
+        self.raw_claim.put(&mut out)?;
+        self.product.rounds.put(&mut out)?;
+        self.product.evaluations.put(&mut out)?;
+        self.product.digest.put(&mut out)
+    }
+    fn read_body(mut input: &[u8], k: usize, live: usize, groups: usize) -> std::io::Result<Self> {
+        let head = Self {
+            row_statistics: read_items(ROW_WORDS * live, &mut input)?,
+            down: read_items(k, &mut input)?,
+            norm: read_items(k, &mut input)?,
+            margins: read_items(groups, &mut input)?,
+            raw_claim: Wire::get(&mut input)?,
+            product: ProductProof {
+                rounds: Wire::get(&mut input)?,
+                evaluations: Wire::get(&mut input)?,
+                digest: Wire::get(&mut input)?,
+                gpu_seconds: 0.0,
+            },
+        };
+        if !input.is_empty() {
+            return Err(wire_error());
+        }
+        Ok(head)
+    }
+}
 pub struct LayerWeights<'a> {
     pub qkv: [&'a [i16]; 3],
     pub head_norm: [&'a [i32; 128]; 2],
@@ -6651,6 +6847,55 @@ fn verify_silu(
 }
 
 impl VerifierKey {
+    /// Reduce the serialized proof against the caller's public statement.
+    /// Outstanding inner-layer witnesses are returned exactly as in reduce_model.
+    pub fn reduce_model_bytes(
+        &self,
+        table: &[i16],
+        norm_weights: &[i32; 1024],
+        layers: &[LayerWeights<'_>; 28],
+        embeddings: &[i16],
+        context: [u8; 32],
+        tokens: &[u32],
+        positions: &[u32],
+        ids: &[u32],
+        scores: &[i32],
+        file: &[u8],
+    ) -> Result<HeadClaims, String> {
+        let mut input = file
+            .strip_prefix(b"AKQRED03")
+            .ok_or("wrong Qwen proof format")?;
+        if positions.iter().any(|&p| p as usize >= tokens.len()) {
+            return Err("invalid output position".into());
+        }
+        let (live, groups) = model_shape(positions).map_err(|e| e.to_string())?;
+        let mut roots = Vec::new();
+        let mut openings = Vec::new();
+        for _ in 0..groups {
+            let header = input
+                .split_off(..260)
+                .ok_or("truncated Akita group header")?;
+            roots.push(header[..256].try_into().unwrap());
+            let len = u32::from_le_bytes(header[256..].try_into().unwrap()) as usize;
+            openings.push(input.split_off(..len).ok_or("truncated Akita opening")?);
+        }
+        let head = HeadProof::read_body(input, positions.len(), live, groups)
+            .map_err(|e| e.to_string())?;
+        self.reduce_model(
+            table,
+            norm_weights,
+            layers,
+            embeddings,
+            context,
+            tokens,
+            positions,
+            ids,
+            scores,
+            &roots,
+            &head,
+            &openings,
+        )
+    }
     /// Check every greedy PCS opening and return the outstanding model claims.
     pub fn reduce_model(
         &self,
@@ -6665,7 +6910,7 @@ impl VerifierKey {
         scores: &[i32],
         roots: &[[u8; 256]],
         head: &HeadProof,
-        openings: &[Vec<u8>],
+        openings: &[impl AsRef<[u8]>],
     ) -> Result<HeadClaims, String> {
         if openings.len() != roots.len() {
             return Err("wrong number of greedy openings".into());
@@ -6691,7 +6936,7 @@ impl VerifierKey {
                 &roots[i],
                 &claims.margin_points[i],
                 &head.margins[i].values,
-                proof,
+                proof.as_ref(),
             )?;
         }
         Ok(claims)
@@ -6716,6 +6961,7 @@ pub fn reduce_greedy_head(
     proof: &HeadProof,
 ) -> Result<HeadClaims, String> {
     let k = positions.len();
+    let (live, groups) = model_shape(positions).map_err(|e| e.to_string())?;
     let final_layer = &layers[27];
     let [query_projection, key_projection, value_projection] = final_layer.qkv;
     let [query_norm, key_norm] = final_layer.head_norm;
@@ -6738,18 +6984,10 @@ pub fn reduce_greedy_head(
         || tokens.len() > 40960
         || tokens.iter().chain(ids).any(|&v| v >= 151936)
         || positions.iter().any(|&i| i as usize >= tokens.len())
-        || k.checked_mul(
-            151937 * 11
-                + 486400
-                + 320 * (1 + *positions.iter().max().unwrap() as usize).next_power_of_two(),
-        )
-        .ok_or("head shape overflow")?
-        .div_ceil(47 * 4096)
-            != roots.len()
+        || groups != roots.len()
     {
         return Err("invalid greedy head statement".into());
     }
-    let live = 1 + *positions.iter().max().unwrap() as usize;
     if proof.row_statistics.len() != ROW_WORDS * live {
         return Err("wrong model row table length".into());
     }

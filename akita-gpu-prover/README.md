@@ -56,6 +56,13 @@ The post-attention RMSNorm combines it with the weighted input and squared
 norm in one Sumcheck. Its single evaluation of the post-attention residual
 feeds the attention output projection. This fork adds no PCS commitment.
 
+Use `HeadProof::write_to` to serialize the model reduction, the greedy head's
+commitments and their Akita opening proofs. A verifier with the public weights,
+tokens, requested positions, output IDs and scores calls
+`VerifierKey::reduce_model_bytes` on that file. It returns the outstanding
+model claims. The file contains no GPU timing or setup matrix. Its shape
+comes from the public output positions.
+
 At the embedding boundary, the verifier uses public input rows and the first
 layer’s public RMSNorm weights to check the divisor, inverse, signed rounding
 remainder and both square-root bounds. No witness commitment is needed there.

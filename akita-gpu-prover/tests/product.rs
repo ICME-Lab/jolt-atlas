@@ -812,10 +812,20 @@ with open(sys.argv[1],'rb') as f:
         );
         let verifier_key = akita_gpu_prover::VerifierKey::new([19; 32]);
         let roots: Vec<_> = groups.iter().map(|g| g.payload()).collect();
+        let mut encoded = Vec::new();
         let head = trace.head_proof.as_ref().unwrap();
-        let verification = std::time::Instant::now();
-        let reduce = |openings: &[Vec<u8>]| {
-            verifier_key.reduce_model(
+        assert!(head
+            .write_to(&mut encoded, &[1023], &roots, &proofs[1..])
+            .is_err());
+        head.write_to(&mut encoded, &[1023], &roots, &proofs)
+            .unwrap();
+        eprintln!(
+            "Qwen reduction with 13 Akita proofs: {} bytes ({} opening bytes)",
+            encoded.len(),
+            proofs.iter().map(Vec::len).sum::<usize>()
+        );
+        let reduce = |file: &[u8]| {
+            verifier_key.reduce_model_bytes(
                 &table,
                 norm,
                 &layers,
@@ -825,13 +835,15 @@ with open(sys.argv[1],'rb') as f:
                 &[1023],
                 &trace.selected,
                 &trace.scores,
-                &roots,
-                head,
-                openings,
+                file,
             )
         };
-        assert!(reduce(&proofs[1..]).is_err());
-        reduce(&proofs).unwrap();
+        assert!(reduce(&encoded[..encoded.len() - 1]).is_err());
+        encoded.push(0);
+        assert!(reduce(&encoded).is_err());
+        encoded.pop();
+        let verification = std::time::Instant::now();
+        reduce(&encoded).unwrap();
         eprintln!(
             "1024-token CPU model reduction to embeddings and {} complete openings {:?}",
             roots.len(),

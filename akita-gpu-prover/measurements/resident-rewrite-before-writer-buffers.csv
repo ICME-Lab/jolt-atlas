@@ -1,0 +1,11 @@
+case,elements,trial,record_ms,execute_ms,gpu_ms,dispatches,submissions
+native_quadratic,1048576,1,4.226458,7.122375,6.055208,83,1
+native_quadratic,1048576,2,3.981292,4.479416,3.792333,83,1
+native_quadratic,1048576,3,4.115708,4.208208,3.552125,83,1
+native_quadratic,1048576,4,3.894917,4.399125,3.738583,83,1
+native_quadratic,1048576,5,4.048125,4.310667,3.578083,83,1
+setup_inner_commit_digits,1048576,1,1.130542,46.138250,45.504833,5,1
+setup_inner_commit_digits,1048576,2,1.317084,46.969292,46.411833,5,1
+setup_inner_commit_digits,1048576,3,1.192709,47.169375,46.500500,5,1
+setup_inner_commit_digits,1048576,4,1.206500,46.489875,45.809750,5,1
+setup_inner_commit_digits,1048576,5,1.146958,46.162875,45.476042,5,1

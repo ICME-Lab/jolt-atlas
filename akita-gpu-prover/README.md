@@ -1,30 +1,45 @@
 # Akita GPU prover
 
-The previous implementation was removed for a complete rewrite. Its source is
-preserved on `codex/akita-before-resident-rewrite-20261130` at `213e85363`.
-Historical component measurements remain in BENCHMARKS.md and measurements/.
-They are not measurements of the replacement implementation.
+Independent, GPU-resident rewrite of model execution, reverse proof reductions
+and Akita PCS. Production has **no external Rust crate dependencies**. Metal is
+accessed through macOS system frameworks. The seven approved Akita crates are
+used only as test references.
 
-The replacement must record model execution, reverse Sumcheck and Akita PCS
-work into a GPU-resident sequence. Only an explicit streaming boundary or the
-final proof may wait for GPU completion. No arithmetic or PCS helper may submit
-and wait independently. Akita equations and native transcript semantics remain
-requirements; FlashProve supplies the execution reference, not a replacement PCS.
+The previous implementation was deleted in `9ba89bca7`. Its source is preserved
+on `codex/akita-before-resident-rewrite-20261130` at `213e85363`. No source from
+that implementation, Jolt, Akita or FlashProve is copied into this replacement.
+FlashProve is the execution reference; Akita's protocol equations and transcript
+specification remain the PCS requirements.
 
-Rust implementation belongs in src/lib.rs, Metal in src/prover.metal, and tests
-in tests/. No old implementation source is copied into the replacement.
-Additional direct dependencies require the user's approval.
+## Implemented
 
-## Replacement status
+- Exact field arithmetic over Akita's original 128-bit prime, integer projections,
+  RMSNorm/LayerNorm, plain/gated MLP, GQA, fixed-table RoPE and tiled Softmax/PV.
+- A literal Qwen3 decoder-body composition, including embeddings, per-head Q/K
+  normalization, residuals and final normalization. This is execution only;
+  it does not yet prove the model or perform output-head selection.
+- GPU-resident transcript absorption, native bounded PoW and field challenge
+  sampling. Quadratic Sumcheck messages, challenges and claims stay on device.
+  The final eight rounds share one threadgroup dispatch.
+- SHAKE256PagedV1 public setup, NTT/CRT ring images and balanced digit
+  decomposition. These are arithmetic primitives, not complete Akita PCS.
+- Explicit streaming windows with deferred allocation retirement. Only
+  `Program::flush` submits and waits; private values are not read unless the
+  caller explicitly requests them. Transcript state survives a window.
 
-Production has no external Rust crate dependencies, direct or transitive.
-Metal is called through the macOS system frameworks. CPU and Metal field
-arithmetic are independently written over Akita's original prime.
-Akita crates are restricted to dev-dependencies for independent test references.
+All Rust belongs in `src/lib.rs`, Metal in `src/prover.metal`, tests in `tests/`.
+Tests compare integer execution to independent reference calculations and
+transcript/setup bytes to the approved Akita test interfaces.
 
-The new src/lib.rs records arithmetic and ring commitments in one command
-sequence, with one submission/completion wait in Program::execute. No source
-from the deleted implementation or FlashProve is copied. The replacement is
-still incomplete: the native transcript, recursive PCS opening and full model
-proof/verification are not implemented. Component correctness tests are not
-whole-model performance or soundness claims.
+## Still required
+
+Native schedule decoding/admission, complete root and recursive commitment
+payloads, fold responses and quotient relations, Stage 1/2/3 Sumchecks and
+terminal checks; model reverse relations, authenticated lookup/range claims,
+output selection, checkpoint loading, proof serialization and an independent
+full verifier. There is no complete model prover or complete PCS yet.
+
+[BENCHMARKS.md](BENCHMARKS.md) distinguishes replacement component timings from
+historical measurements. They do not establish whole-model proof performance.
+The prior 1–3 hour estimate for 1,024 tokens was withdrawn because it repeatedly
+charged singleton recursive overhead instead of using actual grouped schedules.

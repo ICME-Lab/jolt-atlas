@@ -96,6 +96,10 @@ inline Scalar value(device const uint *p, uint offset, uint i, uint kind) {
     return Scalar::from_i64(int(p[offset + i]));
   if (kind == 3)
     return Scalar::from_i64(byte_signed(p + offset, i));
+  if (kind == 5)
+    return Scalar::from_i64(long(ulong(p[offset + 2 * i]) | (ulong(p[offset + 2 * i + 1]) << 32)));
+  if (kind == 6)
+    return Scalar::from_u64(ulong(p[offset + 2 * i]) | (ulong(p[offset + 2 * i + 1]) << 32));
   return Scalar::from_u64(byte_value(p + offset, i / 16) == i % 16);
 }
 inline void flag(device atomic_uint *p, uint v) {
@@ -103,6 +107,8 @@ inline void flag(device atomic_uint *p, uint v) {
 }
 // All callers use fresh output allocations. No shader launches host work.
 kernel void projection(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
   if (i >= cfg.v[7])
     return;
   uint width = cfg.v[12], columns = cfg.v[13], shift = cfg.v[14];
@@ -127,9 +133,11 @@ kernel void projection(ARGS, uint i [[thread_position_in_grid]]) {
     out[cfg.v[3] + i] = 0;
   } else
     out[cfg.v[3] + i] = uint(int(q + bias));
-  store(out + cfg.v[3] + cfg.v[7], i, Scalar::from_u64(rem));
+  out[cfg.v[3] + cfg.v[7] + i] = uint(rem);
 }
 kernel void lookup(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
   if (i >= cfg.v[7])
     return;
   long at = long(int(a[cfg.v[0] + i])) - long(int(cfg.v[12]));
@@ -137,6 +145,8 @@ kernel void lookup(ARGS, uint i [[thread_position_in_grid]]) {
   out[cfg.v[3] + i] = b[cfg.v[1] + uint(at)];
 }
 kernel void combine(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
   if (i >= cfg.v[7])
     return;
   long v = long(int(a[cfg.v[0] + i])) + long(int(b[cfg.v[1] + i]));
@@ -145,6 +155,8 @@ kernel void combine(ARGS, uint i [[thread_position_in_grid]]) {
   out[cfg.v[3] + i] = uint(v);
 }
 kernel void onehot(ARGS, uint word [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
   uint chunks = (cfg.v[12] + 3) / 4, n = cfg.v[13];
   if (word >= (n + 3) / 4)
     return;
@@ -153,20 +165,40 @@ kernel void onehot(ARGS, uint word [[thread_position_in_grid]]) {
     uint at = 4 * word + k;
     if (at >= n)
       break;
-    uint x = a[cfg.v[0] + at / chunks];
-    if (x >= (1u << cfg.v[12]))
+    uint index = at / chunks, bits = cfg.v[12];
+    ulong raw;
+    bool negative = false;
+    if (cfg.v[8] == 1) {
+      long x = int(a[cfg.v[0] + index]);
+      raw = ulong(x);
+      negative = x < 0;
+    } else {
+      raw = ulong(a[cfg.v[0] + 2 * index]) | (ulong(a[cfg.v[0] + 2 * index + 1]) << 32);
+      negative = cfg.v[8] == 5 && long(raw) < 0;
+    }
+    bool valid;
+    if (cfg.v[14]) {
+      valid = bits == 64 || (long(raw) >= -(1l << (bits - 1)) && long(raw) < (1l << (bits - 1)));
+      raw += 1ul << (bits - 1);
+    } else
+      valid = !negative && (bits == 64 || (raw >> bits) == 0);
+    if (!valid)
       flag(error, 4);
-    packed |= ((x >> (4 * (at % chunks))) & 15) << (8 * k);
+    packed |= uint((raw >> (4 * (at % chunks))) & 15) << (8 * k);
   }
   out[cfg.v[3] + word] = packed;
 }
 kernel void linear(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
   if (i < cfg.v[7])
     store(out + cfg.v[3], i,
           value(a, cfg.v[0], i, cfg.v[8]) * scalar(c + cfg.v[2], 0) +
               value(b, cfg.v[1], i, cfg.v[9]) * scalar(c + cfg.v[2], 1));
 }
 kernel void fold(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
   if (i >= cfg.v[7])
     return;
   Scalar l = value(a, cfg.v[0], 2 * i, cfg.v[8]), h = value(a, cfg.v[0], 2 * i + 1, cfg.v[8]);
@@ -175,6 +207,8 @@ kernel void fold(ARGS, uint i [[thread_position_in_grid]]) {
 kernel void round_coefficients(ARGS, uint i [[thread_position_in_grid]],
                                uint lane [[thread_index_in_threadgroup]],
                                uint group [[threadgroup_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
   Scalar q[3] = {Scalar::zero(), Scalar::zero(), Scalar::zero()};
   if (2 * i < cfg.v[4]) {
     Scalar x = value(a, cfg.v[0], 2 * i, cfg.v[8]),
@@ -218,6 +252,8 @@ inline void transform(threadgroup uint *shared, device const uint *roots, uint n
 }
 kernel void key_transform(ARGS, uint t [[thread_index_in_threadgroup]],
                           uint g [[threadgroup_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
   uint n = cfg.v[12], rings = cfg.v[13] / n, prime = g / rings, ring = g % rings,
        stride = 8 + 4 * n;
   device const uint *roots = c + cfg.v[2] + prime * stride;
@@ -236,6 +272,8 @@ kernel void key_transform(ARGS, uint t [[thread_index_in_threadgroup]],
 }
 kernel void ring_product(ARGS, uint t [[thread_index_in_threadgroup]],
                          uint g [[threadgroup_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
   uint n = cfg.v[12], rows = cfg.v[13], columns = cfg.v[14], batches = cfg.v[15], tile = cfg.v[16],
        tiles = cfg.v[17], rowtiles = (rows + 3) / 4;
   uint rt = g % rowtiles;
@@ -320,6 +358,8 @@ inline Scalar reconstruct(thread const uint *residues, device const uint *params
 }
 kernel void ring_finish(ARGS, uint t [[thread_index_in_threadgroup]],
                         uint ring [[threadgroup_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
   uint n = cfg.v[12], rows = cfg.v[13], batches = cfg.v[15], tiles = cfg.v[17], stride = 8 + 4 * n;
   threadgroup uint v[1024];
   uint remainders[12];
@@ -346,5 +386,755 @@ kernel void ring_finish(ARGS, uint t [[thread_index_in_threadgroup]],
     for (uint j = 0; j < 6; ++j)
       r[j] = remainders[2 * j + k];
     store(out + cfg.v[3], ring * n + 2 * t + k, reconstruct(r, c + cfg.v[2], stride));
+  }
+}
+
+// Native Keccak-f[1600], derived from its theta/rho/pi/chi/iota definition.
+// Transcript absorbs overwrite rate words. This is not the SHA3 XOR absorb.
+inline ulong rol(ulong x, uint r) { return r ? (x << r) | (x >> (64 - r)) : x; }
+struct Sponge {
+  ulong x[25];
+  uint absorb, squeeze;
+};
+inline void permute(thread Sponge &s) {
+  uchar lfsr = 1;
+  for (uint round = 0; round < 24; ++round) {
+    ulong parity[5], mixed[25];
+    for (uint x = 0; x < 5; ++x) {
+      parity[x] = 0;
+      for (uint y = 0; y < 5; ++y)
+        parity[x] ^= s.x[x + 5 * y];
+    }
+    for (uint x = 0; x < 5; ++x) {
+      ulong d = parity[(x + 4) % 5] ^ rol(parity[(x + 1) % 5], 1);
+      for (uint y = 0; y < 5; ++y)
+        s.x[x + 5 * y] ^= d;
+    }
+    mixed[0] = s.x[0];
+    uint x = 1, y = 0;
+    for (uint k = 0; k < 24; ++k) {
+      uint next = (2 * x + 3 * y) % 5;
+      mixed[y + 5 * next] = rol(s.x[x + 5 * y], ((k + 1) * (k + 2) / 2) % 64);
+      x = y;
+      y = next;
+    }
+    for (uint row = 0; row < 5; ++row)
+      for (uint col = 0; col < 5; ++col)
+        s.x[col + 5 * row] = mixed[col + 5 * row] ^
+                             ((~mixed[(col + 1) % 5 + 5 * row]) & mixed[(col + 2) % 5 + 5 * row]);
+    ulong constant_value = 0;
+    for (uint k = 0; k < 7; ++k) {
+      if (lfsr & 1)
+        constant_value ^= 1ul << ((1u << k) - 1);
+      lfsr = uchar((uint(lfsr) << 1) ^ ((lfsr & 128) ? 0x71u : 0u));
+    }
+    s.x[0] ^= constant_value;
+  }
+}
+inline void absorb_word(thread Sponge &s, ulong word) {
+  if (s.absorb == 136) {
+    permute(s);
+    s.absorb = 0;
+  }
+  s.x[s.absorb / 8] = word;
+  s.absorb += 8;
+  s.squeeze = 136;
+}
+inline ulong squeeze_word(thread Sponge &s) {
+  s.absorb = 0;
+  if (s.squeeze == 136) {
+    permute(s);
+    s.squeeze = 0;
+  }
+  ulong word = s.x[s.squeeze / 8];
+  s.squeeze += 8;
+  return word;
+}
+inline Sponge load_sponge(device const uint *p) {
+  Sponge s;
+  for (uint i = 0; i < 25; ++i)
+    s.x[i] = ulong(p[2 * i]) | (ulong(p[2 * i + 1]) << 32);
+  s.absorb = p[50];
+  s.squeeze = p[51];
+  return s;
+}
+inline void save_sponge(device uint *p, thread const Sponge &s) {
+  for (uint i = 0; i < 25; ++i) {
+    p[2 * i] = uint(s.x[i]);
+    p[2 * i + 1] = uint(s.x[i] >> 32);
+  }
+  p[50] = s.absorb;
+  p[51] = s.squeeze;
+}
+inline void absorb_scalar(thread Sponge &s, Scalar x) {
+  absorb_word(s, ulong(x.limb.x) | (ulong(x.limb.y) << 32));
+  absorb_word(s, ulong(x.limb.z) | (ulong(x.limb.w) << 32));
+}
+inline void put_byte(device uint *words, uint at, uint x) {
+  uint shift = 8 * (at % 4);
+  words[at / 4] = (words[at / 4] & ~(255u << shift)) | ((x & 255) << shift);
+}
+// Ballots select a valid candidate. The winning post-check state is retained.
+inline bool pow_draw(device uint *state, device uint *wire, uint at, uint bits, uint t,
+                     threadgroup uint *votes, device atomic_uint *error) {
+  if (!bits) {
+    if (t == 0)
+      wire[11] = 0;
+    return true;
+  }
+  uint width = bits <= 5 ? 32 : 128;
+  ulong base = 0, limit = bits == 57 ? ~0ul : (1ul << (bits + 7)) - 1;
+  for (;;) {
+    ulong nonce = base + t;
+    bool active = t < width && nonce >= base && nonce <= limit, valid = false;
+    uint vote = 0;
+    Sponge local;
+    if (t < width) {
+      local = load_sponge(state);
+      if (active) {
+        absorb_word(local, nonce);
+        valid = (squeeze_word(local) & ((1ul << bits) - 1)) == 0;
+      }
+      vote = uint(simd_vote::vote_t(simd_ballot(valid)));
+    }
+    if ((t & 31) == 0)
+      votes[t / 32] = vote;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint selected = 128;
+    for (uint group = 0; group < 4; ++group)
+      if (votes[group]) {
+        selected = 32 * group + ctz(votes[group]);
+        break;
+      }
+    if (selected < 128) {
+      if (t == selected) {
+        save_sponge(state, local);
+        uint len = 0;
+        do {
+          uint part = uint(nonce & 127);
+          nonce >>= 7;
+          put_byte(wire, at + len++, part | (nonce ? 128u : 0u));
+        } while (nonce);
+        wire[11] = len;
+      }
+      threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+      return true;
+    }
+    if (limit - base < width) {
+      if (t == 0)
+        flag(error, 8);
+      threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+      return false;
+    }
+    base += width;
+  }
+}
+inline void draw_scalars(thread Sponge &s, device uint *destination, uint count, uint candidates,
+                         device atomic_uint *error) {
+  uint accepted = 0;
+  for (uint i = 0; i < candidates; ++i) {
+    ulong low = squeeze_word(s), high = squeeze_word(s);
+    bool canonical = high != ~0ul || low < 0xffffffff00005809ul;
+    if (canonical && accepted < count) {
+      store(destination, accepted++,
+            Scalar{uint4(uint(low), uint(low >> 32), uint(high), uint(high >> 32))});
+    }
+  }
+  if (accepted != count)
+    flag(error, 16);
+}
+#define CHANNEL_ARGS                                                                               \
+  device uint *state [[buffer(0)]], device const uint *input [[buffer(1)]],                        \
+      device uint *result [[buffer(2)]], device uint *wire [[buffer(3)]],                          \
+      constant Config &cfg [[buffer(4)]], device atomic_uint *error [[buffer(5)]]
+kernel void channel(CHANNEL_ARGS, uint t [[thread_index_in_threadgroup]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  uint mode = cfg.v[12];
+  if (mode < 2) {
+    if (t)
+      return;
+    Sponge s;
+    if (mode == 0) {
+      for (uint k = 0; k < 25; ++k)
+        s.x[k] = 0;
+      s.absorb = 0;
+      s.squeeze = 136;
+    } else
+      s = load_sponge(state + cfg.v[0]);
+    for (uint i = 0; i < cfg.v[13] / 8; ++i)
+      absorb_word(s, ulong(input[cfg.v[1] + 2 * i]) | (ulong(input[cfg.v[1] + 2 * i + 1]) << 32));
+    save_sponge(state + cfg.v[0], s);
+    return;
+  }
+  threadgroup uint votes[4];
+  if (!pow_draw(state + cfg.v[0], wire + cfg.v[3], 0, cfg.v[14], t, votes, error))
+    return;
+  if (t == 0) {
+    Sponge s = load_sponge(state + cfg.v[0]);
+    draw_scalars(s, result + cfg.v[2], cfg.v[15], cfg.v[16], error);
+    save_sponge(state + cfg.v[0], s);
+  }
+}
+kernel void sumcheck_start(CHANNEL_ARGS, uint t [[thread_index_in_threadgroup]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  if (t || atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  Scalar claim = scalar(input + cfg.v[1], 0);
+  store(result + cfg.v[2], 0, claim);
+  Sponge s = load_sponge(state + cfg.v[0]);
+  absorb_scalar(s, claim);
+  save_sponge(state + cfg.v[0], s);
+}
+kernel void sumcheck_round(CHANNEL_ARGS, uint t [[thread_index_in_threadgroup]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  uint round = cfg.v[12];
+  Scalar sums[2] = {Scalar::zero(), Scalar::zero()};
+  for (uint row = t; row < cfg.v[5] / 3; row += 128) {
+    sums[0] = sums[0] + scalar(input + cfg.v[1], 3 * row);
+    sums[1] = sums[1] + scalar(input + cfg.v[1], 3 * row + 2);
+  }
+  threadgroup uint4 reduced[8];
+  threadgroup uint votes[4];
+  for (uint k = 0; k < 2; ++k) {
+    for (uint step = 16; step; step >>= 1)
+      sums[k] = sums[k] + Scalar{simd_shuffle_down(sums[k].limb, step)};
+    if ((t & 31) == 0)
+      reduced[4 * k + t / 32] = sums[k].limb;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (t == 0) {
+    Scalar q0 = Scalar::zero(), q2 = Scalar::zero();
+    for (uint k = 0; k < 4; ++k) {
+      q0 = q0 + Scalar{reduced[k]};
+      q2 = q2 + Scalar{reduced[4 + k]};
+    }
+    store(wire + cfg.v[3], 0, q0);
+    store(wire + cfg.v[3], 1, q2);
+    Sponge s = load_sponge(state + cfg.v[0]);
+    absorb_scalar(s, q0);
+    absorb_scalar(s, q2);
+    save_sponge(state + cfg.v[0], s);
+  }
+  threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+  if (!pow_draw(state + cfg.v[0], wire + cfg.v[3], 32, cfg.v[13], t, votes, error))
+    return;
+  if (t == 0) {
+    Sponge s = load_sponge(state + cfg.v[0]);
+    draw_scalars(s, result + cfg.v[2] + 4 * (round + 1), 1, 2, error);
+    Scalar r = scalar(result + cfg.v[2], round + 1), q0 = scalar(wire + cfg.v[3], 0),
+           q2 = scalar(wire + cfg.v[3], 1), q1 = scalar(result + cfg.v[2], 0) - q0 - q0 - q2;
+    store(result + cfg.v[2], 0, q0 + r * (q1 + r * q2));
+    save_sponge(state + cfg.v[0], s);
+  }
+}
+kernel void sumcheck_end(ARGS, uint t [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  if (t)
+    return;
+  Scalar x = value(a, cfg.v[0], 0, cfg.v[8]), y = value(b, cfg.v[1], 0, cfg.v[9]);
+  if (any((x * y).limb != scalar(c + cfg.v[2], 0).limb))
+    flag(error, 32);
+}
+
+// SHAKE256 uses XOR absorption and FIPS 202 padding. It shares only Keccak-f
+// with the overwrite-mode Fiat-Shamir sponge, not its absorption convention.
+inline void shake_byte(thread Sponge &s, uint byte) {
+  s.x[s.absorb / 8] ^= ulong(byte & 255) << (8 * (s.absorb % 8));
+  if (++s.absorb == 136) {
+    permute(s);
+    s.absorb = 0;
+  }
+}
+inline void shake_finish(thread Sponge &s) {
+  s.x[s.absorb / 8] ^= 0x1ful << (8 * (s.absorb % 8));
+  s.x[16] ^= 0x8000000000000000ul;
+  permute(s);
+  s.squeeze = 0;
+  s.absorb = 0;
+}
+kernel void setup_pages(ARGS, uint page [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  uint first = page * 4096;
+  if (first >= cfg.v[7])
+    return;
+  Sponge s;
+  for (uint k = 0; k < 25; ++k)
+    s.x[k] = 0;
+  s.absorb = 0;
+  s.squeeze = 136;
+  for (uint i = 0; i < cfg.v[12]; ++i)
+    shake_byte(s, byte_value(a + cfg.v[0], i));
+  for (uint k = 0; k < 8; ++k)
+    shake_byte(s, uint(ulong(page) >> (8 * k)));
+  shake_finish(s);
+  uint stop = min(cfg.v[7], first + 4096), at = first;
+  while (at < stop) {
+    ulong low = squeeze_word(s), high = squeeze_word(s);
+    if (high != ~0ul || low < 0xffffffff00005809ul) {
+      store(out + cfg.v[3], at++,
+            Scalar{uint4(uint(low), uint(low >> 32), uint(high), uint(high >> 32))});
+    }
+  }
+}
+inline bool centered_negative(uint4 z) {
+  // floor(p/2) = 0x7fffffffffffffffffffffff80002c04.
+  uint4 midpoint = uint4(0x80002c04u, 0xffffffffu, 0xffffffffu, 0x7fffffffu);
+  for (int k = 3; k >= 0; --k)
+    if (z[k] != midpoint[k])
+      return z[k] > midpoint[k];
+  return false;
+}
+kernel void balanced_digits(ARGS, uint word [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  if (4 * word >= cfg.v[4])
+    return;
+  uint bits = cfg.v[12], depth = cfg.v[13], degree = cfg.v[14], ring = 4 * word / degree,
+       at = 4 * word % degree;
+  uint4 values[4];
+  for (uint k = 0; k < 4; ++k) {
+    values[k] = scalar(a + cfg.v[0], 4 * word + k).limb;
+    if (centered_negative(values[k])) {
+      ulong carry = 0xffffa7f7ul;
+      for (uint j = 0; j < 4; ++j) {
+        carry += values[k][j];
+        values[k][j] = uint(carry);
+        carry >>= 32;
+      }
+    }
+  }
+  for (uint digit = 0; digit < depth; ++digit) {
+    uint packed = 0;
+    for (uint k = 0; k < 4; ++k) {
+      uint low = values[k].x & ((1u << bits) - 1);
+      bool carry = low >= (1u << (bits - 1));
+      int small = int(low) - (carry ? int(1u << bits) : 0);
+      packed |= uint(uchar(small)) << (8 * k);
+      uint4 previous = values[k];
+      for (uint j = 0; j < 3; ++j)
+        values[k][j] = (previous[j] >> bits) | (previous[j + 1] << (32 - bits));
+      values[k].w = uint(int(previous.w) >> bits);
+      if (carry) {
+        ulong add = 1;
+        for (uint j = 0; j < 4; ++j) {
+          add += values[k][j];
+          values[k][j] = uint(add);
+          add >>= 32;
+        }
+      }
+    }
+    out[cfg.v[3] + ((ring * depth + digit) * degree + at) / 4] = packed;
+  }
+  for (uint k = 0; k < 4; ++k)
+    if (any(values[k] != uint4(0)))
+      flag(error, 64);
+}
+
+struct SignedWide {
+  ulong lo;
+  long hi;
+};
+inline SignedWide signed_product(long x, long y) {
+  ulong a = x < 0 ? 0ul - ulong(x) : ulong(x), b = y < 0 ? 0ul - ulong(y) : ulong(y);
+  uint v[4] = {0, 0, 0, 0};
+  for (uint i = 0; i < 2; ++i) {
+    ulong carry = 0;
+    for (uint j = 0; j < 2; ++j) {
+      ulong t = ulong(uint(a >> (32 * i))) * uint(b >> (32 * j)) + v[i + j] + carry;
+      v[i + j] = uint(t);
+      carry = t >> 32;
+    }
+    v[i + 2] = uint(carry);
+  }
+  SignedWide result{ulong(v[0]) | (ulong(v[1]) << 32), long(ulong(v[2]) | (ulong(v[3]) << 32))};
+  if ((x < 0) != (y < 0)) {
+    result.lo = 0ul - result.lo;
+    result.hi = long(~ulong(result.hi) + ulong(result.lo == 0));
+  }
+  return result;
+}
+inline void accumulate(thread SignedWide &a, SignedWide b) {
+  ulong previous = a.lo;
+  a.lo += b.lo;
+  a.hi = long(ulong(a.hi) + ulong(b.hi) + ulong(a.lo < previous));
+}
+inline bool rescale(SignedWide raw, uint bits, long bias, thread int &output,
+                    thread ulong &remainder) {
+  remainder = bits ? raw.lo & ((1ul << bits) - 1) : 0;
+  ulong low = bits ? (raw.lo >> bits) | (ulong(raw.hi) << (64 - bits)) : raw.lo;
+  long high = bits ? raw.hi >> bits : raw.hi, q = long(low);
+  bool valid =
+      high == (q < 0 ? -1l : 0l) && q >= long(-2147483648) - bias && q <= long(2147483647) - bias;
+  output = valid ? int(q + bias) : 0;
+  return valid;
+}
+inline ulong2 unsigned_square(ulong x) {
+  SignedWide r = signed_product(long(x), long(x));
+  return ulong2(r.lo, ulong(r.hi));
+}
+inline bool no_greater(ulong2 a, ulong2 b) { return a.y < b.y || (a.y == b.y && a.x <= b.x); }
+inline ulong integer_root(ulong2 x) {
+  ulong r = 0;
+  for (int bit = 32; bit >= 0; --bit) {
+    ulong test = r | (1ul << bit);
+    if (no_greater(unsigned_square(test), x))
+      r = test;
+  }
+  return r;
+}
+inline long floor_quotient(long x, long positive) {
+  long q = x / positive;
+  if (x % positive < 0)
+    --q;
+  return q;
+}
+inline ulong raw_u64(device const uint *p, uint at) {
+  return ulong(p[at]) | (ulong(p[at + 1]) << 32);
+}
+inline void store_u64(device uint *p, uint at, ulong value) {
+  p[at] = uint(value);
+  p[at + 1] = uint(value >> 32);
+}
+kernel void norm_statistics(ARGS, uint row [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  uint width = cfg.v[12];
+  if (row >= cfg.v[4] / width)
+    return;
+  long sum = 0;
+  if (cfg.v[13])
+    for (uint i = 0; i < width; ++i)
+      sum += int(a[cfg.v[0] + row * width + i]);
+  long mean = floor_quotient(sum, width);
+  ulong mean_rem = ulong(sum - mean * width), lo = 0, hi = 0;
+  for (uint i = 0; i < width; ++i) {
+    long d = long(int(a[cfg.v[0] + row * width + i])) - mean;
+    ulong magnitude = d < 0 ? 0ul - ulong(d) : ulong(d), square = magnitude * magnitude,
+          previous = lo;
+    lo += square;
+    hi += ulong(lo < previous);
+  }
+  uint v[4] = {uint(lo), uint(lo >> 32), uint(hi), uint(hi >> 32)};
+  ulong remainder = 0;
+  for (int i = 3; i >= 0; --i) {
+    ulong current = (remainder << 32) | v[i];
+    v[i] = uint(current / width);
+    remainder = current % width;
+  }
+  ulong2 variance = ulong2(ulong(v[0]) | (ulong(v[1]) << 32), ulong(v[2]) | (ulong(v[3]) << 32));
+  ulong previous = variance.x;
+  variance.x += ulong(cfg.v[14]) | (ulong(cfg.v[15]) << 32);
+  variance.y += ulong(variance.x < previous);
+  ulong root = integer_root(variance);
+  if (root == 0) {
+    flag(error, 128);
+    return;
+  }
+  device uint *stats = out + cfg.v[3] + 16 * row;
+  store_u64(stats, 0, variance.x);
+  store_u64(stats, 2, variance.y);
+  store_u64(stats, 4, root);
+  store_u64(stats, 6, ulong(mean));
+  store_u64(stats, 8, remainder);
+  store_u64(stats, 10, mean_rem);
+  ulong2 square = unsigned_square(root);
+  ulong gap = variance.x - square.x;
+  store_u64(stats, 12, gap);
+  stats[14] = width;
+  stats[15] = 0;
+}
+kernel void normalize(ARGS, device const uint *stats_data [[buffer(6)]],
+                      uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  if (i >= cfg.v[7])
+    return;
+  uint width = cfg.v[12], bits = cfg.v[13], n = cfg.v[7];
+  device const uint *stats = stats_data + cfg.v[14] + 16 * (i / width);
+  ulong root = raw_u64(stats, 4);
+  if (root == 0)
+    return;
+  long mean = long(raw_u64(stats, 6)), difference = long(int(a[cfg.v[0] + i])) - mean,
+       scaled = difference * (1l << bits), q = floor_quotient(scaled, long(root));
+  SignedWide product = signed_product(q, int(b[cfg.v[1] + i % width]));
+  int y;
+  ulong remainder;
+  if (!rescale(product, bits, int(c[cfg.v[2] + i % width]), y, remainder))
+    flag(error, 128);
+  out[cfg.v[3] + i] = uint(y);
+  store_u64(out + cfg.v[3] + n, 2 * i, ulong(q));
+  store_u64(out + cfg.v[3] + 3 * n, 2 * i, ulong(scaled - q * long(root)));
+  out[cfg.v[3] + 5 * n + i] = uint(remainder);
+}
+kernel void activate(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  if (i >= cfg.v[7])
+    return;
+  uint n = cfg.v[7], bits = cfg.v[13];
+  int x = int(b[cfg.v[1] + i]);
+  long index = clamp(long(x) - long(int(cfg.v[12])), 0l, long(cfg.v[6]) - 1),
+       activated = max(long(x), 0l) + long(int(c[cfg.v[2] + uint(index)]));
+  if (activated < -2147483648l || activated > 2147483647l) {
+    flag(error, 256);
+    return;
+  }
+  int y = int(activated);
+  ulong remainder = 0;
+  if (cfg.v[14] && !rescale(signed_product(int(a[cfg.v[0] + i]), activated), bits, 0, y, remainder))
+    flag(error, 256);
+  out[cfg.v[3] + i] = uint(y);
+  out[cfg.v[3] + n + i] = uint(int(activated));
+  out[cfg.v[3] + 2 * n + i] = uint(remainder);
+}
+
+kernel void rotary(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  uint heads = cfg.v[12], width = cfg.v[13], half_width = width / 2, channel = i % width,
+       row = i / (width * heads), at = row * half_width + channel % half_width;
+  SignedWide raw = signed_product(int(a[cfg.v[0] + i]), int(b[cfg.v[1] + at]));
+  long sign = channel < half_width ? -1 : 1;
+  accumulate(raw, signed_product(int(a[cfg.v[0] + (i / width) * width + (channel ^ half_width)]),
+                                 sign * long(int(c[cfg.v[2] + at]))));
+  int y;
+  ulong remainder;
+  if (!rescale(raw, cfg.v[14], 0, y, remainder))
+    flag(error, 512);
+  out[cfg.v[3] + i] = uint(y);
+  out[cfg.v[3] + cfg.v[7] + i] = uint(remainder);
+}
+kernel void attention_scores(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  uint tokens = cfg.v[12], first = cfg.v[13], heads = cfg.v[15], kv = cfg.v[16], width = cfg.v[17],
+       column = i % tokens, head = (i / tokens) % heads, row = first + i / (tokens * heads),
+       group = head / (heads / kv);
+  int y = 0;
+  ulong remainder = 0;
+  if (!cfg.v[20] || column <= row) {
+    SignedWide raw{0, 0};
+    for (uint k = 0; k < width; ++k) {
+      long product = long(int(a[cfg.v[0] + (row * heads + head) * width + k])) *
+                     int(b[cfg.v[1] + (column * kv + group) * width + k]);
+      accumulate(raw, signed_product(product, int(cfg.v[18])));
+    }
+    if (!rescale(raw, 2 * cfg.v[19], 0, y, remainder))
+      flag(error, 512);
+  }
+  out[cfg.v[3] + i] = uint(y);
+  if (cfg.v[19] <= 15)
+    out[cfg.v[3] + cfg.v[7] + i] = uint(remainder);
+  else
+    store_u64(out + cfg.v[3] + cfg.v[7], 2 * i, remainder);
+}
+inline ulong reduce_unsigned(ulong value, threadgroup ulong *partials, uint t) {
+  for (uint distance = 16; distance; distance >>= 1) {
+    uint2 limbs = simd_shuffle_down(uint2(uint(value), uint(value >> 32)), distance);
+    value += ulong(limbs.x) | (ulong(limbs.y) << 32);
+  }
+  if ((t & 31) == 0)
+    partials[t / 32] = value;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  ulong sum = 0;
+  for (uint w = 0; w < 4; ++w)
+    sum += partials[w];
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  return sum;
+}
+kernel void softmax_rows(ARGS, uint t [[thread_index_in_threadgroup]],
+                         uint row [[threadgroup_position_in_grid]]) {
+  threadgroup uint halt;
+  if (t == 0)
+    halt = atomic_load_explicit(error, memory_order_relaxed);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (halt)
+    return;
+  uint tokens = cfg.v[12], heads = cfg.v[15], global_row = cfg.v[13] + row / heads,
+       count = cfg.v[20] ? global_row + 1 : tokens, last = cfg.v[5] - 1;
+  threadgroup int maxima[4];
+  threadgroup long low, high, middle;
+  threadgroup ulong partials[4];
+  int maximum = -2147483647 - 1;
+  for (uint k = t; k < count; k += 128)
+    maximum = max(maximum, int(a[cfg.v[0] + row * tokens + k]));
+  maximum = simd_max(maximum);
+  if ((t & 31) == 0)
+    maxima[t / 32] = maximum;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (t == 0) {
+    int max_value = max(max(maxima[0], maxima[1]), max(maxima[2], maxima[3]));
+    low = max_value;
+    high = long(max_value) + last;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  while (low < high) {
+    if (t == 0)
+      middle = low + (high - low) / 2;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    ulong subtotal = 0;
+    for (uint k = t; k < count; k += 128) {
+      uint at = uint(min(middle - long(int(a[cfg.v[0] + row * tokens + k])), long(last)));
+      subtotal += b[cfg.v[1] + at];
+    }
+    ulong sum = reduce_unsigned(subtotal, partials, t);
+    if (t == 0) {
+      if (sum <= cfg.v[18])
+        high = middle;
+      else
+        low = middle + 1;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  ulong subtotal = 0, previous = 0;
+  for (uint k = t; k < count; k += 128) {
+    long at = min(low - long(int(a[cfg.v[0] + row * tokens + k])), long(last));
+    subtotal += b[cfg.v[1] + uint(at)];
+    previous += at == 0 ? ulong(cfg.v[18]) + 1 : b[cfg.v[1] + uint(at - 1)];
+  }
+  ulong sum = reduce_unsigned(subtotal, partials, t),
+        before = reduce_unsigned(previous, partials, t);
+  if (t == 0) {
+    uint rows = cfg.v[14] * heads;
+    if (sum > cfg.v[18] || before <= cfg.v[18])
+      flag(error, 512);
+    store_u64(out + cfg.v[3], 2 * row, ulong(low));
+    store_u64(out + cfg.v[3] + 2 * rows, 2 * row, ulong(cfg.v[18]) - sum);
+    store_u64(out + cfg.v[3] + 4 * rows, 2 * row, before - ulong(cfg.v[18]) - 1);
+  }
+}
+kernel void softmax_values(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  uint tokens = cfg.v[12], row = i / tokens, col = i % tokens,
+       global_row = cfg.v[13] + row / cfg.v[15], last = cfg.v[5] - 1;
+  uint probability = 0, index = 0;
+  ulong excess = 0;
+  if (!cfg.v[20] || col <= global_row) {
+    long raw = long(raw_u64(c + cfg.v[2], 2 * row)) - long(int(a[cfg.v[0] + i]));
+    index = uint(min(raw, long(last)));
+    excess = ulong(raw - index);
+    probability = b[cfg.v[1] + index];
+  }
+  out[cfg.v[3] + i] = probability;
+  out[cfg.v[3] + cfg.v[7] + i] = index;
+  store_u64(out + cfg.v[3] + 2 * cfg.v[7], 2 * i, excess);
+}
+kernel void attention_values(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  uint tokens = cfg.v[12], heads = cfg.v[15], kv = cfg.v[16], width = cfg.v[17],
+       channel = i % width, head = (i / width) % heads, row = i / (width * heads),
+       group = head / (heads / kv);
+  SignedWide raw{0, 0};
+  uint count = cfg.v[20] ? cfg.v[13] + row + 1 : tokens;
+  for (uint k = 0; k < count; ++k)
+    accumulate(raw, signed_product(int(a[cfg.v[0] + (row * heads + head) * tokens + k]),
+                                   int(b[cfg.v[1] + (k * kv + group) * width + channel])));
+  int y;
+  ulong remainder;
+  if (!rescale(raw, cfg.v[19], 0, y, remainder))
+    flag(error, 512);
+  out[cfg.v[3] + i] = uint(y);
+  out[cfg.v[3] + cfg.v[7] + i] = uint(remainder);
+}
+kernel void scatter(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  out[cfg.v[3] + i] = a[cfg.v[0] + i];
+}
+
+kernel void embedding(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  uint width = cfg.v[12];
+  int token = int(a[cfg.v[0] + i / width]);
+  if (token < 0 || uint(token) >= cfg.v[13]) {
+    flag(error, 1024);
+    return;
+  }
+  out[cfg.v[3] + i] = b[cfg.v[1] + uint(token) * width + i % width];
+}
+
+// The last eight rounds fit in one threadgroup. Challenges, folding and
+// messages stay on device; the wire format is unchanged from separate rounds.
+kernel void sumcheck_tail(ARGS, device uint *state [[buffer(6)]],
+                          uint t [[thread_index_in_threadgroup]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  threadgroup uint4 left[256], right[256], sums[8];
+  threadgroup uint votes[4];
+  uint n = cfg.v[4];
+  for (uint i = t; i < n; i += 128) {
+    left[i] = value(a, cfg.v[0], i, cfg.v[8]).limb;
+    right[i] = value(b, cfg.v[1], i, cfg.v[9]).limb;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint round = cfg.v[12]; n > 1; ++round, n >>= 1) {
+    Scalar x = Scalar::zero(), dx = Scalar::zero(), y = Scalar::zero(), dy = Scalar::zero();
+    if (t < n / 2) {
+      x = Scalar{left[2 * t]};
+      dx = Scalar{left[2 * t + 1]} - x;
+      y = Scalar{right[2 * t]};
+      dy = Scalar{right[2 * t + 1]} - y;
+    }
+    Scalar q0 = x * y, q2 = dx * dy;
+    for (uint step = 16; step; step >>= 1) {
+      q0 = q0 + Scalar{simd_shuffle_down(q0.limb, step)};
+      q2 = q2 + Scalar{simd_shuffle_down(q2.limb, step)};
+    }
+    if ((t & 31) == 0) {
+      sums[t / 32] = q0.limb;
+      sums[4 + t / 32] = q2.limb;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    device uint *message = out + cfg.v[3] + 12 * (round - cfg.v[12]);
+    if (t == 0) {
+      q0 = Scalar::zero();
+      q2 = Scalar::zero();
+      for (uint j = 0; j < 4; ++j) {
+        q0 = q0 + Scalar{sums[j]};
+        q2 = q2 + Scalar{sums[4 + j]};
+      }
+      store(message, 0, q0);
+      store(message, 1, q2);
+      Sponge sponge = load_sponge(state + cfg.v[14]);
+      absorb_scalar(sponge, q0);
+      absorb_scalar(sponge, q2);
+      save_sponge(state + cfg.v[14], sponge);
+    }
+    threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+    if (!pow_draw(state + cfg.v[14], message, 32, cfg.v[13], t, votes, error))
+      return;
+    if (t == 0) {
+      Sponge sponge = load_sponge(state + cfg.v[14]);
+      draw_scalars(sponge, const_cast<device uint *>(c) + cfg.v[2] + 4 * (round + 1), 1, 2, error);
+      Scalar r = scalar(c + cfg.v[2], round + 1);
+      q0 = scalar(message, 0);
+      q2 = scalar(message, 1);
+      Scalar q1 = scalar(c + cfg.v[2], 0) - q0 - q0 - q2;
+      store(const_cast<device uint *>(c) + cfg.v[2], 0, q0 + r * (q1 + r * q2));
+      save_sponge(state + cfg.v[14], sponge);
+    }
+    threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+    Scalar r = scalar(c + cfg.v[2], round + 1);
+    if (t < n / 2) {
+      left[t] = (x + r * dx).limb;
+      right[t] = (y + r * dy).limb;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  if (t == 0) {
+    store(const_cast<device uint *>(c) + cfg.v[2], cfg.v[15] + 1, Scalar{left[0]});
+    store(const_cast<device uint *>(c) + cfg.v[2], cfg.v[15] + 2, Scalar{right[0]});
   }
 }

@@ -29,7 +29,7 @@ impl From<MetalError> for Error {
 }
 const THREADS: usize = 128;
 static OWNERS: AtomicU64 = AtomicU64::new(1);
-const KERNELS: [&str; 10] = [
+const KERNELS: [&str; 27] = [
     "projection",
     "lookup",
     "combine",
@@ -40,6 +40,23 @@ const KERNELS: [&str; 10] = [
     "key_transform",
     "ring_product",
     "ring_finish",
+    "channel",
+    "sumcheck_start",
+    "sumcheck_round",
+    "sumcheck_end",
+    "sumcheck_tail",
+    "setup_pages",
+    "balanced_digits",
+    "norm_statistics",
+    "normalize",
+    "activate",
+    "rotary",
+    "attention_scores",
+    "softmax_rows",
+    "softmax_values",
+    "attention_values",
+    "scatter",
+    "embedding",
 ];
 
 pub struct Gpu {
@@ -65,6 +82,7 @@ impl Tensor {
 struct Command {
     kernel: &'static str,
     tensors: [Tensor; 4],
+    auxiliary: Option<Tensor>,
     params: [u32; 24],
     threads: usize,
     group: usize,
@@ -72,7 +90,9 @@ struct Command {
 pub struct Program<'a> {
     gpu: &'a Gpu,
     owner: u64,
-    buffers: Vec<Buffer>,
+    buffers: Vec<Option<Buffer>>,
+    retired: Vec<usize>,
+    poisoned: bool,
     commands: Vec<Command>,
     status: Buffer,
 }
@@ -114,6 +134,8 @@ impl Gpu {
             gpu: self,
             owner: OWNERS.fetch_add(1, Ordering::Relaxed),
             buffers: Vec::new(),
+            retired: Vec::new(),
+            poisoned: false,
             commands: Vec::new(),
             status: Buffer::zeroed(&self.device, 1)?,
         })
@@ -132,11 +154,20 @@ fn extent(a: usize, b: usize) -> Result<usize> {
 }
 impl Program<'_> {
     fn check(&self, t: Tensor, kind: Option<u32>) -> Result<()> {
-        if t.owner != self.owner
+        if self.poisoned
+            || t.owner != self.owner
             || t.allocation >= self.buffers.len()
+            || self.buffers[t.allocation].is_none()
             || kind.is_some_and(|k| t.kind != k)
         {
             return Err(Error::Shape("tensor ownership or type"));
+        }
+        Ok(())
+    }
+    fn numeric(&self, t: Tensor) -> Result<()> {
+        self.check(t, None)?;
+        if !matches!(t.kind, 0 | 1 | 2 | 3 | 5 | 6) {
+            return Err(Error::Shape("opaque GPU storage is not a scalar tensor"));
         }
         Ok(())
     }
@@ -147,15 +178,19 @@ impl Program<'_> {
         kind: u32,
         input: Option<&[u32]>,
     ) -> Result<Tensor> {
+        if self.poisoned {
+            return Err(Error::Shape("failed GPU program"));
+        }
         size(words)?;
         let len = size(len)?;
         let b = match input {
             Some(data) if data.len() == words => Buffer::from_slice(&self.gpu.device, data)?,
             Some(_) => return Err(Error::Shape("input length")),
-            None => Buffer::zeroed(&self.gpu.device, words)?,
+            None if kind == 4 => Buffer::zeroed(&self.gpu.device, words)?,
+            None => Buffer::writer(&self.gpu.device, words)?,
         };
         let allocation = self.buffers.len();
-        self.buffers.push(b);
+        self.buffers.push(Some(b));
         Ok(Tensor {
             owner: self.owner,
             allocation,
@@ -191,6 +226,7 @@ impl Program<'_> {
         self.commands.push(Command {
             kernel,
             tensors: t,
+            auxiliary: None,
             params,
             threads,
             group,
@@ -255,10 +291,10 @@ impl Program<'_> {
             return Err(Error::Shape("projection dimensions"));
         }
         let n = extent(rows, output)?;
-        let values = self.allocation(extent(n, 5)?, n, 1, None)?;
+        let values = self.allocation(extent(n, 2)?, n, 1, None)?;
         let remainders = Tensor {
             offset: size(n)?,
-            kind: 0,
+            kind: 1,
             ..values
         };
         self.record(
@@ -294,10 +330,10 @@ impl Program<'_> {
         self.record("combine", [a, b, b, y], &[], a.len(), THREADS)?;
         Ok(y)
     }
-    /// Encode each nibble of a nonnegative integer as one K16 address byte.
-    pub fn range_addresses(&mut self, x: Tensor, bits: u32) -> Result<Tensor> {
-        self.check(x, Some(1))?;
-        if bits == 0 || bits > 31 {
+    /// One K16 address per nibble. Signed ranges use the exact public offset.
+    pub fn range_addresses(&mut self, x: Tensor, bits: u32, signed: bool) -> Result<Tensor> {
+        self.check(x, None)?;
+        if !matches!(x.kind, 1 | 5 | 6) || x.kind == 6 && signed || bits == 0 || bits > 64 {
             return Err(Error::Shape("range width"));
         }
         let n = extent(x.len(), bits.div_ceil(4) as usize)?;
@@ -305,15 +341,15 @@ impl Program<'_> {
         self.record(
             "onehot",
             [x, x, x, y],
-            &[bits, n as u32],
+            &[bits, n as u32, signed as u32],
             n.div_ceil(4),
             THREADS,
         )?;
         Ok(y)
     }
     pub fn linear(&mut self, a: Tensor, b: Tensor, coefficient: Tensor) -> Result<Tensor> {
-        self.check(a, None)?;
-        self.check(b, None)?;
+        self.numeric(a)?;
+        self.numeric(b)?;
         self.check(coefficient, Some(0))?;
         if a.len != b.len || coefficient.len() != 2 {
             return Err(Error::Shape("linear dimensions"));
@@ -324,8 +360,8 @@ impl Program<'_> {
     }
     /// Sum coefficients of a(X)b(X) over paired entries. No transcript shortcut.
     pub fn quadratic_coefficients(&mut self, a: Tensor, b: Tensor) -> Result<Tensor> {
-        self.check(a, None)?;
-        self.check(b, None)?;
+        self.numeric(a)?;
+        self.numeric(b)?;
         if a.len != b.len || a.len < 2 || !a.len.is_power_of_two() {
             return Err(Error::Shape("quadratic domain"));
         }
@@ -342,7 +378,7 @@ impl Program<'_> {
     }
     /// Fold with a GPU-resident field challenge. The challenge is not read by Rust.
     pub fn fold(&mut self, x: Tensor, challenge: Tensor) -> Result<Tensor> {
-        self.check(x, None)?;
+        self.numeric(x)?;
         self.check(challenge, Some(0))?;
         if x.len < 2 || !x.len.is_power_of_two() || challenge.len() != 1 {
             return Err(Error::Shape("fold dimensions"));
@@ -427,25 +463,44 @@ impl Program<'_> {
         )?;
         Ok(y)
     }
-    /// The only submission/wait boundary. Outputs must be explicitly requested.
+    /// Release an allocation after the next explicit window finishes. All its
+    /// views then become invalid. No queued command loses its input early.
+    pub fn retire(&mut self, tensor: Tensor) -> Result<()> {
+        self.check(tensor, None)?;
+        self.retired.push(tensor.allocation);
+        Ok(())
+    }
+    /// Final execution uses the same boundary as an explicit streaming window.
     pub fn execute(mut self, outputs: &[Tensor]) -> Result<Execution> {
+        self.flush(outputs)
+    }
+    /// The only submission/wait boundary. Resident tensors and transcript state
+    /// survive; only explicitly retired allocations are reclaimed afterwards.
+    pub fn flush(&mut self, outputs: &[Tensor]) -> Result<Execution> {
+        if self.poisoned {
+            return Err(Error::Shape("failed GPU program"));
+        }
         for &t in outputs {
             self.check(t, None)?;
         }
+        self.poisoned = true;
         let start = Instant::now();
+        let commands = std::mem::take(&mut self.commands);
         let mut batch = Batch::new(&self.gpu.device)?;
-        for command in &self.commands {
+        for command in &commands {
             let t = command.tensors;
+            let buffer = |t: Tensor| self.buffers[t.allocation].as_ref().unwrap();
             let args = [
-                Binding::buffer(&self.buffers[t[0].allocation]),
-                Binding::buffer(&self.buffers[t[1].allocation]),
-                Binding::buffer(&self.buffers[t[2].allocation]),
-                Binding::buffer(&self.buffers[t[3].allocation]),
+                Binding::buffer(buffer(t[0])),
+                Binding::buffer(buffer(t[1])),
+                Binding::buffer(buffer(t[2])),
+                Binding::buffer(buffer(t[3])),
                 Binding::value(&command.params),
                 Binding::buffer(&self.status),
+                Binding::buffer(buffer(command.auxiliary.unwrap_or(t[0]))),
             ];
-            // SAFETY: handles originate here; recording validates shapes and extents.
-            // Every shader writes a fresh output and dispatch order binds dependencies.
+            // SAFETY: handles and shapes are validated when recording. Outputs
+            // are fresh or explicitly shared state; dispatch order serializes them.
             unsafe {
                 batch.dispatch_unchecked(
                     self.gpu.library.pipeline(command.kernel)?,
@@ -461,21 +516,26 @@ impl Program<'_> {
         }
         let mut result = Vec::with_capacity(outputs.len());
         for &t in outputs {
-            let words = match t.kind {
+            let len = match t.kind {
                 0 => t.len() * 4,
                 2 => t.len().div_ceil(64),
                 3 => t.len().div_ceil(4),
+                5 | 6 => t.len() * 2,
                 _ => t.len(),
             };
-            let raw = self.buffers[t.allocation].read()?;
+            let raw = self.buffers[t.allocation].as_mut().unwrap().read()?;
             let first = t.offset as usize;
-            result.push(raw[first..first + words].to_vec());
+            result.push(raw[first..first + len].to_vec());
         }
+        for index in self.retired.drain(..) {
+            self.buffers[index] = None;
+        }
+        self.poisoned = false;
         Ok(Execution {
             outputs: result,
             gpu_time,
             wall_time: start.elapsed(),
-            dispatches: self.commands.len(),
+            dispatches: commands.len(),
             submissions: 1,
         })
     }
@@ -740,7 +800,12 @@ mod native {
             )?;
             Ok(Self { raw, queue })
         }
-        fn allocate(&self, len: usize, input: Option<&[u32]>) -> Result<Buffer, MetalError> {
+        fn allocate(
+            &self,
+            len: usize,
+            input: Option<&[u32]>,
+            clear: bool,
+        ) -> Result<Buffer, MetalError> {
             let bytes = len
                 .checked_mul(4)
                 .ok_or_else(|| MetalError("buffer length overflow".into()))?;
@@ -757,7 +822,7 @@ mod native {
                 }
             };
             let raw = Owned::take(id, "Metal buffer allocation")?;
-            if input.is_none() {
+            if input.is_none() && clear {
                 let pointer = message!(raw.0,"contents",()->*mut u32);
                 if pointer.is_null() {
                     return Err(MetalError("Metal shared storage unavailable".into()));
@@ -775,10 +840,14 @@ mod native {
     }
     impl Buffer {
         pub fn zeroed(device: &Device, len: usize) -> Result<Self, MetalError> {
-            device.allocate(len, None)
+            device.allocate(len, None, true)
+        }
+        // GPU-only output. No host slice exists until a successful completion.
+        pub fn writer(device: &Device, len: usize) -> Result<Self, MetalError> {
+            device.allocate(len, None, false)
         }
         pub fn from_slice(device: &Device, data: &[u32]) -> Result<Self, MetalError> {
-            device.allocate(data.len(), Some(data))
+            device.allocate(data.len(), Some(data), false)
         }
         // Only called after the single completion wait in Program::execute.
         pub fn read(&mut self) -> Result<&[u32], MetalError> {
@@ -938,3 +1007,917 @@ mod native {
 }
 #[cfg(target_os = "macos")]
 use native::{Batch, Binding, Buffer, Device, Grid, ShaderLibrary};
+
+/// One resident native overwrite-mode Keccak transcript. It is never read back.
+pub struct Transcript {
+    state: Tensor,
+}
+#[derive(Clone, Copy)]
+pub struct Wire {
+    pub storage: Tensor,
+    nonce_at: Option<usize>,
+}
+impl Wire {
+    pub fn bytes(self, words: &[u32]) -> Result<Vec<u8>> {
+        let mut bytes: Vec<_> = words.iter().flat_map(|&x| x.to_le_bytes()).collect();
+        if let Some(at) = self.nonce_at {
+            let len = *words.get(11).ok_or(Error::Shape("wire length"))? as usize;
+            if len > 10 || at + len > 44 {
+                return Err(Error::Shape("nonce encoding length"));
+            }
+            bytes.truncate(at + len);
+        }
+        Ok(bytes)
+    }
+}
+pub struct Reduction {
+    pub point: Tensor,
+    pub claim: Tensor,
+    pub left: Tensor,
+    pub right: Tensor,
+    pub messages: Vec<Wire>,
+}
+fn words(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .chunks(4)
+        .map(|b| {
+            let mut x = [0u8; 4];
+            x[..b.len()].copy_from_slice(b);
+            u32::from_le_bytes(x)
+        })
+        .collect()
+}
+fn length_prefix(bytes: &[u8], out: &mut Vec<u8>) {
+    out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    out.extend_from_slice(bytes);
+    out.resize(out.len().next_multiple_of(8), 0);
+}
+fn challenge_candidates(count: usize) -> Result<u32> {
+    for spare in 0..=64usize {
+        let total = count
+            .checked_add(spare)
+            .ok_or(Error::Shape("challenge size"))?;
+        let bits = usize::BITS - total.saturating_sub(1).leading_zeros();
+        if bits < 96 && (spare + 1) * (96 - bits as usize) >= 161 {
+            return size(total);
+        }
+    }
+    Err(Error::Shape("challenge rejection budget"))
+}
+fn work_bits(loss: u64) -> Result<u32> {
+    let bits = 64 - loss.leading_zeros();
+    if bits > 57 {
+        return Err(Error::Shape("native PoW limit"));
+    }
+    Ok(bits)
+}
+impl Program<'_> {
+    /// The session identifier is SHAKE128 Init(domain)||tag for Akita v8.
+    /// It is public protocol data, not an imported hash/transcript implementation.
+    pub fn transcript(&mut self, session: &[u8], descriptor: &[u8]) -> Result<Transcript> {
+        const ID: [u8; 32] = [
+            0xfc, 0x35, 0x0b, 0xc8, 0x2d, 0xea, 0x48, 0x5b, 0x3a, 0x18, 0xb3, 0x1a, 0x78, 0x45,
+            0xe8, 0xa0, 0x2d, 0x86, 0x31, 0xed, 0x8a, 0xdd, 0x01, 0x34, 0x1e, 0x45, 0x88, 0x1e,
+            0xaa, 0xc3, 0x75, 0x7e,
+        ];
+        let mut prefix = ID.to_vec();
+        length_prefix(session, &mut prefix);
+        let mut tag = [0u8; 32];
+        let label = b"akita-pcs/transcript/v8/sha3";
+        tag[..label.len()].copy_from_slice(label);
+        prefix.extend_from_slice(&tag);
+        length_prefix(descriptor, &mut prefix);
+        let encoded = words(&prefix);
+        let input = self.allocation(encoded.len(), encoded.len(), 4, Some(&encoded))?;
+        let state = self.output(52, 4)?;
+        let dummy = self.output(12, 4)?;
+        self.record(
+            "channel",
+            [state, input, dummy, dummy],
+            &[0, prefix.len() as u32, 0, 0, 0],
+            THREADS,
+            THREADS,
+        )?;
+        Ok(Transcript { state })
+    }
+    /// Bind a GPU-generated public commitment, claim or fixed-count message.
+    pub fn send_fields(&mut self, t: &mut Transcript, values: Tensor) -> Result<Wire> {
+        self.check(t.state, Some(4))?;
+        self.check(values, Some(0))?;
+        self.record(
+            "channel",
+            [t.state, values, values, values],
+            &[1, (values.len() * 16) as u32, 0, 0, 0],
+            THREADS,
+            THREADS,
+        )?;
+        Ok(Wire {
+            storage: values,
+            nonce_at: None,
+        })
+    }
+    /// Apply native bounded work, then draw a fixed-budget rejection pool.
+    /// The public statement must already bind the site's loss and order.
+    pub fn challenges(
+        &mut self,
+        t: &mut Transcript,
+        count: usize,
+        loss: u64,
+    ) -> Result<(Tensor, Wire)> {
+        self.check(t.state, Some(4))?;
+        let candidates = challenge_candidates(count)?;
+        let bits = work_bits(loss)?;
+        let values = self.output(count, 0)?;
+        let wire = self.output(12, 4)?;
+        self.record(
+            "channel",
+            [t.state, values, values, wire],
+            &[2, 0, bits, count as u32, candidates],
+            THREADS,
+            THREADS,
+        )?;
+        Ok((
+            values,
+            Wire {
+                storage: wire,
+                nonce_at: Some(0),
+            },
+        ))
+    }
+    /// Reduce an inner-product claim. Terminal values remain GPU handles for
+    /// the next relation or PCS; this reduction alone is not a complete proof.
+    pub fn quadratic_sumcheck(
+        &mut self,
+        t: &mut Transcript,
+        mut a: Tensor,
+        mut b: Tensor,
+        claim: Tensor,
+        loss: u64,
+    ) -> Result<Reduction> {
+        self.check(t.state, Some(4))?;
+        self.numeric(a)?;
+        self.numeric(b)?;
+        self.check(claim, Some(0))?;
+        if a.len != b.len || a.len < 2 || !a.len.is_power_of_two() || claim.len() != 1 || loss < 2 {
+            return Err(Error::Shape("sumcheck statement"));
+        }
+        let rounds = a.len.ilog2() as usize;
+        let control = self.output(rounds + 3, 0)?;
+        let dummy = self.output(12, 4)?;
+        self.record(
+            "sumcheck_start",
+            [t.state, claim, control, dummy],
+            &[],
+            THREADS,
+            THREADS,
+        )?;
+        let bits = work_bits(loss)?;
+        let mut messages = Vec::with_capacity(rounds);
+        for round in 0..rounds {
+            if a.len() <= 256 {
+                let remaining = rounds - round;
+                let wire = self.output(12 * remaining, 4)?;
+                self.record(
+                    "sumcheck_tail",
+                    [a, b, control, wire],
+                    &[round as u32, bits, t.state.offset, rounds as u32],
+                    THREADS,
+                    THREADS,
+                )?;
+                self.commands.last_mut().unwrap().auxiliary = Some(t.state);
+                for j in 0..remaining {
+                    messages.push(Wire {
+                        storage: Tensor {
+                            offset: (12 * j) as u32,
+                            len: 12,
+                            ..wire
+                        },
+                        nonce_at: Some(32),
+                    });
+                }
+                a = Tensor {
+                    offset: (4 * (rounds + 1)) as u32,
+                    len: 1,
+                    ..control
+                };
+                b = Tensor {
+                    offset: (4 * (rounds + 2)) as u32,
+                    len: 1,
+                    ..control
+                };
+                break;
+            }
+            let partials = self.quadratic_coefficients(a, b)?;
+            let wire = self.output(12, 4)?;
+            self.record(
+                "sumcheck_round",
+                [t.state, partials, control, wire],
+                &[round as u32, bits],
+                THREADS,
+                THREADS,
+            )?;
+            let challenge = Tensor {
+                offset: (4 * (round + 1)) as u32,
+                len: 1,
+                ..control
+            };
+            let identical =
+                a.allocation == b.allocation && a.offset == b.offset && a.kind == b.kind;
+            a = self.fold(a, challenge)?;
+            b = if identical {
+                a
+            } else {
+                self.fold(b, challenge)?
+            };
+            messages.push(Wire {
+                storage: wire,
+                nonce_at: Some(32),
+            });
+        }
+        self.record("sumcheck_end", [a, b, control, dummy], &[], 1, 1)?;
+        Ok(Reduction {
+            point: Tensor {
+                offset: 4,
+                len: rounds as u32,
+                ..control
+            },
+            claim: Tensor { len: 1, ..control },
+            left: a,
+            right: b,
+            messages,
+        })
+    }
+}
+
+impl Program<'_> {
+    /// Public SHAKE256PagedV1 stream, with the exact native page domains.
+    /// Derivation, key transforms and private commitment work share one queue.
+    pub fn public_setup(&mut self, seed: [u8; 32], count: usize) -> Result<Tensor> {
+        fn item(out: &mut Vec<u8>, label: &[u8], value: &[u8]) {
+            out.extend_from_slice(&(label.len() as u64).to_le_bytes());
+            out.extend_from_slice(label);
+            out.extend_from_slice(&(value.len() as u64).to_le_bytes());
+            out.extend_from_slice(value);
+        }
+        let mut prefix = Vec::new();
+        item(
+            &mut prefix,
+            b"domain",
+            b"akita/commitment/public-field-stream",
+        );
+        item(&mut prefix, b"derivation", b"shake256-paged-v1");
+        item(&mut prefix, b"page_field_elements", &4096u64.to_le_bytes());
+        item(&mut prefix, b"seed", &seed);
+        let mut modulus = [0u8; 32];
+        modulus[16..].copy_from_slice(&(u128::MAX - 0xffffa7f7 + 1).to_be_bytes());
+        item(&mut prefix, b"field", &modulus);
+        // The page value is emitted by the shader; retain its length prefix here.
+        prefix.extend_from_slice(&4u64.to_le_bytes());
+        prefix.extend_from_slice(b"page");
+        prefix.extend_from_slice(&8u64.to_le_bytes());
+        let data = words(&prefix);
+        let parameters = self.allocation(data.len(), data.len(), 4, Some(&data))?;
+        let output = self.output(count, 0)?;
+        self.record(
+            "setup_pages",
+            [parameters, parameters, parameters, output],
+            &[prefix.len() as u32],
+            count.div_ceil(4096),
+            32,
+        )?;
+        Ok(output)
+    }
+    /// Balanced digits in [ring, digit, coefficient] order. The source field
+    /// is centered first; insufficient depth rejects rather than losing a carry.
+    pub fn balanced_digits(
+        &mut self,
+        source: Tensor,
+        bits: u32,
+        depth: usize,
+        degree: usize,
+    ) -> Result<Tensor> {
+        self.check(source, Some(0))?;
+        if !(1..=7).contains(&bits)
+            || depth == 0
+            || depth > 128
+            || degree < 4
+            || !degree.is_power_of_two()
+            || !source.len().is_multiple_of(degree)
+        {
+            return Err(Error::Shape("balanced digit geometry"));
+        }
+        let len = extent(source.len(), depth)?;
+        let output = self.allocation(len.div_ceil(4), len, 3, None)?;
+        self.record(
+            "balanced_digits",
+            [source, source, source, output],
+            &[bits, depth as u32, degree as u32],
+            source.len() / 4,
+            THREADS,
+        )?;
+        Ok(output)
+    }
+}
+
+pub struct Affine {
+    pub weights: Tensor,
+    pub bias: Tensor,
+    pub input: usize,
+    pub output: usize,
+}
+pub struct Normalization {
+    pub gain: Tensor,
+    pub bias: Tensor,
+    pub epsilon: u64,
+    pub centered: bool,
+}
+pub struct Normalized {
+    pub values: Tensor,
+    pub quotient: Tensor,
+    pub division_remainder: Tensor,
+    pub product_remainder: Tensor,
+    pub statistics: Tensor,
+}
+pub struct Activation {
+    pub correction: Tensor,
+    pub lower: i32,
+}
+pub struct Activated {
+    pub values: Tensor,
+    pub activated: Tensor,
+    pub remainder: Tensor,
+}
+pub struct Mlp {
+    pub up: Affine,
+    pub gate: Option<Affine>,
+    pub down: Affine,
+    pub activation: Activation,
+}
+pub struct FeedForward {
+    pub up: Projection,
+    pub gate: Option<Projection>,
+    pub product: Activated,
+    pub down: Projection,
+}
+impl Program<'_> {
+    pub fn affine(
+        &mut self,
+        input: Tensor,
+        rows: usize,
+        weights: &Affine,
+        fraction: u32,
+    ) -> Result<Projection> {
+        self.projection(
+            input,
+            weights.weights,
+            weights.bias,
+            [rows, weights.input, weights.output],
+            fraction,
+        )
+    }
+    pub fn normalize(
+        &mut self,
+        input: Tensor,
+        rows: usize,
+        width: usize,
+        fraction: u32,
+        weights: &Normalization,
+    ) -> Result<Normalized> {
+        self.check(input, Some(1))?;
+        self.check(weights.gain, Some(1))?;
+        self.check(weights.bias, Some(1))?;
+        let n = extent(rows, width)?;
+        if input.len() != n
+            || weights.gain.len() != width
+            || weights.bias.len() != width
+            || fraction > 30
+            || weights.epsilon == 0
+        {
+            return Err(Error::Shape("normalization parameters"));
+        }
+        let statistics = self.output(extent(rows, 16)?, 4)?;
+        self.record(
+            "norm_statistics",
+            [input, input, input, statistics],
+            &[
+                width as u32,
+                weights.centered as u32,
+                weights.epsilon as u32,
+                (weights.epsilon >> 32) as u32,
+            ],
+            rows,
+            THREADS,
+        )?;
+        let storage = self.allocation(extent(n, 6)?, n, 1, None)?;
+        self.record(
+            "normalize",
+            [input, weights.gain, weights.bias, storage],
+            &[width as u32, fraction, statistics.offset],
+            n,
+            THREADS,
+        )?;
+        self.commands.last_mut().unwrap().auxiliary = Some(statistics);
+        Ok(Normalized {
+            values: storage,
+            quotient: Tensor {
+                offset: n as u32,
+                kind: 5,
+                ..storage
+            },
+            division_remainder: Tensor {
+                offset: (3 * n) as u32,
+                kind: 6,
+                ..storage
+            },
+            product_remainder: Tensor {
+                offset: (5 * n) as u32,
+                kind: 1,
+                ..storage
+            },
+            statistics,
+        })
+    }
+    pub fn activate(
+        &mut self,
+        up: Tensor,
+        gate: Option<Tensor>,
+        fraction: u32,
+        table: &Activation,
+    ) -> Result<Activated> {
+        self.check(up, Some(1))?;
+        self.check(table.correction, Some(1))?;
+        let source = gate.unwrap_or(up);
+        self.check(source, Some(1))?;
+        if source.len != up.len || fraction > 30 {
+            return Err(Error::Shape("activation dimensions"));
+        }
+        let n = up.len();
+        let values = self.allocation(extent(n, 3)?, n, 1, None)?;
+        self.record(
+            "activate",
+            [up, source, table.correction, values],
+            &[table.lower as u32, fraction, gate.is_some() as u32],
+            n,
+            THREADS,
+        )?;
+        Ok(Activated {
+            values,
+            activated: Tensor {
+                offset: n as u32,
+                ..values
+            },
+            remainder: Tensor {
+                offset: (2 * n) as u32,
+                kind: 1,
+                ..values
+            },
+        })
+    }
+    pub fn mlp(
+        &mut self,
+        input: Tensor,
+        rows: usize,
+        fraction: u32,
+        weights: &Mlp,
+    ) -> Result<FeedForward> {
+        if weights.up.output != weights.down.input
+            || weights.up.input != weights.down.output
+            || weights
+                .gate
+                .as_ref()
+                .is_some_and(|g| g.input != weights.up.input || g.output != weights.up.output)
+        {
+            return Err(Error::Shape("MLP dimensions"));
+        }
+        let up = self.affine(input, rows, &weights.up, fraction)?;
+        let gate = weights
+            .gate
+            .as_ref()
+            .map(|g| self.affine(input, rows, g, fraction))
+            .transpose()?;
+        let product = self.activate(
+            up.values,
+            gate.as_ref().map(|g| g.values),
+            fraction,
+            &weights.activation,
+        )?;
+        let down = self.affine(product.values, rows, &weights.down, fraction)?;
+        Ok(FeedForward {
+            up,
+            gate,
+            product,
+            down,
+        })
+    }
+}
+
+pub struct Rotary {
+    pub cos: Tensor,
+    pub sin: Tensor,
+}
+pub struct SoftmaxTables {
+    probabilities: Tensor,
+    sums: Tensor,
+    limit: i32,
+    max_rows: usize,
+}
+pub struct Attention {
+    pub queries: Affine,
+    pub keys: Affine,
+    pub values: Affine,
+    pub output: Affine,
+    pub query_heads: usize,
+    pub kv_heads: usize,
+    pub head_width: usize,
+    pub query_norm: Option<Normalization>,
+    pub key_norm: Option<Normalization>,
+    pub rotary: Option<Rotary>,
+    pub tables: SoftmaxTables,
+    pub scale: i32,
+    pub causal: bool,
+}
+pub struct AttentionTile {
+    pub first: usize,
+    pub rows: usize,
+    pub scores: Projection,
+    pub probabilities: Tensor,
+    pub addresses: Tensor,
+    pub excess: Tensor,
+    pub shifts: Tensor,
+    pub below: Tensor,
+    pub above: Tensor,
+    pub product: Projection,
+}
+pub struct AttentionForward {
+    pub queries: Projection,
+    pub keys: Projection,
+    pub values: Projection,
+    pub query_norm: Option<Normalized>,
+    pub key_norm: Option<Normalized>,
+    pub query_rotary: Option<Projection>,
+    pub key_rotary: Option<Projection>,
+    pub joined: Tensor,
+    pub output: Projection,
+}
+impl Program<'_> {
+    pub fn softmax_tables(
+        &mut self,
+        probabilities: &[i32],
+        sums: &[i32],
+        limit: i32,
+        max_rows: usize,
+    ) -> Result<SoftmaxTables> {
+        let len = sums.len();
+        if len < 2
+            || !len.is_power_of_two()
+            || probabilities.len() != len
+            || limit <= 0
+            || max_rows == 0
+            || probabilities.iter().any(|&v| v < 0)
+            || sums.iter().any(|&v| v < 0)
+            || sums.windows(2).any(|w| w[0] < w[1])
+            || sums[len - 2] != sums[len - 1]
+            || max_rows as u128 * sums[len - 1] as u128 > limit as u128
+        {
+            return Err(Error::Shape("softmax table contract"));
+        }
+        Ok(SoftmaxTables {
+            probabilities: self.integers(probabilities)?,
+            sums: self.integers(sums)?,
+            limit,
+            max_rows,
+        })
+    }
+    pub fn rotary(
+        &mut self,
+        input: Tensor,
+        shape: [usize; 3],
+        fraction: u32,
+        table: &Rotary,
+    ) -> Result<Projection> {
+        let [rows, heads, width] = shape;
+        self.check(input, Some(1))?;
+        self.check(table.cos, Some(1))?;
+        self.check(table.sin, Some(1))?;
+        let n = extent(extent(rows, heads)?, width)?;
+        if width < 2
+            || !width.is_power_of_two()
+            || input.len() != n
+            || table.cos.len() != extent(rows, width / 2)?
+            || table.sin.len != table.cos.len
+            || fraction > 30
+        {
+            return Err(Error::Shape("rotary dimensions"));
+        }
+        let values = self.allocation(extent(n, 2)?, n, 1, None)?;
+        self.record(
+            "rotary",
+            [input, table.cos, table.sin, values],
+            &[heads as u32, width as u32, fraction],
+            n,
+            THREADS,
+        )?;
+        Ok(Projection {
+            values,
+            remainders: Tensor {
+                offset: n as u32,
+                kind: 1,
+                ..values
+            },
+        })
+    }
+    /// A tile callback may persist witnesses and explicitly finish a streaming
+    /// window. It receives no committed hidden-state boundary or CPU tensor.
+    pub fn attention(
+        &mut self,
+        input: Tensor,
+        rows: usize,
+        fraction: u32,
+        weights: &Attention,
+        mut tile: impl FnMut(&mut Self, &AttentionTile) -> Result<()>,
+    ) -> Result<AttentionForward> {
+        let heads = weights.query_heads;
+        let kv = weights.kv_heads;
+        let d = weights.head_width;
+        if rows > weights.tables.max_rows
+            || heads == 0
+            || kv == 0
+            || !heads.is_multiple_of(kv)
+            || d == 0
+            || fraction > 30
+            || weights.queries.output != extent(heads, d)?
+            || weights.keys.output != extent(kv, d)?
+            || weights.values.output != weights.keys.output
+            || weights.output.input != weights.queries.output
+            || weights.queries.input != weights.keys.input
+            || weights.queries.input != weights.values.input
+        {
+            return Err(Error::Shape("attention dimensions"));
+        }
+        let queries = self.affine(input, rows, &weights.queries, fraction)?;
+        let keys = self.affine(input, rows, &weights.keys, fraction)?;
+        let values = self.affine(input, rows, &weights.values, fraction)?;
+        let query_norm = weights
+            .query_norm
+            .as_ref()
+            .map(|w| self.normalize(queries.values, rows * heads, d, fraction, w))
+            .transpose()?;
+        let key_norm = weights
+            .key_norm
+            .as_ref()
+            .map(|w| self.normalize(keys.values, rows * kv, d, fraction, w))
+            .transpose()?;
+        let q = query_norm.as_ref().map_or(queries.values, |w| w.values);
+        let k = key_norm.as_ref().map_or(keys.values, |w| w.values);
+        let query_rotary = weights
+            .rotary
+            .as_ref()
+            .map(|w| self.rotary(q, [rows, heads, d], fraction, w))
+            .transpose()?;
+        let key_rotary = weights
+            .rotary
+            .as_ref()
+            .map(|w| self.rotary(k, [rows, kv, d], fraction, w))
+            .transpose()?;
+        let q = query_rotary.as_ref().map_or(q, |w| w.values);
+        let k = key_rotary.as_ref().map_or(k, |w| w.values);
+        let joined = self.output(extent(extent(rows, heads)?, d)?, 1)?;
+        for first in (0..rows).step_by(32) {
+            let count = 32.min(rows - first);
+            let cells = extent(extent(count, heads)?, rows)?;
+            let head_rows = extent(count, heads)?;
+            let op = [
+                rows as u32,
+                first as u32,
+                count as u32,
+                heads as u32,
+                kv as u32,
+                d as u32,
+                weights.scale as u32,
+                fraction,
+                weights.causal as u32,
+            ];
+            let scores = self.allocation(
+                extent(cells, if fraction <= 15 { 2 } else { 3 })?,
+                cells,
+                1,
+                None,
+            )?;
+            self.record("attention_scores", [q, k, k, scores], &op, cells, THREADS)?;
+            let statistics = self.output(extent(head_rows, 6)?, 4)?;
+            let mut soft = op;
+            soft[6] = weights.tables.limit as u32;
+            self.record(
+                "softmax_rows",
+                [scores, weights.tables.sums, weights.tables.sums, statistics],
+                &soft,
+                head_rows * THREADS,
+                THREADS,
+            )?;
+            let probabilities = self.allocation(extent(cells, 4)?, cells, 1, None)?;
+            self.record(
+                "softmax_values",
+                [
+                    scores,
+                    weights.tables.probabilities,
+                    statistics,
+                    probabilities,
+                ],
+                &soft,
+                cells,
+                THREADS,
+            )?;
+            let n = extent(head_rows, d)?;
+            let product = self.allocation(extent(n, 2)?, n, 1, None)?;
+            self.record(
+                "attention_values",
+                [probabilities, values.values, values.values, product],
+                &op,
+                n,
+                THREADS,
+            )?;
+            let destination = Tensor {
+                offset: (first * heads * d) as u32,
+                len: n as u32,
+                ..joined
+            };
+            self.record(
+                "scatter",
+                [product, product, product, destination],
+                &[],
+                n,
+                THREADS,
+            )?;
+            let trace = AttentionTile {
+                first,
+                rows: count,
+                scores: Projection {
+                    values: scores,
+                    remainders: Tensor {
+                        offset: cells as u32,
+                        kind: if fraction <= 15 { 1 } else { 6 },
+                        ..scores
+                    },
+                },
+                probabilities,
+                addresses: Tensor {
+                    offset: cells as u32,
+                    ..probabilities
+                },
+                excess: Tensor {
+                    offset: (2 * cells) as u32,
+                    kind: 6,
+                    ..probabilities
+                },
+                shifts: Tensor {
+                    len: head_rows as u32,
+                    kind: 5,
+                    ..statistics
+                },
+                below: Tensor {
+                    offset: (2 * head_rows) as u32,
+                    len: head_rows as u32,
+                    kind: 6,
+                    ..statistics
+                },
+                above: Tensor {
+                    offset: (4 * head_rows) as u32,
+                    len: head_rows as u32,
+                    kind: 6,
+                    ..statistics
+                },
+                product: Projection {
+                    values: product,
+                    remainders: Tensor {
+                        offset: n as u32,
+                        kind: 1,
+                        ..product
+                    },
+                },
+            };
+            tile(self, &trace)?;
+        }
+        let output = self.affine(joined, rows, &weights.output, fraction)?;
+        Ok(AttentionForward {
+            queries,
+            keys,
+            values,
+            query_norm,
+            key_norm,
+            query_rotary,
+            key_rotary,
+            joined,
+            output,
+        })
+    }
+}
+
+pub struct DecoderLayer {
+    pub attention_norm: Normalization,
+    pub attention: Attention,
+    pub mlp_norm: Normalization,
+    pub mlp: Mlp,
+}
+pub struct Qwen3 {
+    pub embeddings: Tensor,
+    pub layers: Vec<DecoderLayer>,
+    pub final_norm: Normalization,
+    pub width: usize,
+    pub fraction: u32,
+}
+pub struct LayerForward {
+    pub input: Tensor,
+    pub attention_norm: Normalized,
+    pub attention: AttentionForward,
+    pub residual: Tensor,
+    pub mlp_norm: Normalized,
+    pub mlp: FeedForward,
+    pub output: Tensor,
+}
+/// A recorder owns witness persistence and explicit streaming boundaries.
+/// Calls follow the literal model order; there is no mutable evaluation registry.
+pub trait Recorder {
+    fn tile(&mut self, program: &mut Program<'_>, layer: usize, tile: &AttentionTile)
+        -> Result<()>;
+    fn layer(
+        &mut self,
+        program: &mut Program<'_>,
+        layer: usize,
+        trace: &LayerForward,
+    ) -> Result<()>;
+}
+impl Program<'_> {
+    pub fn embedding(&mut self, tokens: Tensor, table: Tensor, width: usize) -> Result<Tensor> {
+        self.check(tokens, Some(1))?;
+        self.check(table, Some(1))?;
+        if width == 0 || !table.len().is_multiple_of(width) {
+            return Err(Error::Shape("embedding dimensions"));
+        }
+        let output = self.output(extent(tokens.len(), width)?, 1)?;
+        self.record(
+            "embedding",
+            [tokens, table, table, output],
+            &[width as u32, (table.len() / width) as u32],
+            output.len(),
+            THREADS,
+        )?;
+        Ok(output)
+    }
+    /// Qwen3 decoder body through final RMSNorm. Output-head selection and
+    /// the reverse proof are separate obligations, not implied by this call.
+    pub fn qwen3_hidden(
+        &mut self,
+        tokens: Tensor,
+        model: &Qwen3,
+        recorder: &mut impl Recorder,
+    ) -> Result<Normalized> {
+        if model.layers.is_empty() || model.fraction > 30 || model.final_norm.centered {
+            return Err(Error::Shape("Qwen3 parameters"));
+        }
+        let rows = tokens.len();
+        let mut value = self.embedding(tokens, model.embeddings, model.width)?;
+        for (index, layer) in model.layers.iter().enumerate() {
+            if layer.attention_norm.centered
+                || layer.mlp_norm.centered
+                || !layer.attention.causal
+                || layer.attention.rotary.is_none()
+                || layer.attention.query_norm.is_none()
+                || layer.attention.key_norm.is_none()
+                || layer.mlp.gate.is_none()
+            {
+                return Err(Error::Shape("Qwen3 decoder structure"));
+            }
+            let norm = self.normalize(
+                value,
+                rows,
+                model.width,
+                model.fraction,
+                &layer.attention_norm,
+            )?;
+            let attention = self.attention(
+                norm.values,
+                rows,
+                model.fraction,
+                &layer.attention,
+                |p, t| recorder.tile(p, index, t),
+            )?;
+            let residual = self.add(value, attention.output.values)?;
+            let mlp_norm =
+                self.normalize(residual, rows, model.width, model.fraction, &layer.mlp_norm)?;
+            let mlp = self.mlp(mlp_norm.values, rows, model.fraction, &layer.mlp)?;
+            let output = self.add(residual, mlp.down.values)?;
+            let trace = LayerForward {
+                input: value,
+                attention_norm: norm,
+                attention,
+                residual,
+                mlp_norm,
+                mlp,
+                output,
+            };
+            recorder.layer(self, index, &trace)?;
+            value = output;
+        }
+        self.normalize(value, rows, model.width, model.fraction, &model.final_norm)
+    }
+}

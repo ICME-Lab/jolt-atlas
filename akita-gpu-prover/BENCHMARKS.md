@@ -594,3 +594,56 @@ actual Metal device; 11 measurement tests were skipped. Formatting and
 all-target Clippy with warnings denied passed. Coverage includes exact native
 transcript bytes, mixed quadratic terms, normalized rounds with tau zero/one,
 and rejection of false claims at the terminal relation.
+
+## Independent replacement, 2026-11-30
+
+All preceding sections describe the deleted implementation. The statement above
+about the "current direct path" is historical and does not describe this rewrite.
+
+`measurements/resident-rewrite.csv` records the independent replacement. Device
+creation and shader compilation are excluded. `record_ms` includes host command
+recording and input uploads. `execute_ms` includes command encoding, submission,
+completion wait and any requested readback. `gpu_ms` is command-buffer GPU time.
+These are component tests on synthetic data, not a model proof or full PCS.
+Sumcheck/ring tests use five measured trials after one warmup; model arithmetic
+uses three measured trials after one warmup. Values below are column medians.
+
+| Component | Record ms | Execute ms | GPU ms | Dispatches | Submissions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Quadratic Sumcheck, 1,048,576 entries, native loss 2 | 2.314 | 5.641 | 4.895 | 40 | 1 |
+| Public setup + inner ring image + balanced digits, 1,048,576 logical entries | 0.948 | 46.020 | 44.960 | 5 | 1 |
+| Cached-setup inner ring image + balanced digits, same input | 0.348 | 23.174 | 22.688 | 3 | 1 |
+| Gated MLP, 64 rows, width 1,024, intermediate 3,072 | 3.710 | 12.248 | 11.411 | 4 | 1 |
+| Gated MLP, 256 rows, same widths | 3.544 | 45.733 | 44.316 | 4 | 1 |
+| RMSNorm, 64 rows, width 1,024 | 0.069 | 0.447 | 0.164 | 2 | 1 |
+| RMSNorm, 256 rows, width 1,024 | 0.266 | 0.650 | 0.296 | 2 | 1 |
+| Tiled Attention, 128 rows | 9.909 | 16.587 | 14.330 | 30 | 5 |
+| Tiled Attention, 256 rows | 10.335 | 33.771 | 29.637 | 50 | 9 |
+
+Attention uses width 1,024, 16 query heads, eight KV heads, head width 128,
+Q/K RMSNorm, identity-valued public RoPE fixtures, causal masking and a synthetic
+monotone Softmax table. All tile windows and the final projection submission are
+included. Its record time is total elapsed time minus measured execution waits.
+These inputs measure arithmetic, not real-checkpoint accuracy or proof speed.
+
+`resident-rewrite-before-tail.csv` is the immediately preceding same-fixture
+measurement: quadratic execution was 7.043 ms, GPU time 5.635 ms, 83 dispatches,
+one submission. Sharing equal-operand folds and keeping the last eight rounds in
+one threadgroup reduces execution by about 20%. The preparation-plus-execution
+median sum changes from 9.557 ms to 7.955 ms, about 17%; this sum of separate
+medians is not a paired end-to-end median. No model-wide speedup follows from it.
+Ring timings are effectively unchanged. Retained earlier CSV snapshots document
+writer-buffer and compact-remainder changes; their MLP fixtures differ, so they
+must not be used for an arithmetic speedup ratio.
+
+The MLP fixture now matches the historical `model-arithmetic-split.csv` dimensions,
+inputs and separate up/gate/down matrices. Historical execution was 44.102 ms
+for 64 rows and 169.079 ms for 256 rows; replacement execution is 12.248 ms and
+45.733 ms. This is a comparison with the previous host-controlled **GPU**
+implementation, not a CPU baseline. Different measurement sessions can vary.
+
+A complete PCS opening still needs the native schedule, root/recursive payloads,
+responses, range/relation Sumchecks and terminal verifier. The raw ring-image
+measurement does not price those missing stages. In particular, the earlier
+1–3 hour whole-model estimate was withdrawn; see DESIGN.md for the batching
+observation that invalidated it.

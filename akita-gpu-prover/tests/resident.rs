@@ -2127,7 +2127,12 @@ fn catalog_root_commitment_checks_mixed_rings_slices_and_both_compression_maps()
     let source = p.addresses(&addresses).unwrap();
     let committed = p.root_commit(&key, source).unwrap();
     let hints = committed.hints();
-    let output: Vec<_> = [committed.payload].into_iter().chain(hints).collect();
+    let quotients = p.root_compression_quotients(&key, &committed).unwrap();
+    let output: Vec<_> = [committed.payload]
+        .into_iter()
+        .chain(hints)
+        .chain(quotients)
+        .collect();
     let got = p.execute(&output).unwrap();
     assert_eq!(got.outputs[0].len(), 64);
     assert_eq!(got.submissions, 1);
@@ -2241,6 +2246,20 @@ fn catalog_root_commitment_checks_mixed_rings_slices_and_both_compression_maps()
     assert_eq!(unpack(&got.outputs[5]), second_digits);
     let payload = image(&second_digits, 256, 16);
     assert_eq!(fields(&got.outputs[0]), payload);
+    for (digits, degree, result) in [(&first_digits, 32, 7), (&second_digits, 16, 8)] {
+        let mut high = vec![F::zero(); degree];
+        for (key, witness) in public.chunks_exact(degree).zip(digits.chunks_exact(degree)) {
+            for (i, &digit) in witness.iter().enumerate() {
+                assert!(matches!(digit, -1 | 0));
+                if digit == -1 {
+                    for (j, &coefficient) in key.iter().enumerate().skip(degree - i) {
+                        high[i + j - degree] = high[i + j - degree] - coefficient;
+                    }
+                }
+            }
+        }
+        assert_eq!(fields(&got.outputs[result]), high);
+    }
 }
 
 #[test]
@@ -2287,6 +2306,20 @@ fn measure_complete_root_and_fused_relation() {
             let output = p.flush(&[]).unwrap();
             if trial > 0 {
                 csv.push_str(&format!("root_commit_{variables}_{polynomials},{elements},{trial},{:.6},{:.6},{:.6},{},{}\n",record.as_secs_f64()*1000.,output.wall_time.as_secs_f64()*1000.,output.gpu_time.as_secs_f64()*1000.,output.dispatches,output.submissions));
+            }
+        }
+        let commitment = p.root_commit(&key, source).unwrap();
+        p.flush(&[]).unwrap();
+        for trial in 0..4 {
+            let start = Instant::now();
+            let quotients = p.root_compression_quotients(&key, &commitment).unwrap();
+            for quotient in quotients {
+                p.retire(quotient).unwrap();
+            }
+            let record = start.elapsed();
+            let output = p.flush(&[]).unwrap();
+            if trial > 0 {
+                csv.push_str(&format!("compression_quotients_{variables}_{polynomials},{elements},{trial},{:.6},{:.6},{:.6},{},{}\n",record.as_secs_f64()*1000.,output.wall_time.as_secs_f64()*1000.,output.gpu_time.as_secs_f64()*1000.,output.dispatches,output.submissions));
             }
         }
     }

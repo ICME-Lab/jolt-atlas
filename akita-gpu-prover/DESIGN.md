@@ -165,3 +165,16 @@ archived v128-policy notes describe an older 16->8 ladder and are not authority.
 Root commitment still needs the recursive opening driver before it proves any
 evaluation. Resource limits may reject a trusted profile's large allocations;
 this must not silently substitute a different security profile.
+
+Stage 2 delays each fold until the next coefficient kernel consumes it. The
+kernel reads the previous values, folds in registers and uses those values
+for coefficient accumulation before writing them out for the following round.
+Two alternating scratch buffers hold the shrinking operands and partial sums.
+The final consistency kernel performs the last fold and emits the two terminal
+evaluations. The compact original tables remain available for the opening.
+
+The root compression quotients stay on the device. A cyclic product supplies
+the sum of the low and high halves of the ordinary product. The stored
+negacyclic image supplies their difference. Half of the difference between
+the two images gives the quotient by X^D + 1. The test uses direct ordinary
+polynomial multiplication to check both quotient vectors.

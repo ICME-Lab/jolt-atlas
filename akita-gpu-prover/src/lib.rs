@@ -29,7 +29,7 @@ impl From<MetalError> for Error {
 }
 const THREADS: usize = 128;
 static OWNERS: AtomicU64 = AtomicU64::new(1);
-const KERNELS: [&str; 41] = [
+const KERNELS: [&str; 42] = [
     "projection",
     "lookup",
     "combine",
@@ -71,6 +71,7 @@ const KERNELS: [&str; 41] = [
     "negative_binary",
     "root_addresses",
     "outer_slices",
+    "ring_quotient",
 ];
 
 pub struct Gpu {
@@ -125,6 +126,7 @@ pub struct Projection {
 pub struct RingKey {
     owner: u64,
     transformed: Tensor,
+    coefficients: Tensor,
     parameters: Tensor,
     rows: usize,
     columns: usize,
@@ -419,27 +421,41 @@ impl Program<'_> {
         }
         let params = ring_parameters(degree);
         let parameters = self.allocation(params.len(), params.len(), 4, Some(&params))?;
-        let words = extent(coefficients.len(), 6)?;
-        let transformed = self.output(words, 4)?;
-        self.record(
-            "key_transform",
-            [coefficients, coefficients, parameters, transformed],
-            &[degree as u32, coefficients.len() as u32],
-            words / 2,
-            degree / 2,
-        )?;
+        let transformed = self.transform_key(coefficients, parameters, degree, false)?;
         Ok(RingKey {
             owner: self.owner,
             transformed,
+            coefficients,
             parameters,
             rows,
             columns,
             degree,
         })
     }
+    fn transform_key(
+        &mut self,
+        coefficients: Tensor,
+        parameters: Tensor,
+        degree: usize,
+        cyclic: bool,
+    ) -> Result<Tensor> {
+        let words = extent(coefficients.len(), 6)?;
+        let transformed = self.output(words, 4)?;
+        self.record(
+            "key_transform",
+            [coefficients, coefficients, parameters, transformed],
+            &[degree as u32, coefficients.len() as u32, cyclic as u32],
+            words / 2,
+            degree / 2,
+        )?;
+        Ok(transformed)
+    }
     /// Exact negacyclic Ajtai image; successor operations consume its GPU handle.
     /// This does not claim to provide the recursive Akita opening protocol.
     pub fn ring_commit(&mut self, key: &RingKey, source: Tensor) -> Result<Tensor> {
+        self.ring_image(key, source, false)
+    }
+    fn ring_image(&mut self, key: &RingKey, source: Tensor, cyclic: bool) -> Result<Tensor> {
         self.check(source, None)?;
         if key.owner != self.owner
             || !matches!(source.kind, 2 | 3)
@@ -459,10 +475,16 @@ impl Program<'_> {
             batches as u32,
             tile as u32,
             tiles as u32,
+            cyclic as u32,
         ];
+        let transformed = if cyclic {
+            self.transform_key(key.coefficients, key.parameters, key.degree, true)?
+        } else {
+            key.transformed
+        };
         self.record(
             "ring_product",
-            [source, key.transformed, key.parameters, residues],
+            [source, transformed, key.parameters, residues],
             &p,
             6 * batches * key.rows.div_ceil(4) * tiles * (key.degree / 2),
             key.degree / 2,
@@ -476,6 +498,9 @@ impl Program<'_> {
             key.degree / 2,
         )?;
         self.retire(residues)?;
+        if cyclic {
+            self.retire(transformed)?;
+        }
         Ok(y)
     }
     /// Release an allocation after the next explicit window finishes. All its
@@ -2379,10 +2404,30 @@ impl Program<'_> {
         )?;
         let mut linear = relation.weights;
         let mut messages = Vec::with_capacity(rounds);
+        let mut workspace = [None; 2];
+        let bits = work_bits(3)?;
         for round in 0..rounds {
             let (equality, low) = self.split_equality(relation.anchor, round + 1)?;
-            let groups = (witness.len() / 2).div_ceil(THREADS);
-            let partials = self.output(groups * 3, 0)?;
+            let cells = witness.len() >> usize::from(round != 0);
+            let groups = (cells / 2).div_ceil(THREADS);
+            let partial_count = groups * 3;
+            let storage = if round == 0 {
+                self.output(partial_count, 0)?
+            } else {
+                let slot = &mut workspace[(round - 1) % 2];
+                match *slot {
+                    Some(storage) => storage,
+                    None => {
+                        let storage = self.output(partial_count + 2 * cells, 0)?;
+                        *slot = Some(storage);
+                        storage
+                    }
+                }
+            };
+            let partials = Tensor {
+                len: partial_count as u32,
+                ..storage
+            };
             let params = [
                 round as u32,
                 rounds as u32,
@@ -2393,38 +2438,47 @@ impl Program<'_> {
                 bounds[1],
                 bounds[2],
                 bounds[3],
+                partial_count as u32,
             ];
             self.record(
                 "relation_coefficients",
-                [witness, linear, equality, partials],
+                [witness, linear, equality, storage],
                 &params,
                 groups * THREADS,
                 THREADS,
             )?;
             self.commands.last_mut().unwrap().auxiliary = Some(control);
+            if round > 0 {
+                witness = Tensor {
+                    offset: (4 * partial_count) as u32,
+                    len: cells as u32,
+                    ..storage
+                };
+                linear = Tensor {
+                    offset: (4 * (partial_count + cells)) as u32,
+                    ..witness
+                };
+            } else {
+                self.retire(storage)?;
+            }
+            self.retire(equality)?;
             let wire = self.output(16, 4)?;
             self.record(
                 "relation_round",
                 [transcript.state, partials, control, wire],
-                &[round as u32, work_bits(3)?, rounds as u32],
+                &[round as u32, bits, rounds as u32],
                 THREADS,
                 THREADS,
             )?;
-            let r = Tensor {
-                offset: 4 * (round + 1) as u32,
-                len: 1,
-                ..control
-            };
-            witness = self.fold(witness, r)?;
-            linear = self.fold(linear, r)?;
             messages.push(Wire {
                 storage: wire,
                 nonce_at: Some(48),
             });
         }
+        let terminal = self.output(2, 0)?;
         self.record(
             "relation_end",
-            [witness, linear, control, dummy],
+            [witness, linear, control, terminal],
             &[
                 rounds as u32,
                 relation.support.len() as u32,
@@ -2436,6 +2490,14 @@ impl Program<'_> {
             1,
             1,
         )?;
+        for storage in workspace.into_iter().flatten() {
+            self.retire(storage)?;
+        }
+        let witness = Tensor { len: 1, ..terminal };
+        let linear = Tensor {
+            offset: 4,
+            ..witness
+        };
         let point = Tensor {
             offset: 4,
             len: rounds as u32,
@@ -2654,6 +2716,7 @@ pub struct RootKey {
 }
 pub struct RootCommitment {
     pub payload: Tensor,
+    compression_key: [Tensor; 2],
     inner: Tensor,
     outer: Tensor,
     outer_digits: Tensor,
@@ -2710,7 +2773,6 @@ impl Program<'_> {
                 shape.degree,
             )?);
         }
-        self.retire(setup)?;
         let mut keys = keys.into_iter();
         Ok(RootKey {
             profile,
@@ -2783,11 +2845,49 @@ impl Program<'_> {
         let payload = self.ring_commit(&key.compression[1], second)?;
         Ok(RootCommitment {
             payload,
+            compression_key: key.compression.each_ref().map(|key| key.transformed),
             inner,
             outer,
             outer_digits,
             compression_digits: [first, second],
             first_image,
         })
+    }
+}
+
+impl Program<'_> {
+    /// Lift the two root compression equations to ordinary polynomial products.
+    /// Each quotient stays on the GPU for decomposition into the fold witness.
+    pub fn root_compression_quotients(
+        &mut self,
+        key: &RootKey,
+        commitment: &RootCommitment,
+    ) -> Result<[Tensor; 2]> {
+        for (k, t) in key.compression.iter().zip(commitment.compression_key) {
+            if (k.transformed.owner, k.transformed.allocation) != (t.owner, t.allocation) {
+                return Err(Error::Shape("commitment key mismatch"));
+            }
+        }
+        let mut quotients = Vec::with_capacity(2);
+        for ((key, digits), image) in key
+            .compression
+            .iter()
+            .zip(commitment.compression_digits)
+            .zip([commitment.first_image, commitment.payload])
+        {
+            self.check(image, Some(0))?;
+            let cyclic = self.ring_image(key, digits, true)?;
+            let quotient = self.output(key.degree, 0)?;
+            self.record(
+                "ring_quotient",
+                [cyclic, image, image, quotient],
+                &[],
+                key.degree,
+                THREADS,
+            )?;
+            self.retire(cyclic)?;
+            quotients.push(quotient);
+        }
+        Ok([quotients[0], quotients[1]])
     }
 }

@@ -261,7 +261,8 @@ kernel void key_transform(ARGS, uint t [[thread_index_in_threadgroup]],
   threadgroup uint v[1024];
   for (uint k = 0; k < 2; ++k) {
     uint at = 2 * t + k, rev = reverse_bits(at) >> (32 - ctz(n));
-    v[at] = uint(ulong(residue(a + cfg.v[0], ring * n + rev, q)) * roots[8 + rev] % q);
+    uint x = residue(a + cfg.v[0], ring * n + rev, q);
+    v[at] = cfg.v[14] ? x : uint(ulong(x) * roots[8 + rev] % q);
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
   transform(v, roots + 8 + n, n, q, t);
@@ -292,7 +293,7 @@ kernel void ring_product(ARGS, uint t [[thread_index_in_threadgroup]],
       int x = cfg.v[8] == 3 ? byte_signed(a + cfg.v[0], index)
                             : int(byte_value(a + cfg.v[0], index / 16) == index % 16);
       uint z = x < 0 ? q - uint(-x) : uint(x);
-      v[at] = uint(ulong(z) * roots[8 + rev] % q);
+      v[at] = cfg.v[18] ? z : uint(ulong(z) * roots[8 + rev] % q);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     transform(v, roots + 8 + n, n, q, t);
@@ -377,7 +378,8 @@ kernel void ring_finish(ARGS, uint t [[thread_index_in_threadgroup]],
     transform(v, roots + 8 + 2 * n, n, q, t);
     for (uint k = 0; k < 2; ++k) {
       uint at = 2 * t + k;
-      remainders[2 * prime + k] = uint((ulong(v[at]) * roots[1] % q) * roots[8 + 3 * n + at] % q);
+      uint x = uint(ulong(v[at]) * roots[1] % q);
+      remainders[2 * prime + k] = cfg.v[18] ? x : uint(ulong(x) * roots[8 + 3 * n + at] % q);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
   }
@@ -1352,11 +1354,32 @@ kernel void relation_coefficients(ARGS, device const uint *ctl [[buffer(6)]],
   uint round = cfg.v[12], n = cfg.v[13];
   device const uint *control = ctl + cfg.v[15];
   Scalar q[3] = {Scalar::zero(), Scalar::zero(), Scalar::zero()};
-  if (2 * i < cfg.v[4]) {
-    Scalar x = value(a, cfg.v[0], 2 * i, cfg.v[8]),
-           dx = value(a, cfg.v[0], 2 * i + 1, cfg.v[8]) - x;
-    Scalar y = value(b, cfg.v[1], 2 * i, cfg.v[9]),
-           dy = value(b, cfg.v[1], 2 * i + 1, cfg.v[9]) - y;
+  uint cells = round ? cfg.v[4] / 2 : cfg.v[4];
+  if (2 * i < cells) {
+    Scalar x, x1, y, y1;
+    if (round == 0) {
+      x = value(a, cfg.v[0], 2 * i, cfg.v[8]);
+      x1 = value(a, cfg.v[0], 2 * i + 1, cfg.v[8]);
+      y = value(b, cfg.v[1], 2 * i, cfg.v[9]);
+      y1 = value(b, cfg.v[1], 2 * i + 1, cfg.v[9]);
+    } else {
+      Scalar r = scalar(control, round);
+      uint first = 4 * i;
+      Scalar w0 = value(a, cfg.v[0], first, cfg.v[8]);
+      Scalar w1 = value(a, cfg.v[0], first + 2, cfg.v[8]);
+      Scalar l0 = value(b, cfg.v[1], first, cfg.v[9]);
+      Scalar l1 = value(b, cfg.v[1], first + 2, cfg.v[9]);
+      x = w0 + r * (value(a, cfg.v[0], first + 1, cfg.v[8]) - w0);
+      x1 = w1 + r * (value(a, cfg.v[0], first + 3, cfg.v[8]) - w1);
+      y = l0 + r * (value(b, cfg.v[1], first + 1, cfg.v[9]) - l0);
+      y1 = l1 + r * (value(b, cfg.v[1], first + 3, cfg.v[9]) - l1);
+      uint offset = cfg.v[21] + 2 * i;
+      store(out + cfg.v[3], offset, x);
+      store(out + cfg.v[3], offset + 1, x1);
+      store(out + cfg.v[3], offset + cells, y);
+      store(out + cfg.v[3], offset + cells + 1, y1);
+    }
+    Scalar dx = x1 - x, dy = y1 - y;
     Scalar tau = scalar(control, n + 3 + round),
            suffix = equality_weight(c + cfg.v[2], i, cfg.v[14]);
     Scalar c0 = suffix * (Scalar::one() - tau) *
@@ -1440,7 +1463,12 @@ kernel void relation_end(ARGS, uint t [[thread_position_in_grid]]) {
   if (atomic_load_explicit(error, memory_order_relaxed) || t)
     return;
   uint n = cfg.v[12];
+  Scalar r = scalar(c + cfg.v[2], n);
   Scalar x = value(a, cfg.v[0], 0, cfg.v[8]), y = value(b, cfg.v[1], 0, cfg.v[9]);
+  x = x + r * (value(a, cfg.v[0], 1, cfg.v[8]) - x);
+  y = y + r * (value(b, cfg.v[1], 1, cfg.v[9]) - y);
+  store(out + cfg.v[3], 0, x);
+  store(out + cfg.v[3], 1, y);
   Scalar weight = supported_weight(c + cfg.v[2], n, n, 0, cfg.v[13], cfg.v[14], cfg.v[15],
                                    cfg.v[16], cfg.v[17]);
   if (any((x * y + weight * x * (x + Scalar::one())).limb != scalar(c + cfg.v[2], 0).limb))
@@ -1483,4 +1511,13 @@ kernel void outer_slices(ARGS, uint word [[thread_position_in_grid]]) {
     packed |= digit << (8 * j);
   }
   out[cfg.v[3] + word] = packed;
+}
+
+// The cyclic image adds the high half; the negacyclic image subtracts it.
+kernel void ring_quotient(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  Scalar twice = scalar(a + cfg.v[0], i) - scalar(b + cfg.v[1], i);
+  Scalar inverse_two = Scalar{uint4(0x80002c05u, 0xffffffffu, 0xffffffffu, 0x7fffffffu)};
+  store(out + cfg.v[3], i, twice * inverse_two);
 }

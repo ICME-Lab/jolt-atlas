@@ -690,7 +690,7 @@ results still do not establish a full-model proof time.
 
 ## Root commitment and fused Stage 2, 2026-11-30
 
-[Raw samples](measurements/resident-pcs.csv). The commitment samples reuse
+[Baseline samples](measurements/resident-pcs-before-fold-fusion.csv). The commitment samples reuse
 prepared keys and include transcript absorption. The two setup rows each report
 one sample and include source upload and transcript initialization. Other rows
 report medians of three samples after a warmup.
@@ -706,3 +706,16 @@ report medians of three samples after a warmup.
 Stage 2 uses synthetic relation weights supplied as inputs. Time for constructing
 those weights, the preceding stages, successor commitments, and terminal
 verification is outside this measurement.
+
+The [later samples](measurements/resident-pcs.csv) use the same Stage 2 inputs
+with folding inside the following coefficient kernel. At 1,048,576 digits,
+execution moved from 9.36 to 9.10 ms, GPU time from 8.25 to 8.07 ms, and
+dispatches from 107 to 67. Both runs used one submission. The measured time
+difference is small despite the reduction in dispatches. The implementation
+also reuses two buffers for folded values and round partials.
+
+The later run measured 3.46 ms and 2.27 ms for the two compression quotients
+of the 2-column and 47-column profiles, respectively. Each sample starts
+with resident digits and an existing commitment, then includes the cyclic
+key transforms and quotient computation. Digit decomposition and the
+successor commitment are outside these samples.

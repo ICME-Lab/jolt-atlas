@@ -92,11 +92,13 @@ point in four quadratic Sumcheck rounds. The verifier checks the transcript
 and derives the same point. The forward pass packs the actual gate indices and
 commits their four nibbles in columns indexed by token and digit. The root
 payloads enter the transcript before any model challenge. `Trace::open_silu`
-opens the groups covering each requested prefix using points recorded on Metal.
-The file verifier checks every opening and combines its columns with the token
-weights from Sumcheck. Each group holds 47 columns of 4,096 channels, including
+evaluates each group's columns at the model query. Sixteen cubic Sumcheck
+rounds bind these evaluations to one active address per live channel, all-zero
+padding and a two-bit most significant digit. The verifier checks the final
+column evaluations with one Akita opening per group and combines the original
+evaluations using the token weights. Each group holds 47 columns of 4,096 channels, including
 channel padding. The final group can span the end of a requested prefix.
 
-The inner SiLU one-hot constraints and interval bounds, exponential lookup and
+The inner SiLU interval bounds, exponential lookup and
 remaining rounding witnesses still require proof. See [BENCHMARKS.md](BENCHMARKS.md)
 for the scope of each timing.

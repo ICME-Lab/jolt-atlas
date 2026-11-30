@@ -1436,3 +1436,24 @@ bounds, and other model rounding witnesses remain outstanding. For one output
 at position 1,023 this layout needs 2,376 SiLU openings. At the measured
 16-token rate these openings alone would take about 12.8 minutes to generate.
 The earlier 1,024-token measurements excluded them.
+
+## Inner SiLU one-hot verification
+
+Same 16-token checkpoint and output position 15. Each of the 54 SiLU groups
+also proves Booleanity, one selected address per live channel, zero padding
+and the two-bit upper digit. The group Sumcheck ends at the point used for
+its single Akita opening. The other 12 openings cover the greedy head.
+
+| Measured portion | Wall time |
+|---|---:|
+| Trace, model Sumchecks and commitments | 2.297 s |
+| 12 greedy openings | 3.871 s |
+| 54 SiLU groups including commitments, Sumchecks and openings | 17.070 s |
+| Combined generation before serialization | 23.237 s |
+| Independent CPU verification of the model reduction and all openings | 25.864 s |
+
+One run. The file was 5,615,464 bytes. Each SiLU group adds 47 query
+evaluations and 48 Sumcheck coefficients (1,520 bytes). Akita proof lengths
+also vary. The benchmark does not isolate the GPU time of the new Sumcheck.
+The SiLU interval inequalities, inner softmax lookup and rounding constraints
+remain outside this verified statement.

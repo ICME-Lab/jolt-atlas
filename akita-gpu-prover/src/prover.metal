@@ -1019,13 +1019,14 @@ inline F bit_eq(F x,F y){return field_add(times(x,y),times(field_sub(word(1),x),
 struct DigitPair {F o,od,v,vd,addr;};
 // All active positions sharing a nibble use the same five factors in each address round.
 kernel void margin_nibbles(device const F *r,device const F *anchor,device DigitPair *lut,
-    constant uint &j,uint a [[thread_position_in_grid]]){
+    constant uint &mode,uint a [[thread_position_in_grid]]){
     if(a>=16)return;
+    uint j=mode&7;
     F one=word(1),o=one,v=one,value=0;
     for(uint bit=0;bit<4;bit++){
-        bool set=(a>>bit)&1; F t=anchor[bit];
-        if(bit<j){o=times(o,set?r[bit]:field_sub(one,r[bit]));v=times(v,bit_eq(r[bit],t));value=field_add(value,scale_word(r[bit],1u<<bit));}
-        if(bit>j){v=times(v,set?t:field_sub(one,t));if(set)value=field_add(value,word(1u<<bit));}
+        bool set=(a>>bit)&1; F t=anchor[bit];uint place=(mode&8)&&bit<2?0:1u<<bit;
+        if(bit<j){o=times(o,set?r[bit]:field_sub(one,r[bit]));v=times(v,bit_eq(r[bit],t));value=field_add(value,scale_word(r[bit],place));}
+        if(bit>j){v=times(v,set?t:field_sub(one,t));if(set)value=field_add(value,word(place));}
     }
     if(j==4){lut[a]={o,F(0),v,F(0),value};return;}
     F t=anchor[j];bool set=(a>>j)&1;
@@ -1044,8 +1045,8 @@ kernel void margin_address_round(device const uchar *address,device const Quarti
     for(uint i=group*512+lane;i<(group+1)*512;i+=128){
         uint a=address[i];if(a==16)continue;
         DigitPair l=lut[a];Quartic w=weight[i];
-        F u=field_add(w.a,times(w.b,l.addr)),du=scale_word(w.b,1u<<j);
-        if(any(w.d!=F(0))){Pair q=selector_line(selector_coords(meta,cfg.y+i,cfg.z,cfg.w),r,j,a);
+        F u=field_add(w.a,times(w.b,l.addr)),du=scale_word(w.b,!cfg.z&&j<2?0:1u<<j);
+        if(any(w.d!=F(0))){Pair q=selector_line(cfg.z?selector_coords(meta,cfg.y+i,cfg.z,cfg.w):meta,r,j,a);
             u=field_add(u,times(w.d,q.zero));du=field_add(du,times(w.d,q.quadratic));}
         sum=plus4(sum,margin_coeff(l.o,l.od,u,du,times(w.c,l.v),times(w.c,l.vd)));
     }
@@ -1055,7 +1056,7 @@ kernel void margin_rows(device const uchar *addr,device const Quartic *weight,de
     device Quartic *out,device const F *meta,device const F *r,constant uint3 &cfg,uint i [[thread_position_in_grid]]){
     uint a=addr[i];DigitPair l=lut[a&15];Quartic w=weight[i];
     F u=field_add(w.a,times(w.b,l.addr));
-    if(any(w.d!=F(0))){Pair q=selector_line(selector_coords(meta,cfg.x+i,cfg.y,cfg.z),r,4,0);u=field_add(u,times(w.d,q.zero));}
+    if(any(w.d!=F(0))){Pair q=selector_line(cfg.y?selector_coords(meta,cfg.x+i,cfg.y,cfg.z):meta,r,4,0);u=field_add(u,times(w.d,q.zero));}
     out[i]={a==16?F(0):l.o,u,times(w.c,l.v),F(0)};
 }
 kernel void margin_row_round(device const Quartic *src,device Quartic *out,constant uint &pairs,
@@ -2799,4 +2800,10 @@ kernel void silu_keys(device const int *x,device ushort *keys,constant uint &unu
 kernel void silu_columns(device const ushort *keys,device uchar *columns,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
     uint col=cfg.x+i/4096,row=col/4,c=i%4096;
     columns[i]=row<cfg.y&&c<3072?uchar((keys[row*3072+c]>>(4*(col%4)))&15):16;
+}
+
+kernel void silu_onehot_weights(device const F *anchor,device const F *row,device const F *query,
+    device Quartic *weights,constant uint &first,uint i [[thread_position_in_grid]]){
+    uint p=i/4096,c=i%4096;
+    weights[i]={times(anchor[16+p],row[c]),(first+p)%4==3?times(anchor[157+p],row[c]):F(0),times(anchor[63+p],row[c]),times(anchor[110+p],query[c])};
 }

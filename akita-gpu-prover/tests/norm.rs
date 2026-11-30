@@ -342,3 +342,22 @@ fn causal_maximum_records_the_key_and_signed_dot_before_overwriting_scores() {
         }
     }
 }
+
+#[test]
+fn silu_group_distinguishes_live_and_padded_columns() {
+    let mut record = crate::DigitOpening {
+        original: [0; 47],
+        rounds: [[0; 3]; 16],
+        values: [0; 47],
+        proof: Vec::new().into(),
+    };
+    let root = [0; 256];
+    let point = [0; 16];
+    assert!(record.onehot(&root, &point, 1, 1).is_ok());
+    assert!(record.onehot(&root, &point, 0, 1).is_err());
+    record.original[0] = 1;
+    assert!(record.onehot(&root, &point, 1, 1).is_err());
+    record.original[0] = 0;
+    record.values[3] = 1;
+    assert!(record.onehot(&root, &point, 1, 1).is_err());
+}

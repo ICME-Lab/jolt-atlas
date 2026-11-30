@@ -304,6 +304,7 @@ mod metal {
                     "silu_digit_reduce",
                     "silu_keys",
                     "silu_columns",
+                    "silu_onehot_weights",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -3027,6 +3028,20 @@ mod metal {
             let m = key.metal;
             let group = key.committed(m.buffer(47 * 4096, true)?)?;
             let point = m.buffer(256, true)?;
+            const N: usize = 47 * 4096;
+            let hash = m.upload(&super::hash(b"akita/silu/onehot/v1"))?;
+            let chain = m.buffer(32, true)?;
+            let anchors = m.buffer(204 * 16, true)?;
+            let round_point = m.buffer(256, true)?;
+            let lut = m.buffer(16 * 5 * 16, true)?;
+            let weights = m.buffer(64 * N, true)?;
+            let work = [m.buffer(64 * N, true)?, m.buffer(32 * N, true)?];
+            let parts = m.buffer(64 * N.div_ceil(512), true)?;
+            let basis = m.buffer(4096 * 16, true)?;
+            let query = m.buffer(4096 * 16, true)?;
+            let rows = m.buffer(47 * 256 * 16, true)?;
+            let original = m.buffer(47 * 16, false)?;
+            let rounds = m.buffer(16 * 48, false)?;
             let mut records = Vec::new();
             for (i, &pos) in positions.iter().enumerate() {
                 for layer in 0..27 {
@@ -3046,13 +3061,133 @@ mod metal {
                                 16u32,
                                 1,
                             );
-                            key.record_commit(e, &group)
+                            key.record_commit(e, &group)?;
+                            // Evaluate the model's query and bind all 47 values before drawing batching coefficients.
+                            for (dst, size, col) in [(&basis, 256u32, 1), (&query, 256, 0)] {
+                                m.dispatch(e, 59, &[(&point, 0), (dst, 0)], [size, 7, 8, col], 2);
+                            }
+                            m.dispatch(
+                                e,
+                                14,
+                                &[(&group.addresses, 0), (&basis, 0), (&rows, 0)],
+                                key.layout,
+                                94,
+                            );
+                            m.dispatch(
+                                e,
+                                15,
+                                &[(&rows, 0), (&query, 0), (&original, 0)],
+                                key.layout,
+                                47,
+                            );
+                            m.dispatch(e, 163, &[(&hash, 0), (&chain, 0)], 2u32, 1);
+                            for (src, words) in
+                                [(&group.root, 32u32), (&point, 32), (&original, 94)]
+                            {
+                                m.dispatch(
+                                    e,
+                                    44,
+                                    &[(&chain, 0), (src, 0), (src, 0)],
+                                    [words, 0],
+                                    1,
+                                );
+                            }
+                            m.dispatch(e, 45, &[(&chain, 0), (&anchors, 0)], 204u32, 2);
+                            for (src, dst) in [(&point, &query), (&anchors, &basis)] {
+                                m.dispatch(
+                                    e,
+                                    59,
+                                    &[(src, 4 * 16), (dst, 0)],
+                                    [4096u32, 0, 0, 1],
+                                    32,
+                                );
+                            }
+                            m.dispatch(
+                                e,
+                                191,
+                                &[(&anchors, 0), (&basis, 0), (&query, 0), (&weights, 0)],
+                                (47 * j) as u32,
+                                N / 128,
+                            );
+                            for rd in 0..16 {
+                                let pairs: usize = if rd < 4 { 4096 } else { 2048 >> (rd - 4) };
+                                let groups = (47 * pairs).div_ceil(512usize);
+                                if rd <= 4 {
+                                    m.dispatch(
+                                        e,
+                                        52,
+                                        &[(&round_point, 0), (&anchors, 0), (&lut, 0)],
+                                        8 | rd as u32,
+                                        1,
+                                    );
+                                    if rd == 4 {
+                                        m.dispatch(
+                                            e,
+                                            54,
+                                            &[
+                                                (&group.addresses, 0),
+                                                (&weights, 0),
+                                                (&lut, 0),
+                                                (&work[0], 0),
+                                                (&point, 0),
+                                                (&round_point, 0),
+                                            ],
+                                            [0u32; 3],
+                                            N / 128,
+                                        );
+                                    }
+                                }
+                                if rd < 4 {
+                                    m.dispatch(
+                                        e,
+                                        53,
+                                        &[
+                                            (&group.addresses, 0),
+                                            (&weights, 0),
+                                            (&lut, 0),
+                                            (&parts, 0),
+                                            (&point, 0),
+                                            (&round_point, 0),
+                                        ],
+                                        [rd as u32, 0, 0, 0],
+                                        groups,
+                                    );
+                                } else {
+                                    m.dispatch(
+                                        e,
+                                        55,
+                                        &[(&work[rd % 2], 0), (&parts, 0)],
+                                        (47 * pairs) as u32,
+                                        groups,
+                                    );
+                                }
+                                let x = (&round_point, rd * 16);
+                                m.dispatch(
+                                    e,
+                                    57,
+                                    &[(&parts, 0), (&rounds, rd * 48), (&chain, 0), x],
+                                    groups as u32,
+                                    1,
+                                );
+                                if rd >= 4 {
+                                    m.dispatch(
+                                        e,
+                                        56,
+                                        &[(&work[rd % 2], 0), (&work[(rd + 1) % 2], 0), x],
+                                        (47 * pairs) as u32,
+                                        (47 * pairs).div_ceil(128),
+                                    );
+                                }
+                            }
+                            Ok(())
                         })?;
                         if group.payload() != head.silu_root(live, layer, j) {
                             return Err("SiLU root differs from forward pass".into());
                         }
-                        let opening = group.open_at(&point, b"silu", 0)?;
+                        let opening = group.open_at(&round_point, b"silu", 0)?;
                         records.push(super::DigitOpening {
+                            original: unsafe { Metal::contents::<[u128; 47]>(&original).read() },
+                            rounds: unsafe { Metal::contents::<[[u128; 3]; 16]>(&rounds).read() },
                             values: opening.values.as_slice().try_into().unwrap(),
                             proof: opening.proof().into(),
                         });
@@ -6751,8 +6886,76 @@ pub struct DownClaim {
     pub remainder: u128,
 }
 pub struct DigitOpening<'a> {
+    pub original: [u128; 47],
+    pub rounds: [[u128; 3]; 16],
     pub values: [u128; 47],
     pub proof: std::borrow::Cow<'a, [u8]>,
+}
+impl DigitOpening<'_> {
+    fn onehot(
+        &self,
+        root: &[u8; 256],
+        point: &[u128; 16],
+        group: usize,
+        live: usize,
+    ) -> Result<Vec<u128>, String> {
+        if self
+            .original
+            .iter()
+            .chain(self.rounds.iter().flatten())
+            .chain(&self.values)
+            .any(|&x| x >= MODULUS)
+        {
+            return Err("noncanonical SiLU group".into());
+        }
+        let mut seed = hash(b"akita/silu/onehot/v1");
+        let mut bytes = seed.to_vec();
+        bytes.extend(root);
+        seed = hash(&bytes);
+        for fields in [point.as_slice(), self.original.as_slice()] {
+            bytes.clear();
+            bytes.extend(seed);
+            for x in fields {
+                bytes.extend(x.to_le_bytes());
+            }
+            seed = hash(&bytes);
+        }
+        let a = draw_fields(seed, 204);
+        let active = sub(1, mul(a[14], a[15]));
+        let mut claim = 0;
+        for c in 0..47 {
+            if group * 47 + c < 4 * live {
+                claim = add(claim, mul(a[16 + c], active));
+            }
+            claim = add(claim, mul(a[110 + c], self.original[c]));
+        }
+        let (r, _, end) = cubic_rounds(seed, claim, &self.rounds);
+        let eq = |p: &[u128], q: &[u128]| {
+            p.iter().zip(q).fold(1, |v, (&x, &y)| {
+                mul(v, add(mul(x, y), mul(sub(1, x), sub(1, y))))
+            })
+        };
+        let rows = eq(&a[4..16], &r[4..]);
+        let boolean = mul(rows, eq(&a[..4], &r[..4]));
+        let query = eq(point, &r);
+        let mut terminal = 0;
+        for (c, &o) in self.values.iter().enumerate() {
+            let mut mass = a[16 + c];
+            if (group * 47 + c) % 4 == 3 {
+                // A 14-bit SiLU address has a two-bit most significant digit.
+                mass = add(mass, mul(a[157 + c], add(mul(4, r[2]), mul(8, r[3]))));
+            }
+            let linear = add(mul(rows, mass), mul(query, a[110 + c]));
+            terminal = add(
+                terminal,
+                mul(o, add(linear, mul(mul(boolean, a[63 + c]), sub(o, 1)))),
+            );
+        }
+        if terminal != end {
+            return Err("SiLU address one-hot constraint failed".into());
+        }
+        Ok(r)
+    }
 }
 pub struct HeadProof<'a> {
     pub digit_openings: Vec<DigitOpening<'a>>,
@@ -6887,7 +7090,7 @@ impl<'a> HeadProof<'a> {
         {
             return Err(wire_error());
         }
-        out.write_all(b"AKQRED05")?;
+        out.write_all(b"AKQRED06")?;
         for (root, proof) in roots.iter().zip(openings) {
             out.write_all(root)?;
             out.write_all(
@@ -6898,6 +7101,8 @@ impl<'a> HeadProof<'a> {
             out.write_all(proof)?;
         }
         for record in &self.digit_openings {
+            record.original.put(&mut out)?;
+            record.rounds.put(&mut out)?;
             record.values.put(&mut out)?;
             out.write_all(
                 &u32::try_from(record.proof.len())
@@ -6932,10 +7137,17 @@ impl<'a> HeadProof<'a> {
         let k = positions.len();
         let mut digit_openings = Vec::new();
         for _ in 0..digit_opening_count(positions) {
+            let original = Wire::get(&mut input)?;
+            let rounds = Wire::get(&mut input)?;
             let values = Wire::get(&mut input)?;
             let n = u32::from_le_bytes(Wire::get(&mut input)?) as usize;
             let proof = input.split_off(..n).ok_or_else(wire_error)?.into();
-            digit_openings.push(DigitOpening { values, proof });
+            digit_openings.push(DigitOpening {
+                original,
+                rounds,
+                values,
+                proof,
+            });
         }
         let head = Self {
             digit_openings,
@@ -7053,7 +7265,7 @@ impl VerifierKey {
         file: &[u8],
     ) -> Result<HeadClaims, String> {
         let mut input = file
-            .strip_prefix(b"AKQRED05")
+            .strip_prefix(b"AKQRED06")
             .ok_or("wrong Qwen proof format")?;
         if positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
@@ -7148,15 +7360,17 @@ impl VerifierKey {
                 let mut digits = [0; 4];
                 for group in 0..silu_groups(pos as usize + 1) {
                     let record = records.next().unwrap();
+                    let root = head.silu_root(live, layer, group);
+                    let terminal = record.onehot(&root, &point, group, live)?;
                     verify_opening(
                         self,
                         b"silu",
-                        &head.silu_root(live, layer, group),
-                        &point,
+                        &root,
+                        &terminal,
                         &record.values,
                         &record.proof,
                     )?;
-                    for (c, &v) in record.values.iter().enumerate() {
+                    for (c, &v) in record.original.iter().enumerate() {
                         let col = 47 * group + c;
                         if col / 4 <= pos as usize {
                             digits[col % 4] = add(digits[col % 4], mul(time[col / 4], v));

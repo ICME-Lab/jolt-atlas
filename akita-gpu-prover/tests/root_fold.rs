@@ -183,7 +183,7 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
         // Independently evaluate coefficients in the high half of the
         // unreduced products, including the identically zero last coefficient.
         let reference = akita_types::derive_public_matrix_prefix::<Field>(
-            outer_width.max(polynomials * blocks * (degree / 128) * 43) * 128,
+            1 << 20,
             &akita_types::AkitaSetupSeed::shake256_paged_v1([57; 32]),
         );
         let key_words = reference.as_field_slice();
@@ -384,9 +384,11 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
         }
         assert_eq!(evaluation, image, "range image matches committed digits");
         let range_words = folded.range.terminal.read();
-        for index in 0..2 {
+        let mut batching = [to_field(0); 2];
+        for (index, slot) in batching.iter_mut().enumerate() {
             verifier.check_grind(1).unwrap();
             let r = verifier.challenges::<Field>(1).unwrap()[0];
+            *slot = r;
             assert_eq!(
                 r.to_canonical_u128(),
                 scalar_from_words(&range_words[8 + 4 * index..12 + 4 * index])
@@ -409,15 +411,15 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             .iter()
             .zip(&open.values)
             .fold(to_field(0), |a, (&b, &v)| a + b * to_field(v));
-        let batching = to_field(scalar_from_words(&range_words[12..16]));
-        let joint = batching * image
+        let joint = batching[1] * image
             + beta[last - 1] * eval_payload(alpha, &open.payload)
             + beta[last - 2] * eval_payload(alpha, &committed.payload())
             + beta[last] * scalar;
         let replay_stage2 = |verifier: &mut akita_transcript::VerifierChannel<'_>,
                              proof: &FoldSumcheck,
                              successor: &SuccessorCommitment,
-                             mut joint: Field|
+                             mut joint: Field,
+                             oracle: &dyn Fn(&[Field]) -> (Field, Field)|
          -> (Vec<Field>, Field) {
             let mut next_point = Vec::with_capacity(proof.rounds.words / 17);
             let messages = proof.rounds.read();
@@ -436,23 +438,8 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             let w = receive_field_group::<Field>(verifier, site, 1).unwrap()[0];
             let low_point = equality(&next_point[..4]);
             let high_point = equality(&next_point[4..]);
-            let evaluate = |words: &[u32], eq: &[Field]| {
-                let mut factors = [to_field(0); 4];
-                for (weight, row) in eq.iter().zip(words.as_chunks::<16>().0) {
-                    for (i, col) in row.as_chunks::<4>().0.iter().enumerate() {
-                        factors[i] += *weight * to_field(scalar_from_words(col));
-                    }
-                }
-                factors
-            };
-            let basis = proof.weight_basis.read();
-            let a = evaluate(&basis[4 * STAGE2_BASIS_LOW..], &low_point);
-            let b = evaluate(&proof.weight_lanes.read(), &high_point);
-            let linear = proof.reduced_linear.as_ref().map_or_else(
-                || a[0] * b[0] + a[1] * b[1] + a[3] * b[3],
-                |buffer| to_field(scalar_from_words(&buffer.read()[..4])),
-            );
-            let want = w * linear + w * (w + to_field(1)) * a[2] * b[2];
+            let (linear, quadratic) = oracle(&next_point);
+            let want = w * linear + w * (w + to_field(1)) * quadratic;
             assert_eq!(joint, want, "Stage 2 combined output");
             let mut witness_eval = to_field(0);
             for (i, packed) in successor.digits.read().into_iter().enumerate() {
@@ -473,8 +460,60 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             assert_eq!(w, witness_eval, "Stage 2 successor opening value");
             (next_point, w)
         };
-        let (next_point, w) =
-            replay_stage2(&mut verifier, &folded.sumcheck, &folded.successor, joint);
+        let root_profile = &committed.root.profile;
+        let root_range = RangeReplay {
+            point,
+            image,
+            virtual_claim: to_field(0),
+            eta: to_field(0),
+            rho: batching[0],
+            mix: batching[1],
+        };
+        let root_plan = LiftPlan {
+            a: root_profile.inner,
+            b: root_profile.outer,
+            d: Matrix {
+                rows: 1,
+                columns: polynomials * blocks * degree * 43 / 128,
+                degree: 128,
+            },
+            slices: root_profile.slices,
+            polys: polynomials,
+            retained: degree,
+            basis: 3,
+            depth: 43,
+            fold_depth: if degree == 512 { 2 } else { 3 },
+            chunk_ends: std::array::from_fn(|i| (i * blocks / 8) as u32),
+            alignment: 32768,
+        };
+        let public_point: Vec<_> = open.point.iter().copied().map(to_field).collect();
+        let root_c: Vec<Vec<_>> = coins
+            .chunks(terms)
+            .map(|r| {
+                r.iter()
+                    .map(|&c| ((c.unsigned_abs() - 1) as usize, c.signum() as i8))
+                    .collect()
+            })
+            .collect();
+        let oracle = |target: &[Field]| {
+            lifted_oracle(
+                &root_plan,
+                key_words,
+                &public_point,
+                &challenges,
+                &root_c,
+                &weights,
+                &root_range,
+                target,
+            )
+        };
+        let (next_point, w) = replay_stage2(
+            &mut verifier,
+            &folded.sumcheck,
+            &folded.successor,
+            joint,
+            &oracle,
+        );
         let (next, value) = folded.successor_evaluation();
         assert_eq!(
             next,
@@ -580,7 +619,7 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                             successor: &SuccessorCommitment,
                             log_basis: u32,
                             geometry: Option<(usize, u64)>|
-         -> (Field, Field) {
+         -> RangeReplay {
             let plan = akita_params::DigitRangePlan::new(1 << log_basis).unwrap();
             let mut anchor = challenges[1..range.rounds.words / 21 + 1].to_vec();
             anchor.rotate_right(6);
@@ -649,6 +688,7 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 .batch_leaf_polynomials(&batch, &plan.leaf_coeffs())
                 .unwrap();
             let mut virtual_claim = to_field(0);
+            let mut eta = to_field(0);
             let (range_point, image) = if let Some((positions, cap)) = geometry {
                 let mut norm = [0u128];
                 verifier.exchange(&mut norm).unwrap();
@@ -709,7 +749,7 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 assert_eq!(squared, norm[0]);
                 assert_eq!(computed, z);
                 verifier.check_grind(1).unwrap();
-                let eta = verifier.challenges::<Field>(1).unwrap()[0];
+                eta = verifier.challenges::<Field>(1).unwrap()[0];
                 virtual_claim = eta * z;
                 (query, image)
             } else {
@@ -736,13 +776,24 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 }
             }
             assert_eq!(direct, image, "recursive range image");
-            for _ in 0..1 + usize::from(range.compressed) {
+            let rho = if range.compressed {
                 verifier.check_grind(1).unwrap();
-                let _ = verifier.challenges::<Field>(1).unwrap();
+                verifier.challenges::<Field>(1).unwrap()[0]
+            } else {
+                to_field(0)
+            };
+            verifier.check_grind(1).unwrap();
+            let mix = verifier.challenges::<Field>(1).unwrap()[0];
+            RangeReplay {
+                point: range_point,
+                image,
+                virtual_claim,
+                eta,
+                rho,
+                mix,
             }
-            (image, virtual_claim)
         };
-        let (image, _) = replay_range(
+        let stage1 = replay_range(
             &mut verifier,
             &recursive.range,
             &ring_switch,
@@ -753,16 +804,53 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
         let n = profile.inner.rows + profile.slices + profile.opening.rows + 5;
         let beta = equality(&ring_switch[next_rounds + 1..]);
         let alpha = ring_switch[0];
-        let batching = to_field(scalar_from_words(&recursive.range.terminal.read()[12..16]));
-        let joint = batching * image
+        let joint = stage1.mix * stage1.image
             + beta[n - 1] * eval_payload(alpha, &super::payload(&recursive.products[2].image))
             + beta[n - 2] * eval_payload(alpha, folded.successor.payload())
             + beta[n] * w;
+        let recursive_plan = LiftPlan {
+            a: profile.inner,
+            b: profile.outer,
+            d: profile.opening,
+            slices: profile.slices,
+            polys: 1,
+            retained: 64,
+            basis: profile.log_basis,
+            depth: profile.depth as usize,
+            fold_depth: profile.response_depth as usize,
+            chunk_ends: profile.chunks,
+            alignment: 65536,
+        };
+        let recursive_coins: Vec<Vec<_>> = supports
+            .iter()
+            .map(|c| {
+                c.positions
+                    .iter()
+                    .copied()
+                    .map(|p| p as usize)
+                    .zip(c.coeffs.iter().copied())
+                    .collect()
+            })
+            .collect();
+        let public_point: Vec<_> = next.iter().copied().map(to_field).collect();
+        let oracle = |target: &[Field]| {
+            lifted_oracle(
+                &recursive_plan,
+                key_words,
+                &public_point,
+                &ring_switch,
+                &recursive_coins,
+                &[to_field(1)],
+                &stage1,
+                target,
+            )
+        };
         let (point, evaluation) = replay_stage2(
             &mut verifier,
             &recursive.sumcheck,
             &recursive.successor,
             joint,
+            &oracle,
         );
         let plans = std::iter::once(committed.root.profile.reduced())
             .chain(ReducedStep::suffix(polynomials))
@@ -800,10 +888,9 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             )
             .unwrap();
             let stream = family.stream(plan.blocks).unwrap();
-            let message = verifier
+            let (message, coins) = verifier
                 .challenge_message(stream.message_len(), |bytes| {
-                    assert!(stream.decode(bytes)?.is_some());
-                    Ok(bytes.to_vec())
+                    Ok((bytes.to_vec(), stream.decode(bytes)?.unwrap()))
                 })
                 .unwrap();
             assert_eq!(
@@ -857,7 +944,7 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                     .collect::<Vec<_>>(),
                 sw.iter().map(|f| f.to_canonical_u128()).collect::<Vec<_>>()
             );
-            let (image, virtual_claim) = replay_range(
+            let stage1 = replay_range(
                 &mut verifier,
                 &reduced.range,
                 &sw,
@@ -868,7 +955,6 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             let beta = equality(&sw[width + 1..]);
             let alpha = sw[0];
             let n = row_count - 1;
-            let batching = to_field(scalar_from_words(&reduced.range.terminal.read()[12..16]));
             let bound = if plan.compression.is_some() {
                 beta[n - 2] * eval_payload(alpha, incoming.payload())
             } else {
@@ -881,13 +967,21 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                     .map(|(row, bytes)| beta[1 + plan.rank_a + row] * eval_payload(alpha, bytes))
                     .fold(to_field(0), |sum, value| sum + value)
             };
-            let joint = virtual_claim
-                + batching * image
+            let joint = stage1.virtual_claim
+                + stage1.mix * stage1.image
                 + beta[n - 1] * eval_payload(alpha, &reduced.h)
                 + bound
                 + beta[n] * evaluation;
-            (point, evaluation) =
-                replay_stage2(&mut verifier, &reduced.sumcheck, &reduced.successor, joint);
+            let oracle = |target: &[Field]| {
+                reduced_oracle(&plan, key_words, &point, &sw, &coins, &stage1, target)
+            };
+            (point, evaluation) = replay_stage2(
+                &mut verifier,
+                &reduced.sumcheck,
+                &reduced.successor,
+                joint,
+                &oracle,
+            );
             incoming = &reduced.successor;
         }
         let (t, t_last) = terminal_commitment.unwrap();
@@ -1983,4 +2077,392 @@ fn check_terminal(
             sum + dot * eq(&point[14..], block)
         });
     assert_eq!(evaluation, opening);
+}
+
+use akita_config::proof_optimized::fp128::Field as NativeField;
+struct RangeReplay {
+    point: Vec<NativeField>,
+    image: NativeField,
+    virtual_claim: NativeField,
+    eta: NativeField,
+    rho: NativeField,
+    mix: NativeField,
+}
+
+fn reference_field(x: u128) -> NativeField {
+    unsafe { NativeField::from_canonical_u128(x) }
+}
+
+fn reference_eq(point: &[NativeField]) -> Vec<NativeField> {
+    let mut weights = vec![reference_field(1)];
+    for &coordinate in point {
+        let size = weights.len();
+        weights.resize(2 * size, reference_field(0));
+        for index in 0..size {
+            let upper = weights[index] * coordinate;
+            weights[index + size] = upper;
+            weights[index] -= upper;
+        }
+    }
+    weights
+}
+
+fn reference_dot(a: &[NativeField], b: &[NativeField]) -> NativeField {
+    a.iter()
+        .zip(b)
+        .fold(reference_field(0), |sum, (&x, &y)| sum + x * y)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reduced_oracle(
+    step: &ReducedStep,
+    setup: &[NativeField],
+    query: &[NativeField],
+    switch: &[NativeField],
+    coins: &[akita_challenges::SparseChallenge],
+    range: &RangeReplay,
+    target: &[NativeField],
+) -> (NativeField, NativeField) {
+    let zero = reference_field(0);
+    let one = reference_field(1);
+    let beta = reference_eq(&switch[1 + target.len()..]);
+    let powers: Vec<_> = std::iter::successors(Some(one), |&a| Some(a * switch[0]))
+        .take(64)
+        .collect();
+    // Pair the evaluation weights of one witness ring with the projected
+    // multiplication by X^j. A wrapped coefficient changes sign.
+    let projection = |degree: usize| {
+        let local = reference_eq(&target[..degree.ilog2() as usize]);
+        (0..degree)
+            .map(|j| {
+                local.iter().enumerate().fold(zero, |out, (k, &weight)| {
+                    let slot = j + k;
+                    if slot < degree {
+                        out + weight * powers[slot]
+                    } else {
+                        out - weight * powers[slot - degree]
+                    }
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let project = projection(64);
+    let local = reference_eq(&target[..6]);
+    let high = reference_eq(&target[6..]);
+    let opening_lanes = reference_eq(&query[..6]);
+    let position_bits = step.positions.ilog2() as usize;
+    let positions = reference_eq(&query[6..6 + position_bits]);
+    let blocks = reference_eq(&query[6 + position_bits..]);
+    let r = reference_eq(&range.point[..6]);
+    let virtual_high = reference_eq(&range.point[6..]);
+    let same_local = reference_dot(&local, &opening_lanes);
+    let virtual_local = reference_dot(&local, &r);
+    let scalar = reference_dot(&local, &powers);
+    let gadget: Vec<_> =
+        std::iter::successors(Some(one), |&a| Some(a * reference_field(1 << step.basis)))
+            .take(step.depth as usize)
+            .collect();
+    let a = step.rank_a;
+    let b = 1 + a;
+    let d = b + step.rank_b;
+    let opening_row = d + if step.compression.is_some() { 5 } else { 1 };
+    let fold_depth = step.fold_depth as usize;
+    let depth = step.depth as usize;
+    let mut linear = zero;
+    let mut weights = high.iter().copied();
+    let key =
+        |degree: usize, slot: usize, width: usize, rows: &[NativeField], proj: &[NativeField]| {
+            rows.iter().enumerate().fold(zero, |sum, (row, &weight)| {
+                let base = (row * width + slot) * degree;
+                sum + weight * reference_dot(&setup[base..base + degree], proj)
+            })
+        };
+    for (slot, &position) in positions.iter().take(step.positions).enumerate() {
+        let ring = key(64, slot, step.positions, &beta[1..b], &project);
+        let relation =
+            range.eta * virtual_high[slot] * virtual_local - ring - beta[0] * position * scalar;
+        for &digit in &gadget[..fold_depth] {
+            linear += weights.next().unwrap() * digit * relation;
+        }
+    }
+    let coin_values: Vec<_> = coins
+        .iter()
+        .map(|c| {
+            c.positions
+                .iter()
+                .zip(c.coeffs.iter())
+                .fold(zero, |sum, (&pos, &value)| {
+                    let product =
+                        project[pos as usize] * reference_field(value.unsigned_abs() as u128);
+                    if value < 0 {
+                        sum - product
+                    } else {
+                        sum + product
+                    }
+                })
+        })
+        .collect();
+    for (rank, row, row_weights) in [(1, 0, &beta[d..d + 1]), (a, 1, &beta[b..d])] {
+        let width = step.blocks * rank * depth;
+        for (block, &coin) in coin_values.iter().enumerate() {
+            for r in 0..rank {
+                let term = if row == 0 {
+                    beta[0] * coin + beta[opening_row] * blocks[block] * same_local
+                } else {
+                    beta[row + r] * coin
+                };
+                for (power, &digit) in gadget.iter().enumerate() {
+                    let slot = (block * rank + r) * depth + power;
+                    linear += weights.next().unwrap()
+                        * (digit * term + key(64, slot, width, row_weights, &project));
+                }
+            }
+        }
+    }
+    let body = 64 * (step.positions * fold_depth + step.blocks * depth * (1 + a));
+    if step.compression.is_some() {
+        let mut offset = body;
+        for (layer, degree) in [32usize, 16].into_iter().enumerate() {
+            let project = projection(degree);
+            let split = degree.ilog2() as usize;
+            let high = reference_eq(&target[split..]);
+            let low = reference_eq(&target[..split]);
+            for side in 0..2 {
+                let (source_degree, source_rank, row) = match (layer, side) {
+                    (0, 0) => (64, step.rank_b, b),
+                    (0, 1) => (64, 1, d),
+                    (_, _) => (32, 1, d + 1 + side),
+                };
+                let image = source_degree * source_rank;
+                let output_row = d + 1 + 2 * layer + side;
+                let mut binary = one;
+                for digit in 0..128 {
+                    for j in (0..image).step_by(degree) {
+                        let slot = (digit * image + j) / degree;
+                        let image_term = reference_dot(&low, &powers[j % source_degree..])
+                            * beta[row + j / source_degree]
+                            * binary;
+                        let projected = key(
+                            degree,
+                            slot,
+                            128 * image / degree,
+                            &beta[output_row..output_row + 1],
+                            &project,
+                        );
+                        linear +=
+                            high[(offset + slot * degree) / degree] * (projected - image_term);
+                    }
+                    binary += binary;
+                }
+                offset += 128 * image;
+            }
+        }
+        assert_eq!(offset, step.next.live);
+    } else {
+        assert_eq!(body, step.next.live);
+    }
+    let both = |from: usize, to: usize| {
+        let local = reference_dot(&local, &r);
+        high[from / 64..to / 64]
+            .iter()
+            .zip(&virtual_high[from / 64..to / 64])
+            .fold(zero, |s, (&a, &b)| s + a * b)
+            * local
+    };
+    let quadratic = range.mix * both(0, 1 << target.len()) + range.rho * both(body, step.next.live);
+    (linear, quadratic)
+}
+
+struct LiftPlan {
+    a: Matrix,
+    b: Matrix,
+    d: Matrix,
+    slices: usize,
+    polys: usize,
+    retained: usize,
+    basis: u32,
+    depth: usize,
+    fold_depth: usize,
+    chunk_ends: [u32; 9],
+    alignment: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lifted_oracle(
+    p: &LiftPlan,
+    setup: &[NativeField],
+    query: &[NativeField],
+    switch: &[NativeField],
+    coins: &[Vec<(usize, i8)>],
+    gamma: &[NativeField],
+    range: &RangeReplay,
+    target: &[NativeField],
+) -> (NativeField, NativeField) {
+    let zero = reference_field(0);
+    let one = reference_field(1);
+    let alpha: Vec<_> = std::iter::successors(Some(one), |&a| Some(a * switch[0]))
+        .take(2 * p.a.degree + 1)
+        .collect();
+    let gadget: Vec<_> =
+        std::iter::successors(Some(one), |&a| Some(a * reference_field(1 << p.basis)))
+            .take(p.depth)
+            .collect();
+    let beta = reference_eq(&switch[1 + target.len()..]);
+    let target_low = reference_eq(&target[..4]);
+    let target_high = reference_eq(&target[4..]);
+    let range_low = reference_eq(&range.point[..4]);
+    let range_high = reference_eq(&range.point[4..]);
+    let codegree = p.a.degree.ilog2() as usize;
+    let pos_bits = p.a.columns.ilog2() as usize;
+    let pos = reference_eq(&query[codegree..codegree + pos_bits]);
+    let blocks = reference_eq(&query[codegree + pos_bits..]);
+    let embedding = p.a.degree / p.retained;
+    let lower_bits = embedding.ilog2() as usize;
+    let pack = reference_eq(&query[..lower_bits]);
+    let open = reference_eq(&query[lower_bits..codegree]);
+    let block_count = p.chunk_ends[8] as usize;
+    let slice_blocks = block_count / p.slices;
+    let b_row = 1 + p.a.rows;
+    let d_row = b_row + p.slices;
+    let f_row = d_row + p.d.rows;
+    let j_row = f_row + 3;
+    let mut linear = zero;
+    let mut binary = zero;
+    let mut offset = 0;
+    let pair = |offset: usize, n: usize, value: &dyn Fn(usize) -> NativeField| {
+        let mut result = zero;
+        for j in (0..n).step_by(16) {
+            let local = (0..16).fold(zero, |sum, k| sum + target_low[k] * value(j + k));
+            result += target_high[(offset + j) / 16] * local;
+        }
+        result
+    };
+    let mut key_values = std::collections::HashMap::new();
+    let mut key = |degree: usize, slot: usize| {
+        *key_values
+            .entry((degree, slot))
+            .or_insert_with(|| reference_dot(&setup[degree * slot..degree * (slot + 1)], &alpha))
+    };
+    for owned in p.chunk_ends.windows(2) {
+        for (position, &pw) in pos.iter().take(p.a.columns).enumerate() {
+            let ax = (0..p.a.rows).fold(zero, |sum, row| {
+                sum + beta[1 + row] * key(p.a.degree, row * p.a.columns + position)
+            });
+            for &digit in &gadget[..p.fold_depth] {
+                linear -= digit
+                    * pair(offset, p.a.degree, &|k| {
+                        ax * alpha[k] + pw * beta[0] * pack[k % embedding] * alpha[k / embedding]
+                    });
+                offset += p.a.degree;
+            }
+        }
+        for is_t in [false, true] {
+            let (rank, source_degree, role, per_slice) = if is_t {
+                (p.a.rows, p.a.degree, p.b.degree, slice_blocks)
+            } else {
+                (1, p.retained, p.d.degree, block_count)
+            };
+            for (poly, &weight) in gamma.iter().take(p.polys).enumerate() {
+                for block in owned[0] as usize..owned[1] as usize {
+                    let c = coins[poly * block_count + block].iter().fold(
+                        zero,
+                        |sum, &(where_, coeff)| {
+                            let v = alpha[where_ * if is_t { embedding } else { 1 }]
+                                * reference_field(coeff.unsigned_abs() as u128);
+                            if coeff < 0 {
+                                sum - v
+                            } else {
+                                sum + v
+                            }
+                        },
+                    );
+                    let source = (poly * per_slice + block % per_slice)
+                        * rank
+                        * (source_degree / role)
+                        * p.depth;
+                    for row in 0..rank {
+                        for piece in 0..source_degree / role {
+                            for (index, &digit) in gadget.iter().enumerate() {
+                                let slot = source
+                                    + (row * (source_degree / role) + piece) * p.depth
+                                    + index;
+                                let key = if is_t {
+                                    beta[b_row + block / slice_blocks] * key(role, slot)
+                                } else {
+                                    (0..p.d.rows).fold(zero, |sum, row| {
+                                        sum + beta[d_row + row]
+                                            * key(role, row * p.d.columns + slot)
+                                    })
+                                };
+                                let fold = c * beta[if is_t { 1 + row } else { 0 }] * digit;
+                                let open_weight = if is_t {
+                                    zero
+                                } else {
+                                    beta[j_row + 1] * weight * blocks[block] * digit
+                                };
+                                linear += pair(offset, role, &|k| {
+                                    let j = piece * role + k;
+                                    key * alpha[k]
+                                        + fold * alpha[j]
+                                        + open_weight * if is_t { zero } else { open[j] }
+                                });
+                                offset += role;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        offset = offset.next_multiple_of(p.alignment);
+    }
+    for row in 0..=j_row {
+        let degree = match row {
+            0 => p.retained,
+            r if r < b_row => p.a.degree,
+            r if r < d_row => p.b.degree,
+            r if r < f_row => p.d.degree,
+            r if r <= f_row + 1 => 32,
+            _ => 16,
+        };
+        if row == f_row || row == f_row + 2 {
+            let first = row == f_row;
+            if first {
+                offset = offset.next_multiple_of(p.retained.min(p.b.degree).min(p.d.degree));
+            }
+            for side in 0..2 {
+                let (source_degree, source_rows, source_row) = match (first, side) {
+                    (true, 0) => (p.b.degree, p.slices, b_row),
+                    (true, 1) => (p.d.degree, p.d.rows, d_row),
+                    (_, _) => (32, 1, f_row + side),
+                };
+                let image = source_degree * source_rows;
+                let mut binary_power = one;
+                for bit in 0..128 {
+                    for j in (0..image).step_by(degree) {
+                        let projected = beta[row + side] * key(degree, (bit * image + j) / degree);
+                        linear += pair(offset, degree, &|k| {
+                            let prev = j + k;
+                            projected * alpha[k]
+                                - beta[source_row + prev / source_degree]
+                                    * binary_power
+                                    * alpha[prev % source_degree]
+                        });
+                        offset += degree;
+                    }
+                    binary_power += binary_power;
+                }
+                for i in offset / 16 - 128 * image / 16..offset / 16 {
+                    binary += target_high[i] * range_high[i];
+                }
+            }
+        }
+        for &digit in &gadget {
+            linear -=
+                beta[row] * digit * (one + alpha[degree]) * pair(offset, degree, &|i| alpha[i]);
+            offset += degree;
+        }
+    }
+    let high = reference_dot(&target_high, &range_high);
+    let low = reference_dot(&target_low, &range_low);
+    (linear, low * (range.mix * high + range.rho * binary))
 }

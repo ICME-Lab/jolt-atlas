@@ -56,6 +56,7 @@ The host writes the Golomb-Rice payload.
 Tests replay the proof stream through EOF. The terminal test recomputes
 the two missing last-block values from the public key, received proof
 and challenges, checks their digests and compares the scalar opening.
-Earlier Stage 2 test checks still use GPU-generated relation weights.
-A standalone verifier for the full proof and the integrated Qwen3 proof
-remain outstanding. See [BENCHMARKS.md](BENCHMARKS.md) for scope and timings.
+For every Stage 2, the CPU test reconstructs the linear and quadratic
+weights from the public key and transcript challenges. These checks run
+inside the test harness alongside prover diagnostics. A standalone verifier
+and the integrated Qwen3 proof remain outstanding. See [BENCHMARKS.md](BENCHMARKS.md) for scope and timings.

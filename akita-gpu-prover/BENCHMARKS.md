@@ -957,3 +957,17 @@ matrix images, and checks their digests and the carried opening claim.
 Earlier Stage 2 replay tests use GPU-generated relation weights, so
 this test is not a standalone verifier benchmark. Full model proof
 generation and verification are outside these measurements.
+
+## Independent Stage 2 checks in the proof replay
+
+The test now reconstructs the expected Stage 2 evaluation on the CPU for
+the root and all five recursive levels. It uses the public key, transcript
+challenges and opening metadata. It closes the proof at the terminal
+response and requires EOF. The harness still compares other intermediate
+values with prover diagnostics.
+
+On the same synthetic inputs, the prover took 297.16 ms for 2 columns
+and 474.75 ms for 47 columns, excluding setup. Proof sizes were 76,970
+and 73,364 bytes. The same five-sample median procedure was used. These
+timings cover the same operations as the preceding run. The test harness
+does not provide a standalone verifier timing.

@@ -2219,12 +2219,6 @@ struct RelationProfile {
 struct FoldSumcheck {
     rounds: Buffer,
     value: Buffer,
-    #[cfg(test)]
-    weight_basis: Buffer,
-    #[cfg(test)]
-    weight_lanes: Buffer,
-    #[cfg(test)]
-    reduced_linear: Option<Buffer>,
 }
 
 impl FoldSumcheck {
@@ -3049,16 +3043,7 @@ impl OpeningPreparation<'_, '_, '_> {
             1,
             1,
         );
-        Ok(FoldSumcheck {
-            rounds,
-            value,
-            #[cfg(test)]
-            weight_basis: basis,
-            #[cfg(test)]
-            weight_lanes: high,
-            #[cfg(test)]
-            reduced_linear: linear,
-        })
+        Ok(FoldSumcheck { rounds, value })
     }
 
     fn first_recursive_fold(

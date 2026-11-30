@@ -2524,3 +2524,52 @@ kernel void block_silu_pairs(device const uint *bins,device const int *lut,devic
     int4 c=silu_interval(i,lut);F v=F(0);for(uint k=0;k<4;k++)v=field_add(v,signed_scale(mix[k],c[k]));
     a[i]=i<8195?histogram_value(bins,8195,i):F(0);b[i]=v;
 }
+
+// Fold the four address nibbles directly from the gate on the first round.
+// Equality on the token/channel point factors into the bound prefix and two suffix tables.
+kernel void address_basis(device const F *table_point,device const F *hist,device ulong *chain,device F *lut,
+    constant uint &unused,uint j [[thread_index_in_threadgroup]]){
+    if(!j){key_bind(chain,0x31726464616b6c62ul,hist,1);lut[64]=word(1);}
+    if(j<64){uint n=j/16,bits=n==3?2:4;lut[j]=(j%16)<(1u<<bits)?eq_index(table_point+14-min(14u,4*n+4),bits,j%16):F(0);}
+}
+inline Quartic address_row(device const int *gate,device const F *lut,uint i,uint live){
+    uint t=i/4096,c=i%4096;if(t>=live||c>=3072)return {};
+    uint a=silu_key(gate[t*3072+c]);return {lut[a&15],lut[16+((a>>4)&15)],lut[32+((a>>8)&15)],lut[48+(a>>12)]};
+}
+inline void address_product(F a,F b,F c,F d,thread F (&p)[3]){
+    p[0]=times(a,c);p[2]=times(field_sub(b,a),field_sub(d,c));p[1]=field_sub(field_sub(times(b,d),p[0]),p[2]);
+}
+kernel void address_terms(device const int *gate,device const F *lut,device const Quartic *work,
+    device const F *te,device const F *ce,device F *parts,constant uint4 &cfg,
+    uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    F s[5]={};
+    for(uint i=group*512+lane;i<min(group*512+512,cfg.x);i+=128){
+        Quartic a,b;if(cfg.w){a=address_row(gate,lut,i,cfg.y);b=address_row(gate,lut,i+cfg.x,cfg.y);}
+        else{a=work[i];b=work[i+cfg.x];}
+        F w=times(te[i/cfg.z],ce[i%cfg.z]),p[3],q[3];address_product(a.a,b.a,a.b,b.b,p);address_product(a.c,b.c,a.d,b.d,q);
+        for(uint k=0;k<3;k++)p[k]=times(p[k],w);
+        for(uint k=0;k<3;k++)for(uint n=0;n<3;n++)s[k+n]=field_add(s[k+n],times(p[k],q[n]));
+    }
+    threadgroup Quartic tmp[128];threadgroup Pair last[128];sum4(tmp,{s[0],s[1],s[2],s[3]},lane);reduce(last,{s[4],F(0)},lane);
+    if(!lane){*(device Quartic*)(parts+5*group)=tmp[0];parts[5*group+4]=last[0].zero;}
+}
+kernel void address_challenge(device const F *parts,device const F *anchor,device F *lut,device ulong *chain,device F *message,device F *point,
+    constant uint &groups,uint j [[thread_index_in_threadgroup]]){
+    Quartic s={};F last=F(0);for(uint g=j;g<groups;g+=128){s=plus4(s,*(device const Quartic*)(parts+5*g));last=field_add(last,parts[5*g+4]);}
+    threadgroup Quartic tmp[128];threadgroup Pair end[128];sum4(tmp,s,j);reduce(end,{last,F(0)},j);
+    if(!j){
+        F p[6]={tmp[0].a,tmp[0].b,tmp[0].c,tmp[0].d,end[0].zero,F(0)};
+        F lo=field_sub(word(1),*anchor),hi=field_sub(*anchor,lo),prefix=lut[64];
+        for(uint n=0;n<5;n++){uint k=n?1+n:0;message[n]=times(prefix,field_add(times(lo,p[k]),k?times(hi,p[k-1]):F(0)));}
+        ulong state[25]={};for(uint k=0;k<4;k++)state[k]=chain[k];for(uint k=0;k<10;k++)state[4+k]=((device const ulong*)message)[k];
+        head_hash(state,14);for(uint k=0;k<4;k++)chain[k]=state[k];F x=field_add(as_type<F>(ulong2(state[0],state[1])),F(0));
+        *point=x;lut[64]=times(prefix,fold(lo,*anchor,x));
+    }
+}
+kernel void address_fold(device const int *gate,device const F *lut,device Quartic *work,device const F *point,device F *leaf,device ulong *chain,
+    constant uint3 &cfg,uint i [[thread_position_in_grid]]){
+    if(i>=cfg.x)return;Quartic a,b;if(cfg.z){a=address_row(gate,lut,i,cfg.y);b=address_row(gate,lut,i+cfg.x,cfg.y);}
+    else{a=work[i];b=work[i+cfg.x];}
+    Quartic v={fold(a.a,b.a,*point),fold(a.b,b.b,*point),fold(a.c,b.c,*point),fold(a.d,b.d,*point)};work[i]=v;
+    if(cfg.x==1){*(device Quartic*)leaf=v;key_bind(chain,0x316661656c726461ul,leaf,4);}
+}

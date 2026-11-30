@@ -310,6 +310,73 @@ with open(sys.argv[1],'rb') as f:
                     // Rotation is the identity at position zero. Reconstruct both
                     // projections from checkpoint weights and check all four claims.
                     let round = |v: i64, d: i64| v.signum() * ((v.abs() + d / 2) / d);
+                    // With one token each attention head returns its V row. Rebuild the gate
+                    // from checkpoint weights, then open each address nibble in the Akita layout.
+                    let project = |w: &[i16], x: &[i32]| -> Vec<i32> {
+                        w.chunks_exact(x.len())
+                            .map(|row| {
+                                round(
+                                    row.iter()
+                                        .zip(x)
+                                        .map(|(&w, &x)| i64::from(w) * i64::from(x))
+                                        .sum(),
+                                    16384,
+                                ) as i32
+                            })
+                            .collect()
+                    };
+                    let v = project(previous_qk[2], &normalized);
+                    let attention: Vec<_> = v
+                        .chunks_exact(128)
+                        .flat_map(|head| head.iter().chain(head).copied())
+                        .collect();
+                    let post: Vec<_> = project(layers[26].attention, &attention)
+                        .into_iter()
+                        .zip(raw)
+                        .map(|(a, b)| a + b)
+                        .collect();
+                    let den = ((post
+                        .iter()
+                        .map(|&x| i64::from(x).pow(2) as u64)
+                        .sum::<u64>()
+                        + 512)
+                        / 1024
+                        + 268)
+                        .isqrt() as i64;
+                    let mlp: Vec<_> = post
+                        .iter()
+                        .zip(layers[26].post_norm)
+                        .map(|(&x, &w)| round(i64::from(x) * i64::from(w), den) as i32)
+                        .collect();
+                    let keys: Vec<_> = project(layers[26].gate, &mlp)
+                        .into_iter()
+                        .map(|x| match round(i64::from(x), 64) {
+                            i if i < -4096 => 8193,
+                            i if i > 4096 => 8194,
+                            i => i + 4096,
+                        })
+                        .collect();
+                    for nibble in 0..4 {
+                        let mut digits = vec![16; 47 * 4096];
+                        for (dst, k) in digits.iter_mut().zip(&keys) {
+                            *dst = ((k >> (4 * nibble)) & 15) as u8;
+                        }
+                        let pt: [u128; 16] = std::array::from_fn(|b| {
+                            if b < 4 {
+                                (4 * nibble + b < 14)
+                                    .then(|| d.silu_table_point[13 - (4 * nibble + b)])
+                                    .unwrap_or(0)
+                            } else {
+                                d.address_point[15 - b]
+                            }
+                        });
+                        let group = key.commit_resident(&digits).unwrap();
+                        let prepared = group.prepare_opening(&pt, b"gate address test").unwrap();
+                        assert_eq!(
+                            prepared.values[0], d.addresses[nibble],
+                            "gate address nibble {nibble}"
+                        );
+                    }
                     for (side, (point, value)) in d.previous_head_norm.iter().enumerate() {
                         let weights = layers[26].head_norm[side];
                         let proj: Vec<_> = previous_qk[side]
@@ -555,6 +622,9 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].weighted_values[0].remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].remainder ^= 1;
+    proof.down[0].input.blocks[26].addresses[3] ^= 1;
+    reject(proof);
+    proof.down[0].input.blocks[26].addresses[3] ^= 1;
     proof.down[0].input.blocks[26].silu_histogram ^= 1;
     reject(proof);
     proof.down[0].input.blocks[26].silu_histogram ^= 1;

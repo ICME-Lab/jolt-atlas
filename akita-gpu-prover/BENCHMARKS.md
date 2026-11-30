@@ -1347,3 +1347,21 @@ MLP, normalization and attention reductions together took 3.193 s across 28
 layers. Trace generation took 4.654 s, replay 0.409 s and verification
 5.218 s. The fixture supplies each layer's output claim independently.
 These timings exclude the full sequence proof and its PCS openings.
+
+## Qwen3-0.6B, 1,024 tokens, final position selected
+
+The prover follows the greedy output claim through all 28 blocks to the public
+input embeddings. Each row records one run on the M3 Pro. The second column
+includes the forward trace, head commitments and model Sumchecks. The PCS
+column covers the recursive range prefix for each of the 13 head groups.
+The last column times the CPU verifier separately.
+
+| Model relations included | Trace and model (s) | PCS prefixes (s) | Combined prover (s) | CPU verification (s) |
+|---|---:|---:|---:|---:|
+| Arithmetic chain to embeddings | 9.573 | 2.100 | 11.673 | 5.074 |
+| With SiLU table reductions in every block | 9.887 | 2.071 | 11.959 | 5.837 |
+| With SiLU address reductions in every block | 10.205 | 2.050 | 12.256 | 3.709 |
+
+The four address evaluations in each added reduction are outstanding claims.
+Authenticating the lookup and rounding witnesses and finishing the recursive
+Akita opening are outside these timings.

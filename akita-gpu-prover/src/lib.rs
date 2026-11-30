@@ -272,6 +272,10 @@ mod metal {
                     "block_silu_hist",
                     "block_silu_bind",
                     "block_silu_pairs",
+                    "address_basis",
+                    "address_terms",
+                    "address_challenge",
+                    "address_fold",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2429,6 +2433,7 @@ mod metal {
                 .map(|_| m.buffer(k * 16 * pv_stride * 16, false))
                 .transpose()?;
             let input_rounds = 10 + time_bound.ilog2() as usize;
+            let silu_fields = 37 + 6 * (input_rounds + 2) + 4;
             let input_stride = 7 * input_rounds
                 + 4 * (input_rounds - 10)
                 + 11
@@ -2458,7 +2463,7 @@ mod metal {
                 + 4 * input_rounds
                 + 1
                 + 10
-                + 37;
+                + silu_fields;
             let input_records = commit
                 .map(|_| m.buffer(k * 27 * input_stride * 16, false))
                 .transpose()?;
@@ -4178,7 +4183,7 @@ mod metal {
                                 live,
                                 1024,
                             );
-                            let lut = input_stride - 37;
+                            let lut = input_stride - silu_fields;
                             debug_assert!(square + 4 * nrounds + 1 <= lut);
                             let bins = 16 * 8195 * 8u32;
                             let parts = (wtiles, bins as usize * 4);
@@ -4204,6 +4209,71 @@ mod metal {
                             );
                             m.record_product(e, ga, gb, dc, dm, dp, 16384);
                             m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(lut + 6)], 14u32, 1);
+                            let depth = t + 12;
+                            let table = (gb, (time as usize + 4096) * 16);
+                            m.dispatch(
+                                e,
+                                172,
+                                &[(dm, 28 * 16), rec(lut + 36), (dc, 0), table],
+                                0u32,
+                                1,
+                            );
+                            for rd in 0..depth {
+                                let nt = 1u32 << t.saturating_sub(rd + 1);
+                                let nc = 1u32 << (depth - rd - 1).min(12);
+                                let pairs = nt * nc;
+                                let groups = pairs.div_ceil(512);
+                                let point = rec(lut + 37 + 5 * depth + rd);
+                                m.dispatch(
+                                    e,
+                                    4,
+                                    &[rec(coord + (rd + 1).min(t)), te],
+                                    nt,
+                                    nt.div_ceil(128) as usize,
+                                );
+                                m.dispatch(
+                                    e,
+                                    4,
+                                    &[rec(coord + t + (rd + 1).saturating_sub(t)), ce],
+                                    nc,
+                                    nc.div_ceil(128) as usize,
+                                );
+                                m.dispatch(
+                                    e,
+                                    173,
+                                    &[(g, 0), table, (wtiles, 0), te, ce, (ga, 0)],
+                                    [pairs, live, nc, u32::from(rd == 0)],
+                                    groups as usize,
+                                );
+                                m.dispatch(
+                                    e,
+                                    174,
+                                    &[
+                                        (ga, 0),
+                                        rec(coord + rd),
+                                        table,
+                                        (dc, 0),
+                                        rec(lut + 37 + 5 * rd),
+                                        point,
+                                    ],
+                                    groups,
+                                    1,
+                                );
+                                m.dispatch(
+                                    e,
+                                    175,
+                                    &[
+                                        (g, 0),
+                                        table,
+                                        (wtiles, 0),
+                                        point,
+                                        rec(lut + 37 + 6 * depth),
+                                        (dc, 0),
+                                    ],
+                                    [pairs, live, u32::from(rd == 0)],
+                                    pairs.div_ceil(128) as usize,
+                                );
+                            }
                             prior = Some(rec(square + 3 * nrounds));
                         }
                     }
@@ -4554,7 +4624,7 @@ mod metal {
                                                     value:out.add(3*rounds).read(),
                                                     rounds:std::slice::from_raw_parts(out.cast(),rounds).to_vec(),
                                                     blocks:(0..27).map(|layer|{
-                                                    let lookup=out.add((layer+1)*input_stride-37);
+                                                    let lookup=out.add((layer+1)*input_stride-silu_fields);
                                                     let stats=stats.add(layer*input_stride);
                                                 let square = stats.add(4 * t + 9);
                                                 let gate = square.add(4 * rounds + 1 + 27);
@@ -4573,6 +4643,8 @@ mod metal {
                                                     silu_slacks: lookup.cast::<[u128;4]>().read(),
                                                     silu_rounds: lookup.add(8).cast::<[[u128;2];14]>().read(),
                                                     silu_histogram: lookup.add(36).read(),
+                                                    address_rounds: std::slice::from_raw_parts(lookup.add(37).cast(),depth).to_vec(),
+                                                    addresses: lookup.add(37+6*depth).cast::<[u128;4]>().read(),
                                                     causal: super::CausalProduct {
                                                         qkv_remainders:joint.add(3).cast::<[u128;2]>().read(),
                                                         qkv:std::slice::from_raw_parts(joint.add(7).cast(),rounds).to_vec(),
@@ -5226,6 +5298,8 @@ pub struct InputProduct {
     pub value: u128,
 }
 pub struct BlockProduct {
+    pub address_rounds: Vec<[u128; 5]>,
+    pub addresses: [u128; 4],
     pub silu_slacks: [u128; 4],
     pub silu_rounds: [[u128; 2]; 14],
     pub silu_histogram: u128,
@@ -5268,6 +5342,8 @@ pub struct DownProof {
     pub gate: u128,
 }
 pub struct BlockClaim {
+    pub address_point: Vec<u128>,
+    pub addresses: [u128; 4],
     pub silu_table_point: Vec<u128>,
     pub silu_histogram: u128,
     pub silu_slacks: [u128; 4],
@@ -6899,7 +6975,31 @@ pub fn reduce_greedy_head(
                     &input.silu_rounds,
                     input.silu_histogram,
                 )?;
+                if input.address_rounds.len() != previous_factor_point.len()
+                    || input
+                        .addresses
+                        .iter()
+                        .chain(input.address_rounds.iter().flatten())
+                        .any(|&v| v >= MODULUS)
+                {
+                    return Err("invalid SiLU address proof".into());
+                }
+                let seed = bind(digest_out, b"blkaddr1", &[input.silu_histogram]);
+                let (address_point, digest_out, check) =
+                    selector_reduction(seed, input.silu_histogram, &input.address_rounds);
+                if check
+                    != input
+                        .addresses
+                        .iter()
+                        .copied()
+                        .fold(eq(&previous_factor_point, &address_point), mul)
+                {
+                    return Err("SiLU address sumcheck failed".into());
+                }
+                let digest_out = bind(digest_out, b"adrleaf1", &input.addresses);
                 blocks.push(BlockClaim {
+                    address_point,
+                    addresses: input.addresses,
                     silu_table_point,
                     silu_histogram: input.silu_histogram,
                     silu_slacks: input.silu_slacks,

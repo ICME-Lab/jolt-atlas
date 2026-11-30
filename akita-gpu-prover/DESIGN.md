@@ -46,6 +46,32 @@ rounds logits before comparing them, with ties resolved by token ID.
 Accepted activations have absolute value below 2^28 in Q14 units.
 These operations define the fixed-point statement for the trace.
 
+### Range proof for mixed-row RMSNorm (planned)
+
+For a fixed channel point, let Q, N and R be the channel evaluations of the
+rounded output, weighted numerator and signed remainder in each row.
+Let D be the row divisor derived from the authenticated sum of squares.
+A row Sumcheck can fold Q and the zero relation N − DQ − R together.
+The summand is eq(t, row) times [Q + ρ(N − DQ − R)]. The existing square
+checks use independent coefficients. Its degree in each round is at most
+three, and the terminal Q and R share a row point and channel point.
+The residual fanout still ends in the existing activation Sumcheck.
+
+The range witness must bind the rounding decisions before the challenge ρ.
+For each live cell with quotient q and remainder r, use positive, negative
+and zero flags p, n, z, constrained to sum to one. Two bounded unsigned
+values q − p + Bn and Bp − n − q enforce the sign and magnitude of q, with
+B = 2²⁸ − 1. Two further unsigned values 2r + D − 1 + p and D − 1 − 2r + n
+enforce the nearest-integer interval for an integral r. On an even divisor
+only the sign-compatible half tie survives. The same linear checks work on
+odd divisors. Integrality of r follows from the division identity on integer
+cells with authenticated bounded operands and quotient, within the field's
+non-wrapping range. Padding contributes zero to each identity. All four
+distances and the three flags can therefore use one opening point per group.
+This is a design for the inner blocks. The selected final-layer rows already
+have fixed positions and use the variable-divisor digits of the attention
+value proof.
+
 ## Data and execution
 
 | Data | Representation | Lifetime |

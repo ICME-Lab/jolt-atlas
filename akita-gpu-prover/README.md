@@ -55,6 +55,11 @@ embeddings. At the MLP fork, the down projection supplies a residual claim.
 The post-attention RMSNorm combines it with the weighted input and squared
 norm in one Sumcheck. Its single evaluation of the post-attention residual
 feeds the attention output projection. This fork adds no PCS commitment.
+At each selected position in the final block the greedy digit groups also
+authenticate the post-attention RMSNorm quotient and signed remainder at the
+MLP's channel point. The verifier derives the divisor from the row's proven
+sum of squares. The digit inequalities enforce nearest rounding, including
+the sign-dependent tie at an even divisor.
 
 Call `Trace::open_lookups` and then `HeadProof::write_to` to serialize the model
 reduction and the SiLU, causal exponential and greedy Akita openings. A verifier with the public weights,
@@ -74,7 +79,7 @@ integer divisor, its reciprocal and both square-root bounds and checks their
 evaluations along with the squared norm. The existing square Sumcheck ties
 the row sums to the activation. The tables are shared across selected
 positions and disclose 710 sums per token through the last selected position.
-Rounding remainders still require a separate range proof.
+The corresponding inner RMSNorm remainders still require range proofs.
 
 The inner 27 attention blocks also bind one exponential sum, one causal key
 index and one signed QK dot product per head and row before challenges. The

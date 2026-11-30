@@ -14,22 +14,27 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
     let digits = gpu.buffer(2048 * 80, false).unwrap();
     let records = gpu.buffer(2 * 35 * 16, false).unwrap();
     let sums = gpu.buffer(16, false).unwrap();
+    let middle = gpu.buffer(2048 * 37, false).unwrap();
+    let slots = gpu.upload(&[1u32, 0]).unwrap();
     gpu.submit(|e| unsafe {
-        gpu.dispatch(
-            e,
-            18,
-            &[
-                (&input, 0),
-                (&weights, 0),
-                (&output, 0),
-                (&error, 0),
-                (&digits, 0),
-                (&records, 0),
-                (&sums, 0),
-            ],
-            [1024u32, 1, 2],
-            2,
-        );
+        for (mode, columns) in [(1, &digits), (2, &middle)] {
+            gpu.dispatch(
+                e,
+                18,
+                &[
+                    (&input, 0),
+                    (&weights, 0),
+                    (&output, 0),
+                    (&error, 0),
+                    (columns, 0),
+                    (&records, 0),
+                    (&sums, 0),
+                    (&slots, 0),
+                ],
+                [1024u32, mode, 2],
+                2,
+            );
+        }
         Ok(())
     })
     .unwrap();
@@ -41,6 +46,27 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
             let n = x[i] * w[i % 1024];
             let q = n.signum() * ((n.abs() + d / 2) / d);
             assert_eq!(*Metal::contents::<i32>(&output).add(i), q);
+            let dst = (i ^ 1024) * 37;
+            let witness = std::slice::from_raw_parts(Metal::contents::<u8>(&middle).add(dst), 37);
+            let limb = |lo: usize, hi: usize| {
+                witness[lo..hi]
+                    .iter()
+                    .rev()
+                    .fold(0i64, |v, &k| v * 16 + i64::from(k))
+            };
+            let pos = i64::from(q > 0);
+            let neg = i64::from(q < 0);
+            let half = i64::from((d - 1) / 2);
+            let even = i64::from(d % 2 == 0);
+            let rem = i64::from(n - q * d);
+            assert_eq!(
+                &witness[34..],
+                &[pos as u8, neg as u8, (1 - pos - neg) as u8]
+            );
+            assert_eq!(limb(0, 7), i64::from(q) - pos + 0xfffffff * neg);
+            assert_eq!(limb(7, 14), 0xfffffff * pos - neg - i64::from(q));
+            assert_eq!(limb(14, 24), half + rem + even * pos);
+            assert_eq!(limb(24, 34), half - rem + even * neg);
             let bytes = std::slice::from_raw_parts(Metal::contents::<u8>(&digits).add(80 * i), 30);
             assert!(bytes.iter().all(|&v| v < 16));
             let decode = |start: usize| {

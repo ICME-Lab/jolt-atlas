@@ -1537,3 +1537,13 @@ reduction returned output IDs 429 and 1459. Trace, reverse and commitments took
 took 82.863 s (94.354 s before serialization). Independent verification took
 155.202 s for the 23,459,279-byte file. Selecting two positions changes the
 number of openings, so these times do not measure scaling with input length.
+
+### Final post-attention RMSNorm
+
+The 16-token checkpoint run selected token 504 and took 72.714 s before
+serialization (4.032 s for trace, reverse and commits, 3.856 s for 12 greedy
+openings, and 64.826 s for 208 lookup openings). Independent verification of
+the 17,329,870-byte file took 75.790 s. The final MLP's normalization digits
+fit into the existing greedy groups for this input. The proof grew by 473
+bytes over the previous 16-token file. Timings are single runs of the partial
+reduction and include variation in opening generation.

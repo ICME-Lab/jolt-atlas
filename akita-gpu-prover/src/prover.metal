@@ -906,7 +906,7 @@ kernel void margin_rows(device const uchar *addr,device const Quartic *weight,de
 kernel void margin_row_round(device const Quartic *src,device Quartic *out,constant uint &pairs,
     uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
     Quartic sum={};
-    for(uint i=group*512+lane;i<min(47*pairs,(group+1)*512);i+=128){
+    for(uint i=group*512+lane;i<min(pairs,(group+1)*512);i+=128){
         Quartic x=src[2*i],y=src[2*i+1];
         sum=plus4(sum,margin_coeff(x.a,field_sub(y.a,x.a),x.b,field_sub(y.b,x.b),x.c,field_sub(y.c,x.c)));
     }
@@ -914,7 +914,7 @@ kernel void margin_row_round(device const Quartic *src,device Quartic *out,const
 }
 kernel void margin_row_bind(device const Quartic *src,device Quartic *out,device const F *r,
     constant uint &pairs,uint i [[thread_position_in_grid]]){
-    if(i>=47*pairs)return;Quartic x=src[2*i],y=src[2*i+1];
+    if(i>=pairs)return;Quartic x=src[2*i],y=src[2*i+1];
     out[i]={fold(x.a,y.a,*r),fold(x.b,y.b,*r),fold(x.c,y.c,*r),F(0)};
 }
 kernel void margin_round_end(device const Quartic *parts,device F *messages,device ulong *digest,
@@ -986,4 +986,96 @@ kernel void relation_digit_round(device Quartic *out,device const F *r,constant 
     Quartic q=*out;F a=field_sub(word(1),r[0]),b=field_sub(r[0],a);
     *out={times(a,q.a),field_add(times(a,q.b),times(b,q.a)),
           field_add(times(a,q.c),times(b,q.b)),times(b,q.c)};
+}
+
+inline F fpow(F x,uint n){
+    F v=word(1);while(n){if(n&1)v=times(v,x);n>>=1;if(n)x=times(x,x);}return v;
+}
+// Scalars shared by every coefficient of the row-weighted relation matrix.
+kernel void relation_scalars(device const F *challenge,device F *t,constant uint &rounds,uint i [[thread_position_in_grid]]){
+    if(i<=512)t[i]=fpow(challenge[0],i);
+    else if(i<529){
+        F v=word(1);for(uint j=0;j<4;j++){F x=challenge[1+rounds+j];v=times(v,((i-513)>>j)&1?x:field_sub(word(1),x));}t[i]=v;
+    }else if(i<572)t[i]=fpow(word(8),i-529);
+}
+kernel void relation_key(device const F *key,device const F *t,device F *out,constant uint2 &p,uint i [[thread_position_in_grid]]){
+    if(i>=p.y)return;F sum={};for(uint j=0;j<p.x;j++)sum=field_add(sum,times(t[j],key[i*p.x+j]));out[i]=sum;
+}
+kernel void relation_coins(device const short *coins,device const F *t,device F *out,constant uint2 &p,uint i [[thread_position_in_grid]]){
+    if(i>=p.x)return;F sum={};for(uint j=0;j<p.y;j++){short n=coins[i*p.y+j];F v=t[abs(n)-1];sum=n<0?field_sub(sum,v):field_add(sum,v);}out[i]=sum;
+}
+inline uint key_offset(uint d){return d==128?0:d==32?8192:d==16?10240:10496;}
+struct RelationLayout {Layout root;uint spans;};
+kernel void relation_linear(device const uint *spans,device const F *t,device const F *keys,
+    device const F *coin,device const F *gamma,device const F *col_eq,device const F *block_eq,
+    device F *out,constant RelationLayout &shape,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    const Layout l=shape.root;
+    // Groups cover 128 consecutive physical witness coefficients. Every span starts on a 16-coefficient boundary.
+    uint j=128*group+lane,lo=0,hi=shape.spans,polys=l.polys;
+    while(lo+1<hi){uint m=(lo+hi)/2;if(spans[6*m+5]<=j)lo=m;else hi=m;}
+    device const uint *s=spans+6*lo;uint kind=s[1],n=s[3],ring=s[4],i=j-s[5];
+    uint d=l.degree,c=l.cols,b=l.blocks,r=l.ranks,ns=l.slices,depth=d==512?2:3;
+    device const F *beta=t+513,*gadget=t+529;
+    uint br=1+r,er=br+ns,fr=er+1,last=fr+4;
+    F v={};
+    if(kind==1){
+        uint k=i%d,h=i/d%depth,pos=i/d/depth%c;F ax={};
+        for(uint a=0;a<r;a++)ax=field_add(ax,times(beta[1+a],keys[key_offset(d)+a*c+pos]));
+        v=field_sub(F(0),times(times(gadget[h],t[k]),field_add(ax,times(beta[0],col_eq[pos]))));
+    }else if(kind==2||kind==3){
+        bool image=kind==3;uint per=image?b/ns:b,nr=image?r:1;
+        uint src=s[2]+i/(43*128)*128+i%128,physical=src/(nr*d),poly=(physical/per)%polys;
+        uint slice=physical/(per*polys),block=slice*per+physical%per,row=src/d%nr,h=i/128%43,k=src%d;
+        uint slot=((physical%(per*polys)*nr+row)*(d/128)+k/128)*43+h;
+        v=times(times(beta[image?br+slice:er],keys[slot]),t[k%128]);
+        F rest=times(times(coin[poly*b+block],beta[image?1+row:0]),t[k]);
+        if(!image)rest=field_add(rest,times(times(beta[last],gamma[poly]),block_eq[block*d+k]));
+        v=field_add(v,times(gadget[h],rest));
+    }else if(kind>=4 && kind<=6){
+        uint h=i/ring%43,k=i%ring,row=0;
+        if(kind==4)row=i/(43*ring);
+        else if(ring==128)row=kind==5?br+i/(43*ring):er;
+        else row=fr+(ring==16?2:0)+(kind==6);
+        v=field_sub(F(0),times(times(beta[row],gadget[h]),times(field_add(word(1),t[ring]),t[k])));
+    }else if(kind>=7 && i<128*n){
+        bool root=kind==7;uint slices=root?ns:1;
+        bool first=s[2]==16+slices*128+48;
+        uint prev=first?128:32,next=first?32:16,k=i%n,h=i/n;
+        uint from=first?(root?br+k/128:er):fr+!root,to=fr+(!first)*2+!root;
+        F power=F(0);power[h/32]=1u<<(h%32);
+        F projected=times(beta[to],times(keys[key_offset(next)+i/next],t[i%next]));
+        v=field_sub(projected,times(times(beta[from],power),t[k%prev]));
+    }
+    out[j]=v;
+}
+kernel void relation_linear_terms(device const char *w,device const F *l,device Quartic *out,constant uint &n,
+    uint g [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    Quartic acc={};for(uint i=512*g+lane;i<min(n/2,512*(g+1));i+=128){
+        int a=w[2*i],b=int(w[2*i+1])-a;F u=l[2*i],v=field_sub(l[2*i+1],u);
+        acc.a=field_add(acc.a,signed_scale(u,a));
+        acc.b=field_add(acc.b,field_add(signed_scale(u,b),signed_scale(v,a)));
+        acc.c=field_add(acc.c,signed_scale(v,b));
+    }
+    threadgroup Quartic sh[128];sum4(sh,acc,lane);if(!lane)out[g]=sh[0];
+}
+
+kernel void relation_first_message(device const Quartic *digit,device const Quartic *linear,device Quartic *out,
+    constant uint &unused,uint i [[thread_position_in_grid]]){
+    if(i)return; Quartic v=plus4(*digit,*linear);*out={v.a,v.c,v.d,F(0)};
+}
+kernel void relation_first_bind(device const char *w,device const F *linear,device const uint *spans,
+    device const F *basis,device const F *anchors,device const F *r,device Quartic *out,
+    constant uint4 &p,uint i [[thread_position_in_grid]]){
+    uint half_domain=1u<<(p.w-1);if(i>=half_domain)return;
+    uint lo=0,hi=p.y;while(lo+1<hi){uint m=(hi+lo)/2;if(spans[m*6+5]<=2*i)lo=m;else hi=m;}
+    F mix=anchors[p.w+1];
+    if(2*i<p.x&&spans[6*lo+1]>=7)mix=field_add(mix,anchors[p.w]);
+    F q=times(mix,times(basis[i%p.z],basis[p.z+i/p.z]));
+    q=times(q,fold(field_sub(word(1),anchors[0]),anchors[0],*r));
+    F v={},l={};
+    if(2*i<p.x){
+        int a=w[2*i];v=field_add(signed_scale(word(1),a),signed_scale(*r,int(w[2*i+1])-a));
+        l=fold(linear[2*i],linear[2*i+1],*r);
+    }
+    out[i]={v,field_add(l,field_add(q,q)),q,F(0)};
 }

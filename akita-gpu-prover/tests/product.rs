@@ -366,19 +366,62 @@ with open(sys.argv[1],'rb') as f:
         );
         let second = std::time::Instant::now();
         let mut gpu_ms = 0.;
+        let mut proofs = Vec::new();
         for (g, margin) in groups
             .iter()
             .zip(&trace.head_proof.as_ref().unwrap().margins)
         {
             let prep = g.prepare_margin_opening(b"greedy").unwrap();
             assert_eq!(prep.values.as_slice(), margin.values);
+            proofs.push(prep.root_relation_prefix());
             gpu_ms += prep.gpu_seconds * 1000.;
         }
         eprintln!(
-            "1024-token greedy PCS through root range: {:?}, GPU {:.3} ms, combined wall {:?}",
+            "1024-token greedy PCS through root relation: {:?}, GPU {:.3} ms, combined wall {:?}",
             second.elapsed(),
             gpu_ms,
             start.elapsed()
+        );
+        use akita_config::proof_optimized::fp128::Field;
+        let matrix = akita_types::derive_public_matrix_prefix::<Field>(
+            6063 * 128,
+            &akita_types::AkitaSetupSeed::shake256_paged_v1([19; 32]),
+        );
+        let matrix: Vec<_> = matrix
+            .as_field_slice()
+            .iter()
+            .map(|x| x.to_canonical_u128())
+            .collect();
+        let roots: Vec<_> = groups.iter().map(|g| g.payload()).collect();
+        let head = trace.head_proof.as_ref().unwrap();
+        let verification = std::time::Instant::now();
+        let claims = akita_gpu_prover::reduce_greedy_head(
+            &table,
+            [31; 32],
+            [19; 32],
+            &tokens,
+            &[1023],
+            &trace.selected,
+            &trace.scores,
+            &roots,
+            head,
+        )
+        .unwrap();
+        for (i, proof) in proofs.iter().enumerate() {
+            akita_gpu_prover::reduce_root_opening(
+                [19; 32],
+                b"greedy",
+                &roots[i],
+                &claims.margin_points[i],
+                &head.margins[i].values,
+                proof,
+                &matrix,
+            )
+            .unwrap();
+        }
+        eprintln!(
+            "1024-token CPU head and nine root relation reductions {:?}",
+            verification.elapsed()
         );
     }
 }

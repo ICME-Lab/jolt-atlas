@@ -217,7 +217,8 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
 
     let proof = opening.root_prefix();
     let site = ProtocolSiteId::default();
-    let mut verifier = new_verifier_channel(b"model/session", &proof);
+    let wire = opening.root_relation_prefix();
+    let mut verifier = new_verifier_channel(b"model/session", &wire);
     bind_instance(
         &mut verifier,
         &reference_descriptor(variables, polynomials, seed),
@@ -386,6 +387,66 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     .unwrap();
     assert_eq!(joint.to_canonical_u128(), verified);
     assert_eq!(opening.relation_claim(), verified);
+    let first = opening.relation_round().map(field);
+    assert_eq!(
+        first[0] + first.into_iter().sum::<Field>(),
+        joint,
+        "first full relation polynomial"
+    );
+    let matrix = public
+        .iter()
+        .map(|v| v.to_canonical_u128())
+        .collect::<Vec<_>>();
+    let replay = |proof: &[u8]| {
+        akita_gpu_prover::reduce_root_opening(
+            seed,
+            b"model/session",
+            &actual,
+            &point,
+            &opening.values,
+            proof,
+            &matrix,
+        )
+    };
+    let (root, target, witness) = replay(&wire).unwrap();
+    assert_eq!(
+        root.map(|v| v.to_le_bytes()).as_flattened(),
+        &opening.successor_commitment()
+    );
+    for &x in &target {
+        receive_field_group::<Field>(&mut verifier, site, 3).unwrap();
+        verifier.check_grind(2).unwrap();
+        assert_eq!(
+            verifier.challenges::<Field>(1).unwrap()[0].to_canonical_u128(),
+            x
+        );
+    }
+    assert_eq!(
+        receive_field_group::<Field>(&mut verifier, site, 1).unwrap()[0].to_canonical_u128(),
+        witness
+    );
+    let halves = target
+        .chunks(rounds.div_ceil(2))
+        .map(|v| eq_table(&v.iter().copied().map(field).collect::<Vec<_>>()))
+        .collect::<Vec<_>>();
+    let expected_w = opening
+        .successor_digits()
+        .iter()
+        .enumerate()
+        .fold(field(0), |v, (i, &d)| {
+            let x = field(u128::from(d.unsigned_abs()))
+                * halves[0][i % halves[0].len()]
+                * halves[1][i / halves[0].len()];
+            if d < 0 {
+                v - x
+            } else {
+                v + x
+            }
+        });
+    assert_eq!(witness, expected_w.to_canonical_u128());
+    let mut bad = wire;
+    *bad.last_mut().unwrap() ^= 1;
+    assert!(replay(&bad).is_err());
     let signed: Vec<i16> = sparse
         .iter()
         .flat_map(|c| {

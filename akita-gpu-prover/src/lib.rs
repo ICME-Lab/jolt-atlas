@@ -159,6 +159,13 @@ mod metal {
                     "relation_start",
                     "relation_digit_terms",
                     "relation_digit_round",
+                    "relation_scalars",
+                    "relation_key",
+                    "relation_coins",
+                    "relation_linear",
+                    "relation_linear_terms",
+                    "relation_first_message",
+                    "relation_first_bind",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -461,6 +468,9 @@ mod metal {
         range_nonces: Object,
         range_end: Object,
         relation_points: Object,
+        relation_messages: Object,
+        relation_work: Object,
+        relation_end: Object,
         pub relation_nonces: [u32; 3],
         rounds: usize,
         pub payload: [u8; 256],
@@ -643,6 +653,13 @@ mod metal {
             Ok(self.commit_resident(input)?.payload())
         }
     }
+    fn varint(bytes: &mut Vec<u8>, mut n: u32) {
+        while n >= 128 {
+            bytes.push(n as u8 | 128);
+            n >>= 7;
+        }
+        bytes.push(n as u8);
+    }
     impl PreparedOpening {
         pub fn compression_quotients(&self) -> &[u128] {
             unsafe {
@@ -658,6 +675,16 @@ mod metal {
                     .read()
             }
         }
+        pub fn relation_round(&self) -> [u128; 4] {
+            let digit = self.relation_digit_round();
+            let linear = unsafe {
+                Metal::contents::<u128>(&self.range_end)
+                    .add(6)
+                    .cast::<[u128; 4]>()
+                    .read()
+            };
+            std::array::from_fn(|i| super::add(digit[i], linear[i]))
+        }
         pub fn relation_claim(&self) -> u128 {
             unsafe { Metal::contents::<u128>(&self.range_end).add(1).read() }
         }
@@ -667,13 +694,6 @@ mod metal {
             }
         }
         pub fn root_prefix(&self) -> Vec<u8> {
-            fn varint(bytes: &mut Vec<u8>, mut n: u32) {
-                while n >= 128 {
-                    bytes.push(n as u8 | 128);
-                    n >>= 7;
-                }
-                bytes.push(n as u8);
-            }
             let mut out = self.payload.to_vec();
             varint(&mut out, self.mix_nonce);
             varint(&mut out, self.fold_nonce);
@@ -697,6 +717,25 @@ mod metal {
                 }
             }
             out
+        }
+        pub fn root_relation_prefix(&self) -> Vec<u8> {
+            let mut bytes = self.root_prefix();
+            unsafe {
+                for j in 0..self.rounds {
+                    bytes.extend(
+                        Metal::contents::<[u8; 64]>(&self.relation_messages)
+                            .add(j)
+                            .read()[..48]
+                            .iter(),
+                    );
+                    varint(
+                        &mut bytes,
+                        Metal::contents::<u32>(&self.relation_work).add(j).read(),
+                    );
+                }
+                bytes.extend(Metal::contents::<[u8; 16]>(&self.relation_end).read());
+            }
+            bytes
         }
         pub fn successor_commitment(&self) -> [u8; 256] {
             unsafe { Metal::contents::<[u8; 256]>(&self.successor_root).read() }
@@ -775,8 +814,17 @@ mod metal {
             let range_messages = m.buffer(rounds as usize * 64, false)?;
             let range_nonces = m.buffer((rounds + 2) as usize * 4, false)?;
             let range_points = m.buffer((rounds + 2) as usize * 16, true)?;
-            let range_end = m.buffer(96, false)?;
+            let range_end = m.buffer(160, false)?;
+            let scalars = m.buffer(572 * 16, true)?;
+            let matrix = m.buffer(10498 * 16, true)?;
+            let folded_coins = m.buffer((p * b) as usize * 16, true)?;
+            let linear = m.buffer(key.witness_size.next_multiple_of(128) as usize * 16, true)?;
             let domain = 1usize << rounds;
+            let relation_rows = [m.buffer(domain * 32, true)?, m.buffer(domain * 16, true)?];
+            let relation_messages = m.buffer(rounds as usize * 64, false)?;
+            let relation_work = m.buffer(rounds as usize * 4, false)?;
+            let relation_point = m.buffer(rounds as usize * 16, false)?;
+            let relation_end = m.buffer(64, false)?;
             let range_buffers = [m.buffer(domain * 8, true)?, m.buffer(domain * 4, true)?];
             let range_parts = m.buffer(domain.div_ceil(1024) * 64, true)?;
             let basis_slots = (2usize << (rounds - rounds / 2)) + (2usize << (rounds / 2));
@@ -1090,6 +1138,116 @@ mod metal {
                     );
                     m.dispatch(e, 42, &[(&range_parts, 0), (&range_end, 32)], groups, 1);
                     m.dispatch(e, 62, &[(&range_end, 32), (&range_points, 0)], 0u32, 1);
+                    m.dispatch(e, 63, &[(&relation_points, 0), (&scalars, 0)], rounds, 5);
+                    let [_, _, s, r, _, _] = key.layout;
+                    let n128 = (p * b * d / 128 * 43)
+                        .max(p * b / s * r * d / 128 * 43)
+                        .max(if d == 128 { r * c } else { 0 });
+                    for (degree, count, off) in [
+                        (128, n128, 0),
+                        (32, s * 128 * 4, 8192),
+                        (16, 256, 10240),
+                        (512, if d == 512 { r * c } else { 0 }, 10496),
+                    ] {
+                        if count > 0 {
+                            m.dispatch(
+                                e,
+                                64,
+                                &[(&key.key, 0), (&scalars, 0), (&matrix, off * 16)],
+                                [degree, count],
+                                count.div_ceil(128) as usize,
+                            );
+                        }
+                    }
+                    m.dispatch(
+                        e,
+                        65,
+                        &[(&coins, 0), (&scalars, 0), (&folded_coins, 0)],
+                        [p * b, terms],
+                        (p * b).div_ceil(128) as usize,
+                    );
+
+                    m.dispatch(
+                        e,
+                        66,
+                        &[
+                            (&key.spans, 0),
+                            (&scalars, 0),
+                            (&matrix, 0),
+                            (&folded_coins, 0),
+                            (&weights, 0),
+                            (&ce, 0),
+                            (&be, 0),
+                            (&linear, 0),
+                        ],
+                        [p, b, s, r, c, d, key.span_count],
+                        key.witness_size.div_ceil(128) as usize,
+                    );
+                    m.dispatch(
+                        e,
+                        67,
+                        &[(&successor, 0), (&linear, 0), (&range_parts, 0)],
+                        key.witness_size,
+                        groups as usize,
+                    );
+                    m.dispatch(e, 42, &[(&range_parts, 0), (&range_end, 96)], groups, 1);
+                    for j in 0..rounds as usize {
+                        let pairs = domain >> (j + 1);
+                        let groups = pairs.div_ceil(512);
+                        let msg = (&relation_messages, 64 * j);
+                        let x = (&relation_point, 16 * j);
+                        if j == 0 {
+                            m.dispatch(e, 68, &[(&range_end, 32), (&range_end, 96), msg], 0u32, 1);
+                        } else {
+                            m.dispatch(
+                                e,
+                                55,
+                                &[(&relation_rows[(j - 1) % 2], 0), (&range_parts, 0)],
+                                pairs as u32,
+                                groups,
+                            );
+                            m.dispatch(e, 42, &[(&range_parts, 0), msg], groups as u32, 1);
+                        }
+                        m.dispatch(e, 39, &[(&channel, 0), msg], 3u32, 1);
+                        m.dispatch(
+                            e,
+                            29,
+                            &[(&channel, 0), (&relation_work, 4 * j), x],
+                            [1u32, 2],
+                            1,
+                        );
+                        if j == 0 {
+                            m.dispatch(
+                                e,
+                                69,
+                                &[
+                                    (&successor, 0),
+                                    (&linear, 0),
+                                    (&key.spans, 0),
+                                    (&range_basis, 0),
+                                    (&range_points, 0),
+                                    x,
+                                    (&relation_rows[0], 0),
+                                ],
+                                [key.witness_size, key.span_count, low, rounds],
+                                pairs.div_ceil(128),
+                            );
+                        } else {
+                            let dst = if pairs == 1 {
+                                &relation_end
+                            } else {
+                                &relation_rows[j % 2]
+                            };
+                            m.dispatch(
+                                e,
+                                56,
+                                &[(&relation_rows[(j - 1) % 2], 0), (dst, 0), x],
+                                pairs as u32,
+                                pairs.div_ceil(128),
+                            );
+                        }
+                    }
+                    m.dispatch(e, 39, &[(&channel, 0), (&relation_end, 0)], 1u32, 1);
                     Ok(())
                 })
             };
@@ -1129,11 +1287,22 @@ mod metal {
                 {
                     return Err("Akita range challenge sampling exhausted".into());
                 }
+                if std::slice::from_raw_parts(
+                    Metal::contents::<u32>(&relation_work),
+                    rounds as usize,
+                )
+                .contains(&u32::MAX)
+                {
+                    return Err("Akita relation round sampling exhausted".into());
+                }
                 Ok(PreparedOpening {
                     range_messages,
                     range_end,
                     range_nonces,
                     relation_points,
+                    relation_messages,
+                    relation_work,
+                    relation_end,
                     relation_nonces,
                     rounds: rounds as usize,
                     response,
@@ -1686,7 +1855,7 @@ mod metal {
                                     e,
                                     55,
                                     &[(&tmp[(j + 1) % 2], 0), (work, 0)],
-                                    pairs,
+                                    47 * pairs,
                                     groups,
                                 );
                             }
@@ -1707,7 +1876,7 @@ mod metal {
                                     e,
                                     56,
                                     &[(&tmp[(j + 1) % 2], 0), (&tmp[j % 2], 0), (r, j * 16)],
-                                    pairs,
+                                    47 * pairs,
                                     (47 * pairs).div_ceil(128) as usize,
                                 );
                             }
@@ -2463,6 +2632,33 @@ pub fn reduce_root_relation(
     values: &[u128],
     prefix: &[u8],
 ) -> Result<(Vec<u128>, u128, u128), String> {
+    let state = replay_range(seed, session, commitment, point, values, prefix)?;
+    if !state.ch.wire.is_empty() {
+        return Err("trailing range proof data".into());
+    }
+    Ok((state.r, state.image, state.joint))
+}
+struct RootReplay<'a> {
+    ch: Reader<'a>,
+    successor: [u128; 16],
+    coins: Vec<u64>,
+    alpha: u128,
+    beta: Vec<u128>,
+    weights: Vec<u128>,
+    r: Vec<u128>,
+    image: u128,
+    joint: u128,
+    binary: u128,
+    mix: u128,
+}
+fn replay_range<'a>(
+    seed: [u8; 32],
+    session: &[u8],
+    commitment: &[u8; 256],
+    point: &[u128],
+    values: &[u128],
+    prefix: &'a [u8],
+) -> Result<RootReplay<'a>, String> {
     let (d, terms, rank_bits, blocks, rounds) = match (point.len(), values.len()) {
         (13, 2) => (512u32, 19, 113, 8, 20usize),
         (16, 47) => (128u32, 31, 98, 2, 22usize),
@@ -2499,10 +2695,10 @@ pub fn reduce_root_relation(
     if d == 128 {
         ch.work(6)?;
     }
-    for _ in 0..(values.len() * blocks * (terms + rank_bits)).div_ceil(64) {
-        ch.draw();
-    }
-    ch.fields::<16>()?;
+    let coins = (0..(values.len() * blocks * (terms + rank_bits)).div_ceil(64))
+        .map(|_| ch.draw())
+        .collect();
+    let successor = ch.fields::<16>()?;
     let alpha = ch.challenges(d.ilog2() + 1, 1)?[0];
     let mut tau = ch.challenges(5, rounds)?;
     tau.rotate_right(7);
@@ -2526,11 +2722,9 @@ pub fn reduce_root_relation(
     if terminal != claim {
         return Err("invalid range sumcheck".into());
     }
-    ch.challenges(1, 1)?;
+    let binary = ch.challenges(1, 1)?[0];
     let mix = ch.challenges(1, 1)?[0];
-    if !ch.wire.is_empty() {
-        return Err("trailing range proof data".into());
-    }
+
     let at_alpha = |v: &[u128]| v.iter().rev().fold(0, |acc, &x| add(x, mul(alpha, acc)));
     let root = std::array::from_fn::<_, 16, _>(|i| {
         u128::from_le_bytes(commitment[16 * i..16 * i + 16].try_into().unwrap())
@@ -2544,5 +2738,247 @@ pub fn reduce_root_relation(
         add(mul(mix, image), mul(beta[9], at_alpha(&root))),
         add(mul(beta[10], at_alpha(&payload)), mul(beta[11], scalar)),
     );
-    Ok((r, image, joint))
+    Ok(RootReplay {
+        ch,
+        successor,
+        coins,
+        alpha,
+        beta,
+        weights,
+        r,
+        image,
+        joint,
+        binary,
+        mix,
+    })
+}
+
+/// Verify the root reduction with the trusted public Akita matrix for this seed.
+/// The returned successor commitment, point, and value require recursive verification.
+pub fn reduce_root_opening(
+    seed: [u8; 32],
+    session: &[u8],
+    commitment: &[u8; 256],
+    query: &[u128],
+    values: &[u128],
+    proof: &[u8],
+    public_matrix: &[u128],
+) -> Result<([u128; 16], Vec<u128>, u128), String> {
+    let mut st = replay_range(seed, session, commitment, query, values, proof)?;
+    let mut joint = st.joint;
+    let mut target = Vec::with_capacity(st.r.len());
+    for _ in 0..st.r.len() {
+        let [c0, c2, c3] = st.ch.fields::<3>()?;
+        let x = st.ch.challenges(2, 1)?[0];
+        target.push(x);
+        let c1 = sub(sub(sub(joint, add(c0, c0)), c2), c3);
+        joint = add(c0, mul(x, add(c1, mul(x, add(c2, mul(x, c3))))));
+    }
+    let [w] = st.ch.fields::<1>()?;
+    if !st.ch.wire.is_empty() {
+        return Err("trailing root relation data".into());
+    }
+    let q = root_digit_weight(&st.r, &target, st.binary, st.mix)?;
+    let l = root_linear_weight(&st, query, &target, public_matrix)?;
+    if joint != mul(w, add(l, mul(add(w, 1), q))) {
+        return Err("root relation sumcheck failed".into());
+    }
+    Ok((st.successor, target, w))
+}
+
+fn root_linear_weight(
+    st: &RootReplay<'_>,
+    query: &[u128],
+    target: &[u128],
+    matrix: &[u128],
+) -> Result<u128, String> {
+    let (p, b, s, r, c, d, t, rb) = if query.len() == 13 {
+        (2usize, 8, 4, 1, 2, 512, 19, 113)
+    } else {
+        (47, 2, 2, 3, 256, 128, 31, 98)
+    };
+    let cols128 = (p * b * d / 128 * 43)
+        .max(p * b / s * r * d / 128 * 43)
+        .max(if d == 128 { r * c } else { 0 });
+    if matrix.len() < (128 * cols128).max(r * c * d).max(s * 128 * 128) {
+        return Err("short Akita public matrix".into());
+    }
+    let powers = |x, n| {
+        std::iter::successors(Some(1), |&v| Some(mul(v, x)))
+            .take(n)
+            .collect::<Vec<_>>()
+    };
+    let ap = powers(st.alpha, d + 1);
+    let g = powers(8, 43);
+    let beta = &st.beta;
+    let eq = |pt: &[u128]| equality(&pt.iter().rev().copied().collect::<Vec<_>>());
+    let mut binom = vec![vec![0u128; t + 1]; d + 1];
+    binom[0][0] = 1;
+    for n in 1..=d {
+        binom[n][0] = 1;
+        for k in 1..=t {
+            binom[n][k] = binom[n - 1][k] + binom[n - 1][k - 1];
+        }
+    }
+    let bit = |i: usize| (st.coins[i / 64] >> (i % 64)) & 1;
+    let rotations = (0..p * b)
+        .map(|idx| {
+            let base = idx * (t + rb);
+            let mut rank = (0..rb).fold(0u128, |v, j| v | (u128::from(bit(base + t + j)) << j));
+            let mut high = d;
+            let mut v = 0;
+            for k in (1..=t).rev() {
+                let pos = binom[..high].partition_point(|row| row[k] <= rank) - 1;
+                rank -= binom[pos][k];
+                high = pos;
+                v = if bit(base + k - 1) == 0 {
+                    add(v, ap[pos])
+                } else {
+                    sub(v, ap[pos])
+                };
+            }
+            v
+        })
+        .collect::<Vec<_>>();
+    let dot = |a: &[u128], b: &[u128]| a.iter().zip(b).fold(0, |s, (&x, &y)| add(s, mul(x, y)));
+    let keys = |width, count| {
+        matrix[..width * count]
+            .chunks_exact(width)
+            .map(|x| dot(&ap[..width], x))
+            .collect::<Vec<_>>()
+    };
+    let k128 = keys(128, cols128);
+    let k32 = keys(32, s * 512);
+    let k16 = keys(16, 256);
+    let inner = keys(d, r * c);
+    let cb = d.ilog2() as usize;
+    let vb = c.ilog2() as usize;
+    let pos = eq(&query[cb..cb + vb]);
+    let block = eq(&query[cb + vb..]);
+    let coeff = eq(&query[..cb]);
+    let lo = eq(&target[..4]);
+    let hi = eq(&target[4..]);
+    // All rings are multiples of sixteen. Contract their low four coordinates once.
+    let ap16 = dot(&ap[..16], &lo);
+    let cp: Vec<_> = coeff.chunks_exact(16).map(|v| dot(v, &lo)).collect();
+    let ax: Vec<_> = (0..c)
+        .map(|col| {
+            (0..r).fold(mul(beta[0], pos[col]), |v, j| {
+                add(v, mul(beta[1 + j], inner[j * c + col]))
+            })
+        })
+        .collect();
+    let br = 1 + r;
+    let er = br + s;
+    let fr = er + 1;
+    let mut total = 0;
+    for [_, kind, source, n, ring, start] in
+        witness_spans([p as u32, b as u32, s as u32, r as u32, c as u32, d as u32]).0
+    {
+        if kind == 0 {
+            continue;
+        }
+        let (source, n, ring, start) = (source as usize, n as usize, ring as usize, start as usize);
+        let depth = match kind {
+            1 => 1,
+            7 | 8 => 128,
+            _ => 43,
+        };
+        for i in (0..n * depth).step_by(16) {
+            let h = i / ring % 43;
+            let k = i % ring;
+            let v = match kind {
+                1 => {
+                    let fd = if d == 512 { 2 } else { 3 };
+                    sub(
+                        0,
+                        mul(g[i / d % fd], mul(ax[i / d / fd % c], mul(ap16, ap[i % d]))),
+                    )
+                }
+                2 | 3 => {
+                    let image = kind == 3;
+                    let per = if image { b / s } else { b };
+                    let nr = if image { r } else { 1 };
+                    let src = source + i / (43 * 128) * 128 + i % 128;
+                    let phys = src / (nr * d);
+                    let sl = phys / (per * p);
+                    let poly = phys / per % p;
+                    let block_id = sl * per + phys % per;
+                    let row = src / d % nr;
+                    let j = src % d;
+                    let slot = ((phys % (p * per) * nr + row) * (d / 128) + j / 128) * 43 + h;
+                    let setup = mul(
+                        mul(beta[if image { br + sl } else { er }], k128[slot]),
+                        mul(ap16, ap[k]),
+                    );
+                    let mut fold = mul(
+                        mul(
+                            rotations[poly * b + block_id],
+                            beta[if image { 1 + row } else { 0 }],
+                        ),
+                        mul(ap16, ap[j]),
+                    );
+                    if !image {
+                        fold = add(
+                            fold,
+                            mul(
+                                mul(beta[fr + 4], st.weights[poly]),
+                                mul(block[block_id], cp[j / 16]),
+                            ),
+                        );
+                    }
+                    add(setup, mul(g[h], fold))
+                }
+                4..=6 => {
+                    let row = if kind == 4 {
+                        i / (43 * ring)
+                    } else if ring == 128 {
+                        if kind == 5 {
+                            br + i / (43 * ring)
+                        } else {
+                            er
+                        }
+                    } else {
+                        fr + usize::from(ring == 16) * 2 + usize::from(kind == 6)
+                    };
+                    sub(
+                        0,
+                        mul(
+                            mul(beta[row], g[h]),
+                            mul(add(1, ap[ring]), mul(ap16, ap[k])),
+                        ),
+                    )
+                }
+                _ => {
+                    let root = kind == 7;
+                    let first = source == 16 + (if root { s } else { 1 }) * 128 + 48;
+                    let (pr, next, keys) = if first {
+                        (128, 32, &k32)
+                    } else {
+                        (32, 16, &k16)
+                    };
+                    let off = i % n;
+                    let from = if first {
+                        if root {
+                            br + off / 128
+                        } else {
+                            er
+                        }
+                    } else {
+                        fr + usize::from(!root)
+                    };
+                    let to = fr + usize::from(!first) * 2 + usize::from(!root);
+                    mul(
+                        ap16,
+                        sub(
+                            mul(beta[to], mul(keys[i / next], ap[i % next])),
+                            mul(beta[from], mul(1u128 << (i / n), ap[off % pr])),
+                        ),
+                    )
+                }
+            };
+            total = add(total, mul(hi[(start + i) / 16], v));
+        }
+    }
+    Ok(total)
 }

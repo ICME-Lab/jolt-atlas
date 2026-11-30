@@ -1042,6 +1042,105 @@ fn measure_resident_rewrite() {
             }
         }
     }
+    for trial in 0..6 {
+        let start = Instant::now();
+        let mut p = gpu.program().unwrap();
+        let mut transcript = p
+            .transcript(b"resident-range-timing", b"basis=8;loss=5")
+            .unwrap();
+        let source = p
+            .digits(&(0..n).map(|i| (i % 8) as i8 - 4).collect::<Vec<_>>())
+            .unwrap();
+        let (anchor, _) = p
+            .challenges(&mut transcript, n.ilog2() as usize, 2)
+            .unwrap();
+        let proof = p
+            .digit_range_leaf(&mut transcript, source, anchor, 8)
+            .unwrap();
+        let record = start.elapsed();
+        let output = p.execute(&[proof.evaluation.value]).unwrap();
+        if trial > 0 {
+            csv.push_str(&format!(
+                "eq_range_leaf,{n},{trial},{:.6},{:.6},{:.6},{},{}\n",
+                record.as_secs_f64() * 1000.,
+                output.wall_time.as_secs_f64() * 1000.,
+                output.gpu_time.as_secs_f64() * 1000.,
+                output.dispatches,
+                output.submissions
+            ));
+        }
+    }
+    {
+        use akita_gpu_prover::{Affine, Evaluation};
+        let (rows, cols, width) = (256usize, 1024usize, 3072usize);
+        let mut p = gpu.program().unwrap();
+        let input = p
+            .integers(
+                &(0..rows * cols)
+                    .map(|i| (i % 65535) as i32 - 32767)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        let weights = Affine {
+            input: cols,
+            output: width,
+            weights: p
+                .integers(
+                    &(0..width * cols)
+                        .map(|i| (i % 255) as i32 - 127)
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap(),
+            bias: p.integers(&vec![0; width]).unwrap(),
+        };
+        let trace = p.affine(input, rows, &weights, 16).unwrap();
+        let anchor = p
+            .fields(&vec![
+                F::from_i64(7);
+                rows.ilog2() as usize
+                    + width.next_power_of_two().ilog2() as usize
+            ])
+            .unwrap();
+        let value = p
+            .matrix_evaluation(trace.values, [rows, width], anchor)
+            .unwrap();
+        p.flush(&[]).unwrap();
+        for trial in 0..4 {
+            let start = Instant::now();
+            let mut transcript = p
+                .transcript(
+                    b"projection-reverse-timing",
+                    b"fixed-point;256x1024x3072;pending-PCS",
+                )
+                .unwrap();
+            let proof = p
+                .projection_reverse(
+                    &mut transcript,
+                    input,
+                    &weights,
+                    trace,
+                    Evaluation {
+                        point: anchor,
+                        value,
+                    },
+                    16,
+                )
+                .unwrap();
+            let record = start.elapsed();
+            let output = p.flush(&[proof.input.value]).unwrap();
+            if trial > 0 {
+                csv.push_str(&format!(
+                    "projection_reverse_256_rows,{},{trial},{:.6},{:.6},{:.6},{},{}\n",
+                    rows * cols,
+                    record.as_secs_f64() * 1000.,
+                    output.wall_time.as_secs_f64() * 1000.,
+                    output.gpu_time.as_secs_f64() * 1000.,
+                    output.dispatches,
+                    output.submissions
+                ));
+            }
+        }
+    }
     std::fs::create_dir_all("measurements").unwrap();
     std::fs::write("measurements/resident-rewrite.csv", &csv).unwrap();
     eprintln!("{csv}");
@@ -1469,4 +1568,349 @@ fn two_layer_qwen3_body_follows_the_model_definition_across_windows() {
     assert_eq!(integers(&result.outputs[0]), rms(&x));
     assert_eq!(record.tiles, 2);
     assert_eq!(record.layers, 2);
+}
+
+fn reference_eq(point: &[F], address: usize) -> F {
+    point.iter().enumerate().fold(F::one(), |w, (j, &r)| {
+        w * if (address >> j) & 1 == 1 {
+            r
+        } else {
+            F::one() - r
+        }
+    })
+}
+fn reference_matrix(values: &[i32], rows: usize, cols: usize, point: &[F]) -> F {
+    let c = cols.next_power_of_two().ilog2() as usize;
+    let mut sum = F::zero();
+    for row in 0..rows {
+        for col in 0..cols {
+            sum += F::from_i64(values[row * cols + col] as i64)
+                * reference_eq(&point[..c], col)
+                * reference_eq(&point[c..], row);
+        }
+    }
+    sum
+}
+#[test]
+fn factored_polynomial_messages_match_native_channel_including_boolean_anchors() {
+    use akita_params::{
+        ChallengeFieldOrder, GrindingPlan, GrindingRun, GrindingSite, SumcheckProtocol,
+    };
+    use akita_transcript::{
+        bind_instance, new_prover_channel, public_fields, send_field_group, ProtocolSiteId,
+    };
+    use akita_types::{GrindingReplay, ProverGrinding};
+    let gpu = Gpu::new().unwrap();
+    let session = b"eq-polynomial-resident";
+    let descriptor = b"lsb-first;degree-and-polynomial-bound-by-test";
+    let pow = |x: F, n: usize| (0..n).fold(F::one(), |a, _| a * x);
+    for degree in [1usize, 2, 4] {
+        for boolean in [false, true] {
+            let n = 512;
+            let anchor: Vec<_> = (0..9)
+                .map(|j| {
+                    if boolean {
+                        F::from_u64((j % 2) as u64)
+                    } else {
+                        F::from_i64(3 * j as i64 - 11)
+                    }
+                })
+                .collect();
+            let polynomial: Vec<_> = (0..=degree)
+                .map(|j| F::from_i64(7 * j as i64 - 9))
+                .collect();
+            let source: Vec<_> = (0..n).map(|i| F::from_i64((i % 23) as i64 - 11)).collect();
+            let value = |x: F| polynomial.iter().rev().fold(F::zero(), |y, &c| y * x + c);
+            let mut claim = source.iter().enumerate().fold(F::zero(), |sum, (i, &x)| {
+                sum + reference_eq(&anchor, i) * value(x)
+            });
+            let mut p = gpu.program().unwrap();
+            let mut transcript = p.transcript(session, descriptor).unwrap();
+            let a = p.fields(&source).unwrap();
+            let poly = p.fields(&polynomial).unwrap();
+            let tau = p.fields(&anchor).unwrap();
+            let initial = p.fields(&[claim]).unwrap();
+            p.send_fields(&mut transcript, poly).unwrap();
+            p.send_fields(&mut transcript, tau).unwrap();
+            let proof = p
+                .polynomial_sumcheck(&mut transcript, a, poly, tau, initial, (degree + 1) as u64)
+                .unwrap();
+            let outputs: Vec<_> = proof
+                .messages
+                .iter()
+                .map(|w| w.storage)
+                .chain([proof.evaluation.point, proof.evaluation.value, proof.claim])
+                .collect();
+            let got = p.execute(&outputs).unwrap();
+            let site = |round| GrindingSite::SumcheckRound {
+                protocol: SumcheckProtocol::Stage1,
+                level: 0,
+                stage: 0,
+                round,
+            };
+            let order =
+                ChallengeFieldOrder::from_field(128, 1, u128::MAX - 0xffffa7f7 + 1).unwrap();
+            let plan = GrindingPlan::new(
+                (0..9)
+                    .map(|j| {
+                        GrindingRun::proof_of_work(site(j), (degree + 1) as u64, order).unwrap()
+                    })
+                    .collect(),
+                order,
+            )
+            .unwrap();
+            let mut channel = new_prover_channel(session);
+            bind_instance(&mut channel, descriptor).unwrap();
+            for values in [&polynomial[..], &anchor[..]] {
+                public_fields(
+                    &mut channel,
+                    ProtocolSiteId::default(),
+                    &native_values(values),
+                )
+                .unwrap();
+            }
+            public_fields(
+                &mut channel,
+                ProtocolSiteId::default(),
+                &native_values(&[claim]),
+            )
+            .unwrap();
+            let mut grinding = ProverGrinding::new(&mut channel, &plan);
+            let mut current = source.clone();
+            let mut points = Vec::new();
+            let mut bytes = Vec::new();
+            for round in 0..9 {
+                let mut coefficients = vec![F::zero(); degree + 1];
+                for (i, pair) in current.as_chunks::<2>().0.iter().enumerate() {
+                    let x = pair[0];
+                    let dx = pair[1] - x;
+                    let weight = reference_eq(&anchor[round + 1..], i);
+                    for (k, coefficient) in coefficients.iter_mut().enumerate() {
+                        for (j, &factor) in polynomial.iter().enumerate().skip(k) {
+                            let choose = (0..k).fold(1usize, |v, a| v * (j - a) / (a + 1));
+                            *coefficient += weight
+                                * factor
+                                * F::from_u64(choose as u64)
+                                * pow(x, j - k)
+                                * pow(dx, k);
+                        }
+                    }
+                }
+                let omitted = claim
+                    - anchor[round]
+                        * coefficients[1..]
+                            .iter()
+                            .copied()
+                            .fold(F::zero(), |a, b| a + b);
+                assert_eq!(omitted, coefficients[0]);
+                send_field_group(
+                    grinding.state_mut(),
+                    ProtocolSiteId::default(),
+                    &native_values(&coefficients[1..]),
+                )
+                .unwrap();
+                let r = F::from_u128(
+                    grinding
+                        .grinded_ext_challenge::<NativeField>(site(round as u32))
+                        .unwrap()
+                        .to_canonical_u128(),
+                );
+                claim = coefficients.iter().rev().fold(F::zero(), |a, &c| a * r + c);
+                current = current
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| pair[0] + r * (pair[1] - pair[0]))
+                    .collect();
+                points.push(r);
+                bytes.extend(proof.messages[round].bytes(&got.outputs[round]).unwrap());
+            }
+            grinding.finish().unwrap();
+            assert_eq!(bytes, channel.narg_string());
+            assert_eq!(fields(&got.outputs[9]), points);
+            assert_eq!(fields(&got.outputs[10]), current);
+            assert_eq!(fields(&got.outputs[11]), [claim]);
+            assert_eq!(claim, value(current[0]));
+            assert_eq!(got.submissions, 1);
+        }
+    }
+}
+#[test]
+fn digit_range_leaf_carries_virtual_image_and_rejects_invalid_digits() {
+    let gpu = Gpu::new().unwrap();
+    for basis in [4u32, 8] {
+        for bad in [false, true] {
+            let mut p = gpu.program().unwrap();
+            let mut transcript = p
+                .transcript(b"range-leaf", b"basis-4-or-8;stage2-required")
+                .unwrap();
+            let data: Vec<_> = (0..1024)
+                .map(|i| {
+                    if bad {
+                        basis as i8
+                    } else {
+                        (i % basis as usize) as i8 - (basis / 2) as i8
+                    }
+                })
+                .collect();
+            let source = p.digits(&data).unwrap();
+            let anchor = p.fields(&[F::from_i64(7); 10]).unwrap();
+            p.send_fields(&mut transcript, anchor).unwrap();
+            let proof = p
+                .digit_range_leaf(&mut transcript, source, anchor, basis)
+                .unwrap();
+            let result = p.execute(&[proof.evaluation.point, proof.evaluation.value]);
+            if bad {
+                assert!(matches!(result, Err(Error::Arithmetic(32))));
+                continue;
+            }
+            let got = result.unwrap();
+            let point = fields(&got.outputs[0]);
+            let image = data.iter().enumerate().fold(F::zero(), |sum, (i, &x)| {
+                sum + reference_eq(&point, i) * F::from_i64(x as i64 * (x as i64 + 1))
+            });
+            assert_eq!(fields(&got.outputs[1]), [image]);
+            assert_eq!(got.submissions, 1);
+        }
+    }
+}
+#[test]
+fn two_projection_claims_chain_without_hidden_commitments_or_readbacks() {
+    use akita_gpu_prover::{Affine, Evaluation};
+    let gpu = Gpu::new().unwrap();
+    let (rows, input, hidden, output, fraction) = (4usize, 5usize, 3usize, 6usize, 30u32);
+    let data: Vec<_> = (0..rows * input)
+        .map(|i| match i % 4 {
+            0 => i32::MIN,
+            1 => i32::MAX,
+            _ => i as i32 - 7,
+        })
+        .collect();
+    let w1: Vec<_> = (0..hidden * input).map(|i| (i % 7) as i32 - 3).collect();
+    let w2: Vec<_> = (0..output * hidden).map(|i| (i % 11) as i32 - 5).collect();
+    let b1: Vec<_> = (0..hidden).map(|i| i as i32 - 2).collect();
+    let b2: Vec<_> = (0..output).map(|i| i as i32 - 4).collect();
+    let forward = |x: &[i32], w: &[i32], bias: &[i32], cols: usize| -> (Vec<i32>, Vec<i32>) {
+        let mut y = Vec::new();
+        let mut rem = Vec::new();
+        for row in x.chunks_exact(cols) {
+            for (j, &b) in bias.iter().enumerate() {
+                let raw: i128 = row
+                    .iter()
+                    .zip(&w[j * cols..(j + 1) * cols])
+                    .map(|(&x, &w)| x as i128 * w as i128)
+                    .sum();
+                y.push((raw >> fraction) as i32 + b);
+                rem.push((raw & ((1i128 << fraction) - 1)) as i32);
+            }
+        }
+        (y, rem)
+    };
+    let (middle, r1) = forward(&data, &w1, &b1, input);
+    let (last, r2) = forward(&middle, &w2, &b2, hidden);
+    let point: Vec<_> = (0..5)
+        .map(|i| F::from_u128((1u128 << 126) + 19 * i + 3))
+        .collect();
+    let claim = reference_matrix(&last, rows, output, &point);
+    for bad in [false, true] {
+        let mut p = gpu.program().unwrap();
+        let mut transcript = p
+            .transcript(
+                b"projection-chain",
+                b"two-affines;remainder-authentication-pending",
+            )
+            .unwrap();
+        let x = p.integers(&data).unwrap();
+        let first = Affine {
+            weights: p.integers(&w1).unwrap(),
+            bias: p.integers(&b1).unwrap(),
+            input,
+            output: hidden,
+        };
+        let second = Affine {
+            weights: p.integers(&w2).unwrap(),
+            bias: p.integers(&b2).unwrap(),
+            input: hidden,
+            output,
+        };
+        let t1 = p.affine(x, rows, &first, fraction).unwrap();
+        let t2 = p.affine(t1.values, rows, &second, fraction).unwrap();
+        let anchor = p.fields(&point).unwrap();
+        let value = p.fields(&[claim + F::from_u64(bad as u64)]).unwrap();
+        p.send_fields(&mut transcript, anchor).unwrap();
+        p.send_fields(&mut transcript, value).unwrap();
+        let back2 = p
+            .projection_reverse(
+                &mut transcript,
+                t1.values,
+                &second,
+                t2,
+                Evaluation {
+                    point: anchor,
+                    value,
+                },
+                fraction,
+            )
+            .unwrap();
+        let back1 = p
+            .projection_reverse(&mut transcript, x, &first, t1, back2.input, fraction)
+            .unwrap();
+        let got = p.execute(&[
+            back1.input.point,
+            back1.input.value,
+            back1.weight.point,
+            back1.weight.value,
+            back1.remainder.point,
+            back1.remainder.value,
+            back2.remainder.value,
+            back2.weight.point,
+            back2.weight.value,
+        ]);
+        if bad {
+            assert!(matches!(got, Err(Error::Arithmetic(32))));
+            continue;
+        }
+        let got = got.unwrap();
+        assert_eq!(
+            fields(&got.outputs[1]),
+            [reference_matrix(
+                &data,
+                rows,
+                input,
+                &fields(&got.outputs[0])
+            )]
+        );
+        assert_eq!(
+            fields(&got.outputs[3]),
+            [reference_matrix(
+                &w1,
+                hidden,
+                input,
+                &fields(&got.outputs[2])
+            )]
+        );
+        assert_eq!(
+            fields(&got.outputs[5]),
+            [reference_matrix(
+                &r1,
+                rows,
+                hidden,
+                &fields(&got.outputs[4])
+            )]
+        );
+        assert_eq!(
+            fields(&got.outputs[6]),
+            [reference_matrix(&r2, rows, output, &point)]
+        );
+        assert_eq!(
+            fields(&got.outputs[8]),
+            [reference_matrix(
+                &w2,
+                output,
+                hidden,
+                &fields(&got.outputs[7])
+            )]
+        );
+        assert_eq!(got.submissions, 1);
+    }
 }

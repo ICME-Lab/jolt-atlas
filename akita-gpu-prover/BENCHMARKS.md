@@ -600,7 +600,8 @@ and rejection of false claims at the terminal relation.
 All preceding sections describe the deleted implementation. The statement above
 about the "current direct path" is historical and does not describe this rewrite.
 
-`measurements/resident-rewrite.csv` records the independent replacement. Device
+`measurements/resident-rewrite-before-relations.csv` records the independent
+replacement at `e3a74276e`, before the reductions added below. Device
 creation and shader compilation are excluded. `record_ms` includes host command
 recording and input uploads. `execute_ms` includes command encoding, submission,
 completion wait and any requested readback. `gpu_ms` is command-buffer GPU time.
@@ -647,3 +648,42 @@ responses, range/relation Sumchecks and terminal verifier. The raw ring-image
 measurement does not price those missing stages. In particular, the earlier
 1–3 hour whole-model estimate was withdrawn; see DESIGN.md for the batching
 observation that invalidated it.
+
+
+## Resident projection chain and digit-range leaf, 2026-11-30
+
+The new `measurements/resident-rewrite.csv` includes these reductions. Inputs
+are synthetic and timing definitions are unchanged from the preceding section.
+One warmup is followed by five range-leaf samples or three projection samples.
+Both complete their queued calculations with one submission and no per-round
+host readback. The final scalar is read for timing; full proof serialization and
+PCS verification are absent.
+
+| New component | Record ms | Execute ms | GPU ms | Dispatches | Submissions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Basis-8 digit-range leaf, 1,048,576 digits | 1.774 | 13.579 | 12.372 | 85 | 1 |
+| Reverse projection, 256 rows, width 1,024 to 3,072 | 0.114 | 2.425 | 2.135 | 40 | 1 |
+
+The range timing includes generation of the virtual w(w+1) image, drawing its
+20-coordinate anchor, normalized quartic Sumcheck and terminal polynomial
+consistency check. It excludes the later Stage-2 binding to committed digits,
+product substages for bases 16–64, physical norm constraints and PCS opening.
+The transcript test matches coefficient messages and field challenges to the
+approved native Akita test interface for degrees 1, 2 and 4, including Boolean
+anchors. This is not an end-to-end native PCS proof.
+
+The projection timing starts after the weights, integer forward execution and
+output-claim preparation have completed. It includes the remainder evaluation,
+bias adjustment, row/column contractions, inner-product Sumcheck and construction
+of successor claim points. The remainder authentication/range checks and the
+producer's input proof are excluded. A correctness test connects two such
+reductions, not an entire MLP or Transformer proof. Projection computes
+2^fraction*(claimed_output - bias) + remainder before reducing the raw dot product.
+
+The same run measured the existing quadratic component at 5.476 ms execution,
+4.759 ms GPU, 40 dispatches and one submission. Cached inner ring-image/digit
+work measured 23.095 ms execution and 22.516 ms GPU. The unchanged MLP-256 and
+Attention-256 kernels measured 48.878 ms and 37.145 ms execution; these variations
+from earlier samples are not credited as effects of the new proof reductions.
+The retained before-relations CSV preserves the earlier numbers. These component
+results still do not establish a full-model proof time.

@@ -29,7 +29,7 @@ impl From<MetalError> for Error {
 }
 const THREADS: usize = 128;
 static OWNERS: AtomicU64 = AtomicU64::new(1);
-const KERNELS: [&str; 27] = [
+const KERNELS: [&str; 35] = [
     "projection",
     "lookup",
     "combine",
@@ -57,6 +57,14 @@ const KERNELS: [&str; 27] = [
     "attention_values",
     "scatter",
     "embedding",
+    "eq_split",
+    "field_map",
+    "eq_coefficients",
+    "eq_round",
+    "polynomial_end",
+    "contract_axis",
+    "contract_finish",
+    "claim_join",
 ];
 
 pub struct Gpu {
@@ -1021,8 +1029,8 @@ impl Wire {
     pub fn bytes(self, words: &[u32]) -> Result<Vec<u8>> {
         let mut bytes: Vec<_> = words.iter().flat_map(|&x| x.to_le_bytes()).collect();
         if let Some(at) = self.nonce_at {
-            let len = *words.get(11).ok_or(Error::Shape("wire length"))? as usize;
-            if len > 10 || at + len > 44 {
+            let len = *words.get(at / 4 + 3).ok_or(Error::Shape("wire length"))? as usize;
+            if len > 10 || at + len > bytes.len() {
                 return Err(Error::Shape("nonce encoding length"));
             }
             bytes.truncate(at + len);
@@ -1919,5 +1927,354 @@ impl Program<'_> {
             value = output;
         }
         self.normalize(value, rows, model.width, model.fraction, &model.final_norm)
+    }
+}
+
+/// An evaluation obligation. Its producer relation or PCS must authenticate it.
+#[derive(Clone, Copy)]
+pub struct Evaluation {
+    pub point: Tensor,
+    pub value: Tensor,
+}
+pub struct PolynomialReduction {
+    pub evaluation: Evaluation,
+    pub claim: Tensor,
+    pub messages: Vec<Wire>,
+}
+pub struct ProjectionReduction {
+    pub input: Evaluation,
+    pub weight: Evaluation,
+    pub remainder: Evaluation,
+    pub remainder_message: Wire,
+    pub sumcheck: Reduction,
+}
+impl Program<'_> {
+    fn coordinates(&self, point: Tensor, first: usize, len: usize) -> Result<Tensor> {
+        self.check(point, Some(0))?;
+        if first > point.len() || len > point.len() - first {
+            return Err(Error::Shape("evaluation coordinates"));
+        }
+        Ok(Tensor {
+            offset: point.offset + 4 * first as u32,
+            len: len as u32,
+            ..point
+        })
+    }
+    // Two suffix tables reconstruct every equality weight without an N-entry table.
+    fn split_equality(&mut self, point: Tensor, first: usize) -> Result<(Tensor, u32)> {
+        self.check(point, Some(0))?;
+        if first > point.len() || point.len() > 30 {
+            return Err(Error::Shape("equality domain"));
+        }
+        let remaining = point.len() - first;
+        let low = remaining / 2;
+        let count = (1usize << low) + (1usize << (remaining - low));
+        let table = self.output(count, 0)?;
+        self.record(
+            "eq_split",
+            [point, point, point, table],
+            &[first as u32, low as u32, remaining as u32],
+            count,
+            THREADS,
+        )?;
+        Ok((table, low as u32))
+    }
+    fn field_map(&mut self, source: Tensor, image: bool) -> Result<Tensor> {
+        self.numeric(source)?;
+        let result = self.output(source.len(), 0)?;
+        self.record(
+            "field_map",
+            [source, source, source, result],
+            &[image as u32],
+            source.len(),
+            THREADS,
+        )?;
+        Ok(result)
+    }
+    /// Normalized equality-factored Sumcheck for sum_x eq(anchor,x) P(source(x)).
+    /// The caller must already bind P, anchor, degree and loss to its statement.
+    /// The returned source evaluation remains an authentication obligation.
+    pub fn polynomial_sumcheck(
+        &mut self,
+        transcript: &mut Transcript,
+        mut source: Tensor,
+        polynomial: Tensor,
+        anchor: Tensor,
+        claim: Tensor,
+        loss: u64,
+    ) -> Result<PolynomialReduction> {
+        self.numeric(source)?;
+        for t in [polynomial, anchor, claim] {
+            self.check(t, Some(0))?;
+        }
+        self.check(transcript.state, Some(4))?;
+        let degree = polynomial
+            .len()
+            .checked_sub(1)
+            .ok_or(Error::Shape("polynomial degree"))?;
+        if !(1..=4).contains(&degree)
+            || source.len() < 2
+            || !source.len().is_power_of_two()
+            || anchor.len() != source.len().ilog2() as usize
+            || claim.len() != 1
+            || loss < degree as u64 + 1
+        {
+            return Err(Error::Shape("equality-factored statement"));
+        }
+        let rounds = anchor.len();
+        let control = self.output(rounds + 1, 0)?;
+        let dummy = self.output(12, 4)?;
+        self.record(
+            "sumcheck_start",
+            [transcript.state, claim, control, dummy],
+            &[],
+            THREADS,
+            THREADS,
+        )?;
+        let bits = work_bits(loss)?;
+        let mut messages = Vec::with_capacity(rounds);
+        for round in 0..rounds {
+            let (equality, low) = self.split_equality(anchor, round + 1)?;
+            let groups = (source.len() / 2).div_ceil(THREADS);
+            let partials = self.output(groups * degree, 0)?;
+            self.record(
+                "eq_coefficients",
+                [source, polynomial, equality, partials],
+                &[degree as u32, low],
+                groups * THREADS,
+                THREADS,
+            )?;
+            let wire = self.output(4 * degree + 4, 4)?;
+            self.record(
+                "eq_round",
+                [transcript.state, partials, control, wire],
+                &[round as u32, bits, degree as u32, anchor.offset],
+                THREADS,
+                THREADS,
+            )?;
+            self.commands.last_mut().unwrap().auxiliary = Some(anchor);
+            let challenge = Tensor {
+                offset: 4 * (round + 1) as u32,
+                len: 1,
+                ..control
+            };
+            source = self.fold(source, challenge)?;
+            messages.push(Wire {
+                storage: wire,
+                nonce_at: Some(16 * degree),
+            });
+        }
+        self.record(
+            "polynomial_end",
+            [source, polynomial, control, dummy],
+            &[degree as u32],
+            1,
+            1,
+        )?;
+        Ok(PolynomialReduction {
+            evaluation: Evaluation {
+                point: Tensor {
+                    offset: 4,
+                    len: rounds as u32,
+                    ..control
+                },
+                value: source,
+            },
+            claim: Tensor { len: 1, ..control },
+            messages,
+        })
+    }
+    /// Akita basis-4/8 range leaf. This proves the virtual range image only;
+    /// Stage 2 must link its final evaluation to the committed digit witness.
+    pub fn digit_range_leaf(
+        &mut self,
+        transcript: &mut Transcript,
+        digits: Tensor,
+        anchor: Tensor,
+        basis: u32,
+    ) -> Result<PolynomialReduction> {
+        let polynomial = match basis {
+            4 => vec![F::zero(), F::from_i64(-2), F::one()],
+            8 => vec![
+                F::zero(),
+                F::from_i64(-144),
+                F::from_u64(108),
+                F::from_i64(-20),
+                F::one(),
+            ],
+            _ => return Err(Error::Shape("range leaf basis")),
+        };
+        let loss = polynomial.len() as u64;
+        let coefficients = self.fields(&polynomial)?;
+        let zero = self.fields(&[F::zero()])?;
+        let image = self.field_map(digits, true)?;
+        self.polynomial_sumcheck(transcript, image, coefficients, anchor, zero, loss)
+    }
+    /// Adjacent/least-significant coordinate first; all folding stays on GPU.
+    pub fn evaluate(&mut self, mut source: Tensor, point: Tensor) -> Result<Tensor> {
+        self.numeric(source)?;
+        self.check(point, Some(0))?;
+        if !source.len().is_power_of_two() || point.len() != source.len().ilog2() as usize {
+            return Err(Error::Shape("evaluation domain"));
+        }
+        for j in 0..point.len() {
+            source = self.fold(source, self.coordinates(point, j, 1)?)?;
+        }
+        if source.kind != 0 {
+            source = self.field_map(source, false)?;
+        }
+        Ok(source)
+    }
+    /// Contract the row axis with public/challenge equality weights. Column
+    /// padding is virtual and only the short contracted result is materialized.
+    fn contract(
+        &mut self,
+        matrix: Tensor,
+        rows: usize,
+        cols: usize,
+        point: Tensor,
+    ) -> Result<Tensor> {
+        self.numeric(matrix)?;
+        self.check(point, Some(0))?;
+        if matrix.len() != extent(rows, cols)?
+            || point.len() != rows.next_power_of_two().ilog2() as usize
+        {
+            return Err(Error::Shape("matrix contraction"));
+        }
+        let padded = cols.next_power_of_two();
+        let groups = rows.div_ceil(128);
+        let (equality, low) = self.split_equality(point, 0)?;
+        let partials = self.output(extent(groups, padded)?, 0)?;
+        self.record(
+            "contract_axis",
+            [matrix, equality, equality, partials],
+            &[rows as u32, cols as u32, padded as u32, low],
+            partials.len(),
+            THREADS,
+        )?;
+        if groups == 1 {
+            return Ok(partials);
+        }
+        let result = self.output(padded, 0)?;
+        self.record(
+            "contract_finish",
+            [partials, partials, partials, result],
+            &[groups as u32, padded as u32],
+            padded,
+            THREADS,
+        )?;
+        Ok(result)
+    }
+    /// Row-major MLE with virtual zero padding of both axes, without a padded
+    /// field tensor. Channel coordinates precede row coordinates.
+    pub fn matrix_evaluation(
+        &mut self,
+        matrix: Tensor,
+        shape: [usize; 2],
+        point: Tensor,
+    ) -> Result<Tensor> {
+        let [rows, cols] = shape;
+        let column_bits = cols
+            .checked_next_power_of_two()
+            .ok_or(Error::Shape("matrix width"))?
+            .ilog2() as usize;
+        let row_bits = rows
+            .checked_next_power_of_two()
+            .ok_or(Error::Shape("matrix height"))?
+            .ilog2() as usize;
+        if point.len() != column_bits + row_bits {
+            return Err(Error::Shape("matrix point"));
+        }
+        let columns = self.coordinates(point, 0, column_bits)?;
+        let rows_point = self.coordinates(point, column_bits, row_bits)?;
+        let contracted = self.contract(matrix, rows, cols, rows_point)?;
+        self.evaluate(contracted, columns)
+    }
+    fn join_points(&mut self, a: Tensor, b: Tensor) -> Result<Tensor> {
+        self.check(a, Some(0))?;
+        self.check(b, Some(0))?;
+        let result = self.output(a.len() + b.len(), 0)?;
+        self.record("claim_join", [a, b, b, result], &[0], result.len(), THREADS)?;
+        Ok(result)
+    }
+    /// Reduce a fixed-point projection to input, public-weight and remainder
+    /// evaluations. Commit/range-check the remainder before the output point is
+    /// drawn; this routine adds no commitment for the hidden input/output.
+    pub fn projection_reverse(
+        &mut self,
+        transcript: &mut Transcript,
+        input: Tensor,
+        weights: &Affine,
+        trace: Projection,
+        output: Evaluation,
+        fraction: u32,
+    ) -> Result<ProjectionReduction> {
+        if weights.input == 0 {
+            return Err(Error::Shape("projection input width"));
+        }
+        let rows = input.len() / weights.input;
+        for t in [
+            input,
+            weights.weights,
+            weights.bias,
+            trace.values,
+            trace.remainders,
+        ] {
+            self.check(t, Some(1))?;
+        }
+        self.check(output.value, Some(0))?;
+        self.check(output.point, Some(0))?;
+        let column_bits = weights
+            .output
+            .checked_next_power_of_two()
+            .ok_or(Error::Shape("projection width"))?
+            .ilog2() as usize;
+        if !rows.is_power_of_two()
+            || fraction > 30
+            || output.value.len() != 1
+            || input.len() != extent(rows, weights.input)?
+            || weights.weights.len() != extent(weights.output, weights.input)?
+            || weights.bias.len() != weights.output
+            || trace.values.len() != extent(rows, weights.output)?
+            || trace.remainders.len != trace.values.len
+            || output.point.len() != column_bits + rows.ilog2() as usize
+        {
+            return Err(Error::Shape("projection reverse statement"));
+        }
+        let columns = self.coordinates(output.point, 0, column_bits)?;
+        let row_point = self.coordinates(output.point, column_bits, rows.ilog2() as usize)?;
+        let remainder =
+            self.matrix_evaluation(trace.remainders, [rows, weights.output], output.point)?;
+        let bias = self.contract(weights.bias, weights.output, 1, columns)?;
+        let target = self.output(1, 0)?;
+        self.record(
+            "claim_join",
+            [output.value, remainder, bias, target],
+            &[1, fraction],
+            1,
+            1,
+        )?;
+        let remainder_message = self.send_fields(transcript, remainder)?;
+        let left = self.contract(input, rows, weights.input, row_point)?;
+        let right = self.contract(weights.weights, weights.output, weights.input, columns)?;
+        let sumcheck = self.quadratic_sumcheck(transcript, left, right, target, 2)?;
+        let input_point = self.join_points(sumcheck.point, row_point)?;
+        let weight_point = self.join_points(sumcheck.point, columns)?;
+        Ok(ProjectionReduction {
+            input: Evaluation {
+                point: input_point,
+                value: sumcheck.left,
+            },
+            weight: Evaluation {
+                point: weight_point,
+                value: sumcheck.right,
+            },
+            remainder: Evaluation {
+                point: output.point,
+                value: remainder,
+            },
+            remainder_message,
+            sumcheck,
+        })
     }
 }

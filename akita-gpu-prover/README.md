@@ -20,7 +20,13 @@ specification remain the PCS requirements.
   it does not yet prove the model or perform output-head selection.
 - GPU-resident transcript absorption, native bounded PoW and field challenge
   sampling. Quadratic Sumcheck messages, challenges and claims stay on device.
-  The final eight rounds share one threadgroup dispatch.
+  The final eight quadratic rounds share one threadgroup dispatch. Normalized
+  equality-factored polynomial Sumcheck supports degrees 1–4 with split equality
+  tables; basis-4/8 digit-range leaves return the virtual range-image claim.
+- Reverse fixed-point projection reduces output claims to input, public-weight
+  and remainder evaluations. Two projections chain in a single GPU submission,
+  with no hidden-state commitment or host readback between them. Padding of
+  matrix axes is virtual rather than a full padded field allocation.
 - SHAKE256PagedV1 public setup, NTT/CRT ring images and balanced digit
   decomposition. These are arithmetic primitives, not complete Akita PCS.
 - Explicit streaming windows with deferred allocation retirement. Only
@@ -34,8 +40,9 @@ transcript/setup bytes to the approved Akita test interfaces.
 ## Still required
 
 Native schedule decoding/admission, complete root and recursive commitment
-payloads, fold responses and quotient relations, Stage 1/2/3 Sumchecks and
-terminal checks; model reverse relations, authenticated lookup/range claims,
+payloads, fold responses and quotient relations, complete Stage 1/2/3 orchestration
+and terminal checks; reverse MLP/normalization/attention relations, authenticated
+lookup/range claims,
 output selection, checkpoint loading, proof serialization and an independent
 full verifier. There is no complete model prover or complete PCS yet.
 

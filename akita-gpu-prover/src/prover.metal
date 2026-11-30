@@ -479,7 +479,7 @@ inline bool pow_draw(device uint *state, device uint *wire, uint at, uint bits, 
                      threadgroup uint *votes, device atomic_uint *error) {
   if (!bits) {
     if (t == 0)
-      wire[11] = 0;
+      wire[at / 4 + 3] = 0;
     return true;
   }
   uint width = bits <= 5 ? 32 : 128;
@@ -515,7 +515,7 @@ inline bool pow_draw(device uint *state, device uint *wire, uint at, uint bits, 
           nonce >>= 7;
           put_byte(wire, at + len++, part | (nonce ? 128u : 0u));
         } while (nonce);
-        wire[11] = len;
+        wire[at / 4 + 3] = len;
       }
       threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
       return true;
@@ -1137,4 +1137,169 @@ kernel void sumcheck_tail(ARGS, device uint *state [[buffer(6)]],
     store(const_cast<device uint *>(c) + cfg.v[2], cfg.v[15] + 1, Scalar{left[0]});
     store(const_cast<device uint *>(c) + cfg.v[2], cfg.v[15] + 2, Scalar{right[0]});
   }
+}
+
+inline Scalar equality_weight(device const uint *table, uint index, uint low) {
+  uint split = 1u << low;
+  return scalar(table, index & (split - 1)) * scalar(table, split + (index >> low));
+}
+kernel void eq_split(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  uint low = cfg.v[13], size = 1u << low;
+  uint first = cfg.v[12] + (i >= size ? low : 0), bits = i >= size ? cfg.v[14] - low : low;
+  uint address = i >= size ? i - size : i;
+  Scalar weight = Scalar::one();
+  for (uint j = 0; j < bits; ++j) {
+    Scalar r = scalar(a + cfg.v[0], first + j);
+    weight = weight * ((address >> j) & 1 ? r : Scalar::one() - r);
+  }
+  store(out + cfg.v[3], i, weight);
+}
+kernel void field_map(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  Scalar x = value(a, cfg.v[0], i, cfg.v[8]);
+  store(out + cfg.v[3], i, cfg.v[12] ? x * (x + Scalar::one()) : x);
+}
+kernel void eq_coefficients(ARGS, uint i [[thread_position_in_grid]],
+                            uint t [[thread_index_in_threadgroup]],
+                            uint group [[threadgroup_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  uint degree = cfg.v[12];
+  Scalar q[5] = {Scalar::zero(), Scalar::zero(), Scalar::zero(), Scalar::zero(), Scalar::zero()};
+  if (2 * i < cfg.v[4]) {
+    Scalar x = value(a, cfg.v[0], 2 * i, cfg.v[8]),
+           dx = value(a, cfg.v[0], 2 * i + 1, cfg.v[8]) - x;
+    q[0] = scalar(b + cfg.v[1], degree);
+    for (int j = int(degree) - 1; j >= 0; --j) {
+      for (uint k = degree; k > 0; --k)
+        q[k] = q[k] * x + q[k - 1] * dx;
+      q[0] = q[0] * x + scalar(b + cfg.v[1], j);
+    }
+    Scalar weight = equality_weight(c + cfg.v[2], i, cfg.v[13]);
+    for (uint k = 1; k <= degree; ++k)
+      q[k] = q[k] * weight;
+  }
+  threadgroup uint4 reduced[4];
+  for (uint k = 1; k <= degree; ++k) {
+    Scalar total = q[k];
+    for (uint step = 16; step; step >>= 1)
+      total = total + Scalar{simd_shuffle_down(total.limb, step)};
+    if ((t & 31) == 0)
+      reduced[t / 32] = total.limb;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (t == 0) {
+      Scalar sum = Scalar::zero();
+      for (uint j = 0; j < 4; ++j)
+        sum = sum + Scalar{reduced[j]};
+      store(out + cfg.v[3], group * degree + k - 1, sum);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+}
+kernel void eq_round(CHANNEL_ARGS, device const uint *anchor [[buffer(6)]],
+                     uint t [[thread_index_in_threadgroup]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed))
+    return;
+  uint degree = cfg.v[14], round = cfg.v[12];
+  threadgroup uint4 reduced[4];
+  threadgroup uint votes[4];
+  for (uint k = 0; k < degree; ++k) {
+    Scalar sum = Scalar::zero();
+    for (uint i = t; i < cfg.v[5] / degree; i += 128)
+      sum = sum + scalar(input + cfg.v[1], i * degree + k);
+    for (uint step = 16; step; step >>= 1)
+      sum = sum + Scalar{simd_shuffle_down(sum.limb, step)};
+    if ((t & 31) == 0)
+      reduced[t / 32] = sum.limb;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (t == 0) {
+      sum = Scalar::zero();
+      for (uint j = 0; j < 4; ++j)
+        sum = sum + Scalar{reduced[j]};
+      store(wire + cfg.v[3], k, sum);
+    }
+    threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+  }
+  if (t == 0) {
+    Sponge sponge = load_sponge(state + cfg.v[0]);
+    for (uint k = 0; k < degree; ++k)
+      absorb_scalar(sponge, scalar(wire + cfg.v[3], k));
+    save_sponge(state + cfg.v[0], sponge);
+  }
+  threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+  if (!pow_draw(state + cfg.v[0], wire + cfg.v[3], 16 * degree, cfg.v[13], t, votes, error))
+    return;
+  if (t == 0) {
+    Sponge sponge = load_sponge(state + cfg.v[0]);
+    draw_scalars(sponge, result + cfg.v[2] + 4 * (round + 1), 1, 2, error);
+    Scalar r = scalar(result + cfg.v[2], round + 1), sum = Scalar::zero(),
+           q = scalar(wire + cfg.v[3], degree - 1);
+    for (uint k = 0; k < degree; ++k)
+      sum = sum + scalar(wire + cfg.v[3], k);
+    Scalar q0 = scalar(result + cfg.v[2], 0) - scalar(anchor + cfg.v[15], round) * sum;
+    for (int k = int(degree) - 2; k >= 0; --k)
+      q = q * r + scalar(wire + cfg.v[3], k);
+    store(result + cfg.v[2], 0, q * r + q0);
+    save_sponge(state + cfg.v[0], sponge);
+  }
+}
+kernel void polynomial_end(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i)
+    return;
+  Scalar x = value(a, cfg.v[0], 0, cfg.v[8]), q = scalar(b + cfg.v[1], cfg.v[12]);
+  for (int k = int(cfg.v[12]) - 1; k >= 0; --k)
+    q = q * x + scalar(b + cfg.v[1], k);
+  if (any(q.limb != scalar(c + cfg.v[2], 0).limb))
+    flag(error, 32);
+}
+// Field times a signed integer, retaining the full product modulo p without
+// expanding the integer into a four-limb generic multiplier.
+inline Scalar integer_weight(Scalar weight, int v) {
+  uint magnitude = v < 0 ? 0u - uint(v) : uint(v);
+  uint4 low;
+  ulong carry = 0;
+  for (uint k = 0; k < 4; ++k) {
+    ulong product = ulong(weight.limb[k]) * magnitude + carry;
+    low[k] = uint(product);
+    carry = product >> 32;
+  }
+  Scalar result = Scalar{low} + Scalar::from_u64(carry * 0xffffa7f7ul);
+  return v < 0 ? -result : result;
+}
+kernel void contract_axis(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  uint rows = cfg.v[12], cols = cfg.v[13], padded = cfg.v[14], part = i / padded, col = i % padded;
+  Scalar sum = Scalar::zero();
+  if (col < cols)
+    for (uint row = part * 128; row < min(rows, (part + 1) * 128); ++row) {
+      Scalar weight = equality_weight(b + cfg.v[1], row, cfg.v[15]);
+      if (cfg.v[8] == 1)
+        sum = sum + integer_weight(weight, int(a[cfg.v[0] + row * cols + col]));
+      else
+        sum = sum + weight * value(a, cfg.v[0], row * cols + col, cfg.v[8]);
+    }
+  store(out + cfg.v[3], i, sum);
+}
+kernel void contract_finish(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  Scalar sum = Scalar::zero();
+  for (uint j = 0; j < cfg.v[12]; ++j)
+    sum = sum + scalar(a + cfg.v[0], j * cfg.v[13] + i);
+  store(out + cfg.v[3], i, sum);
+}
+kernel void claim_join(ARGS, uint i [[thread_position_in_grid]]) {
+  if (atomic_load_explicit(error, memory_order_relaxed) || i >= cfg.v[7])
+    return;
+  if (cfg.v[12] == 0)
+    store(out + cfg.v[3], i,
+          i < cfg.v[4] ? scalar(a + cfg.v[0], i) : scalar(b + cfg.v[1], i - cfg.v[4]));
+  else
+    store(out + cfg.v[3], 0,
+          (scalar(a + cfg.v[0], 0) - scalar(c + cfg.v[2], 0)) * Scalar::from_u64(1ul << cfg.v[13]) +
+              scalar(b + cfg.v[1], 0));
 }

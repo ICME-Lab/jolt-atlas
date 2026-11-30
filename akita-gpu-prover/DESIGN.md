@@ -62,8 +62,10 @@ opening protocol.
 5. Stream proof windows without retaining the whole proof. An independent full
    verifier must close every claim before any full-proof result is reported.
 
-Steps 2–5 remain incomplete. Execution tests and standalone reductions do not
-establish model proof soundness. There is no CPU proving fallback or substitute
+Steps 2–5 remain incomplete. Projection reductions and basis-4/8 range leaves
+now exist, but their outstanding input/remainder/image claims still need the
+other producer relations and PCS authentication. Execution tests and standalone
+reductions do not establish model proof soundness. There is no CPU proving fallback or substitute
 PCS. Setup generation and raw ring-image timings are not full opening timings.
 
 ## Schedule observation
@@ -79,3 +81,51 @@ singleton opening time by an estimated column count is not a valid whole-model
 estimate. The earlier 1–3 hour prediction for 1,024 tokens is withdrawn.
 Actual witness dimensions, opening-point groups and admitted schedules must be
 counted before replacing that estimate.
+
+## Resident range and projection reductions
+
+The next implementation connects the existing quadratic driver to two required
+relations without adding a CPU round controller:
+
+- Equality-factored polynomial Sumcheck over one folded oracle. Store q1..qd,
+  recover q0 = claim - tau*(q1+...+qd), and advance to q(r) without division.
+  GPU split suffix tables require O(sqrt(N)) equality storage, not O(N).
+  The basis-4/8 digit-range leaf applies this to the virtual image w(w+1).
+  The final image evaluation must still be linked to committed w in Stage 2.
+- Reverse fixed-point projection: at the claimed output point, bind the rounding
+  remainder, reduce 2^fraction*(y - bias) + remainder to an inner product of
+  contracted input/weights, then pass the input evaluation to its producer.
+  Weight evaluation is public; remainder evaluations must later be opened and
+  range checked. No hidden-state commitment is introduced.
+
+Point order is least-significant axis first, with output channels before rows
+for row-major projection outputs. Every public shape, degree and grinding loss
+must be bound by the caller's protocol descriptor before the reduction. A fresh
+remainder evaluation is absorbed before the inner-product challenges. These
+are reductions with outstanding authentication obligations, not complete PCS
+or independently verifiable model proofs. Tests must compare coefficients,
+challenges and terminal values to independently computed field equations and
+native transcript replay, including Boolean/degenerate equality points.
+
+### Checks and observations, 2026-11-30
+
+A two-projection test passes one reduction's GPU input claim directly into the
+preceding projection and submits once for both forward and reverse operations.
+Its independent integer/field calculation includes nonzero biases, full-range
+signed inputs, large field coordinates and non-power-of-two channel widths.
+Changing the claimed final output makes the GPU consistency check reject.
+This is not a substitute for an independent proof verifier: the remainder
+claims are not authenticated or range-checked by this reduction alone.
+
+Normalized factored coefficients and challenges are compared byte-for-byte with
+native transcript replay for degrees 1, 2 and 4, including Boolean equality
+anchors. A division-based normalization would fail at degenerate equality
+factors; subtraction of the omitted constant needs no such exceptional path.
+The digit-range test checks the MLE of the pointwise image w(w+1), rather than
+incorrectly using w(r)(w(r)+1). This evaluation is the Stage-2 handoff.
+
+At 2^20 entries the largest split suffix cache is 1,536 fields (24 KiB),
+and retaining every round's suffix caches totals 5,115 fields (about 80 KiB).
+A full equality table would be 16 MiB. The virtual image and its folded data
+still require field storage; this equality-cache saving is not a claim that
+Stage 1 as a whole needs only 80 KiB.

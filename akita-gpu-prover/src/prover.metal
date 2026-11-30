@@ -2837,31 +2837,37 @@ kernel void projection_axis(device const int *source [[buffer(0)]],
   out[p.index * p.width + column] = value;
 }
 
-struct ProjectionOutput { uint tokens, channels, index; };
-kernel void projection_claims(device const int *projected [[buffer(0)]],
-                               device const int *remainder [[buffer(1)]],
+kernel void projection_claims(device const int *rounded [[buffer(0)]],
+                               device const int *input [[buffer(1)]],
                                device const F *tokens [[buffer(2)]],
                                device const F *channels [[buffer(3)]],
-                               constant ProjectionOutput &p [[buffer(4)]],
-                               device F *claims [[buffer(5)]],
+                               constant uint4 &p [[buffer(4)]],
+                               device const F *matrix [[buffer(5)]],
+                               device F *parts [[buffer(6)]],
+                               uint i [[thread_position_in_grid]],
+                               uint group [[threadgroup_position_in_grid]],
                                uint lane [[thread_index_in_threadgroup]]) {
-  F rounded = F(0), residue = F(0);
-  for (uint channel = lane; channel < p.channels; channel += 128) {
-    F y = F(0), r = F(0);
-    for (uint token = 0; token < p.tokens; ++token) {
-      uint i = token * p.channels + channel;
-      y = add(y, scale_small(tokens[token], projected[i]));
-      r = add(r, scale_small(tokens[token], remainder[i]));
-    }
-    rounded = add(rounded, mul(channels[channel], y));
-    residue = add(residue, mul(channels[channel], r));
+  uint rows = p.x, width = p.y, projection = p.z;
+  uint padded = rows == 1 ? 1 : 1u << (32u - clz(rows - 1u));
+  device const F *anchor = tokens + projection * padded;
+  F y = F(0), raw = F(0);
+  uint live = projection ? rows : 1;
+  if (i < live * width) {
+    uint token = projection ? i / width : rows - 1;
+    y = mul(anchor[token], scale_small(channels[i % width], rounded[i]));
   }
-  threadgroup F partial[4];
-  rounded = reduce(rounded, partial, lane);
-  residue = reduce(residue, partial, lane);
+  if (i < live * 1024) {
+    uint token = projection ? i / 1024 : rows - 1;
+    raw = mul(anchor[token], scale_small(matrix[projection * 1024 + i % 1024],
+                                         input[token * 1024 + i % 1024]));
+  }
+  threadgroup F cache[4];
+  y = reduce(y, cache, lane);
+  raw = reduce(raw, cache, lane);
   if (!lane) {
-    claims[2 * p.index] = rounded;
-    claims[2 * p.index + 1] = residue;
+    uint at = 2 * (projection * p.w + group);
+    parts[at] = y;
+    parts[at + 1] = raw;
   }
 }
 
@@ -3965,4 +3971,42 @@ kernel void head_norm_inverses(device const uint *divisors [[buffer(0)]],
     F upper = lane < 127 ? suffix[lane + 1] : ONE;
     out[i] = divisor ? mul(mul(lower, upper), inverse) : F(0);
   }
+}
+
+kernel void qkv_claims(device const F *parts [[buffer(0)]],
+                        device F *claims [[buffer(1)]],
+                        constant uint &count [[buffer(4)]],
+                        uint projection [[threadgroup_position_in_grid]],
+                        uint lane [[thread_index_in_threadgroup]]) {
+  F y = F(0), raw = F(0);
+  uint offset = projection * count;
+  for (uint i = lane; i < count; i += 128) {
+    y = add(y, parts[2 * (offset + i)]);
+    raw = add(raw, parts[2 * (offset + i) + 1]);
+  }
+  threadgroup F cache[4];
+  y = reduce(y, cache, lane);
+  raw = reduce(raw, cache, lane);
+  if (!lane) {
+    claims[2 * projection] = y;
+    claims[2 * projection + 1] = sub(raw, scale_small(y, 16384));
+  }
+}
+
+kernel void qkv_operands(device const int *hidden [[buffer(0)]],
+                          device const F *tokens [[buffer(1)]],
+                          device const F *matrices [[buffer(2)]],
+                          device const F *beta [[buffer(3)]],
+                          constant uint2 &p [[buffer(4)]],
+                          device F *input [[buffer(5)]],
+                          device F *weights [[buffer(6)]],
+                          uint i [[thread_position_in_grid]]) {
+  if (i >= p.y * 1024)
+    return;
+  uint token = i / 1024, channel = i % 1024;
+  F factor = F(0);
+  for (uint j = 0; j < 3; ++j)
+    factor = add(factor, mul(mul(beta[j], tokens[j * p.y + token]), matrices[j * 1024 + channel]));
+  input[i] = token < p.x ? integer(hidden[i]) : F(0);
+  weights[i] = factor;
 }

@@ -140,7 +140,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 103],
+    kernels: [Object; 105],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -239,7 +239,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(103);
+            let mut kernels = Vec::with_capacity(105);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -344,6 +344,8 @@ impl Metal {
                 "cubic_challenge_parallel",
                 "cubic_fold_parallel",
                 "head_norm_inverses",
+                "qkv_claims",
+                "qkv_operands",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -6243,9 +6245,16 @@ impl LayerBuffers {
             LANES,
             &[query_start * 1024],
         );
-        p.normalize(batch, mid, &layer.mlp_norm, &p.hidden, 1024, queries);
-        project(&p.hidden, &layer.gate, &self.gate, [queries, 1024, 3072], 0);
-        project(&p.hidden, &layer.up, &self.up, [queries, 1024, 3072], 0);
+        let mlp_hidden = keep.map_or(&p.hidden, |columns| &columns.mlp_hidden);
+        p.normalize(batch, mid, &layer.mlp_norm, mlp_hidden, 1024, queries);
+        project(
+            mlp_hidden,
+            &layer.gate,
+            &self.gate,
+            [queries, 1024, 3072],
+            0,
+        );
+        project(mlp_hidden, &layer.up, &self.up, [queries, 1024, 3072], 0);
         let [raw, mapped] = keep.map_or([&self.gate, &self.gate], |cells| {
             [&cells.mlp[0], &cells.mlp[1]]
         });
@@ -6276,6 +6285,7 @@ impl LayerBuffers {
 }
 
 struct ReplayColumns {
+    mlp_hidden: Buffer,
     mlp: [Buffer; 2],
     rotary: [Buffer; 2],
     raw_qk: [Buffer; 2],
@@ -6329,6 +6339,7 @@ impl Qwen3<'_> {
             after: &trace.residuals[layer + 1],
             work: LayerBuffers::new(self.metal, rows, true)?,
             columns: ReplayColumns {
+                mlp_hidden: alloc(1024)?,
                 mlp: [alloc(QWEN_MLP)?, alloc(QWEN_MLP)?],
                 rotary: [alloc(2048)?, alloc(rows * 1024)?],
                 raw_qk: [alloc(2048)?, alloc(rows * 1024)?],
@@ -6372,7 +6383,8 @@ mod qwen3_tests;
 pub struct QkvStatement<'a> {
     pub layer: usize,
     pub session: &'a [u8],
-    pub tokens: &'a [u128],
+    pub position: u32,
+    pub tokens: [&'a [u128]; 3],
     pub channels: [&'a [u128]; 3],
     pub rounded: [u128; 3],
     pub remainder: [u128; 3],
@@ -6392,11 +6404,20 @@ pub struct ActivationClaim {
 fn projection_preamble(statement: &QkvStatement<'_>) -> Result<Vec<u8>> {
     if statement.layer >= QWEN_LAYERS
         || statement.session.len() > 1 << 20
-        || statement.tokens.len() > 11
-        || statement.channels.iter().map(|p| p.len()).ne([11, 10, 10])
+        || statement.position >= 2048
         || statement
             .tokens
             .iter()
+            .any(|p| p.len() != qkv_token_bits(statement.position))
+        || statement.tokens[0]
+            .iter()
+            .enumerate()
+            .any(|(bit, &x)| x != u128::from((statement.position >> bit) & 1))
+        || statement.channels.iter().map(|p| p.len()).ne([11, 10, 10])
+        || statement
+            .tokens
+            .into_iter()
+            .flatten()
             .chain(statement.channels.into_iter().flatten())
             .chain(&statement.rounded)
             .chain(&statement.remainder)
@@ -6404,14 +6425,15 @@ fn projection_preamble(statement: &QkvStatement<'_>) -> Result<Vec<u8>> {
     {
         return Err(error("invalid Qwen3 projection statement"));
     }
-    let mut preamble = b"qwen3/qkv/projection/v1".to_vec();
+    let mut preamble = b"qwen3/qkv/projection/v2".to_vec();
     preamble.resize(32, 0);
     framed(statement.session, &mut preamble);
     preamble.extend((statement.layer as u64).to_le_bytes());
-    preamble.extend((statement.tokens.len() as u64).to_le_bytes());
+    preamble.extend(u64::from(statement.position).to_le_bytes());
     for &value in statement
         .tokens
-        .iter()
+        .into_iter()
+        .flatten()
         .chain(statement.channels.into_iter().flatten())
         .chain(&statement.rounded)
         .chain(&statement.remainder)
@@ -6419,6 +6441,10 @@ fn projection_preamble(statement: &QkvStatement<'_>) -> Result<Vec<u8>> {
         preamble.extend(value.to_le_bytes());
     }
     Ok(preamble)
+}
+
+fn qkv_token_bits(position: u32) -> usize {
+    (position as usize + 1).next_power_of_two().ilog2() as usize
 }
 
 const QKV_WIDTHS: [usize; 3] = [2048, 1024, 1024];
@@ -6588,7 +6614,7 @@ impl RemainderQuery {
         let projection = projection_preamble(statement)?;
         if rows == 0
             || rows > 2048
-            || rows.next_power_of_two().ilog2() as usize != statement.tokens.len()
+            || rows != statement.position as usize + 1
             || QKV_WIDTHS
                 .map(|width| (width * rows).div_ceil(REMAINDER_ROWS))
                 .into_iter()
@@ -6607,10 +6633,7 @@ impl RemainderQuery {
         }
         let tokens = statement
             .tokens
-            .iter()
-            .copied()
-            .map(VerifyField)
-            .collect::<Vec<_>>();
+            .map(|p| p.iter().copied().map(VerifyField).collect::<Vec<_>>());
         // Flattening each projection puts channel bits first, then the token
         // bits. Each 4,096-row tile fixes the high token bits.
         let anchors = std::array::from_fn(|i| {
@@ -6619,7 +6642,7 @@ impl RemainderQuery {
                 .copied()
                 .map(VerifyField)
                 .collect();
-            anchor.extend(tokens.iter().copied());
+            anchor.extend(tokens[i].iter().copied());
             anchor.truncate(12);
             anchor.resize(12, VerifyField(0));
             anchor
@@ -6627,14 +6650,17 @@ impl RemainderQuery {
         let tiles = std::array::from_fn(|i| {
             let low = 12 - statement.channels[i].len();
             let n = (QKV_WIDTHS[i] * rows).div_ceil(REMAINDER_ROWS);
-            let mut weights = verify_eq(&tokens[low.min(tokens.len())..]);
+            let mut weights = verify_eq(&tokens[i][low.min(tokens[i].len())..]);
             weights.truncate(n);
             weights
         });
-        let live_mass = verify_eq(&tokens)[..rows]
-            .iter()
-            .copied()
-            .fold(VerifyField(0), |sum, value| sum + value);
+        let encoded = std::array::from_fn(|i| {
+            let live_mass = verify_eq(&tokens[i])[..rows]
+                .iter()
+                .copied()
+                .fold(VerifyField(0), |sum, value| sum + value);
+            VerifyField(statement.remainder[i]) + VerifyField(8192) * live_mass
+        });
         let mass = RemainderMass::new(&preamble, rows, commitments.len())?;
         let binary = RemainderBoolean::new(&preamble, commitments.len() * 47)?;
         Ok(Self {
@@ -6643,9 +6669,7 @@ impl RemainderQuery {
             binary,
             rows: anchors,
             tiles,
-            encoded: statement
-                .remainder
-                .map(|r| VerifyField(r) + VerifyField(8192) * live_mass),
+            encoded,
         })
     }
 
@@ -6961,18 +6985,26 @@ impl AkitaVerifier {
 }
 
 impl<'metal> Qwen3<'metal> {
-    pub fn qkv_remainders(&self, trace: &QwenTrace, layer: usize) -> Result<QkvRemainders<'metal>> {
+    pub fn qkv_remainders(
+        &self,
+        trace: &QwenTrace,
+        layer: usize,
+        position: u32,
+    ) -> Result<QkvRemainders<'metal>> {
         let _pool = Pool::enter();
         let weights = self
             .layers
             .get(layer)
             .ok_or_else(|| error("invalid Qwen3 layer"))?;
         let residual = &trace.residuals[layer];
-        let rows = residual.words / QWEN_WIDTH;
+        let rows = position as usize + 1;
+        if rows > residual.words / QWEN_WIDTH {
+            return Err(error("invalid QKV remainder position"));
+        }
         let device = &self.metal.device;
         let mut status = Buffer::new(device, 1)?;
         status.upload(&[0]);
-        let hidden = Buffer::new(device, residual.words)?;
+        let hidden = Buffer::new(device, rows * QWEN_WIDTH)?;
         let columns = [
             Buffer::new(device, rows * QKV_WIDTHS[0])?,
             Buffer::new(device, rows * QKV_WIDTHS[1])?,
@@ -7011,21 +7043,23 @@ impl<'metal> Qwen3<'metal> {
 }
 
 impl Qwen3<'_> {
-    /// Reduce one layer's Q, K and V product claims to a single evaluation
-    /// of their shared normalized activation. Residue openings are handled
-    /// by the enclosing model proof.
+    /// Reduce Q, K and V at distinct token points to one normalized input.
+    /// The Q point is the selected query row. K and V cover the causal prefix.
     pub fn reduce_qkv(
         &self,
-        trace: &QwenTrace,
-        layer: usize,
+        replay: &LayerReplay<'_>,
         session: &[u8],
-        tokens: &[u128],
+        tokens: [&[u128]; 3],
         channels: [&[u128]; 3],
     ) -> Result<QkvReduction> {
         let _pool = Pool::enter();
-        let row_count = trace.residuals[0].words / QWEN_WIDTH;
+        let layer = replay.layer;
+        let position = replay.position;
+        replay.ensure(&self.embed.object, layer, position)?;
+        let row_count = position as usize + 1;
         let mut statement = QkvStatement {
             layer,
+            position,
             session,
             tokens,
             channels,
@@ -7034,41 +7068,41 @@ impl Qwen3<'_> {
         };
         let mut preamble = projection_preamble(&statement)?;
         preamble.truncate(preamble.len() - 6 * 16);
-        if row_count.next_power_of_two().ilog2() as usize != tokens.len() {
-            return Err(error("wrong Qwen3 token point width"));
-        }
         let weights = &self.layers[layer];
-        let device = &self.metal.device;
-        let n = row_count as u32;
-        let mut status = Buffer::new(device, 1)?;
-        status.upload(&[0]);
-        let hidden = Buffer::new(device, row_count * QWEN_WIDTH)?;
-        let projected: Vec<_> = QKV_WIDTHS
+        let work = &replay.work;
+        let hidden = &work.projection.hidden;
+        let status = &work.projection.status;
+        let alloc = |words| Buffer::new(&self.metal.device, words);
+        let eq = |p: &[u128]| verify_eq(&p.iter().copied().map(VerifyField).collect::<Vec<_>>());
+        let mut token_eq = alloc(12 * row_count.next_power_of_two())?;
+        token_eq.upload(
+            &tokens
+                .into_iter()
+                .flat_map(eq)
+                .flat_map(|a| scalar_words(a.0))
+                .collect::<Vec<_>>(),
+        );
+        let channel_eq = channels
             .into_iter()
-            .map(|w| Buffer::new(device, row_count * w))
-            .collect::<Result<_>>()?;
-        let residue: Vec<_> = QKV_WIDTHS
-            .into_iter()
-            .map(|w| Buffer::new(device, row_count * w))
-            .collect::<Result<_>>()?;
-        let public: Vec<_> = std::iter::once(tokens)
-            .chain(channels)
-            .map(|p| {
-                let p: Vec<_> = p.iter().copied().map(VerifyField).collect();
-                let words: Vec<_> = verify_eq(&p)
-                    .iter()
-                    .flat_map(|c| scalar_words(c.0))
-                    .collect();
-                let mut b = Buffer::new(device, words.len())?;
-                b.upload(&words);
+            .map(|p| -> Result<_> {
+                let values = eq(p);
+                let mut b = alloc(4 * values.len())?;
+                b.upload(
+                    &values
+                        .into_iter()
+                        .flat_map(|a| scalar_words(a.0))
+                        .collect::<Vec<_>>(),
+                );
                 Ok(b)
             })
-            .collect::<Result<_>>()?;
-        let claims = Buffer::new(device, 24)?;
-        let input = Buffer::new(device, 4 * QWEN_WIDTH)?;
-        let matrices = Buffer::new(device, 12 * QWEN_WIDTH)?;
-        let mut public_bytes = Buffer::new(device, preamble.len() / 4)?;
-        public_bytes.upload(
+            .collect::<Result<Vec<_>>>()?;
+        let rounds = 10 + qkv_token_bits(position);
+        let domain = 1usize << rounds;
+        let claims = alloc(24)?;
+        let input = alloc(4 * domain)?;
+        let matrices = alloc(12 * QWEN_WIDTH)?;
+        let mut public = alloc(preamble.len() / 4)?;
+        public.upload(
             &preamble
                 .as_chunks::<4>()
                 .0
@@ -7076,80 +7110,63 @@ impl Qwen3<'_> {
                 .map(|&word| u32::from_le_bytes(word))
                 .collect::<Vec<_>>(),
         );
-        let duplex = Buffer::new(device, 58)?;
-        let mixing = Buffer::new(device, 12)?;
-        let scratch = Buffer::new(device, 4 * QWEN_WIDTH)?;
-        let partials = Buffer::new(device, 8 * 4)?;
-        let records = Buffer::new(device, 8 * 10)?;
+        let duplex = alloc(58)?;
+        let mixing = alloc(12)?;
+        let scratch = alloc(4 * domain)?;
+        let groups = (QWEN_WIDTH * row_count).max(QKV_WIDTHS[0]).div_ceil(LANES);
+        let initial = alloc(3 * 8 * groups)?;
+        let partials = alloc(8 * (domain / 2).div_ceil(LANES))?;
+        let records = alloc(8 * rounds)?;
         let batch = Batch::new(self.metal)?;
-        batch.dispatch(
-            57,
-            &[
-                &trace.residuals[layer],
-                &weights.attention_norm,
-                &hidden,
-                &status,
-            ],
-            [1024],
-            row_count,
-            LANES,
-        );
-        batch.dispatch(
-            64,
-            &[&hidden, &public[0], &input],
-            [1024, n, 0, 0],
-            8,
-            LANES,
-        );
-        for (index, weights) in [&weights.q, &weights.k, &weights.v].into_iter().enumerate() {
-            let width = QKV_WIDTHS[index] as u32;
-            batch.dispatch(
-                56,
-                &[
-                    &hidden,
-                    weights,
-                    &projected[index],
-                    &status,
-                    &residue[index],
-                ],
-                [n, 1024, width, 1],
-                row_count.div_ceil(8) * width as usize / 16,
-                LANES,
-            );
+        let rounded = [
+            &replay.columns.raw_qk[0],
+            &replay.columns.raw_qk[1],
+            &work.v,
+        ];
+        for (i, weight) in [&weights.q, &weights.k, &weights.v].into_iter().enumerate() {
+            let width = QKV_WIDTHS[i] as u32;
             batch.dispatch(
                 64,
-                &[weights, &public[1 + index], &matrices],
-                [1024, width, index as u32, 1],
+                &[weight, &channel_eq[i], &matrices],
+                [1024, width, i as u32, 1],
                 8,
                 LANES,
             );
             batch.dispatch(
                 65,
                 &[
-                    &projected[index],
-                    &residue[index],
-                    &public[0],
-                    &public[1 + index],
-                    &claims,
+                    rounded[i],
+                    hidden,
+                    &token_eq,
+                    &channel_eq[i],
+                    &matrices,
+                    &initial,
                 ],
-                [n, width, index as u32],
-                1,
+                [row_count as u32, width, i as u32, groups as u32],
+                groups,
                 LANES,
             );
         }
+        batch.dispatch(103, &[&initial, &claims], [groups as u32], 3, LANES);
         batch.dispatch(
             70,
-            &[&public_bytes, &claims, &mixing, &duplex, &status],
+            &[&public, &claims, &mixing, &duplex, status],
             [(preamble.len() / 8) as u32, 1],
             1,
             1,
         );
-        batch.dispatch(66, &[&matrices, &mixing, &scratch], [1024, 3], 8, LANES);
+        batch.dispatch(
+            104,
+            &[hidden, &token_eq, &matrices, &mixing, &input, &scratch],
+            [row_count as u32, row_count.next_power_of_two() as u32],
+            domain.div_ceil(LANES),
+            LANES,
+        );
         record_model_sumcheck(
             &batch,
             [&input, &scratch],
-            [&partials, &duplex, &records, &status],
-            QWEN_WIDTH,
+            [&partials, &duplex, &records, status],
+            domain,
             1,
         );
         batch.finish()?;
@@ -7567,7 +7584,7 @@ impl Qwen3<'_> {
             s,
             [
                 &replay.mid,
-                &replay.work.projection.hidden,
+                &replay.columns.mlp_hidden,
                 &self.layers[layer].mlp_norm,
             ],
             0,
@@ -8014,7 +8031,7 @@ impl Qwen3<'_> {
         batch.dispatch(
             81,
             &[
-                &work.projection.hidden,
+                &replay.columns.mlp_hidden,
                 raw,
                 &eq,
                 &product,
@@ -9285,6 +9302,10 @@ impl QwenVerifier {
         proof: &[u8],
     ) -> Result<ActivationClaim> {
         let preamble = projection_preamble(statement)?;
+        let rounds = 10 + qkv_token_bits(statement.position);
+        if proof.len() != rounds * 32 + 16 {
+            return Err(error("invalid QKV projection proof length"));
+        }
         let mut reader = AkitaReader::new(proof);
         reader.bytes(&preamble);
         let beta = reader.challenges(3)?;
@@ -9293,9 +9314,10 @@ impl QwenVerifier {
             sum + beta[i]
                 * (q * VerifyField(statement.rounded[i]) + VerifyField(statement.remainder[i]))
         });
-        let (claim, point) = read_model_sumcheck(&mut reader, initial, 10)?;
+        let (claim, point) = read_model_sumcheck(&mut reader, initial, rounds)?;
         let activation = reader.value()?;
-        let inner = verify_eq(&point);
+        let inner = verify_eq(&point[..10]);
+        let tokens = verify_eq(&point[10..]);
         let mut weights = VerifyField(0);
         for (i, (tensor, width)) in [("q_proj", 2048), ("k_proj", 1024), ("v_proj", 1024)]
             .into_iter()
@@ -9307,6 +9329,14 @@ impl QwenVerifier {
                 .map(VerifyField)
                 .collect();
             let channels = verify_eq(&channels);
+            let old = verify_eq(
+                &statement.tokens[i]
+                    .iter()
+                    .copied()
+                    .map(VerifyField)
+                    .collect::<Vec<_>>(),
+            );
+            let factor = beta[i] * verify_dot(&old, &tokens);
             let name = format!("model.layers.{}.self_attn.{tensor}.weight", statement.layer);
             let mut row = VerifyField(0);
             self.file
@@ -9320,7 +9350,7 @@ impl QwenVerifier {
                         row += term;
                     }
                     if coefficient == QWEN_WIDTH - 1 {
-                        weights += beta[i] * channels[index / QWEN_WIDTH] * row;
+                        weights += factor * channels[index / QWEN_WIDTH] * row;
                         row = VerifyField(0);
                     }
                     Ok(())

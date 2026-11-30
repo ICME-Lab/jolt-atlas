@@ -66,10 +66,10 @@ and quantizes the weights to Q14. `Qwen3::trace` runs embeddings, all
 Transformer layers, and the full-vocabulary greedy head on Metal. It
 retains layer-boundary buffers on the device for the reverse proof pass.
 The trace test compares every layer boundary with an independent Q14
-reference. `Qwen3::reduce_qkv` batches the three pre-attention projections
-in one ten-round Metal Sumcheck. `QwenVerifier::verify_qkv` recomputes the
-public weight evaluations from the checkpoint and returns the single
-normalized-input evaluation carried by that reduction.
+reference. `Qwen3::reduce_qkv` uses the selected query point and the
+distinct key and value token points in one Metal Sumcheck over features
+and tokens. `QwenVerifier::verify_qkv` recomputes the public weight
+evaluations and returns one evaluation of the normalized causal prefix.
 `Qwen3::qkv_remainders` replays the signed remainders on Metal. The
 remainder buffer can then feed a K16 packing dispatch and the native
 Akita commitment in the same command buffer. The independent verifier
@@ -115,6 +115,8 @@ transcript challenges in the value Sumcheck. The rotary reductions use the publi
 sine and cosine values and carry Q and K through the per-head
 normalization to their raw projections. The head normalization
 Sumcheck verifies the squared norms and the weighted normalization
-relation at once. Softmax, rounding and the joint projection
-reduction from the distinct Q, K and V points remain outstanding. See
+relation at once. The raw Q/K and V claims feed the joint projection
+reduction. The resulting causal-prefix evaluation still needs the
+preceding normalization and layer proofs on the token axis. Softmax
+and exact rounding also remain outstanding. See
 [BENCHMARKS.md](BENCHMARKS.md) for measurements.

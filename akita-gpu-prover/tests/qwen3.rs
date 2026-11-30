@@ -48,20 +48,22 @@ fn qkv_reduction_matches_the_normalized_activation() {
     ];
     let trace = model.trace(&tokens, &[12]).unwrap();
     let session = b"qkv-real-qwen3-fixed-point";
-    let point = [7, 23, 47, 53];
+    let token_points: [&[u128]; 3] = [&[0, 0, 1, 1], &[7, 23, 47, 53], &[11, 13, 17, 23]];
+    let replay = model.replay_layer(&trace, 0, 12).unwrap();
     let q = [13; 11];
     let k = [29; 10];
     let v = [37; 10];
     let channels: [&[u128]; 3] = [&q, &k, &v];
     let start = Instant::now();
     let result = model
-        .reduce_qkv(&trace, 0, session, &point, channels)
+        .reduce_qkv(&replay, session, token_points, channels)
         .unwrap();
     let elapsed = start.elapsed();
     let statement = QkvStatement {
         layer: 0,
         session,
-        tokens: &point,
+        position: 12,
+        tokens: token_points,
         channels,
         rounded: result.rounded,
         remainder: result.remainder,
@@ -72,15 +74,14 @@ fn qkv_reduction_matches_the_normalized_activation() {
 
     let x = trace.residuals[0].read();
     let norm = model.layers[0].attention_norm.read();
-    let t = verify_eq(&point.map(VerifyField));
-    let u = verify_eq(
-        &claim
-            .channels
-            .iter()
-            .copied()
-            .map(VerifyField)
-            .collect::<Vec<_>>(),
-    );
+    let point = claim
+        .channels
+        .iter()
+        .copied()
+        .map(VerifyField)
+        .collect::<Vec<_>>();
+    let t = verify_eq(&point[10..]);
+    let u = verify_eq(&point[..10]);
     let mut expected = VerifyField(0);
     for (row, &tw) in x.as_chunks::<1024>().0.iter().zip(&t) {
         let sum = row
@@ -118,7 +119,7 @@ fn qkv_reduction_matches_the_normalized_activation() {
     let root = metal.prepare_akita_root(16, 47, seed).unwrap();
     let cpu = AkitaVerifier::new(16, 47, seed).unwrap();
     let start = Instant::now();
-    let remainders = model.qkv_remainders(&trace, 0).unwrap();
+    let remainders = model.qkv_remainders(&trace, 0, 12).unwrap();
     assert_eq!(remainders.groups(), 2);
     assert!(remainders.commit(&root, 2).is_err());
     let groups: Vec<_> = (0..2)
@@ -290,6 +291,9 @@ fn head_reduction_matches_normalized_row() {
     let mut head_norm_prove = std::time::Duration::ZERO;
     let mut head_norm_verify = std::time::Duration::ZERO;
     let mut head_norm_bytes = 0;
+    let mut qkv_prove = std::time::Duration::ZERO;
+    let mut qkv_verify = std::time::Duration::ZERO;
+    let mut qkv_bytes = 0;
     for index in (0..QWEN_LAYERS).rev() {
         let start = Instant::now();
         let replay = model.replay_layer(&trace, index, 7).unwrap();
@@ -395,6 +399,40 @@ fn head_reduction_matches_normalized_row() {
         head_norm_verify += start.elapsed();
         head_norm_bytes += norms.squares.iter().map(|row| 8 * row.len()).sum::<usize>()
             + norms.proof.iter().map(|p| p.len() + 16).sum::<usize>();
+        let channels = |p: &ActivationClaim| {
+            p.channels[..7]
+                .iter()
+                .chain(&p.channels[10..])
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let k = channels(&raw_k);
+        let v = channels(&attention_claims.values);
+        let token_points: [&[u128]; 3] = [
+            &[1, 1, 1],
+            &raw_k.channels[7..10],
+            &attention_claims.values.channels[7..10],
+        ];
+        let channel_points: [&[u128]; 3] = [&raw_q.channels, &k, &v];
+        let start = Instant::now();
+        let qkv = model
+            .reduce_qkv(&replay, session, token_points, channel_points)
+            .unwrap();
+        qkv_prove += start.elapsed();
+        let qkv_statement = QkvStatement {
+            layer: index,
+            position: 7,
+            session,
+            tokens: token_points,
+            channels: channel_points,
+            rounded: [raw_q.value, raw_k.value, attention_claims.values.value],
+            remainder: qkv.remainder,
+        };
+        assert_eq!(qkv_statement.rounded, qkv.rounded);
+        let start = Instant::now();
+        let qkv_input = verifier.verify_qkv(&qkv_statement, &qkv.proof).unwrap();
+        qkv_verify += start.elapsed();
+        qkv_bytes += qkv.proof.len() + 48;
         if index == QWEN_LAYERS - 1 {
             proof.residual = add(proof.residual, 1);
             assert!(verifier.verify_layer(&s, &proof).is_err());
@@ -426,7 +464,21 @@ fn head_reduction_matches_normalized_row() {
                 ..mlp_norm
             };
             assert!(verifier.verify_norm(&wrong, &normalized).is_err());
-            evaluate(&scratch.projection.hidden, 1024, &claims.normalized);
+            let input = scratch.projection.hidden.read();
+            let point = qkv_input
+                .channels
+                .iter()
+                .copied()
+                .map(VerifyField)
+                .collect::<Vec<_>>();
+            let expected = input
+                .iter()
+                .zip(verify_eq(&point))
+                .fold(VerifyField(0), |sum, (&x, w)| {
+                    sum + w * signed_field(i64::from(x as i32))
+                });
+            assert_eq!(expected.0, qkv_input.value);
+            evaluate(&replay.columns.mlp_hidden, 1024, &claims.normalized);
             for (buffer, claim) in [(raw, &claims.gate), (mapped, &claims.silu)] {
                 let point: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
                 let expected = buffer
@@ -625,8 +677,10 @@ fn head_reduction_matches_normalized_row() {
         + mlp_norm_prove
         + attention_prove
         + rotary_prove
-        + head_norm_prove;
+        + head_norm_prove
+        + qkv_prove;
     eprintln!("Qwen3 28-layer shared replay {replay_time:?}; replay and reductions {total:?}");
+    eprintln!("Qwen3 28-layer separate-point QKV reductions {qkv_prove:?}, verify {qkv_verify:?}, {qkv_bytes} bytes");
     eprintln!("Qwen3 28-layer head RMS reductions {head_norm_prove:?}, verify {head_norm_verify:?}, {head_norm_bytes} bytes");
     eprintln!("Qwen3 28-layer rotary reductions {rotary_prove:?}, verify {rotary_verify:?}, {rotary_bytes} bytes");
     eprintln!("Qwen3 28-layer Attention reductions {attention_prove:?}, verify {attention_verify:?}, {attention_bytes} bytes");

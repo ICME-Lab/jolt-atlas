@@ -1298,3 +1298,24 @@ the rounding evaluation claims. The test also covers seven active
 tokens in a padded domain and rejects altered squared norms. The
 measurement excludes the replay, exact rounding proofs, the QKV
 projection proof, and PCS.
+
+## QKV projection with distinct token points
+
+One sample from Qwen3-0.6B with eight tokens and one requested
+output position. The protocol batches Q at the selected row, K
+at the point derived from RoPE and head normalization, and V at
+the point from the weighted attention relation. The reduction
+reuses device buffers from the selected-row replay.
+
+| Portion | Metal wall time | CPU verification | Reduction bytes |
+|---|---:|---:|---:|
+| QKV projections, 28 layers | 136.75 ms | 1.334 s | 13,440 |
+
+The test derives all three input claims from their consumer
+proofs and checks the combined input evaluation directly for
+one layer. Proof size includes the three remainder claims per
+layer. A separate 13-token test verifies the remainder claims
+at distinct points with two Akita openings, in 748.78 ms to
+prove and 484.91 ms to verify, with 148,886 bytes. That test
+measures only one layer. These results exclude the proof of
+exact rounding and the remaining causal-prefix layer relations.

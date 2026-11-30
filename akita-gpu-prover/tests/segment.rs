@@ -218,7 +218,8 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     let proof = opening.root_prefix();
     let site = ProtocolSiteId::default();
     let wire = opening.root_relation_prefix();
-    let mut verifier = new_verifier_channel(b"model/session", &wire);
+    let extended = opening.recursive_fold_prefix();
+    let mut verifier = new_verifier_channel(b"model/session", &extended);
     bind_instance(
         &mut verifier,
         &reference_descriptor(variables, polynomials, seed),
@@ -425,6 +426,85 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
         receive_field_group::<Field>(&mut verifier, site, 1).unwrap()[0].to_canonical_u128(),
         witness
     );
+    public_fields(
+        &mut verifier,
+        site,
+        &target.iter().copied().map(field).collect::<Vec<_>>(),
+    )
+    .unwrap();
+    public_fields(&mut verifier, site, &[field(witness)]).unwrap();
+    let incoming = receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
+    assert_eq!(
+        incoming
+            .iter()
+            .flat_map(|x| x.to_canonical_u128().to_le_bytes())
+            .collect::<Vec<_>>(),
+        opening.successor_evaluation_commitment()
+    );
+    let (n, c, basis, depth, ends) = if variables == 16 {
+        (64, 512, 3, 4, [0, 3, 6, 9, 44, 47, 50, 53, 92usize])
+    } else {
+        (128, 256, 6, 2, [0, 3, 6, 9, 12, 15, 18, 21, 30usize])
+    };
+    assert_eq!(
+        akita_transcript::receive_nonce(&mut verifier).unwrap(),
+        opening.recursive_nonces[0]
+    );
+    verifier
+        .check_grind(ends[8].next_power_of_two().ilog2())
+        .unwrap();
+    let stream = FoldChallengeFamily::new(
+        FoldChallengeDrawDomain::SubringCoefficientPacking {
+            challenge_subring_dimension: 64,
+        },
+        64,
+        SparseChallengeConfig {
+            count_pm1: 31,
+            count_pm2: 10,
+        },
+        None,
+    )
+    .unwrap()
+    .stream(ends[8])
+    .unwrap();
+    let native = verifier
+        .challenge_message(stream.message_len(), |b| stream.decode(b))
+        .unwrap()
+        .unwrap();
+    assert_eq!(native.len(), opening.recursive_challenges().len());
+    for (coin, actual) in native.iter().zip(opening.recursive_challenges()) {
+        let mut bits = [0i8; 64];
+        for (&j, &v) in coin.positions.iter().zip(coin.coeffs.iter()) {
+            bits[j as usize] = v;
+        }
+        assert_eq!(actual, &bits);
+    }
+    let z = opening.recursive_response_digits();
+    let digits = opening.successor_digits();
+    for chunk in 0..8 {
+        for col in [0, c / 2, c - 1] {
+            for k in 0..n {
+                let want = (ends[chunk]..ends[chunk + 1]).fold(0, |acc, block| {
+                    native[block]
+                        .positions
+                        .iter()
+                        .zip(&native[block].coeffs)
+                        .fold(acc, |acc, (&j, &v)| {
+                            let shift = (j as usize) * (n / 64);
+                            let digit = digits
+                                .get((block * c + col) * n + (n + k - shift) % n)
+                                .copied()
+                                .unwrap_or(0);
+                            acc + i32::from(digit) * i32::from(v) * if shift > k { -1 } else { 1 }
+                        })
+                });
+                let actual = (0..depth)
+                    .map(|j| i32::from(z[((chunk * c + col) * depth + j) * n + k]) << (basis * j))
+                    .sum::<i32>();
+                assert_eq!(actual, want);
+            }
+        }
+    }
     let halves = target
         .chunks(rounds.div_ceil(2))
         .map(|v| eq_table(&v.iter().copied().map(field).collect::<Vec<_>>()))

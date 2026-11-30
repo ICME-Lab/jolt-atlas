@@ -192,6 +192,14 @@ mod metal {
                     "silu_end",
                     "silu_select",
                     "silu_select_rounds",
+                    "terminal_images",
+                    "terminal_bind",
+                    "terminal_candidates",
+                    "terminal_choose",
+                    "terminal_response",
+                    "terminal_pack",
+                    "copy_channel",
+                    "recursive_response",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -502,6 +510,11 @@ mod metal {
         successor: Object,
         successor_len: usize,
         successor_root: Object,
+        recursive_response: Object,
+        recursive_response_len: usize,
+        recursive_coins: Object,
+        recursive_blocks: usize,
+        pub recursive_nonces: [u32; 2],
         successor_evaluation: Object,
         range_messages: Object,
         range_nonces: Object,
@@ -514,6 +527,131 @@ mod metal {
         rounds: usize,
         pub payload: [u8; 256],
         pub gpu_seconds: f64,
+    }
+    impl RootKey<'_> {
+        // Called with the authenticated transcript after the final recursive reduction.
+        fn terminal(
+            &self,
+            w: &Object,
+            point: &Object,
+            value: &Object,
+            prior: &Object,
+        ) -> Result<(Vec<u8>, Vec<u8>, f64), String> {
+            let m = self.metal;
+            let eq = m.buffer(256 * 16, true)?;
+            let images = m.buffer(1920 * 16, false)?;
+            let digests = m.buffer(64, false)?;
+            let bound = m.buffer(208, true)?;
+            let ch = m.buffer(208, true)?;
+            let status = m.buffer(16, false)?;
+            let bits = m.buffer(670 * 8, true)?;
+            let pool = m.buffer(327 * 64, true)?;
+            let valid = m.buffer(327 * 4, true)?;
+            let coins = m.buffer(6 * 64, true)?;
+            let z = m.buffer(16384 * 4, true)?;
+            let stats = m.buffer(128 * 16, true)?;
+            let packed = m.buffer(24576, false)?;
+            let choose = m.upload(&super::terminal_binomials())?;
+            let trig = m.upload(super::TERMINAL_COS)?;
+            let mut seconds = m.submit(|e| unsafe {
+                m.dispatch(e, 59, &[(point, 0), (&eq, 0)], [256u32, 6, 0, 1], 2);
+                m.dispatch(
+                    e,
+                    92,
+                    &[(w, 0), (&self.key, 0), (&eq, 0), (&images, 0)],
+                    93696u32,
+                    15,
+                );
+                m.dispatch(
+                    e,
+                    93,
+                    &[
+                        (&images, 0),
+                        (prior, 0),
+                        (&bound, 0),
+                        (point, 0),
+                        (value, 0),
+                        (&digests, 0),
+                    ],
+                    0u32,
+                    1,
+                );
+                Ok(())
+            })?;
+            for nonce in 0..super::FOLD_ATTEMPTS {
+                seconds += m.submit(|e| unsafe {
+                    m.dispatch(e, 98, &[(&bound, 0), (&ch, 0)], 0u32, 1);
+                    m.dispatch(
+                        e,
+                        30,
+                        &[(&ch, 0), (&status, 0), (&bits, 0)],
+                        [3u32, 670, nonce, 0],
+                        1,
+                    );
+                    m.dispatch(
+                        e,
+                        94,
+                        &[
+                            (&bits, 0),
+                            (&choose, 0),
+                            (&trig, 0),
+                            (&pool, 0),
+                            (&valid, 0),
+                        ],
+                        [327u32, 11],
+                        3,
+                    );
+                    m.dispatch(
+                        e,
+                        95,
+                        &[(&valid, 0), (&pool, 0), (&coins, 0), (&status, 0)],
+                        0u32,
+                        1,
+                    );
+                    m.dispatch(
+                        e,
+                        96,
+                        &[(w, 0), (&coins, 0), (&z, 0), (&stats, 0)],
+                        93696u32,
+                        128,
+                    );
+                    m.dispatch(
+                        e,
+                        97,
+                        &[(&z, 0), (&stats, 0), (&packed, 0), (&status, 0)],
+                        0u32,
+                        1,
+                    );
+                    Ok(())
+                })?;
+                unsafe {
+                    let status = Metal::contents::<[u32; 4]>(&status).read();
+                    if status[1] == u32::MAX || status[2] != 0 {
+                        continue;
+                    }
+                    let data =
+                        std::slice::from_raw_parts(Metal::contents::<u8>(&images), 1920 * 16);
+                    let dig = Metal::contents::<[u8; 64]>(&digests).read();
+                    let mut commitment = Vec::new();
+                    let mut proof = Vec::new();
+                    for block in data.chunks_exact(320 * 16).take(5) {
+                        proof.extend(&block[..64 * 16]);
+                        commitment.extend(&block[64 * 16..]);
+                    }
+                    commitment.extend(&dig[32..]);
+                    proof.extend(&dig[..32]);
+                    varint(&mut proof, nonce);
+                    varint(&mut proof, status[1]);
+                    proof.extend(status[3].to_le_bytes());
+                    proof.extend(std::slice::from_raw_parts(
+                        Metal::contents::<u8>(&packed),
+                        status[3] as usize,
+                    ));
+                    return Ok((commitment, proof, seconds));
+                }
+            }
+            Err("terminal response exhausted the Akita retry bound".into())
+        }
     }
     impl Metal {
         pub fn prepare_akita_root(
@@ -775,6 +913,31 @@ mod metal {
                 bytes.extend(Metal::contents::<[u8; 16]>(&self.relation_end).read());
             }
             bytes
+        }
+        pub fn recursive_response_digits(&self) -> &[i8] {
+            unsafe {
+                std::slice::from_raw_parts(
+                    Metal::contents(&self.recursive_response),
+                    self.recursive_response_len,
+                )
+            }
+        }
+        pub fn recursive_challenges(&self) -> &[[i8; 64]] {
+            unsafe {
+                std::slice::from_raw_parts(
+                    Metal::contents(&self.recursive_coins),
+                    self.recursive_blocks,
+                )
+            }
+        }
+        /// Wire prefix up to the first recursive signed-witness fold challenges.
+        pub fn recursive_fold_prefix(&self) -> Vec<u8> {
+            let mut out = self.root_relation_prefix();
+            out.extend(self.successor_evaluation_commitment());
+            for nonce in self.recursive_nonces {
+                varint(&mut out, nonce);
+            }
+            out
         }
         pub fn successor_evaluation_commitment(&self) -> [u8; 256] {
             unsafe { Metal::contents::<[u8; 256]>(&self.successor_evaluation).read() }
@@ -1392,7 +1555,86 @@ mod metal {
                 {
                     return Err("Akita relation round sampling exhausted".into());
                 }
+                let (chunks, depth2) = if sd == 64 {
+                    ([0u32, 3, 6, 9, 44, 47, 50, 53, 92], 4)
+                } else {
+                    ([0u32, 3, 6, 9, 12, 15, 18, 21, 30], 2)
+                };
+                let count = 8 * sc * sd;
+                let recursive_response = m.buffer((count * depth2) as usize, false)?;
+                let recursive_coins = m.buffer(sb as usize * 64, false)?;
+                let raw = m.buffer(count as usize * 4, true)?;
+                let ends = m.upload(&chunks)?;
+                let choose = m.upload(&super::terminal_binomials())?;
+                let snapshot = m.buffer(208, true)?;
+                let rng = m.buffer(sb as usize * 16, true)?;
+                let flags = m.buffer(sb as usize * 4, true)?;
+                let recursive_nonces = m.upload(&[0u32; 2])?;
+                let mut retry = 0;
+                loop {
+                    Metal::contents::<u32>(&bounds).write(0);
+                    gpu_seconds += m.submit(|e| {
+                        if retry == 0 {
+                            m.dispatch(e, 98, &[(&channel, 0), (&snapshot, 0)], 0u32, 1);
+                        } else {
+                            m.dispatch(e, 98, &[(&snapshot, 0), (&channel, 0)], 0u32, 1);
+                        }
+                        m.dispatch(
+                            e,
+                            30,
+                            &[(&channel, 0), (&recursive_nonces, 0), (&rng, 0)],
+                            [sb.next_power_of_two().ilog2(), sb * 2, retry, 0],
+                            1,
+                        );
+                        m.dispatch(
+                            e,
+                            94,
+                            &[
+                                (&rng, 0),
+                                (&choose, 0),
+                                (&choose, 0),
+                                (&recursive_coins, 0),
+                                (&flags, 0),
+                            ],
+                            [sb, 10],
+                            sb.div_ceil(128) as usize,
+                        );
+                        m.dispatch(
+                            e,
+                            99,
+                            &[
+                                (&successor, 0),
+                                (&recursive_coins, 0),
+                                (&recursive_response, 0),
+                                (&raw, 0),
+                                (&bounds, 0),
+                                (&ends, 0),
+                            ],
+                            [sd, sc, base | (depth2 << 8), key.witness_size],
+                            count.div_ceil(128) as usize,
+                        );
+                        Ok(())
+                    })?;
+                    if Metal::contents::<u32>(&bounds).read() == 0
+                        && Metal::contents::<u32>(&recursive_nonces).add(1).read() != u32::MAX
+                    {
+                        break;
+                    }
+                    retry += 1;
+                    if retry >= super::FOLD_ATTEMPTS {
+                        return Err("recursive fold response sampling exhausted".into());
+                    }
+                }
+                let recursive_nonces = [
+                    retry,
+                    Metal::contents::<u32>(&recursive_nonces).add(1).read(),
+                ];
                 Ok(PreparedOpening {
+                    recursive_nonces,
+                    recursive_response,
+                    recursive_response_len: (count * depth2) as usize,
+                    recursive_coins,
+                    recursive_blocks: sb as usize,
                     range_messages,
                     range_end,
                     range_nonces,
@@ -4098,4 +4340,277 @@ fn root_linear_weight(
         }
     }
     Ok(total)
+}
+
+const TERMINAL_COS: &[u8; 1024] = include_bytes!("../parameters/d64-opnorm-q48.cos");
+fn terminal_binomials() -> Vec<u64> {
+    let mut c = vec![0; 65 * 32];
+    for n in 0..=64 {
+        c[n * 32] = 1;
+        for k in 1..=n.min(31) {
+            c[n * 32 + k] = c[(n - 1) * 32 + k] + c[(n - 1) * 32 + k - 1];
+        }
+    }
+    c
+}
+fn terminal_coins(reader: &mut Reader<'_>) -> Result<[[i8; 64]; 6], String> {
+    let words: Vec<_> = (0..670).map(|_| reader.draw()).collect();
+    let bit = |i: usize| (words[i / 64] >> (i % 64)) & 1;
+    let c = terminal_binomials();
+    let unrank = |mut rank: u64, mut n: usize, mut k: usize| {
+        let mut mask = 0u64;
+        while k > 0 {
+            n -= 1;
+            let v = c[n * 32 + k];
+            if rank >= v {
+                mask |= 1 << n;
+                rank -= v;
+                k -= 1;
+            }
+        }
+        mask
+    };
+    let cos = |n: usize| i64::from_le_bytes(TERMINAL_COS[(n % 128) * 8..][..8].try_into().unwrap());
+    let mut out = [[0i8; 64]; 6];
+    let mut found = 0;
+    for start in (0..327 * 131).step_by(131) {
+        let rank = (0..89)
+            .rev()
+            .fold(0u128, |x, i| 2 * x + u128::from(bit(start + 42 + i)));
+        let radix = u128::from(c[64 * 32 + 31]);
+        if rank >= radix * u128::from(c[33 * 32 + 11]) {
+            continue;
+        }
+        let ones = unrank((rank % radix) as u64, 64, 31);
+        let twos = unrank((rank / radix) as u64, 33, 11);
+        let (mut p, mut q, mut n) = (0, 31, 0);
+        let mut poly = [0i8; 64];
+        for (i, v) in poly.iter_mut().enumerate() {
+            if ones >> i & 1 != 0 {
+                *v = 1 - 2 * bit(start + p) as i8;
+                p += 1;
+            } else {
+                if twos >> n & 1 != 0 {
+                    *v = 2 - 4 * bit(start + q) as i8;
+                    q += 1;
+                }
+                n += 1;
+            }
+        }
+        if (1..64).step_by(2).all(|k| {
+            let component = |off| {
+                i128::from(
+                    poly.iter()
+                        .enumerate()
+                        .map(|(i, &v)| i64::from(v) * cos(i * k + off))
+                        .sum::<i64>(),
+                )
+                .abs()
+                    + 53
+            };
+            component(0).pow(2) + component(96).pow(2) <= 324i128 << 96
+        }) {
+            out[found] = poly;
+            found += 1;
+            if found == 6 {
+                return Ok(out);
+            }
+        }
+    }
+    Err("insufficient accepted terminal challenges".into())
+}
+fn terminal_digest(values: &[u128]) -> [u8; 32] {
+    let mut message = b"akita-pcs/field-digest/v8".to_vec();
+    message.resize(32, 0);
+    for v in values {
+        message.extend(v.to_le_bytes());
+    }
+    hash(&message)
+}
+fn terminal_response(data: &[u8]) -> Result<Vec<i32>, String> {
+    let mut bit = 0;
+    let mut take = || {
+        let byte = *data.get(bit / 8).ok_or("truncated terminal response")?;
+        let v = (byte >> (bit % 8)) & 1;
+        bit += 1;
+        Ok::<_, String>(u32::from(v))
+    };
+    let mut z = Vec::with_capacity(16384);
+    let mut norm = 0i64;
+    for _ in 0..16384 {
+        let mut q = 0;
+        while take()? != 0 {
+            q += 1;
+            if q > 255 {
+                return Err("terminal coefficient exceeds 16 bits".into());
+            }
+        }
+        let mut u = q << 8;
+        for i in 0..8 {
+            u |= take()? << i;
+        }
+        let v = (u >> 1) as i32 ^ -((u & 1) as i32);
+        norm += i64::from(v).pow(2);
+        z.push(v);
+    }
+    if norm > 1668080247
+        || bit.div_ceil(8) != data.len()
+        || (bit % 8 != 0 && data[bit / 8] >> (bit % 8) != 0)
+    {
+        return Err("invalid terminal response norm or padding".into());
+    }
+    Ok(z)
+}
+fn ring64_mul(a: &[u128], b: &[u128]) -> Vec<u128> {
+    let mut c = vec![0; a.len()];
+    for (i, &x) in a.iter().enumerate() {
+        for (j, &y) in b.iter().enumerate() {
+            let k = i + j;
+            let z = mul(x, y);
+            let v = &mut c[k % a.len()];
+            *v = if k < a.len() { add(*v, z) } else { sub(*v, z) };
+        }
+    }
+    c
+}
+// c(X)c(-X) lies in the half-size subring generated by X².
+fn ring64_inv(a: &[u128]) -> Result<Vec<u128>, String> {
+    if a.len() == 1 {
+        if a[0] == 0 {
+            return Err("noninvertible terminal challenge".into());
+        }
+        let mut z = 1;
+        for b in (0..128).rev() {
+            z = mul(z, z);
+            if (MODULUS - 2) >> b & 1 != 0 {
+                z = mul(z, a[0])
+            }
+        }
+        return Ok(vec![z]);
+    }
+    let conjugate: Vec<_> = a
+        .iter()
+        .enumerate()
+        .map(|(i, &x)| if i % 2 == 0 { x } else { sub(0, x) })
+        .collect();
+    let half: Vec<_> = ring64_mul(a, &conjugate).into_iter().step_by(2).collect();
+    let lift: Vec<_> = ring64_inv(&half)?
+        .into_iter()
+        .flat_map(|v| [v, 0])
+        .collect();
+    Ok(ring64_mul(&conjugate, &lift))
+}
+fn verify_terminal(
+    mut ch: Reader<'_>,
+    commit: &[u8],
+    point: &[u128],
+    opening: u128,
+    key: &[u128],
+) -> Result<(), String> {
+    if point.len() != 17
+        || commit.len() != 1280 * 16 + 32
+        || key.len() < 65536
+        || opening >= MODULUS
+        || point.iter().any(|&v| v >= MODULUS)
+    {
+        return Err("invalid terminal statement".into());
+    }
+    let t: Vec<_> = commit[..1280 * 16]
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .map(|&b| u128::from_le_bytes(b))
+        .collect();
+    if t.iter().any(|&v| v >= MODULUS) {
+        return Err("noncanonical terminal commitment".into());
+    }
+    for x in point.iter().chain([&opening]) {
+        ch.absorb(&x.to_le_bytes());
+    }
+    let e = ch.fields::<320>()?;
+    let (ed, rest) = ch
+        .wire
+        .split_at_checked(32)
+        .ok_or("truncated terminal digest")?;
+    ch.wire = rest;
+    ch.absorb(ed);
+    if ch.nonce()? >= FOLD_ATTEMPTS {
+        return Err("invalid terminal retry".into());
+    }
+    ch.work(3)?;
+    let coins = terminal_coins(&mut ch)?;
+    let (len, wire) = ch
+        .wire
+        .split_at_checked(4)
+        .ok_or("missing terminal response length")?;
+    if wire.len() > 24576 || wire.len() != u32::from_le_bytes(len.try_into().unwrap()) as usize {
+        return Err("invalid terminal response length".into());
+    }
+    let z = terminal_response(wire)?;
+    let eq = |p: &[u128]| equality(&p.iter().rev().copied().collect::<Vec<_>>());
+    let columns = eq(&point[6..14]);
+    let mut sums = [[0; 64]; 5];
+    let signed = |v: i32| {
+        if v < 0 {
+            sub(0, v.unsigned_abs() as u128)
+        } else {
+            v as u128
+        }
+    };
+    for (c, ring) in z.chunks_exact(64).enumerate() {
+        let z: Vec<_> = ring.iter().map(|&x| signed(x)).collect();
+        for (j, &v) in z.iter().enumerate() {
+            sums[0][j] = add(sums[0][j], mul(columns[c], v));
+        }
+        for row in 0..4 {
+            let product = ring64_mul(&key[(row * 256 + c) * 64..][..64], &z);
+            for (j, v) in product.into_iter().enumerate() {
+                sums[1 + row][j] = add(sums[1 + row][j], v);
+            }
+        }
+    }
+    let mut last_t = Vec::with_capacity(256);
+    let inv = ring64_inv(&coins[5].map(|x| signed(x.into())))?;
+    let mut last_e = Vec::new();
+    for (row, s) in sums.iter_mut().enumerate() {
+        for (b, coin) in coins[..5].iter().enumerate() {
+            let values = if row == 0 {
+                &e[b * 64..][..64]
+            } else {
+                &t[(b * 4 + row - 1) * 64..][..64]
+            };
+            let prod = ring64_mul(&coin.map(|v| signed(v.into())), values);
+            for (j, v) in prod.into_iter().enumerate() {
+                s[j] = sub(s[j], v);
+            }
+        }
+        let solved = ring64_mul(&inv, s);
+        if row == 0 {
+            last_e = solved
+        } else {
+            last_t.extend(solved);
+        }
+    }
+    if terminal_digest(&last_e) != ed || terminal_digest(&last_t) != commit[1280 * 16..] {
+        return Err("terminal ring images disagree".into());
+    }
+    let lo = eq(&point[..6]);
+    let blocks = eq(&point[14..]);
+    let value = e
+        .chunks_exact(64)
+        .chain([last_e.as_slice()])
+        .zip(blocks)
+        .fold(0, |acc, (v, b)| {
+            add(
+                acc,
+                mul(
+                    b,
+                    v.iter().zip(&lo).fold(0, |s, (&x, &l)| add(s, mul(x, l))),
+                ),
+            )
+        });
+    if value != opening {
+        return Err("terminal evaluation differs".into());
+    }
+    Ok(())
 }

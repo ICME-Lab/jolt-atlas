@@ -1488,3 +1488,121 @@ kernel void silu_select_rounds(device F *x,device ulong *chain,device F *out,dev
     }
     if(lane<4)out[183+lane]=x[4096*(lane+1)];
 }
+
+// Terminal instance shared by both schedules: six 256-column degree-64 blocks.
+kernel void terminal_images(device const char *w,device const F *key,device const F *eq,device F *images,
+                            constant uint &live,uint i [[thread_position_in_grid]]){
+    if(i>=6*320)return;uint block=i/320,part=i/64%5,k=i%64;F z=0;
+    for(uint c=0;c<256;c++){
+        uint start=(block*256+c)*64;
+        if(start>=live)break;
+        if(!part)z=field_add(z,signed_scale(eq[c],w[start+k]));
+        else for(uint j=0;j<64;j++){
+            int v=w[start+j];F a=key[((part-1)*256+c)*64+((k-j)&63)];
+            z=field_add(z,signed_scale(a,j>k?-v:v));
+        }
+    }
+    images[i]=z;
+}
+kernel void terminal_bind(device const F *image,device const Channel *prior,device Channel *ch,
+                          device const ulong *point,device const ulong *opening,device ulong *digests,
+                          constant uint &unused,uint lane [[thread_position_in_grid]]){
+    if(lane>=2)return;uint n=lane?256:64;
+    // SHA3 domain "akita-pcs/field-digest/v8", padded to 32 bytes.
+    ulong s[25]={0x63702d6174696b61ul,0x2d646c6569662f73ul,0x762f747365676964ul,0x38ul};
+    uint at=4;device const ulong *fields=(device const ulong*)(image+5*320+lane*64);
+    for(uint k=0;k<2*n;k++){s[at++]^=fields[k];if(at==17){permutation(s);at=0;}}
+    head_hash(s,at);for(uint k=0;k<4;k++)digests[lane*4+k]=s[k];
+    if(!lane){
+        Channel c=*prior;for(uint j=0;j<34;j++)absorb_word(c,point[j]);
+        for(uint j=0;j<2;j++)absorb_word(c,opening[j]);
+        for(uint b=0;b<5;b++)for(uint j=0;j<128;j++)absorb_word(c,((device const ulong*)(image+b*320))[j]);
+        for(uint j=0;j<4;j++)absorb_word(c,s[j]);*ch=c;
+    }
+}
+inline ulong shell_bit(device const ulong *bits,uint j){return (bits[j/64]>>(j%64))&1;}
+inline ulong unrank64(ulong rank,uint n,uint k,device const ulong *choose){
+    ulong mask=0;
+    while(k){--n;ulong v=choose[n*32+k];if(v<=rank){mask|=1ul<<n;rank-=v;k--;}}
+    return mask;
+}
+kernel void terminal_candidates(device const ulong *bits,device const ulong *choose,device const long *cosine,
+                                device char *pool,device uint *valid,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    if(i>=cfg.x)return;bool filtered=cfg.y==11;uint w=31+cfg.y,start=i*(filtered?131:128);ulong rem=0,quotient=0;
+    for(int j=filtered?88:86;j>=0;j--){rem=2*rem+shell_bit(bits,start+w+j);quotient*=2;
+        if(rem>=1777090076065542336ul){rem-=1777090076065542336ul;quotient++;}}
+    valid[i]=0;if(quotient>=choose[33*32+cfg.y])return;
+    ulong ones=unrank64(rem,64,31,choose),twos=unrank64(quotient,33,cfg.y,choose);
+    uint skip=0,p=0,d=31;char coin[64];
+    for(uint j=0;j<64;j++){
+        int c=0;if((ones>>j)&1)c=shell_bit(bits,start+p++)?-1:1;
+        else if((twos>>skip++)&1)c=shell_bit(bits,start+d++)?-2:2;
+        coin[j]=c;
+    }
+    for(uint k=1;filtered&&k<64;k+=2){
+        long x=0,y=0;for(uint j=0;j<64;j++){x+=coin[j]*cosine[(j*k)&127];y+=coin[j]*cosine[(j*k+96)&127];}
+        ulong a=abs(x)+53,b=abs(y)+53,lo=a*a,hi=mulhi(a,a)+mulhi(b,b)+ulong(lo+b*b<lo);
+        if(hi>(324ul<<32)||(hi==(324ul<<32)&&lo+b*b!=0))return;
+    }
+    for(uint j=0;j<64;j++)pool[64*i+j]=coin[j];valid[i]=1;
+}
+kernel void terminal_choose(device const uint *valid,device const char *pool,device char *coins,device uint *status,
+                            constant uint &unused,uint lane [[thread_position_in_grid]]){
+    if(lane>=64)return;uint n=0;
+    for(uint i=0;i<327&&n<6;i++)if(valid[i])coins[(n++)*64+lane]=pool[i*64+lane];
+    if(!lane)status[2]=n!=6;
+}
+kernel void terminal_response(device const char *w,device const char *coins,device int *z,device ulong2 *stats,
+                              constant uint &live,uint g [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint i=g*128+lane,k=i%64;int sum=0;
+    for(uint b=0;b<6;b++){
+        uint start=b*16384+(i-k);if(start>=live)break;
+        for(uint j=0;j<64;j++){int v=coins[b*64+((k-j)&63)]*w[start+j];sum+=j>k?-v:v;}
+    }
+    z[i]=sum;uint code=(uint(sum)<<1)^uint(sum>>31);
+    threadgroup ulong2 sh[128];sh[lane]=ulong2(sum*sum,9+(code>>8));threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=64;n;n>>=1){if(lane<n)sh[lane]+=sh[lane+n];threadgroup_barrier(mem_flags::mem_threadgroup);}
+    if(!lane)stats[g]=sh[0];
+}
+kernel void terminal_pack(device const int *z,device const ulong2 *stats,device uchar *payload,device uint *status,
+                          constant uint &unused,uint lane [[thread_index_in_threadgroup]]){
+    threadgroup uint offset[129];ulong norm=0;uint bits=0;
+    for(uint i=0;i<128;i++){norm+=stats[i].x;if(i==lane)offset[lane]=bits;bits+=stats[i].y;}
+    if(!lane){status[3]=(bits+7)/8;status[2]|=norm>1668080247ul||bits>24576*8;offset[128]=bits;}
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if(bits>24576*8)return;
+    // Each lane owns complete bytes. At most one preceding block supplies its first bits.
+    uint begin=(offset[lane]+7)/8,end=(offset[lane+1]+7)/8,idx=lane*128,bit=offset[lane],acc=0,n=0;
+    for(uint j=idx;j<16384 && bit<end*8;j++){
+        uint code=(uint(z[j])<<1)^uint(z[j]>>31),q=code>>8;
+        for(uint b=0;b<q+9;b++,bit++){
+            if(bit<begin*8)continue;if(bit>=end*8)break;
+            acc|=(b<q?1u:b==q?0u:(code>>(b-q-1))&1u)<<n;
+            if(++n==8){payload[bit/8]=acc;acc=0;n=0;}
+        }
+    }
+    if(n)payload[end-1]=acc;
+}
+kernel void copy_channel(device const Channel *src,device Channel *dst,constant uint &unused,uint i [[thread_position_in_grid]]){
+    if(!i)*dst=*src;
+}
+
+kernel void recursive_response(device const char *w,device const char *coins,device char *digits,
+                               device int *raw,device atomic_uint *error,device const uint *ends,
+                               constant uint4 &shape,uint i [[thread_position_in_grid]]){
+    uint d=shape.x,cols=shape.y,depth=shape.z>>8,bits=shape.z&255,chunk=i/(cols*d);
+    uint col=(i/d)%cols,k=i%d,base=1u<<bits;int z=0;
+    for(uint block=ends[chunk];block<ends[chunk+1];block++){
+        uint start=(block*cols+col)*d;if(start>=shape.w)break;
+        for(uint s=0;s<64;s++){
+            uint shift=s*(d/64);int v=coins[block*64+s]*w[start+((k-shift)&(d-1))];
+            z+=shift>k?-v:v;
+        }
+    }
+    raw[i]=z;
+    for(uint j=0;j<depth;j++){
+        int v=int((uint(z)+base/2)&(base-1))-int(base/2);
+        digits[((chunk*cols+col)*depth+j)*d+k]=char(v);z=(z-v)/int(base);
+    }
+    if(z)atomic_store_explicit(error,1u,memory_order_relaxed);
+}

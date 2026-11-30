@@ -11,7 +11,7 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
     let weights = gpu.upload(&w).unwrap();
     let output = gpu.buffer(2048 * 4, false).unwrap();
     let error = gpu.upload(&[0u32]).unwrap();
-    let digits = gpu.buffer(2048 * 55, false).unwrap();
+    let digits = gpu.buffer(2048 * 80, false).unwrap();
     let records = gpu.buffer(2 * 35 * 16, false).unwrap();
     gpu.submit(|e| unsafe {
         gpu.dispatch(
@@ -38,7 +38,7 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
             let n = x[i] * w[i % 1024];
             let q = n.signum() * ((n.abs() + d / 2) / d);
             assert_eq!(*Metal::contents::<i32>(&output).add(i), q);
-            let bytes = std::slice::from_raw_parts(Metal::contents::<u8>(&digits).add(55 * i), 30);
+            let bytes = std::slice::from_raw_parts(Metal::contents::<u8>(&digits).add(80 * i), 30);
             assert!(bytes.iter().all(|&v| v < 16));
             let decode = |start: usize| {
                 bytes[start..start + 7]
@@ -74,7 +74,7 @@ fn down_projection_encodes_both_halfway_boundaries() {
     let skip = gpu.upload(&[0i32; 1024]).unwrap();
     let remainders = gpu.upload(&rem).unwrap();
     let positions = gpu.upload(&[0u32]).unwrap();
-    let digits = gpu.buffer(1024 * 55, false).unwrap();
+    let digits = gpu.buffer(1024 * 80, false).unwrap();
     gpu.submit(|e| unsafe {
         gpu.dispatch(
             e,
@@ -86,7 +86,7 @@ fn down_projection_encodes_both_halfway_boundaries() {
                 (&positions, 0),
                 (&digits, 0),
             ],
-            0u32,
+            30u32,
             8,
         );
         Ok(())
@@ -94,7 +94,7 @@ fn down_projection_encodes_both_halfway_boundaries() {
     .unwrap();
     for i in 0..1024 {
         let d = unsafe {
-            std::slice::from_raw_parts(Metal::contents::<u8>(&digits).add(55 * i + 30), 25)
+            std::slice::from_raw_parts(Metal::contents::<u8>(&digits).add(80 * i + 30), 25)
         };
         let value = |lo: usize, hi: usize| {
             d[lo..hi]
@@ -113,29 +113,65 @@ fn down_projection_encodes_both_halfway_boundaries() {
 
 #[test]
 fn silu_interval_digits_cover_signed_ties_and_both_tails() {
-    let gpu=Metal::new().unwrap();
-    let bound=0x0fff_ffffi32;
-    let cases=[-bound,-262177,-262176,-262175,-97,-96,-95,-33,-32,-31,0,31,32,33,95,96,97,262175,262176,262177,bound];
-    let x:Vec<_>=cases.into_iter().cycle().take(3072).collect();
-    let gate=gpu.upload(&x).unwrap();
-    let zero=gpu.upload(&[0i32;3072]).unwrap();
-    let lut=gpu.upload(&[0i32;8193]).unwrap();
-    let pos=gpu.upload(&[0u32]).unwrap();
-    let out=gpu.buffer(3072*82,false).unwrap();
-    gpu.submit(|e|unsafe{
-        gpu.dispatch(e,82,&[(&zero,0),(&zero,0),(&pos,0),(&out,0),(&gate,0),(&lut,0)],1u32,24);
+    let gpu = Metal::new().unwrap();
+    let bound = 0x0fff_ffffi32;
+    let cases = [
+        -bound, -262177, -262176, -262175, -97, -96, -95, -33, -32, -31, 0, 31, 32, 33, 95, 96, 97,
+        262175, 262176, 262177, bound,
+    ];
+    let x: Vec<_> = cases.into_iter().cycle().take(3072).collect();
+    let gate = gpu.upload(&x).unwrap();
+    let zero = gpu.upload(&[0i32; 3072]).unwrap();
+    let lut = gpu.upload(&[0i32; 8193]).unwrap();
+    let pos = gpu.upload(&[0u32]).unwrap();
+    let out = gpu.buffer(3072 * 82, false).unwrap();
+    gpu.submit(|e| unsafe {
+        gpu.dispatch(
+            e,
+            82,
+            &[
+                (&zero, 0),
+                (&zero, 0),
+                (&pos, 0),
+                (&out, 0),
+                (&gate, 0),
+                (&lut, 0),
+            ],
+            1u32,
+            24,
+        );
         Ok(())
-    }).unwrap();
-    let digits=unsafe{std::slice::from_raw_parts(Metal::contents::<u8>(&out),3072*82)};
-    let decode=|at:usize,n:usize|digits[at..at+n].iter().rev().fold(0i32,|a,&b|a*16+i32::from(b));
-    for (j,&x) in x.iter().enumerate(){
-        let t=x.signum()*((x.abs()+32)/64);
-        let (lo,hi,key)=if t < -4096{(-bound,-262176,8193)}else if t>4096{(262176,bound,8194)}else{
-            (64*t-32+i32::from(t<=0),64*t+32-i32::from(t>=0),4096+t)
+    })
+    .unwrap();
+    let digits = unsafe { std::slice::from_raw_parts(Metal::contents::<u8>(&out), 3072 * 82) };
+    let decode = |at: usize, n: usize| {
+        digits[at..at + n]
+            .iter()
+            .rev()
+            .fold(0i32, |a, &b| a * 16 + i32::from(b))
+    };
+    for (j, &x) in x.iter().enumerate() {
+        let t = x.signum() * ((x.abs() + 32) / 64);
+        let (lo, hi, key) = if t < -4096 {
+            (-bound, -262176, 8193)
+        } else if t > 4096 {
+            (262176, bound, 8194)
+        } else {
+            (
+                64 * t - 32 + i32::from(t <= 0),
+                64 * t + 32 - i32::from(t >= 0),
+                4096 + t,
+            )
         };
-        assert_eq!(decode(3072*78+4*j,4),key);
-        let delta=[x-lo,hi-x];
-        let want=if key==8194{[0,0,delta[0],delta[1]]}else{[delta[0],delta[1],0,0]};
-        for (n,v) in want.into_iter().enumerate(){assert_eq!(decode(3072*50+28*j+n*7,7),v);}
+        assert_eq!(decode(3072 * 78 + 4 * j, 4), key);
+        let delta = [x - lo, hi - x];
+        let want = if key == 8194 {
+            [0, 0, delta[0], delta[1]]
+        } else {
+            [delta[0], delta[1], 0, 0]
+        };
+        for (n, v) in want.into_iter().enumerate() {
+            assert_eq!(decode(3072 * 50 + 28 * j + n * 7, 7), v);
+        }
     }
 }

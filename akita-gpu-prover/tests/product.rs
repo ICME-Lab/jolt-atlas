@@ -179,7 +179,7 @@ fn checkpoint_trace() {
     // Quantize the verifier's public table independently of Metal.
     let location = Command::new("python3").args(["-c",r#"import json,sys
 with open(sys.argv[1],'rb') as f:
- n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight','model.layers.27.mlp.up_proj.weight','model.layers.27.mlp.gate_proj.weight']))"#]).arg(&path).output().unwrap();
+ n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight','model.layers.27.mlp.up_proj.weight','model.layers.27.mlp.gate_proj.weight','model.layers.27.self_attn.o_proj.weight']))"#]).arg(&path).output().unwrap();
     assert!(location.status.success());
     use std::io::{Read, Seek};
     let mut checkpoint = std::fs::File::open(&path).unwrap();
@@ -206,6 +206,7 @@ with open(sys.argv[1],'rb') as f:
     let down = read_weights(1024 * 3072);
     let up = read_weights(3072 * 1024);
     let gate = read_weights(3072 * 1024);
+    let attention = read_weights(1024 * 2048);
     let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
 with open(sys.argv[1],'rb') as f:
  n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n)); f.seek(8+n+h['model.norm.weight']['data_offsets'][0]); v=struct.unpack('<1024H',f.read(2048))
@@ -229,6 +230,7 @@ with open(sys.argv[1],'rb') as f:
                     &down,
                     &up,
                     &gate,
+                    &attention,
                     [31; 32],
                     [19; 32],
                     tokens,
@@ -348,6 +350,7 @@ with open(sys.argv[1],'rb') as f:
             &down,
             &up,
             &gate,
+            &attention,
             [31; 32],
             [19; 32],
             &ids[..8],
@@ -359,6 +362,9 @@ with open(sys.argv[1],'rb') as f:
         )
         .is_err());
     };
+    proof.down[0].attention ^= 1;
+    reject(proof);
+    proof.down[0].attention ^= 1;
     proof.down[0].selectors[2] ^= 1;
     reject(proof);
     proof.down[0].selectors[2] ^= 1;
@@ -417,10 +423,10 @@ with open(sys.argv[1],'rb') as f:
     let digest = h.wait_with_output().unwrap();
     assert!(digest.status.success());
     // NumPy Q14 reference: project every token in the vocabulary, compute the
-    // integer margins, rounding witnesses and SiLU interval digits, then evaluate all 517 one-hot polynomials.
+    // integer margins, MLP and attention rounding witnesses and SiLU interval digits, then evaluate all 517 one-hot polynomials.
     assert!(String::from_utf8(digest.stdout)
         .unwrap()
-        .contains("b694e8a04f8c4d879b05394b19c73adeada11c67ddca1c8c373f5f136d0b3386"));
+        .contains("16384e219d913fcdfa658d6742235a85030233a47009444c14188dba0e16a46f"));
     if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
         let text = std::fs::read_to_string(path).unwrap();
         let tokens = text
@@ -434,7 +440,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         assert_eq!(groups.len(), 11);
         eprintln!(
-            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down projections wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down and attention output projections wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected
@@ -476,6 +482,7 @@ with open(sys.argv[1],'rb') as f:
             &down,
             &up,
             &gate,
+            &attention,
             [31; 32],
             [19; 32],
             &tokens,

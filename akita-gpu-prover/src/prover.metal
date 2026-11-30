@@ -2252,11 +2252,11 @@ kernel void input_division(device F *work,device F *out,device ulong *digest,dev
 }
 // Sum x * (eq(time) * (a*x + norm weight) + b*skip weight).
 kernel void input_squares(device const int *raw,device const int *weights,device const F *coords,
-    device const F *stats,device const F *mid,device Quartic *work,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    device const F *stats,device const F *mid,device const F *skip_time,device Quartic *work,constant uint3 &cfg,uint i [[thread_position_in_grid]]){
     uint r=ctz(cfg.y),t=i/1024,c=i%1024;
     F x=t<=cfg.x?signed_scale(word(1),raw[i]):F(0);
     F y=field_add(times(stats[4*r+7],x),signed_scale(eq_index(coords+r,10,c),weights[c]));
-    work[i]={x,eq_index(stats+3*r+7,r,t),y,t==cfg.x?times(stats[4*r+8],eq_index(mid,10,c)):F(0)};
+    work[i]={x,eq_index(stats+3*r+7,r,t),y,times(times(stats[4*r+8],eq_index(mid,10,c)),cfg.z?eq_index(skip_time,r,t):word(t==cfg.x))};
 }
 kernel void input_square_terms(device const Quartic *work,device Quartic *parts,constant uint &pairs,
     uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
@@ -2272,4 +2272,78 @@ kernel void input_square_fold(device Quartic *work,device const F *point,device 
     if(i>=pairs)return;Quartic a=work[i],b=work[i+pairs];F r=*point;
     work[i]={fold(a.a,b.a,r),fold(a.b,b.b,r),fold(a.c,b.c,r),fold(a.d,b.d,r)};
     if(pairs==1)*result=work[0].a;
+}
+
+// Contract the residual and Q14 rounding remainder at the incoming time/channel point.
+kernel void residual_rows(device const int *mid,device const int *rem,device const F *time,
+    device const F *channel,device Pair *rows,constant uint &live,uint t [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    threadgroup Pair tmp[128];Pair v={};
+    for(uint c=j;c<1024;c+=128){uint i=t*1024+c;v=combine(v,{signed_scale(channel[c],mid[i]),signed_scale(channel[c],rem[i])});}
+    reduce(tmp,v,j);if(!j)rows[t]={times(time[t],tmp[0].zero),times(time[t],tmp[0].quadratic)};
+}
+kernel void residual_projection_seed(device const Pair *rows,device ulong *digest,device const F *incoming,
+    device F *out,device F *a,device F *b,constant uint &live,uint j [[thread_index_in_threadgroup]]){
+    threadgroup Pair tmp[128];Pair sum={};for(uint t=j;t<live;t+=128)sum=combine(sum,rows[t]);reduce(tmp,sum,j);
+    if(!j){out[0]=tmp[0].zero;out[1]=tmp[0].quadratic;
+        ulong s[25]={};for(uint k=0;k<4;k++)s[k]=digest[k];s[4]=0x6e776f6476657270ul;
+        for(uint k=0;k<2;k++){s[5+k]=as_type<ulong2>(*incoming)[k];s[7+k]=as_type<ulong2>(out[0])[k];s[9+k]=as_type<ulong2>(out[1])[k];}
+        head_hash(s,11);for(uint k=0;k<4;k++)digest[k]=s[k];}
+    for(uint c=3072+j;c<4096;c+=128){a[c]=F(0);b[c]=F(0);}
+}
+
+// Fold only the two private factors. The verifier knows the equality point and
+// checks each quadratic at that coordinate before deriving the next challenge.
+inline int3 block_gate_row(device const int *g,device const int *u,device const int *rounded,
+    device const int *lut,uint i,uint live){
+    uint t=i/4096,c=i%4096;if(t>=live||c>=3072)return int3(0);
+    uint k=t*3072+c;int a=silu_value(g[k],lut),b=u[k];
+    return int3(a,b,int(long(a)*b-long(rounded[k])*16384));
+}
+kernel void block_gate_terms(device const int *g,device const int *u,device const int *rounded,device const int *lut,
+    device const Pair *work,device const F *te,device const F *ce,device const F *original,device Quartic *parts,
+    constant uint4 &cfg,uint gid [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    Quartic v={};for(uint i=gid*512+j;i<min((gid+1)*512,cfg.x);i+=128){
+        F weight=times(te[i/cfg.z],ce[i%cfg.z]);Pair a,b;
+        if(cfg.w){int3 x=block_gate_row(g,u,rounded,lut,i,cfg.y),y=block_gate_row(g,u,rounded,lut,i+cfg.x,cfg.y);
+            a={signed_scale(word(1),x.x),signed_scale(word(1),x.y)};b={signed_scale(word(1),y.x),signed_scale(word(1),y.y)};
+            v.d=field_add(v.d,times(weight,fold(signed_scale(word(1),x.z),signed_scale(word(1),y.z),*original)));
+        }else{a=work[i];b=work[i+cfg.x];}
+        F dx=field_sub(b.zero,a.zero),dy=field_sub(b.quadratic,a.quadratic);
+        v.a=field_add(v.a,times(weight,times(a.zero,a.quadratic)));
+        v.b=field_add(v.b,times(weight,field_add(times(dx,a.quadratic),times(a.zero,dy))));
+        v.c=field_add(v.c,times(weight,times(dx,dy)));
+    }
+    threadgroup Quartic tmp[128];sum4(tmp,v,j);if(!j)parts[gid]=tmp[0];
+}
+kernel void block_gate_seed(device const Quartic *parts,device F *out,device ulong *digest,constant uint &groups,uint j [[thread_index_in_threadgroup]]){
+    F v=F(0);for(uint i=j;i<groups;i+=128)v=field_add(v,parts[i].d);
+    threadgroup Pair tmp[128];reduce(tmp,{v,F(0)},j);
+    if(!j){out[1]=tmp[0].zero;key_bind(digest,0x6574616776657270ul,out,2);}
+}
+kernel void block_gate_fold(device const int *g,device const int *u,device const int *rounded,device const int *lut,
+    device Pair *work,device const F *point,device Pair *leaf,constant uint3 &cfg,uint i [[thread_position_in_grid]]){
+    if(i>=cfg.x)return;Pair a,b;
+    if(cfg.z){int3 x=block_gate_row(g,u,rounded,lut,i,cfg.y),y=block_gate_row(g,u,rounded,lut,i+cfg.x,cfg.y);
+        a={signed_scale(word(1),x.x),signed_scale(word(1),x.y)};b={signed_scale(word(1),y.x),signed_scale(word(1),y.y)};
+    }else{a=work[i];b=work[i+cfg.x];}
+    work[i]={fold(a.zero,b.zero,*point),fold(a.quadratic,b.quadratic,*point)};
+    if(cfg.x==1)*leaf=work[0];
+}
+
+kernel void mlp_projection_rows(device const int *gate,device const short2 *rem,device const F *time,
+    device const F *channel,device Quartic *parts,constant uint &live,uint gid [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    uint t=gid/24,c=(gid%24)*128+j,i=t*3072+c;F w=times(time[t],channel[c]);short2 r=rem[i];
+    threadgroup Quartic tmp[128];sum4(tmp,{signed_scale(w,gate[i]),signed_scale(w,r.x),signed_scale(w,r.y),F(0)},j);
+    if(!j)parts[gid]=tmp[0];
+}
+kernel void mlp_projection_bind(device const Quartic *parts,device F *out,device ulong *digest,
+    constant uint &groups,uint j [[thread_index_in_threadgroup]]){
+    Quartic sum={};for(uint i=j;i<groups;i+=128)sum=plus4(sum,parts[i]);threadgroup Quartic tmp[128];sum4(tmp,sum,j);
+    if(!j){out[2]=tmp[0].a;out[3]=tmp[0].b;out[4]=tmp[0].c;key_bind(digest,0x6c61756476657270ul,out,5);out[5]=key_mix(digest,0);}
+}
+kernel void mlp_projection_weights(device const F *gate,device const F *up,device const F *mix,
+    device F *out,constant uint &unused,uint i [[thread_position_in_grid]]){out[i]=field_add(gate[i],times(*mix,up[i]));}
+
+kernel void join_point(device const F *t,device const F *ch,device F *out,constant uint &time_bits,uint j [[thread_index_in_threadgroup]]){
+    if(j<time_bits+10)out[j]=j<time_bits?t[j]:ch[j-time_bits];
 }

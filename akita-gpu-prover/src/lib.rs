@@ -238,6 +238,15 @@ mod metal {
                     "input_squares",
                     "input_square_terms",
                     "input_square_fold",
+                    "residual_rows",
+                    "residual_projection_seed",
+                    "block_gate_terms",
+                    "block_gate_seed",
+                    "block_gate_fold",
+                    "mlp_projection_rows",
+                    "mlp_projection_bind",
+                    "mlp_projection_weights",
+                    "join_point",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2025,6 +2034,17 @@ mod metal {
         exp: Object,
         silu: Object,
     }
+    struct BlockTrace {
+        attention: Object,
+        attention_rem: Object,
+        skip: Object,
+        activated: Object,
+        down_rem: Object,
+        gate: Object,
+        up: Object,
+        hidden: Object,
+        rem: Object,
+    }
     pub struct Trace {
         pub head_proof: Option<HeadProof>,
         residuals: Vec<Object>,
@@ -2235,6 +2255,21 @@ mod metal {
             let up = buf(3072)?;
             let up_rem = commit.map(|_| buf(3072)).transpose()?;
             let gate_output = commit.map(|_| buf(3072)).transpose()?;
+            let previous = commit
+                .map(|_| -> Result<_, String> {
+                    Ok(BlockTrace {
+                        attention: buf(2048)?,
+                        attention_rem: buf(1024)?,
+                        skip: buf(1024)?,
+                        activated: buf(3072)?,
+                        down_rem: buf(1024)?,
+                        gate: buf(3072)?,
+                        up: buf(3072)?,
+                        hidden: buf(1024)?,
+                        rem: buf(3072)?,
+                    })
+                })
+                .transpose()?;
             let head = m.buffer(k * 1024 * 4, true)?;
             let logits = m.buffer(k * 151936 * 8, true)?;
             let scores_out = m.buffer(k * 4, false)?;
@@ -2345,13 +2380,20 @@ mod metal {
                 .map(|_| m.buffer(k * 16 * pv_stride * 16, false))
                 .transpose()?;
             let input_rounds = 10 + time_bound.ilog2() as usize;
+            let input_stride = 7 * input_rounds
+                + 4 * (input_rounds - 10)
+                + 11
+                + 27
+                + 4 * (input_rounds + 2)
+                + 3
+                + 25
+                + 25
+                + 4 * (input_rounds - 10)
+                + 9
+                + 4 * input_rounds
+                + 1;
             let input_records = commit
-                .map(|_| {
-                    m.buffer(
-                        k * (7 * input_rounds + 4 * (input_rounds - 10) + 11) * 16,
-                        false,
-                    )
-                })
+                .map(|_| m.buffer(k * input_stride * 16, false))
                 .transpose()?;
             let down = commit
                 .map(|_| -> Result<_, String> {
@@ -2426,6 +2468,10 @@ mod metal {
                 };
                 run(17, &[&self.weights[0], &tok, &residuals[0]], 1024, n * 8);
                 for (l, w) in self.weights[3..].chunks_exact(11).enumerate() {
+                    let previous = previous.as_ref().filter(|_| l == 26);
+                    let mid = previous.map_or(&mid, |v| &v.skip);
+                    let gate = previous.map_or(&gate, |v| &v.gate);
+                    let up = previous.map_or(&up, |v| &v.up);
                     let norm_input = if l == 27 {
                         v_input.as_ref().unwrap_or(&h)
                     } else {
@@ -2506,49 +2552,56 @@ mod metal {
                             k * 16,
                         );
                     }
+                    let attention = previous.map_or(&att, |v| &v.attention);
                     run(
                         22,
-                        &[&scores, &value, &self.exp, &att, &error],
+                        &[&scores, &value, &self.exp, attention, &error],
                         n as u32,
                         n * 16,
                     );
                     mm(
-                        &att,
+                        attention,
                         &w[6],
-                        &mid,
+                        mid,
                         n,
                         2048,
                         1024,
-                        (l == 27 && commit.is_some()).then_some(&query),
+                        (l == 27 && commit.is_some())
+                            .then_some(&query)
+                            .or_else(|| previous.map(|v| &v.attention_rem)),
                     );
-                    run(23, &[&mid, &residuals[l], &mid, &error], 0, n * 8);
-                    norm(&mid, &w[7], &h, 1024, n, false);
+                    run(23, &[mid, &residuals[l], mid, &error], 0, n * 8);
+                    let post_norm = previous.map_or(&h, |v| &v.hidden);
+                    norm(mid, &w[7], post_norm, 1024, n, false);
                     m.dispatch(
                         e,
                         81,
                         &[
-                            (&h, 0),
+                            (post_norm, 0),
                             (&w[8], 0),
                             (&w[9], 0),
-                            (&gate, 0),
-                            (&up, 0),
-                            (up_rem.as_ref().unwrap_or(&up), 0),
+                            (gate, 0),
+                            (up, 0),
+                            (
+                                previous.map_or_else(|| up_rem.as_ref().unwrap_or(up), |v| &v.rem),
+                                0,
+                            ),
                             (&error, 0),
                         ],
                         [
                             n as u32,
                             1024,
                             3072,
-                            if l == 27 && commit.is_some() { 2 } else { 0 },
+                            if l >= 26 && commit.is_some() { 2 } else { 0 },
                         ],
                         n.div_ceil(8) * 192,
                     );
                     let result = if l == 27 {
-                        gate_output.as_ref().unwrap_or(&gate)
+                        gate_output.as_ref().unwrap_or(gate)
                     } else {
-                        &gate
+                        previous.map_or(gate, |v| &v.activated)
                     };
-                    run(24, &[&gate, &up, &self.silu, &error, result], 0, n * 24);
+                    run(24, &[gate, up, &self.silu, &error, result], 0, n * 24);
                     mm(
                         result,
                         &w[10],
@@ -2556,11 +2609,14 @@ mod metal {
                         n,
                         3072,
                         1024,
-                        down_rem.as_ref().filter(|_| l == 27),
+                        down_rem
+                            .as_ref()
+                            .filter(|_| l == 27)
+                            .or_else(|| previous.map(|v| &v.down_rem)),
                     );
                     run(
                         23,
-                        &[&mid, &residuals[l + 1], &residuals[l + 1], &error],
+                        &[mid, &residuals[l + 1], &residuals[l + 1], &error],
                         0,
                         n * 8,
                     );
@@ -3266,78 +3322,321 @@ mod metal {
                             &[
                                 (dm, 0),
                                 (ga, 0),
-                                (
-                                    input_records.as_ref().unwrap(),
-                                    i * (7 * input_rounds + 4 * (input_rounds - 10) + 11) * 16,
-                                ),
+                                (input_records.as_ref().unwrap(), i * input_stride * 16),
                             ],
                             nrounds as u32,
                             1,
                         );
                         let t = time.ilog2() as usize;
-                        let stride = 7 * input_rounds + 4 * (input_rounds - 10) + 11;
-                        let rec =
-                            |j: usize| (input_records.as_ref().unwrap(), (i * stride + j) * 16);
+
+                        let rec = |j: usize| {
+                            (input_records.as_ref().unwrap(), (i * input_stride + j) * 16)
+                        };
                         let value = 3 * nrounds;
-                        let stats = value + 1;
-                        let square = stats + 4 * t + 9;
-                        let coords = (dm, 2 * nrounds * 16);
-                        let raw = (&residuals[27], 0);
-                        let norm_weight = (&self.weights[self.weights.len() - 11], 0);
-                        m.dispatch(
-                            e,
-                            125,
-                            &[
-                                raw,
-                                (v_input.as_ref().unwrap(), 0),
-                                norm_weight,
-                                coords,
-                                (wtiles, 0),
-                            ],
-                            [pos, time, 1024],
-                            time as usize,
+                        let record_norm =
+                            |raw: &Object,
+                             normalized: &Object,
+                             norm_weight: &Object,
+                             coords: (&Object, usize),
+                             value: usize,
+                             skip_channel: (&Object, usize),
+                             skip_time: (&Object, usize),
+                             weighted: u32| {
+                                let stats = value + 1;
+                                let square = stats + 4 * t + 9;
+                                m.dispatch(
+                                    e,
+                                    125,
+                                    &[
+                                        (raw, 0),
+                                        (normalized, 0),
+                                        (norm_weight, 0),
+                                        coords,
+                                        (wtiles, 0),
+                                    ],
+                                    [pos, time, 1024],
+                                    time as usize,
+                                );
+                                m.dispatch(
+                                    e,
+                                    134,
+                                    &[(wtiles, 0), rec(stats), (dc, 0), rec(value)],
+                                    time,
+                                    1,
+                                );
+                                m.dispatch(
+                                    e,
+                                    135,
+                                    &[
+                                        (raw, 0),
+                                        (norm_weight, 0),
+                                        coords,
+                                        rec(stats),
+                                        skip_channel,
+                                        skip_time,
+                                        (wtiles, 0),
+                                    ],
+                                    [pos, time, weighted],
+                                    time as usize * 8,
+                                );
+                                for rd in 0..nrounds {
+                                    let pairs = (1024 * time) >> (rd + 1);
+                                    let groups = pairs.div_ceil(512);
+                                    let point = rec(square + 3 * nrounds + 1 + rd);
+                                    m.dispatch(
+                                        e,
+                                        136,
+                                        &[(wtiles, 0), (ga, 0)],
+                                        pairs,
+                                        groups as usize,
+                                    );
+                                    m.dispatch(
+                                        e,
+                                        57,
+                                        &[(ga, 0), rec(square + 3 * rd), (dc, 0), point],
+                                        groups,
+                                        1,
+                                    );
+                                    m.dispatch(
+                                        e,
+                                        137,
+                                        &[(wtiles, 0), point, rec(square + 3 * nrounds)],
+                                        pairs,
+                                        pairs.div_ceil(128) as usize,
+                                    );
+                                }
+                                square
+                            };
+                        let square = record_norm(
+                            &residuals[27],
+                            v_input.as_ref().unwrap(),
+                            &self.weights[self.weights.len() - 11],
+                            (dm, 2 * nrounds * 16),
+                            value,
+                            (output, offset + 235 * 16),
+                            (dm, 0),
+                            0,
                         );
-                        m.dispatch(
-                            e,
-                            134,
-                            &[(wtiles, 0), rec(stats), (dc, 0), rec(value)],
-                            time,
-                            1,
+                        let projection = square + 4 * nrounds + 1;
+                        let BlockTrace {
+                            attention,
+                            attention_rem,
+                            skip: mid,
+                            activated,
+                            down_rem: rem,
+                            gate: g,
+                            up: u,
+                            hidden,
+                            rem: dual_rem,
+                        } = previous.as_ref().unwrap();
+                        let time_point = square + 3 * nrounds + 1;
+                        let live = pos + 1;
+                        let project = |mid: &Object,
+                                       rem: &Object,
+                                       activated: &Object,
+                                       matrix: &Object,
+                                       width: u32,
+                                       time_point: usize,
+                                       projection: usize| {
+                            let groups = (width / 128) as usize;
+                            let te = (ga, 4096 * 16);
+                            m.dispatch(
+                                e,
+                                4,
+                                &[rec(time_point), te],
+                                time,
+                                time.div_ceil(128) as usize,
+                            );
+                            m.dispatch(e, 4, &[rec(time_point + t), (common, 0)], 1024u32, 8);
+
+                            m.dispatch(
+                                e,
+                                138,
+                                &[(mid, 0), (rem, 0), te, (common, 0), (wtiles, 0)],
+                                live,
+                                live as usize,
+                            );
+                            m.dispatch(
+                                e,
+                                139,
+                                &[
+                                    (wtiles, 0),
+                                    (dc, 0),
+                                    rec(time_point - 1),
+                                    rec(projection),
+                                    (ga, 0),
+                                    (gb, 0),
+                                ],
+                                live,
+                                1,
+                            );
+                            m.dispatch(
+                                e,
+                                5,
+                                &[(activated, 0), te, (wtiles, 0)],
+                                [live, width],
+                                live.div_ceil(32) as usize * groups,
+                            );
+                            m.dispatch(
+                                e,
+                                7,
+                                &[(wtiles, 0), (ga, 0)],
+                                [live.div_ceil(32), width],
+                                groups,
+                            );
+                            m.dispatch(
+                                e,
+                                6,
+                                &[(matrix, 0), (common, 0), (wtiles, 0)],
+                                [1024u32, width],
+                                32 * groups,
+                            );
+                            m.dispatch(e, 7, &[(wtiles, 0), (gb, 0)], [32u32, width], groups);
+                            m.record_product(e, ga, gb, dc, dm, dp, width.next_power_of_two());
+                            m.dispatch(
+                                e,
+                                77,
+                                &[(dm, 0), (ga, 0), rec(projection)],
+                                width.next_power_of_two().ilog2(),
+                                1,
+                            );
+                        };
+                        project(
+                            mid,
+                            rem,
+                            activated,
+                            &self.weights[self.weights.len() - 12],
+                            3072,
+                            time_point,
+                            projection,
                         );
-                        m.dispatch(
-                            e,
-                            135,
-                            &[
-                                raw,
-                                norm_weight,
-                                coords,
-                                rec(stats),
-                                (output, offset + 235 * 16),
-                                (wtiles, 0),
-                            ],
-                            [pos, time],
-                            time as usize * 8,
-                        );
-                        for rd in 0..nrounds {
-                            let pairs = (1024 * time) >> (rd + 1);
+                        let gate = projection + 27;
+                        let depth = t + 12;
+                        for rd in 0..depth {
+                            let timebits = t.saturating_sub(rd + 1);
+                            let cbits = (depth - rd - 1).min(12);
+                            let tc = rec(time_point + (rd + 1).min(t));
+                            let cc = (dm, (24 + 12 - cbits) * 16);
+                            let original = if rd < t {
+                                rec(time_point + rd)
+                            } else {
+                                (dm, (24 + rd - t) * 16)
+                            };
+                            let nt = 1u32 << timebits;
+                            let nc = 1u32 << cbits;
+                            let pairs = nt * nc;
                             let groups = pairs.div_ceil(512);
-                            let point = rec(square + 3 * nrounds + 1 + rd);
-                            m.dispatch(e, 136, &[(wtiles, 0), (ga, 0)], pairs, groups as usize);
+                            let tb = (gb, 0);
+                            let cb = (gb, time as usize * 16);
+                            m.dispatch(e, 4, &[tc, tb], nt, nt.div_ceil(128) as usize);
+                            m.dispatch(e, 4, &[cc, cb], nc, nc.div_ceil(128) as usize);
+                            m.dispatch(
+                                e,
+                                140,
+                                &[
+                                    (g, 0),
+                                    (u, 0),
+                                    (activated, 0),
+                                    (&self.silu, 0),
+                                    (wtiles, 0),
+                                    tb,
+                                    cb,
+                                    original,
+                                    (ga, 0),
+                                ],
+                                [pairs, live, nc, u32::from(rd == 0)],
+                                groups as usize,
+                            );
+                            if rd == 0 {
+                                m.dispatch(e, 141, &[(ga, 0), rec(gate - 1), (dc, 0)], groups, 1);
+                            }
+                            let pt = rec(gate + 1 + 3 * depth + rd);
                             m.dispatch(
                                 e,
                                 57,
-                                &[(ga, 0), rec(square + 3 * rd), (dc, 0), point],
+                                &[(ga, 0), rec(gate + 1 + 3 * rd), (dc, 0), pt],
                                 groups,
                                 1,
                             );
                             m.dispatch(
                                 e,
-                                137,
-                                &[(wtiles, 0), point, rec(square + 3 * nrounds)],
-                                pairs,
+                                142,
+                                &[
+                                    (g, 0),
+                                    (u, 0),
+                                    (activated, 0),
+                                    (&self.silu, 0),
+                                    (wtiles, 0),
+                                    pt,
+                                    rec(gate + 1 + 4 * depth),
+                                ],
+                                [pairs, live, u32::from(rd == 0)],
                                 pairs.div_ceil(128) as usize,
                             );
                         }
+                        let factor = gate + 1 + 4 * depth;
+                        let coord = gate + 1 + 3 * depth;
+                        let te = (ga, 4096 * 16);
+                        m.dispatch(e, 4, &[rec(coord), te], time, time.div_ceil(128) as usize);
+                        m.dispatch(e, 4, &[rec(coord + t), (gb, 0)], 4096u32, 32);
+                        let groups = live * 24;
+                        m.dispatch(
+                            e,
+                            143,
+                            &[(g, 0), (dual_rem, 0), te, (gb, 0), (wtiles, 0)],
+                            live,
+                            groups as usize,
+                        );
+                        m.dispatch(e, 144, &[(wtiles, 0), rec(factor), (dc, 0)], groups, 1);
+                        m.dispatch(
+                            e,
+                            5,
+                            &[(hidden, 0), te, (wtiles, 0)],
+                            [live, 1024],
+                            live.div_ceil(32) as usize * 8,
+                        );
+                        m.dispatch(e, 7, &[(wtiles, 0), (ga, 0)], [live.div_ceil(32), 1024], 8);
+                        let tail = self.weights.len();
+                        for (idx, dst) in [(tail - 14, (common, 0)), (tail - 13, (ga, 1024 * 16))] {
+                            m.dispatch(
+                                e,
+                                6,
+                                &[(&self.weights[idx], 0), (gb, 0), (wtiles, 0)],
+                                [3072u32, 1024],
+                                96 * 8,
+                            );
+                            m.dispatch(e, 7, &[(wtiles, 0), dst], [96u32, 1024], 8);
+                        }
+                        m.dispatch(
+                            e,
+                            145,
+                            &[(common, 0), (ga, 1024 * 16), rec(factor + 5), (gb, 0)],
+                            0u32,
+                            8,
+                        );
+                        m.record_product(e, ga, gb, dc, dm, dp, 1024);
+                        m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(factor + 4)], 10u32, 1);
+                        let joined = (ga, 4096 * 16);
+                        m.dispatch(e, 146, &[rec(coord), (dm, 20 * 16), joined], t as u32, 1);
+                        let post_square = record_norm(
+                            mid,
+                            hidden,
+                            &self.weights[tail - 15],
+                            joined,
+                            factor + 26,
+                            rec(time_point + t),
+                            rec(time_point),
+                            1,
+                        );
+                        project(
+                            &residuals[26],
+                            attention_rem,
+                            attention,
+                            &self.weights[tail - 16],
+                            2048,
+                            post_square + 3 * nrounds + 1,
+                            post_square + 4 * nrounds + 1,
+                        );
                     }
                     m.dispatch(
                         e,
@@ -3658,30 +3957,64 @@ mod metal {
                                                 let out = Metal::contents::<u128>(
                                                     input_records.as_ref().unwrap(),
                                                 )
-                                                .add(
-                                                    i * (7 * input_rounds
-                                                        + 4 * (input_rounds - 10)
-                                                        + 11),
-                                                );
+                                                .add(i * input_stride);
                                                 let t = rounds - 10;
                                                 let stats = out.add(3 * rounds + 1);
                                                 let square = stats.add(4 * t + 9);
+                                                let gate = square.add(4 * rounds + 1 + 27);
+                                                let depth = t + 12;
+                                                let f = gate.add(1 + 4 * depth);
+                                                let read_norm = |stats: *const u128| {
+                                                    let square = stats.add(4 * t + 9);
+                                                    super::ResidualNorm {
+                                                        time: std::slice::from_raw_parts(
+                                                            stats.cast(),
+                                                            t,
+                                                        )
+                                                        .to_vec(),
+                                                        evaluations: stats
+                                                            .add(3 * t)
+                                                            .cast::<[u128; 7]>()
+                                                            .read(),
+                                                        squares: std::slice::from_raw_parts(
+                                                            square.cast(),
+                                                            rounds,
+                                                        )
+                                                        .to_vec(),
+                                                        residual: square.add(3 * rounds).read(),
+                                                    }
+                                                };
                                                 super::InputProduct {
-                                                    time: std::slice::from_raw_parts(
-                                                        stats.cast(),
-                                                        t,
-                                                    )
-                                                    .to_vec(),
-                                                    evaluations: stats
-                                                        .add(3 * t)
-                                                        .cast::<[u128; 7]>()
+                                                    norm: read_norm(stats),
+                                                    post: read_norm(f.add(27)),
+                                                    attention_projection: f
+                                                        .add(27 + 4 * t + 9 + 4 * rounds + 1)
+                                                        .cast::<super::ResidualProjection<11>>()
                                                         .read(),
-                                                    squares: std::slice::from_raw_parts(
-                                                        square.cast(),
-                                                        rounds,
+                                                    preactivation: f.add(2).read(),
+                                                    affine_remainders: f
+                                                        .add(3)
+                                                        .cast::<[u128; 2]>()
+                                                        .read(),
+                                                    affine_rounds: f
+                                                        .add(6)
+                                                        .cast::<[[u128; 2]; 10]>()
+                                                        .read(),
+                                                    hidden: f.add(26).read(),
+                                                    gate_rounds: std::slice::from_raw_parts(
+                                                        gate.add(1).cast(),
+                                                        depth,
                                                     )
                                                     .to_vec(),
-                                                    residual: square.add(3 * rounds).read(),
+                                                    gate_remainder: gate.read(),
+                                                    factors: gate
+                                                        .add(1 + 4 * depth)
+                                                        .cast::<[u128; 2]>()
+                                                        .read(),
+                                                    projection: square
+                                                        .add(4 * rounds + 1)
+                                                        .cast::<super::ResidualProjection<12>>()
+                                                        .read(),
                                                     rounds: std::slice::from_raw_parts(
                                                         out.cast(),
                                                         rounds,
@@ -4179,11 +4512,31 @@ pub struct MiddleNorm {
     pub rounds: [[u128; 2]; 10],
     pub residual: u128,
 }
-pub struct InputProduct {
+#[repr(C)]
+pub struct ResidualProjection<const N: usize> {
+    pub skip: u128,
+    pub remainder: u128,
+    pub rounds: [[u128; 2]; N],
+    pub activated: u128,
+}
+pub struct ResidualNorm {
     pub time: Vec<[u128; 3]>,
     pub evaluations: [u128; 7],
     pub squares: Vec<[u128; 3]>,
     pub residual: u128,
+}
+pub struct InputProduct {
+    pub norm: ResidualNorm,
+    pub post: ResidualNorm,
+    pub preactivation: u128,
+    pub affine_remainders: [u128; 2],
+    pub affine_rounds: [[u128; 2]; 10],
+    pub hidden: u128,
+    pub gate_rounds: Vec<[u128; 3]>,
+    pub gate_remainder: u128,
+    pub factors: [u128; 2],
+    pub projection: ResidualProjection<12>,
+    pub attention_projection: ResidualProjection<11>,
     pub rounds: Vec<[u128; 2]>,
     pub value: u128,
 }
@@ -4214,6 +4567,25 @@ pub struct DownProof {
     pub gate: u128,
 }
 pub struct DownClaim {
+    pub previous_value_point: Vec<u128>,
+    pub previous_attention_value: u128,
+    pub previous_block_input: u128,
+    pub previous_attention_remainder: u128,
+    pub previous_attention_point: Vec<u128>,
+    pub previous_attention_residual: u128,
+    pub previous_post_point: Vec<u128>,
+    pub previous_post_stats: [u128; 5],
+    pub previous_hidden_point: Vec<u128>,
+    pub previous_hidden: u128,
+    pub previous_preactivation: u128,
+    pub previous_affine_remainders: [u128; 2],
+    pub previous_factor_point: Vec<u128>,
+    pub previous_factors: [u128; 2],
+    pub previous_gate_remainder: u128,
+    pub previous_mlp_point: Vec<u128>,
+    pub previous_mlp: u128,
+    pub previous_skip: u128,
+    pub previous_remainder: u128,
     pub previous_point: Vec<u128>,
     pub previous_residual: u128,
     pub input_statistics_point: Vec<u128>,
@@ -4267,6 +4639,11 @@ pub fn reduce_greedy_head(
     key_norm: &[i32; 128],
     middle_weights: &[i32; 1024],
     input_weights: &[i32; 1024],
+    previous_post_weights: &[i32; 1024],
+    previous_attention: &[i16],
+    previous_down: &[i16],
+    previous_gate: &[i16],
+    previous_up: &[i16],
     context: [u8; 32],
     seed: [u8; 32],
     tokens: &[u32],
@@ -4277,7 +4654,11 @@ pub fn reduce_greedy_head(
     proof: &HeadProof,
 ) -> Result<HeadClaims, String> {
     let k = positions.len();
-    if key_projection.len() != 1024 * 1024
+    if previous_attention.len() != 1024 * 2048
+        || previous_gate.len() != 3072 * 1024
+        || previous_up.len() != 3072 * 1024
+        || previous_down.len() != 1024 * 3072
+        || key_projection.len() != 1024 * 1024
         || query_projection.len() != 2048 * 1024
         || value_projection.len() != 1024 * 1024
         || attention_projection.len() != 1024 * 2048
@@ -5257,19 +5638,6 @@ pub fn reduce_greedy_head(
                 return Err("QKV shared input reduction failed".into());
             }
             let input = &d.input;
-            if input.time.len() != dimension
-                || input.squares.len() != 10 + dimension
-                || input
-                    .time
-                    .iter()
-                    .chain(&input.squares)
-                    .flatten()
-                    .chain(&input.evaluations)
-                    .chain([&input.residual])
-                    .any(|v| *v >= MODULUS)
-            {
-                return Err("invalid block RMSNorm proof".into());
-            }
             let bind = |digest: [u8; 32], tag: &[u8; 8], v: &[u128]| {
                 let mut b = digest.to_vec();
                 b.extend(tag);
@@ -5284,61 +5652,256 @@ pub fn reduce_greedy_head(
                     .copied()
                     .fold(0, add)
             };
-            let seed = bind(input_digest, b"inp-stat", &[input.value]);
-            let mix = draw_fields(seed, 3);
-            let (stats, digest, end) =
-                cubic_rounds(seed, add(input.value, mul(mix[0], active(t))), &input.time);
-            let [inv, den, num, rem, ss, lo, hi] = input.evaluations;
-            let mask = active(&stats);
-            let algebra = add(
-                mul(inv, add(sub(num, rem), mul(mix[0], den))),
-                add(
-                    mul(
-                        mix[1],
-                        sub(
-                            add(ss, mul(274944, mask)),
-                            add(mul(1024, mul(den, den)), lo),
+            let reduce_norm = |input: &ResidualNorm,
+                               input_digest: [u8; 32],
+                               value: u128,
+                               t: &[u128],
+                               c: &[u128],
+                               input_weights: &[i32; 1024],
+                               skip_value: u128,
+                               skip_time: Option<&[u128]>,
+                               skip_channel: &[u128]|
+             -> Result<_, String> {
+                if input.time.len() != dimension
+                    || input.squares.len() != 10 + dimension
+                    || input
+                        .time
+                        .iter()
+                        .chain(&input.squares)
+                        .flatten()
+                        .chain(&input.evaluations)
+                        .chain([&input.residual])
+                        .any(|v| *v >= MODULUS)
+                {
+                    return Err("invalid block RMSNorm proof".into());
+                }
+                let seed = bind(input_digest, b"inp-stat", &[value]);
+                let mix = draw_fields(seed, 3);
+                let (stats, digest, end) =
+                    cubic_rounds(seed, add(value, mul(mix[0], active(t))), &input.time);
+                let [inv, den, num, rem, ss, lo, hi] = input.evaluations;
+                let mask = active(&stats);
+                let algebra = add(
+                    mul(inv, add(sub(num, rem), mul(mix[0], den))),
+                    add(
+                        mul(
+                            mix[1],
+                            sub(
+                                add(ss, mul(274944, mask)),
+                                add(mul(1024, mul(den, den)), lo),
+                            ),
+                        ),
+                        mul(
+                            mix[2],
+                            sub(add(mul(2048, den), mul(1023, mask)), add(lo, hi)),
                         ),
                     ),
-                    mul(
-                        mix[2],
-                        sub(add(mul(2048, den), mul(1023, mask)), add(lo, hi)),
-                    ),
-                ),
-            );
-            if end != mul(eq(t, &stats), algebra) {
-                return Err("block RMSNorm division failed".into());
-            }
-            let seed = bind(digest, b"isquares", &input.evaluations);
-            let mix = draw_fields(seed, 2);
-            let (previous_point, _, end) = cubic_rounds(
-                seed,
-                add(num, add(mul(mix[0], ss), mul(mix[1], d.block_input))),
-                &input.squares,
-            );
+                );
+                if end != mul(eq(t, &stats), algebra) {
+                    return Err("block RMSNorm division failed".into());
+                }
+                let seed = bind(digest, b"isquares", &input.evaluations);
+                let mix = draw_fields(seed, 2);
+                let (previous_point, previous_digest, end) = cubic_rounds(
+                    seed,
+                    add(num, add(mul(mix[0], ss), mul(mix[1], skip_value))),
+                    &input.squares,
+                );
+                let (st, sc) = previous_point.split_at(dimension);
+                let w = equality(sc)
+                    .into_iter()
+                    .zip(equality(c))
+                    .zip(input_weights)
+                    .fold(0, |s, ((a, b), &w)| add(s, signed_product(mul(a, b), w)));
+                let skip = mul(
+                    skip_time.map_or_else(|| equality(st)[r.position as usize], |p| eq(st, p)),
+                    eq(sc, skip_channel),
+                );
+                if end
+                    != mul(
+                        input.residual,
+                        add(
+                            mul(eq(&stats, st), add(mul(mix[0], input.residual), w)),
+                            mul(mix[1], skip),
+                        ),
+                    )
+                {
+                    return Err("block RMSNorm and residual failed".into());
+                }
+                Ok((
+                    previous_point,
+                    previous_digest,
+                    stats,
+                    [inv, den, rem, lo, hi],
+                ))
+            };
+            let (previous_point, previous_digest, stats, input_stats) = reduce_norm(
+                &input.norm,
+                input_digest,
+                input.value,
+                t,
+                c,
+                input_weights,
+                d.block_input,
+                None,
+                &mid_point,
+            )?;
             let (st, sc) = previous_point.split_at(dimension);
-            let w = equality(sc)
-                .into_iter()
-                .zip(equality(c))
-                .zip(input_weights)
-                .fold(0, |s, ((a, b), &w)| add(s, signed_product(mul(a, b), w)));
-            let skip = mul(equality(st)[r.position as usize], eq(sc, &mid_point));
-            if end
-                != mul(
-                    input.residual,
-                    add(
-                        mul(eq(&stats, st), add(mul(mix[0], input.residual), w)),
-                        mul(mix[1], skip),
-                    ),
-                )
+            let check_projection = |skip: u128,
+                                    rem: u128,
+                                    activated: u128,
+                                    rounds: &[[u128; 2]],
+                                    residual: u128,
+                                    digest: [u8; 32],
+                                    matrix: &[i16],
+                                    width: usize,
+                                    sc: &[u128]|
+             -> Result<_, String> {
+                if [skip, rem, activated].into_iter().any(|x| x >= MODULUS) {
+                    return Err("noncanonical residual projection".into());
+                }
+                let seed = bind(digest, b"prevdown", &[residual, skip, rem]);
+                let claim = add(mul(16384, sub(residual, skip)), rem);
+                let (channel, gate_digest, end) = product_rounds(seed, claim, rounds)?;
+                if end != mul(activated, matrix_eval(matrix, width, sc, &channel)) {
+                    return Err("previous block down projection failed".into());
+                }
+                Ok((channel, gate_digest))
+            };
+            let proj = &input.projection;
+            let (channel, gate_digest) = check_projection(
+                proj.skip,
+                proj.remainder,
+                proj.activated,
+                &proj.rounds,
+                input.norm.residual,
+                previous_digest,
+                previous_down,
+                3072,
+                sc,
+            )?;
+            let mut previous_mlp_point = st.to_vec();
+            previous_mlp_point.extend(channel);
+            if input.gate_rounds.len() != previous_mlp_point.len()
+                || input
+                    .gate_rounds
+                    .iter()
+                    .flatten()
+                    .chain(&input.factors)
+                    .chain([&input.gate_remainder])
+                    .any(|&v| v >= MODULUS)
             {
-                return Err("block RMSNorm and residual failed".into());
+                return Err("invalid previous gate proof".into());
             }
+            let mut digest = bind(
+                gate_digest,
+                b"prevgate",
+                &[proj.activated, input.gate_remainder],
+            );
+            let mut claim = add(mul(16384, proj.activated), input.gate_remainder);
+            let mut previous_factor_point = Vec::with_capacity(previous_mlp_point.len());
+            for (&r, msg) in previous_mlp_point.iter().zip(&input.gate_rounds) {
+                let [a, b, c] = *msg;
+                if claim != add(a, mul(r, add(b, c))) {
+                    return Err("previous gated product sumcheck failed".into());
+                }
+                let mut bytes = digest.to_vec();
+                for x in msg {
+                    bytes.extend(x.to_le_bytes());
+                }
+                digest = hash(&bytes);
+                let x = u128::from_le_bytes(digest[..16].try_into().unwrap()) % MODULUS;
+                claim = add(a, mul(x, add(b, mul(x, c))));
+                previous_factor_point.push(x);
+            }
+            if claim != mul(input.factors[0], input.factors[1]) {
+                return Err("previous gated product failed".into());
+            }
+            let [gr, ur] = input.affine_remainders;
+            if [gr, ur, input.hidden, input.preactivation]
+                .into_iter()
+                .any(|x| x >= MODULUS)
+            {
+                return Err("noncanonical gate/up projection".into());
+            }
+            let seed = bind(
+                digest,
+                b"prevdual",
+                &[
+                    input.factors[0],
+                    input.factors[1],
+                    input.preactivation,
+                    gr,
+                    ur,
+                ],
+            );
+            let a = draw_fields(seed, 1)[0];
+            let target = add(
+                add(mul(16384, input.preactivation), gr),
+                mul(a, add(mul(16384, input.factors[1]), ur)),
+            );
+            let (ch, post_digest, end) = product_rounds(seed, target, &input.affine_rounds)?;
+            let (ft, fc) = previous_factor_point.split_at(dimension);
+            let w = add(
+                matrix_eval(previous_gate, 1024, fc, &ch),
+                mul(a, matrix_eval(previous_up, 1024, fc, &ch)),
+            );
+            if end != mul(input.hidden, w) {
+                return Err("previous gate/up projection failed".into());
+            }
+            let (previous_attention_point, post_digest, previous_post_point, previous_post_stats) =
+                reduce_norm(
+                    &input.post,
+                    post_digest,
+                    input.hidden,
+                    ft,
+                    &ch,
+                    previous_post_weights,
+                    proj.skip,
+                    Some(st),
+                    sc,
+                )?;
+            let o = &input.attention_projection;
+            let (ot, oc) = previous_attention_point.split_at(dimension);
+            let (att_channel, _) = check_projection(
+                o.skip,
+                o.remainder,
+                o.activated,
+                &o.rounds,
+                input.post.residual,
+                post_digest,
+                previous_attention,
+                2048,
+                oc,
+            )?;
+            let mut previous_value_point = ot.to_vec();
+            previous_value_point.extend(att_channel);
+            let mut previous_hidden_point = ft.to_vec();
+            previous_hidden_point.extend(ch);
             Ok(DownClaim {
+                previous_value_point,
+                previous_attention_value: o.activated,
+                previous_block_input: o.skip,
+                previous_attention_remainder: o.remainder,
+                previous_attention_point,
+                previous_attention_residual: input.post.residual,
+                previous_post_point,
+                previous_post_stats,
+                previous_hidden_point,
+                previous_hidden: input.hidden,
+                previous_affine_remainders: input.affine_remainders,
+                previous_preactivation: input.preactivation,
+                previous_factor_point,
+                previous_factors: input.factors,
+                previous_gate_remainder: input.gate_remainder,
+                previous_mlp_point,
+                previous_mlp: proj.activated,
+                previous_skip: proj.skip,
+                previous_remainder: proj.remainder,
                 previous_point,
-                previous_residual: input.residual,
+                previous_residual: input.norm.residual,
                 input_statistics_point: stats,
-                input_statistics: [inv, den, rem, lo, hi],
+                input_statistics: input_stats,
                 normalized_point,
                 normalized: d.input.value,
                 block_input_point: mid_point,

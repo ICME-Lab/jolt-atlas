@@ -1257,22 +1257,33 @@ kernel void range_advance(device const F *partial [[buffer(0)]],
   }
 }
 
-struct RangeFinish { uint rounds, message_words; };
+struct RangeFinish { uint rounds, message_words, compressed, norm; };
 kernel void range_finish(device const F *table [[buffer(0)]],
                           device const uint *proof [[buffer(1)]],
                           device ulong *transcript [[buffer(2)]],
                           device uint *control [[buffer(3)]],
                           constant RangeFinish &p [[buffer(4)]],
                           device uint *output [[buffer(5)]],
+                          device const F *z [[buffer(6)]],
+                          device F *virtuals [[buffer(7)]],
                           uint lane [[thread_index_in_threadgroup]]) {
   if (control[0])
     return;
-  F image = lerp(table[0], table[1], read_range_challenge(proof, p.rounds - 1));
+  F r_last = read_range_challenge(proof, p.rounds - 1);
+  F image = lerp(table[0], table[p.norm ? (1u << (p.rounds - 2)) : 1u], r_last);
   device ulong *state = transcript + p.message_words;
   Duplex s = range_duplex(state);
+  if (p.norm) {
+    F value = lerp(z[0], F(0), r_last);
+    put_field(s, value);
+    if (!lane)
+      virtuals[0] = value;
+  }
   put_field(s, image);
   threadgroup uint best[4];
-  for (uint i = 0; i < 2; ++i) {
+  for (int i = p.norm ? -1 : p.compressed ? 0 : 1; i < 2; ++i) {
+    if (i == 0 && !p.compressed)
+      continue;
     uint nonce = find_work(s, 1, lane, best);
     if (nonce == ~0u) {
       if (!lane)
@@ -1290,9 +1301,9 @@ kernel void range_finish(device const F *table [[buffer(0)]],
       return;
     }
     if (!lane) {
-      output[4 + i] = nonce;
+      output[i < 0 ? 20 : 4 + i] = nonce;
       for (uint j = 0; j < 4; ++j)
-        output[8 + 4 * i + j] = r[j];
+        output[(i < 0 ? 16 : 8 + 4 * i) + j] = r[j];
     }
   }
   if (!lane) {
@@ -1854,16 +1865,17 @@ kernel void recursive_coins(device const uint *message [[buffer(0)]],
 kernel void recursive_spectra(device const int *coins [[buffer(0)]],
                                device const uint *t [[buffer(1)]],
                                device uint *out [[buffer(2)]],
-                               constant uint &degree [[buffer(4)]],
+                               constant uint2 &dims [[buffer(4)]],
                                uint block [[threadgroup_position_in_grid]],
                                uint lane [[thread_index_in_threadgroup]]) {
+  uint degree = dims.x, terms = dims.y ? dims.y : 41u;
   uint mod = t[0], stride = degree / 64;
   threadgroup uint data[128];
   for (uint i = lane; i < degree; i += degree / 2)
     data[i] = 0;
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  for (uint j = lane; j < 41; j += degree / 2) {
-    int coin = coins[block * 41 + j];
+  for (uint j = lane; j < terms; j += degree / 2) {
+    int coin = coins[block * terms + j];
     if (!coin)
       continue;
     uint code = uint(abs(coin)) - 1, pos = (code % 64) * stride, a = 1 + code / 64;
@@ -2091,7 +2103,7 @@ kernel void batch_range_leaves(device const F *leaf [[buffer(0)]],
 // All levels in the reduced-evaluation suffix use degree-64 A, B and D.
 struct Residues {
   uint positions, rank_a, rank_b, blocks, depth, fold_depth, basis;
-  uint live, rounds, compressed;
+  uint live, rounds, compressed, terms, norm;
 };
 
 inline F reduced_key(device const F *setup, uint position, uint width, uint rows,
@@ -2108,6 +2120,8 @@ kernel void reduced_relation(device const F *setup [[buffer(0)]],
                               constant Residues &p [[buffer(4)]],
                               device F *linear [[buffer(5)]],
                               device const Stage2Basis &table [[buffer(6)]],
+                              device const uint *stage1 [[buffer(7)]],
+                              device const uint *terminal [[buffer(8)]],
                               uint i [[thread_position_in_grid]]) {
   uint z = p.positions * p.fold_depth * 64, e = p.blocks * p.depth * 64;
   uint t = e * p.rank_a;
@@ -2136,8 +2150,8 @@ kernel void reduced_relation(device const F *setup [[buffer(0)]],
     for (uint j = 0; j < 64; ++j)
       c[j] = F(0);
     if (index >= z) {
-      for (uint j = 0; j < 41; ++j) {
-        int coin = coins[41 * block + j];
+      for (uint j = 0; j < p.terms; ++j) {
+        int coin = coins[p.terms * block + j];
         uint code = uint(abs(coin)) - 1;
         if (coin)
           c[code % 64] = integer((code >= 64 ? 2 : 1) * (coin < 0 ? -1 : 1));
@@ -2155,7 +2169,14 @@ kernel void reduced_relation(device const F *setup [[buffer(0)]],
     F correction = add(ONE, table.alpha[64]);
     for (uint k = 0; k < 64; ++k) {
       if (index < z) {
-        linear[index + k] = sub(F(0), add(mul(gadget, kappa), mul(position_w, table.alpha[k])));
+        F coeff = sub(F(0), add(mul(gadget, kappa), mul(position_w, table.alpha[k])));
+        if (p.norm) {
+          F eta = F(terminal[16], terminal[17], terminal[18], terminal[19]);
+          uint physical = slot * 64 + k;
+          F eq = equality_stage1_bit(stage1, physical, 0, p.rounds);
+          coeff = add(coeff, mul(mul(gadget, eta), eq));
+        }
+        linear[index + k] = coeff;
       } else {
         F inner = eq_axis(point, k, 64);
         linear[index + k] = add(add(kappa, mul(c_scale, kappa_c)), mul(block_w, inner));
@@ -2294,4 +2315,203 @@ kernel void selective_coins(device const int *candidates [[buffer(0)]],
   }
   if (!lane && found != dims.y && !control[0])
     control[0] = 1;
+}
+
+
+inline int physical_z(device const uint *digits, uint index, uint depth, uint basis) {
+  uint slot = (index / 64) * 64 * depth + index % 64;
+  int value = 0;
+  for (uint k = depth; k > 0; --k)
+    value = value * int(1u << basis) + int(char(read_byte(digits, slot + (k - 1) * 64)));
+  return value;
+}
+
+struct NormHeader { uint coefficients, depth, basis, words, cap_lo, cap_hi; };
+kernel void norm_start(device const uint *digits [[buffer(0)]],
+                       device ulong *transcript [[buffer(1)]],
+                       device uint *control [[buffer(2)]],
+                       device uint *header [[buffer(3)]],
+                       constant NormHeader &p [[buffer(4)]],
+                       uint lane [[thread_index_in_threadgroup]]) {
+  if (control[0])
+    return;
+  ulong sum = 0;
+  for (uint i = lane; i < p.coefficients; i += 128) {
+    long z = physical_z(digits, i, p.depth, p.basis);
+    sum += ulong(z * z);
+  }
+  threadgroup ulong sums[128];
+  sums[lane] = sum;
+  for (uint stride = 64; stride; stride >>= 1) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lane < stride)
+      sums[lane] += sums[lane + stride];
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  ulong total = sums[0];
+  if (total > ((ulong(p.cap_hi) << 32) | p.cap_lo)) {
+    if (!lane)
+      control[0] = 6;
+    return;
+  }
+  device ulong *state = transcript + p.words;
+  Duplex s = range_duplex(state);
+  s.put(total);
+  s.put(0);
+  threadgroup uint best[4];
+  uint nonce = find_work(s, 1, lane, best);
+  if (!lane) {
+    F merge;
+    if (nonce == ~0u || !draw_field(s, merge)) {
+      control[0] = 4;
+      return;
+    }
+    header[0] = uint(total);
+    header[1] = uint(total >> 32);
+    header[2] = header[3] = 0;
+    header[4] = nonce;
+    for (uint k = 0; k < 4; ++k) {
+      header[5 + k] = merge[k];
+      header[9 + k] = ONE[k];
+    }
+    save_range_duplex(s, state);
+  }
+}
+
+struct NormRound {
+  uint round, rounds, live, count, groups, words, coefficients, depth, basis, ring, wide;
+};
+
+inline F norm_anchor(device const uint *point, constant NormRound &p) {
+  return p.wide ? read_range_challenge(point, p.round)
+                : range_tau((device const F *)point, p.rounds, p.ring, p.round);
+}
+
+kernel void norm_coefficients(device const uint *digits [[buffer(0)]],
+                              device F *image [[buffer(1)]],
+                              device F *z [[buffer(2)]],
+                              device F *partial [[buffer(3)]],
+                              constant NormRound &p [[buffer(4)]],
+                              device const F *weights [[buffer(5)]],
+                              device const uint *rounds [[buffer(6)]],
+                              device const F *leaf [[buffer(7)]],
+                              device const uint *anchor [[buffer(8)]],
+                              device const uint *header [[buffer(9)]],
+                              uint i [[thread_position_in_grid]],
+                              uint lane [[thread_index_in_threadgroup]],
+                              uint group [[threadgroup_position_in_grid]]) {
+  F q[6] = {};
+  if (i < p.count) {
+    F a[2], b[2] = {};
+    uint base = 2 * i << p.round;
+    uint step = 1u << p.round;
+    F r = p.round ? read_range_challenge(rounds, p.round - 1) : F(0);
+    for (uint side = 0; side < 2; ++side) {
+      uint cell = base + side * step;
+      if (!p.round) {
+        a[side] = range_image(digits, cell, p.live);
+        if (cell < p.coefficients)
+          b[side] = integer(physical_z(digits, cell, p.depth, p.basis));
+      } else if (p.round == 1) {
+        a[side] = lerp(range_image(digits, cell, p.live), range_image(digits, cell + 1, p.live), r);
+        image[cell / 2] = a[side];
+        if (cell < p.coefficients) {
+          b[side] = lerp(integer(physical_z(digits, cell, p.depth, p.basis)),
+                         integer(physical_z(digits, cell + 1, p.depth, p.basis)), r);
+          z[cell / 2] = b[side];
+        }
+      } else {
+        a[side] = lerp(image[cell / 2], image[cell / 2 + step / 4], r);
+        image[cell / 2] = a[side];
+        if (cell < p.coefficients) {
+          F hi = cell + step / 2 < p.coefficients ? z[cell / 2 + step / 4] : F(0);
+          b[side] = lerp(z[cell / 2], hi, r);
+          z[cell / 2] = b[side];
+        }
+      }
+    }
+    F delta = sub(a[1], a[0]);
+    F a2 = mul(a[0], a[0]), d2 = mul(delta, delta);
+    F v0 = leaf[4];
+    for (uint j = 4; j > 0; --j)
+      v0 = add(mul(v0, a[0]), leaf[j - 1]);
+    F a4 = add(add(a[0], a[0]), add(a[0], a[0]));
+    F v1 = mul(delta, add(add(mul(leaf[4], mul(a4, a2)), mul(leaf[3], mul(integer(3), a2))),
+                          add(mul(leaf[2], add(a[0], a[0])), leaf[1])));
+    F v2 = mul(d2, add(add(mul(leaf[4], mul(integer(6), a2)),
+                          mul(leaf[3], mul(integer(3), a[0]))), leaf[2]));
+    F v3 = mul(mul(d2, delta), add(mul(leaf[4], a4), leaf[3]));
+    F v4 = mul(leaf[4], mul(d2, d2));
+    F poly[5] = {v0, v1, v2, v3, v4};
+    uint bits = p.rounds - p.round - 1, offset = 0;
+    for (uint j = 0; j < bits; ++j)
+      offset += table_size(j);
+    uint low = 1u << (bits / 2);
+    F prefix = F(header[9], header[10], header[11], header[12]);
+    F eq = mul(prefix, mul(weights[offset + (i & (low - 1))], weights[offset + low + i / low]));
+    F tau = norm_anchor(anchor, p);
+    F eq0 = sub(ONE, tau), eq1 = sub(tau, eq0);
+    q[0] = mul(eq, mul(eq0, poly[0]));
+    for (uint j = 2; j <= 4; ++j)
+      q[j] = mul(eq, add(mul(eq0, poly[j]), mul(eq1, poly[j - 1])));
+    q[5] = mul(eq, mul(eq1, poly[4]));
+    F gamma = F(header[5], header[6], header[7], header[8]);
+    F diff = sub(b[1], b[0]);
+    q[0] = add(q[0], mul(gamma, mul(b[0], b[0])));
+    q[2] = add(q[2], mul(gamma, mul(diff, diff)));
+  }
+  threadgroup F cache[4];
+  for (uint j = 0; j < 5; ++j) {
+    F sum = reduce(q[j ? j + 1 : 0], cache, lane);
+    if (!lane)
+      partial[5 * group + j] = sum;
+  }
+}
+
+kernel void norm_advance(device const F *partial [[buffer(0)]],
+                         device uint *rounds [[buffer(1)]],
+                         device ulong *transcript [[buffer(2)]],
+                         device uint *control [[buffer(3)]],
+                         constant NormRound &p [[buffer(4)]],
+                         device uint *records [[buffer(5)]],
+                         device const uint *anchor [[buffer(6)]],
+                         device uint *header [[buffer(7)]],
+                         uint lane [[thread_index_in_threadgroup]]) {
+  if (control[0])
+    return;
+  threadgroup F cache[4], coeffs[5];
+  for (uint j = 0; j < 5; ++j) {
+    F value = F(0);
+    for (uint k = lane; k < p.groups; k += 128)
+      value = add(value, partial[5 * k + j]);
+    F sum = reduce(value, cache, lane);
+    if (!lane)
+      coeffs[j] = sum;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  device ulong *state = transcript + p.words;
+  Duplex s = range_duplex(state);
+  for (uint j = 0; j < 5; ++j)
+    put_field(s, coeffs[j]);
+  threadgroup uint best[4];
+  uint nonce = find_work(s, 3, lane, best);
+  if (!lane) {
+    F r;
+    if (nonce == ~0u || !draw_field(s, r)) {
+      control[0] = 4;
+      return;
+    }
+    uint pos = 21 * p.round;
+    for (uint j = 0; j < 20; ++j)
+      records[pos + j] = coeffs[j / 4][j % 4];
+    records[pos + 20] = nonce;
+    F prefix = F(header[9], header[10], header[11], header[12]);
+    F tau = norm_anchor(anchor, p);
+    prefix = mul(prefix, lerp(sub(ONE, tau), tau, r));
+    for (uint j = 0; j < 4; ++j) {
+      rounds[pos + 17 + j] = r[j];
+      header[9 + j] = prefix[j];
+    }
+    save_range_duplex(s, state);
+  }
 }

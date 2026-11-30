@@ -921,3 +921,21 @@ cover the same proof scope as the preceding run. The new primitive
 tests check Akita's D64 selective challenge pools for 4, 9, and 16
 blocks and the two substages of the basis-32 range proof. The timings
 do not include a fold with the physical L2 norm proof enabled.
+
+## Fourth recursive Stage 2 in both profiles
+
+Same synthetic inputs, Mac, and median procedure. The 47-column proof
+now includes the scheduled selective L2 challenges, integer norm cap,
+the fused range and norm sumcheck, and the Stage 2 virtualization term
+in its third and fourth recursive levels.
+
+| Columns | Setup ms | Root commit ms | Root H ms | Fold ms | Total ms | Prefix bytes |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 207.28 | 7.70 | 2.62 | 249.38 | 259.71 | 24,914 |
+| 47 | 325.31 | 69.90 | 8.23 | 356.58 | 434.99 | 21,258 |
+
+The total excludes setup. The 47-column prefix took 53.68 ms longer
+than the preceding run, which ended two recursive levels earlier.
+The comparison includes run-to-run variation. The 2-column proof omits
+the compression-binary challenge in the raw level. These timings end
+before the fifth recursive level, the terminal opening and model proving.

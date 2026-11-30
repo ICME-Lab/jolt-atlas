@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 51],
+    kernels: [Object; 54],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -288,6 +288,9 @@ impl Metal {
                 "reduced_quadratic",
                 "selective_candidates",
                 "selective_coins",
+                "norm_start",
+                "norm_coefficients",
+                "norm_advance",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -882,6 +885,7 @@ struct ReducedStep {
     depth: u32,
     positions: usize,
     open_key: usize,
+    norm_cap: Option<u64>,
     compression: Option<usize>,
     next: CommitGeometry,
 }
@@ -904,6 +908,7 @@ impl RootProfile {
             depth,
             positions: 1024,
             open_key: 12,
+            norm_cap: None,
             compression: Some(13),
             next: CommitGeometry {
                 keys: [14, 15],
@@ -919,7 +924,65 @@ impl RootProfile {
 }
 
 impl ReducedStep {
-    fn linf_suffix() -> [Self; 2] {
+    fn suffix(columns: usize) -> [Self; 2] {
+        if columns == 47 {
+            return [
+                (
+                    16,
+                    1046272,
+                    1024,
+                    1,
+                    5,
+                    26,
+                    16,
+                    Some(13),
+                    402091717,
+                    9,
+                    288768,
+                    18,
+                ),
+                (
+                    9, 288768, 512, 2, 6, 22, 19, None, 1348418954, 4, 128896, 20,
+                ),
+            ]
+            .map(
+                |(
+                    blocks,
+                    live,
+                    positions,
+                    rank_b,
+                    basis,
+                    depth,
+                    open_key,
+                    compression,
+                    cap,
+                    next_blocks,
+                    next_live,
+                    b,
+                )| Self {
+                    blocks,
+                    live,
+                    rank_a: 4,
+                    rank_b,
+                    fold_depth: 2,
+                    basis,
+                    depth,
+                    positions,
+                    open_key,
+                    norm_cap: Some(cap),
+                    compression,
+                    next: CommitGeometry {
+                        keys: [17, b],
+                        compression: None,
+                        blocks: next_blocks,
+                        slices: 1,
+                        live: next_live,
+                        basis: 6,
+                        depth: 22,
+                    },
+                },
+            );
+        }
         [
             (1024, 457472, Some(13), [17, 15], 7, 222976),
             (512, 222976, None, [18, 19], 4, 124672),
@@ -935,6 +998,7 @@ impl ReducedStep {
                 depth: 22,
                 positions,
                 open_key: 16,
+                norm_cap: None,
                 compression,
                 next: CommitGeometry {
                     keys,
@@ -1310,6 +1374,14 @@ impl Metal {
                 matrix(1, 154, 64),
                 matrix(5, 512, 64),
                 matrix(4, 512, 64),
+                matrix(1, 352, 64),
+            ]);
+        } else {
+            dimensions.extend([
+                matrix(1, 416, 64),
+                matrix(4, 512, 64),
+                matrix(2, 792, 64),
+                matrix(1, 198, 64),
                 matrix(1, 352, 64),
             ]);
         }
@@ -1977,10 +2049,26 @@ struct RangeProductProof {
     children: usize,
 }
 
+#[derive(Clone, Copy)]
+struct NormGeometry {
+    coefficients: u32,
+    depth: u32,
+    basis: u32,
+    cap: u64,
+}
+
+struct NormProof {
+    records: Buffer,
+    header: Buffer,
+    virtuals: Buffer,
+}
+
 struct RangeProof {
     products: Vec<RangeProductProof>,
     rounds: Buffer,
     terminal: Buffer,
+    compressed: bool,
+    norm: Option<NormProof>,
 }
 
 impl RangeProof {
@@ -2001,12 +2089,32 @@ impl RangeProof {
             }
             leb128(terminal[32], prefix);
         }
-        emit_rounds(&self.rounds, 4, prefix);
+        if let Some(norm) = &self.norm {
+            let header = norm.header.read();
+            for word in &header[..4] {
+                prefix.extend(word.to_le_bytes());
+            }
+            leb128(header[4], prefix);
+            for round in norm.records.read().as_chunks::<21>().0 {
+                for word in &round[..20] {
+                    prefix.extend(word.to_le_bytes());
+                }
+                leb128(round[20], prefix);
+            }
+            for word in &norm.virtuals.read() {
+                prefix.extend(word.to_le_bytes());
+            }
+        } else {
+            emit_rounds(&self.rounds, 4, prefix);
+        }
         let terminal = self.terminal.read();
         for word in &terminal[..4] {
             prefix.extend(word.to_le_bytes());
         }
-        for &nonce in &terminal[4..6] {
+        if self.norm.is_some() {
+            leb128(terminal[20], prefix);
+        }
+        for &nonce in &terminal[5 - usize::from(self.compressed)..6] {
             leb128(nonce, prefix);
         }
     }
@@ -2014,6 +2122,10 @@ impl RangeProof {
     fn words(&self) -> usize {
         self.rounds.words
             + self.terminal.words
+            + self
+                .norm
+                .as_ref()
+                .map_or(0, |p| p.records.words + p.header.words + p.virtuals.words)
             + self
                 .products
                 .iter()
@@ -2137,6 +2249,7 @@ impl RecursiveFold {
 
 pub struct ReducedFold {
     pub successor: SuccessorCommitment,
+    message_words: usize,
     duplex: Buffer,
     range: RangeProof,
     sumcheck: FoldSumcheck,
@@ -2168,7 +2281,7 @@ pub struct NativeRootFold {
     pub successor: SuccessorCommitment,
     pub recursive: RecursiveFold,
     pub reduced: ReducedFold,
-    pub linf_suffix: Vec<ReducedFold>,
+    pub suffix: [ReducedFold; 2],
     /// Native proof prefix through the last implemented recursive Stage 2.
     pub prefix: Vec<u8>,
     weights: Buffer,
@@ -2193,7 +2306,7 @@ impl NativeRootFold {
             + self.recursive.resident_bytes()
             + self.reduced.resident_bytes()
             + self
-                .linf_suffix
+                .suffix
                 .iter()
                 .map(ReducedFold::resident_bytes)
                 .sum::<usize>()
@@ -2353,6 +2466,8 @@ impl OpeningPreparation<'_, '_, '_> {
         scratch: &SumcheckScratch,
         ring: u32,
         basis: u32,
+        compressed: bool,
+        norm: Option<NormGeometry>,
     ) -> Result<RangeProof> {
         let live = successor.live;
         let size = live.next_power_of_two();
@@ -2368,7 +2483,7 @@ impl OpeningPreparation<'_, '_, '_> {
             partials,
         } = scratch;
         let rounds = Buffer::new(device, 21 * n)?;
-        let terminal = Buffer::new(device, 16)?;
+        let terminal = Buffer::new(device, if norm.is_some() { 21 } else { 16 })?;
         let wide = basis >= 5;
         let mut products: Vec<RangeProductProof> = Vec::with_capacity(2);
         let leaf = Buffer::new(device, 20)?;
@@ -2477,71 +2592,190 @@ impl OpeningPreparation<'_, '_, '_> {
             equality_count.div_ceil(LANES),
             LANES,
         );
-        for round in 0..n {
-            let count = size >> (round + 1);
-            let groups = count.div_ceil(LANES);
-            let (previous, next) = if round % 2 == 0 {
-                (first, second)
-            } else {
-                (second, first)
-            };
+        let norm = if let Some(norm) = norm {
+            let header = Buffer::new(device, 13)?;
+            let virtuals = Buffer::new(device, 4)?;
+            let records = Buffer::new(device, 21 * n)?;
+            if basis < 5
+                || norm.basis > 6
+                || norm.depth != 2
+                || !norm.coefficients.is_power_of_two()
+                || norm.coefficients < 4
+                || norm.coefficients as usize > size / 2
+            {
+                return Err(error("invalid direct norm geometry"));
+            }
+            let z = Buffer::new(device, 2 * norm.coefficients as usize)?;
             batch.dispatch(
-                26,
-                &[
-                    &successor.digits,
-                    previous,
-                    next,
-                    partials,
-                    &equality,
-                    &rounds,
-                    &leaf,
-                ],
+                51,
+                &[&successor.digits, transcript, control, &header],
                 [
-                    round as u32,
-                    n as u32,
-                    live as u32,
-                    count as u32,
-                    groups as u32,
+                    norm.coefficients,
+                    norm.depth,
+                    norm.basis,
                     message_words as u32,
-                    4,
-                    wide as u32,
-                ],
-                groups,
-                LANES,
-            );
-            batch.dispatch(
-                27,
-                &[partials, &rounds, transcript, control],
-                [
-                    round as u32,
-                    n as u32,
-                    live as u32,
-                    count as u32,
-                    groups as u32,
-                    message_words as u32,
-                    4,
-                    wide as u32,
+                    norm.cap as u32,
+                    (norm.cap >> 32) as u32,
+                    0,
+                    0,
                 ],
                 1,
                 LANES,
             );
-        }
-        let final_table = if (n - 1).is_multiple_of(2) {
-            second
+            let partial = Buffer::new(device, 20 * (size / 2).div_ceil(LANES))?;
+            for round in 0..n {
+                let count = size >> (round + 1);
+                let groups = count.div_ceil(LANES);
+                let dims = [
+                    round as u32,
+                    n as u32,
+                    live as u32,
+                    count as u32,
+                    groups as u32,
+                    message_words as u32,
+                    norm.coefficients,
+                    norm.depth,
+                    norm.basis,
+                    ring,
+                    u32::from(wide),
+                ];
+                batch.dispatch(
+                    52,
+                    &[
+                        &successor.digits,
+                        first,
+                        &z,
+                        &partial,
+                        &equality,
+                        &rounds,
+                        &leaf,
+                        anchor,
+                        &header,
+                    ],
+                    dims,
+                    groups,
+                    LANES,
+                );
+                batch.dispatch(
+                    53,
+                    &[
+                        &partial, &rounds, transcript, control, &records, anchor, &header,
+                    ],
+                    dims,
+                    1,
+                    LANES,
+                );
+            }
+            batch.dispatch(
+                28,
+                &[
+                    first, &rounds, transcript, control, &terminal, &z, &virtuals,
+                ],
+                [
+                    n as u32,
+                    message_words as u32,
+                    compressed as u32,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+                1,
+                LANES,
+            );
+            Some(NormProof {
+                records,
+                header,
+                virtuals,
+            })
         } else {
-            first
+            for round in 0..n {
+                let count = size >> (round + 1);
+                let groups = count.div_ceil(LANES);
+                let (previous, next) = if round % 2 == 0 {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                batch.dispatch(
+                    26,
+                    &[
+                        &successor.digits,
+                        previous,
+                        next,
+                        partials,
+                        &equality,
+                        &rounds,
+                        &leaf,
+                    ],
+                    [
+                        round as u32,
+                        n as u32,
+                        live as u32,
+                        count as u32,
+                        groups as u32,
+                        message_words as u32,
+                        4,
+                        wide as u32,
+                    ],
+                    groups,
+                    LANES,
+                );
+                batch.dispatch(
+                    27,
+                    &[partials, &rounds, transcript, control],
+                    [
+                        round as u32,
+                        n as u32,
+                        live as u32,
+                        count as u32,
+                        groups as u32,
+                        message_words as u32,
+                        4,
+                        wide as u32,
+                    ],
+                    1,
+                    LANES,
+                );
+            }
+            let final_table = if (n - 1).is_multiple_of(2) {
+                second
+            } else {
+                first
+            };
+            batch.dispatch(
+                28,
+                &[
+                    final_table,
+                    &rounds,
+                    transcript,
+                    control,
+                    &terminal,
+                    final_table,
+                    &terminal,
+                ],
+                [
+                    n as u32,
+                    message_words as u32,
+                    compressed as u32,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+                1,
+                LANES,
+            );
+            None
         };
-        batch.dispatch(
-            28,
-            &[final_table, &rounds, transcript, control, &terminal],
-            [n as u32, message_words as u32, 0, 0, 0, 0, 0, 0],
-            1,
-            LANES,
-        );
         Ok(RangeProof {
             products,
             rounds,
             terminal,
+            compressed,
+            norm,
         })
     }
 
@@ -2983,6 +3217,8 @@ impl OpeningPreparation<'_, '_, '_> {
                 &scratch,
                 6,
                 p.log_basis,
+                true,
+                None,
             )?;
             let sumcheck = self.record_relation(
                 &batch,
@@ -3091,10 +3327,30 @@ impl OpeningPreparation<'_, '_, '_> {
         let partials = Buffer::new(device, 4 * 64 * p.blocks)?;
         let values = Buffer::new(device, 8)?;
         let mut digits = Some(Buffer::new(device, 16 * p.depth as usize * p.blocks)?);
-        let message_words = p.blocks * 2;
+        let candidates: usize = match (p.norm_cap, p.blocks) {
+            (None, _) => 0,
+            (Some(_), 16) => 478,
+            (Some(_), 9) => 373,
+            (Some(_), 4) => 297,
+            _ => return Err(error("unsupported selective L2 pool size")),
+        };
+        let terms = if candidates == 0 { 41 } else { 42 };
+        let message_words = if candidates == 0 {
+            p.blocks * 2
+        } else {
+            (131 * candidates).div_ceil(64)
+        };
         let duplex = Buffer::new(device, 2 * (message_words + 27))?;
         let control = Buffer::new(device, 6)?;
-        let coins = Buffer::new(device, p.blocks * 41)?;
+        let coins = Buffer::new(device, p.blocks * terms)?;
+        let pool = if candidates != 0 {
+            Some((
+                Buffer::new(device, 42 * candidates)?,
+                Buffer::new(device, candidates)?,
+            ))
+        } else {
+            None
+        };
         let spectra = Buffer::new(device, p.blocks * 64)?;
         let response = Buffer::new(device, 16 * p.positions * p.fold_depth as usize)?;
         let mut bounds = Buffer::new(device, 2)?;
@@ -3166,18 +3422,35 @@ impl OpeningPreparation<'_, '_, '_> {
                 LANES,
             );
             let count = [p.blocks as u32, 0, 0, 0, 0, 0, 0, 0];
-            batch.dispatch(
-                40,
-                &[&duplex, &root.recursive_combinations, &coins, &control],
-                count,
-                p.blocks.div_ceil(LANES),
-                LANES,
-            );
+            if let Some((decoded, admitted)) = &pool {
+                batch.dispatch(
+                    49,
+                    &[&duplex, &root.recursive_combinations, decoded, admitted],
+                    [0; 8],
+                    candidates,
+                    32,
+                );
+                batch.dispatch(
+                    50,
+                    &[decoded, admitted, &coins, &control],
+                    [candidates as u32, p.blocks as u32],
+                    1,
+                    32,
+                );
+            } else {
+                batch.dispatch(
+                    40,
+                    &[&duplex, &root.recursive_combinations, &coins, &control],
+                    count,
+                    p.blocks.div_ceil(LANES),
+                    LANES,
+                );
+            }
             let tables = &root.keys[10].tables;
             batch.dispatch(
                 41,
                 &[&coins, tables, &spectra],
-                [64, 0, 0, 0, 0, 0, 0, 0],
+                [64, terms as u32, 0, 0, 0, 0, 0, 0],
                 p.blocks,
                 32,
             );
@@ -3248,6 +3521,13 @@ impl OpeningPreparation<'_, '_, '_> {
                 &scratch,
                 6,
                 p.basis,
+                p.compression.is_some(),
+                p.norm_cap.map(|cap| NormGeometry {
+                    coefficients: (64 * p.positions) as u32,
+                    depth: p.fold_depth,
+                    basis: p.basis,
+                    cap,
+                }),
             )?;
             let lanes = size / 16;
             let mut dims = [0u32; 25];
@@ -3290,12 +3570,22 @@ impl OpeningPreparation<'_, '_, '_> {
                 next.live as u32,
                 next_rounds,
                 p.compression.is_some() as u32,
-                0,
+                terms as u32,
+                u32::from(p.norm_cap.is_some()),
             ];
             let linear = Buffer::new(device, 4 * size)?;
             batch.dispatch(
                 47,
-                &[&root.setup, &point, &challenges, &coins, &linear, &basis],
+                &[
+                    &root.setup,
+                    &point,
+                    &challenges,
+                    &coins,
+                    &linear,
+                    &basis,
+                    &range.rounds,
+                    &range.terminal,
+                ],
                 residues,
                 (size / 64).div_ceil(LANES),
                 LANES,
@@ -3332,7 +3622,7 @@ impl OpeningPreparation<'_, '_, '_> {
             if status[0] == 2 {
                 return Err(error("reduced opening differs from incoming claim"));
             }
-            if status[0] == 1 || overflow.read()[0] != 0 {
+            if matches!(status[0], 1 | 6) || overflow.read()[0] != 0 {
                 continue;
             }
             if status[0] != 0 {
@@ -3355,6 +3645,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 range,
                 sumcheck,
                 h,
+                message_words,
                 challenges,
             });
         }
@@ -3507,6 +3798,8 @@ impl OpeningPreparation<'_, '_, '_> {
                 &scratch,
                 7,
                 3,
+                true,
+                None,
             )?;
             let sumcheck = self.record_relation(
                 &batch,
@@ -3587,33 +3880,33 @@ impl OpeningPreparation<'_, '_, '_> {
                 &p.reduced(),
                 &mut prefix,
             )?;
-            let mut linf_suffix: Vec<ReducedFold> = Vec::new();
-            if p.polynomials == 2 {
-                let steps = ReducedStep::linf_suffix();
-                let mut previous = &reduced;
-                let mut words = 2 * p.reduced().blocks;
-                for step in &steps {
-                    let folded = self.reduced_fold(
-                        (
-                            &previous.successor,
-                            &previous.sumcheck,
-                            &previous.duplex,
-                            words,
-                        ),
-                        step,
-                        &mut prefix,
-                    )?;
-                    words = 2 * step.blocks;
-                    linf_suffix.push(folded);
-                    previous = linf_suffix.last().expect("recorded reduced fold");
-                }
-            }
+            let [third_plan, fourth_plan] = ReducedStep::suffix(p.polynomials);
+            let third = self.reduced_fold(
+                (
+                    &reduced.successor,
+                    &reduced.sumcheck,
+                    &reduced.duplex,
+                    reduced.message_words,
+                ),
+                &third_plan,
+                &mut prefix,
+            )?;
+            let fourth = self.reduced_fold(
+                (
+                    &third.successor,
+                    &third.sumcheck,
+                    &third.duplex,
+                    third.message_words,
+                ),
+                &fourth_plan,
+                &mut prefix,
+            )?;
             return Ok(NativeRootFold {
                 witness,
                 successor,
                 recursive,
                 reduced,
-                linf_suffix,
+                suffix: [third, fourth],
                 prefix,
                 weights,
                 duplex: message,

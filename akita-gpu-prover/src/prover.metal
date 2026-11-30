@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// Canonical little-endian limbs modulo 2^128 - 0xa7f7.
+// Canonical little-endian limbs modulo 2^128 - 0xffffa7f7.
 using F = uint4;
-constant uint delta = 0xa7f7;
+constant uint delta = 0xffffa7f7;
 inline F field_add(F a, F b) {
     uint carry = 0;
     for (uint i=0; i<4; ++i) {
@@ -147,4 +147,47 @@ kernel void product_tail(device F *a, device F *b, device Pair *messages,
         }
         threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
     }
+}
+
+// Coordinates and row bits are both ordered most significant first.
+kernel void row_weights(device const F *point,device F *eq,constant uint &rows,
+                        uint i [[thread_position_in_grid]]) {
+    if(i>=rows) return;
+    F weight=F(1,0,0,0);
+    for(uint mask=rows>>1,j=0;mask;mask>>=1,j++)
+        weight=times(weight,(i&mask)?point[j]:field_sub(F(1,0,0,0),point[j]));
+    eq[i]=weight;
+}
+inline F scale_word(F a,uint b) {
+    ulong carry=0;
+    for(uint i=0;i<4;i++){
+        ulong v=ulong(a[i])*b+carry;
+        a[i]=uint(v); carry=v>>32;
+    }
+    ulong k=carry*delta;
+    return field_add(a,F(uint(k),uint(k>>32),0,0));
+}
+template<typename T>
+inline void contract(device const T *matrix,device const F *eq, device F *out,
+                     uint2 shape,uint i) {
+    uint col=i%shape.y, start=(i/shape.y)*32;
+    if(start>=shape.x) return;
+    F sum=0;
+    for(uint row=start;row<min(start+32,shape.x);row++){
+        int value=matrix[size_t(row)*shape.y+col];
+        F term=scale_word(eq[row],uint(abs(value)));
+        sum=value<0?field_sub(sum,term):field_add(sum,term);
+    }
+    out[i]=sum;
+}
+#define CONTRACT(name,T) kernel void name(device const T *matrix,device const F *eq,device F *out,constant uint2 &shape,uint i [[thread_position_in_grid]]){contract(matrix,eq,out,shape,i);}
+CONTRACT(project_inputs,int)
+CONTRACT(project_weights,short)
+
+kernel void project_sum(device const F *partial,device F *out,constant uint2 &shape,
+                        uint i [[thread_position_in_grid]]) {
+    if(i>=shape.y) return;
+    F sum=0;
+    for(uint tile=0;tile<shape.x;tile++) sum=field_add(sum,partial[size_t(tile)*shape.y+i]);
+    out[i]=sum;
 }

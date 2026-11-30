@@ -141,6 +141,12 @@ mod metal {
                     "range_terms",
                     "range_message",
                     "range_bind",
+                    "head_absorb",
+                    "head_draw",
+                    "head_margins",
+                    "head_weight_tiles",
+                    "head_factors",
+                    "head_total",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -1117,7 +1123,22 @@ mod metal {
         exp: Object,
         silu: Object,
     }
+    /// Two claims remain after the output projection. The first is on the
+    /// normalized hidden states. The second is on the committed greedy margins.
+    pub struct HeadClaims {
+        pub hidden_point: Vec<u128>,
+        pub hidden_value: u128,
+        pub position_point: Vec<u128>,
+        pub vocabulary_point: Vec<u128>,
+        pub winner_weight: u128,
+        pub raw_value: u128,
+    }
+    pub struct HeadProof {
+        pub raw_claim: u128,
+        pub product: ProductProof,
+    }
     pub struct Trace {
+        pub head_proof: Option<HeadProof>,
         residuals: Vec<Object>,
         pub selected: Vec<u32>,
         pub scores: Vec<i32>,
@@ -1235,7 +1256,7 @@ mod metal {
                     {
                         return Err(format!("invalid data offsets for {name}"));
                     }
-                    weights.push(m.buffer(n * elem, true)?);
+                    weights.push(m.buffer(n * elem, name != "lm_head.weight")?);
                     jobs.push((offsets[0], [n as u32, elem as u32]));
                 }
                 let error = m.upload(&[0u32])?;
@@ -1280,17 +1301,131 @@ mod metal {
             tokens: &[u32],
             positions: &[u32],
             key: &'k RootKey<'m>,
+            context: [u8; 32],
         ) -> Result<(Trace, Vec<Committed<'k, 'm>>), String> {
             if !std::ptr::eq(key.metal, self.metal) || key.vars != 16 {
                 return Err("wrong Akita key for greedy columns".into());
             }
-            self.forward(tokens, positions, Some(key))
+            self.forward(tokens, positions, Some((key, context)))
+        }
+        /// Verify the head relation and return the pending MLE evaluation of the
+        /// normalized hidden states at the requested positions. The caller must
+        /// also authenticate the raw claim against openings of the margin columns.
+        pub fn reduce_greedy_head(
+            &self,
+            context: [u8; 32],
+            seed: [u8; 32],
+            tokens: &[u32],
+            positions: &[u32],
+            ids: &[u32],
+            scores: &[i32],
+            roots: &[[u8; 256]],
+            proof: &HeadProof,
+        ) -> Result<HeadClaims, String> {
+            let k = positions.len();
+            if k == 0
+                || ids.len() != k
+                || scores.len() != k
+                || tokens.len() > 40960
+                || tokens.iter().chain(ids).any(|&v| v >= 151936)
+                || positions.iter().any(|&i| i as usize >= tokens.len())
+                || k.checked_mul(151937 * 11)
+                    .ok_or("head shape overflow")?
+                    .div_ceil(47 * 4096)
+                    != roots.len()
+            {
+                return Err("invalid greedy head statement".into());
+            }
+            let m = k.next_power_of_two().ilog2() as usize;
+            if proof.product.rounds.len() != m + 10 {
+                return Err("invalid head sumcheck length".into());
+            }
+            let mut digest =
+                super::head_context(context, &super::profile(16, seed).0, tokens, positions);
+            let mut bytes = digest.to_vec();
+            for (&id, &score) in ids.iter().zip(scores) {
+                bytes.extend(id.to_le_bytes());
+                bytes.extend(score.to_le_bytes());
+            }
+            digest = super::hash(&bytes);
+            for root in roots {
+                bytes.clear();
+                bytes.extend(digest);
+                bytes.extend(root);
+                digest = super::hash(&bytes);
+            }
+            let points: Vec<_> = (0..m + 19)
+                .map(|i| {
+                    let mut h = [0; 40];
+                    h[..32].copy_from_slice(&digest);
+                    h[32..].copy_from_slice(&(i as u64).to_le_bytes());
+                    u128::from_le_bytes(super::hash(&h)[..16].try_into().unwrap()) % super::MODULUS
+                })
+                .collect();
+            bytes.clear();
+            bytes.extend(digest);
+            bytes.extend(proof.raw_claim.to_le_bytes());
+            let point = proof
+                .product
+                .reduce_product(super::hash(&bytes), proof.raw_claim)?;
+            let inner = super::equality(&point[m..]);
+            let inner: Vec<_> = inner
+                .into_iter()
+                .map(|v| (v as u64, (v >> 64) as u64))
+                .collect();
+            let table = unsafe {
+                std::slice::from_raw_parts(Metal::contents::<i16>(&self.weights[2]), 151936 * 1024)
+            };
+            let eval = |row: &[i16]| {
+                let (mut low, mut high) = (0i128, 0i128);
+                for (&v, &(a, b)) in row.iter().zip(&inner) {
+                    low += v as i128 * a as i128;
+                    high += v as i128 * b as i128;
+                }
+                let field = |v: i128| {
+                    if v < 0 {
+                        super::MODULUS - v.unsigned_abs()
+                    } else {
+                        v as u128
+                    }
+                };
+                super::add(field(low), super::mul(field(high), 1 << 64))
+            };
+            let vocab = super::equality(&points[m..m + 18]);
+            let common = table
+                .chunks_exact(1024)
+                .zip(vocab)
+                .fold(0, |acc, (row, w)| super::add(acc, super::mul(w, eval(row))));
+            let mut expected = 0;
+            for ((&id, p), r) in ids
+                .iter()
+                .zip(super::equality(&points[..m]))
+                .zip(super::equality(&point[..m]))
+            {
+                let start = id as usize * 1024;
+                let selected = super::mul(points[m + 18], eval(&table[start..start + 1024]));
+                expected = super::add(
+                    expected,
+                    super::mul(super::mul(p, r), super::add(common, selected)),
+                );
+            }
+            if expected != proof.product.evaluations[1] {
+                return Err("head weight evaluation differs".into());
+            }
+            Ok(HeadClaims {
+                hidden_point: point,
+                hidden_value: proof.product.evaluations[0],
+                position_point: points[..m].to_vec(),
+                vocabulary_point: points[m..m + 18].to_vec(),
+                winner_weight: points[m + 18],
+                raw_value: proof.raw_claim,
+            })
         }
         fn forward<'k>(
             &self,
             tokens: &[u32],
             positions: &[u32],
-            commit_key: Option<&'k RootKey<'m>>,
+            commit: Option<(&'k RootKey<'m>, [u8; 32])>,
         ) -> Result<(Trace, Vec<Committed<'k, 'm>>), String> {
             let m = self.metal;
             let n = tokens.len();
@@ -1339,7 +1474,7 @@ mod metal {
             let scores_out = m.buffer(k * 4, false)?;
             const GROUP: usize = 47 * 4096;
             let mut roots = Vec::new();
-            if let Some(key) = commit_key {
+            if let Some((key, _)) = commit {
                 let digits = k * 151937 * 11;
                 if digits.div_ceil(GROUP) * GROUP > u32::MAX as usize {
                     return Err("greedy address count exceeds Metal index range".into());
@@ -1348,6 +1483,29 @@ mod metal {
                     roots.push(key.committed(m.buffer(GROUP, true)?)?);
                 }
             }
+            let row_bits = k.next_power_of_two().ilog2() as usize;
+            let domain = 1024usize << row_bits;
+            let tile_count = 151936usize.div_ceil(256);
+            let tiles = GROUP.div_ceil(512);
+            let head_prover = commit
+                .map(|(key, context)| -> Result<_, String> {
+                    let seed = super::head_context(context, &key.descriptor, tokens, positions);
+                    Ok((
+                        m.upload(&seed)?,
+                        m.buffer((row_bits + 19) * 16, true)?,
+                        m.buffer((1 << row_bits) * 16, true)?,
+                        m.buffer((1 << 18) * 16, true)?,
+                        m.buffer(tile_count * 1024 * 16, true)?,
+                        m.buffer(1024 * 16, true)?,
+                        m.buffer(tiles * roots.len() * 16, true)?,
+                        m.buffer(16, false)?,
+                        m.buffer(domain * 16, false)?,
+                        m.buffer(domain * 16, false)?,
+                        m.buffer(domain.ilog2() as usize * 32, false)?,
+                        m.buffer(domain.div_ceil(1024) * 32, true)?,
+                    ))
+                })
+                .transpose()?;
             let ids = m.buffer(k * 4, false)?;
             let gpu_seconds = m.submit(|e| unsafe {
                 let run = |pipe, args: &[&Object], arg: u32, groups: usize| {
@@ -1426,6 +1584,108 @@ mod metal {
                     );
                     group.key.record_commit(e, group)?;
                 }
+                if let Some((
+                    chain,
+                    points,
+                    row_eq,
+                    vocab_eq,
+                    wtiles,
+                    common,
+                    partials,
+                    claim,
+                    a,
+                    b,
+                    messages,
+                    parts,
+                )) = &head_prover
+                {
+                    m.dispatch(
+                        e,
+                        44,
+                        &[(chain, 0), (&ids, 0), (&scores_out, 0)],
+                        [k as u32, 1],
+                        1,
+                    );
+                    for g in &roots {
+                        m.dispatch(
+                            e,
+                            44,
+                            &[(chain, 0), (&g.root, 0), (&g.root, 0)],
+                            [32u32, 0],
+                            1,
+                        );
+                    }
+                    m.dispatch(e, 45, &[(chain, 0), (points, 0)], (row_bits + 19) as u32, 1);
+                    for (dst, offset, count) in [
+                        (row_eq, 0, 1usize << row_bits),
+                        (vocab_eq, row_bits * 16, 1 << 18),
+                    ] {
+                        m.dispatch(
+                            e,
+                            4,
+                            &[(points, offset), (dst, 0)],
+                            count as u32,
+                            count.div_ceil(128),
+                        );
+                    }
+                    let eta = (points, (row_bits + 18) * 16);
+                    for (j, g) in roots.iter().enumerate() {
+                        m.dispatch(
+                            e,
+                            46,
+                            &[
+                                (&g.addresses, 0),
+                                (&ids, 0),
+                                (&scores_out, 0),
+                                (row_eq, 0),
+                                (vocab_eq, 0),
+                                eta,
+                                (partials, j * tiles * 16),
+                            ],
+                            [GROUP as u32, (j * GROUP) as u32, k as u32],
+                            tiles,
+                        );
+                    }
+                    m.dispatch(
+                        e,
+                        49,
+                        &[(partials, 0), (claim, 0)],
+                        (roots.len() * tiles) as u32,
+                        1,
+                    );
+                    m.dispatch(e, 44, &[(chain, 0), (claim, 0), (claim, 0)], [2u32, 0], 1);
+                    m.dispatch(
+                        e,
+                        47,
+                        &[(&self.weights[2], 0), (vocab_eq, 0), (wtiles, 0)],
+                        151936u32,
+                        tile_count * 8,
+                    );
+                    m.dispatch(
+                        e,
+                        7,
+                        &[(wtiles, 0), (common, 0)],
+                        [tile_count as u32, 1024u32],
+                        8,
+                    );
+                    m.dispatch(
+                        e,
+                        48,
+                        &[
+                            (&head, 0),
+                            (&self.weights[2], 0),
+                            (&ids, 0),
+                            (common, 0),
+                            (row_eq, 0),
+                            eta,
+                            (a, 0),
+                            (b, 0),
+                        ],
+                        k as u32,
+                        domain / 128,
+                    );
+                    m.record_product(e, a, b, chain, messages, parts, domain as u32);
+                }
                 Ok(())
             })?;
             unsafe {
@@ -1434,6 +1694,24 @@ mod metal {
                 }
                 Ok((
                     Trace {
+                        head_proof: head_prover.map(
+                            |(chain, _, _, _, _, _, _, claim, a, b, messages, _)| HeadProof {
+                                raw_claim: Metal::contents::<u128>(&claim).read(),
+                                product: ProductProof {
+                                    rounds: std::slice::from_raw_parts(
+                                        Metal::contents(&messages),
+                                        domain.ilog2() as usize,
+                                    )
+                                    .to_vec(),
+                                    digest: Metal::contents::<[u8; 32]>(&chain).read(),
+                                    evaluations: [
+                                        Metal::contents::<u128>(&a).read(),
+                                        Metal::contents::<u128>(&b).read(),
+                                    ],
+                                    gpu_seconds,
+                                },
+                            },
+                        ),
                         scores: std::slice::from_raw_parts(Metal::contents(&scores_out), k)
                             .to_vec(),
                         residuals,
@@ -1448,7 +1726,9 @@ mod metal {
     }
 }
 #[cfg(target_os = "macos")]
-pub use metal::{Committed, Metal, PreparedOpening, ProductProof, Qwen3, RootKey, Trace};
+pub use metal::{
+    Committed, HeadClaims, HeadProof, Metal, PreparedOpening, ProductProof, Qwen3, RootKey, Trace,
+};
 
 fn add(a: u128, b: u128) -> u128 {
     let (s, c) = a.overflowing_add(b);
@@ -1559,6 +1839,23 @@ fn hash(input: &[u8]) -> [u8; 32] {
     absorb(&end);
     std::array::from_fn(|i| state[i / 8].to_le_bytes()[i % 8])
 }
+fn head_context(
+    context: [u8; 32],
+    descriptor: &[u8; 320],
+    tokens: &[u32],
+    positions: &[u32],
+) -> [u8; 32] {
+    let mut bytes = b"akita/qwen3/greedy-head/v1".to_vec();
+    bytes.extend(context);
+    bytes.extend(descriptor);
+    for seq in [tokens, positions] {
+        bytes.extend((seq.len() as u64).to_le_bytes());
+        for x in seq {
+            bytes.extend(x.to_le_bytes());
+        }
+    }
+    hash(&bytes)
+}
 fn projection_seed(context: [u8; 32], width: u32, p: &[u128], q: &[u128], claim: u128) -> [u8; 32] {
     let mut bytes = b"akita/qwen3/raw-projection/v1".to_vec();
     bytes.extend(context);
@@ -1585,6 +1882,42 @@ fn equality(point: &[u128]) -> Vec<u128> {
 }
 #[cfg(target_os = "macos")]
 impl ProductProof {
+    fn reduce_product(&self, mut digest: [u8; 32], claim: u128) -> Result<Vec<u128>, String> {
+        if self
+            .evaluations
+            .iter()
+            .chain([&claim])
+            .any(|&v| v >= MODULUS)
+        {
+            return Err("noncanonical product evaluation".into());
+        }
+
+        let mut value = claim;
+        let mut point = Vec::with_capacity(self.rounds.len());
+        for &[zero, quadratic] in &self.rounds {
+            if zero >= MODULUS || quadratic >= MODULUS {
+                return Err("noncanonical round".into());
+            }
+            let mut bytes = [0; 64];
+            bytes[..32].copy_from_slice(&digest);
+            bytes[32..48].copy_from_slice(&zero.to_le_bytes());
+            bytes[48..].copy_from_slice(&quadratic.to_le_bytes());
+            digest = hash(&bytes);
+            let r = u128::from_le_bytes(digest[..16].try_into().unwrap()) % MODULUS;
+            point.push(r);
+            value = add(
+                zero,
+                mul(
+                    r,
+                    add(sub(value, add(zero, zero)), mul(sub(r, 1), quadratic)),
+                ),
+            );
+        }
+        if digest != self.digest || mul(self.evaluations[0], self.evaluations[1]) != value {
+            return Err("product sumcheck failed".into());
+        }
+        Ok(point)
+    }
     /// The returned point and value are the remaining input-tensor claim.
     /// The context must bind the model, operation, and previous transcript.
     pub fn verify_projection(
@@ -1611,28 +1944,7 @@ impl ProductProof {
         {
             return Err("invalid projection statement".into());
         }
-        let mut digest = projection_seed(context, width, p, q, claim);
-        let mut value = claim;
-        let mut point = Vec::with_capacity(self.rounds.len());
-        for &[zero, quadratic] in &self.rounds {
-            if zero >= MODULUS || quadratic >= MODULUS {
-                return Err("noncanonical round".into());
-            }
-            let mut bytes = [0; 64];
-            bytes[..32].copy_from_slice(&digest);
-            bytes[32..48].copy_from_slice(&zero.to_le_bytes());
-            bytes[48..].copy_from_slice(&quadratic.to_le_bytes());
-            digest = hash(&bytes);
-            let r = u128::from_le_bytes(digest[..16].try_into().unwrap()) % MODULUS;
-            point.push(r);
-            value = add(
-                zero,
-                mul(
-                    r,
-                    add(sub(value, add(zero, zero)), mul(sub(r, 1), quadratic)),
-                ),
-            );
-        }
+        let point = self.reduce_product(projection_seed(context, width, p, q, claim), claim)?;
         let inner = equality(&point);
         let mut weight = 0;
         for (row, eq) in weights.chunks_exact(width as usize).zip(equality(q)) {
@@ -1647,11 +1959,8 @@ impl ProductProof {
             }
             weight = add(weight, mul(eq, sum));
         }
-        if self.digest != digest
-            || self.evaluations[1] != weight
-            || mul(self.evaluations[0], weight) != value
-        {
-            return Err("projection sumcheck failed".into());
+        if self.evaluations[1] != weight {
+            return Err("projection weight evaluation differs".into());
         }
         let mut input_point = p.to_vec();
         input_point.extend(point);

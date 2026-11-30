@@ -170,10 +170,96 @@ fn checkpoint_trace() {
         .unwrap()
         .contains("30e1343d2b7744f9710b12b58e78411edcaa527553042f5c3e2555bf4bdd0616"));
     let key = gpu.prepare_akita_root(16, 47, [19; 32]).unwrap();
-    let (cert, groups) = model.trace_and_commit(&ids[..8], &[7], &key).unwrap();
+    let (cert, groups) = model
+        .trace_and_commit(&ids[..8], &[7], &key, [31; 32])
+        .unwrap();
     assert_eq!(cert.selected, [198]);
     assert_eq!(cert.scores, [250973]);
     assert_eq!(groups.len(), 9);
+    let check = |tokens: &[u32],
+                 positions: &[u32],
+                 cert: &akita_gpu_prover::Trace,
+                 roots: &[[u8; 256]]| {
+        let reduction = |r: &[[u8; 256]]| {
+            model.reduce_greedy_head(
+                [31; 32],
+                [19; 32],
+                tokens,
+                positions,
+                &cert.selected,
+                &cert.scores,
+                r,
+                cert.head_proof.as_ref().unwrap(),
+            )
+        };
+        let start = std::time::Instant::now();
+        let claims = reduction(roots).unwrap();
+        let (point, claim) = (claims.hidden_point, claims.hidden_value);
+        eprintln!(
+            "{} selected positions, CPU head reduction {:?}",
+            positions.len(),
+            start.elapsed()
+        );
+        let mut wrong = roots.to_vec();
+        wrong[0][0] ^= 1;
+        assert!(reduction(&wrong).is_err());
+        let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
+with open(sys.argv[1],'rb') as f:
+ n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n)); f.seek(8+n+h['model.norm.weight']['data_offsets'][0]); v=struct.unpack('<1024H',f.read(2048))
+ vals=[struct.unpack('<f',struct.pack('<I',i<<16))[0]*16384 for i in v];sys.stdout.buffer.write(struct.pack('<1024i',*(int(x+0.5) if x>=0 else int(x-0.5) for x in vals)))"#]).arg(&path).output().unwrap();
+        assert!(weights.status.success());
+        let norm: Vec<_> = weights
+            .stdout
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| i32::from_le_bytes(b))
+            .collect();
+        use akita_config::proof_optimized::fp128::Field;
+        let field = |v| unsafe { Field::from_canonical_u128(v) };
+        let mut x = Vec::new();
+        for &pos in positions {
+            let row = &cert.residual(28).unwrap()[pos as usize * 1024..][..1024];
+            let sum = row
+                .iter()
+                .map(|&v| (i64::from(v) * i64::from(v)) as u64)
+                .sum::<u64>();
+            let den = ((sum + 512) / 1024 + 268).isqrt() as i64;
+            for (&v, &w) in row.iter().zip(&norm) {
+                let raw = i64::from(v) * i64::from(w);
+                let n = (raw.abs() + den / 2) / den;
+                x.push(field(if raw < 0 && n != 0 {
+                    MODULUS - n as u128
+                } else {
+                    n as u128
+                }));
+            }
+        }
+        x.resize(x.len().next_power_of_two(), field(0));
+        for r in point {
+            let n = x.len() / 2;
+            for i in 0..n {
+                x[i] = x[i] + field(r) * (x[n + i] - x[i]);
+            }
+            x.truncate(n);
+        }
+        assert_eq!(x[0], field(claim));
+    };
+    check(
+        &ids[..8],
+        &[7],
+        &cert,
+        &groups.iter().map(|g| g.payload()).collect::<Vec<_>>(),
+    );
+    let (multi, groups3) = model
+        .trace_and_commit(&ids, &[31, 0, 7], &key, [31; 32])
+        .unwrap();
+    check(
+        &ids,
+        &[31, 0, 7],
+        &multi,
+        &groups3.iter().map(|g| g.payload()).collect::<Vec<_>>(),
+    );
     let mut h = Command::new("openssl")
         .args(["dgst", "-sha3-256"])
         .stdin(Stdio::piped())
@@ -203,10 +289,12 @@ fn checkpoint_trace() {
             .collect::<Vec<_>>();
         assert_eq!(tokens.len(), 1024);
         let start = std::time::Instant::now();
-        let (trace, groups) = model.trace_and_commit(&tokens, &[1023], &key).unwrap();
+        let (trace, groups) = model
+            .trace_and_commit(&tokens, &[1023], &key, [31; 32])
+            .unwrap();
         assert_eq!(groups.len(), 9);
         eprintln!(
-            "1024-token trace + greedy commitments wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + greedy commitments + head sumcheck wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected

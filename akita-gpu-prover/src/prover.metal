@@ -774,3 +774,67 @@ kernel void range_bind(device const char *digits,device const F *bound,device F 
         out[i]=all(a==b)?a:field_add(a,times(*point,field_sub(b,a)));
     }
 }
+
+// SHA3 over a 32-byte transcript state followed by aligned public data.
+inline void head_hash(thread ulong *s, uint words){
+    s[words]^=6;s[16]^=1ul<<63;permutation(s);
+}
+kernel void head_absorb(device ulong *digest,device const uint *a,device const uint *b,
+    constant uint2 &p,uint i [[thread_position_in_grid]]){
+    if(i)return;
+    ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];uint at=4;
+    for(uint j=0;j<p.x;j++){
+        s[at]^=p.y?(ulong(a[j])|(ulong(b[j])<<32)):(ulong(a[2*j])|(ulong(a[2*j+1])<<32));
+        if(++at==17){permutation(s);at=0;}
+    }
+    head_hash(s,at);for(uint j=0;j<4;j++)digest[j]=s[j];
+}
+kernel void head_draw(device const ulong *digest,device F *points,constant uint &n,uint i [[thread_position_in_grid]]){
+    if(i>=n)return;
+    ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];s[4]=i;
+    head_hash(s,5);points[i]=field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
+}
+// Reduce both the vocabulary-wide upper bounds and the selected-token lower bounds.
+kernel void head_margins(device const uchar *address,device const uint *ids,device const int *scores,
+    device const F *row_eq,device const F *vocab_eq,device const F *eta,device F *partial,
+    constant uint3 &p,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    F acc=0;
+    for(uint i=group*512+lane;i<min(p.x,(group+1)*512);i+=128){
+        uint ordinal=p.y+i,element=ordinal/11,digit=ordinal%11,row=element/151937,v=element%151937;
+        if(row>=p.z)break;
+        long val=long(address[i])<<(digit*4);
+        bool winner_bound=v==151936;
+        if(!winner_bound)val=-val;
+        if(!digit){
+            long y=long(scores[row])-long(!winner_bound && v<ids[row]);
+            val+=winner_bound?y*16384-8192+long(y<=0):y*16384+8192-long(y>=0);
+        }
+        F basis=times(row_eq[row],winner_bound?*eta:vocab_eq[v]);
+        ulong mag=abs(val);
+        F term=times(basis,F(uint(mag),uint(mag>>32),0,0));
+        acc=val<0?field_sub(acc,term):field_add(acc,term);
+    }
+    threadgroup F tmp[128];tmp[lane]=acc;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=64;n;n>>=1){if(lane<n)tmp[lane]=field_add(tmp[lane],tmp[lane+n]);threadgroup_barrier(mem_flags::mem_threadgroup);}
+    if(!lane)partial[group]=tmp[0];
+}
+kernel void head_weight_tiles(device const short *w,device const F *eq,device F *out,
+    constant uint &vocab,uint i [[thread_position_in_grid]]){
+    uint h=i%1024,start=i/1024*256;F sum=0;
+    for(uint j=start;j<min(start+256,vocab);j++)sum=field_add(sum,signed_scale(eq[j],int(w[j*1024+h])));
+    out[i]=sum;
+}
+kernel void head_factors(device const int *head,device const short *weights,device const uint *ids,
+    device const F *common,device const F *row_eq,device const F *eta,device F *a,device F *b,
+    constant uint &rows,uint i [[thread_position_in_grid]]){
+    uint row=i/1024,h=i%1024;
+    if(row>=rows){a[i]=0;b[i]=0;return;}
+    a[i]=signed_scale(word(1),head[i]);
+    b[i]=times(row_eq[row],field_add(common[h],signed_scale(*eta,weights[ids[row]*1024+h])));
+}
+kernel void head_total(device const F *partial,device F *out,constant uint &count,uint lane [[thread_index_in_threadgroup]]){
+    F sum=0;for(uint j=lane;j<count;j+=128)sum=field_add(sum,partial[j]);
+    threadgroup F tmp[128];tmp[lane]=sum;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=64;n;n>>=1){if(lane<n)tmp[lane]=field_add(tmp[lane],tmp[lane+n]);threadgroup_barrier(mem_flags::mem_threadgroup);}
+    if(!lane)*out=tmp[0];
+}

@@ -245,7 +245,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
 
         eprintln!(
-            "{n}-token trace + partial reverse proof through all 28 blocks to the embedding table wall {:?}, GPU {:.3} ms, token {:?}",
+            "{n}-token trace, commitments and reverse model Sumchecks through all 28 blocks to the embedding table wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected
@@ -291,6 +291,10 @@ with open(sys.argv[1],'rb') as f:
         if let Some(path) = std::env::var_os("QWEN3_PROOF_FILE") {
             std::fs::write(path, &encoded).unwrap();
         }
+        eprintln!(
+            "{n}-token proof generation including serialization and requested file write {:?}",
+            start.elapsed()
+        );
         assert!(reduce(
             &encoded[..encoded.len() - 1],
             &trace.selected,

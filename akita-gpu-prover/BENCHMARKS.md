@@ -1647,3 +1647,25 @@ field results and span lists matched. The old evaluator took 13.3–116.7 ms
 and the new one took 1.1–6.3 ms across these cases. The independent
 schoolbook-ring and Akita opening regression passed for both schedules after
 both verifier changes.
+
+### All 28 Qwen3 blocks with head RMSNorm, attention division and final K/V rounding
+
+On the real Qwen3-0.6B checkpoint, input IDs `46358 44378 35762` at
+output position 2 produced greedy ID 429. The independent verifier accepted
+the 68,650,081-byte proof, including every model identity, 13 output-head
+openings and 876 lookup openings. An independent replay of the saved bytes
+also passed. These timings were recorded while other tests were active.
+
+| Three input tokens, one output | Wall time |
+| --- | ---: |
+| Forward execution, reverse model Sumchecks and commitments together | 26.350 s |
+| Output-head Akita openings | 6.379 s |
+| Lookup Akita openings | 517.587 s |
+| Total before serialization | 550.316 s |
+| Verification in the original run | 182.327 s |
+| Verification of the saved file with arithmetic checked before PCS | 132.623 s |
+
+The prover spent 94% of the measured generation time on lookup openings.
+The two verification runs used different system loads. Their timing
+difference does not isolate the effect of reordering the checks. The table
+excludes checkpoint loading and public key setup.

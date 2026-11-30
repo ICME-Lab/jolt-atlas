@@ -2620,32 +2620,57 @@ mod metal {
                     for (i, &pos) in positions.iter().enumerate() {
                         let offset = i * 212 * 16;
                         m.dispatch(e, 4, &[(rows, (i * 35 + 24) * 16), (common, 0)], 1024u32, 8);
-                        m.dispatch(
-                            e,
-                            75,
-                            &[
-                                (common, 0),
-                                (&mid, 0),
-                                (&key, 0),
-                                (sealed, 0),
-                                (dc, 0),
-                                (output, offset),
-                            ],
-                            [i as u32, pos, 0, 0],
-                            1,
-                        );
-                        m.dispatch(
-                            e,
-                            6,
-                            &[(self.weights.last().unwrap(), 0), (common, 0), (wtiles, 0)],
-                            [1024u32, 3072],
-                            32 * 24,
-                        );
-                        m.dispatch(e, 7, &[(wtiles, 0), (gb, 0)], [32u32, 3072], 24);
+                        // Both residual additions reduce to a rounded matrix product at the same point.
+                        let project_residual =
+                            |skip: &Object,
+                             remainder: &Object,
+                             factors: &Object,
+                             matrix: &Object,
+                             width: u32,
+                             record: usize| {
+                                let domain = width.next_power_of_two();
+                                let rounds = domain.ilog2();
+                                m.dispatch(
+                                    e,
+                                    75,
+                                    &[
+                                        (common, 0),
+                                        (skip, 0),
+                                        (remainder, 0),
+                                        (sealed, 0),
+                                        (dc, 0),
+                                        (output, offset),
+                                    ],
+                                    [i as u32, pos, record as u32, 0],
+                                    1,
+                                );
+                                let groups = width as usize / 128;
+                                m.dispatch(
+                                    e,
+                                    6,
+                                    &[(matrix, 0), (common, 0), (wtiles, 0)],
+                                    [1024, width],
+                                    32 * groups,
+                                );
+                                m.dispatch(e, 7, &[(wtiles, 0), (gb, 0)], [32, width], groups);
+                                m.dispatch(
+                                    e,
+                                    76,
+                                    &[(factors, 0), (ga, 0), (gb, 0)],
+                                    [pos, width],
+                                    domain as usize / 128,
+                                );
+                                m.record_product(e, ga, gb, dc, dm, dp, domain);
+                                m.dispatch(
+                                    e,
+                                    77,
+                                    &[(dm, 0), (ga, 0), (output, offset + record * 16)],
+                                    rounds,
+                                    1,
+                                );
+                            };
                         let gated = gate_output.as_ref().unwrap();
-                        m.dispatch(e, 76, &[(gated, 0), (ga, 0), (gb, 0)], [pos, 3072], 32);
-                        m.record_product(e, ga, gb, dc, dm, dp, 4096);
-                        m.dispatch(e, 77, &[(dm, 0), (ga, 0), (output, offset)], 12u32, 1);
+                        project_residual(&mid, &key, gated, self.weights.last().unwrap(), 3072, 0);
                         m.dispatch(e, 4, &[(dm, 12 * 32), (wtiles, 0)], 4096u32, 32);
                         m.dispatch(
                             e,
@@ -2782,38 +2807,13 @@ mod metal {
                             4096u32,
                             32,
                         );
-                        m.dispatch(e, 4, &[(rows, (i * 35 + 24) * 16), (common, 0)], 1024u32, 8);
-                        m.dispatch(
-                            e,
-                            75,
-                            &[
-                                (common, 0),
-                                (&residuals[27], 0),
-                                (&query, 0),
-                                (sealed, 0),
-                                (dc, 0),
-                                (output, offset),
-                            ],
-                            [i as u32, pos, 187, 0],
-                            1,
-                        );
-                        let o_proj = &self.weights[self.weights.len() - 5];
-                        m.dispatch(
-                            e,
-                            6,
-                            &[(o_proj, 0), (common, 0), (wtiles, 0)],
-                            [1024u32, 2048],
-                            32 * 16,
-                        );
-                        m.dispatch(e, 7, &[(wtiles, 0), (gb, 0)], [32u32, 2048], 16);
-                        m.dispatch(e, 76, &[(&att, 0), (ga, 0), (gb, 0)], [pos, 2048], 16);
-                        m.record_product(e, ga, gb, dc, dm, dp, 2048);
-                        m.dispatch(
-                            e,
-                            77,
-                            &[(dm, 0), (ga, 0), (output, offset + 187 * 16)],
-                            11u32,
-                            1,
+                        project_residual(
+                            &residuals[27],
+                            &query,
+                            &att,
+                            &self.weights[self.weights.len() - 5],
+                            2048,
+                            187,
                         );
                     }
                     m.dispatch(

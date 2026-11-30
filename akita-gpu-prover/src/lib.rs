@@ -2348,6 +2348,7 @@ mod metal {
                         m.buffer(
                             (tile_count * 1024)
                                 .max(8192 * time_bound)
+                                .max(4 * live * live)
                                 .max(time_bound * 16 + (2 * 8192 * 16).max(384 * time_bound))
                                 * 16,
                             true,
@@ -2455,7 +2456,7 @@ mod metal {
                 + 1
                 + 10;
             let input_records = commit
-                .map(|_| m.buffer(k * input_stride * 16, false))
+                .map(|_| m.buffer(k * 27 * input_stride * 16, false))
                 .transpose()?;
             let down = commit
                 .map(|_| -> Result<_, String> {
@@ -2529,8 +2530,11 @@ mod metal {
                     );
                 };
                 run(17, &[&self.weights[0], &tok, &residuals[0]], 1024, n * 8);
-                for (l, w) in self.weights[3..].chunks_exact(11).enumerate() {
-                    let previous = previous.as_ref().filter(|_| l == 26);
+                let forward_block = |l: usize,
+                                     n: usize,
+                                     previous: Option<&BlockTrace>,
+                                     scores: &Object| {
+                    let w = &self.weights[3 + 11 * l..][..11];
                     let query = previous.map_or(&query, |p| &p.rotary[0]);
                     let key = previous.map_or(&key, |p| &p.rotary[1]);
                     let values = previous.map_or(&value, |v| &v.values);
@@ -2598,7 +2602,7 @@ mod metal {
                     }
                     let ranges = score_ranges.as_ref().filter(|_| l == 27);
                     let (selected, remainders, bound) = ranges
-                        .map_or((&pos, &scores, 0), |(idx, rem)| {
+                        .map_or((&pos, scores, 0), |(idx, rem)| {
                             (idx, rem, time_bound as u32)
                         });
                     m.dispatch(
@@ -2607,7 +2611,7 @@ mod metal {
                         &[
                             (query, 0),
                             (key, 0),
-                            (&scores, 0),
+                            (scores, 0),
                             (&error, 0),
                             (selected, 0),
                             (remainders, 0),
@@ -2616,7 +2620,11 @@ mod metal {
                         [
                             n as u32,
                             bound,
-                            if previous.is_some() { live as u32 } else { 0 },
+                            if previous.is_some() {
+                                live.min(n) as u32
+                            } else {
+                                0
+                            },
                             0,
                         ],
                         n * 16,
@@ -2626,7 +2634,7 @@ mod metal {
                             e,
                             112,
                             &[
-                                (&scores, 0),
+                                (scores, 0),
                                 (&pos, 0),
                                 (digits, k * 486400),
                                 (digits, k * (486400 + 64 * time_bound)),
@@ -2638,14 +2646,14 @@ mod metal {
                     }
                     let attention = previous.map_or(&att, |v| &v.attention);
                     let (keys, masses, numerators, count) = previous
-                        .map_or((&scores, &scores, &scores, 0), |p| {
-                            (&p.keys, &p.masses, &p.numerators, live as u32)
+                        .map_or((scores, scores, scores, 0), |p| {
+                            (&p.keys, &p.masses, &p.numerators, live.min(n) as u32)
                         });
                     m.dispatch(
                         e,
                         22,
                         &[
-                            (&scores, 0),
+                            (scores, 0),
                             (values, 0),
                             (&self.exp, 0),
                             (attention, 0),
@@ -2690,7 +2698,11 @@ mod metal {
                             n as u32,
                             1024,
                             3072,
-                            if l >= 26 && commit.is_some() { 2 } else { 0 },
+                            if previous.is_some() || l == 27 && commit.is_some() {
+                                2
+                            } else {
+                                0
+                            },
                         ],
                         n.div_ceil(8) * 192,
                     );
@@ -2718,6 +2730,9 @@ mod metal {
                         0,
                         n * 8,
                     );
+                };
+                for l in 0..28 {
+                    forward_block(l, n, previous.as_ref().filter(|_| l == 26), &scores);
                 }
                 run(25, &[&residuals[28], &pos, &head], 1024, k * 8);
                 norm(&head, &self.weights[1], &head, 1024, k, commit.is_some());
@@ -3420,693 +3435,748 @@ mod metal {
                             &[
                                 (dm, 0),
                                 (ga, 0),
-                                (input_records.as_ref().unwrap(), i * input_stride * 16),
+                                (input_records.as_ref().unwrap(), i * 27 * input_stride * 16),
                             ],
                             nrounds as u32,
                             1,
                         );
                         let t = time.ilog2() as usize;
 
-                        let rec = |j: usize| {
-                            (input_records.as_ref().unwrap(), (i * input_stride + j) * 16)
-                        };
-                        let value = 3 * nrounds;
-                        let record_norm = |raw: &Object,
-                                           normalized: &Object,
-                                           norm_weight: &Object,
-                                           coords: (&Object, usize),
-                                           value: usize,
-                                           skip_channel: (&Object, usize),
-                                           skip_time: (&Object, usize),
-                                           weighted: u32,
-                                           stats: usize,
-                                           rows: u32,
-                                           live_rows: u32,
-                                           width: u32| {
-                            let t = rows.ilog2() as usize;
-                            let nrounds = t + width.ilog2() as usize;
-                            let square = stats + 4 * t + 9;
-                            m.dispatch(
-                                e,
-                                125,
-                                &[
-                                    (raw, 0),
-                                    (normalized, 0),
-                                    (norm_weight, 0),
-                                    coords,
-                                    (wtiles, 0),
-                                ],
-                                [live_rows - 1, rows, width, width],
-                                rows as usize,
-                            );
-                            m.dispatch(
-                                e,
-                                134,
-                                &[(wtiles, 0), rec(stats), (dc, 0), rec(value)],
-                                [rows, width],
-                                1,
-                            );
-                            m.dispatch(
-                                e,
-                                135,
-                                &[
-                                    (raw, 0),
-                                    (norm_weight, 0),
-                                    coords,
-                                    rec(stats),
-                                    skip_channel,
-                                    skip_time,
-                                    (wtiles, 0),
-                                ],
-                                [live_rows - 1, rows, weighted, width],
-                                (rows * width / 128) as usize,
-                            );
-                            for rd in 0..nrounds {
-                                let pairs = (width * rows) >> (rd + 1);
+                        let mut prior = None;
+                        for layer in (0..27).rev() {
+                            let rec = |j: usize| {
+                                (
+                                    input_records.as_ref().unwrap(),
+                                    ((i * 27 + 26 - layer) * input_stride + j) * 16,
+                                )
+                            };
+                            let value = 3 * nrounds;
+                            let record_norm =
+                                |raw: &Object,
+                                 normalized: &Object,
+                                 norm_weight: &Object,
+                                 coords: (&Object, usize),
+                                 value: usize,
+                                 skip_channel: (&Object, usize),
+                                 skip_time: (&Object, usize),
+                                 weighted: u32,
+                                 stats: usize,
+                                 rows: u32,
+                                 live_rows: u32,
+                                 width: u32| {
+                                    let t = rows.ilog2() as usize;
+                                    let nrounds = t + width.ilog2() as usize;
+                                    let square = stats + 4 * t + 9;
+                                    m.dispatch(
+                                        e,
+                                        125,
+                                        &[
+                                            (raw, 0),
+                                            (normalized, 0),
+                                            (norm_weight, 0),
+                                            coords,
+                                            (wtiles, 0),
+                                        ],
+                                        [live_rows - 1, rows, width, width],
+                                        rows as usize,
+                                    );
+                                    m.dispatch(
+                                        e,
+                                        134,
+                                        &[(wtiles, 0), rec(stats), (dc, 0), rec(value)],
+                                        [rows, width],
+                                        1,
+                                    );
+                                    m.dispatch(
+                                        e,
+                                        135,
+                                        &[
+                                            (raw, 0),
+                                            (norm_weight, 0),
+                                            coords,
+                                            rec(stats),
+                                            skip_channel,
+                                            skip_time,
+                                            (wtiles, 0),
+                                        ],
+                                        [live_rows - 1, rows, weighted, width],
+                                        (rows * width / 128) as usize,
+                                    );
+                                    for rd in 0..nrounds {
+                                        let pairs = (width * rows) >> (rd + 1);
+                                        let groups = pairs.div_ceil(512);
+                                        let point = rec(square + 3 * nrounds + 1 + rd);
+                                        m.dispatch(
+                                            e,
+                                            136,
+                                            &[(wtiles, 0), (ga, 0)],
+                                            pairs,
+                                            groups as usize,
+                                        );
+                                        m.dispatch(
+                                            e,
+                                            57,
+                                            &[(ga, 0), rec(square + 3 * rd), (dc, 0), point],
+                                            groups,
+                                            1,
+                                        );
+                                        m.dispatch(
+                                            e,
+                                            137,
+                                            &[(wtiles, 0), point, rec(square + 3 * nrounds)],
+                                            pairs,
+                                            pairs.div_ceil(128) as usize,
+                                        );
+                                    }
+                                    square
+                                };
+                            let square = if let Some((old, byte)) = prior {
+                                let square = value + 1 + 4 * t + 9;
+                                m.dispatch(
+                                    e,
+                                    163,
+                                    &[(old, byte), rec(square + 3 * nrounds)],
+                                    (1 + nrounds) as u32,
+                                    1,
+                                );
+                                square
+                            } else {
+                                record_norm(
+                                    &residuals[27],
+                                    v_input.as_ref().unwrap(),
+                                    &self.weights[self.weights.len() - 11],
+                                    (dm, 2 * nrounds * 16),
+                                    value,
+                                    (output, offset + 235 * 16),
+                                    (dm, 0),
+                                    0,
+                                    value + 1,
+                                    time,
+                                    pos + 1,
+                                    1024,
+                                )
+                            };
+                            let projection = square + 4 * nrounds + 1;
+                            if layer != 26 || i != 0 {
+                                forward_block(layer, (pos + 1) as usize, previous.as_ref(), wtiles);
+                            }
+                            let w = &self.weights[3 + 11 * layer..][..11];
+                            let BlockTrace {
+                                rotary,
+                                head_norm,
+                                projected,
+                                projection_rem,
+                                qk_rem,
+                                keys,
+                                masses,
+                                numerators,
+                                values,
+                                value_rem,
+                                normalized: block_input,
+                                attention,
+                                attention_rem,
+                                skip: mid,
+                                activated,
+                                down_rem: rem,
+                                gate: g,
+                                up: u,
+                                hidden,
+                                rem: dual_rem,
+                            } = previous.as_ref().unwrap();
+                            let time_point = square + 3 * nrounds + 1;
+                            let live = pos + 1;
+                            let project =
+                                |mid: &Object,
+                                 rem: &Object,
+                                 activated: &Object,
+                                 matrix: &Object,
+                                 width: u32,
+                                 time_point: usize,
+                                 projection: usize| {
+                                    let groups = (width / 128) as usize;
+                                    let te = (ga, 4096 * 16);
+                                    m.dispatch(
+                                        e,
+                                        4,
+                                        &[rec(time_point), te],
+                                        time,
+                                        time.div_ceil(128) as usize,
+                                    );
+                                    m.dispatch(
+                                        e,
+                                        4,
+                                        &[rec(time_point + t), (common, 0)],
+                                        1024u32,
+                                        8,
+                                    );
+
+                                    m.dispatch(
+                                        e,
+                                        138,
+                                        &[(mid, 0), (rem, 0), te, (common, 0), (wtiles, 0)],
+                                        live,
+                                        live as usize,
+                                    );
+                                    m.dispatch(
+                                        e,
+                                        139,
+                                        &[
+                                            (wtiles, 0),
+                                            (dc, 0),
+                                            rec(time_point - 1),
+                                            rec(projection),
+                                            (ga, 0),
+                                            (gb, 0),
+                                        ],
+                                        live,
+                                        1,
+                                    );
+                                    m.dispatch(
+                                        e,
+                                        5,
+                                        &[(activated, 0), te, (wtiles, 0)],
+                                        [live, width],
+                                        live.div_ceil(32) as usize * groups,
+                                    );
+                                    m.dispatch(
+                                        e,
+                                        7,
+                                        &[(wtiles, 0), (ga, 0)],
+                                        [live.div_ceil(32), width],
+                                        groups,
+                                    );
+                                    m.dispatch(
+                                        e,
+                                        6,
+                                        &[(matrix, 0), (common, 0), (wtiles, 0)],
+                                        [1024u32, width],
+                                        32 * groups,
+                                    );
+                                    m.dispatch(
+                                        e,
+                                        7,
+                                        &[(wtiles, 0), (gb, 0)],
+                                        [32u32, width],
+                                        groups,
+                                    );
+                                    m.record_product(
+                                        e,
+                                        ga,
+                                        gb,
+                                        dc,
+                                        dm,
+                                        dp,
+                                        width.next_power_of_two(),
+                                    );
+                                    m.dispatch(
+                                        e,
+                                        77,
+                                        &[(dm, 0), (ga, 0), rec(projection)],
+                                        width.next_power_of_two().ilog2(),
+                                        1,
+                                    );
+                                };
+                            project(mid, rem, activated, &w[10], 3072, time_point, projection);
+                            let gate = projection + 27;
+                            let depth = t + 12;
+                            for rd in 0..depth {
+                                let timebits = t.saturating_sub(rd + 1);
+                                let cbits = (depth - rd - 1).min(12);
+                                let tc = rec(time_point + (rd + 1).min(t));
+                                let cc = (dm, (24 + 12 - cbits) * 16);
+                                let original = if rd < t {
+                                    rec(time_point + rd)
+                                } else {
+                                    (dm, (24 + rd - t) * 16)
+                                };
+                                let nt = 1u32 << timebits;
+                                let nc = 1u32 << cbits;
+                                let pairs = nt * nc;
                                 let groups = pairs.div_ceil(512);
-                                let point = rec(square + 3 * nrounds + 1 + rd);
-                                m.dispatch(e, 136, &[(wtiles, 0), (ga, 0)], pairs, groups as usize);
+                                let tb = (gb, 0);
+                                let cb = (gb, time as usize * 16);
+                                m.dispatch(e, 4, &[tc, tb], nt, nt.div_ceil(128) as usize);
+                                m.dispatch(e, 4, &[cc, cb], nc, nc.div_ceil(128) as usize);
+                                m.dispatch(
+                                    e,
+                                    140,
+                                    &[
+                                        (g, 0),
+                                        (u, 0),
+                                        (activated, 0),
+                                        (&self.silu, 0),
+                                        (wtiles, 0),
+                                        tb,
+                                        cb,
+                                        original,
+                                        (ga, 0),
+                                    ],
+                                    [pairs, live, nc, u32::from(rd == 0)],
+                                    groups as usize,
+                                );
+                                if rd == 0 {
+                                    m.dispatch(
+                                        e,
+                                        141,
+                                        &[(ga, 0), rec(gate - 1), (dc, 0)],
+                                        groups,
+                                        1,
+                                    );
+                                }
+                                let pt = rec(gate + 1 + 3 * depth + rd);
                                 m.dispatch(
                                     e,
                                     57,
-                                    &[(ga, 0), rec(square + 3 * rd), (dc, 0), point],
+                                    &[(ga, 0), rec(gate + 1 + 3 * rd), (dc, 0), pt],
                                     groups,
                                     1,
                                 );
                                 m.dispatch(
                                     e,
-                                    137,
-                                    &[(wtiles, 0), point, rec(square + 3 * nrounds)],
-                                    pairs,
+                                    142,
+                                    &[
+                                        (g, 0),
+                                        (u, 0),
+                                        (activated, 0),
+                                        (&self.silu, 0),
+                                        (wtiles, 0),
+                                        pt,
+                                        rec(gate + 1 + 4 * depth),
+                                    ],
+                                    [pairs, live, u32::from(rd == 0)],
                                     pairs.div_ceil(128) as usize,
                                 );
                             }
-                            square
-                        };
-                        let square = record_norm(
-                            &residuals[27],
-                            v_input.as_ref().unwrap(),
-                            &self.weights[self.weights.len() - 11],
-                            (dm, 2 * nrounds * 16),
-                            value,
-                            (output, offset + 235 * 16),
-                            (dm, 0),
-                            0,
-                            value + 1,
-                            time,
-                            pos + 1,
-                            1024,
-                        );
-                        let projection = square + 4 * nrounds + 1;
-                        let layer = 26;
-                        let w = &self.weights[3 + 11 * layer..][..11];
-                        let BlockTrace {
-                            rotary,
-                            head_norm,
-                            projected,
-                            projection_rem,
-                            qk_rem,
-                            keys,
-                            masses,
-                            numerators,
-                            values,
-                            value_rem,
-                            normalized: block_input,
-                            attention,
-                            attention_rem,
-                            skip: mid,
-                            activated,
-                            down_rem: rem,
-                            gate: g,
-                            up: u,
-                            hidden,
-                            rem: dual_rem,
-                        } = previous.as_ref().unwrap();
-                        let time_point = square + 3 * nrounds + 1;
-                        let live = pos + 1;
-                        let project = |mid: &Object,
-                                       rem: &Object,
-                                       activated: &Object,
-                                       matrix: &Object,
-                                       width: u32,
-                                       time_point: usize,
-                                       projection: usize| {
-                            let groups = (width / 128) as usize;
+                            let factor = gate + 1 + 4 * depth;
+                            let coord = gate + 1 + 3 * depth;
                             let te = (ga, 4096 * 16);
+                            m.dispatch(e, 4, &[rec(coord), te], time, time.div_ceil(128) as usize);
+                            m.dispatch(e, 4, &[rec(coord + t), (gb, 0)], 4096u32, 32);
+                            let groups = live * 24;
                             m.dispatch(
                                 e,
-                                4,
-                                &[rec(time_point), te],
-                                time,
-                                time.div_ceil(128) as usize,
-                            );
-                            m.dispatch(e, 4, &[rec(time_point + t), (common, 0)], 1024u32, 8);
-
-                            m.dispatch(
-                                e,
-                                138,
-                                &[(mid, 0), (rem, 0), te, (common, 0), (wtiles, 0)],
+                                143,
+                                &[(g, 0), (dual_rem, 0), te, (gb, 0), (wtiles, 0)],
                                 live,
-                                live as usize,
-                            );
-                            m.dispatch(
-                                e,
-                                139,
-                                &[
-                                    (wtiles, 0),
-                                    (dc, 0),
-                                    rec(time_point - 1),
-                                    rec(projection),
-                                    (ga, 0),
-                                    (gb, 0),
-                                ],
-                                live,
-                                1,
-                            );
-                            m.dispatch(
-                                e,
-                                5,
-                                &[(activated, 0), te, (wtiles, 0)],
-                                [live, width],
-                                live.div_ceil(32) as usize * groups,
-                            );
-                            m.dispatch(
-                                e,
-                                7,
-                                &[(wtiles, 0), (ga, 0)],
-                                [live.div_ceil(32), width],
-                                groups,
-                            );
-                            m.dispatch(
-                                e,
-                                6,
-                                &[(matrix, 0), (common, 0), (wtiles, 0)],
-                                [1024u32, width],
-                                32 * groups,
-                            );
-                            m.dispatch(e, 7, &[(wtiles, 0), (gb, 0)], [32u32, width], groups);
-                            m.record_product(e, ga, gb, dc, dm, dp, width.next_power_of_two());
-                            m.dispatch(
-                                e,
-                                77,
-                                &[(dm, 0), (ga, 0), rec(projection)],
-                                width.next_power_of_two().ilog2(),
-                                1,
-                            );
-                        };
-                        project(mid, rem, activated, &w[10], 3072, time_point, projection);
-                        let gate = projection + 27;
-                        let depth = t + 12;
-                        for rd in 0..depth {
-                            let timebits = t.saturating_sub(rd + 1);
-                            let cbits = (depth - rd - 1).min(12);
-                            let tc = rec(time_point + (rd + 1).min(t));
-                            let cc = (dm, (24 + 12 - cbits) * 16);
-                            let original = if rd < t {
-                                rec(time_point + rd)
-                            } else {
-                                (dm, (24 + rd - t) * 16)
-                            };
-                            let nt = 1u32 << timebits;
-                            let nc = 1u32 << cbits;
-                            let pairs = nt * nc;
-                            let groups = pairs.div_ceil(512);
-                            let tb = (gb, 0);
-                            let cb = (gb, time as usize * 16);
-                            m.dispatch(e, 4, &[tc, tb], nt, nt.div_ceil(128) as usize);
-                            m.dispatch(e, 4, &[cc, cb], nc, nc.div_ceil(128) as usize);
-                            m.dispatch(
-                                e,
-                                140,
-                                &[
-                                    (g, 0),
-                                    (u, 0),
-                                    (activated, 0),
-                                    (&self.silu, 0),
-                                    (wtiles, 0),
-                                    tb,
-                                    cb,
-                                    original,
-                                    (ga, 0),
-                                ],
-                                [pairs, live, nc, u32::from(rd == 0)],
                                 groups as usize,
                             );
-                            if rd == 0 {
-                                m.dispatch(e, 141, &[(ga, 0), rec(gate - 1), (dc, 0)], groups, 1);
-                            }
-                            let pt = rec(gate + 1 + 3 * depth + rd);
-                            m.dispatch(
-                                e,
-                                57,
-                                &[(ga, 0), rec(gate + 1 + 3 * rd), (dc, 0), pt],
-                                groups,
-                                1,
-                            );
-                            m.dispatch(
-                                e,
-                                142,
-                                &[
-                                    (g, 0),
-                                    (u, 0),
-                                    (activated, 0),
-                                    (&self.silu, 0),
-                                    (wtiles, 0),
-                                    pt,
-                                    rec(gate + 1 + 4 * depth),
-                                ],
-                                [pairs, live, u32::from(rd == 0)],
-                                pairs.div_ceil(128) as usize,
-                            );
-                        }
-                        let factor = gate + 1 + 4 * depth;
-                        let coord = gate + 1 + 3 * depth;
-                        let te = (ga, 4096 * 16);
-                        m.dispatch(e, 4, &[rec(coord), te], time, time.div_ceil(128) as usize);
-                        m.dispatch(e, 4, &[rec(coord + t), (gb, 0)], 4096u32, 32);
-                        let groups = live * 24;
-                        m.dispatch(
-                            e,
-                            143,
-                            &[(g, 0), (dual_rem, 0), te, (gb, 0), (wtiles, 0)],
-                            live,
-                            groups as usize,
-                        );
-                        m.dispatch(e, 144, &[(wtiles, 0), rec(factor), (dc, 0)], groups, 1);
-                        m.dispatch(
-                            e,
-                            5,
-                            &[(hidden, 0), te, (wtiles, 0)],
-                            [live, 1024],
-                            live.div_ceil(32) as usize * 8,
-                        );
-                        m.dispatch(e, 7, &[(wtiles, 0), (ga, 0)], [live.div_ceil(32), 1024], 8);
-
-                        for (idx, dst) in [(8, (common, 0)), (9, (ga, 1024 * 16))] {
-                            m.dispatch(
-                                e,
-                                6,
-                                &[(&w[idx], 0), (gb, 0), (wtiles, 0)],
-                                [3072u32, 1024],
-                                96 * 8,
-                            );
-                            m.dispatch(e, 7, &[(wtiles, 0), dst], [96u32, 1024], 8);
-                        }
-                        m.dispatch(
-                            e,
-                            145,
-                            &[(common, 0), (ga, 1024 * 16), rec(factor + 5), (gb, 0)],
-                            0u32,
-                            8,
-                        );
-                        m.record_product(e, ga, gb, dc, dm, dp, 1024);
-                        m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(factor + 4)], 10u32, 1);
-                        let joined = (ga, 4096 * 16);
-                        m.dispatch(e, 146, &[rec(coord), (dm, 20 * 16), joined], t as u32, 1);
-                        let post_square = record_norm(
-                            mid,
-                            hidden,
-                            &w[7],
-                            joined,
-                            factor + 26,
-                            rec(time_point + t),
-                            rec(time_point),
-                            1,
-                            factor + 27,
-                            time,
-                            live,
-                            1024,
-                        );
-                        project(
-                            &residuals[layer],
-                            attention_rem,
-                            attention,
-                            &w[6],
-                            2048,
-                            post_square + 3 * nrounds + 1,
-                            post_square + 4 * nrounds + 1,
-                        );
-                        let ot = post_square + 3 * nrounds + 1;
-                        let head = (dm, 22 * 16);
-                        let division = post_square + 4 * nrounds + 1 + 25;
-                        let depth = t + 4;
-                        m.dispatch(
-                            e,
-                            147,
-                            &[
-                                (numerators, 0),
-                                (masses, 0),
-                                (attention, 0),
-                                rec(ot),
-                                head,
-                                (wtiles, 0),
-                            ],
-                            [live, time],
-                            time as usize * 16,
-                        );
-                        m.dispatch(e, 148, &[(wtiles, 0), rec(division - 1), (dc, 0)], time, 1);
-                        m.dispatch(
-                            e,
-                            4,
-                            &[rec(division + 3 * depth), (ga, 0)],
-                            time,
-                            time.div_ceil(128) as usize,
-                        );
-                        m.dispatch(e, 4, &[(dm, 26 * 16), (common, 0)], 128u32, 1);
-                        m.dispatch(
-                            e,
-                            149,
-                            &[
-                                (keys, 0),
-                                (&self.exp, 0),
-                                (values, 0),
-                                (ga, 0),
-                                (common, 0),
-                                rec(division),
-                                (wtiles, 0),
-                            ],
-                            [live, time],
-                            (time as usize * 16).div_ceil(128),
-                        );
-                        m.dispatch(e, 150, &[(wtiles, 0), rec(division), (dc, 0)], time, 1);
-                        let pv = division + 4 * depth + 5;
-                        let pt = pv + 3 * depth;
-                        let factors = pv + 4 * depth;
-                        let te = (ga, 4096 * 16);
-                        m.dispatch(e, 4, &[rec(pt + 4), te], time, time.div_ceil(128) as usize);
-                        m.dispatch(e, 151, &[rec(pt), (dm, 26 * 16), (common, 0)], 0u32, 8);
-                        let contract = |matrix: &Object, out: &Object| {
+                            m.dispatch(e, 144, &[(wtiles, 0), rec(factor), (dc, 0)], groups, 1);
                             m.dispatch(
                                 e,
                                 5,
-                                &[(matrix, 0), te, (wtiles, 0)],
+                                &[(hidden, 0), te, (wtiles, 0)],
                                 [live, 1024],
                                 live.div_ceil(32) as usize * 8,
                             );
+                            m.dispatch(e, 7, &[(wtiles, 0), (ga, 0)], [live.div_ceil(32), 1024], 8);
+
+                            for (idx, dst) in [(8, (common, 0)), (9, (ga, 1024 * 16))] {
+                                m.dispatch(
+                                    e,
+                                    6,
+                                    &[(&w[idx], 0), (gb, 0), (wtiles, 0)],
+                                    [3072u32, 1024],
+                                    96 * 8,
+                                );
+                                m.dispatch(e, 7, &[(wtiles, 0), dst], [96u32, 1024], 8);
+                            }
                             m.dispatch(
                                 e,
-                                7,
-                                &[(wtiles, 0), (out, 0)],
-                                [live.div_ceil(32), 1024],
+                                145,
+                                &[(common, 0), (ga, 1024 * 16), rec(factor + 5), (gb, 0)],
+                                0u32,
                                 8,
                             );
-                        };
-                        contract(value_rem, gb);
-                        m.dispatch(
-                            e,
-                            152,
-                            &[(common, 0), (gb, 0), rec(factors), (dc, 0)],
-                            0u32,
-                            1,
-                        );
-                        contract(block_input, ga);
-                        m.dispatch(
-                            e,
-                            6,
-                            &[(&w[3], 0), (common, 0), (wtiles, 0)],
-                            [1024u32, 1024],
-                            32 * 8,
-                        );
-                        m.dispatch(e, 7, &[(wtiles, 0), (gb, 0)], [32u32, 1024], 8);
-                        m.record_product(e, ga, gb, dc, dm, dp, 1024);
-                        m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(factors + 1)], 10u32, 1);
-                        let vcoords = rec(input_stride - 10);
-                        m.dispatch(e, 163, &[(dm, 20 * 16), vcoords], 10u32, 1);
-                        let ex = factors + 24;
-                        let bins = 16u32 * 4097 * 8;
-                        let rows = (wtiles, bins as usize * 4);
-                        m.dispatch(
-                            e,
-                            4,
-                            &[rec(division + 3 * depth), (ga, 0)],
-                            time,
-                            time.div_ceil(128) as usize,
-                        );
-                        m.dispatch(e, 4, &[rec(pt), (common, 0)], 16u32, 1);
-                        m.dispatch(
-                            e,
-                            4,
-                            &[rec(pt + 4), (gb, 0)],
-                            time,
-                            time.div_ceil(128) as usize,
-                        );
-                        m.dispatch(e, 153, &[(wtiles, 0)], bins, bins.div_ceil(128) as usize);
-                        m.dispatch(
-                            e,
-                            154,
-                            &[
-                                (keys, 0),
-                                (masses, 0),
-                                (ga, 0),
-                                (common, 0),
-                                (gb, 0),
-                                (wtiles, 0),
-                                rows,
-                            ],
-                            live,
-                            live as usize * 16,
-                        );
-                        m.dispatch(e, 155, &[rows, rec(ex - 1), (dc, 0)], live * 16, 1);
-                        m.dispatch(
-                            e,
-                            156,
-                            &[(wtiles, 0), (&self.exp, 0), rec(ex + 4), (ga, 0), (gb, 0)],
-                            0u32,
-                            64,
-                        );
-                        m.record_product(e, ga, gb, dc, dm, dp, 8192);
-                        m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(ex + 5)], 13u32, 1);
-                        let rem = ex + 34;
-                        let rounds = t + 11;
-                        let qend = rem + 2 + 2 * rounds;
-                        let kend = qend + 2 + 2 * (rounds - 1);
-                        let qe = (gb, 0);
-                        let ke = (gb, time as usize * 16);
-                        let he = (gb, time as usize * 32);
-                        let sums = (gb, (2 * time as usize + 16) * 16);
-                        for (coords, dst, len) in [
-                            (rec(division + 3 * depth), qe, time),
-                            (rec(pt + 4), ke, time),
-                            (rec(pt), he, 16),
-                        ] {
-                            m.dispatch(e, 4, &[coords, dst], len, len.div_ceil(128) as usize);
-                        }
-                        m.dispatch(
-                            e,
-                            157,
-                            &[(qk_rem, 0), qe, ke, he, sums],
-                            live,
-                            16 * live as usize,
-                        );
-                        m.dispatch(e, 158, &[sums, rec(rem - 1), (dc, 0)], live * 16, 1);
-                        m.dispatch(
-                            e,
-                            159,
-                            &[
-                                (&rotary[0], 0),
-                                (&rotary[1], 0),
-                                qe,
-                                ke,
-                                he,
-                                (wtiles, 0),
-                                (ga, 0),
-                            ],
-                            [live, time],
-                            16,
-                        );
-                        m.record_product(e, wtiles, ga, dc, dm, dp, 2048 * time);
-                        m.dispatch(e, 77, &[(dm, 0), (wtiles, 0), rec(rem)], rounds as u32, 1);
-                        m.dispatch(e, 160, &[(ga, 0), rec(qend), (dc, 0)], 0u32, 1);
-                        let point = (dm, rounds * 32);
-                        let saved =
-                            |side: usize| (gb, (time as usize * 64 + 128 + side * rounds) * 16);
-                        m.dispatch(e, 163, &[point, saved(0)], rounds as u32, 1);
-                        m.dispatch(e, 161, &[point, qe, ke, sums], [live, time], 1);
-                        m.dispatch(
-                            e,
-                            162,
-                            &[(&rotary[1], 0), point, he, sums, (wtiles, 0), (ga, 0)],
-                            [live, time],
-                            8 * time as usize,
-                        );
-                        m.record_product(e, wtiles, ga, dc, dm, dp, 1024 * time);
-                        m.dispatch(
-                            e,
-                            77,
-                            &[(dm, 0), (wtiles, 0), rec(qend)],
-                            (rounds - 1) as u32,
-                            1,
-                        );
-                        m.dispatch(
-                            e,
-                            163,
-                            &[(dm, (rounds - 1) * 32), saved(1)],
-                            (rounds - 1) as u32,
-                            1,
-                        );
-                        let mut end = kend;
-                        for side in 0..2 {
-                            let heads = 16 >> side;
-                            let dim = rounds - side;
-                            let n = time * heads * 128;
-                            let groups = n / 128;
-                            m.dispatch(
-                                e,
-                                164,
-                                &[
-                                    (&head_norm[side], 0),
-                                    (&rotary[side], 0),
-                                    (&rope, 0),
-                                    saved(side),
-                                    (wtiles, 0),
-                                    (ga, 0),
-                                    (gb, 0),
-                                ],
-                                [live, time, heads, 0],
-                                groups as usize,
-                            );
-                            m.dispatch(
-                                e,
-                                165,
-                                &[
-                                    (gb, 0),
-                                    rec(if side == 0 { qend } else { kend }),
-                                    rec(end),
-                                    (dc, 0),
-                                ],
-                                groups,
+                            m.record_product(e, ga, gb, dc, dm, dp, 1024);
+                            m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(factor + 4)], 10u32, 1);
+                            let joined = (ga, 4096 * 16);
+                            m.dispatch(e, 146, &[rec(coord), (dm, 20 * 16), joined], t as u32, 1);
+                            let post_square = record_norm(
+                                mid,
+                                hidden,
+                                &w[7],
+                                joined,
+                                factor + 26,
+                                rec(time_point + t),
+                                rec(time_point),
                                 1,
+                                factor + 27,
+                                time,
+                                live,
+                                1024,
                             );
-                            m.record_product(e, wtiles, ga, dc, dm, dp, n);
-                            m.dispatch(e, 77, &[(dm, 0), (wtiles, 0), rec(end)], dim as u32, 1);
-                            m.dispatch(e, 163, &[(dm, dim * 32), saved(side)], dim as u32, 1);
-                            end += 2 * dim + 3;
-                        }
-                        let rope_end = [kend + 2 + 2 * rounds, end - 1];
-                        let mut qk_values = [0; 2];
-                        for side in 0..2 {
-                            let heads = 16 >> side;
-                            let square = record_norm(
-                                &projected[side],
-                                &head_norm[side],
-                                &w[4 + side],
-                                saved(side),
-                                rope_end[side],
-                                saved(side),
-                                saved(side),
-                                2,
-                                end,
-                                time * heads,
-                                live * heads,
-                                128,
+                            project(
+                                &residuals[layer],
+                                attention_rem,
+                                attention,
+                                &w[6],
+                                2048,
+                                post_square + 3 * nrounds + 1,
+                                post_square + 4 * nrounds + 1,
                             );
-                            qk_values[side] = square + 3 * (rounds - side);
-                            end = square + 4 * (rounds - side) + 1;
-                        }
-                        let basis = |side: usize| (gb, (side * time as usize) * 16);
-                        let wc = |side: usize| (gb, (3 * time as usize + side * 1024) * 16);
-                        let remrows = |side: usize| {
-                            (gb, (3 * time as usize + 3072 + side * time as usize) * 16)
-                        };
-                        for side in 0..2 {
-                            let width = 2048u32 >> side;
-                            let coord = qk_values[side] + 1;
+                            let ot = post_square + 3 * nrounds + 1;
+                            let head = (dm, 22 * 16);
+                            let division = post_square + 4 * nrounds + 1 + 25;
+                            let depth = t + 4;
+                            m.dispatch(
+                                e,
+                                147,
+                                &[
+                                    (numerators, 0),
+                                    (masses, 0),
+                                    (attention, 0),
+                                    rec(ot),
+                                    head,
+                                    (wtiles, 0),
+                                ],
+                                [live, time],
+                                time as usize * 16,
+                            );
+                            m.dispatch(e, 148, &[(wtiles, 0), rec(division - 1), (dc, 0)], time, 1);
                             m.dispatch(
                                 e,
                                 4,
-                                &[rec(coord), basis(side)],
+                                &[rec(division + 3 * depth), (ga, 0)],
                                 time,
                                 time.div_ceil(128) as usize,
                             );
+                            m.dispatch(e, 4, &[(dm, 26 * 16), (common, 0)], 128u32, 1);
                             m.dispatch(
                                 e,
-                                4,
-                                &[rec(coord + t), (ga, 0)],
-                                width,
-                                width as usize / 128,
-                            );
-                            m.dispatch(
-                                e,
-                                166,
+                                149,
                                 &[
-                                    (&projection_rem[side], 0),
-                                    basis(side),
+                                    (keys, 0),
+                                    (&self.exp, 0),
+                                    (values, 0),
                                     (ga, 0),
-                                    remrows(side),
+                                    (common, 0),
+                                    rec(division),
+                                    (wtiles, 0),
                                 ],
-                                width,
-                                live as usize,
+                                [live, time],
+                                (time as usize * 16).div_ceil(128),
                             );
+                            m.dispatch(e, 150, &[(wtiles, 0), rec(division), (dc, 0)], time, 1);
+                            let pv = division + 4 * depth + 5;
+                            let pt = pv + 3 * depth;
+                            let factors = pv + 4 * depth;
+                            let te = (ga, 4096 * 16);
+                            m.dispatch(e, 4, &[rec(pt + 4), te], time, time.div_ceil(128) as usize);
+                            m.dispatch(e, 151, &[rec(pt), (dm, 26 * 16), (common, 0)], 0u32, 8);
+                            let contract = |matrix: &Object, out: &Object| {
+                                m.dispatch(
+                                    e,
+                                    5,
+                                    &[(matrix, 0), te, (wtiles, 0)],
+                                    [live, 1024],
+                                    live.div_ceil(32) as usize * 8,
+                                );
+                                m.dispatch(
+                                    e,
+                                    7,
+                                    &[(wtiles, 0), (out, 0)],
+                                    [live.div_ceil(32), 1024],
+                                    8,
+                                );
+                            };
+                            contract(value_rem, gb);
+                            m.dispatch(
+                                e,
+                                152,
+                                &[(common, 0), (gb, 0), rec(factors), (dc, 0)],
+                                0u32,
+                                1,
+                            );
+                            contract(block_input, ga);
                             m.dispatch(
                                 e,
                                 6,
-                                &[(&w[1 + side], 0), (ga, 0), (wtiles, 0)],
-                                [width, 1024],
-                                (width / 32 * 8) as usize,
+                                &[(&w[3], 0), (common, 0), (wtiles, 0)],
+                                [1024u32, 1024],
+                                32 * 8,
                             );
-                            m.dispatch(e, 7, &[(wtiles, 0), wc(side)], [width / 32, 1024], 8);
+                            m.dispatch(e, 7, &[(wtiles, 0), (gb, 0)], [32u32, 1024], 8);
+                            m.record_product(e, ga, gb, dc, dm, dp, 1024);
+                            m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(factors + 1)], 10u32, 1);
+                            let vcoords = rec(input_stride - 10);
+                            m.dispatch(e, 163, &[(dm, 20 * 16), vcoords], 10u32, 1);
+                            let ex = factors + 24;
+                            let bins = 16u32 * 4097 * 8;
+                            let rows = (wtiles, bins as usize * 4);
+                            m.dispatch(
+                                e,
+                                4,
+                                &[rec(division + 3 * depth), (ga, 0)],
+                                time,
+                                time.div_ceil(128) as usize,
+                            );
+                            m.dispatch(e, 4, &[rec(pt), (common, 0)], 16u32, 1);
+                            m.dispatch(
+                                e,
+                                4,
+                                &[rec(pt + 4), (gb, 0)],
+                                time,
+                                time.div_ceil(128) as usize,
+                            );
+                            m.dispatch(e, 153, &[(wtiles, 0)], bins, bins.div_ceil(128) as usize);
+                            m.dispatch(
+                                e,
+                                154,
+                                &[
+                                    (keys, 0),
+                                    (masses, 0),
+                                    (ga, 0),
+                                    (common, 0),
+                                    (gb, 0),
+                                    (wtiles, 0),
+                                    rows,
+                                ],
+                                live,
+                                live as usize * 16,
+                            );
+                            m.dispatch(e, 155, &[rows, rec(ex - 1), (dc, 0)], live * 16, 1);
+                            m.dispatch(
+                                e,
+                                156,
+                                &[(wtiles, 0), (&self.exp, 0), rec(ex + 4), (ga, 0), (gb, 0)],
+                                0u32,
+                                64,
+                            );
+                            m.record_product(e, ga, gb, dc, dm, dp, 8192);
+                            m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(ex + 5)], 13u32, 1);
+                            let rem = ex + 34;
+                            let rounds = t + 11;
+                            let qend = rem + 2 + 2 * rounds;
+                            let kend = qend + 2 + 2 * (rounds - 1);
+                            let qe = (gb, 0);
+                            let ke = (gb, time as usize * 16);
+                            let he = (gb, time as usize * 32);
+                            let sums = (gb, (2 * time as usize + 16) * 16);
+                            for (coords, dst, len) in [
+                                (rec(division + 3 * depth), qe, time),
+                                (rec(pt + 4), ke, time),
+                                (rec(pt), he, 16),
+                            ] {
+                                m.dispatch(e, 4, &[coords, dst], len, len.div_ceil(128) as usize);
+                            }
+                            m.dispatch(
+                                e,
+                                157,
+                                &[(qk_rem, 0), qe, ke, he, sums],
+                                live,
+                                16 * live as usize,
+                            );
+                            m.dispatch(e, 158, &[sums, rec(rem - 1), (dc, 0)], live * 16, 1);
+                            m.dispatch(
+                                e,
+                                159,
+                                &[
+                                    (&rotary[0], 0),
+                                    (&rotary[1], 0),
+                                    qe,
+                                    ke,
+                                    he,
+                                    (wtiles, 0),
+                                    (ga, 0),
+                                ],
+                                [live, time],
+                                16,
+                            );
+                            m.record_product(e, wtiles, ga, dc, dm, dp, 2048 * time);
+                            m.dispatch(e, 77, &[(dm, 0), (wtiles, 0), rec(rem)], rounds as u32, 1);
+                            m.dispatch(e, 160, &[(ga, 0), rec(qend), (dc, 0)], 0u32, 1);
+                            let point = (dm, rounds * 32);
+                            let saved =
+                                |side: usize| (gb, (time as usize * 64 + 128 + side * rounds) * 16);
+                            m.dispatch(e, 163, &[point, saved(0)], rounds as u32, 1);
+                            m.dispatch(e, 161, &[point, qe, ke, sums], [live, time], 1);
+                            m.dispatch(
+                                e,
+                                162,
+                                &[(&rotary[1], 0), point, he, sums, (wtiles, 0), (ga, 0)],
+                                [live, time],
+                                8 * time as usize,
+                            );
+                            m.record_product(e, wtiles, ga, dc, dm, dp, 1024 * time);
+                            m.dispatch(
+                                e,
+                                77,
+                                &[(dm, 0), (wtiles, 0), rec(qend)],
+                                (rounds - 1) as u32,
+                                1,
+                            );
+                            m.dispatch(
+                                e,
+                                163,
+                                &[(dm, (rounds - 1) * 32), saved(1)],
+                                (rounds - 1) as u32,
+                                1,
+                            );
+                            let mut end = kend;
+                            for side in 0..2 {
+                                let heads = 16 >> side;
+                                let dim = rounds - side;
+                                let n = time * heads * 128;
+                                let groups = n / 128;
+                                m.dispatch(
+                                    e,
+                                    164,
+                                    &[
+                                        (&head_norm[side], 0),
+                                        (&rotary[side], 0),
+                                        (&rope, 0),
+                                        saved(side),
+                                        (wtiles, 0),
+                                        (ga, 0),
+                                        (gb, 0),
+                                    ],
+                                    [live, time, heads, 0],
+                                    groups as usize,
+                                );
+                                m.dispatch(
+                                    e,
+                                    165,
+                                    &[
+                                        (gb, 0),
+                                        rec(if side == 0 { qend } else { kend }),
+                                        rec(end),
+                                        (dc, 0),
+                                    ],
+                                    groups,
+                                    1,
+                                );
+                                m.record_product(e, wtiles, ga, dc, dm, dp, n);
+                                m.dispatch(e, 77, &[(dm, 0), (wtiles, 0), rec(end)], dim as u32, 1);
+                                m.dispatch(e, 163, &[(dm, dim * 32), saved(side)], dim as u32, 1);
+                                end += 2 * dim + 3;
+                            }
+                            let rope_end = [kend + 2 + 2 * rounds, end - 1];
+                            let mut qk_values = [0; 2];
+                            for side in 0..2 {
+                                let heads = 16 >> side;
+                                let square = record_norm(
+                                    &projected[side],
+                                    &head_norm[side],
+                                    &w[4 + side],
+                                    saved(side),
+                                    rope_end[side],
+                                    saved(side),
+                                    saved(side),
+                                    2,
+                                    end,
+                                    time * heads,
+                                    live * heads,
+                                    128,
+                                );
+                                qk_values[side] = square + 3 * (rounds - side);
+                                end = square + 4 * (rounds - side) + 1;
+                            }
+                            let basis = |side: usize| (gb, (side * time as usize) * 16);
+                            let wc = |side: usize| (gb, (3 * time as usize + side * 1024) * 16);
+                            let remrows = |side: usize| {
+                                (gb, (3 * time as usize + 3072 + side * time as usize) * 16)
+                            };
+                            for side in 0..2 {
+                                let width = 2048u32 >> side;
+                                let coord = qk_values[side] + 1;
+                                m.dispatch(
+                                    e,
+                                    4,
+                                    &[rec(coord), basis(side)],
+                                    time,
+                                    time.div_ceil(128) as usize,
+                                );
+                                m.dispatch(
+                                    e,
+                                    4,
+                                    &[rec(coord + t), (ga, 0)],
+                                    width,
+                                    width as usize / 128,
+                                );
+                                m.dispatch(
+                                    e,
+                                    166,
+                                    &[
+                                        (&projection_rem[side], 0),
+                                        basis(side),
+                                        (ga, 0),
+                                        remrows(side),
+                                    ],
+                                    width,
+                                    live as usize,
+                                );
+                                m.dispatch(
+                                    e,
+                                    6,
+                                    &[(&w[1 + side], 0), (ga, 0), (wtiles, 0)],
+                                    [width, 1024],
+                                    (width / 32 * 8) as usize,
+                                );
+                                m.dispatch(e, 7, &[(wtiles, 0), wc(side)], [width / 32, 1024], 8);
+                            }
+                            m.dispatch(
+                                e,
+                                4,
+                                &[rec(pt + 4), basis(2)],
+                                time,
+                                time.div_ceil(128) as usize,
+                            );
+                            m.dispatch(e, 4, &[vcoords, wc(2)], 1024u32, 8);
+                            m.dispatch(
+                                e,
+                                167,
+                                &[
+                                    remrows(0),
+                                    remrows(1),
+                                    rec(qk_values[0]),
+                                    rec(qk_values[1]),
+                                    rec(ex - 1),
+                                    rec(end),
+                                    (dc, 0),
+                                ],
+                                live,
+                                1,
+                            );
+                            m.dispatch(
+                                e,
+                                168,
+                                &[
+                                    (block_input, 0),
+                                    basis(0),
+                                    wc(0),
+                                    rec(end + 5),
+                                    (wtiles, 0),
+                                    (ga, 0),
+                                ],
+                                [live, time],
+                                time as usize * 8,
+                            );
+                            m.record_product(e, wtiles, ga, dc, dm, dp, time * 1024);
+                            m.dispatch(
+                                e,
+                                77,
+                                &[(dm, 0), (wtiles, 0), rec(end + 5)],
+                                nrounds as u32,
+                                1,
+                            );
+                            let combined = end + 7 + 2 * nrounds;
+                            let square = record_norm(
+                                &residuals[layer],
+                                block_input,
+                                &w[0],
+                                (dm, 2 * nrounds * 16),
+                                combined,
+                                rec(ot + t),
+                                rec(ot),
+                                1,
+                                combined + 1,
+                                time,
+                                live,
+                                1024,
+                            );
+                            debug_assert!(square + 4 * nrounds + 1 <= input_stride - 10);
+                            prior = Some(rec(square + 3 * nrounds));
                         }
-                        m.dispatch(
-                            e,
-                            4,
-                            &[rec(pt + 4), basis(2)],
-                            time,
-                            time.div_ceil(128) as usize,
-                        );
-                        m.dispatch(e, 4, &[vcoords, wc(2)], 1024u32, 8);
-                        m.dispatch(
-                            e,
-                            167,
-                            &[
-                                remrows(0),
-                                remrows(1),
-                                rec(qk_values[0]),
-                                rec(qk_values[1]),
-                                rec(ex - 1),
-                                rec(end),
-                                (dc, 0),
-                            ],
-                            live,
-                            1,
-                        );
-                        m.dispatch(
-                            e,
-                            168,
-                            &[
-                                (block_input, 0),
-                                basis(0),
-                                wc(0),
-                                rec(end + 5),
-                                (wtiles, 0),
-                                (ga, 0),
-                            ],
-                            [live, time],
-                            time as usize * 8,
-                        );
-                        m.record_product(e, wtiles, ga, dc, dm, dp, time * 1024);
-                        m.dispatch(
-                            e,
-                            77,
-                            &[(dm, 0), (wtiles, 0), rec(end + 5)],
-                            nrounds as u32,
-                            1,
-                        );
-                        let combined = end + 7 + 2 * nrounds;
-                        let square = record_norm(
-                            &residuals[layer],
-                            block_input,
-                            &w[0],
-                            (dm, 2 * nrounds * 16),
-                            combined,
-                            rec(ot + t),
-                            rec(ot),
-                            1,
-                            combined + 1,
-                            time,
-                            live,
-                            1024,
-                        );
-                        debug_assert!(square + 4 * nrounds + 1 <= input_stride - 10);
                     }
                     m.dispatch(
                         e,
@@ -4427,13 +4497,9 @@ mod metal {
                                                 let out = Metal::contents::<u128>(
                                                     input_records.as_ref().unwrap(),
                                                 )
-                                                .add(i * input_stride);
+                                                .add(i * 27 * input_stride);
                                                 let t = rounds - 10;
                                                 let stats = out.add(3 * rounds + 1);
-                                                let square = stats.add(4 * t + 9);
-                                                let gate = square.add(4 * rounds + 1 + 27);
-                                                let depth = t + 12;
-                                                let f = gate.add(1 + 4 * depth);
                                                 let read_norm = |stats: *const u128,t:usize,rounds:usize| {
                                                     let square = stats.add(4 * t + 9);
                                                     super::ResidualNorm {
@@ -4454,6 +4520,16 @@ mod metal {
                                                         residual: square.add(3 * rounds).read(),
                                                     }
                                                 };
+                                                super::InputProduct{
+                                                    norm:read_norm(stats,t,rounds),
+                                                    value:out.add(3*rounds).read(),
+                                                    rounds:std::slice::from_raw_parts(out.cast(),rounds).to_vec(),
+                                                    blocks:(0..27).map(|layer|{
+                                                    let stats=stats.add(layer*input_stride);
+                                                let square = stats.add(4 * t + 9);
+                                                let gate = square.add(4 * rounds + 1 + 27);
+                                                let depth = t + 12;
+                                                let f = gate.add(1 + 4 * depth);
                                                 let div =
                                                     f.add(27 + 4 * t + 9 + 4 * rounds + 1 + 25);
                                                 let d = t + 4;
@@ -4463,7 +4539,7 @@ mod metal {
                                                 let span=|side|4*(t+4-side)+9+4*(n-side)+1;
                                                 let joint=heads.add(span(0)+span(1));
                                                 let combined=joint.add(7+2*rounds);
-                                                super::InputProduct {
+                                                super::BlockProduct {
                                                     causal: super::CausalProduct {
                                                         qkv_remainders:joint.add(3).cast::<[u128;2]>().read(),
                                                         qkv:std::slice::from_raw_parts(joint.add(7).cast(),rounds).to_vec(),
@@ -4552,7 +4628,7 @@ mod metal {
                                                             .cast::<[u128; 2]>()
                                                             .read(),
                                                     },
-                                                    norm: read_norm(stats,t,rounds),
+
                                                     post: read_norm(f.add(27),t,rounds),
                                                     attention_projection: f
                                                         .add(27 + 4 * t + 9 + 4 * rounds + 1)
@@ -4582,12 +4658,7 @@ mod metal {
                                                         .add(4 * rounds + 1)
                                                         .cast::<super::ResidualProjection<12>>()
                                                         .read(),
-                                                    rounds: std::slice::from_raw_parts(
-                                                        out.cast(),
-                                                        rounds,
-                                                    )
-                                                    .to_vec(),
-                                                    value: out.add(3 * rounds).read(),
+                                                }}).collect()
                                                 }
                                             },
                                             middle: p.add(212).cast::<super::MiddleNorm>().read(),
@@ -5116,8 +5187,13 @@ pub struct CausalProduct {
     pub factors: [u128; 2],
 }
 pub struct InputProduct {
-    pub causal: CausalProduct,
+    pub blocks: Vec<BlockProduct>,
     pub norm: ResidualNorm,
+    pub rounds: Vec<[u128; 2]>,
+    pub value: u128,
+}
+pub struct BlockProduct {
+    pub causal: CausalProduct,
     pub post: ResidualNorm,
     pub preactivation: u128,
     pub affine_remainders: [u128; 2],
@@ -5128,8 +5204,6 @@ pub struct InputProduct {
     pub factors: [u128; 2],
     pub projection: ResidualProjection<12>,
     pub attention_projection: ResidualProjection<11>,
-    pub rounds: Vec<[u128; 2]>,
-    pub value: u128,
 }
 pub struct DownProof {
     pub input: InputProduct,
@@ -5157,7 +5231,7 @@ pub struct DownProof {
     pub rounds: [[u128; 2]; 12],
     pub gate: u128,
 }
-pub struct DownClaim {
+pub struct BlockClaim {
     pub previous_input_point: Vec<u128>,
     pub previous_input_value: u128,
     pub previous_input_statistics: (Vec<u128>, [u128; 5]),
@@ -5199,6 +5273,9 @@ pub struct DownClaim {
     pub previous_mlp: u128,
     pub previous_skip: u128,
     pub previous_remainder: u128,
+}
+pub struct DownClaim {
+    pub blocks: Vec<BlockClaim>,
     pub previous_point: Vec<u128>,
     pub previous_residual: u128,
     pub input_statistics_point: Vec<u128>,
@@ -5264,8 +5341,8 @@ impl LayerWeights<'_> {
 pub fn reduce_greedy_head(
     table: &[i16],
     norm_weights: &[i32; 1024],
-    final_layer: &LayerWeights<'_>,
-    previous_layer: &LayerWeights<'_>,
+    layers: &[LayerWeights<'_>; 28],
+    embeddings: &[i16],
     context: [u8; 32],
     seed: [u8; 32],
     tokens: &[u32],
@@ -5276,6 +5353,7 @@ pub fn reduce_greedy_head(
     proof: &HeadProof,
 ) -> Result<HeadClaims, String> {
     let k = positions.len();
+    let final_layer = &layers[27];
     let [query_projection, key_projection, value_projection] = final_layer.qkv;
     let [query_norm, key_norm] = final_layer.head_norm;
     let LayerWeights {
@@ -5287,20 +5365,8 @@ pub fn reduce_greedy_head(
         post_norm: middle_weights,
         ..
     } = *final_layer;
-    let previous_qk = previous_layer.qkv;
-    let previous_value = previous_qk[2];
-    let LayerWeights {
-        attention: previous_attention,
-        gate: previous_gate,
-        up: previous_up,
-        down: previous_down,
-        head_norm: previous_qk_norm,
-        input_norm: previous_input_weights,
-        post_norm: previous_post_weights,
-        ..
-    } = *previous_layer;
-    if !final_layer.valid()
-        || !previous_layer.valid()
+    if layers.iter().any(|l| !l.valid())
+        || embeddings.len() != table.len()
         || proof.down.len() != k
         || table.len() != 151936 * 1024
         || k == 0
@@ -6353,111 +6419,135 @@ pub fn reduce_greedy_head(
                 None,
                 &mid_point,
             )?;
-            let (st, sc) = previous_point.split_at(dimension);
-            let check_projection = |skip: u128,
-                                    rem: u128,
-                                    activated: u128,
-                                    rounds: &[[u128; 2]],
-                                    residual: u128,
-                                    digest: [u8; 32],
-                                    matrix: &[i16],
-                                    width: usize,
-                                    sc: &[u128]|
-             -> Result<_, String> {
-                if [skip, rem, activated].into_iter().any(|x| x >= MODULUS) {
-                    return Err("noncanonical residual projection".into());
+            if input.blocks.len() != 27 {
+                return Err("wrong Qwen block count".into());
+            }
+            let mut blocks = Vec::with_capacity(27);
+            let mut incoming = &previous_point[..];
+            let mut digest_in = previous_digest;
+            let mut value_in = input.norm.residual;
+            for (input, previous_layer) in input.blocks.iter().zip(layers[..27].iter().rev()) {
+                let previous_qk = previous_layer.qkv;
+                let previous_value = previous_qk[2];
+                let LayerWeights {
+                    attention: previous_attention,
+                    gate: previous_gate,
+                    up: previous_up,
+                    down: previous_down,
+                    head_norm: previous_qk_norm,
+                    input_norm: previous_input_weights,
+                    post_norm: previous_post_weights,
+                    ..
+                } = *previous_layer;
+                let (st, sc) = incoming.split_at(dimension);
+                let check_projection = |skip: u128,
+                                        rem: u128,
+                                        activated: u128,
+                                        rounds: &[[u128; 2]],
+                                        residual: u128,
+                                        digest: [u8; 32],
+                                        matrix: &[i16],
+                                        width: usize,
+                                        sc: &[u128]|
+                 -> Result<_, String> {
+                    if [skip, rem, activated].into_iter().any(|x| x >= MODULUS) {
+                        return Err("noncanonical residual projection".into());
+                    }
+                    let seed = bind(digest, b"prevdown", &[residual, skip, rem]);
+                    let claim = add(mul(16384, sub(residual, skip)), rem);
+                    let (channel, gate_digest, end) = product_rounds(seed, claim, rounds)?;
+                    if end != mul(activated, matrix_eval(matrix, width, sc, &channel)) {
+                        return Err("previous block down projection failed".into());
+                    }
+                    Ok((channel, gate_digest))
+                };
+                let proj = &input.projection;
+                let (channel, gate_digest) = check_projection(
+                    proj.skip,
+                    proj.remainder,
+                    proj.activated,
+                    &proj.rounds,
+                    value_in,
+                    digest_in,
+                    previous_down,
+                    3072,
+                    sc,
+                )?;
+                let mut previous_mlp_point = st.to_vec();
+                previous_mlp_point.extend(channel);
+                if input.gate_rounds.len() != previous_mlp_point.len()
+                    || input
+                        .gate_rounds
+                        .iter()
+                        .flatten()
+                        .chain(&input.factors)
+                        .chain([&input.gate_remainder])
+                        .any(|&v| v >= MODULUS)
+                {
+                    return Err("invalid previous gate proof".into());
                 }
-                let seed = bind(digest, b"prevdown", &[residual, skip, rem]);
-                let claim = add(mul(16384, sub(residual, skip)), rem);
-                let (channel, gate_digest, end) = product_rounds(seed, claim, rounds)?;
-                if end != mul(activated, matrix_eval(matrix, width, sc, &channel)) {
-                    return Err("previous block down projection failed".into());
+                let mut digest = bind(
+                    gate_digest,
+                    b"prevgate",
+                    &[proj.activated, input.gate_remainder],
+                );
+                let mut claim = add(mul(16384, proj.activated), input.gate_remainder);
+                let mut previous_factor_point = Vec::with_capacity(previous_mlp_point.len());
+                for (&r, msg) in previous_mlp_point.iter().zip(&input.gate_rounds) {
+                    let [a, b, c] = *msg;
+                    if claim != add(a, mul(r, add(b, c))) {
+                        return Err("previous gated product sumcheck failed".into());
+                    }
+                    let mut bytes = digest.to_vec();
+                    for x in msg {
+                        bytes.extend(x.to_le_bytes());
+                    }
+                    digest = hash(&bytes);
+                    let x = u128::from_le_bytes(digest[..16].try_into().unwrap()) % MODULUS;
+                    claim = add(a, mul(x, add(b, mul(x, c))));
+                    previous_factor_point.push(x);
                 }
-                Ok((channel, gate_digest))
-            };
-            let proj = &input.projection;
-            let (channel, gate_digest) = check_projection(
-                proj.skip,
-                proj.remainder,
-                proj.activated,
-                &proj.rounds,
-                input.norm.residual,
-                previous_digest,
-                previous_down,
-                3072,
-                sc,
-            )?;
-            let mut previous_mlp_point = st.to_vec();
-            previous_mlp_point.extend(channel);
-            if input.gate_rounds.len() != previous_mlp_point.len()
-                || input
-                    .gate_rounds
-                    .iter()
-                    .flatten()
-                    .chain(&input.factors)
-                    .chain([&input.gate_remainder])
-                    .any(|&v| v >= MODULUS)
-            {
-                return Err("invalid previous gate proof".into());
-            }
-            let mut digest = bind(
-                gate_digest,
-                b"prevgate",
-                &[proj.activated, input.gate_remainder],
-            );
-            let mut claim = add(mul(16384, proj.activated), input.gate_remainder);
-            let mut previous_factor_point = Vec::with_capacity(previous_mlp_point.len());
-            for (&r, msg) in previous_mlp_point.iter().zip(&input.gate_rounds) {
-                let [a, b, c] = *msg;
-                if claim != add(a, mul(r, add(b, c))) {
-                    return Err("previous gated product sumcheck failed".into());
+                if claim != mul(input.factors[0], input.factors[1]) {
+                    return Err("previous gated product failed".into());
                 }
-                let mut bytes = digest.to_vec();
-                for x in msg {
-                    bytes.extend(x.to_le_bytes());
+                let [gr, ur] = input.affine_remainders;
+                if [gr, ur, input.hidden, input.preactivation]
+                    .into_iter()
+                    .any(|x| x >= MODULUS)
+                {
+                    return Err("noncanonical gate/up projection".into());
                 }
-                digest = hash(&bytes);
-                let x = u128::from_le_bytes(digest[..16].try_into().unwrap()) % MODULUS;
-                claim = add(a, mul(x, add(b, mul(x, c))));
-                previous_factor_point.push(x);
-            }
-            if claim != mul(input.factors[0], input.factors[1]) {
-                return Err("previous gated product failed".into());
-            }
-            let [gr, ur] = input.affine_remainders;
-            if [gr, ur, input.hidden, input.preactivation]
-                .into_iter()
-                .any(|x| x >= MODULUS)
-            {
-                return Err("noncanonical gate/up projection".into());
-            }
-            let seed = bind(
-                digest,
-                b"prevdual",
-                &[
-                    input.factors[0],
-                    input.factors[1],
-                    input.preactivation,
-                    gr,
-                    ur,
-                ],
-            );
-            let a = draw_fields(seed, 1)[0];
-            let target = add(
-                add(mul(16384, input.preactivation), gr),
-                mul(a, add(mul(16384, input.factors[1]), ur)),
-            );
-            let (ch, post_digest, end) = product_rounds(seed, target, &input.affine_rounds)?;
-            let (ft, fc) = previous_factor_point.split_at(dimension);
-            let w = add(
-                matrix_eval(previous_gate, 1024, fc, &ch),
-                mul(a, matrix_eval(previous_up, 1024, fc, &ch)),
-            );
-            if end != mul(input.hidden, w) {
-                return Err("previous gate/up projection failed".into());
-            }
-            let (previous_attention_point, post_digest, previous_post_point, previous_post_stats) =
-                reduce_norm(
+                let seed = bind(
+                    digest,
+                    b"prevdual",
+                    &[
+                        input.factors[0],
+                        input.factors[1],
+                        input.preactivation,
+                        gr,
+                        ur,
+                    ],
+                );
+                let a = draw_fields(seed, 1)[0];
+                let target = add(
+                    add(mul(16384, input.preactivation), gr),
+                    mul(a, add(mul(16384, input.factors[1]), ur)),
+                );
+                let (ch, post_digest, end) = product_rounds(seed, target, &input.affine_rounds)?;
+                let (ft, fc) = previous_factor_point.split_at(dimension);
+                let w = add(
+                    matrix_eval(previous_gate, 1024, fc, &ch),
+                    mul(a, matrix_eval(previous_up, 1024, fc, &ch)),
+                );
+                if end != mul(input.hidden, w) {
+                    return Err("previous gate/up projection failed".into());
+                }
+                let (
+                    previous_attention_point,
+                    post_digest,
+                    previous_post_point,
+                    previous_post_stats,
+                ) = reduce_norm(
                     &input.post,
                     post_digest,
                     input.hidden,
@@ -6468,316 +6558,340 @@ pub fn reduce_greedy_head(
                     Some(st),
                     sc,
                 )?;
-            let o = &input.attention_projection;
-            let (ot, oc) = previous_attention_point.split_at(dimension);
-            let (att_channel, att_digest) = check_projection(
-                o.skip,
-                o.remainder,
-                o.activated,
-                &o.rounds,
-                input.post.residual,
-                post_digest,
-                previous_attention,
-                2048,
-                oc,
-            )?;
-            let cp = &input.causal;
-            if cp.division.len() != dimension + 4
-                || cp.product.len() != dimension + 4
-                || cp
-                    .division
-                    .iter()
-                    .chain(&cp.product)
-                    .flatten()
-                    .chain(&cp.statistics)
-                    .chain(&cp.factors)
-                    .any(|&x| x >= MODULUS)
-            {
-                return Err("invalid causal attention proof".into());
-            }
-            let seed = bind(att_digest, b"patt-div", &[o.activated]);
-            let alpha = draw_fields(seed, 1)[0];
-            let (stats_point, digest, end) =
-                cubic_rounds(seed, add(o.activated, mul(alpha, active(ot))), &cp.division);
-            let (query_time, heads) = stats_point.split_at(dimension);
-            let [inv, mass, num, rem] = cp.statistics;
-            if end
-                != mul(
-                    mul(eq(ot, query_time), eq(&att_channel[..4], heads)),
-                    mul(inv, add(sub(num, rem), mul(alpha, mass))),
-                )
-            {
-                return Err("causal attention division failed".into());
-            }
-            let seed = bind(digest, b"patt-sum", &cp.statistics);
-            let beta = draw_fields(seed, 1)[0];
-            let (pv_point, pv_digest, end) =
-                cubic_rounds(seed, add(num, mul(beta, mass)), &cp.product);
-            if end
-                != mul(
-                    eq(heads, &pv_point[..4]),
-                    mul(cp.factors[0], add(cp.factors[1], beta)),
-                )
-            {
-                return Err("causal attention weighted sum failed".into());
-            }
-            if cp.normalized >= MODULUS || cp.value_remainder >= MODULUS {
-                return Err("noncanonical causal V projection".into());
-            }
-            let seed = bind(
-                pv_digest,
-                b"pattvprj",
-                &[cp.factors[0], cp.factors[1], cp.value_remainder],
-            );
-            let (channel, v_digest, end) = product_rounds(
-                seed,
-                add(mul(16384, cp.factors[1]), cp.value_remainder),
-                &cp.projection,
-            )?;
-            let mut hv = pv_point[..3].to_vec();
-            hv.extend_from_slice(&att_channel[4..]);
-            if end
-                != mul(
-                    cp.normalized,
-                    matrix_eval(previous_value, 1024, &hv, &channel),
-                )
-            {
-                return Err("causal V projection failed".into());
-            }
-            if cp
-                .interval
-                .iter()
-                .chain([&cp.histogram])
-                .any(|&v| v >= MODULUS)
-            {
-                return Err("noncanonical causal exponential claim".into());
-            }
-            let [mx, score, low, high] = cp.interval;
-            let seed = bind(
-                v_digest,
-                b"patt-exp",
-                &[cp.normalized, mx, score, low, high],
-            );
-            let mix = draw_fields(seed, 3);
-            let mut prefix = 0;
-            let mut mask = 0;
-            for (q, k) in equality(query_time)
-                .into_iter()
-                .zip(equality(&pv_point[4..]))
-                .take(r.position as usize + 1)
-            {
-                prefix = add(prefix, k);
-                mask = add(mask, mul(q, prefix));
-            }
-            let target = add(
-                cp.factors[0],
-                add(
-                    mul(mix[0], sub(sub(mx, score), low)),
-                    add(mul(mix[1], add(low, high)), mul(mix[2], mask)),
-                ),
-            );
-            let (table_point, exp_digest, end) = product_rounds(seed, target, &cp.exp)?;
-            if end
-                != mul(
-                    cp.histogram,
-                    exp_interval_eval(&table_point, &mix, &exp_table),
-                )
-            {
-                return Err("causal exponential table failed".into());
-            }
-            if cp.qk.len() != dimension + 11
-                || cp.key.len() != dimension + 10
-                || cp
-                    .qk_remainders
-                    .iter()
-                    .chain(&cp.rotated)
-                    .chain([&cp.rotated_key])
-                    .any(|&x| x >= MODULUS)
-            {
-                return Err("invalid causal QK proof".into());
-            }
-            let [r1, r2] = cp.qk_remainders;
-            let seed = bind(exp_digest, b"patt-qkr", &[cp.histogram, r1, r2]);
-            let target = add(mul(16384, add(mul(16384, score), r2)), mul(1448, r1));
-            let (qpoint, digest, end) = product_rounds(seed, target, &cp.qk)?;
-            if end != mul(cp.rotated[0], cp.rotated[1]) {
-                return Err("causal QK product failed".into());
-            }
-            let seed = bind(digest, b"patt-key", &cp.rotated);
-            let (kpoint, mut digest, end) = product_rounds(seed, cp.rotated[1], &cp.key)?;
-            let q = equality(query_time);
-            let qs = equality(&qpoint[..dimension]);
-            let k = equality(&pv_point[4..]);
-            let ks = equality(&kpoint[..dimension]);
-            let mut suffix = 0;
-            let mut time_weight = 0;
-            for i in (0..=r.position as usize).rev() {
-                suffix = add(suffix, mul(q[i], qs[i]));
-                time_weight = add(time_weight, mul(suffix, mul(k[i], ks[i])));
-            }
-            let h = equality(&pv_point[..4]);
-            let hs = equality(&qpoint[dimension..dimension + 4]);
-            let kh = equality(&kpoint[dimension..dimension + 3]);
-            let heads = (0..16).fold(0, |a, i| add(a, mul(mul(h[i], hs[i]), kh[i / 2])));
-            let coefficient = mul(
-                1448,
-                mul(
-                    time_weight,
-                    mul(
-                        heads,
-                        eq(&qpoint[dimension + 4..], &kpoint[dimension + 3..]),
-                    ),
-                ),
-            );
-            if end != mul(coefficient, cp.rotated_key) {
-                return Err("causal key prefix failed".into());
-            }
-            let mut previous_head_norm = [(Vec::new(), 0), (Vec::new(), 0)];
-            for (side, (old, value)) in [(&qpoint, cp.rotated[0]), (&kpoint, cp.rotated_key)]
-                .into_iter()
-                .enumerate()
-            {
-                let rot = &cp.rotations[side];
-                if rot.rounds.len() != old.len()
-                    || rot.remainder >= MODULUS
-                    || rot.normalized >= MODULUS
+                let o = &input.attention_projection;
+                let (ot, oc) = previous_attention_point.split_at(dimension);
+                let (att_channel, att_digest) = check_projection(
+                    o.skip,
+                    o.remainder,
+                    o.activated,
+                    &o.rounds,
+                    input.post.residual,
+                    post_digest,
+                    previous_attention,
+                    2048,
+                    oc,
+                )?;
+                let cp = &input.causal;
+                if cp.division.len() != dimension + 4
+                    || cp.product.len() != dimension + 4
+                    || cp
+                        .division
+                        .iter()
+                        .chain(&cp.product)
+                        .flatten()
+                        .chain(&cp.statistics)
+                        .chain(&cp.factors)
+                        .any(|&x| x >= MODULUS)
                 {
-                    return Err("invalid block RoPE proof".into());
+                    return Err("invalid causal attention proof".into());
                 }
-                let seed = bind(digest, b"prevrope", &[value, rot.remainder]);
-                let (point, next, end) =
-                    product_rounds(seed, add(mul(16384, value), rot.remainder), &rot.rounds)?;
-                let c = old.len() - 7;
-                let u = equality(&old[c..]);
-                let trig = rope_coefficients(&u, &point[c..], &rotations);
-                let te = equality(&old[..dimension]);
-                let ts = equality(&point[..dimension]);
-                let coeff = (0..=r.position as usize)
-                    .fold(0, |a, t| add(a, mul(mul(te[t], ts[t]), trig(t))));
+                let seed = bind(att_digest, b"patt-div", &[o.activated]);
+                let alpha = draw_fields(seed, 1)[0];
+                let (stats_point, digest, end) =
+                    cubic_rounds(seed, add(o.activated, mul(alpha, active(ot))), &cp.division);
+                let (query_time, heads) = stats_point.split_at(dimension);
+                let [inv, mass, num, rem] = cp.statistics;
                 if end
                     != mul(
-                        rot.normalized,
-                        mul(coeff, eq(&old[dimension..c], &point[dimension..c])),
+                        mul(eq(ot, query_time), eq(&att_channel[..4], heads)),
+                        mul(inv, add(sub(num, rem), mul(alpha, mass))),
                     )
                 {
-                    return Err("block RoPE product failed".into());
+                    return Err("causal attention division failed".into());
                 }
-                previous_head_norm[side] = (point, rot.normalized);
-                digest = next;
-            }
-            let mut previous_projected_qk = [(Vec::new(), 0), (Vec::new(), 0)];
-            let mut previous_qk_stats = [(Vec::new(), [0; 5]), (Vec::new(), [0; 5])];
-            for (side, (p, val)) in previous_head_norm.iter().enumerate() {
-                let (rows, channel) = p.split_at(p.len() - 7);
-                let (pt, next, stats, eval) = reduce_norm(
-                    &cp.norms[side],
-                    digest,
-                    *val,
-                    rows,
-                    channel,
-                    previous_qk_norm[side],
-                    0,
-                    None,
-                    &[],
+                let seed = bind(digest, b"patt-sum", &cp.statistics);
+                let beta = draw_fields(seed, 1)[0];
+                let (pv_point, pv_digest, end) =
+                    cubic_rounds(seed, add(num, mul(beta, mass)), &cp.product);
+                if end
+                    != mul(
+                        eq(heads, &pv_point[..4]),
+                        mul(cp.factors[0], add(cp.factors[1], beta)),
+                    )
+                {
+                    return Err("causal attention weighted sum failed".into());
+                }
+                if cp.normalized >= MODULUS || cp.value_remainder >= MODULUS {
+                    return Err("noncanonical causal V projection".into());
+                }
+                let seed = bind(
+                    pv_digest,
+                    b"pattvprj",
+                    &[cp.factors[0], cp.factors[1], cp.value_remainder],
+                );
+                let (channel, v_digest, end) = product_rounds(
+                    seed,
+                    add(mul(16384, cp.factors[1]), cp.value_remainder),
+                    &cp.projection,
                 )?;
-                previous_projected_qk[side] = (pt, cp.norms[side].residual);
-                previous_qk_stats[side] = (stats, eval);
-                digest = next;
+                let mut hv = pv_point[..3].to_vec();
+                hv.extend_from_slice(&att_channel[4..]);
+                if end
+                    != mul(
+                        cp.normalized,
+                        matrix_eval(previous_value, 1024, &hv, &channel),
+                    )
+                {
+                    return Err("causal V projection failed".into());
+                }
+                if cp
+                    .interval
+                    .iter()
+                    .chain([&cp.histogram])
+                    .any(|&v| v >= MODULUS)
+                {
+                    return Err("noncanonical causal exponential claim".into());
+                }
+                let [mx, score, low, high] = cp.interval;
+                let seed = bind(
+                    v_digest,
+                    b"patt-exp",
+                    &[cp.normalized, mx, score, low, high],
+                );
+                let mix = draw_fields(seed, 3);
+                let mut prefix = 0;
+                let mut mask = 0;
+                for (q, k) in equality(query_time)
+                    .into_iter()
+                    .zip(equality(&pv_point[4..]))
+                    .take(r.position as usize + 1)
+                {
+                    prefix = add(prefix, k);
+                    mask = add(mask, mul(q, prefix));
+                }
+                let target = add(
+                    cp.factors[0],
+                    add(
+                        mul(mix[0], sub(sub(mx, score), low)),
+                        add(mul(mix[1], add(low, high)), mul(mix[2], mask)),
+                    ),
+                );
+                let (table_point, exp_digest, end) = product_rounds(seed, target, &cp.exp)?;
+                if end
+                    != mul(
+                        cp.histogram,
+                        exp_interval_eval(&table_point, &mix, &exp_table),
+                    )
+                {
+                    return Err("causal exponential table failed".into());
+                }
+                if cp.qk.len() != dimension + 11
+                    || cp.key.len() != dimension + 10
+                    || cp
+                        .qk_remainders
+                        .iter()
+                        .chain(&cp.rotated)
+                        .chain([&cp.rotated_key])
+                        .any(|&x| x >= MODULUS)
+                {
+                    return Err("invalid causal QK proof".into());
+                }
+                let [r1, r2] = cp.qk_remainders;
+                let seed = bind(exp_digest, b"patt-qkr", &[cp.histogram, r1, r2]);
+                let target = add(mul(16384, add(mul(16384, score), r2)), mul(1448, r1));
+                let (qpoint, digest, end) = product_rounds(seed, target, &cp.qk)?;
+                if end != mul(cp.rotated[0], cp.rotated[1]) {
+                    return Err("causal QK product failed".into());
+                }
+                let seed = bind(digest, b"patt-key", &cp.rotated);
+                let (kpoint, mut digest, end) = product_rounds(seed, cp.rotated[1], &cp.key)?;
+                let q = equality(query_time);
+                let qs = equality(&qpoint[..dimension]);
+                let k = equality(&pv_point[4..]);
+                let ks = equality(&kpoint[..dimension]);
+                let mut suffix = 0;
+                let mut time_weight = 0;
+                for i in (0..=r.position as usize).rev() {
+                    suffix = add(suffix, mul(q[i], qs[i]));
+                    time_weight = add(time_weight, mul(suffix, mul(k[i], ks[i])));
+                }
+                let h = equality(&pv_point[..4]);
+                let hs = equality(&qpoint[dimension..dimension + 4]);
+                let kh = equality(&kpoint[dimension..dimension + 3]);
+                let heads = (0..16).fold(0, |a, i| add(a, mul(mul(h[i], hs[i]), kh[i / 2])));
+                let coefficient = mul(
+                    1448,
+                    mul(
+                        time_weight,
+                        mul(
+                            heads,
+                            eq(&qpoint[dimension + 4..], &kpoint[dimension + 3..]),
+                        ),
+                    ),
+                );
+                if end != mul(coefficient, cp.rotated_key) {
+                    return Err("causal key prefix failed".into());
+                }
+                let mut previous_head_norm = [(Vec::new(), 0), (Vec::new(), 0)];
+                for (side, (old, value)) in [(&qpoint, cp.rotated[0]), (&kpoint, cp.rotated_key)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let rot = &cp.rotations[side];
+                    if rot.rounds.len() != old.len()
+                        || rot.remainder >= MODULUS
+                        || rot.normalized >= MODULUS
+                    {
+                        return Err("invalid block RoPE proof".into());
+                    }
+                    let seed = bind(digest, b"prevrope", &[value, rot.remainder]);
+                    let (point, next, end) =
+                        product_rounds(seed, add(mul(16384, value), rot.remainder), &rot.rounds)?;
+                    let c = old.len() - 7;
+                    let u = equality(&old[c..]);
+                    let trig = rope_coefficients(&u, &point[c..], &rotations);
+                    let te = equality(&old[..dimension]);
+                    let ts = equality(&point[..dimension]);
+                    let coeff = (0..=r.position as usize)
+                        .fold(0, |a, t| add(a, mul(mul(te[t], ts[t]), trig(t))));
+                    if end
+                        != mul(
+                            rot.normalized,
+                            mul(coeff, eq(&old[dimension..c], &point[dimension..c])),
+                        )
+                    {
+                        return Err("block RoPE product failed".into());
+                    }
+                    previous_head_norm[side] = (point, rot.normalized);
+                    digest = next;
+                }
+                let mut previous_projected_qk = [(Vec::new(), 0), (Vec::new(), 0)];
+                let mut previous_qk_stats = [(Vec::new(), [0; 5]), (Vec::new(), [0; 5])];
+                for (side, (p, val)) in previous_head_norm.iter().enumerate() {
+                    let (rows, channel) = p.split_at(p.len() - 7);
+                    let (pt, next, stats, eval) = reduce_norm(
+                        &cp.norms[side],
+                        digest,
+                        *val,
+                        rows,
+                        channel,
+                        previous_qk_norm[side],
+                        0,
+                        None,
+                        &[],
+                    )?;
+                    previous_projected_qk[side] = (pt, cp.norms[side].residual);
+                    previous_qk_stats[side] = (stats, eval);
+                    digest = next;
+                }
+                if cp.qkv.len() != dimension + 10
+                    || cp.normalized_input >= MODULUS
+                    || cp.qkv_remainders.iter().any(|&x| x >= MODULUS)
+                {
+                    return Err("invalid QKV projection".into());
+                }
+                let [(qp, q), (kp, k)] = &previous_projected_qk;
+                let [qr, kr] = cp.qkv_remainders;
+                let seed = bind(digest, b"qkvinput", &[*q, *k, cp.normalized, qr, kr]);
+                let mix = draw_fields(seed, 2);
+                let target = add(
+                    add(mul(16384, *q), qr),
+                    add(
+                        mul(mix[0], add(mul(16384, *k), kr)),
+                        mul(mix[1], cp.normalized),
+                    ),
+                );
+                let (p, next, end) = product_rounds(seed, target, &cp.qkv)?;
+                let (ti, ci) = p.split_at(dimension);
+                let weight = |coords: &[u128], matrix: &[i16]| {
+                    mul(
+                        eq(ti, &coords[..dimension]),
+                        matrix_eval(matrix, 1024, &coords[dimension..], ci),
+                    )
+                };
+                let coeff = add(
+                    weight(qp, previous_qk[0]),
+                    add(
+                        mul(mix[0], weight(kp, previous_qk[1])),
+                        mul(mix[1], mul(eq(ti, &pv_point[4..]), eq(ci, &channel))),
+                    ),
+                );
+                if end != mul(cp.normalized_input, coeff) {
+                    return Err("QKV input projection failed".into());
+                }
+                let (previous_input_point, digest_out, rows, eval) = reduce_norm(
+                    &cp.input_norm,
+                    next,
+                    cp.normalized_input,
+                    ti,
+                    ci,
+                    previous_input_weights,
+                    o.skip,
+                    Some(ot),
+                    oc,
+                )?;
+                let mut previous_v_input_point = pv_point[4..].to_vec();
+                previous_v_input_point.extend(channel);
+                let mut previous_value_point = ot.to_vec();
+                previous_value_point.extend(att_channel);
+                let mut previous_hidden_point = ft.to_vec();
+                previous_hidden_point.extend(ch);
+                blocks.push(BlockClaim {
+                    previous_input_point,
+                    previous_input_value: cp.input_norm.residual,
+                    previous_input_statistics: (rows, eval),
+                    qkv_input: (p, cp.normalized_input),
+                    qkv_remainders: cp.qkv_remainders,
+                    previous_projected_qk,
+                    previous_qk_stats,
+                    previous_head_norm,
+                    previous_rope_remainders: cp.rotations.each_ref().map(|r| r.remainder),
+                    previous_qk_remainders: cp.qk_remainders,
+                    previous_rotated_query: (qpoint, cp.rotated[0]),
+                    previous_rotated_key: (kpoint, cp.rotated_key),
+                    previous_exp_point: table_point,
+                    previous_exp_histogram: cp.histogram,
+                    previous_exp_interval: cp.interval,
+                    previous_v_input_point,
+                    previous_v_input: cp.normalized,
+                    previous_v_remainder: cp.value_remainder,
+                    previous_statistics_point: stats_point,
+                    previous_attention_statistics: cp.statistics,
+                    previous_pv_point: pv_point,
+                    previous_pv_factors: cp.factors,
+                    previous_value_point,
+                    previous_attention_value: o.activated,
+                    previous_block_input: o.skip,
+                    previous_attention_remainder: o.remainder,
+                    previous_attention_point,
+                    previous_attention_residual: input.post.residual,
+                    previous_post_point,
+                    previous_post_stats,
+                    previous_hidden_point,
+                    previous_hidden: input.hidden,
+                    previous_affine_remainders: input.affine_remainders,
+                    previous_preactivation: input.preactivation,
+                    previous_factor_point,
+                    previous_factors: input.factors,
+                    previous_gate_remainder: input.gate_remainder,
+                    previous_mlp_point,
+                    previous_mlp: proj.activated,
+                    previous_skip: proj.skip,
+                    previous_remainder: proj.remainder,
+                });
+                incoming = &blocks.last().unwrap().previous_input_point;
+                value_in = cp.input_norm.residual;
+                digest_in = digest_out;
             }
-            if cp.qkv.len() != dimension + 10
-                || cp.normalized_input >= MODULUS
-                || cp.qkv_remainders.iter().any(|&x| x >= MODULUS)
-            {
-                return Err("invalid QKV projection".into());
+            let (time, channel) = incoming.split_at(dimension);
+            let basis = equality(channel);
+            let embedded = equality(time)
+                .into_iter()
+                .zip(tokens)
+                .take(r.position as usize + 1)
+                .fold(0, |sum, (w, &id)| {
+                    let offset = id as usize * 1024;
+                    let row = basis
+                        .iter()
+                        .zip(&embeddings[offset..offset + 1024])
+                        .fold(0, |a, (&b, &v)| add(a, signed_product(b, i32::from(v))));
+                    add(sum, mul(w, row))
+                });
+            if value_in != embedded {
+                return Err("embedding evaluation failed".into());
             }
-            let [(qp, q), (kp, k)] = &previous_projected_qk;
-            let [qr, kr] = cp.qkv_remainders;
-            let seed = bind(digest, b"qkvinput", &[*q, *k, cp.normalized, qr, kr]);
-            let mix = draw_fields(seed, 2);
-            let target = add(
-                add(mul(16384, *q), qr),
-                add(
-                    mul(mix[0], add(mul(16384, *k), kr)),
-                    mul(mix[1], cp.normalized),
-                ),
-            );
-            let (p, next, end) = product_rounds(seed, target, &cp.qkv)?;
-            let (ti, ci) = p.split_at(dimension);
-            let weight = |coords: &[u128], matrix: &[i16]| {
-                mul(
-                    eq(ti, &coords[..dimension]),
-                    matrix_eval(matrix, 1024, &coords[dimension..], ci),
-                )
-            };
-            let coeff = add(
-                weight(qp, previous_qk[0]),
-                add(
-                    mul(mix[0], weight(kp, previous_qk[1])),
-                    mul(mix[1], mul(eq(ti, &pv_point[4..]), eq(ci, &channel))),
-                ),
-            );
-            if end != mul(cp.normalized_input, coeff) {
-                return Err("QKV input projection failed".into());
-            }
-            let (previous_input_point, _, rows, eval) = reduce_norm(
-                &cp.input_norm,
-                next,
-                cp.normalized_input,
-                ti,
-                ci,
-                previous_input_weights,
-                o.skip,
-                Some(ot),
-                oc,
-            )?;
-            let mut previous_v_input_point = pv_point[4..].to_vec();
-            previous_v_input_point.extend(channel);
-            let mut previous_value_point = ot.to_vec();
-            previous_value_point.extend(att_channel);
-            let mut previous_hidden_point = ft.to_vec();
-            previous_hidden_point.extend(ch);
             Ok(DownClaim {
-                previous_input_point,
-                previous_input_value: cp.input_norm.residual,
-                previous_input_statistics: (rows, eval),
-                qkv_input: (p, cp.normalized_input),
-                qkv_remainders: cp.qkv_remainders,
-                previous_projected_qk,
-                previous_qk_stats,
-                previous_head_norm,
-                previous_rope_remainders: cp.rotations.each_ref().map(|r| r.remainder),
-                previous_qk_remainders: cp.qk_remainders,
-                previous_rotated_query: (qpoint, cp.rotated[0]),
-                previous_rotated_key: (kpoint, cp.rotated_key),
-                previous_exp_point: table_point,
-                previous_exp_histogram: cp.histogram,
-                previous_exp_interval: cp.interval,
-                previous_v_input_point,
-                previous_v_input: cp.normalized,
-                previous_v_remainder: cp.value_remainder,
-                previous_statistics_point: stats_point,
-                previous_attention_statistics: cp.statistics,
-                previous_pv_point: pv_point,
-                previous_pv_factors: cp.factors,
-                previous_value_point,
-                previous_attention_value: o.activated,
-                previous_block_input: o.skip,
-                previous_attention_remainder: o.remainder,
-                previous_attention_point,
-                previous_attention_residual: input.post.residual,
-                previous_post_point,
-                previous_post_stats,
-                previous_hidden_point,
-                previous_hidden: input.hidden,
-                previous_affine_remainders: input.affine_remainders,
-                previous_preactivation: input.preactivation,
-                previous_factor_point,
-                previous_factors: input.factors,
-                previous_gate_remainder: input.gate_remainder,
-                previous_mlp_point,
-                previous_mlp: proj.activated,
-                previous_skip: proj.skip,
-                previous_remainder: proj.remainder,
+                blocks,
                 previous_point,
                 previous_residual: input.norm.residual,
                 input_statistics_point: stats,

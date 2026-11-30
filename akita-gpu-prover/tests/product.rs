@@ -177,99 +177,84 @@ fn checkpoint_trace() {
     assert_eq!(cert.scores, [250973]);
     assert_eq!(groups.len(), 12);
     // Quantize the verifier's public table independently of Metal.
-    let location = Command::new("python3").args(["-c",r#"import json,sys
-with open(sys.argv[1],'rb') as f:
- n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight','model.layers.27.mlp.up_proj.weight','model.layers.27.mlp.gate_proj.weight','model.layers.27.self_attn.o_proj.weight','model.layers.27.self_attn.v_proj.weight','model.layers.27.self_attn.q_proj.weight','model.layers.27.self_attn.k_proj.weight','model.layers.26.mlp.down_proj.weight','model.layers.26.mlp.gate_proj.weight','model.layers.26.mlp.up_proj.weight','model.layers.26.self_attn.o_proj.weight','model.layers.26.self_attn.v_proj.weight','model.layers.26.self_attn.q_proj.weight','model.layers.26.self_attn.k_proj.weight']))"#]).arg(&path).output().unwrap();
-    assert!(location.status.success());
-    use std::io::{Read, Seek};
-    let mut checkpoint = std::fs::File::open(&path).unwrap();
-    let mut offsets = std::str::from_utf8(&location.stdout)
-        .unwrap()
-        .split_whitespace();
-    let mut read_weights = |count: usize| {
-        checkpoint
-            .seek(std::io::SeekFrom::Start(
-                offsets.next().unwrap().parse().unwrap(),
-            ))
-            .unwrap();
-        let mut table = Vec::with_capacity(count);
-        let mut buf = [0u8; 65536];
-        for _ in 0..count * 2 / buf.len() {
-            checkpoint.read_exact(&mut buf).unwrap();
-            table.extend(buf.as_chunks::<2>().0.iter().map(|&b| {
-                (f32::from_bits(u32::from(u16::from_le_bytes(b)) << 16) * 16384.).round() as i16
-            }));
-        }
-        table
-    };
-    let table = read_weights(151936 * 1024);
-    let down = read_weights(1024 * 3072);
-    let up = read_weights(3072 * 1024);
-    let gate = read_weights(3072 * 1024);
-    let attention = read_weights(1024 * 2048);
-    let value = read_weights(1024 * 1024);
-    let query = read_weights(2048 * 1024);
-    let key_proj = read_weights(1024 * 1024);
-    let previous_down = read_weights(1024 * 3072);
-    let previous_gate = read_weights(3072 * 1024);
-    let previous_up = read_weights(3072 * 1024);
-    let previous_attention = read_weights(1024 * 2048);
-    let previous_value = read_weights(1024 * 1024);
-    let previous_qk = [read_weights(2048 * 1024), read_weights(1024 * 1024)];
-    let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
-with open(sys.argv[1],'rb') as f:
- n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));
- for name,count in [('model.norm.weight',1024),('model.layers.27.self_attn.q_norm.weight',128),('model.layers.27.self_attn.k_norm.weight',128),('model.layers.27.post_attention_layernorm.weight',1024),('model.layers.27.input_layernorm.weight',1024),('model.layers.26.post_attention_layernorm.weight',1024),('model.layers.26.input_layernorm.weight',1024),('model.layers.26.self_attn.q_norm.weight',128),('model.layers.26.self_attn.k_norm.weight',128)]:
-  f.seek(8+n+h[name]['data_offsets'][0]); v=struct.unpack('<%dH'%count,f.read(2*count))
-  vals=[struct.unpack('<f',struct.pack('<I',i<<16))[0]*16384 for i in v];sys.stdout.buffer.write(struct.pack('<%di'%count,*(int(x+0.5) if x>=0 else int(x-0.5) for x in vals)))"#]).arg(&path).output().unwrap();
-    assert!(weights.status.success());
-    let norms: Vec<i32> = weights
-        .stdout
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|&b| i32::from_le_bytes(b))
-        .collect();
-    let norm: [i32; 1024] = norms[..1024].try_into().unwrap();
-    let query_norm: [i32; 128] = norms[1024..1152].try_into().unwrap();
-    let key_norm: [i32; 128] = norms[1152..1280].try_into().unwrap();
-    let middle_weights: [i32; 1024] = norms[1280..2304].try_into().unwrap();
-    let input_weights: [i32; 1024] = norms[2304..3328].try_into().unwrap();
-    let previous_post_weights: [i32; 1024] = norms[3328..4352].try_into().unwrap();
-    let previous_qk_norm: [&[i32; 128]; 2] = [
-        norms[5376..5504].try_into().unwrap(),
-        norms[5504..5632].try_into().unwrap(),
-    ];
-    let previous_input_weights: &[i32; 1024] = norms[4352..5376].try_into().unwrap();
     use akita_gpu_prover::LayerWeights;
-    let final_layer = LayerWeights {
-        qkv: [&query, &key_proj, &value],
-        head_norm: [&query_norm, &key_norm],
-        attention: &attention,
-        gate: &gate,
-        up: &up,
-        down: &down,
-        input_norm: &input_weights,
-        post_norm: &middle_weights,
+    use std::{
+        collections::BTreeMap,
+        io::{Read, Seek, SeekFrom},
     };
-    let previous_layer = LayerWeights {
-        qkv: [&previous_qk[0], &previous_qk[1], &previous_value],
-        head_norm: previous_qk_norm,
-        attention: &previous_attention,
-        gate: &previous_gate,
-        up: &previous_up,
-        down: &previous_down,
-        input_norm: previous_input_weights,
-        post_norm: &previous_post_weights,
-    };
+    let header = Command::new("python3")
+        .args([
+            "-c",
+            r#"import json,sys
+with open(sys.argv[1],'rb') as f:
+ n=int.from_bytes(f.read(8),'little');h=json.loads(f.read(n))
+ for k,v in h.items():
+  if k.endswith('.weight'):
+   a,b=v['data_offsets']; print(k,8+n+a,(b-a)//2,len(v['shape']))"#,
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(header.status.success());
+    let mut file = std::fs::File::open(&path).unwrap();
+    let mut matrices = BTreeMap::new();
+    let mut vectors = BTreeMap::new();
+    for line in std::str::from_utf8(&header.stdout).unwrap().lines() {
+        let mut words = line.split_whitespace();
+        let name = words.next().unwrap().to_string();
+        let start = words.next().unwrap().parse().unwrap();
+        let count: usize = words.next().unwrap().parse().unwrap();
+        let vector = words.next() == Some("1");
+        file.seek(SeekFrom::Start(start)).unwrap();
+        let mut buf = [0u8; 65536];
+        let mut large = Vec::with_capacity(if vector { 0 } else { count });
+        let mut small = Vec::new();
+        for pos in (0..count).step_by(buf.len() / 2) {
+            let n = (count - pos).min(buf.len() / 2);
+            file.read_exact(&mut buf[..2 * n]).unwrap();
+            let vals = buf[..2 * n].as_chunks::<2>().0.iter().map(|&b| {
+                (f32::from_bits(u32::from(u16::from_le_bytes(b)) << 16) * 16384.).round()
+            });
+            if vector {
+                small.extend(vals.map(|x| x as i32));
+            } else {
+                large.extend(vals.map(|x| x as i16));
+            }
+        }
+        if vector {
+            vectors.insert(name, small);
+        } else {
+            matrices.insert(name, large);
+        }
+    }
+    let layers: [LayerWeights; 28] = std::array::from_fn(|i| {
+        let name = |s: &str| format!("model.layers.{i}.{s}.weight");
+        let mat = |s| matrices[&name(s)].as_slice();
+        let vec = |s| vectors[&name(s)].as_slice();
+        LayerWeights {
+            qkv: ["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj"].map(mat),
+            head_norm: ["self_attn.q_norm", "self_attn.k_norm"].map(|s| vec(s).try_into().unwrap()),
+            attention: mat("self_attn.o_proj"),
+            gate: mat("mlp.gate_proj"),
+            up: mat("mlp.up_proj"),
+            down: mat("mlp.down_proj"),
+            input_norm: vec("input_layernorm").try_into().unwrap(),
+            post_norm: vec("post_attention_layernorm").try_into().unwrap(),
+        }
+    });
+    let table = &matrices["lm_head.weight"];
+    let embeddings = &matrices["model.embed_tokens.weight"];
+    let norm: &[i32; 1024] = vectors["model.norm.weight"].as_slice().try_into().unwrap();
+    let previous_input_weights = layers[26].input_norm;
+    let previous_qk = layers[26].qkv;
     let check =
         |tokens: &[u32], positions: &[u32], cert: &akita_gpu_prover::Trace, roots: &[[u8; 256]]| {
             let reduction = |r: &[[u8; 256]]| {
                 akita_gpu_prover::reduce_greedy_head(
                     &table,
-                    &norm,
-                    &final_layer,
-                    &previous_layer,
+                    norm,
+                    &layers,
+                    embeddings,
                     [31; 32],
                     [19; 32],
                     tokens,
@@ -293,7 +278,8 @@ with open(sys.argv[1],'rb') as f:
             assert!(reduction(&wrong).is_err());
             use akita_config::proof_optimized::fp128::Field;
             let field = |v| unsafe { Field::from_canonical_u128(v) };
-            for (d, &pos) in claims.down.iter().zip(positions) {
+            for (top, &pos) in claims.down.iter().zip(positions) {
+                let d = &top.blocks[0];
                 if pos == 0 {
                     // Every head attends to the same single key, whose gap from the maximum is zero.
                     let [maximum, score, lower, upper] = d.previous_exp_interval;
@@ -325,7 +311,7 @@ with open(sys.argv[1],'rb') as f:
                     // projections from checkpoint weights and check all four claims.
                     let round = |v: i64, d: i64| v.signum() * ((v.abs() + d / 2) / d);
                     for (side, (point, value)) in d.previous_head_norm.iter().enumerate() {
-                        let weights = &norms[5376 + 128 * side..][..128];
+                        let weights = layers[26].head_norm[side];
                         let proj: Vec<_> = previous_qk[side]
                             .chunks_exact(1024)
                             .map(|w| {
@@ -376,8 +362,8 @@ with open(sys.argv[1],'rb') as f:
                 for (values, coords, value) in [
                     (
                         &cert.residual(27).unwrap()[..n],
-                        &d.previous_point,
-                        d.previous_residual,
+                        &top.previous_point,
+                        top.previous_residual,
                     ),
                     (raw, &d.previous_attention_point, d.previous_block_input),
                     (raw, &d.previous_input_point, d.previous_input_value),
@@ -438,7 +424,7 @@ with open(sys.argv[1],'rb') as f:
                 }
                 assert_eq!(folded[0], field(rms.residual));
                 let mut numerators = Vec::with_capacity(1024);
-                for (&v, &w) in row.iter().zip(&norm) {
+                for (&v, &w) in row.iter().zip(norm) {
                     let raw = i64::from(v) * i64::from(w);
                     numerators.push(if raw < 0 {
                         field(0) - field(raw.unsigned_abs() as u128)
@@ -501,9 +487,9 @@ with open(sys.argv[1],'rb') as f:
     let reject = |proof: &akita_gpu_prover::HeadProof| {
         assert!(akita_gpu_prover::reduce_greedy_head(
             &table,
-            &norm,
-            &final_layer,
-            &previous_layer,
+            norm,
+            &layers,
+            embeddings,
             [31; 32],
             [19; 32],
             &ids[..8],
@@ -562,45 +548,54 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].weighted_values[0].remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].remainder ^= 1;
-    proof.down[0].input.causal.rotated_key ^= 1;
+    proof.down[0].input.blocks[26].causal.input_norm.residual ^= 1;
     reject(proof);
-    proof.down[0].input.causal.rotated_key ^= 1;
-    proof.down[0].input.causal.qk_remainders.swap(0, 1);
+    proof.down[0].input.blocks[26].causal.input_norm.residual ^= 1;
+    proof.down[0].input.blocks[0].causal.rotated_key ^= 1;
     reject(proof);
-    proof.down[0].input.causal.qk_remainders.swap(0, 1);
-    proof.down[0].input.causal.qkv_remainders[0] ^= 1;
+    proof.down[0].input.blocks[0].causal.rotated_key ^= 1;
+    proof.down[0].input.blocks[0]
+        .causal
+        .qk_remainders
+        .swap(0, 1);
     reject(proof);
-    proof.down[0].input.causal.qkv_remainders[0] ^= 1;
-    proof.down[0].input.causal.input_norm.residual ^= 1;
+    proof.down[0].input.blocks[0]
+        .causal
+        .qk_remainders
+        .swap(0, 1);
+    proof.down[0].input.blocks[0].causal.qkv_remainders[0] ^= 1;
     reject(proof);
-    proof.down[0].input.causal.input_norm.residual ^= 1;
-    proof.down[0].input.causal.histogram ^= 1;
+    proof.down[0].input.blocks[0].causal.qkv_remainders[0] ^= 1;
+    proof.down[0].input.blocks[0].causal.input_norm.residual ^= 1;
     reject(proof);
-    proof.down[0].input.causal.histogram ^= 1;
-    proof.down[0].input.causal.normalized ^= 1;
+    proof.down[0].input.blocks[0].causal.input_norm.residual ^= 1;
+    proof.down[0].input.blocks[0].causal.histogram ^= 1;
     reject(proof);
-    proof.down[0].input.causal.normalized ^= 1;
-    proof.down[0].input.causal.statistics[1] ^= 1;
+    proof.down[0].input.blocks[0].causal.histogram ^= 1;
+    proof.down[0].input.blocks[0].causal.normalized ^= 1;
     reject(proof);
-    proof.down[0].input.causal.statistics[1] ^= 1;
-    proof.down[0].input.causal.factors[0] ^= 1;
+    proof.down[0].input.blocks[0].causal.normalized ^= 1;
+    proof.down[0].input.blocks[0].causal.statistics[1] ^= 1;
     reject(proof);
-    proof.down[0].input.causal.factors[0] ^= 1;
-    proof.down[0].input.attention_projection.activated ^= 1;
+    proof.down[0].input.blocks[0].causal.statistics[1] ^= 1;
+    proof.down[0].input.blocks[0].causal.factors[0] ^= 1;
     reject(proof);
-    proof.down[0].input.attention_projection.activated ^= 1;
-    proof.down[0].input.post.residual ^= 1;
+    proof.down[0].input.blocks[0].causal.factors[0] ^= 1;
+    proof.down[0].input.blocks[0].attention_projection.activated ^= 1;
     reject(proof);
-    proof.down[0].input.post.residual ^= 1;
-    proof.down[0].input.hidden ^= 1;
+    proof.down[0].input.blocks[0].attention_projection.activated ^= 1;
+    proof.down[0].input.blocks[0].post.residual ^= 1;
     reject(proof);
-    proof.down[0].input.hidden ^= 1;
-    proof.down[0].input.factors[1] ^= 1;
+    proof.down[0].input.blocks[0].post.residual ^= 1;
+    proof.down[0].input.blocks[0].hidden ^= 1;
     reject(proof);
-    proof.down[0].input.factors[1] ^= 1;
-    proof.down[0].input.projection.activated ^= 1;
+    proof.down[0].input.blocks[0].hidden ^= 1;
+    proof.down[0].input.blocks[0].factors[1] ^= 1;
     reject(proof);
-    proof.down[0].input.projection.activated ^= 1;
+    proof.down[0].input.blocks[0].factors[1] ^= 1;
+    proof.down[0].input.blocks[0].projection.activated ^= 1;
+    reject(proof);
+    proof.down[0].input.blocks[0].projection.activated ^= 1;
     proof.down[0].input.norm.residual ^= 1;
     reject(proof);
     proof.down[0].input.norm.residual ^= 1;
@@ -691,7 +686,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         assert_eq!(groups.len(), 13);
         eprintln!(
-            "1024-token trace + partial reverse proof through block 26 QKV projections and residual input wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + partial reverse proof through all 28 blocks to the embedding table wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected
@@ -729,9 +724,9 @@ with open(sys.argv[1],'rb') as f:
         let verification = std::time::Instant::now();
         let claims = akita_gpu_prover::reduce_greedy_head(
             &table,
-            &norm,
-            &final_layer,
-            &previous_layer,
+            norm,
+            &layers,
+            embeddings,
             [31; 32],
             [19; 32],
             &tokens,

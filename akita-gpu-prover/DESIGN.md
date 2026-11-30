@@ -328,7 +328,8 @@ the constant in normalized rounds. Normalized equality handles tau=0 and tau=1
 without division. Fixed-tape vector draws consume the entire native candidate
 pool, even when enough canonical candidates appear early. PoW searches
 consecutive 128-nonce batches and selects the least accepted nonce, including
-the u64 boundary. Failure aborts without fallback or weakened difficulty.
+the u64 boundary. Failure aborts without fallback or weakened difficulty. Least-nonce selection
+is a byte-reproducibility choice, not an extra verifier constraint.
 
 A program can absorb public fields, send fields, derive GPU points, contract a
 tensor at those points and consume the result in later Sumchecks. Shared prefix

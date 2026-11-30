@@ -260,3 +260,92 @@ CARGO_TARGET_DIR="$PWD/model-specific-proving/target" cargo nextest run \
   --offline --manifest-path akita-gpu-prover/Cargo.toml --lib \
   --run-ignored ignored-only -E "test(measure_device_program)" --test-threads 1
 ```
+
+## Why the device transcript is slower (2026-11-30)
+
+This isolates the previous square-Sumcheck comparison, not a complete model or
+PCS opening. The input is one signed-digit column and one quadratic term;
+native grinding is 9 bits per round. The session, input and proof bytes are
+identical across the four resident-tail cutoffs. Production still uses 512.
+
+After one warm-up for each cutoff, three alternating samples give these median
+execution times, including command encoding and synchronization:
+
+| Elements | Tail 512 | Tail 128 | Tail 32 | Tail 1 (no resident rounds) |
+|---:|---:|---:|---:|---:|
+| 16,384 | 4.393 ms | 4.503 ms | 4.610 ms | 4.784 ms |
+| 1,048,576 | 9.305 ms | 9.334 ms | 9.763 ms | 9.658 ms |
+
+The larger resident tail is already useful. Merely splitting its rounds into
+more dispatches does not remove the regression. All variants keep challenges
+and witnesses on GPU and use one command-buffer submission.
+
+A separate attribution run submits each kernel individually. This changes
+scheduling and includes per-command GPU overhead, so it is not an exact additive
+breakdown of the unsplit measurement. With tail 1 at 1,048,576 entries, the
+recorded GPU durations sum to approximately 9.02 ms:
+
+| Kernel category | GPU duration |
+|---|---:|
+| Round arithmetic and pending folds | 3.448 ms |
+| PoW search | 4.317 ms |
+| Accept winning nonce and derive challenge | 1.015 ms |
+| Absorb polynomial messages | 0.123 ms |
+| Polynomial reductions | 0.087 ms |
+| Initialization, claim binding and terminal checks | 0.030 ms |
+
+The hash/PoW path is the main added cost: the old GPU arithmetic alone took
+about 3.58 ms. The new independent arithmetic attribution is about 3.45 ms,
+while PoW plus accepting the winning nonce adds about 5.33 ms. Exact timing
+ratios depend on scheduling, but the arithmetic has not grown enough to explain
+the regression. Host wait was replaced by GPU hash latency.
+
+Static causes in the current implementation:
+
+- PoW uses one 128-thread group, with one complete Keccak state per candidate.
+  It searches consecutive batches, reducing candidates and found flags with
+  seven whole-group barriers per batch. This does not occupy the whole GPU.
+- Transcript prepare/finish uses one GPU thread. Each live permutation holds
+  25 u64 lanes and temporary arrays. Register spilling and 64-bit instruction
+  lowering have not been measured and are not asserted as causes.
+- The winning nonce's hash state is discarded and recomputed in finish before
+  challenge extraction. Reusing that exact post-check state could avoid this
+  duplicate permutation without changing the transcript.
+- Choosing the least valid nonce reproduces Jolt prover bytes, but is not a
+  verifier requirement. Jolt checks canonical encoding, the allowed nonce
+  range and the hash predicate; its verifier does not check minimality. A new
+  parallel search need not retain this additional ordering constraint, though
+  it must preserve the native range and difficulty and be tested by replay.
+
+### What FlashProve does differently
+
+The following sources were read again at revision
+`9e2bdd8ff5bf9c62f18263d7dac189b0400b260c`:
+
+- [token_sumcheck.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_sumcheck.cuh)
+  and [token_rounds.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/token_rounds.cuh):
+  specialized quadratic q(0)/q-infinity accumulation, fused pending folds,
+  warp reductions and cooperative resident blocks when there are enough terms.
+  One term need not use multiple blocks, so that capability alone does not
+  explain an advantage for this particular microbenchmark.
+- [transcript_shell.cuh](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/hiding/transcript_shell.cuh)
+  and [chain.h](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/blocks/chain/chain.h):
+  the lent GPU stretch executes rounds without PoW. The closed-message fast
+  path uses one BLAKE2b compression for a small message and challenge. The
+  lane-based variant shares hashing across four lanes; the resident token
+  path also has a single-thread transcript path. FlashProve is not uniformly
+  a multi-lane transcript implementation.
+
+Therefore copying GPU residency alone does not copy FlashProve's cost profile.
+Akita's required PoW and Keccak remain; neither may be removed or replaced just
+by copying FlashProve. The useful implementation direction is to parallelize
+Akita's exact hash/search computation, retain its winning sponge state and use
+SIMD reductions rather than whole-group barriers where appropriate. Quadratic
+specialization is another absolute-speed opportunity, but both old and new
+paths here used the same generic arithmetic, so it is not the cause of this
+regression. No production optimization is adopted by this attribution run.
+
+Raw data: [unsplit samples](measurements/device-bottlenecks.csv) and
+[individually submitted kernels](measurements/device-dispatches.csv).
+Reproduce with the ignored `measure_device_bottlenecks` unit test. All cutoff
+and profiling controls are test-only; production has no added switch.

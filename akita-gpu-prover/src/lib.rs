@@ -237,6 +237,10 @@ impl<'a> Commands<'a> {
         })
     }
     fn encode(&mut self, name: &str, bindings: &[Binding<'a>], grid: Grid) -> Result<()> {
+        #[cfg(all(test, target_os = "macos"))]
+        if crate::reference::profile_dispatch(self.gpu, name, bindings, grid)? {
+            return Ok(());
+        }
         // Private callers validate column ownership, lengths and disjoint writes.
         // Ordered dispatches preserve every producer/consumer dependency.
         unsafe {
@@ -5949,6 +5953,8 @@ impl<'a> ProofProgram<'a> {
             } else {
                 2
             };
+        #[cfg(all(test, target_os = "macos"))]
+        let capacity = capacity.min(crate::reference::TAIL_LIMIT.get());
         let tail_len = n.min(capacity);
         let prefix_count = rounds - tail_len.ilog2() as usize;
         let mut metas: Vec<_> = columns.iter().map(|c| c.meta).collect();

@@ -558,3 +558,102 @@ fn measure_device_program() {
     std::fs::write("measurements/device-program.csv", &csv).unwrap();
     eprintln!("{csv}");
 }
+
+#[test]
+#[ignore = "targeted Metal bottleneck attribution; not a model benchmark"]
+fn measure_device_bottlenecks() {
+    use akita_gpu_prover::Sumcheck;
+    use std::time::Instant;
+    let gpu = Gpu::new().unwrap();
+    let mut samples = String::from("log,trial,tail_limit,profiled,prepare_ms,execute_ms,gpu_ms,submissions,dispatches,proof_bytes,nonce_candidates\n");
+    let mut stages = String::from("log,trial,tail_limit,kernel,dispatch,gpu_ms\n");
+    for log in [14usize, 20] {
+        let n = 1 << log;
+        let digits: Vec<_> = (0..n).map(|i| (i % 17) as i8 - 8).collect();
+        let claim: F = digits
+            .iter()
+            .map(|&v| {
+                let x = F::from_i64(v as i64);
+                x * x
+            })
+            .sum();
+        let column = gpu.digits(&digits).unwrap();
+        let input = gpu.fields(&[claim]).unwrap();
+        let schedule = plan(&[log], 8);
+        let mut expected = None;
+        for trial in 0..5 {
+            let limits = if trial % 2 == 0 {
+                [512, 128, 32, 1]
+            } else {
+                [1, 32, 128, 512]
+            };
+            for limit in limits {
+                let profiled = trial == 4;
+                reference::TAIL_LIMIT.set(limit);
+                let start = Instant::now();
+                let mut program = ProofProgram::new(&gpu, b"device-timing", &schedule).unwrap();
+                Sumcheck::new(
+                    &gpu,
+                    vec![column.clone()],
+                    vec![Term::new(F::one(), &[0, 0]).unwrap()],
+                )
+                .unwrap()
+                .record(&mut program, &input, site(0, 0))
+                .unwrap();
+                let prepare = start.elapsed().as_secs_f64() * 1000.;
+                if profiled {
+                    reference::dispatch_profile(true);
+                }
+                gpu.reset_metrics();
+                let run = Instant::now();
+                let proof = program.run().unwrap();
+                let execute = run.elapsed().as_secs_f64() * 1000.;
+                let profile = reference::dispatch_profile(false);
+                let m = gpu.metrics();
+                assert!(proof.len() >= log * 32);
+                if let Some(old) = &expected {
+                    assert_eq!(&proof, old);
+                } else {
+                    expected = Some(proof.clone());
+                }
+                // Native compressed quadratic messages contain two fields,
+                // followed by a canonical nonce. Count the exact least-nonce
+                // serial search work, not only the nominal difficulty.
+                let mut cursor = 0;
+                let mut candidates = 0u64;
+                for _ in 0..log {
+                    cursor += 32;
+                    let mut nonce = 0u64;
+                    let mut shift = 0;
+                    loop {
+                        let byte = proof[cursor];
+                        cursor += 1;
+                        nonce |= u64::from(byte & 127) << shift;
+                        shift += 7;
+                        if byte & 128 == 0 {
+                            break;
+                        }
+                    }
+                    candidates += nonce + 1;
+                }
+                assert_eq!(cursor, proof.len());
+                if trial != 0 {
+                    if !profiled {
+                        samples.push_str(&format!("{log},{trial},{limit},{profiled},{prepare:.6},{execute:.6},{:.6},{},{},{},{candidates}\n",m.gpu_seconds*1000.,m.submissions,m.dispatches,proof.len()));
+                    }
+                    for (dispatch, (kernel, seconds)) in profile.iter().enumerate() {
+                        stages.push_str(&format!(
+                            "{log},{trial},{limit},{kernel},{dispatch},{:.6}\n",
+                            seconds * 1000.
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    reference::TAIL_LIMIT.set(512);
+    std::fs::create_dir_all("measurements").unwrap();
+    std::fs::write("measurements/device-bottlenecks.csv", &samples).unwrap();
+    std::fs::write("measurements/device-dispatches.csv", &stages).unwrap();
+    eprintln!("{samples}");
+}

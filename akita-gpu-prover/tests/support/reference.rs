@@ -668,3 +668,39 @@ impl Gpu {
         )?)
     }
 }
+
+// Test-only attribution. Split submissions change scheduling, so these timings
+// explain kernel costs rather than replacing the unsplit proof measurement.
+thread_local! {
+    pub(crate) static TAIL_LIMIT: Cell<usize> = const { Cell::new(512) };
+    static DISPATCH_PROFILE: std::cell::RefCell<Option<Vec<(String, f64)>>> = const { std::cell::RefCell::new(None) };
+}
+pub(crate) fn profile_dispatch<'a>(
+    gpu: &Gpu,
+    name: &str,
+    bindings: &[Binding<'a>],
+    grid: Grid,
+) -> Result<bool> {
+    if !DISPATCH_PROFILE.with(|p| p.borrow().is_some()) {
+        return Ok(false);
+    }
+    let mut batch = Batch::new(&gpu.device)?;
+    // Same validated bindings, grid and dispatch order as production.
+    unsafe {
+        batch.dispatch_unchecked(gpu.library.pipeline(name)?, bindings, grid)?;
+    }
+    let seconds = batch.commit_and_wait()?.as_secs_f64();
+    DISPATCH_PROFILE.with(|p| {
+        p.borrow_mut()
+            .as_mut()
+            .unwrap()
+            .push((name.to_owned(), seconds))
+    });
+    Ok(true)
+}
+pub(crate) fn dispatch_profile(active: bool) -> Vec<(String, f64)> {
+    DISPATCH_PROFILE.with(|p| {
+        p.replace(if active { Some(Vec::new()) } else { None })
+            .unwrap_or_default()
+    })
+}

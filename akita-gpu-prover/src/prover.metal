@@ -139,7 +139,10 @@ kernel void product_tail(device F *a, device F *b, device Pair *messages,
         Pair v={};
         for(uint i=lane;i<h;i+=128) v=combine(v,product(a[i],b[i],a[i+h],b[i+h]));
         reduce(scratch,v,lane);
-        if(!lane) point=absorb(chain,messages+r,scratch[0]);
+        if(!lane){
+            point=absorb(chain,messages+r,scratch[0]);
+            ((device F *)(messages+ctz(count)))[r]=point;
+        }
         threadgroup_barrier(mem_flags::mem_threadgroup);
         for(uint i=lane;i<h;i+=128){
             a[i]=fold(a[i],a[i+h],point);
@@ -1098,10 +1101,10 @@ kernel void successor_evaluation(device const char *digits,device const F *colum
     if(!lane)evaluations[group]=stride==1?tmp[0].zero:fold(tmp[0].zero,tmp[0].quadratic,*point);
 }
 
-// Bind the exact integer sum of squares to an evaluation of the selected residual row.
+// Batch sum(x²) and sum(eq * weight * x) into one residual-row evaluation.
 kernel void rms_square(device const int *residual,device const uint *positions,device const ulong *head,
-    device F *records,constant uint &unused,uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
-    threadgroup F x[1024],point;
+    device F *records,device const int *normalized,device const F *eq,device const int *weights,device F *scratch,constant uint &unused,uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    threadgroup F x[1024],point; device F *right=scratch+row*1024;
     threadgroup Pair sh[128];threadgroup ulong sums[128];
     ulong total=0;
     for(uint k=lane;k<1024;k+=128){
@@ -1109,14 +1112,28 @@ kernel void rms_square(device const int *residual,device const uint *positions,d
     }
     sums[lane]=total;threadgroup_barrier(mem_flags::mem_threadgroup);
     for(uint n=64;n;n>>=1){if(lane<n)sums[lane]+=sums[lane+n];threadgroup_barrier(mem_flags::mem_threadgroup);}
-    device F *out=records+22*row;ulong digest[4]={};
+    ulong mean=sums[0]/1024+(sums[0]%1024>=512)+268;
+    ulong d=ulong(sqrt(float(mean)));while((d+1)*(d+1)<=mean)d++;while(d*d>mean)d--;
+    Pair projected={};
+    for(uint k=lane;k<1024;k+=128){
+        int y=normalized[row*1024+k];
+        long rem=long(residual[positions[row]*1024+k])*weights[k]-long(d)*y;
+        projected=combine(projected,{signed_scale(eq[k],y),signed_scale(eq[k],int(rem))});
+    }
+    reduce(sh,projected,lane);
+    device F *out=records+24*row;ulong digest[4]={};
     if(!lane){
         ulong s[25]={};for(uint j=0;j<4;j++)s[j]=head[j];
-        s[4]=0x31762d736d722d71ul;s[5]=row;s[6]=positions[row];s[7]=sums[0];head_hash(s,8);
+        s[4]=0x31762d736d722d71ul;s[5]=row;s[6]=positions[row];s[7]=sums[0];out[22]=sh[0].zero;out[23]=sh[0].quadratic;
+        for(uint j=0;j<2;j++){s[8+j]=as_type<ulong2>(out[22])[j];s[10+j]=as_type<ulong2>(out[23])[j];}
+        head_hash(s,12);point=field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
         for(uint j=0;j<4;j++)digest[j]=s[j];out[0]=as_type<F>(ulong2(sums[0],0));
     }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint k=lane;k<1024;k+=128)right[k]=field_add(x[k],times(point,signed_scale(eq[k],weights[k])));
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
     for(uint h=512,r=0;h;h>>=1,r++){
-        Pair v={};for(uint j=lane;j<h;j+=128){F a=x[j],b=field_sub(x[j+h],a);v=combine(v,{times(a,a),times(b,b)});}
+        Pair v={};for(uint j=lane;j<h;j+=128){v=combine(v,product(x[j],right[j],x[j+h],right[j+h]));}
         reduce(sh,v,lane);
         if(!lane){
             ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];
@@ -1125,8 +1142,8 @@ kernel void rms_square(device const int *residual,device const uint *positions,d
             head_hash(s,8);for(uint j=0;j<4;j++)digest[j]=s[j];point=field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        for(uint j=lane;j<h;j+=128)x[j]=fold(x[j],x[h+j],point);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint j=lane;j<h;j+=128){x[j]=fold(x[j],x[h+j],point);right[j]=fold(right[j],right[h+j],point);}
+        threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
     }
     if(!lane)out[21]=x[0];
 }

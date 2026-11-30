@@ -201,6 +201,20 @@ with open(sys.argv[1],'rb') as f:
             (value * 16384.).round() as i16
         }));
     }
+    let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
+with open(sys.argv[1],'rb') as f:
+ n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n)); f.seek(8+n+h['model.norm.weight']['data_offsets'][0]); v=struct.unpack('<1024H',f.read(2048))
+ vals=[struct.unpack('<f',struct.pack('<I',i<<16))[0]*16384 for i in v];sys.stdout.buffer.write(struct.pack('<1024i',*(int(x+0.5) if x>=0 else int(x-0.5) for x in vals)))"#]).arg(&path).output().unwrap();
+    assert!(weights.status.success());
+    let norm: [i32; 1024] = weights
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| i32::from_le_bytes(b))
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
     let check = |tokens: &[u32],
                  positions: &[u32],
                  cert: &akita_gpu_prover::Trace,
@@ -208,6 +222,7 @@ with open(sys.argv[1],'rb') as f:
         let reduction = |r: &[[u8; 256]]| {
             akita_gpu_prover::reduce_greedy_head(
                 &table,
+                &norm,
                 [31; 32],
                 [19; 32],
                 tokens,
@@ -229,18 +244,6 @@ with open(sys.argv[1],'rb') as f:
         let mut wrong = roots.to_vec();
         wrong[0][0] ^= 1;
         assert!(reduction(&wrong).is_err());
-        let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
-with open(sys.argv[1],'rb') as f:
- n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n)); f.seek(8+n+h['model.norm.weight']['data_offsets'][0]); v=struct.unpack('<1024H',f.read(2048))
- vals=[struct.unpack('<f',struct.pack('<I',i<<16))[0]*16384 for i in v];sys.stdout.buffer.write(struct.pack('<1024i',*(int(x+0.5) if x>=0 else int(x-0.5) for x in vals)))"#]).arg(&path).output().unwrap();
-        assert!(weights.status.success());
-        let norm: Vec<_> = weights
-            .stdout
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&b| i32::from_le_bytes(b))
-            .collect();
         use akita_config::proof_optimized::fp128::Field;
         let field = |v| unsafe { Field::from_canonical_u128(v) };
         let mut x = Vec::new();
@@ -271,8 +274,14 @@ with open(sys.argv[1],'rb') as f:
                 folded.truncate(h);
             }
             assert_eq!(folded[0], field(rms.residual));
+            let mut numerators = Vec::with_capacity(1024);
             for (&v, &w) in row.iter().zip(&norm) {
                 let raw = i64::from(v) * i64::from(w);
+                numerators.push(if raw < 0 {
+                    field(0) - field(raw.unsigned_abs() as u128)
+                } else {
+                    field(raw as u128)
+                });
                 let n = (raw.abs() + den / 2) / den;
                 x.push(field(if raw < 0 && n != 0 {
                     MODULUS - n as u128
@@ -280,6 +289,14 @@ with open(sys.argv[1],'rb') as f:
                     n as u128
                 }));
             }
+            for &t in &point[point.len() - 10..] {
+                let h = numerators.len() / 2;
+                for j in 0..h {
+                    numerators[j] = numerators[j] + field(t) * (numerators[j + h] - numerators[j]);
+                }
+                numerators.truncate(h);
+            }
+            assert_eq!(numerators[0], field(rms.numerator));
         }
         x.resize(x.len().next_power_of_two(), field(0));
         for r in point {
@@ -320,6 +337,7 @@ with open(sys.argv[1],'rb') as f:
     let reject = |proof: &akita_gpu_prover::HeadProof| {
         assert!(akita_gpu_prover::reduce_greedy_head(
             &table,
+            &norm,
             [31; 32],
             [19; 32],
             &ids[..8],
@@ -331,6 +349,9 @@ with open(sys.argv[1],'rb') as f:
         )
         .is_err());
     };
+    proof.norm[0].remainder ^= 1;
+    reject(proof);
+    proof.norm[0].remainder ^= 1;
     proof.norm[0].sum ^= 1;
     reject(proof);
     proof.norm[0].sum ^= 1;
@@ -420,6 +441,7 @@ with open(sys.argv[1],'rb') as f:
         let verification = std::time::Instant::now();
         let claims = akita_gpu_prover::reduce_greedy_head(
             &table,
+            &norm,
             [31; 32],
             [19; 32],
             &tokens,

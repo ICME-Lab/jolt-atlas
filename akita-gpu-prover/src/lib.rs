@@ -407,7 +407,7 @@ mod metal {
                 let chain = self.buffer(32, false)?;
                 std::ptr::copy_nonoverlapping(seed.as_ptr(), Self::contents(&chain), 32);
                 let rounds = n.ilog2() as usize;
-                let messages = self.buffer(rounds * 32, false)?;
+                let messages = self.buffer(rounds * 32 + 160, false)?;
                 let parts = self.buffer((n as usize).div_ceil(1024) * 32, true)?;
                 let gpu_seconds = self.submit(|encoder| {
                     prepare(encoder, &a, &b);
@@ -1649,8 +1649,8 @@ mod metal {
                         m.buffer(tiles * roots.len() * 16, true)?,
                         m.buffer(16, false)?,
                         m.buffer(domain * 16, false)?,
-                        m.buffer(domain * 16, false)?,
-                        m.buffer(domain.ilog2() as usize * 32, false)?,
+                        m.buffer((domain + 1) * 16, false)?,
+                        m.buffer(domain.ilog2() as usize * 32 + 160, false)?,
                         m.buffer(domain.div_ceil(1024) * 32, true)?,
                     ))
                 })
@@ -1669,7 +1669,7 @@ mod metal {
                     ))
                 })
                 .transpose()?;
-            let rms_rows = commit.map(|_| m.buffer(k * 22 * 16, false)).transpose()?;
+            let rms_rows = commit.map(|_| m.buffer(k * 24 * 16, false)).transpose()?;
             let ids = m.buffer(k * 4, false)?;
             let gpu_seconds = m.submit(|e| unsafe {
                 let run = |pipe, args: &[&Object], arg: u32, groups: usize| {
@@ -1851,12 +1851,23 @@ mod metal {
                     m.record_product(e, a, b, chain, messages, parts, domain as u32);
                     m.dispatch(
                         e,
+                        4,
+                        &[(messages, domain.ilog2() as usize * 32), (common, 0)],
+                        1024u32,
+                        8,
+                    );
+                    m.dispatch(
+                        e,
                         71,
                         &[
                             (&residuals[28], 0),
                             (&pos, 0),
                             (chain, 0),
                             (rms_rows.as_ref().unwrap(), 0),
+                            (&head, 0),
+                            (common, 0),
+                            (&self.weights[1], 0),
+                            (b, 16),
                         ],
                         0u32,
                         k,
@@ -1974,11 +1985,13 @@ mod metal {
                                     .map(|row| {
                                         let rec =
                                             Metal::contents::<u128>(rms_rows.as_ref().unwrap())
-                                                .add(22 * row);
+                                                .add(24 * row);
                                         RmsSquare {
                                             sum: rec.read() as u64,
                                             rounds: rec.add(1).cast::<[[u128; 2]; 10]>().read(),
                                             residual: rec.add(21).read(),
+                                            normalized: rec.add(22).read(),
+                                            remainder: rec.add(23).read(),
                                         }
                                     })
                                     .collect(),
@@ -2264,11 +2277,17 @@ pub struct MarginProof {
     pub values: [u128; 47],
 }
 pub struct RmsSquare {
+    pub normalized: u128,
+    pub remainder: u128,
     pub sum: u64,
     pub rounds: [[u128; 2]; 10],
     pub residual: u128,
 }
 pub struct RmsClaim {
+    /// At the last ten coordinates of hidden_point: MLE of residual * norm_weight.
+    pub numerator: u128,
+    /// Pending evaluation of the signed division remainder at those coordinates.
+    pub remainder: u128,
     pub divisor: u64,
     pub position: u32,
     pub point: Vec<u128>,
@@ -2287,6 +2306,7 @@ pub struct HeadProof {
 /// also verify each Akita opening against the corresponding margin values.
 pub fn reduce_greedy_head(
     table: &[i16],
+    norm_weights: &[i32; 1024],
     context: [u8; 32],
     seed: [u8; 32],
     tokens: &[u32],
@@ -2396,8 +2416,20 @@ pub fn reduce_greedy_head(
             )
         })
         .collect::<Result<_, _>>()?;
-    if proof.norm.len() != k {
-        return Err("missing RMS row".into());
+    let row_weights = equality(&point[..m]);
+    if proof.norm.len() != k
+        || proof
+            .norm
+            .iter()
+            .any(|r| r.normalized >= MODULUS || r.remainder >= MODULUS)
+        || proof
+            .norm
+            .iter()
+            .zip(row_weights)
+            .fold(0, |v, (row, w)| add(v, mul(w, row.normalized)))
+            != proof.product.evaluations[0]
+    {
+        return Err("normalized row evaluations differ from output head".into());
     }
     let norm = positions
         .iter()
@@ -2413,12 +2445,37 @@ pub fn reduce_greedy_head(
             ] {
                 bytes.extend(v.to_le_bytes());
             }
-            let (point, _, value) = product_rounds(hash(&bytes), u128::from(row.sum), &row.rounds)?;
-            if row.residual >= MODULUS || value != mul(row.residual, row.residual) {
-                return Err("RMS square sumcheck failed".into());
-            }
+            bytes.extend(row.normalized.to_le_bytes());
+            bytes.extend(row.remainder.to_le_bytes());
+            let seed = hash(&bytes);
+            let mix = u128::from_le_bytes(seed[..16].try_into().unwrap()) % MODULUS;
             let divisor = (row.sum / 1024 + u64::from(row.sum % 1024 >= 512) + 268).isqrt();
+            let numerator = add(mul(u128::from(divisor), row.normalized), row.remainder);
+            let claim = add(u128::from(row.sum), mul(mix, numerator));
+            let (point, _, value) = product_rounds(seed, claim, &row.rounds)?;
+            let weighted = equality(&point)
+                .into_iter()
+                .zip(&inner)
+                .zip(norm_weights)
+                .fold(0, |acc, ((p, &(lo, hi)), &w)| {
+                    let c = mul(
+                        mul(p, (u128::from(hi) << 64) | u128::from(lo)),
+                        u128::from(w.unsigned_abs()),
+                    );
+                    if w < 0 {
+                        sub(acc, c)
+                    } else {
+                        add(acc, c)
+                    }
+                });
+            if row.residual >= MODULUS
+                || value != mul(row.residual, add(row.residual, mul(mix, weighted)))
+            {
+                return Err("RMS square or weighted numerator sumcheck failed".into());
+            }
             Ok(RmsClaim {
+                numerator,
+                remainder: row.remainder,
                 position,
                 point,
                 residual: row.residual,

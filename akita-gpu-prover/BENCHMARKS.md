@@ -796,3 +796,28 @@ digits, and completes in one Metal submission for the accepted nonce. Each
 value is the median of five runs after a warmup. Setup including the
 successor matrix transforms took 266.13 ms in one sample. These measurements
 exclude the Stage 1 and 2 sumchecks, recursive suffix, and model proof.
+
+## Root fold through Stage 1
+
+Apple M3 Pro, 2026-11-30. Synthetic addresses and fixture descriptors.
+Wall-time medians of five runs after a warmup. Setup is a separate single
+sample. Total measures the full timed interval for each trial, so it can
+differ from the sum of individual medians.
+
+| Columns | Setup ms | Root commit ms | H ms | Fold through Stage 1 ms | Total ms | Prefix bytes |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 153.71 | 7.74 | 2.62 | 32.74 | 43.04 | 1,836 |
+| 47 | 264.96 | 69.27 | 8.24 | 113.07 | 190.58 | 1,966 |
+
+The fold time includes successor commitment, Stage 1, and the two batching
+challenges that precede Stage 2. The previous 47-column sample stopped before
+Stage 1 at 101.74 ms. The difference between medians is 11.33 ms and includes
+run-to-run variation. The result retains 1,491,296 bytes of Metal buffers
+for 2 columns and 5,929,440 bytes for 47 columns, excluding keys, root
+inputs and temporary buffers. The two Stage 1 work buffers total 12 MiB
+and 48 MiB, respectively. Neither figure is peak process memory.
+
+The same run measured 3.87 ms for the output head and 4.55 ms for the
+separate model Sumcheck fixture. Its independent verifier took 40.4 µs.
+Full-model timings, complete Akita opening timings, and complete proof
+sizes are unavailable.

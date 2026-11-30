@@ -325,6 +325,71 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 .map(|x| x.to_canonical_u128())
                 .collect::<Vec<_>>()
         );
+        let rounds = folded
+            .successor
+            .live_coefficients()
+            .next_power_of_two()
+            .ilog2() as usize;
+        let mut tau = challenges[1..=rounds].to_vec();
+        tau.rotate_right(7);
+        let mut point = Vec::with_capacity(rounds);
+        let mut claim = to_field(0);
+        for (round, &anchor) in tau.iter().enumerate() {
+            let coeffs = receive_field_group::<Field>(&mut verifier, site, 4).unwrap();
+            verifier.check_grind(3).unwrap();
+            let r = verifier.challenges::<Field>(1).unwrap()[0];
+            assert_eq!(
+                r.to_canonical_u128(),
+                scalar_from_words(&folded.range.rounds.read()[21 * round + 17..21 * round + 21]),
+            );
+            let q0 = claim - anchor * coeffs.iter().copied().fold(to_field(0), |a, b| a + b);
+            let other = coeffs.iter().rev().fold(to_field(0), |a, &b| a * r + b);
+            claim = q0 + r * other;
+            point.push(r);
+        }
+        let image = receive_field_group::<Field>(&mut verifier, site, 1).unwrap()[0];
+        let terminal = [0, 2, 6, 12]
+            .into_iter()
+            .fold(to_field(1), |a, k| a * (image - to_field(k)));
+        assert_eq!(claim, terminal, "Stage 1 terminal claim");
+        let equality = |point: &[Field]| {
+            let mut w = vec![to_field(1)];
+            for &r in point {
+                let n = w.len();
+                w.resize(2 * n, to_field(0));
+                for i in 0..n {
+                    let upper = w[i] * r;
+                    w[i + n] = upper;
+                    w[i] -= upper;
+                }
+            }
+            w
+        };
+        let split = rounds / 2;
+        let low = equality(&point[..split]);
+        let high = equality(&point[split..]);
+        let mut evaluation = to_field(0);
+        for (j, words) in folded.successor.digits.read().into_iter().enumerate() {
+            for (k, byte) in words.to_le_bytes().into_iter().enumerate() {
+                let d = i32::from(byte as i8);
+                if d != 0 && d != -1 {
+                    let i = 4 * j + k;
+                    evaluation += low[i & (low.len() - 1)]
+                        * high[i >> split]
+                        * to_field((d * (d + 1)) as u128);
+                }
+            }
+        }
+        assert_eq!(evaluation, image, "range image matches committed digits");
+        let range_words = folded.range.terminal.read();
+        for index in 0..2 {
+            verifier.check_grind(1).unwrap();
+            let r = verifier.challenges::<Field>(1).unwrap()[0];
+            assert_eq!(
+                r.to_canonical_u128(),
+                scalar_from_words(&range_words[8 + 4 * index..12 + 4 * index])
+            );
+        }
         let gpu_words = folded.duplex.read();
         assert_eq!(
             gpu_words[..bytes.len() / 4]

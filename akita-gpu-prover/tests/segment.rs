@@ -515,56 +515,72 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
 #[ignore = "Metal Akita root commitment timing"]
 fn measure_akita_root() {
     let metal = Metal::new().unwrap();
-    let addresses: Vec<_> = (0..47 * 4096)
+    for (variables, columns) in [(13, 2), (16, 47)] {
+        measure_root_profile(&metal, variables, columns);
+    }
+}
+
+fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
+    let addresses: Vec<_> = (0..columns * (1 << (variables - 4)))
         .map(|i| ((i * 19 + i / 7) % 17) as u8)
         .collect();
     let start = std::time::Instant::now();
-    let key = metal.prepare_akita_root(16, 47, [17; 32]).unwrap();
-    eprintln!("Akita root setup: {:?}", start.elapsed());
+    let key = metal
+        .prepare_akita_root(variables, columns, [17; 32])
+        .unwrap();
+    let setup = start.elapsed();
     let mut samples = Vec::new();
     let mut prepare = Vec::new();
     let mut fold = Vec::new();
-    let statement = akita_gpu_prover::RootStatement {
-        session: b"root-fold-timing",
-        descriptor: b"47 column timing fixture",
+    let mut totals = Vec::new();
+    let descriptor: &[u8] = if columns == 47 {
+        b"47 column timing fixture"
+    } else {
+        b"2 column timing fixture"
     };
+    let point = vec![37; variables];
     for trial in 0..6 {
-        let start = std::time::Instant::now();
+        let total = std::time::Instant::now();
         let root = key.commit_resident(&addresses).unwrap();
-        let commit_time = start.elapsed();
+        let commit_time = total.elapsed();
         assert_ne!(root.payload(), [0; 256]);
         let start = std::time::Instant::now();
-        let opening = root.prepare_opening(&[37; 16]).unwrap();
+        let opening = root.prepare_opening(&point).unwrap();
         let prepare_time = start.elapsed();
         assert_ne!(opening.payload, [0; 256]);
         let start = std::time::Instant::now();
-        assert!(
-            opening
-                .fold_native(akita_gpu_prover::RootStatement { ..statement })
-                .unwrap()
-                .resident_bytes()
-                > 0
-        );
+        let proof = opening
+            .fold_native(akita_gpu_prover::RootStatement {
+                session: b"root-fold-timing",
+                descriptor,
+            })
+            .unwrap();
         let fold_time = start.elapsed();
-        if trial != 0 {
+        let total_time = total.elapsed();
+        assert!(proof.resident_bytes() > 0);
+        if trial == 0 {
+            eprintln!(
+                "{variables} vars, {columns} cols: setup={setup:?}, prefix={} B, retained={} B",
+                proof.prefix.len(),
+                proof.resident_bytes()
+            );
+        } else {
             fold.push(fold_time);
             samples.push(commit_time);
             prepare.push(prepare_time);
+            totals.push(total_time);
         }
     }
-    fold.sort_unstable();
-    eprintln!(
-        "Akita root fold through successor commitment and ring switch median: {:?}",
-        fold[2]
-    );
-    prepare.sort_unstable();
-    eprintln!(
-        "Akita opening preparation median: {:?}, samples: {:?}",
-        prepare[2], prepare
-    );
-    samples.sort_unstable();
-    eprintln!(
-        "Akita root commitment median: {:?}, samples: {:?}",
-        samples[2], samples
-    );
+    for (name, mut series) in [
+        ("commit", samples),
+        ("H", prepare),
+        ("fold and Stage 1", fold),
+        ("total", totals),
+    ] {
+        series.sort_unstable();
+        eprintln!(
+            "{columns} cols, {name}: median={:?}, samples={series:?}",
+            series[2]
+        );
+    }
 }

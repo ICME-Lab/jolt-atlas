@@ -1058,3 +1058,223 @@ kernel void ring_switch_draw(device const ulong *payload [[buffer(0)]],
     continuation[26] = s.squeezed;
   }
 }
+
+inline F range_tau(device const F *challenges, uint n, uint ring, uint bit) {
+  return challenges[1 + (bit + n - ring) % n];
+}
+
+struct RangeEquality { uint rounds, count, ring; };
+kernel void range_equalities(device const F *challenges [[buffer(0)]],
+                             device F *weights [[buffer(1)]],
+                             constant RangeEquality &p [[buffer(4)]],
+                             uint i [[thread_position_in_grid]]) {
+  if (i >= p.count)
+    return;
+  uint start = 0;
+  for (uint bits = 0; bits < p.rounds; ++bits) {
+    uint size = table_size(bits);
+    if (i < start + size) {
+      uint low = bits / 2, a = 1u << low;
+      uint index = i - start;
+      uint first = p.rounds - bits;
+      uint width = low;
+      if (index >= a) {
+        index -= a;
+        first += low;
+        width = bits - low;
+      }
+      F w = ONE;
+      for (uint j = 0; j < width; ++j) {
+        F r = range_tau(challenges, p.rounds, p.ring, first + j);
+        w = mul(w, (index >> j) & 1u ? r : sub(ONE, r));
+      }
+      weights[i] = w;
+      return;
+    }
+    start += size;
+  }
+}
+
+struct RangeRound { uint round, rounds, live, count, groups, message_words; };
+
+inline int range_image_i(device const uint *digits, uint i, uint live) {
+  int d = i < live ? int(char(read_byte(digits, i))) : 0;
+  return d * (d + 1);
+}
+inline F range_image(device const uint *digits, uint i, uint live) {
+  return integer(range_image_i(digits, i, live));
+}
+inline F read_range_challenge(device const uint *rows, uint round) {
+  uint i = 21 * round + 17;
+  return F(rows[i], rows[i + 1], rows[i + 2], rows[i + 3]);
+}
+kernel void range_coefficients(device const uint *digits [[buffer(0)]],
+                                device const F *older [[buffer(1)]],
+                                device F *next [[buffer(2)]],
+                                device F *partial [[buffer(3)]],
+                                constant RangeRound &p [[buffer(4)]],
+                                device const F *weights [[buffer(5)]],
+                                device const uint *proof [[buffer(6)]],
+                                uint i [[thread_position_in_grid]],
+                                uint lane [[thread_index_in_threadgroup]],
+                                uint group [[threadgroup_position_in_grid]]) {
+  F q[4] = {};
+  if (i < p.count) {
+    uint bits = p.rounds - p.round - 1, offset = 0;
+    for (uint j = 0; j < bits; ++j)
+      offset += table_size(j);
+    uint low = 1u << (bits / 2);
+    F eq = mul(weights[offset + (i & (low - 1))], weights[offset + low + i / low]);
+    if (!p.round) {
+      int a = range_image_i(digits, 2 * i, p.live);
+      int b = range_image_i(digits, 2 * i + 1, p.live) - a;
+      int a2 = a * a, b2 = b * b;
+      q[0] = integer(b * (4 * a2 * a - 60 * a2 + 216 * a - 144));
+      q[1] = integer(b2 * (6 * a2 - 60 * a + 108));
+      q[2] = integer(b2 * b * (4 * a - 20));
+      q[3] = integer(b2 * b2);
+    } else {
+      F r = read_range_challenge(proof, p.round - 1);
+      uint k = 4 * i;
+      F a, hi;
+      if (p.round == 1) {
+        a = lerp(range_image(digits, k, p.live), range_image(digits, k + 1, p.live), r);
+        hi = lerp(range_image(digits, k + 2, p.live), range_image(digits, k + 3, p.live), r);
+      } else {
+        a = lerp(older[k], older[k + 1], r);
+        hi = lerp(older[k + 2], older[k + 3], r);
+      }
+      next[2 * i] = a;
+      next[2 * i + 1] = hi;
+      F b = sub(hi, a);
+      F s = mul(a, a), t = mul(b, b);
+      F a4 = add(add(a, a), add(a, a));
+      F a6_minus60 = sub(add(add(a4, a), a), integer(60));
+      q[0] = mul(b, sub(add(mul(s, sub(a4, integer(60))), mul(a, integer(216))), integer(144)));
+      q[1] = mul(t, add(mul(a, a6_minus60), integer(108)));
+      q[2] = mul(mul(t, b), sub(a4, integer(20)));
+      q[3] = mul(t, t);
+    }
+    for (uint j = 0; j < 4; ++j)
+      q[j] = mul(eq, q[j]);
+  }
+  threadgroup F cache[4];
+  for (uint j = 0; j < 4; ++j) {
+    F value = reduce(q[j], cache, lane);
+    if (!lane)
+      partial[4 * group + j] = value;
+  }
+}
+
+inline Duplex range_duplex(device ulong *state) {
+  Duplex s;
+  for (uint i = 0; i < 25; ++i)
+    s.words[i] = state[i];
+  s.absorbed = uint(state[25]);
+  s.squeezed = uint(state[26]);
+  return s;
+}
+inline void save_range_duplex(thread const Duplex &s, device ulong *state) {
+  for (uint i = 0; i < 25; ++i)
+    state[i] = s.words[i];
+  state[25] = s.absorbed;
+  state[26] = s.squeezed;
+}
+inline void put_field(thread Duplex &s, F x) {
+  s.put((ulong(x.y) << 32) | x.x);
+  s.put((ulong(x.w) << 32) | x.z);
+}
+inline bool draw_field(thread Duplex &s, thread F &result) {
+  ulong lo = s.take(), hi = s.take();
+  ulong spare_lo = s.take(), spare_hi = s.take();
+  if (hi != ~0ul || lo < 0xffffffff00005809ul) {
+    result = pair_words(lo, hi);
+    return true;
+  }
+  result = pair_words(spare_lo, spare_hi);
+  return spare_hi != ~0ul || spare_lo < 0xffffffff00005809ul;
+}
+kernel void range_advance(device const F *partial [[buffer(0)]],
+                           device uint *proof [[buffer(1)]],
+                           device ulong *transcript [[buffer(2)]],
+                           device uint *control [[buffer(3)]],
+                           constant RangeRound &p [[buffer(4)]],
+                           uint lane [[thread_index_in_threadgroup]]) {
+  if (control[0])
+    return;
+  threadgroup F cache[4], coeffs[4];
+  for (uint j = 0; j < 4; ++j) {
+    F local = F(0);
+    for (uint k = lane; k < p.groups; k += 128)
+      local = add(local, partial[4 * k + j]);
+    F q = reduce(local, cache, lane);
+    if (!lane)
+      coeffs[j] = q;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  device ulong *state = transcript + p.message_words;
+  Duplex s = range_duplex(state);
+  for (uint j = 0; j < 4; ++j)
+    put_field(s, coeffs[j]);
+  threadgroup uint best[4];
+  uint nonce = find_work(s, 3, lane, best);
+  if (!lane) {
+    F r;
+    if (nonce == ~0u || !draw_field(s, r)) {
+      control[0] = 4;
+      return;
+    }
+    uint i = 21 * p.round;
+    for (uint j = 0; j < 16; ++j)
+      proof[i + j] = coeffs[j / 4][j % 4];
+    proof[i + 16] = nonce;
+    for (uint j = 0; j < 4; ++j)
+      proof[i + 17 + j] = r[j];
+    save_range_duplex(s, state);
+  }
+}
+
+struct RangeFinish { uint rounds, message_words; };
+kernel void range_finish(device const F *table [[buffer(0)]],
+                          device const uint *proof [[buffer(1)]],
+                          device ulong *transcript [[buffer(2)]],
+                          device uint *control [[buffer(3)]],
+                          constant RangeFinish &p [[buffer(4)]],
+                          device uint *output [[buffer(5)]],
+                          uint lane [[thread_index_in_threadgroup]]) {
+  if (control[0])
+    return;
+  F image = lerp(table[0], table[1], read_range_challenge(proof, p.rounds - 1));
+  device ulong *state = transcript + p.message_words;
+  Duplex s = range_duplex(state);
+  put_field(s, image);
+  threadgroup uint best[4];
+  for (uint i = 0; i < 2; ++i) {
+    uint nonce = find_work(s, 1, lane, best);
+    if (nonce == ~0u) {
+      if (!lane)
+        control[0] = 4;
+      return;
+    }
+    if (lane) {
+      s.put(nonce);
+      (void)s.take();
+    }
+    F r;
+    if (!draw_field(s, r)) {
+      if (!lane)
+        control[0] = 4;
+      return;
+    }
+    if (!lane) {
+      output[4 + i] = nonce;
+      for (uint j = 0; j < 4; ++j)
+        output[8 + 4 * i + j] = r[j];
+    }
+  }
+  if (!lane) {
+    for (uint j = 0; j < 4; ++j)
+      output[j] = image[j];
+    save_range_duplex(s, state);
+  }
+}

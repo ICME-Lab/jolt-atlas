@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 25],
+    kernels: [Object; 29],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(25);
+            let mut kernels = Vec::with_capacity(29);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -262,6 +262,10 @@ impl Metal {
                 "gather_root_digits",
                 "write_quotient_digits",
                 "ring_switch_draw",
+                "range_equalities",
+                "range_coefficients",
+                "range_advance",
+                "range_finish",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -942,7 +946,8 @@ impl<'a> Batch<'a> {
     ) {
         unsafe {
             for (i, b) in inputs.iter().enumerate() {
-                send!(self.encoder,"setBuffer:offset:atIndex:",(),b.object.id()=>Id,0usize=>usize,i=>usize);
+                let binding = i + usize::from(i >= 4);
+                send!(self.encoder,"setBuffer:offset:atIndex:",(),b.object.id()=>Id,0usize=>usize,binding=>usize);
             }
             send!(self.encoder,"setBytes:length:atIndex:",(),params.as_ptr()=>*const u32,32usize=>usize,4usize=>usize);
             send!(self.encoder,"setComputePipelineState:",(),self.metal.kernels[k].id()=>Id);
@@ -1492,17 +1497,40 @@ impl SuccessorCommitment {
     }
 }
 
+struct RangeProof {
+    rounds: Buffer,
+    terminal: Buffer,
+}
+
+impl RangeProof {
+    fn append(&self, prefix: &mut Vec<u8>) {
+        for round in self.rounds.read().as_chunks::<21>().0 {
+            for word in &round[..16] {
+                prefix.extend(word.to_le_bytes());
+            }
+            leb128(round[16], prefix);
+        }
+        let terminal = self.terminal.read();
+        for word in &terminal[..4] {
+            prefix.extend(word.to_le_bytes());
+        }
+        for &nonce in &terminal[4..6] {
+            leb128(nonce, prefix);
+        }
+    }
+}
+
 pub struct NativeRootFold {
     pub witness: RootFold,
     pub successor: SuccessorCommitment,
-    /// Native proof bytes through the first recursive commitment and
-    /// the three ring-switch challenge work nonces.
+    /// Native proof bytes through Stage 1 and the two Stage 2 batching nonces.
     pub prefix: Vec<u8>,
     weights: Buffer,
     duplex: Buffer,
     relation_quotients: Vec<Buffer>,
     inner_quotient: Buffer,
     ring_challenges: Buffer,
+    range: RangeProof,
 }
 
 impl NativeRootFold {
@@ -1513,6 +1541,8 @@ impl NativeRootFold {
                 + self.duplex.words
                 + self.inner_quotient.words
                 + self.ring_challenges.words
+                + self.range.rounds.words
+                + self.range.terminal.words
                 + self
                     .relation_quotients
                     .iter()
@@ -1680,6 +1710,100 @@ impl OpeningPreparation<'_, '_, '_> {
         })
     }
 
+    fn record_range(
+        &self,
+        batch: &Batch<'_>,
+        successor: &SuccessorCommitment,
+        transcript: &Buffer,
+        challenges: &Buffer,
+        control: &Buffer,
+        message_words: usize,
+    ) -> Result<RangeProof> {
+        let live = successor.live;
+        let size = live.next_power_of_two();
+        let n = size.ilog2() as usize;
+        let device = &self.source.root.metal.device;
+        let equality_count: usize = (0..n)
+            .map(|bits| (1 << (bits / 2)) + (1 << bits.div_ceil(2)))
+            .sum();
+        let equality = Buffer::new(device, 4 * equality_count)?;
+        let first = Buffer::new(device, 2 * size)?;
+        let second = Buffer::new(device, size)?;
+        let partials = Buffer::new(device, 16 * (size / 2).div_ceil(LANES))?;
+        let rounds = Buffer::new(device, 21 * n)?;
+        let terminal = Buffer::new(device, 16)?;
+        // Akita supplies tau0 as columns then coefficients. The table binds
+        // increasing address bits, so the seven coefficient coordinates lead.
+        batch.dispatch(
+            25,
+            &[challenges, &equality],
+            [n as u32, equality_count as u32, 7, 0, 0, 0, 0, 0],
+            equality_count.div_ceil(LANES),
+            LANES,
+        );
+        for round in 0..n {
+            let count = size >> (round + 1);
+            let groups = count.div_ceil(LANES);
+            let (previous, next) = if round % 2 == 0 {
+                (&first, &second)
+            } else {
+                (&second, &first)
+            };
+            batch.dispatch(
+                26,
+                &[
+                    &successor.digits,
+                    previous,
+                    next,
+                    &partials,
+                    &equality,
+                    &rounds,
+                ],
+                [
+                    round as u32,
+                    n as u32,
+                    live as u32,
+                    count as u32,
+                    groups as u32,
+                    message_words as u32,
+                    0,
+                    0,
+                ],
+                groups,
+                LANES,
+            );
+            batch.dispatch(
+                27,
+                &[&partials, &rounds, transcript, control],
+                [
+                    round as u32,
+                    n as u32,
+                    live as u32,
+                    count as u32,
+                    groups as u32,
+                    message_words as u32,
+                    0,
+                    0,
+                ],
+                1,
+                LANES,
+            );
+        }
+        let final_table = if (n - 1).is_multiple_of(2) {
+            &second
+        } else {
+            &first
+        };
+        batch.dispatch(
+            28,
+            &[final_table, &rounds, transcript, control, &terminal],
+            [n as u32, message_words as u32, 0, 0, 0, 0, 0, 0],
+            1,
+            LANES,
+        );
+        Ok(RangeProof { rounds, terminal })
+    }
+
     /// The supplied descriptor must describe the root that produced this
     /// preparation. Each GPU submission derives the fold challenges,
     /// creates the successor commitment, and binds it before the ring switch. Digit overflow advances the
@@ -1817,6 +1941,14 @@ impl OpeningPreparation<'_, '_, '_> {
                 1,
                 LANES,
             );
+            let range = self.record_range(
+                &batch,
+                &successor,
+                &message,
+                &ring_challenges,
+                &control,
+                message_words,
+            )?;
             batch.finish()?;
             let status = control.read();
             if status[0] == 1 {
@@ -1827,6 +1959,9 @@ impl OpeningPreparation<'_, '_, '_> {
             }
             if status[0] == 3 {
                 return Err(error("Akita ring-switch challenge exhausted"));
+            }
+            if status[0] == 4 {
+                return Err(error("Akita digit-range challenge exhausted"));
             }
             successor.payload = payload(&successor.products[2].image);
             let mut prefix = self.payload.to_vec();
@@ -1839,6 +1974,7 @@ impl OpeningPreparation<'_, '_, '_> {
             for &nonce in &status[3..6] {
                 leb128(nonce, &mut prefix);
             }
+            range.append(&mut prefix);
             return Ok(NativeRootFold {
                 witness,
                 successor,
@@ -1848,6 +1984,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 relation_quotients,
                 inner_quotient: cyclic,
                 ring_challenges,
+                range,
             });
         }
         Err(error("Akita root fold response search exhausted"))

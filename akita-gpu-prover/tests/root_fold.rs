@@ -232,7 +232,7 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
         assert!(quotients.next().is_none());
         check_successor(&committed, &open, &folded, profile, terms);
         let site = ProtocolSiteId::default();
-        let mut verifier = new_verifier_channel(b"metal-fold-replay", &folded.prefix);
+        let mut verifier = new_verifier_channel(b"metal-fold-replay", &folded.proof);
         bind_instance(
             &mut verifier,
             &reference_descriptor(variables, polynomials, [57; 32]),
@@ -765,8 +765,10 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             joint,
         );
         let plans = std::iter::once(committed.root.profile.reduced())
-            .chain(ReducedStep::suffix(polynomials));
+            .chain(ReducedStep::suffix(polynomials))
+            .chain([ReducedStep::final_nonterminal(polynomials)]);
         let mut incoming = &recursive.successor;
+        let mut terminal_commitment = None;
         let (mut point, mut evaluation) = (point, evaluation);
         for (reduced, plan) in std::iter::once(&folded.reduced)
             .chain(&folded.suffix)
@@ -814,16 +816,24 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             let outgoing = receive_field_group::<Field>(
                 &mut verifier,
                 site,
-                reduced.successor.payload().len() / 16,
+                reduced.successor.payload().len() / 16
+                    - if reduced.successor.terminal.is_some() {
+                        2
+                    } else {
+                        0
+                    },
             )
             .unwrap();
-            assert_eq!(
-                outgoing
-                    .iter()
-                    .flat_map(|f| f.to_canonical_u128().to_le_bytes())
-                    .collect::<Vec<_>>(),
-                reduced.successor.payload()
-            );
+            let mut binding: Vec<_> = outgoing
+                .iter()
+                .flat_map(|f| f.to_canonical_u128().to_le_bytes())
+                .collect();
+            if reduced.successor.terminal.is_some() {
+                let digest = akita_transcript::receive_field_digest(&mut verifier, site).unwrap();
+                binding.extend(digest);
+                terminal_commitment = Some((outgoing, digest));
+            }
+            assert_eq!(binding, reduced.successor.payload());
             let width = reduced.successor.live.next_power_of_two().ilog2() as usize;
             let row_count = plan.opening_rows();
             let row_bits = row_count.next_power_of_two().ilog2() as usize;
@@ -880,6 +890,9 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 replay_stage2(&mut verifier, &reduced.sumcheck, &reduced.successor, joint);
             incoming = &reduced.successor;
         }
+        let (t, t_last) = terminal_commitment.unwrap();
+        check_terminal(&mut verifier, &point, evaluation, &t, t_last, key_words);
+        verifier.check_eof().unwrap();
         check_second_layout(&folded, &profile, rounds);
         let gpu_words = folded.duplex.read();
         assert_eq!(
@@ -1721,6 +1734,7 @@ fn basis32_range_closes_at_the_packed_witness() {
         inner: Buffer::new(device, 1).unwrap(),
         products: Vec::new(),
         payload: Vec::new(),
+        terminal: None,
     };
     let mut messages = Buffer::new(device, 54).unwrap();
     messages.upload(&[0; 54]);
@@ -1806,4 +1820,167 @@ fn basis32_range_closes_at_the_packed_witness() {
         v + eq * field((d * (d + 1)) as u128)
     });
     assert_eq!(image, image_direct);
+}
+
+fn check_terminal(
+    verifier: &mut akita_transcript::VerifierChannel<'_>,
+    point: &[akita_config::proof_optimized::fp128::Field],
+    opening: akita_config::proof_optimized::fp128::Field,
+    t: &[akita_config::proof_optimized::fp128::Field],
+    t_digest: [u8; 32],
+    key: &[akita_config::proof_optimized::fp128::Field],
+) {
+    use akita_challenges::{
+        FoldChallengeDrawDomain, FoldChallengeFamily, OperatorNormRejection, SparseChallengeConfig,
+    };
+    use akita_config::proof_optimized::fp128::Field;
+    use akita_transcript::{
+        field_digest, public_fields, receive_bounded_bytes, receive_field_digest,
+        receive_field_group, receive_nonce, ProofChannel, ProtocolSiteId, VerifierTranscript,
+    };
+    let site = ProtocolSiteId::default();
+    let field = |v| unsafe { Field::from_canonical_u128(v) };
+    let zero = field(0);
+    let one = field(1);
+    let signed = |v: i64| {
+        if v < 0 {
+            zero - field(v.unsigned_abs() as u128)
+        } else {
+            field(v as u128)
+        }
+    };
+    public_fields(verifier, site, point).unwrap();
+    public_fields(verifier, site, &[opening]).unwrap();
+    let e = receive_field_group::<Field>(verifier, site, 320).unwrap();
+    let e_digest = receive_field_digest(verifier, site).unwrap();
+    assert!(receive_nonce(verifier).unwrap() < 4096);
+    verifier.check_grind(3).unwrap();
+    let stream = FoldChallengeFamily::new(
+        FoldChallengeDrawDomain::EvaluationTrace,
+        64,
+        SparseChallengeConfig {
+            count_pm1: 31,
+            count_pm2: 11,
+        },
+        Some(OperatorNormRejection::D64_SELECTIVE_L2),
+    )
+    .unwrap()
+    .stream(6)
+    .unwrap();
+    let challenges = verifier
+        .challenge_message(stream.message_len(), |bytes| stream.decode(bytes))
+        .unwrap()
+        .unwrap();
+    let bytes = receive_bounded_bytes(verifier, site, 24_576).unwrap();
+    let z =
+        akita_params::golomb_rice::golomb_rice_decode_vec(&bytes, 16_384, 8, 16, 255, Ok).unwrap();
+    assert!(z.iter().map(|x| x.unsigned_abs().pow(2)).sum::<u64>() <= 1_668_080_247);
+    let z: Vec<_> = z.into_iter().map(signed).collect();
+    let eq = |coordinates: &[Field], index: usize| {
+        coordinates.iter().enumerate().fold(one, |v, (bit, &x)| {
+            v * if index >> bit & 1 == 1 { x } else { one - x }
+        })
+    };
+    let mut residual = [[zero; 64]; 5];
+    // A*z, reusing each response coefficient for all four public matrix rows.
+    for (column, coeffs) in z.as_chunks::<64>().0.iter().enumerate() {
+        let q = eq(&point[6..14], column);
+        for (coefficient, &v) in coeffs.iter().enumerate() {
+            residual[0][coefficient] += q * v;
+            for row in 0..4 {
+                let key = &key[(row * 256 + column) * 64..][..64];
+                for (j, &a) in key.iter().enumerate() {
+                    let k = j + coefficient;
+                    if k < 64 {
+                        residual[1 + row][k] += a * v;
+                    } else {
+                        residual[1 + row][k - 64] -= a * v;
+                    }
+                }
+            }
+        }
+    }
+    for (block, coin) in challenges.iter().take(5).enumerate() {
+        for (row, column) in residual.iter_mut().enumerate() {
+            let input = if row == 0 {
+                &e[64 * block..][..64]
+            } else {
+                &t[64 * (4 * block + row - 1)..][..64]
+            };
+            for (&shift, &coefficient) in coin.positions.iter().zip(coin.coeffs.iter()) {
+                let c = signed(coefficient.into());
+                for (i, &v) in input.iter().enumerate() {
+                    let k = shift as usize + i;
+                    if k < 64 {
+                        column[k] -= c * v;
+                    } else {
+                        column[k - 64] += c * v;
+                    }
+                }
+            }
+        }
+    }
+    // Invert multiplication by the last sparse challenge using one independent
+    // negacyclic linear system for both the opening and all four A images.
+    let mut system = [[zero; 69]; 64];
+    let coin = &challenges[5];
+    for (&shift, &coefficient) in coin.positions.iter().zip(coin.coeffs.iter()) {
+        for (col, value) in (0..64).map(|col| (col, col + shift as usize)) {
+            system[value % 64][col] = signed(if value < 64 {
+                coefficient.into()
+            } else {
+                -i64::from(coefficient)
+            });
+        }
+    }
+    for (i, row) in system.iter_mut().enumerate() {
+        for (j, rhs) in residual.iter().enumerate() {
+            row[64 + j] = rhs[i];
+        }
+    }
+    for i in 0..64 {
+        let pivot = (i..64).find(|&j| system[j][i] != zero).unwrap();
+        system.swap(i, pivot);
+        let mut inv = one;
+        for bit in (0..128).rev() {
+            inv *= inv;
+            if (MODULUS - 2) >> bit & 1 == 1 {
+                inv *= system[i][i];
+            }
+        }
+        for x in &mut system[i][i..] {
+            *x *= inv;
+        }
+        let normalized = system[i];
+        for (j, row) in system.iter_mut().enumerate() {
+            if i == j {
+                continue;
+            }
+            let scale = row[i];
+            for (x, &p) in row[i..].iter_mut().zip(&normalized[i..]) {
+                *x -= scale * p;
+            }
+        }
+    }
+    let last_e: Vec<_> = system.iter().map(|row| row[64]).collect();
+    let last_t: Vec<_> = (65..69)
+        .flat_map(|j| system.iter().map(move |row| row[j]))
+        .collect();
+    assert_eq!(field_digest(&last_e), e_digest);
+    assert_eq!(field_digest(&last_t), t_digest);
+    let evaluation = e
+        .as_chunks::<64>()
+        .0
+        .iter()
+        .map(|v| v.as_slice())
+        .chain([last_e.as_slice()])
+        .enumerate()
+        .fold(zero, |sum, (block, values)| {
+            let dot = values
+                .iter()
+                .enumerate()
+                .fold(zero, |acc, (i, &v)| acc + v * eq(&point[..6], i));
+            sum + dot * eq(&point[14..], block)
+        });
+    assert_eq!(evaluation, opening);
 }

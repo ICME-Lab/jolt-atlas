@@ -939,3 +939,21 @@ than the preceding run, which ended two recursive levels earlier.
 The comparison includes run-to-run variation. The 2-column proof omits
 the compression-binary challenge in the raw level. These timings end
 before the fifth recursive level, the terminal opening and model proving.
+
+## All recursive levels and terminal response
+
+Same synthetic inputs, Mac, and median procedure. The fold timing now
+includes all five recursive levels, terminal response and host
+Golomb-Rice serialization.
+
+| Columns | Setup ms | Root commit ms | Root H ms | Fold and terminal ms | Total ms | Proof bytes |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 217.70 | 7.83 | 2.61 | 293.93 | 304.11 | 76,970 |
+| 47 | 320.39 | 72.28 | 8.08 | 402.45 | 483.06 | 73,364 |
+
+The total excludes setup. The test independently checks the terminal
+signed response bounds, recovers the omitted last opening and inner
+matrix images, and checks their digests and the carried opening claim.
+Earlier Stage 2 replay tests use GPU-generated relation weights, so
+this test is not a standalone verifier benchmark. Full model proof
+generation and verification are outside these measurements.

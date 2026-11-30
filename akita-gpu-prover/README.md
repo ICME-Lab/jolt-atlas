@@ -46,15 +46,16 @@ the successor evaluation with a direct evaluation of the packed witness.
 The descriptor binds the setup seed, selected catalog row, effective schedule,
 grinding plan and opening layout.
 
-Both schedules continue through Stage 2 of the fourth recursive level
-and transition to raw commitments. The 47-column schedule uses selective
-D64 challenges for the third and fourth recursive levels. Its final range
-substage batches the physical response square sum with the range leaf and
-hands the virtual response evaluation to Stage 2. Tests replay the
-transcript, check the integer square sum and its scheduled cap, and
-recompute the virtual response from the committed digit layout.
+Both schedules emit all five recursive proof levels and the terminal
+response. The L2 folds use selective D64 challenges and batch the exact
+response square sum with the final range substage. The fifth level binds
+the terminal inner images before drawing its ring-switch challenges.
+Metal computes the terminal ring partials, digests and folded response.
+The host writes the Golomb-Rice payload.
 
-The fifth recursive level, terminal opening and independent verification
-of a complete Akita proof remain outstanding. The full Qwen3 proof is
-also under development. See [BENCHMARKS.md](BENCHMARKS.md) for scope and
-timings.
+Tests replay the proof stream through EOF. The terminal test recomputes
+the two missing last-block values from the public key, received proof
+and challenges, checks their digests and compares the scalar opening.
+Earlier Stage 2 test checks still use GPU-generated relation weights.
+A standalone verifier for the full proof and the integrated Qwen3 proof
+remain outstanding. See [BENCHMARKS.md](BENCHMARKS.md) for scope and timings.

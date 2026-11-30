@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 54],
+    kernels: [Object; 55],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -291,6 +291,7 @@ impl Metal {
                 "norm_start",
                 "norm_coefficients",
                 "norm_advance",
+                "terminal_binding",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -853,7 +854,8 @@ impl RootProfile {
             };
         (
             CommitGeometry {
-                keys: [10, 11],
+                inner_key: 10,
+                outer_key: Some(11),
                 compression: Some(9),
                 blocks,
                 slices: 1,
@@ -911,7 +913,8 @@ impl RootProfile {
             norm_cap: None,
             compression: Some(13),
             next: CommitGeometry {
-                keys: [14, 15],
+                inner_key: 14,
+                outer_key: Some(15),
                 compression: Some(if b == rank_b { 9 } else { 13 }),
                 blocks: blocks_next,
                 slices: 1,
@@ -972,7 +975,8 @@ impl ReducedStep {
                     norm_cap: Some(cap),
                     compression,
                     next: CommitGeometry {
-                        keys: [17, b],
+                        inner_key: 17,
+                        outer_key: Some(b),
                         compression: None,
                         blocks: next_blocks,
                         slices: 1,
@@ -988,7 +992,7 @@ impl ReducedStep {
             (512, 222976, None, [18, 19], 4, 124672),
         ]
         .map(
-            |(positions, live, compression, keys, blocks, next_live)| Self {
+            |(positions, live, compression, [a, b], blocks, next_live)| Self {
                 blocks: 7,
                 live,
                 rank_a: 5,
@@ -1001,7 +1005,8 @@ impl ReducedStep {
                 norm_cap: None,
                 compression,
                 next: CommitGeometry {
-                    keys,
+                    inner_key: a,
+                    outer_key: Some(b),
                     compression: None,
                     blocks,
                     slices: 1,
@@ -1013,6 +1018,37 @@ impl ReducedStep {
         )
     }
 
+    fn final_nonterminal(columns: usize) -> Self {
+        let (live, cap, open_key) = if columns == 2 {
+            (124672, 2489788259, 20)
+        } else {
+            (128896, 2562482807, 21)
+        };
+        Self {
+            blocks: 4,
+            live,
+            positions: 512,
+            rank_a: 4,
+            rank_b: 1,
+            fold_depth: 2,
+            basis: 6,
+            depth: 22,
+            open_key,
+            norm_cap: Some(cap),
+            compression: None,
+            next: CommitGeometry {
+                inner_key: open_key + 1,
+                outer_key: None,
+                compression: None,
+                blocks: 6,
+                slices: 1,
+                live: 93696,
+                basis: 6,
+                depth: 22,
+            },
+        }
+    }
+
     fn opening_rows(&self) -> usize {
         self.rank_a + self.rank_b + if self.compression.is_some() { 7 } else { 3 }
     }
@@ -1020,7 +1056,8 @@ impl ReducedStep {
 
 #[derive(Clone, Copy)]
 struct CommitGeometry {
-    keys: [usize; 2],
+    inner_key: usize,
+    outer_key: Option<usize>,
     compression: Option<usize>,
     blocks: usize,
     slices: usize,
@@ -1385,6 +1422,7 @@ impl Metal {
                 matrix(1, 352, 64),
             ]);
         }
+        dimensions.extend([matrix(1, 88, 64), matrix(4, 256, 64)]);
         let values = public_setup(seed, dimensions.iter().map(Matrix::len).max().unwrap());
         let mut setup = Buffer::new(&self.device, values.len())?;
         setup.upload(&values);
@@ -1563,8 +1601,7 @@ impl AkitaRoot<'_> {
         w: WitnessDigits<'_>,
         next: CommitGeometry,
     ) -> Result<SuccessorCommitment> {
-        let a = &self.keys[next.keys[0]];
-        let b = &self.keys[next.keys[1]];
+        let a = &self.keys[next.inner_key];
         let device = &self.metal.device;
         let digits = Buffer::new(device, next.blocks * a.matrix.columns * a.matrix.degree / 4)?;
         batch.dispatch(
@@ -1671,11 +1708,25 @@ impl AkitaRoot<'_> {
         }
 
         let inner = self.image(batch, &digits, a, next.blocks, 0, false)?;
+        let mut successor = SuccessorCommitment {
+            digits,
+            inner,
+            products: Vec::new(),
+            live: next.live,
+            payload: Vec::new(),
+            terminal: None,
+        };
+        let Some(outer_key) = next.outer_key else {
+            successor.terminal =
+                Some(self.record_terminal_binding(batch, &successor.inner, 256)?);
+            return Ok(successor);
+        };
+        let b = &self.keys[outer_key];
         let words = next.slices * b.matrix.columns * b.matrix.degree / 4;
         let outer = Buffer::new(device, words)?;
         batch.dispatch(
             10,
-            &[&inner, &outer],
+            &[&successor.inner, &outer],
             [
                 a.matrix.degree as u32,
                 b.matrix.degree as u32,
@@ -1689,18 +1740,30 @@ impl AkitaRoot<'_> {
             (words / next.depth as usize).div_ceil(LANES),
             LANES,
         );
-        let outer = self.record_product(batch, outer, next.keys[1], next.slices)?;
-        let products = match next.compression {
+        let outer = self.record_product(batch, outer, outer_key, next.slices)?;
+        successor.products = match next.compression {
             Some(key) => self.compress(batch, outer, key)?.into(),
             None => vec![outer],
         };
-        Ok(SuccessorCommitment {
-            digits,
-            inner,
-            products,
-            live: next.live,
-            payload: Vec::new(),
-        })
+        Ok(successor)
+    }
+
+    fn record_terminal_binding(
+        &self,
+        batch: &Batch<'_>,
+        fields: &Buffer,
+        last: usize,
+    ) -> Result<Buffer> {
+        let prefix = fields.words - last * 4;
+        let out = Buffer::new(&self.metal.device, prefix + 8)?;
+        batch.dispatch(
+            54,
+            &[fields, &out],
+            [prefix as u32, fields.words as u32],
+            (prefix + 1).div_ceil(LANES),
+            LANES,
+        );
+        Ok(out)
     }
 
     /// Canonical 256-byte root payload. Address 16 denotes a zero K16 row.
@@ -2004,6 +2067,7 @@ pub struct SuccessorCommitment {
     products: Vec<RingProduct>,
     live: usize,
     payload: Vec<u8>,
+    terminal: Option<Buffer>,
 }
 
 impl SuccessorCommitment {
@@ -2012,11 +2076,11 @@ impl SuccessorCommitment {
     }
 
     fn image(&self) -> &Buffer {
-        &self
-            .products
+        self.products
             .last()
+            .map(|p| &p.image)
+            .or(self.terminal.as_ref())
             .expect("successor commitment image")
-            .image
     }
 
     fn read_payload(&mut self) {
@@ -2035,6 +2099,7 @@ impl SuccessorCommitment {
     fn resident_bytes(&self) -> usize {
         4 * (self.digits.words
             + self.inner.words
+            + self.terminal.as_ref().map_or(0, |b| b.words)
             + self
                 .products
                 .iter()
@@ -2281,9 +2346,9 @@ pub struct NativeRootFold {
     pub successor: SuccessorCommitment,
     pub recursive: RecursiveFold,
     pub reduced: ReducedFold,
-    pub suffix: [ReducedFold; 2],
-    /// Native proof prefix through the last implemented recursive Stage 2.
-    pub prefix: Vec<u8>,
+    pub suffix: [ReducedFold; 3],
+    /// Canonical native proof bytes for the admitted schedule.
+    pub proof: Vec<u8>,
     weights: Buffer,
     duplex: Buffer,
     relation_quotients: Vec<Buffer>,
@@ -2384,7 +2449,8 @@ impl OpeningPreparation<'_, '_, '_> {
                 alignment: 32768,
             },
             CommitGeometry {
-                keys: [6, 7],
+                inner_key: 6,
+                outer_key: Some(7),
                 compression: Some(5),
                 blocks: n.blocks,
                 slices: n.slices,
@@ -3652,7 +3718,131 @@ impl OpeningPreparation<'_, '_, '_> {
         Err(error("Akita reduced response search exhausted"))
     }
 
-    /// Produce the implemented fold prefix with the setup's canonical descriptor.
+    fn terminal_response(&self, incoming: &ReducedFold, proof: &mut Vec<u8>) -> Result<()> {
+        const POSITIONS: usize = 256;
+        const BLOCKS: usize = 6;
+        const COEFFICIENTS: usize = 64 * POSITIONS;
+        const CANDIDATES: usize = 327;
+        const WORDS: usize = 670;
+        let root = self.source.root;
+        let device = &root.metal.device;
+        let point = Buffer::new(device, 4 * 17)?;
+        let count: usize = 64 + POSITIONS + 8 + 66;
+        let eq = Buffer::new(device, 4 * count)?;
+        let partials = Buffer::new(device, 4 * 64 * BLOCKS)?;
+        let values = Buffer::new(device, 8)?;
+        let mut bounds = Buffer::new(device, 2)?;
+        bounds.upload(&[0, BLOCKS as u32]);
+        let geometry = [
+            64,
+            POSITIONS as u32,
+            BLOCKS as u32,
+            incoming.successor.live as u32,
+            6,
+            2,
+            1,
+            0,
+        ];
+        let batch = Batch::new(root.metal)?;
+        batch.dispatch(
+            36,
+            &[&incoming.sumcheck.rounds, &point, &eq],
+            geometry,
+            count.div_ceil(LANES),
+            LANES,
+        );
+        batch.dispatch(
+            37,
+            &[&incoming.successor.digits, &eq, &partials],
+            geometry,
+            (64 * BLOCKS).div_ceil(LANES),
+            LANES,
+        );
+        batch.dispatch(
+            38,
+            &[&partials, &eq, &values, &incoming.sumcheck.value],
+            geometry,
+            1,
+            LANES,
+        );
+        let bound = root.record_terminal_binding(&batch, &partials, 64)?;
+        batch.finish()?;
+        let duplex = Buffer::new(device, 2 * (WORDS + 27))?;
+        let decoded = Buffer::new(device, 42 * CANDIDATES)?;
+        let admitted = Buffer::new(device, CANDIDATES)?;
+        let coins = Buffer::new(device, 42 * BLOCKS)?;
+        let spectra = Buffer::new(device, 64 * BLOCKS)?;
+        let response = Buffer::new(device, COEFFICIENTS)?;
+        let control = Buffer::new(device, 6)?;
+        let overflow = Buffer::new(device, 1)?;
+        let tables = &root.keys[10].tables;
+        for nonce in 0..4096 {
+            let batch = Batch::new(root.metal)?;
+            batch.dispatch(
+                39,
+                &[&incoming.duplex, &point, &values, &bound, &duplex, &control],
+                [
+                    incoming.message_words as u32,
+                    WORDS as u32,
+                    17,
+                    nonce,
+                    3,
+                    (bound.words / 4) as u32,
+                ],
+                1,
+                LANES,
+            );
+            batch.dispatch(
+                49,
+                &[&duplex, &root.recursive_combinations, &decoded, &admitted],
+                [0; 8],
+                CANDIDATES,
+                32,
+            );
+            batch.dispatch(
+                50,
+                &[&decoded, &admitted, &coins, &control],
+                [CANDIDATES as u32, BLOCKS as u32],
+                1,
+                32,
+            );
+            batch.dispatch(41, &[&coins, tables, &spectra], [64, 42], BLOCKS, 32);
+            batch.dispatch(
+                42,
+                &[
+                    &incoming.successor.digits,
+                    &spectra,
+                    tables,
+                    &response,
+                    &bounds,
+                    &overflow,
+                ],
+                geometry,
+                POSITIONS,
+                32,
+            );
+            batch.finish()?;
+            let status = control.read();
+            if status[0] == 2 {
+                return Err(error("terminal opening differs from incoming claim"));
+            }
+            if status[0] != 0 {
+                continue;
+            }
+            let Some(encoded) = terminal_encode(&response.read()) else {
+                continue;
+            };
+            proof.extend(bound.read().into_iter().flat_map(u32::to_le_bytes));
+            leb128(nonce, proof);
+            leb128(status[1], proof);
+            proof.extend((encoded.len() as u32).to_le_bytes());
+            proof.extend(encoded);
+            return Ok(());
+        }
+        Err(error("Akita terminal response search exhausted"))
+    }
+
+    /// Produce the full admitted opening proof with the setup's canonical descriptor.
     /// Digit overflow advances the response nonce within the native 12-bit range.
     pub fn fold_native(&self, session: &[u8]) -> Result<NativeRootFold> {
         const SESSION_ID: [u8; 32] = [
@@ -3901,13 +4091,24 @@ impl OpeningPreparation<'_, '_, '_> {
                 &fourth_plan,
                 &mut prefix,
             )?;
+            let fifth = self.reduced_fold(
+                (
+                    &fourth.successor,
+                    &fourth.sumcheck,
+                    &fourth.duplex,
+                    fourth.message_words,
+                ),
+                &ReducedStep::final_nonterminal(p.polynomials),
+                &mut prefix,
+            )?;
+            self.terminal_response(&fifth, &mut prefix)?;
             return Ok(NativeRootFold {
                 witness,
                 successor,
                 recursive,
                 reduced,
-                suffix: [third, fourth],
-                prefix,
+                suffix: [third, fourth, fifth],
+                proof: prefix,
                 weights,
                 duplex: message,
                 relation_quotients,
@@ -3919,6 +4120,47 @@ impl OpeningPreparation<'_, '_, '_> {
         }
         Err(error("Akita root fold response search exhausted"))
     }
+}
+
+fn terminal_encode(words: &[u32]) -> Option<Vec<u8>> {
+    let mut encoded = Vec::with_capacity(18_432);
+    let mut packed = 0u32;
+    let mut bits = 0;
+    let mut norm = 0u64;
+    for &word in words {
+        let z = i16::try_from(word as i32).ok()?;
+        norm += u64::from(z.unsigned_abs()).pow(2);
+        if norm > 1_668_080_247 {
+            return None;
+        }
+        let value = (i32::from(z) << 1 ^ (i32::from(z) >> 15)) as u32;
+        let quotient = value >> 8;
+        for _ in 0..quotient {
+            packed |= 1 << bits;
+            bits += 1;
+            if bits == 8 {
+                encoded.push(packed as u8);
+                packed = 0;
+                bits = 0;
+            }
+        }
+        packed |= (value & 255) << (bits + 1);
+        encoded.push(packed as u8);
+        packed >>= 8;
+        bits += 1;
+        if bits == 8 {
+            encoded.push(packed as u8);
+            packed = 0;
+            bits = 0;
+        }
+        if encoded.len() > 24_576 {
+            return None;
+        }
+    }
+    if bits != 0 {
+        encoded.push(packed as u8);
+    }
+    (encoded.len() <= 24_576).then_some(encoded)
 }
 
 #[cfg(test)]

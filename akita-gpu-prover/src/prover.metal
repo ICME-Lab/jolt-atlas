@@ -1661,7 +1661,7 @@ kernel void stage2_finish(device const F *evaluation [[buffer(0)]],
   output[0] = x;
 }
 
-struct RecursiveGeometry { uint degree, positions, blocks, live, basis, depth; };
+struct RecursiveGeometry { uint degree, positions, blocks, live, basis, depth, raw; };
 kernel void recursive_equalities(device const uint *stage2 [[buffer(0)]],
                                   device F *point [[buffer(1)]],
                                   device F *weights [[buffer(2)]],
@@ -1925,6 +1925,11 @@ kernel void recursive_response(device const uint *witness [[buffer(0)]],
       uint k = 4 * lane + j;
       uint v = product_mod(product_mod(data[k], t[1], mod), t[8 + 3 * degree + k], mod);
       coefficients[j] = v > mod / 2 ? int(v) - int(mod) : int(v);
+    }
+    if (p.raw) {
+      for (uint j = 0; j < 4; ++j)
+        output[group * degree + 4 * lane + j] = uint(coefficients[j]);
+      return;
     }
     uint base = 1u << p.basis;
     for (uint k = 0; k < p.depth; ++k) {
@@ -2513,5 +2518,32 @@ kernel void norm_advance(device const F *partial [[buffer(0)]],
       header[9 + j] = prefix[j];
     }
     save_range_duplex(s, state);
+  }
+}
+
+
+kernel void terminal_binding(device const uint *fields [[buffer(0)]],
+                              device uint *bound [[buffer(1)]],
+                              constant uint2 &p [[buffer(4)]],
+                              uint i [[thread_position_in_grid]]) {
+  if (i < p.x) {
+    bound[i] = fields[i];
+  } else if (i == p.x) {
+    ulong state[25] = {0x63702d6174696b61ul, 0x2d646c6569662f73ul, 0x762f747365676964ul, 0x38ul};
+    uint lane = 4;
+    for (uint j = p.x; j < p.y; j += 2) {
+      state[lane++] ^= ulong(fields[j]) | (ulong(fields[j + 1]) << 32);
+      if (lane == 17) {
+        keccak(state);
+        lane = 0;
+      }
+    }
+    state[lane] ^= 6ul;
+    state[16] ^= 0x8000000000000000ul;
+    keccak(state);
+    for (uint j = 0; j < 4; ++j) {
+      bound[p.x + 2 * j] = uint(state[j]);
+      bound[p.x + 2 * j + 1] = uint(state[j] >> 32);
+    }
   }
 }

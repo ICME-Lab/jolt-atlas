@@ -550,8 +550,8 @@ fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
         assert!(proof.resident_bytes() > 0);
         if trial == 0 {
             eprintln!(
-                "{variables} vars, {columns} cols: setup={setup:?}, prefix={} B, retained={} B",
-                proof.prefix.len(),
+                "{variables} vars, {columns} cols: setup={setup:?}, proof={} B, retained={} B",
+                proof.proof.len(),
                 proof.resident_bytes()
             );
         } else {
@@ -564,7 +564,7 @@ fn measure_root_profile(metal: &Metal, variables: usize, columns: usize) {
     for (name, mut series) in [
         ("commit", samples),
         ("H", prepare),
-        ("fold through recursive Stage 2 prefix", fold),
+        ("recursive folds and terminal opening", fold),
         ("total", totals),
     ] {
         series.sort_unstable();

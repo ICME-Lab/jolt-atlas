@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 29],
+    kernels: [Object; 36],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(29);
+            let mut kernels = Vec::with_capacity(36);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -266,6 +266,13 @@ impl Metal {
                 "range_coefficients",
                 "range_advance",
                 "range_finish",
+                "evaluate_keys",
+                "stage2_basis",
+                "stage2_lanes",
+                "stage2_coefficients",
+                "stage2_advance",
+                "stage2_bind",
+                "stage2_finish",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -821,6 +828,7 @@ pub struct AkitaRoot<'a> {
     metal: &'a Metal,
     profile: RootProfile,
     keys: [RingKey; 8],
+    setup: Buffer,
     combinations: Buffer,
 }
 
@@ -1054,6 +1062,7 @@ impl Metal {
             metal: self,
             profile,
             keys: keys.try_into().map_err(|_| error("Akita key count"))?,
+            setup,
             combinations,
         })
     }
@@ -1249,6 +1258,7 @@ pub struct CommittedRoot<'key, 'metal> {
 pub struct OpeningPreparation<'a, 'key, 'metal> {
     source: &'a CommittedRoot<'key, 'metal>,
     point: Vec<u128>,
+    query: Buffer,
     partial: Buffer,
     products: [RingProduct; 3],
     pub values: Vec<u128>,
@@ -1341,6 +1351,7 @@ impl<'key, 'metal> CommittedRoot<'key, 'metal> {
         Ok(OpeningPreparation {
             source: self,
             point: point.to_vec(),
+            query,
             partial,
             products,
             values: values
@@ -1520,10 +1531,53 @@ impl RangeProof {
     }
 }
 
+// Field counts in the Metal Stage2Basis structure, ending with 16 triples.
+const STAGE2_BASIS_LOW: usize = 513 + 43 + 128 + 16 + 32 + 256 + 8;
+const STAGE2_BASIS_FIELDS: usize = STAGE2_BASIS_LOW + 3 * 16;
+
+struct FoldSumcheck {
+    rounds: Buffer,
+    value: Buffer,
+    #[cfg(test)]
+    weight_basis: Buffer,
+    #[cfg(test)]
+    weight_lanes: Buffer,
+}
+
+impl FoldSumcheck {
+    fn append(&self, prefix: &mut Vec<u8>) {
+        for row in self.rounds.read().as_chunks::<17>().0 {
+            for field in &row[..12] {
+                prefix.extend(field.to_le_bytes());
+            }
+            leb128(row[12], prefix);
+        }
+        for word in self.value.read() {
+            prefix.extend(word.to_le_bytes());
+        }
+    }
+}
+
+struct SumcheckScratch {
+    first: Buffer,
+    second: Buffer,
+    partials: Buffer,
+}
+
+impl SumcheckScratch {
+    fn new(device: &Object, size: usize) -> Result<Self> {
+        Ok(Self {
+            first: Buffer::new(device, 2 * size)?,
+            second: Buffer::new(device, size)?,
+            partials: Buffer::new(device, 16 * (size / 2).div_ceil(LANES))?,
+        })
+    }
+}
+
 pub struct NativeRootFold {
     pub witness: RootFold,
     pub successor: SuccessorCommitment,
-    /// Native proof bytes through Stage 1 and the two Stage 2 batching nonces.
+    /// Native proof bytes through the root Stage 2 witness evaluation.
     pub prefix: Vec<u8>,
     weights: Buffer,
     duplex: Buffer,
@@ -1531,9 +1585,25 @@ pub struct NativeRootFold {
     inner_quotient: Buffer,
     ring_challenges: Buffer,
     range: RangeProof,
+    sumcheck: FoldSumcheck,
 }
 
 impl NativeRootFold {
+    /// Evaluation claim for the first recursive witness, with coordinates
+    /// ordered from the least significant address bit.
+    pub fn successor_evaluation(&self) -> (Vec<u128>, u128) {
+        let point = self
+            .sumcheck
+            .rounds
+            .read()
+            .as_chunks::<17>()
+            .0
+            .iter()
+            .map(|row| scalar_from_words(&row[13..17]))
+            .collect();
+        (point, scalar_from_words(&self.sumcheck.value.read()))
+    }
+
     pub fn resident_bytes(&self) -> usize {
         self.witness.resident_bytes()
             + self.successor.resident_bytes()
@@ -1543,6 +1613,8 @@ impl NativeRootFold {
                 + self.ring_challenges.words
                 + self.range.rounds.words
                 + self.range.terminal.words
+                + self.sumcheck.rounds.words
+                + self.sumcheck.value.words
                 + self
                     .relation_quotients
                     .iter()
@@ -1710,6 +1782,7 @@ impl OpeningPreparation<'_, '_, '_> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record_range(
         &self,
         batch: &Batch<'_>,
@@ -1718,6 +1791,7 @@ impl OpeningPreparation<'_, '_, '_> {
         challenges: &Buffer,
         control: &Buffer,
         message_words: usize,
+        scratch: &SumcheckScratch,
     ) -> Result<RangeProof> {
         let live = successor.live;
         let size = live.next_power_of_two();
@@ -1727,9 +1801,11 @@ impl OpeningPreparation<'_, '_, '_> {
             .map(|bits| (1 << (bits / 2)) + (1 << bits.div_ceil(2)))
             .sum();
         let equality = Buffer::new(device, 4 * equality_count)?;
-        let first = Buffer::new(device, 2 * size)?;
-        let second = Buffer::new(device, size)?;
-        let partials = Buffer::new(device, 16 * (size / 2).div_ceil(LANES))?;
+        let SumcheckScratch {
+            first,
+            second,
+            partials,
+        } = scratch;
         let rounds = Buffer::new(device, 21 * n)?;
         let terminal = Buffer::new(device, 16)?;
         // Akita supplies tau0 as columns then coefficients. The table binds
@@ -1745,9 +1821,9 @@ impl OpeningPreparation<'_, '_, '_> {
             let count = size >> (round + 1);
             let groups = count.div_ceil(LANES);
             let (previous, next) = if round % 2 == 0 {
-                (&first, &second)
+                (first, second)
             } else {
-                (&second, &first)
+                (second, first)
             };
             batch.dispatch(
                 26,
@@ -1755,7 +1831,7 @@ impl OpeningPreparation<'_, '_, '_> {
                     &successor.digits,
                     previous,
                     next,
-                    &partials,
+                    partials,
                     &equality,
                     &rounds,
                 ],
@@ -1774,7 +1850,7 @@ impl OpeningPreparation<'_, '_, '_> {
             );
             batch.dispatch(
                 27,
-                &[&partials, &rounds, transcript, control],
+                &[partials, &rounds, transcript, control],
                 [
                     round as u32,
                     n as u32,
@@ -1790,9 +1866,9 @@ impl OpeningPreparation<'_, '_, '_> {
             );
         }
         let final_table = if (n - 1).is_multiple_of(2) {
-            &second
+            second
         } else {
-            &first
+            first
         };
         batch.dispatch(
             28,
@@ -1802,6 +1878,164 @@ impl OpeningPreparation<'_, '_, '_> {
             LANES,
         );
         Ok(RangeProof { rounds, terminal })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_relation(
+        &self,
+        batch: &Batch<'_>,
+        successor: &SuccessorCommitment,
+        range: &RangeProof,
+        transcript: &Buffer,
+        challenges: &Buffer,
+        gamma: &Buffer,
+        coins: &Buffer,
+        control: &Buffer,
+        message_words: usize,
+        scratch: &SumcheckScratch,
+    ) -> Result<FoldSumcheck> {
+        let root = self.source.root;
+        let p = &root.profile;
+        let device = &root.metal.device;
+        let size = successor.live.next_power_of_two();
+        let n = size.ilog2() as usize;
+        let lanes = size / 16;
+        let geometry = [
+            p.inner.degree as u32,
+            p.inner.columns as u32,
+            p.inner.rows as u32,
+            p.blocks as u32,
+            p.polynomials as u32,
+            p.slices as u32,
+            if p.inner.degree == 512 { 2 } else { 3 },
+            lanes as u32,
+        ];
+        let key_count = root.keys[..6]
+            .iter()
+            .map(|key| key.matrix.rows * key.matrix.columns)
+            .sum::<usize>();
+        let key_values = Buffer::new(device, 4 * key_count)?;
+        batch.dispatch(
+            29,
+            &[&root.setup, challenges, &key_values],
+            geometry,
+            key_count.div_ceil(LANES),
+            LANES,
+        );
+        let basis = Buffer::new(device, 4 * STAGE2_BASIS_FIELDS)?;
+        batch.dispatch(
+            30,
+            &[challenges, &self.query, &range.rounds, &basis],
+            geometry,
+            513usize.div_ceil(LANES),
+            LANES,
+        );
+        let high = Buffer::new(device, 12 * lanes)?;
+        batch.dispatch(
+            31,
+            &[
+                &key_values,
+                &basis,
+                gamma,
+                coins,
+                &range.rounds,
+                &range.terminal,
+                &high,
+            ],
+            geometry,
+            lanes.div_ceil(LANES),
+            LANES,
+        );
+        let low = Buffer::new(device, 12 * 16)?;
+        batch.dispatch(
+            21,
+            &[&basis, &low],
+            [4 * STAGE2_BASIS_LOW as u32, 0, 12 * 16, 0, 0, 0, 0, 0],
+            2,
+            LANES,
+        );
+        let low_scratch = [Buffer::new(device, 12 * 8)?, Buffer::new(device, 12 * 4)?];
+        let high_scratch = [
+            Buffer::new(device, 12 * lanes / 2)?,
+            Buffer::new(device, 12 * lanes / 4)?,
+        ];
+        let SumcheckScratch {
+            first,
+            second,
+            partials,
+        } = scratch;
+        let rounds = Buffer::new(device, 17 * n)?;
+        let value = Buffer::new(device, 4)?;
+        let mut lo = &low;
+        let mut hi = &high;
+        for round in 0..n {
+            let count = size >> (round + 1);
+            let groups = count.div_ceil(LANES);
+            let low_width = 16 >> round.min(4);
+            let knobs = [
+                round as u32,
+                count as u32,
+                successor.live as u32,
+                low_width as u32,
+                groups as u32,
+                message_words as u32,
+                0,
+                0,
+            ];
+            let (current, next) = if round.is_multiple_of(2) {
+                (second, first)
+            } else {
+                (first, second)
+            };
+            batch.dispatch(
+                32,
+                &[&successor.digits, current, lo, hi, partials],
+                knobs,
+                groups,
+                LANES,
+            );
+            batch.dispatch(
+                33,
+                &[partials, &rounds, transcript, control],
+                knobs,
+                1,
+                LANES,
+            );
+            let (source, target) = if round < 4 {
+                let next = &low_scratch[round % 2];
+                let previous = lo;
+                lo = next;
+                (previous, next)
+            } else {
+                let next = &high_scratch[round % 2];
+                let previous = hi;
+                hi = next;
+                (previous, next)
+            };
+            batch.dispatch(
+                34,
+                &[&successor.digits, current, next, &rounds, source, target],
+                knobs,
+                groups,
+                LANES,
+            );
+        }
+        let last = if n.is_multiple_of(2) { second } else { first };
+        batch.dispatch(
+            35,
+            &[last, transcript, &value],
+            [message_words as u32, 0, 0, 0, 0, 0, 0, 0],
+            1,
+            1,
+        );
+        Ok(FoldSumcheck {
+            rounds,
+            value,
+            #[cfg(test)]
+            weight_basis: basis,
+            #[cfg(test)]
+            weight_lanes: high,
+        })
     }
 
     /// The supplied descriptor must describe the root that produced this
@@ -1941,6 +2175,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 1,
                 LANES,
             );
+            let scratch = SumcheckScratch::new(device, successor.live.next_power_of_two())?;
             let range = self.record_range(
                 &batch,
                 &successor,
@@ -1948,6 +2183,19 @@ impl OpeningPreparation<'_, '_, '_> {
                 &ring_challenges,
                 &control,
                 message_words,
+                &scratch,
+            )?;
+            let sumcheck = self.record_relation(
+                &batch,
+                &successor,
+                &range,
+                &message,
+                &ring_challenges,
+                &weights,
+                &coins,
+                &control,
+                message_words,
+                &scratch,
             )?;
             batch.finish()?;
             let status = control.read();
@@ -1963,6 +2211,9 @@ impl OpeningPreparation<'_, '_, '_> {
             if status[0] == 4 {
                 return Err(error("Akita digit-range challenge exhausted"));
             }
+            if status[0] == 5 {
+                return Err(error("Akita fold relation challenge exhausted"));
+            }
             successor.payload = payload(&successor.products[2].image);
             let mut prefix = self.payload.to_vec();
             leb128(status[1], &mut prefix);
@@ -1975,6 +2226,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 leb128(nonce, &mut prefix);
             }
             range.append(&mut prefix);
+            sumcheck.append(&mut prefix);
             return Ok(NativeRootFold {
                 witness,
                 successor,
@@ -1985,6 +2237,7 @@ impl OpeningPreparation<'_, '_, '_> {
                 inner_quotient: cyclic,
                 ring_challenges,
                 range,
+                sumcheck,
             });
         }
         Err(error("Akita root fold response search exhausted"))

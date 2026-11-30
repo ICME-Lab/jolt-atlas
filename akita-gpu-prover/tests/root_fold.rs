@@ -390,6 +390,85 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 scalar_from_words(&range_words[8 + 4 * index..12 + 4 * index])
             );
         }
+        let alpha = challenges[0];
+        let beta = equality(&challenges[rounds + 1..]);
+        let last = committed.root.profile.inner.rows + committed.root.profile.slices + 6;
+        let eval_payload = |bytes: &[u8; 256]| {
+            bytes
+                .as_chunks::<16>()
+                .0
+                .iter()
+                .rev()
+                .fold(to_field(0), |v, &b| {
+                    v * alpha + to_field(u128::from_le_bytes(b))
+                })
+        };
+        let scalar = weights
+            .iter()
+            .zip(&open.values)
+            .fold(to_field(0), |a, (&b, &v)| a + b * to_field(v));
+        let batching = to_field(scalar_from_words(&range_words[12..16]));
+        let mut joint = batching * image
+            + beta[last - 1] * eval_payload(&open.payload)
+            + beta[last - 2] * eval_payload(&committed.payload())
+            + beta[last] * scalar;
+        let mut next_point = Vec::with_capacity(rounds);
+        let messages = folded.sumcheck.rounds.read();
+        for round in 0..rounds {
+            let c = receive_field_group::<Field>(&mut verifier, site, 3).unwrap();
+            verifier.check_grind(2).unwrap();
+            let r = verifier.challenges::<Field>(1).unwrap()[0];
+            assert_eq!(
+                r.to_canonical_u128(),
+                scalar_from_words(&messages[17 * round + 13..17 * round + 17])
+            );
+            let linear = joint - c[0] - c[0] - c[1] - c[2];
+            joint = c[0] + r * (linear + r * (c[1] + r * c[2]));
+            next_point.push(r);
+        }
+        let w = receive_field_group::<Field>(&mut verifier, site, 1).unwrap()[0];
+        let low_point = equality(&next_point[..4]);
+        let high_point = equality(&next_point[4..]);
+        let evaluate = |words: &[u32], eq: &[Field]| {
+            let mut factors = [to_field(0); 3];
+            for (weight, row) in eq.iter().zip(words.as_chunks::<12>().0) {
+                for (i, col) in row.as_chunks::<4>().0.iter().enumerate() {
+                    factors[i] += *weight * to_field(scalar_from_words(col));
+                }
+            }
+            factors
+        };
+        let basis = folded.sumcheck.weight_basis.read();
+        let a = evaluate(&basis[4 * STAGE2_BASIS_LOW..], &low_point);
+        let b = evaluate(&folded.sumcheck.weight_lanes.read(), &high_point);
+        let want = w * (a[0] * b[0] + a[1] * b[1]) + w * (w + to_field(1)) * a[2] * b[2];
+        assert_eq!(joint, want, "Stage 2 combined root output");
+        let mut witness_eval = to_field(0);
+        for (i, packed) in folded.successor.digits.read().into_iter().enumerate() {
+            for (k, byte) in packed.to_le_bytes().into_iter().enumerate() {
+                let j = 4 * i + k;
+                let d = byte as i8;
+                if d != 0 {
+                    let val = to_field(u128::from(d.unsigned_abs()));
+                    let v = low_point[j % 16] * high_point[j / 16] * val;
+                    witness_eval = if d < 0 {
+                        witness_eval - v
+                    } else {
+                        witness_eval + v
+                    };
+                }
+            }
+        }
+        assert_eq!(w, witness_eval, "Stage 2 successor opening value");
+        let (next, value) = folded.successor_evaluation();
+        assert_eq!(
+            next,
+            next_point
+                .into_iter()
+                .map(|x| x.to_canonical_u128())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(value, w.to_canonical_u128());
         let gpu_words = folded.duplex.read();
         assert_eq!(
             gpu_words[..bytes.len() / 4]

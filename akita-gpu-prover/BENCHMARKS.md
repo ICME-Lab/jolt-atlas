@@ -821,3 +821,23 @@ The same run measured 3.87 ms for the output head and 4.55 ms for the
 separate model Sumcheck fixture. Its independent verifier took 40.4 µs.
 Full-model timings, complete Akita opening timings, and complete proof
 sizes are unavailable.
+
+## Root fold through Stage 2
+
+Same synthetic inputs, Mac, and median procedure as the Stage 1 benchmark.
+
+| Columns | Setup ms | Root commit ms | H ms | Fold through Stage 2 ms | Total ms | Prefix bytes |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 122.74 | 8.22 | 2.61 | 39.67 | 50.23 | 2,832 |
+| 47 | 252.64 | 69.44 | 8.26 | 131.14 | 208.88 | 3,060 |
+
+The 47-column fold through Stage 1 took 113.07 ms in the previous run.
+The 18.07 ms difference includes Stage 2 and run-to-run variation.
+Both sumchecks share the existing 48 MiB field scratch buffers at 47
+columns. Stage 2 also allocates about 21 MiB for the three factored lane
+weight tables and their folding scratch, plus less than 1 MiB for setup
+ring evaluations and smaller tables. These figures are allocation sizes,
+not process peak memory. The setup also retains the seeded coefficient
+buffer so it can evaluate keys without a host readback or re-expansion.
+The timings stop after the root Stage 2 witness evaluation. They exclude
+the recursive suffix and a complete model proof or verification.

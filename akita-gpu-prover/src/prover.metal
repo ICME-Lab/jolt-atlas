@@ -1278,3 +1278,317 @@ kernel void range_finish(device const F *table [[buffer(0)]],
     save_range_duplex(s, state);
   }
 }
+
+struct Stage2Geometry { uint degree, positions, ranks, blocks, polys, slices, depth, lanes; };
+
+inline F field_pow(F base, uint exponent) {
+  F v = ONE;
+  while (exponent) {
+    if (exponent & 1u)
+      v = mul(v, base);
+    exponent >>= 1u;
+    if (exponent)
+      base = mul(base, base);
+  }
+  return v;
+}
+
+kernel void evaluate_keys(device const F *setup [[buffer(0)]],
+                          device const F *challenges [[buffer(1)]],
+                          device F *values [[buffer(2)]],
+                          constant Stage2Geometry &p [[buffer(4)]],
+                          uint i [[thread_position_in_grid]]) {
+  uint d = p.degree, t = 43 * p.blocks * p.polys * p.ranks * d / (128 * p.slices);
+  uint e = 43 * p.blocks * p.polys * d / 128;
+  uint counts[6] = {p.ranks * p.positions, t, 512 * p.slices, 256, e, 512};
+  uint degrees[6] = {d, 128, 32, 16, 128, 32};
+  uint ring = i;
+  for (uint role = 0; role < 6; ++role) {
+    uint n = degrees[role];
+    if (ring < counts[role]) {
+      F alpha = challenges[0], v = F(0);
+      for (uint k = n; k > 0; --k)
+        v = add(mul(v, alpha), setup[ring * n + k - 1]);
+      values[i] = v;
+      return;
+    }
+    ring -= counts[role];
+  }
+}
+
+struct Stage2Factor { F ordinary, opening, quadratic; };
+struct Stage2Basis {
+  F alpha[513], gadget[43], binary[128], beta[16];
+  F opening_lanes[32], positions[256], blocks[8];
+  Stage2Factor low[16];
+};
+
+inline F equality_stage1_bit(device const uint *rounds, uint index, uint start, uint count) {
+  F result = ONE;
+  for (uint k = 0; k < count; ++k) {
+    F r = read_range_challenge(rounds, start + k);
+    result = mul(result, (index >> k) & 1u ? r : sub(ONE, r));
+  }
+  return result;
+}
+
+kernel void stage2_basis(device const F *challenges [[buffer(0)]],
+                         device const F *query [[buffer(1)]],
+                         device const uint *range [[buffer(2)]],
+                         device Stage2Basis &table [[buffer(3)]],
+                         constant Stage2Geometry &p [[buffer(4)]],
+                         uint i [[thread_position_in_grid]]) {
+  uint d = p.degree;
+  if (i < 513)
+    table.alpha[i] = field_pow(challenges[0], i);
+  if (i < 43)
+    table.gadget[i] = field_pow(integer(8), i);
+  if (i < 128)
+    table.binary[i] = field_pow(integer(2), i);
+  uint n = ctz(p.lanes) + 4;
+  if (i < 16)
+    table.beta[i] = eq_axis(challenges + 1 + n, i, 16);
+  if (i < d / 16)
+    table.opening_lanes[i] = eq_axis(query + 4, i, d / 16);
+  if (i < p.positions)
+    table.positions[i] = eq_axis(query + ctz(d), i, p.positions);
+  if (i < p.blocks)
+    table.blocks[i] = eq_axis(query + ctz(d) + ctz(p.positions), i, p.blocks);
+  if (i < 16) {
+    table.low[i].ordinary = field_pow(challenges[0], i);
+    table.low[i].opening = eq_axis(query, i, 16);
+    table.low[i].quadratic = equality_stage1_bit(range, i, 0, 4);
+  }
+}
+
+inline uint align_up32(uint x, uint n) { return (x + n - 1) & ~(n - 1); }
+
+kernel void stage2_lanes(device const F *keys [[buffer(0)]],
+                         device const Stage2Basis &table [[buffer(1)]],
+                         device const F *gamma [[buffer(2)]],
+                         device const int *coins [[buffer(3)]],
+                         constant Stage2Geometry &p [[buffer(4)]],
+                         device const uint *range [[buffer(5)]],
+                         device const uint *terminal [[buffer(6)]],
+                         device Stage2Factor *out [[buffer(7)]],
+                         uint i [[thread_position_in_grid]]) {
+  if (i >= p.lanes)
+    return;
+  uint d = p.degree, d_lanes = d / 16, p_blocks = p.blocks, e_block = d_lanes * 43;
+  uint t_block = e_block * p.ranks, z_size = d_lanes * p.positions * p.depth;
+  uint b_count = 43 * p_blocks * p.polys * p.ranks * d / (128 * p.slices);
+  uint e_count = 43 * p_blocks * p.polys * d / 128;
+  uint a_key = 0, b_key = p.ranks * p.positions, f_key = b_key + b_count;
+  uint g_key = f_key + 512 * p.slices, d_key = g_key + 256, h_key = d_key + e_count;
+  uint b_row = 1 + p.ranks, d_row = b_row + p.slices;
+  uint f_row = d_row + 1, h_row = f_row + 1, g_row = h_row + 1, j_row = g_row + 1;
+  device const F *beta = table.beta;
+  device const F *gadget = table.gadget;
+  F ordinary = F(0), opening = F(0);
+  bool bin = false, occupied = false;
+  uint start = 0;
+  for (uint chunk = 0; chunk < 8; ++chunk) {
+    uint first = chunk * p_blocks / 8, owned = (chunk + 1) * p_blocks / 8 - first;
+    uint e_size = owned * p.polys * e_block, t_size = owned * p.polys * t_block;
+    uint e_start = start + z_size, t_start = e_start + e_size, end = t_start + t_size;
+    if (i < end) {
+      if (i < e_start) {
+        uint k = i - start, position = k / (p.depth * d_lanes);
+        F value = mul(beta[0], table.positions[position]);
+        for (uint row = 0; row < p.ranks; ++row)
+          value = add(value, mul(beta[1 + row], keys[a_key + row * p.positions + position]));
+        ordinary = sub(F(0), mul(mul(value, gadget[(k / d_lanes) % p.depth]), table.alpha[16 * (k % d_lanes)]));
+      } else {
+        bool t = i >= t_start;
+        uint k = i - (t ? t_start : e_start), width = t ? t_block : e_block;
+        uint instance = k / width, poly = instance / owned, block = first + instance % owned;
+        uint j = k % width, rank = j / e_block, within = j % e_block;
+        uint subring = within / (43 * 8), digit = within / 8 % 43, coeff = within % 8;
+        uint slice_blocks = p_blocks / p.slices;
+        uint source_ring = (poly * (t ? slice_blocks : p_blocks)
+                            + block % (t ? slice_blocks : p_blocks))
+                           * (t ? t_block : e_block) / 8 + j / 8;
+        uint terms = d == 512 ? 19 : 31;
+        uint first_coin = (poly * p_blocks + block) * terms;
+        F c = F(0);
+        for (uint a = 0; a < terms; ++a) {
+          int coin = coins[first_coin + a];
+          F v = table.alpha[abs(coin) - 1];
+          c = coin > 0 ? add(c, v) : sub(c, v);
+        }
+        F factor = mul(gadget[digit], table.alpha[128 * subring + 16 * coeff]);
+        F row = beta[t ? 1 + rank : 0];
+        ordinary = mul(mul(c, row), factor);
+        uint role = t ? b_key : d_key;
+        uint physical_row = t ? b_row + block / slice_blocks : d_row;
+        ordinary = add(ordinary, mul(mul(beta[physical_row], keys[role + source_ring]), table.alpha[16 * coeff]));
+        if (!t) {
+          F value = mul(beta[j_row + 1], gamma[poly]);
+          value = mul(value, table.blocks[block]);
+          opening = mul(mul(value, gadget[digit]), table.opening_lanes[8 * subring + coeff]);
+        }
+      }
+      occupied = true;
+      break;
+    }
+    start = align_up32(end, 2048);
+    if (i < start) {
+      occupied = true;
+      break;
+    }
+  }
+  if (!occupied) {
+    uint row_count = j_row + 1;
+    for (uint row = 0; row < row_count; ++row) {
+      uint ring = row < b_row ? d : row <= d_row ? 128 : row <= h_row ? 32 : 16;
+      if (row == f_row || row == g_row) {
+        start = align_up32(start, row == f_row ? 8u : 1u);
+        for (uint side = 0; side < 2; ++side) {
+          uint image = row == f_row ? (side ? 128u : 128u * p.slices) : 32u;
+          uint words = image * 8;
+          if (i >= start && i < start + words) {
+            uint k = i - start, bit = k / (image / 16), piece = k % (image / 16);
+            uint key = row == f_row ? (side ? h_key : f_key) : g_key;
+            uint prior_ring = row == f_row ? 128 : 32;
+            uint prior_row = row == f_row ? (side ? d_row : b_row + piece / 8) : f_row + side;
+            F a = mul(mul(beta[row + side], keys[key + k / (ring / 16)]), table.alpha[16 * (k % (ring / 16))]);
+            F b = mul(mul(beta[prior_row], table.binary[bit]), table.alpha[16 * (piece % (prior_ring / 16))]);
+            ordinary = sub(a, b);
+            bin = true;
+          }
+          start += words;
+        }
+      }
+      uint width = ring / 16, end = start + 43 * width;
+      if (i >= start && i < end) {
+        uint k = i - start;
+        F a = mul(mul(beta[row], gadget[k / width]), table.alpha[16 * (k % width)]);
+        ordinary = sub(F(0), mul(a, add(ONE, table.alpha[ring])));
+      }
+      start = end;
+    }
+  }
+  F rho = F(terminal[8], terminal[9], terminal[10], terminal[11]);
+  F mixing = F(terminal[12], terminal[13], terminal[14], terminal[15]);
+  F eq = equality_stage1_bit(range, i, 4, ctz(p.lanes));
+  out[i] = {ordinary, opening, mul(eq, bin ? add(mixing, rho) : mixing)};
+}
+
+struct Stage2Round { uint round, count, live, low, groups, message_words; };
+
+inline Stage2Factor combine_factors(device const Stage2Factor *lo, device const Stage2Factor *hi,
+                                    uint i, uint low) {
+  Stage2Factor a = lo[i % low], b = hi[i / low];
+  return {mul(a.ordinary, b.ordinary), mul(a.opening, b.opening), mul(a.quadratic, b.quadratic)};
+}
+
+kernel void stage2_coefficients(device const uint *digits [[buffer(0)]],
+                                 device const F *current [[buffer(1)]],
+                                 device const Stage2Factor *lo [[buffer(2)]],
+                                 device const Stage2Factor *hi [[buffer(3)]],
+                                 constant Stage2Round &p [[buffer(4)]],
+                                 device F *partial [[buffer(5)]],
+                                 uint i [[thread_position_in_grid]],
+                                 uint lane [[thread_index_in_threadgroup]],
+                                 uint group [[threadgroup_position_in_grid]]) {
+  F q[3] = {};
+  if (i < p.count) {
+    uint j = 2 * i;
+    F a = p.round ? current[j] : integer(j < p.live ? int(char(read_byte(digits, j))) : 0);
+    F b = p.round ? current[j + 1] : integer(j + 1 < p.live ? int(char(read_byte(digits, j + 1))) : 0);
+    b = sub(b, a);
+    Stage2Factor x = combine_factors(lo, hi, j, p.low), y = combine_factors(lo, hi, j + 1, p.low);
+    F m = add(x.ordinary, x.opening);
+    F dm = sub(add(y.ordinary, y.opening), m), e = x.quadratic, f = sub(y.quadratic, e);
+    F b2 = mul(b, b);
+    q[0] = add(mul(a, m), mul(e, mul(a, add(a, ONE))));
+    q[1] = add(add(mul(b, dm), mul(e, b2)), mul(f, mul(b, add(add(a, a), ONE))));
+    q[2] = mul(f, b2);
+  }
+  threadgroup F cache[4];
+  for (uint k = 0; k < 3; ++k) {
+    F value = reduce(q[k], cache, lane);
+    if (!lane)
+      partial[3 * group + k] = value;
+  }
+}
+
+kernel void stage2_advance(device const F *partial [[buffer(0)]],
+                            device uint *proof [[buffer(1)]],
+                            device ulong *transcript [[buffer(2)]],
+                            device uint *control [[buffer(3)]],
+                            constant Stage2Round &p [[buffer(4)]],
+                            uint lane [[thread_index_in_threadgroup]]) {
+  if (control[0])
+    return;
+  threadgroup F cache[4], coeffs[3];
+  for (uint k = 0; k < 3; ++k) {
+    F local = F(0);
+    for (uint j = lane; j < p.groups; j += 128)
+      local = add(local, partial[3 * j + k]);
+    F q = reduce(local, cache, lane);
+    if (!lane)
+      coeffs[k] = q;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  device ulong *state = transcript + p.message_words;
+  Duplex s = range_duplex(state);
+  for (uint k = 0; k < 3; ++k)
+    put_field(s, coeffs[k]);
+  threadgroup uint best[4];
+  uint nonce = find_work(s, 2, lane, best);
+  if (!lane) {
+    F r;
+    if (nonce == ~0u || !draw_field(s, r)) {
+      control[0] = 5;
+      return;
+    }
+    uint j = 17 * p.round;
+    for (uint k = 0; k < 12; ++k)
+      proof[j + k] = coeffs[k / 4][k % 4];
+    proof[j + 12] = nonce;
+    for (uint k = 0; k < 4; ++k)
+      proof[j + 13 + k] = r[k];
+    save_range_duplex(s, state);
+  }
+}
+
+inline F stage2_challenge(device const uint *proof, uint round) {
+  uint i = 17 * round + 13;
+  return F(proof[i], proof[i + 1], proof[i + 2], proof[i + 3]);
+}
+
+kernel void stage2_bind(device const uint *digits [[buffer(0)]],
+                         device const F *current [[buffer(1)]],
+                         device F *next [[buffer(2)]],
+                         device const uint *proof [[buffer(3)]],
+                         constant Stage2Round &p [[buffer(4)]],
+                         device const Stage2Factor *factors [[buffer(5)]],
+                         device Stage2Factor *bound [[buffer(6)]],
+                         uint i [[thread_position_in_grid]]) {
+  F r = stage2_challenge(proof, p.round);
+  if (i < p.count) {
+    uint j = 2 * i;
+    F a = p.round ? current[j] : integer(j < p.live ? int(char(read_byte(digits, j))) : 0);
+    F b = p.round ? current[j + 1] : integer(j + 1 < p.live ? int(char(read_byte(digits, j + 1))) : 0);
+    next[i] = lerp(a, b, r);
+  }
+  uint factor_count = p.low > 1 ? p.low / 2 : p.count;
+  if (i < factor_count) {
+    Stage2Factor a = factors[2 * i], b = factors[2 * i + 1];
+    bound[i] = {lerp(a.ordinary, b.ordinary, r), lerp(a.opening, b.opening, r),
+                lerp(a.quadratic, b.quadratic, r)};
+  }
+}
+
+kernel void stage2_finish(device const F *evaluation [[buffer(0)]],
+                           device ulong *transcript [[buffer(1)]],
+                           device F *output [[buffer(2)]],
+                           constant uint &message_words [[buffer(4)]]) {
+  F x = evaluation[0];
+  device ulong *state = transcript + message_words;
+  Duplex s = range_duplex(state);
+  put_field(s, x);
+  save_range_duplex(s, state);
+  output[0] = x;
+}

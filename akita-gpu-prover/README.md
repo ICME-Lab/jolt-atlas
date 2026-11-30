@@ -25,16 +25,15 @@ path prepares the partials and H payload. It binds the supplied descriptor
 and the digest of the canonical root commitment. It derives the native batch
 and sparse challenges and computes the eight chunk-local responses, packing
 quotient, and relation quotients. Each attempt assembles the successor witness,
-commits it, binds the payload, draws the ring-switch challenges, and proves
-the basis-eight Stage 1 digit-range reduction in one Metal submission. The
-packed witness feeds the first two rounds directly. Later rounds fold field
-values on Metal. Digit overflow advances the response nonce within the
-12-bit range. Tests check the successor layout against Akita, compare the
-ring products and compression with independent products, replay the emitted
-bytes with Akita's transcript, and compare the range-image evaluation with
-an independent CPU evaluation of the witness. Stage 2 must still bind that
-range image to the committed witness and check the lifted relations. The
-recursive suffix and canonical instance descriptor remain outstanding.
+commits it, binds the payload, draws the ring-switch challenges, and runs
+both root sumchecks in one Metal submission. Stage 2 combines the lifted
+relations, opening and binary constraints, and range-image claim. It keeps
+their weights factored across 16-coefficient blocks and returns the next
+witness evaluation and point. Both sumchecks reuse the same field scratch
+buffers. Tests replay the emitted transcript, check the public initial
+claim and terminal identity, and independently evaluate the packed witness
+at the resulting point. The recursive suffix and canonical instance
+descriptor remain outstanding.
 
 The complete Qwen3 relations, authentication of output selection, and
 recursive Akita opening remain outstanding. The performance record for the

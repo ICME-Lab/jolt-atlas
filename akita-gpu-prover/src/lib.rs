@@ -7370,41 +7370,42 @@ impl Qwen3<'_> {
         if s.layer.is_some() || s.position as usize >= last.words / QWEN_WIDTH {
             return Err(error("invalid Qwen3 final normalization position"));
         }
-        self.reduce_norm_row(s, [last, &trace.head, &self.norm], s.position)
+        let _pool = Pool::enter();
+        let public = Buffer::from_bytes(&self.metal.device, &norm_preamble(s)?)?;
+        let status = Buffer::new(&self.metal.device, 1)?;
+        let batch = Batch::new(self.metal)?;
+        let records = self.record_norm_row(
+            &batch,
+            &public,
+            &status,
+            [last, &trace.head, &self.norm],
+            s.position,
+            s.input_claim.is_some(),
+            None,
+        )?;
+        batch.finish()?;
+        let (output, skip, norm) = finish_norm_row(records);
+        if status.read()[0] != 0
+            || output != s.output.value
+            || skip != s.input_claim.map_or(0, |a| a.value)
+        {
+            return Err(error("Qwen3 final normalization replay mismatch"));
+        }
+        Ok(norm)
     }
 
-    pub fn reduce_norm(
+    fn record_norm_row(
         &self,
-        replay: &LayerReplay<'_>,
-        s: &NormStatement<'_>,
-    ) -> Result<NormReduction> {
-        let layer = s
-            .layer
-            .ok_or_else(|| error("missing Qwen3 normalization layer"))?;
-        replay.ensure(&self.embed.object, layer, s.position)?;
-        self.reduce_norm_row(
-            s,
-            [
-                &replay.mid,
-                &replay.columns.mlp_hidden,
-                &self.layers[layer].mlp_norm,
-            ],
-            0,
-        )
-    }
-
-    fn reduce_norm_row(
-        &self,
-        s: &NormStatement<'_>,
+        batch: &Batch<'_>,
+        public: &Buffer,
+        status: &Buffer,
         row: [&Buffer; 3],
         row_offset: u32,
-    ) -> Result<NormReduction> {
-        let _pool = Pool::enter();
-        let preamble = norm_preamble(s)?;
+        has_skip: bool,
+        next: Option<(&Buffer, usize)>,
+    ) -> Result<[Buffer; 3]> {
         let [residual, normalized, weights] = row;
-        let device = &self.metal.device;
-        let alloc = |words| Buffer::new(device, words);
-        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
+        let alloc = |words| Buffer::new(&self.metal.device, words);
         let anchor = alloc(8 * QWEN_WIDTH)?;
         let inputs = alloc(4 * QWEN_WIDTH)?;
         let matrices = alloc(12 * QWEN_WIDTH)?;
@@ -7414,18 +7415,14 @@ impl Qwen3<'_> {
         let scratch = alloc(4 * QWEN_WIDTH)?;
         let partials = alloc(8 * (QWEN_WIDTH / 2).div_ceil(LANES))?;
         let records = alloc(8 * 10)?;
-        let mut status = alloc(1)?;
-        status.upload(&[0]);
-        let batch = Batch::new(self.metal)?;
-        let first = public.words - 40 * (1 + usize::from(s.input_claim.is_some()));
+        let first = public.words - 40 * (1 + usize::from(has_skip));
         batch.equality(&public, first, &anchor, 0, QWEN_WIDTH, 10);
-        let (word, bits) = if s.input_claim.is_some() {
+        let (word, bits) = if has_skip {
             (first + 40, 10)
         } else {
             (0, u32::MAX)
         };
         batch.equality(&public, word, &anchor, QWEN_WIDTH, QWEN_WIDTH, bits);
-        let status = &status;
         batch.dispatch(
             Kernel::norm_claims,
             &[
@@ -7438,7 +7435,7 @@ impl Qwen3<'_> {
         batch.dispatch(
             Kernel::projection_begin,
             &[&public, &claims, &mixing, &duplex, status],
-            [(preamble.len() / 8) as u32, 4],
+            [(public.words / 2) as u32, 4],
             1,
             1,
         );
@@ -7449,38 +7446,41 @@ impl Qwen3<'_> {
             8,
             LANES,
         );
-        record_model_sumcheck(
-            &batch,
+        record_projection_rounds(
+            batch,
             [&inputs, &scratch],
             [&partials, &duplex, &records, status],
             QWEN_WIDTH,
             1,
+            next,
         );
-        batch.finish()?;
-        let claims = claims.read();
-        if status.read()[0] != 0
-            || scalar_from_words(&claims[..4]) != s.output.value
-            || scalar_from_words(&claims[12..]) != s.input_claim.map_or(0, |a| a.value)
-        {
-            return Err(error("Qwen3 normalization replay or evaluation mismatch"));
-        }
-        let mut proof: Vec<_> = records
-            .read()
-            .into_iter()
-            .flat_map(u32::to_le_bytes)
-            .collect();
-        proof.extend(
-            inputs
-                .read_prefix(4)
-                .iter()
-                .flat_map(|word| word.to_le_bytes()),
-        );
-        Ok(NormReduction {
-            remainder: scalar_from_words(&claims[4..8]),
-            squares: scalar_from_words(&claims[8..12]),
-            proof,
-        })
+        Ok([claims, records, inputs])
     }
+}
+
+fn read_records<const N: usize>(records: [Buffer; N], end: &Buffer) -> (Vec<u8>, u128) {
+    let last = end.read_prefix(4);
+    let bytes = records
+        .into_iter()
+        .flat_map(|b| b.read())
+        .chain(last.iter().copied())
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    (bytes, scalar_from_words(&last))
+}
+
+fn finish_norm_row([claims, records, inputs]: [Buffer; 3]) -> (u128, u128, NormReduction) {
+    let words = claims.read();
+    let (proof, _) = read_records([records], &inputs);
+    (
+        scalar_from_words(&words[..4]),
+        scalar_from_words(&words[12..]),
+        NormReduction {
+            remainder: scalar_from_words(&words[4..8]),
+            squares: scalar_from_words(&words[8..12]),
+            proof,
+        },
+    )
 }
 
 /// One of the two residual producers in a Transformer layer.
@@ -7559,21 +7559,19 @@ fn layer_preamble(s: &LayerStatement<'_>) -> Result<Vec<u8>> {
 }
 
 impl Qwen3<'_> {
-    /// Consume either the model-layer output or the post-attention residual.
-    pub fn reduce_layer(
+    fn record_residual(
         &self,
+        batch: &Batch<'_>,
         replay: &LayerReplay<'_>,
-        s: &LayerStatement<'_>,
-    ) -> Result<LayerReduction> {
-        let _pool = Pool::enter();
-        let preamble = layer_preamble(s)?;
-        replay.ensure(&self.embed.object, s.layer, s.position)?;
+        branch: ResidualBranch,
+        public: &Buffer,
+        next: Option<(&Buffer, usize)>,
+    ) -> Result<[Buffer; 3]> {
         let work = &replay.work;
-        let layer = &self.layers[s.layer];
+        let layer = &self.layers[replay.layer];
         let alloc = |words| Buffer::new(&self.metal.device, words);
-        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
         let anchor = alloc(4 * QWEN_WIDTH)?;
-        let width = s.branch.width();
+        let width = branch.width();
         let domain = width.next_power_of_two();
         let inputs = alloc(4 * domain)?;
         let matrix = alloc(4 * domain)?;
@@ -7583,7 +7581,6 @@ impl Qwen3<'_> {
         let partials = alloc(8 * (domain / 2).div_ceil(LANES))?;
         let records = alloc(8 * domain.ilog2() as usize)?;
         let status = &work.projection.status;
-        let batch = Batch::new(self.metal)?;
         batch.equality(
             &public,
             public.words - 4 * 10,
@@ -7592,8 +7589,8 @@ impl Qwen3<'_> {
             QWEN_WIDTH,
             10 as u32,
         );
-        let start = s.position as usize * QWEN_WIDTH;
-        let (operands, offsets) = match s.branch {
+        let start = replay.position as usize * QWEN_WIDTH;
+        let (operands, offsets) = match branch {
             ResidualBranch::Mlp => (
                 [&replay.mid, replay.after, &work.gate, &layer.down],
                 [0, start],
@@ -7629,39 +7626,34 @@ impl Qwen3<'_> {
         batch.dispatch(
             Kernel::projection_begin,
             &[&public, &claims, &mixing, &duplex, status],
-            [(preamble.len() / 8) as u32, 3],
+            [(public.words / 2) as u32, 3],
             1,
             1,
         );
-        record_model_sumcheck(
-            &batch,
+        record_projection_rounds(
+            batch,
             [&inputs, &matrix],
             [&partials, &duplex, &records, status],
             domain,
             1,
+            next,
         );
-        batch.finish()?;
-        let claims = claims.read();
-        if status.read()[0] != 0 || scalar_from_words(&claims[..4]) != s.output.value {
-            return Err(error("Qwen3 residual replay or output mismatch"));
-        }
-        let mut proof: Vec<_> = records
-            .read()
-            .into_iter()
-            .flat_map(u32::to_le_bytes)
-            .collect();
-        proof.extend(
-            inputs
-                .read_prefix(4)
-                .iter()
-                .flat_map(|word| word.to_le_bytes()),
-        );
-        Ok(LayerReduction {
+        Ok([claims, records, inputs])
+    }
+}
+
+fn finish_residual([claims, records, inputs]: [Buffer; 3]) -> (u128, LayerReduction, u128) {
+    let claims = claims.read();
+    let (proof, end) = read_records([records], &inputs);
+    (
+        scalar_from_words(&claims[..4]),
+        LayerReduction {
             residual: scalar_from_words(&claims[4..8]),
             remainder: scalar_from_words(&claims[8..]),
             proof,
-        })
-    }
+        },
+        end,
+    )
 }
 
 /// Evaluation of the gated product carried by the layer's down projection.
@@ -7697,32 +7689,68 @@ fn mlp_preamble(s: &MlpStatement<'_>) -> Result<Vec<u8>> {
     {
         return Err(error("invalid Qwen3 MLP statement"));
     }
-    let mut preamble = b"qwen3/mlp/gated-product/v1".to_vec();
-    preamble.resize(32, 0);
-    framed(s.session, &mut preamble);
-    preamble.extend((s.layer as u64).to_le_bytes());
-    preamble.extend(u64::from(s.position).to_le_bytes());
+    let mut preamble = mlp_header(s.session, s.layer, s.position);
     for &coordinate in &s.output.channels {
         preamble.extend(coordinate.to_le_bytes());
     }
     Ok(preamble)
 }
 
+fn mlp_header(session: &[u8], layer: usize, position: u32) -> Vec<u8> {
+    let mut preamble = b"qwen3/mlp/gated-product/v1".to_vec();
+    preamble.resize(32, 0);
+    framed(session, &mut preamble);
+    preamble.extend((layer as u64).to_le_bytes());
+    preamble.extend(u64::from(position).to_le_bytes());
+    preamble
+}
+
 impl Qwen3<'_> {
-    /// Reduce the product and both input projections in one Metal submission.
-    pub fn reduce_mlp(
+    /// Reduce the down projection, gated MLP, shared RMSNorm input and attention output projection together.
+    pub fn reduce_layer(
         &self,
         replay: &LayerReplay<'_>,
-        s: &MlpStatement<'_>,
-    ) -> Result<MlpReduction> {
+        s: &LayerStatement<'_>,
+    ) -> Result<(
+        LayerReduction,
+        MlpReduction,
+        NormReduction,
+        LayerReduction,
+        AttentionPath,
+    )> {
         let _pool = Pool::enter();
-        let preamble = mlp_preamble(s)?;
         replay.ensure(&self.embed.object, s.layer, s.position)?;
+        if !matches!(s.branch, ResidualBranch::Mlp) {
+            return Err(error("expected Qwen3 MLP residual output"));
+        }
+        let upload = |bytes: Vec<u8>| Buffer::from_bytes(&self.metal.device, &bytes);
+        let down = upload(layer_preamble(s)?)?;
+        let att = upload(layer_preamble(&LayerStatement {
+            branch: ResidualBranch::Attention,
+            ..*s
+        })?)?;
+        let mut header = mlp_header(s.session, s.layer, s.position);
+        header.resize(header.len() + 16 * LAYER_ROUNDS, 0);
+        let public = upload(header)?;
+        let norm = upload(norm_preamble(&NormStatement {
+            session: s.session,
+            position: s.position,
+            layer: Some(s.layer),
+            output: s.output,
+            input_claim: Some(s.output),
+        })?)?;
+        let batch = Batch::new(self.metal)?;
+        let down_records = self.record_residual(
+            &batch,
+            replay,
+            s.branch,
+            &down,
+            Some((&public, public.words - 4 * LAYER_ROUNDS)),
+        )?;
         let work = &replay.work;
         let layer = &self.layers[s.layer];
         let [raw, mapped] = &replay.columns.mlp;
         let alloc = |words| Buffer::new(&self.metal.device, words);
-        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
         let anchor = alloc(4 * LAYER_DOMAIN)?;
         let product = alloc(12 * LAYER_DOMAIN)?;
         let initial = alloc(8)?;
@@ -7737,7 +7765,6 @@ impl Qwen3<'_> {
         let matrices = alloc(8 * QWEN_WIDTH)?;
         let scratch = alloc(4 * QWEN_WIDTH)?;
         let quadratic = alloc(8 * 10)?;
-        let batch = Batch::new(self.metal)?;
         batch.equality(
             &public,
             public.words - 4 * LAYER_ROUNDS,
@@ -7756,7 +7783,7 @@ impl Qwen3<'_> {
         batch.dispatch(
             Kernel::projection_begin,
             &[&public, &initial, &mixing, &duplex, &work.projection.status],
-            [(preamble.len() / 8) as u32, 2],
+            [(public.words / 2) as u32, 2],
             1,
             1,
         );
@@ -7818,29 +7845,70 @@ impl Qwen3<'_> {
             8,
             LANES,
         );
-        record_model_sumcheck(
+        record_projection_rounds(
             &batch,
             [&input, &scratch],
             [&partials, &duplex, &quadratic, &work.projection.status],
             QWEN_WIDTH,
             1,
+            Some((&norm, norm.words - 80)),
         );
-        batch.finish()?;
+        let norm_records = self.record_norm_row(
+            &batch,
+            &norm,
+            &work.projection.status,
+            [&replay.mid, &replay.columns.mlp_hidden, &layer.mlp_norm],
+            0,
+            true,
+            Some((&att, att.words - 40)),
+        )?;
+        let point = ActivationClaim {
+            channels: vec![0; 11],
+            value: 0,
+        };
+        let weighted = AttentionStatement {
+            layer: s.layer,
+            position: s.position,
+            session: s.session,
+            output: &point,
+        };
+        let public = upload(attention_preamble(&weighted)?)?;
+        let att_records = self.record_residual(
+            &batch,
+            replay,
+            ResidualBranch::Attention,
+            &att,
+            Some((&public, public.words - 44)),
+        )?;
+        let input_norm = self.attention_input_norm(replay, s.session, s.output)?;
+        let mut cursor = input_norm.preamble.words - 40;
+        batch.copy_coordinates(&att, att.words - 40, &input_norm.preamble, &mut cursor, 10);
+        batch.copy_coordinates(&att_records[0], 4, &input_norm.claims, &mut 8, 1);
+        let (value, path) = self.finish_attention(batch, replay, &weighted, public, input_norm)?;
+        let (output, down, product_value) = finish_residual(down_records);
         let initial = initial.read();
+        let (proof, normalized) = read_records([cubic, transition, quadratic], &input);
+        let (norm_out, skip, norm) = finish_norm_row(norm_records);
+        let (_, attention, weighted_value) = finish_residual(att_records);
         if work.projection.status.read()[0] != 0
-            || scalar_from_words(&initial[..4]) != s.output.value
+            || output != s.output.value
+            || value != weighted_value
+            || product_value != scalar_from_words(&initial[..4])
+            || normalized != norm_out
+            || down.residual != skip
         {
-            return Err(error("Qwen3 MLP replay or output mismatch"));
+            return Err(error("Qwen3 MLP chain replay mismatch"));
         }
-        let mut proof: Vec<_> = [cubic, transition, quadratic]
-            .into_iter()
-            .flat_map(|b| b.read().into_iter().flat_map(u32::to_le_bytes))
-            .collect();
-        proof.extend(input.read_prefix(4).iter().flat_map(|w| w.to_le_bytes()));
-        Ok(MlpReduction {
-            remainder: scalar_from_words(&initial[4..]),
-            proof,
-        })
+        Ok((
+            down,
+            MlpReduction {
+                remainder: scalar_from_words(&initial[4..]),
+                proof,
+            },
+            norm,
+            attention,
+            path,
+        ))
     }
 }
 
@@ -7903,6 +7971,14 @@ fn attention_preamble(s: &AttentionStatement<'_>) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+pub type AttentionPath = (
+    AttentionReduction,
+    RotaryReduction,
+    HeadNormReduction,
+    QkvReduction,
+    PrefixNormReduction,
+);
+
 impl Qwen3<'_> {
     /// Reduce the rounded weighted value at one query row. The verifier
     /// receives claims for the exponential table outputs, scores and V.
@@ -7911,20 +7987,30 @@ impl Qwen3<'_> {
         replay: &LayerReplay<'_>,
         s: &AttentionStatement<'_>,
         residual: &ActivationClaim,
-    ) -> Result<(
-        AttentionReduction,
-        RotaryReduction,
-        HeadNormReduction,
-        QkvReduction,
-        PrefixNormReduction,
-    )> {
+    ) -> Result<AttentionPath> {
         let _pool = Pool::enter();
-        let preamble = attention_preamble(s)?;
+        let public = Buffer::from_bytes(&self.metal.device, &attention_preamble(s)?)?;
         replay.ensure(&self.embed.object, s.layer, s.position)?;
+        let input_norm = self.attention_input_norm(replay, s.session, residual)?;
+        let (value, path) =
+            self.finish_attention(Batch::new(self.metal)?, replay, s, public, input_norm)?;
+        if value != s.output.value {
+            return Err(error("Qwen3 attention output mismatch"));
+        }
+        Ok(path)
+    }
+
+    fn finish_attention(
+        &self,
+        batch: Batch<'_>,
+        replay: &LayerReplay<'_>,
+        s: &AttentionStatement<'_>,
+        public: Buffer,
+        input_norm: GroupedNormWork,
+    ) -> Result<(u128, AttentionPath)> {
         let work = &replay.work;
         let rows = work.projection.rows;
         let alloc = |words| Buffer::new(&self.metal.device, words);
-        let public = Buffer::from_bytes(&self.metal.device, &preamble)?;
         let factors = alloc(4 * (128 + 16))?;
         let keys = rows.next_power_of_two();
         let domain = keys * 16;
@@ -7944,7 +8030,6 @@ impl Qwen3<'_> {
         let transition = alloc(16)?;
         let score_rounds = alloc(12 * 11)?;
         let score_point = alloc(4 * 11)?;
-        let batch = Batch::new(self.metal)?;
         batch.equality(&public, public.words - 44, &factors, 0, 128, 7);
         batch.equality(&public, public.words - 16, &factors, 128, 16, 4);
         batch.dispatch(
@@ -7971,7 +8056,7 @@ impl Qwen3<'_> {
         batch.dispatch(
             Kernel::projection_begin,
             &[&public, &initial, &mixing, &duplex, &work.projection.status],
-            [(preamble.len() / 8) as u32, 18],
+            [(public.words / 2) as u32, 18],
             1,
             1,
         );
@@ -8099,14 +8184,11 @@ impl Qwen3<'_> {
         copy(&norms[1].points, 4 * (7 + bits), 3);
         copy(&public, public.words - 44, 7);
         copy(&challenges, 4 * (bits + 1), 3);
-        let input_norm = self.attention_input_norm(replay, s.session, residual)?;
         let projections =
             self.record_projections(&batch, replay, &projection, Some(&input_norm))?;
         batch.finish()?;
         let claims = initial.read();
-        if work.projection.status.read()[0] != 0
-            || scalar_from_words(&claims[..4]) != s.output.value
-        {
+        if work.projection.status.read()[0] != 0 {
             return Err(error("Qwen3 attention replay or output mismatch"));
         }
         let remainder = scalar_from_words(&claims[4..8]);
@@ -8127,25 +8209,28 @@ impl Qwen3<'_> {
         let (qkv, endpoint) = finish_projections(projections);
         let prefix = input_norm.finish(endpoint)?;
         Ok((
-            AttentionReduction {
-                denominators,
-                remainder,
-                proof,
-            },
-            RotaryReduction {
-                remainder: [a, b],
-                proof: [ap, bp],
-            },
-            HeadNormReduction {
-                remainder: [q.remainder, k.remainder],
-                squares: [
-                    q.squares.into_iter().map(|v| v as u64).collect(),
-                    k.squares.into_iter().map(|v| v as u64).collect(),
-                ],
-                proof: [q.proof, k.proof],
-            },
-            qkv,
-            prefix,
+            scalar_from_words(&claims[..4]),
+            (
+                AttentionReduction {
+                    denominators,
+                    remainder,
+                    proof,
+                },
+                RotaryReduction {
+                    remainder: [a, b],
+                    proof: [ap, bp],
+                },
+                HeadNormReduction {
+                    remainder: [q.remainder, k.remainder],
+                    squares: [
+                        q.squares.into_iter().map(|v| v as u64).collect(),
+                        k.squares.into_iter().map(|v| v as u64).collect(),
+                    ],
+                    proof: [q.proof, k.proof],
+                },
+                qkv,
+                prefix,
+            ),
         ))
     }
 }

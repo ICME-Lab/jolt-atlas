@@ -1341,3 +1341,9 @@ The fixture supplies a separate output and residual claim per layer. Their
 construction and the final public embedding check are outside these timers.
 The measurement covers one query per layer and excludes lookup, rounding,
 greedy selection and Akita authentication. It is not an end-to-end proof time.
+
+For the same 1,024-token trace, recording the selected query's residual,
+MLP, normalization and attention reductions together took 3.193 s across 28
+layers. Trace generation took 4.654 s, replay 0.409 s and verification
+5.218 s. The fixture supplies each layer's output claim independently.
+These timings exclude the full sequence proof and its PCS openings.

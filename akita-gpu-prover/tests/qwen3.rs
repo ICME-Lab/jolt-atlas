@@ -276,13 +276,10 @@ fn head_reduction_matches_normalized_row() {
     let mut layer_prove = std::time::Duration::ZERO;
     let mut layer_verify = std::time::Duration::ZERO;
     let mut layer_bytes = 0;
-    let mut mlp_prove = std::time::Duration::ZERO;
     let mut mlp_verify = std::time::Duration::ZERO;
     let mut mlp_bytes = 0;
-    let mut mlp_norm_prove = std::time::Duration::ZERO;
     let mut mlp_norm_verify = std::time::Duration::ZERO;
     let mut mlp_norm_bytes = 0;
-    let mut attention_prove = std::time::Duration::ZERO;
     let mut attention_verify = std::time::Duration::ZERO;
     let mut attention_bytes = 0;
     let mut rotary_verify = std::time::Duration::ZERO;
@@ -305,7 +302,13 @@ fn head_reduction_matches_normalized_row() {
             branch: ResidualBranch::Mlp,
         };
         let start = Instant::now();
-        let mut proof = model.reduce_layer(&replay, &s).unwrap();
+        let (
+            mut proof,
+            mut reduction,
+            normalized,
+            attention_projection,
+            (mut attention, mut rotations, mut norms, qkv, norm),
+        ) = model.reduce_layer(&replay, &s).unwrap();
         layer_prove += start.elapsed();
         let start = Instant::now();
         let verified = verifier.verify_layer(&s, &proof).unwrap();
@@ -318,9 +321,6 @@ fn head_reduction_matches_normalized_row() {
             output: &verified.input,
         };
         let start = Instant::now();
-        let mut reduction = model.reduce_mlp(&replay, &mlp).unwrap();
-        mlp_prove += start.elapsed();
-        let start = Instant::now();
         let claims = verifier.verify_mlp(&mlp, &reduction).unwrap();
         mlp_verify += start.elapsed();
         mlp_bytes += reduction.proof.len() + 16;
@@ -332,9 +332,6 @@ fn head_reduction_matches_normalized_row() {
             input_claim: Some(&verified.residual),
         };
         let start = Instant::now();
-        let normalized = model.reduce_norm(&replay, &mlp_norm).unwrap();
-        mlp_norm_prove += start.elapsed();
-        let start = Instant::now();
         let middle = verifier.verify_norm(&mlp_norm, &normalized).unwrap();
         mlp_norm_verify += start.elapsed();
         mlp_norm_bytes += normalized.proof.len() + 32;
@@ -343,9 +340,6 @@ fn head_reduction_matches_normalized_row() {
             branch: ResidualBranch::Attention,
             ..s
         };
-        let start = Instant::now();
-        let attention_projection = model.reduce_layer(&replay, &pre_attention).unwrap();
-        layer_prove += start.elapsed();
         let start = Instant::now();
         let after_attention = verifier
             .verify_layer(&pre_attention, &attention_projection)
@@ -358,11 +352,6 @@ fn head_reduction_matches_normalized_row() {
             session,
             output: &after_attention.input,
         };
-        let start = Instant::now();
-        let (mut attention, mut rotations, mut norms, qkv, norm) = model
-            .reduce_attention(&replay, &att, &after_attention.residual)
-            .unwrap();
-        attention_prove += start.elapsed();
         let start = Instant::now();
         let attention_claims = verifier.verify_attention(&att, &attention).unwrap();
         attention_verify += start.elapsed();
@@ -677,15 +666,15 @@ fn head_reduction_matches_normalized_row() {
     eprintln!("prefix_norm_28_layers verify={prefix_verify:?}");
     verifier.verify_embedding(tokens[7], &incoming).unwrap();
     assert!(verifier.verify_embedding(tokens[6], &incoming).is_err());
-    let total = replay_time + layer_prove + mlp_prove + mlp_norm_prove + attention_prove;
+    let total = replay_time + layer_prove;
     eprintln!("Qwen3 28-layer shared replay {replay_time:?}; replay and reductions {total:?}");
     eprintln!("Qwen3 28-layer QKV verifier {qkv_verify:?}, QKV {qkv_bytes} bytes");
     eprintln!("Qwen3 28-layer head RMS verify {head_norm_verify:?}, {head_norm_bytes} bytes");
     eprintln!("Qwen3 28-layer rotary verify {rotary_verify:?}, {rotary_bytes} bytes");
-    eprintln!("Qwen3 28-layer Attention through QKV and input RMSNorm in one submission {attention_prove:?}; Attention verify {attention_verify:?}, {attention_bytes} bytes");
-    eprintln!("Qwen3 28-layer MLP norm fanout {mlp_norm_prove:?}, verify {mlp_norm_verify:?}, {mlp_norm_bytes} bytes");
-    eprintln!("Qwen3 28-layer MLP branch reductions {mlp_prove:?}, verify {mlp_verify:?}, {mlp_bytes} bytes");
-    eprintln!("Qwen3 28-layer residual projection reductions {layer_prove:?}, verify {layer_verify:?}, {layer_bytes} bytes");
+    eprintln!("Qwen3 28-layer Attention verify {attention_verify:?}, {attention_bytes} bytes");
+    eprintln!("Qwen3 28-layer MLP norm fanout verify {mlp_norm_verify:?}, {mlp_norm_bytes} bytes");
+    eprintln!("Qwen3 28-layer MLP branch verify {mlp_verify:?}, {mlp_bytes} bytes");
+    eprintln!("Qwen3 28-layer selected-row layer reductions in one submission {layer_prove:?}, residual verify {layer_verify:?}, {layer_bytes} bytes");
     eprintln!(
         "Qwen3 final normalization reduction {prove_norm:?}, verify {verify_norm:?}, {} bytes",
         norm.proof.len()
@@ -890,7 +879,7 @@ fn verify_attention_path(
 
 #[test]
 #[ignore = "requires QWEN3_CHECKPOINT and a 1024-token QWEN3_TOKENS file"]
-fn benchmark_full_prefix_attention() {
+fn benchmark_selected_row_layer() {
     let path = std::env::var_os("QWEN3_CHECKPOINT").unwrap();
     let tokens: Vec<u32> = std::fs::read_to_string(std::env::var_os("QWEN3_TOKENS").unwrap())
         .unwrap()
@@ -912,25 +901,69 @@ fn benchmark_full_prefix_attention() {
         let start = Instant::now();
         let replay = model.replay_layer(&trace, layer, 1023).unwrap();
         replay_time += start.elapsed();
-        let result = benchmark_row_claim(&replay.work.attention, 0, 2048, (2..13).collect());
-        let skip = benchmark_row_claim(replay.before, 1023, 1024, (13..23).collect());
-        let s = AttentionStatement {
+        let result = benchmark_row_claim(replay.after, 1023, 1024, (13..23).collect());
+        let s = LayerStatement {
             layer,
             position: 1023,
-            session: b"qwen3-attention-prefix-bench",
+            session: b"qwen3-selected-row",
             output: &result,
+            branch: ResidualBranch::Mlp,
         };
         let start = Instant::now();
-        let path = model.reduce_attention(&replay, &s, &skip).unwrap();
+        let (down, mlp, norm, out, att) = model.reduce_layer(&replay, &s).unwrap();
         prove += start.elapsed();
         let start = Instant::now();
-        let input = verify_attention_path(&verifier, &s, &skip, &path);
+        let first = verifier.verify_layer(&s, &down).unwrap();
+        let gated = verifier
+            .verify_mlp(
+                &MlpStatement {
+                    layer,
+                    position: 1023,
+                    session: s.session,
+                    output: &first.input,
+                },
+                &mlp,
+            )
+            .unwrap();
+        let middle = verifier
+            .verify_norm(
+                &NormStatement {
+                    layer: Some(layer),
+                    position: 1023,
+                    session: s.session,
+                    output: &gated.normalized,
+                    input_claim: Some(&first.residual),
+                },
+                &norm,
+            )
+            .unwrap();
+        let projection = verifier
+            .verify_layer(
+                &LayerStatement {
+                    output: &middle,
+                    branch: ResidualBranch::Attention,
+                    ..s
+                },
+                &out,
+            )
+            .unwrap();
+        let input = verify_attention_path(
+            &verifier,
+            &AttentionStatement {
+                layer,
+                position: 1023,
+                session: s.session,
+                output: &projection.input,
+            },
+            &projection.residual,
+            &att,
+        );
         verify += start.elapsed();
         if layer == 0 {
             verifier.verify_embeddings(&tokens, &input).unwrap();
         }
     }
-    eprintln!("1024 tokens, one query, 28 attention reductions: trace {forward:?}, replay {replay_time:?}, prove {prove:?}, verify {verify:?}");
+    eprintln!("1024 tokens, one query, 28 selected-row layer reductions: trace {forward:?}, replay {replay_time:?}, prove {prove:?}, verify {verify:?}");
 }
 
 #[test]

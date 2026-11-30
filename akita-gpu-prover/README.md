@@ -38,8 +38,12 @@ It decodes the native mixed-sign sparse challenges and folds the digit
 witness using a single-prime NTT. It prepares the relation quotients and
 assembles and commits the next witness using the same layout routine as the
 root. Tests compare both layouts with Akita and replay through the first
-recursive ring switch. The first recursive level's sumchecks, later levels,
-terminal verification, and canonical instance descriptor remain outstanding.
+recursive Stage 2. The basis-64 profile runs both product substages before
+the quartic range leaf. The same packed-lane Stage 2 code verifies both
+root and recursive relation shapes, including a separate factor for the
+packing axis when the challenge subring is smaller than the A ring.
+Later levels, terminal verification, and the canonical instance descriptor
+remain outstanding.
 
 The complete Qwen3 relations, authentication of output selection, and
 recursive Akita opening remain outstanding. The performance record for the

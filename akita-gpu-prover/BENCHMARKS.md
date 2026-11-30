@@ -858,3 +858,21 @@ The 47-column result retains 11,267,200 bytes of Metal buffers, excluding
 keys, root inputs, and temporary buffers. The outgoing witness is packed as
 signed bytes. The first recursive level's sumchecks, the later proof
 levels, and model proof generation and verification are outside the timing.
+
+## First recursive Stage 2
+
+Same synthetic inputs, Mac, and median procedure as the previous run.
+
+| Columns | Root commit ms | Root H ms | Fold through first recursive Stage 2 ms | Total ms | Prefix bytes |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 8.37 | 2.65 | 161.52 | 172.55 | 7,997 |
+| 47 | 70.02 | 8.34 | 250.54 | 329.22 | 6,119 |
+
+The previous totals were 96.69 ms and 296.02 ms, respectively. The 2-column
+schedule uses a basis-64 range proof with two additional product substages.
+The 47-column schedule uses one quartic leaf. These are whole-prefix
+differences between runs, not isolated timings for individual substages.
+The basis-64 product substages share 64 MiB of field scratch. Their first
+three rounds read the packed digits and a lookup table directly before
+materializing the folded values. Complete model proof timings remain
+unavailable.

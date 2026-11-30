@@ -1070,8 +1070,9 @@ inline F range_tau(device const F *challenges, uint n, uint ring, uint bit) {
   return challenges[1 + (bit + n - ring) % n];
 }
 
-struct RangeEquality { uint rounds, count, ring; };
-kernel void range_equalities(device const F *challenges [[buffer(0)]],
+struct RangeEquality { uint rounds, count, ring, product; };
+inline F read_range_challenge(device const uint *rows, uint round);
+kernel void range_equalities(device const uint *challenges [[buffer(0)]],
                              device F *weights [[buffer(1)]],
                              constant RangeEquality &p [[buffer(4)]],
                              uint i [[thread_position_in_grid]]) {
@@ -1092,7 +1093,8 @@ kernel void range_equalities(device const F *challenges [[buffer(0)]],
       }
       F w = ONE;
       for (uint j = 0; j < width; ++j) {
-        F r = range_tau(challenges, p.rounds, p.ring, first + j);
+        F r = p.product ? read_range_challenge(challenges, first + j)
+                        : range_tau((device const F *)challenges, p.rounds, p.ring, first + j);
         w = mul(w, (index >> j) & 1u ? r : sub(ONE, r));
       }
       weights[i] = w;
@@ -1102,7 +1104,7 @@ kernel void range_equalities(device const F *challenges [[buffer(0)]],
   }
 }
 
-struct RangeRound { uint round, rounds, live, count, groups, message_words; };
+struct RangeRound { uint round, rounds, live, count, groups, message_words, degree, wide; };
 
 inline int range_image_i(device const uint *digits, uint i, uint live) {
   int d = i < live ? int(char(read_byte(digits, i))) : 0;
@@ -1122,6 +1124,7 @@ kernel void range_coefficients(device const uint *digits [[buffer(0)]],
                                 constant RangeRound &p [[buffer(4)]],
                                 device const F *weights [[buffer(5)]],
                                 device const uint *proof [[buffer(6)]],
+                                device const F *leaf [[buffer(7)]],
                                 uint i [[thread_position_in_grid]],
                                 uint lane [[thread_index_in_threadgroup]],
                                 uint group [[threadgroup_position_in_grid]]) {
@@ -1132,7 +1135,7 @@ kernel void range_coefficients(device const uint *digits [[buffer(0)]],
       offset += table_size(j);
     uint low = 1u << (bits / 2);
     F eq = mul(weights[offset + (i & (low - 1))], weights[offset + low + i / low]);
-    if (!p.round) {
+    if (!p.round && !p.wide) {
       int a = range_image_i(digits, 2 * i, p.live);
       int b = range_image_i(digits, 2 * i + 1, p.live) - a;
       int a2 = a * a, b2 = b * b;
@@ -1144,15 +1147,20 @@ kernel void range_coefficients(device const uint *digits [[buffer(0)]],
       F r = read_range_challenge(proof, p.round - 1);
       uint k = 4 * i;
       F a, hi;
-      if (p.round == 1) {
+      if (!p.round) {
+        a = range_image(digits, 2 * i, p.live);
+        hi = range_image(digits, 2 * i + 1, p.live);
+      } else if (p.round == 1) {
         a = lerp(range_image(digits, k, p.live), range_image(digits, k + 1, p.live), r);
         hi = lerp(range_image(digits, k + 2, p.live), range_image(digits, k + 3, p.live), r);
       } else {
         a = lerp(older[k], older[k + 1], r);
         hi = lerp(older[k + 2], older[k + 3], r);
       }
-      next[2 * i] = a;
-      next[2 * i + 1] = hi;
+      if (p.round) {
+        next[2 * i] = a;
+        next[2 * i + 1] = hi;
+      }
       F b = sub(hi, a);
       F s = mul(a, a), t = mul(b, b);
       F a4 = add(add(a, a), add(a, a));
@@ -1161,6 +1169,14 @@ kernel void range_coefficients(device const uint *digits [[buffer(0)]],
       q[1] = mul(t, add(mul(a, a6_minus60), integer(108)));
       q[2] = mul(mul(t, b), sub(a4, integer(20)));
       q[3] = mul(t, t);
+      if (p.wide) {
+        F a2 = mul(a, a);
+        q[0] = mul(b, add(add(mul(leaf[4], mul(a4, a2)), mul(leaf[3], mul(integer(3), a2))),
+                          add(mul(leaf[2], add(a, a)), leaf[1])));
+        q[1] = mul(t, add(add(mul(leaf[4], mul(integer(6), a2)), mul(leaf[3], mul(integer(3), a))), leaf[2]));
+        q[2] = mul(mul(t, b), add(mul(leaf[4], a4), leaf[3]));
+        q[3] = mul(leaf[4], q[3]);
+      }
     }
     for (uint j = 0; j < 4; ++j)
       q[j] = mul(eq, q[j]);
@@ -1221,10 +1237,10 @@ kernel void range_advance(device const F *partial [[buffer(0)]],
   threadgroup_barrier(mem_flags::mem_threadgroup);
   device ulong *state = transcript + p.message_words;
   Duplex s = range_duplex(state);
-  for (uint j = 0; j < 4; ++j)
+  for (uint j = 0; j < p.degree; ++j)
     put_field(s, coeffs[j]);
   threadgroup uint best[4];
-  uint nonce = find_work(s, 3, lane, best);
+  uint nonce = find_work(s, p.degree == 2 ? 2 : 3, lane, best);
   if (!lane) {
     F r;
     if (nonce == ~0u || !draw_field(s, r)) {
@@ -1286,7 +1302,11 @@ kernel void range_finish(device const F *table [[buffer(0)]],
   }
 }
 
-struct Stage2Geometry { uint degree, positions, ranks, blocks, polys, slices, depth, lanes; };
+struct Stage2Geometry {
+  uint degree, positions, ranks, blocks, polys, slices, fold_depth, lanes;
+  uint b_degree, d_degree, d_rows, depth, basis, terms, retained, alignment;
+  uint ends[9];
+};
 
 inline F field_pow(F base, uint exponent) {
   F v = ONE;
@@ -1305,10 +1325,12 @@ kernel void evaluate_keys(device const F *setup [[buffer(0)]],
                           device F *values [[buffer(2)]],
                           constant Stage2Geometry &p [[buffer(4)]],
                           uint i [[thread_position_in_grid]]) {
-  uint d = p.degree, t = 43 * p.blocks * p.polys * p.ranks * d / (128 * p.slices);
-  uint e = 43 * p.blocks * p.polys * d / 128;
-  uint counts[6] = {p.ranks * p.positions, t, 512 * p.slices, 256, e, 512};
-  uint degrees[6] = {d, 128, 32, 16, 128, 32};
+  uint d = p.degree;
+  uint t = p.depth * p.blocks * p.polys * p.ranks * d / (p.b_degree * p.slices);
+  uint e = p.depth * p.blocks * p.polys * p.retained / p.d_degree;
+  uint f = 4 * p.b_degree * p.slices, h = 4 * p.d_degree * p.d_rows;
+  uint counts[6] = {p.ranks * p.positions, t, f, 256, e * p.d_rows, h};
+  uint degrees[6] = {d, p.b_degree, 32, 16, p.d_degree, 32};
   uint ring = i;
   for (uint role = 0; role < 6; ++role) {
     uint n = degrees[role];
@@ -1323,10 +1345,10 @@ kernel void evaluate_keys(device const F *setup [[buffer(0)]],
   }
 }
 
-struct Stage2Factor { F ordinary, opening, quadratic; };
+struct Stage2Factor { F ordinary, opening, quadratic, packing; };
 struct Stage2Basis {
   F alpha[513], gadget[43], binary[128], beta[16];
-  F opening_lanes[32], positions[256], blocks[8];
+  F opening_lanes[32], positions[512], blocks[128];
   Stage2Factor low[16];
 };
 
@@ -1349,21 +1371,24 @@ kernel void stage2_basis(device const F *challenges [[buffer(0)]],
   if (i < 513)
     table.alpha[i] = field_pow(challenges[0], i);
   if (i < 43)
-    table.gadget[i] = field_pow(integer(8), i);
+    table.gadget[i] = field_pow(integer(1 << p.basis), i);
   if (i < 128)
     table.binary[i] = field_pow(integer(2), i);
   uint n = ctz(p.lanes) + 4;
   if (i < 16)
     table.beta[i] = eq_axis(challenges + 1 + n, i, 16);
-  if (i < d / 16)
-    table.opening_lanes[i] = eq_axis(query + 4, i, d / 16);
+  uint embedding = d / p.retained;
+  if (i < p.retained / 16)
+    table.opening_lanes[i] = eq_axis(query + ctz(embedding) + 4, i, p.retained / 16);
   if (i < p.positions)
     table.positions[i] = eq_axis(query + ctz(d), i, p.positions);
   if (i < p.blocks)
-    table.blocks[i] = eq_axis(query + ctz(d) + ctz(p.positions), i, p.blocks);
+    table.blocks[i] = eq_axis(query + ctz(d) + ctz(p.positions), i, 1u << (32u - clz(p.blocks - 1)));
   if (i < 16) {
     table.low[i].ordinary = field_pow(challenges[0], i);
-    table.low[i].opening = eq_axis(query, i, 16);
+    table.low[i].opening = eq_axis(query + ctz(embedding), i, 16);
+    table.low[i].packing = mul(field_pow(challenges[0], i / embedding),
+                               eq_axis(query, i % embedding, embedding));
     table.low[i].quadratic = equality_stage1_bit(range, i, 0, 4);
   }
 }
@@ -1381,64 +1406,76 @@ kernel void stage2_lanes(device const F *keys [[buffer(0)]],
                          uint i [[thread_position_in_grid]]) {
   if (i >= p.lanes)
     return;
-  uint d = p.degree, d_lanes = d / 16, p_blocks = p.blocks, e_block = d_lanes * 43;
-  uint t_block = e_block * p.ranks, z_size = d_lanes * p.positions * p.depth;
-  uint b_count = 43 * p_blocks * p.polys * p.ranks * d / (128 * p.slices);
-  uint e_count = 43 * p_blocks * p.polys * d / 128;
+  uint d = p.degree, d_lanes = d / 16, retained = p.retained;
+  uint embed = d / retained, e_block = retained * p.depth / 16;
+  uint t_block = d_lanes * p.depth * p.ranks, z_size = d_lanes * p.positions * p.fold_depth;
+  uint b_count = 16 * t_block * p.blocks * p.polys / (p.b_degree * p.slices);
+  uint e_count = 16 * e_block * p.blocks * p.polys / p.d_degree;
   uint a_key = 0, b_key = p.ranks * p.positions, f_key = b_key + b_count;
-  uint g_key = f_key + 512 * p.slices, d_key = g_key + 256, h_key = d_key + e_count;
+  uint g_key = f_key + 4 * p.b_degree * p.slices, d_key = g_key + 256, h_key = d_key + e_count * p.d_rows;
   uint b_row = 1 + p.ranks, d_row = b_row + p.slices;
-  uint f_row = d_row + 1, h_row = f_row + 1, g_row = h_row + 1, j_row = g_row + 1;
+  uint f_row = d_row + p.d_rows, h_row = f_row + 1, g_row = h_row + 1, j_row = g_row + 1;
   device const F *beta = table.beta;
   device const F *gadget = table.gadget;
-  F ordinary = F(0), opening = F(0);
+  F ordinary = F(0), opening = F(0), packing = F(0);
   bool bin = false, occupied = false;
   uint start = 0;
   for (uint chunk = 0; chunk < 8; ++chunk) {
-    uint first = chunk * p_blocks / 8, owned = (chunk + 1) * p_blocks / 8 - first;
+    uint first = p.ends[chunk], owned = p.ends[chunk + 1] - first;
     uint e_size = owned * p.polys * e_block, t_size = owned * p.polys * t_block;
     uint e_start = start + z_size, t_start = e_start + e_size, end = t_start + t_size;
     if (i < end) {
       if (i < e_start) {
-        uint k = i - start, position = k / (p.depth * d_lanes);
-        F value = mul(beta[0], table.positions[position]);
+        uint k = i - start, position = k / (p.fold_depth * d_lanes);
+        F value = F(0);
         for (uint row = 0; row < p.ranks; ++row)
           value = add(value, mul(beta[1 + row], keys[a_key + row * p.positions + position]));
-        ordinary = sub(F(0), mul(mul(value, gadget[(k / d_lanes) % p.depth]), table.alpha[16 * (k % d_lanes)]));
+        F g = gadget[(k / d_lanes) % p.fold_depth];
+        uint coefficient = 16 * (k % d_lanes);
+        ordinary = sub(F(0), mul(mul(value, g), table.alpha[coefficient]));
+        packing = sub(F(0), mul(mul(mul(beta[0], table.positions[position]), g),
+                                table.alpha[coefficient / embed]));
       } else {
         bool t = i >= t_start;
         uint k = i - (t ? t_start : e_start), width = t ? t_block : e_block;
         uint instance = k / width, poly = instance / owned, block = first + instance % owned;
-        uint j = k % width, rank = j / e_block, within = j % e_block;
-        uint subring = within / (43 * 8), digit = within / 8 % 43, coeff = within % 8;
-        uint slice_blocks = p_blocks / p.slices;
-        uint source_ring = (poly * (t ? slice_blocks : p_blocks)
-                            + block % (t ? slice_blocks : p_blocks))
-                           * (t ? t_block : e_block) / 8 + j / 8;
-        uint terms = d == 512 ? 19 : 31;
-        uint first_coin = (poly * p_blocks + block) * terms;
+        uint role_lanes = (t ? p.b_degree : p.d_degree) / 16;
+        uint coeff_lanes = (t ? d : retained) / 16;
+        uint j = k % width, rank = j / (coeff_lanes * p.depth), within = j % (coeff_lanes * p.depth);
+        uint subring = within / (p.depth * role_lanes), digit = within / role_lanes % p.depth;
+        uint coeff = within % role_lanes;
+        uint slice_blocks = p.blocks / p.slices;
+        uint per_slice = t ? slice_blocks : p.blocks;
+        uint source_ring = (poly * per_slice + block % per_slice) * width / role_lanes + j / role_lanes;
+        uint first_coin = (poly * p.blocks + block) * p.terms;
         F c = F(0);
-        for (uint a = 0; a < terms; ++a) {
+        for (uint a = 0; a < p.terms; ++a) {
           int coin = coins[first_coin + a];
-          F v = table.alpha[abs(coin) - 1];
+          uint code = uint(abs(coin)) - 1, shift = code % retained;
+          F v = table.alpha[shift * (t ? embed : 1)];
+          if (code >= retained)
+            v = add(v, v);
           c = coin > 0 ? add(c, v) : sub(c, v);
         }
-        F factor = mul(gadget[digit], table.alpha[128 * subring + 16 * coeff]);
-        F row = beta[t ? 1 + rank : 0];
-        ordinary = mul(mul(c, row), factor);
-        uint role = t ? b_key : d_key;
-        uint physical_row = t ? b_row + block / slice_blocks : d_row;
-        ordinary = add(ordinary, mul(mul(beta[physical_row], keys[role + source_ring]), table.alpha[16 * coeff]));
-        if (!t) {
-          F value = mul(beta[j_row + 1], gamma[poly]);
+        uint local = subring * role_lanes + coeff;
+        F factor = mul(gadget[digit], table.alpha[16 * local]);
+        ordinary = mul(mul(c, beta[t ? 1 + rank : 0]), factor);
+        F matrix = F(0);
+        if (t) {
+          matrix = mul(beta[b_row + block / slice_blocks], keys[b_key + source_ring]);
+        } else {
+          for (uint row = 0; row < p.d_rows; ++row)
+            matrix = add(matrix, mul(beta[d_row + row], keys[d_key + row * e_count + source_ring]));
+          F value = mul(beta[j_row + 1], p.polys == 1 ? ONE : gamma[poly]);
           value = mul(value, table.blocks[block]);
-          opening = mul(mul(value, gadget[digit]), table.opening_lanes[8 * subring + coeff]);
+          opening = mul(mul(value, gadget[digit]), table.opening_lanes[local]);
         }
+        ordinary = add(ordinary, mul(matrix, table.alpha[16 * coeff]));
       }
       occupied = true;
       break;
     }
-    start = align_up32(end, 2048);
+    start = align_up32(end, p.alignment);
     if (i < start) {
       occupied = true;
       break;
@@ -1447,17 +1484,18 @@ kernel void stage2_lanes(device const F *keys [[buffer(0)]],
   if (!occupied) {
     uint row_count = j_row + 1;
     for (uint row = 0; row < row_count; ++row) {
-      uint ring = row < b_row ? d : row <= d_row ? 128 : row <= h_row ? 32 : 16;
+      uint ring = row == 0 ? retained : row < b_row ? d : row < d_row ? p.b_degree
+                 : row < f_row ? p.d_degree : row <= h_row ? 32 : 16;
       if (row == f_row || row == g_row) {
-        start = align_up32(start, row == f_row ? 8u : 1u);
+        start = align_up32(start, row == f_row ? min(retained, min(p.b_degree, p.d_degree)) / 16 : 1u);
         for (uint side = 0; side < 2; ++side) {
-          uint image = row == f_row ? (side ? 128u : 128u * p.slices) : 32u;
+          uint image = row == f_row ? (side ? p.d_degree * p.d_rows : p.b_degree * p.slices) : 32u;
           uint words = image * 8;
           if (i >= start && i < start + words) {
             uint k = i - start, bit = k / (image / 16), piece = k % (image / 16);
             uint key = row == f_row ? (side ? h_key : f_key) : g_key;
-            uint prior_ring = row == f_row ? 128 : 32;
-            uint prior_row = row == f_row ? (side ? d_row : b_row + piece / 8) : f_row + side;
+            uint prior_ring = row == f_row ? (side ? p.d_degree : p.b_degree) : 32;
+            uint prior_row = row == f_row ? ((side ? d_row : b_row) + piece / (prior_ring / 16)) : f_row + side;
             F a = mul(mul(beta[row + side], keys[key + k / (ring / 16)]), table.alpha[16 * (k % (ring / 16))]);
             F b = mul(mul(beta[prior_row], table.binary[bit]), table.alpha[16 * (piece % (prior_ring / 16))]);
             ordinary = sub(a, b);
@@ -1466,7 +1504,7 @@ kernel void stage2_lanes(device const F *keys [[buffer(0)]],
           start += words;
         }
       }
-      uint width = ring / 16, end = start + 43 * width;
+      uint width = ring / 16, end = start + p.depth * width;
       if (i >= start && i < end) {
         uint k = i - start;
         F a = mul(mul(beta[row], gadget[k / width]), table.alpha[16 * (k % width)]);
@@ -1478,7 +1516,7 @@ kernel void stage2_lanes(device const F *keys [[buffer(0)]],
   F rho = F(terminal[8], terminal[9], terminal[10], terminal[11]);
   F mixing = F(terminal[12], terminal[13], terminal[14], terminal[15]);
   F eq = equality_stage1_bit(range, i, 4, ctz(p.lanes));
-  out[i] = {ordinary, opening, mul(eq, bin ? add(mixing, rho) : mixing)};
+  out[i] = {ordinary, opening, mul(eq, bin ? add(mixing, rho) : mixing), packing};
 }
 
 struct Stage2Round { uint round, count, live, low, groups, message_words; };
@@ -1486,7 +1524,8 @@ struct Stage2Round { uint round, count, live, low, groups, message_words; };
 inline Stage2Factor combine_factors(device const Stage2Factor *lo, device const Stage2Factor *hi,
                                     uint i, uint low) {
   Stage2Factor a = lo[i % low], b = hi[i / low];
-  return {mul(a.ordinary, b.ordinary), mul(a.opening, b.opening), mul(a.quadratic, b.quadratic)};
+  return {mul(a.ordinary, b.ordinary), mul(a.opening, b.opening),
+          mul(a.quadratic, b.quadratic), mul(a.packing, b.packing)};
 }
 
 kernel void stage2_coefficients(device const uint *digits [[buffer(0)]],
@@ -1505,8 +1544,8 @@ kernel void stage2_coefficients(device const uint *digits [[buffer(0)]],
     F b = p.round ? current[j + 1] : integer(j + 1 < p.live ? int(char(read_byte(digits, j + 1))) : 0);
     b = sub(b, a);
     Stage2Factor x = combine_factors(lo, hi, j, p.low), y = combine_factors(lo, hi, j + 1, p.low);
-    F m = add(x.ordinary, x.opening);
-    F dm = sub(add(y.ordinary, y.opening), m), e = x.quadratic, f = sub(y.quadratic, e);
+    F m = add(add(x.ordinary, x.opening), x.packing);
+    F dm = sub(add(add(y.ordinary, y.opening), y.packing), m), e = x.quadratic, f = sub(y.quadratic, e);
     F b2 = mul(b, b);
     q[0] = add(mul(a, m), mul(e, mul(a, add(a, ONE))));
     q[1] = add(add(mul(b, dm), mul(e, b2)), mul(f, mul(b, add(add(a, a), ONE))));
@@ -1584,7 +1623,7 @@ kernel void stage2_bind(device const uint *digits [[buffer(0)]],
   if (i < factor_count) {
     Stage2Factor a = factors[2 * i], b = factors[2 * i + 1];
     bound[i] = {lerp(a.ordinary, b.ordinary, r), lerp(a.opening, b.opening, r),
-                lerp(a.quadratic, b.quadratic, r)};
+                lerp(a.quadratic, b.quadratic, r), lerp(a.packing, b.packing, r)};
   }
 }
 
@@ -1891,4 +1930,137 @@ kernel void recursive_packing_quotient(device const F *partials [[buffer(0)]],
       }
     }
   q[i] = v;
+}
+
+inline F product_vertex(device const uint *digits, device const F *lut,
+                        uint i, uint live, uint child) {
+  int d = i < live ? int(char(read_byte(digits, i))) : 0;
+  uint k = uint(d < 0 ? -1 - d : d);
+  return lut[32 * child + k];
+}
+
+kernel void range_product(device const uint *digits [[buffer(0)]],
+                           device F *folded [[buffer(1)]],
+                           device const F *lut [[buffer(2)]],
+                           device F *partial [[buffer(3)]],
+                           constant RangeRound &p [[buffer(4)]],
+                           device const F *eqs [[buffer(5)]],
+                           device const uint *proof [[buffer(6)]],
+                           device const F *parent_batch [[buffer(7)]],
+                           uint i [[thread_position_in_grid]], uint lane [[thread_index_in_threadgroup]],
+                           uint group [[threadgroup_position_in_grid]]) {
+  F q[4] = {};
+  if (i < p.count) {
+    uint arity = p.degree, child_count = arity == 2 ? 2 : 8;
+    uint plane = 1u << (p.rounds - 2);
+    F r0 = p.round > 0 ? read_range_challenge(proof, 0) : F(0);
+    F r1 = p.round > 1 ? read_range_challenge(proof, 1) : F(0);
+    F r = p.round > 2 ? read_range_challenge(proof, p.round - 1) : F(0);
+    for (uint parent = 0; parent < child_count / arity; ++parent) {
+      F poly[5] = {ONE, F(0), F(0), F(0), F(0)};
+      for (uint j = 0; j < arity; ++j) {
+        uint child = parent * arity + j;
+        F lo, hi;
+        if (p.round < 3) {
+          uint width = 1u << p.round, base = 2 * i * width;
+          F a[2];
+          for (uint side = 0; side < 2; ++side) {
+            uint start = base + side * width;
+            F x = product_vertex(digits, lut, start, p.live, child);
+            if (p.round > 0)
+              x = lerp(x, product_vertex(digits, lut, start + 1, p.live, child), r0);
+            if (p.round == 2) {
+              F y = lerp(product_vertex(digits, lut, start + 2, p.live, child),
+                         product_vertex(digits, lut, start + 3, p.live, child), r0);
+              x = lerp(x, y, r1);
+            }
+            a[side] = x;
+          }
+          lo = a[0];
+          hi = a[1];
+          if (p.round == 2) {
+            folded[child * plane + 2 * i] = lo;
+            folded[child * plane + 2 * i + 1] = hi;
+          }
+        } else {
+          uint stride = 1u << (p.round - 3);
+          uint start = child * plane + 4 * i * stride;
+          lo = lerp(folded[start], folded[start + stride], r);
+          hi = lerp(folded[start + 2 * stride], folded[start + 3 * stride], r);
+          folded[start] = lo;
+          folded[start + 2 * stride] = hi;
+        }
+        F diff = sub(hi, lo);
+        for (uint k = j + 1; k; --k)
+          poly[k] = add(mul(poly[k], lo), mul(poly[k - 1], diff));
+        poly[0] = mul(poly[0], lo);
+      }
+      F weight = parent ? parent_batch[9] : ONE;
+      for (uint k = 0; k < arity; ++k)
+        q[k] = add(q[k], mul(weight, poly[k + 1]));
+    }
+    uint bits = p.rounds - p.round - 1, offset = 0;
+    for (uint j = 0; j < bits; ++j)
+      offset += table_size(j);
+    uint low = 1u << (bits / 2);
+    F eq = mul(eqs[offset + (i & (low - 1))], eqs[offset + low + i / low]);
+    for (uint k = 0; k < arity; ++k)
+      q[k] = mul(q[k], eq);
+  }
+  threadgroup F cache[4];
+  for (uint k = 0; k < 4; ++k) {
+    F v = reduce(q[k], cache, lane);
+    if (!lane)
+      partial[4 * group + k] = v;
+  }
+}
+
+struct ProductFinish { uint rounds, message_words, children, work; };
+kernel void range_product_finish(device const F *table [[buffer(0)]],
+                                  device const uint *proof [[buffer(1)]],
+                                  device ulong *transcript [[buffer(2)]],
+                                  device uint *control [[buffer(3)]],
+                                  constant ProductFinish &p [[buffer(4)]],
+                                  device uint *output [[buffer(5)]],
+                                  uint lane [[thread_index_in_threadgroup]]) {
+  if (control[0])
+    return;
+  uint plane = 1u << (p.rounds - 2);
+  F r = read_range_challenge(proof, p.rounds - 1);
+  device ulong *state = transcript + p.message_words;
+  Duplex s = range_duplex(state);
+  for (uint j = 0; j < p.children; ++j) {
+    F v = lerp(table[j * plane], table[j * plane + plane / 2], r);
+    put_field(s, v);
+    if (!lane)
+      for (uint i = 0; i < 4; ++i)
+        output[4 * j + i] = v[i];
+  }
+  threadgroup uint best[4];
+  uint nonce = find_work(s, p.work, lane, best);
+  if (!lane) {
+    F gamma;
+    if (nonce == ~0u || !draw_field(s, gamma)) {
+      control[0] = 4;
+      return;
+    }
+    output[32] = nonce;
+    for (uint i = 0; i < 4; ++i)
+      output[36 + i] = gamma[i];
+    save_range_duplex(s, state);
+  }
+}
+
+kernel void batch_range_leaves(device const F *leaf [[buffer(0)]],
+                                device const F *batch [[buffer(1)]],
+                                device F *out [[buffer(2)]],
+                                uint i [[thread_position_in_grid]]) {
+  if (i >= 5)
+    return;
+  F gamma = batch[9], power = ONE, v = F(0);
+  for (uint k = 0; k < 8; ++k) {
+    v = add(v, mul(power, leaf[5 * k + i]));
+    power = mul(power, gamma);
+  }
+  out[i] = v;
 }

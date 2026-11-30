@@ -393,7 +393,7 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
         let alpha = challenges[0];
         let beta = equality(&challenges[rounds + 1..]);
         let last = committed.root.profile.inner.rows + committed.root.profile.slices + 6;
-        let eval_payload = |bytes: &[u8; 256]| {
+        let eval_payload = |alpha: Field, bytes: &[u8; 256]| {
             bytes
                 .as_chunks::<16>()
                 .0
@@ -408,58 +408,68 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
             .zip(&open.values)
             .fold(to_field(0), |a, (&b, &v)| a + b * to_field(v));
         let batching = to_field(scalar_from_words(&range_words[12..16]));
-        let mut joint = batching * image
-            + beta[last - 1] * eval_payload(&open.payload)
-            + beta[last - 2] * eval_payload(&committed.payload())
+        let joint = batching * image
+            + beta[last - 1] * eval_payload(alpha, &open.payload)
+            + beta[last - 2] * eval_payload(alpha, &committed.payload())
             + beta[last] * scalar;
-        let mut next_point = Vec::with_capacity(rounds);
-        let messages = folded.sumcheck.rounds.read();
-        for round in 0..rounds {
-            let c = receive_field_group::<Field>(&mut verifier, site, 3).unwrap();
-            verifier.check_grind(2).unwrap();
-            let r = verifier.challenges::<Field>(1).unwrap()[0];
-            assert_eq!(
-                r.to_canonical_u128(),
-                scalar_from_words(&messages[17 * round + 13..17 * round + 17])
-            );
-            let linear = joint - c[0] - c[0] - c[1] - c[2];
-            joint = c[0] + r * (linear + r * (c[1] + r * c[2]));
-            next_point.push(r);
-        }
-        let w = receive_field_group::<Field>(&mut verifier, site, 1).unwrap()[0];
-        let low_point = equality(&next_point[..4]);
-        let high_point = equality(&next_point[4..]);
-        let evaluate = |words: &[u32], eq: &[Field]| {
-            let mut factors = [to_field(0); 3];
-            for (weight, row) in eq.iter().zip(words.as_chunks::<12>().0) {
-                for (i, col) in row.as_chunks::<4>().0.iter().enumerate() {
-                    factors[i] += *weight * to_field(scalar_from_words(col));
+        let replay_stage2 = |verifier: &mut akita_transcript::VerifierChannel<'_>,
+                             proof: &FoldSumcheck,
+                             successor: &SuccessorCommitment,
+                             mut joint: Field|
+         -> (Vec<Field>, Field) {
+            let mut next_point = Vec::with_capacity(proof.rounds.words / 17);
+            let messages = proof.rounds.read();
+            for round in 0..proof.rounds.words / 17 {
+                let c = receive_field_group::<Field>(verifier, site, 3).unwrap();
+                verifier.check_grind(2).unwrap();
+                let r = verifier.challenges::<Field>(1).unwrap()[0];
+                assert_eq!(
+                    r.to_canonical_u128(),
+                    scalar_from_words(&messages[17 * round + 13..17 * round + 17])
+                );
+                let linear = joint - c[0] - c[0] - c[1] - c[2];
+                joint = c[0] + r * (linear + r * (c[1] + r * c[2]));
+                next_point.push(r);
+            }
+            let w = receive_field_group::<Field>(verifier, site, 1).unwrap()[0];
+            let low_point = equality(&next_point[..4]);
+            let high_point = equality(&next_point[4..]);
+            let evaluate = |words: &[u32], eq: &[Field]| {
+                let mut factors = [to_field(0); 4];
+                for (weight, row) in eq.iter().zip(words.as_chunks::<16>().0) {
+                    for (i, col) in row.as_chunks::<4>().0.iter().enumerate() {
+                        factors[i] += *weight * to_field(scalar_from_words(col));
+                    }
+                }
+                factors
+            };
+            let basis = proof.weight_basis.read();
+            let a = evaluate(&basis[4 * STAGE2_BASIS_LOW..], &low_point);
+            let b = evaluate(&proof.weight_lanes.read(), &high_point);
+            let want =
+                w * (a[0] * b[0] + a[1] * b[1] + a[3] * b[3]) + w * (w + to_field(1)) * a[2] * b[2];
+            assert_eq!(joint, want, "Stage 2 combined output");
+            let mut witness_eval = to_field(0);
+            for (i, packed) in successor.digits.read().into_iter().enumerate() {
+                for (k, byte) in packed.to_le_bytes().into_iter().enumerate() {
+                    let j = 4 * i + k;
+                    let d = byte as i8;
+                    if d != 0 {
+                        let val = to_field(u128::from(d.unsigned_abs()));
+                        let v = low_point[j % 16] * high_point[j / 16] * val;
+                        witness_eval = if d < 0 {
+                            witness_eval - v
+                        } else {
+                            witness_eval + v
+                        };
+                    }
                 }
             }
-            factors
+            assert_eq!(w, witness_eval, "Stage 2 successor opening value");
+            (next_point, w)
         };
-        let basis = folded.sumcheck.weight_basis.read();
-        let a = evaluate(&basis[4 * STAGE2_BASIS_LOW..], &low_point);
-        let b = evaluate(&folded.sumcheck.weight_lanes.read(), &high_point);
-        let want = w * (a[0] * b[0] + a[1] * b[1]) + w * (w + to_field(1)) * a[2] * b[2];
-        assert_eq!(joint, want, "Stage 2 combined root output");
-        let mut witness_eval = to_field(0);
-        for (i, packed) in folded.successor.digits.read().into_iter().enumerate() {
-            for (k, byte) in packed.to_le_bytes().into_iter().enumerate() {
-                let j = 4 * i + k;
-                let d = byte as i8;
-                if d != 0 {
-                    let val = to_field(u128::from(d.unsigned_abs()));
-                    let v = low_point[j % 16] * high_point[j / 16] * val;
-                    witness_eval = if d < 0 {
-                        witness_eval - v
-                    } else {
-                        witness_eval + v
-                    };
-                }
-            }
-        }
-        assert_eq!(w, witness_eval, "Stage 2 successor opening value");
+        let (next_point, w) =
+            replay_stage2(&mut verifier, &folded.sumcheck, &folded.successor, joint);
         let (next, value) = folded.successor_evaluation();
         assert_eq!(
             next,
@@ -558,6 +568,100 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 .iter()
                 .map(|x| x.to_canonical_u128())
                 .collect::<Vec<_>>()
+        );
+        let range = &recursive.range;
+        let plan = akita_params::DigitRangePlan::new(1 << profile.log_basis).unwrap();
+        let mut anchor = ring_switch[1..next_rounds + 1].to_vec();
+        anchor.rotate_right(6);
+        let mut claim = to_field(0);
+        let mut batch = vec![to_field(1)];
+        let replay_rounds = |stream: &mut akita_transcript::VerifierChannel<'_>,
+                             anchor: &[Field],
+                             degree: usize,
+                             initial: Field,
+                             records: &Buffer|
+         -> (Vec<Field>, Field) {
+            let mut result = initial;
+            let mut point = Vec::with_capacity(anchor.len());
+            let records = records.read();
+            for (j, &anchor) in anchor.iter().enumerate() {
+                let coefficients = receive_field_group::<Field>(stream, site, degree).unwrap();
+                stream.check_grind(if degree == 2 { 2 } else { 3 }).unwrap();
+                let r = stream.challenges::<Field>(1).unwrap()[0];
+                assert_eq!(
+                    r.to_canonical_u128(),
+                    scalar_from_words(&records[21 * j + 17..21 * j + 21])
+                );
+                let sum = coefficients.iter().copied().fold(to_field(0), |a, b| a + b);
+                let value = coefficients
+                    .iter()
+                    .rev()
+                    .fold(to_field(0), |a, &b| a * r + b);
+                result = result - anchor * sum + r * value;
+                point.push(r);
+            }
+            (point, result)
+        };
+        for (&degree, record) in plan.product_stage_arities().iter().zip(&range.products) {
+            let (point, expected) =
+                replay_rounds(&mut verifier, &anchor, degree, claim, &record.rounds);
+            let values =
+                receive_field_group::<Field>(&mut verifier, site, record.children).unwrap();
+            let want = batch
+                .iter()
+                .zip(values.chunks_exact(degree))
+                .fold(to_field(0), |a, (&w, values)| {
+                    a + w * values.iter().copied().fold(to_field(1), |a, b| a * b)
+                });
+            assert_eq!(expected, want, "recursive range product");
+            verifier
+                .check_grind(if degree == 2 { 1 } else { 3 })
+                .unwrap();
+            let gamma = verifier.challenges::<Field>(1).unwrap()[0];
+            batch = plan.interstage_batch_weights(gamma, values.len());
+            claim = plan.batch_claims(&batch, &values).unwrap();
+            anchor = point;
+        }
+        let (range_point, residual) =
+            replay_rounds(&mut verifier, &anchor, 4, claim, &range.rounds);
+        let image = receive_field_group::<Field>(&mut verifier, site, 1).unwrap()[0];
+        let coefficients = plan
+            .batch_leaf_polynomials(&batch, &plan.leaf_coeffs())
+            .unwrap();
+        assert_eq!(
+            residual,
+            plan.evaluate_leaf_polynomial(&coefficients, image)
+        );
+        let low = equality(&range_point[..8]);
+        let high = equality(&range_point[8..]);
+        let mut direct = to_field(0);
+        for (i, word) in recursive.successor.digits.read().into_iter().enumerate() {
+            for (k, byte) in word.to_le_bytes().into_iter().enumerate() {
+                let d = i32::from(byte as i8);
+                if d != 0 && d != -1 {
+                    let addr = 4 * i + k;
+                    direct += low[addr % 256] * high[addr / 256] * to_field((d * (d + 1)) as u128);
+                }
+            }
+        }
+        assert_eq!(direct, image, "recursive range image");
+        for _ in 0..2 {
+            verifier.check_grind(1).unwrap();
+            let _ = verifier.challenges::<Field>(1).unwrap();
+        }
+        let n = profile.inner.rows + profile.slices + profile.opening.rows + 5;
+        let beta = equality(&ring_switch[next_rounds + 1..]);
+        let alpha = ring_switch[0];
+        let batching = to_field(scalar_from_words(&recursive.range.terminal.read()[12..16]));
+        let joint = batching * image
+            + beta[n - 1] * eval_payload(alpha, &super::payload(&recursive.products[2].image))
+            + beta[n - 2] * eval_payload(alpha, &folded.successor.payload())
+            + beta[n] * w;
+        replay_stage2(
+            &mut verifier,
+            &recursive.sumcheck,
+            &recursive.successor,
+            joint,
         );
         check_second_layout(&folded, &profile, rounds);
         let gpu_words = folded.duplex.read();

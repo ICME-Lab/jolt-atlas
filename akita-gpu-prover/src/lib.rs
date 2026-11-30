@@ -136,7 +136,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 44],
+    kernels: [Object; 47],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -235,7 +235,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(44);
+            let mut kernels = Vec::with_capacity(47);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -281,6 +281,9 @@ impl Metal {
                 "recursive_spectra",
                 "recursive_response",
                 "recursive_packing_quotient",
+                "range_product",
+                "range_product_finish",
+                "batch_range_leaves",
             ] {
                 let name = string(name.as_bytes())?;
                 let function = Object::owned(
@@ -1028,11 +1031,11 @@ impl<'a> Batch<'a> {
             })
         }
     }
-    fn dispatch(
+    fn dispatch<const N: usize>(
         &self,
         k: usize,
         inputs: &[&Buffer],
-        params: [u32; 8],
+        params: [u32; N],
         groups: usize,
         lanes: usize,
     ) {
@@ -1041,7 +1044,7 @@ impl<'a> Batch<'a> {
                 let binding = i + usize::from(i >= 4);
                 send!(self.encoder,"setBuffer:offset:atIndex:",(),b.object.id()=>Id,0usize=>usize,binding=>usize);
             }
-            send!(self.encoder,"setBytes:length:atIndex:",(),params.as_ptr()=>*const u32,32usize=>usize,4usize=>usize);
+            send!(self.encoder,"setBytes:length:atIndex:",(),params.as_ptr()=>*const u32,4 * N=>usize,4usize=>usize);
             send!(self.encoder,"setComputePipelineState:",(),self.metal.kernels[k].id()=>Id);
             send!(self.encoder,"dispatchThreadgroups:threadsPerThreadgroup:",(),Size::x(groups)=>Size,Size::x(lanes)=>Size);
         }
@@ -1742,19 +1745,37 @@ impl SuccessorCommitment {
     }
 }
 
+struct RangeProductProof {
+    rounds: Buffer,
+    terminal: Buffer,
+    children: usize,
+}
+
 struct RangeProof {
+    products: Vec<RangeProductProof>,
     rounds: Buffer,
     terminal: Buffer,
 }
 
 impl RangeProof {
     fn append(&self, prefix: &mut Vec<u8>) {
-        for round in self.rounds.read().as_chunks::<21>().0 {
-            for word in &round[..16] {
+        let emit_rounds = |buffer: &Buffer, arity, prefix: &mut Vec<u8>| {
+            for round in buffer.read().as_chunks::<21>().0 {
+                for word in &round[..4 * arity] {
+                    prefix.extend(word.to_le_bytes());
+                }
+                leb128(round[16], prefix);
+            }
+        };
+        for proof in &self.products {
+            emit_rounds(&proof.rounds, proof.children.min(4), prefix);
+            let terminal = proof.terminal.read();
+            for word in &terminal[..4 * proof.children] {
                 prefix.extend(word.to_le_bytes());
             }
-            leb128(round[16], prefix);
+            leb128(terminal[32], prefix);
         }
+        emit_rounds(&self.rounds, 4, prefix);
         let terminal = self.terminal.read();
         for word in &terminal[..4] {
             prefix.extend(word.to_le_bytes());
@@ -1763,11 +1784,34 @@ impl RangeProof {
             leb128(nonce, prefix);
         }
     }
+
+    fn words(&self) -> usize {
+        self.rounds.words
+            + self.terminal.words
+            + self
+                .products
+                .iter()
+                .map(|p| p.rounds.words + p.terminal.words)
+                .sum::<usize>()
+    }
 }
 
-// Field counts in the Metal Stage2Basis structure, ending with 16 triples.
-const STAGE2_BASIS_LOW: usize = 513 + 43 + 128 + 16 + 32 + 256 + 8;
-const STAGE2_BASIS_FIELDS: usize = STAGE2_BASIS_LOW + 3 * 16;
+// Field counts in the Metal Stage2Basis structure, ending with 16 groups of four.
+const STAGE2_BASIS_LOW: usize = 513 + 43 + 128 + 16 + 32 + 512 + 128;
+const STAGE2_BASIS_FIELDS: usize = STAGE2_BASIS_LOW + 4 * 16;
+
+struct RelationProfile {
+    keys: [usize; 6],
+    chunks: [u32; 9],
+    polynomials: usize,
+    slices: usize,
+    response_depth: usize,
+    depth: u32,
+    basis: u32,
+    terms: usize,
+    retained: usize,
+    alignment: usize,
+}
 
 struct FoldSumcheck {
     rounds: Buffer,
@@ -1779,6 +1823,18 @@ struct FoldSumcheck {
 }
 
 impl FoldSumcheck {
+    fn evaluation(&self) -> (Vec<u128>, u128) {
+        let point = self
+            .rounds
+            .read()
+            .as_chunks::<17>()
+            .0
+            .iter()
+            .map(|row| scalar_from_words(&row[13..17]))
+            .collect();
+        (point, scalar_from_words(&self.value.read()))
+    }
+
     fn append(&self, prefix: &mut Vec<u8>) {
         for row in self.rounds.read().as_chunks::<17>().0 {
             for field in &row[..12] {
@@ -1812,6 +1868,8 @@ impl SumcheckScratch {
 pub struct RecursiveFold {
     pub successor: SuccessorCommitment,
     ring_challenges: Buffer,
+    range: RangeProof,
+    sumcheck: FoldSumcheck,
     products: [RingProduct; 3],
     partials: Buffer,
     duplex: Buffer,
@@ -1823,9 +1881,17 @@ pub struct RecursiveFold {
 }
 
 impl RecursiveFold {
+    /// Evaluation claim carried to the second recursive level.
+    pub fn successor_evaluation(&self) -> (Vec<u128>, u128) {
+        self.sumcheck.evaluation()
+    }
+
     pub fn resident_bytes(&self) -> usize {
         self.successor.resident_bytes()
             + 4 * (self.ring_challenges.words
+                + self.range.words()
+                + self.sumcheck.rounds.words
+                + self.sumcheck.value.words
                 + self.partials.words
                 + self.duplex.words
                 + self.coins.words
@@ -1845,7 +1911,7 @@ pub struct NativeRootFold {
     pub witness: RootFold,
     pub successor: SuccessorCommitment,
     pub recursive: RecursiveFold,
-    /// Native proof bytes through the first recursive ring-switch nonces.
+    /// Native proof bytes through Stage 2 of the first recursive level.
     pub prefix: Vec<u8>,
     weights: Buffer,
     duplex: Buffer,
@@ -1860,16 +1926,7 @@ impl NativeRootFold {
     /// Evaluation claim for the first recursive witness, with coordinates
     /// ordered from the least significant address bit.
     pub fn successor_evaluation(&self) -> (Vec<u128>, u128) {
-        let point = self
-            .sumcheck
-            .rounds
-            .read()
-            .as_chunks::<17>()
-            .0
-            .iter()
-            .map(|row| scalar_from_words(&row[13..17]))
-            .collect();
-        (point, scalar_from_words(&self.sumcheck.value.read()))
+        self.sumcheck.evaluation()
     }
 
     pub fn resident_bytes(&self) -> usize {
@@ -1880,8 +1937,7 @@ impl NativeRootFold {
                 + self.duplex.words
                 + self.inner_quotient.words
                 + self.ring_challenges.words
-                + self.range.rounds.words
-                + self.range.terminal.words
+                + self.range.words()
                 + self.sumcheck.rounds.words
                 + self.sumcheck.value.words
                 + self
@@ -1961,6 +2017,64 @@ impl OpeningPreparation<'_, '_, '_> {
         )
     }
 
+    fn wide_range_tables(device: &Object) -> Result<[Buffer; 3]> {
+        let mut leaves = vec![[0u128; 5]; 8];
+        for (i, coeff) in leaves.iter_mut().enumerate() {
+            coeff[0] = 1;
+            for j in 0..4 {
+                let k = (4 * i + j) as u128;
+                let root = k * (k + 1);
+                for degree in (1..=j + 1).rev() {
+                    coeff[degree] = sub(coeff[degree - 1], mul(coeff[degree], root));
+                }
+                coeff[0] = sub(0, mul(coeff[0], root));
+            }
+        }
+        let upload = |values: Vec<u32>| -> Result<Buffer> {
+            let mut buffer = Buffer::new(device, values.len())?;
+            buffer.upload(&values);
+            Ok(buffer)
+        };
+        let leaf_table: Vec<_> = leaves
+            .iter()
+            .map(|coeff| {
+                (0..32)
+                    .map(|d| {
+                        let image = d * (d + 1);
+                        coeff.iter().rev().fold(0, |v, &c| add(mul(v, image), c))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        Ok([
+            upload(
+                leaf_table
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|group| {
+                        (0..32).map(move |i| group.iter().fold(1, |v, column| mul(v, column[i])))
+                    })
+                    .flat_map(scalar_words)
+                    .collect(),
+            )?,
+            upload(
+                leaf_table
+                    .into_iter()
+                    .flatten()
+                    .flat_map(scalar_words)
+                    .collect(),
+            )?,
+            upload(
+                leaves
+                    .into_iter()
+                    .flatten()
+                    .flat_map(scalar_words)
+                    .collect(),
+            )?,
+        ])
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn record_range(
         &self,
@@ -1971,6 +2085,8 @@ impl OpeningPreparation<'_, '_, '_> {
         control: &Buffer,
         message_words: usize,
         scratch: &SumcheckScratch,
+        ring: u32,
+        basis: u32,
     ) -> Result<RangeProof> {
         let live = successor.live;
         let size = live.next_power_of_two();
@@ -1987,12 +2103,107 @@ impl OpeningPreparation<'_, '_, '_> {
         } = scratch;
         let rounds = Buffer::new(device, 21 * n)?;
         let terminal = Buffer::new(device, 16)?;
-        // Akita supplies tau0 as columns then coefficients. The table binds
-        // increasing address bits, so the seven coefficient coordinates lead.
+        let wide = basis == 6;
+        let mut products: Vec<RangeProductProof> = Vec::with_capacity(2);
+        let leaf = Buffer::new(device, 20)?;
+        if wide {
+            let tables = Self::wide_range_tables(device)?;
+            let folded = Buffer::new(device, 8 * size)?;
+            for (stage, (degree, children, work)) in [(2, 2, 1), (4, 8, 3)].into_iter().enumerate()
+            {
+                let (point, batching) = match products.last() {
+                    Some(previous) => (&previous.rounds, &previous.terminal),
+                    None => (challenges, challenges),
+                };
+                batch.dispatch(
+                    25,
+                    &[point, &equality],
+                    [
+                        n as u32,
+                        equality_count as u32,
+                        ring,
+                        stage as u32,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ],
+                    equality_count.div_ceil(LANES),
+                    LANES,
+                );
+                let rounds = Buffer::new(device, 21 * n)?;
+                let terminal = Buffer::new(device, 40)?;
+                for round in 0..n {
+                    let count = size >> (round + 1);
+                    let groups = count.div_ceil(LANES);
+                    let dims = [
+                        round as u32,
+                        n as u32,
+                        live as u32,
+                        count as u32,
+                        groups as u32,
+                        message_words as u32,
+                        degree,
+                        0,
+                    ];
+                    batch.dispatch(
+                        44,
+                        &[
+                            &successor.digits,
+                            &folded,
+                            &tables[stage],
+                            partials,
+                            &equality,
+                            &rounds,
+                            batching,
+                        ],
+                        dims,
+                        groups,
+                        LANES,
+                    );
+                    batch.dispatch(
+                        27,
+                        &[partials, &rounds, transcript, control],
+                        dims,
+                        1,
+                        LANES,
+                    );
+                }
+                batch.dispatch(
+                    45,
+                    &[&folded, &rounds, transcript, control, &terminal],
+                    [n as u32, message_words as u32, children, work, 0, 0, 0, 0],
+                    1,
+                    LANES,
+                );
+                products.push(RangeProductProof {
+                    rounds,
+                    terminal,
+                    children: children as usize,
+                });
+            }
+            batch.dispatch(
+                46,
+                &[&tables[2], &products[1].terminal, &leaf],
+                [0; 8],
+                1,
+                5,
+            );
+        }
+        let anchor = products.last().map_or(challenges, |p| &p.rounds);
         batch.dispatch(
             25,
-            &[challenges, &equality],
-            [n as u32, equality_count as u32, 7, 0, 0, 0, 0, 0],
+            &[anchor, &equality],
+            [
+                n as u32,
+                equality_count as u32,
+                ring,
+                wide as u32,
+                0,
+                0,
+                0,
+                0,
+            ],
             equality_count.div_ceil(LANES),
             LANES,
         );
@@ -2013,6 +2224,7 @@ impl OpeningPreparation<'_, '_, '_> {
                     partials,
                     &equality,
                     &rounds,
+                    &leaf,
                 ],
                 [
                     round as u32,
@@ -2021,8 +2233,8 @@ impl OpeningPreparation<'_, '_, '_> {
                     count as u32,
                     groups as u32,
                     message_words as u32,
-                    0,
-                    0,
+                    4,
+                    wide as u32,
                 ],
                 groups,
                 LANES,
@@ -2037,8 +2249,8 @@ impl OpeningPreparation<'_, '_, '_> {
                     count as u32,
                     groups as u32,
                     message_words as u32,
-                    0,
-                    0,
+                    4,
+                    wide as u32,
                 ],
                 1,
                 LANES,
@@ -2056,7 +2268,11 @@ impl OpeningPreparation<'_, '_, '_> {
             1,
             LANES,
         );
-        Ok(RangeProof { rounds, terminal })
+        Ok(RangeProof {
+            products,
+            rounds,
+            terminal,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2072,27 +2288,37 @@ impl OpeningPreparation<'_, '_, '_> {
         control: &Buffer,
         message_words: usize,
         scratch: &SumcheckScratch,
+        query: &Buffer,
+        profile: RelationProfile,
     ) -> Result<FoldSumcheck> {
         let root = self.source.root;
-        let p = &root.profile;
+        let matrices = profile.keys.map(|k| root.keys[k].matrix);
+        let [a, b, _, _, d, _] = matrices;
         let device = &root.metal.device;
         let size = successor.live.next_power_of_two();
         let n = size.ilog2() as usize;
         let lanes = size / 16;
-        let geometry = [
-            p.inner.degree as u32,
-            p.inner.columns as u32,
-            p.inner.rows as u32,
-            p.blocks as u32,
-            p.polynomials as u32,
-            p.slices as u32,
-            if p.inner.degree == 512 { 2 } else { 3 },
+        let mut geometry = [0u32; 25];
+        geometry[..16].copy_from_slice(&[
+            a.degree as u32,
+            a.columns as u32,
+            a.rows as u32,
+            profile.chunks[8],
+            profile.polynomials as u32,
+            profile.slices as u32,
+            profile.response_depth as u32,
             lanes as u32,
-        ];
-        let key_count = root.keys[..6]
-            .iter()
-            .map(|key| key.matrix.rows * key.matrix.columns)
-            .sum::<usize>();
+            b.degree as u32,
+            d.degree as u32,
+            d.rows as u32,
+            profile.depth,
+            profile.basis,
+            profile.terms as u32,
+            profile.retained as u32,
+            (profile.alignment / 16) as u32,
+        ]);
+        geometry[16..].copy_from_slice(&profile.chunks);
+        let key_count = matrices.iter().map(|m| m.rows * m.columns).sum::<usize>();
         let key_values = Buffer::new(device, 4 * key_count)?;
         batch.dispatch(
             29,
@@ -2104,12 +2330,12 @@ impl OpeningPreparation<'_, '_, '_> {
         let basis = Buffer::new(device, 4 * STAGE2_BASIS_FIELDS)?;
         batch.dispatch(
             30,
-            &[challenges, &self.query, &range.rounds, &basis],
+            &[challenges, query, &range.rounds, &basis],
             geometry,
             513usize.div_ceil(LANES),
             LANES,
         );
-        let high = Buffer::new(device, 12 * lanes)?;
+        let high = Buffer::new(device, 16 * lanes)?;
         batch.dispatch(
             31,
             &[
@@ -2125,18 +2351,18 @@ impl OpeningPreparation<'_, '_, '_> {
             lanes.div_ceil(LANES),
             LANES,
         );
-        let low = Buffer::new(device, 12 * 16)?;
+        let low = Buffer::new(device, 16 * 16)?;
         batch.dispatch(
             21,
             &[&basis, &low],
-            [4 * STAGE2_BASIS_LOW as u32, 0, 12 * 16, 0, 0, 0, 0, 0],
-            2,
+            [4 * STAGE2_BASIS_LOW as u32, 0, 16 * 16, 0, 0, 0, 0, 0],
+            (16usize * 16).div_ceil(LANES),
             LANES,
         );
-        let low_scratch = [Buffer::new(device, 12 * 8)?, Buffer::new(device, 12 * 4)?];
+        let low_scratch = [Buffer::new(device, 16 * 8)?, Buffer::new(device, 16 * 4)?];
         let high_scratch = [
-            Buffer::new(device, 12 * lanes / 2)?,
-            Buffer::new(device, 12 * lanes / 4)?,
+            Buffer::new(device, 16 * lanes / 2)?,
+            Buffer::new(device, 16 * lanes / 4)?,
         ];
         let SumcheckScratch {
             first,
@@ -2428,6 +2654,50 @@ impl OpeningPreparation<'_, '_, '_> {
                 1,
                 LANES,
             );
+            let scratch = SumcheckScratch::new(device, next.live.next_power_of_two())?;
+            let range = self.record_range(
+                &batch,
+                &next,
+                &duplex,
+                &ring_challenges,
+                &control,
+                message_words,
+                &scratch,
+                6,
+                p.log_basis,
+            )?;
+            let sumcheck = self.record_relation(
+                &batch,
+                &next,
+                &range,
+                &duplex,
+                &ring_challenges,
+                &values,
+                &coins,
+                &control,
+                message_words,
+                &scratch,
+                &point,
+                RelationProfile {
+                    keys: [
+                        6,
+                        successor.products[0].key,
+                        successor.products[1].key,
+                        successor.products[2].key,
+                        material[0].key,
+                        material[1].key,
+                    ],
+                    chunks: p.chunks,
+                    polynomials: 1,
+                    slices: p.slices,
+                    response_depth: p.response_depth as usize,
+                    depth: p.depth,
+                    basis: p.log_basis,
+                    terms: 41,
+                    retained: 64,
+                    alignment: 65536,
+                },
+            )?;
             batch.finish()?;
             let status = control.read();
             if status[0] == 2 {
@@ -2435,6 +2705,12 @@ impl OpeningPreparation<'_, '_, '_> {
             }
             if status[0] == 3 && overflow.read()[0] == 0 {
                 return Err(error("Akita recursive ring-switch challenge exhausted"));
+            }
+            if status[0] == 4 && overflow.read()[0] == 0 {
+                return Err(error("Akita recursive digit-range challenge exhausted"));
+            }
+            if status[0] == 5 && overflow.read()[0] == 0 {
+                return Err(error("Akita recursive relation challenge exhausted"));
             }
             if status[0] != 0 || overflow.read()[0] != 0 {
                 continue;
@@ -2447,9 +2723,13 @@ impl OpeningPreparation<'_, '_, '_> {
             for &work in &status[3..6] {
                 leb128(work, prefix);
             }
+            range.append(prefix);
+            sumcheck.append(prefix);
             return Ok(RecursiveFold {
                 successor: next,
                 ring_challenges,
+                range,
+                sumcheck,
                 products: products.unwrap(),
                 partials,
                 duplex,
@@ -2609,6 +2889,8 @@ impl OpeningPreparation<'_, '_, '_> {
                 &control,
                 message_words,
                 &scratch,
+                7,
+                3,
             )?;
             let sumcheck = self.record_relation(
                 &batch,
@@ -2621,6 +2903,26 @@ impl OpeningPreparation<'_, '_, '_> {
                 &control,
                 message_words,
                 &scratch,
+                &self.query,
+                RelationProfile {
+                    keys: [
+                        0,
+                        self.source.products[0].key,
+                        self.source.products[1].key,
+                        self.source.products[2].key,
+                        self.products[0].key,
+                        self.products[1].key,
+                    ],
+                    chunks: std::array::from_fn(|i| (i * p.blocks / 8) as u32),
+                    polynomials: p.polynomials,
+                    slices: p.slices,
+                    response_depth: depth,
+                    depth: 43,
+                    basis: 3,
+                    terms,
+                    retained: degree,
+                    alignment: 32768,
+                },
             )?;
             batch.finish()?;
             let status = control.read();

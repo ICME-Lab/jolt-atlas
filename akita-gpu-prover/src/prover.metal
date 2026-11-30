@@ -736,13 +736,13 @@ kernel void channel_fields(device Channel *state,device const ulong *fields,cons
 }
 
 // Heap levels store equality weights for successively longer prefixes of high bits.
-kernel void range_basis(device const F *points,device F *table,constant uint &rounds,uint i [[thread_position_in_grid]]){
-    uint low=rounds/2,hi_count=2u<<(rounds-low),node=i<hi_count?i:i-hi_count;
+kernel void range_basis(device const F *points,device F *table,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    uint rounds=cfg.x,low=rounds/2,hi_count=2u<<(rounds-low),node=i<hi_count?i:i-hi_count;
     if(!node||i>=hi_count+(2u<<low))return;
     uint bit=i<hi_count?rounds:low;
     F weight=F(1,0,0,0);
     for(uint mask=(1u<<(31-clz(node)))>>1;mask;mask>>=1){
-        uint j=(--bit+rounds-7)%rounds;F r=points[1+j];
+        uint j=(--bit+rounds-cfg.y)%rounds;F r=points[j];
         weight=times(weight,(node&mask)?r:field_sub(F(1,0,0,0),r));
     }
     table[i]=weight;
@@ -1038,7 +1038,7 @@ kernel void opening_basis(device const F *point,device F *basis,constant uint4 &
 
 kernel void relation_start(device const F *ch,device const F *mix,device const F *root,
     device const F *evaluation,device const F *values,device const F *weights,
-    device F *range,constant uint4 &cfg,uint lane [[thread_index_in_threadgroup]]){
+    device const F *image,device F *result,constant uint4 &cfg,uint lane [[thread_index_in_threadgroup]]){
     if(lane)return;
     F a={},b={},scalar={};
     for(int i=15;i>=0;i--){
@@ -1046,7 +1046,7 @@ kernel void relation_start(device const F *ch,device const F *mix,device const F
         b=field_add(times(b,ch[0]),evaluation[i]);
     }
     for(uint i=0;i<cfg.y;i++) scalar=field_add(scalar,times(values[i],weights[i]));
-    F joint=times(range[0],mix[0]), terms[3]={a,b,scalar};
+    F joint=times(*image,*mix), terms[3]={a,b,scalar};
     for(uint j=0;j<3;j++){
         F t=terms[j];
         for(uint k=0;k<4;k++){
@@ -1055,7 +1055,7 @@ kernel void relation_start(device const F *ch,device const F *mix,device const F
         }
         joint=field_add(joint,t);
     }
-    range[1]=joint;
+    *result=joint;
 }
 
 // First relation round: contract w(w+1) with the equality weights of all higher bits.
@@ -1636,4 +1636,71 @@ kernel void recursive_quotients(device const char *coins,device const F *eval,de
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for(uint n=64;n;n>>=1){if(lane<n)part[lane]=field_add(part[lane],part[lane+n]);threadgroup_barrier(mem_flags::mem_threadgroup);}
     if(!lane)out[row]=part[0];
+}
+
+// Each byte selects one of 32 public values of d(d+1). Build the product
+// tree for those values once; never expand eight witness columns in round zero.
+kernel void recursive_range_table(device F *lut,constant uint &unused,uint k [[thread_position_in_grid]]){
+    if(k>=32)return;
+    F x=word(k*(k+1)),subproduct[2]={word(1),word(1)};
+    for(uint j=0;j<8;j++){
+        F v=word(1);for(uint t=4*j;t<4*j+4;t++)v=times(v,field_sub(x,word(t*(t+1))));
+        lut[k*11+2+j]=v;subproduct[j/4]=times(subproduct[j/4],v);
+    }
+    lut[k*11]=subproduct[0];lut[k*11+1]=subproduct[1];lut[k*11+10]=x;
+}
+kernel void recursive_range_weights(device const F *gamma,device F *weights,
+    constant uint &stage,uint i [[thread_position_in_grid]]){
+    if(i)return;
+    F w=word(1);weights[0]=w;
+    if(stage==0)return;
+    if(stage==1){weights[1]=*gamma;return;}
+    F c[5]={};for(uint j=0;j<8;j++){
+        F p[5]={word(1)};
+        for(uint t=0;t<4;t++){
+            F root=word((4*j+t)*(4*j+t+1));
+            for(int k=int(t)+1;k>=0;k--)p[k]=field_sub(k?p[k-1]:F(0),times(p[k],root));
+        }
+        for(uint k=0;k<5;k++)c[k]=field_add(c[k],times(w,p[k]));
+        w=times(w,*gamma);
+    }
+    for(uint k=0;k<5;k++)weights[k]=c[k];
+}
+inline F recursive_lane(device const char *w,device const F *lut,device const F *bound,
+                        uint i,uint lane,uint4 cfg){
+    uint lanes=cfg.w>>8,stage=cfg.w&3;
+    if(cfg.z)return bound[i*lanes+lane];
+    int d=i<cfg.y?w[i]:0;
+    return lut[(d<0?-1-d:d)*11+(stage==0?0:stage==1?2:10)+lane];
+}
+kernel void recursive_range_terms(device const char *w,device const F *lut,device const F *bound,
+    device const F *basis,device const F *weights,device Quartic *out,constant uint4 &cfg,
+    uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint pairs=cfg.x,rounds=ctz(pairs)+cfg.z+1,high=1u<<(rounds-rounds/2),low=max(1u,pairs/high);
+    uint stage=cfg.w&3,arity=stage?4:2,lanes=cfg.w>>8;
+    Quartic acc={};
+    for(uint i=group*512+lane;i<min(pairs,(group+1)*512);i+=128){
+        F scale=basis[min(high,pairs)+i/low];if(low>1)scale=times(scale,basis[2*high+low+i%low]);
+        F x[8],dx[8];bool same=true;
+        for(uint j=0;j<lanes;j++){x[j]=recursive_lane(w,lut,bound,2*i,j,cfg);
+            dx[j]=field_sub(recursive_lane(w,lut,bound,2*i+1,j,cfg),x[j]);same&=all(dx[j]==0u);}
+        if(same)continue;
+        for(uint start=0;start<lanes;start+=arity){
+            F p[5]={};p[0]=stage==2?weights[4]:word(1);
+            for(uint j=0;j<arity;j++){
+                uint t=stage==2?0:start+j;
+                for(int k=int(j)+1;k>=0;k--)p[k]=field_add(times(p[k],x[t]),k?times(p[k-1],dx[t]):F(0));
+                if(stage==2)p[0]=field_add(p[0],weights[3-j]);
+            }
+            F v=stage==1?times(scale,weights[start/arity]):scale;
+            acc=plus4(acc,{times(v,p[1]),times(v,p[2]),times(v,p[3]),times(v,p[4])});
+        }
+    }
+    threadgroup Quartic part[128];sum4(part,acc,lane);if(!lane)out[group]=part[0];
+}
+kernel void recursive_range_fold(device const char *w,device const F *lut,device const F *bound,
+    device F *dst,device const F *point,constant uint4 &cfg,uint i [[thread_position_in_grid]]){
+    if(i>=cfg.x)return;uint lanes=cfg.w>>8;
+    for(uint j=0;j<lanes;j++){F a=recursive_lane(w,lut,bound,2*i,j,cfg),b=recursive_lane(w,lut,bound,2*i+1,j,cfg);
+        dst[i*lanes+j]=all(a==b)?a:field_add(a,times(*point,field_sub(b,a)));}
 }

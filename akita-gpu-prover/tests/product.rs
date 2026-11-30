@@ -448,11 +448,11 @@ with open(sys.argv[1],'rb') as f:
         {
             let prep = g.prepare_margin_opening(b"greedy").unwrap();
             assert_eq!(prep.values.as_slice(), margin.values);
-            proofs.push(prep.root_relation_prefix());
+            proofs.push(prep.recursive_range_prefix());
             gpu_ms += prep.gpu_seconds * 1000.;
         }
         eprintln!(
-            "1024-token greedy PCS through second successor commitment: {:?}, GPU {:.3} ms, combined wall {:?}",
+            "1024-token greedy PCS through second successor range check: {:?}, GPU {:.3} ms, combined wall {:?}",
             second.elapsed(),
             gpu_ms,
             start.elapsed()
@@ -487,7 +487,7 @@ with open(sys.argv[1],'rb') as f:
         )
         .unwrap();
         for (i, proof) in proofs.iter().enumerate() {
-            akita_gpu_prover::reduce_root_opening(
+            akita_gpu_prover::reduce_recursive_range(
                 [19; 32],
                 b"greedy",
                 &roots[i],
@@ -499,7 +499,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         }
         eprintln!(
-            "1024-token CPU head and {} root relation reductions {:?}",
+            "1024-token CPU head and {} recursive range reductions {:?}",
             roots.len(),
             verification.elapsed()
         );

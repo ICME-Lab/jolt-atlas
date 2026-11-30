@@ -201,6 +201,10 @@ mod metal {
                     "copy_channel",
                     "recursive_response",
                     "recursive_quotients",
+                    "recursive_range_table",
+                    "recursive_range_weights",
+                    "recursive_range_terms",
+                    "recursive_range_fold",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -514,6 +518,8 @@ mod metal {
         recursive_witness: Object,
         recursive_len: usize,
         recursive_root: Object,
+        recursive_range: Vec<u8>,
+        recursive_joint: Object,
         recursive_response: Object,
         recursive_response_len: usize,
         recursive_coins: Object,
@@ -956,6 +962,14 @@ mod metal {
             out.extend(self.recursive_commitment());
             out
         }
+        pub fn recursive_relation_claim(&self) -> u128 {
+            unsafe { Metal::contents::<u128>(&self.recursive_joint).read() }
+        }
+        pub fn recursive_range_prefix(&self) -> Vec<u8> {
+            let mut wire = self.recursive_fold_prefix();
+            wire.extend(&self.recursive_range);
+            wire
+        }
         pub fn successor_evaluation_commitment(&self) -> [u8; 256] {
             unsafe { Metal::contents::<[u8; 256]>(&self.successor_evaluation).read() }
         }
@@ -1042,13 +1056,18 @@ mod metal {
             let folded_coins = m.buffer((p * b) as usize * 16, true)?;
             let linear = m.buffer(key.witness_size.next_multiple_of(128) as usize * 16, true)?;
             let domain = 1usize << rounds;
-            let relation_rows = [m.buffer(domain * 32, true)?, m.buffer(domain * 16, true)?];
+            // The base-64 range tree folds eight lanes on a domain twice the root size.
+            let row_bytes = if d == 512 { domain * 128 } else { domain * 32 };
+            let relation_rows = [m.buffer(row_bytes, true)?, m.buffer(row_bytes / 2, true)?];
             let relation_messages = m.buffer(rounds as usize * 64, false)?;
             let relation_work = m.buffer(rounds as usize * 4, false)?;
             let relation_point = m.buffer(rounds as usize * 16, false)?;
             let relation_end = m.buffer(64, false)?;
             let range_buffers = [m.buffer(domain * 8, true)?, m.buffer(domain * 4, true)?];
-            let range_parts = m.buffer(domain.div_ceil(1024) * 64, true)?;
+            let range_parts = m.buffer(
+                domain.div_ceil(1024) * if d == 512 { 128 } else { 64 },
+                true,
+            )?;
             let basis_slots = (2usize << (rounds - rounds / 2)) + (2usize << (rounds / 2));
             let range_basis = m.buffer(16 * basis_slots, true)?;
             let relation_points = m.buffer((rounds + 5) as usize * 16, false)?;
@@ -1291,8 +1310,8 @@ mod metal {
                     m.dispatch(
                         e,
                         40,
-                        &[(&relation_points, 0), (&range_basis, 0)],
-                        rounds,
+                        &[(&relation_points, 16), (&range_basis, 0)],
+                        [rounds, 7],
                         basis_slots.div_ceil(128),
                     );
                     for j in 0..rounds as usize {
@@ -1368,6 +1387,7 @@ mod metal {
                             (&values, 0),
                             (&weights, 0),
                             (&range_end, 0),
+                            (&range_end, 16),
                         ],
                         [rounds, p, key.layout[2] + key.layout[3] + 6, 0],
                         1,
@@ -1684,6 +1704,28 @@ mod metal {
                 let images = m.buffer(inner_n as usize * 16, true)?;
                 let digits = m.buffer((inner_n * depth) as usize, true)?;
                 let aux = m.buffer((2 * outer_ranks * 64 + 80) as usize * 16, true)?;
+                let h = live.next_power_of_two().ilog2() as usize;
+                let domain = 1usize << h;
+                let slots = 16 + 3 * (6 * h + 12);
+                let records = m.buffer(slots * 16, false)?;
+                let points = m.buffer((h + 8) * 16, true)?;
+                let table = m.buffer(32 * 11 * 16, true)?;
+                let tree_weights = m.buffer(8 * 16, true)?;
+                let levels = &relation_rows;
+                let switches = m.buffer((h + 5) * 16, true)?;
+                let recursive_joint = m.buffer(16, false)?;
+                let unity = m.upload(&[1u128])?;
+                let basis_n = (2 << (h / 2)) + (2 << (h - h / 2));
+                let basis = m.buffer(basis_n * 16, true)?;
+                let parts = &range_parts;
+                let mut layout = Vec::new();
+                let mut offset = 0;
+                let mut reserve = |fields: usize| {
+                    let at = offset;
+                    layout.push((at, fields));
+                    offset += 16 * fields.max(1);
+                    at
+                };
                 gpu_seconds += m.submit(|e| {
                     m.dispatch(
                         e,
@@ -1737,13 +1779,171 @@ mod metal {
                         [64, columns, outer_ranks, 1, inner_n * depth],
                     );
                     m.dispatch(e, 39, &[(&channel, 0), (&recursive_root, 0)], 16u32, 1);
+                    for (bits, count, start) in [(sd.ilog2() + 1, 1, 0), (5, h, 1), (3, 4, 1 + h)] {
+                        m.dispatch(
+                            e,
+                            29,
+                            &[
+                                (&channel, 0),
+                                (&records, reserve(0)),
+                                (&switches, start * 16),
+                            ],
+                            [count as u32, bits],
+                            1,
+                        );
+                    }
+                    let mut gamma = 0;
+                    let mut last = 0;
+                    if base == 6 {
+                        m.dispatch(e, 101, &[(&table, 0)], 0u32, 1);
+                    }
+                    for stage in (if base == 6 { 0 } else { 2 })..3u32 {
+                        let first = stage == 0 || base == 3;
+                        let arity = if stage == 0 { 2 } else { 4 };
+                        let children = [2, 8, 1][stage as usize];
+                        m.dispatch(
+                            e,
+                            40,
+                            &[
+                                if first { (&switches, 16) } else { (&points, 0) },
+                                (&basis, 0),
+                            ],
+                            [h as u32, if first { 6 } else { 0 }],
+                            basis_n.div_ceil(128),
+                        );
+                        if base == 6 {
+                            m.dispatch(e, 102, &[(&points, gamma), (&tree_weights, 0)], stage, 1);
+                        }
+                        for j in 0..h {
+                            let pairs = domain >> (1 + j);
+                            let groups = pairs.div_ceil(512);
+                            let src = &levels[(j + 1) % 2];
+                            let cfg = [pairs as u32, live, j as u32, (children << 8) | stage];
+                            if base == 6 {
+                                m.dispatch(
+                                    e,
+                                    103,
+                                    &[
+                                        (&recursive_witness, 0),
+                                        (&table, 0),
+                                        (src, 0),
+                                        (&basis, 0),
+                                        (&tree_weights, 0),
+                                        (parts, 0),
+                                    ],
+                                    cfg,
+                                    groups,
+                                );
+                            } else {
+                                m.dispatch(
+                                    e,
+                                    41,
+                                    &[(&recursive_witness, 0), (src, 0), (&basis, 0), (parts, 0)],
+                                    [pairs as u32, h as u32, j as u32, live],
+                                    groups,
+                                );
+                            }
+                            let msg = reserve(arity);
+                            m.dispatch(e, 42, &[(parts, 0), (&records, msg)], groups as u32, 1);
+                            m.dispatch(e, 39, &[(&channel, 0), (&records, msg)], arity as u32, 1);
+                            let x = (&points, j * 16);
+                            m.dispatch(
+                                e,
+                                29,
+                                &[(&channel, 0), (&records, reserve(0)), x],
+                                [1u32, if arity == 2 { 2 } else { 3 }],
+                                1,
+                            );
+                            let dst = if pairs == 1 {
+                                (&records, reserve(children as usize))
+                            } else {
+                                (&levels[j % 2], 0)
+                            };
+                            if base == 6 {
+                                m.dispatch(
+                                    e,
+                                    104,
+                                    &[(&recursive_witness, 0), (&table, 0), (src, 0), dst, x],
+                                    cfg,
+                                    pairs.div_ceil(128),
+                                );
+                            } else {
+                                m.dispatch(
+                                    e,
+                                    43,
+                                    &[(&recursive_witness, 0), (src, 0), dst, x],
+                                    [pairs as u32, j as u32, live, 0],
+                                    pairs.div_ceil(128),
+                                );
+                            }
+                            if pairs == 1 {
+                                m.dispatch(e, 39, &[(&channel, 0), dst], children, 1);
+                                last = dst.1;
+                            }
+                        }
+                        if stage != 2 {
+                            gamma = h * 16;
+                            m.dispatch(
+                                e,
+                                29,
+                                &[(&channel, 0), (&records, reserve(0)), (&points, gamma)],
+                                [1u32, if arity == 2 { 1 } else { 3 }],
+                                1,
+                            );
+                        }
+                    }
+                    for i in 0..2 {
+                        m.dispatch(
+                            e,
+                            29,
+                            &[
+                                (&channel, 0),
+                                (&records, reserve(0)),
+                                (&points, (h + i) * 16),
+                            ],
+                            [1u32, 1],
+                            1,
+                        );
+                    }
+                    m.dispatch(
+                        e,
+                        60,
+                        &[
+                            (&switches, 0),
+                            (&points, (h + 1) * 16),
+                            (&successor_root, 0),
+                            (&successor_evaluation, 0),
+                            (&relation_end, 0),
+                            (&unity, 0),
+                            (&records, last),
+                            (&recursive_joint, 0),
+                        ],
+                        [h as u32, 1, sr + ss + sd / 64 + 5, 0],
+                        1,
+                    );
                     Ok(())
                 })?;
+                let mut recursive_range = Vec::new();
+                let bytes = Metal::contents::<u8>(&records);
+                for (at, n) in layout {
+                    if n == 0 {
+                        let v = bytes.add(at).cast::<u32>().read();
+                        if v == u32::MAX {
+                            return Err("recursive range challenge exhausted".into());
+                        }
+                        varint(&mut recursive_range, v);
+                    } else {
+                        recursive_range
+                            .extend_from_slice(std::slice::from_raw_parts(bytes.add(at), 16 * n));
+                    }
+                }
                 let recursive_nonces = [
                     retry,
                     Metal::contents::<u32>(&recursive_nonces).add(1).read(),
                 ];
                 Ok(PreparedOpening {
+                    recursive_range,
+                    recursive_joint,
                     recursive_root,
                     recursive_witness,
                     recursive_len: live as usize,
@@ -4294,6 +4494,18 @@ pub fn reduce_root_opening(
     public_matrix: &[u128],
 ) -> Result<([u128; 16], Vec<u128>, u128), String> {
     let mut st = replay_range(seed, session, commitment, query, values, proof)?;
+    let (target, w) = verify_root_relation(&mut st, query, public_matrix)?;
+    if !st.ch.wire.is_empty() {
+        return Err("trailing root relation data".into());
+    }
+    Ok((st.successor, target, w))
+}
+
+fn verify_root_relation(
+    st: &mut RootReplay<'_>,
+    query: &[u128],
+    public_matrix: &[u128],
+) -> Result<(Vec<u128>, u128), String> {
     let mut joint = st.joint;
     let mut target = Vec::with_capacity(st.r.len());
     for _ in 0..st.r.len() {
@@ -4304,15 +4516,120 @@ pub fn reduce_root_opening(
         joint = add(c0, mul(x, add(c1, mul(x, add(c2, mul(x, c3))))));
     }
     let [w] = st.ch.fields::<1>()?;
-    if !st.ch.wire.is_empty() {
-        return Err("trailing root relation data".into());
-    }
     let q = root_digit_weight(&st.r, &target, st.binary, st.mix)?;
-    let l = root_linear_weight(&st, query, &target, public_matrix)?;
+    let l = root_linear_weight(st, query, &target, public_matrix)?;
     if joint != mul(w, add(l, mul(add(w, 1), q))) {
         return Err("root relation sumcheck failed".into());
     }
-    Ok((st.successor, target, w))
+    Ok((target, w))
+}
+
+/// Replays the root and the first recursive range check. The returned digit-image
+/// claim still requires the recursive relation and all subsequent openings.
+pub fn reduce_recursive_range(
+    seed: [u8; 32],
+    session: &[u8],
+    commitment: &[u8; 256],
+    query: &[u128],
+    values: &[u128],
+    proof: &[u8],
+    public_matrix: &[u128],
+) -> Result<([u128; 16], Vec<u128>, u128, u128), String> {
+    let mut st = replay_range(seed, session, commitment, query, values, proof)?;
+    let (target, w) = verify_root_relation(&mut st, query, public_matrix)?;
+    let ch = &mut st.ch;
+    for x in target.into_iter().chain([w]) {
+        ch.absorb(&x.to_le_bytes());
+    }
+    let evaluation = ch.fields::<16>()?;
+    if ch.nonce()? >= FOLD_ATTEMPTS {
+        return Err("recursive response nonce out of range".into());
+    }
+    let (blocks, sd, stages, rounds) = if query.len() == 13 {
+        (30usize, 128u32, &[2, 4, 4][..], 21)
+    } else {
+        (92, 64, &[4][..], 22)
+    };
+    ch.work(blocks.next_power_of_two().ilog2())?;
+    for _ in 0..blocks * 2 {
+        ch.draw();
+    }
+    let root = ch.fields::<16>()?;
+    let alpha = ch.challenges(sd.ilog2() + 1, 1)?[0];
+    let mut anchor = ch.challenges(5, rounds)?;
+    anchor.rotate_right(6);
+    let mut selector = ch.challenges(3, 4)?;
+    selector.reverse();
+    let beta = equality(&selector);
+    let mut claim = 0;
+    let mut weights = vec![1];
+    for (stage, &degree) in stages.iter().enumerate() {
+        for r in &mut anchor {
+            let c = if degree == 2 {
+                ch.fields::<2>()?.to_vec()
+            } else {
+                ch.fields::<4>()?.to_vec()
+            };
+            let x = ch.challenges(if degree == 2 { 2 } else { 3 }, 1)?[0];
+            let value = c.iter().rev().fold(0, |acc, &v| add(v, mul(x, acc)));
+            claim = add(
+                sub(claim, mul(*r, c.iter().copied().fold(0, add))),
+                mul(x, value),
+            );
+            *r = x;
+        }
+        if stage + 1 == stages.len() {
+            let [image] = ch.fields::<1>()?;
+            let expected = weights.iter().enumerate().fold(0, |sum, (i, &w)| {
+                add(
+                    sum,
+                    (4 * i..4 * i + 4).fold(w, |p, k| mul(p, sub(image, (k * (k + 1)) as u128))),
+                )
+            });
+            if expected != claim {
+                return Err("recursive range leaf mismatch".into());
+            }
+            ch.challenges(1, 1)?;
+            let mix = ch.challenges(1, 1)?[0];
+            if !ch.wire.is_empty() {
+                return Err("trailing recursive range data".into());
+            }
+            let row = if sd == 128 { 11 } else { 14 };
+            let poly = |coeff: &[u128]| coeff.iter().rev().fold(0, |a, &c| add(c, mul(a, alpha)));
+            let joint = add(
+                mul(mix, image),
+                add(
+                    mul(beta[row], w),
+                    add(
+                        mul(beta[row - 2], poly(&st.successor)),
+                        mul(beta[row - 1], poly(&evaluation)),
+                    ),
+                ),
+            );
+            return Ok((root, anchor, image, joint));
+        }
+        let children = if degree == 2 {
+            ch.fields::<2>()?.to_vec()
+        } else {
+            ch.fields::<8>()?.to_vec()
+        };
+        let expected = weights
+            .iter()
+            .zip(children.chunks_exact(degree))
+            .fold(0, |sum, (&w, v)| add(sum, v.iter().copied().fold(w, mul)));
+        if expected != claim {
+            return Err("recursive range product mismatch".into());
+        }
+        let gamma = ch.challenges(if degree == 2 { 1 } else { 3 }, 1)?[0];
+        weights = std::iter::successors(Some(1), |&w| Some(mul(w, gamma)))
+            .take(children.len())
+            .collect();
+        claim = weights
+            .iter()
+            .zip(children)
+            .fold(0, |sum, (&w, v)| add(sum, mul(w, v)));
+    }
+    unreachable!()
 }
 
 fn root_linear_weight(

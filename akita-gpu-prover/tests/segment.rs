@@ -219,7 +219,7 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     let proof = opening.root_prefix();
     let site = ProtocolSiteId::default();
     let wire = opening.root_relation_prefix();
-    let extended = opening.recursive_fold_prefix();
+    let extended = opening.recursive_range_prefix();
     let mut verifier = new_verifier_channel(b"model/session", &extended);
     bind_instance(
         &mut verifier,
@@ -518,6 +518,101 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
         opening.recursive_witness().len(),
         if variables == 13 { 1172672 } else { 3013568 }
     );
+    let check_range = |wire: &[u8]| {
+        akita_gpu_prover::reduce_recursive_range(
+            seed,
+            b"model/session",
+            &actual,
+            &point,
+            &opening.values,
+            wire,
+            &matrix,
+        )
+    };
+    let mut bytes = opening.recursive_range_prefix();
+    let (bound, point2, image2, joint2) = check_range(&bytes).unwrap();
+    verifier.check_grind(n.ilog2() + 1).unwrap();
+    verifier.challenges::<Field>(1).unwrap();
+    verifier.check_grind(5).unwrap();
+    let mut anchor = verifier.challenges::<Field>(point2.len()).unwrap();
+    anchor.rotate_right(6);
+    verifier.check_grind(3).unwrap();
+    verifier.challenges::<Field>(4).unwrap();
+    let plan = akita_params::DigitRangePlan::new(1 << basis).unwrap();
+    let mut batch = vec![field(1)];
+    let mut v = field(0);
+    for &arity in plan.product_stage_arities().iter().chain([4].iter()) {
+        for a in &mut anchor {
+            let c = receive_field_group::<Field>(&mut verifier, site, arity).unwrap();
+            verifier
+                .check_grind(if arity == 2 { 2 } else { 3 })
+                .unwrap();
+            let x = verifier.challenges::<Field>(1).unwrap()[0];
+            v = v - *a * c.iter().copied().sum::<Field>()
+                + x * c.iter().rev().fold(field(0), |s, &c| s * x + c);
+            *a = x;
+        }
+        if batch.len() == plan.leaf_factor_count() {
+            let leaf = receive_field_group::<Field>(&mut verifier, site, 1).unwrap()[0];
+            assert_eq!(
+                v,
+                plan.evaluate_leaf_polynomial(
+                    &plan
+                        .batch_leaf_polynomials(&batch, &plan.leaf_coeffs())
+                        .unwrap(),
+                    leaf
+                )
+            );
+            assert_eq!(leaf.to_canonical_u128(), image2);
+        } else {
+            let values =
+                receive_field_group::<Field>(&mut verifier, site, batch.len() * arity).unwrap();
+            assert_eq!(
+                v,
+                batch
+                    .iter()
+                    .zip(values.chunks_exact(arity))
+                    .fold(field(0), |s, (&w, t)| s + t.iter().fold(w, |p, &x| p * x))
+            );
+            verifier
+                .check_grind(if arity == 2 { 1 } else { 3 })
+                .unwrap();
+            batch = plan.interstage_batch_weights(
+                verifier.challenges::<Field>(1).unwrap()[0],
+                values.len(),
+            );
+            v = plan.batch_claims(&batch, &values).unwrap();
+        }
+    }
+    assert_eq!(
+        anchor
+            .iter()
+            .map(|x| x.to_canonical_u128())
+            .collect::<Vec<_>>(),
+        point2
+    );
+    for _ in 0..2 {
+        verifier.check_grind(1).unwrap();
+        verifier.challenges::<Field>(1).unwrap();
+    }
+    assert_eq!(joint2, opening.recursive_relation_claim());
+    assert_eq!(
+        bound.map(u128::to_le_bytes).as_flattened(),
+        &opening.recursive_commitment()
+    );
+    let low = eq_table(&point2[..8].iter().copied().map(field).collect::<Vec<_>>());
+    let high = eq_table(&point2[8..].iter().copied().map(field).collect::<Vec<_>>());
+    let mut direct = field(0);
+    for (i, &digit) in opening.recursive_witness().iter().enumerate() {
+        let d = i32::from(digit);
+        if d != 0 && d != -1 {
+            direct += low[i % 256] * high[i / 256] * field((d * (d + 1)) as u128);
+        }
+    }
+    assert_eq!(image2, direct.to_canonical_u128());
+    let last = bytes.len() - 18;
+    bytes[last] ^= 1;
+    assert!(check_range(&bytes).is_err());
     let halves = target
         .chunks(rounds.div_ceil(2))
         .map(|v| eq_table(&v.iter().copied().map(field).collect::<Vec<_>>()))

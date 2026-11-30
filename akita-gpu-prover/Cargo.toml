@@ -29,5 +29,5 @@ akita-config = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bc
 akita-challenges = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294", default-features = false }
 
 [[test]]
-name = "resident"
-path = "tests/resident.rs"
+name = "segment"
+path = "tests/segment.rs"

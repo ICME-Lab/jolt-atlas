@@ -1,0 +1,364 @@
+#![cfg(target_os = "macos")]
+
+use std::{
+    ffi::{c_char, c_void, CStr},
+    fmt,
+    ptr::NonNull,
+    time::{Duration, Instant},
+};
+
+pub const MODULUS: u128 = u128::MAX - 0xffff_a7f6;
+const LANES: usize = 128;
+
+#[derive(Debug)]
+pub struct Error(String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Error {}
+
+type Result<T> = std::result::Result<T, Error>;
+fn error(message: &str) -> Error {
+    Error(message.into())
+}
+
+type Id = *mut c_void;
+#[link(name = "objc")]
+extern "C" {
+    fn sel_registerName(name: *const c_char) -> Id;
+    fn objc_getClass(name: *const c_char) -> Id;
+    fn objc_msgSend();
+    fn objc_autoreleasePoolPush() -> Id;
+    fn objc_autoreleasePoolPop(pool: Id);
+}
+#[link(name = "Metal", kind = "framework")]
+extern "C" {
+    fn MTLCreateSystemDefaultDevice() -> Id;
+}
+#[link(name = "Foundation", kind = "framework")]
+extern "C" {}
+
+macro_rules! send {
+    ($object:expr, $name:literal, $ret:ty $(, $arg:expr => $ty:ty)*) => {{
+        let selector = concat!($name, "\0").as_ptr().cast();
+        // The receiver and method determine this ABI, including the return type.
+        let call: unsafe extern "C" fn(Id, Id $(, $ty)*) -> $ret =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        call($object, sel_registerName(selector) $(, $arg)*)
+    }};
+}
+
+struct Pool(Id);
+impl Pool {
+    fn enter() -> Self {
+        Self(unsafe { objc_autoreleasePoolPush() })
+    }
+}
+impl Drop for Pool {
+    fn drop(&mut self) {
+        unsafe { objc_autoreleasePoolPop(self.0) }
+    }
+}
+struct Object(NonNull<c_void>);
+impl Object {
+    fn owned(raw: Id, what: &str) -> Result<Self> {
+        NonNull::new(raw).map(Self).ok_or_else(|| error(what))
+    }
+    fn id(&self) -> Id {
+        self.0.as_ptr()
+    }
+}
+impl Drop for Object {
+    fn drop(&mut self) {
+        unsafe { send!(self.id(), "release", ()) }
+    }
+}
+
+fn metal_error(object: Id, fallback: &str) -> Error {
+    if object.is_null() {
+        return error(fallback);
+    }
+    unsafe {
+        let description = send!(object, "localizedDescription", Id);
+        let chars = send!(description, "UTF8String", *const c_char);
+        if chars.is_null() {
+            return error(fallback);
+        }
+        Error(CStr::from_ptr(chars).to_string_lossy().into_owned())
+    }
+}
+
+struct Buffer {
+    object: Object,
+    words: usize,
+}
+impl Buffer {
+    fn new(device: &Object, words: usize) -> Result<Self> {
+        let bytes = words.checked_mul(4).ok_or_else(|| error("buffer length"))?;
+        let raw = unsafe {
+            send!(device.id(), "newBufferWithLength:options:", Id, bytes => usize, 0usize => usize)
+        };
+        Ok(Self {
+            object: Object::owned(raw, "Metal allocation failed")?,
+            words,
+        })
+    }
+    fn upload(&mut self, data: &[u32]) {
+        assert_eq!(data.len(), self.words);
+        unsafe {
+            let ptr = send!(self.object.id(), "contents", *mut u32);
+            std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
+        }
+    }
+    fn read(&self) -> Vec<u32> {
+        unsafe {
+            let ptr = send!(self.object.id(), "contents", *const u32);
+            std::slice::from_raw_parts(ptr, self.words).to_vec()
+        }
+    }
+}
+
+#[repr(C)]
+struct Size {
+    x: usize,
+    y: usize,
+    z: usize,
+}
+impl Size {
+    fn x(x: usize) -> Self {
+        Self { x, y: 1, z: 1 }
+    }
+}
+
+pub struct Metal {
+    device: Object,
+    queue: Object,
+    kernels: [Object; 5],
+}
+
+/// Terms of one segment over a common token domain. Buffers are term-major.
+pub struct Segment<'a> {
+    pub statement_digest: [u8; 32],
+    pub anchor: &'a [u128],
+    pub coefficients: &'a [u128],
+    pub left: &'a [i32],
+    pub right: &'a [i32],
+    pub claim: u128,
+}
+
+pub struct SegmentProof {
+    /// Per-round nonconstant coefficients, then the two vectors of folded term
+    /// evaluations. The verifier derives the point from the transcript.
+    pub coefficients: Vec<[u128; 2]>,
+    pub evaluations: Vec<[u128; 2]>,
+    pub elapsed: Duration,
+    pub dispatches: usize,
+}
+
+fn scalar_words(x: u128) -> [u32; 4] {
+    let b = x.to_le_bytes();
+    std::array::from_fn(|i| u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap()))
+}
+fn scalar_from_words(words: &[u32]) -> u128 {
+    words
+        .iter()
+        .rev()
+        .fold(0, |n, &word| (n << 32) | word as u128)
+}
+
+impl Metal {
+    pub fn new() -> Result<Self> {
+        let _pool = Pool::enter();
+        unsafe {
+            let device = Object::owned(MTLCreateSystemDefaultDevice(), "Metal device unavailable")?;
+            let queue = Object::owned(
+                send!(device.id(), "newCommandQueue", Id),
+                "Metal queue unavailable",
+            )?;
+            let string = |bytes: &[u8]| -> Result<Object> {
+                let class = objc_getClass(c"NSString".as_ptr());
+                let allocated = send!(class, "alloc", Id);
+                Object::owned(
+                    send!(allocated, "initWithBytes:length:encoding:", Id,
+                    bytes.as_ptr() => *const u8, bytes.len() => usize, 4usize => usize),
+                    "Metal source string",
+                )
+            };
+            let source = string(include_bytes!("prover.metal"))?;
+            let mut failure = std::ptr::null_mut();
+            let raw = send!(device.id(), "newLibraryWithSource:options:error:", Id,
+                source.id() => Id, std::ptr::null_mut() => Id, &mut failure => *mut Id);
+            if raw.is_null() {
+                return Err(metal_error(failure, "Metal compilation"));
+            }
+            let library = Object::owned(raw, "Metal library")?;
+            let mut kernels = Vec::with_capacity(5);
+            for name in [
+                "begin_segment",
+                "coefficients",
+                "advance",
+                "finish_segment",
+                "equality_tables",
+            ] {
+                let name = string(name.as_bytes())?;
+                let function = Object::owned(
+                    send!(library.id(), "newFunctionWithName:", Id, name.id() => Id),
+                    "Metal kernel",
+                )?;
+                failure = std::ptr::null_mut();
+                let pipeline = send!(device.id(), "newComputePipelineStateWithFunction:error:", Id,
+                    function.id() => Id, &mut failure => *mut Id);
+                if pipeline.is_null() {
+                    return Err(metal_error(failure, "Metal pipeline"));
+                }
+                let pipeline = Object::owned(pipeline, "Metal pipeline")?;
+                let width = send!(pipeline.id(), "threadExecutionWidth", usize);
+                if width != 32 {
+                    return Err(error("Metal SIMD width must be 32"));
+                }
+                kernels.push(pipeline);
+            }
+            let kernels = kernels.try_into().map_err(|_| error("kernel count"))?;
+            Ok(Self {
+                device,
+                queue,
+                kernels,
+            })
+        }
+    }
+
+    /// Reduce all segment products jointly. Opening the returned evaluations is
+    /// the enclosing protocol's responsibility.
+    pub fn reduce(&self, segment: &Segment<'_>) -> Result<SegmentProof> {
+        let _pool = Pool::enter();
+        let start = Instant::now();
+        let rounds = segment.anchor.len();
+        let terms = segment.coefficients.len();
+        if !(1..=24).contains(&rounds) || terms == 0 || terms > 256 {
+            return Err(error("invalid segment dimensions"));
+        }
+        let tokens = 1usize << rounds;
+        let entries = terms * tokens;
+        if entries > (1 << 26)
+            || segment.left.len() != entries
+            || segment.right.len() != entries
+            || std::iter::once(&segment.claim)
+                .chain(segment.anchor)
+                .chain(segment.coefficients)
+                .any(|&x| x >= MODULUS)
+        {
+            return Err(error("invalid segment statement"));
+        }
+        let mut constants: Vec<_> = segment
+            .statement_digest
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
+            .collect();
+        for value in std::iter::once(&segment.claim)
+            .chain(segment.anchor)
+            .chain(segment.coefficients)
+        {
+            constants.extend(scalar_words(*value));
+        }
+        let mut public = Buffer::new(&self.device, constants.len())?;
+        public.upload(&constants);
+        let mut witness = Buffer::new(&self.device, entries * 2)?;
+        let encode: Vec<u32> = segment
+            .left
+            .iter()
+            .chain(segment.right)
+            .map(|&x| x as u32)
+            .collect();
+        witness.upload(&encode);
+        let scratch = Buffer::new(&self.device, 4 * entries.max(2))?;
+        let sums = Buffer::new(&self.device, 8 * (tokens / 2).div_ceil(LANES))?;
+        let equality_entries: usize = (0..rounds)
+            .map(|bits| (1usize << (bits / 2)) + (1usize << bits.div_ceil(2)))
+            .sum();
+        let equality = Buffer::new(&self.device, 4 * equality_entries)?;
+        let state = Buffer::new(&self.device, 16)?;
+        let proof = Buffer::new(&self.device, 8 * (rounds + terms))?;
+        let mut status = Buffer::new(&self.device, 1)?;
+        status.upload(&[0]);
+        unsafe {
+            let command = send!(self.queue.id(), "commandBuffer", Id);
+            if command.is_null() {
+                return Err(error("Metal command buffer"));
+            }
+            let encoder = send!(command, "computeCommandEncoder", Id);
+            if encoder.is_null() {
+                return Err(error("Metal compute encoder"));
+            }
+            for (i, buffer) in [
+                &public, &witness, &scratch, &sums, &state, &proof, &status, &equality,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                send!(encoder, "setBuffer:offset:atIndex:", (), buffer.object.id() => Id, 0usize => usize, if i == 7 { 8 } else { i } => usize);
+            }
+            let dispatch = |kernel: usize, round: usize, groups: usize, lanes: usize| {
+                let shape = [
+                    round as u32,
+                    rounds as u32,
+                    tokens as u32,
+                    terms as u32,
+                    groups as u32,
+                ];
+                send!(encoder, "setComputePipelineState:", (), self.kernels[kernel].id() => Id);
+                send!(encoder, "setBytes:length:atIndex:", (), shape.as_ptr() => *const u32, 20usize => usize, 7usize => usize);
+                send!(encoder, "dispatchThreadgroups:threadsPerThreadgroup:", (), Size::x(groups) => Size, Size::x(lanes) => Size);
+            };
+            dispatch(0, 0, 1, 1);
+            dispatch(4, 0, equality_entries.div_ceil(LANES), LANES);
+            for round in 0..rounds {
+                let groups = (tokens >> (round + 1)).div_ceil(LANES);
+                dispatch(1, round, groups, LANES);
+                // The message kernel needs the number of partial sums, not that many groups.
+                let shape = [
+                    round as u32,
+                    rounds as u32,
+                    tokens as u32,
+                    terms as u32,
+                    groups as u32,
+                ];
+                send!(encoder, "setComputePipelineState:", (), self.kernels[2].id() => Id);
+                send!(encoder, "setBytes:length:atIndex:", (), shape.as_ptr() => *const u32, 20usize => usize, 7usize => usize);
+                send!(encoder, "dispatchThreadgroups:threadsPerThreadgroup:", (), Size::x(1) => Size, Size::x(LANES) => Size);
+            }
+            dispatch(3, rounds, 1, 1);
+            send!(encoder, "endEncoding", ());
+            send!(command, "commit", ());
+            send!(command, "waitUntilCompleted", ());
+            if send!(command, "status", usize) != 4 {
+                return Err(metal_error(
+                    send!(command, "error", Id),
+                    "Metal command failed",
+                ));
+            }
+        }
+        if status.read()[0] != 0 {
+            return Err(error(
+                "segment claim does not match its terminal evaluation",
+            ));
+        }
+        let result: Vec<_> = proof
+            .read()
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|x| [scalar_from_words(&x[..4]), scalar_from_words(&x[4..])])
+            .collect();
+        Ok(SegmentProof {
+            coefficients: result[..rounds].to_vec(),
+            evaluations: result[rounds..].to_vec(),
+            elapsed: start.elapsed(),
+            dispatches: 2 * rounds + 3,
+        })
+    }
+}

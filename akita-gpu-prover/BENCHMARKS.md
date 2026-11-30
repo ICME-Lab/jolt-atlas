@@ -719,3 +719,14 @@ of the 2-column and 47-column profiles, respectively. Each sample starts
 with resident digits and an existing commitment, then includes the cyclic
 key transforms and quotient computation. Digit decomposition and the
 successor commitment are outside these samples.
+
+## Fresh model segment implementation
+
+The earlier sections and CSVs refer to previous source revisions. The current
+implementation times one equality-factored Sumcheck over 16,384 token positions
+and 16 products, with synthetic constant signed i32 operands. Timing starts
+before input uploads and ends after reading the final segment records. Device
+and shader setup are excluded. On the local Mac, the median of five runs after
+one warmup was 4.35 ms (4.25, 4.31, 4.35, 4.77, and 6.90 ms). It dispatches 31
+kernels in one command buffer. This input is distinct from previous timings.
+No complete model or PCS timing is available for this implementation.

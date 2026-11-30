@@ -436,7 +436,7 @@ kernel void causal_scores(device const int *q,device const int *k,device int *sc
     }
 }
 kernel void weighted_values(device int *scores,device const int *v,device const uint *exp_table,
-                            device int *out,device atomic_uint *error,device ushort *keys,device ulong *masses,device long *numerators,constant uint2 &cfg,
+                            device int *out,device atomic_uint *error,device uint *gaps,device long2 *masses,device long *numerators,constant uint2 &cfg,
                             uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
     uint n=cfg.x,row=group/16,kv=group%16/2;device int *data=scores+group*n;
     threadgroup int maxima[128];threadgroup ulong totals[128];
@@ -446,9 +446,9 @@ kernel void weighted_values(device int *scores,device const int *v,device const 
     for(uint s=64;s;s/=2){if(lane<s)maxima[lane]=max(maxima[lane],maxima[lane+s]);threadgroup_barrier(mem_flags::mem_threadgroup);}
     ulong mass=0;
     for(uint i=lane;i<=row;i+=128){
-        uint addr=uint(maxima[0]-data[i]+32)/64;
+        uint gap=uint(maxima[0]-data[i]),addr=(gap+32)/64;
         uint p=addr<4096?exp_table[addr]:0;data[i]=int(p);mass+=p;
-        if(row<cfg.y)keys[(8*row+group%16)*(row+1)+i]=ushort(min(addr,4096u));
+        if(row<cfg.y)gaps[(8*row+group%16)*(row+1)+i]=gap;
     }
     totals[lane]=mass;threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
     for(uint s=64;s;s/=2){if(lane<s)totals[lane]+=totals[lane+s];threadgroup_barrier(mem_flags::mem_threadgroup);}
@@ -458,7 +458,7 @@ kernel void weighted_values(device int *scores,device const int *v,device const 
         if((term>0 && value>LONG_MAX-term)||(term<0 && value<LONG_MIN-term)){atomic_store_explicit(error,1u,memory_order_relaxed);break;}
         value+=term;
     }
-    if(row<cfg.y){if(!lane)masses[group]=totals[0];numerators[group*128+lane]=value;}
+    if(row<cfg.y){if(!lane)masses[group]=long2(totals[0],maxima[0]);numerators[group*128+lane]=value;}
     out[group*128+lane]=activation(nearest(value,totals[0]),error);
 }
 kernel void residual(device const int *x,device const int *y,device int *out,device atomic_uint *error,
@@ -2353,10 +2353,10 @@ kernel void join_point(device const F *t,device const F *ch,device F *out,consta
     if(j<time_bits+10)out[j]=j<time_bits?t[j]:ch[j-time_bits];
 }
 
-kernel void causal_division_rows(device const long *num,device const ulong *mass,device const int *output,
+kernel void causal_division_rows(device const long *num,device const long2 *mass,device const int *output,
     device const F *time,device const F *channel,device F *work,constant uint2 &cfg,
     uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
-    uint q=g/16,h=g%16;bool live=q<cfg.x;ulong m=live?mass[g]:0;F w=eq_index(channel+4,7,j);
+    uint q=g/16,h=g%16;bool live=q<cfg.x;ulong m=live?mass[g].x:0;F w=eq_index(channel+4,7,j);
     long a=live?num[g*128+j]:0;int y=live?output[g*128+j]:0;
     threadgroup Pair parts[128];reduce(parts,{signed_long(w,a),signed_scale(w,y)},j);
     if(!j){F mf=as_type<F>(ulong2(m,0));device F *z=work+5*g;
@@ -2371,10 +2371,10 @@ kernel void causal_division(device F *work,device F *record,device ulong *digest
     if(j<4)out[4*d+j]=work[1+j];threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
     if(!j){key_bind(digest,0x6d75732d74746170ul,out+4*d,4);out[4*d+4]=key_mix(digest,0);}
 }
-kernel void causal_pv_rows(device const ushort *keys,device const uint *table,device const int *values,
+kernel void causal_pv_rows(device const uint *gaps,device const uint *table,device const int *values,
     device const F *time,device const F *channel,device const F *stats,device F *work,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
     if(i>=16*cfg.y)return;uint t=i%cfg.y,h=i/cfg.y,d=ctz(cfg.y)+4;F p=F(0),v=F(0);
-    for(uint q=t;q<cfg.x;q++){uint addr=keys[(8*q+h)*(q+1)+t];if(addr<4096)p=field_add(p,scale_word(time[q],table[addr]));}
+    for(uint q=t;q<cfg.x;q++){uint addr=(gaps[(8*q+h)*(q+1)+t]+32)/64;if(addr<4096)p=field_add(p,scale_word(time[q],table[addr]));}
     if(t<cfg.x)for(uint c=0;c<128;c++)v=field_add(v,signed_scale(channel[c],values[(t*8+h/2)*128+c]));
     device F *z=work+3*i;z[0]=eq_index(stats+3*d+d-4,4,h);z[1]=p;z[2]=field_add(v,stats[4*d+4]);
 }
@@ -2392,4 +2392,37 @@ kernel void value_projection_seed(device const F *basis,device const F *rem,devi
     F r=F(0);for(uint c=j;c<1024;c+=128)r=field_add(r,times(basis[c],rem[c]));
     threadgroup Pair tmp[128];reduce(tmp,{r,F(0)},j);
     if(!j){out[2]=tmp[0].zero;key_bind(digest,0x6a72707674746170ul,out,3);}
+}
+
+// Each shard sums four 32-bit limbs independently. A companion counter records
+// each carry, so atomic update order cannot affect the field element.
+constant uint exp_shards=16,exp_bucket_count=4097;
+kernel void exp_hist_clear(device uint *bins,constant uint &n,uint i [[thread_position_in_grid]]){if(i<n)bins[i]=0;}
+kernel void causal_exp_hist(device const uint *gaps,device const long2 *mass,device const F *qe,device const F *he,
+    device const F *ke,device atomic_uint *bins,device Quartic *rows,constant uint &live,
+    uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    uint q=g/16,h=g%16;F base=times(qe[q],he[h]);int maximum=int(mass[g].y);Quartic v={};
+    for(uint k=j;k<=q;k+=128){
+        uint gap=gaps[(8*q+h)*(q+1)+k],addr=min((gap+32)/64,4096u);uint2 b=gap_bounds(addr);
+        F w=times(base,ke[k]);uint bucket=((g+k)%exp_shards*exp_bucket_count+addr)*8;
+        for(uint limb=0;limb<4;limb++){
+            uint x=w[limb],old=atomic_fetch_add_explicit(bins+bucket+limb,x,memory_order_relaxed);
+            if(old>~x)atomic_fetch_add_explicit(bins+bucket+4+limb,1u,memory_order_relaxed);
+        }
+        v=plus4(v,{signed_scale(w,maximum),signed_scale(w,maximum-int(gap)),scale_word(w,gap-b.x),scale_word(w,b.y-gap)});
+    }
+    threadgroup Quartic tmp[128];sum4(tmp,v,j);if(!j)rows[g]=tmp[0];
+}
+kernel void causal_exp_bind(device const Quartic *rows,device F *record,device ulong *digest,constant uint &count,uint j [[thread_index_in_threadgroup]]){
+    Quartic v={};for(uint i=j;i<count;i+=128)v=plus4(v,rows[i]);threadgroup Quartic tmp[128];sum4(tmp,v,j);
+    if(!j){*(device Quartic*)(record+1)=tmp[0];key_bind(digest,0x7078652d74746170ul,record,5);for(uint k=0;k<3;k++)record[5+k]=key_mix(digest,k);}
+}
+kernel void causal_exp_pairs(device const uint *bins,device const uint *lut,device const F *mix,device F *a,device F *b,
+    constant uint &unused,uint i [[thread_position_in_grid]]){
+    F w=F(0),v=F(0);if(i<exp_bucket_count){
+        for(uint j=0;j<exp_shards;j++){device const uint4 *p=(device const uint4*)(bins+8*(j*exp_bucket_count+i));
+            uint4 hi=p[1];F carry=field_add(F(0,hi.x,hi.y,hi.z),as_type<F>(ulong2(ulong(hi.w)*delta,0)));
+            w=field_add(w,field_add(field_add(p[0],F(0)),carry));}
+        uint2 r=gap_bounds(i);v=field_add(field_add(scale_word(mix[0],r.x),scale_word(mix[1],r.y-r.x)),field_add(mix[2],i<4096?word(lut[i]):F(0)));
+    }a[i]=w;b[i]=v;
 }

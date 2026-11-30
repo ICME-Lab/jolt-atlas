@@ -283,6 +283,15 @@ with open(sys.argv[1],'rb') as f:
             use akita_config::proof_optimized::fp128::Field;
             let field = |v| unsafe { Field::from_canonical_u128(v) };
             for (d, &pos) in claims.down.iter().zip(positions) {
+                if pos == 0 {
+                    // Every head attends to the same single key, whose gap from the maximum is zero.
+                    let [maximum, score, lower, upper] = d.previous_exp_interval;
+                    assert_eq!((maximum, lower, upper), (score, 0, 31));
+                    let at_zero = d.previous_exp_point.iter().fold(field(1), |w, &x| {
+                        w * (field(1) - field(x))
+                    });
+                    assert_eq!(field(d.previous_exp_histogram), at_zero);
+                }
                 let n = (pos as usize + 1) * 1024;
                 let raw = &cert.residual(26).unwrap()[..n];
                 let normalized: Vec<_> = raw
@@ -501,6 +510,9 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].weighted_values[0].remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].remainder ^= 1;
+    proof.down[0].input.causal.histogram ^= 1;
+    reject(proof);
+    proof.down[0].input.causal.histogram ^= 1;
     proof.down[0].input.causal.normalized ^= 1;
     reject(proof);
     proof.down[0].input.causal.normalized ^= 1;
@@ -615,7 +627,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         assert_eq!(groups.len(), 13);
         eprintln!(
-            "1024-token trace + partial reverse proof through block 26 causal P×V and V projection wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + partial reverse proof through block 26 causal exponential table and V projection wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected

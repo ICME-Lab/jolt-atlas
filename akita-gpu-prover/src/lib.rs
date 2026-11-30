@@ -253,6 +253,10 @@ mod metal {
                     "causal_pv_sum",
                     "value_channel",
                     "value_projection_seed",
+                    "exp_hist_clear",
+                    "causal_exp_hist",
+                    "causal_exp_bind",
+                    "causal_exp_pairs",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2271,8 +2275,8 @@ mod metal {
             let previous = commit
                 .map(|_| -> Result<_, String> {
                     Ok(BlockTrace {
-                        keys: m.buffer(16 * live * (live + 1), true)?,
-                        masses: m.buffer(16 * live * 8, true)?,
+                        keys: m.buffer(32 * live * (live + 1), true)?,
+                        masses: m.buffer(16 * live * 16, true)?,
                         numerators: m.buffer(2048 * live * 8, true)?,
                         values: buf(1024)?,
                         value_rem: buf(1024)?,
@@ -2413,7 +2417,8 @@ mod metal {
                 + 1
                 + 8 * (input_rounds - 6)
                 + 7
-                + 22;
+                + 22
+                + 34;
             let input_records = commit
                 .map(|_| m.buffer(k * input_stride * 16, false))
                 .transpose()?;
@@ -3767,6 +3772,50 @@ mod metal {
                         m.dispatch(e, 7, &[(wtiles, 0), (gb, 0)], [32u32, 1024], 8);
                         m.record_product(e, ga, gb, dc, dm, dp, 1024);
                         m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(factors + 1)], 10u32, 1);
+                        let ex = factors + 24;
+                        let bins = 16u32 * 4097 * 8;
+                        let rows = (wtiles, bins as usize * 4);
+                        m.dispatch(
+                            e,
+                            4,
+                            &[rec(division + 3 * depth), (ga, 0)],
+                            time,
+                            time.div_ceil(128) as usize,
+                        );
+                        m.dispatch(e, 4, &[rec(pt), (common, 0)], 16u32, 1);
+                        m.dispatch(
+                            e,
+                            4,
+                            &[rec(pt + 4), (gb, 0)],
+                            time,
+                            time.div_ceil(128) as usize,
+                        );
+                        m.dispatch(e, 153, &[(wtiles, 0)], bins, bins.div_ceil(128) as usize);
+                        m.dispatch(
+                            e,
+                            154,
+                            &[
+                                (keys, 0),
+                                (masses, 0),
+                                (ga, 0),
+                                (common, 0),
+                                (gb, 0),
+                                (wtiles, 0),
+                                rows,
+                            ],
+                            live,
+                            live as usize * 16,
+                        );
+                        m.dispatch(e, 155, &[rows, rec(ex - 1), (dc, 0)], live * 16, 1);
+                        m.dispatch(
+                            e,
+                            156,
+                            &[(wtiles, 0), (&self.exp, 0), rec(ex + 4), (ga, 0), (gb, 0)],
+                            0u32,
+                            64,
+                        );
+                        m.record_product(e, ga, gb, dc, dm, dp, 8192);
+                        m.dispatch(e, 77, &[(dm, 0), (ga, 0), rec(ex + 5)], 13u32, 1);
                     }
                     m.dispatch(
                         e,
@@ -4120,6 +4169,15 @@ mod metal {
                                                 let pv = div.add(4 * d + 5);
                                                 super::InputProduct {
                                                     causal: super::CausalProduct {
+                                                        interval: pv
+                                                            .add(4 * d + 24)
+                                                            .cast::<[u128; 4]>()
+                                                            .read(),
+                                                        exp: pv
+                                                            .add(4 * d + 31)
+                                                            .cast::<[[u128; 2]; 13]>()
+                                                            .read(),
+                                                        histogram: pv.add(4 * d + 57).read(),
                                                         value_remainder: pv.add(4 * d + 2).read(),
                                                         projection: pv
                                                             .add(4 * d + 3)
@@ -4686,6 +4744,9 @@ pub struct ResidualNorm {
     pub residual: u128,
 }
 pub struct CausalProduct {
+    pub interval: [u128; 4],
+    pub exp: [[u128; 2]; 13],
+    pub histogram: u128,
     pub value_remainder: u128,
     pub projection: [[u128; 2]; 10],
     pub normalized: u128,
@@ -4737,6 +4798,9 @@ pub struct DownProof {
     pub gate: u128,
 }
 pub struct DownClaim {
+    pub previous_exp_point: Vec<u128>,
+    pub previous_exp_histogram: u128,
+    pub previous_exp_interval: [u128; 4],
     pub previous_v_input_point: Vec<u128>,
     pub previous_v_input: u128,
     pub previous_v_remainder: u128,
@@ -5442,32 +5506,7 @@ pub fn reduce_greedy_head(
                     ),
                 );
                 let (table_point, digest, end) = product_rounds(seed, combined, &pv.exp_rounds)?;
-                let table_eval = equality(&table_point)
-                    .into_iter()
-                    .take(4097)
-                    .enumerate()
-                    .fold(0, |a, (j, w)| {
-                        let l = (64 * j).saturating_sub(32);
-                        let u = if j == 4096 {
-                            2 * 0xfffffff
-                        } else {
-                            64 * j + 31
-                        };
-                        let exp = u128::from(exp_table.get(j).copied().unwrap_or(0));
-                        add(
-                            a,
-                            mul(
-                                w,
-                                add(
-                                    exp,
-                                    add(
-                                        mix[2],
-                                        add(mul(mix[0], l as u128), mul(mix[1], (u - l) as u128)),
-                                    ),
-                                ),
-                            ),
-                        )
-                    });
+                let table_eval = exp_interval_eval(&table_point, &mix, &exp_table);
                 if end != mul(pv.histogram, table_eval) {
                     return Err("exponential table sumcheck failed".into());
                 }
@@ -6101,7 +6140,7 @@ pub fn reduce_greedy_head(
                 b"pattvprj",
                 &[cp.factors[0], cp.factors[1], cp.value_remainder],
             );
-            let (channel, _, end) = product_rounds(
+            let (channel, v_digest, end) = product_rounds(
                 seed,
                 add(mul(16384, cp.factors[1]), cp.value_remainder),
                 &cp.projection,
@@ -6116,6 +6155,47 @@ pub fn reduce_greedy_head(
             {
                 return Err("causal V projection failed".into());
             }
+            if cp
+                .interval
+                .iter()
+                .chain([&cp.histogram])
+                .any(|&v| v >= MODULUS)
+            {
+                return Err("noncanonical causal exponential claim".into());
+            }
+            let [mx, score, low, high] = cp.interval;
+            let seed = bind(
+                v_digest,
+                b"patt-exp",
+                &[cp.normalized, mx, score, low, high],
+            );
+            let mix = draw_fields(seed, 3);
+            let mut prefix = 0;
+            let mut mask = 0;
+            for (q, k) in equality(query_time)
+                .into_iter()
+                .zip(equality(&pv_point[4..]))
+                .take(r.position as usize + 1)
+            {
+                prefix = add(prefix, k);
+                mask = add(mask, mul(q, prefix));
+            }
+            let target = add(
+                cp.factors[0],
+                add(
+                    mul(mix[0], sub(sub(mx, score), low)),
+                    add(mul(mix[1], add(low, high)), mul(mix[2], mask)),
+                ),
+            );
+            let (table_point, _, end) = product_rounds(seed, target, &cp.exp)?;
+            if end
+                != mul(
+                    cp.histogram,
+                    exp_interval_eval(&table_point, &mix, &exp_table),
+                )
+            {
+                return Err("causal exponential table failed".into());
+            }
             let mut previous_v_input_point = pv_point[4..].to_vec();
             previous_v_input_point.extend(channel);
             let mut previous_value_point = ot.to_vec();
@@ -6123,6 +6203,9 @@ pub fn reduce_greedy_head(
             let mut previous_hidden_point = ft.to_vec();
             previous_hidden_point.extend(ch);
             Ok(DownClaim {
+                previous_exp_point: table_point,
+                previous_exp_histogram: cp.histogram,
+                previous_exp_interval: cp.interval,
                 previous_v_input_point,
                 previous_v_input: cp.normalized,
                 previous_v_remainder: cp.value_remainder,
@@ -6620,6 +6703,34 @@ fn signed_product(value: u128, weight: i32) -> u128 {
     } else {
         n
     }
+}
+fn exp_interval_eval(table_point: &[u128], mix: &[u128], exp_table: &[u32]) -> u128 {
+    equality(table_point)
+        .into_iter()
+        .take(4097)
+        .enumerate()
+        .fold(0, |a, (j, w)| {
+            let l = (64 * j).saturating_sub(32);
+            let u = if j == 4096 {
+                2 * 0xfffffff
+            } else {
+                64 * j + 31
+            };
+            let exp = u128::from(exp_table.get(j).copied().unwrap_or(0));
+            add(
+                a,
+                mul(
+                    w,
+                    add(
+                        exp,
+                        add(
+                            mix[2],
+                            add(mul(mix[0], l as u128), mul(mix[1], (u - l) as u128)),
+                        ),
+                    ),
+                ),
+            )
+        })
 }
 fn rope_table(tokens: usize) -> Vec<[i32; 2]> {
     (0..tokens)

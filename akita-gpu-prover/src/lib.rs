@@ -614,7 +614,7 @@ mod metal {
                 record,
             )
         }
-        fn submit(&self, record: impl FnOnce(Id) -> Result<(), String>) -> Result<f64, String> {
+        fn enqueue(&self, record: impl FnOnce(Id) -> Result<(), String>) -> Result<Object, String> {
             let _pool = Pool::new();
             unsafe {
                 let cmd = Object::take(objc_retain(send!(self.queue.id(),"commandBuffer";Id)))?;
@@ -626,12 +626,21 @@ mod metal {
                 send!(encoder,"endEncoding";());
                 encoded?;
                 send!(cmd.id(),"commit";());
+                Ok(cmd)
+            }
+        }
+        fn finish(cmd: &Object) -> Result<f64, String> {
+            let _pool = Pool::new();
+            unsafe {
                 send!(cmd.id(),"waitUntilCompleted";());
                 if send!(cmd.id(),"status";usize) != 4 {
                     return Err(error(send!(cmd.id(),"error";Id)));
                 }
                 Ok(send!(cmd.id(),"GPUEndTime";f64) - send!(cmd.id(),"GPUStartTime";f64))
             }
+        }
+        fn submit(&self, record: impl FnOnce(Id) -> Result<(), String>) -> Result<f64, String> {
+            Self::finish(&self.enqueue(record)?)
         }
         fn run_product(
             &self,
@@ -3104,6 +3113,9 @@ mod metal {
         rem: Object,
     }
     pub struct ProvingTimes {
+        pub forward_gpu: f64,
+        pub lookup_commit_gpu: f64,
+        pub reverse_and_head_gpu: f64,
         pub model: std::time::Duration,
         pub greedy: std::time::Duration,
         pub lookup: std::time::Duration,
@@ -3118,6 +3130,8 @@ mod metal {
         pub selected: Vec<u32>,
         pub scores: Vec<i32>,
         pub gpu_seconds: f64,
+        forward_gpu: f64,
+        lookup_commit_gpu: f64,
         count: usize,
     }
     impl Trace {
@@ -3638,6 +3652,11 @@ mod metal {
             Ok((
                 trace.selected,
                 ProvingTimes {
+                    forward_gpu: trace.forward_gpu,
+                    lookup_commit_gpu: trace.lookup_commit_gpu,
+                    reverse_and_head_gpu: trace.gpu_seconds
+                        - trace.forward_gpu
+                        - trace.lookup_commit_gpu,
                     model,
                     greedy,
                     lookup,
@@ -3932,7 +3951,97 @@ mod metal {
                 })
                 .transpose()?;
             let ids = m.buffer(k * 4, false)?;
-            let stage = |e: Id, forward: bool, root_offsets: &[usize; 29], masks: &[u64]| unsafe {
+            let commit_lookups = |e: Id, root_offsets: &[usize; 29], masks: &[u64]| unsafe {
+                if let Some((keys, _, group)) = &silu_witness {
+                    let stats = &row_tables.as_ref().unwrap().0;
+                    for layer in 0..28 {
+                        let counts = super::layer_groups(layer, live, live, masks[layer.min(26)]);
+                        for j in 0..root_offsets[layer + 1] - root_offsets[layer] {
+                            let mut first = j;
+                            let kind = counts
+                                .iter()
+                                .position(|&n| {
+                                    if first < n {
+                                        true
+                                    } else {
+                                        first -= n;
+                                        false
+                                    }
+                                })
+                                .unwrap();
+                            let gaps = gap_scratch.as_ref().unwrap();
+                            if kind == 2 && first == 0 {
+                                m.dispatch(
+                                    e,
+                                    197,
+                                    &[
+                                        (
+                                            attention_archive.as_ref().unwrap(),
+                                            layer * live * 3088 * 4,
+                                        ),
+                                        (gaps, 0),
+                                    ],
+                                    live as u32,
+                                    16 * live,
+                                );
+                            }
+                            m.dispatch(
+                                e,
+                                if kind >= 4 {
+                                    201
+                                } else if kind >= 2 {
+                                    198
+                                } else {
+                                    190
+                                },
+                                &[
+                                    if kind >= 4 {
+                                        (
+                                            norm_archive.as_ref().unwrap(),
+                                            archive_slot(layer, kind) * live * 2056 * 4,
+                                        )
+                                    } else if kind >= 2 {
+                                        (gaps, 0)
+                                    } else {
+                                        (keys, layer * live * 3072 * 4)
+                                    },
+                                    (&group.addresses, 0),
+                                    (stats, (ROW_WORDS * live + layer) * 8),
+                                ],
+                                [
+                                    (first * 47) as u32,
+                                    live as u32,
+                                    if kind >= 27 {
+                                        3
+                                    } else if kind >= 24 || layer == 27 && kind == 6 {
+                                        2
+                                    } else {
+                                        (kind % 2) as u32
+                                    },
+                                ],
+                                47 * 32,
+                            );
+                            group.key.record_commit(e, group)?;
+                            m.dispatch(
+                                e,
+                                163,
+                                &[
+                                    (&group.root, 0),
+                                    (
+                                        stats,
+                                        (ROW_WORDS * live + 27) * 8
+                                            + (root_offsets[layer] + j) * 256,
+                                    ),
+                                ],
+                                16u32,
+                                1,
+                            );
+                        }
+                    }
+                }
+                Ok(())
+            };
+            let stage = |e: Id, forward: bool, root_offsets: &[usize; 29]| unsafe {
                 let run = |pipe, args: &[&Object], arg: u32, groups: usize| {
                     let bindings: Vec<_> = args.iter().map(|v| (*v, 0)).collect();
                     m.dispatch(e, pipe, &bindings, arg, groups)
@@ -4486,93 +4595,6 @@ mod metal {
                     }
                     if commit.is_some() {
                         return Ok(());
-                    }
-                }
-                if let Some((keys, _, group)) = &silu_witness {
-                    let stats = &row_tables.as_ref().unwrap().0;
-                    for layer in 0..28 {
-                        let counts = super::layer_groups(layer, live, live, masks[layer.min(26)]);
-                        for j in 0..root_offsets[layer + 1] - root_offsets[layer] {
-                            let mut first = j;
-                            let kind = counts
-                                .iter()
-                                .position(|&n| {
-                                    if first < n {
-                                        true
-                                    } else {
-                                        first -= n;
-                                        false
-                                    }
-                                })
-                                .unwrap();
-                            let gaps = gap_scratch.as_ref().unwrap();
-                            if kind == 2 && first == 0 {
-                                m.dispatch(
-                                    e,
-                                    197,
-                                    &[
-                                        (
-                                            attention_archive.as_ref().unwrap(),
-                                            layer * live * 3088 * 4,
-                                        ),
-                                        (gaps, 0),
-                                    ],
-                                    live as u32,
-                                    16 * live,
-                                );
-                            }
-                            m.dispatch(
-                                e,
-                                if kind >= 4 {
-                                    201
-                                } else if kind >= 2 {
-                                    198
-                                } else {
-                                    190
-                                },
-                                &[
-                                    if kind >= 4 {
-                                        (
-                                            norm_archive.as_ref().unwrap(),
-                                            archive_slot(layer, kind) * live * 2056 * 4,
-                                        )
-                                    } else if kind >= 2 {
-                                        (gaps, 0)
-                                    } else {
-                                        (keys, layer * live * 3072 * 4)
-                                    },
-                                    (&group.addresses, 0),
-                                    (stats, (ROW_WORDS * live + layer) * 8),
-                                ],
-                                [
-                                    (first * 47) as u32,
-                                    live as u32,
-                                    if kind >= 27 {
-                                        3
-                                    } else if kind >= 24 || layer == 27 && kind == 6 {
-                                        2
-                                    } else {
-                                        (kind % 2) as u32
-                                    },
-                                ],
-                                47 * 32,
-                            );
-                            group.key.record_commit(e, group)?;
-                            m.dispatch(
-                                e,
-                                163,
-                                &[
-                                    (&group.root, 0),
-                                    (
-                                        stats,
-                                        (ROW_WORDS * live + 27) * 8
-                                            + (root_offsets[layer] + j) * 256,
-                                    ),
-                                ],
-                                16u32,
-                                1,
-                            );
-                        }
                     }
                 }
                 run(25, &[&residuals[28], &pos, &head], 1024, k * 8);
@@ -6726,7 +6748,9 @@ mod metal {
                 }
                 Ok(())
             };
-            let mut gpu_seconds = m.submit(|e| stage(e, true, &[0; 29], &[]))?;
+            let forward_gpu = m.submit(|e| stage(e, true, &[0; 29]))?;
+            let mut gpu_seconds = forward_gpu;
+            let mut lookup_commit_gpu = 0.;
             let mut row_words = 0;
             if let Some((stats, _)) = &row_tables {
                 let prefix = unsafe {
@@ -6734,8 +6758,12 @@ mod metal {
                 };
                 let slots = super::silu_offsets(live, prefix).map_err(|e| e.to_string())?;
                 row_words = super::stored_words(live, &slots);
-                gpu_seconds +=
-                    m.submit(|e| stage(e, false, &slots, &prefix[ROW_WORDS * live..]))?;
+                let commits =
+                    m.enqueue(|e| commit_lookups(e, &slots, &prefix[ROW_WORDS * live..]))?;
+                // Ordered command buffers on one queue. Encode the consumer while the GPU commits.
+                let reverse = m.submit(|e| stage(e, false, &slots))?;
+                lookup_commit_gpu = Metal::finish(&commits)?;
+                gpu_seconds += lookup_commit_gpu + reverse;
             }
             unsafe {
                 if Metal::contents::<u32>(&error).read() != 0 {
@@ -7121,6 +7149,8 @@ mod metal {
                         residuals,
                         selected: std::slice::from_raw_parts(Metal::contents(&ids), k).to_vec(),
                         gpu_seconds,
+                        forward_gpu,
+                        lookup_commit_gpu,
                         count: n,
                     },
                     roots,

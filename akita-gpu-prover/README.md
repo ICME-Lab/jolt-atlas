@@ -63,7 +63,10 @@ the sign-dependent tie at an even divisor.
 
 `Qwen3::prove` writes the model proof and its Akita openings to the supplied
 writer. It returns the greedy token IDs and elapsed times for model execution
-and commitments, greedy openings, and lookup openings. The proof carries one
+and commitments, greedy openings, and lookup openings. Metal reports GPU
+time separately for forward witness generation, lookup commitments, and
+the reverse proof including the output head. The two dependent command
+buffers for commitment and reduction use the same queue. The proof carries one
 winning score per requested position. `VerifierKey::verify_model_bytes` takes
 the public weights, checkpoint digest, input tokens, positions, selected IDs and proof
 bytes, and checks the scores, model equations and openings independently.

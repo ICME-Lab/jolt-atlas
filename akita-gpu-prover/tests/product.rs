@@ -270,6 +270,7 @@ with open(sys.argv[1],'rb') as f:
             if let Some(p) = path {
                 bytes = std::fs::read(p).unwrap();
             }
+            eprintln!("GPU forward and witness capture {:.3}s, lookup commitments {:.3}s, reverse model and output head including its commitments {:.3}s", times.forward_gpu, times.lookup_commit_gpu, times.reverse_and_head_gpu);
             eprintln!("{n} tokens, greedy IDs {ids:?}: model and commitments {:?}, greedy openings {:?}, {} lookup openings {:?}, generation including write {:?}, {} bytes", times.model, times.greedy, times.lookup_groups, times.lookup, generation, bytes.len());
             (reference, bytes)
         };

@@ -219,7 +219,7 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
     let proof = opening.root_prefix();
     let site = ProtocolSiteId::default();
     let wire = opening.root_relation_prefix();
-    let extended = opening.recursive_range_prefix();
+    let extended = opening.trace_fold_prefix();
     let mut verifier = new_verifier_channel(b"model/session", &extended);
     bind_instance(
         &mut verifier,
@@ -637,6 +637,148 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             }
         });
     assert_eq!(v3, expected.to_canonical_u128());
+    {
+        for &r in &p3 {
+            receive_field_group::<Field>(&mut verifier, site, 3).unwrap();
+            verifier.check_grind(2).unwrap();
+            assert_eq!(verifier.challenges::<Field>(1).unwrap(), [field(r)]);
+        }
+        assert_eq!(
+            receive_field_group::<Field>(&mut verifier, site, 1).unwrap(),
+            [field(v3)]
+        );
+        public_fields(
+            &mut verifier,
+            site,
+            &p3.iter().copied().map(field).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        public_fields(&mut verifier, site, &[field(v3)]).unwrap();
+        let cols = eq_table(&p3[6..16].iter().copied().map(field).collect::<Vec<_>>());
+        let mut digits = Vec::new();
+        let src = opening.recursive_witness();
+        let blocks = src.len().div_ceil(65536);
+        let depth_open = 128usize.div_ceil(basis);
+        for block in src.chunks(65536) {
+            let mut rows = [field(0); 64];
+            for (row, &weight) in block.chunks_exact(64).zip(&cols) {
+                for (acc, &x) in rows.iter_mut().zip(row) {
+                    let w = weight * field(x.unsigned_abs() as u128);
+                    if x < 0 {
+                        *acc -= w;
+                    } else {
+                        *acc += w;
+                    }
+                }
+            }
+            let start = digits.len();
+            digits.resize(start + 64 * depth_open, 0);
+            for (k, row) in rows.into_iter().enumerate() {
+                let x = row.to_canonical_u128();
+                let mut n = if x > MODULUS / 2 {
+                    -((MODULUS - x) as i128)
+                } else {
+                    x as i128
+                };
+                let radix = 1i128 << basis;
+                for j in 0..depth_open {
+                    let d = (n + radix / 2).rem_euclid(radix) - radix / 2;
+                    digits[start + j * 64 + k] = d as i8;
+                    n = (n - d) / radix;
+                }
+            }
+        }
+        let k = opening.trace_response_digits().len();
+        assert_eq!(&opening.trace_witness()[k..k + digits.len()], digits);
+        let outer = if variables == 13 { 128 } else { 64 };
+        let body_end = k + digits.len() * (1 + if variables == 13 { 8 } else { 5 });
+        let mut image = product(public, &digits, 64);
+        for degree in [32, 16] {
+            let bits: Vec<_> = (0..128)
+                .flat_map(|bit| {
+                    image
+                        .iter()
+                        .map(move |&x| -(((field(0) - x).to_canonical_u128() >> bit & 1) as i8))
+                })
+                .collect();
+            let start = body_end + 128 * if degree == 32 { outer } else { outer + 64 + 32 };
+            assert_eq!(&opening.trace_witness()[start..start + bits.len()], bits);
+            image = product(public, &bits, degree);
+        }
+        assert_eq!(
+            receive_field_group::<Field>(&mut verifier, site, 16).unwrap(),
+            image
+        );
+        akita_transcript::receive_nonce(&mut verifier).unwrap();
+        verifier
+            .check_grind(blocks.next_power_of_two().ilog2())
+            .unwrap();
+        let stream = FoldChallengeFamily::new(
+            FoldChallengeDrawDomain::EvaluationTrace,
+            64,
+            SparseChallengeConfig {
+                count_pm1: 31,
+                count_pm2: 10,
+            },
+            None,
+        )
+        .unwrap()
+        .stream(blocks)
+        .unwrap();
+        let coins = verifier
+            .challenge_message(stream.message_len(), |b| stream.decode(b))
+            .unwrap()
+            .unwrap();
+        let mut response = vec![0i32; 65536];
+        for (x, coin) in src.chunks(65536).zip(coins) {
+            for (&shift, &v) in coin.positions.iter().zip(&coin.coeffs) {
+                for (i, &digit) in x.iter().enumerate() {
+                    let j = (i & 63) + shift as usize;
+                    let d = i32::from(digit) * i32::from(v);
+                    response[(i & !63) + (j & 63)] += if j >= 64 { -d } else { d };
+                }
+            }
+        }
+        let trace_depth = opening.trace_response_digits().len() / 65536;
+        for (i, &n) in response.iter().enumerate() {
+            let actual = (0..trace_depth).rev().fold(0, |a, j| {
+                (a << basis)
+                    + i32::from(
+                        opening.trace_response_digits()[((i / 64) * trace_depth + j) * 64 + i % 64],
+                    )
+            });
+            assert_eq!(actual, n);
+        }
+    }
+    let mut wire = opening.trace_range_prefix();
+    let check = |proof: &[u8]| {
+        akita_gpu_prover::reduce_trace_range(
+            seed,
+            b"model/session",
+            &actual,
+            &point,
+            &opening.values,
+            proof,
+            &matrix,
+        )
+    };
+    let (commitment, coords, trace_image) = check(&wire).unwrap();
+    assert_eq!(
+        commitment.map(u128::to_le_bytes).as_flattened(),
+        &opening.trace_commitment()
+    );
+    let eq = eq_table(&coords.into_iter().map(field).collect::<Vec<_>>());
+    let direct = opening
+        .trace_witness()
+        .iter()
+        .zip(eq)
+        .fold(field(0), |sum, (&digit, weight)| {
+            let x = i32::from(digit);
+            sum + weight * field((x * (x + 1)) as u128)
+        });
+    assert_eq!(trace_image, direct.to_canonical_u128());
+    wire[opening.trace_fold_prefix().len() - 32] ^= 1;
+    assert!(check(&wire).is_err());
     let i = relation.len() - 16;
     relation[i] ^= 1;
     assert!(verify_relation(&relation).is_err());
@@ -1067,7 +1209,7 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             .collect::<Vec<_>>(),
         opening.successor_evaluation_commitment()
     );
-    for (input, nd, nc, nr, ns, outer_ranks, commitment) in [
+    for (input, nd, nc, nr, ns, outer_ranks, bits, levels, commitment) in [
         (
             expected.as_slice(),
             nd,
@@ -1075,6 +1217,8 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             nr,
             ns,
             1,
+            bits,
+            levels,
             opening.successor_commitment(),
         ),
         (
@@ -1084,10 +1228,26 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             if variables == 13 { 8 } else { 5 },
             1,
             if variables == 13 { 2 } else { 1 },
+            bits,
+            levels,
             opening.recursive_commitment(),
+        ),
+        (
+            opening.trace_witness(),
+            64,
+            1024,
+            if variables == 13 { 5 } else { 4 },
+            1,
+            if variables == 13 { 2 } else { 1 },
+            if variables == 13 { 6 } else { 5 },
+            if variables == 13 { 22 } else { 26 },
+            opening.trace_commitment(),
         ),
     ] {
         let first = nc == c && nd == n;
+        let trace_source = input.len() == opening.recursive_witness().len();
+        let t_start_trace =
+            opening.trace_response_digits().len() + input.len().div_ceil(65536) * 64 * levels;
         let mut outer_high = Vec::new();
         let mut next_outer = Vec::new();
         let mut padded = input.to_vec();
@@ -1127,6 +1287,14 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
                         &digits[digits.len() - width..]
                     );
                 }
+                if trace_source {
+                    let width = nr * levels * 64;
+                    let start = t_start_trace + global_block * width;
+                    assert_eq!(
+                        &opening.trace_witness()[start..start + width],
+                        &digits[digits.len() - width..]
+                    );
+                }
                 global_block += 1;
             }
             for row in 0..outer_ranks {
@@ -1150,6 +1318,16 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
             if first {
                 high_rows[0].push(high(public, &bits, d));
                 compressed[0].push(bits.clone());
+            }
+            if trace_source {
+                let body_end = t_start_trace + global_block * nr * levels * 64;
+                let start = body_end
+                    + if d == 32 {
+                        0
+                    } else {
+                        128 * (outer_ranks * 64 + 64)
+                    };
+                assert_eq!(&opening.trace_witness()[start..start + bits.len()], bits);
             }
             next_outer = product(public, &bits, d);
         }

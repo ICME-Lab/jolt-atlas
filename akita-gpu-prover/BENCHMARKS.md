@@ -1354,7 +1354,7 @@ The prover follows the greedy output claim through all 28 blocks to the public
 input embeddings. Each row records one run on the M3 Pro. The second column
 includes the forward trace, head commitments and model Sumchecks. The PCS
 column covers all 13 head groups through the first recursive range check,
-and includes its relation Sumcheck in the last row.
+then extends through the first relation and the second range in successive rows.
 The last column times the CPU verifier separately.
 
 | Model relations included | Trace and model (s) | PCS prefixes (s) | Combined prover (s) | CPU verification (s) |
@@ -1363,6 +1363,7 @@ The last column times the CPU verifier separately.
 | With SiLU table reductions in every block | 9.887 | 2.071 | 11.959 | 5.837 |
 | With SiLU address reductions in every block | 10.205 | 2.050 | 12.256 | 3.709 |
 | Including the first recursive Akita relation per group | 10.323 | 2.317 | 12.640 | 6.849 |
+| Through the second recursive digit range per group | 9.963 | 2.522 | 12.485 | 5.998 |
 
 The four address evaluations in each added reduction are outstanding claims.
 Authenticating the lookup and rounding witnesses and finishing the recursive

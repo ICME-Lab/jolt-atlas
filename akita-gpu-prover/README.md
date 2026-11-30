@@ -75,8 +75,9 @@ remainder buffer can then feed a K16 packing dispatch and the native
 Akita commitment in the same command buffer. The independent verifier
 checks the digit-polynomial openings and a batched Sumcheck tying those
 openings to the signed remainder claims consumed by the QKV reduction.
-The exact per-entry rounding and digit-validity constraints remain to
-be connected.
+The same Sumcheck verifies each digit column's row sums, including
+padding and unused columns. Coefficient booleanness and exact
+per-entry rounding remain to be connected.
 
 The reverse pass at a requested output row batches the winning raw dot
 product with a full-vocabulary evaluation. The CPU verifier streams
@@ -96,7 +97,9 @@ The resulting evaluations still require the SiLU lookup, normalization
 and rounding constraints. The attention branch batches the causal
 weighted value relation and the QK score relation in one Metal
 submission. It carries claims for Q and K after RoPE, V, the scores,
-and the exponential weights. The rotary reductions use the public
+and the exponential weights. The sum of exponential weights is
+checked against the claimed denominator of each head with independent
+transcript challenges in the value Sumcheck. The rotary reductions use the public
 sine and cosine values and carry the Q and K claims back to the
 per-head normalization outputs. Softmax, the preceding normalization,
 and exact rounding still need their producer constraints. See

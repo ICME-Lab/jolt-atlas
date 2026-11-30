@@ -3021,9 +3021,41 @@ kernel void remainder_operands(device const int *q [[buffer(0)]],
                                uint index [[thread_position_in_grid]]) {
   constexpr uint rows = 4096;
   uint projection = index / rows, row = index % rows;
-  if (projection >= 3)
+  if (projection >= 4)
     return;
   uint q_tiles = (tokens + 1) / 2, kv_tiles = (tokens + 3) / 4;
+  if (projection == 3) {
+    uint tiles = q_tiles + 2 * kv_tiles;
+    device const F *row_weights = factors + 3 * rows + tiles;
+    device const F *coefficients = row_weights + rows;
+    F sum[16] = {};
+    for (uint tile = 0; tile < tiles; ++tile) {
+      uint i = tile;
+      device const int *data = q;
+      uint width = 2048;
+      if (i >= q_tiles) {
+        i -= q_tiles;
+        data = i < kv_tiles ? k : v;
+        i %= kv_tiles;
+        width = 1024;
+      }
+      uint index = i * rows + row;
+      if (index >= tokens * width)
+        continue;
+      uint code = uint(data[index] + 8192);
+      uint col = (tile / 11) * 47 + 4 * (tile % 11);
+      for (uint d = 0; d < 4; ++d) {
+        uint address = (code >> (4 * d)) & 15;
+        sum[address] = add(sum[address], coefficients[col + d]);
+      }
+    }
+    for (uint address = 0; address < 16; ++address) {
+      uint cell = (16 * row + address) * 4 + 3;
+      digits[cell] = sum[address];
+      weights[cell] = row_weights[row];
+    }
+    return;
+  }
   uint tiles = projection == 0 ? q_tiles : kv_tiles;
   device const F *high = factors + 3 * rows +
       (projection == 0 ? 0 : q_tiles + (projection - 1) * kv_tiles);
@@ -3040,7 +3072,7 @@ kernel void remainder_operands(device const int *q [[buffer(0)]],
   }
   F factor = mul(beta[projection], factors[index]);
   for (uint address = 0; address < 16; ++address) {
-    uint cell = (16 * row + address) * 3 + projection;
+    uint cell = (16 * row + address) * 4 + projection;
     digits[cell] = sum[address];
     weights[cell] = scale_small(factor, address);
   }
@@ -3242,19 +3274,23 @@ kernel void mlp_operands(device const int *product [[buffer(0)]],
 
 kernel void mlp_round(device const F *terms [[buffer(0)]],
                       device F *partial [[buffer(1)]],
-                      constant packed_uint3 &p [[buffer(4)]],
+                      constant uint4 &p [[buffer(4)]],
                       uint i [[thread_position_in_grid]],
                       uint group [[threadgroup_position_in_grid]],
                       uint lane [[thread_index_in_threadgroup]]) {
   F c = F(0), quad = F(0), cube = F(0);
   if (i < p.y) {
-    uint low = 3 * ((2 * i) << p.x), high = low + 3 * (1u << p.x);
+    uint low = p.w * ((2 * i) << p.x), high = low + p.w * (1u << p.x);
     F a = terms[low], b = terms[low + 1], w = terms[low + 2];
     F da = sub(terms[high], a), db = sub(terms[high + 1], b), dw = sub(terms[high + 2], w);
     F pair_delta = mul(da, db);
     c = mul(mul(a, b), w);
     quad = add(mul(pair_delta, w), mul(add(mul(a, db), mul(b, da)), dw));
     cube = mul(pair_delta, dw);
+    if (p.w == 4) {
+      c = add(c, mul(a, terms[low + 3]));
+      quad = add(quad, mul(da, sub(terms[high + 3], terms[low + 3])));
+    }
   }
   threadgroup F cache[4];
   c = reduce(c, cache, lane);
@@ -3272,7 +3308,7 @@ kernel void mlp_bind(device F *terms [[buffer(0)]],
                      device const F *partial [[buffer(1)]],
                      device ulong *duplex [[buffer(2)]],
                      device F *proof [[buffer(3)]],
-                     constant packed_uint3 &p [[buffer(4)]],
+                     constant uint4 &p [[buffer(4)]],
                      device F *challenges [[buffer(5)]],
                      device atomic_uint *status [[buffer(6)]],
                      uint i [[thread_position_in_grid]],
@@ -3304,8 +3340,8 @@ kernel void mlp_bind(device F *terms [[buffer(0)]],
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
   for (uint j = i; j < p.y; j += 128) {
-    uint low = 3 * ((2 * j) << p.x), high = low + 3 * (1u << p.x);
-    for (uint k = 0; k < 3; ++k)
+    uint low = p.w * ((2 * j) << p.x), high = low + p.w * (1u << p.x);
+    for (uint k = 0; k < p.w; ++k)
       terms[low + k] = lerp(terms[low + k], terms[high + k], point);
   }
 }
@@ -3438,9 +3474,9 @@ kernel void attention_operands(device const uint *weights [[buffer(0)]],
     for (uint c = 0; c < 128; ++c)
       v = add(v, scale_small(factor[c], value[start + c]));
   }
-  product[3 * j] = integer(int(weights[j]));
-  product[3 * j + 1] = v;
-  product[3 * j + 2] = scale[head];
+  product[4 * j] = integer(int(weights[j]));
+  product[4 * j + 1] = v;
+  product[4 * j + 2] = scale[head];
 }
 
 kernel void attention_initial(device const int *attention [[buffer(0)]],
@@ -3455,7 +3491,7 @@ kernel void attention_initial(device const int *attention [[buffer(0)]],
     a = add(a, scale_small(mul(factor[128 + head], factor[lane]), y));
   }
   for (uint j = lane; j < p.y; j += 128)
-    b = add(b, mul(mul(product[3 * j], product[3 * j + 1]), product[3 * j + 2]));
+    b = add(b, mul(mul(product[4 * j], product[4 * j + 1]), product[4 * j + 2]));
   threadgroup F cache[4];
   a = reduce(a, cache, lane);
   b = reduce(b, cache, lane);
@@ -3573,4 +3609,30 @@ kernel void rope_claims(device const F *partial [[buffer(0)]],
     claims[0] = y;
     claims[1] = r;
   }
+}
+
+kernel void attention_denominator(device const F *mixing [[buffer(0)]],
+                                   device ulong *duplex [[buffer(1)]],
+                                   device F *product [[buffer(2)]],
+                                   device atomic_uint *status [[buffer(3)]],
+                                   constant uint &keys [[buffer(4)]],
+                                   uint lane [[thread_index_in_threadgroup]]) {
+  threadgroup F point[4];
+  if (!lane) {
+    Duplex s = range_duplex(duplex);
+    for (uint bit = 0; bit < 4; ++bit) {
+      F r = F(0);
+      if (!draw_field(s, r))
+        atomic_store_explicit(status, 1u, memory_order_relaxed);
+      point[bit] = r;
+    }
+    save_range_duplex(s, duplex);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  uint head = lane / 8;
+  F factor = mixing[0];
+  for (uint bit = 0; bit < 4; ++bit)
+    factor = mul(factor, (head >> bit) & 1u ? point[bit] : sub(ONE, point[bit]));
+  for (uint key = lane % 8; key < keys; key += 8)
+    product[4 * (head * keys + key) + 3] = factor;
 }

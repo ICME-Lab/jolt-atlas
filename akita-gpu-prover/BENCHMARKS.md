@@ -1157,3 +1157,24 @@ evaluations directly for one layer and rejects an altered remainder.
 The size includes both remainder claims per layer. Timings exclude
 the initial trace, separate attention reductions, and the witness
 proofs for rounding and per-head normalization.
+
+## Softmax denominator and QKV digit row-sum constraints
+
+One sample on the corresponding real-model fixtures above. The
+attention Sumcheck independently batches the per-head sum of
+exponential weights with the weighted value relation. The remainder
+Sumcheck independently batches the total indicator mass for active
+rows, padded rows, and unused columns with the three numeric claims.
+Both changes keep the previous number of Sumcheck rounds and Akita
+openings.
+
+| Portion | Metal wall time | CPU verification | Proof bytes |
+|---|---:|---:|---:|
+| Attention reductions, 28 layers, 8 tokens | 149.24 ms | 2.14 ms | 34,496 |
+| QKV remainder reduction and two openings, one layer, 13 tokens | 747.51 ms | 462.15 ms | 148,637 |
+
+The real-model remainder replay and the two root commitments took
+93.26 ms separately. Changes in the Akita proof's encoded bytes depend
+on the transcript. These measurements include the new row-sum and
+denominator constraints. Exact rounding, Boolean indicators and
+exponential table lookups remain outside their scope.

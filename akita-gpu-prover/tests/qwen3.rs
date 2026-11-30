@@ -163,6 +163,28 @@ fn qkv_reduction_matches_the_normalized_activation() {
     assert!(cpu
         .verify_qkv_remainders(&statement, tokens.len(), &commitments, &proof)
         .is_err());
+    // A nonzero unused column cannot affect the three decoded remainders.
+    // Its valid PCS opening must still fail the row-sum constraint.
+    let mut addresses: Vec<_> = groups[0]
+        .packed
+        .read()
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let unused = 46 * REMAINDER_ROWS;
+    assert_eq!(addresses[unused], 16);
+    addresses[unused] = 0;
+    let bad_group = root.commit_resident(&addresses).unwrap();
+    let bad_groups = [bad_group, remainders.commit(&root, 1).unwrap()];
+    let roots = bad_groups.each_ref().map(CommittedRoot::payload);
+    let bad_support = remainders
+        .prove_evaluations(&statement, &bad_groups)
+        .unwrap();
+    let err = cpu
+        .verify_qkv_remainders(&statement, tokens.len(), &roots, &bad_support)
+        .err()
+        .unwrap();
+    assert_eq!(err.0, "QKV remainder terminal identity");
     eprintln!(
         "QKV remainder replay and commit {commit:?}, reduction and openings {open:?}, verify {verify_open:?}, {proof_size} bytes"
     );

@@ -140,7 +140,7 @@ impl Size {
 pub struct Metal {
     device: Object,
     queue: Object,
-    kernels: [Object; 99],
+    kernels: [Object; 97],
 }
 
 /// Public data for one model relation. The enclosing verifier derives the
@@ -239,7 +239,7 @@ impl Metal {
                 return Err(metal_error(failure, "Metal compilation"));
             }
             let library = Object::owned(raw, "Metal library")?;
-            let mut kernels = Vec::with_capacity(99);
+            let mut kernels = Vec::with_capacity(97);
             for name in [
                 "begin_segment",
                 "coefficients",
@@ -317,9 +317,7 @@ impl Metal {
                 "head_contract",
                 "head_claims",
                 "norm_claims",
-                "layer_axes",
-                "layer_claims",
-                "layer_mix",
+                "residual_claims",
                 "mlp_operands",
                 "mlp_round",
                 "mlp_bind",
@@ -6207,15 +6205,14 @@ impl LayerBuffers {
         );
     }
 
-    fn record(
+    fn record_mid(
         &self,
         batch: &Batch<'_>,
         model: &Qwen3<'_>,
         layer: &QwenLayer,
-        boundary: [&Buffer; 3],
-        mlp_rows: Option<[&Buffer; 2]>,
+        before: &Buffer,
+        mid: &Buffer,
     ) {
-        let [before, mid, after] = boundary;
         let n = self.projection.rows;
         self.record_attention(batch, model, layer, before);
         self.projection.project(
@@ -6233,6 +6230,19 @@ impl LayerBuffers {
             (n * 1024).div_ceil(LANES),
             LANES,
         );
+    }
+
+    fn record(
+        &self,
+        batch: &Batch<'_>,
+        model: &Qwen3<'_>,
+        layer: &QwenLayer,
+        boundary: [&Buffer; 3],
+        mlp_rows: Option<[&Buffer; 2]>,
+    ) {
+        let [before, mid, after] = boundary;
+        let n = self.projection.rows;
+        self.record_mid(batch, model, layer, before, mid);
         self.projection.normalize(
             batch,
             mid,
@@ -6718,7 +6728,7 @@ impl QkvRemainders<'_> {
         let group_words = 47 * REMAINDER_ROWS / 4;
         for (index, group) in groups.iter().enumerate() {
             batch.dispatch(
-                94,
+                92,
                 &[&group.packed, &packed],
                 [group_words as u32, index as u32],
                 group_words.div_ceil(LANES),
@@ -6733,7 +6743,7 @@ impl QkvRemainders<'_> {
             let inputs = [round, pairs as u32, spatial as u32, 7];
             batch.dispatch(67, &[&digits, &weights, &partials], inputs, spatial, LANES);
             batch.dispatch(
-                95,
+                93,
                 &[&binary, &points, &equality],
                 [round, pairs as u32],
                 pairs.max(16).div_ceil(LANES),
@@ -6742,14 +6752,14 @@ impl QkvRemainders<'_> {
             let previous = &dense[((round + 1) % 2) as usize];
             let next = &dense[(round % 2) as usize];
             batch.dispatch(
-                96,
+                94,
                 &[&packed, previous, &binary, &equality, &binary_partials],
                 [round, pairs as u32, items as u32],
                 binary_groups,
                 LANES,
             );
             batch.dispatch(
-                97,
+                95,
                 &[
                     &partials,
                     &binary_partials,
@@ -6765,7 +6775,7 @@ impl QkvRemainders<'_> {
             batch.dispatch(69, &[&digits, &weights, &duplex], inputs, spatial, LANES);
             if (4..15).contains(&round) {
                 batch.dispatch(
-                    98,
+                    96,
                     &[&packed, previous, &equality, &points, next],
                     [round, pairs as u32, items as u32],
                     binary_groups,
@@ -7387,9 +7397,9 @@ fn record_cubic_sumcheck(
         let count = domain >> (round + 1);
         let groups = count.div_ceil(LANES);
         let dims = [round, count as u32, groups as u32, terms];
-        batch.dispatch(80, &[product, partials], dims, groups, LANES);
+        batch.dispatch(78, &[product, partials], dims, groups, LANES);
         batch.dispatch(
-            81,
+            79,
             &[product, partials, duplex, proof, points, status],
             dims,
             1,
@@ -7417,41 +7427,46 @@ fn record_model_sumcheck(
     }
 }
 
-/// Final RMSNorm at a concrete output position. The normalized evaluation is
-/// obtained from the output-head proof. The remainder requires a rounding proof.
-pub struct FinalNormStatement<'a> {
+/// One 1024-channel RMSNorm, with an optional claim from another consumer
+/// of its input row. The output claim comes from an already bound proof.
+pub struct NormStatement<'a> {
     pub session: &'a [u8],
     pub position: u32,
-    pub channels: &'a [u128],
-    pub normalized: u128,
-    pub remainder: u128,
-    pub squares: u128,
+    /// None selects the model's final RMSNorm. Some selects the RMSNorm
+    /// immediately before that layer's MLP.
+    pub layer: Option<usize>,
+    pub output: &'a ActivationClaim,
+    pub input_claim: Option<&'a ActivationClaim>,
 }
 
-pub struct FinalNormReduction {
-    pub normalized: u128,
+pub struct NormReduction {
     pub remainder: u128,
     pub squares: u128,
     pub proof: Vec<u8>,
 }
 
-fn final_norm_preamble(s: &FinalNormStatement<'_>) -> Result<Vec<u8>> {
+fn norm_preamble(s: &NormStatement<'_>) -> Result<Vec<u8>> {
     if s.session.len() > 1 << 20
         || s.position >= 2048
-        || s.channels.len() != 10
-        || s.squares >= 1 << 66
-        || s.channels
-            .iter()
-            .chain([&s.normalized, &s.remainder])
-            .any(|&x| x >= MODULUS)
+        || s.layer.is_some_and(|layer| layer >= QWEN_LAYERS)
+        || std::iter::once(s.output).chain(s.input_claim).any(|a| {
+            a.channels.len() != 10 || a.channels.iter().chain([&a.value]).any(|&x| x >= MODULUS)
+        })
     {
-        return Err(error("invalid Qwen3 final normalization statement"));
+        return Err(error("invalid Qwen3 normalization statement"));
     }
-    let mut bytes = b"qwen3/final-norm/v1".to_vec();
+    let mut bytes = b"qwen3/rms-norm/v2".to_vec();
     bytes.resize(32, 0);
     framed(s.session, &mut bytes);
     bytes.extend(u64::from(s.position).to_le_bytes());
-    for &x in s.channels {
+    bytes.extend((s.layer.map_or(0, |layer| layer + 1) as u64).to_le_bytes());
+    bytes.extend(u64::from(s.input_claim.is_some()).to_le_bytes());
+    for &x in s
+        .output
+        .channels
+        .iter()
+        .chain(s.input_claim.into_iter().flat_map(|a| &a.channels))
+    {
         bytes.extend(x.to_le_bytes());
     }
     Ok(bytes)
@@ -7462,26 +7477,16 @@ fn final_norm_denominator(squares: u128) -> u128 {
 }
 
 impl Qwen3<'_> {
-    pub fn reduce_final_norm(
-        &self,
-        trace: &QwenTrace,
-        position: u32,
-        session: &[u8],
-        channels: &[u128],
-    ) -> Result<FinalNormReduction> {
+    /// Combine the normalization relation, its squared norm, and a
+    /// second evaluation of the same input row in one Sumcheck.
+    pub fn reduce_norm(&self, trace: &QwenTrace, s: &NormStatement<'_>) -> Result<NormReduction> {
         let _pool = Pool::enter();
+        let preamble = norm_preamble(s)?;
+        let rows = s.position as usize + 1;
         let last = &trace.residuals[QWEN_LAYERS];
-        if position as usize >= last.words / QWEN_WIDTH {
-            return Err(error("invalid Qwen3 final normalization position"));
+        if rows > last.words / QWEN_WIDTH {
+            return Err(error("invalid Qwen3 normalization position"));
         }
-        let preamble = final_norm_preamble(&FinalNormStatement {
-            session,
-            position,
-            channels,
-            normalized: 0,
-            remainder: 0,
-            squares: 0,
-        })?;
         let device = &self.metal.device;
         let alloc = |words| Buffer::new(device, words);
         let mut public = alloc(preamble.len() / 4)?;
@@ -7493,22 +7498,31 @@ impl Qwen3<'_> {
                 .map(|&word| u32::from_le_bytes(word))
                 .collect::<Vec<_>>(),
         );
-        let mut anchor = alloc(4 * QWEN_WIDTH)?;
-        anchor.upload(
-            &verify_eq(
-                &channels
+        let eq = |claim: &ActivationClaim| {
+            verify_eq(
+                &claim
+                    .channels
                     .iter()
                     .copied()
                     .map(VerifyField)
                     .collect::<Vec<_>>(),
             )
-            .into_iter()
-            .flat_map(|x| scalar_words(x.0))
-            .collect::<Vec<_>>(),
+        };
+        let mut factors = eq(s.output);
+        match s.input_claim {
+            Some(known) => factors.extend(eq(known)),
+            None => factors.resize(2 * QWEN_WIDTH, VerifyField(0)),
+        }
+        let mut anchor = alloc(8 * QWEN_WIDTH)?;
+        anchor.upload(
+            &factors
+                .into_iter()
+                .flat_map(|x| scalar_words(x.0))
+                .collect::<Vec<_>>(),
         );
         let inputs = alloc(4 * QWEN_WIDTH)?;
-        let matrices = alloc(8 * QWEN_WIDTH)?;
-        let claims = alloc(12)?;
+        let matrices = alloc(12 * QWEN_WIDTH)?;
+        let claims = alloc(16)?;
         let duplex = alloc(58)?;
         let mixing = alloc(12)?;
         let scratch = alloc(4 * QWEN_WIDTH)?;
@@ -7517,41 +7531,69 @@ impl Qwen3<'_> {
         let mut status = alloc(1)?;
         status.upload(&[0]);
         let batch = Batch::new(self.metal)?;
+        let replay = s
+            .layer
+            .map(|index| -> Result<_> {
+                Ok((
+                    index,
+                    LayerBuffers::new(self.metal, rows)?,
+                    alloc(rows * QWEN_WIDTH)?,
+                ))
+            })
+            .transpose()?;
+        let (residual, normalized, weights, status) = match &replay {
+            Some((index, work, mid)) => {
+                let layer = &self.layers[*index];
+                work.record_mid(&batch, self, layer, &trace.residuals[*index], mid);
+                work.projection.normalize(
+                    &batch,
+                    mid,
+                    &layer.mlp_norm,
+                    &work.projection.hidden,
+                    1024,
+                    rows,
+                );
+                (
+                    mid,
+                    &work.projection.hidden,
+                    &layer.mlp_norm,
+                    &work.projection.status,
+                )
+            }
+            None => (last, &trace.head, &self.norm, &status),
+        };
         batch.dispatch(
             75,
             &[
-                last,
-                &trace.head,
-                &self.norm,
-                &anchor,
-                &inputs,
-                &matrices,
-                &claims,
+                residual, normalized, weights, &anchor, &inputs, &matrices, &claims,
             ],
-            [position],
+            [s.position],
             1,
             LANES,
         );
         batch.dispatch(
             70,
-            &[&public, &claims, &mixing, &duplex, &status],
-            [(preamble.len() / 8) as u32, 3],
+            &[&public, &claims, &mixing, &duplex, status],
+            [(preamble.len() / 8) as u32, 4],
             1,
             1,
         );
-        batch.dispatch(66, &[&matrices, &mixing, &scratch], [1024, 2], 8, LANES);
+        batch.dispatch(66, &[&matrices, &mixing, &scratch], [1024, 3], 8, LANES);
         record_model_sumcheck(
             &batch,
             [&inputs, &scratch],
-            [&partials, &duplex, &records, &status],
+            [&partials, &duplex, &records, status],
             QWEN_WIDTH,
             1,
         );
         batch.finish()?;
-        if status.read()[0] != 0 {
-            return Err(error("Qwen3 final normalization challenge rejection"));
-        }
         let claims = claims.read();
+        if status.read()[0] != 0
+            || scalar_from_words(&claims[..4]) != s.output.value
+            || scalar_from_words(&claims[12..]) != s.input_claim.map_or(0, |a| a.value)
+        {
+            return Err(error("Qwen3 normalization replay or evaluation mismatch"));
+        }
         let mut proof: Vec<_> = records
             .read()
             .into_iter()
@@ -7563,36 +7605,55 @@ impl Qwen3<'_> {
                 .iter()
                 .flat_map(|word| word.to_le_bytes()),
         );
-        Ok(FinalNormReduction {
-            normalized: scalar_from_words(&claims[..4]),
+        Ok(NormReduction {
             remainder: scalar_from_words(&claims[4..8]),
-            squares: scalar_from_words(&claims[8..]),
+            squares: scalar_from_words(&claims[8..12]),
             proof,
         })
     }
 }
 
-/// One layer's output evaluation at a fixed token position. The verifier
-/// obtains it from the consumer of this layer.
+/// One of the two residual producers in a Transformer layer.
+#[derive(Clone, Copy)]
+pub enum ResidualBranch {
+    Mlp,
+    Attention,
+}
+
+impl ResidualBranch {
+    fn width(self) -> usize {
+        match self {
+            Self::Mlp => QWEN_MLP,
+            Self::Attention => 2048,
+        }
+    }
+
+    fn tensor(self) -> &'static str {
+        match self {
+            Self::Mlp => "mlp.down_proj",
+            Self::Attention => "self_attn.o_proj",
+        }
+    }
+}
+
+/// Output evaluation supplied by the consumer of the given residual row.
 pub struct LayerStatement<'a> {
     pub session: &'a [u8],
     pub layer: usize,
     pub position: u32,
+    pub branch: ResidualBranch,
     pub output: &'a ActivationClaim,
 }
 
 pub struct LayerReduction {
-    pub intermediate: u128,
     pub residual: u128,
-    pub remainder: [u128; 2],
+    pub remainder: u128,
     pub proof: Vec<u8>,
 }
 
 pub struct LayerClaims {
     pub residual: ActivationClaim,
-    pub intermediate: ActivationClaim,
-    pub mlp: ActivationClaim,
-    pub attention: ActivationClaim,
+    pub input: ActivationClaim,
 }
 
 const LAYER_DOMAIN: usize = 4096;
@@ -7609,13 +7670,18 @@ fn layer_preamble(s: &LayerStatement<'_>) -> Result<Vec<u8>> {
             .chain([&s.output.value])
             .any(|&x| x >= MODULUS)
     {
-        return Err(error("invalid Qwen3 layer statement"));
+        return Err(error("invalid Qwen3 residual statement"));
     }
-    let mut bytes = b"qwen3/layer/projections/v1".to_vec();
+    let mut bytes = b"qwen3/layer/residual/v2".to_vec();
     bytes.resize(32, 0);
     framed(s.session, &mut bytes);
-    bytes.extend((s.layer as u64).to_le_bytes());
-    bytes.extend(u64::from(s.position).to_le_bytes());
+    for v in [
+        s.layer as u64,
+        u64::from(s.position),
+        s.branch.width() as u64,
+    ] {
+        bytes.extend(v.to_le_bytes());
+    }
     for &coordinate in &s.output.channels {
         bytes.extend(coordinate.to_le_bytes());
     }
@@ -7623,8 +7689,7 @@ fn layer_preamble(s: &LayerStatement<'_>) -> Result<Vec<u8>> {
 }
 
 impl Qwen3<'_> {
-    /// Replay one causal prefix and reduce the two residual branches together.
-    /// The intermediate residual and branch claims feed producer proofs.
+    /// Consume either the model-layer output or the post-attention residual.
     pub fn reduce_layer(
         &self,
         trace: &QwenTrace,
@@ -7635,7 +7700,7 @@ impl Qwen3<'_> {
         let before = &trace.residuals[s.layer];
         let rows = s.position as usize + 1;
         if rows > before.words / QWEN_WIDTH {
-            return Err(error("invalid Qwen3 layer position"));
+            return Err(error("invalid Qwen3 residual position"));
         }
         let layer = &self.layers[s.layer];
         let work = LayerBuffers::new(self.metal, rows)?;
@@ -7665,65 +7730,61 @@ impl Qwen3<'_> {
             .flat_map(|x| scalar_words(x.0))
             .collect::<Vec<_>>(),
         );
-        let inputs = alloc(8 * LAYER_DOMAIN)?;
-        let matrices = alloc(8 * LAYER_DOMAIN)?;
-        let claims = alloc(4 * 5)?;
+        let width = s.branch.width();
+        let domain = width.next_power_of_two();
+        let inputs = alloc(4 * domain)?;
+        let matrix = alloc(4 * domain)?;
+        let claims = alloc(12)?;
         let duplex = alloc(58)?;
         let mixing = alloc(12)?;
-        let partials = alloc(8 * (LAYER_DOMAIN / 2).div_ceil(LANES))?;
-        let records = alloc(8 * LAYER_ROUNDS)?;
+        let partials = alloc(8 * (domain / 2).div_ceil(LANES))?;
+        let records = alloc(8 * domain.ilog2() as usize)?;
+        let status = &work.projection.status;
         let batch = Batch::new(self.metal)?;
-        work.record(&batch, self, layer, [before, &mid, &after], None);
+        let [parent, output, projection, weights] = match s.branch {
+            ResidualBranch::Mlp => {
+                work.record(&batch, self, layer, [before, &mid, &after], None);
+                [&mid, &after, &work.gate, &layer.down]
+            }
+            ResidualBranch::Attention => {
+                work.record_mid(&batch, self, layer, before, &mid);
+                [before, &mid, &work.attention, &layer.attention_out]
+            }
+        };
         batch.dispatch(
-            76,
-            &[
-                &work.gate,
-                &work.attention,
-                &layer.down,
-                &layer.attention_out,
-                &anchor,
-                &inputs,
-                &matrices,
-            ],
-            [s.position],
-            LAYER_DOMAIN.div_ceil(LANES),
+            64,
+            &[weights, &anchor, &matrix],
+            [width as u32, 1024, 0, 1],
+            width.div_ceil(LANES),
             LANES,
         );
         batch.dispatch(
-            77,
-            &[before, &mid, &after, &anchor, &inputs, &matrices, &claims],
-            [s.position],
+            76,
+            &[
+                parent, output, projection, &anchor, &inputs, &matrix, &claims,
+            ],
+            [s.position, width as u32, domain as u32],
             1,
             LANES,
         );
         batch.dispatch(
             70,
-            &[&public, &claims, &mixing, &duplex, &work.projection.status],
-            [(preamble.len() / 8) as u32, 5],
+            &[&public, &claims, &mixing, &duplex, status],
+            [(preamble.len() / 8) as u32, 3],
             1,
             1,
-        );
-        batch.dispatch(
-            78,
-            &[&matrices, &mixing],
-            [LAYER_DOMAIN as u32],
-            LAYER_DOMAIN.div_ceil(LANES),
-            LANES,
         );
         record_model_sumcheck(
             &batch,
-            [&inputs, &matrices],
-            [&partials, &duplex, &records, &work.projection.status],
-            LAYER_DOMAIN,
-            2,
+            [&inputs, &matrix],
+            [&partials, &duplex, &records, status],
+            domain,
+            1,
         );
         batch.finish()?;
-        if work.projection.status.read()[0] != 0 {
-            return Err(error("Qwen3 layer replay or challenge rejection"));
-        }
         let claims = claims.read();
-        if scalar_from_words(&claims[..4]) != s.output.value {
-            return Err(error("Qwen3 layer output evaluation mismatch"));
+        if status.read()[0] != 0 || scalar_from_words(&claims[..4]) != s.output.value {
+            return Err(error("Qwen3 residual replay or output mismatch"));
         }
         let mut proof: Vec<_> = records
             .read()
@@ -7732,17 +7793,13 @@ impl Qwen3<'_> {
             .collect();
         proof.extend(
             inputs
-                .read_prefix(8)
+                .read_prefix(4)
                 .iter()
                 .flat_map(|word| word.to_le_bytes()),
         );
         Ok(LayerReduction {
-            intermediate: scalar_from_words(&claims[4..8]),
-            residual: scalar_from_words(&claims[8..12]),
-            remainder: [
-                scalar_from_words(&claims[12..16]),
-                scalar_from_words(&claims[16..20]),
-            ],
+            residual: scalar_from_words(&claims[4..8]),
+            remainder: scalar_from_words(&claims[8..]),
             proof,
         })
     }
@@ -7854,7 +7911,7 @@ impl Qwen3<'_> {
             Some([&raw, &mapped]),
         );
         batch.dispatch(
-            79,
+            77,
             &[&work.gate, &work.up, &mapped, &anchor, &product, &initial],
             [s.position],
             1,
@@ -7881,7 +7938,7 @@ impl Qwen3<'_> {
             3,
         );
         batch.dispatch(
-            82,
+            80,
             &[&challenges, &eq],
             [LAYER_DOMAIN as u32],
             LAYER_DOMAIN.div_ceil(LANES),
@@ -7897,7 +7954,7 @@ impl Qwen3<'_> {
             );
         }
         batch.dispatch(
-            83,
+            81,
             &[
                 &work.projection.hidden,
                 &raw,
@@ -7912,7 +7969,7 @@ impl Qwen3<'_> {
             LANES,
         );
         batch.dispatch(
-            84,
+            82,
             &[&transition, &duplex, &mixing, &work.projection.status],
             [5],
             1,
@@ -8061,21 +8118,21 @@ impl Qwen3<'_> {
         let batch = Batch::new(self.metal)?;
         work.record_attention(&batch, self, layer, before);
         batch.dispatch(
-            85,
+            83,
             &[&work.scores, &self.exp, &factors, &raw, &scales, &initial],
             [s.position, keys as u32],
             16,
             LANES,
         );
         batch.dispatch(
-            86,
+            84,
             &[&raw, &work.v, &factors, &scales, &product],
             [rows as u32, keys as u32],
             domain.div_ceil(LANES),
             LANES,
         );
         batch.dispatch(
-            87,
+            85,
             &[&work.attention, &product, &factors, &initial],
             [s.position, domain as u32],
             1,
@@ -8089,7 +8146,7 @@ impl Qwen3<'_> {
             1,
         );
         batch.dispatch(
-            93,
+            91,
             &[&mixing, &duplex, &product, &work.projection.status],
             [keys as u32],
             1,
@@ -8109,21 +8166,21 @@ impl Qwen3<'_> {
             4,
         );
         batch.dispatch(
-            88,
+            86,
             &[&work.scores, &challenges, &score],
             [rows as u32, domain as u32],
             1,
             LANES,
         );
         batch.dispatch(
-            82,
+            80,
             &[&challenges, &key_eq],
             [keys as u32],
             keys.div_ceil(LANES),
             LANES,
         );
         batch.dispatch(
-            89,
+            87,
             &[
                 &work.projection.q,
                 &work.projection.k,
@@ -8136,14 +8193,14 @@ impl Qwen3<'_> {
             LANES,
         );
         batch.dispatch(
-            90,
+            88,
             &[&score_product, &product, &score, &transition],
             [2048],
             1,
             LANES,
         );
         batch.dispatch(
-            84,
+            82,
             &[&transition, &duplex, &mixing, &work.projection.status],
             [4],
             1,
@@ -8307,14 +8364,14 @@ impl RotaryWork {
         let groups = self.domain.div_ceil(LANES);
         let [x, w] = &self.operands;
         batch.dispatch(
-            91,
+            89,
             &[source, &work.rope, &self.factors, x, w, &self.partials],
             [position, self.keys as u32, u32::from(key)],
             groups,
             LANES,
         );
         batch.dispatch(
-            92,
+            90,
             &[&self.partials, &self.claims],
             [groups as u32],
             1,
@@ -8476,43 +8533,50 @@ impl QwenVerifier {
         })
     }
 
-    pub fn verify_final_norm(
-        &self,
-        s: &FinalNormStatement<'_>,
-        proof: &[u8],
-    ) -> Result<ActivationClaim> {
-        let preamble = final_norm_preamble(s)?;
-        if proof.len() != 21 * 16 {
-            return Err(error("Qwen3 final normalization proof length"));
+    pub fn verify_norm(&self, s: &NormStatement<'_>, p: &NormReduction) -> Result<ActivationClaim> {
+        let preamble = norm_preamble(s)?;
+        if p.proof.len() != 21 * 16 || p.remainder >= MODULUS || p.squares >= 1 << 66 {
+            return Err(error("invalid Qwen3 normalization proof shape"));
         }
-        let mut reader = AkitaReader::new(proof);
+        let mut reader = AkitaReader::new(&p.proof);
         reader.bytes(&preamble);
-        for claim in [s.normalized, s.remainder, s.squares] {
+        let known = s.input_claim.map_or(0, |x| x.value);
+        for claim in [s.output.value, p.remainder, p.squares, known] {
             reader.bytes(&claim.to_le_bytes());
         }
         let beta = reader.challenges(3)?;
-        let denominator = VerifyField(final_norm_denominator(s.squares));
+        let denominator = VerifyField(final_norm_denominator(p.squares));
         let initial = beta[0]
-            * (denominator * VerifyField(s.normalized) + VerifyField(s.remainder))
-            + beta[1] * VerifyField(s.squares);
+            * (denominator * VerifyField(s.output.value) + VerifyField(p.remainder))
+            + beta[1] * VerifyField(p.squares)
+            + beta[2] * VerifyField(known);
         let (claim, point) = read_model_sumcheck(&mut reader, initial, 10)?;
         let residual = reader.value()?;
-        let query = verify_eq(
-            &s.channels
-                .iter()
-                .copied()
-                .map(VerifyField)
-                .collect::<Vec<_>>(),
-        );
+        let eq = |a: &ActivationClaim| {
+            verify_eq(
+                &a.channels
+                    .iter()
+                    .copied()
+                    .map(VerifyField)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let query = eq(s.output);
         let point_eq = verify_eq(&point);
         let mut weight = VerifyField(0);
-        self.file
-            .quantized("model.norm.weight", &[QWEN_WIDTH], |i, w| {
-                weight += signed_field(i64::from(w)) * query[i] * point_eq[i];
-                Ok(())
-            })?;
-        if claim != residual * (beta[0] * weight + beta[1] * residual) {
-            return Err(error("Qwen3 final normalization terminal identity"));
+        let tensor = s.layer.map_or_else(
+            || "model.norm.weight".to_owned(),
+            |n| format!("model.layers.{n}.post_attention_layernorm.weight"),
+        );
+        self.file.quantized(&tensor, &[QWEN_WIDTH], |i, w| {
+            weight += signed_field(i64::from(w)) * query[i] * point_eq[i];
+            Ok(())
+        })?;
+        let shared = s
+            .input_claim
+            .map_or(VerifyField(0), |a| verify_dot(&eq(a), &point_eq));
+        if claim != residual * (beta[0] * weight + beta[1] * residual + beta[2] * shared) {
+            return Err(error("Qwen3 normalization terminal identity"));
         }
         Ok(ActivationClaim {
             channels: point.into_iter().map(|x| x.0).collect(),
@@ -8802,30 +8866,24 @@ impl QwenVerifier {
     }
 
     pub fn verify_layer(&self, s: &LayerStatement<'_>, p: &LayerReduction) -> Result<LayerClaims> {
-        let public = layer_preamble(s)?;
-        let scalars = [
-            s.output.value,
-            p.intermediate,
-            p.residual,
-            p.remainder[0],
-            p.remainder[1],
-        ];
-        if p.proof.len() != 32 * (LAYER_ROUNDS + 1) || scalars.iter().any(|&x| x >= MODULUS) {
-            return Err(error("invalid Qwen3 layer proof shape"));
+        let preamble = layer_preamble(s)?;
+        let width = s.branch.width();
+        let rounds = width.next_power_of_two().ilog2() as usize;
+        let scalars = [s.output.value, p.residual, p.remainder];
+        if p.proof.len() != 32 * rounds + 16 || scalars.iter().any(|&x| x >= MODULUS) {
+            return Err(error("invalid Qwen3 residual proof shape"));
         }
         let mut reader = AkitaReader::new(&p.proof);
-        reader.bytes(&public);
+        reader.bytes(&preamble);
         for x in scalars {
             reader.bytes(&x.to_le_bytes());
         }
-        let [output, middle, input, mlp_remainder, attention_remainder] = scalars.map(VerifyField);
-        let beta = reader.challenges(3)?;
-        let scale = VerifyField(16384);
-        let initial = beta[0] * (scale * (output - middle) + mlp_remainder)
-            + beta[1] * (scale * (middle - input) + attention_remainder);
-        let (claim, point) = read_model_sumcheck(&mut reader, initial, LAYER_ROUNDS)?;
-        let end = [reader.value()?, reader.value()?];
-        let row = verify_eq(
+        reader.challenges(3)?;
+        let [output, residual, remainder] = scalars.map(VerifyField);
+        let initial = VerifyField(16384) * (output - residual) + remainder;
+        let (claim, point) = read_model_sumcheck(&mut reader, initial, rounds)?;
+        let input = reader.value()?;
+        let rows = verify_eq(
             &s.output
                 .channels
                 .iter()
@@ -8833,51 +8891,29 @@ impl QwenVerifier {
                 .map(VerifyField)
                 .collect::<Vec<_>>(),
         );
-        let mut actual = VerifyField(0);
-        for (i, (name, width, bits)) in [
-            ("mlp.down_proj", QWEN_MLP, 12),
-            ("self_attn.o_proj", 2048, 11),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let column = verify_eq(&point[..bits]);
-            let tensor = format!("model.layers.{}.{name}.weight", s.layer);
-            let mut dot = VerifyField(0);
-            let mut line = VerifyField(0);
-            self.file.quantized(&tensor, &[QWEN_WIDTH, width], |j, w| {
-                line += column[j % width] * signed_field(i64::from(qwen_weight(w)?));
-                if j % width == width - 1 {
-                    dot += row[j / width] * line;
-                    line = VerifyField(0);
-                }
-                Ok(())
-            })?;
-            if i == 1 {
-                dot *= VerifyField(1) - point[11];
+        let cols = verify_eq(&point);
+        let tensor = format!("model.layers.{}.{}.weight", s.layer, s.branch.tensor());
+        let mut weight = VerifyField(0);
+        let mut row = VerifyField(0);
+        self.file.quantized(&tensor, &[QWEN_WIDTH, width], |i, w| {
+            row += cols[i % width] * signed_field(i64::from(qwen_weight(w)?));
+            if i % width == width - 1 {
+                weight += rows[i / width] * row;
+                row = VerifyField(0);
             }
-            actual += beta[i] * dot * end[i];
+            Ok(())
+        })?;
+        if claim != weight * input {
+            return Err(error("Qwen3 residual terminal identity"));
         }
-        if actual != claim {
-            return Err(error("Qwen3 layer terminal identity"));
-        }
-        let channels = |point: &[VerifyField]| point.iter().map(|r| r.0).collect();
         Ok(LayerClaims {
             residual: ActivationClaim {
                 channels: s.output.channels.clone(),
                 value: p.residual,
             },
-            intermediate: ActivationClaim {
-                channels: s.output.channels.clone(),
-                value: p.intermediate,
-            },
-            mlp: ActivationClaim {
-                channels: channels(&point),
-                value: end[0].0,
-            },
-            attention: ActivationClaim {
-                channels: channels(&point[..11]),
-                value: end[1].0,
+            input: ActivationClaim {
+                channels: point.into_iter().map(|r| r.0).collect(),
+                value: input.0,
             },
         })
     }

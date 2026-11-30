@@ -92,14 +92,16 @@ the weighted normalization relation and carries a claim for the last
 layer's residual. The greedy bound across the vocabulary and the
 normalization rounding still require witness constraints.
 
-Each layer can replay its causal prefix and batch both output
-projections in one Sumcheck. The residual claim feeds the preceding
-layer and closes against the public embedding at layer zero. The
-MLP branch carries the gated product claim through a cubic Sumcheck
+The residual proofs follow the actual reverse dependency order.
+The down projection yields the MLP product and skip claims. After the
+MLP reduction, its RMSNorm combines the skip evaluation and the
+normalization input relation in one Sumcheck. This gives one claim on
+the post-attention row, which feeds the attention output projection
+and then the preceding layer. The residual chain closes at the public
+embedding. The MLP branch carries the gated product claim through a cubic Sumcheck
 and batches the gate and up projections in a quadratic Sumcheck.
 Both share one Metal submission and pass the sampled point on-device.
-The resulting evaluations still require the SiLU lookup, normalization
-and rounding constraints. The attention branch batches the causal
+The SiLU lookup and exact rounding constraints remain outstanding. The attention branch batches the causal
 weighted value relation and the QK score relation in one Metal
 submission. It carries claims for Q and K after RoPE, V, the scores,
 and the exponential weights. The sum of exponential weights is

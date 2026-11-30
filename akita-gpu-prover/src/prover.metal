@@ -3167,90 +3167,61 @@ kernel void norm_claims(device const int *residual [[buffer(0)]],
     claims[2] = F(uint(lower), uint(lower >> 32), uint(upper >> 54), 0);
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  F value = F(0), remainder = F(0);
+  F value = F(0), remainder = F(0), known = F(0);
   for (uint j = lane; j < 1024; j += 128) {
     int x = residual[offset + j], y = normalized[offset + j], w = weights[j];
     input[j] = integer(x);
     matrix[j] = scale_small(anchor[j], w);
     matrix[1024 + j] = integer(x);
+    matrix[2048 + j] = anchor[1024 + j];
+    known = add(known, scale_small(anchor[1024 + j], x));
     value = add(value, scale_small(anchor[j], y));
     int error = int(long(x) * w - denominator * y);
     remainder = add(remainder, scale_small(anchor[j], error));
   }
   value = reduce(value, cache, lane);
   remainder = reduce(remainder, cache, lane);
+  known = reduce(known, cache, lane);
   if (!lane) {
     claims[0] = value;
     claims[1] = remainder;
+    claims[3] = known;
   }
 }
 
-kernel void layer_axes(device const int *activation [[buffer(0)]],
-                       device const int *attention [[buffer(1)]],
-                       device const short *down [[buffer(2)]],
-                       device const short *out [[buffer(3)]],
-                       constant uint &row [[buffer(4)]],
-                       device const F *anchor [[buffer(5)]],
-                       device F *inputs [[buffer(6)]],
-                       device F *matrices [[buffer(7)]],
-                       uint j [[thread_position_in_grid]]) {
-  uint a = j % 2048;
-  inputs[2 * j] = j < 3072 ? integer(activation[row * 3072 + j]) : F(0);
-  inputs[2 * j + 1] = integer(attention[row * 2048 + a]);
-  F mlp = F(0), att = F(0);
-  for (uint c = 0; c < 1024; ++c) {
-    F weight = anchor[c];
-    if (j < 3072)
-      mlp = add(mlp, scale_small(weight, down[c * 3072 + j]));
-    if (j < 2048)
-      att = add(att, scale_small(weight, out[c * 2048 + j]));
-  }
-  matrices[2 * j] = mlp;
-  matrices[2 * j + 1] = att;
-}
-
-kernel void layer_claims(device const int *before [[buffer(0)]],
-                         device const int *mid [[buffer(1)]],
-                         device const int *after [[buffer(2)]],
-                         device const F *anchor [[buffer(3)]],
-                         constant uint &row [[buffer(4)]],
-                         device const F *inputs [[buffer(5)]],
-                         device const F *matrices [[buffer(6)]],
-                         device F *claims [[buffer(7)]],
-                         uint lane [[thread_index_in_threadgroup]]) {
-  F a = F(0), b = F(0), c = F(0), mlp = F(0), att = F(0);
+kernel void residual_claims(device const int *before [[buffer(0)]],
+                            device const int *after [[buffer(1)]],
+                            device const int *projection [[buffer(2)]],
+                            device const F *anchor [[buffer(3)]],
+                            constant packed_uint3 &p [[buffer(4)]],
+                            device F *input [[buffer(5)]],
+                            device F *matrix [[buffer(6)]],
+                            device F *claims [[buffer(7)]],
+                            uint lane [[thread_index_in_threadgroup]]) {
+  F parent = F(0), output = F(0), raw = F(0);
   for (uint j = lane; j < 1024; j += 128) {
-    uint i = row * 1024 + j;
-    a = add(a, scale_small(anchor[j], after[i]));
-    b = add(b, scale_small(anchor[j], mid[i]));
-    c = add(c, scale_small(anchor[j], before[i]));
+    uint i = p.x * 1024 + j;
+    parent = add(parent, scale_small(anchor[j], before[i]));
+    output = add(output, scale_small(anchor[j], after[i]));
   }
-  for (uint j = lane; j < 4096; j += 128) {
-    mlp = add(mlp, mul(inputs[2 * j], matrices[2 * j]));
-    att = add(att, mul(inputs[2 * j + 1], matrices[2 * j + 1]));
+  for (uint j = lane; j < p.z; j += 128) {
+    if (j < p.y) {
+      int x = projection[p.x * p.y + j];
+      input[j] = integer(x);
+      raw = add(raw, scale_small(matrix[j], x));
+    } else {
+      input[j] = F(0);
+      matrix[j] = F(0);
+    }
   }
   threadgroup F cache[4];
-  a = reduce(a, cache, lane);
-  b = reduce(b, cache, lane);
-  c = reduce(c, cache, lane);
-  mlp = reduce(mlp, cache, lane);
-  att = reduce(att, cache, lane);
+  parent = reduce(parent, cache, lane);
+  output = reduce(output, cache, lane);
+  raw = reduce(raw, cache, lane);
   if (!lane) {
-    claims[0] = a;
-    claims[1] = b;
-    claims[2] = c;
-    claims[3] = sub(mlp, scale_small(sub(a, b), 16384));
-    claims[4] = sub(att, scale_small(sub(b, c), 16384));
-  }
-}
-
-kernel void layer_mix(device F *matrices [[buffer(0)]],
-                      device const F *beta [[buffer(1)]],
-                      constant uint &width [[buffer(4)]],
-                      uint j [[thread_position_in_grid]]) {
-  if (j < width) {
-    matrices[2 * j] = mul(matrices[2 * j], beta[0]);
-    matrices[2 * j + 1] = mul(matrices[2 * j + 1], beta[1]);
+    claims[0] = output;
+    claims[1] = parent;
+    claims[2] = sub(raw, scale_small(sub(output, parent), 16384));
   }
 }
 

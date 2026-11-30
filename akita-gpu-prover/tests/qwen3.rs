@@ -236,24 +236,18 @@ fn head_reduction_matches_normalized_row() {
     let verify = start.elapsed();
     assert_eq!(claim.input.channels, reduction.input.channels);
     assert_eq!(claim.input.value, reduction.input.value);
-    let start = Instant::now();
-    let norm = model
-        .reduce_final_norm(&trace, 7, session, &reduction.input.channels)
-        .unwrap();
-    let prove_norm = start.elapsed();
-    assert_eq!(norm.normalized, claim.input.value);
-    let norm_statement = FinalNormStatement {
+    let norm_statement = NormStatement {
         session,
         position: 7,
-        channels: &claim.input.channels,
-        normalized: claim.input.value,
-        remainder: norm.remainder,
-        squares: norm.squares,
+        layer: None,
+        output: &claim.input,
+        input_claim: None,
     };
     let start = Instant::now();
-    let residual = verifier
-        .verify_final_norm(&norm_statement, &norm.proof)
-        .unwrap();
+    let norm = model.reduce_norm(&trace, &norm_statement).unwrap();
+    let prove_norm = start.elapsed();
+    let start = Instant::now();
+    let residual = verifier.verify_norm(&norm_statement, &norm).unwrap();
     let verify_norm = start.elapsed();
     let layer = trace.residuals[QWEN_LAYERS].read();
     let row = &layer[7 * QWEN_WIDTH..8 * QWEN_WIDTH];
@@ -270,15 +264,12 @@ fn head_reduction_matches_normalized_row() {
             value + signed_field(i64::from(x as i32)) * w
         });
     assert_eq!(evaluation.0, residual.value);
-    assert!(verifier
-        .verify_final_norm(
-            &FinalNormStatement {
-                squares: norm.squares + 1,
-                ..norm_statement
-            },
-            &norm.proof
-        )
-        .is_err());
+    let wrong_norm = NormReduction {
+        squares: norm.squares + 1,
+        remainder: norm.remainder,
+        proof: norm.proof.clone(),
+    };
+    assert!(verifier.verify_norm(&norm_statement, &wrong_norm).is_err());
     let mut incoming = residual;
     let mut layer_prove = std::time::Duration::ZERO;
     let mut layer_verify = std::time::Duration::ZERO;
@@ -286,6 +277,9 @@ fn head_reduction_matches_normalized_row() {
     let mut mlp_prove = std::time::Duration::ZERO;
     let mut mlp_verify = std::time::Duration::ZERO;
     let mut mlp_bytes = 0;
+    let mut mlp_norm_prove = std::time::Duration::ZERO;
+    let mut mlp_norm_verify = std::time::Duration::ZERO;
+    let mut mlp_norm_bytes = 0;
     let mut attention_prove = std::time::Duration::ZERO;
     let mut attention_verify = std::time::Duration::ZERO;
     let mut attention_bytes = 0;
@@ -298,6 +292,7 @@ fn head_reduction_matches_normalized_row() {
             layer: index,
             position: 7,
             output: &incoming,
+            branch: ResidualBranch::Mlp,
         };
         let start = Instant::now();
         let mut proof = model.reduce_layer(&trace, &s).unwrap();
@@ -305,12 +300,12 @@ fn head_reduction_matches_normalized_row() {
         let start = Instant::now();
         let verified = verifier.verify_layer(&s, &proof).unwrap();
         layer_verify += start.elapsed();
-        layer_bytes += proof.proof.len() + 4 * 16;
+        layer_bytes += proof.proof.len() + 2 * 16;
         let mlp = MlpStatement {
             layer: index,
             position: 7,
             session,
-            output: &verified.mlp,
+            output: &verified.input,
         };
         let start = Instant::now();
         let mut reduction = model.reduce_mlp(&trace, &mlp).unwrap();
@@ -319,11 +314,39 @@ fn head_reduction_matches_normalized_row() {
         let claims = verifier.verify_mlp(&mlp, &reduction).unwrap();
         mlp_verify += start.elapsed();
         mlp_bytes += reduction.proof.len() + 16;
+        let mlp_norm = NormStatement {
+            session,
+            position: 7,
+            layer: Some(index),
+            output: &claims.normalized,
+            input_claim: Some(&verified.residual),
+        };
+        let start = Instant::now();
+        let normalized = model.reduce_norm(&trace, &mlp_norm).unwrap();
+        mlp_norm_prove += start.elapsed();
+        let start = Instant::now();
+        let middle = verifier.verify_norm(&mlp_norm, &normalized).unwrap();
+        mlp_norm_verify += start.elapsed();
+        mlp_norm_bytes += normalized.proof.len() + 32;
+        let pre_attention = LayerStatement {
+            output: &middle,
+            branch: ResidualBranch::Attention,
+            ..s
+        };
+        let start = Instant::now();
+        let attention_projection = model.reduce_layer(&trace, &pre_attention).unwrap();
+        layer_prove += start.elapsed();
+        let start = Instant::now();
+        let after_attention = verifier
+            .verify_layer(&pre_attention, &attention_projection)
+            .unwrap();
+        layer_verify += start.elapsed();
+        layer_bytes += attention_projection.proof.len() + 32;
         let att = AttentionStatement {
             layer: index,
             position: 7,
             session,
-            output: &verified.attention,
+            output: &after_attention.input,
         };
         let start = Instant::now();
         let mut attention = model.reduce_attention(&trace, &att).unwrap();
@@ -380,9 +403,19 @@ fn head_reduction_matches_normalized_row() {
                     });
                 assert_eq!(actual.0, claim.value);
             };
-            evaluate(&scratch.attention, 2048, &verified.attention);
-            evaluate(&scratch.gate, 3072, &verified.mlp);
-            evaluate(&mid, 1024, &verified.intermediate);
+            evaluate(&scratch.attention, 2048, &after_attention.input);
+            evaluate(&scratch.gate, 3072, &verified.input);
+            evaluate(&mid, 1024, &verified.residual);
+            evaluate(&mid, 1024, &middle);
+            let shared = ActivationClaim {
+                channels: verified.residual.channels.clone(),
+                value: add(verified.residual.value, 1),
+            };
+            let wrong = NormStatement {
+                input_claim: Some(&shared),
+                ..mlp_norm
+            };
+            assert!(verifier.verify_norm(&wrong, &normalized).is_err());
             evaluate(&scratch.projection.hidden, 1024, &claims.normalized);
             for (buffer, claim) in [(&raw, &claims.gate), (&mapped, &claims.silu)] {
                 let point: Vec<_> = claim.channels.iter().copied().map(VerifyField).collect();
@@ -446,8 +479,8 @@ fn head_reduction_matches_normalized_row() {
             let earlier = scratch.attention.read();
             let earlier_row = &earlier[6 * 2048..7 * 2048];
             let earlier_eq = verify_eq(
-                &verified
-                    .attention
+                &after_attention
+                    .input
                     .channels
                     .iter()
                     .copied()
@@ -461,7 +494,7 @@ fn head_reduction_matches_normalized_row() {
                     sum + signed_field(i64::from(x as i32)) * w
                 });
             let earlier_claim = ActivationClaim {
-                channels: verified.attention.channels.clone(),
+                channels: after_attention.input.channels.clone(),
                 value: earlier_value.0,
             };
             let earlier_statement = AttentionStatement {
@@ -510,12 +543,13 @@ fn head_reduction_matches_normalized_row() {
             reduction.remainder = add(reduction.remainder, 1);
             assert!(verifier.verify_mlp(&mlp, &reduction).is_err());
         }
-        incoming = verified.residual;
+        incoming = after_attention.residual;
     }
     verifier.verify_embedding(tokens[7], &incoming).unwrap();
     assert!(verifier.verify_embedding(tokens[6], &incoming).is_err());
     eprintln!("Qwen3 28-layer rotary reductions {rotary_prove:?}, verify {rotary_verify:?}, {rotary_bytes} bytes");
     eprintln!("Qwen3 28-layer Attention reductions {attention_prove:?}, verify {attention_verify:?}, {attention_bytes} bytes");
+    eprintln!("Qwen3 28-layer MLP norm fanout {mlp_norm_prove:?}, verify {mlp_norm_verify:?}, {mlp_norm_bytes} bytes");
     eprintln!("Qwen3 28-layer MLP branch reductions {mlp_prove:?}, verify {mlp_verify:?}, {mlp_bytes} bytes");
     eprintln!("Qwen3 28-layer residual projection reductions {layer_prove:?}, verify {layer_verify:?}, {layer_bytes} bytes");
     eprintln!(

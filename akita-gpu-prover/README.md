@@ -79,7 +79,10 @@ integer divisor, its reciprocal and both square-root bounds and checks their
 evaluations along with the squared norm. The existing square Sumcheck ties
 the row sums to the activation. The tables are shared across selected
 positions and disclose 710 sums per token through the last selected position.
-The corresponding inner RMSNorm remainders still require range proofs.
+For the post-attention RMSNorm in every inner MLP, the verifier opens bounded
+quotient and remainder digits once at the shared channel point and combines
+rows with their respective divisors. The other inner and head RMSNorm
+remainders still require range proofs.
 
 The inner 27 attention blocks also bind one exponential sum, one causal key
 index and one signed QK dot product per head and row before challenges. The

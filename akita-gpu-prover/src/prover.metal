@@ -379,6 +379,11 @@ kernel void rms(device const int *x,device const int *w,device int *y,device ato
     for(uint j=lane;j<width;j+=128){
         int v=x[row*width+j];long raw=long(v)*w[j];int q=activation(nearest(raw,den),error);
         y[row*width+j]=q;
+        if(cfg.y==3 && row<cfg.z){
+            device int *archive=(device int*)digits+row*2049;
+            if(!j)archive[0]=int(den);
+            archive[1+2*j]=q;archive[2+2*j]=int(raw-long(den)*q);
+        }
         if(cfg.y==2 && slots[row]!=0xffffffffu)division_digits(raw,den,q,digits+(slots[row]*width+j)*37);
         if(cfg.y==1){
             int sg=v<0,neg=sg^(w[j]<0);
@@ -2972,4 +2977,19 @@ kernel void final_qk_digits(device const int *scores,device const uint *position
         short2 r=live?rem[(slots[pos]*16+head)*shape.y+k]:short2(0);
         for(uint d=0;d<52;d++)out[(g*shape.y+k)*52+d]=live?qk_digit(d,score,r):0;
     }
+}
+
+kernel void post_columns(device const int *archive,device uchar *out,device const uint *unused,constant uint3 &cfg,uint i [[thread_position_in_grid]]){
+    uint col=cfg.x+i/4096,row=col/11,j=col%11;uchar digit=16;
+    if(row<cfg.y){
+        device const int *cell=archive+2049*row;uint c=i%1024;
+        int q=cell[1+2*c],r=cell[2+2*c],p=q>0,n=q<0,d=cell[0];
+        uint vals[7]={uint(q-p+0xfffffff*n),uint(0xfffffff*p-n-q),uint(2*r+d-1+p),uint(d-1-2*r+n),uint(p),uint(n),uint(1-p-n)};
+        uint part=(i/1024)%4;
+        digit=(vals[j<8?j/2:j-4]>>(4*(part+4*(j<8 && (j&1)))))&15;
+    }
+    out[i]=digit;
+}
+kernel void post_point(device const F *channel,device F *out,constant uint &unused,uint j [[thread_index_in_threadgroup]]){
+    if(j<16)out[j]=j<4?F(0):j<14?channel[13-j]:j==14?scale_word(inverse_word(17),16):scale_word(inverse_word(257),256);
 }

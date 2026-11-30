@@ -15,9 +15,11 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
     let records = gpu.buffer(2 * 35 * 16, false).unwrap();
     let sums = gpu.buffer(16, false).unwrap();
     let middle = gpu.buffer(2048 * 37, false).unwrap();
+    let archive = gpu.buffer(2 * 2049 * 4, true).unwrap();
+    let packed = gpu.buffer(47 * 4096, false).unwrap();
     let slots = gpu.upload(&[1u32, 0]).unwrap();
     gpu.submit(|e| unsafe {
-        for (mode, columns) in [(1, &digits), (2, &middle)] {
+        for (mode, columns) in [(1, &digits), (2, &middle), (3, &archive)] {
             gpu.dispatch(
                 e,
                 18,
@@ -35,6 +37,13 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
                 2,
             );
         }
+        gpu.dispatch(
+            e,
+            201,
+            &[(&archive, 0), (&packed, 0), (&error, 0)],
+            [0u32, 2, 0],
+            47 * 32,
+        );
         Ok(())
     })
     .unwrap();
@@ -67,6 +76,25 @@ fn signed_rounding_digits_match_ties_and_neighbors() {
             assert_eq!(limb(7, 14), 0xfffffff * pos - neg - i64::from(q));
             assert_eq!(limb(14, 24), half + rem + even * pos);
             assert_eq!(limb(24, 34), half - rem + even * neg);
+            let expected = [
+                limb(0, 7),
+                limb(7, 14),
+                i64::from(d) - 1 + 2 * rem + pos,
+                i64::from(d) - 1 - 2 * rem + neg,
+                pos,
+                neg,
+                1 - pos - neg,
+            ];
+            let columns = Metal::contents::<u8>(&packed);
+            for (j, value) in expected.into_iter().enumerate() {
+                let first = if j < 4 { 2 * j } else { j + 4 };
+                for nibble in 0..if j < 4 { 8 } else { 4 } {
+                    let index = (i / 1024 * 11 + first + nibble / 4) * 4096
+                        + (nibble % 4) * 1024
+                        + i % 1024;
+                    assert_eq!(i64::from(*columns.add(index)), (value >> (4 * nibble)) & 15);
+                }
+            }
             let bytes = std::slice::from_raw_parts(Metal::contents::<u8>(&digits).add(80 * i), 30);
             assert!(bytes.iter().all(|&v| v < 16));
             let decode = |start: usize| {
@@ -456,13 +484,29 @@ fn silu_group_distinguishes_live_and_padded_columns() {
     };
     let root = [0; 256];
     let point = [0; 16];
-    assert!(record.onehot(&root, &point, 1, 1, None, None).is_ok());
-    assert!(record.onehot(&root, &point, 0, 1, None, None).is_err());
+    assert!(
+        record
+            .onehot(&root, &point, 1, 1, None, None, false)
+            .is_ok()
+    );
+    assert!(
+        record
+            .onehot(&root, &point, 0, 1, None, None, false)
+            .is_err()
+    );
     record.original[0] = 1;
-    assert!(record.onehot(&root, &point, 1, 1, None, None).is_err());
+    assert!(
+        record
+            .onehot(&root, &point, 1, 1, None, None, false)
+            .is_err()
+    );
     record.original[0] = 0;
     record.values[3] = 1;
-    assert!(record.onehot(&root, &point, 1, 1, None, None).is_err());
+    assert!(
+        record
+            .onehot(&root, &point, 1, 1, None, None, false)
+            .is_err()
+    );
 }
 
 #[test]

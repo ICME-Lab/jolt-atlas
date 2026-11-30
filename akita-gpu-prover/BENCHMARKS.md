@@ -1547,3 +1547,16 @@ the 17,329,870-byte file took 75.790 s. The final MLP's normalization digits
 fit into the existing greedy groups for this input. The proof grew by 473
 bytes over the previous 16-token file. Timings are single runs of the partial
 reduction and include variation in opening generation.
+
+### Inner post-attention RMSNorm
+
+For 16 tokens and one requested position, all 27 inner post-attention
+normalizations added four 47-column groups per layer. The 316 lookup openings
+took 106.578 s and the 12 greedy openings took 4.235 s. Trace, model reduction
+and commitments took 5.958 s, for 116.772 s total before serialization and a
+25,522,104-byte file. The preceding final-layer-only run took 72.714 s and
+produced 17,329,870 bytes. These partial-proof timings are single observations
+on a shared machine. The additional 108 openings follow from the layout.
+Independent file verification succeeded in 335.077 s wall time. Other
+CPU-intensive jobs were present during verification, so this run cannot
+isolate how much of that wall time the extra openings added.

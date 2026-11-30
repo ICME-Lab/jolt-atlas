@@ -46,31 +46,33 @@ rounds logits before comparing them, with ties resolved by token ID.
 Accepted activations have absolute value below 2^28 in Q14 units.
 These operations define the fixed-point statement for the trace.
 
-### Range proof for mixed-row RMSNorm (planned)
+### Post-attention RMSNorm
 
-For a fixed channel point, let Q, N and R be the channel evaluations of the
-rounded output, weighted numerator and signed remainder in each row.
-Let D be the row divisor derived from the authenticated sum of squares.
-A row Sumcheck can fold Q and the zero relation N − DQ − R together.
-The summand is eq(t, row) times [Q + ρ(N − DQ − R)]. The existing square
-checks use independent coefficients. Its degree in each round is at most
-three, and the terminal Q and R share a row point and channel point.
-The residual fanout still ends in the existing activation Sumcheck.
+The inner MLP's normalized input is evaluated at (t, c). The existing
+division Sumcheck returns a numerator and remainder at (s, c). Both claims
+use the same channel point c. Metal commits to the rounding witness with
+channels inside each column and a public token row per set of columns.
+Opening at c therefore gives a quotient and remainder evaluation for each
+row. The verifier uses the public interpolation weights for t to reconstruct
+the MLP input. With the weights for s it reconstructs the remainder and
+the numerator minus the remainder, multiplying each row's quotient by that
+row's authenticated divisor. The division Sumcheck and the residual fanout
+Sumcheck stay unchanged.
 
-The range witness must bind the rounding decisions before the challenge ρ.
-For each live cell with quotient q and remainder r, use positive, negative
-and zero flags p, n, z, constrained to sum to one. Two bounded unsigned
-values q − p + Bn and Bp − n − q enforce the sign and magnitude of q, with
-B = 2²⁸ − 1. Two further unsigned values 2r + D − 1 + p and D − 1 − 2r + n
-enforce the nearest-integer interval for an integral r. On an even divisor
-only the sign-compatible half tie survives. The same linear checks work on
-odd divisors. Integrality of r follows from the division identity on integer
-cells with authenticated bounded operands and quotient, within the field's
-non-wrapping range. Padding contributes zero to each identity. All four
-distances and the three flags can therefore use one opening point per group.
-This is a design for the inner blocks. The selected final-layer rows already
-have fixed positions and use the variable-divisor digits of the attention
-value proof.
+For quotient q, remainder r, divisor D and B = 2²⁸ − 1, the committed digits
+encode q − p + Bn, Bp − n − q, 2r + D − 1 + p and D − 1 − 2r + n.
+The nonnegative flags p, n, z sum to one. The first two distances enforce the
+quotient's sign and bound. The last two constrain the remainder, including
+ties for either sign and both divisor parities. The verifier checks the
+linear constraints at c for each row. The numerator identity ties 2r to
+twice an integer for bounded integer operands without field wraparound.
+
+A 4,096-entry column holds four hexadecimal digits for each of the 1,024
+channels. Its two extra coordinates are 16/17 and 256/257 in the field.
+After multiplying by 4,369 the evaluation yields the four digits weighted
+by 1, 16, 256 and 4,096. Each distance uses two such columns, and each flag
+uses one. Akita authenticates all eleven columns per row at the same point.
+The selected final-layer rows use the greedy groups' variable-divisor digits.
 
 ## Data and execution
 

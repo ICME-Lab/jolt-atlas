@@ -1710,3 +1710,56 @@ kernel void recursive_range_fold(device const char *w,device const F *lut,device
     for(uint j=0;j<lanes;j++){F a=recursive_lane(w,lut,bound,2*i,j,cfg),b=recursive_lane(w,lut,bound,2*i+1,j,cfg);
         dst[i*lanes+j]=all(a==b)?a:field_add(a,times(*point,field_sub(b,a)));}
 }
+
+// Project each shared value head once per key position, then pair it with each query head's weight.
+kernel void attention_factors(device const int *weights,device const int *values,device const F *channels,
+    device Pair *work,constant uint3 &shape,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint t=group/8,kv=group%8;
+    threadgroup Pair sh[128];
+    F v=t<=shape.y?signed_scale(channels[lane],values[(t*8+kv)*128+lane]):F(0);
+    reduce(sh,{v,F(0)},lane);
+    if(lane<2){
+        uint head=2*kv+lane;
+        F w=t<=shape.y?word(uint(weights[(shape.y*16+head)*shape.x+t])):F(0);
+        work[head*shape.z+t]={w,sh[0].zero};
+    }
+}
+kernel void attention_product(device Pair *work,device const int *context,device const F *channels,
+    device const ulong *parent,device const F *incoming,device F *records,
+    constant uint3 &shape,uint head [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    device Pair *ab=work+head*shape.y;device F *out=records+head*shape.z;
+    threadgroup Quartic sh[128];threadgroup Pair part[128];threadgroup F beta,point;
+    Quartic sum={};
+    for(uint t=lane;t<shape.y;t+=128){
+        Pair v=ab[t];sum.a=field_add(sum.a,v.zero);sum.b=field_add(sum.b,times(v.zero,v.quadratic));
+    }
+    sum.c=signed_scale(channels[lane],context[(shape.x*16+head)*128+lane]);
+    sum4(sh,sum,lane);
+    device ulong *digest=(device ulong*)(out+5);
+    if(!lane){
+        out[0]=sh[0].a;out[1]=sh[0].c;out[2]=field_sub(sh[0].b,times(out[0],out[1]));
+        ulong s[25]={};for(uint j=0;j<4;j++)s[j]=parent[j];
+        s[4]=0x31762d7670ul;s[5]=head;s[6]=shape.x;
+        for(uint j=0;j<2;j++)s[7+j]=as_type<ulong2>(*incoming)[j];
+        for(uint j=0;j<6;j++)s[9+j]=((device ulong*)out)[j];
+        head_hash(s,15);beta=field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
+        for(uint j=0;j<4;j++)digest[j]=s[j];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
+    for(uint t=lane;t<shape.y;t+=128)ab[t].quadratic=field_add(ab[t].quadratic,beta);
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    for(uint halfn=shape.y/2,r=0;halfn;halfn/=2,r++){
+        Pair msg={};
+        for(uint t=lane;t<halfn;t+=128){
+            Pair a=ab[t],b=ab[t+halfn];msg=combine(msg,product(a.zero,a.quadratic,b.zero,b.quadratic));
+        }
+        reduce(part,msg,lane);
+        if(!lane)point=absorb(digest,(device Pair*)(out+7+2*r),part[0]);
+        threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
+        for(uint t=lane;t<halfn;t+=128){
+            Pair a=ab[t],b=ab[t+halfn];ab[t]={fold(a.zero,b.zero,point),fold(a.quadratic,b.quadratic,point)};
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
+    }
+    if(!lane){out[3]=ab[0].zero;out[4]=field_sub(ab[0].quadratic,beta);}
+}

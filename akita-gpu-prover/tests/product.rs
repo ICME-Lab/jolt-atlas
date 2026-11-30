@@ -362,6 +362,20 @@ with open(sys.argv[1],'rb') as f:
         )
         .is_err());
     };
+    // Row 7, independently computed from the checkpoint with NumPy integer attention.
+    assert_eq!(
+        proof.down[0].weighted_values.each_ref().map(|p| p.mass),
+        [
+            17265060, 18537405, 19734694, 17419124, 17649786, 18385529, 21306000, 34810684,
+            19698683, 17444302, 17310742, 25318406, 17740580, 33302425, 29233254, 32772673
+        ]
+    );
+    proof.down[0].weighted_values[2].rounds[1][0] ^= 1;
+    reject(proof);
+    proof.down[0].weighted_values[2].rounds[1][0] ^= 1;
+    proof.down[0].weighted_values[0].remainder ^= 1;
+    reject(proof);
+    proof.down[0].weighted_values[0].remainder ^= 1;
     proof.down[0].attention ^= 1;
     reject(proof);
     proof.down[0].attention ^= 1;
@@ -398,11 +412,11 @@ with open(sys.argv[1],'rb') as f:
     proof.margins[0].rounds[15][2] ^= 1;
     reject(proof);
     let (multi, groups3) = model
-        .trace_and_commit(&ids, &[31, 0, 7], &key, [31; 32])
+        .trace_and_commit(&ids, &[31, 0, 6], &key, [31; 32])
         .unwrap();
     check(
         &ids,
-        &[31, 0, 7],
+        &[31, 0, 6],
         &multi,
         &groups3.iter().map(|g| g.payload()).collect::<Vec<_>>(),
     );
@@ -440,7 +454,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         assert_eq!(groups.len(), 11);
         eprintln!(
-            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down and attention output projections wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down and attention output projections and causal weighted sums wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected

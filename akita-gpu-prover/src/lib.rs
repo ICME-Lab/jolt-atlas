@@ -205,6 +205,8 @@ mod metal {
                     "recursive_range_weights",
                     "recursive_range_terms",
                     "recursive_range_fold",
+                    "attention_factors",
+                    "attention_product",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2280,6 +2282,13 @@ mod metal {
                 .map(|_| m.buffer(k * (3 * 3079 + 4) * 16, true))
                 .transpose()?;
             let rms_rows = commit.map(|_| m.buffer(k * 35 * 16, false)).transpose()?;
+            let pv_stride = 7 + 2
+                * (1 + *positions.iter().max().unwrap())
+                    .next_power_of_two()
+                    .ilog2() as usize;
+            let pv = commit
+                .map(|_| m.buffer(k * 16 * pv_stride * 16, false))
+                .transpose()?;
             let down = commit
                 .map(|_| -> Result<_, String> {
                     Ok((
@@ -2815,6 +2824,29 @@ mod metal {
                             2048,
                             187,
                         );
+                        let time = (pos + 1).next_power_of_two();
+                        m.dispatch(e, 4, &[(dm, (22 + 4) * 16), (common, 0)], 128u32, 1);
+                        m.dispatch(
+                            e,
+                            105,
+                            &[(&scores, 0), (&value, 0), (common, 0), (wtiles, 0)],
+                            [n as u32, pos, time],
+                            time as usize * 8,
+                        );
+                        m.dispatch(
+                            e,
+                            106,
+                            &[
+                                (wtiles, 0),
+                                (&att, 0),
+                                (common, 0),
+                                (dc, 0),
+                                (output, offset + 211 * 16),
+                                (pv.as_ref().unwrap(), i * 16 * pv_stride * 16),
+                            ],
+                            [pos, time, pv_stride as u32],
+                            16,
+                        );
                     }
                     m.dispatch(
                         e,
@@ -2995,6 +3027,26 @@ mod metal {
                                         let p = Metal::contents::<u128>(&down.as_ref().unwrap().5)
                                             .add(i * 212);
                                         super::DownProof {
+                                            weighted_values: std::array::from_fn(|head| {
+                                                let at =
+                                                    Metal::contents::<u128>(pv.as_ref().unwrap())
+                                                        .add((i * 16 + head) * pv_stride);
+                                                let rounds =
+                                                    (positions[i] + 1).next_power_of_two().ilog2()
+                                                        as usize;
+                                                super::AttentionProduct {
+                                                    mass: at.read(),
+                                                    quotient: at.add(1).read(),
+                                                    remainder: at.add(2).read(),
+                                                    weight: at.add(3).read(),
+                                                    value: at.add(4).read(),
+                                                    rounds: std::slice::from_raw_parts(
+                                                        at.add(7).cast(),
+                                                        rounds,
+                                                    )
+                                                    .to_vec(),
+                                                }
+                                            }),
                                             block_input: p.add(187).read(),
                                             attention_remainder: p.add(188).read(),
                                             attention_rounds: p
@@ -3383,7 +3435,26 @@ pub struct RmsClaim {
     pub point: Vec<u128>,
     pub residual: u128,
 }
+pub struct AttentionProduct {
+    pub mass: u128,
+    pub quotient: u128,
+    pub remainder: u128,
+    pub weight: u128,
+    pub value: u128,
+    pub rounds: Vec<[u128; 2]>,
+}
+/// Conditional obligations for one causal row and head. The preceding relations must bind the
+/// exponential weight, projected V, and the signed nearest-division remainder at the channel point.
+pub struct AttentionClaim {
+    pub time: Vec<u128>,
+    pub weight: u128,
+    pub value: u128,
+    pub remainder: u128,
+    pub quotient: u128,
+    pub mass: u128,
+}
 pub struct DownProof {
+    pub weighted_values: [AttentionProduct; 16],
     pub block_input: u128,
     pub attention_remainder: u128,
     pub attention_rounds: [[u128; 2]; 11],
@@ -3407,6 +3478,7 @@ pub struct DownProof {
     pub gate: u128,
 }
 pub struct DownClaim {
+    pub weighted_values: Vec<AttentionClaim>,
     pub block_input: u128,
     pub attention_point: Vec<u128>,
     pub attention: u128,
@@ -3434,7 +3506,7 @@ pub struct HeadProof {
 }
 
 /// Use trusted Q14 weights for the language head, final norm, and final block projections.
-/// The block input, attention context and post-attention normalized input need earlier proofs. Each digit group
+/// The block input, attention weights, projected values, division rounding and normalized MLP input need earlier proofs. Each digit group
 /// needs an Akita opening at its returned point against the corresponding root.
 pub fn reduce_greedy_head(
     table: &[i16],
@@ -3905,7 +3977,7 @@ pub fn reduce_greedy_head(
                 mul(16384, sub(d.skip, d.block_input)),
                 d.attention_remainder,
             );
-            let (attention_point, _, value) =
+            let (attention_point, attention_seed, value) =
                 product_rounds(hash(&branch), raw, &d.attention_rounds)?;
             if value
                 != mul(
@@ -3915,7 +3987,48 @@ pub fn reduce_greedy_head(
             {
                 return Err("attention output projection failed".into());
             }
+            let head_weights = equality(&attention_point[..4]);
+            let mut projected = 0;
+            let mut weighted_values = Vec::with_capacity(16);
+            for (h, pv) in d.weighted_values.iter().enumerate() {
+                let rounds = (r.position + 1).next_power_of_two().ilog2() as usize;
+                if pv.rounds.len() != rounds
+                    || !(1 << 24..=(u128::from(r.position) + 1) << 24).contains(&pv.mass)
+                    || [pv.quotient, pv.remainder, pv.weight, pv.value]
+                        .into_iter()
+                        .any(|v| v >= MODULUS)
+                {
+                    return Err("invalid attention row".into());
+                }
+                projected = add(projected, mul(head_weights[h], pv.quotient));
+                let mut bytes = attention_seed.to_vec();
+                for x in [0x31762d7670u64, h as u64, u64::from(r.position)] {
+                    bytes.extend(x.to_le_bytes());
+                }
+                for x in [d.attention, pv.mass, pv.quotient, pv.remainder] {
+                    bytes.extend(x.to_le_bytes());
+                }
+                let seed = hash(&bytes);
+                let beta = u128::from_le_bytes(seed[..16].try_into().unwrap()) % MODULUS;
+                let raw = add(mul(pv.mass, add(pv.quotient, beta)), pv.remainder);
+                let (time, _, end) = product_rounds(seed, raw, &pv.rounds)?;
+                if end != mul(pv.weight, add(pv.value, beta)) {
+                    return Err("attention weighted sum failed".into());
+                }
+                weighted_values.push(AttentionClaim {
+                    time,
+                    weight: pv.weight,
+                    value: pv.value,
+                    remainder: pv.remainder,
+                    quotient: pv.quotient,
+                    mass: pv.mass,
+                });
+            }
+            if projected != d.attention {
+                return Err("attention head combination failed".into());
+            }
             Ok(DownClaim {
+                weighted_values,
                 block_input: d.block_input,
                 attention_point,
                 attention: d.attention,

@@ -431,3 +431,46 @@ kernel void akita_evaluation(device const F *blocks,device const F *channel,devi
     for(uint i=lane;i<n;i+=128)x=add(x,mul(blocks[poly*n+i],mul(channel[i%shape.x],row[i/shape.x])));
     threadgroup F tmp[128];x=group_sum(x,tmp,lane);if(!lane)out[poly]=x;
 }
+
+// Keep only the unsigned distance below the winning rounded logit's upper bound.
+kernel void greedy_distances(device const int *hidden,device const short *w,device ulong *dist,
+                             device atomic_uint *status,constant uint2 &query,uint i [[thread_position_in_grid]]){
+    if(i>=151936)return;
+    device const int *x=hidden+query.x*1024;
+    threadgroup long best;
+    if(i%128==0){long dot=0;for(uint k=0;k<1024;++k)dot+=long(x[k])*w[query.y*1024+k];best=divide_nearest(dot,16384);}
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    long dot=0;for(uint k=0;k<1024;++k)dot+=long(x[k])*w[i*1024+k];
+    long limit=best-long(i<query.y);
+    long d=limit*16384+8192-long(limit>=0)-dot;
+    if(d<0 || ulong(d)>=(1ul<<56))atomic_store_explicit(status,1u,memory_order_relaxed);
+    dist[i]=ulong(d);
+}
+kernel void greedy_addresses(device const ulong *dist,device uchar *addr,constant uint &group,uint i [[thread_position_in_grid]]){
+    uint poly=group*47+i/4096, id=(poly%38)*4096+i%4096, digit=poly/38;
+    addr[i]=(digit<14 && id<151936)?uchar((dist[id]>>(4*digit))&15):16;
+}
+
+kernel void digit_histogram(device const uchar *addr,device const F *rows,device F *bins,
+                            constant uint &group,uint2 id [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    F sum=0;
+    for(uint i=lane;i<4096;i+=128)if(addr[id.y*4096+i]==id.x)sum=add(sum,rows[i]);
+    threadgroup F tmp[128];sum=group_sum(sum,tmp,lane);
+    if(!lane)bins[(group*47+id.y)*16+id.x]=sum;
+}
+kernel void digit_maps(device const F *bins,device const F *tiles,device F *maps,constant uint &count,
+                       uint id [[thread_position_in_grid]]){
+    if(id>=16)return;
+    F v=0,scale=F(1,0,0,0);
+    for(uint d=0;d<14;++d){
+        F t=0;for(uint j=0;j<38;++j)t=add(t,mul(tiles[j],bins[(d*38+j)*16+id]));
+        v=add(v,mul(scale,t));scale=mul(scale,F(16,0,0,0));
+    }
+    maps[id]=v;maps[id+16]=F(id,0,0,0);
+}
+kernel void greedy_ring_axis(device const F *token,device const F *digit,device F *axis,
+                             constant uint &degree,uint i [[thread_position_in_grid]]){
+    if(i>=degree)return;F w=F(1,0,0,0);
+    for(uint j=0;j<7;++j){F r=j<4?digit[3-j]:token[21-j];w=mul(w,(i>>j)&1?r:subq(F(1,0,0,0),r));}
+    axis[i]=w;
+}

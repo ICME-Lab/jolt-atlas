@@ -99,7 +99,7 @@ struct Grid(usize, usize, usize);
 pub struct Metal {
     device: Owned,
     queue: Owned,
-    kernels: [Owned; 30],
+    kernels: [Owned; 35],
 }
 impl Metal {
     pub fn new() -> Result<Self, String> {
@@ -153,6 +153,11 @@ impl Metal {
                     kernel("akita_compress")?,
                     kernel("akita_open_block")?,
                     kernel("akita_evaluation")?,
+                    kernel("greedy_distances")?,
+                    kernel("greedy_addresses")?,
+                    kernel("digit_histogram")?,
+                    kernel("digit_maps")?,
+                    kernel("greedy_ring_axis")?,
                 ],
                 device,
                 queue,
@@ -1317,7 +1322,7 @@ impl CommittedRoot<'_, '_> {
         if point.len() != a + b + k.blocks.ilog2() as usize || point.iter().any(|&v| v >= MODULUS) {
             return Err("invalid Akita opening point".into());
         }
-        let (root, digits, values) = g.commands(|enc| unsafe {
+        let buffers = g.commands(|enc| unsafe {
             let eq = |p: &[u128]| -> Result<Owned, String> {
                 let n = 1usize << p.len();
                 let table = g.buffer(16 * n)?;
@@ -1336,30 +1341,302 @@ impl CommittedRoot<'_, '_> {
             let cols = eq(&point[a..a + b])?;
             let channels = eq(&point[..a])?;
             let rows = eq(&point[a + b..])?;
-            let partial = g.buffer(16 * k.polynomials * k.blocks * k.degree)?;
-            let values = g.buffer(16 * k.polynomials)?;
-            g.dispatch(
-                enc,
-                28,
-                &[&self.addresses, &cols, &partial],
-                &[k.degree as u32, k.columns as u32],
-                Grid(k.degree / 128, k.blocks * k.polynomials, 1),
-            );
-            g.dispatch(
-                enc,
-                29,
-                &[&partial, &channels, &rows, &values],
-                &[k.degree as u32, k.blocks as u32],
-                Grid(k.polynomials, 1, 1),
-            );
-            let (root, digits) = k.compress(enc, &partial, k.blocks * k.degree, 1)?;
-            Ok((root, digits, values))
+            self.record_opening(enc, &cols, &channels, &rows)
         })?;
-        Ok(OpeningPreparation {
-            values: unsafe { std::slice::from_raw_parts(values.contents().cast(), k.polynomials) }
-                .to_vec(),
+        Ok(self.opening_message(buffers))
+    }
+    unsafe fn record_opening(
+        &self,
+        enc: Id,
+        cols: &Owned,
+        channels: &Owned,
+        rows: &Owned,
+    ) -> Result<(Owned, Owned, Owned), String> {
+        let k = self.key;
+        let g = k.gpu;
+        let partial = g.buffer(16 * k.polynomials * k.blocks * k.degree)?;
+        let values = g.buffer(16 * k.polynomials)?;
+        g.dispatch(
+            enc,
+            28,
+            &[&self.addresses, cols, &partial],
+            &[k.degree as u32, k.columns as u32],
+            Grid(k.degree / 128, k.blocks * k.polynomials, 1),
+        );
+        g.dispatch(
+            enc,
+            29,
+            &[&partial, channels, rows, &values],
+            &[k.degree as u32, k.blocks as u32],
+            Grid(k.polynomials, 1, 1),
+        );
+        let (root, digits) = k.compress(enc, &partial, k.blocks * k.degree, 1)?;
+        Ok((root, digits, values))
+    }
+    fn opening_message(&self, (root, digits, values): (Owned, Owned, Owned)) -> OpeningPreparation {
+        OpeningPreparation {
+            values: unsafe {
+                std::slice::from_raw_parts(values.contents().cast(), self.key.polynomials)
+            }
+            .to_vec(),
             payload: unsafe { root.contents().cast::<[u8; 256]>().read() },
             _digits: digits,
+        }
+    }
+}
+
+const GREEDY_GROUPS: usize = (14 * VOCAB.div_ceil(4096)).div_ceil(47);
+pub struct GreedyWitness<'k, 'm> {
+    groups: Vec<CommittedRoot<'k, 'm>>,
+    position: u32,
+    token: u32,
+}
+pub struct GreedyStatement {
+    binding: [u8; 32],
+    vocabulary: [u128; 18],
+    position: u32,
+    token: u32,
+}
+impl GreedyStatement {
+    /// Derive the evaluation point after binding every root in digit-major order.
+    pub fn new(
+        request: [u8; 32],
+        position: u32,
+        token: u32,
+        roots: &[[u8; 256]],
+    ) -> Result<Self, String> {
+        if roots.len() != GREEDY_GROUPS || position >= 2048 || token as usize >= VOCAB {
+            return Err("invalid greedy commitments".into());
+        }
+        let mut b = b"qwen3/akita/greedy-distance/k16/v1".to_vec();
+        b.extend(request);
+        b.extend(position.to_le_bytes());
+        b.extend(token.to_le_bytes());
+        for root in roots {
+            b.extend(root)
+        }
+        let binding = hash(&b);
+        let vocabulary = std::array::from_fn(|i| {
+            let mut b = [0; 33];
+            b[..32].copy_from_slice(&binding);
+            b[32] = i as u8;
+            u128::from_le_bytes(hash(&b)[..16].try_into().unwrap()) % MODULUS
+        });
+        Ok(Self {
+            binding,
+            vocabulary,
+            position,
+            token,
         })
+    }
+    pub fn head(&self) -> HeadStatement<'_> {
+        HeadStatement {
+            transcript: self.binding,
+            position: self.position,
+            token: self.token,
+            vocabulary: &self.vocabulary,
+        }
+    }
+}
+impl GreedyWitness<'_, '_> {
+    pub fn commitments(&self) -> Vec<[u8; 256]> {
+        self.groups.iter().map(CommittedRoot::payload).collect()
+    }
+    pub fn statement(&self, request: [u8; 32]) -> Result<GreedyStatement, String> {
+        GreedyStatement::new(request, self.position, self.token, &self.commitments())
+    }
+}
+impl<'m> Qwen3<'m> {
+    pub fn commit_greedy<'k>(
+        &self,
+        trace: &QwenTrace,
+        selection: usize,
+        key: &'k AkitaRoot<'m>,
+    ) -> Result<GreedyWitness<'k, 'm>, String> {
+        if key.polynomials != 47 || !std::ptr::eq(key.gpu, self.gpu) {
+            return Err("greedy witness requires the 16-variable Akita key".into());
+        }
+        let position = *trace
+            .positions
+            .get(selection)
+            .ok_or("unknown output position")?;
+        let token = *trace
+            .selected
+            .get(selection)
+            .ok_or("missing selected token")?;
+        if position as usize >= trace.rows || token as usize >= VOCAB {
+            return Err("invalid selected token".into());
+        }
+        let g = self.gpu;
+        let status = g.upload(&[0u32])?;
+        let groups = g.commands(|enc| unsafe {
+            let distances = g.buffer(VOCAB * 8)?;
+            g.dispatch(
+                enc,
+                30,
+                &[&trace.normalized, &self.embed, &distances, &status],
+                &[position, token],
+                Grid(VOCAB.div_ceil(128), 1, 1),
+            );
+            (0..GREEDY_GROUPS)
+                .map(|i| {
+                    let addresses = g.buffer(47 * 4096)?;
+                    g.dispatch(
+                        enc,
+                        31,
+                        &[&distances, &addresses],
+                        &[i as u32],
+                        Grid(47 * 4096 / 128, 1, 1),
+                    );
+                    let root = key.record_commit(enc, &addresses)?;
+                    Ok(CommittedRoot {
+                        key,
+                        addresses,
+                        root,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })?;
+        if unsafe { status.contents().cast::<u32>().read() } != 0 {
+            return Err("selected token violates greedy bounds".into());
+        }
+        Ok(GreedyWitness {
+            groups,
+            position,
+            token,
+        })
+    }
+}
+
+impl GreedyStatement {
+    fn digit_statement<'a>(&self, slack: u128) -> TokenStatement<'a> {
+        TokenStatement {
+            transcript: self.binding,
+            point: &[MODULUS / 2 + 1; 4],
+            coefficients: &[16],
+            value: slack,
+        }
+    }
+    fn opening_point(&self, digits: &[u128]) -> Vec<u128> {
+        digits
+            .iter()
+            .rev()
+            .chain(self.vocabulary[6..].iter().rev())
+            .copied()
+            .collect()
+    }
+    /// Check consistency with the evaluations that the Akita verifier must authenticate.
+    pub fn verify_digits(
+        &self,
+        slack: u128,
+        reduction: &TokenReduction,
+        values: &[&[u128]],
+    ) -> Result<Vec<u128>, String> {
+        let point = reduction.verify(&self.digit_statement(slack))?;
+        if values.len() != GREEDY_GROUPS
+            || values
+                .iter()
+                .any(|v| v.len() != 47 || v.iter().any(|&x| x >= MODULUS))
+        {
+            return Err("invalid greedy opening claims".into());
+        }
+        let high = weights(&self.vocabulary[..6]);
+        let mut total = 0;
+        let mut scale = 1;
+        for d in 0..14 {
+            let mut sum = 0;
+            for (j, &factor) in high[..38].iter().enumerate() {
+                let i = d * 38 + j;
+                sum = add(sum, mul(factor, values[i / 47][i % 47]));
+            }
+            total = add(total, mul(sum, scale));
+            scale = mul(scale, 16);
+        }
+        let digit = point.iter().fold(0, |v, &r| add(add(v, v), r));
+        if reduction.evaluations != [total, digit] {
+            return Err("greedy digit evaluation mismatch".into());
+        }
+        Ok(self.opening_point(&point))
+    }
+}
+impl GreedyWitness<'_, '_> {
+    pub fn reduce_digits(
+        &self,
+        request: [u8; 32],
+        slack: u128,
+    ) -> Result<(TokenReduction, Vec<OpeningPreparation>), String> {
+        let statement = self.statement(request)?;
+        let seed = statement.digit_statement(slack).seed()?;
+        let g = self.groups[0].key.gpu;
+        let data = g.buffer(32 * 16)?;
+        let proof = g.buffer(4 * 48)?;
+        let random = g.buffer(4 * 16)?;
+        let messages = g.commands(|enc| unsafe {
+            let axis = |coords: &[u128]| -> Result<Owned, String> {
+                let n = 1 << coords.len();
+                let b = g.buffer(16 * n)?;
+                g.dispatch(
+                    enc,
+                    5,
+                    &[&g.upload(coords)?, &b],
+                    &[n as u32, coords.len() as u32],
+                    Grid(n.div_ceil(128), 1, 1),
+                );
+                Ok(b)
+            };
+            let low = axis(&statement.vocabulary[6..])?;
+            let high = axis(&statement.vocabulary[..6])?;
+            let bins = g.buffer(16 * GREEDY_GROUPS * 47 * 16)?;
+            for (i, root) in self.groups.iter().enumerate() {
+                g.dispatch(
+                    enc,
+                    32,
+                    &[&root.addresses, &low, &bins],
+                    &[i as u32],
+                    Grid(16, 47, 1),
+                );
+            }
+            g.dispatch(enc, 33, &[&bins, &high, &data], &[14], Grid(1, 1, 1));
+            g.record_tokens(
+                enc,
+                [4, 1],
+                [
+                    &data,
+                    &g.upload(&[MODULUS / 2 + 1; 4])?,
+                    &g.upload(&[16u128])?,
+                    &g.upload(&seed)?,
+                    &proof,
+                    &random,
+                ],
+            )?;
+            let channels = g.buffer(128 * 16)?;
+            g.dispatch(
+                enc,
+                34,
+                &[&g.upload(&statement.vocabulary)?, &random, &channels],
+                &[128],
+                Grid(1, 1, 1),
+            );
+            let cols = axis(&statement.vocabulary[7..15])?;
+            let rows = axis(&statement.vocabulary[6..7])?;
+            self.groups
+                .iter()
+                .map(|root| root.record_opening(enc, &cols, &channels, &rows))
+                .collect::<Result<Vec<_>, _>>()
+        })?;
+        let reductions = self
+            .groups
+            .iter()
+            .zip(messages)
+            .map(|(root, m)| root.opening_message(m))
+            .collect();
+        let product = unsafe {
+            let m = data.contents().cast::<u128>();
+            TokenReduction {
+                rounds: std::slice::from_raw_parts(proof.contents().cast(), 4).to_vec(),
+                evaluations: vec![m.read(), m.add(16).read()],
+            }
+        };
+        Ok((product, reductions))
     }
 }

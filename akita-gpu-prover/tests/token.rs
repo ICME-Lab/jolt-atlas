@@ -158,13 +158,17 @@ fn qwen_trace() {
         start.elapsed()
     );
     assert_eq!(trace.selected, [198, 3974]);
-    let vocab_point: Vec<_> = (31..49).collect();
-    let head = HeadStatement {
-        transcript: [9; 32],
-        position: 31,
-        token: 3974,
-        vocabulary: &vocab_point,
-    };
+    let key = gpu.prepare_akita_root(16, 47, [17; 32]).unwrap();
+    let start = std::time::Instant::now();
+    let witness = model.commit_greedy(&trace, 1, &key).unwrap();
+    let commit = start.elapsed();
+    let st = witness.statement([9; 32]).unwrap();
+    let head = st.head();
+    let vocab_point = head.vocabulary;
+    eprintln!(
+        "full-vocabulary greedy distance commitments {commit:?}, {} roots",
+        witness.groups.len()
+    );
     let start = std::time::Instant::now();
     let proof = model.reduce_head(&trace, &head).unwrap();
     let prove = start.elapsed();
@@ -220,10 +224,44 @@ fn qwen_trace() {
     for (i, (&dot, p)) in dots.iter().zip(weights(&vocab_point)).enumerate() {
         let bound = score - i64::from(i < 3974);
         let difference = bound * 16384 + 8192 - i64::from(bound >= 0) - dot;
+        let mut decoded = 0u64;
+        for d in 0..14 {
+            let poly = d * 38 + i / 4096;
+            let address = unsafe {
+                witness.groups[poly / 47]
+                    .addresses
+                    .contents()
+                    .add(poly % 47 * 4096 + i % 4096)
+                    .read()
+            };
+            assert!(address < 16);
+            decoded |= u64::from(address) << (4 * d);
+        }
+        assert_eq!(decoded, difference as u64);
         assert!(difference >= 0);
         slack = add(slack, mul(p, difference as u128));
     }
     assert_eq!(slack, claims.slack);
+    let start = std::time::Instant::now();
+    let (digits, mut opening) = witness.reduce_digits([9; 32], claims.slack).unwrap();
+    eprintln!(
+        "greedy digit sumcheck + 12 opening preparations {:?}",
+        start.elapsed()
+    );
+    let check = |opening: &[OpeningPreparation]| {
+        st.verify_digits(
+            claims.slack,
+            &digits,
+            &opening
+                .iter()
+                .map(|g| g.values.as_slice())
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert!(check(&opening).is_ok());
+    opening[0].values[0] = add(opening[0].values[0], 1);
+    assert!(check(&opening).is_err());
+
     eprintln!("full-vocabulary output head + final RMSNorm: prove {prove:?}, verify {verify:?}");
     use std::io::Write;
     use std::process::{Command, Stdio};

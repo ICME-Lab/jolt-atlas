@@ -2573,3 +2573,47 @@ kernel void address_fold(device const int *gate,device const F *lut,device Quart
     Quartic v={fold(a.a,b.a,*point),fold(a.b,b.b,*point),fold(a.c,b.c,*point),fold(a.d,b.d,*point)};work[i]=v;
     if(cfg.x==1){*(device Quartic*)leaf=v;key_bind(chain,0x316661656c726461ul,leaf,4);}
 }
+
+// Scalar weights for the recursive linear relation at the public row challenge.
+// The opening uses a 64-coefficient evaluation ring even on the degree-128 side.
+kernel void recursive_linear(device const uint *map,device const F *s,device const F *keys,device const char *coins,
+    device const F *query,device const F *columns,device const F *blocks,device F *out,
+    constant uint4 &cfg,uint i [[thread_position_in_grid]]){
+    if(i>=cfg.w)return;uint d=cfg.x,c=d==64?512:256,r=d==64?6:3,b=d==64?92:30,ns=d==64?2:1,
+        depth=d==64?43:22,bits=d==64?3:6,fd=d==64?4:2,pack=d/64,br=1+r,er=br+ns,fr=er+pack;
+    uint lo=0,hi=cfg.y;while(lo+1<hi){uint m=(lo+hi)/2;if(map[6*m+5]<=i)lo=m;else hi=m;}
+    device const uint *sp=map+6*lo;uint kind=sp[1],src=sp[2],n=sp[3],ring=sp[4],j=i-sp[5],k=j%ring,h=j/ring%depth;
+    device const F *beta=s+513,*powers=s+529;F w=F(0),g=powers[h*(bits/3)];
+    uint outer=r*b*depth/ns,eval=b*depth;
+    uint aoff=0,boff=r*c,eoff=boff+outer,foff=eoff+pack*eval,goff=foff+512;
+    if(kind==1){
+        uint lane=j%d,col=j/d/fd%c;F ak=F(0);for(uint v=0;v<r;v++)ak=field_add(ak,times(beta[1+v],keys[aoff+v*c+col]));
+        F opening=times(beta[0],times(columns[col],s[lane/pack]));
+        if(pack==2)opening=times(opening,(lane&1)?query[0]:field_sub(word(1),query[0]));
+        w=field_sub(F(0),times(powers[(j/d%fd)*(bits/3)],field_add(opening,times(ak,s[lane]))));
+    }else if(kind==2||kind==3){
+        bool inner=kind==3;uint nr=inner?r:1,block=(src+j/(ring*depth)*ring)/(nr*ring),rank=j/(ring*depth)%nr;
+        uint slot=((block%(inner?b/ns:b))*nr+rank)*depth+h;
+        F matrix=F(0);if(inner)matrix=times(beta[br+block/(b/ns)],keys[boff+slot]);
+        else for(uint side=0;side<pack;side++)matrix=field_add(matrix,times(beta[er+side],keys[eoff+side*eval+slot]));
+        F coin=keys[goff+256+(inner?b:0)+block];
+        F v=times(s[k],times(coin,beta[inner?1+rank:0]));
+        if(!inner)v=field_add(v,times(beta[fr+4],blocks[block*64+k]));
+        w=field_add(times(matrix,s[k]),times(g,v));
+    }else if(kind>=4&&kind<=6){
+        uint row;if(kind==4)row=src?1+j/(depth*ring):0;
+        else if(src==0)row=(kind==5?br:er)+j/(depth*ring);
+        else row=fr+(ring==16?2:0)+(kind==6);
+        w=field_sub(F(0),times(beta[row],times(g,times(s[k],field_add(word(1),s[ring])))));
+    }else if(kind>=7){
+        bool root=kind==7,first=n>32;uint next=first?32:16,prior=first?(root?d:64):32,off=j%n;
+        uint from=first?(root?br:er)+off/prior:fr+!root,to=fr+2*!first+!root;
+        F power=F(0);power[(j/n)/32]=1u<<((j/n)%32);
+        w=field_sub(times(beta[to],times(keys[(first?foff:goff)+j/next],s[j%next])),times(beta[from],times(power,s[off%prior])));
+    }
+    out[i]=w;
+}
+kernel void recursive_coin_values(device const char *coins,device const F *s,device F *out,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    if(i>=2*cfg.y)return;F v=F(0);uint stride=i<cfg.y?1:cfg.x/64;
+    for(uint k=0;k<64;k++)v=field_add(v,signed_scale(s[stride*k],coins[(i%cfg.y)*64+k]));out[i]=v;
+}

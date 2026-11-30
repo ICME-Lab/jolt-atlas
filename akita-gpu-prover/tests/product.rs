@@ -306,6 +306,7 @@ with open(sys.argv[1],'rb') as f:
                         })
                     })
                     .collect();
+                let mut post_reference = None;
                 if pos == 0 {
                     // Rotation is the identity at position zero. Reconstruct both
                     // projections from checkpoint weights and check all four claims.
@@ -356,6 +357,7 @@ with open(sys.argv[1],'rb') as f:
                             i => i + 4096,
                         })
                         .collect();
+                    post_reference = Some(post);
                     for nibble in 0..4 {
                         let mut digits = vec![16; 47 * 4096];
                         for (dst, k) in digits.iter_mut().zip(&keys) {
@@ -441,6 +443,13 @@ with open(sys.argv[1],'rb') as f:
                     ),
                 ]
                 .into_iter()
+                .chain(post_reference.as_deref().map(|post| {
+                    (
+                        post,
+                        &d.previous_attention_point,
+                        d.previous_attention_residual,
+                    )
+                }))
                 .chain(top.blocks.iter().enumerate().map(|(i, block)| {
                     (
                         &cert.residual(26 - i).unwrap()[..n],
@@ -780,11 +789,11 @@ with open(sys.argv[1],'rb') as f:
         {
             let prep = g.prepare_margin_opening(b"greedy").unwrap();
             assert_eq!(prep.values.as_slice(), margin.values);
-            proofs.push(prep.recursive_range_prefix());
+            proofs.push(prep.recursive_relation_prefix());
             gpu_ms += prep.gpu_seconds * 1000.;
         }
         eprintln!(
-            "1024-token greedy PCS through second successor range check: {:?}, GPU {:.3} ms, combined wall {:?}",
+            "1024-token greedy PCS through the first recursive relation: {:?}, GPU {:.3} ms, combined wall {:?}",
             second.elapsed(),
             gpu_ms,
             start.elapsed()
@@ -818,7 +827,7 @@ with open(sys.argv[1],'rb') as f:
         )
         .unwrap();
         for (i, proof) in proofs.iter().enumerate() {
-            akita_gpu_prover::reduce_recursive_range(
+            akita_gpu_prover::reduce_recursive_relation(
                 [19; 32],
                 b"greedy",
                 &roots[i],
@@ -830,7 +839,7 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         }
         eprintln!(
-            "1024-token CPU model reduction to embeddings and {} recursive range prefixes {:?}",
+            "1024-token CPU model reduction to embeddings and {} first recursive relations {:?}",
             roots.len(),
             verification.elapsed()
         );

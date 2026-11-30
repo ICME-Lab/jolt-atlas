@@ -610,6 +610,36 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
         }
     }
     assert_eq!(image2, direct.to_canonical_u128());
+    let mut relation = opening.recursive_relation_prefix();
+    let verify_relation = |wire: &[u8]| {
+        akita_gpu_prover::reduce_recursive_relation(
+            seed,
+            b"model/session",
+            &actual,
+            &point,
+            &opening.values,
+            wire,
+            &matrix,
+        )
+    };
+    let (root3, p3, v3) = verify_relation(&relation).unwrap();
+    assert_eq!(root3, bound);
+    let eq3 = eq_table(&p3.iter().copied().map(field).collect::<Vec<_>>());
+    let expected = opening
+        .recursive_witness()
+        .iter()
+        .zip(eq3)
+        .fold(field(0), |s, (&x, e)| {
+            if x < 0 {
+                s - e * field(x.unsigned_abs() as u128)
+            } else {
+                s + e * field(x as u128)
+            }
+        });
+    assert_eq!(v3, expected.to_canonical_u128());
+    let i = relation.len() - 16;
+    relation[i] ^= 1;
+    assert!(verify_relation(&relation).is_err());
     let last = bytes.len() - 18;
     bytes[last] ^= 1;
     assert!(check_range(&bytes).is_err());

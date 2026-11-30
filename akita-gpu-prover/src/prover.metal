@@ -275,3 +275,43 @@ kernel void winner(device const int *x,device const short *w,device const uint *
 kernel void select_id(device const long2 *tiles,device uint *out,constant uint2 &shape,uint row [[thread_position_in_grid]]){
     if(row>=shape.y)return;uint stride=shape.x;long2 best=tiles[row*stride]; for(uint j=1;j<stride;++j){long2 v=tiles[row*stride+j];if(v.x>best.x)best=v;} out[row]=best.y;
 }
+
+inline F signed_scale(F a,int v){
+    F t=mul(a,F(uint(abs(v)),0,0,0));return v<0?subq(F(0),t):t;
+}
+// Each group of rows is contracted independently to keep the vocabulary
+// dimension parallel. Both stages read adjacent weight columns together.
+kernel void head_tile(device const short *w,device const F *eq,device F *parts,
+                      constant uint &rows,uint2 id [[thread_position_in_grid]]){
+    uint lo=id.y*128;F v=0;
+    for(uint i=lo;i<min(lo+128,rows);++i)v=add(v,signed_scale(eq[i],w[i*1024+id.x]));
+    parts[id.y*1024+id.x]=v;
+}
+kernel void head_columns(device const F *parts,device const int *hidden,device const short *w,
+                         device F *maps,device F *dots,constant uint3 &p,uint j [[thread_position_in_grid]]){
+    F v=0;for(uint i=0;i<p.x;++i)v=add(v,parts[i*1024+j]);
+    int x=hidden[p.y*1024+j], weight=w[p.z*1024+j];
+    maps[j]=signed_scale(F(1,0,0,0),x);maps[1024+j]=v;
+    dots[j]=signed_scale(maps[j],weight);dots[1024+j]=signed_scale(v,x);
+}
+kernel void head_bind(device const F *dots,device F *claims,device uint *digest,
+                      constant uint &width,uint lane [[thread_index_in_threadgroup]]){
+    threadgroup F sums[128];
+    for(uint k=0;k<2;++k){
+        F v=0;for(uint i=lane;i<width;i+=128)v=add(v,dots[k*width+i]);
+        sums[lane]=v;threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint d=64;d;d/=2){if(lane<d)sums[lane]=add(sums[lane],sums[lane+d]);threadgroup_barrier(mem_flags::mem_threadgroup);}
+        if(!lane)claims[k]=sums[0];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(lane)return;
+    uint h[8],w[16];
+    for(uint i=0;i<8;++i){h[i]=iv[i];w[i]=swap32(digest[i]);w[i+8]=swap32(claims[i/4][i%4]);}
+    hash_block(h,w);for(uint i=0;i<16;++i)w[i]=0;w[0]=0x80000000;w[15]=512;hash_block(h,w);
+    for(uint i=0;i<8;++i)digest[i]=swap32(h[i]);
+    claims[2]=normalize(F(digest[0],digest[1],digest[2],digest[3]));
+}
+kernel void head_mix(device F *maps,device const F *claims,device const short *w,
+                     constant uint &id,uint j [[thread_position_in_grid]]){
+    maps[1024+j]=add(maps[1024+j],signed_scale(claims[2],w[id*1024+j]));
+}

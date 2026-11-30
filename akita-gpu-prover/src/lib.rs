@@ -99,7 +99,7 @@ struct Grid(usize, usize, usize);
 pub struct Metal {
     device: Owned,
     queue: Owned,
-    kernels: [Owned; 17],
+    kernels: [Owned; 21],
 }
 impl Metal {
     pub fn new() -> Result<Self, String> {
@@ -140,6 +140,10 @@ impl Metal {
                     kernel("residual")?,
                     kernel("winner")?,
                     kernel("select_id")?,
+                    kernel("head_tile")?,
+                    kernel("head_columns")?,
+                    kernel("head_bind")?,
+                    kernel("head_mix")?,
                 ],
                 device,
                 queue,
@@ -300,23 +304,14 @@ impl Metal {
             point.put(s.point);
             co.put(s.coefficients);
             digest.put(&seed);
-            let cb = msg!(self.queue.0, "commandBuffer", Id);
-            let enc = msg!(cb, "computeCommandEncoder", Id);
-            if enc.is_null() {
-                return Err("could not encode token Sumcheck".into());
-            }
-            prepare(enc, &data)?;
-            self.record_tokens(
-                enc,
-                [bits, terms],
-                [&data, &point, &co, &digest, &proof, &random],
-            )?;
-            msg!(enc, "endEncoding", ());
-            msg!(cb, "commit", ());
-            msg!(cb, "waitUntilCompleted", ());
-            if msg!(cb, "status", usize) != 4 {
-                return Err("Metal token Sumcheck failed".into());
-            }
+            self.commands(|enc| {
+                prepare(enc, &data)?;
+                self.record_tokens(
+                    enc,
+                    [bits, terms],
+                    [&data, &point, &co, &digest, &proof, &random],
+                )
+            })?;
             let rounds = std::slice::from_raw_parts(proof.contents().cast(), bits).to_vec();
             let evaluations = (0..2 * terms)
                 .map(|i| data.contents().cast::<u128>().add(i * n).read())
@@ -331,7 +326,9 @@ impl Metal {
 impl TokenReduction {
     /// Returns the point at which the enclosing protocol must authenticate the maps.
     pub fn verify(&self, s: &TokenStatement<'_>) -> Result<Vec<u128>, String> {
-        let mut seed = s.seed()?;
+        self.verify_seed(s, s.seed()?)
+    }
+    fn verify_seed(&self, s: &TokenStatement, mut seed: [u8; 32]) -> Result<Vec<u128>, String> {
         let mut claim = s.value;
         let mut point = Vec::with_capacity(s.point.len());
         if self.rounds.len() != s.point.len()
@@ -486,6 +483,30 @@ impl Metal {
         })
     }
 }
+// Evaluate every public i16 row at the same field point. A signed high
+// byte contributes -128..127 multiples of 256*r, the low byte 0..255 of r.
+fn matrix_evaluations(matrix: &[i16], axis: &[u128]) -> Vec<u128> {
+    let width = axis.len();
+    let mut rows = vec![0; matrix.len() / width];
+    for (j, &r) in axis.iter().enumerate() {
+        let mut low = [0u128; 256];
+        let mut high = [0u128; 256];
+        for i in 1..256 {
+            low[i] = add(low[i - 1], r)
+        }
+        let step = add(low[255], r);
+        high[128] = sub(0, mul(step, 128));
+        for i in 1..128 {
+            high[i] = add(high[i - 1], step);
+            high[i + 128] = add(high[i + 127], step)
+        }
+        for (k, out) in rows.iter_mut().enumerate() {
+            let [a, b] = matrix[k * width + j].to_le_bytes();
+            *out = add(*out, add(low[a as usize], high[b as usize]));
+        }
+    }
+    rows
+}
 impl TokenReduction {
     /// Check the public weight evaluation and return the input-channel
     /// point and value. The input token point is exactly s.tokens.
@@ -500,12 +521,10 @@ impl TokenReduction {
         })?;
         let inputs = weights(&point);
         let mut total = 0;
-        for (row, scale) in s.weights.chunks_exact(width).zip(weights(s.outputs)) {
-            let mut v = 0;
-            for (&w, &p) in row.iter().zip(&inputs) {
-                let t = mul(p, u128::from(w.unsigned_abs()));
-                v = if w < 0 { sub(v, t) } else { add(v, t) };
-            }
+        for (v, scale) in matrix_evaluations(s.weights, &inputs[..width])
+            .into_iter()
+            .zip(weights(s.outputs))
+        {
             total = add(total, mul(scale, v));
         }
         if self.evaluations[1] != total {
@@ -554,6 +573,8 @@ pub struct Qwen3<'a> {
     silu: Owned,
 }
 pub struct QwenTrace {
+    normalized: Owned,
+    positions: Vec<u32>,
     pub selected: Vec<u32>,
     residuals: Vec<Owned>,
     rows: usize,
@@ -812,10 +833,201 @@ impl<'a> Qwen3<'a> {
             selected: unsafe { std::slice::from_raw_parts(out.contents().cast(), positions.len()) }
                 .to_vec(),
             residuals: boundaries,
+            normalized: hidden,
+            positions: positions.to_vec(),
             rows: n,
         })
     }
 }
 unsafe fn kind(obj: Id, class: &std::ffi::CStr) -> bool {
     !obj.is_null() && msg!(obj,"isKindOfClass:",bool,objc_getClass(class.as_ptr())=>Id)
+}
+
+pub struct HeadStatement<'a> {
+    /// Must bind the checkpoint, public request and the greedy witness commitments.
+    pub transcript: [u8; 32],
+    pub position: u32,
+    pub token: u32,
+    pub vocabulary: &'a [u128],
+}
+impl HeadStatement<'_> {
+    fn seed(&self) -> Result<[u8; 32], String> {
+        if self.position >= 2048
+            || self.token as usize >= VOCAB
+            || self.vocabulary.len() != 18
+            || self.vocabulary.iter().any(|&v| v >= MODULUS)
+        {
+            return Err("invalid output head statement".into());
+        }
+        let mut b = b"qwen3/akita/greedy-head/v1".to_vec();
+        b.extend(self.transcript);
+        b.extend(self.position.to_le_bytes());
+        b.extend(self.token.to_le_bytes());
+        for v in self.vocabulary {
+            b.extend(v.to_le_bytes())
+        }
+        Ok(hash(&b))
+    }
+}
+pub struct HeadReduction {
+    pub dot: u128,
+    pub vocabulary_dot: u128,
+    pub product: TokenReduction,
+}
+pub struct HeadClaims {
+    pub channels: Vec<u128>,
+    pub normalized: u128,
+    /// MLE of the nonnegative distances below the tie-aware winning threshold.
+    pub slack: u128,
+}
+impl Qwen3<'_> {
+    pub fn reduce_head(
+        &self,
+        trace: &QwenTrace,
+        s: &HeadStatement,
+    ) -> Result<HeadReduction, String> {
+        let seed = s.seed()?;
+        if !trace
+            .positions
+            .iter()
+            .zip(&trace.selected)
+            .any(|(&p, &id)| p == s.position && id == s.token)
+        {
+            return Err("selection missing from trace".into());
+        }
+        let g = self.gpu;
+        let groups = VOCAB.div_ceil(128);
+        let digest = g.upload(&seed)?;
+        let data = g.buffer(32 * WIDTH)?;
+        let claims = g.buffer(48)?;
+        let random = g.buffer(160)?;
+        let proof = g.buffer(480)?;
+        g.commands(|enc| unsafe {
+            let p = g.upload(s.vocabulary)?;
+            let eq = g.buffer(16 * VOCAB)?;
+            let parts = g.buffer(16 * groups * WIDTH)?;
+            let dots = g.buffer(32 * WIDTH)?;
+            g.dispatch(enc, 5, &[&p, &eq], &[VOCAB as u32, 18], Grid(groups, 1, 1));
+            g.dispatch(
+                enc,
+                17,
+                &[&self.embed, &eq, &parts],
+                &[VOCAB as u32],
+                Grid(8, groups, 1),
+            );
+            g.dispatch(
+                enc,
+                18,
+                &[&parts, &trace.normalized, &self.embed, &data, &dots],
+                &[groups as u32, s.position, s.token],
+                Grid(8, 1, 1),
+            );
+            g.dispatch(enc, 19, &[&dots, &claims, &digest], &[1024], Grid(1, 1, 1));
+            g.dispatch(
+                enc,
+                20,
+                &[&data, &claims, &self.embed],
+                &[s.token],
+                Grid(8, 1, 1),
+            );
+            g.record_tokens(
+                enc,
+                [10, 1],
+                [
+                    &data,
+                    &g.upload(&[MODULUS / 2 + 1; 10])?,
+                    &g.upload(&[1024u128])?,
+                    &digest,
+                    &proof,
+                    &random,
+                ],
+            )
+        })?;
+        unsafe {
+            let x = data.contents().cast::<u128>();
+            let c = claims.contents().cast::<u128>();
+            Ok(HeadReduction {
+                dot: c.read(),
+                vocabulary_dot: c.add(1).read(),
+                product: TokenReduction {
+                    rounds: std::slice::from_raw_parts(proof.contents().cast(), 10).to_vec(),
+                    evaluations: vec![x.read(), x.add(WIDTH).read()],
+                },
+            })
+        }
+    }
+}
+impl HeadReduction {
+    /// Verify both dot products against the public embedding matrix. The caller
+    /// must close the normalized-row claim and prove the slack's integer range.
+    pub fn verify(&self, s: &HeadStatement, embeddings: &[i16]) -> Result<HeadClaims, String> {
+        let mut bytes = s.seed()?.to_vec();
+        if embeddings.len() != VOCAB * WIDTH
+            || self.dot >= MODULUS
+            || self.vocabulary_dot >= MODULUS
+        {
+            return Err("invalid head evaluations".into());
+        }
+        bytes.extend(self.dot.to_le_bytes());
+        bytes.extend(self.vocabulary_dot.to_le_bytes());
+        let seed = hash(&bytes);
+        let beta = u128::from_le_bytes(seed[..16].try_into().unwrap()) % MODULUS;
+        let value = add(self.vocabulary_dot, mul(beta, self.dot));
+        let channels = self.product.verify_seed(
+            &TokenStatement {
+                transcript: s.transcript,
+                point: &[MODULUS / 2 + 1; 10],
+                coefficients: &[1024],
+                value,
+            },
+            seed,
+        )?;
+        let vocab = weights(s.vocabulary);
+        let axis = weights(&channels);
+        let mut expected = 0;
+        let mut bounds = 0;
+        let negative = self.dot > MODULUS / 2;
+        let magnitude = if negative {
+            MODULUS - self.dot
+        } else {
+            self.dot
+        };
+        if magnitude >= 1u128 << 53 {
+            return Err("invalid logit dot".into());
+        }
+        let score = ((magnitude + 8192) / 16384) as i64 * if negative { -1 } else { 1 };
+        for (id, (weight, &eq)) in matrix_evaluations(embeddings, &axis)
+            .into_iter()
+            .zip(&vocab)
+            .enumerate()
+        {
+            expected = add(
+                expected,
+                mul(
+                    weight,
+                    if id == s.token as usize {
+                        add(eq, beta)
+                    } else {
+                        eq
+                    },
+                ),
+            );
+            let limit = score - i64::from(id < s.token as usize);
+            let max = limit * 16384 + 8192 - i64::from(limit >= 0);
+            let term = mul(eq, u128::from(max.unsigned_abs()));
+            bounds = if max < 0 {
+                sub(bounds, term)
+            } else {
+                add(bounds, term)
+            };
+        }
+        if expected != self.product.evaluations[1] {
+            return Err("invalid public head evaluation".into());
+        }
+        Ok(HeadClaims {
+            channels,
+            normalized: self.product.evaluations[0],
+            slack: sub(bounds, self.vocabulary_dot),
+        })
+    }
 }

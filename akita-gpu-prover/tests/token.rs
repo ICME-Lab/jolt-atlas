@@ -158,6 +158,52 @@ fn qwen_trace() {
         start.elapsed()
     );
     assert_eq!(trace.selected, [198, 3974]);
+    let vocab_point: Vec<_> = (31..49).collect();
+    let head = HeadStatement {
+        transcript: [9; 32],
+        position: 31,
+        token: 3974,
+        vocabulary: &vocab_point,
+    };
+    let start = std::time::Instant::now();
+    let proof = model.reduce_head(&trace, &head).unwrap();
+    let prove = start.elapsed();
+    let matrix =
+        unsafe { std::slice::from_raw_parts(model.embed.contents().cast::<i16>(), VOCAB * WIDTH) };
+    let start = std::time::Instant::now();
+    let claims = proof.verify(&head, matrix).unwrap();
+    let verify = start.elapsed();
+    let hidden = unsafe {
+        std::slice::from_raw_parts(
+            trace.normalized.contents().cast::<i32>().add(31 * WIDTH),
+            WIDTH,
+        )
+    };
+    let mut check = 0;
+    for (&v, p) in hidden.iter().zip(weights(&claims.channels)) {
+        let x = mul(p, u128::from(v.unsigned_abs()));
+        check = if v < 0 { sub(check, x) } else { add(check, x) };
+    }
+    assert_eq!(check, claims.normalized);
+    let dots = matrix
+        .chunks_exact(WIDTH)
+        .map(|row| {
+            row.iter()
+                .zip(hidden)
+                .map(|(&a, &b)| i64::from(a) * i64::from(b))
+                .sum::<i64>()
+        })
+        .collect::<Vec<_>>();
+    let score = (dots[3974].abs() + 8192) / 16384 * dots[3974].signum();
+    let mut slack = 0;
+    for (i, (&dot, p)) in dots.iter().zip(weights(&vocab_point)).enumerate() {
+        let bound = score - i64::from(i < 3974);
+        let difference = bound * 16384 + 8192 - i64::from(bound >= 0) - dot;
+        assert!(difference >= 0);
+        slack = add(slack, mul(p, difference as u128));
+    }
+    assert_eq!(slack, claims.slack);
+    eprintln!("full-vocabulary output head: prove {prove:?}, verify {verify:?}");
     use std::io::Write;
     use std::process::{Command, Stdio};
     let mut hash = Command::new("openssl")

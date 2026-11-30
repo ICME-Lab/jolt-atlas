@@ -78,8 +78,11 @@ openings to the signed remainder claims consumed by the QKV reduction.
 The same Sumcheck verifies Boolean coefficients and row sums in each
 digit column, including padding and unused columns. The first four
 rounds process packed addresses directly. Folding keeps one field
-value per row after those rounds. The encoded integer range and
-exact per-entry rounding remain to be connected.
+value per row after those rounds. The high digit carries two radix bits
+and a unit increment. A support check excludes its eight invalid
+addresses, so the reconstructed remainder is in the closed interval
+[-8192, 8192]. The endpoint signs still need to be bound to the
+rounded projection outputs.
 
 The reverse pass at a requested output row batches the winning raw dot
 product with a full-vocabulary evaluation. The CPU verifier streams

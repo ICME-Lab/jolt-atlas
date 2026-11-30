@@ -2971,6 +2971,13 @@ kernel void projection_begin(device const ulong *preamble [[buffer(0)]],
 
 // The K16 index is the fastest axis. Each word contains four addresses
 // from the same digit column, preserving the PCS polynomial order.
+inline uint remainder_address(int residue, uint digit) {
+  uint biased = uint(residue + 8192);
+  uint increment = uint(biased == 16384);
+  uint body = biased - increment;
+  return digit == 3 ? (body >> 12) | (increment << 2) : (body >> (4 * digit)) & 15;
+}
+
 kernel void pack_qkv_remainders(device const int *q [[buffer(0)]],
                                 device const int *k [[buffer(1)]],
                                 device const int *v [[buffer(2)]],
@@ -3003,7 +3010,7 @@ kernel void pack_qkv_remainders(device const int *q [[buffer(0)]],
   uint result = 0;
   for (uint j = 0; j < 4; ++j) {
     uint address = item + j < limit
-        ? ((uint(source[item + j] + 8192) >> (4 * (column % 4))) & 15)
+        ? remainder_address(source[item + j], column % 4)
         : 16;
     result |= address << (8 * j);
   }
@@ -3042,15 +3049,15 @@ kernel void remainder_operands(device const int *q [[buffer(0)]],
       uint index = i * rows + row;
       if (index >= tokens * width)
         continue;
-      uint code = uint(data[index] + 8192);
+      int residue = data[index];
       uint col = (tile / 11) * 47 + 4 * (tile % 11);
       for (uint d = 0; d < 4; ++d) {
-        uint address = (code >> (4 * d)) & 15;
+        uint address = remainder_address(residue, d);
         sum[address] = add(sum[address], coefficients[col + d]);
       }
     }
     for (uint address = 0; address < 16; ++address) {
-      uint cell = (16 * row + address) * 4 + 3;
+      uint cell = (16 * row + address) * 7 + 6;
       digits[cell] = sum[address];
       weights[cell] = row_weights[row];
     }
@@ -3061,20 +3068,24 @@ kernel void remainder_operands(device const int *q [[buffer(0)]],
       (projection == 0 ? 0 : q_tiles + (projection - 1) * kv_tiles);
   device const int *remainders = projection == 0 ? q : (projection == 1 ? k : v);
   uint live = tokens * (projection == 0 ? 2048 : 1024);
-  F sum[16] = {};
+  F sum[16] = {}, top[16] = {};
   for (uint tile = 0; tile < tiles && tile * rows + row < live; ++tile) {
-    uint code = uint(remainders[tile * rows + row] + 8192);
+    int residue = remainders[tile * rows + row];
     F h = high[tile];
-    for (uint digit = 0; digit < 4; ++digit) {
-      uint address = (code >> (4 * digit)) & 15;
+    for (uint digit = 0; digit < 3; ++digit) {
+      uint address = remainder_address(residue, digit);
       sum[address] = add(sum[address], scale_small(h, 1 << (4 * digit)));
     }
+    uint upper = remainder_address(residue, 3);
+    top[upper] = add(top[upper], h);
   }
   F factor = mul(beta[projection], factors[index]);
   for (uint address = 0; address < 16; ++address) {
-    uint cell = (16 * row + address) * 4 + projection;
+    uint cell = (16 * row + address) * 7 + projection;
     digits[cell] = sum[address];
     weights[cell] = scale_small(factor, address);
+    digits[cell + 3] = top[address];
+    weights[cell + 3] = scale_small(factor, 4096 * (address & 3u) + ((address >> 2) & 1u));
   }
 }
 
@@ -3653,6 +3664,8 @@ kernel void boolean_weights(device const F *anchor [[buffer(0)]],
   uint round = p.x, pairs = p.y;
   if (i < 16)
     data[i] = eq_axis(point, i, 1u << min(round, 4u));
+  if (!i && round > 3)
+    data[16] = point[3];
   if (i >= pairs)
     return;
   F bound = ONE;
@@ -3660,7 +3673,7 @@ kernel void boolean_weights(device const F *anchor [[buffer(0)]],
     F a = anchor[bit], b = point[bit], product = mul(a, b);
     bound = mul(bound, add(sub(sub(ONE, a), b), add(product, product)));
   }
-  data[16 + i] = mul(bound, eq_axis(anchor + round + 1, i, pairs));
+  data[17 + i] = mul(bound, eq_axis(anchor + round + 1, i, pairs));
 }
 
 inline F boolean_row(device const uint *packed, device const F *digit_eq,
@@ -3699,9 +3712,11 @@ kernel void boolean_round(device const uint *packed [[buffer(0)]],
     uint column = i / stride, pair = i % stride;
     F a = F(0), b = F(0);
     bool live = true;
+    bool upper_address = false;
     if (packed_round) {
       uint address = read_byte(packed, i);
       live = address != 16;
+      upper_address = (address & 8u) != 0;
       if (live) {
         F v = data[address];
         bool upper = (address >> round) & 1u;
@@ -3713,12 +3728,25 @@ kernel void boolean_round(device const uint *packed [[buffer(0)]],
       boolean_endpoints(packed, previous, data, round, pairs, column, pair, a, b);
     }
     if (live) {
-      F w = mul(data[16 + pair], anchor[16 + column]);
+      F w = mul(data[17 + pair], anchor[17 + column]);
       F u = anchor[round], e = mul(w, sub(ONE, u)), de = mul(w, sub(add(u, u), ONE));
       F d = sub(b, a), square = mul(d, d);
       c = mul(e, mul(a, sub(a, ONE)));
       q = add(mul(e, square), mul(de, mul(d, sub(add(a, a), ONE))));
       k = mul(de, square);
+      uint position = column % 47;
+      if (position < 44 && position % 4 == 3) {
+        F rho = anchor[16];
+        if (round == 3) {
+          q = add(q, mul(rho, add(mul(e, d), mul(de, a))));
+          k = add(k, mul(rho, mul(de, d)));
+        } else if (round > 3 || upper_address) {
+          F bit = round > 3 ? data[16] : ONE;
+          F scale = mul(rho, bit);
+          c = add(c, mul(scale, mul(e, a)));
+          q = add(q, mul(scale, mul(de, d)));
+        }
+      }
     }
   }
   threadgroup F cache[4];

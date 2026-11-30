@@ -6379,8 +6379,9 @@ impl QkvRemainders<'_> {
     }
 
     /// Four consecutive K16 columns encode each 4,096-element tile, least
-    /// significant nibble first, of remainder + 8,192. The projection order is
-    /// Q, K, V, each in row-major order. Inactive rows and columns encode zero
+    /// significant nibble first. The highest address holds two radix bits and
+    /// a unit increment, so the biased integer is in 0..=16,384. Columns are
+    /// ordered Q, K, V, each in row-major order. Inactive rows encode zero
     /// vectors. Akita authenticates the resulting digit polynomials.
     pub fn commit<'key, 'device>(
         &self,
@@ -6476,6 +6477,7 @@ impl RemainderMass {
 struct RemainderBoolean {
     point: Vec<VerifyField>,
     coefficients: Vec<VerifyField>,
+    upper: VerifyField,
 }
 
 impl RemainderBoolean {
@@ -6483,7 +6485,7 @@ impl RemainderBoolean {
         let mut reader = AkitaReader::new(&[]);
         reader.bytes(preamble);
         reader.bytes(b"digit-boolean");
-        let draw = reader.challenges(18)?;
+        let draw = reader.challenges(19)?;
         let mut power = draw[16];
         let coefficients = (0..columns)
             .map(|_| {
@@ -6495,6 +6497,7 @@ impl RemainderBoolean {
         Ok(Self {
             point: draw[..16].to_vec(),
             coefficients,
+            upper: draw[18],
         })
     }
 
@@ -6533,7 +6536,7 @@ impl RemainderQuery {
         {
             return Err(error("invalid QKV remainder geometry"));
         }
-        let mut preamble = b"qwen3/qkv/remainders/v3".to_vec();
+        let mut preamble = b"qwen3/qkv/remainders/v4".to_vec();
         preamble.resize(32, 0);
         framed(&projection, &mut preamble);
         preamble.extend((rows as u64).to_le_bytes());
@@ -6666,8 +6669,8 @@ impl QkvRemainders<'_> {
         let duplex = Buffer::new(device, 58)?;
         let mixing = Buffer::new(device, 12)?;
         let domain = 16 * REMAINDER_ROWS;
-        let digits = Buffer::new(device, 16 * domain)?;
-        let weights = Buffer::new(device, 16 * domain)?;
+        let digits = Buffer::new(device, 28 * domain)?;
+        let weights = Buffer::new(device, 28 * domain)?;
         let partials = Buffer::new(device, 8 * (domain / 2).div_ceil(LANES))?;
         let proof = Buffer::new(device, 12 * 16)?;
         let columns = groups.len() * 47;
@@ -6677,13 +6680,14 @@ impl QkvRemainders<'_> {
             Buffer::new(device, 4 * columns * (REMAINDER_ROWS / 4))?,
         ];
         let points = Buffer::new(device, 16 * 4)?;
-        let equality = Buffer::new(device, 4 * (16 + domain / 2))?;
+        let equality = Buffer::new(device, 4 * (17 + domain / 2))?;
         let binary_partials = Buffer::new(device, 12 * (columns * REMAINDER_ROWS).div_ceil(LANES))?;
         let binary = upload(
             &query
                 .binary
                 .point
                 .iter()
+                .chain([&query.binary.upper])
                 .chain(&query.binary.coefficients)
                 .flat_map(|a| scalar_words(a.0))
                 .collect::<Vec<_>>(),
@@ -6726,7 +6730,7 @@ impl QkvRemainders<'_> {
             let spatial = pairs.div_ceil(LANES);
             let items = columns * if round < 4 { REMAINDER_ROWS } else { pairs };
             let binary_groups = items.div_ceil(LANES);
-            let inputs = [round, pairs as u32, spatial as u32, 4];
+            let inputs = [round, pairs as u32, spatial as u32, 7];
             batch.dispatch(67, &[&digits, &weights, &partials], inputs, spatial, LANES);
             batch.dispatch(
                 95,
@@ -6796,7 +6800,8 @@ impl QkvRemainders<'_> {
 impl AkitaVerifier {
     /// Authenticate the three signed remainder evaluations in the projection
     /// statement and check live and padded row sums for the digit columns.
-    /// The same opening checks Boolean coefficients. Exact rounding is separate.
+    /// The same opening checks Boolean coefficients and the remainder bound.
+    /// The sign rules at the endpoints require an additional relation.
     pub fn verify_qkv_remainders(
         &self,
         statement: &QkvStatement<'_>,
@@ -6816,6 +6821,8 @@ impl AkitaVerifier {
         let address = (0..4).fold(VerifyField(0), |sum, i| {
             sum + point[i] * VerifyField(1 << i)
         });
+        let top = VerifyField(4096) * (point[0] + VerifyField(2) * point[1]) + point[2];
+        let forbidden_bit = point[3];
         let mut tiles = query.tiles.iter().enumerate().flat_map(|(i, high)| {
             let row = query.rows[i]
                 .iter()
@@ -6823,8 +6830,7 @@ impl AkitaVerifier {
                 .fold(beta[i], |w, (&a, &r)| {
                     let ar = a * r;
                     w * (VerifyField(1) - a - r + ar + ar)
-                })
-                * address;
+                });
             high.iter().map(move |&h| row * h)
         });
         let mass_weight =
@@ -6843,6 +6849,7 @@ impl AkitaVerifier {
         let mut actual = VerifyField(0);
         let mut mass = VerifyField(0);
         let mut binary = VerifyField(0);
+        let mut forbidden = VerifyField(0);
         let mut coefficients = query.mass.coefficients.into_iter();
         let mut binary_coefficients = query.binary.coefficients.into_iter();
         for (commitment, (values, opening)) in commitments.iter().zip(&proof.openings) {
@@ -6858,9 +6865,14 @@ impl AkitaVerifier {
             for (&value, coefficient) in values.iter().zip(coefficients.by_ref()) {
                 mass += coefficient * VerifyField(value);
             }
-            for (&value, coefficient) in values.iter().zip(binary_coefficients.by_ref()) {
+            for (column, (&value, coefficient)) in
+                values.iter().zip(binary_coefficients.by_ref()).enumerate()
+            {
                 let bit = VerifyField(value);
                 binary += coefficient * bit * (bit - VerifyField(1));
+                if column < 4 * REMAINDER_TILES && column % 4 == 3 {
+                    forbidden += coefficient * bit;
+                }
             }
             for (digits, weight) in values
                 .as_chunks::<4>()
@@ -6868,13 +6880,18 @@ impl AkitaVerifier {
                 .iter()
                 .zip(tiles.by_ref().take(REMAINDER_TILES))
             {
-                let digit = (0..4).fold(VerifyField(0), |sum, d| {
+                let low = (0..3).fold(VerifyField(0), |sum, d| {
                     sum + VerifyField(digits[d]) * VerifyField(1 << (4 * d))
                 });
-                actual += weight * digit;
+                actual += weight * (address * low + top * VerifyField(digits[3]));
             }
         }
-        if tiles.next().is_some() || actual + mass_weight * mass + binary_weight * binary != claim {
+        if tiles.next().is_some()
+            || actual
+                + mass_weight * mass
+                + binary_weight * (binary + query.binary.upper * forbidden_bit * forbidden)
+                != claim
+        {
             return Err(error("QKV remainder terminal identity"));
         }
         Ok(())

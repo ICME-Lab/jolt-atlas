@@ -1196,3 +1196,19 @@ The model Sumcheck record grows from 512 to 768 bytes. The final
 proof size also includes the transcript-dependent Akita proof bytes.
 These measurements do not include the narrower remainder range
 or the signed tie-breaking conditions of the round-to-nearest rule.
+
+## QKV remainder bounds
+
+One sample from Qwen3-0.6B layer 0, 13 active tokens and two commitments.
+Each encoded remainder uses fourteen radix bits and a unit increment.
+The independent verifier checks the allowed addresses of the highest
+digit through the same cubic Sumcheck and Akita openings. A Metal test
+checks packing at each of the 16,385 integer remainders in the range.
+
+| Replay and commitments | Sumcheck and two openings | CPU verify | Proof bytes |
+|---:|---:|---:|---:|
+| 89.61 ms | 737.82 ms | 463.12 ms | 148,896 |
+
+The Sumcheck record remains 768 bytes. This measurement includes the
+closed remainder interval. It excludes the sign condition that specifies
+which endpoint is valid for a signed half tie.

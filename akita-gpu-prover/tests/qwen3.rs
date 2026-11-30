@@ -582,3 +582,41 @@ fn head_reduction_matches_normalized_row() {
         reduction.proof.len()
     );
 }
+
+#[test]
+fn qkv_digit_packing_covers_every_biased_remainder() {
+    let _pool = Pool::enter();
+    let metal = Metal::new().unwrap();
+    let mut source = Buffer::new(&metal.device, 16385).unwrap();
+    source.upload(&(-8192i32..=8192).map(|x| x as u32).collect::<Vec<_>>());
+    let packed = Buffer::new(&metal.device, 47 * REMAINDER_ROWS / 4).unwrap();
+    let batch = Batch::new(&metal).unwrap();
+    batch.dispatch(
+        71,
+        &[&source, &source, &source, &packed],
+        [16385, 0, 0],
+        packed.words.div_ceil(LANES),
+        LANES,
+    );
+    batch.finish().unwrap();
+    let bytes: Vec<_> = packed
+        .read()
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    for biased in 0..=16384 {
+        let row = biased % REMAINDER_ROWS;
+        let column = 4 * (biased / REMAINDER_ROWS);
+        let digits = std::array::from_fn::<_, 4, _>(|i| {
+            usize::from(bytes[(column + i) * REMAINDER_ROWS + row])
+        });
+        assert!(digits[..3].iter().all(|&d| d < 16) && digits[3] < 8);
+        let value = digits[0]
+            + 16 * digits[1]
+            + 256 * digits[2]
+            + 4096 * (digits[3] & 3)
+            + (digits[3] >> 2);
+        assert_eq!(value, biased);
+    }
+    assert_eq!(bytes[16 * REMAINDER_ROWS + 1], 16);
+}

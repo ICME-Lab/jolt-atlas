@@ -1414,3 +1414,25 @@ One run took 10.570 s for trace and reverse reduction and 4.282 s for the
 13 output-head openings, 14.852 s combined. The file occupied 14,435,118
 bytes. Each selected position adds 5,184 model bytes for the new rounds and
 terminal evaluations across all inner blocks.
+
+## Inner SiLU openings in the model file
+
+Qwen3-0.6B, the first 16 tokens of the 1,024-token input and greedy selection
+at position 15. The forward pass bound two K16 roots per inner layer. The CPU
+verifier consumed all 54 SiLU openings from the file and interpolated the
+opened channel evaluations over the 16 input positions. This exercises the
+47-column boundary, which splits one token's four digits across groups.
+
+| Measured portion | Wall time |
+|---|---:|
+| Trace, model Sumchecks and commitments | 2.240 s |
+| 12 greedy openings | 3.926 s |
+| 54 SiLU openings, including reconstructing their commitments | 17.391 s |
+| CPU model reduction and verification of all 66 openings from bytes | 60.435 s |
+
+The three generation intervals total 23.556 s before serialization. File
+size was 5,533,212 bytes. The inner one-hot constraints, lookup interval
+bounds, and other model rounding witnesses remain outstanding. For one output
+at position 1,023 this layout needs 2,376 SiLU openings. At the measured
+16-token rate these openings alone would take about 12.8 minutes to generate.
+The earlier 1,024-token measurements excluded them.

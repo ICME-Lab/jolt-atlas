@@ -4,6 +4,12 @@ pub const METAL_SOURCE: &str = include_str!("prover.metal");
 // with a key index in each high word, and 16 signed QK dot products.
 const NORM_ROWS: usize = 27 * 26 + 8;
 const ATTENTION_WORDS: usize = 16 + 16;
+fn silu_groups(rows: usize) -> usize {
+    (4 * rows).div_ceil(47)
+}
+fn row_words(rows: usize) -> usize {
+    ROW_WORDS * rows + 27 * silu_groups(rows) * 32
+}
 const ROW_WORDS: usize = NORM_ROWS + 27 * ATTENTION_WORDS;
 const FOLD_ATTEMPTS: u32 = 1 << 12;
 pub const MODULUS: u128 = u128::MAX - 0xffff_a7f6;
@@ -296,6 +302,8 @@ mod metal {
                     "row_leaves",
                     "silu_digit_counts",
                     "silu_digit_reduce",
+                    "silu_keys",
+                    "silu_columns",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -2999,7 +3007,8 @@ mod metal {
         rem: Object,
     }
     pub struct Trace {
-        pub head_proof: Option<HeadProof>,
+        silu: Option<(Object, Object, Vec<u32>)>,
+        pub head_proof: Option<HeadProof<'static>>,
         residuals: Vec<Object>,
         pub selected: Vec<u32>,
         pub scores: Vec<i32>,
@@ -3007,6 +3016,52 @@ mod metal {
         count: usize,
     }
     impl Trace {
+        /// Open the committed SiLU columns for every requested causal prefix.
+        pub fn open_silu(&mut self, key: &RootKey<'_>) -> Result<(), String> {
+            let (keys, points, positions) = self.silu.as_ref().ok_or("missing SiLU trace")?;
+            let head = self.head_proof.as_mut().ok_or("missing model proof")?;
+            let live = 1 + *positions.iter().max().unwrap() as usize;
+            if key.vars != 16 || head.row_statistics.len() != super::row_words(live) {
+                return Err("wrong SiLU commitment layout".into());
+            }
+            let m = key.metal;
+            let group = key.committed(m.buffer(47 * 4096, true)?)?;
+            let point = m.buffer(256, true)?;
+            let mut records = Vec::new();
+            for (i, &pos) in positions.iter().enumerate() {
+                for layer in 0..27 {
+                    for j in 0..super::silu_groups(pos as usize + 1) {
+                        m.submit(|e| unsafe {
+                            m.dispatch(
+                                e,
+                                190,
+                                &[(keys, layer * live * 3072 * 2), (&group.addresses, 0)],
+                                [(j * 47) as u32, live as u32],
+                                47 * 32,
+                            );
+                            m.dispatch(
+                                e,
+                                163,
+                                &[(points, (i * 27 + layer) * 256), (&point, 0)],
+                                16u32,
+                                1,
+                            );
+                            key.record_commit(e, &group)
+                        })?;
+                        if group.payload() != head.silu_root(live, layer, j) {
+                            return Err("SiLU root differs from forward pass".into());
+                        }
+                        let opening = group.open_at(&point, b"silu", 0)?;
+                        records.push(super::DigitOpening {
+                            values: opening.values.as_slice().try_into().unwrap(),
+                            proof: opening.proof().into(),
+                        });
+                    }
+                }
+            }
+            head.digit_openings = records;
+            Ok(())
+        }
         pub fn residual(&self, layer: usize) -> Option<&[i32]> {
             let buffer = self.residuals.get(layer)?;
             Some(unsafe { std::slice::from_raw_parts(Metal::contents(buffer), self.count * 1024) })
@@ -3210,7 +3265,16 @@ mod metal {
             let gate_output = commit.map(|_| buf(3072)).transpose()?;
             let live = 1 + *positions.iter().max().unwrap() as usize;
             let table_rows = live;
-            let row_words = ROW_WORDS * live;
+            let row_words = super::row_words(live);
+            let silu_witness = commit
+                .map(|(key, _)| -> Result<_, String> {
+                    Ok((
+                        m.buffer(27 * live * 3072 * 2, true)?,
+                        m.buffer(k * 27 * 256, true)?,
+                        key.committed(m.buffer(47 * 4096, true)?)?,
+                    ))
+                })
+                .transpose()?;
             let row_tables = commit
                 .map(|_| -> Result<_, String> {
                     Ok((
@@ -3702,6 +3766,17 @@ mod metal {
                         ],
                         n.div_ceil(8) * 192,
                     );
+                    if capture && l < 27 {
+                        if let Some((keys, _, _)) = &silu_witness {
+                            m.dispatch(
+                                e,
+                                189,
+                                &[(gate, 0), (keys, l * live * 3072 * 2)],
+                                0u32,
+                                live * 24,
+                            );
+                        }
+                    }
                     let result = if l == 27 {
                         gate_output.as_ref().unwrap_or(gate)
                     } else {
@@ -3729,6 +3804,32 @@ mod metal {
                 };
                 for l in 0..28 {
                     forward_block(l, n, previous.as_ref().filter(|_| l == 26), &scores, true);
+                }
+                if let Some((keys, _, group)) = &silu_witness {
+                    let groups = super::silu_groups(live);
+                    let stats = &row_tables.as_ref().unwrap().0;
+                    for layer in 0..27 {
+                        for j in 0..groups {
+                            m.dispatch(
+                                e,
+                                190,
+                                &[(keys, layer * live * 3072 * 2), (&group.addresses, 0)],
+                                [(j * 47) as u32, live as u32],
+                                47 * 32,
+                            );
+                            group.key.record_commit(e, group)?;
+                            m.dispatch(
+                                e,
+                                163,
+                                &[
+                                    (&group.root, 0),
+                                    (stats, ROW_WORDS * live * 8 + (layer * groups + j) * 256),
+                                ],
+                                16u32,
+                                1,
+                            );
+                        }
+                    }
                 }
                 run(25, &[&residuals[28], &pos, &head], 1024, k * 8);
                 norm(
@@ -5331,7 +5432,14 @@ mod metal {
                             m.dispatch(
                                 e,
                                 188,
-                                &[(wtiles, 0), table, (dc, 0), rec(lut + 41 + 6 * depth)],
+                                &[
+                                    (wtiles, 0),
+                                    table,
+                                    (dc, 0),
+                                    rec(lut + 41 + 6 * depth),
+                                    rec(addr_point + t),
+                                    (&silu_witness.as_ref().unwrap().1, (i * 27 + layer) * 256),
+                                ],
                                 0u32,
                                 1,
                             );
@@ -5532,8 +5640,10 @@ mod metal {
                 }
                 Ok((
                     Trace {
+                        silu:silu_witness.map(|(keys,points,_)|(keys,points,positions.to_vec())),
                         head_proof: head_prover.map(
                             |(chain, _, _, _, _, _, _, claim, a, b, messages, _)| HeadProof {
+                                digit_openings: Vec::new(),
                                 row_statistics: std::slice::from_raw_parts(Metal::contents::<u64>(&row_tables.as_ref().unwrap().0),row_words).to_vec(),
                                 norm: (0..k)
                                     .map(|row| {
@@ -6640,7 +6750,12 @@ pub struct DownClaim {
     pub gate: u128,
     pub remainder: u128,
 }
-pub struct HeadProof {
+pub struct DigitOpening<'a> {
+    pub values: [u128; 47],
+    pub proof: std::borrow::Cow<'a, [u8]>,
+}
+pub struct HeadProof<'a> {
+    pub digit_openings: Vec<DigitOpening<'a>>,
     pub row_statistics: Vec<u64>,
     pub down: Vec<DownProof>,
     pub norm: Vec<RmsSquare>,
@@ -6722,6 +6837,12 @@ impl<T: Wire> Wire for Vec<T> {
 impl<const N: usize> Wire for ResidualProjection<N> {
     fields!(skip, remainder, rounds, activated);
 }
+fn digit_opening_count(positions: &[u32]) -> usize {
+    positions
+        .iter()
+        .map(|&p| 27 * silu_groups(1 + p as usize))
+        .sum()
+}
 fn model_shape(positions: &[u32]) -> std::io::Result<(usize, usize)> {
     let max = *positions.iter().max().ok_or_else(wire_error)?;
     if max >= 40960 {
@@ -6735,7 +6856,18 @@ fn model_shape(positions: &[u32]) -> std::io::Result<(usize, usize)> {
         .div_ceil(47 * 4096);
     Ok((live, groups))
 }
-impl HeadProof {
+impl<'a> HeadProof<'a> {
+    fn silu_root(&self, live: usize, layer: usize, group: usize) -> [u8; 256] {
+        let at = ROW_WORDS * live + (layer * silu_groups(live) + group) * 32;
+        let mut root = [0; 256];
+        for (dst, &v) in root
+            .chunks_exact_mut(8)
+            .zip(&self.row_statistics[at..at + 32])
+        {
+            dst.copy_from_slice(&v.to_le_bytes());
+        }
+        root
+    }
     /// Write the Qwen reduction with its greedy Akita commitments and openings.
     pub fn write_to(
         &self,
@@ -6745,16 +6877,17 @@ impl HeadProof {
         openings: &[Vec<u8>],
     ) -> std::io::Result<()> {
         let (live, groups) = model_shape(positions)?;
-        if roots.len() != groups
+        if self.digit_openings.len() != digit_opening_count(positions)
+            || roots.len() != groups
             || openings.len() != groups
             || self.margins.len() != groups
             || self.norm.len() != positions.len()
             || self.down.len() != positions.len()
-            || self.row_statistics.len() != ROW_WORDS * live
+            || self.row_statistics.len() != row_words(live)
         {
             return Err(wire_error());
         }
-        out.write_all(b"AKQRED04")?;
+        out.write_all(b"AKQRED05")?;
         for (root, proof) in roots.iter().zip(openings) {
             out.write_all(root)?;
             out.write_all(
@@ -6763,6 +6896,15 @@ impl HeadProof {
                     .to_le_bytes(),
             )?;
             out.write_all(proof)?;
+        }
+        for record in &self.digit_openings {
+            record.values.put(&mut out)?;
+            out.write_all(
+                &u32::try_from(record.proof.len())
+                    .map_err(|_| wire_error())?
+                    .to_le_bytes(),
+            )?;
+            out.write_all(&record.proof)?;
         }
         for x in &self.row_statistics {
             x.put(&mut out)?;
@@ -6781,9 +6923,23 @@ impl HeadProof {
         self.product.evaluations.put(&mut out)?;
         self.product.digest.put(&mut out)
     }
-    fn read_body(mut input: &[u8], k: usize, live: usize, groups: usize) -> std::io::Result<Self> {
+    fn read_body(
+        mut input: &'a [u8],
+        positions: &[u32],
+        live: usize,
+        groups: usize,
+    ) -> std::io::Result<Self> {
+        let k = positions.len();
+        let mut digit_openings = Vec::new();
+        for _ in 0..digit_opening_count(positions) {
+            let values = Wire::get(&mut input)?;
+            let n = u32::from_le_bytes(Wire::get(&mut input)?) as usize;
+            let proof = input.split_off(..n).ok_or_else(wire_error)?.into();
+            digit_openings.push(DigitOpening { values, proof });
+        }
         let head = Self {
-            row_statistics: read_items(ROW_WORDS * live, &mut input)?,
+            digit_openings,
+            row_statistics: read_items(row_words(live), &mut input)?,
             down: read_items(k, &mut input)?,
             norm: read_items(k, &mut input)?,
             margins: read_items(groups, &mut input)?,
@@ -6897,7 +7053,7 @@ impl VerifierKey {
         file: &[u8],
     ) -> Result<HeadClaims, String> {
         let mut input = file
-            .strip_prefix(b"AKQRED04")
+            .strip_prefix(b"AKQRED05")
             .ok_or("wrong Qwen proof format")?;
         if positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
@@ -6913,8 +7069,8 @@ impl VerifierKey {
             let len = u32::from_le_bytes(header[256..].try_into().unwrap()) as usize;
             openings.push(input.split_off(..len).ok_or("truncated Akita opening")?);
         }
-        let head = HeadProof::read_body(input, positions.len(), live, groups)
-            .map_err(|e| e.to_string())?;
+        let head =
+            HeadProof::read_body(input, positions, live, groups).map_err(|e| e.to_string())?;
         self.reduce_model(
             table,
             norm_weights,
@@ -6973,6 +7129,45 @@ impl VerifierKey {
                 proof.as_ref(),
             )?;
         }
+        if head.digit_openings.len() != digit_opening_count(positions) {
+            return Err("wrong SiLU opening count".into());
+        }
+        let live = 1 + *positions.iter().max().unwrap() as usize;
+        let mut records = head.digit_openings.iter();
+        for (row, &pos) in claims.down.iter().zip(positions) {
+            for (layer, block) in row.blocks.iter().rev().enumerate() {
+                let depth = block.address_point.len() - 12;
+                let time = equality(&block.address_point[..depth]);
+                let point: [u128; 16] = std::array::from_fn(|b| {
+                    if b < 4 {
+                        block.digit_point[3 - b]
+                    } else {
+                        block.address_point[depth + 15 - b]
+                    }
+                });
+                let mut digits = [0; 4];
+                for group in 0..silu_groups(pos as usize + 1) {
+                    let record = records.next().unwrap();
+                    verify_opening(
+                        self,
+                        b"silu",
+                        &head.silu_root(live, layer, group),
+                        &point,
+                        &record.values,
+                        &record.proof,
+                    )?;
+                    for (c, &v) in record.values.iter().enumerate() {
+                        let col = 47 * group + c;
+                        if col / 4 <= pos as usize {
+                            digits[col % 4] = add(digits[col % 4], mul(time[col / 4], v));
+                        }
+                    }
+                }
+                if digits != block.digit_values {
+                    return Err("SiLU digits differ from committed columns".into());
+                }
+            }
+        }
         Ok(claims)
     }
 }
@@ -7022,7 +7217,7 @@ pub fn reduce_greedy_head(
     {
         return Err("invalid greedy head statement".into());
     }
-    if proof.row_statistics.len() != ROW_WORDS * live {
+    if proof.row_statistics.len() != row_words(live) {
         return Err("wrong model row table length".into());
     }
     let rotations = rope_table(live);
@@ -9137,7 +9332,7 @@ fn head_context(
     tokens: &[u32],
     positions: &[u32],
 ) -> [u8; 32] {
-    let mut bytes = b"akita/qwen3/greedy-head/v4".to_vec();
+    let mut bytes = b"akita/qwen3/greedy-head/v5".to_vec();
     bytes.extend(context);
     bytes.extend(descriptor);
     for seq in [tokens, positions] {

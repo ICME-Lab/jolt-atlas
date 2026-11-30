@@ -588,7 +588,7 @@ with open(sys.argv[1],'rb') as f:
         )
         .is_err());
     };
-    assert_eq!(proof.row_statistics.len(), (710 + 27 * 32) * 8);
+    assert_eq!(proof.row_statistics.len(), (710 + 27 * 32) * 8 + 27 * 32);
     proof.row_statistics[0] ^= 1;
     reject(proof);
     proof.row_statistics[0] ^= 1;
@@ -787,14 +787,15 @@ with open(sys.argv[1],'rb') as f:
             .split_whitespace()
             .map(|t| t.parse::<u32>().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(tokens.len(), 1024);
+        let n = tokens.len();
+        let positions = [u32::try_from(n - 1).unwrap()];
         let start = std::time::Instant::now();
-        let (trace, groups) = model
-            .trace_and_commit(&tokens, &[1023], &key, [31; 32])
+        let (mut trace, groups) = model
+            .trace_and_commit(&tokens, &positions, &key, [31; 32])
             .unwrap();
-        assert_eq!(groups.len(), 13);
+
         eprintln!(
-            "1024-token trace + partial reverse proof through all 28 blocks to the embedding table wall {:?}, GPU {:.3} ms, token {:?}",
+            "{n}-token trace + partial reverse proof through all 28 blocks to the embedding table wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected
@@ -812,22 +813,29 @@ with open(sys.argv[1],'rb') as f:
             gpu_ms += prep.gpu_seconds * 1000.;
         }
         eprintln!(
-            "1024-token greedy PCS complete openings: {:?}, GPU {:.3} ms, combined wall {:?}",
+            "{n}-token greedy PCS complete openings: {:?}, GPU {:.3} ms, combined wall {:?}",
             second.elapsed(),
             gpu_ms,
             start.elapsed()
         );
         let verifier_key = akita_gpu_prover::VerifierKey::new([19; 32]);
         let roots: Vec<_> = groups.iter().map(|g| g.payload()).collect();
+        let digit_timer = std::time::Instant::now();
+        trace.open_silu(&key).unwrap();
+        eprintln!(
+            "SiLU opening generation {:?}, {} openings",
+            digit_timer.elapsed(),
+            trace.head_proof.as_ref().unwrap().digit_openings.len()
+        );
         let mut encoded = Vec::new();
         let head = trace.head_proof.as_ref().unwrap();
         assert!(head
-            .write_to(&mut encoded, &[1023], &roots, &proofs[1..])
+            .write_to(&mut encoded, &positions, &roots, &proofs[1..])
             .is_err());
-        head.write_to(&mut encoded, &[1023], &roots, &proofs)
+        head.write_to(&mut encoded, &positions, &roots, &proofs)
             .unwrap();
         eprintln!(
-            "Qwen reduction with 13 Akita proofs: {} bytes ({} opening bytes)",
+            "Qwen reduction with all SiLU and greedy openings: {} bytes ({} greedy opening bytes)",
             encoded.len(),
             proofs.iter().map(Vec::len).sum::<usize>()
         );
@@ -839,7 +847,7 @@ with open(sys.argv[1],'rb') as f:
                 embeddings,
                 [31; 32],
                 &tokens,
-                &[1023],
+                &positions,
                 &trace.selected,
                 &trace.scores,
                 file,
@@ -852,7 +860,7 @@ with open(sys.argv[1],'rb') as f:
         let verification = std::time::Instant::now();
         reduce(&encoded).unwrap();
         eprintln!(
-            "1024-token CPU model reduction to embeddings and {} complete openings {:?}",
+            "{n}-token CPU model reduction to embeddings and all SiLU openings plus {} head openings {:?}",
             roots.len(),
             verification.elapsed()
         );

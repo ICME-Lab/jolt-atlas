@@ -56,8 +56,8 @@ The post-attention RMSNorm combines it with the weighted input and squared
 norm in one Sumcheck. Its single evaluation of the post-attention residual
 feeds the attention output projection. This fork adds no PCS commitment.
 
-Use `HeadProof::write_to` to serialize the model reduction, the greedy head's
-commitments and their Akita opening proofs. A verifier with the public weights,
+Call `Trace::open_silu` and then `HeadProof::write_to` to serialize the model
+reduction and the SiLU and greedy Akita openings. A verifier with the public weights,
 tokens, requested positions, output IDs and scores calls
 `VerifierKey::reduce_model_bytes` on that file. It returns the outstanding
 model claims. The file contains no GPU timing or setup matrix. Its shape
@@ -89,9 +89,14 @@ bounds and uses the same sums for the division and weighted-value reductions.
 The gate reduction uses the public SiLU table. In each inner block Metal
 reduces the four address digits to evaluations at the same row and digit
 point in four quadratic Sumcheck rounds. The verifier checks the transcript
-and returns that point with the four values. One K16 opening checks all four
-in the single-row checkpoint test. The model file still needs to bind and
-open the corresponding address columns across all rows. The remaining lookup,
-rounding and range witnesses still need authentication. The measured
-PCS groups currently cover the output head. See [BENCHMARKS.md](BENCHMARKS.md)
+and derives the same point. The forward pass packs the actual gate indices and
+commits their four nibbles in columns indexed by token and digit. The root
+payloads enter the transcript before any model challenge. `Trace::open_silu`
+opens the groups covering each requested prefix using points recorded on Metal.
+The file verifier checks every opening and combines its columns with the token
+weights from Sumcheck. Each group holds 47 columns of 4,096 channels, including
+channel padding. The final group can span the end of a requested prefix.
+
+The inner SiLU one-hot constraints and interval bounds, exponential lookup and
+remaining rounding witnesses still require proof. See [BENCHMARKS.md](BENCHMARKS.md)
 for the scope of each timing.

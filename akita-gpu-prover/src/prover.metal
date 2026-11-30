@@ -2758,7 +2758,8 @@ kernel void silu_digit_counts(device const int *gate,device const F *te,device c
     for(uint n=0;n<4;n++,a>>=4)histogram_add(bins,8*(64*shard+16*n+(a&15)),w);
 }
 kernel void silu_digit_reduce(device const uint *bins,device const F *lut,device ulong *chain,
-    device F *out,constant uint &unused,uint j [[thread_index_in_threadgroup]]){
+    device F *out,device const F *channel,device F *opening,constant uint &unused,uint j [[thread_index_in_threadgroup]]){
+    if(j<12)opening[4+j]=channel[11-j];
     threadgroup F counts[64],weights[64],mix[4],x;
     if(j<4)mix[j]=key_mix(chain,j);
     if(j<64){
@@ -2784,11 +2785,18 @@ kernel void silu_digit_reduce(device const uint *bins,device const F *lut,device
             ulong2 a=as_type<ulong2>(c),b=as_type<ulong2>(q);
             state[4]=a.x;state[5]=a.y;state[6]=b.x;state[7]=b.y;
             head_hash(state,8);for(uint i=0;i<4;i++)chain[i]=state[i];
-            x=field_add(as_type<F>(ulong2(state[0],state[1])),F(0));
+            x=field_add(as_type<F>(ulong2(state[0],state[1])),F(0));opening[3-rd]=x;
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
         if(j<64 && j%16<n){counts[j]=fold(counts[j],counts[j+n],x);weights[j]=fold(weights[j],weights[j+n],x);}
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     if(!j){for(uint d=0;d<4;d++)out[8+d]=counts[16*d];key_bind(chain,0x31736370756c6973ul,out+8,4);}
+}
+kernel void silu_keys(device const int *x,device ushort *keys,constant uint &unused,uint i [[thread_position_in_grid]]){
+    keys[i]=ushort(silu_key(x[i]));
+}
+kernel void silu_columns(device const ushort *keys,device uchar *columns,constant uint2 &cfg,uint i [[thread_position_in_grid]]){
+    uint col=cfg.x+i/4096,row=col/4,c=i%4096;
+    columns[i]=row<cfg.y&&c<3072?uchar((keys[row*3072+c]>>(4*(col%4)))&15):16;
 }

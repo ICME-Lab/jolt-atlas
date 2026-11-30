@@ -315,3 +315,131 @@ kernel void eval_rows(device const F *rows,device const F *basis,device F *evals
     }
     if(!lane)evals[poly]=tmp[0];
 }
+
+inline long nearest(long x,ulong denominator) {
+    ulong magnitude=abs(x);
+    long rounded=long((magnitude+denominator/2)/denominator);
+    return x<0?-rounded:rounded;
+}
+inline int activation(long x,device atomic_uint *error){
+    if(abs(x)>=(1ul<<28)) atomic_store_explicit(error,1u,memory_order_relaxed);
+    return int(clamp(x,-((1l<<28)-1),(1l<<28)-1));
+}
+kernel void load_q14(device const ushort *bf,device uchar *output,device atomic_uint *error,
+                     constant uint2 &s,uint i [[thread_position_in_grid]]){
+    if(i>=s.x)return;
+    float f=round(as_type<float>(uint(bf[i])<<16)*16384.f);
+    int limit=s.y==2?32768:(1<<28);
+    if(!isfinite(f)||f<float(-limit)||f>=float(limit)){
+        atomic_store_explicit(error,1u,memory_order_relaxed);return;
+    }
+    if(s.y==2)((device short*)output)[i]=short(f);
+    else ((device int*)output)[i]=int(f);
+}
+kernel void embedding(device const short *table,device const uint *tokens,device int *out,
+                      constant uint &width,uint i [[thread_position_in_grid]]){
+    out[i]=table[tokens[i/width]*width+i%width];
+}
+kernel void rms(device const int *x,device const int *w,device int *y,device atomic_uint *error,
+                constant uint &width,uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    threadgroup ulong sums[128],den;
+    ulong sum=0;
+    for(uint j=lane;j<width;j+=128){long v=x[row*width+j];sum+=ulong(v*v);}
+    sums[lane]=sum;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint step=64;step;step/=2){
+        if(lane<step){ulong a=sums[lane],b=sums[lane+step];sums[lane]=a+b;
+            if(a+b<a)atomic_store_explicit(error,1u,memory_order_relaxed);}
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(!lane){
+        ulong square=sums[0]/width+((sums[0]%width)>=width/2)+268;
+        ulong root=ulong(sqrt(float(square)));
+        while((root+1)*(root+1)<=square)root++;
+        while(root*root>square)root--;
+        den=root;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint j=lane;j<width;j+=128)y[row*width+j]=activation(nearest(long(x[row*width+j])*w[j],den),error);
+}
+// Each group computes eight token rows and sixteen output channels.
+kernel void q14_matmul(device const int *x,device const short *w,device int *out,
+                       device atomic_uint *error,constant uint4 &s,uint group [[threadgroup_position_in_grid]],
+                       uint lane [[thread_index_in_threadgroup]]){
+    uint cols=s.z,inner=s.y,row0=(group/(cols/16))*8,col0=group%(cols/16)*16;
+    uint row=row0+lane/16,col=col0+lane%16;
+    threadgroup int xx[8][32];threadgroup short ww[16][32];
+    long sum=0;
+    for(uint k=0;k<inner;k+=32){
+        for(uint j=lane;j<256;j+=128)xx[j/32][j%32]=row0+j/32<s.x?x[(row0+j/32)*inner+k+j%32]:0;
+        for(uint j=lane;j<512;j+=128)ww[j/32][j%32]=w[(col0+j/32)*inner+k+j%32];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint j=0;j<32;j++)sum+=long(xx[lane/16][j])*ww[lane%16][j];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(row<s.x)out[row*cols+col]=activation(nearest(sum,16384),error);
+}
+kernel void rotate_qk(device int *x,device const int2 *table,device atomic_uint *error,
+                      constant uint &heads,uint i [[thread_position_in_grid]]){
+    uint col=i%64,base=i/64*128+col;int2 cs=table[i/(heads*64)*64+col];
+    long a=x[base],b=x[base+64];
+    x[base]=activation(nearest(a*cs.x-b*cs.y,16384),error);
+    x[base+64]=activation(nearest(b*cs.x+a*cs.y,16384),error);
+}
+kernel void causal_scores(device const int *q,device const int *k,device int *scores,device atomic_uint *error,
+                          constant uint &tokens,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint row=group/16,head=group%16;
+    for(uint pos=lane;pos<=row;pos+=128){
+        long dot=0;
+        for(uint j=0;j<128;j++)dot+=long(q[group*128+j])*k[(pos*8+head/2)*128+j];
+        scores[group*tokens+pos]=activation(nearest(nearest(dot,16384)*1448,16384),error);
+    }
+}
+kernel void weighted_values(device int *scores,device const int *v,device const uint *exp_table,
+                            device int *out,device atomic_uint *error,constant uint &n,
+                            uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint row=group/16,kv=group%16/2;device int *data=scores+group*n;
+    threadgroup int maxima[128];threadgroup ulong totals[128];
+    int best=INT_MIN;
+    for(uint i=lane;i<=row;i+=128)best=max(best,data[i]);
+    maxima[lane]=best;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint s=64;s;s/=2){if(lane<s)maxima[lane]=max(maxima[lane],maxima[lane+s]);threadgroup_barrier(mem_flags::mem_threadgroup);}
+    ulong mass=0;
+    for(uint i=lane;i<=row;i+=128){
+        uint addr=uint(maxima[0]-data[i]+32)/64;
+        uint p=addr<4096?exp_table[addr]:0;data[i]=int(p);mass+=p;
+    }
+    totals[lane]=mass;threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
+    for(uint s=64;s;s/=2){if(lane<s)totals[lane]+=totals[lane+s];threadgroup_barrier(mem_flags::mem_threadgroup);}
+    long value=0;
+    for(uint i=0;i<=row;i++){
+        long term=long(data[i])*v[(i*8+kv)*128+lane];
+        if((term>0 && value>LONG_MAX-term)||(term<0 && value<LONG_MIN-term)){atomic_store_explicit(error,1u,memory_order_relaxed);break;}
+        value+=term;
+    }
+    out[group*128+lane]=activation(nearest(value,totals[0]),error);
+}
+kernel void residual(device const int *x,device const int *y,device int *out,device atomic_uint *error,
+                     constant uint &unused,uint i [[thread_position_in_grid]]){
+    out[i]=activation(long(x[i])+y[i],error);
+}
+kernel void gate_product(device int *gate,device const int *up,device const int *lut,device atomic_uint *error,
+                         constant uint &unused,uint i [[thread_position_in_grid]]){
+    int x=gate[i],index=int(nearest(x,64));
+    int g=index < -4096 ? 0 : index>4096 ? x : lut[index+4096];
+    gate[i]=activation(nearest(long(g)*up[i],16384),error);
+}
+kernel void select_tokens(device const int *x,device const uint *positions,device int *out,
+                          constant uint &width,uint i [[thread_position_in_grid]]){
+    out[i]=x[positions[i/width]*width+i%width];
+}
+kernel void greedy_id(device const int *logits,device uint *ids,constant uint &vocab,
+                      uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    threadgroup ulong order[128];ulong best=0;
+    for(uint i=lane;i<vocab;i+=128){
+        uint score=as_type<uint>(logits[row*vocab+i])^0x80000000u;
+        best=max(best,(ulong(score)<<32)|(~i));
+    }
+    order[lane]=best;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint s=64;s;s/=2){if(lane<s)order[lane]=max(order[lane],order[lane+s]);threadgroup_barrier(mem_flags::mem_threadgroup);}
+    if(!lane)ids[row]=~uint(order[0]);
+}

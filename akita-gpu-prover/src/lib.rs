@@ -113,6 +113,17 @@ mod metal {
                     "compress_bits",
                     "sparse_at_point",
                     "eval_rows",
+                    "load_q14",
+                    "embedding",
+                    "rms",
+                    "q14_matmul",
+                    "rotate_qk",
+                    "causal_scores",
+                    "weighted_values",
+                    "residual",
+                    "gate_product",
+                    "select_tokens",
+                    "greedy_id",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -589,9 +600,290 @@ mod metal {
             }
         }
     }
+    pub struct Qwen3<'m> {
+        metal: &'m Metal,
+        weights: Vec<Object>,
+        exp: Object,
+        silu: Object,
+    }
+    pub struct Trace {
+        residuals: Vec<Object>,
+        pub selected: Vec<u32>,
+        pub gpu_seconds: f64,
+        count: usize,
+    }
+    impl Trace {
+        pub fn residual(&self, layer: usize) -> Option<&[i32]> {
+            let buffer = self.residuals.get(layer)?;
+            Some(unsafe { std::slice::from_raw_parts(Metal::contents(buffer), self.count * 1024) })
+        }
+    }
+    impl<'m> Qwen3<'m> {
+        pub fn load(m: &'m Metal, path: &std::path::Path) -> Result<Self, String> {
+            use std::io::Read;
+            let _pool = Pool::new();
+            let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+            let mut size = [0; 8];
+            file.read_exact(&mut size).map_err(|e| e.to_string())?;
+            let bytes = u64::from_le_bytes(size);
+            if bytes > 100_000_000 {
+                return Err("invalid safetensors header length".into());
+            }
+            let mut header = vec![0; bytes as usize];
+            file.read_exact(&mut header).map_err(|e| e.to_string())?;
+            let data_len = file
+                .metadata()
+                .map_err(|e| e.to_string())?
+                .len()
+                .checked_sub(8 + bytes)
+                .ok_or("truncated checkpoint")? as usize;
+            let raw = m.buffer(data_len, false)?;
+            unsafe {
+                file.read_exact(std::slice::from_raw_parts_mut(
+                    Metal::contents(&raw),
+                    data_len,
+                ))
+                .map_err(|e| e.to_string())?;
+            }
+            let mut specs = vec![
+                ("model.embed_tokens.weight".to_owned(), vec![151936, 1024]),
+                ("model.norm.weight".into(), vec![1024]),
+                ("lm_head.weight".into(), vec![151936, 1024]),
+            ];
+            for l in 0..28 {
+                for (name, shape) in [
+                    ("input_layernorm", vec![1024]),
+                    ("self_attn.q_proj", vec![2048, 1024]),
+                    ("self_attn.k_proj", vec![1024, 1024]),
+                    ("self_attn.v_proj", vec![1024, 1024]),
+                    ("self_attn.q_norm", vec![128]),
+                    ("self_attn.k_norm", vec![128]),
+                    ("self_attn.o_proj", vec![1024, 2048]),
+                    ("post_attention_layernorm", vec![1024]),
+                    ("mlp.gate_proj", vec![3072, 1024]),
+                    ("mlp.up_proj", vec![3072, 1024]),
+                    ("mlp.down_proj", vec![1024, 3072]),
+                ] {
+                    specs.push((format!("model.layers.{l}.{name}.weight"), shape));
+                }
+            }
+            let mut weights = Vec::new();
+            let mut jobs = Vec::new();
+            unsafe {
+                let data = send!(objc_getClass(c"NSData".as_ptr()),"dataWithBytes:length:",*const u8=>header.as_ptr(),usize=>header.len();Id);
+                let json = send!(objc_getClass(c"NSJSONSerialization".as_ptr()),"JSONObjectWithData:options:error:",Id=>data,usize=>0,*mut Id=>null_mut();Id);
+                let class = |obj: Id, name: &CStr| {
+                    !obj.is_null()
+                        && send!(obj,"isKindOfClass:",Id=>objc_getClass(name.as_ptr());bool)
+                };
+                let get = |obj: Id, name: &str| send!(obj,"objectForKey:",Id=>string(name);Id);
+                if !class(json, c"NSDictionary") {
+                    return Err("invalid safetensors JSON".into());
+                }
+                let numbers = |obj: Id, count: usize| -> Result<Vec<usize>, String> {
+                    if !class(obj, c"NSArray") || send!(obj,"count";usize) != count {
+                        return Err("invalid tensor dimensions or offsets".into());
+                    }
+                    (0..count)
+                        .map(|i| {
+                            let num = send!(obj,"objectAtIndex:",usize=>i;Id);
+                            if !class(num, c"NSNumber") {
+                                return Err("invalid tensor integer".into());
+                            }
+                            let repr =
+                                CStr::from_ptr(send!(num,"objCType";*const c_char)).to_bytes();
+                            if !matches!(
+                                repr,
+                                b"i" | b"I" | b"q" | b"Q" | b"s" | b"S" | b"l" | b"L"
+                            ) {
+                                return Err("invalid tensor integer type".into());
+                            }
+                            Ok(send!(num,"unsignedLongLongValue";usize))
+                        })
+                        .collect()
+                };
+                for (name, shape) in specs {
+                    let entry = get(json, &name);
+                    if !class(entry, c"NSDictionary") {
+                        return Err(format!("missing {name}"));
+                    }
+                    let dtype = get(entry, "dtype");
+                    if !class(dtype, c"NSString")
+                        || !send!(dtype,"isEqualToString:",Id=>string("BF16");bool)
+                        || numbers(get(entry, "shape"), shape.len())? != shape
+                    {
+                        return Err(format!("unsupported tensor {name}"));
+                    }
+                    let offsets = numbers(get(entry, "data_offsets"), 2)?;
+                    let n: usize = shape.iter().product();
+                    let elem = if shape.len() == 1 { 4 } else { 2 };
+                    if offsets[1] > data_len
+                        || offsets[0] % 2 != 0
+                        || offsets[1].checked_sub(offsets[0]) != Some(n * 2)
+                    {
+                        return Err(format!("invalid data offsets for {name}"));
+                    }
+                    weights.push(m.buffer(n * elem, true)?);
+                    jobs.push((offsets[0], [n as u32, elem as u32]));
+                }
+                let error = m.upload(&[0u32])?;
+                m.submit(|e| {
+                    for ((offset, shape), dst) in jobs.into_iter().zip(&weights) {
+                        m.dispatch(
+                            e,
+                            16,
+                            &[(&raw, offset), (dst, 0), (&error, 0)],
+                            shape,
+                            shape[0].div_ceil(128) as usize,
+                        );
+                    }
+                    Ok(())
+                })?;
+                if Metal::contents::<u32>(&error).read() != 0 {
+                    return Err("checkpoint weight outside Q14 range".into());
+                }
+            }
+            let exp: Vec<_> = (0..4096)
+                .map(|i| ((-(i as f64) / 256.).exp() * 16777216.).round() as u32)
+                .collect();
+            let silu: Vec<_> = (-4096..=4096)
+                .map(|i| {
+                    let x = i as f64 / 256.;
+                    (16384. * x / (1. + (-x).exp())).round() as i32
+                })
+                .collect();
+            Ok(Self {
+                metal: m,
+                weights,
+                exp: m.upload(&exp)?,
+                silu: m.upload(&silu)?,
+            })
+        }
+        pub fn trace(&self, tokens: &[u32], positions: &[u32]) -> Result<Trace, String> {
+            let m = self.metal;
+            let n = tokens.len();
+            let k = positions.len();
+            if n == 0
+                || n > 40960
+                || k == 0
+                || tokens.iter().any(|&t| t >= 151936)
+                || positions.iter().any(|&p| p as usize >= n)
+            {
+                return Err("invalid Qwen3 token or position".into());
+            }
+            if n * n * 16 > u32::MAX as usize || k * 151936 > u32::MAX as usize {
+                return Err("trace exceeds Metal index range".into());
+            }
+            let tok = m.upload(tokens)?;
+            let pos = m.upload(positions)?;
+            let error = m.upload(&[0u32])?;
+            let rope: Vec<_> = (0..n)
+                .flat_map(|p| {
+                    (0..64).map(move |i| {
+                        let angle = p as f64 * 1e6f64.powf(-(i as f64) / 64.);
+                        [
+                            (angle.cos() * 16384.).round() as i32,
+                            (angle.sin() * 16384.).round() as i32,
+                        ]
+                    })
+                })
+                .collect();
+            let rope = m.upload(&rope)?;
+            let buf = |width: usize| m.buffer(n * width * 4, true);
+            let residuals = (0..29)
+                .map(|_| m.buffer(n * 1024 * 4, false))
+                .collect::<Result<Vec<_>, _>>()?;
+            let h = buf(1024)?;
+            let query = buf(2048)?;
+            let key = buf(1024)?;
+            let value = buf(1024)?;
+            let scores = buf(n * 16)?;
+            let att = buf(2048)?;
+            let mid = buf(1024)?;
+            let gate = buf(3072)?;
+            let up = buf(3072)?;
+            let head = m.buffer(k * 1024 * 4, true)?;
+            let logits = m.buffer(k * 151936 * 4, true)?;
+            let ids = m.buffer(k * 4, false)?;
+            let gpu_seconds = m.submit(|e| unsafe {
+                let run = |pipe, args: &[&Object], arg: u32, groups: usize| {
+                    let bindings: Vec<_> = args.iter().map(|v| (*v, 0)).collect();
+                    m.dispatch(e, pipe, &bindings, arg, groups)
+                };
+                let mm = |input: &Object,
+                          w: &Object,
+                          out: &Object,
+                          rows: usize,
+                          inner: u32,
+                          cols: usize| {
+                    m.dispatch(
+                        e,
+                        19,
+                        &[(input, 0), (w, 0), (out, 0), (&error, 0)],
+                        [rows as u32, inner, cols as u32, 0],
+                        rows.div_ceil(8) * (cols / 16),
+                    )
+                };
+                let norm = |input: &Object, w: &Object, out: &Object, width: u32, rows: usize| {
+                    run(18, &[input, w, out, &error], width, rows)
+                };
+                run(17, &[&self.weights[0], &tok, &residuals[0]], 1024, n * 8);
+                for (l, w) in self.weights[3..].chunks_exact(11).enumerate() {
+                    norm(&residuals[l], &w[0], &h, 1024, n);
+                    for (dst, weight, width) in [
+                        (&query, &w[1], 2048),
+                        (&key, &w[2], 1024),
+                        (&value, &w[3], 1024),
+                    ] {
+                        mm(&h, weight, dst, n, 1024, width);
+                    }
+                    for (tensor, scale, heads) in [(&query, &w[4], 16), (&key, &w[5], 8)] {
+                        norm(tensor, scale, tensor, 128, n * heads);
+                        run(20, &[tensor, &rope, &error], heads as u32, n * heads / 2);
+                    }
+                    run(21, &[&query, &key, &scores, &error], n as u32, n * 16);
+                    run(
+                        22,
+                        &[&scores, &value, &self.exp, &att, &error],
+                        n as u32,
+                        n * 16,
+                    );
+                    mm(&att, &w[6], &mid, n, 2048, 1024);
+                    run(23, &[&mid, &residuals[l], &mid, &error], 0, n * 8);
+                    norm(&mid, &w[7], &h, 1024, n);
+                    mm(&h, &w[8], &gate, n, 1024, 3072);
+                    mm(&h, &w[9], &up, n, 1024, 3072);
+                    run(24, &[&gate, &up, &self.silu, &error], 0, n * 24);
+                    mm(&gate, &w[10], &residuals[l + 1], n, 3072, 1024);
+                    run(
+                        23,
+                        &[&mid, &residuals[l + 1], &residuals[l + 1], &error],
+                        0,
+                        n * 8,
+                    );
+                }
+                run(25, &[&residuals[28], &pos, &head], 1024, k * 8);
+                norm(&head, &self.weights[1], &head, 1024, k);
+                mm(&head, &self.weights[2], &logits, k, 1024, 151936);
+                run(26, &[&logits, &ids], 151936, k);
+                Ok(())
+            })?;
+            unsafe {
+                if Metal::contents::<u32>(&error).read() != 0 {
+                    return Err("fixed-point arithmetic exceeded trace bounds".into());
+                }
+                Ok(Trace {
+                    residuals,
+                    selected: std::slice::from_raw_parts(Metal::contents(&ids), k).to_vec(),
+                    gpu_seconds,
+                    count: n,
+                })
+            }
+        }
+    }
 }
 #[cfg(target_os = "macos")]
-pub use metal::{Committed, Metal, PreparedOpening, ProductProof, RootKey};
+pub use metal::{Committed, Metal, PreparedOpening, ProductProof, Qwen3, RootKey, Trace};
 
 fn add(a: u128, b: u128) -> u128 {
     let (s, c) = a.overflowing_add(b);

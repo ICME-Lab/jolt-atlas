@@ -125,3 +125,64 @@ fn actual_qwen3_query_projection() {
         ms[3]
     );
 }
+
+#[test]
+#[ignore = "requires QWEN3_CHECKPOINT"]
+fn checkpoint_trace() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let gpu = Metal::new().unwrap();
+    let path = std::env::var_os("QWEN3_CHECKPOINT").unwrap();
+    let model = akita_gpu_prover::Qwen3::load(&gpu, path.as_ref()).unwrap();
+    let ids = [
+        151644, 8948, 198, 2610, 525, 264, 11190, 18328, 13, 151645, 198, 151644, 872, 198, 3923,
+        279, 3410, 4723, 304, 279, 21437, 13, 151645, 198, 151644, 77091, 198, 151667, 271, 151668,
+        271, 32,
+    ];
+    let start = std::time::Instant::now();
+    let trace = model.trace(&ids, &[7, 31]).unwrap();
+    eprintln!(
+        "32-token Qwen3 trace wall {:?}, GPU {:.3} ms",
+        start.elapsed(),
+        trace.gpu_seconds * 1000.
+    );
+    assert_eq!(trace.selected, [198, 3974]);
+    let mut hash = Command::new("openssl")
+        .args(["dgst", "-sha3-256"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut writer = hash.stdin.take().unwrap();
+    for l in 0..=28 {
+        let bytes = trace
+            .residual(l)
+            .unwrap()
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>();
+        writer.write_all(&bytes).unwrap();
+    }
+    drop(writer);
+    let output = hash.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .contains("30e1343d2b7744f9710b12b58e78411edcaa527553042f5c3e2555bf4bdd0616"));
+    if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
+        let text = std::fs::read_to_string(path).unwrap();
+        let tokens = text
+            .split_whitespace()
+            .map(|t| t.parse::<u32>().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(tokens.len(), 1024);
+        let start = std::time::Instant::now();
+        let trace = model.trace(&tokens, &[1023]).unwrap();
+        eprintln!(
+            "1024-token trace wall {:?}, GPU {:.3} ms, token {:?}",
+            start.elapsed(),
+            trace.gpu_seconds * 1000.,
+            trace.selected
+        );
+    }
+}

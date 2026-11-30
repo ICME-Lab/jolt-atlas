@@ -185,6 +185,13 @@ mod metal {
                     "up_digits",
                     "up_start",
                     "up_end",
+                    "projection_pair",
+                    "silu_clear",
+                    "silu_scatter",
+                    "silu_table",
+                    "silu_end",
+                    "silu_select",
+                    "silu_select_rounds",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -1653,7 +1660,7 @@ mod metal {
             const GROUP: usize = 47 * 4096;
             let mut roots = Vec::new();
             if let Some((key, _)) = commit {
-                let digits = k * (151937 * 11 + 209920);
+                let digits = k * (151937 * 11 + 385024);
                 if digits.div_ceil(GROUP) * GROUP > u32::MAX as usize {
                     return Err("greedy address count exceeds Metal index range".into());
                 }
@@ -1703,25 +1710,26 @@ mod metal {
             let rounding = commit
                 .map(|_| -> Result<_, String> {
                     Ok((
-                        m.buffer(k * 209920, true)?,
+                        m.buffer(k * 385024, true)?,
                         m.buffer(k * 1024 * 14 * 16, true)?,
                         m.buffer(32, true)?,
                     ))
                 })
                 .transpose()?;
+            let selector = commit.map(|_| m.buffer(k * 4128 * 16, true)).transpose()?;
             let gate_basis = commit
-                .map(|_| m.buffer(k * 2 * 3079 * 16, true))
+                .map(|_| m.buffer(k * (3 * 3079 + 4) * 16, true))
                 .transpose()?;
             let rms_rows = commit.map(|_| m.buffer(k * 35 * 16, false)).transpose()?;
             let down = commit
                 .map(|_| -> Result<_, String> {
                     Ok((
-                        m.buffer(4096 * 16, true)?,
-                        m.buffer(4096 * 16, true)?,
-                        m.buffer(12 * 48, true)?,
-                        m.buffer(4 * 32, true)?,
+                        m.buffer(16384 * 16, true)?,
+                        m.buffer(16384 * 16, true)?,
+                        m.buffer(14 * 48, true)?,
+                        m.buffer(16 * 32, true)?,
                         m.buffer(32, true)?,
-                        m.buffer(k * 88 * 16, false)?,
+                        m.buffer(k * 187 * 16, false)?,
                     ))
                 })
                 .transpose()?;
@@ -1854,8 +1862,10 @@ mod metal {
                             (up_rem.as_ref().unwrap(), 0),
                             (&pos, 0),
                             (digits, k * 133120),
+                            (&gate, 0),
+                            (&self.silu, 0),
                         ],
-                        0u32,
+                        k as u32,
                         k * 24,
                     );
                     m.dispatch(
@@ -2030,7 +2040,7 @@ mod metal {
 
                     let (ga, gb, dm, dp, dc, output) = down.as_ref().unwrap();
                     for (i, &pos) in positions.iter().enumerate() {
-                        let offset = i * 88 * 16;
+                        let offset = i * 187 * 16;
                         m.dispatch(e, 4, &[(rows, (i * 35 + 24) * 16), (common, 0)], 1024u32, 8);
                         m.dispatch(
                             e,
@@ -2091,30 +2101,115 @@ mod metal {
                                 (dc, 0),
                                 (output, offset),
                                 (gate_basis.as_ref().unwrap(), (k + i) * 3079 * 16),
+                                (&gate, 0),
+                            ],
+                            [pos, k as u32],
+                            1,
+                        );
+                        let up_tiles = 4096 * 16;
+                        let gate_tiles = up_tiles + 96 * 1024 * 16;
+                        for (weight, offset) in [(2, up_tiles), (3, gate_tiles)] {
+                            m.dispatch(
+                                e,
+                                6,
+                                &[
+                                    (&self.weights[self.weights.len() - weight], 0),
+                                    (wtiles, 0),
+                                    (wtiles, offset),
+                                ],
+                                [3072u32, 1024],
+                                96 * 8,
+                            );
+                        }
+                        m.dispatch(
+                            e,
+                            85,
+                            &[(wtiles, up_tiles), (wtiles, gate_tiles), (dc, 0), (gb, 0)],
+                            [96u32, 1024],
+                            8,
+                        );
+                        m.record_product(e, ga, gb, dc, dm, dp, 1024);
+                        m.dispatch(e, 84, &[(dm, 0), (ga, 0), (output, offset)], 0u32, 1);
+                        let bins = 4096 * 16;
+                        let links = bins + 16384 * 4;
+                        let mixers = links + 3072 * 4;
+                        m.dispatch(e, 86, &[(wtiles, bins)], 0u32, 128);
+                        m.dispatch(
+                            e,
+                            87,
+                            &[
+                                (&gate, 0),
+                                (&self.silu, 0),
+                                (wtiles, 0),
+                                (wtiles, bins),
+                                (wtiles, links),
+                                (output, offset),
+                                (dc, 0),
+                            ],
+                            pos,
+                            1,
+                        );
+                        m.dispatch(e, 45, &[(dc, 0), (wtiles, mixers)], 4u32, 1);
+                        m.dispatch(
+                            e,
+                            88,
+                            &[
+                                (wtiles, bins),
+                                (wtiles, links),
+                                (wtiles, 0),
+                                (wtiles, mixers),
+                                (&self.silu, 0),
+                                (ga, 0),
+                                (gb, 0),
+                            ],
+                            0u32,
+                            128,
+                        );
+                        m.record_product(e, ga, gb, dc, dm, dp, 16384);
+                        m.dispatch(e, 89, &[(dm, 0), (ga, 0), (output, offset)], 0u32, 1);
+                        let meta = selector.as_ref().unwrap();
+                        let base = i * 4128 * 16;
+                        let scratch = 32768 * 16;
+                        m.dispatch(
+                            e,
+                            90,
+                            &[
+                                (&gate, 0),
+                                (wtiles, 0),
+                                (dm, 14 * 32),
+                                (wtiles, scratch),
+                                (meta, base),
+                                (dc, 0),
+                                (output, offset),
                             ],
                             pos,
                             1,
                         );
                         m.dispatch(
                             e,
-                            6,
+                            91,
                             &[
-                                (&self.weights[self.weights.len() - 2], 0),
-                                (wtiles, 0),
-                                (wtiles, 4096 * 16),
+                                (wtiles, scratch),
+                                (dc, 0),
+                                (output, offset),
+                                (meta, base + 4112 * 16),
                             ],
-                            [3072u32, 1024],
-                            96 * 8,
+                            0u32,
+                            1,
                         );
-                        m.dispatch(e, 7, &[(wtiles, 4096 * 16), (gb, 0)], [96u32, 1024], 8);
-                        m.record_product(e, ga, gb, dc, dm, dp, 1024);
-                        m.dispatch(e, 84, &[(dm, 0), (ga, 0), (output, offset)], 0u32, 1);
+                        m.dispatch(
+                            e,
+                            4,
+                            &[(meta, base + 4112 * 16), (meta, base + 16 * 16)],
+                            4096u32,
+                            32,
+                        );
                     }
                     m.dispatch(
                         e,
                         73,
                         &[(sealed, 0), (output, 0), (dc, 0)],
-                        [k as u32, 176, 176],
+                        [k as u32, 374, 374],
                         1,
                     );
                     m.dispatch(
@@ -2136,6 +2231,7 @@ mod metal {
                             &self.weights[1],
                             weights,
                             gate_basis.as_ref().unwrap(),
+                            selector.as_ref().unwrap(),
                         ],
                         k as u32,
                         k,
@@ -2153,6 +2249,7 @@ mod metal {
                                     (&rounding.as_ref().unwrap().1, 0),
                                     (partials, g * tiles * 16),
                                     (gate_basis.as_ref().unwrap(), 0),
+                                    (selector.as_ref().unwrap(), 0),
                                 ],
                                 [(g * GROUP) as u32, k as u32],
                                 tiles,
@@ -2182,6 +2279,7 @@ mod metal {
                                 (&tmp[0], 0),
                                 (&rounding.as_ref().unwrap().1, 0),
                                 (gate_basis.as_ref().unwrap(), 0),
+                                (selector.as_ref().unwrap(), 0),
                             ],
                             [(g * GROUP) as u32, k as u32],
                             GROUP / 128,
@@ -2200,8 +2298,10 @@ mod metal {
                                             (&tmp[0], 0),
                                             (lut, 0),
                                             (&tmp[1], 0),
+                                            (selector.as_ref().unwrap(), 0),
+                                            (r, 0),
                                         ],
-                                        0u32,
+                                        [(g * GROUP) as u32, k as u32],
                                         GROUP / 128,
                                     );
                                 }
@@ -2210,8 +2310,15 @@ mod metal {
                                 m.dispatch(
                                     e,
                                     53,
-                                    &[(&root.addresses, 0), (&tmp[0], 0), (lut, 0), (work, 0)],
-                                    j as u32,
+                                    &[
+                                        (&root.addresses, 0),
+                                        (&tmp[0], 0),
+                                        (lut, 0),
+                                        (work, 0),
+                                        (selector.as_ref().unwrap(), 0),
+                                        (r, 0),
+                                    ],
+                                    [j as u32, (g * GROUP) as u32, k as u32],
                                     groups,
                                 );
                             } else {
@@ -2275,15 +2382,28 @@ mod metal {
                                 down: (0..k)
                                     .map(|i| {
                                         let p = Metal::contents::<u128>(&down.as_ref().unwrap().5)
-                                            .add(i * 88);
+                                            .add(i * 187);
                                         super::DownProof {
                                             skip: p.read(),
                                             remainder: p.add(1).read(),
                                             rounds: p.add(2).cast::<[[u128; 2]; 12]>().read(),
                                             gate: p.add(26).read(),
                                             up_remainder: p.add(66).read(),
-                                            up_rounds: p.add(67).cast::<[[u128; 2]; 10]>().read(),
-                                            hidden: p.add(87).read(),
+                                            preactivation: p.add(67).read(),
+                                            gate_remainder: p.add(68).read(),
+                                            up_rounds: p.add(69).cast::<[[u128; 2]; 10]>().read(),
+                                            hidden: p.add(89).read(),
+                                            interval_slacks: p.add(90).cast::<[u128; 4]>().read(),
+                                            lookup_rounds: p
+                                                .add(94)
+                                                .cast::<[[u128; 2]; 14]>()
+                                                .read(),
+                                            lookup_value: p.add(122).read(),
+                                            selector_rounds: p
+                                                .add(123)
+                                                .cast::<[[u128; 5]; 12]>()
+                                                .read(),
+                                            selectors: p.add(183).cast::<[u128; 4]>().read(),
                                             product_remainder: p.add(27).read(),
                                             product_rounds: p
                                                 .add(28)
@@ -2561,8 +2681,8 @@ pub struct ProductProof {
     pub digest: [u8; 32],
     pub gpu_seconds: f64,
 }
-/// Remaining evaluations on the attention residual and MLP gate, with the opening points
-/// for the packed greedy and rounding witnesses.
+/// The last MLP reduces to its normalized input and residual branch. The digit
+/// evaluations still require Akita openings at the returned points.
 pub struct HeadClaims {
     pub down: Vec<DownClaim>,
     pub hidden_point: Vec<u128>,
@@ -2593,6 +2713,13 @@ pub struct RmsClaim {
     pub residual: u128,
 }
 pub struct DownProof {
+    pub selector_rounds: [[u128; 5]; 12],
+    pub selectors: [u128; 4],
+    pub interval_slacks: [u128; 4],
+    pub lookup_rounds: [[u128; 2]; 14],
+    pub lookup_value: u128,
+    pub preactivation: u128,
+    pub gate_remainder: u128,
     pub up_remainder: u128,
     pub up_rounds: [[u128; 2]; 10],
     pub hidden: u128,
@@ -2605,6 +2732,9 @@ pub struct DownProof {
     pub gate: u128,
 }
 pub struct DownClaim {
+    pub selector_point: [u128; 12],
+    pub lookup_point: Vec<u128>,
+    pub preactivation: u128,
     pub hidden_point: Vec<u128>,
     pub hidden: u128,
     pub factor_point: Vec<u128>,
@@ -2633,6 +2763,7 @@ pub fn reduce_greedy_head(
     norm_weights: &[i32; 1024],
     down_weights: &[i16],
     up_weights: &[i16],
+    gate_projection: &[i16],
     context: [u8; 32],
     seed: [u8; 32],
     tokens: &[u32],
@@ -2643,7 +2774,8 @@ pub fn reduce_greedy_head(
     proof: &HeadProof,
 ) -> Result<HeadClaims, String> {
     let k = positions.len();
-    if up_weights.len() != 3072 * 1024
+    if gate_projection.len() != 3072 * 1024
+        || up_weights.len() != 3072 * 1024
         || down_weights.len() != 1024 * 3072
         || proof.down.len() != k
         || table.len() != 151936 * 1024
@@ -2653,7 +2785,7 @@ pub fn reduce_greedy_head(
         || tokens.len() > 40960
         || tokens.iter().chain(ids).any(|&v| v >= 151936)
         || positions.iter().any(|&i| i as usize >= tokens.len())
-        || k.checked_mul(151937 * 11 + 209920)
+        || k.checked_mul(151937 * 11 + 385024)
             .ok_or("head shape overflow")?
             .div_ceil(47 * 4096)
             != roots.len()
@@ -2767,15 +2899,20 @@ pub fn reduce_greedy_head(
             .chain([&d.gate, &d.product_remainder])
             .chain(d.product_rounds.iter().flatten())
             .chain(&d.factors)
-            .chain([&d.up_remainder])
+            .chain([&d.up_remainder, &d.preactivation, &d.gate_remainder])
             .chain(d.up_rounds.iter().flatten())
             .chain([&d.hidden])
+            .chain(&d.interval_slacks)
+            .chain(d.lookup_rounds.iter().flatten())
+            .chain([&d.lookup_value])
+            .chain(d.selector_rounds.iter().flatten())
+            .chain(&d.selectors)
         {
             transcript.extend(v.to_le_bytes());
         }
     }
     let joint = hash(&transcript);
-    let mixes = draw_fields(joint, 20 * k);
+    let mixes = draw_fields(joint, 33 * k);
     let mut weights = Vec::with_capacity(k * 1024);
     let mut combined = proof.raw_claim;
     let norm = positions
@@ -2820,7 +2957,7 @@ pub fn reduce_greedy_head(
             {
                 return Err("RMS square or weighted numerator sumcheck failed".into());
             }
-            let mix: [u128; 5] = mixes[i * 20..i * 20 + 5].try_into().unwrap();
+            let mix: [u128; 5] = mixes[i * 33..i * 33 + 5].try_into().unwrap();
             for (r, target) in mix.into_iter().zip([
                 row.residual,
                 row.normalized,
@@ -2830,7 +2967,7 @@ pub fn reduce_greedy_head(
             ]) {
                 combined = add(combined, mul(r, target));
             }
-            let extra = &mixes[i * 20 + 5..i * 20 + 10];
+            let extra = &mixes[i * 33 + 5..i * 33 + 10];
             let down = &proof.down[i];
             for (&r, v) in extra.iter().zip([
                 sub(row.residual, down.skip),
@@ -2930,28 +3067,136 @@ pub fn reduce_greedy_head(
             if value != mul(basis, mul(d.factors[0], d.factors[1])) {
                 return Err("SiLU times up projection failed".into());
             }
-            if d.hidden >= MODULUS || d.up_remainder >= MODULUS {
+            if [d.hidden, d.up_remainder, d.preactivation, d.gate_remainder]
+                .iter()
+                .any(|&v| v >= MODULUS)
+            {
                 return Err("noncanonical up projection".into());
             }
             let mut seed = digest.to_vec();
-            seed.extend(0x31762d7075u64.to_le_bytes());
-            for v in [d.factors[0], d.factors[1], d.up_remainder] {
+            seed.extend(0x32762d7075u64.to_le_bytes());
+            for v in [
+                d.factors[0],
+                d.factors[1],
+                d.up_remainder,
+                d.preactivation,
+                d.gate_remainder,
+            ] {
                 seed.extend(v.to_le_bytes());
             }
-            let (hidden_point, _, value) = product_rounds(
-                hash(&seed),
-                add(mul(16384, d.factors[1]), d.up_remainder),
+            let seed = hash(&seed);
+            let lambda = u128::from_le_bytes(seed[..16].try_into().unwrap()) % MODULUS;
+            let (hidden_point, digest, value) = product_rounds(
+                seed,
+                add(
+                    add(mul(16384, d.factors[1]), d.up_remainder),
+                    mul(lambda, add(mul(16384, d.preactivation), d.gate_remainder)),
+                ),
                 &d.up_rounds,
             )?;
             if value
                 != mul(
                     d.hidden,
-                    matrix_eval(up_weights, 1024, &factor_point, &hidden_point),
+                    add(
+                        matrix_eval(up_weights, 1024, &factor_point, &hidden_point),
+                        mul(
+                            lambda,
+                            matrix_eval(gate_projection, 1024, &factor_point, &hidden_point),
+                        ),
+                    ),
                 )
             {
                 return Err("up projection failed".into());
             }
+            if d.interval_slacks
+                .iter()
+                .chain([&d.lookup_value])
+                .chain(d.selector_rounds.iter().flatten())
+                .chain(&d.selectors)
+                .any(|&v| v >= MODULUS)
+            {
+                return Err("noncanonical SiLU interval".into());
+            }
+            let mut seed = digest.to_vec();
+            seed.extend(0x31762d756c6973u64.to_le_bytes());
+            for v in [d.hidden].iter().chain(&d.interval_slacks) {
+                seed.extend(v.to_le_bytes())
+            }
+            let seed = hash(&seed);
+            let mix = draw_fields(seed, 4);
+            let [u0, v0, u1, v1] = d.interval_slacks;
+            let column_claims = [
+                sub(d.preactivation, add(u0, u1)),
+                sub(d.factors[0], u1),
+                add(u0, v0),
+                add(u1, v1),
+            ];
+            let target = column_claims
+                .iter()
+                .zip(&mix)
+                .fold(0, |acc, (&v, &m)| add(acc, mul(v, m)));
+            let (lookup_point, digest, value) = product_rounds(seed, target, &d.lookup_rounds)?;
+            let mut cols = [0; 4];
+            for (key, basis) in equality(&lookup_point).into_iter().enumerate() {
+                let values = match key {
+                    8194 => [262176, 262176, 0, 0xfffffff - 262176],
+                    8193.. => [-0xfffffff, 0, 0xfffffff - 262176, 0],
+                    _ => {
+                        let t = key as i32 - 4096;
+                        let lo = t * 64 - 32 + i32::from(t <= 0);
+                        let x = f64::from(t) / 256.;
+                        [
+                            lo,
+                            (16384. * x / (1. + (-x).exp())).round() as i32,
+                            t * 64 + 32 - i32::from(t >= 0) - lo,
+                            0,
+                        ]
+                    }
+                };
+                for (col, v) in cols.iter_mut().zip(values) {
+                    let m = mul(basis, u128::from(v.unsigned_abs()));
+                    *col = if v < 0 { sub(*col, m) } else { add(*col, m) };
+                }
+            }
+            let table = cols
+                .into_iter()
+                .zip(&mix)
+                .fold(0, |a, (v, &m)| add(a, mul(v, m)));
+            if value != mul(table, d.lookup_value) {
+                return Err("SiLU table sumcheck failed".into());
+            }
+            let mut bytes = digest.to_vec();
+            bytes.extend(d.lookup_value.to_le_bytes());
+            let mut digest = hash(&bytes);
+            let mut selector_point = [0; 12];
+            let mut value = d.lookup_value;
+            for (r, c) in selector_point.iter_mut().zip(&d.selector_rounds) {
+                let mut bytes = [0u8; 112];
+                bytes[..32].copy_from_slice(&digest);
+                for (dst, v) in bytes[32..].chunks_exact_mut(16).zip(c) {
+                    dst.copy_from_slice(&v.to_le_bytes());
+                }
+                digest = hash(&bytes);
+                *r = u128::from_le_bytes(digest[..16].try_into().unwrap()) % MODULUS;
+                let c1 = c[1..]
+                    .iter()
+                    .fold(sub(value, add(c[0], c[0])), |a, &v| sub(a, v));
+                let high = c[1..].iter().rev().fold(0, |a, &v| add(v, mul(*r, a)));
+                value = add(c[0], mul(*r, add(c1, mul(*r, high))));
+            }
+            let row_eq = selector_point
+                .iter()
+                .zip(factor_point)
+                .fold(1, |v, (&p, q)| {
+                    mul(v, add(mul(p, q), mul(sub(1, p), sub(1, q))))
+                });
+            if value != d.selectors.iter().copied().fold(row_eq, mul) {
+                return Err("SiLU selector sumcheck failed".into());
+            }
             Ok(DownClaim {
+                selector_point,
+                lookup_point,
+                preactivation: d.preactivation,
                 hidden_point,
                 hidden: d.hidden,
                 factor_point: factor_point.to_vec(),
@@ -2966,13 +3211,19 @@ pub fn reduce_greedy_head(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let mut gate_weights = Vec::with_capacity(2 * k);
-    for op in 0..2 {
+    let mut gate_weights = Vec::with_capacity(3 * k);
+    for op in 0..3 {
         for (i, claim) in down.iter().enumerate() {
-            let start = 20 * i + 10 + 5 * op;
+            let start = 33 * i + 10 + 5 * op;
             let mix = &mixes[start..start + 5];
             let (point, y, r) = if op == 0 {
                 (&claim.gate_point, claim.gate, claim.product_remainder)
+            } else if op == 2 {
+                (
+                    &claim.factor_point,
+                    claim.preactivation,
+                    proof.down[i].gate_remainder,
+                )
             } else {
                 (
                     &claim.factor_point,
@@ -3007,9 +3258,18 @@ pub fn reduce_greedy_head(
             ));
         }
     }
+    for (i, d) in proof.down.iter().enumerate() {
+        for (n, &v) in d.interval_slacks.iter().chain(&d.selectors).enumerate() {
+            combined = add(combined, mul(v, mixes[33 * i + 25 + n]))
+        }
+    }
     if proof.margins.iter().fold(0, |v, g| add(v, g.claim)) != combined {
         return Err("committed digits disagree with the head or RMS rounding".into());
     }
+    let selector_basis: Vec<_> = down
+        .iter()
+        .map(|row| equality(&row.selector_point))
+        .collect();
     let token = equality(&points[..m]);
     let margin_points = proof
         .margins
@@ -3026,6 +3286,9 @@ pub fn reduce_greedy_head(
                 scores,
                 &weights,
                 &gate_weights,
+                &mixes,
+                &down,
+                &selector_basis,
             )
         })
         .collect::<Result<_, _>>()?;
@@ -3069,6 +3332,9 @@ impl MarginProof {
         scores: &[i32],
         weights: &[[u128; 14]],
         gates: &[(Vec<u128>, [u128; 7])],
+        mixes: &[u128],
+        rows: &[DownClaim],
+        selector_basis: &[Vec<u128>],
     ) -> Result<[u128; 16], String> {
         if self
             .values
@@ -3090,7 +3356,9 @@ impl MarginProof {
         let offset = group * 47 * 4096;
         let greedy = ids.len() * 151937 * 11;
         let gate_start = greedy + weights.len() * 55;
-        let live = gate_start + gates.len() * 76800;
+        let slack_start = gate_start + gates.len() * 76800;
+        let selector_start = slack_start + ids.len() * 3072 * 28;
+        let live = selector_start + ids.len() * 12288;
         for p in 0..47 {
             let n = live.saturating_sub(offset + p * 4096).min(4096);
             let mass = if n == 4096 {
@@ -3106,6 +3374,19 @@ impl MarginProof {
         let eq_t = (4..16).fold(1, |v, j| mul(v, eq_at(point[j], anchor[19 - j])));
         let t = equality(&point[4..].iter().rev().copied().collect::<Vec<_>>());
         let addr = (0..4).fold(0, |v, j| add(v, mul(1 << j, point[j])));
+        let selector_weights: Vec<[u128; 4]> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                std::array::from_fn(|n| {
+                    (0..4).fold(mixes[i * 33 + 29 + n], |w, b| {
+                        let j = 4 * n + b;
+                        let t = if j < 14 { row.lookup_point[13 - j] } else { 0 };
+                        mul(w, eq_at(point[b], t))
+                    })
+                })
+            })
+            .collect();
         let mut terminal = 0;
         for (p, &o) in self.values.iter().enumerate() {
             let mut u = mul(anchor[16 + p], eq_t);
@@ -3116,6 +3397,30 @@ impl MarginProof {
                 .enumerate()
             {
                 let digit = offset + p * 4096 + j;
+                if let Some(tail) = digit.checked_sub(selector_start) {
+                    let cell = tail / 4;
+                    let row = cell / 3072;
+                    u = add(
+                        u,
+                        mul(
+                            weight,
+                            mul(
+                                selector_basis[row][cell % 3072],
+                                selector_weights[row][tail % 4],
+                            ),
+                        ),
+                    );
+                    continue;
+                }
+                if let Some(tail) = digit.checked_sub(slack_start) {
+                    let cell = tail / 28;
+                    let row = cell / 3072;
+                    let n = tail % 28;
+                    let basis = gates[ids.len() + row].0[cell % 3072];
+                    let w = mul(mixes[row * 33 + 25 + n / 7], 1 << (4 * (n % 7)));
+                    u = add(u, mul(weight, mul(addr, mul(basis, w))));
+                    continue;
+                }
                 if let Some(tail) = digit.checked_sub(gate_start) {
                     let cell = tail / 25;
                     let n = tail % 25;

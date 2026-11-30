@@ -175,11 +175,11 @@ fn checkpoint_trace() {
         .unwrap();
     assert_eq!(cert.selected, [198]);
     assert_eq!(cert.scores, [250973]);
-    assert_eq!(groups.len(), 10);
+    assert_eq!(groups.len(), 11);
     // Quantize the verifier's public table independently of Metal.
     let location = Command::new("python3").args(["-c",r#"import json,sys
 with open(sys.argv[1],'rb') as f:
- n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight','model.layers.27.mlp.up_proj.weight']))"#]).arg(&path).output().unwrap();
+ n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n));print(*(8+n+h[name]['data_offsets'][0] for name in ['lm_head.weight','model.layers.27.mlp.down_proj.weight','model.layers.27.mlp.up_proj.weight','model.layers.27.mlp.gate_proj.weight']))"#]).arg(&path).output().unwrap();
     assert!(location.status.success());
     use std::io::{Read, Seek};
     let mut checkpoint = std::fs::File::open(&path).unwrap();
@@ -205,6 +205,7 @@ with open(sys.argv[1],'rb') as f:
     let table = read_weights(151936 * 1024);
     let down = read_weights(1024 * 3072);
     let up = read_weights(3072 * 1024);
+    let gate = read_weights(3072 * 1024);
     let weights=Command::new("python3").args(["-c",r#"import sys,json,struct
 with open(sys.argv[1],'rb') as f:
  n=int.from_bytes(f.read(8),'little'); h=json.loads(f.read(n)); f.seek(8+n+h['model.norm.weight']['data_offsets'][0]); v=struct.unpack('<1024H',f.read(2048))
@@ -227,6 +228,7 @@ with open(sys.argv[1],'rb') as f:
                     &norm,
                     &down,
                     &up,
+                    &gate,
                     [31; 32],
                     [19; 32],
                     tokens,
@@ -345,6 +347,7 @@ with open(sys.argv[1],'rb') as f:
             &norm,
             &down,
             &up,
+            &gate,
             [31; 32],
             [19; 32],
             &ids[..8],
@@ -356,6 +359,18 @@ with open(sys.argv[1],'rb') as f:
         )
         .is_err());
     };
+    proof.down[0].selectors[2] ^= 1;
+    reject(proof);
+    proof.down[0].selectors[2] ^= 1;
+    proof.down[0].interval_slacks[3] ^= 1;
+    reject(proof);
+    proof.down[0].interval_slacks[3] ^= 1;
+    proof.down[0].lookup_value ^= 1;
+    reject(proof);
+    proof.down[0].lookup_value ^= 1;
+    proof.down[0].preactivation ^= 1;
+    reject(proof);
+    proof.down[0].preactivation ^= 1;
     proof.down[0].hidden ^= 1;
     reject(proof);
     proof.down[0].hidden ^= 1;
@@ -402,10 +417,10 @@ with open(sys.argv[1],'rb') as f:
     let digest = h.wait_with_output().unwrap();
     assert!(digest.status.success());
     // NumPy Q14 reference: project every token in the vocabulary, compute the
-    // integer margins and all four rounding witnesses, then evaluate all 470 one-hot polynomials.
+    // integer margins, rounding witnesses and SiLU interval digits, then evaluate all 517 one-hot polynomials.
     assert!(String::from_utf8(digest.stdout)
         .unwrap()
-        .contains("139b486971735d2c4e448e587fbb4e311bfd950bf72e83e06ef89b12591ed55b"));
+        .contains("b694e8a04f8c4d879b05394b19c73adeada11c67ddca1c8c373f5f136d0b3386"));
     if let Some(path) = std::env::var_os("QWEN3_TOKENS") {
         let text = std::fs::read_to_string(path).unwrap();
         let tokens = text
@@ -417,9 +432,9 @@ with open(sys.argv[1],'rb') as f:
         let (trace, groups) = model
             .trace_and_commit(&tokens, &[1023], &key, [31; 32])
             .unwrap();
-        assert_eq!(groups.len(), 10);
+        assert_eq!(groups.len(), 11);
         eprintln!(
-            "1024-token trace + head, norm, gated product and last up/down projections wall {:?}, GPU {:.3} ms, token {:?}",
+            "1024-token trace + head, norm, gated product and SiLU lookup and last gate/up/down projections wall {:?}, GPU {:.3} ms, token {:?}",
             start.elapsed(),
             trace.gpu_seconds * 1000.,
             trace.selected
@@ -460,6 +475,7 @@ with open(sys.argv[1],'rb') as f:
             &norm,
             &down,
             &up,
+            &gate,
             [31; 32],
             [19; 32],
             &tokens,
@@ -483,7 +499,8 @@ with open(sys.argv[1],'rb') as f:
             .unwrap();
         }
         eprintln!(
-            "1024-token CPU head and ten root relation reductions {:?}",
+            "1024-token CPU head and {} root relation reductions {:?}",
+            roots.len(),
             verification.elapsed()
         );
     }

@@ -1097,3 +1097,36 @@ kernel void successor_evaluation(device const char *digits,device const F *colum
     for(uint n=64;n;n>>=1){if(lane<n)tmp[lane]=combine(tmp[lane],tmp[lane+n]);threadgroup_barrier(mem_flags::mem_threadgroup);}
     if(!lane)evaluations[group]=stride==1?tmp[0].zero:fold(tmp[0].zero,tmp[0].quadratic,*point);
 }
+
+// Bind the exact integer sum of squares to an evaluation of the selected residual row.
+kernel void rms_square(device const int *residual,device const uint *positions,device const ulong *head,
+    device F *records,constant uint &unused,uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    threadgroup F x[1024],point;
+    threadgroup Pair sh[128];threadgroup ulong sums[128];
+    ulong total=0;
+    for(uint k=lane;k<1024;k+=128){
+        int v=residual[positions[row]*1024+k];x[k]=signed_scale(word(1),v);total+=ulong(long(v)*v);
+    }
+    sums[lane]=total;threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=64;n;n>>=1){if(lane<n)sums[lane]+=sums[lane+n];threadgroup_barrier(mem_flags::mem_threadgroup);}
+    device F *out=records+22*row;ulong digest[4]={};
+    if(!lane){
+        ulong s[25]={};for(uint j=0;j<4;j++)s[j]=head[j];
+        s[4]=0x31762d736d722d71ul;s[5]=row;s[6]=positions[row];s[7]=sums[0];head_hash(s,8);
+        for(uint j=0;j<4;j++)digest[j]=s[j];out[0]=as_type<F>(ulong2(sums[0],0));
+    }
+    for(uint h=512,r=0;h;h>>=1,r++){
+        Pair v={};for(uint j=lane;j<h;j+=128){F a=x[j],b=field_sub(x[j+h],a);v=combine(v,{times(a,a),times(b,b)});}
+        reduce(sh,v,lane);
+        if(!lane){
+            ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];
+            Pair m=sh[0];out[1+2*r]=m.zero;out[2+2*r]=m.quadratic;
+            for(uint j=0;j<2;j++){s[4+j]=as_type<ulong2>(m.zero)[j];s[6+j]=as_type<ulong2>(m.quadratic)[j];}
+            head_hash(s,8);for(uint j=0;j<4;j++)digest[j]=s[j];point=field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint j=lane;j<h;j+=128)x[j]=fold(x[j],x[h+j],point);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(!lane)out[21]=x[0];
+}

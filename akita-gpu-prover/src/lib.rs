@@ -5,7 +5,7 @@ pub const MODULUS: u128 = u128::MAX - 0xffff_a7f6;
 
 #[cfg(target_os = "macos")]
 mod metal {
-    use super::{HeadProof, MarginProof, ProductProof};
+    use super::{HeadProof, MarginProof, ProductProof, RmsSquare};
     #[cfg(test)]
     mod retry {
         include!("../tests/retry.rs");
@@ -167,6 +167,7 @@ mod metal {
                     "relation_first_message",
                     "relation_first_bind",
                     "successor_evaluation",
+                    "rms_square",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -1668,6 +1669,7 @@ mod metal {
                     ))
                 })
                 .transpose()?;
+            let rms_rows = commit.map(|_| m.buffer(k * 22 * 16, false)).transpose()?;
             let ids = m.buffer(k * 4, false)?;
             let gpu_seconds = m.submit(|e| unsafe {
                 let run = |pipe, args: &[&Object], arg: u32, groups: usize| {
@@ -1847,6 +1849,19 @@ mod metal {
                         domain / 128,
                     );
                     m.record_product(e, a, b, chain, messages, parts, domain as u32);
+                    m.dispatch(
+                        e,
+                        71,
+                        &[
+                            (&residuals[28], 0),
+                            (&pos, 0),
+                            (chain, 0),
+                            (rms_rows.as_ref().unwrap(), 0),
+                        ],
+                        0u32,
+                        k,
+                    );
+
                     let (digest, anchors, eq, lut, work, tmp, proof) = margin.as_ref().unwrap();
                     for (g, root) in roots.iter().enumerate() {
                         let base = g * 96 * 16;
@@ -1955,6 +1970,18 @@ mod metal {
                     Trace {
                         head_proof: head_prover.map(
                             |(chain, _, _, _, _, _, _, claim, a, b, messages, _)| HeadProof {
+                                norm: (0..k)
+                                    .map(|row| {
+                                        let rec =
+                                            Metal::contents::<u128>(rms_rows.as_ref().unwrap())
+                                                .add(22 * row);
+                                        RmsSquare {
+                                            sum: rec.read() as u64,
+                                            rounds: rec.add(1).cast::<[[u128; 2]; 10]>().read(),
+                                            residual: rec.add(21).read(),
+                                        }
+                                    })
+                                    .collect(),
                                 margins: (0..roots.len())
                                     .map(|g| {
                                         let data =
@@ -2229,13 +2256,26 @@ pub struct HeadClaims {
     pub hidden_point: Vec<u128>,
     pub hidden_value: u128,
     pub margin_points: Vec<[u128; 16]>,
+    pub norm: Vec<RmsClaim>,
 }
 pub struct MarginProof {
     pub claim: u128,
     pub rounds: [[u128; 3]; 16],
     pub values: [u128; 47],
 }
+pub struct RmsSquare {
+    pub sum: u64,
+    pub rounds: [[u128; 2]; 10],
+    pub residual: u128,
+}
+pub struct RmsClaim {
+    pub divisor: u64,
+    pub position: u32,
+    pub point: Vec<u128>,
+    pub residual: u128,
+}
 pub struct HeadProof {
+    pub norm: Vec<RmsSquare>,
     pub margins: Vec<MarginProof>,
     pub raw_claim: u128,
     pub product: ProductProof,
@@ -2356,7 +2396,38 @@ pub fn reduce_greedy_head(
             )
         })
         .collect::<Result<_, _>>()?;
+    if proof.norm.len() != k {
+        return Err("missing RMS row".into());
+    }
+    let norm = positions
+        .iter()
+        .zip(&proof.norm)
+        .enumerate()
+        .map(|(i, (&position, row))| {
+            let mut bytes = proof.product.digest.to_vec();
+            for v in [
+                0x31762d736d722d71u64,
+                i as u64,
+                u64::from(position),
+                row.sum,
+            ] {
+                bytes.extend(v.to_le_bytes());
+            }
+            let (point, _, value) = product_rounds(hash(&bytes), u128::from(row.sum), &row.rounds)?;
+            if row.residual >= MODULUS || value != mul(row.residual, row.residual) {
+                return Err("RMS square sumcheck failed".into());
+            }
+            let divisor = (row.sum / 1024 + u64::from(row.sum % 1024 >= 512) + 268).isqrt();
+            Ok(RmsClaim {
+                position,
+                point,
+                residual: row.residual,
+                divisor,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(HeadClaims {
+        norm,
         margin_points,
         hidden_point: point,
         hidden_value: proof.product.evaluations[0],
@@ -2503,8 +2574,36 @@ fn equality(point: &[u128]) -> Vec<u128> {
     }
     eq
 }
+fn product_rounds(
+    mut digest: [u8; 32],
+    claim: u128,
+    rounds: &[[u128; 2]],
+) -> Result<(Vec<u128>, [u8; 32], u128), String> {
+    let mut value = claim;
+    let mut point = Vec::with_capacity(rounds.len());
+    for &[zero, quadratic] in rounds {
+        if zero >= MODULUS || quadratic >= MODULUS {
+            return Err("noncanonical round".into());
+        }
+        let mut bytes = [0; 64];
+        bytes[..32].copy_from_slice(&digest);
+        bytes[32..48].copy_from_slice(&zero.to_le_bytes());
+        bytes[48..].copy_from_slice(&quadratic.to_le_bytes());
+        digest = hash(&bytes);
+        let r = u128::from_le_bytes(digest[..16].try_into().unwrap()) % MODULUS;
+        point.push(r);
+        value = add(
+            zero,
+            mul(
+                r,
+                add(sub(value, add(zero, zero)), mul(sub(r, 1), quadratic)),
+            ),
+        );
+    }
+    Ok((point, digest, value))
+}
 impl ProductProof {
-    fn reduce_product(&self, mut digest: [u8; 32], claim: u128) -> Result<Vec<u128>, String> {
+    fn reduce_product(&self, digest: [u8; 32], claim: u128) -> Result<Vec<u128>, String> {
         if self
             .evaluations
             .iter()
@@ -2514,27 +2613,7 @@ impl ProductProof {
             return Err("noncanonical product evaluation".into());
         }
 
-        let mut value = claim;
-        let mut point = Vec::with_capacity(self.rounds.len());
-        for &[zero, quadratic] in &self.rounds {
-            if zero >= MODULUS || quadratic >= MODULUS {
-                return Err("noncanonical round".into());
-            }
-            let mut bytes = [0; 64];
-            bytes[..32].copy_from_slice(&digest);
-            bytes[32..48].copy_from_slice(&zero.to_le_bytes());
-            bytes[48..].copy_from_slice(&quadratic.to_le_bytes());
-            digest = hash(&bytes);
-            let r = u128::from_le_bytes(digest[..16].try_into().unwrap()) % MODULUS;
-            point.push(r);
-            value = add(
-                zero,
-                mul(
-                    r,
-                    add(sub(value, add(zero, zero)), mul(sub(r, 1), quadratic)),
-                ),
-            );
-        }
+        let (point, digest, value) = product_rounds(digest, claim, &self.rounds)?;
         if digest != self.digest || mul(self.evaluations[0], self.evaluations[1]) != value {
             return Err("product sumcheck failed".into());
         }

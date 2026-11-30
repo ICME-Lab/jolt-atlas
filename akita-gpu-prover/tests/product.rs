@@ -244,13 +244,33 @@ with open(sys.argv[1],'rb') as f:
         use akita_config::proof_optimized::fp128::Field;
         let field = |v| unsafe { Field::from_canonical_u128(v) };
         let mut x = Vec::new();
-        for &pos in positions {
+        for (&pos, rms) in positions.iter().zip(claims.norm) {
             let row = &cert.residual(28).unwrap()[pos as usize * 1024..][..1024];
             let sum = row
                 .iter()
                 .map(|&v| (i64::from(v) * i64::from(v)) as u64)
                 .sum::<u64>();
             let den = ((sum + 512) / 1024 + 268).isqrt() as i64;
+            assert_eq!(rms.position, pos);
+            assert_eq!(rms.divisor, den as u64);
+            let mut folded: Vec<_> = row
+                .iter()
+                .map(|&v| {
+                    if v < 0 {
+                        field(0) - field(v.unsigned_abs() as u128)
+                    } else {
+                        field(v as u128)
+                    }
+                })
+                .collect();
+            for t in rms.point {
+                let h = folded.len() / 2;
+                for i in 0..h {
+                    folded[i] = folded[i] + field(t) * (folded[h + i] - folded[i]);
+                }
+                folded.truncate(h);
+            }
+            assert_eq!(folded[0], field(rms.residual));
             for (&v, &w) in row.iter().zip(&norm) {
                 let raw = i64::from(v) * i64::from(w);
                 let n = (raw.abs() + den / 2) / den;
@@ -311,6 +331,9 @@ with open(sys.argv[1],'rb') as f:
         )
         .is_err());
     };
+    proof.norm[0].sum ^= 1;
+    reject(proof);
+    proof.norm[0].sum ^= 1;
     proof.margins[0].values[0] ^= 1;
     reject(proof);
     proof.margins[0].values[0] ^= 1;

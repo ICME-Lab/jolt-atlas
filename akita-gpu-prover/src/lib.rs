@@ -105,6 +105,14 @@ mod metal {
                     "project_inputs",
                     "project_weights",
                     "project_sum",
+                    "setup_pages",
+                    "sparse_image",
+                    "balanced_digits",
+                    "outer_tiles",
+                    "outer_sum",
+                    "compress_bits",
+                    "sparse_at_point",
+                    "eval_rows",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -312,6 +320,25 @@ mod metal {
                 record,
             )
         }
+        fn submit(&self, record: impl FnOnce(Id) -> Result<(), String>) -> Result<f64, String> {
+            let _pool = Pool::new();
+            unsafe {
+                let cmd = Object::take(objc_retain(send!(self.queue.id(),"commandBuffer";Id)))?;
+                let encoder = send!(cmd.id(),"computeCommandEncoder";Id);
+                if encoder.is_null() {
+                    return Err("cannot create compute encoder".into());
+                }
+                let encoded = record(encoder);
+                send!(encoder,"endEncoding";());
+                encoded?;
+                send!(cmd.id(),"commit";());
+                send!(cmd.id(),"waitUntilCompleted";());
+                if send!(cmd.id(),"status";usize) != 4 {
+                    return Err(error(send!(cmd.id(),"error";Id)));
+                }
+                Ok(send!(cmd.id(),"GPUEndTime";f64) - send!(cmd.id(),"GPUStartTime";f64))
+            }
+        }
         fn run_product(
             &self,
             n: u32,
@@ -327,19 +354,11 @@ mod metal {
                 let rounds = n.ilog2() as usize;
                 let messages = self.buffer(rounds * 32, false)?;
                 let parts = self.buffer((n as usize).div_ceil(1024) * 32, true)?;
-                let cmd = Object::take(objc_retain(send!(self.queue.id(),"commandBuffer";Id)))?;
-                let encoder = send!(cmd.id(),"computeCommandEncoder";Id);
-                if encoder.is_null() {
-                    return Err("cannot create compute encoder".into());
-                }
-                prepare(encoder, &a, &b);
-                self.record_product(encoder, &a, &b, &chain, &messages, &parts, n);
-                send!(encoder,"endEncoding";());
-                send!(cmd.id(),"commit";());
-                send!(cmd.id(),"waitUntilCompleted";());
-                if send!(cmd.id(),"status";usize) != 4 {
-                    return Err(error(send!(cmd.id(),"error";Id)));
-                }
+                let gpu_seconds = self.submit(|encoder| {
+                    prepare(encoder, &a, &b);
+                    self.record_product(encoder, &a, &b, &chain, &messages, &parts, n);
+                    Ok(())
+                })?;
                 Ok(ProductProof {
                     rounds: std::slice::from_raw_parts(Self::contents(&messages), rounds).to_vec(),
                     digest: Self::contents::<[u8; 32]>(&chain).read(),
@@ -347,15 +366,232 @@ mod metal {
                         Self::contents::<u128>(&a).read(),
                         Self::contents::<u128>(&b).read(),
                     ],
-                    gpu_seconds: send!(cmd.id(),"GPUEndTime";f64)
-                        - send!(cmd.id(),"GPUStartTime";f64),
+                    gpu_seconds,
+                })
+            }
+        }
+    }
+    pub struct RootKey<'m> {
+        metal: &'m Metal,
+        key: Object,
+        layout: [u32; 6],
+        vars: usize,
+    }
+    pub struct Committed<'k, 'm> {
+        key: &'k RootKey<'m>,
+        addresses: Object,
+        root: Object,
+        pub gpu_seconds: f64,
+    }
+    pub struct PreparedOpening {
+        pub values: Vec<u128>,
+        pub payload: [u8; 256],
+        pub gpu_seconds: f64,
+    }
+    impl Metal {
+        pub fn prepare_akita_root(
+            &self,
+            vars: usize,
+            polys: usize,
+            seed: [u8; 32],
+        ) -> Result<RootKey<'_>, String> {
+            let layout: [u32; 6] = match (vars, polys) {
+                (13, 2) => [2, 8, 4, 1, 2, 512],
+                (16, 47) => [47, 2, 2, 3, 256, 128],
+                _ => return Err("no supported Akita root schedule".into()),
+            };
+            let [p, b, s, r, c, d] = layout;
+            let len = (p * b * d * 43)
+                .max(p * b / s * r * d * 43)
+                .max(r * c * d)
+                .max(s * 128 * 128);
+            let mut prefix = Vec::new();
+            let mut entry = |name: &[u8], v: &[u8]| {
+                prefix.extend((name.len() as u64).to_le_bytes());
+                prefix.extend(name);
+                prefix.extend((v.len() as u64).to_le_bytes());
+                prefix.extend(v);
+            };
+            entry(b"domain", b"akita/commitment/public-field-stream");
+            entry(b"derivation", b"shake256-paged-v1");
+            entry(b"page_field_elements", &4096u64.to_le_bytes());
+            entry(b"seed", &seed);
+            let mut modulus = [0; 32];
+            modulus[16..].copy_from_slice(&super::MODULUS.to_be_bytes());
+            entry(b"field", &modulus);
+            entry(b"page", &[0; 8]);
+            prefix.truncate(prefix.len() - 8);
+            let header = self.upload(&prefix)?;
+            let key = self.buffer(len as usize * 16, true)?;
+            self.submit(|e| unsafe {
+                self.dispatch(
+                    e,
+                    8,
+                    &[(&header, 0), (&key, 0)],
+                    [prefix.len() as u32, len],
+                    len.div_ceil(4096 * 128) as usize,
+                );
+                Ok(())
+            })?;
+            Ok(RootKey {
+                metal: self,
+                key,
+                vars,
+                layout,
+            })
+        }
+    }
+    impl RootKey<'_> {
+        // Dispatches share one command encoder. Intermediate coefficients remain on device.
+        fn compression(
+            &self,
+            e: Id,
+            input: &Object,
+            n: u32,
+            slices: u32,
+            root: &Object,
+        ) -> Result<(), String> {
+            let m = self.metal;
+            let rings = n / 128 * 43 / slices;
+            let tiles = rings.div_ceil(16);
+            let digits = m.buffer(n as usize * 43, true)?;
+            let parts = m.buffer((slices * tiles * 128) as usize * 16, true)?;
+            let outer = m.buffer(slices as usize * 128 * 16, true)?;
+            let mid = m.buffer(32 * 16, true)?;
+            unsafe {
+                m.dispatch(
+                    e,
+                    10,
+                    &[(input, 0), (&digits, 0)],
+                    n,
+                    n.div_ceil(128) as usize,
+                );
+                m.dispatch(
+                    e,
+                    11,
+                    &[(&digits, 0), (&self.key, 0), (&parts, 0)],
+                    [rings, tiles],
+                    (slices * tiles) as usize,
+                );
+                m.dispatch(
+                    e,
+                    12,
+                    &[(&parts, 0), (&outer, 0)],
+                    [tiles, slices],
+                    slices as usize,
+                );
+                for (src, dst, len, degree) in
+                    [(&outer, &mid, slices * 128, 32), (&mid, root, 32, 16)]
+                {
+                    m.dispatch(
+                        e,
+                        13,
+                        &[(src, 0), (&self.key, 0), (dst, 0)],
+                        [len, degree],
+                        degree as usize,
+                    );
+                }
+            }
+            Ok(())
+        }
+        pub fn commit_resident(&self, input: &[u8]) -> Result<Committed<'_, '_>, String> {
+            let [p, b, s, r, c, d] = self.layout;
+            if input.len() != (p * b * c * d / 16) as usize || input.iter().any(|&v| v > 16) {
+                return Err("invalid one-hot addresses".into());
+            }
+            let m = self.metal;
+            let addresses = m.upload(input)?;
+            let n = p * b * r * d;
+            let images = m.buffer(n as usize * 16, true)?;
+            let root = m.buffer(256, false)?;
+            let gpu_seconds = m.submit(|e| unsafe {
+                m.dispatch(
+                    e,
+                    9,
+                    &[(&addresses, 0), (&self.key, 0), (&images, 0)],
+                    self.layout,
+                    n.div_ceil(128) as usize,
+                );
+                self.compression(e, &images, n, s, &root)
+            })?;
+            Ok(Committed {
+                key: self,
+                addresses,
+                root,
+                gpu_seconds,
+            })
+        }
+        pub fn commit(&self, input: &[u8]) -> Result<[u8; 256], String> {
+            Ok(self.commit_resident(input)?.payload())
+        }
+    }
+    impl Committed<'_, '_> {
+        pub fn payload(&self) -> [u8; 256] {
+            unsafe { Metal::contents::<[u8; 256]>(&self.root).read() }
+        }
+        pub fn prepare_opening(&self, point: &[u128]) -> Result<PreparedOpening, String> {
+            let key = self.key;
+            let m = key.metal;
+            if point.len() != key.vars || point.iter().any(|&v| v >= super::MODULUS) {
+                return Err("invalid opening point".into());
+            }
+            let [p, b, _, _, c, d] = key.layout;
+            let db = d.ilog2() as usize;
+            let cb = c.ilog2() as usize;
+            let column = m.upload(&point[db..db + cb].iter().rev().copied().collect::<Vec<_>>())?;
+            let block = m.upload(
+                &point[db + cb..]
+                    .iter()
+                    .rev()
+                    .chain(point[..db].iter().rev())
+                    .copied()
+                    .collect::<Vec<_>>(),
+            )?;
+            let ce = m.buffer(c as usize * 16, true)?;
+            let be = m.buffer((b * d) as usize * 16, true)?;
+            let n = p * b * d;
+            let rows = m.buffer(n as usize * 16, true)?;
+            let values = m.buffer(p as usize * 16, false)?;
+            let root = m.buffer(256, false)?;
+            let gpu_seconds = m.submit(|e| unsafe {
+                for (source, target, size) in [(&column, &ce, c), (&block, &be, b * d)] {
+                    m.dispatch(
+                        e,
+                        4,
+                        &[(source, 0), (target, 0)],
+                        size,
+                        size.div_ceil(128) as usize,
+                    );
+                }
+                m.dispatch(
+                    e,
+                    14,
+                    &[(&self.addresses, 0), (&ce, 0), (&rows, 0)],
+                    key.layout,
+                    n.div_ceil(128) as usize,
+                );
+                m.dispatch(
+                    e,
+                    15,
+                    &[(&rows, 0), (&be, 0), (&values, 0)],
+                    key.layout,
+                    p as usize,
+                );
+                key.compression(e, &rows, n, 1, &root)
+            })?;
+            unsafe {
+                Ok(PreparedOpening {
+                    values: std::slice::from_raw_parts(Metal::contents(&values), p as usize)
+                        .to_vec(),
+                    payload: Metal::contents::<[u8; 256]>(&root).read(),
+                    gpu_seconds,
                 })
             }
         }
     }
 }
 #[cfg(target_os = "macos")]
-pub use metal::{Metal, ProductProof};
+pub use metal::{Committed, Metal, PreparedOpening, ProductProof, RootKey};
 
 fn add(a: u128, b: u128) -> u128 {
     let (s, c) = a.overflowing_add(b);

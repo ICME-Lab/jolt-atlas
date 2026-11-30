@@ -183,3 +183,29 @@ fn root_reference(metal: &Metal, layout: [usize; 8]) {
         assert_eq!(key.commit(&[16; 1024]).unwrap(), [0; 256]);
     }
 }
+
+#[test]
+#[ignore = "GPU timing for one address in every 16-slot row"]
+fn full_onehot_group_timings() {
+    let gpu = Metal::new().unwrap();
+    for (vars, p) in [(13, 2), (16, 47)] {
+        let key = gpu.prepare_akita_root(vars, p, [31; 32]).unwrap();
+        let addresses: Vec<_> = (0..p * (1 << (vars - 4)))
+            .map(|i| ((i * 7 + (i >> 4)) % 16) as u8)
+            .collect();
+        let point: Vec<_> = (0..vars).map(|j| 145 + j as u128 * 31).collect();
+        let mut commit = Vec::new();
+        let mut opening = Vec::new();
+        for _ in 0..6 {
+            let root = key.commit_resident(&addresses).unwrap();
+            commit.push(root.gpu_seconds * 1000.);
+            opening.push(root.prepare_opening(&point).unwrap().gpu_seconds * 1000.);
+        }
+        commit[1..].sort_by(f64::total_cmp);
+        opening[1..].sort_by(f64::total_cmp);
+        eprintln!(
+            "{p} polys x 2^{vars}: commit {:.3} ms, opening preparation {:.3} ms",
+            commit[3], opening[3]
+        );
+    }
+}

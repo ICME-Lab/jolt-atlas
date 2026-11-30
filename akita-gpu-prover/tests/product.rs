@@ -176,12 +176,38 @@ fn checkpoint_trace() {
     assert_eq!(cert.selected, [198]);
     assert_eq!(cert.scores, [250973]);
     assert_eq!(groups.len(), 9);
+    // Quantize the verifier's public table independently of Metal.
+    let location = Command::new("python3").args(["-c",r#"import json,sys
+with open(sys.argv[1],'rb') as f:
+ n=int.from_bytes(f.read(8),'little'); print(8+n+json.loads(f.read(n))['lm_head.weight']['data_offsets'][0])"#]).arg(&path).output().unwrap();
+    assert!(location.status.success());
+    use std::io::{Read, Seek};
+    let mut checkpoint = std::fs::File::open(&path).unwrap();
+    checkpoint
+        .seek(std::io::SeekFrom::Start(
+            std::str::from_utf8(&location.stdout)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap(),
+        ))
+        .unwrap();
+    let mut table = Vec::with_capacity(151936 * 1024);
+    let mut buf = [0u8; 65536];
+    for _ in 0..151936 * 1024 * 2 / buf.len() {
+        checkpoint.read_exact(&mut buf).unwrap();
+        table.extend(buf.as_chunks::<2>().0.iter().map(|&b| {
+            let value = f32::from_bits(u32::from(u16::from_le_bytes(b)) << 16);
+            (value * 16384.).round() as i16
+        }));
+    }
     let check = |tokens: &[u32],
                  positions: &[u32],
                  cert: &akita_gpu_prover::Trace,
                  roots: &[[u8; 256]]| {
         let reduction = |r: &[[u8; 256]]| {
-            model.reduce_greedy_head(
+            akita_gpu_prover::reduce_greedy_head(
+                &table,
                 [31; 32],
                 [19; 32],
                 tokens,
@@ -272,18 +298,18 @@ with open(sys.argv[1],'rb') as f:
     let roots: Vec<_> = groups.iter().map(|g| g.payload()).collect();
     let proof = cert.head_proof.as_mut().unwrap();
     let reject = |proof: &akita_gpu_prover::HeadProof| {
-        assert!(model
-            .reduce_greedy_head(
-                [31; 32],
-                [19; 32],
-                &ids[..8],
-                &[7],
-                &cert.selected,
-                &cert.scores,
-                &roots,
-                proof,
-            )
-            .is_err());
+        assert!(akita_gpu_prover::reduce_greedy_head(
+            &table,
+            [31; 32],
+            [19; 32],
+            &ids[..8],
+            &[7],
+            &cert.selected,
+            &cert.scores,
+            &roots,
+            proof,
+        )
+        .is_err());
     };
     proof.margins[0].values[0] ^= 1;
     reject(proof);

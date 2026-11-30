@@ -4,6 +4,7 @@ pub const MODULUS: u128 = u128::MAX - 0xffff_a7f6;
 
 #[cfg(target_os = "macos")]
 mod metal {
+    use super::{HeadProof, MarginProof, ProductProof};
     use std::ffi::{c_char, c_void, CStr, CString};
     use std::ptr::{null_mut, NonNull};
 
@@ -78,13 +79,6 @@ mod metal {
         device: Object,
         queue: Object,
         pipes: Vec<Object>,
-    }
-    pub struct ProductProof {
-        /// Per round, the value at zero and the quadratic coefficient.
-        pub rounds: Vec<[u128; 2]>,
-        pub evaluations: [u128; 2],
-        pub digest: [u8; 32],
-        pub gpu_seconds: f64,
     }
     impl Metal {
         pub fn new() -> Result<Self, String> {
@@ -1140,23 +1134,6 @@ mod metal {
         exp: Object,
         silu: Object,
     }
-    /// Pending evaluation of the normalized hidden state and one opening point
-    /// for each group of 47 committed margin columns.
-    pub struct HeadClaims {
-        pub hidden_point: Vec<u128>,
-        pub hidden_value: u128,
-        pub margin_points: Vec<[u128; 16]>,
-    }
-    pub struct MarginProof {
-        pub claim: u128,
-        pub rounds: [[u128; 3]; 16],
-        pub values: [u128; 47],
-    }
-    pub struct HeadProof {
-        pub margins: Vec<MarginProof>,
-        pub raw_claim: u128,
-        pub product: ProductProof,
-    }
     pub struct Trace {
         pub head_proof: Option<HeadProof>,
         residuals: Vec<Object>,
@@ -1276,7 +1253,7 @@ mod metal {
                     {
                         return Err(format!("invalid data offsets for {name}"));
                     }
-                    weights.push(m.buffer(n * elem, name != "lm_head.weight")?);
+                    weights.push(m.buffer(n * elem, true)?);
                     jobs.push((offsets[0], [n as u32, elem as u32]));
                 }
                 let error = m.upload(&[0u32])?;
@@ -1327,134 +1304,6 @@ mod metal {
                 return Err("wrong Akita key for greedy columns".into());
             }
             self.forward(tokens, positions, Some((key, context)))
-        }
-        /// Verify the head relation and return the pending MLE evaluation of the
-        /// normalized hidden states at the requested positions. The caller must
-        /// also verify each Akita opening against the corresponding margin values.
-        pub fn reduce_greedy_head(
-            &self,
-            context: [u8; 32],
-            seed: [u8; 32],
-            tokens: &[u32],
-            positions: &[u32],
-            ids: &[u32],
-            scores: &[i32],
-            roots: &[[u8; 256]],
-            proof: &HeadProof,
-        ) -> Result<HeadClaims, String> {
-            let k = positions.len();
-            if k == 0
-                || ids.len() != k
-                || scores.len() != k
-                || tokens.len() > 40960
-                || tokens.iter().chain(ids).any(|&v| v >= 151936)
-                || positions.iter().any(|&i| i as usize >= tokens.len())
-                || k.checked_mul(151937 * 11)
-                    .ok_or("head shape overflow")?
-                    .div_ceil(47 * 4096)
-                    != roots.len()
-            {
-                return Err("invalid greedy head statement".into());
-            }
-            let m = k.next_power_of_two().ilog2() as usize;
-            if proof.product.rounds.len() != m + 10 {
-                return Err("invalid head sumcheck length".into());
-            }
-            let mut digest =
-                super::head_context(context, &super::profile(16, seed).0, tokens, positions);
-            let mut bytes = digest.to_vec();
-            for (&id, &score) in ids.iter().zip(scores) {
-                bytes.extend(id.to_le_bytes());
-                bytes.extend(score.to_le_bytes());
-            }
-            digest = super::hash(&bytes);
-            for root in roots {
-                bytes.clear();
-                bytes.extend(digest);
-                bytes.extend(root);
-                digest = super::hash(&bytes);
-            }
-            let points = super::draw_fields(digest, m + 19);
-            bytes.clear();
-            bytes.extend(digest);
-            bytes.extend(proof.raw_claim.to_le_bytes());
-            let point = proof
-                .product
-                .reduce_product(super::hash(&bytes), proof.raw_claim)?;
-            let inner = super::equality(&point[m..]);
-            let inner: Vec<_> = inner
-                .into_iter()
-                .map(|v| (v as u64, (v >> 64) as u64))
-                .collect();
-            let table = unsafe {
-                std::slice::from_raw_parts(Metal::contents::<i16>(&self.weights[2]), 151936 * 1024)
-            };
-            let eval = |row: &[i16]| {
-                let (mut low, mut high) = (0i128, 0i128);
-                for (&v, &(a, b)) in row.iter().zip(&inner) {
-                    low += v as i128 * a as i128;
-                    high += v as i128 * b as i128;
-                }
-                let field = |v: i128| {
-                    if v < 0 {
-                        super::MODULUS - v.unsigned_abs()
-                    } else {
-                        v as u128
-                    }
-                };
-                super::add(field(low), super::mul(field(high), 1 << 64))
-            };
-            let vocab = super::equality(&points[m..m + 18]);
-            let common = table
-                .chunks_exact(1024)
-                .zip(&vocab)
-                .fold(0, |acc, (row, w)| {
-                    super::add(acc, super::mul(*w, eval(row)))
-                });
-            let mut expected = 0;
-            for ((&id, p), r) in ids
-                .iter()
-                .zip(super::equality(&points[..m]))
-                .zip(super::equality(&point[..m]))
-            {
-                let start = id as usize * 1024;
-                let selected = super::mul(points[m + 18], eval(&table[start..start + 1024]));
-                expected = super::add(
-                    expected,
-                    super::mul(super::mul(p, r), super::add(common, selected)),
-                );
-            }
-            if expected != proof.product.evaluations[1] {
-                return Err("head weight evaluation differs".into());
-            }
-            if proof.margins.len() != roots.len()
-                || proof.margins.iter().any(|g| g.claim >= super::MODULUS)
-                || proof.margins.iter().fold(0, |v, g| super::add(v, g.claim)) != proof.raw_claim
-            {
-                return Err("greedy margin claims differ from the output projection".into());
-            }
-            let token = super::equality(&points[..m]);
-            let margin_points = proof
-                .margins
-                .iter()
-                .enumerate()
-                .map(|(g, group)| {
-                    group.reduce(
-                        proof.product.digest,
-                        g,
-                        &token,
-                        &vocab,
-                        points[m + 18],
-                        ids,
-                        scores,
-                    )
-                })
-                .collect::<Result<_, _>>()?;
-            Ok(HeadClaims {
-                margin_points,
-                hidden_point: point,
-                hidden_value: proof.product.evaluations[0],
-            })
         }
         fn forward<'k>(
             &self,
@@ -1886,10 +1735,7 @@ mod metal {
     }
 }
 #[cfg(target_os = "macos")]
-pub use metal::{
-    Committed, HeadClaims, HeadProof, MarginProof, Metal, PreparedOpening, ProductProof, Qwen3,
-    RootKey, Trace,
-};
+pub use metal::{Committed, Metal, PreparedOpening, Qwen3, RootKey, Trace};
 
 fn add(a: u128, b: u128) -> u128 {
     let (s, c) = a.overflowing_add(b);
@@ -2010,7 +1856,153 @@ fn draw_fields(digest: [u8; 32], count: usize) -> Vec<u128> {
         })
         .collect()
 }
-#[cfg(target_os = "macos")]
+pub struct ProductProof {
+    /// Per round, the value at zero and the quadratic coefficient.
+    pub rounds: Vec<[u128; 2]>,
+    pub evaluations: [u128; 2],
+    pub digest: [u8; 32],
+    pub gpu_seconds: f64,
+}
+/// Pending evaluation of the normalized hidden state and one opening point
+/// for each group of 47 committed margin columns.
+pub struct HeadClaims {
+    pub hidden_point: Vec<u128>,
+    pub hidden_value: u128,
+    pub margin_points: Vec<[u128; 16]>,
+}
+pub struct MarginProof {
+    pub claim: u128,
+    pub rounds: [[u128; 3]; 16],
+    pub values: [u128; 47],
+}
+pub struct HeadProof {
+    pub margins: Vec<MarginProof>,
+    pub raw_claim: u128,
+    pub product: ProductProof,
+}
+
+/// Supply the trusted Q14 output weights in vocabulary-major order.
+/// Verify the head relation and return the pending MLE evaluation of the
+/// normalized hidden states at the requested positions. The caller must
+/// also verify each Akita opening against the corresponding margin values.
+pub fn reduce_greedy_head(
+    table: &[i16],
+    context: [u8; 32],
+    seed: [u8; 32],
+    tokens: &[u32],
+    positions: &[u32],
+    ids: &[u32],
+    scores: &[i32],
+    roots: &[[u8; 256]],
+    proof: &HeadProof,
+) -> Result<HeadClaims, String> {
+    let k = positions.len();
+    if table.len() != 151936 * 1024
+        || k == 0
+        || ids.len() != k
+        || scores.len() != k
+        || tokens.len() > 40960
+        || tokens.iter().chain(ids).any(|&v| v >= 151936)
+        || positions.iter().any(|&i| i as usize >= tokens.len())
+        || k.checked_mul(151937 * 11)
+            .ok_or("head shape overflow")?
+            .div_ceil(47 * 4096)
+            != roots.len()
+    {
+        return Err("invalid greedy head statement".into());
+    }
+    let m = k.next_power_of_two().ilog2() as usize;
+    if proof.product.rounds.len() != m + 10 {
+        return Err("invalid head sumcheck length".into());
+    }
+    let mut digest = head_context(context, &profile(16, seed).0, tokens, positions);
+    let mut bytes = digest.to_vec();
+    for (&id, &score) in ids.iter().zip(scores) {
+        bytes.extend(id.to_le_bytes());
+        bytes.extend(score.to_le_bytes());
+    }
+    digest = hash(&bytes);
+    for root in roots {
+        bytes.clear();
+        bytes.extend(digest);
+        bytes.extend(root);
+        digest = hash(&bytes);
+    }
+    let points = draw_fields(digest, m + 19);
+    bytes.clear();
+    bytes.extend(digest);
+    bytes.extend(proof.raw_claim.to_le_bytes());
+    let point = proof
+        .product
+        .reduce_product(hash(&bytes), proof.raw_claim)?;
+    let inner = equality(&point[m..]);
+    let inner: Vec<_> = inner
+        .into_iter()
+        .map(|v| (v as u64, (v >> 64) as u64))
+        .collect();
+    let eval = |row: &[i16]| {
+        let (mut low, mut high) = (0i128, 0i128);
+        for (&v, &(a, b)) in row.iter().zip(&inner) {
+            low += v as i128 * a as i128;
+            high += v as i128 * b as i128;
+        }
+        let field = |v: i128| {
+            if v < 0 {
+                MODULUS - v.unsigned_abs()
+            } else {
+                v as u128
+            }
+        };
+        add(field(low), mul(field(high), 1 << 64))
+    };
+    let vocab = equality(&points[m..m + 18]);
+    let common = table
+        .chunks_exact(1024)
+        .zip(&vocab)
+        .fold(0, |acc, (row, w)| add(acc, mul(*w, eval(row))));
+    let mut expected = 0;
+    for ((&id, p), r) in ids
+        .iter()
+        .zip(equality(&points[..m]))
+        .zip(equality(&point[..m]))
+    {
+        let start = id as usize * 1024;
+        let selected = mul(points[m + 18], eval(&table[start..start + 1024]));
+        expected = add(expected, mul(mul(p, r), add(common, selected)));
+    }
+    if expected != proof.product.evaluations[1] {
+        return Err("head weight evaluation differs".into());
+    }
+    if proof.margins.len() != roots.len()
+        || proof.margins.iter().any(|g| g.claim >= MODULUS)
+        || proof.margins.iter().fold(0, |v, g| add(v, g.claim)) != proof.raw_claim
+    {
+        return Err("greedy margin claims differ from the output projection".into());
+    }
+    let token = equality(&points[..m]);
+    let margin_points = proof
+        .margins
+        .iter()
+        .enumerate()
+        .map(|(g, group)| {
+            group.reduce(
+                proof.product.digest,
+                g,
+                &token,
+                &vocab,
+                points[m + 18],
+                ids,
+                scores,
+            )
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(HeadClaims {
+        margin_points,
+        hidden_point: point,
+        hidden_value: proof.product.evaluations[0],
+    })
+}
+
 impl MarginProof {
     fn reduce(
         &self,
@@ -2151,7 +2143,6 @@ fn equality(point: &[u128]) -> Vec<u128> {
     }
     eq
 }
-#[cfg(target_os = "macos")]
 impl ProductProof {
     fn reduce_product(&self, mut digest: [u8; 32], claim: u128) -> Result<Vec<u128>, String> {
         if self

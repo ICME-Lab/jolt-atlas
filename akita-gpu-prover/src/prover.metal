@@ -474,3 +474,54 @@ kernel void greedy_ring_axis(device const F *token,device const F *digit,device 
     for(uint j=0;j<7;++j){F r=j<4?digit[3-j]:token[21-j];w=mul(w,(i>>j)&1?r:subq(F(1,0,0,0),r));}
     axis[i]=w;
 }
+
+// z is the product modulo X^degree+1. The coefficient of X^(degree+j)
+// before reduction contributes with the opposite sign to z[j].
+kernel void root_response(device const uchar *addr,device const short *coins,device int *total,
+                          device int *wrapped,device char *digits,device atomic_uint *status,
+                          constant uint4 &s,uint2 id [[thread_position_in_grid]]) {
+    uint degree=s.x,cols=s.y,blocks=s.z,polys=s.w,terms=degree==512?19:31,depth=degree==512?2:3;
+    uint chunk=id.y, col=id.x/degree,j=id.x%degree;
+    int low=0,high=0;
+    for(uint b=chunk*blocks/8;b<(chunk+1)*blocks/8;++b)
+        for(uint p=0;p<polys;++p){
+            uint block=p*blocks+b;device const uchar *a=addr+(block*cols+col)*degree/16;
+            for(uint t=0;t<terms;++t){
+                int c=coins[block*terms+t];uint shift=abs(c)-1, src=(degree+j-shift)%degree;
+                if(a[src/16] != src%16)continue;
+                if(shift>j)high+=c>0?1:-1;else low+=c>0?1:-1;
+            }
+        }
+    uint index=chunk*cols*degree+id.x;
+    wrapped[index]=high;int v=low-high;total[index]=v;
+    for(uint d=0;d<depth;++d){
+        int x=((v+4)&7)-4; digits[((chunk*cols+col)*depth+d)*degree+j]=char(x);v=(v-x)/8;
+    }
+    if(v)atomic_store_explicit(status,1u,memory_order_relaxed);
+}
+kernel void root_quotients(device const int *z,device const int *wrapped,device const F *cols_eq,
+                           device const F *image,device const F *key,device const short *coins,
+                           device F *packing,device F *inner,constant uint4 &s,
+                           uint2 id [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint degree=s.x,cols=s.y,blocks=s.z,polys=s.w,terms=degree==512?19:31,ranks=degree==512?1:3;
+    uint j=id.x,rank=id.y;F q=0;
+    threadgroup F tmp[128];
+    if(!rank){
+        for(uint col=lane;col<cols;col+=128){
+            int h=0;for(uint c=0;c<8;++c)h+=wrapped[(c*cols+col)*degree+j];
+            q=add(q,signed_scale(cols_eq[col],h));
+        }
+        q=group_sum(q,tmp,lane);if(!lane)packing[j]=q;threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    q=0;
+    for(uint i=lane;i<blocks*polys*terms;i+=128){
+        int c=coins[i];uint shift=abs(c)-1;
+        if(shift>j){F a=image[(i/terms*ranks+rank)*degree+degree+j-shift];q=c>0?add(q,a):subq(q,a);}
+    }
+    for(uint i=lane;i<cols*(degree-1-j);i+=128){
+        uint col=i/(degree-1-j), coeff=j+1+i%(degree-1-j);
+        int value=0;for(uint c=0;c<8;++c)value+=z[(c*cols+col)*degree+coeff];
+        q=subq(q,signed_scale(key[(rank*cols+col)*degree+degree+j-coeff],value));
+    }
+    q=group_sum(q,tmp,lane);if(!lane)inner[rank*degree+j]=q;
+}

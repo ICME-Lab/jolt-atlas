@@ -99,7 +99,7 @@ struct Grid(usize, usize, usize);
 pub struct Metal {
     device: Owned,
     queue: Owned,
-    kernels: [Owned; 35],
+    kernels: [Owned; 37],
 }
 impl Metal {
     pub fn new() -> Result<Self, String> {
@@ -158,6 +158,8 @@ impl Metal {
                     kernel("digit_histogram")?,
                     kernel("digit_maps")?,
                     kernel("greedy_ring_axis")?,
+                    kernel("root_response")?,
+                    kernel("root_quotients")?,
                 ],
                 device,
                 queue,
@@ -1225,6 +1227,7 @@ pub struct CommittedRoot<'a, 'm> {
     key: &'a AkitaRoot<'m>,
     addresses: Owned,
     root: Owned,
+    image: Owned,
 }
 pub struct OpeningPreparation {
     pub values: Vec<u128>,
@@ -1283,16 +1286,17 @@ impl<'m> AkitaRoot<'m> {
             return Err("invalid Akita addresses".into());
         }
         let addresses = self.gpu.upload(addresses)?;
-        let root = self
+        let (root, image) = self
             .gpu
             .commands(|enc| self.record_commit(enc, &addresses))?;
         Ok(CommittedRoot {
             key: self,
             addresses,
+            image,
             root,
         })
     }
-    fn record_commit(&self, enc: Id, addresses: &Owned) -> Result<Owned, String> {
+    fn record_commit(&self, enc: Id, addresses: &Owned) -> Result<(Owned, Owned), String> {
         let per = self.blocks * self.ranks * self.degree;
         let image = self.gpu.buffer(16 * self.polynomials * per)?;
         unsafe {
@@ -1304,7 +1308,7 @@ impl<'m> AkitaRoot<'m> {
                 Grid(self.degree, self.polynomials * self.blocks * self.ranks, 1),
             )
         }
-        Ok(self.compress(enc, &image, per, self.slices)?.0)
+        Ok((self.compress(enc, &image, per, self.slices)?.0, image))
     }
     pub fn commit(&self, addresses: &[u8]) -> Result<[u8; 256], String> {
         Ok(self.commit_resident(addresses)?.payload())
@@ -1488,9 +1492,10 @@ impl<'m> Qwen3<'m> {
                         &[i as u32],
                         Grid(47 * 4096 / 128, 1, 1),
                     );
-                    let root = key.record_commit(enc, &addresses)?;
+                    let (root, image) = key.record_commit(enc, &addresses)?;
                     Ok(CommittedRoot {
                         key,
+                        image,
                         addresses,
                         root,
                     })
@@ -1638,5 +1643,112 @@ impl GreedyWitness<'_, '_> {
             }
         };
         Ok((product, reductions))
+    }
+}
+
+/// Balanced base-eight response and quotient witnesses for the first Akita fold.
+pub struct RootResponse {
+    digits: Owned,
+    packing: Owned,
+    inner: Owned,
+}
+impl RootResponse {
+    pub fn storage_bytes(&self) -> usize {
+        unsafe {
+            [&self.digits, &self.packing, &self.inner]
+                .into_iter()
+                .map(|b| msg!(b.0, "length", usize))
+                .sum()
+        }
+    }
+}
+impl CommittedRoot<'_, '_> {
+    /// Consume signed one-based monomial indices from the opening transcript.
+    pub fn fold_response(&self, point: &[u128], coins: &[i16]) -> Result<RootResponse, String> {
+        let k = self.key;
+        let g = k.gpu;
+        let a = k.degree.ilog2() as usize;
+        let b = k.columns.ilog2() as usize;
+        let (terms, depth) = if k.degree == 512 { (19, 2) } else { (31, 3) };
+        if point.len() != a + b + k.blocks.ilog2() as usize
+            || point.iter().any(|&x| x >= MODULUS)
+            || coins.len() != terms * k.blocks * k.polynomials
+        {
+            return Err("invalid root fold dimensions".into());
+        }
+        for block in coins.chunks_exact(terms) {
+            let mut occupied = [0u64; 8];
+            for c in block {
+                let v = usize::from(c.unsigned_abs());
+                if !(1..=k.degree).contains(&v) {
+                    return Err("invalid fold monomial".into());
+                }
+                let bit = 1 << ((v - 1) % 64);
+                let word = &mut occupied[(v - 1) / 64];
+                if *word & bit != 0 {
+                    return Err("repeated fold monomial".into());
+                }
+                *word |= bit;
+            }
+        }
+        let shape = [
+            k.degree as u32,
+            k.columns as u32,
+            k.blocks as u32,
+            k.polynomials as u32,
+        ];
+        let width = k.degree * k.columns;
+        let status = g.upload(&[0u32])?;
+        let result = g.commands(|enc| unsafe {
+            let z = g.buffer(32 * width)?;
+            let high = g.buffer(32 * width)?;
+            let digits = g.buffer(8 * width * depth)?;
+            let coins = g.upload(coins)?;
+            let eq = g.buffer(16 * k.columns)?;
+            let packing = g.buffer(16 * k.degree)?;
+            let inner = g.buffer(16 * k.ranks * k.degree)?;
+            g.dispatch(
+                enc,
+                5,
+                &[
+                    &g.upload(&point[a..a + b].iter().rev().copied().collect::<Vec<_>>())?,
+                    &eq,
+                ],
+                &[k.columns as u32, b as u32],
+                Grid(k.columns.div_ceil(128), 1, 1),
+            );
+            g.dispatch(
+                enc,
+                35,
+                &[&self.addresses, &coins, &z, &high, &digits, &status],
+                &shape,
+                Grid(width / 128, 8, 1),
+            );
+            g.dispatch(
+                enc,
+                36,
+                &[
+                    &z,
+                    &high,
+                    &eq,
+                    &self.image,
+                    &k.key,
+                    &coins,
+                    &packing,
+                    &inner,
+                ],
+                &shape,
+                Grid(k.degree, k.ranks, 1),
+            );
+            Ok(RootResponse {
+                digits,
+                packing,
+                inner,
+            })
+        })?;
+        if unsafe { status.contents().cast::<u32>().read() } != 0 {
+            return Err("Akita response exceeds digit depth".into());
+        }
+        Ok(result)
     }
 }

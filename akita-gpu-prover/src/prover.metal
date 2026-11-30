@@ -2033,7 +2033,7 @@ kernel void rotation_product(device Pair *work,device const F *sums,device F *ro
         for(uint i=0;i<2;i++){s[5+i]=as_type<ulong2>(qk[18])[i];s[7+i]=as_type<ulong2>(qk[19])[i];s[9+i]=as_type<ulong2>(out[0])[i];}
         head_hash(s,11);for(uint i=0;i<4;i++)digest[i]=s[i];}
     threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
-    pair_sumcheck(work,128*n,digest,(device Pair*)(out+1),cfg.y?nullptr:row+141+11*r,part,point,j);
+    pair_sumcheck(work,128*n,digest,(device Pair*)(out+1),cfg.y?row+194+11*r:row+141+11*r,part,point,j);
     if(!j)out[1+2*(7+ctz(n))]=work[0].zero;
 }
 
@@ -2065,22 +2065,114 @@ kernel void query_norm(device const int *x,device const int *normalized,device c
     pair_sumcheck(work,128,digest,(device Pair*)(out+2),out+39,part,point,j);
     if(!j)out[16]=work[0].zero;
 }
-kernel void query_factors(device const int *input,device const short *weight,device const F *row,device Pair *work,
-    constant uint &time,uint j [[thread_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
-    threadgroup F eq[128];eq[lane]=channel_basis(row+187+11*ctz(time),lane);threadgroup_barrier(mem_flags::mem_threadgroup);
+kernel void projection_factors(device const int *input,device const short *weight,device const F *row,device Pair *work,
+    device const F *basis,constant uint3 &cfg,uint j [[thread_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+    uint r=ctz(cfg.x);threadgroup F eq[128];eq[lane]=channel_basis(row+(cfg.y?231+20*r:187+11*r),lane);threadgroup_barrier(mem_flags::mem_threadgroup);
     F w=F(0);for(uint c=0;c<128;c++)w=field_add(w,signed_scale(eq[c],weight[c*1024+j]));
-    work[j]={signed_scale(word(1),input[j]),w};
+    F x=F(0);if(cfg.y){for(uint t=0;t<=cfg.z;t++)x=field_add(x,signed_scale(basis[t],input[t*1024+j]));}
+    else x=signed_scale(word(1),input[j]);work[j]={x,w};
 }
-kernel void query_projection(device F *row,device Pair *work,constant uint &time,uint j [[thread_index_in_threadgroup]]){
-    device F *out=row+148+11*ctz(time);device ulong *digest=(device ulong*)(row+5);threadgroup Pair part[128];threadgroup F point;
+kernel void head_projection(device F *row,device Pair *work,constant uint2 &cfg,uint j [[thread_index_in_threadgroup]]){
+    uint r=ctz(cfg.x);F projected=row[cfg.y?230+19*r:164+11*r];device F *out=row+(cfg.y?238+20*r:165+11*r);
+    device ulong *digest=(device ulong*)(row+5);threadgroup Pair part[128];threadgroup F point;
     F raw=F(0);for(uint k=j;k<1024;k+=128)raw=field_add(raw,times(work[k].zero,work[k].quadratic));
     reduce(part,{raw,F(0)},j);
     if(!j){
-        out[17]=field_sub(part[0].zero,scale_word(out[16],16384));ulong s[25]={};
-        for(uint i=0;i<4;i++)s[i]=digest[i];s[4]=0x6a72707972657571ul;
-        for(uint i=0;i<4;i++)s[5+i]=((device ulong*)(out+16))[i];head_hash(s,9);for(uint i=0;i<4;i++)digest[i]=s[i];
+        out[0]=field_sub(part[0].zero,scale_word(projected,16384));ulong s[25]={};
+        for(uint i=0;i<4;i++)s[i]=digest[i];s[4]=cfg.y?0x6a72702d7379656bul:0x6a72707972657571ul;
+        for(uint i=0;i<2;i++){s[5+i]=as_type<ulong2>(projected)[i];s[7+i]=as_type<ulong2>(out[0])[i];}
+        head_hash(s,9);for(uint i=0;i<4;i++)digest[i]=s[i];
     }
-    threadgroup_barrier(mem_flags::mem_threadgroup|mem_flags::mem_device);
-    pair_sumcheck(work,1024,digest,(device Pair*)(out+18),nullptr,part,point,j);
-    if(!j)out[38]=work[0].zero;
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    pair_sumcheck(work,1024,digest,(device Pair*)(out+1),nullptr,part,point,j);
+    if(!j)out[21]=work[0].zero;
+}
+
+// Fields in a key statistics row: time weight, reciprocal, divisor, numerator,
+// rounding remainder, sum of squares, two square-root slacks, active-key mask.
+inline F eq_index(device const F *point,uint n,uint t){
+    F e=word(1);for(uint b=n;b;b--){F r=*point++;e=times(e,(t&(1u<<(b-1)))?r:field_sub(word(1),r));}return e;
+}
+inline F inverse_word(uint d){
+    // p-2 = 0xffffffffffffffffffffffff00005807 in the field used by Akita.
+    F v=word(1),a=word(d);for(uint b=0;b<128;b++){if(b>=32||((0x5807u>>(b%32))&1))v=times(v,a);a=times(a,a);}return v;
+}
+inline void key_bind(device ulong *digest,ulong tag,device const F *values,uint count){
+    ulong s[25]={};for(uint i=0;i<4;i++)s[i]=digest[i];s[4]=tag;uint at=5;
+    for(uint i=0;i<2*count;i++){s[at++]^=((device const ulong*)values)[i];if(at==17){permutation(s);at=0;}}
+    head_hash(s,at);for(uint i=0;i<4;i++)digest[i]=s[i];
+}
+inline F key_mix(device const ulong *digest,uint i){
+    ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];s[4]=i;head_hash(s,5);return field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
+}
+kernel void key_rows(device const int *raw,device const int *normalized,device const int *weights,
+    device const F *row,device F *work,constant uint2 &cfg,uint t [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    uint r=ctz(cfg.y);device const F *coords=row+194+11*r;device F *z=work+9*t;
+    bool live=t<=cfg.x;
+    int x=live?raw[t*1024+j]:0,y=live?normalized[t*1024+j]:0;
+    threadgroup Pair part[128];threadgroup uint divisor;
+    reduce(part,{as_type<F>(ulong2(ulong(long(x)*x),0)),F(0)},j);
+    if(!j){
+        ulong ss=as_type<ulong2>(part[0].zero).x,sq=(ss+64)/128+268,d=ulong(sqrt(float(sq)));
+        while((d+1)*(d+1)<=sq)d++;while(d*d>sq)d--;divisor=uint(d);
+        ulong lo=ss+34368-128*d*d;
+        z[0]=eq_index(coords,r,t);z[1]=live?inverse_word(uint(d)):F(0);z[2]=live?word(uint(d)):F(0);
+        z[5]=part[0].zero;z[6]=live?as_type<F>(ulong2(lo,0)):F(0);z[7]=live?as_type<F>(ulong2(256*d+127-lo,0)):F(0);z[8]=word(live);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    F e=channel_basis(coords+r,j);long num=long(x)*weights[j];
+    reduce(part,{signed_long(e,num),signed_long(e,num-long(divisor)*y)},j);
+    if(!j){z[3]=part[0].zero;z[4]=part[0].quadratic;}
+}
+inline F key_relation(thread const F *z,F a,F b,F c){
+    F norm=times(z[1],field_add(field_sub(z[3],z[4]),times(a,z[2])));
+    F lower=field_sub(field_add(z[5],scale_word(z[8],34368)),field_add(scale_word(times(z[2],z[2]),128),z[6]));
+    F span=field_sub(field_add(scale_word(z[2],256),scale_word(z[8],127)),field_add(z[6],z[7]));
+    return field_add(norm,field_add(times(b,lower),times(c,span)));
+}
+template<uint N>inline void key_rounds(device F *work,uint n,device F *msgs,device F *points,device ulong *digest,
+    threadgroup Quartic *part,threadgroup F &challenge,F a,F b,F c,uint j){
+    for(uint halfn=n/2,rd=0;halfn;halfn/=2,rd++){
+        Quartic acc={};
+        for(uint i=j;i<halfn;i+=128){
+            F z[N],v[N],d[N];for(uint k=0;k<N;k++){z[k]=work[N*i+k];v[k]=work[N*(i+halfn)+k];d[k]=field_sub(v[k],z[k]);}
+            F p0,p2,p1;
+            if constexpr(N==9){
+                p0=key_relation(z,a,b,c);
+                p2=field_sub(times(d[1],field_add(field_sub(d[3],d[4]),times(a,d[2]))),times(scale_word(b,128),times(d[2],d[2])));
+                p1=field_sub(field_sub(key_relation(v,a,b,c),p0),p2);
+            }else{p0=times(z[1],z[2]);p2=times(d[1],d[2]);p1=field_add(times(d[1],z[2]),times(z[1],d[2]));}
+            acc=plus4(acc,{times(z[0],p0),field_add(times(z[0],p2),times(d[0],p1)),times(d[0],p2),F(0)});
+        }
+        sum4(part,acc,j);
+        if(!j){device F *m=msgs+3*rd;m[0]=part[0].a;m[1]=part[0].b;m[2]=part[0].c;
+            ulong s[25]={};for(uint k=0;k<4;k++)s[k]=digest[k];for(uint k=0;k<6;k++)s[4+k]=((device ulong*)m)[k];
+            head_hash(s,10);for(uint k=0;k<4;k++)digest[k]=s[k];points[rd]=challenge=field_add(as_type<F>(ulong2(s[0],s[1])),F(0));}
+        threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+        for(uint i=j;i<N*halfn;i+=128)work[i]=fold(work[i],work[N*halfn+i],challenge);
+        threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    }
+}
+kernel void key_division(device F *work,device F *row,constant uint &time,uint j [[thread_index_in_threadgroup]]){
+    uint r=ctz(time);device F *out=row+201+12*r;device ulong *digest=(device ulong*)(row+5);
+    threadgroup Quartic sums[128];threadgroup F point,m[3];
+    if(!j){key_bind(digest,0x746174732d79656bul,row+186+11*r,1);for(uint i=0;i<3;i++)m[i]=key_mix(digest,i);}
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    key_rounds<9>(work,time,out,out+3*r+7,digest,sums,point,m[0],m[1],m[2],j);
+    if(j<7)out[3*r+j]=work[1+j];
+    threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+    if(!j){key_bind(digest,0x736572617571736bul,out+3*r,7);out[4*r+7]=key_mix(digest,0);}
+}
+kernel void key_square_factors(device const int *raw,device const int *weights,device const F *row,device F *work,
+    constant uint2 &cfg,uint t [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
+    uint r=ctz(cfg.y);device const F *coords=row+194+11*r,*out=coords+r+7,*tp=out+3*r+7;
+    F x=t<=cfg.x?signed_scale(word(1),raw[t*1024+j]):F(0);
+    device F *z=work+3*(t*128+j);z[0]=eq_index(tp,r,t);z[1]=x;
+    z[2]=field_add(times(out[4*r+7],x),signed_scale(channel_basis(coords+r,j),weights[j]));
+}
+kernel void key_squares(device F *work,device F *row,constant uint &time,uint j [[thread_index_in_threadgroup]]){
+    uint r=ctz(time),n=r+7;device F *out=row+209+16*r;
+    threadgroup Quartic sums[128];threadgroup F point;
+    key_rounds<3>(work,128*time,out,out+3*n+1,(device ulong*)(row+5),sums,point,F(0),F(0),F(0),j);
+    if(!j)out[3*n]=work[1];
 }

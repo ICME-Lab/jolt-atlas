@@ -294,6 +294,8 @@ mod metal {
                     "physical_fold",
                     "terminal_commit",
                     "row_leaves",
+                    "silu_digit_counts",
+                    "silu_digit_reduce",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -3354,7 +3356,7 @@ mod metal {
                 .map(|_| m.buffer(k * 16 * pv_stride * 16, false))
                 .transpose()?;
             let input_rounds = 10 + time_bound.ilog2() as usize;
-            let silu_fields = 37 + 6 * (input_rounds + 2) + 4;
+            let silu_fields = 37 + 6 * (input_rounds + 2) + 16;
             let input_stride = 7 * input_rounds
                 + 4 * (input_rounds - 10)
                 + 11
@@ -5308,6 +5310,31 @@ mod metal {
                                     pairs.div_ceil(128) as usize,
                                 );
                             }
+                            let addr_point = lut + 37 + 5 * depth;
+                            m.dispatch(
+                                e,
+                                4,
+                                &[rec(addr_point), te],
+                                time,
+                                time.div_ceil(128) as usize,
+                            );
+                            m.dispatch(e, 4, &[rec(addr_point + t), ce], 4096u32, 32);
+                            let bins = 256 * 64 * 8u32;
+                            m.dispatch(e, 153, &[(wtiles, 0)], bins, bins.div_ceil(128) as usize);
+                            m.dispatch(
+                                e,
+                                187,
+                                &[(g, 0), te, ce, (wtiles, 0)],
+                                0u32,
+                                live as usize * 24,
+                            );
+                            m.dispatch(
+                                e,
+                                188,
+                                &[(wtiles, 0), table, (dc, 0), rec(lut + 41 + 6 * depth)],
+                                0u32,
+                                1,
+                            );
                             prior = Some(rec(square + 3 * nrounds));
                         }
                     }
@@ -5680,6 +5707,8 @@ mod metal {
                                                     silu_histogram: lookup.add(36).read(),
                                                     address_rounds: std::slice::from_raw_parts(lookup.add(37).cast(),depth).to_vec(),
                                                     addresses: lookup.add(37+6*depth).cast::<[u128;4]>().read(),
+                                                    digit_rounds: lookup.add(41+6*depth).cast::<[[u128;2];4]>().read(),
+                                                    digit_values: lookup.add(49+6*depth).cast::<[u128;4]>().read(),
                                                     causal: super::CausalProduct {
                                                         qkv_remainders:joint.add(3).cast::<[u128;2]>().read(),
                                                         qkv:std::slice::from_raw_parts(joint.add(7).cast(),rounds).to_vec(),
@@ -6482,6 +6511,8 @@ pub struct InputProduct {
 }
 wire_record! {
 pub struct BlockProduct {
+    pub digit_rounds: [[u128;2];4],
+    pub digit_values: [u128;4],
     pub address_rounds: Vec<[u128; 5]>,
     pub addresses: [u128; 4],
     pub silu_slacks: [u128; 4],
@@ -6529,6 +6560,9 @@ pub struct DownProof {
 }
 }
 pub struct BlockClaim {
+    /// Common address coordinates, most-significant bit first.
+    pub digit_point: Vec<u128>,
+    pub digit_values: [u128; 4],
     pub address_point: Vec<u128>,
     pub addresses: [u128; 4],
     pub silu_table_point: Vec<u128>,
@@ -6720,7 +6754,7 @@ impl HeadProof {
         {
             return Err(wire_error());
         }
-        out.write_all(b"AKQRED03")?;
+        out.write_all(b"AKQRED04")?;
         for (root, proof) in roots.iter().zip(openings) {
             out.write_all(root)?;
             out.write_all(
@@ -6863,7 +6897,7 @@ impl VerifierKey {
         file: &[u8],
     ) -> Result<HeadClaims, String> {
         let mut input = file
-            .strip_prefix(b"AKQRED03")
+            .strip_prefix(b"AKQRED04")
             .ok_or("wrong Qwen proof format")?;
         if positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
@@ -8532,7 +8566,31 @@ pub fn reduce_greedy_head(
                     return Err("SiLU address sumcheck failed".into());
                 }
                 let digest_out = bind(digest_out, b"adrleaf1", &input.addresses);
+                let mix = draw_fields(digest_out, 4);
+                let target = mix
+                    .iter()
+                    .zip(input.addresses)
+                    .fold(0, |s, (&m, v)| add(s, mul(m, v)));
+                let (digit_point, digest_out, end) =
+                    product_rounds(digest_out, target, &input.digit_rounds)?;
+                let mut expected = 0;
+                for (n, &leaf) in input.digit_values.iter().enumerate() {
+                    if leaf >= MODULUS {
+                        return Err("noncanonical SiLU digit evaluation".into());
+                    }
+                    let start = 14usize.saturating_sub(4 * n + 4);
+                    let bits = (14 - 4 * n).min(4);
+                    let mut at = vec![0; 4 - bits];
+                    at.extend_from_slice(&silu_table_point[start..start + bits]);
+                    expected = add(expected, mul(mix[n], mul(leaf, eq(&digit_point, &at))));
+                }
+                if end != expected {
+                    return Err("SiLU digit batch failed".into());
+                }
+                let digest_out = bind(digest_out, b"silupcs1", &input.digit_values);
                 blocks.push(BlockClaim {
+                    digit_point,
+                    digit_values: input.digit_values,
                     address_point,
                     addresses: input.addresses,
                     silu_table_point,
@@ -9079,7 +9137,7 @@ fn head_context(
     tokens: &[u32],
     positions: &[u32],
 ) -> [u8; 32] {
-    let mut bytes = b"akita/qwen3/greedy-head/v3".to_vec();
+    let mut bytes = b"akita/qwen3/greedy-head/v4".to_vec();
     bytes.extend(context);
     bytes.extend(descriptor);
     for seq in [tokens, positions] {

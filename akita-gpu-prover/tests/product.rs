@@ -358,27 +358,31 @@ with open(sys.argv[1],'rb') as f:
                         })
                         .collect();
                     post_reference = Some(post);
-                    for nibble in 0..4 {
-                        let mut digits = vec![16; 47 * 4096];
-                        for (dst, k) in digits.iter_mut().zip(&keys) {
-                            *dst = ((k >> (4 * nibble)) & 15) as u8;
+                    let mut digits = vec![16; 47 * 4096];
+                    for n in 0..4 {
+                        for (dst, k) in digits[n * 4096..].iter_mut().zip(&keys) {
+                            *dst = ((k >> (4 * n)) & 15) as u8;
                         }
-                        let pt: [u128; 16] = std::array::from_fn(|b| {
-                            if b < 4 {
-                                (4 * nibble + b < 14)
-                                    .then(|| d.silu_table_point[13 - (4 * nibble + b)])
-                                    .unwrap_or(0)
-                            } else {
-                                d.address_point[15 - b]
-                            }
-                        });
-                        let group = key.commit_resident(&digits).unwrap();
-                        let prepared = group.prepare_opening(&pt, b"gate address test").unwrap();
-                        assert_eq!(
-                            prepared.values[0], d.addresses[nibble],
-                            "gate address nibble {nibble}"
-                        );
                     }
+                    let pt: [u128; 16] = std::array::from_fn(|b| {
+                        if b < 4 {
+                            d.digit_point[3 - b]
+                        } else {
+                            d.address_point[15 - b]
+                        }
+                    });
+                    let group = key.commit_resident(&digits).unwrap();
+                    let opening = group.prepare_opening(&pt, b"gate address test").unwrap();
+                    assert_eq!(opening.values[..4], d.digit_values);
+                    akita_gpu_prover::verify_opening(
+                        &akita_gpu_prover::VerifierKey::new([19; 32]),
+                        b"gate address test",
+                        &group.payload(),
+                        &pt,
+                        &opening.values,
+                        &opening.proof(),
+                    )
+                    .unwrap();
                     for (side, (point, value)) in d.previous_head_norm.iter().enumerate() {
                         let weights = layers[26].head_norm[side];
                         let proj: Vec<_> = previous_qk[side]
@@ -643,6 +647,9 @@ with open(sys.argv[1],'rb') as f:
     proof.down[0].weighted_values[0].remainder ^= 1;
     reject(proof);
     proof.down[0].weighted_values[0].remainder ^= 1;
+    proof.down[0].input.blocks[26].digit_values[0] ^= 1;
+    reject(proof);
+    proof.down[0].input.blocks[26].digit_values[0] ^= 1;
     proof.down[0].input.blocks[26].addresses[3] ^= 1;
     reject(proof);
     proof.down[0].input.blocks[26].addresses[3] ^= 1;

@@ -86,8 +86,12 @@ Proving it dominates every other score still requires the gap range and
 exponential lookup witnesses. The verifier checks each exponential sum's
 bounds and uses the same sums for the division and weighted-value reductions.
 
-The gate reduction uses the public SiLU table and returns four address
-evaluations per block. Those addresses and the remaining model lookup,
+The gate reduction uses the public SiLU table. In each inner block Metal
+reduces the four address digits to evaluations at the same row and digit
+point in four quadratic Sumcheck rounds. The verifier checks the transcript
+and returns that point with the four values. One K16 opening checks all four
+in the single-row checkpoint test. The model file still needs to bind and
+open the corresponding address columns across all rows. The remaining lookup,
 rounding and range witnesses still need authentication. The measured
 PCS groups currently cover the output head. See [BENCHMARKS.md](BENCHMARKS.md)
 for the scope of each timing.

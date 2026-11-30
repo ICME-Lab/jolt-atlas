@@ -2749,3 +2749,46 @@ kernel void row_leaves(device const ulong *squares,device ulong *leaves,constant
     }
     head_hash(s,at);for(uint j=0;j<4;j++)leaves[4*i+j]=s[j];
 }
+
+// Reduce the four independently queried SiLU nibbles to one PCS address point.
+kernel void silu_digit_counts(device const int *gate,device const F *te,device const F *ce,
+    device atomic_uint *bins,constant uint &unused,uint i [[thread_position_in_grid]]){
+    uint a=silu_key(gate[i]),shard=(i/128)%256;
+    F w=times(te[i/3072],ce[i%3072]);
+    for(uint n=0;n<4;n++,a>>=4)histogram_add(bins,8*(64*shard+16*n+(a&15)),w);
+}
+kernel void silu_digit_reduce(device const uint *bins,device const F *lut,device ulong *chain,
+    device F *out,constant uint &unused,uint j [[thread_index_in_threadgroup]]){
+    threadgroup F counts[64],weights[64],mix[4],x;
+    if(j<4)mix[j]=key_mix(chain,j);
+    if(j<64){
+        F w=F(0);
+        for(uint s=0;s<16;s++)w=field_add(w,histogram_value(bins+s*16*64*8,64,j));
+        counts[j]=w;weights[j]=lut[j];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint rd=0;rd<4;rd++){
+        uint n=8>>rd;
+        if(!j){
+            F c=F(0),q=F(0);
+            for(uint d=0;d<4;d++){
+                F cd=F(0),qd=F(0);uint k=16*d;
+                for(uint i=0;i<n;i++,k++){
+                    cd=field_add(cd,times(counts[k],weights[k]));
+                    qd=field_add(qd,times(field_sub(counts[k+n],counts[k]),field_sub(weights[k+n],weights[k])));
+                }
+                c=field_add(c,times(mix[d],cd));q=field_add(q,times(mix[d],qd));
+            }
+            out[2*rd]=c;out[2*rd+1]=q;ulong state[25]={};
+            for(uint i=0;i<4;i++)state[i]=chain[i];
+            ulong2 a=as_type<ulong2>(c),b=as_type<ulong2>(q);
+            state[4]=a.x;state[5]=a.y;state[6]=b.x;state[7]=b.y;
+            head_hash(state,8);for(uint i=0;i<4;i++)chain[i]=state[i];
+            x=field_add(as_type<F>(ulong2(state[0],state[1])),F(0));
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if(j<64 && j%16<n){counts[j]=fold(counts[j],counts[j+n],x);weights[j]=fold(weights[j],weights[j+n],x);}
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(!j){for(uint d=0;d<4;d++)out[8+d]=counts[16*d];key_bind(chain,0x31736370756c6973ul,out+8,4);}
+}

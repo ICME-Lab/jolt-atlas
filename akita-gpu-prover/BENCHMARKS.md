@@ -1397,3 +1397,20 @@ The file occupied 14,429,914 bytes. Of these, 953,206 bytes held Akita
 openings and 12,894,208 bytes held disclosed RMSNorm and attention row
 statistics. The test also rejected a missing byte and an appended byte.
 These numbers exclude the outstanding inner-layer lookup and rounding proofs.
+
+## Common SiLU digit point
+
+For each of the 27 inner blocks, four quadratic rounds reduce the differently
+queried SiLU nibbles to four column evaluations at one address point. Metal
+counts the digits at the row challenge and absorbs both the round messages
+and the terminal values on device. The CPU derives the point independently.
+In the checkpoint test at position zero, four columns from a reconstructed
+gate fit one K16 group and the independent verifier checks one complete Akita
+opening. That group's root is supplied by the test. Production model files
+still omit the inner address commitments and their openings.
+
+Qwen3-0.6B, 1,024 input tokens and greedy selection at the final position.
+One run took 10.570 s for trace and reverse reduction and 4.282 s for the
+13 output-head openings, 14.852 s combined. The file occupied 14,435,118
+bytes. Each selected position adds 5,184 model bytes for the new rounds and
+terminal evaluations across all inner blocks.

@@ -474,18 +474,20 @@ kernel void ring_products(device const uint *source [[buffer(0)]],
   uint prime = group / (r.partitions * r.batches);
   device const uint *t = table + prime * (8 + 4 * n);
   threadgroup uint data[512];
-  uint2 acc[6] = {};
+  uint2 acc[8] = {};
   for (uint column = part * 16; column < min(part * 16 + 16, r.columns); ++column) {
     uint source_base = (b * r.columns + column) * n;
     for (uint i = lane; i < n; i += n / 2) {
       uint j = bit_reverse(i, n), index = source_base + j;
       int d = 0;
       if (r.source_kind >= 2) {
-        uint depth = r.source_kind;
+        uint depth = r.source_kind & 15u;
+        uint basis = r.source_kind >> 4;
+        basis = basis ? basis : 3;
         for (uint chunk = 0; chunk < 8; ++chunk)
           for (uint k = 0; k < depth; ++k) {
             uint offset = ((chunk * r.columns + column) * depth + k) * n + j;
-            d += int(char(read_byte(source, offset))) * int(1u << (3 * k));
+            d += int(char(read_byte(source, offset))) * int(1u << (basis * k));
           }
       } else {
         d = r.source_kind ? int(read_byte(source, index / 16) == index % 16)
@@ -934,7 +936,7 @@ kernel void relation_quotient(device F *cyclic [[buffer(0)]],
 
 
 struct InnerQuotient {
-  uint degree, ranks, blocks, terms;
+  uint degree, ranks, blocks, terms, embedding;
 };
 kernel void inner_quotient(device F *cyclic [[buffer(0)]],
                            device const F *negative [[buffer(1)]],
@@ -951,9 +953,14 @@ kernel void inner_quotient(device F *cyclic [[buffer(0)]],
   for (uint b = 0; b < p.blocks; ++b)
     for (uint t = 0; t < p.terms; ++t) {
       int coin = coins[b * p.terms + t];
-      uint shift = abs(coin) - 1;
+      if (!coin)
+        continue;
+      uint code = uint(abs(coin)) - 1;
+      uint shift = p.embedding ? (code % 64) * p.embedding : code;
       if (shift > index) {
         F v = inner[(b * p.ranks + rank) * p.degree + p.degree + index - shift];
+        if (p.embedding && code >= 64)
+          v = add(v, v);
         high = coin > 0 ? add(high, v) : sub(high, v);
       }
     }
@@ -988,7 +995,7 @@ kernel void gather_root_digits(device const uint *source [[buffer(0)]],
   dest[p.output + i] = source[global * p.block_words + i % p.block_words];
 }
 
-struct QuotientDigits { uint output, coefficients, degree; };
+struct QuotientDigits { uint output, coefficients, degree, depth, basis; };
 kernel void write_quotient_digits(device const F *source [[buffer(0)]],
                                   device uint *dest [[buffer(1)]],
                                   constant QuotientDigits &p [[buffer(4)]],
@@ -996,8 +1003,8 @@ kernel void write_quotient_digits(device const F *source [[buffer(0)]],
   if (4 * i >= p.coefficients)
     return;
   uint stride = p.degree / 4;
-  uint offset = p.output + (i / stride) * 43 * stride + i % stride;
-  write_balanced(source + 4 * i, dest + offset, stride, 43, 3);
+  uint offset = p.output + (i / stride) * p.depth * stride + i % stride;
+  write_balanced(source + 4 * i, dest + offset, stride, p.depth, p.basis);
 }
 
 
@@ -1591,4 +1598,297 @@ kernel void stage2_finish(device const F *evaluation [[buffer(0)]],
   put_field(s, x);
   save_range_duplex(s, state);
   output[0] = x;
+}
+
+struct RecursiveGeometry { uint degree, positions, blocks, live, basis, depth; };
+kernel void recursive_equalities(device const uint *stage2 [[buffer(0)]],
+                                  device F *point [[buffer(1)]],
+                                  device F *weights [[buffer(2)]],
+                                  constant RecursiveGeometry &p [[buffer(4)]],
+                                  uint i [[thread_position_in_grid]]) {
+  uint degree = p.degree;
+  uint block_domain = 1u << (32u - clz(p.blocks - 1));
+  uint coeff_bits = ctz(degree), pos_bits = ctz(p.positions);
+  if (i < coeff_bits + pos_bits + ctz(block_domain))
+    point[i] = stage2_challenge(stage2, i);
+  uint suffix = degree + p.positions + block_domain;
+  uint split = degree / 64;
+  if (i < 2) {
+    F r = stage2_challenge(stage2, 0);
+    weights[suffix + i] = split == 1 ? ONE : i ? r : sub(ONE, r);
+  }
+  if (i < 64) {
+    F w = ONE;
+    for (uint bit = 0; bit < 6; ++bit) {
+      F r = stage2_challenge(stage2, bit + ctz(split));
+      w = mul(w, (i >> bit) & 1u ? r : sub(ONE, r));
+    }
+    weights[suffix + 2 + i] = w;
+  }
+  uint start = 0, count = degree;
+  for (uint axis = 0; axis < 3; ++axis) {
+    if (i < start + count) {
+      uint idx = i - start, bit_start = axis == 0 ? 0 : axis == 1 ? coeff_bits : coeff_bits + pos_bits;
+      F w = ONE;
+      for (uint bit = 0; bit < ctz(count); ++bit) {
+        F r = stage2_challenge(stage2, bit_start + bit);
+        w = mul(w, (idx >> bit) & 1u ? r : sub(ONE, r));
+      }
+      weights[i] = w;
+      return;
+    }
+    start += count;
+    count = axis == 0 ? p.positions : block_domain;
+  }
+}
+
+kernel void recursive_partials(device const uint *witness [[buffer(0)]],
+                                device const F *weights [[buffer(1)]],
+                                device F *partials [[buffer(2)]],
+                                constant RecursiveGeometry &p [[buffer(4)]],
+                                uint i [[thread_position_in_grid]]) {
+  if (i >= 64 * p.blocks)
+    return;
+  uint kept = i % 64, block = i / 64, split = p.degree / 64;
+  F e = F(0);
+  for (uint u = 0; u < split; ++u) {
+    F value = F(0);
+    for (uint position = 0; position < p.positions; ++position) {
+      uint address = (block * p.positions + position) * p.degree + kept * split + u;
+      if (address < p.live) {
+        int d = int(char(read_byte(witness, address)));
+        if (d)
+          value = add(value, mul(weights[p.degree + position], integer(d)));
+      }
+    }
+    // The low bit is the packing axis if the A ring has degree 128.
+    F weight = weights[p.degree + p.positions + (1u << (32u - clz(p.blocks - 1))) + u];
+    e = add(e, mul(weight, value));
+  }
+  partials[i] = e;
+}
+
+kernel void recursive_value(device const F *partials [[buffer(0)]],
+                             device const F *weights [[buffer(1)]],
+                             device F *value [[buffer(2)]],
+                             device const F *incoming [[buffer(3)]],
+                             constant RecursiveGeometry &p [[buffer(4)]],
+                             uint lane [[thread_index_in_threadgroup]]) {
+  uint bd = 1u << (32u - clz(p.blocks - 1));
+  uint offset = p.degree + p.positions + bd + 2;
+  F v = F(0);
+  for (uint i = lane; i < 64 * p.blocks; i += 128) {
+    F coeff = weights[offset + (i % 64)];
+    F block = weights[p.degree + p.positions + i / 64];
+    v = add(v, mul(partials[i], mul(coeff, block)));
+  }
+  threadgroup F cache[4];
+  v = reduce(v, cache, lane);
+  if (!lane) {
+    value[0] = v;
+    value[1] = *incoming;
+  }
+}
+
+struct ContinueDraw { uint input_words, output_words, rounds, nonce, work; };
+kernel void recursive_draw(device const ulong *previous [[buffer(0)]],
+                            device const F *point [[buffer(1)]],
+                            device const F *claims [[buffer(2)]],
+                            device const F *payload [[buffer(3)]],
+                            constant ContinueDraw &p [[buffer(4)]],
+                            device ulong *message [[buffer(5)]],
+                            device uint *control [[buffer(6)]],
+                            uint lane [[thread_index_in_threadgroup]]) {
+  if (any(claims[0] != claims[1])) {
+    if (!lane)
+      control[0] = 2;
+    return;
+  }
+  Duplex s;
+  for (uint i = 0; i < 25; ++i)
+    s.words[i] = previous[p.input_words + i];
+  s.absorbed = uint(previous[p.input_words + 25]);
+  s.squeezed = uint(previous[p.input_words + 26]);
+  for (uint i = 0; i < p.rounds; ++i)
+    put_field(s, point[i]);
+  put_field(s, claims[0]);
+  for (uint i = 0; i < 16; ++i)
+    put_field(s, payload[i]);
+  s.put(p.nonce);
+  threadgroup uint best[4];
+  uint work = find_work(s, p.work, lane, best);
+  if (!lane) {
+    control[0] = uint(work == ~0u);
+    control[1] = work;
+    for (uint i = 0; i < p.output_words; ++i)
+      message[i] = s.take();
+    save_range_duplex(s, message + p.output_words);
+  }
+}
+
+inline void unrank_64(ulong rank, uint k, uint limit, device const uint4 *choose,
+                      thread uint *positions) {
+  while (k) {
+    device const uint4 *row = choose + 65 * k;
+    uint lo = k - 1, hi = limit;
+    while (hi - lo > 1) {
+      uint mid = (lo + hi) / 2;
+      ulong v = (ulong(row[mid].y) << 32) | row[mid].x;
+      if (v > rank)
+        hi = mid;
+      else
+        lo = mid;
+    }
+    rank -= (ulong(row[lo].y) << 32) | row[lo].x;
+    positions[--k] = lo;
+    limit = lo;
+  }
+}
+
+kernel void recursive_coins(device const uint *message [[buffer(0)]],
+                             device const uint4 *choose [[buffer(1)]],
+                             device int *coins [[buffer(2)]],
+                             device const uint *control [[buffer(3)]],
+                             constant uint &blocks [[buffer(4)]],
+                             uint block [[thread_position_in_grid]]) {
+  if (block >= blocks)
+    return;
+  uint start = 128 * block;
+  ulong signs = ulong(message[start / 32]) | (ulong(message[start / 32 + 1] & 511u) << 32);
+  // The 87 rank bits are split by C(64,31). The running remainder and
+  // the eventual quotient both fit in u64.
+  uint input[3] = {bits_at(message, start + 41), bits_at(message, start + 73),
+                   bits_at(message, start + 105) & 0x7fffffu};
+  ulong low = 0, high = 0;
+  constexpr ulong denominator = 1777090076065542336ul;
+  for (int i = 86; i >= 0; --i) {
+    low = (low << 1) | ((input[i / 32] >> (i % 32)) & 1u);
+    high <<= 1;
+    if (low >= denominator) {
+      low -= denominator;
+      high |= 1;
+    }
+  }
+  uint one[31], two[10];
+  unrank_64(low, 31, 64, choose, one);
+  unrank_64(high, 10, 33, choose, two);
+  uint taken = 0;
+  for (uint j = 0; j < 41; ++j) {
+    uint code;
+    if (j < 31) {
+      code = one[j] + 1;
+    } else {
+      uint pos = two[j - 31] + taken;
+      while (taken < 31 && one[taken] <= pos) {
+        ++taken;
+        ++pos;
+      }
+      code = 65 + pos;
+    }
+    int sign = (signs >> j) & 1ul ? -1 : 1;
+    coins[block * 41 + j] = control[0] ? 0 : sign * int(code);
+  }
+}
+
+kernel void recursive_spectra(device const int *coins [[buffer(0)]],
+                               device const uint *t [[buffer(1)]],
+                               device uint *out [[buffer(2)]],
+                               constant uint &degree [[buffer(4)]],
+                               uint block [[threadgroup_position_in_grid]],
+                               uint lane [[thread_index_in_threadgroup]]) {
+  uint mod = t[0], stride = degree / 64;
+  threadgroup uint data[128];
+  for (uint i = lane; i < degree; i += degree / 2)
+    data[i] = 0;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint j = lane; j < 41; j += degree / 2) {
+    int coin = coins[block * 41 + j];
+    if (!coin)
+      continue;
+    uint code = uint(abs(coin)) - 1, pos = (code % 64) * stride, a = 1 + code / 64;
+    data[bit_reverse(pos, degree)] = product_mod(coin > 0 ? a : mod - a, t[8 + pos], mod);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  fft(data, t + 8 + degree, degree, mod, lane);
+  for (uint i = lane; i < degree; i += degree / 2)
+    out[block * degree + i] = data[i];
+}
+
+kernel void recursive_response(device const uint *witness [[buffer(0)]],
+                                device const uint *spectra [[buffer(1)]],
+                                device const uint *t [[buffer(2)]],
+                                device uint *output [[buffer(3)]],
+                                constant RecursiveGeometry &p [[buffer(4)]],
+                                device const uint *bounds [[buffer(5)]],
+                                device atomic_uint *overflow [[buffer(6)]],
+                                uint lane [[thread_index_in_threadgroup]],
+                                uint group [[threadgroup_position_in_grid]]) {
+  uint degree = p.degree, mod = t[0], end = bounds[group / p.positions + 1];
+  uint first = bounds[group / p.positions], column = group % p.positions;
+  threadgroup uint data[128];
+  uint2 sums = uint2(0);
+  for (uint block = first; block < end; ++block) {
+    for (uint i = lane; i < degree; i += degree / 2) {
+      uint j = bit_reverse(i, degree), address = (block * p.positions + column) * degree + j;
+      int d = address < p.live ? int(char(read_byte(witness, address))) : 0;
+      data[i] = product_mod(d >= 0 ? uint(d) : mod - uint(-d), t[8 + j], mod);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    fft(data, t + 8 + degree, degree, mod, lane);
+    for (uint j = 0; j < 2; ++j) {
+      uint i = lane + j * degree / 2;
+      uint sum = sums[j] + product_mod(data[i], spectra[block * degree + i], mod);
+      sums[j] = sum < mod ? sum : sum - mod;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  data[bit_reverse(lane, degree)] = sums.x;
+  data[bit_reverse(lane + degree / 2, degree)] = sums.y;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  fft(data, t + 8 + 2 * degree, degree, mod, lane);
+  int coefficients[4];
+  if (lane < degree / 4) {
+    for (uint j = 0; j < 4; ++j) {
+      uint k = 4 * lane + j;
+      uint v = product_mod(product_mod(data[k], t[1], mod), t[8 + 3 * degree + k], mod);
+      coefficients[j] = v > mod / 2 ? int(v) - int(mod) : int(v);
+    }
+    uint base = 1u << p.basis;
+    for (uint k = 0; k < p.depth; ++k) {
+      uint packed = 0;
+      for (uint j = 0; j < 4; ++j) {
+        uint bits = uint(coefficients[j]) & (base - 1);
+        int d = bits < base / 2 ? int(bits) : int(bits) - int(base);
+        packed |= (uint(d) & 255u) << (8 * j);
+        coefficients[j] = (coefficients[j] - d) / int(base);
+      }
+      output[(group * p.depth + k) * degree / 4 + lane] = packed;
+    }
+    if (coefficients[0] || coefficients[1] || coefficients[2] || coefficients[3])
+      atomic_store_explicit(overflow, 1u, memory_order_relaxed);
+  }
+}
+
+kernel void recursive_packing_quotient(device const F *partials [[buffer(0)]],
+                                        device const int *coins [[buffer(1)]],
+                                        device F *q [[buffer(2)]],
+                                        constant uint &blocks [[buffer(4)]],
+                                        uint i [[thread_position_in_grid]]) {
+  if (i >= 64)
+    return;
+  F v = F(0);
+  for (uint b = 0; b < blocks; ++b)
+    for (uint j = 0; j < 41; ++j) {
+      int coin = coins[b * 41 + j];
+      if (!coin)
+        continue;
+      uint code = uint(abs(coin)) - 1, shift = code % 64;
+      if (shift > i) {
+        F x = partials[b * 64 + 64 + i - shift];
+        if (code >= 64)
+          x = add(x, x);
+        v = coin > 0 ? add(v, x) : sub(v, x);
+      }
+    }
+  q[i] = v;
 }

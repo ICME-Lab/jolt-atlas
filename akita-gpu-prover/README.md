@@ -32,8 +32,14 @@ their weights factored across 16-coefficient blocks and returns the next
 witness evaluation and point. Both sumchecks reuse the same field scratch
 buffers. Tests replay the emitted transcript, check the public initial
 claim and terminal identity, and independently evaluate the packed witness
-at the resulting point. The recursive suffix and canonical instance
-descriptor remain outstanding.
+at the resulting point. The first recursive level consumes that point on
+Metal, checks the carried value, and commits the packed opening partials.
+It decodes the native mixed-sign sparse challenges and folds the digit
+witness using a single-prime NTT. It prepares the relation quotients and
+assembles and commits the next witness using the same layout routine as the
+root. Tests compare both layouts with Akita and replay through the first
+recursive ring switch. The first recursive level's sumchecks, later levels,
+terminal verification, and canonical instance descriptor remain outstanding.
 
 The complete Qwen3 relations, authentication of output selection, and
 recursive Akita opening remain outstanding. The performance record for the

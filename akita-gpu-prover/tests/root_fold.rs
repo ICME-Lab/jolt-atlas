@@ -469,6 +469,97 @@ fn native_akita_verifier_replays_gpu_root_fold_challenges() {
                 .collect::<Vec<_>>()
         );
         assert_eq!(value, w.to_canonical_u128());
+        let recursive = &folded.recursive;
+        let profile = committed.root.profile.successor();
+        public_fields(
+            &mut verifier,
+            site,
+            &next.iter().copied().map(to_field).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        public_fields(&mut verifier, site, &[w]).unwrap();
+        let payload = receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
+        assert_eq!(
+            payload
+                .iter()
+                .flat_map(|x| x.to_canonical_u128().to_le_bytes())
+                .collect::<Vec<_>>(),
+            super::payload(&recursive.products[2].image)
+        );
+        assert!(receive_nonce(&mut verifier).unwrap() < 4096);
+        verifier
+            .check_grind(profile.blocks.next_power_of_two().ilog2())
+            .unwrap();
+        let family = FoldChallengeFamily::new(
+            FoldChallengeDrawDomain::SubringCoefficientPacking {
+                challenge_subring_dimension: 64,
+            },
+            64,
+            SparseChallengeConfig {
+                count_pm1: 31,
+                count_pm2: 10,
+            },
+            None,
+        )
+        .unwrap();
+        let stream = family.stream(profile.blocks).unwrap();
+        let (message, supports) = verifier
+            .challenge_message(stream.message_len(), |bytes| {
+                Ok((bytes.to_vec(), stream.decode(bytes)?.unwrap()))
+            })
+            .unwrap();
+        let committed_challenges = recursive.duplex.read();
+        assert_eq!(
+            committed_challenges[..message.len() / 4]
+                .iter()
+                .flat_map(|x| x.to_le_bytes())
+                .collect::<Vec<_>>(),
+            message
+        );
+        let compact: Vec<_> = supports
+            .iter()
+            .flat_map(|s| {
+                s.positions.iter().zip(s.coeffs.iter()).map(|(&p, &v)| {
+                    let magnitude = 1 + p + 64 * u32::from(v.unsigned_abs() - 1);
+                    (v.signum() as i32 * magnitude as i32) as u32
+                })
+            })
+            .collect();
+        assert_eq!(recursive.coins.read(), compact);
+        compare_recursive_response(&folded, &profile, &compact, &next);
+        let next_payload = receive_field_group::<Field>(&mut verifier, site, 16).unwrap();
+        assert_eq!(
+            next_payload
+                .iter()
+                .flat_map(|x| x.to_canonical_u128().to_le_bytes())
+                .collect::<Vec<_>>(),
+            recursive.successor.payload()
+        );
+        let next_rounds = recursive.successor.live.next_power_of_two().ilog2() as usize;
+        let mut ring_switch = Vec::new();
+        for (work, count) in [
+            (profile.inner.degree.ilog2() + 1, 1),
+            (5, next_rounds),
+            (3, 4),
+        ] {
+            verifier.check_grind(work).unwrap();
+            ring_switch.extend(verifier.challenges::<Field>(count).unwrap());
+        }
+        assert_eq!(
+            recursive
+                .ring_challenges
+                .read()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|w| scalar_from_words(w))
+                .collect::<Vec<_>>(),
+            ring_switch
+                .iter()
+                .map(|x| x.to_canonical_u128())
+                .collect::<Vec<_>>()
+        );
+        check_second_layout(&folded, &profile, rounds);
         let gpu_words = folded.duplex.read();
         assert_eq!(
             gpu_words[..bytes.len() / 4]
@@ -606,7 +697,29 @@ fn check_successor(
     .unwrap();
     let successor = &fold.successor;
     let next = p.successor();
-    assert_eq!(layout.live_coeff_len(), successor.live_coefficients());
+    let witness = check_layout(
+        &layout,
+        successor,
+        WitnessDigits {
+            z: &fold.witness.response,
+            packing: &fold.witness.quotient,
+            a: &fold.inner_quotient,
+            quotients: &fold.relation_quotients,
+            commit: &root.products,
+            open: &open.products,
+            chunks: std::array::from_fn(|i| (i * p.blocks / 8) as u32),
+            polynomials: p.polynomials,
+            a_rows: p.inner.rows,
+            a_degree: degree,
+            b_degree: 128,
+            d_degree: 128,
+            b_slices: p.slices,
+            retained: degree,
+            depth: 43,
+            basis: 3,
+            alignment: 32768,
+        },
+    );
     let bytes = |buffer: &Buffer| -> Vec<i8> {
         buffer
             .read()
@@ -615,68 +728,6 @@ fn check_successor(
             .map(|v| v as i8)
             .collect()
     };
-    let witness = bytes(&successor.digits);
-    let response = bytes(&fold.witness.response);
-    let e = bytes(&open.products[0].source);
-    let t = bytes(&root.products[0].source);
-    let mut expected = vec![0i8; witness.len()];
-    for unit in layout.units() {
-        let z = unit.z_range();
-        let start = z.len() * unit.chunk_index();
-        expected[z.clone()].copy_from_slice(&response[start..start + z.len()]);
-        for poly in 0..p.polynomials {
-            for block in unit.global_block_range() {
-                for (digits, role, ranks, slices) in
-                    [(&e, false, 1, 1), (&t, true, p.inner.rows, p.slices)]
-                {
-                    let slice_blocks = p.blocks / slices;
-                    let block_index = (block / slice_blocks * p.polynomials + poly) * slice_blocks
-                        + block % slice_blocks;
-                    for rank in 0..ranks {
-                        for sub in 0..degree / 128 {
-                            for digit in 0..43 {
-                                let start =
-                                    ((((block_index * ranks + rank) * (degree / 128) + sub) * 43)
-                                        + digit)
-                                        * 128;
-                                let index = if role {
-                                    unit.t_coefficient_index(
-                                        degree,
-                                        128,
-                                        p.polynomials,
-                                        ranks,
-                                        43,
-                                        poly,
-                                        block,
-                                        rank,
-                                        sub,
-                                        digit,
-                                        0,
-                                    )
-                                } else {
-                                    unit.e_coefficient_index(
-                                        128,
-                                        p.polynomials,
-                                        43,
-                                        poly,
-                                        block,
-                                        sub,
-                                        digit,
-                                        0,
-                                    )
-                                }
-                                .unwrap();
-                                expected[index..index + 128]
-                                    .copy_from_slice(&digits[start..start + 128]);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let mut quotient_values = Vec::new();
     let unpack = |b: &Buffer| -> Vec<u128> {
         b.read()
             .as_chunks::<4>()
@@ -685,18 +736,6 @@ fn check_successor(
             .map(|w| scalar_from_words(w))
             .collect()
     };
-    for buffer in [
-        &fold.witness.quotient,
-        &fold.inner_quotient,
-        &fold.relation_quotients[0],
-        &fold.relation_quotients[3],
-        &fold.relation_quotients[1],
-        &fold.relation_quotients[4],
-        &fold.relation_quotients[2],
-        &fold.relation_quotients[5],
-    ] {
-        quotient_values.extend(unpack(buffer));
-    }
     let balanced = |n: u128, bits: u32, depth: usize| {
         let base = 1i128 << bits;
         let mut n = if n > MODULUS / 2 {
@@ -710,25 +749,6 @@ fn check_successor(
             d as i8
         })
     };
-    let mut values = quotient_values.into_iter();
-    for row in layout.r_rows() {
-        for k in 0..row.geometry().physical_coefficient_width() {
-            for (digit, value) in balanced(values.next().unwrap(), 3, 43).enumerate() {
-                expected[row.coefficient_index(digit, 0, k).unwrap()] = value;
-            }
-        }
-    }
-    assert!(values.next().is_none());
-    for (index, layer) in layout.compression_layers().iter().enumerate() {
-        expected[layer.f_spans()[0].1.range()]
-            .copy_from_slice(&bytes(&root.products[index + 1].source));
-        expected[layer.h_span().range()].copy_from_slice(&bytes(&open.products[index + 1].source));
-    }
-    assert!(
-        witness == expected,
-        "successor table differs from native witness layout"
-    );
-
     let key = akita_types::derive_public_matrix_prefix::<Field>(
         next.inner.len().max(next.outer.len()),
         &akita_types::AkitaSetupSeed::shake256_paged_v1([57; 32]),
@@ -812,4 +832,368 @@ fn check_successor(
             .flat_map(u128::to_le_bytes)
             .collect::<Vec<_>>()
     );
+}
+
+fn compare_recursive_response(
+    fold: &NativeRootFold,
+    p: &SuccessorProfile,
+    compact: &[u32],
+    point: &[u128],
+) {
+    use akita_config::proof_optimized::fp128::Field;
+    let field = |x| unsafe { Field::from_canonical_u128(x) };
+    let signed = |d: i32| {
+        let x = field(u128::from(d.unsigned_abs()));
+        if d < 0 {
+            field(0) - x
+        } else {
+            x
+        }
+    };
+    let unpack = |b: &Buffer| -> Vec<i8> {
+        b.read()
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .map(|x| x as i8)
+            .collect()
+    };
+    let digits = unpack(&fold.successor.digits);
+    let z = unpack(&fold.recursive.response);
+    let inner = fold.successor.inner.read();
+    let q_a = fold.recursive.inner_quotient.read();
+    let n = p.inner.degree;
+    let embedding = n / 64;
+    let columns = p.inner.columns;
+    let depth = p.response_depth as usize;
+    let eq = |first: usize, len: usize, i: usize| {
+        (0..len).fold(field(1), |v, bit| {
+            let r = field(point[first + bit]);
+            v * if i >> bit & 1 == 0 { field(1) - r } else { r }
+        })
+    };
+    let part = fold.recursive.partials.read();
+    for block in [0, p.blocks / 2, p.blocks - 1] {
+        for coefficient in [0, 13, 63] {
+            let mut want = field(0);
+            for pos in 0..columns {
+                for low in 0..embedding {
+                    let i = (block * columns + pos) * n + coefficient * embedding + low;
+                    want += signed(i32::from(digits[i]))
+                        * eq(n.ilog2() as usize, columns.ilog2() as usize, pos)
+                        * eq(0, embedding.ilog2() as usize, low);
+                }
+            }
+            let i = (block * 64 + coefficient) * 4;
+            assert_eq!(scalar_from_words(&part[i..i + 4]), want.to_canonical_u128());
+        }
+    }
+    let actual = |chunk, col, k| -> i32 {
+        (0..depth)
+            .map(|digit| {
+                let at = ((chunk * columns + col) * depth + digit) * n + k;
+                i32::from(z[at]) << (p.log_basis as usize * digit)
+            })
+            .sum()
+    };
+    for chunk in 0..8 {
+        for col in [0, columns / 2, columns - 1] {
+            for k in [0, 17, n - 1] {
+                let mut expected = 0;
+                for block in p.chunks[chunk] as usize..p.chunks[chunk + 1] as usize {
+                    for coin in &compact[block * 41..(block + 1) * 41] {
+                        let c = *coin as i32;
+                        let code = (c.unsigned_abs() - 1) as usize;
+                        let shift = (code % 64) * embedding;
+                        let mag = (1 + code / 64) as i32;
+                        let j = (n + k - shift) % n;
+                        let d = digits[(block * columns + col) * n + j];
+                        expected +=
+                            i32::from(d) * c.signum() * mag * if shift > k { -1 } else { 1 };
+                    }
+                }
+                assert_eq!(actual(chunk, col, k), expected);
+            }
+        }
+    }
+    let key = akita_types::derive_public_matrix_prefix::<Field>(
+        p.inner.len(),
+        &akita_types::AkitaSetupSeed::shake256_paged_v1([57; 32]),
+    );
+    let source = key.as_field_slice();
+    for k in [0, 15, n - 1] {
+        let mut a = field(0);
+        for b in 0..p.blocks {
+            for &raw in &compact[b * 41..(b + 1) * 41] {
+                let c = raw as i32;
+                let code = (c.unsigned_abs() - 1) as usize;
+                let shift = (code % 64) * embedding;
+                if shift > k {
+                    let index = 4 * (b * p.inner.rows * n + n + k - shift);
+                    let v = field(scalar_from_words(&inner[index..index + 4]));
+                    a += signed(c.signum() * (1 + code as i32 / 64)) * v;
+                }
+            }
+        }
+        for col in 0..columns {
+            for j in k + 1..n {
+                let z = (0..8).map(|chunk| actual(chunk, col, j)).sum::<i32>();
+                a -= signed(z) * source[col * n + n + k - j];
+            }
+        }
+        assert_eq!(
+            scalar_from_words(&q_a[4 * k..4 * k + 4]),
+            a.to_canonical_u128()
+        );
+    }
+
+    let q = fold.recursive.quotient.read();
+    for k in [0, 17, 63] {
+        let mut expected = field(0);
+        for b in 0..p.blocks {
+            for &raw in &compact[b * 41..(b + 1) * 41] {
+                let c = raw as i32;
+                let code = (c.unsigned_abs() - 1) as usize;
+                let shift = code % 64;
+                if shift > k {
+                    let i = 4 * (b * 64 + 64 + k - shift);
+                    expected += signed(c.signum() * (1 + code as i32 / 64))
+                        * field(scalar_from_words(&part[i..i + 4]));
+                }
+            }
+        }
+        assert_eq!(
+            scalar_from_words(&q[4 * k..4 * k + 4]),
+            expected.to_canonical_u128()
+        );
+    }
+}
+
+fn check_second_layout(fold: &NativeRootFold, p: &SuccessorProfile, rounds: usize) {
+    use akita_challenges::SparseChallengeConfig;
+    use akita_params::{
+        BlockGeometry, ChunkedWitnessCfg, CommitmentPayloadMode, CommitmentSliceCount,
+        CommittedGroupParams, CommittedSourceEncoding, GadgetDigits, GroupCommitPhaseParams,
+        GroupOpenPhaseParams, GroupOpeningPlan, InnerCommitMatrixParams, OpenCommitMatrixParams,
+        OpeningClaimsLayout, OpeningMethod, OuterCommitMatrixParams, PolynomialGroupLayout,
+        RelationQuotientPlan, RelationWitnessGeometry, RingRelationMode, RoleParams, SisMatrixRole,
+        SisModulusProfileId, SisTableDigest, SisTableKey, WitnessLayout,
+        DEFAULT_SIS_SECURITY_POLICY,
+    };
+    let recursive = &fold.recursive;
+    let sis = |role, n: usize, bound| SisTableKey {
+        policy: DEFAULT_SIS_SECURITY_POLICY,
+        table_digest: SisTableDigest::CURRENT,
+        modulus_profile: SisModulusProfileId::Q128OffsetA7F7,
+        role,
+        ring_dimension: n as u32,
+        coeff_linf_bound: bound,
+    };
+    let cap = (1u128 << p.log_basis) - 1;
+    let inner = InnerCommitMatrixParams::try_new_with_min_rank(
+        sis(SisMatrixRole::Inner, p.inner.degree, 6684468),
+        p.inner.columns,
+    )
+    .unwrap();
+    let outer = OuterCommitMatrixParams::try_new_with_min_rank(
+        sis(SisMatrixRole::Outer, p.outer.degree, cap),
+        p.outer.columns,
+    )
+    .unwrap();
+    let opening = OpenCommitMatrixParams::try_new_with_min_rank(
+        sis(SisMatrixRole::Open, 64, cap),
+        p.opening.columns,
+    )
+    .unwrap();
+    let profile = GroupCommitPhaseParams {
+        version: GroupCommitPhaseParams::VERSION,
+        group: PolynomialGroupLayout::new(rounds, 1),
+        blocks: BlockGeometry::new(p.live / p.inner.degree, p.inner.columns, p.blocks),
+        outer_slice_count: CommitmentSliceCount::try_new(p.slices).unwrap(),
+        inner: RoleParams::new(GadgetDigits::new(p.log_basis, 1), inner),
+        outer: RoleParams::new(GadgetDigits::new(p.log_basis, p.depth as usize), outer),
+    };
+    let mut params = CommittedGroupParams::try_new(
+        vec![GroupOpenPhaseParams {
+            profile,
+            opening: GroupOpeningPlan {
+                opening_method: OpeningMethod::SubringCoefficientPacking {
+                    challenge_subring_dimension: 64,
+                },
+                fold_challenge_config: SparseChallengeConfig {
+                    count_pm1: 31,
+                    count_pm2: 10,
+                },
+                log_basis_open: p.log_basis,
+                num_digits_open: p.depth as usize,
+                num_digits_fold: p.response_depth as usize,
+            },
+            setup_natural_len: None,
+        }],
+        opening,
+        CommitmentPayloadMode::Compressed,
+        RingRelationMode::QuotientLift,
+        CommittedSourceEncoding::CanonicalCoefficientTable,
+        ChunkedWitnessCfg {
+            num_chunks: 8,
+            num_activated_levels: 2,
+        },
+    )
+    .unwrap();
+    params.successor_block_len = Some(65536);
+    params.witness_chunk_ends = p.chunks[1..].iter().map(|&n| n as usize).collect();
+    let claims = OpeningClaimsLayout::new(rounds, 1).unwrap();
+    let geometry = RelationWitnessGeometry::for_level(&params, &claims, 1).unwrap();
+    let layout = WitnessLayout::new(
+        &params,
+        &claims,
+        &geometry,
+        8,
+        RelationQuotientPlan::for_field_bits(&params, 128).unwrap(),
+    )
+    .unwrap();
+    check_layout(
+        &layout,
+        &recursive.successor,
+        WitnessDigits {
+            z: &recursive.response,
+            packing: &recursive.quotient,
+            a: &recursive.inner_quotient,
+            quotients: &recursive.other_quotients,
+            commit: &fold.successor.products,
+            open: &recursive.products,
+            chunks: p.chunks,
+            polynomials: 1,
+            a_rows: p.inner.rows,
+            a_degree: p.inner.degree,
+            b_degree: p.outer.degree,
+            d_degree: 64,
+            b_slices: p.slices,
+            retained: 64,
+            depth: p.depth,
+            basis: p.log_basis,
+            alignment: 65536,
+        },
+    );
+}
+
+fn check_layout(
+    layout: &akita_params::WitnessLayout,
+    successor: &SuccessorCommitment,
+    w: WitnessDigits<'_>,
+) -> Vec<i8> {
+    assert_eq!(layout.live_coeff_len(), successor.live_coefficients());
+    let bytes = |b: &Buffer| {
+        b.read()
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .map(|v| v as i8)
+            .collect::<Vec<_>>()
+    };
+    let witness = bytes(&successor.digits);
+    let response = bytes(w.z);
+    let e = bytes(&w.open[0].source);
+    let t = bytes(&w.commit[0].source);
+    let mut expected = vec![0i8; witness.len()];
+    for unit in layout.units() {
+        let z = unit.z_range();
+        let start = z.len() * unit.chunk_index();
+        expected[z.clone()].copy_from_slice(&response[start..start + z.len()]);
+        for poly in 0..w.polynomials {
+            for block in unit.global_block_range() {
+                for (digits, is_t, ranks, slices, source, role) in [
+                    (&e, false, 1, 1, w.retained, w.d_degree),
+                    (&t, true, w.a_rows, w.b_slices, w.a_degree, w.b_degree),
+                ] {
+                    let per_slice = w.chunks[8] as usize / slices;
+                    let block_index =
+                        (block / per_slice * w.polynomials + poly) * per_slice + block % per_slice;
+                    for rank in 0..ranks {
+                        for sub in 0..source / role {
+                            for digit in 0..w.depth as usize {
+                                let start = ((((block_index * ranks + rank) * (source / role)
+                                    + sub)
+                                    * w.depth as usize)
+                                    + digit)
+                                    * role;
+                                let index = if is_t {
+                                    unit.t_coefficient_index(
+                                        source,
+                                        role,
+                                        w.polynomials,
+                                        ranks,
+                                        w.depth as usize,
+                                        poly,
+                                        block,
+                                        rank,
+                                        sub,
+                                        digit,
+                                        0,
+                                    )
+                                } else {
+                                    unit.e_coefficient_index(
+                                        role,
+                                        w.polynomials,
+                                        w.depth as usize,
+                                        poly,
+                                        block,
+                                        sub,
+                                        digit,
+                                        0,
+                                    )
+                                }
+                                .unwrap();
+                                expected[index..index + role]
+                                    .copy_from_slice(&digits[start..start + role]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut values = [
+        w.packing,
+        w.a,
+        &w.quotients[0],
+        &w.quotients[3],
+        &w.quotients[1],
+        &w.quotients[4],
+        &w.quotients[2],
+        &w.quotients[5],
+    ]
+    .into_iter()
+    .flat_map(|b| {
+        b.read()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| scalar_from_words(w))
+            .collect::<Vec<_>>()
+    });
+    for row in layout.r_rows() {
+        for k in 0..row.geometry().physical_coefficient_width() {
+            let base = 1i128 << w.basis;
+            let v = values.next().unwrap();
+            let mut x = if v > MODULUS / 2 {
+                -((MODULUS - v) as i128)
+            } else {
+                v as i128
+            };
+            for digit in 0..w.depth as usize {
+                let d = (x + base / 2).rem_euclid(base) - base / 2;
+                x = (x - d) / base;
+                expected[row.coefficient_index(digit, 0, k).unwrap()] = d as i8;
+            }
+        }
+    }
+    assert!(values.next().is_none());
+    for (index, layer) in layout.compression_layers().iter().enumerate() {
+        expected[layer.f_spans()[0].1.range()].copy_from_slice(&bytes(&w.commit[index + 1].source));
+        expected[layer.h_span().range()].copy_from_slice(&bytes(&w.open[index + 1].source));
+    }
+    assert!(
+        witness == expected,
+        "successor table differs from native witness layout"
+    );
+    witness
 }

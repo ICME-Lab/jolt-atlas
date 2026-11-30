@@ -841,3 +841,20 @@ not process peak memory. The setup also retains the seeded coefficient
 buffer so it can evaluate keys without a host readback or re-expansion.
 The timings stop after the root Stage 2 witness evaluation. They exclude
 the recursive suffix and a complete model proof or verification.
+
+## First recursive opening and outgoing commitment
+
+Same synthetic inputs, Mac, and median procedure as the Stage 2 benchmark.
+
+| Columns | Setup ms | Root commit ms | Root H ms | Fold through recursive ring switch ms | Total ms | Prefix bytes |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 194.27 | 7.67 | 2.66 | 86.29 | 96.69 | 3,349 |
+| 47 | 299.30 | 69.75 | 8.30 | 217.99 | 296.02 | 3,577 |
+
+The fold includes the root and one recursive Metal submission for accepted
+nonces. The difference from the earlier 47-column total of 208.88 ms is
+87.14 ms, including the additional recursive work and run-to-run variation.
+The 47-column result retains 11,267,200 bytes of Metal buffers, excluding
+keys, root inputs, and temporary buffers. The outgoing witness is packed as
+signed bytes. The first recursive level's sumchecks, the later proof
+levels, and model proof generation and verification are outside the timing.

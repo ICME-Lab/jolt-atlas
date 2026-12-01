@@ -2,36 +2,36 @@
 name = "akita-gpu-prover"
 version = "0.1.0"
 edition = "2021"
-autotests = false
 
 [workspace]
 resolver = "2"
 
 [dependencies]
+bytemuck = "1"
+sha3 = "0.10"
+jolt-akita = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101f9a38cff9c9b26289f0c27b124d0602d0", default-features = false, features = ["parallel"] }
+jolt-field = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101f9a38cff9c9b26289f0c27b124d0602d0", default-features = false, features = ["solinas"] }
+jolt-openings = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101f9a38cff9c9b26289f0c27b124d0602d0", default-features = false }
+jolt-poly = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101f9a38cff9c9b26289f0c27b124d0602d0", default-features = false }
+jolt-transcript = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101f9a38cff9c9b26289f0c27b124d0602d0", default-features = false, features = ["transcript-keccak"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+jolt-akita = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101f9a38cff9c9b26289f0c27b124d0602d0", default-features = false, features = ["metal"] }
+jolt-metal = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101f9a38cff9c9b26289f0c27b124d0602d0" }
+
+[patch."https://github.com/a16z/jolt"]
+jolt-metal = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101f9a38cff9c9b26289f0c27b124d0602d0" }
+jolt-field = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101f9a38cff9c9b26289f0c27b124d0602d0" }
+jolt-poly = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101f9a38cff9c9b26289f0c27b124d0602d0" }
+jolt-transcript = { git = "https://github.com/ClankPan/jolt.git", rev = "5022101f9a38cff9c9b26289f0c27b124d0602d0" }
+
+[patch."https://github.com/a16z/arkworks-algebra"]
+ark-serialize = { git = "https://www.github.com/a16z/arkworks-algebra", rev = "b8f0f5129501c42c8a934f4832746d335c8f8ca1" }
 
 [profile.test]
 opt-level = 3
 lto = "off"
 
-[profile.build-fast]
-inherits = "release"
-incremental = true
-lto = "off"
-overflow-checks = true
-
 [dev-dependencies]
-akita-params = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294", default-features = false, features = ["test-support"] }
-akita-types = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294", default-features = false, features = ["test-support", "prover"] }
-akita-transcript = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294" }
-akita-error = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294" }
-akita-schedules = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294", default-features = false }
-akita-config = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294", default-features = false }
-akita-challenges = { git = "https://github.com/GUJustin/akita.git", rev = "5668262bcc0e8ddef005051fa66ad84255431294", default-features = false }
-
-[[test]]
-name = "segment"
-path = "tests/segment.rs"
-
-[[test]]
-name = "product"
-path = "tests/product.rs"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }

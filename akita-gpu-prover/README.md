@@ -1,27 +1,25 @@
-# Qwen3 Metal execution and Akita proof development
+# Self-contained Akita Metal work
 
-`Checkpoint::load` reads a Qwen3 configuration and safetensors checkpoint.
-`Executor::infer` computes selected greedy outputs with Q14 arithmetic on
-Metal. `Executor::trace` also passes the device buffers for each layer to a
-consumer before releasing the layer's scratch memory. Those buffers include
-the input and output residuals, attention scores and weights, Q14
-projection remainders, and SiLU and exponential lookup addresses.
+The Cargo package uses the Rust standard library. The native bridge links
+the system Metal and Foundation frameworks through Apple Clang.
 
-The first Q projection has an Akita relation proof. The prover evaluates
-the GPU-resident quotient and remainder at a common point and opens both
-columns with one Akita batch argument. The verifier folds public inputs
-and weights separately and checks the rescaling identity in the field.
-
-Tests check full integer forward execution and the first projection proof
-independently. Tight rounding constraints, the remaining model relations,
-and a full-model proof are pending. The first projection uses the native
-dense Akita CPU backend with Metal witness preparation and evaluation.
+The current kernel computes batches of sparse K16 negacyclic ring products
+for dimensions 128 and 512. It uploads the public polynomials when the
+plan is created. Tests compare every coefficient of 47 products at each
+dimension against an independent scalar calculation.
 
 ```sh
 cargo test --manifest-path akita-gpu-prover/Cargo.toml
 ```
 
-See [the segment design](../specs/qwen3-metal-segments.md) for the proof
-statement and end-to-end acceptance criteria. Commit `a76c829d7` preserves
-the archived Sumcheck prototype. Commit `17df19dd0` preserves the older
-end-to-end GPU prover and its benchmark record.
+This operation is part of the inner commitment arithmetic. The full Akita
+commitment and recursive opening are pending. Commit `4986deec1` preserves
+the previous Qwen3 executor and first projection proof.
+
+Before removing the external adapter, the archived implementation history
+and a synthetic replay established the old backend boundary. Its K16
+16-variable/47-column schedule used D128 and issued no Metal commitment,
+packing, or root-fold dispatches. Its 21-variable/34-column D512
+single-chunk schedule ran all three operations on Metal and performed the
+remaining recursive proof on CPU. Those observations describe the old
+adapter.

@@ -221,6 +221,26 @@ kernel void setup_pages(device const uchar *prefix,device F *key,constant uint2 
     }
 }
 struct Layout { uint polys,blocks,slices,ranks,cols,degree; };
+// At most 2048 signed digits of magnitude four contribute to each limb.
+inline F reduce_signed_limbs(long4 x) {
+    F low;
+    long carry=0;
+    for(uint i=0;i<4;i++){
+        long v=x[i]+carry;low[i]=uint(v);carry=v>>32;
+    }
+    ulong correction=ulong(abs(carry))*delta;
+    F high=as_type<F>(ulong2(correction,0));
+    low=field_add(low,F(0));
+    return carry<0?field_sub(low,high):field_add(low,high);
+}
+// Each half-limb sum stays below 2048 * 4 * 65535, including wrap terms.
+struct LimbSum {
+    int4 lo,hi;
+    void add(F v,int d) thread {
+        lo+=int4(v&0xffffu)*d;hi+=int4(v>>16)*d;
+    }
+    F value() const thread {return reduce_signed_limbs(long4(lo)+long4(hi)*65536l);}
+};
 kernel void sparse_image(device const uchar *addresses,device const F *key,device F *images,
                          constant Layout &l,uint i [[thread_position_in_grid]]) {
     uint degree=l.degree, mask=degree-1,k=i%degree,rank=i/degree%l.ranks;
@@ -228,14 +248,14 @@ kernel void sparse_image(device const uchar *addresses,device const F *key,devic
     if(group>=l.polys*l.blocks) return;
     uint block=group%per+(group/(per*l.polys))*per,poly=group/per%l.polys;
     uint stride=l.cols*degree/16;
-    F sum=0;
+    LimbSum sum={};
     for(uint j=0;j<stride;j++){
         uint a=addresses[(poly*l.blocks+block)*stride+j];if(a==16) continue;
         uint term=j*16+a, exponent=term&mask;
         F v=key[rank*l.cols*degree+(term&~mask)+((k-exponent)&mask)];
-        sum=k<exponent?field_sub(sum,v):field_add(sum,v);
+        sum.add(v,k<exponent?-1:1);
     }
-    images[i]=sum;
+    images[i]=sum.value();
 }
 inline void write_balanced(F x,device char *dst,uint stride,uint bits=3,uint depth=43) {
     if(x.w>0x7fffffff||(x.w==0x7fffffff&&all(x.yz==~0u)&&x.x>0x80002c04)){
@@ -256,16 +276,15 @@ kernel void outer_tiles(device const char *digits,device const F *key,device F *
                         constant uint2 &shape,uint i [[thread_position_in_grid]]) {
     uint k=i%128,tile=i/128%shape.y,slice=i/(shape.y*128);
     uint start=tile*16;
-    F sum=0,high=0;
+    LimbSum low={},high={};
     for(uint ring=start;ring<min(start+16,shape.x);ring++){
         for(uint j=0;j<128;j++){
-            int d=digits[(slice*shape.x+ring)*128+j];if(!d) continue;
-            F v=scale_word(key[ring*128+((k-j)&127)],uint(abs(d)));
-            sum=((d<0)!=(k<j))?field_sub(sum,v):field_add(sum,v);
-            if(k<j) high=d<0?field_sub(high,v):field_add(high,v);
+            int d=digits[(slice*shape.x+ring)*128+j];if(!d)continue;
+            F v=key[ring*128+((k-j)&127)];
+            if(k<j)high.add(v,d);else low.add(v,d);
         }
     }
-    parts[2*i]=sum;parts[2*i+1]=high;
+    F wrap=high.value();parts[2*i]=field_sub(low.value(),wrap);parts[2*i+1]=wrap;
 }
 kernel void outer_sum(device const F *partial,device F *out,device F *quotient,constant uint2 &shape,
                       uint i [[thread_position_in_grid]]) {
@@ -761,24 +780,35 @@ kernel void successor_witness(device const uint *spans,device const char *z,devi
     write_balanced(v,dst+(i/ring)*cfg.z*ring+i%ring,ring,cfg.y,cfg.z);
 }
 
+// 2048 signed bytes times a 12-bit limb fit in an i32 (2048 * 128 * 4095).
+struct ByteDot {
+    int4 low,middle,high;
+    void add(F value,int digit) thread {
+        low+=int4(value&4095u)*digit;
+        middle+=int4((value>>12)&4095u)*digit;
+        high+=int4(value>>24)*digit;
+    }
+    F value() const thread {
+        return reduce_signed_limbs(long4(low)+long4(middle)*4096l+long4(high)*16777216l);
+    }
+};
 struct MatrixProduct { uint degree, columns, ranks, blocks, live; };
 kernel void matrix_tiles(device const char *src,device const F *key,device F *parts,
     constant MatrixProduct &p,uint i [[thread_position_in_grid]]) {
     uint d=p.degree,tiles=(p.columns+15)/16,k=i%d,tile=i/d%tiles;
     uint output=i/(tiles*d),rank=output%p.ranks,block=output/p.ranks;
     if(block>=p.blocks)return;
-    F acc=0,high=0;
+    ByteDot low={},high={};
     for(uint c=tile*16;c<min(p.columns,tile*16+16);c++){
         uint base=(block*p.columns+c)*d;if(base>=(p.live&0x7fffffffu))break;
         for(uint j=0;j<d;j++){
             int digit=src[base+j];if(!digit)continue;
-            F v=scale_word(key[(rank*p.columns+c)*d+((k-j)&(d-1))],abs(digit));
-            if((p.live>>31)&&k<j)high=digit<0?field_sub(high,v):field_add(high,v);
-            acc=((k<j)!=(digit<0))?field_sub(acc,v):field_add(acc,v);
+            F v=key[(rank*p.columns+c)*d+((k-j)&(d-1))];
+            if(k<j)high.add(v,digit);else low.add(v,digit);
         }
     }
-    parts[i]=acc;
-    if(p.live>>31)parts[p.blocks*p.ranks*d*tiles+i]=high;
+    F wrap=high.value();parts[i]=field_sub(low.value(),wrap);
+    if(p.live>>31)parts[p.blocks*p.ranks*d*tiles+i]=wrap;
 }
 kernel void matrix_sum(device const F *parts,device F *image,constant MatrixProduct &p,
     uint i [[thread_position_in_grid]]) {
@@ -1128,14 +1158,17 @@ kernel void margin_row_bind(device const Quartic *src,device Quartic *out,device
     if(i>=pairs)return;Quartic x=src[2*i],y=src[2*i+1];
     out[i]={fold(x.a,y.a,*r),fold(x.b,y.b,*r),fold(x.c,y.c,*r),F(0)};
 }
+inline void bind_cubic(device F *messages,device ulong *digest,device F *r,Quartic sum){
+    messages[0]=sum.a;messages[1]=sum.b;messages[2]=sum.c;
+    ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];
+    for(uint j=0;j<3;j++){ulong2 f=as_type<ulong2>(messages[j]);s[4+2*j]=f.x;s[5+2*j]=f.y;}
+    head_hash(s,10);for(uint j=0;j<4;j++)digest[j]=s[j];*r=field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
+}
 kernel void margin_round_end(device const Quartic *parts,device F *messages,device ulong *digest,
     device F *r,constant uint &groups,uint lane [[thread_index_in_threadgroup]]){
     Quartic sum={};for(uint i=lane;i<groups;i+=128)sum=plus4(sum,parts[i]);
     threadgroup Quartic tmp[128];sum4(tmp,sum,lane);if(lane)return;
-    sum=tmp[0];messages[0]=sum.a;messages[1]=sum.b;messages[2]=sum.c;
-    ulong s[25]={};for(uint j=0;j<4;j++)s[j]=digest[j];
-    for(uint j=0;j<3;j++){ulong2 f=as_type<ulong2>(messages[j]);s[4+2*j]=f.x;s[5+2*j]=f.y;}
-    head_hash(s,10);for(uint j=0;j<4;j++)digest[j]=s[j];*r=field_add(as_type<F>(ulong2(s[0],s[1])),F(0));
+    bind_cubic(messages,digest,r,tmp[0]);
 }
 kernel void margin_terminal(device const Quartic *rows,device F *evals,constant uint &unused,uint i [[thread_position_in_grid]]){
     if(i<47)evals[i]=rows[i].a;
@@ -1622,17 +1655,21 @@ kernel void silu_select_rounds(device F *x,device ulong *chain,device F *out,dev
 // Terminal instance shared by both schedules: six 256-column degree-64 blocks.
 kernel void terminal_images(device const char *w,device const F *key,device const F *eq,device F *images,
                             constant uint &live,uint i [[thread_position_in_grid]]){
-    if(i>=6*320)return;uint block=i/320,part=i/64%5,k=i%64;F z=0;
-    for(uint c=0;c<256;c++){
-        uint start=(block*256+c)*64;
-        if(start>=live)break;
-        if(!part)z=field_add(z,signed_scale(eq[c],w[start+k]));
+    uint tile=i/1920,output=i%1920,block=output/320,part=output/64%5,k=output%64;
+    ByteDot acc={};
+    for(uint c=16*tile;c<16*(tile+1);c++){
+        uint start=(block*256+c)*64;if(start>=live)break;
+        if(!part)acc.add(eq[c],w[start+k]);
         else for(uint j=0;j<64;j++){
-            int v=w[start+j];F a=key[((part-1)*256+c)*64+((k-j)&63)];
-            z=field_add(z,signed_scale(a,j>k?-v:v));
+            int v=w[start+j];
+            if(v)acc.add(key[((part-1)*256+c)*64+((k-j)&63)],j>k?-v:v);
         }
     }
-    images[i]=z;
+    images[i]=acc.value();
+}
+kernel void terminal_image_sum(device const F *parts,device F *out,constant uint &tiles,
+    uint i [[thread_position_in_grid]]){
+    F sum=0;for(uint t=0;t<tiles;t++)sum=field_add(sum,parts[t*1920+i]);out[i]=sum;
 }
 kernel void terminal_bind(device const F *image,device const Channel *prior,device Channel *ch,
                           device const ulong *point,device const ulong *opening,device ulong *digests,
@@ -2348,12 +2385,15 @@ kernel void input_squares(device const int *raw,device const int *weights,device
     F y=field_add(times(stats[4*r+7],x),signed_scale(eq_index(coords+r,ctz(cfg.w),c),weights[c]));
     work[i]={x,eq_index(stats+3*r+7,r,t),y,cfg.z==2?F(0):times(times(stats[4*r+8],eq_index(mid,ctz(cfg.w),c)),cfg.z?eq_index(skip_time,r,t):word(t==cfg.x))};
 }
+inline Quartic square_coefficients(Quartic z,Quartic v){
+    F dx=field_sub(v.a,z.a),de=field_sub(v.b,z.b),dy=field_sub(v.c,z.c);
+    F p0=field_add(times(z.b,z.c),z.d),p2=times(de,dy),p1=field_add(field_add(times(de,z.c),times(z.b,dy)),field_sub(v.d,z.d));
+    return {times(z.a,p0),field_add(times(z.a,p2),times(dx,p1)),times(dx,p2),F(0)};
+}
 kernel void input_square_terms(device const Quartic *work,device Quartic *parts,constant uint &pairs,
     uint g [[threadgroup_position_in_grid]],uint j [[thread_index_in_threadgroup]]){
     Quartic sum={};for(uint i=g*512+j;i<min((g+1)*512,pairs);i+=128){
-        Quartic z=work[i],v=work[i+pairs];F dx=field_sub(v.a,z.a),de=field_sub(v.b,z.b),dy=field_sub(v.c,z.c);
-        F p0=field_add(times(z.b,z.c),z.d),p2=times(de,dy),p1=field_add(field_add(times(de,z.c),times(z.b,dy)),field_sub(v.d,z.d));
-        sum=plus4(sum,{times(z.a,p0),field_add(times(z.a,p2),times(dx,p1)),times(dx,p2),F(0)});
+        sum=plus4(sum,square_coefficients(work[i],work[i+pairs]));
     }
     threadgroup Quartic tmp[128];sum4(tmp,sum,j);if(!j)parts[g]=tmp[0];
 }
@@ -3066,4 +3106,22 @@ kernel void rounding_head_values(device const uchar *digits,device const F *basi
     threadgroup F sums[128]; sums[c]=v;threadgroup_barrier(mem_flags::mem_threadgroup);
     for(uint n=64;n;n>>=1){if(c<n)sums[c]=field_add(sums[c],sums[c+n]);threadgroup_barrier(mem_flags::mem_threadgroup);}
     if(c==0)out[g]=sums[0];
+}
+
+kernel void input_square_tail(device const Quartic *work,device F *messages,device ulong *digest,
+    device F *points,device F *result,constant uint &pairs,uint j [[thread_index_in_threadgroup]]){
+    threadgroup Quartic rows[256],sums[128];
+    if(j<pairs){rows[j]=work[j];rows[j+pairs]=work[j+pairs];}
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint n=pairs;n;n>>=1){
+        Quartic a={},b={},term={};
+        if(j<n){a=rows[j];b=rows[j+n];term=square_coefficients(a,b);}
+        sum4(sums,term,j);
+        if(!j)bind_cubic(messages,digest,points,sums[0]);
+        threadgroup_barrier(mem_flags::mem_device|mem_flags::mem_threadgroup);
+        if(j<n){F r=*points;rows[j]={fold(a.a,b.a,r),fold(a.b,b.b,r),fold(a.c,b.c,r),fold(a.d,b.d,r)};}
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        messages+=3;points++;
+    }
+    if(!j)*result=rows[0].a;
 }

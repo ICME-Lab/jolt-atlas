@@ -78,6 +78,22 @@ The prover checks the device’s maximum buffer length and recommended working
 set before allocating. For proving, it also checks the combined size of the
 main archives, residuals, scores and logits before the forward pass.
 
+Run the checkpoint benchmark from this crate with a whitespace-delimited file
+of token IDs. The default output position is the last token. Set
+`QWEN3_POSITIONS` to comma-separated zero-based positions to certify more
+than one selection.
+
+```sh
+QWEN3_CHECKPOINT=/path/to/model.safetensors QWEN3_TOKENS=tokens.txt \
+QWEN3_PROOF_FILE=qwen.proof cargo test --test product checkpoint_proof -- --ignored --exact --nocapture
+```
+
+To verify the saved file in a fresh process, use the same checkpoint, tokens
+and positions, set `QWEN3_VERIFY_FILE=qwen.proof` and supply the claimed IDs in
+`QWEN3_EXPECTED_IDS` (comma-separated). This invocation uses CPU verification
+only and also checks rejection of a truncated file, trailing bytes and a
+modified winning score.
+
 At the embedding boundary, the verifier uses public input rows and the first
 layer’s public RMSNorm weights to check the divisor, inverse, signed rounding
 remainder and both square-root bounds. No witness commitment is needed there.
@@ -124,7 +140,7 @@ reduces the four address digits to evaluations at the same row and digit
 point in four quadratic Sumcheck rounds. The verifier checks the transcript
 and derives the same point. The forward pass packs the actual gate indices and
 commits their four nibbles in columns indexed by token and digit. The root
-payloads enter the transcript before any model challenge. `Trace::open_lookups`
+payloads enter the transcript before any model challenge. The Metal prover
 evaluates each group's columns at the model query. Sixteen cubic Sumcheck
 rounds bind these evaluations to one active address per live channel, all-zero
 padding and a two-bit most significant digit. The verifier checks the final
@@ -166,6 +182,8 @@ seven within-head coordinates come from the output projection.
 The weighted-value divisions use the exponential sum of the corresponding
 row and head. Their signed remainder bounds use three 16-bit limbs. The
 last layer shares four groups of commitments across its query heads for K
-projection, V projection, key RMSNorm and key RoPE. Each head opens those
-commitments at the points used by its attention proof. See
+projection, V projection, key RMSNorm and key RoPE. All 16 query heads use the same channel point for
+V. A single batch authenticates the eight KV-head evaluations per token,
+and each query head uses its own time weights. K, key RMSNorm and key RoPE
+retain their per-head queries. See
 [BENCHMARKS.md](BENCHMARKS.md) for the coverage of each measured build.

@@ -1670,8 +1670,8 @@ The two verification runs used different system loads. Their timing
 difference does not isolate the effect of reordering the checks. The table
 excludes checkpoint loading and public key setup.
 
-For one selected position at the end of 1,024 input tokens, the current
-layout requires between **313,899 and 368,061 lookup openings**. This is a
+For one selected position at the end of 1,024 input tokens, that
+layout required between **313,899 and 368,061 lookup openings**. This is a
 count from the layout, independent of Metal timing. Only the observed SiLU
 and attention masks change it within that interval. Each inner layer has
 23 narrow and two wide rounding inputs, plus four lookup layouts for SiLU
@@ -1679,3 +1679,57 @@ and the attention scores and intervals. The final layer makes four queries
 per query head. The rounding archive alone is 5.75 GiB at that length.
 Writing an opening as it finishes removes the need to retain the entire
 serialized proof on the prover. It leaves the opening count unchanged.
+
+### Full Qwen3-0.6B model and Akita openings after batching the final V projection
+
+The 16-token benchmark uses the same Q14 checkpoint, input IDs and last
+greedy position for both backends. Both return ID 504. Generation includes
+writing the proof and excludes model loading, key setup and verification.
+
+The model verifier now authenticates eight KV-head evaluations together for
+the final V projection. All sixteen query heads share the within-head channel
+point and retain their own time weights. At 16 tokens this removes 60 openings.
+At 1,024 tokens it saves 3,600 openings for the final position, leaving
+310,299 to 364,461 depending on the model's lookup masks.
+
+For the 16-token file, 2,978 distinct lookup roots contain 127,263 live
+columns. The inner blocks alone commit 2,754 groups of rounding witnesses.
+Deduplicating identical commitments would save zero groups on this input.
+With 3,158 lookup openings, a total budget of 13.32 seconds leaves less
+than 4.22 ms for each opening even before accounting for the model.
+
+Using the 16-variable, 47-column PCS, the median complete opening of a
+single committed group went from 321 ms to 256 ms. Each median uses six
+warm observations from two runs. The encoded proofs matched byte for byte
+(73,314 bytes). The timer includes the recursive opening and serialization
+and excludes the model lookup Sumcheck. The GPU now accumulates signed
+small digits in bounded integer limbs before reducing in the field.
+The RMSNorm Sumcheck also finishes its last eight rounds within one Metal
+threadgroup, following the structure of FlashProve's token Sumcheck.
+
+| Single last-token selection, 16 input tokens | GPU Akita |
+| --- | ---: |
+| Forward and witness capture, device time | 0.039 s |
+| Lookup commitments, device time | 14.809 s |
+| Reverse model and output head, including its commitments, device time | 1.484 s |
+| Model and commitments, wall time | 16.349 s |
+| Thirteen output-head openings | 3.358 s |
+| 3,158 lookup openings | 859.761 s |
+| Generation including writing the proof | 879.473 s |
+| Independent CPU verification | 415.458 s |
+| Proof size | 244,720,729 bytes |
+
+The previous 16-token measurement took 51.185 s for the model and
+commitments, 4.275 s for output-head openings and 1,087.449 s for 3,218
+lookup openings. Its proof occupied 249,232,824 bytes. In the new run
+lookup openings account for 97.8% of generation time. The existing
+CPU-oriented BitZ prover generated and wrote its 33,991,455-byte proof
+in 13.320 s and verified it in 1.628 s on 11 threads.
+The independent verifier also rejected truncation, a trailing byte and a
+modified winning score. An unrelated compiler workload was active during
+CPU verification.
+
+For a CPU-only comparison, a benchmark-only binary returned false from
+both optional Metal hooks in BitZ to select its existing CPU fallbacks.
+There were seven GKR fallback calls and zero projection calls. It generated
+the same-size proof in 24.119 s and verified it in 2.362 s.

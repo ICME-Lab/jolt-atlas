@@ -378,6 +378,8 @@ mod metal {
                     "projection_archive",
                     "mlp_rounding_archive",
                     "rounding_head_values",
+                    "input_square_tail",
+                    "terminal_image_sum",
                 ] {
                     let f =
                         Object::take(send!(lib.id(),"newFunctionWithName:",Id=>string(name);Id))?;
@@ -766,6 +768,7 @@ mod metal {
             let m = self.metal;
             let eq = m.buffer(256 * 16, true)?;
             let images = m.buffer(1920 * 16, false)?;
+            let parts = m.buffer(16 * 1920 * 16, true)?;
             let digests = m.buffer(64, false)?;
             let bound = m.buffer(208, true)?;
             let ch = m.buffer(208, true)?;
@@ -784,10 +787,11 @@ mod metal {
                 m.dispatch(
                     e,
                     92,
-                    &[(w, 0), (&self.key, 0), (&eq, 0), (&images, 0)],
+                    &[(w, 0), (&self.key, 0), (&eq, 0), (&parts, 0)],
                     93696u32,
-                    15,
+                    16 * 15,
                 );
+                m.dispatch(e, 208, &[(&parts, 0), (&images, 0)], 16u32, 15);
                 m.dispatch(
                     e,
                     93,
@@ -3185,6 +3189,13 @@ mod metal {
                         .into_iter()
                         .enumerate()
                     {
+                        // All final V queries share their channel point. Authenticate the eight
+                        // KV-head evaluations together and reuse them for the sixteen query heads.
+                        let final_value = layer == 27 && kind == 5;
+                        if final_value && h != 0 {
+                            continue;
+                        }
+                        let by_head = kind >= 24 || final_value;
                         let range = kind >= 4 || kind % 2 == 1;
                         let width = match kind {
                             1 => (mask as u32).count_ones(),
@@ -3264,7 +3275,7 @@ mod metal {
                                     1,
                                 );
                                 key.record_commit(e, &group)?;
-                                if kind >= 24 {
+                                if by_head {
                                     m.dispatch(
                                         e,
                                         59,
@@ -3436,7 +3447,7 @@ mod metal {
                                 return Err("lookup commitment differs from forward pass".into());
                             }
                             super::DigitOpening {
-                                heads: if kind >= 24 {
+                                heads: if by_head {
                                     unsafe {
                                         std::slice::from_raw_parts(
                                             Metal::contents::<[u128; 8]>(&heads),
@@ -3632,7 +3643,7 @@ mod metal {
             let head = trace.head_proof.as_ref().ok_or("missing model proof")?;
             let mut out = std::io::BufWriter::new(writer);
             let io = |e: std::io::Error| e.to_string();
-            out.write_all(b"AKQRED23").map_err(io)?;
+            out.write_all(b"AKQRED24").map_err(io)?;
             for score in &trace.scores {
                 out.write_all(&score.to_le_bytes()).map_err(io)?;
             }
@@ -5434,6 +5445,22 @@ mod metal {
                                         let pairs = (width * rows) >> (rd + 1);
                                         let groups = pairs.div_ceil(512);
                                         let point = rec(square + 3 * nrounds + 1 + rd);
+                                        if pairs <= 128 {
+                                            m.dispatch(
+                                                e,
+                                                207,
+                                                &[
+                                                    (wtiles, 0),
+                                                    rec(square + 3 * rd),
+                                                    (dc, 0),
+                                                    point,
+                                                    rec(square + 3 * nrounds),
+                                                ],
+                                                pairs,
+                                                1,
+                                            );
+                                            break;
+                                        }
                                         m.dispatch(
                                             e,
                                             136,
@@ -8188,10 +8215,16 @@ fn digit_opening_heads<'a>(
                     .enumerate()
                     .flat_map(|(kind, n)| std::iter::repeat_n(if kind >= 24 { 47 } else { 0 }, n))
             })
-            .chain(std::iter::repeat_n(
-                0,
-                64 * (11 * (p as usize + 1)).div_ceil(47),
-            ))
+            .chain((0..16).flat_map(move |h| {
+                (0..4)
+                    .filter(move |&op| op != 1 || h == 0)
+                    .flat_map(move |op| {
+                        std::iter::repeat_n(
+                            if op == 1 { 47 } else { 0 },
+                            (11 * (p as usize + 1)).div_ceil(47),
+                        )
+                    })
+            }))
     }))
 }
 fn model_shape(positions: &[u32]) -> std::io::Result<(usize, usize)> {
@@ -8377,7 +8410,7 @@ impl VerifierKey {
         file: &[u8],
     ) -> Result<(), String> {
         let mut input = file
-            .strip_prefix(b"AKQRED23")
+            .strip_prefix(b"AKQRED24")
             .ok_or("wrong Qwen proof format")?;
         if ids.len() != positions.len() || positions.iter().any(|&p| p as usize >= tokens.len()) {
             return Err("invalid output position".into());
@@ -8899,6 +8932,7 @@ impl VerifierKey {
                     return Err("SiLU digits differ from committed columns".into());
                 }
             }
+            let mut value_rows = Vec::new();
             for (h, pv) in row.weighted_values.iter().enumerate() {
                 let key = &head.down[output].weighted_values[h].key;
                 let depth = pv.time.len();
@@ -8932,18 +8966,30 @@ impl VerifierKey {
                     ),
                 ];
                 for (op, (channel, qt, rt, q, r, num)) in relations.into_iter().enumerate() {
-                    let rows = rounding_rows(
-                        &mut queries,
-                        &mut records,
-                        27,
-                        4 + op,
-                        op * (11 * live).div_ceil(47),
-                        (11 * (pos as usize + 1)).div_ceil(47),
-                        pos as usize + 1,
-                        channel,
-                        false,
-                        Some(h / 2),
-                    )?;
+                    let by_head = op == 1;
+                    let local_rows;
+                    let rows = if by_head && h != 0 {
+                        &value_rows
+                    } else {
+                        local_rows = rounding_rows(
+                            &mut queries,
+                            &mut records,
+                            27,
+                            4 + op,
+                            op * (11 * live).div_ceil(47),
+                            (11 * (pos as usize + 1)).div_ceil(47),
+                            pos as usize + 1,
+                            channel,
+                            by_head,
+                            Some(if by_head { 0 } else { h / 2 }),
+                        )?;
+                        if by_head {
+                            value_rows = local_rows;
+                            &value_rows
+                        } else {
+                            &local_rows
+                        }
+                    };
                     let mut qt = equality(qt);
                     let mut rt = equality(rt);
                     if op == 3 {
@@ -8952,7 +8998,8 @@ impl VerifierKey {
                         rt[t] = add(rt[t], pv.max_mix);
                     }
                     let mut totals = [0; 3];
-                    for (t, fields) in rows.into_iter().enumerate() {
+                    for (t, row) in rows.chunks_exact(if by_head { 8 } else { 1 }).enumerate() {
+                        let fields = row[if by_head { h / 2 } else { 0 }];
                         let d = if op == 2 {
                             ((head.row_statistics[26 * 27 * live + t * 8 + h / 2] as u128 + 64)
                                 / 128

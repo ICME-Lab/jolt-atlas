@@ -1,31 +1,27 @@
-# Akita GPU prover
+# Qwen3 Metal execution and Akita proof development
 
-A segment proves several sums of weighted products of up to three multilinear
-columns over the Akita field. It commits the columns as one Akita group,
-then derives a mixing coefficient for each additional relation from the
-statement and commitment. One Metal Sumcheck reduces the relations to one
-point and one Akita batch opening authenticates the terminal evaluations.
-The CPU verifier reconstructs the mix, transcript, and opening claim.
+`Checkpoint::load` reads a Qwen3 configuration and safetensors checkpoint.
+`Executor::infer` computes selected greedy outputs with Q14 arithmetic on
+Metal. `Executor::trace` also passes the device buffers for each layer to a
+consumer before releasing the layer's scratch memory. Those buffers include
+the input and output residuals, attention scores and weights, Q14
+projection remainders, and SiLU and exponential lookup addresses.
 
-`Prover::prove_one_hot` accepts K16 selectors as contiguous columns of bytes.
-Values 0 through 15 select an address. Value 16 denotes an empty row.
-The first four rounds work directly on the selected addresses and share a
-16-element table of bound weights. The row rounds materialize one field value
-per selector, combine the pending fold with the next coefficient reduction,
-and finish in one threadgroup when the table fits.
+The first Q projection has an Akita relation proof. The prover evaluates
+the GPU-resident quotient and remainder at a common point and opens both
+columns with one Akita batch argument. The verifier folds public inputs
+and weights separately and checks the rescaling identity in the field.
 
-Use a validated K16 schedule for the segment's arity and width. Attach
-`jolt_akita::MetalTraceCompute` through
-`AkitaProverSetup::with_trace_compute_kernel` for supported Akita commitment
-and opening arithmetic. Akita owns schedule admission and the recursive
-protocol. The dense `Prover::prove` entry point exercises the same Sumcheck
-driver with field columns.
+Tests check full integer forward execution and the first projection proof
+independently. Tight rounding constraints, the remaining model relations,
+and a full-model proof are pending. The first projection uses the native
+dense Akita CPU backend with Metal witness preparation and evaluation.
 
 ```sh
-cargo test --manifest-path akita-gpu-prover/Cargo.toml --test segment
+cargo test --manifest-path akita-gpu-prover/Cargo.toml
 ```
 
-The tests require Apple Silicon with Metal support. The Qwen3 relation graph
-and lookup forest are pending. Commit `17df19dd0` preserves the previous
-implementation. DESIGN.md, BENCHMARKS.md, and the measurement CSVs document
-that historical implementation and its precursors.
+See [the segment design](../specs/qwen3-metal-segments.md) for the proof
+statement and end-to-end acceptance criteria. Commit `a76c829d7` preserves
+the archived Sumcheck prototype. Commit `17df19dd0` preserves the older
+end-to-end GPU prover and its benchmark record.

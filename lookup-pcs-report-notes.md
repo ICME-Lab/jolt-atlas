@@ -67,6 +67,17 @@
 - 既存の検証器と互換にするには、同じ設定と証明メッセージからSpongefishの標準SHAKE128が引く乱数を一致させる。公開メッセージを吸収した状態と乱数読み出しの状態を分け、GPU上の状態をLigeritoへ引き継ぐ。カーネルの分け方やメモリ配置はGPU側で選べる。各ラウンドの待ち時間と、最初の列集計を吸収する時間は計測候補。
 - 以前のPoWの比較案では、Ligeritoの一意復号と128ビットプロファイルの検査点数を使い、符号語の折り畳み用PoWを残す構成を検討した。列集計後の乱数、GKR内、GKR後のsumcheck、ring switch、Ligeritoの検査位置抽選前のPoWを外す案で、World版の最大 $2^{28}$ 列における列集計後の乱数の単独の誤差項は約123.19ビットと概算した。証明全体の評価とCUDA実測は未実施。今回の前半の移植では、コミット時のPCS設定をそのまま引き継ぐ。 [World版のPoW設定](https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/common/src/security.rs) · [Ligeritoの設定](https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/pcs/src/profiles.rs)
 
+### CUDAで維持する計算量の削減
+
+World版の各段で省いている乗算、配列の展開、ハッシュや読み書きを、CUDAの設計でも省く。CPU版の実装順は固定せず、同じ結果をGPUに向いた配置・集計で求める。計算量が増える案は、どの処理が増え、どの費用が減るかを同じ入力で比較する。証明形式や乱数の順序に変更が必要なら、実装前に相談する。
+
+- **列集計。** パックしたビットから同じ整数和を作り、列順に1回だけ証明バッファへ書く。SHAKE128はそのバッファを吸収する。検証者が集計値から導ける列の累乗を追加で送ることや、GPU側で消費しない中間値を作ることを避ける。 [World版の列集計](https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/prover/src/fold.rs#L20-L71)
+- **GKR下段の初回ラウンド。** 葉とその一つ上では、World版と同様にLUTとキーが同じ項の等式重みを先にXORしてから、キーごとに乗算する。圧縮表から値を読み出すだけでは、この削減を引き継げない。書き直したMetal版では、合計 $2^{20}$ ビットの場合、この二つのラウンドで各位置に4回ずつ、合計約157万回の体の積を求めるコードになっていた。これはコード上の回数で、外側の重みやラウンド終端の乗算は含まない。CUDAではこの二ラウンドを独立に計測し、表を作る費用とCUDA上で同じキーを集計する費用も含める。 [World版のパターン別集計](https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/gkr/src/lib.rs#L509-L617)
+- **GKRの残りのラウンド。** 内側の等式重みで部分和を作ってから外側の重みを掛ける。ビット表を処理の入口で全面展開せず、World版と同じくLUTで扱う下段は最初の乱数で折りたたんだ値から保持する。体の積のXOR集計は剰余還元前に行い、まとめて還元する。 [等式重みの分割](https://eprint.iacr.org/2025/1117) · [World版の下段](https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/gkr/src/lib.rs#L477-L506)
+- **後段sumcheckとring switch。** 後段の第1ラウンドは、偶数位置のビットと隣接ビットのXORから係数を求める。行と列に分かれた重みを使って、値と重みの全面展開を避ける。Ring switchではパックした128ビットから128個の部分評価を集計し、World版のビット表を使った重み付けをGPU向けに実装する。 [World版の第1ラウンド](https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/post_gkr/src/lib.rs#L208-L236) · [Flockのring switch](https://github.com/succinctlabs/flock/blob/879072249e52b8b9054bf0c6a034cec20f8f6fc7/crates/flock-core/src/pcs/ring_switch.rs#L1468)
+
+CUDAでの確認では、証明がWorld版の検証器で通ることと、同じ入力・同じ範囲でCPUに対して実行時間が短いことをそれぞれ測る。区間ごとの体の積の回数、読み書き量、カーネル起動数も比較する。特にGKR下段の初回ラウンドは、全体の時間に隠れないよう個別に計測する。
+
 ### Goldilocks素体と3次拡大体の接続（別作業）
 
 - **確認したい主張は、コミット済みのテンソル $T$ を、推論のsumcheckが指定した点 $r$ で評価すると $y$ になること。** テンソルの値は64ビットのGoldilocks素体。推論のsumcheckは乱数空間を広げるために3次拡大体を使うので、$r$ の各座標と $y$ は拡大体の要素になる。

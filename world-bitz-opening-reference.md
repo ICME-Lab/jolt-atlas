@@ -7,8 +7,10 @@
 - **開く主張。** コミット済みのビット表を $f_{i,j}$、公開の行重み・列重みを $u_i,v_j$、目標値を $\mu$ とする。入口の `LinearClaim<F>` は素体 $\mathbb F_q$ 上で $\sum_{i,j}u_i v_j f_{i,j}=\mu$ を主張する。重みは行と列の二つのベクトルで受け取る。後続のGKR、後段sumcheck、ring switchは別の体である $K=\mathrm{GF}(2^{128})$ を使う。法多項式は $X^{128}+X^7+X^2+X+1$。下位ビットから $X^0,X^1,\ldots$ の係数を持つ。 [線形主張の型と入力検査][claim] · [開封の入口][prove] · [二進体の表現][binary-field]
 - **形状とpacking。** $R=2^t$ 行、$C=2^s$ 列、全体は $N=2^{t+s}$ ビット。パックした証人ではビット $f_{i,j}$ の位置は $jR+i$。行の下位7ビットが128ビット語の中の位置を表す。1列は $R/128$ 語。形状の検査は $t\ge7$、$20\le t+s\le35$ を確認し、`BitZParams` はさらに128列以上を要求する。World版の参考ベンチマークでは $t=\lceil3(t+s)/5\rceil$ を使う。これは参考形状の選び方。 [形状][shape] · [パック済みのビット表][table] · [パラメータ検査][params]
 - **法と生成元。** 開封の入口では法 $q$ が確定している。`BitZParams` は $Rq<2^{128}-1$ と、生成元 $g$ が位数 $2^{128}-1$ を持つことを検査する。動的に素数を選ぶ入口では `prime_bits` が形状から幅を導出して100ビット未満を拒否する。固定素体の `BitZParams::new` と、動的な素数幅の導出は別の処理。 [形状からの素数幅][prime] · [生成元の検査][params]
-- **開封を始める状態。** コミット時にルートとPCS設定はすでにトランスクリプトに吸収されている。100ビットのPCSプロファイルでは、コミット時にパック済み多項式の領域外評価（OOD）の点を引き、証明者が評価値を送る。128ビットプロファイルにはこの初期評価がない。開封の開始時に証明者と検証者はともに **ルート → `BitZParams` → PCS設定 → `LinearClaim`** を追加で吸収する。元の線形主張は行重みの長さと全要素、列重みの長さと全要素、目標値の順で吸収される。 [コミットとの境界][commit] · [OOD][ood] · [開封開始時の吸収][prove] · [線形主張のエンコード][claim]
-- **証明メッセージと乱数。** トランスクリプトはSpongefish 0.7.4の標準SHAKE128。公開情報は吸収だけを行い、証明者のメッセージは吸収して証明のメッセージ列にも書く。Flockの証明を収める補助データ（hint）は別の列に書き、SHAKEに吸収しない。検証は両方の列を最後まで消費する。 [World版のトランスクリプト][transcript] · [依存関係の固定][cargo]
+- **開封を始める状態。** コミット時に `bitz/pcs/commit/v1`、ルート、PCS設定の順で吸収する。100ビットのPCSプロファイルでは、コミット時にパック済み多項式の領域外評価（OOD）の点を引き、証明者が評価値を送る。128ビットプロファイルにはこの初期評価がない。開封の開始時に証明者と検証者はともに **ルート → `BitZParams` → PCS設定 → `LinearClaim`** を追加で吸収する。元の線形主張は行重みの長さと全要素、列重みの長さと全要素、目標値の順で吸収される。 [コミットとの境界][commit] · [OOD][ood] · [開封開始時の吸収][prove] · [線形主張のエンコード][claim]
+- **証明メッセージと乱数。** トランスクリプトはSpongefish 0.7.4の標準実装（SHAKE128ベース）。初期化はプロトコルID `bitz/v1`、セッション、インスタンスの順。公開情報は吸収だけを行い、証明者のメッセージは吸収して証明のメッセージ列にも書く。Flockの証明を収める補助データ（hint）は別の列に書き、SHAKEに吸収しない。検証は両方の列を最後まで消費する。 [初期化][transcript-domain] · [World版のトランスクリプト][transcript] · [依存関係の固定][cargo]
+
+- **CPUの体演算。** World版は `aarch64` で `aes` ターゲット機能が有効なビルドで、64×64ビットのキャリーレス乗算命令 `PMULL` を使う。Apple Silicon向けの標準ビルドはこの経路を選ぶ。それ以外の条件では移植可能な実装を使う。CPUとの性能比較には、ビルドが報告する `KERNEL`（`neon` または `portable`）を記録する。 [体演算の選択][field-kernel] · [PMULLを使う乗算][pmull]
 
 ## 2. 列集計
 
@@ -27,29 +29,31 @@
 
 ### World版がすでに省いている計算
 
-- **下3層を体要素の配列にしない。** 葉を層0として、層0〜2はパックしたビットと4ビットの参照表を使う。層2の1ノードに属する4つの葉を1つの4ビット値にまとめ、同じノード位置の値を列順で連続させる。16通りの積の表は列間で共有する。表は以前に作った積を倍増させ、空集合と1要素の積を代入することで、1表を11乗算で作る。層3以降は体要素として保持する。下3層では**最初の乱数で折りたたんだ後**に左右の子を配列へ書き出し、3層で同じ作業領域を使い回す。 [参照表の配置][lut-layout] · [11乗算の表生成][build-tree] · [下段の作業領域][gkr-entry]
+- **下3層を体要素の配列にしない。** 葉を層0として、層0〜2はパックしたビットと4ビットの参照表を使う。層2の1ノードに属する4つの葉を1つの4ビット値にまとめ、同じノード位置の値を列順で連続させる。この配置は、元のパック済み入力をビットのまま別バッファへ転置して作る。転置先だけで入力と同じ $N/8$ バイトを確保する。転置は両軸に収まる幅の正方ブロック単位で行う。16通りの積の表は列間で共有する。表は以前に作った積を倍増させ、空集合と1要素の積を代入することで、1表を11乗算で作る。層3以降は体要素として保持する。下3層では**最初の乱数で折りたたんだ後**に左右の子を配列へ書き出し、3層で同じ作業領域を使い回す。 [参照表の配置][lut-layout] · [パックしたままのブロック転置][bit-transpose] · [11乗算の表生成][build-tree] · [下段の作業領域][gkr-entry]
 - **葉とその一つ上の第1ラウンドは、同じパターンの重みを先に集める。** 葉では、4ビットのキーが同じ位置の等式重みを16個の箱にXORで集め、集約した重みと表の値を掛ける。葉の一つ上では、左右の4通りの積に対応する16個ずつの箱を使う。層2では組み合わせるキーが多いため、World版はこのラウンドをノードごとに計算する。**下段を圧縮しても、葉と層1で各要素の積を個別に求めれば、この削減は失われる。** [下3層の分岐][lut-round] · [パターン別の集計式][buckets]
 - **等式重みの計算と適用を分ける。** 各段で低位と高位の二つの等式重み表を作る。表を延長する際は、前の値 $e$ に対する $ze$ を一度計算し、対になる値を $e-ze$ で得る。前段からの作業領域を使い回し、各座標の積を各添字でゼロから作らない。係数集計は内側の等式重みで部分和を作り、外側の等式重みを部分和に掛ける。体の積は可能な範囲で256ビットのままXORして、集約箇所で剰余還元する。最終ラウンドの空の等式積には乗算しない。 [等式表の生成][eq-tables] · [部分和と還元][gkr-sums]
 
+- **折りたたみは配列内で行う。** 各ラウンドでは左・右の配列それぞれの前半に折りたたみ結果を上書きする。係数の集計で使った差分は書き出さず、乱数が決まってから再計算する。上段の体要素の配列は、各層の証明が済んだ時点で解放する。 [層の所有権と解放][gkr-entry] · [前半への上書きと差分の再計算][gkr-bind]
+
 ## 4. GKR後の二次sumcheck
 
-- **公開の重みを吸収する。** World版はルート、PCS設定、行・列の重みの長さ、全重みのBLAKE3ダイジェスト、目標値の順で吸収し、sumcheckのラベルを吸収する。BLAKE3は鍵導出モードで、コンテキストは `bitz/pcs/bit-inner-product-weights/v1`。入力は行の重み、列の重みの順の正規エンコード。ここでは大きな重み配列をそのままSHAKE128に渡す処理を省いている。 [コンテキスト][digest-context] · [重みの結び付け][bind-product] · [sumcheckの呼び出し][pcs-open]
+- **公開の重みを吸収する。** World版は `bitz/pcs/bit-inner-product/v3`、ルート、PCS設定、行重みの長さ、列重みの長さ、全重みのBLAKE3ダイジェスト、目標値、`bitz/pcs/inner-product-sumcheck/v2` の順で吸収する。BLAKE3は鍵導出モードで、コンテキストは `bitz/pcs/bit-inner-product-weights/v1`。入力は行の重み、列の重みの順の正規エンコード。ここでは大きな重み配列をそのままSHAKE128に渡す処理を省いている。 [ラベルとダイジェストのコンテキスト][opening-labels] · [重みの結び付け][bind-product] · [sumcheckの呼び出し][pcs-open]
 - **第1ラウンドはパック済みビットから直接求める。** 証明者はまず、立っているビットの重みから主張値を確かめる。第1ラウンドの定数係数 $a_0$ は偶数位置の立ったビットの重みを加算する。最高次係数 $a_2$ は隣接するビットが異なる箇所だけ、その2位置の重みの和を加算する。いずれも128ビット語内で行重みを集計し、その後で列重みを掛ける。ビットごとの体要素への展開と、第1ラウンドのビットに対する一般の体乗算を避ける。 [第1ラウンドの式と実装][post-first]
 - **第1乱数の後は、World版では配列を展開する。** 値側はビット2個の組を $0,1,\rho_0,1+\rho_0$ のいずれかへ写す。重み側は、最下位の行変数を固定してから列重みとのテンソル積を作る。それぞれ元のビット数の半分の長さで、以降は隣り合う体要素を折りたたむ。さらに展開を省くGPU設計を提案する場合は、ここから先の変更として扱う。 [折りたたんだ重み][post-first] · [4通りの値からの展開][post-bind]
 - **第2ラウンド以降と終端。** 各ラウンドで送る値は $(a_0,a_2)$ の2つ。検証者は現在の和から残る係数を復元する。World版は256ビットの積をXORで集計し、係数を書く段階で還元する。変数は下位から固定する。最後に証明者はビット表の評価 $f(\rho)$ を送り、検証者は公開重みの評価と掛け合わせてsumcheckが到達した値と比較する。これで元のコミットメントに対する1点のMLE開封主張 $(\rho,f(\rho))$ ができる。 [二次sumcheckの係数と検査][post-sum] · [低位座標からの折りたたみ][post-fold]
 
 ## 5. Ring switchとFlockへの受け渡し
 
-- **128個の部分評価を送る。** MLE開封主張を吸収した後、点 $\rho$ を下位7座標と残りに分ける。後者でパック済み128ビット語の位置に重みを付け、各ビット位置について部分評価を1つ求める。検証者は128個の部分評価を下位7座標の重みで足して、元の $f(\rho)$ に戻ることを確認する。 [Ring switchの検査][ring] · [公開主張とメッセージ順][pcs-ring]
-- **パック済みの体上の1本へまとめる。** 部分評価を吸収し、PoWの位置を通過してから7個の乱数を引く。128個の部分評価を体要素のビット基底で転置し、それに乱数から作った重みを掛けてパック後の目標値を作る。同じ重みから、パック済み証人に掛ける配列を作る。初期OOD主張を持つPCS設定では、7個の乱数の後に別の係数を引き、OODの重みと評価も合算する。 [転置とバッチ化][ring] · [OODの合算と順序][pcs-ring]
-- **Worldが呼ぶFlockにも集計の削減がある。** 部分評価の関数名は `fold_1b_rows_naive` だが、通常の形状では **16語ずつビット転置し、4語ごとの部分集合和を共有する経路**を選ぶ。全形状のパック済み語数は16の倍数なので、この経路を比較対象に含める。パック後の重みを作る側では、1バイトごとの256通りを表に持ち、1語あたり16回の参照とXORで求める。検証者は完全な重み配列を保持せず、Flockが問い合わせた点で必要な値を求める。 [部分評価の実際の分岐][flock-fold] · [バイトごとの表][flock-basis] · [検証者側の簡潔な評価][ring]
+- **128個の部分評価を送る。** `bitz/pcs/mle-opening/v1`、ルート、PCS設定、点の座標数、各座標、評価値の順で吸収する。その後、点 $\rho$ を下位7座標と残りに分ける。後者でパック済み128ビット語の位置に重みを付け、各ビット位置について部分評価を1つ求める。`bitz/pcs/mle-claims/v1` を吸収してから、128個の部分評価を証明に書いて吸収する。検証者は128個の部分評価を下位7座標の重みで足して、元の $f(\rho)$ に戻ることを確認する。 [Ring switchの検査][ring] · [公開主張とメッセージ順][pcs-ring]
+- **パック済みの体上の1本へまとめる。** 部分評価を吸収し、PoWの位置を通過した後、`bitz/pcs/ring-switch-challenges/v1` を吸収してから7個の乱数を引く。128個の部分評価を体要素のビット基底で転置し、それに乱数から作った重みを掛けてパック後の目標値を作る。同じ重みから、パック済み証人に掛ける配列を作る。初期OOD主張を持つPCS設定では、7個の乱数の後に `bitz/pcs/ood-batching/v1` を吸収して別の係数を引き、OODの重みと評価も合算する。証明者はOODの等式重みを高位と低位に分け、両方の重みから既存の配列へ直接加算する。OOD用の全長の配列は確保しない。 [転置とバッチ化][ring] · [順序][pcs-ring] · [OOD用のラベルと加算][ood-basis]
+- **Worldが呼ぶFlockにも集計の削減がある。** 部分評価の関数名は `fold_1b_rows_naive` だが、サポートする形状では **16語ずつビット転置し、4語ごとの部分集合和を共有する経路**を選ぶ。全形状のパック済み語数は16の倍数なので、この経路を比較対象に含める。パック後の重みを作る側では、バイト位置ごとに256通りを表に持つ。証人の各語に対応する等式重みを16バイトに分け、16回の表引きとXORでパック後の重みを1つ求める。検証者は完全な重み配列を保持せず、Flockが問い合わせた点で必要な値を求める。 [部分評価の実際の分岐][flock-fold] · [バイトごとの表][flock-basis] · [検証者側の簡潔な評価][ring]
 - **受け渡し。** 残るのはパック済みの証人、追加した重み配列と目標値、コミット時のコード語とMerkle木、続きのトランスクリプト。World版は固定リビジョンのFlockに渡し、帰ってきたLigerito証明をhint列に書く。検証者がこの開封まで通し、証明の両方の列を消費して初めてコミットメントとの照合が完了する。 [Flockへの引数][flock-handoff] · [hint列への格納][hints] · [開封の最終検査][verify]
 
 ## 6. PoWの位置とCUDAで照合する境界
 
 - **元のWorld版の前半にあるPoW。** 列和を送った後、GKRの各sumcheckラウンド、後段sumcheckの各ラウンド、ring switchの部分評価を送った後。列集計には $s$、GKRには3、後段sumcheckには2、ring switchには7または8を `grinding_bits` に渡す。難易度0は証明者・検証者とも何も書かず読み込まず、トランスクリプトを変えない。Ligerito内部のスケジュールはPCS側で別に決まる。 [列のPoW][send-fold] · [GKR][gkr-round] · [後段][post-sum] · [ring switch][pcs-ring] · [難易度の式と0の場合][security] · [証明側の0の挙動][no-pow-prover] · [検証側の0の挙動][no-pow-verifier]
 - **バイト数で検査できる例。** $R=4096$、$C=256$、列和を16バイトで表す `FqDefault` の場合、前半のPoWを外したメッセージ列は、列和4,096バイト、GKRの162ラウンドと12層の終端で5,568バイト、後段sumcheckの20ラウンドと評価値で656バイト、ring switchで2,048バイトの合計12,368バイト。公開情報の吸収、コミット時の処理、Flockへ渡した後のメッセージはこの計算の範囲外。これは実装の記録数からの算出。 [列和][send-fold] · [GKRの記録数][gkr-verify] · [後段sumcheckの記録][post-sum] · [ring switchの記録][pcs-ring]
-- **CUDA実装の扱い。** 列集計からring switchまで、上記の証明メッセージ、検査、乱数を引く位置を維持する。差分はこの区間のPoW省略。合否は同じPoW変更を入れたWorld版の検証器で判定する。性能比較では、とくに固定底の窓表、GKR下段のパターン別集計、等式表の漸化式、後段のパック済み第1ラウンド、ring switchの部分集合和を明示して、CUDA側で同じ計算削減が実現できているか確認する。CPUのコード構成やカーネル境界は実装上の選択として扱う。
+- **CUDA実装の扱い。** 列集計からring switchまで、上記の証明メッセージ、検査、乱数を引く位置を維持する。差分はこの区間のPoW省略。合否は同じPoW変更を入れたWorld版の検証器で判定する。性能比較では、固定底の窓表、GKRのビット転置・下段のパターン別集計・配列内の折りたたみ・等式表の漸化式、後段のパック済み第1ラウンド、ring switchの部分集合和とOODの直接加算を照合する。CPUの体演算の実装も記録する。CPUのコード構成やカーネル境界は実装上の選択として扱う。
 
 [claim]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/common/src/claim.rs#L20-L82
 [prove]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/prover/src/prove.rs#L44-L83
@@ -59,7 +63,7 @@
 [params]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/common/src/params.rs#L76-L113
 [prime]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/common/src/params.rs#L37-L61
 [commit]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/pcs/src/commitment.rs#L124-L176
-[ood]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/pcs/src/ood.rs#L43-L75
+[ood]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/pcs/src/ood.rs#L28-L75
 [transcript]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/transcript/src/lib.rs#L1-L23
 [cargo]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/Cargo.toml#L34-L46
 [send-fold]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/prover/src/fold.rs#L20-L72
@@ -92,4 +96,10 @@
 [no-pow-prover]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/transcript/src/prover.rs#L25-L41
 [no-pow-verifier]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/transcript/src/verifier.rs#L25-L42
 [binary-field]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/field/src/gf128.rs#L1-L9
-[digest-context]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/pcs/src/opening.rs#L18-L20
+[opening-labels]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/pcs/src/opening.rs#L18-L24
+[transcript-domain]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/transcript/src/domain.rs#L5-L37
+[field-kernel]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/field/src/gf128.rs#L25-L49
+[pmull]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/field/src/gf128/aarch64.rs#L70-L131
+[bit-transpose]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/common/src/matrix.rs#L56-L146
+[gkr-bind]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/gkr/src/lib.rs#L291-L312
+[ood-basis]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/pcs/src/ood.rs#L70-L95

@@ -85,15 +85,19 @@ __global__ void column_row_images(const Integer128* exponents, const F128* power
 }
 
 __global__ void column_challenges(const ShakeState* start, const Integer128* sums,
-                                  GkrState* prefix, unsigned column_log) {
+                                  GkrState* prefix, unsigned column_log, GkrTiming* timing) {
+    if (timing && !threadIdx.x)
+        timing->column_hash_start_ns = diagnostic_stamp(true);
     ShakeLane shake(*start);
-    shake.absorb_bytes(reinterpret_cast<const uint8_t*>(sums),
-                       sizeof(Integer128) << column_log);
+    shake.absorb_aligned_bytes(reinterpret_cast<const uint8_t*>(sums),
+                               sizeof(Integer128) << column_log);
     for (unsigned i = 0; i < column_log; ++i) {
         const auto value = shake.sample();
         if (threadIdx.x == 0) prefix->point[i] = value;
     }
     shake.save(prefix->shake);
+    if (timing && !threadIdx.x)
+        timing->column_hash_end_ns = diagnostic_stamp(true);
 }
 
 } // namespace bitz_cuda

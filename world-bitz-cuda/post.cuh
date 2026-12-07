@@ -6,7 +6,9 @@ namespace bitz_cuda {
 
 constexpr unsigned post_tail_elements = 512;
 constexpr unsigned projection_words = 32;
-constexpr unsigned projection_columns = 4096;
+constexpr unsigned projection_log = 12;
+constexpr unsigned projection_columns = 1u << projection_log;
+constexpr unsigned projection_row_groups = 2;
 static __device__ __constant__ uint8_t post_label[] = "bitz/pcs/inner-product-sumcheck/v2";
 
 enum PostMark { post_start, projection_done, rows_done, columns_ready, ring_done };
@@ -64,46 +66,58 @@ __global__ void project_rows(const uint32_t *packed, const F128 *column_tables, 
     __shared__ F128 table[projection_words * 32];
     const unsigned lane = threadIdx.x & 31, warp = threadIdx.x / 32;
     const Index tile = Index(blockIdx.x) % tiles;
-    const Index groups = rows / 4, group = (Index(blockIdx.x) / tiles) * (threads / 32) + warp;
+    constexpr unsigned warps = threads / 32;
+    const Index groups = rows / 4;
+    const Index first_group = (Index(blockIdx.x) / tiles) * warps * projection_row_groups + warp;
     const Index limit = (tile + 1) * projection_columns;
     const Index end = cols < limit ? cols : limit;
-    F128 result[4]{};
+    F128 result[projection_row_groups][4]{};
     for (Index col = tile * projection_columns; col < end; col += 8 * projection_words) {
         for (unsigned i = threadIdx.x; i < projection_words * 32; i += threads) {
-            const Index at = col * 4 + i;
-            if (at < end * 4)
+            const Index at = (col - tile * projection_columns) * 4 + i;
+            if (at < (end - tile * projection_columns) * 4)
                 table[i] = column_tables[at];
         }
         __syncthreads();
-        if (group < groups && col + lane * 8 < end) {
-            const uint32_t word = packed[group * (cols / 8) + col / 8 + lane];
+        if (col + lane * 8 < end) {
 #pragma unroll
-            for (unsigned plane = 0; plane < 4; ++plane) {
-                const auto mask = bit_plane(word, plane);
-                result[plane] = add(result[plane], add(table[lane * 32 + (mask & 15)],
-                                                       table[lane * 32 + 16 + (mask >> 4)]));
+            for (unsigned g = 0; g < projection_row_groups; ++g) {
+                const Index group = first_group + g * warps;
+                const uint32_t word = packed[group * (cols / 8) + col / 8 + lane];
+#pragma unroll
+                for (unsigned plane = 0; plane < 4; ++plane) {
+                    const auto mask = bit_plane(word, plane);
+                    result[g][plane] = add(result[g][plane], add(table[lane * 32 + (mask & 15)],
+                                                                table[lane * 32 + 16 + (mask >> 4)]));
+                }
             }
         }
         __syncthreads();
     }
 #pragma unroll
-    for (unsigned plane = 0; plane < 4; ++plane)
-        result[plane] = warp_sum(result[plane]);
-    if (!lane && group < groups) {
+    for (unsigned g = 0; g < projection_row_groups; ++g) {
 #pragma unroll
         for (unsigned plane = 0; plane < 4; ++plane)
-            output[tile * rows + group + plane * groups] = result[plane];
+            result[g][plane] = warp_sum(result[g][plane]);
+        if (!lane) {
+            const Index group = first_group + g * warps;
+#pragma unroll
+            for (unsigned plane = 0; plane < 4; ++plane)
+                output[tile * rows + group + plane * groups] = result[g][plane];
+        }
     }
 }
 
 __global__ void sum_projected_rows(const F128 *parts, F128 *values, const F128 *weights,
-                                   F128 *reversed_weights, Index tiles, unsigned log) {
+                                   F128 *reversed_weights, Index tiles, unsigned log, const F128 *high) {
     __shared__ F128 sums[threads];
     const unsigned lane = threadIdx.x & 31, warp = threadIdx.x / 32;
     const Index rows = Index(1) << log, i = Index(blockIdx.x) * 32 + lane;
     F128 value{};
-    for (Index tile = warp; tile < tiles; tile += threads / 32)
-        value = add(value, parts[tile * rows + i]);
+    for (Index tile = warp; tile < tiles; tile += threads / 32) {
+        const auto part = parts[tile * rows + i];
+        value = add(value, high ? mul(part, high[tile]) : part);
+    }
     sums[threadIdx.x] = value;
     __syncthreads();
     if (!warp) {

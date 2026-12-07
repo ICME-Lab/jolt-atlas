@@ -46,6 +46,9 @@ struct GkrTiming {
     u64 shake_ns;
     u64 finish_reduce_ns;
     u64 tail_arithmetic_ns;
+    u64 column_hash_start_ns;
+    u64 column_hash_end_ns;
+    u64 tree_ready_ns;
 };
 
 struct PostState {
@@ -94,6 +97,19 @@ struct RingSwitch {
     const F128* ood_value; // Both OOD pointers must be provided together.
     RingState* state;
     F128* claims; // 128 World proof records in bit order
+    bool defer_basis = false;
+};
+
+// Device pointers, valid until the plan is replayed or destroyed.
+struct RingBasisFactors {
+    const F128* row;
+    const F128* column;
+    const F128* table;
+    const F128* ood_low;
+    const F128* ood_high;
+    uint64_t count;
+    unsigned row_log;
+    unsigned ood_log;
 };
 
 struct Outputs {
@@ -131,6 +147,9 @@ uint64_t message_count(unsigned row_log, unsigned column_log);
 // Available after a successful ring switch and until the next replay or destroy.
 // Length is 2^(row_log + column_log - 7); the input bits remain the packed witness.
 const F128* ring_basis(const GkrPlan*);
+RingBasisFactors ring_basis_factors(const GkrPlan*);
+// Use on the replay stream for export or a dense consumer.
+cudaError_t materialize_ring_basis(const GkrPlan*, const F128** basis, cudaStream_t);
 // Enqueue after a ring replay on the same stream, or after waiting for it.
 // Uses plan scratch and writes a single result to a separate device buffer.
 cudaError_t check_ring_basis(const GkrPlan*, unsigned* valid, cudaStream_t);

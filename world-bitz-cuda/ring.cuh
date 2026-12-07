@@ -186,13 +186,29 @@ __global__ void ring_claim_reduce(const F128 *partial, Index tiles, F128 *claims
     }
 }
 
-__global__ void ring_basis_products(const uint32_t* bits, const F128* basis, Index words,
-                                    FieldPair* partial) {
+template <bool Ood>
+__device__ __forceinline__ F128 ring_basis_value(RingBasisFactors factors, Index j) {
+    const Index row_mask = (Index(1) << factors.row_log) - 1;
+    const auto column = factors.column[j >> factors.row_log];
+    const F128 suffix = factors.row_log ? mul(factors.row[j & row_mask], column) : column;
+    F128 value = ring_bit_dot(suffix, factors.table);
+    if constexpr (Ood) {
+        const Index mask = (Index(1) << factors.ood_log) - 1;
+        value = add(value, mul(factors.ood_low[j & mask], factors.ood_high[j >> factors.ood_log]));
+    }
+    return value;
+}
+
+template <bool Deferred, bool Ood = false>
+__global__ void ring_basis_products(const uint32_t* bits, const F128* basis, RingBasisFactors factors,
+                                    Index words, FieldPair* partial) {
     __shared__ WidePair warps[threads / 32];
     F256 product{};
     const Index stride = Index(gridDim.x) * blockDim.x;
-    for (Index i = Index(blockIdx.x) * blockDim.x + threadIdx.x; i < words; i += stride)
-        f256_xor(product, mul_unreduced_karatsuba(ring_word(bits, i), basis[i]));
+    for (Index i = Index(blockIdx.x) * blockDim.x + threadIdx.x; i < words; i += stride) {
+        const F128 coefficient = Deferred ? ring_basis_value<Ood>(factors, i) : basis[i];
+        f256_xor(product, mul_unreduced_karatsuba(ring_word(bits, i), coefficient));
+    }
     const auto sum = block_sum({product, {}}, warps);
     if (!threadIdx.x) partial[blockIdx.x] = {f256_reduce(sum.value), {}};
 }
@@ -267,20 +283,10 @@ __global__ void ring_scale_ood(F128 *weights, Index count, const RingState *ring
 }
 
 template <bool Ood>
-__global__ void ring_fill_basis(const F128 *row_eq, const F128 *col_eq, unsigned row_log,
-                                const F128 *tables, const F128 *ood_low, const F128 *ood_high,
-                                unsigned ood_log, Index count, F128 *basis) {
-    const Index j = Index(blockIdx.x) * threads + threadIdx.x;
-    if (j >= count)
-        return;
-    const Index row_mask = (Index(1) << row_log) - 1;
-    F128 suffix = row_log ? mul(row_eq[j & row_mask], col_eq[j >> row_log]) : col_eq[j];
-    F128 value = ring_bit_dot(suffix, tables);
-    if constexpr (Ood) {
-        const Index mask = (Index(1) << ood_log) - 1;
-        value = add(value, mul(ood_low[j & mask], ood_high[j >> ood_log]));
-    }
-    basis[j] = value;
+__global__ void ring_fill_basis(RingBasisFactors factors, F128 *basis) {
+    const Index j = Index(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (j < factors.count)
+        basis[j] = ring_basis_value<Ood>(factors, j);
 }
 
 } // namespace bitz_cuda

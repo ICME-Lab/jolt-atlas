@@ -109,6 +109,33 @@ struct ShakeLane {
         }
     }
 
+    // Column records start at an aligned address. If the preceding transcript
+    // leaves a partial rate block, combine aligned words in the bulk loop.
+    __device__ void absorb_aligned_bytes(const uint8_t* input, uint64_t size) {
+        if (!offset || size <= 168 - offset) {
+            absorb_bytes(input, size);
+            return;
+        }
+        const unsigned prefix = 168 - offset;
+        absorb_bytes(input, prefix);
+        const unsigned skew = prefix & 7;
+        if (!skew) {
+            absorb_bytes(input + prefix, size - prefix);
+            return;
+        }
+        const auto* aligned = reinterpret_cast<const u64*>(input + prefix - skew);
+        uint64_t remaining = size - prefix;
+        const unsigned shift = skew * 8;
+        while (remaining >= 168 + 8 - skew) {
+            if (lane < 21)
+                absorbing ^= (aligned[lane] >> shift) | (aligned[lane + 1] << (64 - shift));
+            absorbing = keccak(absorbing, lane);
+            aligned += 21;
+            remaining -= 168;
+        }
+        absorb_bytes(reinterpret_cast<const uint8_t*>(aligned) + skew, remaining);
+    }
+
     // Records are whole words, but statement encoding can leave an unaligned
     // absorbing offset. Split each word at the lane or rate boundary.
     __device__ void absorb(F128 a, F128 b) {

@@ -306,7 +306,7 @@ int main(int argc, char** argv) {
             check(cudaMemcpyAsync(point,ood.data(),ood.size()*sizeof(F128),cudaMemcpyHostToDevice,stream));
         }
         out.ring={binding,statement.size(),point,point ? point+header[2] : nullptr,
-                  buffer<RingState>(1),buffer<F128>(128)};
+                  buffer<RingState>(1),buffer<F128>(128), bool(std::getenv("BITZ_DEFER_RING_BASIS"))};
         check(cudaStreamSynchronize(stream));
     }
     GkrPlan* plan = nullptr;
@@ -399,6 +399,12 @@ int main(int argc, char** argv) {
         check(cudaMemcpy(&sample, timing, sizeof(sample), cudaMemcpyDeviceToHost));
         std::printf("gpu_diagnostics=1 shake_ms=%.6f finish_reduce_ms=%.6f tail_arithmetic_ms=%.6f\n",
                     sample.shake_ns / 1e6, sample.finish_reduce_ns / 1e6, sample.tail_arithmetic_ns / 1e6);
+        if (opening_columns) {
+            const u64 wait = sample.column_hash_end_ns > sample.tree_ready_ns
+                ? sample.column_hash_end_ns - sample.tree_ready_ns : 0;
+            std::printf("column_timing=1 hash_ms=%.6f wait_ms=%.6f\n",
+                        (sample.column_hash_end_ns - sample.column_hash_start_ns) / 1e6, wait / 1e6);
+        }
     }
     F128 result;
     check(cudaMemcpy(&result, target, sizeof(result), cudaMemcpyDeviceToHost));
@@ -449,7 +455,9 @@ int main(int argc, char** argv) {
             return 1;
         }
         auto* device_valid = buffer<unsigned>(1);
+        check(cudaEventRecord(begin, stream));
         check(bitz_cuda::check_ring_basis(plan, device_valid, stream));
+        check(cudaEventRecord(end, stream));
         unsigned valid = 0;
         check(cudaMemcpyAsync(&valid, device_valid, sizeof(valid), cudaMemcpyDeviceToHost, stream));
         check(cudaStreamSynchronize(stream));
@@ -458,6 +466,9 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "Packed witness and ring basis do not open to the ring target\n");
             return 1;
         }
+        float consumer_ms;
+        check(cudaEventElapsedTime(&consumer_ms, begin, end));
+        std::printf("ring_consumer=1 deferred=%u device_ms=%.6f\n", out.ring.defer_basis, double(consumer_ms));
         std::puts("ring_basis_valid=1");
         std::printf("ring_valid=1 packed_target=%016llx%016llx\n",ring.target.hi,ring.target.lo);
     }
@@ -539,7 +550,9 @@ int main(int argc, char** argv) {
             write_host(&ring.ood_coefficient,1);
             write_host(&ring.target,1);
             write_host(&next,1);
-            const auto* basis=bitz_cuda::ring_basis(plan);
+            const F128* basis=nullptr;
+            check(bitz_cuda::materialize_ring_basis(plan,&basis,stream));
+            check(cudaStreamSynchronize(stream));
             const uint64_t count=rows*columns/128;
             std::vector<F128> chunk(std::min<uint64_t>(count,1u<<16));
             for (uint64_t i=0;i<count;i+=chunk.size()) {

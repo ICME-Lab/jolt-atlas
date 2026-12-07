@@ -17,6 +17,8 @@ struct GkrPlan {
     unsigned row_log, col_log, tail_pairs;
     const uint32_t* ring_bits_input = nullptr;
     const RingState* ring_state = nullptr;
+    RingBasisFactors basis_factors{};
+    bool defer_basis = false;
 
     ~GkrPlan() {
         if (graph) cudaGraphExecDestroy(graph);
@@ -72,7 +74,11 @@ __global__ void reset(GkrState* state, const GkrState* prefix, unsigned columns,
         state->shake.offset = prefix->shake.offset;
         state->shake.read = prefix->shake.read;
         state->equality = {1, 0};
-        if (timing) *timing = {};
+        if (timing) {
+            timing->shake_ns = 0;
+            timing->finish_reduce_ns = 0;
+            timing->tail_arithmetic_ns = 0;
+        }
     }
 }
 
@@ -167,21 +173,31 @@ void enqueue_columns(cudaStream_t stream, const GkrPlan& p, const Inputs& in) {
         column_totals<<<unsigned(ceil_div(columns, column_warps)), threads, 0, stream>>>(
             partials, fold.sums, tiles, columns);
     }
-    column_row_images<<<grid(rows), threads, 0, stream>>>(
-        fold.row_exponents, fold.powers, fold.row_images, rows);
-    column_challenges<<<1, 32, 0, stream>>>(fold.transcript, fold.sums, fold.prefix, p.col_log);
 }
 
-void enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s,
-             const Index* offset, Inputs in, Outputs out) {
+__global__ void mark_tree_ready(GkrTiming* timing) {
+    timing->tree_ready_ns = diagnostic_stamp(true);
+}
+
+cudaError_t enqueue(cudaStream_t stream, cudaStream_t hash_stream, cudaEvent_t fork, cudaEvent_t join,
+                    const GkrPlan& p, unsigned t, unsigned s, const Index* offset,
+                    Inputs in, Outputs out) {
     const Index rows = pow2(t), columns = pow2(s), count = rows * columns, groups = rows / 4;
-    if (in.columns.sums) {
+    const auto fold = in.columns;
+    if (fold.sums) {
         enqueue_columns(stream, p, in);
-        in.row_images = in.columns.row_images;
-        in.prefix = in.columns.prefix;
+        auto err = cudaEventRecord(fork, stream);
+        if (err != cudaSuccess) return err;
+        if ((err = cudaStreamWaitEvent(hash_stream, fork, 0)) != cudaSuccess) return err;
+        column_challenges<<<1, 32, 0, hash_stream>>>(fold.transcript, fold.sums, fold.prefix, s, out.timing);
+        if ((err = cudaGetLastError()) != cudaSuccess) return err;
+        if ((err = cudaEventRecord(join, hash_stream)) != cudaSuccess) return err;
+        column_row_images<<<grid(rows), threads, 0, stream>>>(
+            fold.row_exponents, fold.powers, fold.row_images, rows);
+        in.row_images = fold.row_images;
+        in.prefix = fold.prefix;
     }
     const uint32_t* packed = in.packed ? in.packed : p.nibbles;
-    reset<<<1, 32, 0, stream>>>(out.state, in.prefix, s, out.timing);
     if (!in.packed) enqueue_pack(stream, in.bits, p.nibbles, rows, columns);
     make_tables<<<grid(groups), threads, 0, stream>>>(in.row_images, p.tables, groups);
     make_products<<<grid(groups * 16), threads, 0, stream>>>(p.tables, p.products, groups);
@@ -201,6 +217,12 @@ void enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s,
     }
     // The verifier obtains its initial root evaluation from the column sums.
     // The World prover drops the roots from grand_product, so stop one layer earlier.
+    if (fold.sums) {
+        if (out.timing) mark_tree_ready<<<1, 1, 0, stream>>>(out.timing);
+        const auto err = cudaStreamWaitEvent(stream, join, 0);
+        if (err != cudaSuccess) return err;
+    }
+    reset<<<1, 32, 0, stream>>>(out.state, in.prefix, s, out.timing);
     F128* proof = out.messages;
     const unsigned tail_limit = std::min(p.tail_pairs, threads * 4u);
     for (int depth = int(t) - 1; depth >= 0; --depth) {
@@ -262,6 +284,7 @@ void enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s,
     make_output_eq(stream, out.state->point + s, out.row_weights, t,
                    in.row_images, out.state, out.target);
     make_output_eq(stream, out.state->point, out.column_weights, s);
+    return cudaGetLastError();
 }
 
 struct PostWorkspace {
@@ -313,6 +336,19 @@ PostWorkspace post_workspace(const GkrPlan& p, const Outputs& out) {
     if (retain_ring(p,out)) w.retained=take(pow2(s)*ring_bits);
     w.partials=next;
     return w;
+}
+
+RingBasisFactors basis_factors(const GkrPlan& p, const PostWorkspace& w) {
+    const unsigned suffix = p.row_log+p.col_log-7;
+    return {w.row_eq,w.col_eq,w.tables,w.ood_low,w.ood_high,pow2(suffix),
+            p.row_log-7,std::min(suffix,12u)};
+}
+
+void enqueue_basis(cudaStream_t stream, RingBasisFactors factors, F128* output) {
+    if (factors.ood_low)
+        ring_fill_basis<true><<<grid(factors.count),threads,0,stream>>>(factors,output);
+    else
+        ring_fill_basis<false><<<grid(factors.count),threads,0,stream>>>(factors,output);
 }
 
 void enqueue_post_digest(cudaStream_t stream, const PostWorkspace& w,
@@ -419,12 +455,8 @@ void enqueue_ring(cudaStream_t stream,const GkrPlan& p,const Inputs& in,const Ou
         make_output_eq(stream,ring.ood_point+ood_log,w.ood_high,suffix-ood_log);
         ring_scale_ood<<<grid(pow2(suffix-ood_log)),threads,0,stream>>>(
             w.ood_high,pow2(suffix-ood_log),ring.state);
-        ring_fill_basis<true><<<grid(words),threads,0,stream>>>(w.row_eq,w.col_eq,t-7,w.tables,
-            w.ood_low,w.ood_high,ood_log,words,w.basis);
-    } else {
-        ring_fill_basis<false><<<grid(words),threads,0,stream>>>(w.row_eq,w.col_eq,t-7,w.tables,
-            nullptr,nullptr,0,words,w.basis);
     }
+    if (!ring.defer_basis) enqueue_basis(stream,basis_factors(p,w),w.basis);
     if (out.post.timing) post_mark<<<1,1,0,stream>>>(out.post.timing,ring_done);
 }
 
@@ -441,13 +473,21 @@ cudaError_t enqueue_post(cudaStream_t stream,cudaStream_t hash_stream,cudaEvent_
     if ((error=cudaEventRecord(join,hash_stream))!=cudaSuccess) return error;
 
     const Index rows=pow2(t),cols=pow2(s),tiles=ceil_div(cols,projection_columns);
-    const Index blocks=ceil_div(rows/4,threads/32)*tiles;
+    const unsigned low_log=std::min(s,projection_log);
+    const Index tile_cols=pow2(low_log);
+    const Index blocks=ceil_div(rows/4,(threads/32)*projection_row_groups)*tiles;
     auto* column_tables=w.partials+rows*tiles;
-    post_projection_tables<<<grid(cols*4),threads,0,stream>>>(out.column_weights,cols,column_tables);
+    const F128* low=out.column_weights;
+    if (tiles>1) {
+        make_output_eq(stream,out.state->point,w.cols,low_log);
+        make_output_eq(stream,out.state->point+low_log,w.col_weights,s-low_log);
+        low=w.cols;
+    }
+    post_projection_tables<<<grid(tile_cols*4),threads,0,stream>>>(low,tile_cols,column_tables);
     project_rows<<<unsigned(blocks),threads,0,stream>>>(
         p.nibbles,column_tables,rows,cols,tiles,w.partials);
     sum_projected_rows<<<unsigned(rows/32),threads,0,stream>>>(
-        w.partials,w.rows,out.row_weights,w.row_weights,tiles,t);
+        w.partials,w.rows,out.row_weights,w.row_weights,tiles,t,tiles>1 ? w.col_weights : nullptr);
     if (out.post.timing) post_mark<<<1,1,0,stream>>>(out.post.timing,projection_done);
     const unsigned first_blocks=post_blocks(t,s,ceil_div(rows/2,threads));
     post_axis_message<true><<<first_blocks,threads,0,stream>>>(
@@ -494,7 +534,7 @@ bool disjoint(unsigned t, unsigned s, Inputs in, Outputs out) {
                          reinterpret_cast<uintptr_t>(in.bits)%alignof(uint4))) return false;
     const auto& ring = out.ring;
     const bool ring_enabled = ring.state || ring.claims || ring.statement || ring.statement_bytes ||
-                              ring.ood_point || ring.ood_value;
+                              ring.ood_point || ring.ood_value || ring.defer_basis;
     if (ring_enabled && (!post_enabled || !ring.statement_bytes ||
                          bool(ring.ood_point)!=bool(ring.ood_value))) return false;
     const Index table_bytes = pow2(t + s) / 8;
@@ -543,15 +583,14 @@ cudaError_t capture(GkrPlan& p, Inputs in, Outputs out) {
     cudaGraph_t graph = nullptr;
     cudaStream_t hash_stream = nullptr;
     cudaEvent_t fork = nullptr, join = nullptr;
-    if (out.post.state) {
+    if (out.post.state || in.columns.sums) {
         err = cudaStreamCreateWithFlags(&hash_stream, cudaStreamNonBlocking);
         if (err == cudaSuccess) err = cudaEventCreateWithFlags(&fork,cudaEventDisableTiming);
         if (err == cudaSuccess) err = cudaEventCreateWithFlags(&join,cudaEventDisableTiming);
     }
     if (err == cudaSuccess) err = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (err == cudaSuccess) {
-        enqueue(stream, p, t, s, offset, in, out);
-        auto launch_error = cudaGetLastError();
+        auto launch_error = enqueue(stream,hash_stream,fork,join,p,t,s,offset,in,out);
         if (launch_error == cudaSuccess && out.post.state)
             launch_error = enqueue_post(stream,hash_stream,fork,join,p,in,out);
         err = cudaStreamEndCapture(stream, &graph);
@@ -583,6 +622,8 @@ cudaError_t capture(GkrPlan& p, Inputs in, Outputs out) {
     if (err==cudaSuccess) {
         p.ring_state=out.ring.state;
         p.ring_bits_input=p.ring_state ? in.bits : nullptr;
+        p.defer_basis=out.ring.defer_basis;
+        p.basis_factors=p.ring_state ? basis_factors(p,post_workspace(p,out)) : RingBasisFactors{};
     }
     return err;
 }
@@ -665,14 +706,34 @@ cudaError_t launch(const GkrPlan* p, cudaStream_t stream) {
 
 void destroy(GkrPlan* p) { delete p; }
 
-const F128* ring_basis(const GkrPlan* p) { return p && p->ring_state ? p->arena : nullptr; }
+const F128* ring_basis(const GkrPlan* p) {
+    return p && p->ring_state && !p->defer_basis ? p->arena : nullptr;
+}
+
+RingBasisFactors ring_basis_factors(const GkrPlan* p) {
+    return p ? p->basis_factors : RingBasisFactors{};
+}
+
+cudaError_t materialize_ring_basis(const GkrPlan* p, const F128** basis, cudaStream_t stream) {
+    if (!p || !p->ring_state || !basis) return cudaErrorInvalidValue;
+    if (p->defer_basis) enqueue_basis(stream,p->basis_factors,p->arena);
+    *basis=p->arena;
+    return cudaGetLastError();
+}
 
 cudaError_t check_ring_basis(const GkrPlan* p, unsigned* valid, cudaStream_t stream) {
     if (!p || !p->ring_state || !valid) return cudaErrorInvalidValue;
     const Index words=pow2(p->row_log+p->col_log-7);
     Index blocks=post_blocks(p->row_log,p->col_log,ceil_div(words,threads));
-    ring_basis_products<<<unsigned(blocks),threads,0,stream>>>(
-        p->ring_bits_input,p->arena,words,p->partial);
+    if (!p->defer_basis)
+        ring_basis_products<false><<<unsigned(blocks),threads,0,stream>>>(
+            p->ring_bits_input,p->arena,p->basis_factors,words,p->partial);
+    else if (p->basis_factors.ood_low)
+        ring_basis_products<true,true><<<unsigned(blocks),threads,0,stream>>>(
+            p->ring_bits_input,nullptr,p->basis_factors,words,p->partial);
+    else
+        ring_basis_products<true><<<unsigned(blocks),threads,0,stream>>>(
+            p->ring_bits_input,nullptr,p->basis_factors,words,p->partial);
     const auto* input=reduce_partials(stream,*p,blocks);
     ring_basis_check<<<1,threads,0,stream>>>(input,blocks,p->ring_state,valid);
     return cudaGetLastError();

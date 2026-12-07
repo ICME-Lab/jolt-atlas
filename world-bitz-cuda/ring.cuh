@@ -119,7 +119,7 @@ __global__ void ring_direct_columns(const uint32_t *bits, const F128 *row_eq, co
 
 template <bool Keep>
 __global__ void ring_join_columns(const F128 *partial, Index tiles, unsigned col_log, const F128 *low_eq,
-                                  const F128 *column_weights, const F128 *row_scale, F128 *retained,
+                                  const F128 *column_weights, const F128 *row_scale, F128 *joined,
                                   F128 *values, F128 *weights) {
     __shared__ WidePair wide[threads / 32];
     __shared__ FieldPair fields[threads / 32];
@@ -129,7 +129,7 @@ __global__ void ring_join_columns(const F128 *partial, Index tiles, unsigned col
         if (threadIdx.x < ring_bits) {
             for (Index tile = 0; tile < tiles; ++tile)
                 result = add(result, partial[(col * tiles + tile) * ring_bits + threadIdx.x]);
-            retained[col * ring_bits + threadIdx.x] = result;
+            if (joined) joined[col * ring_bits + threadIdx.x] = result;
         }
         WidePair product{};
         if (threadIdx.x < ring_bits)

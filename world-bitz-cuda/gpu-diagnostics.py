@@ -27,7 +27,7 @@ CASES = (
 
 
 POST_CHECK_SHAPES = {(13, 7), (8, 12)}
-RING_CHECK_SHAPES = {(13, 7), (15, 7)}
+RING_CHECK_SHAPES = {(13, 7), (16, 7)}
 POST_CASES = (
     (13, 7, ("baseline", "post")),
     (8, 12, ("baseline", "post")),
@@ -38,7 +38,7 @@ POST_CASES = (
 )
 
 RING_CASES = tuple((t, s, ("baseline", "prefix"))
-                   for t, s in ((13, 7), (15, 7), (20, 12), (25, 7), (14, 21), (21, 14)))
+                   for t, s in ((13, 7), (16, 7), (20, 12), (25, 7), (14, 21), (21, 14)))
 
 
 def validation_shapes(args):
@@ -364,15 +364,14 @@ def report(output, data):
             wall = result["wall"]["median_ms"]
             text = (f"{wall:.3f} ms median, {result['first_ms']:.3f} ms first, "
                     f"{result['resident_mib']:.0f} MiB resident, {result['input']} input")
-            if variant != "baseline" and baseline.get("status") == "ok":
+            if result.get("prefix_match"):
                 delta = baseline["wall"]["median_ms"] - wall
                 if variant in ("post", "prefix"):
                     extra_vram = result["resident_mib"] - baseline["resident_mib"]
                     check = "proof and column records" if "proof_sha256" in result else "GKR target"
                     text += f", {-delta:+.3f} ms and {extra_vram:+.0f} MiB, matching {check}"
                 else:
-                    same = same_prefix(baseline, result)
-                    text += f", {delta:+.3f} ms saved, {'matching' if same else 'MISMATCH'} proof"
+                    text += f", {delta:+.3f} ms saved, matching proof"
             if result.get("post_reference_match"):
                 text += ", matching World post-GKR reference"
             if result.get("ring_reference_match"):
@@ -479,15 +478,18 @@ def main():
         data["cases"][name] = case
         for variant in variants:
             entry = sample(args, (t, s), folder, variant, deadline)
+            baseline = case["variants"].get("baseline")
+            if baseline and entry["status"] == baseline["status"] == "ok":
+                entry["prefix_match"] = same_prefix(entry, baseline)
+                if not entry["prefix_match"]:
+                    entry["status"] = "mismatch against baseline GKR target, proof, or column records"
             case["variants"][variant] = entry
             report(args.output, data)
             print(f"{name} {variant}: {entry['status']}", flush=True)
+            if entry.get("prefix_match") is False:
+                raise SystemExit(f"{name} {variant}: {entry['status']}; see {folder}")
             if args.post_gkr and (t, s) in validation_shapes(args) and entry["status"] != "ok":
                 raise SystemExit(f"{name} {variant}: small validation failed; see {folder}")
-            baseline = case["variants"]["baseline"]
-            if (entry["status"] == baseline["status"] == "ok" and
-                    not same_prefix(entry, baseline)):
-                raise SystemExit(f"{name} {variant}: proof or column sums differ from baseline")
     trace_variant = "prefix" if args.ring_switch else "post" if args.post_gkr else "baseline"
     trace_cases = sorted(cases, key=lambda shape: -(shape[0]+shape[1])) if args.post_gkr else cases
     for t, s, _ in trace_cases:

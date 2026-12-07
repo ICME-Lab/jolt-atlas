@@ -279,10 +279,16 @@ unsigned post_blocks(unsigned t, unsigned s, Index work) {
     return unsigned(std::min({capacity, Index(8192), work}));
 }
 
+Index column_tile_words(unsigned row_log, unsigned col_log) {
+    return std::min(pow2(row_log-7),col_log<10 ? Index(512) : Index(4096));
+}
+
 bool retain_ring(const GkrPlan& p, const Outputs& out) {
-    // Writing and rereading the contraction must cost no more logical
-    // bytes than rereading the original packed witness.
-    return out.ring.state && 2*ring_bits*pow2(p.col_log)*sizeof(F128) <= pow2(p.row_log+p.col_log)/8;
+    const Index tiles=pow2(p.row_log-7)/column_tile_words(p.row_log,p.col_log);
+    // Per column, write once and read twice for one tile. With several tiles,
+    // write and read every partial, then write and read the joined contraction.
+    const Index transfers=tiles==1 ? 3 : 2*(tiles+1);
+    return out.ring.state && transfers*ring_bits*sizeof(F128) <= pow2(p.row_log)/8;
 }
 
 PostWorkspace post_workspace(const GkrPlan& p, const Outputs& out) {
@@ -348,15 +354,17 @@ void enqueue_post_columns(cudaStream_t stream,const GkrPlan& p,const Inputs& in,
                           const Outputs& out,const PostWorkspace& w) {
     const unsigned t=p.row_log,s=p.col_log;
     const Index width=pow2(t-7),columns=pow2(s);
-    const Index tile_words=std::min(width,s<10 ? Index(512) : Index(4096));
+    const Index tile_words=column_tile_words(t,s);
     const Index tiles=width/tile_words;
     make_output_eq(stream,out.post.state->point,w.low_eq,7);
     make_output_eq(stream,out.post.state->point+7,w.row_eq,t-7);
     if (w.retained) {
+        auto* partials=tiles==1 ? w.retained : w.partials;
         ring_contract_bits<true><<<unsigned(columns*tiles),ring_bits,0,stream>>>(
-            in.bits,w.row_eq,nullptr,t-7,width*columns,tile_words,tiles,w.partials);
+            in.bits,w.row_eq,nullptr,t-7,width*columns,tile_words,tiles,partials);
         ring_join_columns<true><<<unsigned(columns),threads,0,stream>>>(
-            w.partials,tiles,s,w.low_eq,out.column_weights,w.row_scale,w.retained,w.cols,w.col_weights);
+            partials,tiles,s,w.low_eq,out.column_weights,w.row_scale,
+            tiles==1 ? nullptr : w.retained,w.cols,w.col_weights);
     } else {
         ring_byte_tables<<<16,256,0,stream>>>(w.low_eq,w.tables);
         const unsigned subgroup=unsigned(std::min(tile_words,Index(32)));

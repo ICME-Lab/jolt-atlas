@@ -50,7 +50,7 @@ done
 
 # Short columns exercise multiple claim reduction levels. Tall columns reuse
 # the column contraction. The two profiles cover the presence and absence of OOD.
-for shape in "8 17 0 100" "15 7 0 128"; do
+for shape in "8 17 0 100" "16 7 0 128"; do
     read -r t s pattern profile <<< "$shape"
     "$oracle" prepare-columns-compact "$scratch/ring-input" "$t" "$s" "$pattern"
     "$oracle" prepare-post-statement "$scratch/ring-post" "$t" "$s" "$profile"

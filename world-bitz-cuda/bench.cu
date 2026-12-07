@@ -542,6 +542,7 @@ int main(int argc, char** argv) {
             const auto* ring_shake=reinterpret_cast<const bitz_cuda::ShakeState*>(
                 reinterpret_cast<const char*>(out.ring.state)+offsetof(RingState,shake));
             continuation_challenge<<<1,32,0,stream>>>(ring_shake,challenge);
+            check(cudaStreamSynchronize(stream));
             F128 next,claims[128];
             check(cudaMemcpy(claims,out.ring.claims,sizeof(claims),cudaMemcpyDeviceToHost));
             check(cudaMemcpy(&next,challenge,sizeof(F128),cudaMemcpyDeviceToHost));

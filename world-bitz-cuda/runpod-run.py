@@ -13,6 +13,13 @@ import time
 import uuid
 
 
+STOPPED = {"STOPPED", "EXITED"}
+
+
+def pod_state(response):
+    return (response.get("runtimeStatus") or response.get("desiredStatus", "")).upper()
+
+
 def pod(cli, *args, timeout=15):
     try:
         result = subprocess.run(
@@ -46,7 +53,6 @@ def find_pod(cli, name):
 
 
 def stop_pod(cli, pod_id):
-    stopped = {"STOPPED", "EXITED", "TERMINATED"}
     while True:
         try:
             pod(cli, "stop", pod_id)
@@ -56,9 +62,9 @@ def stop_pod(cli, pod_id):
         try:
             while True:
                 response = pod(cli, "get", pod_id)
-                state = response.get("runtimeStatus") or response.get("desiredStatus", "")
-                if state.upper() in stopped:
-                    print(f"Pod {pod_id}: {state}", flush=True)
+                state = pod_state(response)
+                if state in STOPPED | {"TERMINATED"}:
+                    print(f"Pod {pod_id}: {state.lower()}", flush=True)
                     return
                 if time.monotonic() >= deadline:
                     break
@@ -72,11 +78,20 @@ def supervise(args, cli):
     name = f"bitz-bench-{uuid.uuid4().hex[:16]}"
     deadline = time.monotonic() + args.minutes * 60
     pod_id = None
-    print(f"Creating {name}", flush=True)
+    if args.pod_id:
+        state = pod_state(pod(cli, "get", args.pod_id))
+        if state not in STOPPED:
+            raise SystemExit(f"Pod {args.pod_id} must be stopped before starting it (status: {state})")
     try:
-        pod_id = pod(cli, "create", *args.create, "--name", name,
-                     timeout=min(45, args.minutes * 60))["id"]
-        print(f"Created Pod {pod_id}", flush=True)
+        timeout = min(45, args.minutes * 60)
+        if args.pod_id:
+            pod_id = args.pod_id
+            print(f"Starting existing Pod {pod_id}", flush=True)
+            pod(cli, "start", pod_id, timeout=timeout)
+        else:
+            print(f"Creating {name}", flush=True)
+            pod_id = pod(cli, "create", *args.create, "--name", name, timeout=timeout)["id"]
+            print(f"Created Pod {pod_id}", flush=True)
         with subprocess.Popen(
             [str(args.workload)],
             env={
@@ -106,6 +121,7 @@ def supervise(args, cli):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--minutes", type=float, default=60)
+    parser.add_argument("--pod-id", help="restart this stopped Pod and stop it after the run")
     parser.add_argument("--supervise", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("workload", type=Path)
@@ -118,10 +134,12 @@ def main():
         parser.error("--minutes must be greater than zero and at most 60")
     if not args.workload.is_file() or not os.access(args.workload, os.X_OK):
         parser.error("workload must be an executable file")
-    if not args.create or any(
+    if args.pod_id and args.create:
+        parser.error("provide either --pod-id or Pod creation flags")
+    if not args.pod_id and (not args.create or any(
         flag.split("=")[0] in {"--name", "--wait", "--wait-for", "--output", "-o"}
         for flag in args.create
-    ):
+    )):
         parser.error("provide Pod creation flags without name, wait or output flags")
     cli = shutil.which("runpodctl")
     if not cli:
@@ -132,9 +150,11 @@ def main():
     args.run_dir.mkdir(parents=True, exist_ok=True)
     command = [
         sys.executable, str(Path(__file__).resolve()), "--supervise",
-        "--minutes", str(args.minutes), str(args.run_dir), str(args.workload),
-        "--", *args.create,
+        "--minutes", str(args.minutes),
     ]
+    if args.pod_id:
+        command += ["--pod-id", args.pod_id]
+    command += [str(args.run_dir), str(args.workload), "--", *args.create]
     if sys.platform == "darwin":
         command = ["/usr/bin/caffeinate", "-i", *command]
     log = args.run_dir / "runpod.log"

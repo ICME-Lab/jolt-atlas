@@ -9,9 +9,11 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <string>
 #include <vector>
 
 using bitz_cuda::GkrPlan;
+using bitz_cuda::Integer128;
 using bitz_cuda::GkrState;
 using bitz_cuda::ShakeLane;
 
@@ -41,7 +43,7 @@ __global__ void seed_input(uint32_t* bits, uint64_t words, F128* images, uint64_
     for (uint64_t j = uint64_t(blockIdx.x) * blockDim.x + threadIdx.x;
          j < words; j += uint64_t(gridDim.x) * blockDim.x) {
         bits[j] = pattern == 0 ? uint32_t(mix(j)) : pattern == 1 ? 0
-                               : pattern == 2 ? 0xffffffffu : 0x55555555u;
+                               : pattern == 3 ? 0x55555555u : 0xffffffffu;
         if (j < rows) images[j] = {mix(2 * j) | 1ull, mix(2 * j + 1)};
     }
 }
@@ -128,7 +130,12 @@ int main(int argc, char** argv) {
     check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
     const bool export_proof = argc == 7;
     const bool fixture = export_proof && std::strcmp(argv[5], "-") != 0;
+    const bool opening_columns = std::getenv("BITZ_OPENING_COLUMNS");
     const bool zero_point = fixture && std::getenv("BITZ_ZERO_POINT");
+    if (opening_columns && (!fixture || zero_point)) {
+        std::fprintf(stderr, "BITZ_OPENING_COLUMNS requires an opening fixture and ordinary challenges\n");
+        return 2;
+    }
     const bool prepack = std::getenv("BITZ_PREPACK");
     const bool check_api = std::getenv("BITZ_CHECK_API");
     const bool profile = std::getenv("BITZ_PROFILE");
@@ -139,19 +146,32 @@ int main(int argc, char** argv) {
     };
 
     uint32_t shape[] = {t, s, 0, uint32_t(zero_point)};
-    std::vector<F128> fixture_images;
+    std::vector<F128> fixture_images, fixture_powers;
+    std::vector<Integer128> fixture_exponents;
     std::vector<uint8_t> transcript;
     if (fixture) {
         std::ifstream input(argv[5], std::ios::binary);
         if (!input.read(reinterpret_cast<char*>(shape), 3 * sizeof(uint32_t)) ||
-            shape[0] != t || shape[1] != s || shape[2] > 3) {
+            shape[0] != t || shape[1] != s || shape[2] > 4) {
             std::fprintf(stderr, "Invalid fixture shape or pattern: %s\n", argv[5]);
             return 1;
         }
-        fixture_images.resize(rows);
-        if (!input.read(reinterpret_cast<char*>(fixture_images.data()), rows * sizeof(F128))) {
-            std::fprintf(stderr, "Short fixture row images: %s\n", argv[5]);
-            return 1;
+        if (opening_columns) {
+            uint32_t format;
+            fixture_powers.resize(16 * 256);
+            fixture_exponents.resize(rows);
+            if (!input.read(reinterpret_cast<char*>(&format), sizeof(format)) || format != 0x314C4F43u ||
+                !input.read(reinterpret_cast<char*>(fixture_powers.data()), fixture_powers.size() * sizeof(F128)) ||
+                !input.read(reinterpret_cast<char*>(fixture_exponents.data()), rows * sizeof(Integer128))) {
+                std::fprintf(stderr, "Invalid column opening fixture: %s\n", argv[5]);
+                return 1;
+            }
+        } else {
+            fixture_images.resize(rows);
+            if (!input.read(reinterpret_cast<char*>(fixture_images.data()), rows * sizeof(F128))) {
+                std::fprintf(stderr, "Short fixture row images: %s\n", argv[5]);
+                return 1;
+            }
         }
         transcript.assign(std::istreambuf_iterator<char>(input), {});
         if (transcript.empty() || input.bad()) {
@@ -167,9 +187,25 @@ int main(int argc, char** argv) {
     auto* encoded = buffer<uint8_t>(transcript.size());
     check(cudaMemcpyAsync(encoded, transcript.data(), transcript.size(), cudaMemcpyHostToDevice, stream));
     seed_input<<<4096, 256, 0, stream>>>(bits, rows * columns / 32, images, rows, shape[2]);
-    if (fixture) check(cudaMemcpyAsync(images, fixture_images.data(), rows * sizeof(F128),
-                                     cudaMemcpyHostToDevice, stream));
-    check(bitz_cuda::prepare_prefix(prefix, encoded, transcript.size(), s, stream));
+    Integer128* row_exponents = nullptr;
+    Integer128* column_sums = nullptr;
+    F128* powers = nullptr;
+    bitz_cuda::ShakeState* opening_transcript = nullptr;
+    if (opening_columns) {
+        row_exponents = buffer<Integer128>(rows);
+        column_sums = buffer<Integer128>(columns);
+        powers = buffer<F128>(fixture_powers.size());
+        opening_transcript = buffer<bitz_cuda::ShakeState>(1);
+        check(cudaMemcpyAsync(row_exponents, fixture_exponents.data(), rows * sizeof(Integer128),
+                              cudaMemcpyHostToDevice, stream));
+        check(cudaMemcpyAsync(powers, fixture_powers.data(), fixture_powers.size() * sizeof(F128),
+                              cudaMemcpyHostToDevice, stream));
+        check(bitz_cuda::prepare_transcript(opening_transcript, encoded, transcript.size(), stream));
+    } else {
+        if (fixture) check(cudaMemcpyAsync(images, fixture_images.data(), rows * sizeof(F128),
+                                          cudaMemcpyHostToDevice, stream));
+        check(bitz_cuda::prepare_prefix(prefix, encoded, transcript.size(), s, stream));
+    }
     if (zero_point) zero_points<<<1, 1, 0, stream>>>(prefix, s);
     check(cudaStreamSynchronize(stream));
     check(cudaFree(encoded));
@@ -184,7 +220,12 @@ int main(int argc, char** argv) {
         prepack_ms = elapsed(start);
     }
 
-    const bitz_cuda::Inputs in{bits, images, prefix, packed};
+    bitz_cuda::Inputs in{bits, images, prefix, packed};
+    if (opening_columns) {
+        in.row_images = nullptr;
+        in.prefix = nullptr;
+        in.columns = {row_exponents, powers, opening_transcript, column_sums, images, prefix};
+    }
     bitz_cuda::Outputs out{state, proof, row_weights, column_weights, target, timing};
     GkrPlan* plan = nullptr;
     if (check_api) {
@@ -193,7 +234,8 @@ int main(int argc, char** argv) {
         if (bitz_cuda::make_plan(&plan, t, s, in, invalid, tail) != cudaErrorInvalidValue)
             return 1;
         auto alias_input = in;
-        alias_input.row_images = row_weights;
+        if (opening_columns) alias_input.columns.row_images = row_weights;
+        else alias_input.row_images = row_weights;
         if (bitz_cuda::make_plan(&plan, t, s, alias_input, out, tail) != cudaErrorInvalidValue)
             return 1;
         invalid = out;
@@ -312,10 +354,28 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "Cannot write GKR proof: %s\n", argv[6]);
             return 1;
         }
+        if (opening_columns) {
+            const std::string sum_path = std::string(argv[6]) + ".columns";
+            std::vector<Integer128> sums(columns);
+            check(cudaMemcpy(sums.data(), column_sums, columns * sizeof(Integer128), cudaMemcpyDeviceToHost));
+            std::ofstream sum_file(sum_path, std::ios::binary);
+            sum_file.write(reinterpret_cast<const char*>(sums.data()), columns * sizeof(Integer128));
+            sum_file.close();
+            if (!sum_file) {
+                std::fprintf(stderr, "Cannot write column sums: %s\n", sum_path.c_str());
+                return 1;
+            }
+        }
         check(cudaFree(challenge));
     }
 
     bitz_cuda::destroy(plan);
+    if (opening_columns) {
+        check(cudaFree(opening_transcript));
+        check(cudaFree(powers));
+        check(cudaFree(column_sums));
+        check(cudaFree(row_exponents));
+    }
     if (packed) check(cudaFree(packed));
     check(cudaFree(bits));
     check(cudaFree(images));

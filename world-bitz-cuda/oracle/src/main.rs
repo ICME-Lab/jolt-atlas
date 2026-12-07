@@ -36,7 +36,7 @@ impl Fixture {
         if !(7..=28).contains(&t)
             || !(7..=28).contains(&s)
             || !(20..=35).contains(&(t + s))
-            || pattern > 3
+            || pattern > 4
         {
             return Err("invalid World BitZ shape or fixture pattern".into());
         }
@@ -51,7 +51,7 @@ impl Fixture {
         match self.pattern {
             0 => mix(index as u64) as u32,
             1 => 0,
-            2 => u32::MAX,
+            2 | 4 => u32::MAX,
             _ => 0x5555_5555,
         }
     }
@@ -80,6 +80,49 @@ impl Fixture {
             .collect()
     }
 
+    fn row_weights(self) -> Vec<FqDefault> {
+        (0..(1 << self.t))
+            .map(|row| {
+                let low = u128::from(mix(row));
+                let high = if self.pattern == 4 { 1u128 << 99 } else { 0 };
+                FqDefault::from(high | low)
+            })
+            .collect()
+    }
+
+    fn prepare_columns(self, path: &str) -> Result<(), Box<dyn Error>> {
+        let destination = std::path::Path::new(path);
+        let temp = destination.with_extension("partial");
+        let mut output = std::io::BufWriter::new(fs::File::create(&temp)?);
+        for value in [self.t as u32, self.s as u32, self.pattern] {
+            output.write_all(&value.to_le_bytes())?;
+        }
+        output.write_all(b"COL1")?;
+        let mut base = smallest_generator();
+        for _ in 0..16 {
+            let mut value = ONE;
+            for _ in 0..256 {
+                output.write_all(&value.to_bytes())?;
+                value *= base;
+            }
+            for _ in 0..8 {
+                base = base.square();
+            }
+        }
+        let shape = Shape::new(self.t, self.s).map_err(|e| format!("{e:?}"))?;
+        let zero = FqDefault::from(0u128);
+        let claim = LinearClaim::from_shape(&shape, self.row_weights(), vec![zero; 1 << self.s], zero)
+            .map_err(|e| format!("{e:?}"))?;
+        for exp in claim.row_exponents() {
+            output.write_all(&exp.to_le_bytes())?;
+        }
+        output.write_all(&fixture_domain())?;
+        output.flush()?;
+        drop(output);
+        fs::rename(temp, destination)?;
+        Ok(())
+    }
+
     fn fold(self) -> Result<(Fold<u128>, Proof), Box<dyn Error>> {
         let shape = Shape::new(self.t, self.s).map_err(|e| format!("{e:?}"))?;
         let params = BitZParams::<FqDefault>::new(shape, smallest_generator())
@@ -90,9 +133,7 @@ impl Fixture {
             .params()
             .table(&packed)
             .map_err(|e| format!("{e:?}"))?;
-        let weights = (0..(1 << self.t))
-            .map(|row| FqDefault::from(u128::from(mix(row))))
-            .collect();
+        let weights = self.row_weights();
         let zero = FqDefault::from(0u128);
         let claim = LinearClaim::from_shape(&shape, weights, vec![zero; 1 << self.s], zero)
             .map_err(|e| format!("{e:?}"))?;
@@ -170,7 +211,7 @@ fn read_fixture(fixture: Fixture, path: &str) -> Result<(Vec<F128>, Vec<u8>), Bo
     Ok((images, prefix))
 }
 
-fn verify(bytes: &[u8]) -> Result<(), Box<dyn Error>> {
+fn verify(bytes: &[u8], column_bytes: Option<&[u8]>) -> Result<(), Box<dyn Error>> {
     let read_u32 = |offset| -> Result<u32, Box<dyn Error>> {
         Ok(u32::from_le_bytes(
             bytes
@@ -204,6 +245,11 @@ fn verify(bytes: &[u8]) -> Result<(), Box<dyn Error>> {
     let gpu_point: Vec<_> = fields.by_ref().take(t + s).collect();
 
     let (fold, prefix) = fixture.fold()?;
+    if let Some(gpu_columns) = column_bytes
+        && gpu_columns != prefix.narg_string.as_slice()
+    {
+        return Err("CUDA integer column sums differ from World BitZ".into());
+    }
     let mut transcript = build_verifier(&SESSION, &INSTANCE, &proof);
     transcript.public_message(prefix.narg_string.as_slice());
     let mut point: Vec<F128> = (0..s).map(|_| transcript.verifier_message()).collect();
@@ -354,13 +400,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         [mode, path, t, s, pattern] if mode == "prepare" => {
             Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?.prepare(path)
         }
+        [mode, path, t, s, pattern] if mode == "prepare-columns" => {
+            Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?.prepare_columns(path)
+        }
         [mode, input, output, t, s, pattern, runs] if mode == "bench-cpu" => {
             bench_cpu(Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?,
                       input, output, runs.parse()?)
         }
-        [mode, path] if mode == "verify" => verify(&fs::read(path)?),
+        [mode, path] if mode == "verify" => verify(&fs::read(path)?, None),
+        [mode, path] if mode == "verify-columns" => {
+            verify(&fs::read(path)?, Some(&fs::read(format!("{path}.columns"))?))
+        }
         _ => Err(
-            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | verify PROOF"
+            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF"
                 .into(),
         ),
     }
@@ -417,7 +469,10 @@ mod tests {
             {
                 export.extend_from_slice(&value.to_bytes());
             }
-            verify(&export).unwrap();
+            verify(&export, Some(&prefix.narg_string)).unwrap();
+            let mut changed = prefix.narg_string.clone();
+            changed[8] ^= 1;
+            assert!(verify(&export, Some(&changed)).is_err());
         }
     }
 }

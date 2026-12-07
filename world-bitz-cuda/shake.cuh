@@ -69,6 +69,46 @@ struct ShakeLane {
         if (lane == 0) state.read = read;
     }
 
+    __device__ void absorb_bytes(const uint8_t* input, uint64_t size) {
+        read = 0;
+        while (size) {
+            const unsigned room = 168 - offset;
+            const unsigned take = size < room ? unsigned(size) : room;
+            if (lane < 21) {
+                const unsigned start = lane * 8;
+                if (offset == 0 && take == 168) {
+                    const auto* word = input + start;
+                    u64 value;
+                    // A full block can follow a partial input span.
+                    if ((reinterpret_cast<uintptr_t>(word) & 7) == 0) {
+                        __builtin_memcpy(&value, word, sizeof(value));
+                    } else {
+                        value = 0;
+                        #pragma unroll
+                        for (unsigned i = 0; i < 8; ++i) value |= u64(word[i]) << (8 * i);
+                    }
+                    absorbing ^= value;
+                } else {
+                    u64 value = 0;
+                    #pragma unroll
+                    for (unsigned i = 0; i < 8; ++i) {
+                        const unsigned pos = start + i;
+                        if (pos >= offset && pos < offset + take)
+                            value |= u64(input[pos - offset]) << (8 * i);
+                    }
+                    absorbing ^= value;
+                }
+            }
+            offset += take;
+            if (offset == 168) {
+                absorbing = keccak(absorbing, lane);
+                offset = 0;
+            }
+            input += take;
+            size -= take;
+        }
+    }
+
     // Records are whole words, but statement encoding can leave an unaligned
     // absorbing offset. Split each word at the lane or rate boundary.
     __device__ void absorb(F128 a, F128 b) {

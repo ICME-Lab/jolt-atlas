@@ -1,4 +1,5 @@
 #include "kernels.cuh"
+#include "columns.cuh"
 
 #include <algorithm>
 #include <memory>
@@ -40,25 +41,21 @@ __global__ void build_prefix(GkrState* prefix, const uint8_t* bytes, Index size,
     shake.lane = threadIdx.x;
     shake.absorbing = shake.reader = 0;
     shake.read = shake.offset = 0;
-    for (Index base = 0; base < size;) {
-        const Index remaining = size - base;
-        const unsigned start = 8 * shake.lane;
-        if (start < 168) {
-            u64 word = 0;
-            #pragma unroll
-            for (unsigned i = 0; i < 8; ++i)
-                if (start + i < remaining) word |= u64(bytes[base + start + i]) << (8 * i);
-            shake.absorbing ^= word;
-        }
-        if (remaining >= 168) shake.absorbing = keccak(shake.absorbing, shake.lane);
-        else shake.offset = unsigned(remaining);
-        base += remaining >= 168 ? 168 : remaining;
-    }
+    shake.absorb_bytes(bytes, size);
     for (unsigned i = 0; i < columns; ++i) {
         const F128 r = shake.sample();
         if (!threadIdx.x) prefix->point[i] = r;
     }
     shake.save(prefix->shake);
+}
+
+__global__ void init_transcript(ShakeState* state, const uint8_t* bytes, Index size) {
+    ShakeLane shake;
+    shake.lane = threadIdx.x;
+    shake.absorbing = shake.reader = 0;
+    shake.read = shake.offset = 0;
+    shake.absorb_bytes(bytes, size);
+    shake.save(*state);
 }
 
 __global__ void reset(GkrState* state, const GkrState* prefix, unsigned columns, GkrTiming* timing) {
@@ -146,9 +143,35 @@ bool fits_tail(unsigned axis, unsigned split, unsigned pairs) {
     return count <= pairs && groups <= 2;
 }
 
+void enqueue_columns(cudaStream_t stream, const GkrPlan& p, const Inputs& in) {
+    static_assert(threads == 32 * column_warps);
+    const auto& fold = in.columns;
+    const Index rows = pow2(p.row_log), columns = pow2(p.col_log), words = rows / 32;
+    const unsigned tile_words = unsigned(std::min(words, Index(column_words_per_tile)));
+    const unsigned warps = std::max(1u, tile_words / 32);
+    const unsigned tiles_per_block = column_warps / warps;
+    const Index tiles = words / tile_words;
+    // The GKR tree overwrites the arena after the column reduction is complete.
+    auto* partials = tiles == 1 ? fold.sums : reinterpret_cast<Integer128*>(p.arena);
+    column_tiles<<<unsigned(ceil_div(columns * tiles, tiles_per_block)), threads, 0, stream>>>(
+        in.bits, fold.row_exponents, partials, words, tile_words, warps, tiles, columns * tiles);
+    if (tiles > 1) {
+        column_totals<<<unsigned(ceil_div(columns, column_warps)), threads, 0, stream>>>(
+            partials, fold.sums, tiles, columns);
+    }
+    column_row_images<<<grid(rows), threads, 0, stream>>>(
+        fold.row_exponents, fold.powers, fold.row_images, rows);
+    column_challenges<<<1, 32, 0, stream>>>(fold.transcript, fold.sums, fold.prefix, p.col_log);
+}
+
 void enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s,
              const Index* offset, Inputs in, Outputs out) {
     const Index rows = pow2(t), columns = pow2(s), count = rows * columns, groups = rows / 4;
+    if (in.columns.sums) {
+        enqueue_columns(stream, p, in);
+        in.row_images = in.columns.row_images;
+        in.prefix = in.columns.prefix;
+    }
     const uint32_t* packed = in.packed ? in.packed : p.nibbles;
     reset<<<1, 32, 0, stream>>>(out.state, in.prefix, s, out.timing);
     if (!in.packed) enqueue_pack(stream, in.bits, p.nibbles, rows, columns);
@@ -256,20 +279,29 @@ bool overlaps(Range a, Range b) {
 }
 
 bool disjoint(unsigned t, unsigned s, Inputs in, Outputs out) {
+    const auto& fold = in.columns;
+    const bool integrated = fold.row_exponents || fold.powers || fold.transcript ||
+                            fold.sums || fold.row_images || fold.prefix;
+    if (integrated && (in.row_images || in.prefix)) return false;
+    const Index table_bytes = pow2(t + s) / 8;
     const Range ranges[] = {
-        {in.packed ? in.packed : in.bits, pow2(t + s) / 8},
-        {in.row_images, pow2(t) * sizeof(F128)}, {in.prefix, sizeof(GkrState)},
+        {in.bits, integrated || !in.packed ? table_bytes : 0},
+        {in.packed, in.packed ? table_bytes : 0},
+        {integrated ? fold.row_images : in.row_images, pow2(t) * sizeof(F128)},
+        {integrated ? fold.prefix : in.prefix, sizeof(GkrState)},
+        {fold.row_exponents, integrated ? pow2(t) * sizeof(Integer128) : 0},
+        {fold.powers, integrated ? 16 * 256 * sizeof(F128) : 0},
+        {fold.transcript, integrated ? sizeof(ShakeState) : 0},
+        {fold.sums, integrated ? pow2(s) * sizeof(Integer128) : 0},
         {out.state, sizeof(GkrState)}, {out.messages, message_count(t, s) * sizeof(F128)},
         {out.row_weights, pow2(t) * sizeof(F128)}, {out.column_weights, pow2(s) * sizeof(F128)},
-        {out.target, sizeof(F128)}, {out.timing, sizeof(GkrTiming)},
+        {out.target, sizeof(F128)}, {out.timing, out.timing ? sizeof(GkrTiming) : 0},
     };
     for (unsigned i = 0; i < sizeof(ranges) / sizeof(*ranges); ++i) {
-        if (!ranges[i].ptr) {
-            if (i + 1 == sizeof(ranges) / sizeof(*ranges)) continue;
-            return false;
-        }
+        if (!ranges[i].bytes) continue;
+        if (!ranges[i].ptr) return false;
         for (unsigned j = 0; j < i; ++j) {
-            if (overlaps(ranges[i], ranges[j])) return false;
+            if (ranges[j].bytes && overlaps(ranges[i], ranges[j])) return false;
         }
     }
     return true;
@@ -317,6 +349,14 @@ cudaError_t capture(GkrPlan& p, Inputs in, Outputs out) {
 }
 
 } // namespace
+
+cudaError_t prepare_transcript(ShakeState* state, const uint8_t* bytes, uint64_t count,
+                               cudaStream_t stream) {
+    if (!state || (count && (!bytes || overlaps({state, sizeof(ShakeState)}, {bytes, count}))))
+        return cudaErrorInvalidValue;
+    init_transcript<<<1, 32, 0, stream>>>(state, bytes, count);
+    return cudaGetLastError();
+}
 
 cudaError_t prepare_prefix(GkrState* prefix, const uint8_t* bytes, uint64_t count,
                            unsigned columns, cudaStream_t stream) {

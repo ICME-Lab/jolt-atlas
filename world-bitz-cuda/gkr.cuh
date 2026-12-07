@@ -21,11 +21,25 @@ struct GkrState {
     F128 leaf;
 };
 
+struct alignas(16) Integer128 {
+    u64 lo, hi;
+};
+
+struct ColumnFold {
+    const Integer128* row_exponents; // canonical integer lifts, one per row
+    const F128* powers; // 16 by 256: powers[256 * i + d] = g^(d * 256^i)
+    const ShakeState* transcript; // opening statement already absorbed
+    Integer128* sums; // one 16-byte proof record per column, little endian
+    F128* row_images;
+    GkrState* prefix;
+};
+
 struct Inputs {
     const uint32_t* bits;  // column-major, bit i % 32 in word i / 32
     const F128* row_images;
     const GkrState* prefix;  // transcript after sampling the column point, low coordinate first
     const uint32_t* packed = nullptr; // optional prepacked table from pack(), count / 32 words
+    ColumnFold columns{}; // when enabled, columns writes row_images and prefix
 };
 
 struct GkrTiming {
@@ -47,12 +61,16 @@ struct GkrPlan;
 
 // All input and output ranges must be disjoint, except the ignored bits pointer
 // when using a prepacked table. Keep buffers alive until their stream work completes.
-// Replay resets the working state from input.prefix, without host readback.
+// With columns enabled, supply original bits (even with prepacking) and leave the
+// top-level row_images and prefix null. Valid World parameters bound the sums to 128 bits.
+// Replay runs the column fold if present and resets GKR from the resulting prefix.
 // Supports World BitZ's shape geometry. Other caller-side parameter checks are separate.
 cudaError_t make_plan(GkrPlan**, unsigned row_log, unsigned column_log, Inputs, Outputs,
                       unsigned tail_pairs = 1024);
 cudaError_t pack(unsigned row_log, unsigned column_log, const uint32_t* bits,
                  uint32_t* packed, cudaStream_t);
+cudaError_t prepare_transcript(ShakeState*, const uint8_t* absorbed_bytes, uint64_t byte_count,
+                               cudaStream_t);
 cudaError_t prepare_prefix(GkrState*, const uint8_t* absorbed_bytes, uint64_t byte_count,
                            unsigned column_log, cudaStream_t);
 // Call after previous launches complete. Keeps the plan's scratch allocations.

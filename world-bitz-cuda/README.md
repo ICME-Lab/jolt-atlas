@@ -30,6 +30,26 @@ nsys profile --trace=cuda --cuda-graph-trace=node build/sm_120/gkr-bench 10 12 2
 
 Arguments are row log, column log, optional replay count, and tail cutoff. The single-block tail uses at most 1024 pairs and two equality intervals per round. The benchmark reports plan creation, prepack time when requested, optional rebind time and mean graph replay time separately. Nsight's per-node view separates tree and weight generation, dense rounds, tail rounds and final weight generation.
 
+## Column fold and GKR
+
+Set `Inputs::columns` to run the integer column fold in the same CUDA graph as GKR. Supply the
+original column-major bit table, canonical row exponents, the opening transcript after binding the
+public statement, and a fixed-base table of 16 windows with 256 entries each. The graph writes the
+16-byte column records, builds the row images, absorbs the records in column order, and passes the
+resulting transcript and column challenges to GKR. The column reduction borrows the GKR arena before
+the tree is built. Column records and GKR outputs stay on device. The columns fixture uses the World
+transcript domain and deterministic inputs to check this boundary in isolation.
+
+```sh
+oracle/target/release/bitz-cuda-oracle prepare-columns /tmp/bitz-cols 14 7 4
+BITZ_OPENING_COLUMNS=1 BITZ_PREPACK=1 build/sm_103/gkr-bench 14 7 20 1024 /tmp/bitz-cols /tmp/bitz-gkr
+oracle/target/release/bitz-cuda-oracle verify-columns /tmp/bitz-gkr
+```
+
+`verify-columns` checks the companion `/tmp/bitz-gkr.columns` file against World and verifies the
+GKR proof, column challenges and continuing transcript with the same fixture. A CUDA profile of
+this command separates `column_tiles`, `column_totals`, `column_row_images`, and `column_challenges`.
+
 ## One-session CPU/CUDA campaign
 
 Prepare the deterministic World fixtures on the CPU before starting a rental. For example, to sweep through `2^32` and include two large representative shapes:

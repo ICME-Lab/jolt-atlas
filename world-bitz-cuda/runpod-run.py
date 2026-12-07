@@ -71,7 +71,12 @@ def supervise(args, cli):
         print(f"Created Pod {pod_id}", flush=True)
         with subprocess.Popen(
             [str(args.workload)],
-            env={**os.environ, "BITZ_POD_ID": pod_id, "BITZ_RUN_DIR": str(args.run_dir)},
+            env={
+                **os.environ,
+                "BITZ_POD_ID": pod_id,
+                "BITZ_RUN_DIR": str(args.run_dir),
+                "BITZ_RENTAL_DEADLINE": str(deadline),
+            },
             start_new_session=True,
         ) as workload:
             try:

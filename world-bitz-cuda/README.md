@@ -95,7 +95,7 @@ For one GPU rental use `BITZ_RING_DIAGNOSTICS=1` on the launcher, or pass
 ```sh
 mkdir -p fixtures/b300
 oracle=oracle/target/release/bitz-cuda-oracle
-for geometry in "13 7" "15 7" "20 12" "25 7" "21 13" "21 14"; do
+for geometry in "13 7" "15 7" "20 12" "25 7" "14 21" "21 14"; do
     read -r t s <<< "$geometry"
     base="fixtures/b300/r${t}-c${s}"
     "$oracle" prepare-columns-compact "$base-columns.bin" "$t" "$s" 0
@@ -109,8 +109,11 @@ done
 ```
 
 The two small cases must match their precomputed World and Flock records before
-any large case runs. Timed comparisons use the same input for column-plus-GKR
-and the full prefix. Diagnostic replays separately record row projection,
+any large case runs. Every prefix case checks the packed witness and basis inner
+product against the ring target on the GPU before the timed samples. The two
+largest shapes have the same bit count and cover the streaming and retained
+ring paths. Timed comparisons use the same input for column-plus-GKR and the
+full prefix. Diagnostic replays separately record row projection,
 row rounds, row contraction, column rounds and ring switch, and retain unconverted
 Nsight traces for offline analysis. `--post-gkr` still measures up to the MLE
 claim boundary using the same post-GKR implementation.

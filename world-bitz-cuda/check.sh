@@ -48,8 +48,9 @@ for shape in "8 12 0" "13 7 0"; do
     "$oracle" verify-post "$scratch/post-proof"
 done
 
-# Narrow rows stream the ring claims. Tall rows reuse the column contraction.
-for shape in "8 12 0 100" "15 7 0 128"; do
+# Short columns exercise multiple claim reduction levels. Tall columns reuse
+# the column contraction. The two profiles cover the presence and absence of OOD.
+for shape in "8 17 0 100" "15 7 0 128"; do
     read -r t s pattern profile <<< "$shape"
     "$oracle" prepare-columns-compact "$scratch/ring-input" "$t" "$s" "$pattern"
     "$oracle" prepare-post-statement "$scratch/ring-post" "$t" "$s" "$profile"

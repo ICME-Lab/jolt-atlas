@@ -38,7 +38,7 @@ POST_CASES = (
 )
 
 RING_CASES = tuple((t, s, ("baseline", "prefix"))
-                   for t, s in ((13, 7), (15, 7), (20, 12), (25, 7), (21, 13), (21, 14)))
+                   for t, s in ((13, 7), (15, 7), (20, 12), (25, 7), (14, 21), (21, 14)))
 
 
 def validation_shapes(args):
@@ -165,9 +165,13 @@ def sample(args, case, folder, variant, deadline):
             if not result["post_reference_match"]:
                 result["status"] = "mismatch against World post-GKR"
     if variant == "prefix":
-        value = re.search(r"\bring_valid=1 packed_target=([0-9a-f]{32})", log.read_text())
+        records = log.read_text()
+        if "ring_basis_valid=1" not in records.splitlines():
+            raise ValueError(f"missing packed witness and ring basis check in {log}")
+        value = re.search(r"\bring_valid=1 packed_target=([0-9a-f]{32})", records)
         if not value:
             raise ValueError(f"missing device ring-switch claim check in {log}")
+        result["ring_basis_match"] = True
         result["packed_target"] = value.group(1)
         if export:
             result["ring_sha256"] = digest(ring_proof)
@@ -495,7 +499,7 @@ def main():
             report(args.output, data)
     # Counters can require privileged access and replay. Keep these probes
     # after the proofs and timelines have been written.
-    counter_shapes = ((21, 13),) if args.post_gkr else ((25, 7), (20, 12))
+    counter_shapes = ((14, 21),) if args.ring_switch else ((21, 13),) if args.post_gkr else ((25, 7), (20, 12))
     for shape in counter_shapes:
         name = f"r{shape[0]}-c{shape[1]}"
         case = data["cases"].get(name)

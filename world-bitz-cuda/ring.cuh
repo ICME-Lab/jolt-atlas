@@ -8,6 +8,7 @@ constexpr unsigned ring_bits = 128;
 constexpr unsigned ring_chunk_words = 64;
 constexpr unsigned ring_global_tile = 512;
 constexpr unsigned ring_retained_tile = 64;
+constexpr unsigned ring_reduce_tile = 256;
 static __device__ __constant__ uint8_t ring_claims_label[] = "bitz/pcs/mle-claims/v1";
 static __device__ __constant__ uint8_t ring_challenges_label[] = "bitz/pcs/ring-switch-challenges/v1";
 static __device__ __constant__ uint8_t ring_ood_label[] = "bitz/pcs/ood-batching/v1";
@@ -171,16 +172,37 @@ __global__ void ring_claim_reduce(const F128 *partial, Index tiles, F128 *claims
     // Contiguous bit positions per warp. Blocks own disjoint groups of 32 bits.
     const unsigned lane = threadIdx.x & 31, warp = threadIdx.x / 32;
     const unsigned b = blockIdx.x * 32 + lane;
+    const Index start = Index(blockIdx.y) * ring_reduce_tile;
+    const Index end = ring_min(start + ring_reduce_tile, tiles);
     F128 v{};
-    for (Index j = warp; j < tiles; j += threads / 32)
+    for (Index j = start + warp; j < end; j += threads / 32)
         v = add(v, partial[j * ring_bits + b]);
     sums[threadIdx.x] = v;
     __syncthreads();
     if (!warp) {
         for (unsigned x = 1; x < threads / 32; ++x)
             v = add(v, sums[32 * x + lane]);
-        claims[b] = v;
+        claims[Index(blockIdx.y) * ring_bits + b] = v;
     }
+}
+
+__global__ void ring_basis_products(const uint32_t* bits, const F128* basis, Index words,
+                                    FieldPair* partial) {
+    __shared__ WidePair warps[threads / 32];
+    F256 product{};
+    const Index stride = Index(gridDim.x) * blockDim.x;
+    for (Index i = Index(blockIdx.x) * blockDim.x + threadIdx.x; i < words; i += stride)
+        f256_xor(product, mul_unreduced_karatsuba(ring_word(bits, i), basis[i]));
+    const auto sum = block_sum({product, {}}, warps);
+    if (!threadIdx.x) partial[blockIdx.x] = {f256_reduce(sum.value), {}};
+}
+
+__global__ void ring_basis_check(const FieldPair* partial, Index count, const RingState* ring,
+                                 unsigned* valid) {
+    __shared__ FieldPair warps[threads / 32];
+    const auto evaluation = partial_sum(partial, 0, count, warps).value;
+    if (!threadIdx.x)
+        *valid = ring->valid && evaluation.lo == ring->target.lo && evaluation.hi == ring->target.hi;
 }
 
 __global__ void ring_bind(const PostState *post, const uint8_t *statement, Index statement_bytes,

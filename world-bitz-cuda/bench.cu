@@ -355,6 +355,19 @@ int main(int argc, char** argv) {
     check(bitz_cuda::launch(plan, stream));
     check(cudaStreamSynchronize(stream));
     const double first_ms = elapsed(first_start);
+    if (out.ring.state) {
+        auto* device_valid = buffer<unsigned>(1);
+        check(bitz_cuda::check_ring_basis(plan, device_valid, stream));
+        unsigned valid = 0;
+        check(cudaMemcpyAsync(&valid, device_valid, sizeof(valid), cudaMemcpyDeviceToHost, stream));
+        check(cudaStreamSynchronize(stream));
+        check(cudaFree(device_valid));
+        if (!valid) {
+            std::fprintf(stderr, "Packed witness and ring basis do not open to the ring target\n");
+            return 1;
+        }
+        std::puts("ring_basis_valid=1");
+    }
     const char* warmup_setting = std::getenv("BITZ_WARMUPS");
     const unsigned warmups = warmup_setting ? number(warmup_setting) : 2;
     for (unsigned i = 0; i < warmups; ++i) check(bitz_cuda::launch(plan, stream));

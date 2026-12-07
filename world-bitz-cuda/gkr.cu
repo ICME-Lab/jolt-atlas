@@ -15,7 +15,8 @@ struct GkrPlan {
     FieldPair *partial = nullptr, *reduce_a = nullptr, *reduce_b = nullptr;
 
     unsigned row_log, col_log, tail_pairs;
-    bool has_ring = false;
+    const uint32_t* ring_bits_input = nullptr;
+    const RingState* ring_state = nullptr;
 
     ~GkrPlan() {
         if (graph) cudaGraphExecDestroy(graph);
@@ -101,8 +102,7 @@ void make_output_eq(cudaStream_t stream, const F128* point, F128* table, unsigne
     }
 }
 
-void finish(cudaStream_t stream, const GkrPlan& p, Index count, GkrState* state,
-            F128* out, unsigned axis, GkrTiming* timing) {
+const FieldPair* reduce_partials(cudaStream_t stream, const GkrPlan& p, Index& count) {
     const FieldPair* input = p.partial;
     FieldPair* scratch = p.reduce_a;
     while (count > reduce_tile) {
@@ -112,6 +112,12 @@ void finish(cudaStream_t stream, const GkrPlan& p, Index count, GkrState* state,
         scratch = scratch == p.reduce_a ? p.reduce_b : p.reduce_a;
         count = next;
     }
+    return input;
+}
+
+void finish(cudaStream_t stream, const GkrPlan& p, Index count, GkrState* state,
+            F128* out, unsigned axis, GkrTiming* timing) {
+    const auto* input = reduce_partials(stream, p, count);
     finish_round<<<1, threads, 0, stream>>>(input, count, state, out, axis, timing);
 }
 
@@ -344,8 +350,8 @@ void enqueue_post_columns(cudaStream_t stream,const GkrPlan& p,const Inputs& in,
     const Index width=pow2(t-7),columns=pow2(s);
     const Index tile_words=std::min(width,s<10 ? Index(512) : Index(4096));
     const Index tiles=width/tile_words;
-    make_eq(stream,out.post.state->point,w.low_eq,0,7);
-    make_eq(stream,out.post.state->point,w.row_eq,7,t-7);
+    make_output_eq(stream,out.post.state->point,w.low_eq,7);
+    make_output_eq(stream,out.post.state->point+7,w.row_eq,t-7);
     if (w.retained) {
         ring_contract_bits<true><<<unsigned(columns*tiles),ring_bits,0,stream>>>(
             in.bits,w.row_eq,nullptr,t-7,width*columns,tile_words,tiles,w.partials);
@@ -377,8 +383,8 @@ void enqueue_ring(cudaStream_t stream,const GkrPlan& p,const Inputs& in,const Ou
     const auto& ring=out.ring;
     const unsigned t=p.row_log,s=p.col_log,suffix=t+s-7,ood_log=std::min(suffix,12u);
     const Index columns=pow2(s),words=pow2(suffix);
-    make_eq(stream,out.post.state->point,w.col_eq,t,s);
-    const Index tiles=w.retained ? ceil_div(columns,ring_retained_tile) : ceil_div(words,ring_global_tile);
+    make_output_eq(stream,out.post.state->point+t,w.col_eq,s);
+    Index tiles=w.retained ? ceil_div(columns,ring_retained_tile) : ceil_div(words,ring_global_tile);
     if (w.retained) {
         ring_reduce_retained<<<unsigned(tiles),ring_bits,0,stream>>>(
             w.retained,w.col_eq,columns,w.partials);
@@ -386,15 +392,23 @@ void enqueue_ring(cudaStream_t stream,const GkrPlan& p,const Inputs& in,const Ou
         ring_contract_bits<false><<<unsigned(tiles),ring_bits,0,stream>>>(
             in.bits,w.row_eq,w.col_eq,t-7,words,ring_global_tile,1,w.partials);
     }
-    ring_claim_reduce<<<4,threads,0,stream>>>(w.partials,tiles,ring.claims);
+    auto* input=w.partials;
+    auto* output=w.partials+tiles*ring_bits;
+    while (tiles>ring_reduce_tile) {
+        const auto groups=ceil_div(tiles,ring_reduce_tile);
+        ring_claim_reduce<<<dim3(4,unsigned(groups)),threads,0,stream>>>(input,tiles,output);
+        std::swap(input,output);
+        tiles=groups;
+    }
+    ring_claim_reduce<<<4,threads,0,stream>>>(input,tiles,ring.claims);
     ring_bind<<<1,threads,0,stream>>>(out.post.state,ring.statement,ring.statement_bytes,
         t+s,ring.claims,w.low_eq,ring.ood_value,ring.state);
-    make_eq(stream,ring.state->batching_point,w.batch_eq,0,7);
+    make_output_eq(stream,ring.state->batching_point,w.batch_eq,7);
     ring_byte_tables<<<16,256,0,stream>>>(w.batch_eq,w.tables);
     ring_target<<<1,threads,0,stream>>>(ring.claims,w.batch_eq,ring.ood_value,ring.state);
     if (ring.ood_point) {
-        make_eq(stream,ring.ood_point,w.ood_low,0,ood_log);
-        make_eq(stream,ring.ood_point,w.ood_high,ood_log,suffix-ood_log);
+        make_output_eq(stream,ring.ood_point,w.ood_low,ood_log);
+        make_output_eq(stream,ring.ood_point+ood_log,w.ood_high,suffix-ood_log);
         ring_scale_ood<<<grid(pow2(suffix-ood_log)),threads,0,stream>>>(
             w.ood_high,pow2(suffix-ood_log),ring.state);
         ring_fill_basis<true><<<grid(words),threads,0,stream>>>(w.row_eq,w.col_eq,t-7,w.tables,
@@ -558,7 +572,10 @@ cudaError_t capture(GkrPlan& p, Inputs in, Outputs out) {
     if (fork) cudaEventDestroy(fork);
     if (hash_stream) cudaStreamDestroy(hash_stream);
     cudaStreamDestroy(stream);
-    if (err==cudaSuccess) p.has_ring=out.ring.state!=nullptr;
+    if (err==cudaSuccess) {
+        p.ring_state=out.ring.state;
+        p.ring_bits_input=p.ring_state ? in.bits : nullptr;
+    }
     return err;
 }
 
@@ -640,6 +657,17 @@ cudaError_t launch(const GkrPlan* p, cudaStream_t stream) {
 
 void destroy(GkrPlan* p) { delete p; }
 
-const F128* ring_basis(const GkrPlan* p) { return p && p->has_ring ? p->arena : nullptr; }
+const F128* ring_basis(const GkrPlan* p) { return p && p->ring_state ? p->arena : nullptr; }
+
+cudaError_t check_ring_basis(const GkrPlan* p, unsigned* valid, cudaStream_t stream) {
+    if (!p || !p->ring_state || !valid) return cudaErrorInvalidValue;
+    const Index words=pow2(p->row_log+p->col_log-7);
+    Index blocks=post_blocks(p->row_log,p->col_log,ceil_div(words,threads));
+    ring_basis_products<<<unsigned(blocks),threads,0,stream>>>(
+        p->ring_bits_input,p->arena,words,p->partial);
+    const auto* input=reduce_partials(stream,*p,blocks);
+    ring_basis_check<<<1,threads,0,stream>>>(input,blocks,p->ring_state,valid);
+    return cudaGetLastError();
+}
 
 } // namespace bitz_cuda

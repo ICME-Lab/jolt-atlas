@@ -12,6 +12,7 @@ struct GkrPlan {
     cudaGraphExec_t graph = nullptr;
     uint32_t* nibbles = nullptr;
     F128 *tables = nullptr, *products = nullptr, *arena = nullptr, *low = nullptr, *high = nullptr;
+    BlakeCv* column_hash = nullptr;
     FieldPair *partial = nullptr, *reduce_a = nullptr, *reduce_b = nullptr;
 
     unsigned row_log, col_log, tail_pairs;
@@ -24,6 +25,7 @@ struct GkrPlan {
         if (tables) cudaFree(tables);
         if (products) cudaFree(products);
         if (arena) cudaFree(arena);
+        if (column_hash) cudaFree(column_hash);
         if (low) cudaFree(low);
         if (high) cudaFree(high);
         if (partial) cudaFree(partial);
@@ -187,7 +189,17 @@ cudaError_t enqueue(cudaStream_t stream, cudaStream_t hash_stream, cudaEvent_t f
         auto err = cudaEventRecord(fork, stream);
         if (err != cudaSuccess) return err;
         if ((err = cudaStreamWaitEvent(hash_stream, fork, 0)) != cudaSuccess) return err;
-        column_challenges<<<1, 32, 0, hash_stream>>>(fold.transcript, fold.sums, fold.prefix, s, out.timing);
+        Index count = columns / column_records_per_chunk;
+        auto* current = p.column_hash;
+        auto* next = current + count;
+        column_blake_chunks<<<grid(count), threads, 0, hash_stream>>>(fold.sums, count, current, out.timing);
+        while (count > column_hash_tail) {
+            count /= 2;
+            column_blake_parents<<<grid(count), threads, 0, hash_stream>>>(current, count, next);
+            std::swap(current, next);
+        }
+        column_challenges<<<1, 32, 0, hash_stream>>>(fold.transcript, current, unsigned(count),
+                                                    fold.prefix, s, out.timing);
         if ((err = cudaGetLastError()) != cudaSuccess) return err;
         if ((err = cudaEventRecord(join, hash_stream)) != cudaSuccess) return err;
         column_row_images<<<grid(rows), threads, 0, stream>>>(
@@ -560,6 +572,11 @@ bool disjoint(unsigned t, unsigned s, Inputs in, Outputs out) {
 }
 
 cudaError_t capture(GkrPlan& p, Inputs in, Outputs out) {
+    if (in.columns.sums && !p.column_hash) {
+        const Index chunks = pow2(p.col_log) / column_records_per_chunk;
+        const auto error = allocate(&p.column_hash, chunks + (chunks > column_hash_tail ? chunks / 2 : 0));
+        if (error != cudaSuccess) return error;
+    }
     cudaStream_t stream;
     auto err = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
     if (err != cudaSuccess) return err;

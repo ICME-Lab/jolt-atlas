@@ -1,6 +1,6 @@
 #pragma once
 
-#include "shake.cuh"
+#include "post_blake3.cuh"
 
 namespace bitz_cuda {
 
@@ -84,19 +84,60 @@ __global__ void column_row_images(const Integer128* exponents, const F128* power
     images[row] = product;
 }
 
-__global__ void column_challenges(const ShakeState* start, const Integer128* sums,
+constexpr unsigned column_records_per_chunk = 64;
+constexpr unsigned column_hash_tail = 64;
+static_assert(column_records_per_chunk * sizeof(Integer128) == 1024);
+static __device__ __constant__ char column_binding_label[] = "bitz/columns/blake3/v1";
+
+__global__ void column_blake_chunks(const Integer128* sums, Index count, BlakeCv* out,
+                                    GkrTiming* timing) {
+    const Index i = Index(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (!i && timing) timing->column_hash_start_ns = diagnostic_stamp(true);
+    if (i < count)
+        out[i] = blake_full_chunk(sums + i * column_records_per_chunk, i, blake_iv_cv(), 0);
+}
+
+__global__ void column_blake_parents(const BlakeCv* in, Index count, BlakeCv* out) {
+    const Index i = Index(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < count)
+        out[i] = blake_parent_cv(in[2 * i], in[2 * i + 1], blake_iv_cv(), 0);
+}
+
+__global__ void column_challenges(const ShakeState* start, const BlakeCv* nodes, unsigned count,
                                   GkrState* prefix, unsigned column_log, GkrTiming* timing) {
-    if (timing && !threadIdx.x)
-        timing->column_hash_start_ns = diagnostic_stamp(true);
+    constexpr unsigned label_bytes = sizeof(column_binding_label) - 1;
+    __shared__ BlakeCv tree[column_hash_tail];
+    __shared__ uint8_t binding[label_bytes + 8 + 32];
+    const unsigned lane = threadIdx.x;
+    if (lane < count) tree[lane] = nodes[lane];
+    if (lane + 32 < count) tree[lane + 32] = nodes[lane + 32];
+    if (lane < label_bytes) binding[lane] = column_binding_label[lane];
+    if (lane < 8) binding[label_bytes + lane] = uint8_t((Index(1) << column_log) >> (8 * lane));
+    __syncwarp();
+
+    // Each level writes only the left child of a disjoint pair. The final
+    // compression is the BLAKE3 root output, not an internal chaining value.
+    for (unsigned stride = 1; 2 * stride < count; stride *= 2) {
+        const unsigned left = lane * (2 * stride);
+        if (left < count)
+            tree[left] = blake_parent_cv(tree[left], tree[left + stride], blake_iv_cv(), 0);
+        __syncwarp();
+    }
+    if (lane == 0) {
+        const BlakeCv digest = blake_parent_cv(tree[0], tree[count / 2], blake_iv_cv(), root);
+        for (unsigned i = 0; i < 32; ++i)
+            binding[label_bytes + 8 + i] = uint8_t(digest.word[i / 4] >> (8 * (i % 4)));
+    }
+    __syncwarp();
+
     ShakeLane shake(*start);
-    shake.absorb_aligned_bytes(reinterpret_cast<const uint8_t*>(sums),
-                               sizeof(Integer128) << column_log);
+    shake.absorb_bytes(binding, sizeof(binding));
     for (unsigned i = 0; i < column_log; ++i) {
         const auto value = shake.sample();
-        if (threadIdx.x == 0) prefix->point[i] = value;
+        if (lane == 0) prefix->point[i] = value;
     }
     shake.save(prefix->shake);
-    if (timing && !threadIdx.x)
+    if (timing && lane == 0)
         timing->column_hash_end_ns = diagnostic_stamp(true);
 }
 

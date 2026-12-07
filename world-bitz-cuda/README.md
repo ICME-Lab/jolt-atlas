@@ -2,7 +2,7 @@
 
 The stage takes a column-major bit table, row images and the transcript state after the column point. It emits the World GKR records and the factored claim for the next sumcheck. GKR grinding is omitted. The field, coordinate order, messages and Fiat–Shamir order follow [World BitZ](https://github.com/worldfnd/BitZ/tree/266d87fa36328be31482acafd64a14dde6c862d4).
 
-- All buffers are on the device. Supply disjoint input and output ranges and keep them live until the stream completes. Call `prepare_prefix` with the exact bytes absorbed before World samples the column point, including the SHAKE domain block. Call `pack` once for an immutable bit table to reuse its packed form across openings.
+- All buffers are on the device. Supply disjoint input and output ranges and keep them live until the stream completes. Call `prepare_prefix` with the exact bytes absorbed before sampling the column point, including the `bitz/v2` SHAKE domain block and the column binding. Call `pack` once for an immutable bit table to reuse its packed form across openings.
 - `rebind` updates the graph after its previous launch completes. It keeps the scratch buffers and instantiates a new executable graph if the topology changes.
 - Leaves and layers 1 and 2 retain World's compressed 4-bit lookup tables. Dense GPU tiles stay within a split-equality interval. Block results are reduced to field elements before traveling between blocks. Two consecutive upper-product levels can share one pass through their inputs, and the smallest sumcheck rounds stage their folded arrays in shared memory.
 - The leaf layer recomputes its first fold from packed leaves in round three. This halves the main arena from one half to one quarter of the input bit count in field elements.
@@ -76,9 +76,12 @@ destruction of the plan. The caller also receives `RingState` with the target an
 the continuing transcript. Commitment data and execution of Flock belong to the
 caller. Projection scratch, retained values, and the final basis share the GKR arena.
 
-The column SHAKE128 runs on a separate stream after column totals. The graph
-joins it before the first GKR round, after packing and building the product
-tree. Row projection shares the low-coordinate table across the column tiles.
+After column totals, a separate stream hashes their ordered little-endian bytes
+with BLAKE3. The final reduction and sampling share one CUDA kernel. Only the
+column binding (label, count, digest) reaches SHAKE128. The graph joins that
+stream after packing and building the product tree. Regenerate fixtures and
+reference exports with the patched CPU prover before comparing proofs. Row
+projection shares the low-coordinate table across the column tiles.
 
 ```sh
 oracle=oracle/target/release/bitz-cuda-oracle

@@ -1,6 +1,6 @@
 # World BitZ opening前半の実装資料
 
-対象は [World BitZ のリビジョン 266d87fa](https://github.com/worldfnd/BitZ/tree/266d87fa36328be31482acafd64a14dde6c862d4) の通常の素体上の線形主張を開く経路。コードに存在する処理と、その計算量を減らすためにコードが使っている手法を記す。PoWはこのリビジョンの挙動を記す。CUDAで省く範囲は末尾に記す。
+対象は [World BitZ のリビジョン 266d87fa](https://github.com/worldfnd/BitZ/tree/266d87fa36328be31482acafd64a14dde6c862d4) の通常の素体上の線形主張を開く経路。コードに存在する処理と、その計算量を減らすためにコードが使っている手法を記す。PoWはこのリビジョンの挙動を記す。CUDAで省く範囲は末尾に記す。列集計の乱数生成を変更した実装は第9節に記す。
 
 ## 1. 入力とトランスクリプト
 
@@ -70,8 +70,8 @@
 
 - **横長の `2^14` 行 × `2^21` 列。** 列集計結果は32 MiB。B300でSHAKE128に3.515秒かかり、積の木の構築と約102 ms分重なった。木がそろってからGKRが待った時間は3.413秒で、opening前半全体の6.648秒の約51%に当たる。 [横長入力の実測](world-bitz-cuda/results/b300-opening-ab-0a00ee2/results/b300/r14-c21/prefix-trace.log#L5)
 - **縦長の `2^21` 行 × `2^14` 列。** 表の総ビット数は同じだが、列集計結果は256 KiB。SHAKE128の40.4 msは積の木の構築と重なり、GKRの待ちは計測上0 msだった。opening前半全体は3.274秒。 [縦長入力の実測](world-bitz-cuda/results/b300-opening-ab-0a00ee2/results/b300/r21-c14/prefix-trace.log#L5)
-- **単一メッセージの基準。** Apple M3 ProのPython `hashlib` とOpenSSL 3.6.3で、準備済みの32 MiBを一つのSHAKE128に吸収して336バイトを出力。ウォームアップ後7回の中央値は25.1 msだった。B300の現行カーネルは約140倍の処理時間を要した。Mac側の値は単体計測で、BitZの状態構築やデバイス転送を含まない。
-- **判断。** 32 MiBを168バイトずつ吸収する約20万回の状態更新には直列依存がある。現行CUDAはそれを1ワープで処理し、各更新の24ラウンドでスレッド間の集約と値の交換を行う。Macの単体計測から、秒単位の時間はSHAKE128の直列依存だけでは説明できない。横長では並行実行が隠せる時間が小さく、同じSHAKE128と吸収順を保ったまま、単一の状態を更新するCUDAカーネルのレイテンシが改善対象になる。 [SHAKE128の仕様](https://keccak.team/keccak_specs_summary.html) · [CUDAの状態更新](world-bitz-cuda/shake.cuh#L24)
+- **単一メッセージの基準。** Apple M3 ProのPython `hashlib` とOpenSSL 3.6.3で、準備済みの32 MiBを一つのSHAKE128に吸収して336バイトを出力。ウォームアップ後7回の中央値は25.1 msだった。B300の旧カーネルは約140倍の処理時間を要した。Mac側の値は単体計測で、BitZの状態構築やデバイス転送を含まない。
+- **判断。** 32 MiBを168バイトずつ吸収する約20万回の状態更新には直列依存がある。旧CUDAはそれを1ワープで処理し、各更新の24ラウンドでスレッド間の集約と値の交換を行う。Macの単体計測から、秒単位の時間はSHAKE128の直列依存だけでは説明できない。横長では並行実行が隠せる時間が小さく、同じSHAKE128と吸収順を保ったまま、単一の状態を更新するCUDAカーネルのレイテンシが改善対象になる。 [SHAKE128の仕様](https://keccak.team/keccak_specs_summary.html) · [CUDAの状態更新](world-bitz-cuda/shake.cuh#L24)
 
 Macでの再計測は、入力生成を計測区間の外に置き、次を1回ウォームアップした後に7回計測する。
 
@@ -93,6 +93,13 @@ print(statistics.median(times) * 1000)
 [x86-field-issue]: https://github.com/worldfnd/BitZ/issues/118
 [flock-x86]: https://github.com/succinctlabs/flock/blob/879072249e52b8b9054bf0c6a034cec20f8f6fc7/crates/flock-core/src/field/gf2_128/x86_64.rs
 [poc-x86]: https://github.com/albert-garreta/BitZ-PoC/blob/6115da167f901bf8fd880042fecdf3703c3281df/vendor/field/src/gf128/x86_64.rs
+
+## 9. 列集計の乱数生成をBLAKE3経由に変更
+
+- World版では証明の列集計値を列順にSHAKE128へ直接吸収していた。変更後は固定幅のリトルエンディアン列集計値を同じ順で補助ストリームに載せる。証明者と検証者はそのバイト列の標準BLAKE3を計算し、`bitz/columns/blake3/v1`、LE64の列数、32バイトのダイジェストの順でSHAKE128に吸収する。ダイジェストはそれぞれが計算するため、証明に追加しない。検証者は列集計の範囲と元の主張の再構成を照合する。
+- トランスクリプトの識別子を `bitz/v2` に更新した。未変更のWorld版検証器と以前の証明・ベンチマーク用入力は、新しい証明経路と互換性がない。列集計の後に行うGKR、後段sumcheck、ring switchの計算規則とPoWの設定は従来どおり。
+- CUDAでは、列集計結果のGPUバッファから1 KiBずつ並列にBLAKE3の葉を計算する。専用ストリームで積の木の構築と重ね、残り64個以下のノードの集約とSHAKE128の乱数生成を1ワープのカーネルで行う。作業領域は `2^21` 列で1.5 MiB。列集計値の追加コピーやCPU往復は不要。
+- 上の3.515秒と3.413秒は旧版の実測。新版のGPU実行時間は未計測。 [CPUの変更](world-bitz-cpu/column-transcript.patch) · [CUDAの変更](world-bitz-cuda/columns.cuh#L87)
 
 [claim]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/common/src/claim.rs#L20-L82
 [prove]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/prover/src/prove.rs#L44-L83

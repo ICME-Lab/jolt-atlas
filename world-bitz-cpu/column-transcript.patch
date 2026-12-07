@@ -1,0 +1,396 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index ed6d605..8f5158a 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -382,6 +382,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+ name = "common"
+ version = "0.1.0"
+ dependencies = [
++ "blake3",
+  "bytemuck",
+  "crypto-primitives",
+  "field",
+diff --git a/crates/common/Cargo.toml b/crates/common/Cargo.toml
+index 3828c0a..01c798b 100644
+--- a/crates/common/Cargo.toml
++++ b/crates/common/Cargo.toml
+@@ -11,6 +11,7 @@ parallel = ["dep:rayon"]
+ opening-no-pow = []
+
+ [dependencies]
++blake3 = { workspace = true }
+ crypto-primitives = { workspace = true }
+ bytemuck = {workspace = true}
+ field = { workspace = true, features = ["spongefish"] }
+diff --git a/crates/common/src/fold.rs b/crates/common/src/fold.rs
+index 7cbb7c5..724cb26 100644
+--- a/crates/common/src/fold.rs
++++ b/crates/common/src/fold.rs
+@@ -8,6 +8,26 @@ use rayon::prelude::*;
+
+ use crate::{BitTable, BitzClaimField, BitzSemiring, LinearClaim, Shape};
+
++const COLUMN_FOLD_LABEL: &[u8] = b"bitz/columns/blake3/v1";
++pub const COLUMN_FOLD_BINDING_LEN: usize = COLUMN_FOLD_LABEL.len() + 8 + 32;
++
++/// The Fiat–Shamir record for the ordered, fixed-width column integers.
++pub fn column_fold_binding(
++    columns: usize,
++    records: impl IntoIterator<Item: AsRef<[u8]>>,
++) -> [u8; COLUMN_FOLD_BINDING_LEN] {
++    let mut hash = blake3::Hasher::new();
++    for record in records {
++        hash.update(record.as_ref());
++    }
++    let mut binding = [0; COLUMN_FOLD_BINDING_LEN];
++    let label_end = COLUMN_FOLD_LABEL.len();
++    binding[..label_end].copy_from_slice(COLUMN_FOLD_LABEL);
++    binding[label_end..label_end + 8].copy_from_slice(&(columns as u64).to_le_bytes());
++    binding[label_end + 8..].copy_from_slice(hash.finalize().as_bytes());
++    binding
++}
++
+ /// A round whose parts do not describe the shape they belong to.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum FoldError {
+diff --git a/crates/prover/src/fold.rs b/crates/prover/src/fold.rs
+index 8a5bd55..652b9c6 100644
+--- a/crates/prover/src/fold.rs
++++ b/crates/prover/src/fold.rs
+@@ -1,6 +1,7 @@
+ //! The fold round: send the column folds, then take the challenge.
+
+ use crate::BitZProver;
++use common::fold::column_fold_binding;
+ use common::{
+     BitTable, BitzClaimField, Fold, FoldError, LinearClaim, SecurityLevel, column_images,
+     fold_columns, row_images,
+@@ -25,15 +26,9 @@ impl<F: BitzClaimField> BitZProver<F> {
+     /// transmitting both would be sending the same information twice: at
+     /// `k_2 = 2^21` that second copy is 32 MiB.
+     ///
+-    /// The folds go out on the narg channel, which writes and absorbs the same
+-    /// bytes, so the challenge below depends on them. That binds the images just
+-    /// as tightly, because `u -> g^u` is injective over the range the verifier
+-    /// admits — which is exactly what the range check and the full order of `g`
+-    /// establish.
+-    ///
+-    /// Each fold is one record. The count is not itself absorbed, which is safe
+-    /// only because it derives from the configured shape; the wire profile is
+-    /// where a length-delimited vector record would belong.
++    /// The fixed-width folds travel in the auxiliary proof stream. The
++    /// transcript absorbs their ordered BLAKE3 binding before grinding or
++    /// sampling. The range check makes the map from folds to images injective.
+     #[tracing::instrument(name = "Fold columns", skip_all)]
+     pub fn send_fold(
+         &self,
+@@ -55,9 +50,13 @@ impl<F: BitzClaimField> BitZProver<F> {
+         let folds = fold_columns(table, &exponents);
+
+         for fold in &folds {
+-            transcript.prover_message(&fold.to_le_bytes().as_ref());
++            transcript.hint(&fold.to_le_bytes().as_ref());
+         }
+
++        transcript.public_message(&column_fold_binding(
++            shape.columns(),
++            folds.iter().map(ToBytes::to_le_bytes),
++        ));
+         let images = column_images(self.comb(), &folds);
+         let row_images = row_images(self.comb(), &exponents);
+         transcript.grind(
+diff --git a/crates/tests/tests/cpu_reference.rs b/crates/tests/tests/cpu_reference.rs
+index 9015f3e..117f1b8 100644
+--- a/crates/tests/tests/cpu_reference.rs
++++ b/crates/tests/tests/cpu_reference.rs
+@@ -29,11 +29,8 @@ fn column_folds_have_no_extra_record_when_opening_pow_is_disabled() {
+     } else {
+         size_of::<u64>()
+     };
+-    assert_eq!(
+-        proof.narg_string.len(),
+-        shape.columns() * size_of::<u128>() + nonce_bytes
+-    );
+-    assert!(proof.hints.is_empty());
++    assert_eq!(proof.narg_string.len(), nonce_bytes);
++    assert_eq!(proof.hints.len(), shape.columns() * size_of::<u128>());
+
+     let mut transcript = verifier_transcript(&proof);
+     let received = instance
+diff --git a/crates/tests/tests/fold.rs b/crates/tests/tests/fold.rs
+index be9240c..768f1c2 100644
+--- a/crates/tests/tests/fold.rs
++++ b/crates/tests/tests/fold.rs
+@@ -26,7 +26,7 @@ fn prove(instance: &Instance<F>) -> (common::Fold<<F as WithAssociatedInteger>::
+ fn forge<I: ToBytes<Bytes: AsRef<[u8]>>>(folds: &[I]) -> Proof {
+     let mut transcript = prover_transcript();
+     for fold in folds {
+-        transcript.prover_message(&fold.to_le_bytes().as_ref());
++        transcript.hint(&fold.to_le_bytes().as_ref());
+     }
+     transcript.finish()
+ }
+@@ -57,37 +57,44 @@ fn the_proof_carries_only_the_folds() {
+     let instance = Instance::<F>::honest(narrow_shape(), 2);
+     let (_, proof) = prove(&instance);
+
+-    assert_eq!(
+-        proof.narg_string.len(),
+-        16 * instance.params.shape().columns()
+-    );
+-    assert!(proof.hints.is_empty());
++    assert_eq!(proof.hints.len(), 16 * instance.params.shape().columns());
++    assert!(proof.narg_string.is_empty());
+ }
+
+ #[test]
+ fn the_challenge_depends_on_the_folds() {
+-    // The folds are written and absorbed by the same call, so the challenge
+-    // must move when they do. That is what binds the images the grand product
+-    // consumes, since `u -> g^u` is injective over the admitted range.
+-    let instance = Instance::<F>::honest(narrow_shape(), 3);
+-    let (round, _) = prove(&instance);
++    let mut instance = Instance::<F>::honest(narrow_shape(), 3);
++    let shape = instance.params.shape();
++    // A zero column weight permits altering a fold without changing the target.
++    let mut weights = instance.claim.column_weights().to_vec();
++    let target = instance.claim.target() - F::from(prove(&instance).0.folds[0]) * weights[0];
++    weights[0] = F::ZERO;
++    instance.claim = LinearClaim::new(
++        &instance.params,
++        instance.claim.row_weights().to_vec(),
++        weights,
++        target,
++    )
++    .unwrap();
+
++    let (round, _) = prove(&instance);
+     let echoed = forge(&round.folds);
+     let mut transcript = verifier_transcript(&echoed);
+-    let replayed: Vec<u128> = (0..instance.params.shape().columns())
+-        .map(|_| {
+-            transcript
+-                .prover_message::<[u8; 16]>()
+-                .map(u128::from_le_bytes)
+-                .unwrap()
+-        })
+-        .collect();
+-    assert_eq!(replayed, round.folds);
+-
+-    let zeta: Vec<F128> = (0..instance.params.shape().log_columns())
+-        .map(|_| transcript.verifier_message())
+-        .collect();
+-    assert_eq!(zeta, round.zeta);
++    let replayed = instance
++        .verifier
++        .receive_fold(&instance.claim, &mut transcript, Bits100)
++        .unwrap();
++    assert_eq!(replayed.zeta, round.zeta);
++
++    let mut changed = round.folds;
++    changed[0] = u128::from(changed[0] == 0);
++    let proof = forge(&changed);
++    let changed = instance
++        .verifier
++        .receive_fold(&instance.claim, &mut verifier_transcript(&proof), Bits100)
++        .unwrap();
++    assert_eq!(changed.folds.len(), shape.columns());
++    assert_ne!(changed.zeta, round.zeta);
+ }
+
+ #[test]
+@@ -194,7 +201,7 @@ fn a_truncated_proof_is_refused_rather_than_read_past() {
+     let (_, proof) = prove(&instance);
+
+     let mut short = proof.clone();
+-    short.narg_string.truncate(proof.narg_string.len() - 16);
++    short.hints.truncate(proof.hints.len() - 16);
+     let mut transcript = verifier_transcript(&short);
+     assert_eq!(
+         instance
+diff --git a/crates/tests/tests/host.rs b/crates/tests/tests/host.rs
+index 1f133ab..f8affef 100644
+--- a/crates/tests/tests/host.rs
++++ b/crates/tests/tests/host.rs
+@@ -35,10 +35,10 @@ fn a_proof_survives_the_round_trip_through_bytes() {
+
+         let proof = wire_proof::decode(&proof_bytes).expect("its own encoding");
+
+-        // narg string: folds, GKR messages, the opening's records
+-        // hint stream: the opening proof
++        // narg string: GKR messages and the opening's records
++        // hint stream: column folds and the opening proof
+         let wire_proof = wire_proof::WireProof::new(&proof);
+-        assert!(wire_proof.narg_string.len() > 16 * shape.columns());
++        assert!(wire_proof.hints.len() > 16 * shape.columns());
+         assert_eq!(wire_proof.byte_len(), proof_bytes.len());
+
+         // Verification against the decoded proof, with the claim supplied
+diff --git a/crates/tests/tests/large.rs b/crates/tests/tests/large.rs
+index a32da05..3d90e69 100644
+--- a/crates/tests/tests/large.rs
++++ b/crates/tests/tests/large.rs
+@@ -29,8 +29,8 @@ fn the_fold_round_trips_on_the_large_shape() {
+         .send_fold(&honest.claim, &honest.table(), &mut transcript, Bits100)
+         .unwrap();
+     let proof = transcript.finish();
+-    assert_eq!(proof.narg_string.len(), 16 * shape.columns());
+-    assert!(proof.hints.is_empty());
++    assert_eq!(proof.hints.len(), 16 * shape.columns());
++    assert!(proof.narg_string.is_empty());
+
+     let mut transcript = verifier_transcript(&proof);
+     let received = verifier
+@@ -44,7 +44,7 @@ fn the_fold_round_trips_on_the_large_shape() {
+     // `k_1 (q - 1)` is 117 bits wide here; one past it is still refused.
+     let mut transcript = prover_transcript();
+     for _ in 0..shape.columns() {
+-        transcript.prover_message(&(verifier.fold_bound() + 1).to_le_bytes());
++        transcript.hint(&(verifier.fold_bound() + 1).to_le_bytes());
+     }
+     let over = transcript.finish();
+     assert_eq!(
+diff --git a/crates/tests/tests/prove.rs b/crates/tests/tests/prove.rs
+index 4ad64e0..4efbfa1 100644
+--- a/crates/tests/tests/prove.rs
++++ b/crates/tests/tests/prove.rs
+@@ -136,7 +136,8 @@ fn a_tampered_opening_proof_is_refused() {
+     // nothing upstream of the opening notices this. The opening itself must.
+     let mut instance = Instance::<F>::honest(narrow_shape(), 37);
+     let mut proof = prove(&mut instance);
+-    let middle = proof.hints.len() / 2;
++    let columns = 16 * instance.params.shape().columns();
++    let middle = columns + (proof.hints.len() - columns) / 2;
+     proof.hints[middle] ^= 0xff;
+
+     assert!(matches!(
+@@ -217,7 +218,7 @@ fn the_128_bit_profile_verifies_and_rejects_replay_or_tampering() {
+
+     // Tamper with the first record after the column folds. It is a nonce
+     // when the prefix PoW is enabled and a GKR message otherwise.
+-    proof.narg_string[16 * instance.params.shape().columns()] ^= 0xff;
++    proof.narg_string[0] ^= 0xff;
+     assert!(verify(&instance.claim, &instance.pcs, &proof).is_err());
+ }
+
+diff --git a/crates/transcript/src/domain.rs b/crates/transcript/src/domain.rs
+index 8ad4647..bfba5b4 100644
+--- a/crates/transcript/src/domain.rs
++++ b/crates/transcript/src/domain.rs
+@@ -3,7 +3,7 @@ use spongefish::{DomainSeparator, Encoding, protocol_id};
+ use crate::{Proof, ProverState, VerifierState};
+
+ /// What this protocol is. Changing it invalidates every existing proof.
+-pub const PROTOCOL_LABEL: &str = "bitz/v1";
++pub const PROTOCOL_LABEL: &str = "bitz/v2";
+
+ /// Starts a prover transcript.
+ ///
+diff --git a/crates/transcript/src/lib.rs b/crates/transcript/src/lib.rs
+index 2f90d90..1049781 100644
+--- a/crates/transcript/src/lib.rs
++++ b/crates/transcript/src/lib.rs
+@@ -16,10 +16,9 @@
+ //! - **F3** Challenges leave the sponge only through `verifier_message`,
+ //!   either directly or through typed [`ProverState::squeeze`] and
+ //!   [`VerifierState::squeeze`] calls.
+-//! - **F4** Hints bypass the sponge entirely. A value may ride as a hint
+-//!   only if already-absorbed data determines it and it is verified before
+-//!   the next challenge is sampled — this layer cannot enforce that, the
+-//!   protocol above it must. Verification consumes both streams to the end:
++//! - **F4** Hints bypass the sponge. The protocol must either check them against
++//!   an absorbed value or absorb their binding before sampling a challenge that
++//!   depends on them. Verification consumes both streams to the end:
+ //!   [`VerifierState::check_eof`] fails on leftover narg or hint bytes.
+ //! - **F5** Field wire formats are fixed in `field::codec`, one canonical
+ //!   form per element.
+diff --git a/crates/transcript/src/proof.rs b/crates/transcript/src/proof.rs
+index 656932f..7f0c12b 100644
+--- a/crates/transcript/src/proof.rs
++++ b/crates/transcript/src/proof.rs
+@@ -1,14 +1,8 @@
+ /// A finished transcript. Host serialization of the pair lives in `host`.
+ ///
+-/// A hint is prover data that an already-absorbed message pins down. The
+-/// verifier usually cannot derive it — a Merkle sibling, an inverse `b` of
+-/// an absorbed `a` — but it can check it, against the root or by
+-/// `a * b == 1`. Absorbing it would add nothing the sponge does not already
+-/// bind, and absorption is not free: for a Merkle path it costs about what
+-/// verifying the path costs. So hints ride beside the narg string, and the
+-/// check has to land before the next challenge is squeezed, or a forged
+-/// hint would reach the sponge unchallenged. A value nothing absorbed pins
+-/// down is a `prover_message`.
++/// Hints ride beside the narg string. The protocol authenticates them against
++/// an absorbed value (such as a Merkle root), or absorbs a binding to the hint
++/// data before any challenge that depends on it (such as the column folds).
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+ pub struct Proof {
+     pub narg_string: Vec<u8>,
+diff --git a/crates/transcript/tests/golden.rs b/crates/transcript/tests/golden.rs
+index ebbeafc..30dbe7e 100644
+--- a/crates/transcript/tests/golden.rs
++++ b/crates/transcript/tests/golden.rs
+@@ -13,8 +13,8 @@ const HINT: [u8; 5] = [0xAA; 5];
+
+ const NARG: &str = "efcdab89674523011032547698badcfe39300000000000000000000000000000";
+ const HINTS: &str = "aaaaaaaaaa";
+-const C1: &str = "1d1bcda36aa1541c3752f7b23fedef81";
+-const C2: &str = "e80729d4aa76e8e4d28dd085143eb3d5";
++const C1: &str = "d7b8075c2756f429b2defe4d35b035b4";
++const C2: &str = "c1feea36b5cdbb5ffed91c0a4d89494b";
+
+ type F = field::FqDefault;
+
+diff --git a/crates/verifier/src/fold.rs b/crates/verifier/src/fold.rs
+index c519382..d017389 100644
+--- a/crates/verifier/src/fold.rs
++++ b/crates/verifier/src/fold.rs
+@@ -2,11 +2,12 @@
+ //! challenge.
+
+ use crate::BitZVerifier;
++use common::fold::column_fold_binding;
+ use common::{
+     BitzClaimField, Fold, FoldError, LinearClaim, SecurityLevel, column_images, reconstruct,
+     row_images,
+ };
+-use num_traits::FromBytes;
++use num_traits::{FromBytes, ToBytes};
+ use transcript::VerifierState;
+
+ /// A fold the verifier rejects.
+@@ -31,11 +32,9 @@ impl<F: BitzClaimField> BitZVerifier<F> {
+     /// injective only over `[0, k_1(q-1)]`, so a fold outside it would not
+     /// determine the image the grand product then proves.
+     ///
+-    /// The obligations fire in the order the protocol fixes — every fold is
+-    /// range-checked, then the reconstruction ties them back to `mu`, and only
+-    /// then is the challenge drawn. Reading a record absorbs it, so the folds are
+-    /// in the sponge before either check; what the ordering protects is the
+-    /// challenge, which must not be reachable until both have passed.
++    /// The folds are read from the auxiliary stream at the configured count.
++    /// After checking the range and target, bind the same ordered bytes before
++    /// grinding or drawing the challenge.
+     #[tracing::instrument(name = "Verify column folds", skip_all)]
+     pub fn receive_fold(
+         &self,
+@@ -48,7 +47,7 @@ impl<F: BitzClaimField> BitZVerifier<F> {
+         let folds = (0..shape.columns())
+             .map(|_| {
+                 transcript
+-                    .prover_message::<<F::Integer as FromBytes>::Bytes>()
++                    .hint::<<F::Integer as FromBytes>::Bytes>()
+                     .map(|bs| F::Integer::from_le_bytes(&bs))
+                     .map_err(|_| ReceiveError::MalformedProof)
+             })
+@@ -61,6 +60,10 @@ impl<F: BitzClaimField> BitZVerifier<F> {
+             return Err(ReceiveError::TargetMismatch);
+         }
+
++        transcript.public_message(&column_fold_binding(
++            shape.columns(),
++            folds.iter().map(ToBytes::to_le_bytes),
++        ));
+         let images = column_images(self.comb(), &folds);
+         let row_images = row_images(self.comb(), &claim.row_exponents());
+         transcript

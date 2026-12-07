@@ -186,12 +186,12 @@ int main(int argc, char** argv) {
             uint32_t format;
             fixture_powers.resize(16 * 256);
             if (!input.read(reinterpret_cast<char*>(&format), sizeof(format)) ||
-                (format != 0x314C4F43u && format != 0x534C4F43u) ||
+                (format != 0x324C4F43u && format != 0x32534C43u) ||
                 !input.read(reinterpret_cast<char*>(fixture_powers.data()), fixture_powers.size() * sizeof(F128))) {
-                std::fprintf(stderr, "Invalid column opening fixture: %s\n", argv[5]);
+                std::fprintf(stderr, "Invalid column opening fixture (regenerate for bitz/v2): %s\n", argv[5]);
                 return 1;
             }
-            compact_columns = format == 0x534C4F43u;
+            compact_columns = format == 0x32534C43u;
             if (!compact_columns) {
                 fixture_exponents.resize(rows);
                 if (!input.read(reinterpret_cast<char*>(fixture_exponents.data()), rows * sizeof(Integer128))) {

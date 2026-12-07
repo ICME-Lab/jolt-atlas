@@ -4,8 +4,7 @@
 
 namespace bitz_cuda {
 
-// The BLAKE3 compression permutation and unkeyed IV. The tree below hashes
-// World's two contiguous sequences of canonical little-endian field elements.
+// BLAKE3 compression and tree operations on canonical little-endian records.
 struct BlakeCv {
     uint32_t word[8];
 };
@@ -78,15 +77,52 @@ __device__ __forceinline__ BlakeCv blake_compress(BlakeCv cv, const uint32_t *m,
     return cv;
 }
 
-__global__ void post_blake_key(BlakeCv *key) {
-    constexpr char context[] = "bitz/pcs/bit-inner-product-weights/v1";
-    uint32_t m[16]{};
-    for (unsigned i = 0; i < sizeof(context) - 1; ++i)
-        m[i / 4] |= uint32_t(context[i]) << (8 * (i % 4));
+__device__ __forceinline__ BlakeCv blake_iv_cv() {
     BlakeCv iv{};
     for (unsigned i = 0; i < 8; ++i)
         iv.word[i] = blake_iv[i];
-    *key = blake_compress(iv, m, 0, sizeof(context) - 1, derive_context | chunk_start | chunk_end | root);
+    return iv;
+}
+
+template <typename Record>
+__device__ __forceinline__ BlakeCv blake_full_chunk(const Record* entries, Index index,
+                                                     BlakeCv cv, uint32_t mode) {
+    for (unsigned block = 0; block < 16; ++block) {
+        uint32_t message[16];
+#pragma unroll
+        for (unsigned j = 0; j < 4; ++j) {
+            const auto value = entries[block * 4 + j];
+            message[4 * j] = uint32_t(value.lo);
+            message[4 * j + 1] = uint32_t(value.lo >> 32);
+            message[4 * j + 2] = uint32_t(value.hi);
+            message[4 * j + 3] = uint32_t(value.hi >> 32);
+        }
+        uint32_t flags = mode;
+        if (block == 0) flags |= chunk_start;
+        if (block == 15) flags |= chunk_end;
+        cv = blake_compress(cv, message, index, 64, flags);
+    }
+    return cv;
+}
+
+__device__ __forceinline__ BlakeCv blake_parent_cv(const BlakeCv& left, const BlakeCv& right,
+                                                   BlakeCv key, uint32_t flags) {
+    uint32_t message[16];
+#pragma unroll
+    for (unsigned i = 0; i < 8; ++i) {
+        message[i] = left.word[i];
+        message[8 + i] = right.word[i];
+    }
+    return blake_compress(key, message, 0, 64, parent | flags);
+}
+
+__global__ void post_blake_key(BlakeCv *key) {
+    constexpr char context[] = "bitz/pcs/bit-inner-product-weights/v1";
+    uint32_t message[16]{};
+    for (unsigned i = 0; i < sizeof(context) - 1; ++i)
+        message[i / 4] |= uint32_t(context[i]) << (8 * (i % 4));
+    *key = blake_compress(blake_iv_cv(), message, 0, sizeof(context) - 1,
+                          derive_context | chunk_start | chunk_end | root);
 }
 
 __global__ void post_blake_chunks(const F128 *rows, const F128 *cols, Index row_chunks, Index count,
@@ -95,45 +131,19 @@ __global__ void post_blake_chunks(const F128 *rows, const F128 *cols, Index row_
     if (i >= count)
         return;
     const F128 *entries = i < row_chunks ? rows + i * 64 : cols + (i - row_chunks) * 64;
-    BlakeCv cv = *key;
-    for (unsigned block = 0; block < 16; ++block) {
-        uint32_t m[16];
-#pragma unroll
-        for (unsigned j = 0; j < 4; ++j) {
-            const auto f = entries[block * 4 + j];
-            m[4 * j] = uint32_t(f.lo);
-            m[4 * j + 1] = uint32_t(f.lo >> 32);
-            m[4 * j + 2] = uint32_t(f.hi);
-            m[4 * j + 3] = uint32_t(f.hi >> 32);
-        }
-        uint32_t flags = derive_material;
-        if (block == 0)
-            flags |= chunk_start;
-        if (block == 15)
-            flags |= chunk_end;
-        cv = blake_compress(cv, m, i, 64, flags);
-    }
-    out[i] = cv;
+    out[i] = blake_full_chunk(entries, i, *key, derive_material);
 }
 
 __global__ void post_blake_parents(const BlakeCv *in, Index count, const BlakeCv *key, BlakeCv *out, PostTiming *timing) {
     const Index i = Index(blockIdx.x) * blockDim.x + threadIdx.x;
     if (2 * i >= count)
         return;
-    const auto left = in[2 * i];
     if (2 * i + 1 == count) {
-        out[i] = left;
+        out[i] = in[2 * i];
         return;
     }
-    const auto right = in[2 * i + 1];
-    uint32_t m[16];
-#pragma unroll
-    for (unsigned j = 0; j < 8; ++j) {
-        m[j] = left.word[j];
-        m[8 + j] = right.word[j];
-    }
-    const uint32_t flags = derive_material | parent | (count == 2 ? root : 0);
-    out[i] = blake_compress(*key, m, 0, 64, flags);
+    const uint32_t flags = derive_material | (count == 2 ? root : 0);
+    out[i] = blake_parent_cv(in[2 * i], in[2 * i + 1], *key, flags);
     if (timing && count == 2) timing->digest_done_ns = diagnostic_stamp(true);
 }
 

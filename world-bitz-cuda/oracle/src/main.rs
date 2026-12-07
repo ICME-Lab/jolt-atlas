@@ -6,6 +6,7 @@ use std::{
 };
 
 use common::{BitZParams, Fold, LinearClaim, SecurityLevel, Shape};
+use common::fold::{COLUMN_FOLD_BINDING_LEN, column_fold_binding};
 use field::{F128, FqDefault, gf128::smallest_generator};
 use poly::eq_table;
 use prover::BitZProver;
@@ -100,7 +101,7 @@ impl Fixture {
         for value in [self.t as u32, self.s as u32, self.pattern] {
             output.write_all(&value.to_le_bytes())?;
         }
-        output.write_all(if compact { b"COLS" } else { b"COL1" })?;
+        output.write_all(if compact { b"CLS2" } else { b"COL2" })?;
         let mut base = smallest_generator();
         for _ in 0..16 {
             let mut value = ONE;
@@ -170,7 +171,7 @@ impl Fixture {
             output.write_all(&value.to_bytes())?;
         }
         output.write_all(&fixture_domain())?;
-        output.write_all(&transcript.narg_string)?;
+        output.write_all(&column_binding(self.s, &transcript.hints))?;
         output.flush()?;
         drop(output);
         fs::rename(temp, destination)?;
@@ -210,10 +211,14 @@ fn read_fixture(fixture: Fixture, path: &str) -> Result<(Vec<F128>, Vec<u8>), Bo
     }
     let mut prefix = Vec::new();
     input.read_to_end(&mut prefix)?;
-    if prefix.len() != 16 * (1 << fixture.s) {
-        return Err("prepared fixture has an incorrect column-fold byte count".into());
+    if prefix.len() != COLUMN_FOLD_BINDING_LEN {
+        return Err("prepared fixture has an incorrect column binding length".into());
     }
     Ok((images, prefix))
+}
+
+fn column_binding(column_log: usize, columns: &[u8]) -> [u8; COLUMN_FOLD_BINDING_LEN] {
+    column_fold_binding(1 << column_log, columns.chunks_exact(16))
 }
 
 fn verify(bytes: &[u8], column_bytes: Option<&[u8]>) -> Result<(), Box<dyn Error>> {
@@ -251,12 +256,12 @@ fn verify(bytes: &[u8], column_bytes: Option<&[u8]>) -> Result<(), Box<dyn Error
 
     let (fold, prefix) = fixture.fold()?;
     if let Some(gpu_columns) = column_bytes
-        && gpu_columns != prefix.narg_string.as_slice()
+        && gpu_columns != prefix.hints.as_slice()
     {
         return Err("CUDA integer column sums differ from World BitZ".into());
     }
     let mut transcript = build_verifier(&SESSION, &INSTANCE, &proof);
-    transcript.public_message(prefix.narg_string.as_slice());
+    transcript.public_message(&column_binding(fixture.s, &prefix.hints));
     let mut point: Vec<F128> = (0..s).map(|_| transcript.verifier_message()).collect();
     if point != fold.zeta {
         return Err("column transcript differs from World BitZ".into());
@@ -340,7 +345,7 @@ fn native_post(fixture: Fixture, security: SecurityLevel)
     let table = params.table(&packed).map_err(|e| format!("{e:?}"))?;
     let (_, witnesses) = gkr::grand_product(&fold.row_images, &table);
     let mut transcript = build_prover(&SESSION, &INSTANCE);
-    transcript.public_message(prefix.narg_string.as_slice());
+    transcript.public_message(&column_binding(fixture.s, &prefix.hints));
     let zeta: Vec<F128> = (0..fixture.s).map(|_| transcript.verifier_message()).collect();
     let (point, leaf) =
         gkr::gpgkr_prove(&mut transcript, &zeta, witnesses, security);
@@ -563,7 +568,7 @@ fn bench_cpu(
             Some(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let (fold, prefix) = fixture.fold()?;
                 fixture.write_fixture(input, &fold, &prefix)?;
-                (fold.row_images, prefix.narg_string)
+                (fold.row_images, column_binding(fixture.s, &prefix.hints).to_vec())
             }
             _ => return Err(error),
         },
@@ -719,7 +724,7 @@ mod tests {
         for zero_point in [false, true] {
             let (_, witnesses) = gkr::grand_product(&fold.row_images, &table);
             let mut transcript = build_prover(&SESSION, &INSTANCE);
-            transcript.public_message(prefix.narg_string.as_slice());
+            transcript.public_message(&column_binding(fixture.s, &prefix.hints));
             let mut zeta: Vec<F128> = (0..fixture.s)
                 .map(|_| transcript.verifier_message())
                 .collect();
@@ -755,8 +760,8 @@ mod tests {
             {
                 export.extend_from_slice(&value.to_bytes());
             }
-            verify(&export, Some(&prefix.narg_string)).unwrap();
-            let mut changed = prefix.narg_string.clone();
+            verify(&export, Some(&prefix.hints)).unwrap();
+            let mut changed = prefix.hints.clone();
             let (first, rest) = changed.split_at_mut(16);
             let different = rest.chunks_exact_mut(16).find(|column| *column != first).unwrap();
             first.swap_with_slice(different);

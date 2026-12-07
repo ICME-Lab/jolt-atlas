@@ -56,9 +56,9 @@ def validate_opening_fixture(path, t, s):
     if len(header) != 16:
         raise ValueError(f"truncated columns fixture: {path}")
     row_log, col_log, pattern, tag = struct.unpack("<III4s", header)
-    if (row_log, col_log) != (t, s) or pattern > 4 or tag not in (b"COL1", b"COLS"):
-        raise ValueError(f"invalid columns fixture: {path}")
-    minimum = 16 + 16 * (16 * 256 + ((1 << t) if tag == b"COL1" else 0))
+    if (row_log, col_log) != (t, s) or pattern > 4 or tag not in (b"COL2", b"CLS2"):
+        raise ValueError(f"invalid columns fixture (regenerate for bitz/v2): {path}")
+    minimum = 16 + 16 * (16 * 256 + ((1 << t) if tag == b"COL2" else 0))
     if path.stat().st_size <= minimum:
         raise ValueError(f"truncated columns fixture: {path}")
 

@@ -14,6 +14,7 @@
 
 using bitz_cuda::GkrPlan;
 using bitz_cuda::Integer128;
+using bitz_cuda::PostState;
 using bitz_cuda::GkrState;
 using bitz_cuda::ShakeLane;
 
@@ -54,6 +55,13 @@ __global__ void zero_points(GkrState* prefix, unsigned columns) {
 }
 
 __global__ void handoff_challenge(const GkrState* state, F128* next) {
+    ShakeLane shake(state->shake);
+    shake.absorb({1, 0}, {2, 0});
+    const auto challenge = shake.sample();
+    if (!threadIdx.x) *next = challenge;
+}
+
+__global__ void post_handoff_challenge(const PostState* state, F128* next) {
     ShakeLane shake(state->shake);
     shake.absorb({1, 0}, {2, 0});
     const auto challenge = shake.sample();
@@ -136,9 +144,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "BITZ_OPENING_COLUMNS requires an opening fixture and ordinary challenges\n");
         return 2;
     }
+    const auto* post_statement_file = std::getenv("BITZ_POST_STATEMENT");
     const bool prepack = std::getenv("BITZ_PREPACK");
-    if (opening_columns && prepack) {
-        std::fprintf(stderr, "The column-to-GKR graph packs the original witness on replay\n");
+    if ((opening_columns || post_statement_file) && prepack) {
+        std::fprintf(stderr, "The integrated graph packs the original witness on replay\n");
         return 2;
     }
     const bool check_api = std::getenv("BITZ_CHECK_API");
@@ -231,6 +240,21 @@ int main(int argc, char** argv) {
         in.columns = {row_exponents, powers, opening_transcript, column_sums, images, prefix};
     }
     bitz_cuda::Outputs out{state, proof, row_weights, column_weights, target, timing};
+    if (post_statement_file) {
+        std::ifstream file(post_statement_file, std::ios::binary);
+        const std::vector<uint8_t> statement{
+            std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        if (statement.empty() || file.bad()) {
+            std::fprintf(stderr, "Missing post-GKR statement: %s\n", post_statement_file);
+            return 1;
+        }
+        auto* device_statement = buffer<uint8_t>(statement.size());
+        out.post = {device_statement, statement.size(),
+                    buffer<PostState>(1), buffer<F128>(2*(t+s)+1)};
+        check(cudaMemcpyAsync(device_statement, statement.data(), statement.size(),
+                              cudaMemcpyHostToDevice, stream));
+        check(cudaStreamSynchronize(stream));
+    }
     GkrPlan* plan = nullptr;
     if (check_api) {
         auto invalid = out;
@@ -331,6 +355,15 @@ int main(int argc, char** argv) {
                 free_before > free_resident ? double(free_before - free_resident) / (1 << 20) : 0.0,
                 result.hi, result.lo);
 
+    PostState post{};
+    if (out.post.state) {
+        check(cudaMemcpy(&post, out.post.state, sizeof(post), cudaMemcpyDeviceToHost));
+        if (!post.valid) {
+            std::fprintf(stderr, "Post-GKR inner-product claim failed its device check\n");
+            return 1;
+        }
+    }
+
     if (export_proof) {
         auto* challenge = buffer<F128>(1);
         handoff_challenge<<<1, 32, 0, stream>>>(state, challenge);
@@ -370,10 +403,34 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
+        if (out.post.state) {
+            const std::string post_path=std::string(argv[6])+".post";
+            std::ofstream post_file(post_path,std::ios::binary);
+            std::vector<F128> records(2*(t+s)+1);
+            check(cudaMemcpy(records.data(),out.post.messages,records.size()*sizeof(F128),
+                             cudaMemcpyDeviceToHost));
+            post_handoff_challenge<<<1,32,0,stream>>>(out.post.state,challenge);
+            F128 next;
+            check(cudaMemcpyAsync(&next,challenge,sizeof(F128),cudaMemcpyDeviceToHost,stream));
+            check(cudaStreamSynchronize(stream));
+            post_file.write(reinterpret_cast<const char*>(records.data()),records.size()*sizeof(F128));
+            post_file.write(reinterpret_cast<const char*>(post.point),(t+s)*sizeof(F128));
+            post_file.write(reinterpret_cast<const char*>(&next),sizeof(F128));
+            post_file.close();
+            if (!post_file) {
+                std::fprintf(stderr, "Cannot write post-GKR proof: %s\n",post_path.c_str());
+                return 1;
+            }
+        }
         check(cudaFree(challenge));
     }
 
     bitz_cuda::destroy(plan);
+    if (out.post.state) {
+        check(cudaFree(out.post.messages));
+        check(cudaFree(out.post.state));
+        check(cudaFree(const_cast<uint8_t*>(out.post.statement)));
+    }
     if (opening_columns) {
         check(cudaFree(opening_transcript));
         check(cudaFree(powers));

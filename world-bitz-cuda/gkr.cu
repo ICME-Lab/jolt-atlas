@@ -1,5 +1,6 @@
 #include "kernels.cuh"
 #include "columns.cuh"
+#include "post.cuh"
 
 #include <algorithm>
 #include <memory>
@@ -256,6 +257,121 @@ void enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s,
     make_output_eq(stream, out.state->point, out.column_weights, s);
 }
 
+struct PostWorkspace {
+    F128* values;
+    F128* rows;
+    F128* cols;
+    F128* tables;
+    F128* checks;
+    BlakeCv* key;
+    BlakeCv* digest;
+};
+
+unsigned post_blocks(unsigned t, unsigned s, Index work) {
+    const unsigned max_axis = t+s-2;
+    const unsigned split = std::min(s,12u);
+    const Index capacity = std::max(pow2(max_axis-split),
+                                    pow2(max_axis-1-std::min(split,8u)));
+    return unsigned(std::min({capacity, Index(8192), work}));
+}
+
+PostWorkspace post_workspace(const GkrPlan& p) {
+    auto* rows=p.arena+pow2(p.row_log+p.col_log-post_packed_rounds);
+    auto* cols=rows+pow2(p.row_log);
+    auto* tables=cols+pow2(p.col_log);
+    auto* checks=tables+4*256;
+    auto* key=reinterpret_cast<BlakeCv*>(checks+post_blocks(p.row_log,p.col_log,8192));
+    return {p.arena,rows,cols,tables,checks,key,key+1};
+}
+
+void enqueue_post_digest(cudaStream_t stream, const PostWorkspace& w,
+                          const Outputs& out, Index rows, Index cols) {
+    const Index row_chunks=rows/64, total=row_chunks+cols/64;
+    auto* current=reinterpret_cast<BlakeCv*>(w.values);
+    auto* next=current+total;
+    post_blake_key<<<1,1,0,stream>>>(w.key);
+    post_blake_chunks<<<grid(total),threads,0,stream>>>(
+        out.row_weights,out.column_weights,row_chunks,total,w.key,current);
+    for (Index count=total;count>1;count=ceil_div(count,2)) {
+        post_blake_parents<<<grid(ceil_div(count,2)),threads,0,stream>>>(
+            current,count,w.key,count==2 ? w.digest : next);
+        std::swap(current,next);
+    }
+}
+
+void enqueue_post_finish(cudaStream_t stream, const GkrPlan& p, const Outputs& out,
+                         const PostWorkspace& w, unsigned blocks, unsigned round) {
+    post_finish<<<1,threads,0,stream>>>(p.partial,blocks,w.checks,w.digest,out.state,out.target,
+        out.post.statement,out.post.statement_bytes,out.post.state,out.post.messages,round);
+}
+
+template<unsigned Fixed>
+void enqueue_post_packed(cudaStream_t stream, const GkrPlan& p, const Inputs& in,
+                         const Outputs& out, const PostWorkspace& w,
+                         const F128* previous, F128* folded) {
+    constexpr unsigned groups = Fixed<=3 ? 1 : 1u<<(Fixed-3);
+    const Index pairs=pow2(p.row_log+p.col_log-Fixed-1);
+    const unsigned blocks=post_blocks(p.row_log,p.col_log,ceil_div(pairs,threads));
+    post_fold_adjacent<<<grid(pow2(p.row_log-Fixed)),threads,0,stream>>>(
+        previous,folded,pow2(p.row_log-Fixed),out.post.state,Fixed-1);
+    post_tables<Fixed><<<groups,threads,0,stream>>>(out.post.state,w.tables);
+    post_packed<Fixed><<<blocks,threads,0,stream>>>(in.bits,w.tables,folded,out.column_weights,
+        p.row_log-Fixed,pairs,p.partial,w.checks);
+    enqueue_post_finish(stream,p,out,w,blocks,Fixed);
+}
+
+cudaError_t enqueue_post(cudaStream_t stream, cudaStream_t hash_stream, cudaEvent_t fork,
+                         cudaEvent_t join, const GkrPlan& p, const Inputs& in, const Outputs& out) {
+    const auto w=post_workspace(p);
+    const unsigned t=p.row_log,s=p.col_log;
+    auto error=cudaEventRecord(fork,stream);
+    if (error!=cudaSuccess) return error;
+    if ((error=cudaStreamWaitEvent(hash_stream,fork,0))!=cudaSuccess) return error;
+    enqueue_post_digest(hash_stream,w,out,pow2(t),pow2(s));
+    if ((error=cudaGetLastError())!=cudaSuccess) return error;
+    if ((error=cudaEventRecord(join,hash_stream))!=cudaSuccess) return error;
+
+    const Index pairs=pow2(t+s-1);
+    const unsigned first_blocks=post_blocks(t,s,ceil_div(pairs,threads));
+    post_packed<0><<<first_blocks,threads,0,stream>>>(
+        in.bits,w.tables,out.row_weights,out.column_weights,t,pairs,p.partial,w.checks);
+    if ((error=cudaStreamWaitEvent(stream,join,0))!=cudaSuccess) return error;
+    enqueue_post_finish(stream,p,out,w,first_blocks,0);
+
+    auto* row_a = w.rows;
+    auto* row_b = w.rows + pow2(t-1);
+    enqueue_post_packed<1>(stream,p,in,out,w,out.row_weights,row_a);
+    enqueue_post_packed<2>(stream,p,in,out,w,row_a,row_b);
+    enqueue_post_packed<3>(stream,p,in,out,w,row_b,row_a);
+    enqueue_post_packed<4>(stream,p,in,out,w,row_a,row_b);
+    unsigned row_log=t-post_packed_rounds,col_log=s;
+    post_fold_adjacent<<<grid(pow2(row_log)),threads,0,stream>>>(
+        row_b,row_a,pow2(row_log),out.post.state,post_packed_rounds-1);
+    post_copy_factors<<<grid(pow2(row_log)),threads,0,stream>>>(row_a,row_b,row_log);
+    post_copy_factors<<<grid(pow2(s)),threads,0,stream>>>(out.column_weights,w.cols,s);
+    post_tables<post_packed_rounds><<<4,threads,0,stream>>>(out.post.state,w.tables);
+    const unsigned tiles=post_blocks(t,s,pow2(row_log+col_log-2*post_tile_log));
+    post_materialize<<<tiles,threads,0,stream>>>(
+        in.bits,w.tables,w.values,row_a,out.column_weights,row_log,col_log,p.partial);
+    enqueue_post_finish(stream,p,out,w,tiles,post_packed_rounds);
+    unsigned round=post_packed_rounds;
+    while (pow2(row_log+col_log)>post_tail_elements) {
+        F128* factor=row_log ? row_b : w.cols;
+        const unsigned factor_log=row_log ? --row_log : --col_log;
+        post_fold_factor<<<grid(pow2(factor_log)),threads,0,stream>>>(
+            factor,pow2(factor_log),out.post.state,round);
+        const Index next_pairs=pow2(row_log+col_log-1);
+        const unsigned blocks=post_blocks(t,s,ceil_div(next_pairs,threads));
+        ++round;
+        post_dense<<<blocks,threads,0,stream>>>(w.values,row_b,w.cols,next_pairs,
+            row_log,col_log,out.post.state,round,p.partial);
+        enqueue_post_finish(stream,p,out,w,blocks,round);
+    }
+    post_tail<<<1,threads,0,stream>>>(w.values,row_b,w.cols,row_log,col_log,round,
+        out.post.state,out.post.messages);
+    return cudaGetLastError();
+}
+
 } // namespace
 
 Index message_count(unsigned t, unsigned s) {
@@ -283,6 +399,9 @@ bool disjoint(unsigned t, unsigned s, Inputs in, Outputs out) {
     const bool integrated = fold.row_exponents || fold.powers || fold.transcript ||
                             fold.sums || fold.row_images || fold.prefix;
     if (integrated && (in.packed || in.row_images || in.prefix)) return false;
+    const auto& post = out.post;
+    const bool post_enabled = post.state || post.messages || post.statement || post.statement_bytes;
+    if (post_enabled && (!post.statement_bytes || !in.bits || in.packed)) return false;
     const Index table_bytes = pow2(t + s) / 8;
     const Range ranges[] = {
         {in.bits, integrated || !in.packed ? table_bytes : 0},
@@ -296,6 +415,9 @@ bool disjoint(unsigned t, unsigned s, Inputs in, Outputs out) {
         {out.state, sizeof(GkrState)}, {out.messages, message_count(t, s) * sizeof(F128)},
         {out.row_weights, pow2(t) * sizeof(F128)}, {out.column_weights, pow2(s) * sizeof(F128)},
         {out.target, sizeof(F128)}, {out.timing, out.timing ? sizeof(GkrTiming) : 0},
+        {post.statement, post.statement_bytes},
+        {post.state, post_enabled ? sizeof(PostState) : 0},
+        {post.messages, post_enabled ? (2*(t+s)+1)*sizeof(F128) : 0},
     };
     for (unsigned i = 0; i < sizeof(ranges) / sizeof(*ranges); ++i) {
         if (!ranges[i].bytes) continue;
@@ -318,10 +440,19 @@ cudaError_t capture(GkrPlan& p, Inputs in, Outputs out) {
         upper += pow2(t + s - depth);
     }
     cudaGraph_t graph = nullptr;
-    err = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
+    cudaStream_t hash_stream = nullptr;
+    cudaEvent_t fork = nullptr, join = nullptr;
+    if (out.post.state) {
+        err = cudaStreamCreateWithFlags(&hash_stream, cudaStreamNonBlocking);
+        if (err == cudaSuccess) err = cudaEventCreateWithFlags(&fork,cudaEventDisableTiming);
+        if (err == cudaSuccess) err = cudaEventCreateWithFlags(&join,cudaEventDisableTiming);
+    }
+    if (err == cudaSuccess) err = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (err == cudaSuccess) {
         enqueue(stream, p, t, s, offset, in, out);
-        const auto launch_error = cudaGetLastError();
+        auto launch_error = cudaGetLastError();
+        if (launch_error == cudaSuccess && out.post.state)
+            launch_error = enqueue_post(stream,hash_stream,fork,join,p,in,out);
         err = cudaStreamEndCapture(stream, &graph);
         if (launch_error != cudaSuccess) err = launch_error;
     }
@@ -344,6 +475,9 @@ cudaError_t capture(GkrPlan& p, Inputs in, Outputs out) {
         }
     }
     if (graph) cudaGraphDestroy(graph);
+    if (join) cudaEventDestroy(join);
+    if (fork) cudaEventDestroy(fork);
+    if (hash_stream) cudaStreamDestroy(hash_stream);
     cudaStreamDestroy(stream);
     return err;
 }

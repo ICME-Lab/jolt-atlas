@@ -11,3 +11,6 @@ poly = { path = "../../world-bitz-cpu/.upstream/crates/poly" }
 spongefish = "=0.7.4"
 transcript = { path = "../../world-bitz-cpu/.upstream/crates/transcript" }
 prover = { path = "../../world-bitz-cpu/.upstream/crates/prover" }
+pcs = { path = "../../world-bitz-cpu/.upstream/crates/pcs" }
+post_gkr = { path = "../../world-bitz-cpu/.upstream/crates/post_gkr" }
+blake3 = "1"

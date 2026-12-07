@@ -3,7 +3,7 @@ CUDA_ARCH ?= sm_100
 NVCCFLAGS ?= -O3 -std=c++17
 CUDA_VARCH := $(patsubst sm_%,compute_%,$(CUDA_ARCH))
 BINARY := build/$(CUDA_ARCH)/gkr-bench
-HEADERS := columns.cuh gkr.cuh kernels.cuh shake.cuh vendor/flock/f128.cuh
+HEADERS := post.cuh post_blake3.cuh columns.cuh gkr.cuh kernels.cuh shake.cuh vendor/flock/f128.cuh
 
 .PHONY: all gkr-bench clean
 all: gkr-bench

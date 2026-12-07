@@ -48,6 +48,23 @@ struct GkrTiming {
     u64 tail_arithmetic_ns;
 };
 
+struct PostState {
+    ShakeState shake;
+    F128 point[35]; // low row coordinates first, then column coordinates
+    F128 running;
+    F128 evaluation;
+    unsigned valid;
+};
+
+struct PostSumcheck {
+    // Exact World encodings of the inner-product label, root, PCS and both
+    // factor lengths. The graph appends the digest, target and sumcheck label.
+    const uint8_t* statement;
+    uint64_t statement_bytes;
+    PostState* state;
+    F128* messages; // 2 * (row_log + column_log) coefficients, then evaluation
+};
+
 struct Outputs {
     GkrState* state;
     F128* messages;  // two field elements per round and per layer close
@@ -55,6 +72,7 @@ struct Outputs {
     F128* column_weights;
     F128* target;
     GkrTiming* timing = nullptr; // optional, diagnostic launches only
+    PostSumcheck post{};
 };
 
 struct GkrPlan;

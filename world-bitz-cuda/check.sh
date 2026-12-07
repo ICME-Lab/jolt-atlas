@@ -37,6 +37,17 @@ for shape in "14 7 4" "14 7 0" "7 13 1"; do
     "$oracle" verify-columns "$scratch/columns-proof"
 done
 
+# Different factor sizes exercise both sides of the BLAKE3 tree and the
+# transition from row folds to column folds.
+for shape in "8 12 0" "13 7 0"; do
+    read -r t s pattern <<< "$shape"
+    "$oracle" prepare-columns "$scratch/post-input" "$t" "$s" "$pattern"
+    "$oracle" prepare-post-statement "$scratch/statement" "$t" "$s"
+    BITZ_OPENING_COLUMNS=1 BITZ_POST_STATEMENT="$scratch/statement" BITZ_CHECK_API=1 \
+        "$bench" "$t" "$s" 1 1024 "$scratch/post-input" "$scratch/post-proof"
+    "$oracle" verify-post "$scratch/post-proof"
+done
+
 BITZ_ZERO_POINT=1 "$bench" 12 9 1 256 "$scratch/input" "$scratch/zero"
 "$oracle" verify "$scratch/zero"
 

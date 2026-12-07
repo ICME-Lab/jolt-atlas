@@ -50,6 +50,31 @@ oracle/target/release/bitz-cuda-oracle verify-columns /tmp/bitz-gkr
 GKR proof, column challenges and continuing transcript with the same fixture. A CUDA profile of
 this command separates `column_tiles`, `column_totals`, `column_row_images`, and `column_challenges`.
 
+## Post-GKR sumcheck
+
+Attach `Outputs::post` to the graph to continue from GKR through the World inner-product
+sumcheck. Supply the encoded statement prefix through both factor lengths. The graph hashes the
+canonical row and column weights in BLAKE3 derive-key mode, and continues World SHAKE128 from GKR.
+It writes the regular two-coefficient round records, then the final evaluation. The post state
+provides the evaluation point, evaluation, continuation transcript, and device claim status.
+Consume the result only when `valid` is set. The same original bit table feeds GKR and this stage.
+
+The graph uses packed bits through the first five rounds, writes the folded values into the
+GKR arena during round six, and folds those values in place. Row and column factors are stored
+separately. The graph overlaps the first packed reduction with the statement digest and finishes
+the small rounds in one block. This stage's profiling kernels have the `post_` prefix.
+
+```sh
+oracle/target/release/bitz-cuda-oracle prepare-columns /tmp/bitz-cols 13 7 0
+oracle/target/release/bitz-cuda-oracle prepare-post-statement /tmp/bitz-statement 13 7
+BITZ_OPENING_COLUMNS=1 BITZ_POST_STATEMENT=/tmp/bitz-statement \
+    build/sm_103/gkr-bench 13 7 1 1024 /tmp/bitz-cols /tmp/bitz-gkr
+oracle/target/release/bitz-cuda-oracle verify-post /tmp/bitz-gkr
+```
+
+The post fixture supplies a test root and World PCS parameters. The oracle compares every
+coefficient, challenge, the evaluation and the continuation challenge with World Rust.
+
 ## One-session CPU/CUDA campaign
 
 Prepare the deterministic World fixtures on the CPU before starting a rental. For example, to sweep through `2^32` and include two large representative shapes:

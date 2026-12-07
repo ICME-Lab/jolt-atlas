@@ -9,6 +9,7 @@ use common::{BitZParams, Fold, LinearClaim, SecurityLevel, Shape};
 use field::{F128, FqDefault, gf128::smallest_generator};
 use poly::eq_table;
 use prover::BitZProver;
+use spongefish::Encoding;
 use transcript::{PROTOCOL_LABEL, Proof, build_prover, build_verifier};
 
 const SESSION: [u8; 9] = *b"gkr-cuda!";
@@ -312,6 +313,90 @@ fn verify(bytes: &[u8], column_bytes: Option<&[u8]>) -> Result<(), Box<dyn Error
     Ok(())
 }
 
+fn post_statement(t: usize, s: usize) -> Result<Vec<u8>, Box<dyn Error>> {
+    let shape = Shape::new(t, s).map_err(|e| format!("{e:?}"))?;
+    let pcs = pcs::Pcs::new(&shape, SecurityLevel::Bits100).map_err(|e| format!("{e:?}"))?;
+    let mut bytes = b"bitz/pcs/bit-inner-product/v3".to_vec();
+    bytes.extend([0x42; 32]);
+    bytes.extend_from_slice(pcs.encode().as_ref());
+    for len in [1u64 << t, 1u64 << s] {
+        bytes.extend_from_slice(len.encode().as_ref());
+    }
+    Ok(bytes)
+}
+
+fn post_reference(fixture: Fixture) -> Result<Vec<u8>, Box<dyn Error>> {
+    let (fold, prefix) = fixture.fold()?;
+    let shape = Shape::new(fixture.t, fixture.s).map_err(|e| format!("{e:?}"))?;
+    let params =
+        BitZParams::<FqDefault>::new(shape, smallest_generator()).map_err(|e| format!("{e:?}"))?;
+    let packed = fixture.packed();
+    let table = params.table(&packed).map_err(|e| format!("{e:?}"))?;
+    let (_, witnesses) = gkr::grand_product(&fold.row_images, &table);
+    let mut transcript = build_prover(&SESSION, &INSTANCE);
+    transcript.public_message(prefix.narg_string.as_slice());
+    let zeta: Vec<F128> = (0..fixture.s).map(|_| transcript.verifier_message()).collect();
+    let (point, leaf) =
+        gkr::gpgkr_prove(&mut transcript, &zeta, witnesses, SecurityLevel::Bits100);
+    let rows = eq_table(&point[fixture.s..])
+        .into_iter()
+        .zip(&fold.row_images)
+        .map(|(weight, image)| weight * (*image + ONE))
+        .collect();
+    let cols = eq_table(&point[..fixture.s]);
+    let claim = LinearClaim::from_shape(&shape, rows, cols, leaf + ONE)
+        .map_err(|e| format!("{e:?}"))?;
+    transcript.public_message(post_statement(fixture.t, fixture.s)?.as_slice());
+    let mut hash = blake3::Hasher::new_derive_key("bitz/pcs/bit-inner-product-weights/v1");
+    for weight in claim.row_weights().iter().chain(claim.column_weights()) {
+        hash.update(&weight.to_bytes());
+    }
+    transcript.public_message(hash.finalize().as_bytes());
+    transcript.public_message(&claim.target());
+    transcript.public_message(b"bitz/pcs/inner-product-sumcheck/v2".as_slice());
+
+    let query = post_gkr::prove(&claim, &packed, SecurityLevel::Bits100, &mut transcript)
+        .map_err(|e| format!("{e:?}"))?;
+    let common::OpeningQuery::Mle { point, .. } = query else {
+        return Err("World post-GKR did not emit an MLE claim".into());
+    };
+    transcript.public_message(&TRAILER);
+    let next: F128 = transcript.verifier_message();
+    let proof = transcript.finish();
+    let count = 16 * (2 * (fixture.t + fixture.s) + 1);
+    let mut bytes = proof.narg_string[proof.narg_string.len() - count..].to_vec();
+    for value in point.into_iter().chain([next]) {
+        bytes.extend_from_slice(&value.to_bytes());
+    }
+    Ok(bytes)
+}
+
+fn verify_post(path: &str) -> Result<(), Box<dyn Error>> {
+    let gkr = fs::read(path)?;
+    let columns_path = format!("{path}.columns");
+    let columns = match fs::read(columns_path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    verify(&gkr, columns.as_deref())?;
+    let mut header = gkr.chunks_exact(4);
+    let mut word = || u32::from_le_bytes(header.next().unwrap().try_into().unwrap());
+    let fixture = Fixture::new(word(), word(), word())?;
+    if word() != 0 {
+        return Err("post-GKR check requires ordinary GKR challenges".into());
+    }
+    let actual = fs::read(format!("{path}.post"))?;
+    let expected = post_reference(fixture)?;
+    if actual != expected {
+        let first = actual.iter().zip(&expected).position(|(a, b)| a != b);
+        return Err(format!("World post-GKR export differs at byte {first:?} ({} versus {} bytes)",
+                           actual.len(), expected.len()).into());
+    }
+    println!("World BitZ matched all CUDA post-GKR coefficients, challenges, and the handoff");
+    Ok(())
+}
+
 fn milliseconds(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
 }
@@ -403,6 +488,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         [mode, path, t, s, pattern] if mode == "prepare-columns" => {
             Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?.prepare_columns(path)
         }
+        [mode, path, t, s] if mode == "prepare-post-statement" => {
+            fs::write(path, post_statement(t.parse()?, s.parse()?)?)?;
+            Ok(())
+        }
+        [mode, path] if mode == "verify-post" => verify_post(path),
         [mode, input, output, t, s, pattern, runs] if mode == "bench-cpu" => {
             bench_cpu(Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?,
                       input, output, runs.parse()?)
@@ -412,7 +502,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             verify(&fs::read(path)?, Some(&fs::read(format!("{path}.columns"))?))
         }
         _ => Err(
-            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF"
+            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF | prepare-post-statement FILE ROW_LOG COLUMN_LOG | verify-post PROOF"
                 .into(),
         ),
     }
@@ -421,6 +511,17 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_post_reference_covers_both_factor_orders() {
+        for fixture in [Fixture::new(8, 12, 0).unwrap(), Fixture::new(13, 7, 0).unwrap()] {
+            let statement = post_statement(fixture.t, fixture.s).unwrap();
+            assert!(statement.starts_with(b"bitz/pcs/bit-inner-product/v3"));
+            let bytes = post_reference(fixture).unwrap();
+            assert_eq!(bytes.len(), 16 * (3 * (fixture.t + fixture.s) + 2));
+            assert_ne!(&bytes[0..16], &[0; 16]);
+        }
+    }
 
     #[test]
     fn native_proof_matches_cuda_export_contract() {

@@ -1,4 +1,5 @@
 #include "shake.cuh"
+#include <cuda_profiler_api.h>
 
 #include <charconv>
 #include <chrono>
@@ -82,6 +83,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     const uint64_t rows = uint64_t(1) << t, columns = uint64_t(1) << s;
+    size_t free_before, free_resident, capacity;
+    check(cudaMemGetInfo(&free_before, &capacity));
     auto* bits = buffer<uint32_t>(rows * columns / 32);
     auto* images = buffer<F128>(rows);
     auto* prefix = buffer<GkrState>(1);
@@ -97,6 +100,8 @@ int main(int argc, char** argv) {
     const bool zero_point = fixture && std::getenv("BITZ_ZERO_POINT");
     const bool prepack = std::getenv("BITZ_PREPACK");
     const bool check_api = std::getenv("BITZ_CHECK_API");
+    const bool profile = std::getenv("BITZ_PROFILE");
+    auto* timing = profile || std::getenv("BITZ_TIMING") ? buffer<bitz_cuda::GkrTiming>(1) : nullptr;
     using Clock = std::chrono::steady_clock;
     const auto elapsed = [](Clock::time_point start) {
         return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -149,7 +154,7 @@ int main(int argc, char** argv) {
     }
 
     const bitz_cuda::Inputs in{bits, images, prefix, packed};
-    bitz_cuda::Outputs out{state, proof, row_weights, column_weights, target};
+    bitz_cuda::Outputs out{state, proof, row_weights, column_weights, target, timing};
     GkrPlan* plan = nullptr;
     if (check_api) {
         auto invalid = out;
@@ -191,26 +196,59 @@ int main(int argc, char** argv) {
         }
     }
     const unsigned lookahead_steps = bitz_cuda::lookahead_steps(plan);
+    check(cudaMemGetInfo(&free_resident, &capacity));
     if (std::getenv("BITZ_REQUIRE_LOOKAHEAD") && !lookahead_steps) {
         std::fprintf(stderr, "No lookahead tiles scheduled for this shape and GPU\n");
         return 1;
     }
-    for (unsigned i = 0; i < 4; ++i) check(bitz_cuda::launch(plan, stream));
+    const auto first_start = Clock::now();
+    check(bitz_cuda::launch(plan, stream));
+    check(cudaStreamSynchronize(stream));
+    const double first_ms = elapsed(first_start);
+    for (unsigned i = 0; i < 2; ++i) check(bitz_cuda::launch(plan, stream));
     check(cudaStreamSynchronize(stream));
     cudaEvent_t begin, end;
     check(cudaEventCreate(&begin));
     check(cudaEventCreate(&end));
+    for (unsigned i = 0; i < replays; ++i) {
+        check(cudaEventRecord(begin, stream));
+        const auto start = Clock::now();
+        check(bitz_cuda::launch(plan, stream));
+        check(cudaEventRecord(end, stream));
+        check(cudaEventSynchronize(end));
+        const auto wall = elapsed(start);
+        float device;
+        check(cudaEventElapsedTime(&device, begin, end));
+        std::printf("gpu_sample=%u wall_ms=%.6f device_ms=%.6f\n", i + 1, wall, double(device));
+    }
     check(cudaEventRecord(begin, stream));
+    const auto batch_start = Clock::now();
     for (unsigned i = 0; i < replays; ++i) check(bitz_cuda::launch(plan, stream));
     check(cudaEventRecord(end, stream));
     check(cudaEventSynchronize(end));
+    const auto batch_wall = elapsed(batch_start);
     float ms;
     check(cudaEventElapsedTime(&ms, begin, end));
+
+    if (profile) {
+        check(cudaProfilerStart());
+        check(bitz_cuda::launch(plan, stream));
+        check(cudaStreamSynchronize(stream));
+        check(cudaProfilerStop());
+    }
+    if (timing) {
+        bitz_cuda::GkrTiming sample;
+        check(cudaMemcpy(&sample, timing, sizeof(sample), cudaMemcpyDeviceToHost));
+        std::printf("gpu_diagnostics=1 shake_ms=%.6f finish_reduce_ms=%.6f tail_arithmetic_ms=%.6f\n",
+                    sample.shake_ns / 1e6, sample.finish_reduce_ns / 1e6, sample.tail_arithmetic_ns / 1e6);
+    }
     F128 result;
     check(cudaMemcpy(&result, target, sizeof(result), cudaMemcpyDeviceToHost));
     std::printf("row_log=%u column_log=%u tail_pairs=%u lookahead_pairs=%u lookahead_steps=%u "
-                "mean_ms=%.3f plan_ms=%.3f prepack_ms=%.3f rebind_ms=%.3f target=%016llx%016llx\n",
-                t, s, tail, lookahead, lookahead_steps, double(ms) / replays, plan_ms, prepack_ms, rebind_ms,
+                "mean_ms=%.6f batch_wall_ms=%.6f first_ms=%.6f plan_ms=%.6f prepack_ms=%.6f rebind_ms=%.6f "
+                "resident_mib=%.3f target=%016llx%016llx\n",
+                t, s, tail, lookahead, lookahead_steps, double(ms) / replays, batch_wall / replays, first_ms, plan_ms, prepack_ms, rebind_ms,
+                free_before > free_resident ? double(free_before - free_resident) / (1 << 20) : 0.0,
                 result.hi, result.lo);
 
     if (fixture) {
@@ -253,6 +291,7 @@ int main(int argc, char** argv) {
     check(cudaFree(row_weights));
     check(cudaFree(column_weights));
     check(cudaFree(target));
+    if (timing) check(cudaFree(timing));
     check(cudaEventDestroy(begin));
     check(cudaEventDestroy(end));
     check(cudaStreamDestroy(stream));

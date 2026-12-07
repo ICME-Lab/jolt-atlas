@@ -103,7 +103,8 @@ __device__ __forceinline__ F128 await_challenge(F128 h0, F128 h1, F128 hinf, F12
 }
 
 __global__ void finish_lookahead(const FieldPair* input, Index count, GkrState* state,
-    F128* out, unsigned axis) {
+    F128* out, unsigned axis, GkrTiming* timing) {
+    const auto reduction = diagnostic_stamp(timing);
     constexpr unsigned lanes_per_slot = threads / 4;
     __shared__ FieldPair warps[threads / 32];
     __shared__ FieldPair slots[4];
@@ -124,10 +125,13 @@ __global__ void finish_lookahead(const FieldPair* input, Index count, GkrState* 
     }
     __syncthreads();
     if (threadIdx.x < 32) {
+        diagnostic_add(timing ? &timing->finish_reduce_ns : nullptr, reduction);
         ShakeLane shake(state->shake);
         F128 scale = state->equality;
+        const auto hash = diagnostic_stamp(timing);
         emit_sums(shake, out, slots[0], scale);
         const F128 r = shake.sample();
+        diagnostic_add(timing ? &timing->shake_ns : nullptr, hash);
         scale = mul(scale, add({1, 0}, add(r, state->point[axis])));
         F128 value{}, leading{};
         if (threadIdx.x == 0)
@@ -138,8 +142,10 @@ __global__ void finish_lookahead(const FieldPair* input, Index count, GkrState* 
                                                  slots[3].leading, r));
         value = {lane_word(value.lo, 0), lane_word(value.hi, 0)};
         leading = {lane_word(leading.lo, 1), lane_word(leading.hi, 1)};
+        const auto second_hash = diagnostic_stamp(timing);
         emit(shake, out + 2, value, leading);
         const F128 next = shake.sample();
+        diagnostic_add(timing ? &timing->shake_ns : nullptr, second_hash);
         if (!threadIdx.x) {
             state->next[axis] = r;
             state->next[axis - 1] = next;

@@ -28,12 +28,19 @@ struct Inputs {
     const uint32_t* packed = nullptr; // optional prepacked table from pack(), count / 32 words
 };
 
+struct GkrTiming {
+    u64 shake_ns;
+    u64 finish_reduce_ns;
+    u64 tail_arithmetic_ns;
+};
+
 struct Outputs {
     GkrState* state;
     F128* messages;  // two field elements per round and per layer close
     F128* row_weights;
     F128* column_weights;
     F128* target;
+    GkrTiming* timing = nullptr; // optional, diagnostic launches only
 };
 
 struct GkrPlan;

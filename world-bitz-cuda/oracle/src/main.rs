@@ -1,4 +1,4 @@
-use std::{error::Error, fs, io::Write};
+use std::{error::Error, fs, io::Write, time::Instant};
 
 use common::{BitZParams, Fold, LinearClaim, SecurityLevel, Shape};
 use field::{F128, FqDefault, gf128::smallest_generator};
@@ -100,11 +100,20 @@ impl Fixture {
 
     fn prepare(self, path: &str) -> Result<(), Box<dyn Error>> {
         let (fold, transcript) = self.fold()?;
+        self.write_fixture(path, &fold, &transcript)
+    }
+
+    fn write_fixture(
+        self,
+        path: &str,
+        fold: &Fold<u128>,
+        transcript: &Proof,
+    ) -> Result<(), Box<dyn Error>> {
         let mut output = std::io::BufWriter::new(fs::File::create(path)?);
         for value in [self.t as u32, self.s as u32, self.pattern] {
             output.write_all(&value.to_le_bytes())?;
         }
-        for value in fold.row_images {
+        for value in &fold.row_images {
             output.write_all(&value.to_bytes())?;
         }
         let id = spongefish::protocol_id(format_args!("{PROTOCOL_LABEL}"));
@@ -214,15 +223,95 @@ fn verify(bytes: &[u8]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn milliseconds(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+fn bench_cpu(
+    fixture: Fixture,
+    input: &str,
+    output: &str,
+    runs: usize,
+) -> Result<(), Box<dyn Error>> {
+    if runs == 0 {
+        return Err("measurement requires at least one sample".into());
+    }
+    let (fold, prefix) = fixture.fold()?;
+    fixture.write_fixture(input, &fold, &prefix)?;
+    let shape = Shape::new(fixture.t, fixture.s).map_err(|e| format!("{e:?}"))?;
+    let params =
+        BitZParams::<FqDefault>::new(shape, smallest_generator()).map_err(|e| format!("{e:?}"))?;
+    let packed = fixture.packed();
+    let table = params.table(&packed).map_err(|e| format!("{e:?}"))?;
+
+    for sample in 0..=runs {
+        let mut transcript = build_prover(&SESSION, &INSTANCE);
+        transcript.public_message(prefix.narg_string.as_slice());
+        let zeta: Vec<F128> = (0..fixture.s)
+            .map(|_| transcript.verifier_message())
+            .collect();
+        if zeta != fold.zeta {
+            return Err("CPU benchmark column point differs from World BitZ".into());
+        }
+        let start = Instant::now();
+        let (_, witnesses) = gkr::grand_product(&fold.row_images, &table);
+        let tree_ms = milliseconds(start);
+        let round_start = Instant::now();
+        let (point, leaf) =
+            gkr::gpgkr_prove(&mut transcript, &zeta, witnesses, SecurityLevel::Bits100);
+        let rounds_ms = milliseconds(round_start);
+        let weights_start = Instant::now();
+        let mut rows = eq_table(&point[fixture.s..]);
+        for (weight, image) in rows.iter_mut().zip(&fold.row_images) {
+            *weight *= *image + ONE;
+        }
+        let columns = eq_table(&point[..fixture.s]);
+        let target = leaf + ONE;
+        std::hint::black_box((&rows, &columns, target));
+        let weights_ms = milliseconds(weights_start);
+        let wall_ms = milliseconds(start);
+        println!(
+            "cpu_sample={} wall_ms={wall_ms:.6} tree_ms={tree_ms:.6} rounds_ms={rounds_ms:.6} weights_ms={weights_ms:.6}",
+            sample
+        );
+
+        if sample == runs {
+            transcript.public_message(&TRAILER);
+            let next: F128 = transcript.verifier_message();
+            let proof = transcript.finish();
+            let mut export = std::io::BufWriter::new(fs::File::create(output)?);
+            for value in [fixture.t as u32, fixture.s as u32, fixture.pattern, 0] {
+                export.write_all(&value.to_le_bytes())?;
+            }
+            export.write_all(&proof.narg_string)?;
+            for value in [target, next]
+                .into_iter()
+                .chain(zeta)
+                .chain(point)
+                .chain(rows)
+                .chain(columns)
+            {
+                export.write_all(&value.to_bytes())?;
+            }
+            export.flush()?;
+        }
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [mode, path, t, s, pattern] if mode == "prepare" => {
             Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?.prepare(path)
         }
+        [mode, input, output, t, s, pattern, runs] if mode == "bench-cpu" => {
+            bench_cpu(Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?,
+                      input, output, runs.parse()?)
+        }
         [mode, path] if mode == "verify" => verify(&fs::read(path)?),
         _ => Err(
-            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF"
+            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | verify PROOF"
                 .into(),
         ),
     }

@@ -503,14 +503,28 @@ __device__ __forceinline__ void emit_sums(ShakeLane& shake, F128* out, const Fie
     emit(shake, out, a, b);
 }
 
+__device__ __forceinline__ u64 diagnostic_stamp(bool enabled) {
+    u64 result = 0;
+    if (enabled && !threadIdx.x) asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(result) :: "memory");
+    return result;
+}
+
+__device__ __forceinline__ void diagnostic_add(u64* counter, u64 start) {
+    if (counter && !threadIdx.x) *counter += diagnostic_stamp(true) - start;
+}
+
 __global__ void finish_round(const FieldPair* input, Index count, GkrState* state, F128* out,
-                             unsigned axis) {
+                             unsigned axis, GkrTiming* timing) {
     __shared__ FieldPair warps[threads / 32];
+    const auto reduction = diagnostic_stamp(timing);
     const auto sum = partial_sum(input, 0, count, warps);
+    diagnostic_add(timing ? &timing->finish_reduce_ns : nullptr, reduction);
     if (threadIdx.x < 32) {
         ShakeLane shake(state->shake);
+        const auto hash = diagnostic_stamp(timing);
         emit_sums(shake, out, sum, state->equality);
         const F128 r = shake.sample();
+        diagnostic_add(timing ? &timing->shake_ns : nullptr, hash);
         if (!threadIdx.x) {
             state->next[axis] = r;
             state->equality = mul(state->equality, add({1, 0}, add(r, state->point[axis])));
@@ -523,7 +537,7 @@ template<unsigned PackedDepth = 3>
 __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* hi,
                            unsigned split, unsigned axes, unsigned top, unsigned pending,
                            const uint32_t* bits, const F128* tables, unsigned columns,
-                           GkrState* state, F128* out) {
+                           GkrState* state, F128* out, GkrTiming* timing) {
     __shared__ WidePair warps[threads / 32];
     __shared__ F128 shared_left[tail_elements], shared_right[tail_elements];
     __shared__ F128 next_r, left_end, right_end;
@@ -534,6 +548,7 @@ __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* 
     const F128 older = pending == 2 ? state->next[top + 2] : F128{};
     bool staged = false;
     for (int axis = int(top); axis >= 0; --axis) {
+        const auto arithmetic = diagnostic_stamp(timing);
         const auto eq = weights(lo, hi, split, unsigned(axis));
         const Index half = Index(1) << axis;
         const bool packed = PackedDepth < 3 && unsigned(axis) == top;
@@ -574,8 +589,11 @@ __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* 
             __syncthreads();
         }
         if (transcript) {
+            diagnostic_add(timing ? &timing->tail_arithmetic_ns : nullptr, arithmetic);
+            const auto hash = diagnostic_stamp(timing);
             emit_sums(shake, out + 2 * (top - axis), all, state->equality);
             const F128 challenge = shake.sample();
+            diagnostic_add(timing ? &timing->shake_ns : nullptr, hash);
             if (!threadIdx.x) {
                 next_r = state->next[axis] = challenge;
                 state->equality = mul(state->equality, add({1, 0}, add(z, challenge)));
@@ -589,8 +607,10 @@ __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* 
     if (threadIdx.x == 1) right_end = fold(right[0], right[1], r);
     __syncthreads();
     if (transcript) {
+        const auto hash = diagnostic_stamp(timing);
         emit(shake, out + 2 * (top + 1), left_end, right_end);
         const F128 t = shake.sample();
+        diagnostic_add(timing ? &timing->shake_ns : nullptr, hash);
         shake.save(state->shake);
         if (!threadIdx.x) {
             state->next[axes] = t;

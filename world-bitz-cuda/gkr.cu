@@ -67,7 +67,7 @@ __global__ void build_prefix(GkrState* prefix, const uint8_t* bytes, Index size,
     shake.save(prefix->shake);
 }
 
-__global__ void reset(GkrState* state, const GkrState* prefix, unsigned columns) {
+__global__ void reset(GkrState* state, const GkrState* prefix, unsigned columns, GkrTiming* timing) {
     const unsigned lane = threadIdx.x;
     if (lane < 25) {
         state->shake.absorbing[lane] = prefix->shake.absorbing[lane];
@@ -78,6 +78,7 @@ __global__ void reset(GkrState* state, const GkrState* prefix, unsigned columns)
         state->shake.offset = prefix->shake.offset;
         state->shake.read = prefix->shake.read;
         state->equality = {1, 0};
+        if (timing) *timing = {};
     }
 }
 
@@ -108,7 +109,7 @@ void make_output_eq(cudaStream_t stream, const F128* point, F128* table, unsigne
 }
 
 void finish(cudaStream_t stream, const GkrPlan& p, Index count, GkrState* state,
-            F128* out, unsigned axis) {
+            F128* out, unsigned axis, GkrTiming* timing) {
     const FieldPair* input = p.partial;
     FieldPair* scratch = p.reduce_a;
     while (count > reduce_tile) {
@@ -118,12 +119,12 @@ void finish(cudaStream_t stream, const GkrPlan& p, Index count, GkrState* state,
         scratch = scratch == p.reduce_a ? p.reduce_b : p.reduce_a;
         count = next;
     }
-    finish_round<<<1, threads, 0, stream>>>(input, count, state, out, axis);
+    finish_round<<<1, threads, 0, stream>>>(input, count, state, out, axis, timing);
 }
 
 template<unsigned Pending>
 void dense_two(cudaStream_t stream, const GkrPlan& p, F128* left, F128* right,
-               unsigned split, unsigned axis, GkrState* state, F128* out) {
+               unsigned split, unsigned axis, GkrState* state, F128* out, GkrTiming* timing) {
     const unsigned next = axis - 1;
     Index count = pow2(next - std::min({next, split, 8u}));
     lookahead<Pending><<<unsigned(count), threads, 0, stream>>>(
@@ -138,25 +139,25 @@ void dense_two(cudaStream_t stream, const GkrPlan& p, F128* left, F128* right,
         scratch = scratch == p.ahead_a ? p.ahead_b : p.ahead_a;
         count = blocks;
     }
-    finish_lookahead<<<1, threads, 0, stream>>>(input, count, state, out, axis);
+    finish_lookahead<<<1, threads, 0, stream>>>(input, count, state, out, axis, timing);
 }
 
 template<unsigned Depth>
 void first_compressed(cudaStream_t stream, const GkrPlan& p, Index groups, const uint32_t* packed, unsigned s,
-                      unsigned split, unsigned axis, GkrState* state, F128* out) {
+                      unsigned split, unsigned axis, GkrState* state, F128* out, GkrTiming* timing) {
     const Index count = pow2(axis - split);
     compressed_message<Depth><<<unsigned(count), threads, 0, stream>>>(
         packed, p.tables, p.products, groups, s, p.low, p.high, split, axis, state, p.partial);
-    finish(stream, p, count, state, out, axis);
+    finish(stream, p, count, state, out, axis, timing);
 }
 
 template<unsigned Depth>
 void dense(cudaStream_t stream, const GkrPlan& p, F128* left, F128* right, const uint32_t* packed, unsigned s,
-           unsigned split, unsigned axis, GkrState* state, F128* out) {
+           unsigned split, unsigned axis, GkrState* state, F128* out, GkrTiming* timing) {
     const Index count = pow2(axis - std::min({axis, split, 8u}));
     message<Depth><<<unsigned(count), threads, 0, stream>>>(
         left, right, packed, p.tables, s, p.low, p.high, split, axis, state, p.partial);
-    finish(stream, p, count, state, out, axis);
+    finish(stream, p, count, state, out, axis, timing);
 }
 
 void enqueue_pack(cudaStream_t stream, const uint32_t* bits, uint32_t* packed,
@@ -176,7 +177,7 @@ unsigned enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s, 
              unsigned lookahead_pairs, const Index* offset, Inputs in, Outputs out) {
     const Index rows = pow2(t), columns = pow2(s), count = rows * columns, groups = rows / 4;
     const uint32_t* packed = in.packed ? in.packed : p.nibbles;
-    reset<<<1, 32, 0, stream>>>(out.state, in.prefix, s);
+    reset<<<1, 32, 0, stream>>>(out.state, in.prefix, s, out.timing);
     if (!in.packed) enqueue_pack(stream, in.bits, p.nibbles, rows, columns);
     make_tables<<<grid(groups), threads, 0, stream>>>(in.row_images, p.tables, groups);
     make_products<<<grid(groups * 16), threads, 0, stream>>>(p.tables, p.products, groups);
@@ -211,29 +212,29 @@ unsigned enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s, 
         unsigned axis = top;
         unsigned pending = 0;
         if (depth < 3) {
-            if (depth == 0) first_compressed<0>(stream, p, groups, packed, s, split, axis, out.state, proof);
-            if (depth == 1) first_compressed<1>(stream, p, groups, packed, s, split, axis, out.state, proof);
-            if (depth == 2) first_compressed<2>(stream, p, groups, packed, s, split, axis, out.state, proof);
+            if (depth == 0) first_compressed<0>(stream, p, groups, packed, s, split, axis, out.state, proof, out.timing);
+            if (depth == 1) first_compressed<1>(stream, p, groups, packed, s, split, axis, out.state, proof, out.timing);
+            if (depth == 2) first_compressed<2>(stream, p, groups, packed, s, split, axis, out.state, proof, out.timing);
             --axis;
             if (!fits_tail(axis, split, tail_limit, 1)) {
-                if (depth == 0) dense<0>(stream, p, left, right, packed, s, split, axis, out.state, proof + 2);
-                if (depth == 1) dense<1>(stream, p, left, right, packed, s, split, axis, out.state, proof + 2);
-                if (depth == 2) dense<2>(stream, p, left, right, packed, s, split, axis, out.state, proof + 2);
+                if (depth == 0) dense<0>(stream, p, left, right, packed, s, split, axis, out.state, proof + 2, out.timing);
+                if (depth == 1) dense<1>(stream, p, left, right, packed, s, split, axis, out.state, proof + 2, out.timing);
+                if (depth == 2) dense<2>(stream, p, left, right, packed, s, split, axis, out.state, proof + 2, out.timing);
                 --axis;
                 pending = 1;
             } else {
                 F128* record = proof + 2;
                 if (depth == 0) layer_tail<0><<<1, threads, 0, stream>>>(
-                    left, right, p.low, p.high, split, axes, axis, 1, packed, p.tables, s, out.state, record);
+                    left, right, p.low, p.high, split, axes, axis, 1, packed, p.tables, s, out.state, record, out.timing);
                 if (depth == 1) layer_tail<1><<<1, threads, 0, stream>>>(
-                    left, right, p.low, p.high, split, axes, axis, 1, packed, p.tables, s, out.state, record);
+                    left, right, p.low, p.high, split, axes, axis, 1, packed, p.tables, s, out.state, record, out.timing);
                 if (depth == 2) layer_tail<2><<<1, threads, 0, stream>>>(
-                    left, right, p.low, p.high, split, axes, axis, 1, packed, p.tables, s, out.state, record);
+                    left, right, p.low, p.high, split, axes, axis, 1, packed, p.tables, s, out.state, record, out.timing);
                 proof += 2 * (axes + 1);
                 continue;
             }
         } else if (!fits_tail(axis, split, tail_limit, 0)) {
-            dense<3>(stream, p, left, right, packed, s, split, axis, out.state, proof);
+            dense<3>(stream, p, left, right, packed, s, split, axis, out.state, proof, out.timing);
             --axis;
             pending = 1;
         }
@@ -242,22 +243,22 @@ unsigned enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s, 
                pow2(axis - 1 - std::min({axis - 1, split, 8u})) >= p.lookahead_blocks) {
             F128* record = proof + 2 * (top - axis);
             if (pending == 1)
-                dense_two<1>(stream, p, left, right, split, axis, out.state, record);
+                dense_two<1>(stream, p, left, right, split, axis, out.state, record, out.timing);
             else
-                dense_two<2>(stream, p, left, right, split, axis, out.state, record);
+                dense_two<2>(stream, p, left, right, split, axis, out.state, record, out.timing);
             axis -= 2;
             pending = 2;
             ++steps;
         }
         while (!fits_tail(axis, split, tail_limit, pending)) {
             F128* record = proof + 2 * (top - axis);
-            if (pending == 2) dense<5>(stream, p, left, right, packed, s, split, axis, out.state, record);
-            else dense<4>(stream, p, left, right, packed, s, split, axis, out.state, record);
+            if (pending == 2) dense<5>(stream, p, left, right, packed, s, split, axis, out.state, record, out.timing);
+            else dense<4>(stream, p, left, right, packed, s, split, axis, out.state, record, out.timing);
             --axis;
             pending = 1;
         }
         layer_tail<><<<1, threads, 0, stream>>>(left, right, p.low, p.high, split, axes, axis,
-                                             pending, nullptr, nullptr, s, out.state, proof + 2 * (top - axis));
+                                             pending, nullptr, nullptr, s, out.state, proof + 2 * (top - axis), out.timing);
         proof += 2 * (axes + 1);
     }
     make_output_eq(stream, out.state->point + s, out.row_weights, t,
@@ -294,10 +295,13 @@ bool disjoint(unsigned t, unsigned s, Inputs in, Outputs out) {
         {in.row_images, pow2(t) * sizeof(F128)}, {in.prefix, sizeof(GkrState)},
         {out.state, sizeof(GkrState)}, {out.messages, message_count(t, s) * sizeof(F128)},
         {out.row_weights, pow2(t) * sizeof(F128)}, {out.column_weights, pow2(s) * sizeof(F128)},
-        {out.target, sizeof(F128)},
+        {out.target, sizeof(F128)}, {out.timing, sizeof(GkrTiming)},
     };
     for (unsigned i = 0; i < sizeof(ranges) / sizeof(*ranges); ++i) {
-        if (!ranges[i].ptr) return false;
+        if (!ranges[i].ptr) {
+            if (i + 1 == sizeof(ranges) / sizeof(*ranges)) continue;
+            return false;
+        }
         for (unsigned j = 0; j < i; ++j) {
             if (overlaps(ranges[i], ranges[j])) return false;
         }

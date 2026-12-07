@@ -29,3 +29,16 @@ nsys profile --trace=cuda --cuda-graph-trace=node build/sm_120/gkr-bench 10 12 2
 ```
 
 Arguments are row log, column log, optional replay count, tail cutoff and lookahead cutoff. The single-block tail uses at most 1024 pairs and two equality intervals per round. Lookahead defaults to zero until a target GPU is measured. A nonzero value enables it only when the planned tiles cover at least the device's SM count. The benchmark reports plan creation, prepack time when requested, optional rebind time and mean graph replay time separately. Nsight's per-node view separates tree and weight generation, dense rounds, lookahead, tail rounds and final weight generation.
+
+## One-session CPU/CUDA campaign
+
+```sh
+python3 campaign.py --arch sm_120 --output results/5090 --max-log 28 --shape 12 15 --plan
+python3 campaign.py --arch sm_120 --output results/5090 --max-log 28 --shape 12 15
+```
+
+Use `--shape ROW_LOG COLUMN_LOG` for deployment shapes and `--cpu-threads N` if CPU affinity alone does not describe the allotted cores. CUDA uses the first visible device. By default the campaign runs three table layouts at coarse sizes, then bisects adjacent measured sizes where there is a CPU/CUDA win/loss, a single-round/lookahead win/loss or a verified-fit/out-of-memory transition. An ambiguous sample leaves a bracket in the report. Tail and lookahead cutoffs are compared at selected large or CPU-competitive cases. Set `--reps`, `--profiles` and `--timeout` before allocating the server to control sampling and profile cost.
+
+The CPU benchmark runs World's product tree, GKR and final factor generation on the host. All comparisons use a native World fold fixture and require byte-for-byte equality of the CUDA export. The CPU and CUDA single-proof wall medians determine the benchmark decision. CUDA event times, queued replay throughput, first-run plan and packing cost, and the resident device-memory delta are saved separately. Resident timings start with ready inputs and end with the factored claim. Transfers, column aggregation and post-GKR proving are outside that interval.
+
+The diagnostic runs use device timestamps to split SHAKE, final reductions and tail arithmetic. When installed, [Nsight Systems](https://docs.nvidia.com/nsight-systems/UserGuide/#cuda-graph-trace) adds a separate per-kernel profile for selected configurations. Keep the result directory to retain `campaign.json`, per-case logs and exports, profiler artifacts and `report.md`. Run the same command to resume. Use `--retry-failed` to retry failures or capacity skips. The runner protects against mixing measurements from different inputs, source revisions, toolchains or servers.

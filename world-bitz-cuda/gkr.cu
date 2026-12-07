@@ -282,7 +282,7 @@ bool disjoint(unsigned t, unsigned s, Inputs in, Outputs out) {
     const auto& fold = in.columns;
     const bool integrated = fold.row_exponents || fold.powers || fold.transcript ||
                             fold.sums || fold.row_images || fold.prefix;
-    if (integrated && (in.row_images || in.prefix)) return false;
+    if (integrated && (in.packed || in.row_images || in.prefix)) return false;
     const Index table_bytes = pow2(t + s) / 8;
     const Range ranges[] = {
         {in.bits, integrated || !in.packed ? table_bytes : 0},

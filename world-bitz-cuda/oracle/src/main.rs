@@ -471,7 +471,9 @@ mod tests {
             }
             verify(&export, Some(&prefix.narg_string)).unwrap();
             let mut changed = prefix.narg_string.clone();
-            changed[8] ^= 1;
+            let (first, rest) = changed.split_at_mut(16);
+            let different = rest.chunks_exact_mut(16).find(|column| *column != first).unwrap();
+            first.swap_with_slice(different);
             assert!(verify(&export, Some(&changed)).is_err());
         }
     }

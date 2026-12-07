@@ -19,7 +19,7 @@ def measure(args, case, binary, fixture, name, deadline, timing=False):
     t, s = (int(value[1:]) for value in case.name.split("-"))
     env = dict(os.environ)
     for flag in ("BITZ_PREPACK", "BITZ_TIMING", "BITZ_PROFILE", "BITZ_CHECK_API",
-                 "BITZ_ZERO_POINT", "BITZ_SKIP_BATCH"):
+                 "BITZ_ZERO_POINT", "BITZ_SKIP_BATCH", "BITZ_OPENING_COLUMNS"):
         env.pop(flag, None)
     env["BITZ_WARMUPS"] = "1"
     if prepack:

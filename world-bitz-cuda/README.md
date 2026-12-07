@@ -36,13 +36,13 @@ Set `Inputs::columns` to run the integer column fold in the same CUDA graph as G
 original column-major bit table, canonical row exponents, the opening transcript after binding the
 public statement, and a fixed-base table of 16 windows with 256 entries each. The graph writes the
 16-byte column records, builds the row images, absorbs the records in column order, and passes the
-resulting transcript and column challenges to GKR. The column reduction borrows the GKR arena before
-the tree is built. Column records and GKR outputs stay on device. The columns fixture uses the World
+resulting transcript and column challenges to GKR. Each replay packs the same original table for GKR.
+The column reduction borrows the GKR arena before the tree is built. Column records and GKR outputs stay on device. The columns fixture uses the World
 transcript domain and deterministic inputs to check this boundary in isolation.
 
 ```sh
 oracle/target/release/bitz-cuda-oracle prepare-columns /tmp/bitz-cols 14 7 4
-BITZ_OPENING_COLUMNS=1 BITZ_PREPACK=1 build/sm_103/gkr-bench 14 7 20 1024 /tmp/bitz-cols /tmp/bitz-gkr
+BITZ_OPENING_COLUMNS=1 build/sm_103/gkr-bench 14 7 20 1024 /tmp/bitz-cols /tmp/bitz-gkr
 oracle/target/release/bitz-cuda-oracle verify-columns /tmp/bitz-gkr
 ```
 
@@ -83,3 +83,9 @@ The launcher starts the 60-minute clock before creation and requests a stop when
 For the GPU-only B300 campaign, use `./runpod-b300.py` as the workload. Place prepared World fixtures under `world-bitz-cuda/fixtures/b300` in `RUN_DIR/input.tar.zst`, the current `world-bitz-cuda` source in `RUN_DIR/source.tar.gz`, and a prebuilt Linux x86-64 `gkr-bench` for `sm_103` at the root of `RUN_DIR/b300-linux-amd64.tar.gz`. Build the executable on a separate machine using Ubuntu 24.04 and CUDA 13.3. Choose a compatible CUDA image with SSH and Zstandard support and expose `22/tcp`. Shapes without a World fixture use the benchmark's deterministic GPU-generated inputs. The workload reserves the last two minutes for downloading logs, reports and a small World-format proof to `RUN_DIR/results.tar.gz`.
 
 Set `BITZ_GKR_DIAGNOSTICS=1` on the local launcher to collect the diagnostic campaign in one rental. Build with `make CUDA_ARCH=sm_103 NVCCFLAGS="-O3 -std=c++17 -lineinfo"`. The campaign measures the adopted reduced-memory path and compares a smaller tail cutoff on selected shapes. It compares full proof export hashes on identical inputs, traces one baseline graph replay per shape, and uses Nsight Compute on selected launches if hardware counters are accessible. The small proof is in `r13-c7/baseline.bin`. Include the World fixture `r13-c7-p0.bin` to verify it off the GPU host. Other inputs can be synthetic to avoid uploading large fixtures. Timings and traces are collected separately.
+
+Set `BITZ_OPENING_COLUMNS=1` on the launcher to measure the column fold and GKR together.
+Place one `prepare-columns` fixture for each diagnostic shape under `fixtures/b300`,
+named `r{row_log}-c{column_log}-columns.bin`. The campaign checks them before running
+any benchmark. The retained small proof and its `.columns` companion can be checked
+together with `verify-columns`.

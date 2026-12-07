@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import statistics
+import struct
 import time
 
 from campaign import metadata, read_samples, run, safe_write, stats
@@ -25,19 +26,36 @@ CASES = (
 )
 
 
+def fixture_path(folder, t, s, opening_columns):
+    suffix = "columns" if opening_columns else "p0"
+    return folder / f"r{t}-c{s}-{suffix}.bin"
+
+
+def validate_opening_fixture(path, t, s):
+    with path.open("rb") as stream:
+        header = stream.read(16)
+    if len(header) != 16 or struct.unpack("<II", header[:8]) != (t, s) or header[12:] != b"COL1":
+        raise ValueError(f"invalid columns fixture: {path}")
+    minimum = 16 + 16 * (16 * 256 + (1 << t))
+    if path.stat().st_size <= minimum:
+        raise ValueError(f"truncated columns fixture: {path}")
+
+
 def command(args, case, variant, reps, export=None):
     t, s = case
     tail = 256 if variant == "tail-256" else 1024
     env = {k: v for k, v in os.environ.items() if not k.startswith("BITZ_")}
-    env.update(BITZ_PREPACK="1", BITZ_SKIP_BATCH="1", BITZ_WARMUPS="1")
-    fixture = args.fixtures / f"r{t}-c{s}-p0.bin"
+    env.update(BITZ_SKIP_BATCH="1", BITZ_WARMUPS="1")
+    env["BITZ_OPENING_COLUMNS" if args.opening_columns else "BITZ_PREPACK"] = "1"
+    fixture = fixture_path(args.fixtures, t, s, args.opening_columns)
     has_fixture = fixture.is_file()
+    if args.opening_columns and not has_fixture:
+        raise FileNotFoundError(f"missing columns fixture: {fixture}")
     argv = [args.binary, t, s, reps, tail]
     if export is not None:
         argv.extend([fixture if has_fixture else "-", export])
     elif has_fixture:
-        # The benchmark takes a proof destination together with a fixture.
-        argv.extend([fixture, os.devnull])
+        argv.append(fixture)
     return argv, env, has_fixture
 
 
@@ -59,12 +77,16 @@ def digest(path):
 def sample(args, case, folder, variant, deadline):
     log = folder / f"{variant}.log"
     proof = folder / f"{variant}.bin"
+    sums = proof.with_suffix(".bin.columns")
     argv, env, has_fixture = command(args, case, variant, 5, proof)
+    if args.opening_columns:
+        sums.unlink(missing_ok=True)
     status = bounded_run(argv, log, env, deadline, 150)
     if status is None:
         return {"status": "budget exhausted"}
     if status:
         proof.unlink(missing_ok=True)
+        sums.unlink(missing_ok=True)
         return {"status": "failed", "log": log.name, "exit": status}
     samples = read_samples(log, "gpu_sample=")
     if len(samples) != 5:
@@ -77,14 +99,20 @@ def sample(args, case, folder, variant, deadline):
         "first_ms": sum(m[k] for k in ("first_ms", "plan_ms", "prepack_ms")),
         "resident_mib": m["resident_mib"], "proof_sha256": digest(proof),
     }
+    if args.opening_columns:
+        result["column_sums_sha256"] = digest(sums)
     if case != (13, 7) or variant != "baseline":
         proof.unlink()
+        sums.unlink(missing_ok=True)
     return result
 
 
 def stage(name):
     name = name.replace("message<(unsigned int)", "message<")
     for label, patterns in (
+        ("integer column sums", ("column_tiles", "column_totals")),
+        ("row exponentiation", ("column_row_images",)),
+        ("column transcript", ("column_challenges",)),
         ("reset and transpose", ("reset(", "pack_tree")),
         ("lookup tables", ("make_tables", "make_products")),
         ("product tree", ("start_upper", "product_layer", "product_two_layers")),
@@ -190,7 +218,8 @@ def counters(args, case, folder, deadline):
 
 def report(output, data):
     safe_write(output / "diagnostics.json", data)
-    lines = ["# B300 GKR diagnostics", "", f"- GPU: {data['gpu']}", ""]
+    scope = "column fold and GKR" if data.get("opening_columns") else "GKR"
+    lines = [f"# B300 {scope} diagnostics", "", f"- GPU: {data['gpu']}", ""]
     if "device_copy_gb_s" in data:
         lines += [f"- Device copy reference: {data['device_copy_gb_s']:.0f} GB/s of reads plus writes.", ""]
     for name, case in data["cases"].items():
@@ -205,7 +234,8 @@ def report(output, data):
                     f"{result['resident_mib']:.0f} MiB resident, {result['input']} input")
             if variant != "baseline" and baseline.get("status") == "ok":
                 delta = baseline["wall"]["median_ms"] - wall
-                same = baseline["proof_sha256"] == result["proof_sha256"]
+                same = (baseline["proof_sha256"] == result["proof_sha256"] and
+                    baseline.get("column_sums_sha256") == result.get("column_sums_sha256"))
                 text += f", {delta:+.3f} ms saved, {'matching' if same else 'MISMATCH'} proof"
             lines.append(f"- {variant}: {text}.")
         for variant, trace_result in case.get("traces", {}).items():
@@ -235,6 +265,8 @@ def main():
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--budget-minutes", type=float, required=True)
+    parser.add_argument("--opening-columns", action="store_true",
+                        help="include the column fold and require a columns fixture for every shape")
     args = parser.parse_args()
     if not math.isfinite(args.budget_minutes) or args.budget_minutes <= 0:
         parser.error("budget must be positive")
@@ -243,10 +275,16 @@ def main():
     args.fixtures = args.fixtures.resolve()
     if not args.binary.is_file() or not os.access(args.binary, os.X_OK):
         parser.error(f"missing CUDA executable: {args.binary}")
+    if args.opening_columns:
+        for t, s, _ in CASES:
+            try:
+                validate_opening_fixture(fixture_path(args.fixtures, t, s, True), t, s)
+            except (OSError, ValueError) as error:
+                parser.error(str(error))
     args.output.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + args.budget_minutes * 60
     data = {"gpu": metadata(["nvidia-smi", "--query-gpu=name,driver_version,memory.total",
-                             "--format=csv,noheader"]), "cases": {},
+                             "--format=csv,noheader"]), "cases": {}, "opening_columns": args.opening_columns,
             "nsys": metadata(["nsys", "--version"]), "ncu": metadata(["ncu", "--version"])}
     copy_log = args.output / "device-copy.log"
     if bounded_run([args.binary, "--bandwidth"], copy_log, os.environ, deadline, 25) == 0:
@@ -267,8 +305,9 @@ def main():
             print(f"{name} {variant}: {entry['status']}", flush=True)
             baseline = case["variants"]["baseline"]
             if (entry["status"] == baseline["status"] == "ok" and
-                    entry["proof_sha256"] != baseline["proof_sha256"]):
-                raise SystemExit(f"{name} {variant}: proof differs from baseline")
+                    (entry["proof_sha256"] != baseline["proof_sha256"] or
+                     entry.get("column_sums_sha256") != baseline.get("column_sums_sha256"))):
+                raise SystemExit(f"{name} {variant}: proof or column sums differ from baseline")
         traces = case["traces"] = {}
         if case["variants"]["baseline"]["status"] == "ok" and time.monotonic() < deadline:
             traces["baseline"] = trace(args, (t, s), folder, "baseline", deadline)

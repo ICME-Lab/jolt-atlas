@@ -103,8 +103,8 @@ static int bandwidth() {
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "--bandwidth") == 0) return bandwidth();
-    if (argc < 3 || argc == 6 || argc > 7) {
-        std::fprintf(stderr, "Usage: %s ROW_LOG COLUMN_LOG [REPLAYS] [TAIL_PAIRS] [FIXTURE PROOF]\n", argv[0]);
+    if (argc < 3 || argc > 7) {
+        std::fprintf(stderr, "Usage: %s ROW_LOG COLUMN_LOG [REPLAYS] [TAIL_PAIRS] [FIXTURE [PROOF]]\n", argv[0]);
         return 2;
     }
     const unsigned t = number(argv[1]), s = number(argv[2]);
@@ -129,7 +129,7 @@ int main(int argc, char** argv) {
     cudaStream_t stream;
     check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
     const bool export_proof = argc == 7;
-    const bool fixture = export_proof && std::strcmp(argv[5], "-") != 0;
+    const bool fixture = argc >= 6 && std::strcmp(argv[5], "-") != 0;
     const bool opening_columns = std::getenv("BITZ_OPENING_COLUMNS");
     const bool zero_point = fixture && std::getenv("BITZ_ZERO_POINT");
     if (opening_columns && (!fixture || zero_point)) {
@@ -137,6 +137,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     const bool prepack = std::getenv("BITZ_PREPACK");
+    if (opening_columns && prepack) {
+        std::fprintf(stderr, "The column-to-GKR graph packs the original witness on replay\n");
+        return 2;
+    }
     const bool check_api = std::getenv("BITZ_CHECK_API");
     const bool profile = std::getenv("BITZ_PROFILE");
     auto* timing = profile || std::getenv("BITZ_TIMING") ? buffer<bitz_cuda::GkrTiming>(1) : nullptr;

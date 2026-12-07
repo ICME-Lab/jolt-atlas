@@ -27,11 +27,12 @@ case_run 8 12 2 64
 case_run 12 9 3 256
 
 # A dense input exercises carries across limbs and a tiled column, including the
-# upper fixed-base windows. A short empty column exercises the direct output.
-for shape in "14 7 4" "7 13 1"; do
+# upper fixed-base windows. Variable column sums exercise record order across tiles.
+# A short empty column exercises the direct output.
+for shape in "14 7 4" "14 7 0" "7 13 1"; do
     read -r t s pattern <<< "$shape"
     "$oracle" prepare-columns "$scratch/columns-input" "$t" "$s" "$pattern"
-    BITZ_OPENING_COLUMNS=1 BITZ_PREPACK=1 BITZ_CHECK_API=1 \
+    BITZ_OPENING_COLUMNS=1 BITZ_CHECK_API=1 \
         "$bench" "$t" "$s" 1 1024 "$scratch/columns-input" "$scratch/columns-proof"
     "$oracle" verify-columns "$scratch/columns-proof"
 done

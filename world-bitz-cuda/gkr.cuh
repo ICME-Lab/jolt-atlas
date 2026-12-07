@@ -61,8 +61,8 @@ struct GkrPlan;
 
 // All input and output ranges must be disjoint, except the ignored bits pointer
 // when using a prepacked table. Keep buffers alive until their stream work completes.
-// With columns enabled, supply original bits (even with prepacking) and leave the
-// top-level row_images and prefix null. Valid World parameters bound the sums to 128 bits.
+// With columns enabled, supply original bits and leave packed, row_images, and prefix
+// null. Each replay packs that same table for GKR. Valid World parameters bound column sums.
 // Replay runs the column fold if present and resets GKR from the resulting prefix.
 // Supports World BitZ's shape geometry. Other caller-side parameter checks are separate.
 cudaError_t make_plan(GkrPlan**, unsigned row_log, unsigned column_log, Inputs, Outputs,

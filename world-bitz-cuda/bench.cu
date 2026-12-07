@@ -133,9 +133,11 @@ int main(int argc, char** argv) {
     const bool prepack = std::getenv("BITZ_PREPACK");
     const bool check_api = std::getenv("BITZ_CHECK_API");
     const bool profile = std::getenv("BITZ_PROFILE");
-    auto variant = bitz_cuda::GkrVariant::baseline;
+    auto variant = bitz_cuda::GkrVariant::automatic;
     if (const char* value = std::getenv("BITZ_GKR_VARIANT")) {
-        if (std::strcmp(value, "paired-short-columns") == 0)
+        if (std::strcmp(value, "baseline") == 0)
+            variant = bitz_cuda::GkrVariant::baseline;
+        else if (std::strcmp(value, "paired-short-columns") == 0)
             variant = bitz_cuda::GkrVariant::paired_short_columns;
         else if (std::strcmp(value, "delayed-leaf") == 0)
             variant = bitz_cuda::GkrVariant::delayed_leaf;

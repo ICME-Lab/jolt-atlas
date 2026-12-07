@@ -405,6 +405,8 @@ cudaError_t make_plan(GkrPlan** result, unsigned t, unsigned s, Inputs in, Outpu
                       unsigned tail_pairs, unsigned lookahead_pairs, GkrVariant variant) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
+    if (variant == GkrVariant::automatic)
+        variant = lookahead_pairs ? GkrVariant::baseline : GkrVariant::delayed_leaf;
     if (!valid_shape(t, s) || !tail_pairs || !disjoint(t, s, in, out) ||
         (variant == GkrVariant::delayed_leaf && lookahead_pairs))
         return cudaErrorInvalidValue;

@@ -30,8 +30,7 @@ def command(args, case, variant, reps, export=None):
     tail = 256 if variant == "tail-256" else 1024
     env = {k: v for k, v in os.environ.items() if not k.startswith("BITZ_")}
     env.update(BITZ_PREPACK="1", BITZ_SKIP_BATCH="1", BITZ_WARMUPS="1")
-    if variant in {"paired-short-columns", "delayed-leaf"}:
-        env["BITZ_GKR_VARIANT"] = variant
+    env["BITZ_GKR_VARIANT"] = "baseline" if variant == "tail-256" else variant
     fixture = args.fixtures / f"r{t}-c{s}-p0.bin"
     has_fixture = fixture.is_file()
     argv = [args.binary, t, s, reps, tail, 0]

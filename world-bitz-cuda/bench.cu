@@ -546,13 +546,15 @@ int main(int argc, char** argv) {
             write_host(&ring.ood_coefficient,1);
             write_host(&ring.target,1);
             write_host(&next,1);
-            const auto* basis=bitz_cuda::ring_basis(plan);
-            const uint64_t count=rows*columns/128;
-            std::vector<F128> chunk(std::min<uint64_t>(count,1u<<16));
-            for (uint64_t i=0;i<count;i+=chunk.size()) {
-                const uint64_t n=std::min<uint64_t>(chunk.size(),count-i);
-                check(cudaMemcpy(chunk.data(),basis+i,n*sizeof(F128),cudaMemcpyDeviceToHost));
-                write_host(chunk.data(),n);
+            if (!std::getenv("BITZ_SKIP_RING_BASIS_EXPORT")) {
+                const auto* basis=bitz_cuda::ring_basis(plan);
+                const uint64_t count=rows*columns/128;
+                std::vector<F128> chunk(std::min<uint64_t>(count,1u<<16));
+                for (uint64_t i=0;i<count;i+=chunk.size()) {
+                    const uint64_t n=std::min<uint64_t>(chunk.size(),count-i);
+                    check(cudaMemcpy(chunk.data(),basis+i,n*sizeof(F128),cudaMemcpyDeviceToHost));
+                    write_host(chunk.data(),n);
+                }
             }
             ring_file.close();
             if (!ring_file) {

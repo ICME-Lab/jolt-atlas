@@ -139,9 +139,31 @@ void first_compressed(cudaStream_t stream, const GkrPlan& p, Index groups, const
 template<unsigned Depth, LeafMode Mode = LeafMode::store>
 void dense(cudaStream_t stream, const GkrPlan& p, F128* left, F128* right, const uint32_t* packed, unsigned s,
            unsigned split, unsigned axis, GkrState* state, F128* out, GkrTiming* timing) {
-    const Index count = pow2(axis - std::min({axis, split, 8u}));
+    constexpr unsigned log_tile = dense_tile<Depth> == threads ? 8 : 10;
+    const Index count = pow2(axis - std::min({axis, split, log_tile}));
+    const F128* tables = p.tables;
+#if BITZ_GKR_VARIANT & 1
+    if constexpr (Depth < 3) {
+        const Index groups = pow2(p.row_log) / 4;
+        F128* folded;
+        if constexpr (Depth == 0) {
+            // The leaf's first round has finished. No later layer reads products.
+            folded = p.products;
+        } else if constexpr (Depth == 1) {
+            // The first half still holds the products needed by the leaf.
+            folded = p.products + groups * 16;
+        } else {
+            // This layer writes its folded children in the first eighth.
+            folded = p.arena + pow2(p.row_log + p.col_log) / 8;
+        }
+        const Index entries = groups * (Depth == 0 ? 8 : 16);
+        make_fold_tables<Depth, Mode == LeafMode::recompute><<<grid(entries), threads, 0, stream>>>(
+            p.tables, folded, groups, axis, state);
+        tables = folded;
+    }
+#endif
     message<Depth, Mode><<<unsigned(count), threads, 0, stream>>>(
-        left, right, packed, p.tables, s, p.low, p.high, split, axis, state, p.partial);
+        left, right, packed, tables, s, p.low, p.high, split, axis, state, p.partial);
     finish(stream, p, count, state, out, axis, timing);
 }
 

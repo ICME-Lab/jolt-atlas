@@ -2,6 +2,12 @@
 
 #include "shake.cuh"
 
+// Compile-time selections for the single-rental comparison:
+// 1 = fold tables, 2 = shared XOR, 4 = multiple dense tiles per block.
+#ifndef BITZ_GKR_VARIANT
+#define BITZ_GKR_VARIANT 7
+#endif
+
 namespace bitz_cuda {
 
 constexpr unsigned threads = 256;
@@ -334,6 +340,26 @@ __device__ __forceinline__ Children from_table(const uint32_t* bits, const F128*
     }
 }
 
+#if BITZ_GKR_VARIANT & 2
+struct Bucket { uint32_t word[4]; };
+
+__device__ __forceinline__ void bucket_xor(Bucket* row, unsigned key, F128 e) {
+    auto* dst = row[key].word;
+    atomicXor(dst, uint32_t(e.lo));
+    atomicXor(dst + 1, uint32_t(e.lo >> 32));
+    atomicXor(dst + 2, uint32_t(e.hi));
+    atomicXor(dst + 3, uint32_t(e.hi >> 32));
+}
+
+__device__ __forceinline__ F128 bucket_value(const Bucket& bucket) {
+    const auto* word = bucket.word;
+    return {u64(word[0]) | (u64(word[1]) << 32), u64(word[2]) | (u64(word[3]) << 32)};
+}
+#else
+using Bucket = F128;
+
+__device__ __forceinline__ F128 bucket_value(const Bucket& bucket) { return bucket; }
+
 __device__ __forceinline__ void bucket_xor(F128* row, unsigned key, F128 e, unsigned live) {
     const unsigned group = __match_any_sync(live, key);
     const F128 total{warp_xor(e.lo, group), warp_xor(e.hi, group)};
@@ -344,6 +370,7 @@ __device__ __forceinline__ void bucket_xor(F128* row, unsigned key, F128 e, unsi
     // another iteration can select a different representative for the key.
     __syncwarp(live);
 }
+#endif
 
 template<unsigned Depth>
 __global__ void compressed_message(const uint32_t* bits, const F128* tables, const F128* products,
@@ -365,10 +392,25 @@ __global__ void compressed_message(const uint32_t* bits, const F128* tables, con
         }
     } else {
         constexpr unsigned bins = Depth == 0 ? 16 : 64;
-        __shared__ F128 buckets[(threads / 32) * bins];
+        __shared__ Bucket buckets[(threads / 32) * bins];
         for (unsigned k = threadIdx.x; k < (threads / 32) * bins; k += blockDim.x) buckets[k] = {};
         __syncthreads();
-        F128* bucket = buckets + (threadIdx.x / 32) * bins;
+#if BITZ_GKR_VARIANT & 2
+        Bucket* bucket = buckets + (threadIdx.x / 32) * bins;
+        for (Index k = local; k < span; k += threads) {
+            const Index j = base + k;
+            const unsigned p = nibble(bits, j);
+            const F128 e = eq.inner[k];
+            bucket_xor(bucket, p, e);
+            if constexpr (Depth == 1) {
+                const unsigned q = nibble(bits, j + stride);
+                bucket_xor(bucket + 16, q, e);
+                bucket_xor(bucket + 32, (q & 5) | (p & 10), e);
+                bucket_xor(bucket + 48, (p & 5) | (q & 10), e);
+            }
+        }
+#else
+        Bucket* bucket = buckets + (threadIdx.x / 32) * bins;
         for (Index start = 0; start < span; start += threads) {
             const Index k = start + local;
             const unsigned live = __ballot_sync(warp_mask, k < span);
@@ -385,13 +427,14 @@ __global__ void compressed_message(const uint32_t* bits, const F128* tables, con
                 }
             }
         }
+#endif
         __syncthreads();
         if (local < bins) {
             const unsigned k = local, p = k & 15;
             const Index g = base >> col_log;
             F128 e{};
             for (unsigned w = 0; w < threads / 32; ++w)
-                e = add(e, buckets[w * bins + k]);
+                e = add(e, bucket_value(buckets[w * bins + k]));
             if constexpr (Depth == 0) {
                 sum.value = mul_unreduced_karatsuba(e, tables[g * 16 + (p & (at_one ? 10 : 5))]);
                 sum.leading = mul_unreduced_karatsuba(e, products[g * 16 + p]);
@@ -417,6 +460,70 @@ __device__ __forceinline__ Children bind_packed(const uint32_t* bits, const F128
     return {fold(a.l0, a.l1, r), fold(b.l0, b.l1, r),
             fold(a.r0, a.r1, r), fold(b.r0, b.r1, r)};
 }
+
+#if BITZ_GKR_VARIANT & 1
+// The active challenge already exists. Only the row group and the packed
+// bit pattern vary; all columns in that row group use the same table.
+template<unsigned Depth, bool Second = false>
+__global__ void make_fold_tables(const F128* tables, F128* out, Index groups,
+                                 unsigned axis, const GkrState* state) {
+    constexpr unsigned width = Depth == 0 ? 8 : 16;
+    const Index i = index(), group = i / width;
+    if (group >= groups) return;
+    const unsigned pattern = i % width;
+    const F128 r = state->next[axis + 1];
+    const auto* table = tables + group * 16;
+    if constexpr (Depth == 0) {
+        const unsigned bit = (pattern & 4) ? 2 : 0;
+        const unsigned a = ((pattern & 1) != 0) << bit;
+        const unsigned b = ((pattern & 2) != 0) << (bit + 1);
+        if constexpr (Second) {
+            const F128 first = state->next[axis + 2];
+            const F128 scale = group < groups / 2 ? add({1, 0}, r) : r;
+            out[i] = mul(scale, fold(table[a], table[b], first));
+        } else {
+            out[i] = fold(table[a], table[b], r);
+        }
+    } else {
+        const Index stride = groups >> Depth;
+        const F128 scale = (group & stride) ? r : add({1, 0}, r);
+        out[i] = mul(scale, table[pattern]);
+    }
+}
+
+template<bool Right>
+__device__ __forceinline__ F128 folded_leaf(const uint32_t* bits, const F128* tables,
+                                            unsigned s, Index j) {
+    const unsigned p = nibble(bits, j);
+    const unsigned slot = Right ? 4 + (p >> 2) : p & 3;
+    return tables[(j >> s) * 8 + slot];
+}
+
+template<unsigned Depth, bool Second>
+__device__ __forceinline__ Children folded_from_table(const uint32_t* bits, const F128* tables,
+                                                     unsigned s, Index j, Index half) {
+    if constexpr (Depth == 0) {
+        const Index k = j + half;
+        Children c{folded_leaf<false>(bits, tables, s, j), folded_leaf<false>(bits, tables, s, k),
+                   folded_leaf<true>(bits, tables, s, j), folded_leaf<true>(bits, tables, s, k)};
+        if constexpr (Second) {
+            c.l0 = add(c.l0, folded_leaf<false>(bits, tables, s, j + 2 * half));
+            c.l1 = add(c.l1, folded_leaf<false>(bits, tables, s, k + 2 * half));
+            c.r0 = add(c.r0, folded_leaf<true>(bits, tables, s, j + 2 * half));
+            c.r1 = add(c.r1, folded_leaf<true>(bits, tables, s, k + 2 * half));
+        }
+        return c;
+    } else {
+        const Children a = from_table<Depth>(bits, tables, s, j, 2 * half);
+        const Children b = from_table<Depth>(bits, tables, s, j + half, 2 * half);
+        return {add(a.l0, a.l1), add(b.l0, b.l1), add(a.r0, a.r1), add(b.r0, b.r1)};
+    }
+}
+#endif
+
+template<unsigned Depth>
+inline constexpr unsigned dense_tile =
+    ((BITZ_GKR_VARIANT & 4) && Depth >= 3) ? threads * 4 : threads;
 
 template<bool Fold>
 __device__ __forceinline__ Children dense_pair(F128* left, F128* right, Index j, Index half,
@@ -444,7 +551,7 @@ __global__ void message(F128* left, F128* right, const uint32_t* bits, const F12
                         unsigned axis, const GkrState* state, FieldPair* partial) {
     __shared__ WidePair warps[threads / 32];
     const auto eq = weights(lo, hi, split, axis);
-    const Index span = eq.width < threads ? eq.width : threads;
+    const Index span = eq.width < dense_tile<Depth> ? eq.width : dense_tile<Depth>;
     const Index base = Index(blockIdx.x) * span;
     const Index half = Index(1) << axis, inner = base & (eq.width - 1);
     const bool at_one = (state->point[axis].lo | state->point[axis].hi) == 0;
@@ -454,6 +561,9 @@ __global__ void message(F128* left, F128* right, const uint32_t* bits, const F12
         const Index j = base + k;
         Children c;
         if constexpr (Depth < 3) {
+#if BITZ_GKR_VARIANT & 1
+            c = folded_from_table<Depth, Mode == LeafMode::recompute>(bits, tables, col_log, j, half);
+#else
             if constexpr (Mode == LeafMode::recompute) {
                 static_assert(Depth == 0);
                 const F128 first = state->next[axis + 2];
@@ -464,6 +574,7 @@ __global__ void message(F128* left, F128* right, const uint32_t* bits, const F12
             } else {
                 c = bind_packed<Depth>(bits, tables, col_log, j, half, r);
             }
+#endif
             if constexpr (Mode != LeafMode::omit_store) {
                 left[j] = c.l0; left[j + half] = c.l1;
                 right[j] = c.r0; right[j + half] = c.r1;

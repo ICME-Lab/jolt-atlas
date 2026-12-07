@@ -101,6 +101,12 @@ print(statistics.median(times) * 1000)
 - CUDAでは、列集計結果のGPUバッファから1 KiBずつ並列にBLAKE3の葉を計算する。専用ストリームで積の木の構築と重ね、残り64個以下のノードの集約とSHAKE128の乱数生成を1ワープのカーネルで行う。作業領域は `2^21` 列で1.5 MiB。列集計値の追加コピーやCPU往復は不要。
 - 上の3.515秒と3.413秒は旧版の実測。新版のGPU実行時間は未計測。 [CPUの変更](world-bitz-cpu/column-transcript.patch) · [CUDAの変更](world-bitz-cuda/columns.cuh#L87)
 
+## 10. CUDA GKRの下3層を軽くする実装
+
+- 下3層の初期の折りたたみは、その時点の乱数で行の組とビットパターンごとの表を作り、列をまたいで使う。葉の第3ラウンドは2つの表引き結果のXORで求める。表は用途が済んだ作業領域に置くので、第2ラウンド全体の体要素を保存する必要はない。
+- 圧縮された葉とその上の第1ラウンドは、World版のビットパターン別集計を保ち、グループを毎回作る方式をワープ別の共有メモリへのXORに置き換えた。展開済みのラウンドでは、同じ等式重みの範囲内で最大4タイルを1ブロックにまとめる。
+- 比較は既存版、各変更単独の3版、全部入りの5版。入力とトランスクリプトを共通にして、時間・VRAM・証明の出力を比較する。GPUでの性能は未計測。 [CUDAの比較手順](world-bitz-cuda/README.md#gkr-optimization-comparison)
+
 [claim]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/common/src/claim.rs#L20-L82
 [prove]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/prover/src/prove.rs#L44-L83
 [verify]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/verifier/src/verify.rs#L74-L106

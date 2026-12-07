@@ -71,7 +71,8 @@ def main():
     opening_columns = os.environ.get("BITZ_OPENING_COLUMNS") == "1"
     post_gkr = os.environ.get("BITZ_POST_GKR_DIAGNOSTICS") == "1"
     ring_switch = os.environ.get("BITZ_RING_DIAGNOSTICS") == "1"
-    diagnostics = ring_switch or post_gkr or opening_columns or os.environ.get("BITZ_GKR_DIAGNOSTICS") == "1"
+    gkr_variants = os.environ.get("BITZ_GKR_VARIANTS") == "1"
+    diagnostics = gkr_variants or ring_switch or post_gkr or opening_columns or os.environ.get("BITZ_GKR_DIAGNOSTICS") == "1"
     script = "gpu-diagnostics.py" if diagnostics else "gpu-campaign.py"
     campaign = shlex.join([
         "python3", script, "--output", "results/b300",
@@ -80,6 +81,7 @@ def main():
         *(["--opening-columns"] if opening_columns else []),
         *(["--post-gkr"] if post_gkr else []),
         *(["--ring-switch"] if ring_switch else []),
+        *(["--gkr-variants"] if gkr_variants else []),
     ])
     action = f"""set -e
 cd {remote}/world-bitz-cuda

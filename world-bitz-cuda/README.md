@@ -5,19 +5,19 @@ The stage takes a column-major bit table, row images and the transcript state af
 - All buffers are on the device. Supply disjoint input and output ranges and keep them live until the stream completes. Call `prepare_prefix` with the exact bytes absorbed before sampling the column point, including the `bitz/v2` SHAKE domain block and the column binding. Call `pack` once for an immutable bit table to reuse its packed form across openings.
 - `rebind` updates the graph after its previous launch completes. It keeps the scratch buffers and instantiates a new executable graph if the topology changes.
 - Leaves and layers 1 and 2 retain World's compressed 4-bit lookup tables. Dense GPU tiles stay within a split-equality interval. Block results are reduced to field elements before traveling between blocks. Two consecutive upper-product levels can share one pass through their inputs, and the smallest sumcheck rounds stage their folded arrays in shared memory.
-- The leaf layer recomputes its first fold from packed leaves in round three. This halves the main arena from one half to one quarter of the input bit count in field elements.
+- The leaf layer looks up its folded values from the packed leaves in rounds two and three. The tables are shared across columns and reuse scratch from finished work. The main arena stays at one quarter of the input bit count in field elements.
 - [Flock](https://github.com/succinctlabs/flock/blob/01bb0d458ce0c2bfcaa7ea341bea7334899675e9/cuda-ghash/zerocheck_tail.cuh#L429-L469) supplies the field arithmetic. CUDA tiling, the two recorded values and SHAKE128 are adapted to World BitZ. The captured reduction, proof write and device challenge follow [Requant's graph design](https://github.com/requant-network/gpu-zk-research/blob/65dd7c00496e50356b05f387313592536882f0ad/cuda/binary_graph.cu).
 
 ## Build and check
 
-Use CUDA 13.3 or newer with `clmad` support for the target. Build products are separated by GPU architecture. The verifier needs Rust 1.97 or newer and the pinned World checkout at `../world-bitz-cpu/.upstream`. A vanilla checkout of that revision suffices for the verifier's `Bits100` profile.
+Use CUDA 13.3 or newer with `clmad` support for the target. Build products are separated by GPU architecture. The verifier needs Rust 1.97 or newer and the pinned World checkout at `../world-bitz-cpu/.upstream`. Apply the tracked CPU patches using `../world-bitz-cpu/verify.sh` before building the oracle.
 
 ```sh
 CUDA_ARCH=sm_120 ./check.sh
 BITZ_SANITIZE=1 CUDA_ARCH=sm_120 ./check.sh
 ```
 
-The Rust fixture runs World BitZ's `send_fold` on deterministic packed bits. CUDA absorbs the actual fold bytes, proves GKR and exports the terminal point, target and both weight arrays. The oracle runs World's `gpgkr_verify`, checks the exported claim and checks the challenge after absorbing a shared continuation record. The script compares raw and prepacked inputs, exercises forced zero coordinates, checks pointer overlap and graph rebinding, and rejects altered exports.
+The Rust fixture runs World BitZ's `send_fold` on deterministic packed bits. CUDA binds the ordered folds through BLAKE3, proves GKR and exports the terminal point, target and both weight arrays. The oracle runs World's `gpgkr_verify`, checks the exported claim and checks the challenge after absorbing a shared continuation record. The script compares raw and prepacked inputs, exercises forced zero coordinates, checks pointer overlap and graph rebinding, and rejects altered exports.
 
 ## Measure
 
@@ -35,7 +35,7 @@ Arguments are row log, column log, optional replay count, and tail cutoff. The s
 Set `Inputs::columns` to run the integer column fold in the same CUDA graph as GKR. Supply the
 original column-major bit table, canonical row exponents, the opening transcript after binding the
 public statement, and a fixed-base table of 16 windows with 256 entries each. The graph writes the
-16-byte column records, builds the row images, absorbs the records in column order, and passes the
+16-byte column records, builds the row images, absorbs the ordered BLAKE3 binding, and passes the
 resulting transcript and column challenges to GKR. Each replay packs the same original table for GKR.
 The column reduction borrows the GKR arena before the tree is built. Column records and GKR outputs stay on device. The columns fixture uses the World
 transcript domain and deterministic inputs to check this boundary in isolation.
@@ -166,3 +166,19 @@ Place one `prepare-columns` fixture for each diagnostic shape under `fixtures/b3
 named `r{row_log}-c{column_log}-columns.bin`. The campaign checks them before running
 any benchmark. The retained small proof and its `.columns` companion can be checked
 together with `verify-columns`.
+
+
+## GKR optimization comparison
+
+`make -j2 CUDA_ARCH=sm_103 gkr-variants` builds the baseline, the three
+individual changes and their combination. Use the combined executable as
+`gkr-bench` and keep the five suffixed executables next to it. Pass
+`--gkr-variants` to `gpu-diagnostics.py` on B300, or set
+`BITZ_GKR_VARIANTS=1` for the existing B300 supervisor.
+
+The sweep compares five timings per binary on two small proof fixtures and
+on the two orientations of the large input. It records stage traces for
+both large inputs. It compares complete exports on the small fixtures. On
+the large inputs it compares column sums, GKR, post-GKR and ring-switch
+records and checks the packed basis on device. The large basis is kept on
+device during export.

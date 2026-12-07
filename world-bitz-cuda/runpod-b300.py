@@ -47,7 +47,10 @@ def main():
         raise FileNotFoundError(archive)
     deadline = float(os.environ["BITZ_RENTAL_DEADLINE"])
     measurement_deadline = deadline - 120
-    ssh = ssh_command(os.environ["BITZ_POD_ID"], run_dir, measurement_deadline)
+    ssh = ssh_command(
+        os.environ["BITZ_POD_ID"], run_dir,
+        min(measurement_deadline, time.monotonic() + 480),
+    )
     remote = "/root/bitz-bench"
     upload = f"mkdir -p {remote} && tar -xzf - -C {remote}"
     with archive.open("rb") as data:
@@ -66,8 +69,14 @@ cd {remote}/world-bitz-cuda
 mkdir -p results/b300
 exec > >(tee results/setup.log) 2>&1
 nvidia-smi
+export PATH="/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH"
+export LD_LIBRARY_PATH="/usr/local/cuda/lib64:/usr/local/nvidia/lib64:${{LD_LIBRARY_PATH:-}}"
+driver="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)"
+if [ "${{driver%%.*}}" -lt 610 ]; then
+    test -e /usr/local/cuda-13.3/compat/libcuda.so.1
+    export LD_LIBRARY_PATH="/usr/local/cuda-13.3/compat:$LD_LIBRARY_PATH"
+fi
 nvcc --version
-export PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v rustup >/dev/null; then
     set -o pipefail
     curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none

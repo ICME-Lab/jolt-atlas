@@ -205,11 +205,14 @@ int main(int argc, char** argv) {
     check(bitz_cuda::launch(plan, stream));
     check(cudaStreamSynchronize(stream));
     const double first_ms = elapsed(first_start);
-    for (unsigned i = 0; i < 2; ++i) check(bitz_cuda::launch(plan, stream));
+    const char* warmup_setting = std::getenv("BITZ_WARMUPS");
+    const unsigned warmups = warmup_setting ? number(warmup_setting) : 2;
+    for (unsigned i = 0; i < warmups; ++i) check(bitz_cuda::launch(plan, stream));
     check(cudaStreamSynchronize(stream));
     cudaEvent_t begin, end;
     check(cudaEventCreate(&begin));
     check(cudaEventCreate(&end));
+    double device_total = 0;
     for (unsigned i = 0; i < replays; ++i) {
         check(cudaEventRecord(begin, stream));
         const auto start = Clock::now();
@@ -219,16 +222,21 @@ int main(int argc, char** argv) {
         const auto wall = elapsed(start);
         float device;
         check(cudaEventElapsedTime(&device, begin, end));
+        device_total += device;
         std::printf("gpu_sample=%u wall_ms=%.6f device_ms=%.6f\n", i + 1, wall, double(device));
     }
-    check(cudaEventRecord(begin, stream));
-    const auto batch_start = Clock::now();
-    for (unsigned i = 0; i < replays; ++i) check(bitz_cuda::launch(plan, stream));
-    check(cudaEventRecord(end, stream));
-    check(cudaEventSynchronize(end));
-    const auto batch_wall = elapsed(batch_start);
-    float ms;
-    check(cudaEventElapsedTime(&ms, begin, end));
+    if (!std::getenv("BITZ_SKIP_BATCH")) {
+        check(cudaEventRecord(begin, stream));
+        const auto batch_start = Clock::now();
+        for (unsigned i = 0; i < replays; ++i) check(bitz_cuda::launch(plan, stream));
+        check(cudaEventRecord(end, stream));
+        check(cudaEventSynchronize(end));
+        const auto batch_wall = elapsed(batch_start);
+        float batch_device;
+        check(cudaEventElapsedTime(&batch_device, begin, end));
+        std::printf("gpu_batch=%u batch_wall_ms=%.6f batch_device_ms=%.6f\n",
+                    replays, batch_wall / replays, double(batch_device) / replays);
+    }
 
     if (profile) {
         check(cudaProfilerStart());
@@ -245,9 +253,9 @@ int main(int argc, char** argv) {
     F128 result;
     check(cudaMemcpy(&result, target, sizeof(result), cudaMemcpyDeviceToHost));
     std::printf("row_log=%u column_log=%u tail_pairs=%u lookahead_pairs=%u lookahead_steps=%u "
-                "mean_ms=%.6f batch_wall_ms=%.6f first_ms=%.6f plan_ms=%.6f prepack_ms=%.6f rebind_ms=%.6f "
+                "mean_ms=%.6f first_ms=%.6f plan_ms=%.6f prepack_ms=%.6f rebind_ms=%.6f "
                 "resident_mib=%.3f target=%016llx%016llx\n",
-                t, s, tail, lookahead, lookahead_steps, double(ms) / replays, batch_wall / replays, first_ms, plan_ms, prepack_ms, rebind_ms,
+                t, s, tail, lookahead, lookahead_steps, device_total / replays, first_ms, plan_ms, prepack_ms, rebind_ms,
                 free_before > free_resident ? double(free_before - free_resident) / (1 << 20) : 0.0,
                 result.hi, result.lo);
 

@@ -1,4 +1,9 @@
-use std::{error::Error, fs, io::Write, time::Instant};
+use std::{
+    error::Error,
+    fs,
+    io::{BufReader, Read, Write},
+    time::Instant,
+};
 
 use common::{BitZParams, Fold, LinearClaim, SecurityLevel, Shape};
 use field::{F128, FqDefault, gf128::smallest_generator};
@@ -109,22 +114,60 @@ impl Fixture {
         fold: &Fold<u128>,
         transcript: &Proof,
     ) -> Result<(), Box<dyn Error>> {
-        let mut output = std::io::BufWriter::new(fs::File::create(path)?);
+        let destination = std::path::Path::new(path);
+        let temp = destination.with_extension("partial");
+        let mut output = std::io::BufWriter::new(fs::File::create(&temp)?);
         for value in [self.t as u32, self.s as u32, self.pattern] {
             output.write_all(&value.to_le_bytes())?;
         }
         for value in &fold.row_images {
             output.write_all(&value.to_bytes())?;
         }
-        let id = spongefish::protocol_id(format_args!("{PROTOCOL_LABEL}"));
-        let mut domain = [0u8; 168];
-        domain[..id.len()].copy_from_slice(&id);
-        for bytes in [&domain[..], &SESSION, &INSTANCE, &transcript.narg_string] {
-            output.write_all(bytes)?;
-        }
+        output.write_all(&fixture_domain())?;
+        output.write_all(&transcript.narg_string)?;
         output.flush()?;
+        drop(output);
+        fs::rename(temp, destination)?;
         Ok(())
     }
+}
+
+fn fixture_domain() -> Vec<u8> {
+    let id = spongefish::protocol_id(format_args!("{PROTOCOL_LABEL}"));
+    let mut bytes = vec![0u8; 168];
+    bytes[..id.len()].copy_from_slice(&id);
+    bytes.extend_from_slice(&SESSION);
+    bytes.extend_from_slice(&INSTANCE);
+    bytes
+}
+
+fn read_fixture(fixture: Fixture, path: &str) -> Result<(Vec<F128>, Vec<u8>), Box<dyn Error>> {
+    let mut input = BufReader::new(fs::File::open(path)?);
+    let mut word = [0; 4];
+    for expected in [fixture.t as u32, fixture.s as u32, fixture.pattern] {
+        input.read_exact(&mut word)?;
+        if u32::from_le_bytes(word) != expected {
+            return Err("prepared fixture has a different shape or pattern".into());
+        }
+    }
+    let mut images = Vec::with_capacity(1 << fixture.t);
+    let mut element = [0; 16];
+    for _ in 0..(1 << fixture.t) {
+        input.read_exact(&mut element)?;
+        images.push(F128::from_bytes(element));
+    }
+    let domain = fixture_domain();
+    let mut header = vec![0; domain.len()];
+    input.read_exact(&mut header)?;
+    if header != domain {
+        return Err("prepared fixture has a different World transcript domain".into());
+    }
+    let mut prefix = Vec::new();
+    input.read_to_end(&mut prefix)?;
+    if prefix.len() != 16 * (1 << fixture.s) {
+        return Err("prepared fixture has an incorrect column-fold byte count".into());
+    }
+    Ok((images, prefix))
 }
 
 fn verify(bytes: &[u8]) -> Result<(), Box<dyn Error>> {
@@ -236,8 +279,17 @@ fn bench_cpu(
     if runs == 0 {
         return Err("measurement requires at least one sample".into());
     }
-    let (fold, prefix) = fixture.fold()?;
-    fixture.write_fixture(input, &fold, &prefix)?;
+    let (images, prefix) = match read_fixture(fixture, input) {
+        Ok(prepared) => prepared,
+        Err(error) => match error.downcast_ref::<std::io::Error>() {
+            Some(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let (fold, prefix) = fixture.fold()?;
+                fixture.write_fixture(input, &fold, &prefix)?;
+                (fold.row_images, prefix.narg_string)
+            }
+            _ => return Err(error),
+        },
+    };
     let shape = Shape::new(fixture.t, fixture.s).map_err(|e| format!("{e:?}"))?;
     let params =
         BitZParams::<FqDefault>::new(shape, smallest_generator()).map_err(|e| format!("{e:?}"))?;
@@ -246,15 +298,12 @@ fn bench_cpu(
 
     for sample in 0..=runs {
         let mut transcript = build_prover(&SESSION, &INSTANCE);
-        transcript.public_message(prefix.narg_string.as_slice());
+        transcript.public_message(prefix.as_slice());
         let zeta: Vec<F128> = (0..fixture.s)
             .map(|_| transcript.verifier_message())
             .collect();
-        if zeta != fold.zeta {
-            return Err("CPU benchmark column point differs from World BitZ".into());
-        }
         let start = Instant::now();
-        let (_, witnesses) = gkr::grand_product(&fold.row_images, &table);
+        let (_, witnesses) = gkr::grand_product(&images, &table);
         let tree_ms = milliseconds(start);
         let round_start = Instant::now();
         let (point, leaf) =
@@ -262,7 +311,7 @@ fn bench_cpu(
         let rounds_ms = milliseconds(round_start);
         let weights_start = Instant::now();
         let mut rows = eq_table(&point[fixture.s..]);
-        for (weight, image) in rows.iter_mut().zip(&fold.row_images) {
+        for (weight, image) in rows.iter_mut().zip(&images) {
             *weight *= *image + ONE;
         }
         let columns = eq_table(&point[..fixture.s]);

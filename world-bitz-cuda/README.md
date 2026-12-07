@@ -32,13 +32,22 @@ Arguments are row log, column log, optional replay count, tail cutoff and lookah
 
 ## One-session CPU/CUDA campaign
 
+Prepare the deterministic World fixtures on the CPU before starting a rental. For example, to sweep through `2^32` and include two large representative shapes:
+
 ```sh
-python3 campaign.py --arch sm_120 --output results/5090 --max-log 28 --shape 12 15 --plan
-python3 campaign.py --arch sm_120 --output results/5090 --max-log 28 --shape 12 15
+python3 campaign.py --output results/b300 --fixtures fixtures/b300 --prepare-only \
+  --max-log 32 --shape 21 13 --shape 21 14
 ```
 
-Use `--shape ROW_LOG COLUMN_LOG` for deployment shapes and `--cpu-threads N` if CPU affinity alone does not describe the allotted cores. CUDA uses the first visible device. By default the campaign runs three table layouts at coarse sizes, then bisects adjacent measured sizes where there is a CPU/CUDA win/loss, a single-round/lookahead win/loss or a verified-fit/out-of-memory transition. An ambiguous sample leaves a bracket in the report. Tail and lookahead cutoffs are compared at selected large or CPU-competitive cases. Set `--reps`, `--profiles` and `--timeout` before allocating the server to control sampling and profile cost.
+Copy the prepared fixture files to the server. Run the same shape selection on the B300 host:
 
-The CPU benchmark runs World's product tree, GKR and final factor generation on the host. All comparisons use a native World fold fixture and require byte-for-byte equality of the CUDA export. The CPU and CUDA single-proof wall medians determine the benchmark decision. CUDA event times, queued replay throughput, first-run plan and packing cost, and the resident device-memory delta are saved separately. Resident timings start with ready inputs and end with the factored claim. Transfers, column aggregation and post-GKR proving are outside that interval.
+```sh
+python3 campaign.py --arch sm_103 --output results/b300 --fixtures fixtures/b300 \
+  --max-log 32 --shape 21 13 --shape 21 14 --budget-minutes 60
+```
 
-The diagnostic runs use device timestamps to split SHAKE, final reductions and tail arithmetic. When installed, [Nsight Systems](https://docs.nvidia.com/nsight-systems/UserGuide/#cuda-graph-trace) adds a separate per-kernel profile for selected configurations. Keep the result directory to retain `campaign.json`, per-case logs and exports, profiler artifacts and `report.md`. Run the same command to resume. Use `--retry-failed` to retry failures or capacity skips. The runner protects against mixing measurements from different inputs, source revisions, toolchains or servers.
+By default the campaign compares native World CPU with single-round CUDA across the coarse sizes and fills gaps at observed win/loss or VRAM boundaries. It measures ordinary versus lookahead at up to two selected shapes, repeats packing at one selected shape, and profiles one configuration. Pass `--full` to compare all variants, tune the cutoffs and collect batch throughput. `--reps`, `--cpu-reps`, `--large-cpu-reps`, `--large-log` and `--profiles` control sampling independently. The default CPU baseline is one first run plus three warm runs, dropping to one warm run from `2^32`. The report marks one-sample warm baselines as provisional. Keep the CPU benchmark on the GPU host for a directly comparable wall time. CUDA uses the first visible device.
+
+The CPU baseline runs World's product tree, GKR and final factor generation. CUDA exports must match the CPU export byte for byte. Resident timings start with ready inputs and end with the factored claim. Input transfer, column aggregation and post-GKR proving are outside that interval. Diagnostic launches split SHAKE, final reductions and tail arithmetic. [Nsight Systems](https://docs.nvidia.com/nsight-systems/UserGuide/#cuda-graph-trace) adds per-kernel data when installed.
+
+The 60-minute limit covers the campaign and its child processes. Completed cases, raw logs and the report stay in the result directory. Repeat the command to resume and give the resumed campaign a fresh time budget. Use `--retry-failed` to retry execution failures or capacity skips. The time limit stops measurement processes. Pod billing continues until the Pod is stopped. A fixture absent from the supplied directory is generated on demand for that shape.

@@ -399,9 +399,11 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::ifstream file(path, std::ios::binary);
-        char magic[4];
+        char magic[4]{};
         uint32_t geometry[2];
-        if (!file.read(magic, sizeof(magic)) || std::memcmp(magic, "LGI1", 4) != 0 ||
+        file.read(magic, sizeof(magic));
+        const bool generate = std::memcmp(magic, "LGC1", 4) == 0;
+        if ((!generate && std::memcmp(magic, "LGI1", 4) != 0) ||
             !file.read(reinterpret_cast<char*>(geometry), sizeof(geometry)) ||
             geometry[0] != t + s - 7 || geometry[1] < 2 || geometry[1] > 8) {
             std::fprintf(stderr, "Invalid Ligerito commitment fixture: %s\n", path);
@@ -420,22 +422,33 @@ int main(int argc, char** argv) {
         const size_t tree_bytes = (2 * leaves - 1) * 32;
         initial_codeword = buffer<F128>(codeword_words);
         initial_tree = buffer<uint8_t>(tree_bytes);
-        // Stream the reusable commitment to VRAM without retaining a host copy.
-        std::vector<char> chunk(1 << 20);
-        auto upload = [&](void* dest, size_t bytes) {
-            auto* output = static_cast<char*>(dest);
-            for (size_t done = 0; done < bytes;) {
-                const size_t count = std::min(bytes - done, chunk.size());
-                if (!file.read(chunk.data(), count)) return false;
-                check(cudaMemcpy(output + done, chunk.data(), count, cudaMemcpyHostToDevice));
-                done += count;
+        if (generate) {
+            if (file.peek() != std::char_traits<char>::eof()) {
+                std::fprintf(stderr, "Unexpected Ligerito configuration data: %s\n", path);
+                return 1;
             }
-            return true;
-        };
-        if (!upload(initial_codeword, codeword_words * sizeof(F128)) ||
-            !upload(initial_tree, tree_bytes) || file.peek() != std::char_traits<char>::eof()) {
-            std::fprintf(stderr, "Invalid Ligerito commitment data: %s\n", path);
-            return 1;
+            const auto start = Clock::now();
+            check(bitz_cuda::prepare_ligerito_commitment(bits, geometry[0], levels[0],
+                                                         initial_codeword, initial_tree, stream));
+            std::printf("initial_commitment_ms=%.6f\n", elapsed(start));
+        } else {
+            // Stream the reusable commitment to VRAM without retaining a host copy.
+            std::vector<char> chunk(1 << 20);
+            auto upload = [&](void* dest, size_t bytes) {
+                auto* output = static_cast<char*>(dest);
+                for (size_t done = 0; done < bytes;) {
+                    const size_t count = std::min(bytes - done, chunk.size());
+                    if (!file.read(chunk.data(), count)) return false;
+                    check(cudaMemcpy(output + done, chunk.data(), count, cudaMemcpyHostToDevice));
+                    done += count;
+                }
+                return true;
+            };
+            if (!upload(initial_codeword, codeword_words * sizeof(F128)) ||
+                !upload(initial_tree, tree_bytes) || file.peek() != std::char_traits<char>::eof()) {
+                std::fprintf(stderr, "Invalid Ligerito commitment data: %s\n", path);
+                return 1;
+            }
         }
         check(bitz_cuda::make_ligerito_plan(&back, {geometry[0], bits, bitz_cuda::ring_basis(plan),
               out.ring.state, initial_codeword, initial_tree, bitz_cuda::opening_scratch(plan)},

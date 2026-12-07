@@ -350,8 +350,23 @@ void add_encoding(Graph& graph, cudaStream_t stream, const Ntt& ntt, const F128*
     Graph captured;
     require(cudaStreamEndCapture(stream, &captured.graph));
     cudaGraphNode_t next;
-    require(cudaGraphAddChildGraphNode(&next, graph.graph, &graph.last, 1, captured.graph));
+    require(cudaGraphAddChildGraphNode(&next, graph.graph, graph.last ? &graph.last : nullptr,
+                                        graph.last ? 1 : 0, captured.graph));
     graph.last = next;
+}
+
+const BlakeCv* add_merkle(Graph& graph, const F128* codeword, BlakeCv* tree,
+                          unsigned log_leaves, unsigned width) {
+    Size nodes = Size{1} << log_leaves;
+    graph.node(merkle_leaves, blocks(nodes), block_threads, codeword, tree, nodes, width);
+    auto* children = tree;
+    while (nodes > 1) {
+        auto* parents = children + nodes;
+        nodes /= 2;
+        graph.node(merkle_parents, blocks(nodes), block_threads, children, parents, nodes);
+        children = parents;
+    }
+    return children;
 }
 
 void build_plan(LigeritoPlan& plan, LigeritoInputs in, const LigeritoLevel* levels, unsigned count,
@@ -465,17 +480,9 @@ void build_plan(LigeritoPlan& plan, LigeritoInputs in, const LigeritoLevel* leve
                     1u << following.folds};
             const Ntt encoding = plan.ntt(next.log_leaves);
             add_encoding(graph, stream, encoding, witness, log_words, following, codewords[slot]);
-            Size nodes = Size{1} << next.log_leaves;
-            auto* children = trees[slot];
-            graph.node(merkle_leaves, blocks(nodes), block_threads, next.codeword, children,
-                       nodes, next.width);
-            while (nodes > 1) {
-                auto* parents = children + nodes;
-                nodes /= 2;
-                graph.node(merkle_parents, blocks(nodes), block_threads, children, parents, nodes);
-                children = parents;
-            }
-            graph.node(commit_root, 1, 32, state, children, roots + i + 1);
+            const auto* root = add_merkle(graph, next.codeword, trees[slot],
+                                          next.log_leaves, next.width);
+            graph.node(commit_root, 1, 32, state, root, roots + i + 1);
             if (following.ood) {
                 const unsigned low = log_words / 2, high = log_words - low;
                 graph.node(sample_ood, 1, 32, state, log_words);
@@ -538,6 +545,31 @@ void build_plan(LigeritoPlan& plan, LigeritoInputs in, const LigeritoLevel* leve
 }
 
 } // namespace
+
+cudaError_t prepare_ligerito_commitment(const uint32_t* witness, unsigned log_words,
+                                       LigeritoLevel first, F128* codeword, uint8_t* tree,
+                                       cudaStream_t stream) {
+    if (!witness || !codeword || !tree || !stream || log_words < 13 ||
+        log_words > max_dimension || first.folds != 4 || first.log_inverse_rate != 1)
+        return cudaErrorInvalidValue;
+    try {
+        LigeritoPlan setup;
+        Graph graph;
+        require(cudaGraphCreate(&graph.graph, 0));
+        const unsigned log_leaves = log_words - first.folds + first.log_inverse_rate;
+        const Ntt encoding = setup.ntt(log_leaves);
+        add_encoding(graph, stream, encoding, reinterpret_cast<const F128*>(witness), log_words,
+                     first, codeword);
+        add_merkle(graph, codeword, reinterpret_cast<BlakeCv*>(tree), log_leaves, 1u << first.folds);
+        require(cudaGraphInstantiate(&setup.graph, graph.graph, 0));
+        require(cudaGraphLaunch(setup.graph, stream));
+        return cudaStreamSynchronize(stream);
+    } catch (cudaError_t err) {
+        return err;
+    } catch (const std::bad_alloc&) {
+        return cudaErrorMemoryAllocation;
+    }
+}
 
 cudaError_t make_ligerito_plan(LigeritoPlan** out, LigeritoInputs inputs,
                               const LigeritoLevel* levels, unsigned count) {

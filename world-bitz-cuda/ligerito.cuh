@@ -49,6 +49,12 @@ struct LigeritoRecords {
     unsigned fold_count;
 };
 
+// Benchmark setup. Encode an already-resident witness and build World's
+// initial BLAKE3 tree. The caller provides the codeword and tree buffers.
+cudaError_t prepare_ligerito_commitment(const uint32_t* witness, unsigned log_words,
+                                       LigeritoLevel first, F128* codeword, uint8_t* tree,
+                                       cudaStream_t stream);
+
 // Ready inputs and the output records must remain alive until stream work
 // completes. A new launch overwrites the previous launch's proof records.
 cudaError_t make_ligerito_plan(LigeritoPlan**, LigeritoInputs, const LigeritoLevel*, unsigned levels);

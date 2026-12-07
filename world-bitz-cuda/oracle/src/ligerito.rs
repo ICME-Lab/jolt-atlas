@@ -74,11 +74,12 @@ pub(super) fn prepare(
     path: &str,
     fixture: Fixture,
     security: SecurityLevel,
+    config_only: bool,
 ) -> Result<(), Box<dyn Error>> {
-    let packed = into_flock_f128s(fixture.packed());
-    let (config, data) = setup(fixture, security, &packed)?;
+    let config =
+        profiles::security_config(fixture.t + fixture.s, security).map_err(|e| format!("{e:?}"))?;
     let mut out = BufWriter::new(fs::File::create(path)?);
-    out.write_all(b"LGI1")?;
+    out.write_all(if config_only { b"LGC1" } else { b"LGI1" })?;
     u32s(&mut out, [config.log_n, config.levels.len()])?;
     for (i, level) in config.levels.iter().enumerate() {
         let mut folds = [0; 4];
@@ -103,9 +104,13 @@ pub(super) fn prepare(
             ],
         )?;
     }
-    fields(&mut out, &data.codeword)?;
-    for node in &data.merkle_tree {
-        out.write_all(node)?;
+    if !config_only {
+        let packed = into_flock_f128s(fixture.packed());
+        let (_, data) = setup(fixture, security, &packed)?;
+        fields(&mut out, &data.codeword)?;
+        for node in &data.merkle_tree {
+            out.write_all(node)?;
+        }
     }
     out.flush()?;
     Ok(())

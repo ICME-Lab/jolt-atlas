@@ -68,7 +68,11 @@ for shape in "15 7 0 100" "13 7 0 128"; do
     "$oracle" prepare-columns-compact "$scratch/lig-input" "$t" "$s" "$pattern"
     "$oracle" prepare-post-statement "$scratch/lig-post" "$t" "$s" "$profile"
     "$oracle" prepare-ring-statement "$scratch/lig-ring" "$t" "$s" "$pattern" "$profile"
-    "$oracle" prepare-ligerito "$scratch/lig-commit" "$t" "$s" "$pattern" "$profile"
+    prepare=prepare-ligerito
+    if [[ $profile == 100 ]]; then
+        prepare=prepare-ligerito-config
+    fi
+    "$oracle" "$prepare" "$scratch/lig-commit" "$t" "$s" "$pattern" "$profile"
     BITZ_OPENING_COLUMNS=1 BITZ_POST_STATEMENT="$scratch/lig-post" \
         BITZ_RING_STATEMENT="$scratch/lig-ring" BITZ_LIGERITO_INPUT="$scratch/lig-commit" \
         BITZ_WARMUPS=0 BITZ_SKIP_BATCH=1 \

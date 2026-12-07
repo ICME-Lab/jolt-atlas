@@ -696,8 +696,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             Ok(())
         }
         [mode, path, statement] if mode == "verify-ring" => verify_ring(path,statement),
-        [mode, path, t, s, pattern, security] if mode == "prepare-ligerito" =>
-            ligerito::prepare(path, Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?, profile(security)?),
+        [mode, path, t, s, pattern, security] if mode == "prepare-ligerito" || mode == "prepare-ligerito-config" =>
+            ligerito::prepare(path, Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?, profile(security)?, mode == "prepare-ligerito-config"),
         [mode, path, t, s, pattern, statement] if mode == "prepare-ligerito-reference" =>
             ligerito::prepare_reference(path, Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?, statement),
         [mode, path, statement] if mode == "verify-ligerito" =>
@@ -717,7 +717,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             verify(&fs::read(path)?, Some(&fs::read(format!("{path}.columns"))?))
         }
         _ => Err(
-            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns[-compact] FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF | prepare-post-statement FILE ROW_LOG COLUMN_LOG [100|128] | prepare-post-reference FILE ROW_LOG COLUMN_LOG PATTERN | verify-post PROOF | prepare-ring-statement FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ring-reference FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | verify-ring PROOF STATEMENT | prepare-ligerito FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ligerito-reference FILE ROW_LOG COLUMN_LOG PATTERN STATEMENT | verify-ligerito PROOF STATEMENT"
+            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns[-compact] FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF | prepare-post-statement FILE ROW_LOG COLUMN_LOG [100|128] | prepare-post-reference FILE ROW_LOG COLUMN_LOG PATTERN | verify-post PROOF | prepare-ring-statement FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ring-reference FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | verify-ring PROOF STATEMENT | prepare-ligerito[-config] FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ligerito-reference FILE ROW_LOG COLUMN_LOG PATTERN STATEMENT | verify-ligerito PROOF STATEMENT"
                 .into(),
         ),
     }

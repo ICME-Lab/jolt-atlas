@@ -193,6 +193,11 @@ These inputs are uploaded before timing. The opening borrows the tail of the
 prefix arena after ring switch. Its CUDA Graph keeps SHAKE128, folded vectors,
 recursive commitments, query sampling and PoW attempts on the device.
 
+For large inputs use `prepare-ligerito-config` with the same arguments. The
+benchmark then generates the identical L0 codeword and Merkle tree once on the
+GPU. It reports that setup separately from the opening, and uploads only the
+configuration and standard prefix fixtures.
+
 With an export prefix, `verify-ligerito PROOF RING_STATEMENT` compares the
 reduced opening records and subsequent challenge with the pinned World/Flock
 CPU prover. The benchmark fixtures test the CUDA handoff at the reduced claim.

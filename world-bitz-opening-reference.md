@@ -64,6 +64,28 @@
 - **既存のx86実装。** FlockとBitZ-PoCにはすでにx86の `PCLMUL` 実装がある。WorldのGKRはWorld自身の体演算を呼ぶため、Flockのx86実装が使われる範囲はFlock側に限られる。Issue #118はBitZ-PoCをWorld向けの実装の参考に挙げている。 [Flockのx86実装][flock-x86] · [BitZ-PoCのx86実装][poc-x86] · [x86対応Issue #118][x86-field-issue]
 - **計測結果の読み方。** 今回のEPYC上の倍率は、World公式のx86汎用版を基準にした値。同じM3 Proで体演算だけを切り替えると、測った2形状で `PMULL` 版が汎用版より116〜171倍速く、GKR出力はバイト単位で一致した。x86の専用命令版を基準にしたGPUとの比較は未計測。
 
+## 8. CUDAの列集計直後にあるSHAKE128の待ち時間
+
+2026年12月7日の計測メモ。列集計の結果は1列あたり16バイトで、SHAKE128に列順で吸収してからGKRの初期乱数を引く。このSHAKE128はB300上で動作する。 [列集計とSHAKE128の実装](world-bitz-cuda/columns.cuh#L87)
+
+- **横長の `2^14` 行 × `2^21` 列。** 列集計結果は32 MiB。B300でSHAKE128に3.515秒かかり、積の木の構築と約102 ms分重なった。木がそろってからGKRが待った時間は3.413秒で、opening前半全体の6.648秒の約51%に当たる。 [横長入力の実測](world-bitz-cuda/results/b300-opening-ab-0a00ee2/results/b300/r14-c21/prefix-trace.log#L5)
+- **縦長の `2^21` 行 × `2^14` 列。** 表の総ビット数は同じだが、列集計結果は256 KiB。SHAKE128の40.4 msは積の木の構築と重なり、GKRの待ちは計測上0 msだった。opening前半全体は3.274秒。 [縦長入力の実測](world-bitz-cuda/results/b300-opening-ab-0a00ee2/results/b300/r21-c14/prefix-trace.log#L5)
+- **単一メッセージの基準。** Apple M3 ProのPython `hashlib` とOpenSSL 3.6.3で、準備済みの32 MiBを一つのSHAKE128に吸収して336バイトを出力。ウォームアップ後7回の中央値は25.1 msだった。B300の現行カーネルは約140倍の処理時間を要した。Mac側の値は単体計測で、BitZの状態構築やデバイス転送を含まない。
+- **判断。** 32 MiBを168バイトずつ吸収する約20万回の状態更新には直列依存がある。現行CUDAはそれを1ワープで処理し、各更新の24ラウンドでスレッド間の集約と値の交換を行う。Macの単体計測から、秒単位の時間はSHAKE128の直列依存だけでは説明できない。横長では並行実行が隠せる時間が小さく、同じSHAKE128と吸収順を保ったまま、単一の状態を更新するCUDAカーネルのレイテンシが改善対象になる。 [SHAKE128の仕様](https://keccak.team/keccak_specs_summary.html) · [CUDAの状態更新](world-bitz-cuda/shake.cuh#L24)
+
+Macでの再計測は、入力生成を計測区間の外に置き、次を1回ウォームアップした後に7回計測する。
+
+```python
+import hashlib
+import statistics
+import timeit
+
+message = bytes(range(256)) * (1 << 17)
+hashlib.shake_128(message).digest(336)
+times = timeit.repeat(lambda: hashlib.shake_128(message).digest(336), number=1, repeat=7)
+print(statistics.median(times) * 1000)
+```
+
 [portable-intro]: https://github.com/worldfnd/BitZ/commit/76b29b7c96556c44fbe11dd42bfcf0f9e0c52bfe
 [pmull-intro]: https://github.com/worldfnd/BitZ/commit/5b83a72166ebc9a0d29eb75dd02d7092f2c4fd8f
 [field-pr]: https://github.com/worldfnd/BitZ/pull/1

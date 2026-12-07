@@ -55,6 +55,23 @@
 - **バイト数で検査できる例。** $R=4096$、$C=256$、列和を16バイトで表す `FqDefault` の場合、前半のPoWを外したメッセージ列は、列和4,096バイト、GKRの162ラウンドと12層の終端で5,568バイト、後段sumcheckの20ラウンドと評価値で656バイト、ring switchで2,048バイトの合計12,368バイト。公開情報の吸収、コミット時の処理、Flockへ渡した後のメッセージはこの計算の範囲外。これは実装の記録数からの算出。 [列和][send-fold] · [GKRの記録数][gkr-verify] · [後段sumcheckの記録][post-sum] · [ring switchの記録][pcs-ring]
 - **CUDA実装の扱い。** 列集計からring switchまで、上記の証明メッセージ、検査、乱数を引く位置を維持する。差分はこの区間のPoW省略。合否は同じPoW変更を入れたWorld版の検証器で判定する。性能比較では、固定底の窓表、GKRのビット転置・下段のパターン別集計・配列内の折りたたみ・等式表の漸化式、後段のパック済み第1ラウンド、ring switchの部分集合和とOODの直接加算を照合する。CPUの体演算の実装も記録する。CPUのコード構成やカーネル境界は実装上の選択として扱う。
 
+## 7. CPU向けGKRの最適化経緯
+
+2026年12月7日時点のWorld BitZでは、GKRが使う `GF(2^128)` の専用命令による高速化と、その性能計測はARM向けが先行している。比較に使った `266d87fa` では、Apple Siliconは `PMULL` を使い、x86-64はシフトとXORで乗算する `portable` を使う。 [体演算の選択][field-kernel]
+
+- **7月28日から8月6日。** 汎用の二進体演算が先に入り、同日にARMの `PMULL` 実装が追加された。汎用版は、専用命令が使えない環境での実行と、SIMD版の出力を照合する基準の両方を担う。8月6日にマージされた初期PRは、x86のキャリーレス乗算を初期実装から意図的に外したことと、x86の実行検証をUbuntu CIで行う予定だったことを記録している。 [汎用版の追加][portable-intro] · [ARM版の追加][pmull-intro] · [初期PR #1][field-pr]
+- **9月以降。** GKRの性能トラッカーはM3 Proを計測機に使い、sumcheckで複数の `PMULL` の計算を重ねる変更も記録している。9月24日にWorld自身のGKR向けにx86の `PCLMUL` 対応がIssue #118として登録された。12月7日時点でIssueは未解決。マージに至っていない理由は公開記録から確認できていない。 [GKR性能トラッカー #52][gkr-perf] · [x86対応Issue #118][x86-field-issue]
+- **既存のx86実装。** FlockとBitZ-PoCにはすでにx86の `PCLMUL` 実装がある。WorldのGKRはWorld自身の体演算を呼ぶため、Flockのx86実装が使われる範囲はFlock側に限られる。Issue #118はBitZ-PoCをWorld向けの実装の参考に挙げている。 [Flockのx86実装][flock-x86] · [BitZ-PoCのx86実装][poc-x86] · [x86対応Issue #118][x86-field-issue]
+- **計測結果の読み方。** 今回のEPYC上の倍率は、World公式のx86汎用版を基準にした値。同じM3 Proで体演算だけを切り替えると、測った2形状で `PMULL` 版が汎用版より116〜171倍速く、GKR出力はバイト単位で一致した。x86の専用命令版を基準にしたGPUとの比較は未計測。
+
+[portable-intro]: https://github.com/worldfnd/BitZ/commit/76b29b7c96556c44fbe11dd42bfcf0f9e0c52bfe
+[pmull-intro]: https://github.com/worldfnd/BitZ/commit/5b83a72166ebc9a0d29eb75dd02d7092f2c4fd8f
+[field-pr]: https://github.com/worldfnd/BitZ/pull/1
+[gkr-perf]: https://github.com/worldfnd/BitZ/issues/52
+[x86-field-issue]: https://github.com/worldfnd/BitZ/issues/118
+[flock-x86]: https://github.com/succinctlabs/flock/blob/879072249e52b8b9054bf0c6a034cec20f8f6fc7/crates/flock-core/src/field/gf2_128/x86_64.rs
+[poc-x86]: https://github.com/albert-garreta/BitZ-PoC/blob/6115da167f901bf8fd880042fecdf3703c3281df/vendor/field/src/gf128/x86_64.rs
+
 [claim]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/common/src/claim.rs#L20-L82
 [prove]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/prover/src/prove.rs#L44-L83
 [verify]: https://github.com/worldfnd/BitZ/blob/266d87fa36328be31482acafd64a14dde6c862d4/crates/verifier/src/verify.rs#L74-L106

@@ -41,7 +41,7 @@ struct GkrPlan;
 // Replay resets the working state from input.prefix, without host readback.
 // Supports World BitZ's shape geometry. Other caller-side parameter checks are separate.
 cudaError_t make_plan(GkrPlan**, unsigned row_log, unsigned column_log, Inputs, Outputs,
-                      unsigned tail_pairs = 1024);
+                      unsigned tail_pairs = 1024, unsigned lookahead_pairs = 8192);
 cudaError_t launch(const GkrPlan*, cudaStream_t);
 void destroy(GkrPlan*);
 uint64_t message_count(unsigned row_log, unsigned column_log);

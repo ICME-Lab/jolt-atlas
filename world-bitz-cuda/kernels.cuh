@@ -349,23 +349,34 @@ __global__ void compressed_bind(const uint32_t* bits, const F128* tables, unsign
     right[j] = fold(c.r0, c.r1, r);
 }
 
-template<bool Bind>
+template<unsigned Pending>
+__device__ __forceinline__ F128 fold_quad_element(const F128* values, Index j, Index stride,
+    F128 newer, F128 older) {
+    if constexpr (Pending == 1) return fold(values[j], values[j + stride], newer);
+    return fold(fold(values[j], values[j + 2 * stride], older),
+                fold(values[j + stride], values[j + 3 * stride], older), newer);
+}
+
+template<unsigned Pending>
 __device__ __forceinline__ Children dense_pair(F128* left, F128* right, Index j, Index half,
-                                               F128 r) {
-    if constexpr (!Bind) return {left[j], left[j + half], right[j], right[j + half]};
-    // Each thread owns all four input positions. Its two stores are in its
-    // own input positions, so adjacent work never aliases the in-place fold.
-    Children c = {fold(left[j], left[j + 2 * half], r),
-                  fold(left[j + half], left[j + 3 * half], r),
-                  fold(right[j], right[j + 2 * half], r),
-                  fold(right[j + half], right[j + 3 * half], r)};
-    left[j] = c.l0; left[j + half] = c.l1;
-    right[j] = c.r0; right[j + half] = c.r1;
-    return c;
+                                               F128 r, F128 older = {}) {
+    if constexpr (Pending == 0) {
+        return {left[j], left[j + half], right[j], right[j + half]};
+    } else {
+        // A thread owns the same positions in each input quarter and writes
+        // only its own two positions after loading them.
+        Children c = {fold_quad_element<Pending>(left, j, 2 * half, r, older),
+                      fold_quad_element<Pending>(left, j + half, 2 * half, r, older),
+                      fold_quad_element<Pending>(right, j, 2 * half, r, older),
+                      fold_quad_element<Pending>(right, j + half, 2 * half, r, older)};
+        left[j] = c.l0; left[j + half] = c.l1;
+        right[j] = c.r0; right[j + half] = c.r1;
+        return c;
+    }
 }
 
 // Depth 0..2 binds the compressed first round and accumulates round two on
-// the fly. Depth 3 is the first dense round, 4 is a fused dense fold/message.
+// the fly. Depth 3 starts with dense input. Depth 4 or 5 binds one or two challenges.
 template<unsigned Depth>
 __global__ void message(F128* left, F128* right, const uint32_t* bits, const F128* tables,
                         unsigned col_log, const F128* lo, const F128* hi, unsigned split,
@@ -377,6 +388,7 @@ __global__ void message(F128* left, F128* right, const uint32_t* bits, const F12
     const Index half = Index(1) << axis, inner = base & (eq.width - 1);
     const bool at_one = (state->point[axis].lo | state->point[axis].hi) == 0;
     const F128 r = Depth == 3 ? F128{} : state->next[axis + 1];
+    const F128 older = Depth == 5 ? state->next[axis + 2] : F128{};
     WidePair sum{};
     for (Index k = threadIdx.x; k < span; k += blockDim.x) {
         const Index j = base + k;
@@ -389,7 +401,7 @@ __global__ void message(F128* left, F128* right, const uint32_t* bits, const F12
             left[j] = c.l0; left[j + half] = c.l1;
             right[j] = c.r0; right[j + half] = c.r1;
         } else {
-            c = dense_pair<Depth == 4>(left, right, j, half, r);
+            c = dense_pair<Depth - 3>(left, right, j, half, r, older);
         }
         accumulate(sum, c, at_one, eq.inner[inner + k], half == 1);
     }
@@ -427,24 +439,8 @@ __device__ __forceinline__ void emit_sums(ShakeLane& shake, F128* out, const Wid
     emit(shake, out, a, b);
 }
 
-__global__ void finish_round(const WidePair* input, Index count, GkrState* state, F128* out,
-                              unsigned axis) {
-    __shared__ WidePair warps[threads / 32];
-    auto sum = partial_sum(input, 0, count, warps);
-    if (threadIdx.x < 32) {
-        ShakeLane shake(state->shake);
-        emit_sums(shake, out, sum, state->equality);
-        const F128 r = shake.sample();
-        if (!threadIdx.x) {
-            state->next[axis] = r;
-            state->equality = mul(state->equality, add({1, 0}, add(r, state->point[axis])));
-        }
-        shake.save(state->shake);
-    }
-}
-
 __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* hi,
-                           unsigned split, unsigned axes, unsigned top, bool pending,
+                           unsigned split, unsigned axes, unsigned top, unsigned pending,
                            GkrState* state, F128* out) {
     __shared__ WidePair warps[threads / 32];
     __shared__ F128 next_r, left_end, right_end;
@@ -452,6 +448,7 @@ __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* 
     const bool transcript = threadIdx.x < 32;
     if (transcript) shake = ShakeLane(state->shake);
     F128 r = pending ? state->next[top + 1] : F128{};
+    const F128 older = pending == 2 ? state->next[top + 2] : F128{};
     for (int axis = int(top); axis >= 0; --axis) {
         const auto eq = weights(lo, hi, split, unsigned(axis));
         const Index half = Index(1) << axis;
@@ -462,8 +459,9 @@ __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* 
             WidePair sum{};
             for (Index k = threadIdx.x; k < eq.width; k += blockDim.x) {
                 const Index j = group * eq.width + k;
-                const Children c = pending ? dense_pair<true>(left, right, j, half, r)
-                                           : dense_pair<false>(left, right, j, half, r);
+                const Children c = pending == 2 ? dense_pair<2>(left, right, j, half, r, older)
+                                 : pending == 1 ? dense_pair<1>(left, right, j, half, r)
+                                                : dense_pair<0>(left, right, j, half, r);
                 accumulate(sum, c, at_one, eq.inner[k], half == 1);
             }
             sum = block_sum(sum, warps);
@@ -480,7 +478,7 @@ __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* 
         }
         __syncthreads();
         r = next_r;
-        pending = true;
+        pending = 1;
     }
     if (!threadIdx.x) {
         left_end = fold(left[0], left[1], r);

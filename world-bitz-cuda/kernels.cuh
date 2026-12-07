@@ -345,7 +345,7 @@ __device__ __forceinline__ void bucket_xor(F128* row, unsigned key, F128 e, unsi
     __syncwarp(live);
 }
 
-template<unsigned Depth, unsigned GroupThreads = threads>
+template<unsigned Depth>
 __global__ void compressed_message(const uint32_t* bits, const F128* tables, const F128* products,
                                     Index table_groups, unsigned col_log, const F128* lo,
                                     const F128* hi, unsigned split, unsigned axis,
@@ -353,15 +353,13 @@ __global__ void compressed_message(const uint32_t* bits, const F128* tables, con
     __shared__ WidePair warps[threads / 32];
     const auto eq = weights(lo, hi, split, axis);
     const Index span = eq.width; // for LUT round 1, this never spans a table's column run
-    const unsigned local = threadIdx.x % GroupThreads;
-    const unsigned group = threadIdx.x / GroupThreads;
-    const Index group_index = Index(blockIdx.x) * (threads / GroupThreads) + group;
-    const Index base = group_index * span;
+    const unsigned local = threadIdx.x;
+    const Index base = Index(blockIdx.x) * span;
     const Index stride = Index(1) << axis;
     const bool at_one = (state->point[axis].lo | state->point[axis].hi) == 0;
     WidePair sum{};
     if constexpr (Depth == 2) {
-        for (Index k = local; k < span; k += GroupThreads) {
+        for (Index k = local; k < span; k += threads) {
             accumulate(sum, from_table<Depth>(bits, tables, col_log, base + k, stride),
                        at_one, eq.inner[k], span == 1);
         }
@@ -371,7 +369,7 @@ __global__ void compressed_message(const uint32_t* bits, const F128* tables, con
         for (unsigned k = threadIdx.x; k < (threads / 32) * bins; k += blockDim.x) buckets[k] = {};
         __syncthreads();
         F128* bucket = buckets + (threadIdx.x / 32) * bins;
-        for (Index start = 0; start < span; start += GroupThreads) {
+        for (Index start = 0; start < span; start += threads) {
             const Index k = start + local;
             const unsigned live = __ballot_sync(warp_mask, k < span);
             if (k < span) {
@@ -392,8 +390,8 @@ __global__ void compressed_message(const uint32_t* bits, const F128* tables, con
             const unsigned k = local, p = k & 15;
             const Index g = base >> col_log;
             F128 e{};
-            for (unsigned w = 0; w < GroupThreads / 32; ++w)
-                e = add(e, buckets[(group * (GroupThreads / 32) + w) * bins + k]);
+            for (unsigned w = 0; w < threads / 32; ++w)
+                e = add(e, buckets[w * bins + k]);
             if constexpr (Depth == 0) {
                 sum.value = mul_unreduced_karatsuba(e, tables[g * 16 + (p & (at_one ? 10 : 5))]);
                 sum.leading = mul_unreduced_karatsuba(e, products[g * 16 + p]);
@@ -407,28 +405,8 @@ __global__ void compressed_message(const uint32_t* bits, const F128* tables, con
             }
         }
     }
-    if constexpr (GroupThreads == threads) {
-        sum = block_sum(sum, warps);
-        if (!threadIdx.x) partial[blockIdx.x] = weighted(sum, eq, group_index);
-    } else {
-        static_assert(GroupThreads * 2 == threads);
-        __shared__ FieldPair group_sums[2];
-        const unsigned lane = local & 31;
-        sum = {warp_sum(sum.value), warp_sum(sum.leading)};
-        if (!lane) warps[threadIdx.x / 32] = sum;
-        __syncthreads();
-        if (local < 32) {
-            sum = local < GroupThreads / 32 ? warps[group * (GroupThreads / 32) + local] : WidePair{};
-            sum = {warp_sum(sum.value), warp_sum(sum.leading)};
-            if (!local) group_sums[group] = weighted(sum, eq, group_index);
-        }
-        __syncthreads();
-        if (!threadIdx.x) {
-            FieldPair total = group_sums[0];
-            merge(total, group_sums[1]);
-            partial[blockIdx.x] = total;
-        }
-    }
+    sum = block_sum(sum, warps);
+    if (!threadIdx.x) partial[blockIdx.x] = weighted(sum, eq, blockIdx.x);
 }
 
 template<unsigned Depth>
@@ -440,26 +418,16 @@ __device__ __forceinline__ Children bind_packed(const uint32_t* bits, const F128
             fold(a.r0, a.r1, r), fold(b.r0, b.r1, r)};
 }
 
-template<unsigned Pending>
-__device__ __forceinline__ F128 fold_quad_element(const F128* values, Index j, Index stride,
-    F128 newer, F128 older) {
-    if constexpr (Pending == 1) return fold(values[j], values[j + stride], newer);
-    return fold(fold(values[j], values[j + 2 * stride], older),
-                fold(values[j + stride], values[j + 3 * stride], older), newer);
-}
-
-template<unsigned Pending>
+template<bool Fold>
 __device__ __forceinline__ Children dense_pair(F128* left, F128* right, Index j, Index half,
-                                               F128 r, F128 older = {}) {
-    if constexpr (Pending == 0) {
+                                               F128 r) {
+    if constexpr (!Fold) {
         return {left[j], left[j + half], right[j], right[j + half]};
     } else {
-        // A thread owns the same positions in each input quarter and writes
-        // only its own two positions after loading them.
-        Children c = {fold_quad_element<Pending>(left, j, 2 * half, r, older),
-                      fold_quad_element<Pending>(left, j + half, 2 * half, r, older),
-                      fold_quad_element<Pending>(right, j, 2 * half, r, older),
-                      fold_quad_element<Pending>(right, j + half, 2 * half, r, older)};
+        Children c = {fold(left[j], left[j + 2 * half], r),
+                      fold(left[j + half], left[j + 3 * half], r),
+                      fold(right[j], right[j + 2 * half], r),
+                      fold(right[j + half], right[j + 3 * half], r)};
         left[j] = c.l0; left[j + half] = c.l1;
         right[j] = c.r0; right[j + half] = c.r1;
         return c;
@@ -469,7 +437,7 @@ __device__ __forceinline__ Children dense_pair(F128* left, F128* right, Index j,
 enum class LeafMode { store, omit_store, recompute };
 
 // Depth 0..2 binds the compressed first round and accumulates round two on
-// the fly. Depth 3 starts with dense input. Depth 4 or 5 binds one or two challenges.
+// the fly. Depth 3 starts with dense input. Depth 4 binds one challenge.
 template<unsigned Depth, LeafMode Mode = LeafMode::store>
 __global__ void message(F128* left, F128* right, const uint32_t* bits, const F128* tables,
                         unsigned col_log, const F128* lo, const F128* hi, unsigned split,
@@ -481,7 +449,6 @@ __global__ void message(F128* left, F128* right, const uint32_t* bits, const F12
     const Index half = Index(1) << axis, inner = base & (eq.width - 1);
     const bool at_one = (state->point[axis].lo | state->point[axis].hi) == 0;
     const F128 r = Depth == 3 ? F128{} : state->next[axis + 1];
-    const F128 older = Depth == 5 ? state->next[axis + 2] : F128{};
     WidePair sum{};
     for (Index k = threadIdx.x; k < span; k += blockDim.x) {
         const Index j = base + k;
@@ -502,7 +469,7 @@ __global__ void message(F128* left, F128* right, const uint32_t* bits, const F12
                 right[j] = c.r0; right[j + half] = c.r1;
             }
         } else {
-            c = dense_pair<Depth - 3>(left, right, j, half, r, older);
+            c = dense_pair<Depth == 4>(left, right, j, half, r);
         }
         accumulate(sum, c, at_one, eq.inner[inner + k], half == 1);
     }
@@ -572,7 +539,7 @@ __global__ void finish_round(const FieldPair* input, Index count, GkrState* stat
 
 template<unsigned PackedDepth = 3>
 __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* hi,
-                           unsigned split, unsigned axes, unsigned top, unsigned pending,
+                           unsigned split, unsigned axes, unsigned top, bool pending,
                            const uint32_t* bits, const F128* tables, unsigned columns,
                            GkrState* state, F128* out, GkrTiming* timing) {
     __shared__ WidePair warps[threads / 32];
@@ -582,7 +549,6 @@ __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* 
     const bool transcript = threadIdx.x < 32;
     if (transcript) shake = ShakeLane(state->shake);
     F128 r = pending ? state->next[top + 1] : F128{};
-    const F128 older = pending == 2 ? state->next[top + 2] : F128{};
     bool staged = false;
     for (int axis = int(top); axis >= 0; --axis) {
         const auto arithmetic = diagnostic_stamp(timing);
@@ -615,9 +581,8 @@ __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* 
                     left[j] = c.l0; left[j + half] = c.l1;
                     right[j] = c.r0; right[j + half] = c.r1;
                 } else {
-                    c = pending == 2 ? dense_pair<2>(left, right, j, half, r, older)
-                      : pending == 1 ? dense_pair<1>(left, right, j, half, r)
-                                     : dense_pair<0>(left, right, j, half, r);
+                    c = pending ? dense_pair<true>(left, right, j, half, r)
+                                : dense_pair<false>(left, right, j, half, r);
                 }
                 accumulate(sum, c, at_one, eq.inner[k], half == 1);
             }
@@ -638,7 +603,7 @@ __global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* 
         }
         __syncthreads();
         r = next_r;
-        pending = 1;
+        pending = true;
     }
     if (!threadIdx.x) left_end = fold(left[0], left[1], r);
     if (threadIdx.x == 1) right_end = fold(right[0], right[1], r);

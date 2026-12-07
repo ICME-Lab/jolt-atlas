@@ -18,13 +18,10 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS = {
-    "single": (1024, 0, True),
-    "ahead": (1024, 8192, True),
-    "raw": (1024, 0, False),
-    "short-tail": (64, 0, True),
-    "mid-tail": (256, 0, True),
-    "early-ahead": (256, 4096, True),
-    "late-ahead": (1024, 32768, True),
+    "single": (1024, True),
+    "raw": (1024, False),
+    "short-tail": (64, True),
+    "mid-tail": (256, True),
 }
 
 
@@ -125,8 +122,7 @@ def kernel_breakdown(path):
         "equality weights": ("eq_seed", "eq_extend"),
         "compressed rounds": ("compressed_message",),
         "dense rounds": ("message<",),
-        "lookahead": ("lookahead<",),
-        "reduction / SHAKE": ("finish_round", "finish_lookahead", "reduce_lookahead", "reduce("),
+        "reduction / SHAKE": ("finish_round", "reduce("),
         "tail": ("layer_tail",),
         "handoff weights": ("eq_output_",),
     }
@@ -323,14 +319,14 @@ class Campaign:
         return self.measured(case, "cpu", measure)
 
     def gpu_args(self, case, path, name, export, reps):
-        tail, ahead, packed = SETTINGS[name]
+        tail, packed = SETTINGS[name]
         env = dict(self.env)
         if packed:
             env["BITZ_PREPACK"] = "1"
         if not self.args.full:
             env["BITZ_SKIP_BATCH"] = "1"
             env["BITZ_WARMUPS"] = "1"
-        return [self.bench, case["row_log"], case["column_log"], reps, tail, ahead,
+        return [self.bench, case["row_log"], case["column_log"], reps, tail,
                 path / "fixture.bin", export], env
 
     def gpu(self, case, path, name):
@@ -355,9 +351,8 @@ class Campaign:
         return self.measured(case, name, measure)
 
     def best(self, case):
-        choices = {key: case[key] for key, (_, ahead, packed) in SETTINGS.items()
-                   if packed and case.get(key, {}).get("status") == "ok"
-                   and (not ahead or case[key]["metrics"]["lookahead_steps"] > 0)}
+        choices = {key: case[key] for key, (_, packed) in SETTINGS.items()
+                   if packed and case.get(key, {}).get("status") == "ok"}
         best = min(choices, key=lambda key: choices[key]["wall"]["median_ms"], default=None)
         if best is not None and "single" in choices and decision(
                 choices["single"]["wall"], choices[best]["wall"], self.args.margin) != "faster":
@@ -366,7 +361,7 @@ class Campaign:
 
     def compare(self, total, layout, names=None):
         if names is None:
-            names = ("single", "ahead", "raw") if self.args.full else ("single",)
+            names = ("single", "raw") if self.args.full else ("single",)
         case, path = self.case(total, layout)
         if self.cpu(case, path)["status"] == "ok":
             for name in names:
@@ -376,14 +371,9 @@ class Campaign:
                 print(f"{layout} {path.name} {name} {outcome['status']}", flush=True)
         key = self.best(case)
         wall = decision(case["cpu"]["wall"], case[key]["wall"], self.args.margin) if key else "failed"
-        ahead = case.get("ahead", {})
-        plain = case.get("single", {})
-        optimization = ("unavailable" if ahead.get("status") != "ok" or plain.get("status") != "ok"
-                        else "inactive" if not ahead["metrics"]["lookahead_steps"]
-                        else decision(plain["wall"], ahead["wall"], self.args.margin))
         capacity = ("fits" if key else "gpu-memory" if case["cpu"].get("reason") == "GPU memory"
                     or case.get("single", {}).get("reason") == "gpu-memory" else "unknown")
-        return case, path, (wall, optimization, capacity)
+        return case, path, (wall, capacity)
 
     def profile(self, case, path, name):
         def measure():
@@ -440,8 +430,6 @@ class Campaign:
                 coarse[layout][total] = self.compare(total, layout)
         for layout, samples in coarse.items():
             boundaries = (("cpu-vs-gpu", ({"faster", "slower"},)),
-                          ("single-vs-ahead", ({"faster", "slower"}, {"inactive", "faster"},
-                                               {"inactive", "slower"})),
                           ("capacity", ({"fits", "gpu-memory"},)))
             for index, (axis, endpoints) in enumerate(boundaries):
                 for lo, hi in zip(sizes, sizes[1:]):
@@ -486,25 +474,20 @@ class Campaign:
             seen.add(path)
             selected.append((case, path))
             if self.args.full:
-                for name in ("short-tail", "mid-tail", "early-ahead", "late-ahead"):
+                for name in ("short-tail", "mid-tail"):
                     self.gpu(case, path, name)
         if not self.args.full:
             # Keep the single-round results at all sizes. Revisit the largest
             # case and the closest CPU comparison rather than tuning every shape.
             selected = selected[:2]
-            for case, path in selected:
-                self.gpu(case, path, "ahead")
             if selected:
                 self.gpu(*selected[0], "raw")
 
         profiles = [(case, path, self.best(case)) for case, path in selected]
         for case, path in selected:
             best = self.best(case)
-            for alt in ("single", "ahead"):
-                measured = case.get(alt, {})
-                if alt != best and measured.get("status") == "ok" and (
-                        alt != "ahead" or measured["metrics"]["lookahead_steps"]):
-                    profiles.append((case, path, alt))
+            if best != "single" and case.get("single", {}).get("status") == "ok":
+                profiles.append((case, path, "single"))
         for case, path, name in profiles[:self.args.profiles]:
             self.profile(case, path, name)
         profiled = min(len(profiles), self.args.profiles)
@@ -526,7 +509,7 @@ class Campaign:
             if not best:
                 lines.append(f"- {name}: no verified CUDA comparison. CPU status {cpu.get('status')}."
                              " See the per-case logs.")
-                for key in ("cpu", "single", "ahead", "raw"):
+                for key in ("cpu", "single", "raw"):
                     entry = case.get(key, {})
                     if entry.get("status") in {"failed", "skipped"}:
                         lines.append(f"  {key}: {entry.get('reason', entry.get('log'))}.")
@@ -591,7 +574,6 @@ class Campaign:
             "equality weights": "Reduce equality-table passes and launch count before tuning sumcheck arithmetic.",
             "compressed rounds": "Profile key distribution, shared-memory conflicts and the first dense bind.",
             "dense rounds": "Tune the dense tile size and check register pressure and global-memory traffic.",
-            "lookahead": "Keep single-round as the baseline and compare lookahead arithmetic and partial traffic.",
             "reduction / SHAKE": "Use the internal timings to choose between final reduction and SHAKE.",
             "tail": "Use the internal timings to compare tail arithmetic and transcript cost, then tune the handover.",
             "handoff weights": "Profile fused equality-factor output and final write bandwidth.",

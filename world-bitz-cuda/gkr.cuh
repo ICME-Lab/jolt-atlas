@@ -45,15 +45,12 @@ struct Outputs {
 
 struct GkrPlan;
 
-enum class GkrVariant { baseline, paired_short_columns, delayed_leaf, automatic };
-
 // All input and output ranges must be disjoint, except the ignored bits pointer
 // when using a prepacked table. Keep buffers alive until their stream work completes.
 // Replay resets the working state from input.prefix, without host readback.
 // Supports World BitZ's shape geometry. Other caller-side parameter checks are separate.
 cudaError_t make_plan(GkrPlan**, unsigned row_log, unsigned column_log, Inputs, Outputs,
-                      unsigned tail_pairs = 1024, unsigned lookahead_pairs = 0,
-                      GkrVariant variant = GkrVariant::automatic);
+                      unsigned tail_pairs = 1024);
 cudaError_t pack(unsigned row_log, unsigned column_log, const uint32_t* bits,
                  uint32_t* packed, cudaStream_t);
 cudaError_t prepare_prefix(GkrState*, const uint8_t* absorbed_bytes, uint64_t byte_count,
@@ -63,6 +60,5 @@ cudaError_t rebind(GkrPlan*, Inputs, Outputs);
 cudaError_t launch(const GkrPlan*, cudaStream_t);
 void destroy(GkrPlan*);
 uint64_t message_count(unsigned row_log, unsigned column_log);
-unsigned lookahead_steps(const GkrPlan*);
 
 } // namespace bitz_cuda

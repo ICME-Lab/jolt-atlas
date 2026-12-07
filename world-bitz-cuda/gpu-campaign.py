@@ -8,18 +8,18 @@ from pathlib import Path
 import re
 import time
 
-from campaign import SETTINGS, decision, metadata, read_samples, run, safe_write, shape, stats
+from campaign import SETTINGS, metadata, read_samples, run, safe_write, shape, stats
 
 
 def measure(args, case, binary, fixture, name, deadline, timing=False):
-    tail, ahead, prepack = SETTINGS[name]
+    tail, prepack = SETTINGS[name]
     tag = f"{name}-timing" if timing else name
     log = case / f"{tag}.log"
     proof = case / f"{tag}.bin"
     t, s = (int(value[1:]) for value in case.name.split("-"))
     env = dict(os.environ)
     for flag in ("BITZ_PREPACK", "BITZ_TIMING", "BITZ_PROFILE", "BITZ_CHECK_API",
-                 "BITZ_ZERO_POINT", "BITZ_SKIP_BATCH", "BITZ_REQUIRE_LOOKAHEAD"):
+                 "BITZ_ZERO_POINT", "BITZ_SKIP_BATCH"):
         env.pop(flag, None)
     env["BITZ_WARMUPS"] = "1"
     if prepack:
@@ -27,7 +27,7 @@ def measure(args, case, binary, fixture, name, deadline, timing=False):
     if timing:
         env["BITZ_TIMING"] = "1"
         env["BITZ_SKIP_BATCH"] = "1"
-    command = [binary, t, s, 1 if timing else args.reps, tail, ahead]
+    command = [binary, t, s, 1 if timing else args.reps, tail]
     if fixture.is_file():
         command += [fixture, proof]
     remaining = deadline - time.monotonic()
@@ -87,10 +87,7 @@ def write_report(output, data):
             wall = entry["wall"]["median_ms"]
             lines.append(f"  - {variant}: median {wall:.3f} ms, first {entry['first_ms']:.3f} ms "
                          f"including plan and any prepack, batch {batch:.3f} ms per proof, "
-                         f"resident {m['resident_mib']:.0f} MiB, "
-                         f"lookahead steps {m['lookahead_steps']:.0f}.")
-        if "lookahead" in case:
-            lines.append(f"  - Lookahead comparison: {case['lookahead']}.")
+                         f"resident {m['resident_mib']:.0f} MiB.")
         if "agreement" in case:
             lines.append(f"  - Successful variants: {case['agreement']}.")
     (output / "report.md").write_text("\n".join(lines) + "\n")
@@ -126,7 +123,7 @@ def main():
         variants = {}
         result = {"input": "World" if fixture.is_file() else "synthetic", "variants": variants}
         data["cases"][case_name] = result
-        names = ("single", "ahead", "raw") if t + s >= 30 or (t, s) == (12, 8) else ("single", "ahead")
+        names = ("single", "raw") if t + s >= 30 or (t, s) == (12, 8) else ("single",)
         for name in names:
             variants[name] = measure(args, case, binary, fixture, name, deadline)
             safe_write(output / "campaign.json", data)
@@ -140,13 +137,7 @@ def main():
                 safe_write(output / "campaign.json", data)
                 write_report(output, data)
                 raise SystemExit(f"{case_name}: GKR output differs between variants")
-        single, ahead = variants["single"], variants["ahead"]
-        if single["status"] == ahead["status"] == "ok":
-            result["lookahead"] = (
-                decision(single["wall"], ahead["wall"], 0.03)
-                if ahead["metrics"]["lookahead_steps"] else "inactive"
-            )
-        if (t, s) in {(20, 12), (21, 13)} and single["status"] == "ok":
+        if (t, s) in {(20, 12), (21, 13)} and variants["single"]["status"] == "ok":
             variants["single-timing"] = measure(args, case, binary, fixture, "single", deadline, timing=True)
         safe_write(output / "campaign.json", data)
         write_report(output, data)

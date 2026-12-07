@@ -101,14 +101,13 @@ static int bandwidth() {
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "--bandwidth") == 0) return bandwidth();
-    if (argc < 3 || argc == 7 || argc > 8) {
-        std::fprintf(stderr, "Usage: %s ROW_LOG COLUMN_LOG [REPLAYS] [TAIL_PAIRS] [LOOKAHEAD_PAIRS] [FIXTURE PROOF]\n", argv[0]);
+    if (argc < 3 || argc == 6 || argc > 7) {
+        std::fprintf(stderr, "Usage: %s ROW_LOG COLUMN_LOG [REPLAYS] [TAIL_PAIRS] [FIXTURE PROOF]\n", argv[0]);
         return 2;
     }
     const unsigned t = number(argv[1]), s = number(argv[2]);
     const unsigned replays = argc >= 4 ? number(argv[3]) : 20;
     const unsigned tail = argc >= 5 ? number(argv[4]) : 1024;
-    const unsigned lookahead = argc >= 6 ? number(argv[5]) : 0;
     if (t < 7 || s < 7 || t > 28 || s > 28 || t + s < 20 || t + s > 35 || !replays || !tail) {
         std::fprintf(stderr, "Invalid World BitZ shape or benchmark parameters\n");
         return 2;
@@ -127,25 +126,12 @@ int main(int argc, char** argv) {
 
     cudaStream_t stream;
     check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-    const bool export_proof = argc == 8;
-    const bool fixture = export_proof && std::strcmp(argv[6], "-") != 0;
+    const bool export_proof = argc == 7;
+    const bool fixture = export_proof && std::strcmp(argv[5], "-") != 0;
     const bool zero_point = fixture && std::getenv("BITZ_ZERO_POINT");
     const bool prepack = std::getenv("BITZ_PREPACK");
     const bool check_api = std::getenv("BITZ_CHECK_API");
     const bool profile = std::getenv("BITZ_PROFILE");
-    auto variant = bitz_cuda::GkrVariant::automatic;
-    if (const char* value = std::getenv("BITZ_GKR_VARIANT")) {
-        if (std::strcmp(value, "baseline") == 0)
-            variant = bitz_cuda::GkrVariant::baseline;
-        else if (std::strcmp(value, "paired-short-columns") == 0)
-            variant = bitz_cuda::GkrVariant::paired_short_columns;
-        else if (std::strcmp(value, "delayed-leaf") == 0)
-            variant = bitz_cuda::GkrVariant::delayed_leaf;
-        else {
-            std::fprintf(stderr, "Unknown BITZ_GKR_VARIANT: %s\n", value);
-            return 2;
-        }
-    }
     auto* timing = profile || std::getenv("BITZ_TIMING") ? buffer<bitz_cuda::GkrTiming>(1) : nullptr;
     using Clock = std::chrono::steady_clock;
     const auto elapsed = [](Clock::time_point start) {
@@ -156,20 +142,20 @@ int main(int argc, char** argv) {
     std::vector<F128> fixture_images;
     std::vector<uint8_t> transcript;
     if (fixture) {
-        std::ifstream input(argv[6], std::ios::binary);
+        std::ifstream input(argv[5], std::ios::binary);
         if (!input.read(reinterpret_cast<char*>(shape), 3 * sizeof(uint32_t)) ||
             shape[0] != t || shape[1] != s || shape[2] > 3) {
-            std::fprintf(stderr, "Invalid fixture shape or pattern: %s\n", argv[6]);
+            std::fprintf(stderr, "Invalid fixture shape or pattern: %s\n", argv[5]);
             return 1;
         }
         fixture_images.resize(rows);
         if (!input.read(reinterpret_cast<char*>(fixture_images.data()), rows * sizeof(F128))) {
-            std::fprintf(stderr, "Short fixture row images: %s\n", argv[6]);
+            std::fprintf(stderr, "Short fixture row images: %s\n", argv[5]);
             return 1;
         }
         transcript.assign(std::istreambuf_iterator<char>(input), {});
         if (transcript.empty() || input.bad()) {
-            std::fprintf(stderr, "Missing fixture transcript: %s\n", argv[6]);
+            std::fprintf(stderr, "Missing fixture transcript: %s\n", argv[5]);
             return 1;
         }
     } else {
@@ -204,20 +190,20 @@ int main(int argc, char** argv) {
     if (check_api) {
         auto invalid = out;
         invalid.row_weights = column_weights;
-        if (bitz_cuda::make_plan(&plan, t, s, in, invalid, tail, lookahead) != cudaErrorInvalidValue)
+        if (bitz_cuda::make_plan(&plan, t, s, in, invalid, tail) != cudaErrorInvalidValue)
             return 1;
         auto alias_input = in;
         alias_input.row_images = row_weights;
-        if (bitz_cuda::make_plan(&plan, t, s, alias_input, out, tail, lookahead) != cudaErrorInvalidValue)
+        if (bitz_cuda::make_plan(&plan, t, s, alias_input, out, tail) != cudaErrorInvalidValue)
             return 1;
         invalid = out;
         invalid.row_weights = row_weights + 1;
         invalid.target = row_weights + rows - 1;
-        if (bitz_cuda::make_plan(&plan, t, s, in, invalid, tail, lookahead) != cudaErrorInvalidValue)
+        if (bitz_cuda::make_plan(&plan, t, s, in, invalid, tail) != cudaErrorInvalidValue)
             return 1;
     }
     const auto plan_start = Clock::now();
-    check(bitz_cuda::make_plan(&plan, t, s, in, out, tail, lookahead, variant));
+    check(bitz_cuda::make_plan(&plan, t, s, in, out, tail));
     const double plan_ms = elapsed(plan_start);
     double rebind_ms = 0;
     if (check_api) {
@@ -240,12 +226,7 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    const unsigned lookahead_steps = bitz_cuda::lookahead_steps(plan);
     check(cudaMemGetInfo(&free_resident, &capacity));
-    if (std::getenv("BITZ_REQUIRE_LOOKAHEAD") && !lookahead_steps) {
-        std::fprintf(stderr, "No lookahead tiles scheduled for this shape and GPU\n");
-        return 1;
-    }
     const auto first_start = Clock::now();
     check(bitz_cuda::launch(plan, stream));
     check(cudaStreamSynchronize(stream));
@@ -297,10 +278,10 @@ int main(int argc, char** argv) {
     }
     F128 result;
     check(cudaMemcpy(&result, target, sizeof(result), cudaMemcpyDeviceToHost));
-    std::printf("row_log=%u column_log=%u tail_pairs=%u lookahead_pairs=%u lookahead_steps=%u "
+    std::printf("row_log=%u column_log=%u tail_pairs=%u "
                 "mean_ms=%.6f first_ms=%.6f plan_ms=%.6f prepack_ms=%.6f rebind_ms=%.6f "
                 "resident_mib=%.3f target=%016llx%016llx\n",
-                t, s, tail, lookahead, lookahead_steps, device_total / replays, first_ms, plan_ms, prepack_ms, rebind_ms,
+                t, s, tail, device_total / replays, first_ms, plan_ms, prepack_ms, rebind_ms,
                 free_before > free_resident ? double(free_before - free_resident) / (1 << 20) : 0.0,
                 result.hi, result.lo);
 
@@ -308,7 +289,7 @@ int main(int argc, char** argv) {
         auto* challenge = buffer<F128>(1);
         handoff_challenge<<<1, 32, 0, stream>>>(state, challenge);
         check(cudaStreamSynchronize(stream));
-        std::ofstream file(argv[7], std::ios::binary);
+        std::ofstream file(argv[6], std::ios::binary);
         file.write(reinterpret_cast<const char*>(shape), sizeof(shape));
         const auto write = [&](const F128* device, uint64_t count) {
             std::vector<F128> data(count);
@@ -328,7 +309,7 @@ int main(int argc, char** argv) {
         write(column_weights, columns);
         file.close();
         if (!file) {
-            std::fprintf(stderr, "Cannot write GKR proof: %s\n", argv[7]);
+            std::fprintf(stderr, "Cannot write GKR proof: %s\n", argv[6]);
             return 1;
         }
         check(cudaFree(challenge));

@@ -17,11 +17,11 @@ from campaign import metadata, read_samples, run, safe_write, stats
 
 
 CASES = (
-    (13, 7, ("baseline", "paired-short-columns", "delayed-leaf", "tail-256")),
-    (20, 12, ("baseline", "delayed-leaf", "tail-256")),
-    (25, 7, ("baseline", "paired-short-columns")),
-    (21, 13, ("baseline", "delayed-leaf")),
-    (21, 14, ("baseline", "delayed-leaf")),
+    (13, 7, ("baseline", "tail-256")),
+    (20, 12, ("baseline", "tail-256")),
+    (25, 7, ("baseline",)),
+    (21, 13, ("baseline",)),
+    (21, 14, ("baseline",)),
 )
 
 
@@ -30,10 +30,9 @@ def command(args, case, variant, reps, export=None):
     tail = 256 if variant == "tail-256" else 1024
     env = {k: v for k, v in os.environ.items() if not k.startswith("BITZ_")}
     env.update(BITZ_PREPACK="1", BITZ_SKIP_BATCH="1", BITZ_WARMUPS="1")
-    env["BITZ_GKR_VARIANT"] = "baseline" if variant == "tail-256" else variant
     fixture = args.fixtures / f"r{t}-c{s}-p0.bin"
     has_fixture = fixture.is_file()
-    argv = [args.binary, t, s, reps, tail, 0]
+    argv = [args.binary, t, s, reps, tail]
     if export is not None:
         argv.extend([fixture if has_fixture else "-", export])
     elif has_fixture:
@@ -84,6 +83,7 @@ def sample(args, case, folder, variant, deadline):
 
 
 def stage(name):
+    name = name.replace("message<(unsigned int)", "message<")
     for label, patterns in (
         ("reset and transpose", ("reset(", "pack_tree")),
         ("lookup tables", ("make_tables", "make_products")),
@@ -91,7 +91,7 @@ def stage(name):
         ("equality weights", ("eq_seed", "eq_extend")),
         ("compressed first rounds", ("compressed_message",)),
         ("packed folds and expansion", ("message<0", "message<1", "message<2")),
-        ("dense rounds", ("message<3", "message<4", "message<5")),
+        ("dense rounds", ("message<3", "message<4")),
         ("partial reduction", ("reduce(",)),
         ("final reduction and transcript", ("finish_round",)),
         ("layer tails", ("layer_tail",)),
@@ -270,15 +270,9 @@ def main():
                     entry["proof_sha256"] != baseline["proof_sha256"]):
                 raise SystemExit(f"{name} {variant}: proof differs from baseline")
         traces = case["traces"] = {}
-        selected = {
-            (25, 7): "paired-short-columns",
-            (21, 13): "delayed-leaf",
-            (21, 14): "delayed-leaf",
-        }.get((t, s))
-        for variant in ("baseline", selected):
-            if variant and case["variants"][variant]["status"] == "ok" and time.monotonic() < deadline:
-                traces[variant] = trace(args, (t, s), folder, variant, deadline)
-                report(args.output, data)
+        if case["variants"]["baseline"]["status"] == "ok" and time.monotonic() < deadline:
+            traces["baseline"] = trace(args, (t, s), folder, "baseline", deadline)
+            report(args.output, data)
     # Counters can require privileged access and replay. Keep these probes
     # after the proofs and timelines have been written.
     for shape in ((25, 7), (20, 12)):

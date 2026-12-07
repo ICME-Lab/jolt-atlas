@@ -5,7 +5,8 @@ The stage takes a column-major bit table, row images and the transcript state af
 - All buffers are on the device. Supply disjoint input and output ranges and keep them live until the stream completes. Call `prepare_prefix` with the exact bytes absorbed before World samples the column point, including the SHAKE domain block. Call `pack` once for an immutable bit table to reuse its packed form across openings.
 - `rebind` updates the graph after its previous launch completes. It keeps the scratch buffers and instantiates a new executable graph if the topology changes.
 - Leaves and layers 1 and 2 retain World's compressed 4-bit lookup tables. Dense GPU tiles stay within a split-equality interval. Block results are reduced to field elements before traveling between blocks. Two consecutive upper-product levels can share one pass through their inputs, and the smallest sumcheck rounds stage their folded arrays in shared memory.
-- [Flock](https://github.com/succinctlabs/flock/blob/01bb0d458ce0c2bfcaa7ea341bea7334899675e9/cuda-ghash/zerocheck_tail.cuh#L429-L469) supplies the eight-product lookahead and the field arithmetic. CUDA tiling, the two recorded values and SHAKE128 are adapted to World BitZ. The captured reduction, proof write and device challenge follow [Requant's graph design](https://github.com/requant-network/gpu-zk-research/blob/65dd7c00496e50356b05f387313592536882f0ad/cuda/binary_graph.cu).
+- The leaf layer recomputes its first fold from packed leaves in round three. This halves the main arena from one half to one quarter of the input bit count in field elements.
+- [Flock](https://github.com/succinctlabs/flock/blob/01bb0d458ce0c2bfcaa7ea341bea7334899675e9/cuda-ghash/zerocheck_tail.cuh#L429-L469) supplies the field arithmetic. CUDA tiling, the two recorded values and SHAKE128 are adapted to World BitZ. The captured reduction, proof write and device challenge follow [Requant's graph design](https://github.com/requant-network/gpu-zk-research/blob/65dd7c00496e50356b05f387313592536882f0ad/cuda/binary_graph.cu).
 
 ## Build and check
 
@@ -16,19 +17,18 @@ CUDA_ARCH=sm_120 ./check.sh
 BITZ_SANITIZE=1 CUDA_ARCH=sm_120 ./check.sh
 ```
 
-The Rust fixture runs World BitZ's `send_fold` on deterministic packed bits. CUDA absorbs the actual fold bytes, proves GKR and exports the terminal point, target and both weight arrays. The oracle runs World's `gpgkr_verify`, checks the exported claim and checks the challenge after absorbing a shared continuation record. The script compares ordinary and lookahead runs, exercises forced zero coordinates, checks pointer overlap and graph rebinding, and rejects altered exports.
+The Rust fixture runs World BitZ's `send_fold` on deterministic packed bits. CUDA absorbs the actual fold bytes, proves GKR and exports the terminal point, target and both weight arrays. The oracle runs World's `gpgkr_verify`, checks the exported claim and checks the challenge after absorbing a shared continuation record. The script compares raw and prepacked inputs, exercises forced zero coordinates, checks pointer overlap and graph rebinding, and rejects altered exports.
 
 ## Measure
 
 ```sh
 make CUDA_ARCH=sm_120
-build/sm_120/gkr-bench 10 12 20 1024 0
-build/sm_120/gkr-bench 10 12 20 1024 8192
-BITZ_PREPACK=1 build/sm_120/gkr-bench 10 12 20 1024 8192
-nsys profile --trace=cuda --cuda-graph-trace=node build/sm_120/gkr-bench 10 12 20 1024 8192
+build/sm_120/gkr-bench 10 12 20 1024
+BITZ_PREPACK=1 build/sm_120/gkr-bench 10 12 20 1024
+nsys profile --trace=cuda --cuda-graph-trace=node build/sm_120/gkr-bench 10 12 20 1024
 ```
 
-Arguments are row log, column log, optional replay count, tail cutoff and lookahead cutoff. The single-block tail uses at most 1024 pairs and two equality intervals per round. Lookahead defaults to zero until a target GPU is measured. A nonzero value enables it only when the planned tiles cover at least the device's SM count. The benchmark reports plan creation, prepack time when requested, optional rebind time and mean graph replay time separately. Nsight's per-node view separates tree and weight generation, dense rounds, lookahead, tail rounds and final weight generation.
+Arguments are row log, column log, optional replay count, and tail cutoff. The single-block tail uses at most 1024 pairs and two equality intervals per round. The benchmark reports plan creation, prepack time when requested, optional rebind time and mean graph replay time separately. Nsight's per-node view separates tree and weight generation, dense rounds, tail rounds and final weight generation.
 
 ## One-session CPU/CUDA campaign
 
@@ -46,7 +46,7 @@ python3 campaign.py --arch sm_103 --output results/b300 --fixtures fixtures/b300
   --max-log 32 --shape 21 13 --shape 21 14 --budget-minutes 60
 ```
 
-By default the campaign compares native World CPU with single-round CUDA across the coarse sizes and fills gaps at observed win/loss or VRAM boundaries. It measures ordinary versus lookahead at up to two selected shapes, repeats packing at one selected shape, and profiles one configuration. Pass `--full` to compare all variants, tune the cutoffs and collect batch throughput. `--reps`, `--cpu-reps`, `--large-cpu-reps`, `--large-log` and `--profiles` control sampling independently. The default CPU baseline is one first run plus three warm runs, dropping to one warm run from `2^32`. The report marks one-sample warm baselines as provisional. Keep the CPU benchmark on the GPU host for a directly comparable wall time. CUDA uses the first visible device.
+By default the campaign compares native World CPU with single-round CUDA across the coarse sizes and fills gaps at observed win/loss or VRAM boundaries. It repeats packing at one selected shape and profiles one configuration. Pass `--full` to compare all variants, tune the cutoffs and collect batch throughput. `--reps`, `--cpu-reps`, `--large-cpu-reps`, `--large-log` and `--profiles` control sampling independently. The default CPU baseline is one first run plus three warm runs, dropping to one warm run from `2^32`. The report marks one-sample warm baselines as provisional. Keep the CPU benchmark on the GPU host for a directly comparable wall time. CUDA uses the first visible device.
 
 The CPU baseline runs World's product tree, GKR and final factor generation. CUDA exports must match the CPU export byte for byte. Resident timings start with ready inputs and end with the factored claim. Input transfer, column aggregation and post-GKR proving are outside that interval. Diagnostic launches split SHAKE, final reductions and tail arithmetic. [Nsight Systems](https://docs.nvidia.com/nsight-systems/UserGuide/#cuda-graph-trace) adds per-kernel data when installed.
 
@@ -62,4 +62,4 @@ The launcher starts the 60-minute clock before creation and requests a stop when
 
 For the GPU-only B300 campaign, use `./runpod-b300.py` as the workload. Place prepared World fixtures under `world-bitz-cuda/fixtures/b300` in `RUN_DIR/input.tar.zst`, the current `world-bitz-cuda` source in `RUN_DIR/source.tar.gz`, and a prebuilt Linux x86-64 `gkr-bench` for `sm_103` at the root of `RUN_DIR/b300-linux-amd64.tar.gz`. Build the executable on a separate machine using Ubuntu 24.04 and CUDA 13.3. Choose a compatible CUDA image with SSH and Zstandard support and expose `22/tcp`. Shapes without a World fixture use the benchmark's deterministic GPU-generated inputs. The workload reserves the last two minutes for downloading logs, reports and a small World-format proof to `RUN_DIR/results.tar.gz`.
 
-Set `BITZ_GKR_DIAGNOSTICS=1` on the local launcher to collect the diagnostic campaign in one rental. Build with `make CUDA_ARCH=sm_103 NVCCFLAGS="-O3 -std=c++17 -lineinfo"`. The campaign compares the current path with paired 128-column groups, delayed leaf materialization and a smaller tail cutoff. It compares full proof export hashes on identical inputs, traces one baseline graph replay per shape, and uses Nsight Compute on selected launches if hardware counters are accessible. The small proof is in `r13-c7/baseline.bin`. Include the World fixture `r13-c7-p0.bin` to verify it off the GPU host. Other inputs can be synthetic to avoid uploading large fixtures. Timings and traces are collected separately.
+Set `BITZ_GKR_DIAGNOSTICS=1` on the local launcher to collect the diagnostic campaign in one rental. Build with `make CUDA_ARCH=sm_103 NVCCFLAGS="-O3 -std=c++17 -lineinfo"`. The campaign measures the adopted reduced-memory path and compares a smaller tail cutoff on selected shapes. It compares full proof export hashes on identical inputs, traces one baseline graph replay per shape, and uses Nsight Compute on selected launches if hardware counters are accessible. The small proof is in `r13-c7/baseline.bin`. Include the World fixture `r13-c7-p0.bin` to verify it off the GPU host. Other inputs can be synthetic to avoid uploading large fixtures. Timings and traces are collected separately.

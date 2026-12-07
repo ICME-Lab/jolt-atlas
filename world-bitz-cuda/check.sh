@@ -12,32 +12,24 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
 case_run() {
-    local t="$1" s="$2" pattern="$3" tail="$4" look="$5"
+    local t="$1" s="$2" pattern="$3" tail="$4"
     "$oracle" prepare "$scratch/input" "$t" "$s" "$pattern"
-    "$bench" "$t" "$s" 1 "$tail" 0 "$scratch/input" "$scratch/plain"
-    if [[ "$pattern" == 0 ]]; then export BITZ_REQUIRE_LOOKAHEAD=1; fi
-    BITZ_PREPACK=1 BITZ_CHECK_API=1 "$bench" "$t" "$s" 1 "$tail" "$look" "$scratch/input" "$scratch/ahead"
-    unset BITZ_REQUIRE_LOOKAHEAD
+    "$bench" "$t" "$s" 1 "$tail" "$scratch/input" "$scratch/plain"
+    BITZ_PREPACK=1 BITZ_CHECK_API=1 "$bench" "$t" "$s" 1 "$tail" "$scratch/input" "$scratch/packed"
     "$oracle" verify "$scratch/plain"
-    "$oracle" verify "$scratch/ahead"
-    cmp "$scratch/plain" "$scratch/ahead"
-    BITZ_GKR_VARIANT=baseline "$bench" "$t" "$s" 1 "$tail" 0 "$scratch/input" "$scratch/baseline"
-    cmp "$scratch/plain" "$scratch/baseline"
-    if [[ "$s" == 7 ]]; then
-        BITZ_GKR_VARIANT=paired-short-columns "$bench" "$t" "$s" 1 "$tail" 0 "$scratch/input" "$scratch/paired"
-        cmp "$scratch/plain" "$scratch/paired"
-    fi
+    "$oracle" verify "$scratch/packed"
+    cmp "$scratch/plain" "$scratch/packed"
 }
 
-case_run 11 12 0 1024 8192
-case_run 13 7 1 64 4096
-case_run 8 12 2 64 4096
-case_run 12 9 3 256 4096
+case_run 11 12 0 1024
+case_run 13 7 1 64
+case_run 8 12 2 64
+case_run 12 9 3 256
 
-BITZ_ZERO_POINT=1 "$bench" 12 9 1 256 4096 "$scratch/input" "$scratch/zero"
+BITZ_ZERO_POINT=1 "$bench" 12 9 1 256 "$scratch/input" "$scratch/zero"
 "$oracle" verify "$scratch/zero"
 
-python3 - "$oracle" "$scratch/ahead" "$scratch" <<'PY'
+python3 - "$oracle" "$scratch/packed" "$scratch" <<'PY'
 from pathlib import Path
 import struct
 import subprocess
@@ -63,7 +55,7 @@ PY
 if [[ ${BITZ_SANITIZE:-0} == 1 ]]; then
     for tool in memcheck racecheck synccheck; do
         compute-sanitizer --tool "$tool" --error-exitcode 1 \
-            "$bench" 12 9 1 256 4096 "$scratch/input" "$scratch/sanitized"
+            "$bench" 12 9 1 256 "$scratch/input" "$scratch/sanitized"
         "$oracle" verify "$scratch/sanitized"
     done
 fi

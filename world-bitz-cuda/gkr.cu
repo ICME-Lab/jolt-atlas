@@ -1,5 +1,4 @@
-#include "vendor/flock/lookahead.cuh"
-
+#include "kernels.cuh"
 
 #include <algorithm>
 #include <memory>
@@ -13,10 +12,7 @@ struct GkrPlan {
     F128 *tables = nullptr, *products = nullptr, *arena = nullptr, *low = nullptr, *high = nullptr;
     FieldPair *partial = nullptr, *reduce_a = nullptr, *reduce_b = nullptr;
 
-    FieldPair *ahead = nullptr, *ahead_a = nullptr, *ahead_b = nullptr;
-
-    unsigned row_log, col_log, tail_pairs, lookahead_pairs, lookahead_blocks = 1, steps = 0;
-    GkrVariant variant = GkrVariant::baseline;
+    unsigned row_log, col_log, tail_pairs;
 
     ~GkrPlan() {
         if (graph) cudaGraphExecDestroy(graph);
@@ -29,9 +25,6 @@ struct GkrPlan {
         if (partial) cudaFree(partial);
         if (reduce_a) cudaFree(reduce_a);
         if (reduce_b) cudaFree(reduce_b);
-        if (ahead) cudaFree(ahead);
-        if (ahead_a) cudaFree(ahead_a);
-        if (ahead_b) cudaFree(ahead_b);
     }
 };
 
@@ -123,38 +116,10 @@ void finish(cudaStream_t stream, const GkrPlan& p, Index count, GkrState* state,
     finish_round<<<1, threads, 0, stream>>>(input, count, state, out, axis, timing);
 }
 
-template<unsigned Pending>
-void dense_two(cudaStream_t stream, const GkrPlan& p, F128* left, F128* right,
-               unsigned split, unsigned axis, GkrState* state, F128* out, GkrTiming* timing) {
-    const unsigned next = axis - 1;
-    Index count = pow2(next - std::min({next, split, 8u}));
-    lookahead<Pending><<<unsigned(count), threads, 0, stream>>>(
-        left, right, p.low, p.high, split, axis, state, p.ahead);
-    const FieldPair* input = p.ahead;
-    FieldPair* scratch = p.ahead_a;
-    while (count > reduce_tile) {
-        const Index blocks = ceil_div(count, reduce_tile);
-        reduce_lookahead<<<dim3(unsigned(blocks), 4), threads, 0, stream>>>(
-            input, count, scratch);
-        input = scratch;
-        scratch = scratch == p.ahead_a ? p.ahead_b : p.ahead_a;
-        count = blocks;
-    }
-    finish_lookahead<<<1, threads, 0, stream>>>(input, count, state, out, axis, timing);
-}
-
 template<unsigned Depth>
 void first_compressed(cudaStream_t stream, const GkrPlan& p, Index groups, const uint32_t* packed, unsigned s,
                       unsigned split, unsigned axis, GkrState* state, F128* out, GkrTiming* timing) {
     const Index count = pow2(axis - split);
-    if constexpr (Depth < 2) {
-        if (p.variant == GkrVariant::paired_short_columns && split == 7 && count >= 2) {
-            compressed_message<Depth, threads / 2><<<unsigned(count / 2), threads, 0, stream>>>(
-                packed, p.tables, p.products, groups, s, p.low, p.high, split, axis, state, p.partial);
-            finish(stream, p, count / 2, state, out, axis, timing);
-            return;
-        }
-    }
     compressed_message<Depth><<<unsigned(count), threads, 0, stream>>>(
         packed, p.tables, p.products, groups, s, p.low, p.high, split, axis, state, p.partial);
     finish(stream, p, count, state, out, axis, timing);
@@ -175,15 +140,14 @@ void enqueue_pack(cudaStream_t stream, const uint32_t* bits, uint32_t* packed,
     pack_tree<<<unsigned(tiles), threads, 0, stream>>>(bits, packed, rows, columns);
 }
 
-bool fits_tail(unsigned axis, unsigned split, unsigned pairs, unsigned pending) {
+bool fits_tail(unsigned axis, unsigned split, unsigned pairs) {
     const Index count = pow2(axis);
     const Index groups = pow2(axis - std::min(axis, split));
-    return count <= pairs && groups <= 2 &&
-           (pending < 2 || count <= threads);
+    return count <= pairs && groups <= 2;
 }
 
-unsigned enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s, unsigned tail_pairs,
-             unsigned lookahead_pairs, const Index* offset, Inputs in, Outputs out) {
+void enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s,
+             const Index* offset, Inputs in, Outputs out) {
     const Index rows = pow2(t), columns = pow2(s), count = rows * columns, groups = rows / 4;
     const uint32_t* packed = in.packed ? in.packed : p.nibbles;
     reset<<<1, 32, 0, stream>>>(out.state, in.prefix, s, out.timing);
@@ -207,8 +171,7 @@ unsigned enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s, 
     // The verifier obtains its initial root evaluation from the column sums.
     // The World prover drops the roots from grand_product, so stop one layer earlier.
     F128* proof = out.messages;
-    const unsigned tail_limit = std::min(tail_pairs, threads * 4u);
-    unsigned steps = 0;
+    const unsigned tail_limit = std::min(p.tail_pairs, threads * 4u);
     for (int depth = int(t) - 1; depth >= 0; --depth) {
         const unsigned axes = s + t - unsigned(depth) - 1;
         const unsigned top = axes - 1;
@@ -216,17 +179,17 @@ unsigned enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s, 
         make_eq(stream, out.state->point, p.low, 0, split);
         if (top > split) make_eq(stream, out.state->point, p.high, split, top - split);
 
-        const bool delayed_leaf = depth == 0 && p.variant == GkrVariant::delayed_leaf;
+        const bool leaf = depth == 0;
         F128* left = depth < 3 ? p.arena : p.arena + offset[depth];
-        F128* right = left + pow2(depth < 3 ? top - unsigned(delayed_leaf) : axes);
+        F128* right = left + pow2(depth < 3 ? top - unsigned(leaf) : axes);
         unsigned axis = top;
-        unsigned pending = 0;
+        bool pending = false;
         if (depth < 3) {
             if (depth == 0) first_compressed<0>(stream, p, groups, packed, s, split, axis, out.state, proof, out.timing);
             if (depth == 1) first_compressed<1>(stream, p, groups, packed, s, split, axis, out.state, proof, out.timing);
             if (depth == 2) first_compressed<2>(stream, p, groups, packed, s, split, axis, out.state, proof, out.timing);
             --axis;
-            if (delayed_leaf) {
+            if (leaf) {
                 // Emit round two before reading its challenge. Round three
                 // recomputes the first fold from the packed leaves.
                 dense<0, LeafMode::omit_store>(
@@ -235,17 +198,14 @@ unsigned enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s, 
                 dense<0, LeafMode::recompute>(
                     stream, p, left, right, packed, s, split, axis, out.state, proof + 4, out.timing);
                 --axis;
-                pending = 1;
-            } else if (!fits_tail(axis, split, tail_limit, 1)) {
-                if (depth == 0) dense<0>(stream, p, left, right, packed, s, split, axis, out.state, proof + 2, out.timing);
+                pending = true;
+            } else if (!fits_tail(axis, split, tail_limit)) {
                 if (depth == 1) dense<1>(stream, p, left, right, packed, s, split, axis, out.state, proof + 2, out.timing);
                 if (depth == 2) dense<2>(stream, p, left, right, packed, s, split, axis, out.state, proof + 2, out.timing);
                 --axis;
-                pending = 1;
+                pending = true;
             } else {
                 F128* record = proof + 2;
-                if (depth == 0) layer_tail<0><<<1, threads, 0, stream>>>(
-                    left, right, p.low, p.high, split, axes, axis, 1, packed, p.tables, s, out.state, record, out.timing);
                 if (depth == 1) layer_tail<1><<<1, threads, 0, stream>>>(
                     left, right, p.low, p.high, split, axes, axis, 1, packed, p.tables, s, out.state, record, out.timing);
                 if (depth == 2) layer_tail<2><<<1, threads, 0, stream>>>(
@@ -253,29 +213,16 @@ unsigned enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s, 
                 proof += 2 * (axes + 1);
                 continue;
             }
-        } else if (!fits_tail(axis, split, tail_limit, 0)) {
+        } else if (!fits_tail(axis, split, tail_limit)) {
             dense<3>(stream, p, left, right, packed, s, split, axis, out.state, proof, out.timing);
             --axis;
-            pending = 1;
+            pending = true;
         }
-        while (pending && p.ahead && axis >= 2 &&
-               pow2(axis - 1) > tail_limit && pow2(axis - 1) >= lookahead_pairs &&
-               pow2(axis - 1 - std::min({axis - 1, split, 8u})) >= p.lookahead_blocks) {
+        while (!fits_tail(axis, split, tail_limit)) {
             F128* record = proof + 2 * (top - axis);
-            if (pending == 1)
-                dense_two<1>(stream, p, left, right, split, axis, out.state, record, out.timing);
-            else
-                dense_two<2>(stream, p, left, right, split, axis, out.state, record, out.timing);
-            axis -= 2;
-            pending = 2;
-            ++steps;
-        }
-        while (!fits_tail(axis, split, tail_limit, pending)) {
-            F128* record = proof + 2 * (top - axis);
-            if (pending == 2) dense<5>(stream, p, left, right, packed, s, split, axis, out.state, record, out.timing);
-            else dense<4>(stream, p, left, right, packed, s, split, axis, out.state, record, out.timing);
+            dense<4>(stream, p, left, right, packed, s, split, axis, out.state, record, out.timing);
             --axis;
-            pending = 1;
+            pending = true;
         }
         layer_tail<><<<1, threads, 0, stream>>>(left, right, p.low, p.high, split, axes, axis,
                                              pending, nullptr, nullptr, s, out.state, proof + 2 * (top - axis), out.timing);
@@ -284,7 +231,6 @@ unsigned enqueue(cudaStream_t stream, const GkrPlan& p, unsigned t, unsigned s, 
     make_output_eq(stream, out.state->point + s, out.row_weights, t,
                    in.row_images, out.state, out.target);
     make_output_eq(stream, out.state->point, out.column_weights, s);
-    return steps;
 }
 
 } // namespace
@@ -340,10 +286,9 @@ cudaError_t capture(GkrPlan& p, Inputs in, Outputs out) {
         upper += pow2(t + s - depth);
     }
     cudaGraph_t graph = nullptr;
-    unsigned steps = 0;
     err = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (err == cudaSuccess) {
-        steps = enqueue(stream, p, t, s, p.tail_pairs, p.lookahead_pairs, offset, in, out);
+        enqueue(stream, p, t, s, offset, in, out);
         const auto launch_error = cudaGetLastError();
         err = cudaStreamEndCapture(stream, &graph);
         if (launch_error != cudaSuccess) err = launch_error;
@@ -366,7 +311,6 @@ cudaError_t capture(GkrPlan& p, Inputs in, Outputs out) {
             p.graph = updated;
         }
     }
-    if (err == cudaSuccess) p.steps = steps;
     if (graph) cudaGraphDestroy(graph);
     cudaStreamDestroy(stream);
     return err;
@@ -402,13 +346,10 @@ cudaError_t rebind(GkrPlan* p, Inputs in, Outputs out) {
 }
 
 cudaError_t make_plan(GkrPlan** result, unsigned t, unsigned s, Inputs in, Outputs out,
-                      unsigned tail_pairs, unsigned lookahead_pairs, GkrVariant variant) {
+                      unsigned tail_pairs) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
-    if (variant == GkrVariant::automatic)
-        variant = lookahead_pairs ? GkrVariant::baseline : GkrVariant::delayed_leaf;
-    if (!valid_shape(t, s) || !tail_pairs || !disjoint(t, s, in, out) ||
-        (variant == GkrVariant::delayed_leaf && lookahead_pairs))
+    if (!valid_shape(t, s) || !tail_pairs || !disjoint(t, s, in, out))
         return cudaErrorInvalidValue;
 
     const Index rows = pow2(t), count = pow2(t + s);
@@ -422,37 +363,17 @@ cudaError_t make_plan(GkrPlan** result, unsigned t, unsigned s, Inputs in, Outpu
     p->row_log = t;
     p->col_log = s;
     p->tail_pairs = tail_pairs;
-    p->lookahead_pairs = lookahead_pairs;
-    p->variant = variant;
     cudaError_t err;
     if ((!in.packed && (err = allocate(&p->nibbles, count / 32)) != cudaSuccess) ||
         (err = allocate(&p->tables, rows * 4)) != cudaSuccess ||
         (err = allocate(&p->products, rows * 8)) != cudaSuccess ||
-        (err = allocate(&p->arena, count / (variant == GkrVariant::delayed_leaf ? 4 : 2))) != cudaSuccess ||
+        (err = allocate(&p->arena, count / 4)) != cudaSuccess ||
         (err = allocate(&p->low, pow2(split + 1) - 1)) != cudaSuccess ||
         (err = allocate(&p->high, pow2(max_axis - split + 1) - 1)) != cudaSuccess ||
         (err = allocate(&p->partial, partial_count)) != cudaSuccess ||
         (err = allocate(&p->reduce_a, reduced_count)) != cudaSuccess ||
         (err = allocate(&p->reduce_b, reduced_count)) != cudaSuccess)
         return err;
-
-    if (lookahead_pairs) {
-        int device, sms;
-        if ((err = cudaGetDevice(&device)) != cudaSuccess ||
-            (err = cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device)) != cudaSuccess)
-            return err;
-        p->lookahead_blocks = unsigned(sms);
-        const unsigned axis = max_axis - 3;
-        const Index blocks = pow2(axis - std::min({axis, split, 8u}));
-        if (pow2(axis) >= lookahead_pairs && pow2(axis) > std::min(tail_pairs, threads * 4u) &&
-            blocks >= p->lookahead_blocks) {
-            const Index reduced = ceil_div(blocks, reduce_tile);
-            if ((err = allocate(&p->ahead, 4 * blocks)) != cudaSuccess ||
-                (err = allocate(&p->ahead_a, 4 * reduced)) != cudaSuccess ||
-                (err = allocate(&p->ahead_b, 4 * reduced)) != cudaSuccess)
-                return err;
-        }
-    }
 
     err = capture(*p, in, out);
     if (err == cudaSuccess) *result = p.release();
@@ -464,7 +385,5 @@ cudaError_t launch(const GkrPlan* p, cudaStream_t stream) {
 }
 
 void destroy(GkrPlan* p) { delete p; }
-
-unsigned lookahead_steps(const GkrPlan* p) { return p ? p->steps : 0; }
 
 } // namespace bitz_cuda

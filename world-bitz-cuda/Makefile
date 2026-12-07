@@ -1,10 +1,20 @@
 NVCC ?= nvcc
 CUDA_ARCH ?= sm_100
 NVCCFLAGS ?= -O3 -std=c++17
+BINARY := build/$(CUDA_ARCH)/gkr-bench
+HEADERS := gkr.cuh kernels.cuh shake.cuh vendor/flock/f128.cuh vendor/flock/lookahead.cuh
 
-gkr-bench: bench.cu gkr.cu gkr.cuh kernels.cuh shake.cuh vendor/flock/f128.cuh vendor/flock/lookahead.cuh vendor/requant/finish_round.cuh
+.PHONY: all gkr-bench clean
+all: gkr-bench
+gkr-bench: $(BINARY)
+
+$(BINARY): bench.cu gkr.cu $(HEADERS) Makefile
+	@mkdir -p $(@D)
+	@printf '%s\n' '#include "vendor/flock/f128.cuh"' \
+	    '__global__ void probe(u64* p) { *p = clmad_lo(p[0], p[1], p[2]); }' | \
+	    (cat > $(@D)/clmad.cu && $(NVCC) -I. -arch=$(CUDA_ARCH) -code=$(CUDA_ARCH) -c -o $(@D)/clmad.o $(@D)/clmad.cu) || \
+	    { echo "The selected target requires a CUDA toolchain with PTX clmad (CUDA 13.3+)." >&2; exit 1; }
 	$(NVCC) $(NVCCFLAGS) -arch=$(CUDA_ARCH) -code=$(CUDA_ARCH) bench.cu gkr.cu -o $@
 
-.PHONY: clean
 clean:
-	rm -f gkr-bench
+	rm -rf build

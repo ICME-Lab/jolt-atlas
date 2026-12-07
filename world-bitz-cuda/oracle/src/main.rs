@@ -1,14 +1,16 @@
-use std::{error::Error, fs};
+use std::{error::Error, fs, io::Write};
 
-use common::SecurityLevel;
-use field::F128;
+use common::{BitZParams, Fold, LinearClaim, SecurityLevel, Shape};
+use field::{F128, FqDefault, gf128::smallest_generator};
 use poly::eq_table;
-use transcript::{PROTOCOL_LABEL, Proof, build_verifier};
+use prover::BitZProver;
+use transcript::{PROTOCOL_LABEL, Proof, build_prover, build_verifier};
 
-const SESSION: [u8; 8] = *b"gkr-cuda";
+const SESSION: [u8; 9] = *b"gkr-cuda!";
 const INSTANCE: [u8; 16] = *b"bitz-cuda-oracle";
 const ZERO: F128 = F128::new(0, 0);
 const ONE: F128 = F128::new(1, 0);
+const TRAILER: [F128; 2] = [F128::new(1, 0), F128::new(2, 0)];
 
 fn mix(value: u64) -> u64 {
     let value = value.wrapping_add(0x9e3779b97f4a7c15);
@@ -17,88 +19,267 @@ fn mix(value: u64) -> u64 {
     value ^ (value >> 31)
 }
 
-fn set_rows(column: usize, rows: usize) -> impl Iterator<Item = usize> {
-    let words = rows / 32;
-    (0..words).flat_map(move |word| {
-        let mut bits = mix((column * words + word) as u64) as u32;
-        std::iter::from_fn(move || {
-            if bits == 0 {
-                return None;
-            }
-            let bit = bits.trailing_zeros() as usize;
-            bits &= bits - 1;
-            Some(32 * word + bit)
-        })
-    })
+#[derive(Clone, Copy)]
+struct Fixture {
+    t: usize,
+    s: usize,
+    pattern: u32,
 }
 
-fn verify(path: &str) -> Result<(), Box<dyn Error>> {
-    let bytes = fs::read(path)?;
-    let [row_bytes, column_bytes] = [
-        bytes.get(..4).ok_or("missing row logarithm")?,
-        bytes.get(4..8).ok_or("missing column logarithm")?,
-    ];
-    let t = u32::from_le_bytes(row_bytes.try_into()?) as usize;
-    let s = u32::from_le_bytes(column_bytes.try_into()?) as usize;
-    if !(7..=28).contains(&t) || !(7..=28).contains(&s) || !(20..=35).contains(&(t + s)) {
-        return Err("invalid World BitZ shape".into());
+impl Fixture {
+    fn new(t: u32, s: u32, pattern: u32) -> Result<Self, Box<dyn Error>> {
+        if !(7..=28).contains(&t)
+            || !(7..=28).contains(&s)
+            || !(20..=35).contains(&(t + s))
+            || pattern > 3
+        {
+            return Err("invalid World BitZ shape or fixture pattern".into());
+        }
+        Ok(Self {
+            t: t as usize,
+            s: s as usize,
+            pattern,
+        })
     }
-    let message_end = 8 + 16 * t * (2 * s + t + 1);
-    if bytes.len() != message_end + 16 {
-        return Err("incorrect GKR message length".into());
+
+    fn word(self, index: usize) -> u32 {
+        match self.pattern {
+            0 => mix(index as u64) as u32,
+            1 => 0,
+            2 => u32::MAX,
+            _ => 0x5555_5555,
+        }
+    }
+
+    fn set_rows(self, column: usize) -> impl Iterator<Item = usize> {
+        let words = (1 << self.t) / 32;
+        (0..words).flat_map(move |word| {
+            let mut bits = self.word(column * words + word);
+            std::iter::from_fn(move || {
+                if bits == 0 {
+                    return None;
+                }
+                let bit = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                Some(32 * word + bit)
+            })
+        })
+    }
+
+    fn packed(self) -> Vec<F128> {
+        (0usize..(1 << (self.t + self.s - 7)))
+            .map(|i| {
+                let word = |offset| u64::from(self.word(4 * i + offset));
+                F128::new(word(0) | (word(1) << 32), word(2) | (word(3) << 32))
+            })
+            .collect()
+    }
+
+    fn fold(self) -> Result<(Fold<u128>, Proof), Box<dyn Error>> {
+        let shape = Shape::new(self.t, self.s).map_err(|e| format!("{e:?}"))?;
+        let params = BitZParams::<FqDefault>::new(shape, smallest_generator())
+            .map_err(|e| format!("{e:?}"))?;
+        let prover = BitZProver::new(params, 8);
+        let packed = self.packed();
+        let table = prover
+            .params()
+            .table(&packed)
+            .map_err(|e| format!("{e:?}"))?;
+        let weights = (0..(1 << self.t))
+            .map(|row| FqDefault::from(u128::from(mix(row))))
+            .collect();
+        let zero = FqDefault::from(0u128);
+        let claim = LinearClaim::from_shape(&shape, weights, vec![zero; 1 << self.s], zero)
+            .map_err(|e| format!("{e:?}"))?;
+        let mut transcript = build_prover(&SESSION, &INSTANCE);
+        let fold = prover
+            .send_fold(&claim, &table, &mut transcript, SecurityLevel::Bits100)
+            .map_err(|e| format!("{e:?}"))?;
+        Ok((fold, transcript.finish()))
+    }
+
+    fn prepare(self, path: &str) -> Result<(), Box<dyn Error>> {
+        let (fold, transcript) = self.fold()?;
+        let mut output = std::io::BufWriter::new(fs::File::create(path)?);
+        for value in [self.t as u32, self.s as u32, self.pattern] {
+            output.write_all(&value.to_le_bytes())?;
+        }
+        for value in fold.row_images {
+            output.write_all(&value.to_bytes())?;
+        }
+        let id = spongefish::protocol_id(format_args!("{PROTOCOL_LABEL}"));
+        let mut domain = [0u8; 168];
+        domain[..id.len()].copy_from_slice(&id);
+        for bytes in [&domain[..], &SESSION, &INSTANCE, &transcript.narg_string] {
+            output.write_all(bytes)?;
+        }
+        output.flush()?;
+        Ok(())
+    }
+}
+
+fn verify(bytes: &[u8]) -> Result<(), Box<dyn Error>> {
+    let read_u32 = |offset| -> Result<u32, Box<dyn Error>> {
+        Ok(u32::from_le_bytes(
+            bytes
+                .get(offset..offset + 4)
+                .ok_or("short header")?
+                .try_into()?,
+        ))
+    };
+    let fixture = Fixture::new(read_u32(0)?, read_u32(4)?, read_u32(8)?)?;
+    let zero_point = match read_u32(12)? {
+        0 => false,
+        1 => true,
+        _ => return Err("invalid coordinate mode".into()),
+    };
+    let Fixture { t, s, .. } = fixture;
+    let message_end = 16 + 16 * t * (2 * s + t + 1);
+    let field_count = 2 + s + (t + s) + (1 << t) + (1 << s);
+    if bytes.len() != message_end + 16 * field_count {
+        return Err("incorrect GKR export length".into());
     }
     let proof = Proof {
-        narg_string: bytes[8..message_end].to_vec(),
+        narg_string: bytes[16..message_end].to_vec(),
         hints: Vec::new(),
     };
-    let target = F128::from_bytes(bytes[message_end..].try_into()?);
+    let mut fields = bytes[message_end..]
+        .chunks_exact(16)
+        .map(|chunk| F128::from_bytes(chunk.try_into().unwrap()));
+    let target = fields.next().unwrap();
+    let next_challenge = fields.next().unwrap();
+    let gpu_prefix: Vec<_> = fields.by_ref().take(s).collect();
+    let gpu_point: Vec<_> = fields.by_ref().take(t + s).collect();
 
+    let (fold, prefix) = fixture.fold()?;
     let mut transcript = build_verifier(&SESSION, &INSTANCE, &proof);
-    let point: Vec<F128> = (0..s).map(|_| transcript.verifier_message()).collect();
-    let rows = 1 << t;
-    let images: Vec<_> = (0..rows)
-        .map(|row| F128::new(mix(2 * row as u64) | 1, mix(2 * row as u64 + 1)))
-        .collect();
-    let mut root = ZERO;
-    for (column, weight) in eq_table(&point).into_iter().enumerate() {
-        let product = set_rows(column, rows).fold(ONE, |p, row| p * images[row]);
-        root += weight * product;
+    transcript.public_message(prefix.narg_string.as_slice());
+    let mut point: Vec<F128> = (0..s).map(|_| transcript.verifier_message()).collect();
+    if point != fold.zeta {
+        return Err("column transcript differs from World BitZ".into());
     }
-    let (point, leaf) =
-        gkr::gpgkr_verify(&mut transcript, root, &point, t, SecurityLevel::Bits100)
-            .ok_or("World BitZ rejected the CUDA GKR proof")?;
-    transcript.check_eof().map_err(|_| "extra GKR transcript data")?;
+    let root = if zero_point {
+        point[s - 2..].fill(ZERO);
+        eq_table(&point)
+            .into_iter()
+            .enumerate()
+            .fold(ZERO, |sum, (column, weight)| {
+                let product = fixture
+                    .set_rows(column)
+                    .fold(ONE, |acc, row| acc * fold.row_images[row]);
+                sum + weight * product
+            })
+    } else {
+        fold.e0
+    };
+    if gpu_prefix != point {
+        return Err("CUDA column challenge mismatch".into());
+    }
+    let (point, leaf) = gkr::gpgkr_verify(&mut transcript, root, &point, t, SecurityLevel::Bits100)
+        .ok_or("World BitZ rejected the CUDA GKR proof")?;
+    if gpu_point != point {
+        return Err("CUDA final GKR point mismatch".into());
+    }
+    transcript.public_message(&TRAILER);
+    if next_challenge != transcript.verifier_message::<F128>() {
+        return Err("CUDA transcript handoff mismatch".into());
+    }
+    transcript
+        .check_eof()
+        .map_err(|_| "extra GKR transcript data")?;
 
-    let mut row_weights = eq_table(&point[s..]);
-    for (weight, image) in row_weights.iter_mut().zip(images) {
-        *weight *= image + ONE;
+    let row_weights: Vec<_> = eq_table(&point[s..])
+        .into_iter()
+        .zip(fold.row_images)
+        .map(|(weight, image)| weight * (image + ONE))
+        .collect();
+    let column_weights = eq_table(&point[..s]);
+    if !fields.by_ref().take(1 << t).eq(row_weights.iter().copied()) {
+        return Err("CUDA row weight mismatch".into());
+    }
+    if !fields.eq(column_weights.iter().copied()) {
+        return Err("CUDA column weight mismatch".into());
     }
     let mut expected = ZERO;
-    for (column, weight) in eq_table(&point[..s]).into_iter().enumerate() {
-        let row_sum = set_rows(column, rows).fold(ZERO, |sum, row| sum + row_weights[row]);
+    for (column, weight) in column_weights.into_iter().enumerate() {
+        let row_sum = fixture
+            .set_rows(column)
+            .fold(ZERO, |acc, row| acc + row_weights[row]);
         expected += weight * row_sum;
     }
     if leaf != ONE + expected || target != expected {
         return Err("GKR leaf claim or post-GKR target disagrees with the bit table".into());
     }
-    println!("World BitZ accepted the CUDA GKR proof and target");
+    println!("World BitZ accepted the CUDA GKR proof and handoff");
     Ok(())
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
-        [mode, path] if mode == "prepare" => {
-            let id = spongefish::protocol_id(format_args!("{PROTOCOL_LABEL}"));
-            // Spongefish initializes SHAKE128 with the ID padded to its 168-byte rate.
-            let mut prefix = [0u8; 192];
-            prefix[..id.len()].copy_from_slice(&id);
-            prefix[168..176].copy_from_slice(&SESSION);
-            prefix[176..].copy_from_slice(&INSTANCE);
-            fs::write(path, prefix)?;
-            Ok(())
+        [mode, path, t, s, pattern] if mode == "prepare" => {
+            Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?.prepare(path)
         }
-        [mode, path] if mode == "verify" => verify(path),
-        _ => Err("usage: bitz-cuda-oracle prepare PREFIX | verify PROOF".into()),
+        [mode, path] if mode == "verify" => verify(&fs::read(path)?),
+        _ => Err(
+            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF"
+                .into(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_proof_matches_cuda_export_contract() {
+        let fixture = Fixture::new(8, 12, 0).unwrap();
+        let (fold, prefix) = fixture.fold().unwrap();
+        let shape = Shape::new(fixture.t, fixture.s).unwrap();
+        let params = BitZParams::<FqDefault>::new(shape, smallest_generator()).unwrap();
+        let packed = fixture.packed();
+        let table = params.table(&packed).unwrap();
+        for zero_point in [false, true] {
+            let (_, witnesses) = gkr::grand_product(&fold.row_images, &table);
+            let mut transcript = build_prover(&SESSION, &INSTANCE);
+            transcript.public_message(prefix.narg_string.as_slice());
+            let mut zeta: Vec<F128> = (0..fixture.s)
+                .map(|_| transcript.verifier_message())
+                .collect();
+            if zero_point {
+                zeta[fixture.s - 2..].fill(ZERO);
+            }
+            let (point, leaf) =
+                gkr::gpgkr_prove(&mut transcript, &zeta, witnesses, SecurityLevel::Bits100);
+            transcript.public_message(&TRAILER);
+            let next: F128 = transcript.verifier_message();
+            let proof = transcript.finish();
+            let mut export = Vec::new();
+            for value in [
+                fixture.t as u32,
+                fixture.s as u32,
+                fixture.pattern,
+                u32::from(zero_point),
+            ] {
+                export.extend_from_slice(&value.to_le_bytes());
+            }
+            export.extend(proof.narg_string);
+            let rows = eq_table(&point[fixture.s..])
+                .into_iter()
+                .zip(&fold.row_images)
+                .map(|(weight, image)| weight * (*image + ONE));
+            let columns = eq_table(&point[..fixture.s]);
+            for value in [leaf + ONE, next]
+                .into_iter()
+                .chain(zeta)
+                .chain(point.iter().copied())
+                .chain(rows)
+                .chain(columns)
+            {
+                export.extend_from_slice(&value.to_bytes());
+            }
+            verify(&export).unwrap();
+        }
     }
 }

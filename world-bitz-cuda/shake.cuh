@@ -26,12 +26,15 @@ __device__ __forceinline__ u64 lane_word(u64 v, unsigned source) {
 }
 
 __device__ __forceinline__ u64 keccak(u64 v, unsigned lane) {
-    const unsigned x = lane % 5, y = lane / 5;
+    const unsigned x = lane % 5, y = lane < 25 ? lane / 5 : 0;
+    // Five lanes per Keccak column. The unused lanes form a separate group.
+    const unsigned column = lane < 25 ? 0x00108421u << x : 0xfe000000u;
     const unsigned source = (x + 3 * y) % 5 + 5 * x;
     const unsigned rot = rotation[source];
     for (unsigned i = 0; i < 24; ++i) {
-        const u64 parity = lane_word(v, x) ^ lane_word(v, x + 5) ^ lane_word(v, x + 10)
-                         ^ lane_word(v, x + 15) ^ lane_word(v, x + 20);
+        const u64 lo = __reduce_xor_sync(column, uint32_t(v));
+        const u64 hi = __reduce_xor_sync(column, uint32_t(v >> 32));
+        const u64 parity = lo | (hi << 32);
         const u64 c = lane_word(parity, (x + 1) % 5);
         const u64 theta = v ^ lane_word(parity, (x + 4) % 5) ^ ((c << 1) | (c >> 63));
         const u64 p = lane_word(theta, source);
@@ -49,20 +52,21 @@ struct ShakeLane {
 
     __device__ ShakeLane() = default;
     __device__ explicit ShakeLane(const ShakeState& state)
-        : offset(state.offset), read(state.read), lane(threadIdx.x & 31) {
+        : reader(0), offset(state.offset), read(0), lane(threadIdx.x & 31) {
         absorbing = lane < 25 ? state.absorbing[lane] : 0;
-        reader = lane < 25 ? state.reader[lane] : 0;
+    }
+
+    // GKR kernels absorb a record before sampling. Only the state that survives
+    // that absorption is needed until the stage hands the transcript off.
+    __device__ void save_absorbing(ShakeState& state) const {
+        if (lane < 25) state.absorbing[lane] = absorbing;
+        if (lane == 0) state.offset = offset;
     }
 
     __device__ void save(ShakeState& state) const {
-        if (lane < 25) {
-            state.absorbing[lane] = absorbing;
-            state.reader[lane] = reader;
-        }
-        if (lane == 0) {
-            state.offset = offset;
-            state.read = read;
-        }
+        save_absorbing(state);
+        if (lane < 25) state.reader[lane] = reader;
+        if (lane == 0) state.read = read;
     }
 
     // Records are whole words, but statement encoding can leave an unaligned

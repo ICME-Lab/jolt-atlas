@@ -1,26 +1,31 @@
 # World BitZ CUDA GKR
 
-The CUDA stage starts with the packed bit table, row images and the World transcript after the column point has been sampled. It outputs the GKR field-element records and the factored claim for the post-GKR sumcheck. It uses the World BitZ coordinate order and skips GKR PoW.
+The stage takes a column-major bit table, row images and the transcript state after the column point. It emits the World GKR records and the factored claim for the next sumcheck. GKR grinding is omitted. The field, coordinate order, messages and Fiat–Shamir order follow [World BitZ](https://github.com/worldfnd/BitZ/tree/266d87fa36328be31482acafd64a14dde6c862d4).
 
-The caller places the column point in the first `column_log` entries of `Inputs::prefix->point` in low bit order. `ShakeState` contains the ongoing SHAKE128 absorbing state, squeeze reader and byte offsets. At this stage every squeeze is a whole field element. The output arrays contain `message_count(row_log, column_log)` field elements, one row weight per row, one column weight per column, and one target. All of those buffers are device allocations. The caller synchronizes before reusing a plan on another stream or destroying it.
+- All buffers are on the device. Supply disjoint input and output ranges and keep them live until the stream completes. Call `prepare_prefix` with the exact bytes absorbed before World samples the column point, including the SHAKE domain block. Call `pack` once for an immutable bit table to reuse its packed form across openings.
+- `rebind` updates the graph after its previous launch completes. It keeps the scratch buffers and instantiates a new executable graph if the topology changes.
+- Leaves and layers 1 and 2 retain World's compressed 4-bit lookup tables. Dense GPU tiles stay within a split-equality interval. Block results are reduced to field elements before traveling between blocks. Two consecutive upper-product levels can share one pass through their inputs, and the smallest sumcheck rounds stage their folded arrays in shared memory.
+- [Flock](https://github.com/succinctlabs/flock/blob/01bb0d458ce0c2bfcaa7ea341bea7334899675e9/cuda-ghash/zerocheck_tail.cuh#L429-L469) supplies the eight-product lookahead and the field arithmetic. CUDA tiling, the two recorded values and SHAKE128 are adapted to World BitZ. The captured reduction, proof write and device challenge follow [Requant's graph design](https://github.com/requant-network/gpu-zk-research/blob/65dd7c00496e50356b05f387313592536882f0ad/cuda/binary_graph.cu).
 
-- The SHAKE state and the next round's challenge remain on the GPU. Graph replay resets from the supplied prefix.
-- Leaves and layers 1 and 2 use packed 4-bit patterns. Leaf and layer 1 weights are accumulated by pattern before multiplication. The shared upper-layer arena becomes the folded-child arena once the upper layers have been consumed.
-- Large dense rounds use Flock's two-round lookahead. One load computes the current message and the following message at challenge values 0, 1 and infinity. On-device SHAKE128 supplies the first challenge before quadratic interpolation and the second transcript write. Both challenges are bound together during the next array pass.
-- The single-round path keeps the block reduction, message write and next challenge generation on the device, following Requant's graph design. The tail finishes each layer in one block. Both paths can consume the last two challenges directly when switching from lookahead.
+## Build and check
 
-Sources are [Flock field arithmetic](https://github.com/succinctlabs/flock/blob/d5050a6baaccec3270c0609dd74c9f8d75dd5f24/cuda-ghash/f128.cuh), [Flock's eight-product lookahead](https://github.com/succinctlabs/flock/blob/01bb0d458ce0c2bfcaa7ea341bea7334899675e9/cuda-ghash/zerocheck_tail.cuh#L429-L469), and [Requant's graph round](https://github.com/requant-network/gpu-zk-research/blob/65dd7c00496e50356b05f387313592536882f0ad/cuda/binary_graph.cu). The lookahead uses World's split equality weights, coordinate order and two-value message encoding.
-
-## Benchmark and verifier
-
-On a CUDA system, build for the target GPU. For an RTX 5090 use `make CUDA_ARCH=sm_120`. The benchmark takes row and column logarithms, optional replay count, tail cutoff, and lookahead cutoff. The default tail and lookahead cutoffs are 1024 and 8192, respectively. A lookahead cutoff of zero disables it for an A/B comparison. Timing covers graph replays from tree construction to the factored claim. Input setup, final readback and verifier time are outside this measurement.
-
-To verify the CUDA output on synthetic dense inputs, use the World BitZ checkout at `../world-bitz-cpu/.upstream` (commit `266d87fa36328be31482acafd64a14dde6c862d4`). The oracle invokes World's `gpgkr_verify` with `Bits100`, which has zero GKR grinding bits. It independently derives the root claim from the input and checks the final leaf claim and exported target against the same input.
+Use CUDA 13.3 or newer with `clmad` support for the target. Build products are separated by GPU architecture. The verifier needs Rust 1.97 or newer and the pinned World checkout at `../world-bitz-cpu/.upstream`. A vanilla checkout of that revision suffices for the verifier's `Bits100` profile.
 
 ```sh
-cargo run --release --manifest-path oracle/Cargo.toml -- prepare gkr.prefix
-./gkr-bench 10 12 20 1024 8192 gkr.prefix lookahead.proof
-./gkr-bench 10 12 20 1024 0 gkr.prefix single.proof
-cargo run --release --manifest-path oracle/Cargo.toml -- verify lookahead.proof
-cmp lookahead.proof single.proof
+CUDA_ARCH=sm_120 ./check.sh
+BITZ_SANITIZE=1 CUDA_ARCH=sm_120 ./check.sh
 ```
+
+The Rust fixture runs World BitZ's `send_fold` on deterministic packed bits. CUDA absorbs the actual fold bytes, proves GKR and exports the terminal point, target and both weight arrays. The oracle runs World's `gpgkr_verify`, checks the exported claim and checks the challenge after absorbing a shared continuation record. The script compares ordinary and lookahead runs, exercises forced zero coordinates, checks pointer overlap and graph rebinding, and rejects altered exports.
+
+## Measure
+
+```sh
+make CUDA_ARCH=sm_120
+build/sm_120/gkr-bench 10 12 20 1024 0
+build/sm_120/gkr-bench 10 12 20 1024 8192
+BITZ_PREPACK=1 build/sm_120/gkr-bench 10 12 20 1024 8192
+nsys profile --trace=cuda --cuda-graph-trace=node build/sm_120/gkr-bench 10 12 20 1024 8192
+```
+
+Arguments are row log, column log, optional replay count, tail cutoff and lookahead cutoff. The single-block tail uses at most 1024 pairs and two equality intervals per round. Lookahead defaults to zero until a target GPU is measured. A nonzero value enables it only when the planned tiles cover at least the device's SM count. The benchmark reports plan creation, prepack time when requested, optional rebind time and mean graph replay time separately. Nsight's per-node view separates tree and weight generation, dense rounds, lookahead, tail rounds and final weight generation.

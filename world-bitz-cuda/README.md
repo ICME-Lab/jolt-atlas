@@ -51,3 +51,9 @@ By default the campaign compares native World CPU with single-round CUDA across 
 The CPU baseline runs World's product tree, GKR and final factor generation. CUDA exports must match the CPU export byte for byte. Resident timings start with ready inputs and end with the factored claim. Input transfer, column aggregation and post-GKR proving are outside that interval. Diagnostic launches split SHAKE, final reductions and tail arithmetic. [Nsight Systems](https://docs.nvidia.com/nsight-systems/UserGuide/#cuda-graph-trace) adds per-kernel data when installed.
 
 The 60-minute limit covers the campaign and its child processes. Completed cases, raw logs and the report stay in the result directory. Repeat the command to resume and give the resumed campaign a fresh time budget. Use `--retry-failed` to retry execution failures or capacity skips. The time limit stops measurement processes. Pod billing continues until the Pod is stopped. A fixture absent from the supplied directory is generated on demand for that shape.
+
+## Stop the Runpod rental automatically
+
+Launch the rental through `python3 runpod-run.py RUN_DIR WORKLOAD -- CREATE_FLAGS...`. The launcher detaches from the terminal and keeps the Mac awake against idle sleep. Supply the flags for `runpodctl pod create` and an executable local workload that uses `BITZ_POD_ID` to connect, run the campaign and copy results into `BITZ_RUN_DIR`. Keep time for the result transfer within the rental limit.
+
+The launcher starts the 60-minute clock before creation and requests a stop when the workload returns, fails or reaches the deadline. It retries failed stop requests and records the Pod status in `RUN_DIR/runpod.log`. Check that log for confirmation. The Mac must stay on and able to reach Runpod. Stop ends GPU charges. Any attached persistent storage remains billable.

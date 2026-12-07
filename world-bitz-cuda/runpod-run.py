@@ -14,10 +14,18 @@ import uuid
 
 
 def pod(cli, *args, timeout=15):
-    result = subprocess.run(
-        [cli, "pod", *args, "--output", "json"],
-        capture_output=True, text=True, check=True, timeout=timeout,
-    )
+    try:
+        result = subprocess.run(
+            [cli, "pod", *args, "--output", "json"],
+            capture_output=True, text=True, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        raise subprocess.SubprocessError(f"Pod {args[0]} timed out after {timeout:g}s") from None
+    if result.returncode:
+        message = (result.stderr or result.stdout).strip()
+        if not message:
+            message = f"exit status {result.returncode}"
+        raise subprocess.SubprocessError(f"Pod {args[0]} failed: {message}")
     return json.loads(result.stdout)
 
 

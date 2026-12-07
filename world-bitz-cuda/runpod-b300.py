@@ -80,8 +80,6 @@ def main():
         *(["--opening-columns"] if opening_columns else []),
         *(["--post-gkr"] if post_gkr else []),
         *(["--ring-switch"] if ring_switch else []),
-        *(["--baseline-binary", f"{remote}/bin/gkr-prior"]
-          if os.environ.get("BITZ_COMPARE_BASIS") == "1" else []),
     ])
     action = f"""set -e
 cd {remote}/world-bitz-cuda

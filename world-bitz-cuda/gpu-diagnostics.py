@@ -27,7 +27,7 @@ CASES = (
 
 
 POST_CHECK_SHAPES = {(13, 7), (8, 12)}
-RING_CHECK_SHAPES = {(13, 7), (16, 7)}
+RING_CHECK_SHAPES = {(13, 7), (16, 7), (7, 14)}
 POST_CASES = (
     (13, 7, ("baseline", "post")),
     (8, 12, ("baseline", "post")),
@@ -38,12 +38,10 @@ POST_CASES = (
 )
 
 RING_CASES = tuple((t, s, ("baseline", "prefix"))
-                   for t, s in ((13, 7), (16, 7), (20, 12), (25, 7), (14, 21), (21, 14)))
+                   for t, s in ((13, 7), (16, 7), (7, 14), (20, 12), (25, 7), (14, 21), (21, 14)))
 
 
 def validation_shapes(args):
-    if args.baseline_binary:
-        return RING_CHECK_SHAPES | {(7, 14)}
     return RING_CHECK_SHAPES if args.ring_switch else POST_CHECK_SHAPES
 
 
@@ -88,15 +86,11 @@ def command(args, case, variant, reps, export=None):
     has_fixture = fixture.is_file()
     if args.opening_columns and not has_fixture:
         raise FileNotFoundError(f"missing columns fixture: {fixture}")
-    prefix = variant in ("prefix", "deferred") or (args.baseline_binary and variant == "baseline")
-    if variant == "post" or prefix:
+    if variant in ("post", "prefix"):
         env["BITZ_POST_STATEMENT"] = str(statement_path(args.fixtures, t, s))
-    if prefix:
+    if variant == "prefix":
         env["BITZ_RING_STATEMENT"] = str(ring_path(args.fixtures, t, s))
-    if variant == "deferred":
-        env["BITZ_DEFER_RING_BASIS"] = "1"
-    binary = args.baseline_binary if variant == "baseline" and args.baseline_binary else args.binary
-    argv = [binary, t, s, reps, tail]
+    argv = [args.binary, t, s, reps, tail]
     if export is not None:
         argv.extend([fixture if has_fixture else "-", export])
     elif has_fixture:
@@ -159,8 +153,7 @@ def sample(args, case, folder, variant, deadline):
         result["proof_sha256"] = digest(proof)
         if args.opening_columns:
             result["column_sums_sha256"] = digest(sums)
-    prefix = variant in ("prefix", "deferred") or (args.baseline_binary and variant == "baseline")
-    if variant == "post" or prefix:
+    if variant in ("post", "prefix"):
         value = re.search(r"\bpost_valid=1 post_evaluation=([0-9a-f]{32})", log.read_text())
         if not value:
             raise ValueError(f"missing device post-GKR claim check in {log}")
@@ -171,7 +164,7 @@ def sample(args, case, folder, variant, deadline):
             result["post_reference_match"] = result["post_sha256"] == expected
             if not result["post_reference_match"]:
                 result["status"] = "mismatch against World post-GKR"
-    if prefix:
+    if variant == "prefix":
         records = log.read_text()
         if "ring_basis_valid=1" not in records.splitlines():
             raise ValueError(f"missing packed witness and ring basis check in {log}")
@@ -180,8 +173,6 @@ def sample(args, case, folder, variant, deadline):
             raise ValueError(f"missing device ring-switch claim check in {log}")
         result["ring_basis_match"] = True
         result["packed_target"] = value.group(1)
-        if any(line.startswith("ring_consumer=") for line in records.splitlines()):
-            result["consumer_ms"] = read_samples(log, "ring_consumer=")[-1]["device_ms"]
         if export:
             result["ring_sha256"] = digest(ring_proof)
             expected = digest(ring_path(args.fixtures, *case, reference=True))
@@ -196,8 +187,6 @@ def sample(args, case, folder, variant, deadline):
 
 def same_prefix(first, second):
     keys = ("target", "proof_sha256", "column_sums_sha256")
-    if "packed_target" in first and "packed_target" in second:
-        keys += ("packed_target", "post_evaluation", "post_sha256", "ring_sha256")
     return all(first.get(key) == second.get(key) for key in keys)
 
 
@@ -379,13 +368,9 @@ def report(output, data):
             wall = result["wall"]["median_ms"]
             text = (f"{wall:.3f} ms median, {result['first_ms']:.3f} ms first, "
                     f"{result['resident_mib']:.0f} MiB resident, {result['input']} input")
-            if "consumer_ms" in result:
-                device = result["device"]["median_ms"]
-                consumer = result["consumer_ms"]
-                text += f", packed inner product {consumer:.3f} ms, device through inner product {device+consumer:.3f} ms"
             if result.get("prefix_match"):
                 delta = baseline["wall"]["median_ms"] - wall
-                if variant in ("post", "prefix", "deferred"):
+                if variant in ("post", "prefix"):
                     extra_vram = result["resident_mib"] - baseline["resident_mib"]
                     check = "proof and column records" if "proof_sha256" in result else "GKR target"
                     text += f", {-delta:+.3f} ms and {extra_vram:+.0f} MiB, matching {check}"
@@ -442,19 +427,10 @@ def main():
                         help="measure matched column/GKR and post-GKR runs with World fixtures")
     parser.add_argument("--ring-switch", action="store_true",
                         help="measure the World opening prefix through the Flock handoff")
-    parser.add_argument("--baseline-binary", type=Path,
-                        help="compare a prior dense prefix with current dense and deferred prefixes")
     args = parser.parse_args()
-    if args.baseline_binary:
-        args.baseline_binary = args.baseline_binary.resolve()
-        if not args.ring_switch or not os.access(args.baseline_binary, os.X_OK):
-            parser.error("an executable --baseline-binary requires --ring-switch")
     args.post_gkr |= args.ring_switch
     args.opening_columns |= args.post_gkr
     cases = RING_CASES if args.ring_switch else POST_CASES if args.post_gkr else CASES
-    if args.baseline_binary:
-        cases = tuple((t, s, ("baseline", "prefix", "deferred"))
-                      for t, s in ((13, 7), (16, 7), (7, 14), (14, 21), (21, 14)))
     if not math.isfinite(args.budget_minutes) or args.budget_minutes <= 0:
         parser.error("budget must be positive")
     args.output = args.output.resolve()

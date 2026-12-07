@@ -17,8 +17,6 @@ struct GkrPlan {
     unsigned row_log, col_log, tail_pairs;
     const uint32_t* ring_bits_input = nullptr;
     const RingState* ring_state = nullptr;
-    RingBasisFactors basis_factors{};
-    bool defer_basis = false;
 
     ~GkrPlan() {
         if (graph) cudaGraphExecDestroy(graph);
@@ -338,19 +336,6 @@ PostWorkspace post_workspace(const GkrPlan& p, const Outputs& out) {
     return w;
 }
 
-RingBasisFactors basis_factors(const GkrPlan& p, const PostWorkspace& w) {
-    const unsigned suffix = p.row_log+p.col_log-7;
-    return {w.row_eq,w.col_eq,w.tables,w.ood_low,w.ood_high,pow2(suffix),
-            p.row_log-7,std::min(suffix,12u)};
-}
-
-void enqueue_basis(cudaStream_t stream, RingBasisFactors factors, F128* output) {
-    if (factors.ood_low)
-        ring_fill_basis<true><<<grid(factors.count),threads,0,stream>>>(factors,output);
-    else
-        ring_fill_basis<false><<<grid(factors.count),threads,0,stream>>>(factors,output);
-}
-
 void enqueue_post_digest(cudaStream_t stream, const PostWorkspace& w,
                           const Outputs& out, Index rows, Index cols) {
     const Index row_chunks=rows/64, total=row_chunks+cols/64;
@@ -455,8 +440,12 @@ void enqueue_ring(cudaStream_t stream,const GkrPlan& p,const Inputs& in,const Ou
         make_output_eq(stream,ring.ood_point+ood_log,w.ood_high,suffix-ood_log);
         ring_scale_ood<<<grid(pow2(suffix-ood_log)),threads,0,stream>>>(
             w.ood_high,pow2(suffix-ood_log),ring.state);
+        ring_fill_basis<true><<<grid(words),threads,0,stream>>>(w.row_eq,w.col_eq,t-7,w.tables,
+            w.ood_low,w.ood_high,ood_log,words,w.basis);
+    } else {
+        ring_fill_basis<false><<<grid(words),threads,0,stream>>>(w.row_eq,w.col_eq,t-7,w.tables,
+            nullptr,nullptr,0,words,w.basis);
     }
-    if (!ring.defer_basis) enqueue_basis(stream,basis_factors(p,w),w.basis);
     if (out.post.timing) post_mark<<<1,1,0,stream>>>(out.post.timing,ring_done);
 }
 
@@ -534,7 +523,7 @@ bool disjoint(unsigned t, unsigned s, Inputs in, Outputs out) {
                          reinterpret_cast<uintptr_t>(in.bits)%alignof(uint4))) return false;
     const auto& ring = out.ring;
     const bool ring_enabled = ring.state || ring.claims || ring.statement || ring.statement_bytes ||
-                              ring.ood_point || ring.ood_value || ring.defer_basis;
+                              ring.ood_point || ring.ood_value;
     if (ring_enabled && (!post_enabled || !ring.statement_bytes ||
                          bool(ring.ood_point)!=bool(ring.ood_value))) return false;
     const Index table_bytes = pow2(t + s) / 8;
@@ -622,8 +611,6 @@ cudaError_t capture(GkrPlan& p, Inputs in, Outputs out) {
     if (err==cudaSuccess) {
         p.ring_state=out.ring.state;
         p.ring_bits_input=p.ring_state ? in.bits : nullptr;
-        p.defer_basis=out.ring.defer_basis;
-        p.basis_factors=p.ring_state ? basis_factors(p,post_workspace(p,out)) : RingBasisFactors{};
     }
     return err;
 }
@@ -707,33 +694,15 @@ cudaError_t launch(const GkrPlan* p, cudaStream_t stream) {
 void destroy(GkrPlan* p) { delete p; }
 
 const F128* ring_basis(const GkrPlan* p) {
-    return p && p->ring_state && !p->defer_basis ? p->arena : nullptr;
-}
-
-RingBasisFactors ring_basis_factors(const GkrPlan* p) {
-    return p ? p->basis_factors : RingBasisFactors{};
-}
-
-cudaError_t materialize_ring_basis(const GkrPlan* p, const F128** basis, cudaStream_t stream) {
-    if (!p || !p->ring_state || !basis) return cudaErrorInvalidValue;
-    if (p->defer_basis) enqueue_basis(stream,p->basis_factors,p->arena);
-    *basis=p->arena;
-    return cudaGetLastError();
+    return p && p->ring_state ? p->arena : nullptr;
 }
 
 cudaError_t check_ring_basis(const GkrPlan* p, unsigned* valid, cudaStream_t stream) {
     if (!p || !p->ring_state || !valid) return cudaErrorInvalidValue;
     const Index words=pow2(p->row_log+p->col_log-7);
     Index blocks=post_blocks(p->row_log,p->col_log,ceil_div(words,threads));
-    if (!p->defer_basis)
-        ring_basis_products<false><<<unsigned(blocks),threads,0,stream>>>(
-            p->ring_bits_input,p->arena,p->basis_factors,words,p->partial);
-    else if (p->basis_factors.ood_low)
-        ring_basis_products<true,true><<<unsigned(blocks),threads,0,stream>>>(
-            p->ring_bits_input,nullptr,p->basis_factors,words,p->partial);
-    else
-        ring_basis_products<true><<<unsigned(blocks),threads,0,stream>>>(
-            p->ring_bits_input,nullptr,p->basis_factors,words,p->partial);
+    ring_basis_products<<<unsigned(blocks),threads,0,stream>>>(
+        p->ring_bits_input,p->arena,words,p->partial);
     const auto* input=reduce_partials(stream,*p,blocks);
     ring_basis_check<<<1,threads,0,stream>>>(input,blocks,p->ring_state,valid);
     return cudaGetLastError();

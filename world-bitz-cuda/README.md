@@ -75,11 +75,6 @@ when supplied. The original packed witness is still `Inputs::bits`, and
 destruction of the plan. The caller also receives `RingState` with the target and
 the continuing transcript. Commitment data and execution of Flock belong to the
 caller. Projection scratch, retained values, and the final basis share the GKR arena.
-Set `RingSwitch::defer_basis` to expose `ring_basis_factors(plan)` instead of
-writing the dense coefficient array during replay. The packed inner-product
-check consumes these factors directly. Export still materializes the coefficients
-on the device and checks them against World and Flock. The CUDA Flock prover is
-outside this benchmark.
 
 The column SHAKE128 runs on a separate stream after column totals. The graph
 joins it before the first GKR round, after packing and building the product
@@ -106,20 +101,20 @@ For one GPU rental use `BITZ_RING_DIAGNOSTICS=1` on the launcher, or pass
 ```sh
 mkdir -p fixtures/b300
 oracle=oracle/target/release/bitz-cuda-oracle
-for geometry in "13 7" "16 7" "20 12" "25 7" "14 21" "21 14"; do
+for geometry in "13 7" "16 7" "7 14" "20 12" "25 7" "14 21" "21 14"; do
     read -r t s <<< "$geometry"
     base="fixtures/b300/r${t}-c${s}"
     "$oracle" prepare-columns-compact "$base-columns.bin" "$t" "$s" 0
     "$oracle" prepare-post-statement "$base-post.bin" "$t" "$s" 100
     "$oracle" prepare-ring-statement "$base-ring.bin" "$t" "$s" 0 100
-    if [[ $s == 7 && ( $t == 13 || $t == 16 ) ]]; then
+    if [[ ( $s == 7 && ( $t == 13 || $t == 16 ) ) || ( $t == 7 && $s == 14 ) ]]; then
         "$oracle" prepare-post-reference "$base-post-reference.bin" "$t" "$s" 0
         "$oracle" prepare-ring-reference "$base-ring-reference.bin" "$t" "$s" 0 100
     fi
 done
 ```
 
-The two small cases must match their precomputed World and Flock records before
+The three small cases must match their precomputed World and Flock records before
 any large case runs. Every prefix case checks the packed witness and basis inner
 product against the ring target on the GPU after the final replay, outside the
 timed samples. The two largest shapes have the same bit count and cover the
@@ -168,13 +163,3 @@ Place one `prepare-columns` fixture for each diagnostic shape under `fixtures/b3
 named `r{row_log}-c{column_log}-columns.bin`. The campaign checks them before running
 any benchmark. The retained small proof and its `.columns` companion can be checked
 together with `verify-columns`.
-
-
-To compare a previous dense prefix binary against the current dense and
-deferred modes, use `gpu-diagnostics.py --ring-switch --baseline-binary PATH`.
-For the B300 launcher, put the previous binary in its archive as `gkr-prior`
-and set both `BITZ_RING_DIAGNOSTICS=1` and `BITZ_COMPARE_BASIS=1`. Prepare
-column, post and ring fixtures for `13 7`, `16 7`, `7 14`, `14 21`, and
-`21 14`. Prepare the reference outputs for the first three shapes. The
-deferred graph time stops at the factors; compare its graph plus packed
-inner-product time with dense graph plus packed inner-product time.

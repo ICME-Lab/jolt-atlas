@@ -1,0 +1,511 @@
+#pragma once
+
+#include "shake.cuh"
+
+namespace bitz_cuda {
+
+constexpr unsigned threads = 256;
+constexpr unsigned tile_limit = 4096;
+constexpr unsigned transpose_rows = 256;
+constexpr unsigned transpose_columns = 64;
+constexpr unsigned warp_mask = 0xffffffffu;
+using Index = uint64_t;
+
+struct WidePair { F256 value, leading; };
+struct Children { F128 l0, l1, r0, r1; };
+struct Weights {
+    const F128* inner;
+    const F128* outer;
+    Index width;
+    Index groups;
+};
+
+__device__ __forceinline__ F128 mul(F128 a, F128 b) { return ghash_mul_karatsuba(a, b); }
+__device__ __forceinline__ F128 add(F128 a, F128 b) { return f128_add(a, b); }
+__device__ __forceinline__ F128 fold(F128 a, F128 b, F128 r) { return add(a, mul(r, add(a, b))); }
+
+__device__ __forceinline__ void merge(WidePair& sum, const WidePair& value) {
+    f256_xor(sum.value, value.value);
+    f256_xor(sum.leading, value.leading);
+}
+
+__device__ __forceinline__ u64 warp_xor(u64 x, unsigned mask = warp_mask) {
+    const u64 lo = __reduce_xor_sync(mask, uint32_t(x));
+    const u64 hi = __reduce_xor_sync(mask, uint32_t(x >> 32));
+    return lo | (hi << 32);
+}
+
+__device__ __forceinline__ F256 warp_sum(F256 x) {
+    return {warp_xor(x.r0), warp_xor(x.r1), warp_xor(x.r2), warp_xor(x.r3)};
+}
+
+__device__ __forceinline__ WidePair block_sum(WidePair x, WidePair* warps) {
+    const unsigned lane = threadIdx.x & 31;
+    const unsigned warp = threadIdx.x >> 5;
+    x = {warp_sum(x.value), warp_sum(x.leading)};
+    if (lane == 0) warps[warp] = x;
+    __syncthreads();
+    if (warp == 0) {
+        x = lane < threads / 32 ? warps[lane] : WidePair{};
+        return {warp_sum(x.value), warp_sum(x.leading)};
+    }
+    return {};
+}
+
+__device__ __forceinline__ WidePair weighted(WidePair x, const Weights& eq, Index group) {
+    if (eq.groups == 1) return x;
+    const F128 e = eq.outer[group];
+    return {mul_unreduced_karatsuba(e, f256_reduce(x.value)),
+            mul_unreduced_karatsuba(e, f256_reduce(x.leading))};
+}
+
+__device__ __forceinline__ void accumulate(WidePair& sum, Children c, bool at_one,
+                                           F128 e, bool unit) {
+    F128 left = at_one ? c.l1 : c.l0;
+    F128 diff = add(c.l0, c.l1);
+    if (!unit) {
+        left = mul(e, left);
+        diff = mul(e, diff);
+    }
+    f256_xor(sum.value, mul_unreduced_karatsuba(left, at_one ? c.r1 : c.r0));
+    f256_xor(sum.leading, mul_unreduced_karatsuba(diff, add(c.r0, c.r1)));
+}
+
+__device__ __forceinline__ Index index() {
+    return Index(blockIdx.x) * blockDim.x + threadIdx.x;
+}
+
+__device__ __forceinline__ uint32_t spread(uint32_t byte) {
+    uint32_t x = (byte | (byte << 12)) & 0x000f000fu;
+    x = (x | (x << 6)) & 0x03030303u;
+    return (x | (x << 3)) & 0x11111111u;
+}
+
+__device__ __forceinline__ uint32_t transpose_word(uint32_t v, unsigned lane) {
+    constexpr uint32_t masks[] = {0x55555555u, 0x33333333u, 0x0f0f0f0fu, 0x00ff00ffu, 0x0000ffffu};
+    #pragma unroll
+    for (unsigned k = 0; k < 5; ++k) {
+        unsigned step = 1u << k;
+        uint32_t other = __shfl_xor_sync(warp_mask, v, step);
+        uint32_t low = masks[k];
+        v = (lane & step) ? (v & ~low) | ((other & ~low) >> step)
+                          : (v & low) | ((other & low) << step);
+    }
+    return v;
+}
+
+// Use contiguous input loads along rows and contiguous output stores along
+// columns. A warp transposes a 32x32 sub-tile in registers between the two.
+__global__ void pack_tree(const uint32_t* bits, uint32_t* nibbles, Index rows, Index cols) {
+    constexpr unsigned row_words = transpose_rows / 32;
+    constexpr unsigned out_words = transpose_columns / 8;
+    __shared__ uint32_t in[4][row_words][transpose_columns + 1];
+    __shared__ uint32_t out[transpose_rows][out_words + 1];
+    const Index col_tiles = cols / transpose_columns;
+    const Index row = Index(blockIdx.x) / col_tiles * transpose_rows;
+    const Index col = Index(blockIdx.x) % col_tiles * transpose_columns;
+    for (unsigned j = threadIdx.x; j < transpose_columns * row_words; j += blockDim.x) {
+        const unsigned c = j / row_words, w = j % row_words;
+        if (row + 32 * w < rows / 4) {
+            const Index offset = (col + c) * (rows / 32) + row / 32 + w;
+            #pragma unroll
+            for (unsigned q = 0; q < 4; ++q) in[q][w][c] = bits[offset + q * (rows / 128)];
+        }
+    }
+    __syncthreads();
+    const unsigned lane = threadIdx.x & 31;
+    for (unsigned work = threadIdx.x / 32; work < row_words * 2; work += blockDim.x / 32) {
+        const unsigned w = work / 2, c = (work & 1) * 32;
+        if (row + 32 * w < rows / 4) {
+            uint32_t plane[4];
+            #pragma unroll
+            for (unsigned q = 0; q < 4; ++q) {
+                plane[q] = transpose_word(in[q][w][c + lane], lane);
+            }
+            #pragma unroll
+            for (unsigned k = 0; k < 4; ++k) {
+                uint32_t word = 0;
+                #pragma unroll
+                for (unsigned q = 0; q < 4; ++q) word |= spread((plane[q] >> (k * 8)) & 255) << q;
+                out[32 * w + lane][c / 8 + k] = word;
+            }
+        }
+    }
+    __syncthreads();
+    for (unsigned j = threadIdx.x; j < transpose_rows * out_words; j += blockDim.x) {
+        const Index r = row + j / out_words;
+        const unsigned w = j % out_words;
+        if (r < rows / 4) nibbles[r * (cols / 8) + col / 8 + w] = out[j / out_words][w];
+    }
+}
+
+__global__ void make_tables(const F128* images, F128* tables, Index groups) {
+    const Index g = index();
+    if (g >= groups) return;
+    F128 t[16];
+    t[0] = {1, 0};
+    #pragma unroll
+    for (unsigned q = 0; q < 4; ++q) {
+        const F128 value = images[g + q * groups];
+        t[1u << q] = value;
+        #pragma unroll
+        for (unsigned k = 1; k < (1u << q); ++k) t[(1u << q) + k] = mul(t[k], value);
+    }
+    #pragma unroll
+    for (unsigned k = 0; k < 16; ++k) tables[16 * g + k] = t[k];
+}
+
+// The same products are reused by all column tiles that share a table.
+__global__ void make_products(const F128* tables, F128* products, Index groups) {
+    const Index j = index(), g = j / 16;
+    const unsigned p = j & 15;
+    if (g >= groups) return;
+    const F128* t = tables + g * 16;
+    products[j] = mul(add(t[p & 2], t[p & 1]), add(t[p & 8], t[p & 4]));
+    if (g < groups / 2) {
+        const F128* u = t + groups * 8;
+        F128* cross = products + groups * 16 + g * 32;
+        cross[p] = mul(u[p & 5], t[p & 10]);
+        cross[p + 16] = mul(t[p & 5], u[p & 10]);
+    }
+}
+
+__device__ __forceinline__ unsigned nibble(const uint32_t* bits, Index j) {
+    return (bits[j / 8] >> (4 * (j & 7))) & 15;
+}
+
+__global__ void start_upper(const uint32_t* bits, const F128* tables, F128* out,
+                            unsigned col_log, Index size) {
+    const Index j = index();
+    if (j < size) {
+        const Index b = j + size;
+        out[j] = mul(tables[(j >> col_log) * 16 + nibble(bits, j)],
+                     tables[(b >> col_log) * 16 + nibble(bits, b)]);
+    }
+}
+
+__global__ void product_layer(const F128* in, F128* out, Index size) {
+    const Index j = index();
+    if (j < size) out[j] = mul(in[j], in[j + size]);
+}
+
+// Prefix level k starts at 2^k-1. Generate each factor with one multiplication
+// per preceding entry, keeping both results (e + z*e, z*e).
+__global__ void eq_seed(const F128* point, F128* table, unsigned start, unsigned rounds) {
+    if (!threadIdx.x) table[0] = {1, 0};
+    __syncthreads();
+    for (unsigned i = 0; i < rounds; ++i) {
+        const unsigned size = 1u << i;
+        if (threadIdx.x < size) {
+            const F128 e = table[size - 1 + threadIdx.x];
+            const F128 half = mul(point[start + i], e);
+            table[2 * size - 1 + threadIdx.x] = add(e, half);
+            table[3 * size - 1 + threadIdx.x] = half;
+        }
+        __syncthreads();
+    }
+}
+
+__global__ void eq_extend(const F128* point, F128* table, unsigned start, unsigned round) {
+    const Index j = index(), size = Index(1) << round;
+    if (j < size) {
+        const F128 e = table[size - 1 + j];
+        const F128 half = mul(point[start + round], e);
+        table[2 * size - 1 + j] = add(e, half);
+        table[3 * size - 1 + j] = half;
+    }
+}
+
+__global__ void eq_output_seed(const F128* point, F128* table, unsigned rounds) {
+    if (!threadIdx.x) table[0] = {1, 0};
+    __syncthreads();
+    for (unsigned i = 0; i < rounds; ++i) {
+        const unsigned size = 1u << i;
+        if (threadIdx.x < size) {
+            const F128 e = table[threadIdx.x];
+            const F128 high = mul(point[i], e);
+            table[threadIdx.x] = add(e, high);
+            table[size + threadIdx.x] = high;
+        }
+        __syncthreads();
+    }
+}
+
+__global__ void eq_output_extend(const F128* point, F128* table, unsigned round) {
+    const Index j = index(), size = Index(1) << round;
+    if (j < size) {
+        const F128 e = table[j], high = mul(point[round], e);
+        table[j] = add(e, high);
+        table[size + j] = high;
+    }
+}
+
+__device__ __forceinline__ Weights weights(const F128* low, const F128* high,
+                                            unsigned split, unsigned axis) {
+    const Index width = Index(1) << (axis < split ? axis : split);
+    const Index groups = (Index(1) << axis) / width;
+    return {low + width - 1, high + groups - 1, width, groups};
+}
+
+template<unsigned Depth>
+__device__ __forceinline__ Children from_table(const uint32_t* bits, const F128* t,
+                                                unsigned s, Index j, Index stride) {
+    if constexpr (Depth == 0) {
+        const unsigned p = nibble(bits, j);
+        const F128* a = t + (j >> s) * 16;
+        return {a[p & 1], a[p & 2], a[p & 4], a[p & 8]};
+    } else if constexpr (Depth == 1) {
+        const Index k = j + stride;
+        const unsigned p = nibble(bits, j), q = nibble(bits, k);
+        const F128* a = t + (j >> s) * 16;
+        const F128* b = t + (k >> s) * 16;
+        return {a[p & 5], b[q & 5], a[p & 10], b[q & 10]};
+    } else {
+        const Index k = j + stride, l = k + stride, m = l + stride;
+        return {t[(j >> s) * 16 + nibble(bits, j)], t[(k >> s) * 16 + nibble(bits, k)],
+                t[(l >> s) * 16 + nibble(bits, l)], t[(m >> s) * 16 + nibble(bits, m)]};
+    }
+}
+
+__device__ __forceinline__ void bucket_xor(F128* row, unsigned key, F128 e, unsigned live) {
+    const unsigned group = __match_any_sync(live, key);
+    const F128 total{warp_xor(e.lo, group), warp_xor(e.hi, group)};
+    if ((threadIdx.x & 31) == __ffs(group) - 1) {
+        atomicXor(&row[key].lo, total.lo);
+        atomicXor(&row[key].hi, total.hi);
+    }
+}
+
+template<unsigned Depth>
+__global__ void compressed_message(const uint32_t* bits, const F128* tables, const F128* products,
+                                    Index table_groups, unsigned col_log, const F128* lo,
+                                    const F128* hi, unsigned split, unsigned axis,
+                                    const GkrState* state, WidePair* partial) {
+    __shared__ WidePair warps[threads / 32];
+    const auto eq = weights(lo, hi, split, axis);
+    const Index span = eq.width; // for LUT round 1, this never spans a table's column run
+    const Index base = Index(blockIdx.x) * span;
+    const Index stride = Index(1) << axis;
+    const bool at_one = (state->point[axis].lo | state->point[axis].hi) == 0;
+    WidePair sum{};
+    if constexpr (Depth == 2) {
+        for (Index k = threadIdx.x; k < span; k += blockDim.x) {
+            accumulate(sum, from_table<Depth>(bits, tables, col_log, base + k, stride),
+                       at_one, eq.inner[k], span == 1);
+        }
+    } else {
+        constexpr unsigned bins = Depth == 0 ? 16 : 64;
+        __shared__ F128 buckets[(threads / 32) * bins];
+        for (unsigned k = threadIdx.x; k < (threads / 32) * bins; k += blockDim.x) buckets[k] = {};
+        __syncthreads();
+        F128* bucket = buckets + (threadIdx.x / 32) * bins;
+        for (Index start = 0; start < span; start += blockDim.x) {
+            const Index k = start + threadIdx.x;
+            const unsigned live = __ballot_sync(warp_mask, k < span);
+            if (k < span) {
+                const Index j = base + k;
+                const unsigned p = nibble(bits, j);
+                const F128 e = eq.inner[k];
+                bucket_xor(bucket, p, e, live);
+                if constexpr (Depth == 1) {
+                    const unsigned q = nibble(bits, j + stride);
+                    bucket_xor(bucket + 16, q, e, live);
+                    bucket_xor(bucket + 32, (q & 5) | (p & 10), e, live);
+                    bucket_xor(bucket + 48, (p & 5) | (q & 10), e, live);
+                }
+            }
+        }
+        __syncthreads();
+        if (threadIdx.x < bins) {
+            const unsigned k = threadIdx.x, p = k & 15;
+            const Index g = base >> col_log;
+            F128 e{};
+            for (unsigned w = 0; w < threads / 32; ++w) e = add(e, buckets[w * bins + k]);
+            if constexpr (Depth == 0) {
+                sum.value = mul_unreduced_karatsuba(e, tables[g * 16 + (p & (at_one ? 10 : 5))]);
+                sum.leading = mul_unreduced_karatsuba(e, products[g * 16 + p]);
+            } else {
+                F128 value;
+                if (k < 16) value = tables[g * 16 + p];
+                else if (k < 32) value = tables[((base + stride) >> col_log) * 16 + p];
+                else value = products[table_groups * 16 + g * 32 + k - 32];
+                sum.leading = mul_unreduced_karatsuba(e, value);
+                if (k / 16 == unsigned(at_one)) sum.value = sum.leading;
+            }
+        }
+    }
+    sum = block_sum(sum, warps);
+    if (!threadIdx.x) partial[blockIdx.x] = weighted(sum, eq, blockIdx.x);
+}
+
+template<unsigned Depth>
+__global__ void compressed_bind(const uint32_t* bits, const F128* tables, unsigned s, unsigned axis,
+                                 const GkrState* state, F128* left, F128* right) {
+    const Index j = index(), stride = Index(1) << axis;
+    if (j >= stride) return;
+    const Children c = from_table<Depth>(bits, tables, s, j, stride);
+    const F128 r = state->next[axis];
+    left[j] = fold(c.l0, c.l1, r);
+    right[j] = fold(c.r0, c.r1, r);
+}
+
+template<bool Bind>
+__device__ __forceinline__ Children dense_pair(F128* left, F128* right, Index j, Index half,
+                                               F128 r) {
+    if constexpr (!Bind) return {left[j], left[j + half], right[j], right[j + half]};
+    // Each thread owns all four input positions. Its two stores are in its
+    // own input positions, so adjacent work never aliases the in-place fold.
+    Children c = {fold(left[j], left[j + 2 * half], r),
+                  fold(left[j + half], left[j + 3 * half], r),
+                  fold(right[j], right[j + 2 * half], r),
+                  fold(right[j + half], right[j + 3 * half], r)};
+    left[j] = c.l0; left[j + half] = c.l1;
+    right[j] = c.r0; right[j + half] = c.r1;
+    return c;
+}
+
+// Depth 0..2 binds the compressed first round and accumulates round two on
+// the fly. Depth 3 is the first dense round, 4 is a fused dense fold/message.
+template<unsigned Depth>
+__global__ void message(F128* left, F128* right, const uint32_t* bits, const F128* tables,
+                        unsigned col_log, const F128* lo, const F128* hi, unsigned split,
+                        unsigned axis, const GkrState* state, WidePair* partial) {
+    __shared__ WidePair warps[threads / 32];
+    const auto eq = weights(lo, hi, split, axis);
+    const Index span = eq.width < tile_limit ? eq.width : tile_limit;
+    const Index base = Index(blockIdx.x) * span;
+    const Index half = Index(1) << axis, inner = base & (eq.width - 1);
+    const bool at_one = (state->point[axis].lo | state->point[axis].hi) == 0;
+    const F128 r = Depth == 3 ? F128{} : state->next[axis + 1];
+    WidePair sum{};
+    for (Index k = threadIdx.x; k < span; k += blockDim.x) {
+        const Index j = base + k;
+        Children c;
+        if constexpr (Depth < 3) {
+            Children a = from_table<Depth>(bits, tables, col_log, j, 2 * half);
+            Children b = from_table<Depth>(bits, tables, col_log, j + half, 2 * half);
+            c = {fold(a.l0, a.l1, r), fold(b.l0, b.l1, r),
+                 fold(a.r0, a.r1, r), fold(b.r0, b.r1, r)};
+            left[j] = c.l0; left[j + half] = c.l1;
+            right[j] = c.r0; right[j + half] = c.r1;
+        } else {
+            c = dense_pair<Depth == 4>(left, right, j, half, r);
+        }
+        accumulate(sum, c, at_one, eq.inner[inner + k], half == 1);
+    }
+    sum = block_sum(sum, warps);
+    if (!threadIdx.x) partial[blockIdx.x] = weighted(sum, eq, base / eq.width);
+}
+
+__device__ __forceinline__ WidePair partial_sum(const WidePair* input, Index begin, Index end,
+                                                WidePair* warps) {
+    WidePair sum{};
+    for (Index j = begin + threadIdx.x; j < end; j += blockDim.x) merge(sum, input[j]);
+    return block_sum(sum, warps);
+}
+
+__global__ void reduce(const WidePair* input, Index size, WidePair* output) {
+    __shared__ WidePair warps[threads / 32];
+    const Index begin = Index(blockIdx.x) * tile_limit;
+    const Index end = begin + tile_limit < size ? begin + tile_limit : size;
+    const auto sum = partial_sum(input, begin, end, warps);
+    if (!threadIdx.x) output[blockIdx.x] = sum;
+}
+
+__device__ __forceinline__ void emit(ShakeLane& shake, F128* out, F128 a, F128 b) {
+    if (shake.lane == 0) { out[0] = a; out[1] = b; }
+    shake.absorb(a, b);
+}
+
+__device__ __forceinline__ void emit_sums(ShakeLane& shake, F128* out, const WidePair& sum,
+                                          F128 scale) {
+    F128 a{}, b{};
+    if (shake.lane == 0) a = mul(scale, f256_reduce(sum.value));
+    if (shake.lane == 1) b = mul(scale, f256_reduce(sum.leading));
+    a = {lane_word(a.lo, 0), lane_word(a.hi, 0)};
+    b = {lane_word(b.lo, 1), lane_word(b.hi, 1)};
+    emit(shake, out, a, b);
+}
+
+__global__ void finish_round(const WidePair* input, Index count, GkrState* state, F128* out,
+                              unsigned axis) {
+    __shared__ WidePair warps[threads / 32];
+    auto sum = partial_sum(input, 0, count, warps);
+    if (threadIdx.x < 32) {
+        ShakeLane shake(state->shake);
+        emit_sums(shake, out, sum, state->equality);
+        const F128 r = shake.sample();
+        if (!threadIdx.x) {
+            state->next[axis] = r;
+            state->equality = mul(state->equality, add({1, 0}, add(r, state->point[axis])));
+        }
+        shake.save(state->shake);
+    }
+}
+
+__global__ void layer_tail(F128* left, F128* right, const F128* lo, const F128* hi,
+                           unsigned split, unsigned axes, unsigned top, bool pending,
+                           GkrState* state, F128* out) {
+    __shared__ WidePair warps[threads / 32];
+    __shared__ F128 next_r, left_end, right_end;
+    ShakeLane shake;
+    const bool transcript = threadIdx.x < 32;
+    if (transcript) shake = ShakeLane(state->shake);
+    F128 r = pending ? state->next[top + 1] : F128{};
+    for (int axis = int(top); axis >= 0; --axis) {
+        const auto eq = weights(lo, hi, split, unsigned(axis));
+        const Index half = Index(1) << axis;
+        const F128 z = state->point[axis];
+        const bool at_one = (z.lo | z.hi) == 0;
+        WidePair all{};
+        for (Index group = 0; group < eq.groups; ++group) {
+            WidePair sum{};
+            for (Index k = threadIdx.x; k < eq.width; k += blockDim.x) {
+                const Index j = group * eq.width + k;
+                const Children c = pending ? dense_pair<true>(left, right, j, half, r)
+                                           : dense_pair<false>(left, right, j, half, r);
+                accumulate(sum, c, at_one, eq.inner[k], half == 1);
+            }
+            sum = block_sum(sum, warps);
+            if (threadIdx.x < 2) merge(all, weighted(sum, eq, group));
+            __syncthreads(); // shared warp partials may be overwritten in the next group
+        }
+        if (transcript) {
+            emit_sums(shake, out + 2 * (top - axis), all, state->equality);
+            const F128 challenge = shake.sample();
+            if (!threadIdx.x) {
+                next_r = state->next[axis] = challenge;
+                state->equality = mul(state->equality, add({1, 0}, add(z, challenge)));
+            }
+        }
+        __syncthreads();
+        r = next_r;
+        pending = true;
+    }
+    if (!threadIdx.x) {
+        left_end = fold(left[0], left[1], r);
+        right_end = fold(right[0], right[1], r);
+    }
+    __syncthreads();
+    if (transcript) {
+        emit(shake, out + 2 * (top + 1), left_end, right_end);
+        const F128 t = shake.sample();
+        shake.save(state->shake);
+        if (!threadIdx.x) {
+            state->next[axes] = t;
+            state->leaf = fold(left_end, right_end, t);
+            state->equality = {1, 0};
+        }
+    }
+    __syncthreads();
+    for (unsigned j = threadIdx.x; j <= axes; j += blockDim.x) state->point[j] = state->next[j];
+}
+
+__global__ void finish_factors(const F128* images, const F128* rows, Index row_count, F128* out,
+                                const GkrState* state, F128* target) {
+    const Index j = index();
+    if (j < row_count) out[j] = mul(rows[j], add(images[j], {1, 0}));
+    if (!j) *target = add(state->leaf, {1, 0});
+}
+
+} // namespace bitz_cuda

@@ -44,8 +44,11 @@ def ssh_command(pod_id, run_dir, deadline):
 def main():
     run_dir = Path(os.environ["BITZ_RUN_DIR"])
     archive = run_dir / "input.tar.gz"
-    if not archive.is_file():
-        raise FileNotFoundError(archive)
+    source = run_dir / "source.tar.gz"
+    prebuilt = run_dir / "b300-linux-amd64.tar.gz"
+    for bundle in (archive, source, prebuilt):
+        if not bundle.is_file():
+            raise FileNotFoundError(bundle)
     deadline = float(os.environ["BITZ_RENTAL_DEADLINE"])
     measurement_deadline = deadline - 120
     ssh = ssh_command(
@@ -54,16 +57,20 @@ def main():
     )
     remote = "/root/bitz-bench"
     upload = f"mkdir -p {remote} && tar -xzf - -C {remote}"
-    source = run_dir / "source.tar.gz"
-    for bundle in (archive, source) if source.is_file() else (archive,):
+    for bundle in (archive, source):
         with bundle.open("rb") as data:
             subprocess.run([*ssh, upload], stdin=data, check=True,
                            timeout=max(1, measurement_deadline - time.monotonic()))
+    upload_binaries = f"mkdir -p {remote}/bin && tar -xzf - -C {remote}/bin"
+    with prebuilt.open("rb") as data:
+        subprocess.run([*ssh, upload_binaries], stdin=data, check=True,
+                       timeout=max(1, measurement_deadline - time.monotonic()))
     budget = (measurement_deadline - time.monotonic() - 15) / 60
     if budget <= 0:
         raise RuntimeError("No measurement time remaining after upload")
     campaign = shlex.join([
         "python3", "campaign.py", "--arch", "sm_103", "--output", "results/b300",
+        "--prebuilt", f"{remote}/bin",
         "--fixtures", "fixtures/b300", "--max-log", "32",
         "--shape", "21", "13", "--shape", "21", "14", "--budget-minutes", str(budget),
     ])
@@ -72,19 +79,13 @@ cd {remote}/world-bitz-cuda
 mkdir -p results/b300
 exec > >(tee results/setup.log) 2>&1
 nvidia-smi
-export PATH="/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH"
+export PATH="/usr/local/cuda/bin:$PATH"
 export LD_LIBRARY_PATH="/usr/local/cuda/lib64:/usr/local/nvidia/lib64:${{LD_LIBRARY_PATH:-}}"
 driver="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)"
 if [ "${{driver%%.*}}" -lt 610 ]; then
     test -e /usr/local/cuda-13.3/compat/libcuda.so.1
     export LD_LIBRARY_PATH="/usr/local/cuda-13.3/compat:$LD_LIBRARY_PATH"
 fi
-nvcc --version
-if ! command -v rustup >/dev/null; then
-    set -o pipefail
-    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-fi
-rustup toolchain install 1.97.1 --profile minimal
 exec {campaign}
 """
     try:

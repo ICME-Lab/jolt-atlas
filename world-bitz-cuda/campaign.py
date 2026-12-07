@@ -214,8 +214,15 @@ class Campaign:
             self.env["RAYON_NUM_THREADS"] = str(args.cpu_threads)
         self.env.setdefault("CUDA_VISIBLE_DEVICES", "0")
         self.gpu_id = self.env["CUDA_VISIBLE_DEVICES"].split(",")[0]
-        self.bench = ROOT / "build" / args.arch / "gkr-bench"
-        self.oracle = ROOT / "oracle/target/release/bitz-cuda-oracle"
+        if args.prebuilt:
+            self.bench = args.prebuilt.resolve() / "gkr-bench"
+            self.oracle = args.prebuilt.resolve() / "bitz-cuda-oracle"
+            for binary in (self.bench, self.oracle):
+                if not binary.is_file() or not os.access(binary, os.X_OK):
+                    raise SystemExit(f"Missing prebuilt executable: {binary}")
+        else:
+            self.bench = ROOT / "build" / args.arch / "gkr-bench"
+            self.oracle = ROOT / "oracle/target/release/bitz-cuda-oracle"
         self.state = self.directory / "campaign.json"
         identity = {
             "source": fingerprint(), "host": platform.node(), "arch": args.arch,
@@ -237,6 +244,11 @@ class Campaign:
                 "git", "-C", ROOT / "../world-bitz-cpu/.upstream", "diff", "--binary", "HEAD"
             ]) or "").encode()).hexdigest(),
         }
+        if args.prebuilt:
+            identity["binaries"] = {
+                binary.name: hashlib.sha256(binary.read_bytes()).hexdigest()
+                for binary in (self.bench, self.oracle)
+            }
         if self.state.exists():
             self.data = json.loads(self.state.read_text())
             if self.data["environment"] != identity:
@@ -412,12 +424,13 @@ class Campaign:
         return self.measured(case, f"profile-{name}", measure)
 
     def sweep(self, sizes, layouts):
-        if self.call(["make", f"CUDA_ARCH={self.args.arch}"], self.directory / "build-cuda.log",
-                     self.env):
-            raise SystemExit("CUDA build failed. See build-cuda.log.")
-        if self.call(["cargo", f"+{self.args.rust}", "build", "--release", "--manifest-path", "oracle/Cargo.toml",
-                      "--target-dir", "oracle/target"], self.directory / "build-cpu.log", self.env):
-            raise SystemExit("World CPU benchmark build failed. See build-cpu.log.")
+        if not self.args.prebuilt:
+            if self.call(["make", f"CUDA_ARCH={self.args.arch}"], self.directory / "build-cuda.log",
+                         self.env):
+                raise SystemExit("CUDA build failed. See build-cuda.log.")
+            if self.call(["cargo", f"+{self.args.rust}", "build", "--release", "--manifest-path", "oracle/Cargo.toml",
+                          "--target-dir", "oracle/target"], self.directory / "build-cpu.log", self.env):
+                raise SystemExit("World CPU benchmark build failed. See build-cpu.log.")
 
         anchors = []
         transitions = []
@@ -611,6 +624,7 @@ def main():
     parser.add_argument("--profiles", type=int, default=1)
     parser.add_argument("--budget-minutes", type=float, default=60, help="campaign wall-time limit, 0 disables it")
     parser.add_argument("--fixtures", type=Path, help="directory of pre-generated World fixtures")
+    parser.add_argument("--prebuilt", type=Path, help="directory containing both compiled benchmark binaries")
     parser.add_argument("--prepare-only", action="store_true", help="prepare coarse and explicit fixtures on CPU")
     parser.add_argument("--full", action="store_true", help="also benchmark and tune all GPU variants")
     parser.add_argument("--cpu-threads", type=int)

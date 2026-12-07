@@ -54,9 +54,11 @@ def main():
     )
     remote = "/root/bitz-bench"
     upload = f"mkdir -p {remote} && tar -xzf - -C {remote}"
-    with archive.open("rb") as data:
-        subprocess.run([*ssh, upload], stdin=data, check=True,
-                       timeout=max(1, measurement_deadline - time.monotonic()))
+    source = run_dir / "source.tar.gz"
+    for bundle in (archive, source) if source.is_file() else (archive,):
+        with bundle.open("rb") as data:
+            subprocess.run([*ssh, upload], stdin=data, check=True,
+                           timeout=max(1, measurement_deadline - time.monotonic()))
     budget = (measurement_deadline - time.monotonic() - 15) / 60
     if budget <= 0:
         raise RuntimeError("No measurement time remaining after upload")

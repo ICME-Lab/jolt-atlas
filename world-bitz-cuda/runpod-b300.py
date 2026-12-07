@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upload the prepared GKR campaign, run it on a B300 and collect results."""
+"""Run the prebuilt CUDA GKR benchmark on a B300 and collect results."""
 
 import ipaddress
 import json
@@ -43,7 +43,7 @@ def ssh_command(pod_id, run_dir, deadline):
 
 def main():
     run_dir = Path(os.environ["BITZ_RUN_DIR"])
-    archive = run_dir / "input.tar.gz"
+    archive = run_dir / "input.tar.zst"
     source = run_dir / "source.tar.gz"
     prebuilt = run_dir / "b300-linux-amd64.tar.gz"
     for bundle in (archive, source, prebuilt):
@@ -56,8 +56,8 @@ def main():
         min(measurement_deadline, time.monotonic() + 480),
     )
     remote = "/root/bitz-bench"
-    upload = f"mkdir -p {remote} && tar -xzf - -C {remote}"
-    for bundle in (archive, source):
+    for bundle, tar_flags in ((source, "-xzf"), (archive, "--zstd -xf")):
+        upload = f"mkdir -p {remote} && tar {tar_flags} - -C {remote}"
         with bundle.open("rb") as data:
             subprocess.run([*ssh, upload], stdin=data, check=True,
                            timeout=max(1, measurement_deadline - time.monotonic()))
@@ -69,10 +69,9 @@ def main():
     if budget <= 0:
         raise RuntimeError("No measurement time remaining after upload")
     campaign = shlex.join([
-        "python3", "campaign.py", "--arch", "sm_103", "--output", "results/b300",
-        "--prebuilt", f"{remote}/bin",
-        "--fixtures", "fixtures/b300", "--max-log", "32",
-        "--shape", "21", "13", "--shape", "21", "14", "--budget-minutes", str(budget),
+        "python3", "gpu-campaign.py", "--output", "results/b300",
+        "--binary", f"{remote}/bin/gkr-bench",
+        "--fixtures", "fixtures/b300", "--budget-minutes", str(budget),
     ])
     action = f"""set -e
 cd {remote}/world-bitz-cuda
@@ -94,11 +93,7 @@ exec {campaign}
             timeout=max(1, measurement_deadline - time.monotonic()),
         )
     finally:
-        # Keep the report and logs. The fixtures and profiler captures are large.
-        collect = (
-            f"tar -czf - --exclude='*.bin' --exclude='*.nsys-rep' "
-            f"--exclude='*.sqlite' -C {remote}/world-bitz-cuda results"
-        )
+        collect = f"tar -czf - -C {remote}/world-bitz-cuda results"
         partial = run_dir / "results.tar.gz.partial"
         with partial.open("wb") as data:
             subprocess.run([*ssh, collect], stdout=data, check=True,

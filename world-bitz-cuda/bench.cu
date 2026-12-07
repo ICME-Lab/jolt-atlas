@@ -1,6 +1,7 @@
 #include "shake.cuh"
 #include <cuda_profiler_api.h>
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
@@ -15,6 +16,7 @@
 using bitz_cuda::GkrPlan;
 using bitz_cuda::Integer128;
 using bitz_cuda::PostState;
+using bitz_cuda::RingState;
 using bitz_cuda::GkrState;
 using bitz_cuda::ShakeLane;
 
@@ -66,8 +68,8 @@ __global__ void handoff_challenge(const GkrState* state, F128* next) {
     if (!threadIdx.x) *next = challenge;
 }
 
-__global__ void post_handoff_challenge(const PostState* state, F128* next) {
-    ShakeLane shake(state->shake);
+__global__ void continuation_challenge(const bitz_cuda::ShakeState* state, F128* next) {
+    ShakeLane shake(*state);
     shake.absorb({1, 0}, {2, 0});
     const auto challenge = shake.sample();
     if (!threadIdx.x) *next = challenge;
@@ -150,6 +152,11 @@ int main(int argc, char** argv) {
         return 2;
     }
     const auto* post_statement_file = std::getenv("BITZ_POST_STATEMENT");
+    const auto* ring_statement_file = std::getenv("BITZ_RING_STATEMENT");
+    if (ring_statement_file && !post_statement_file) {
+        std::fprintf(stderr, "BITZ_RING_STATEMENT requires BITZ_POST_STATEMENT\n");
+        return 2;
+    }
     const bool prepack = std::getenv("BITZ_PREPACK");
     if ((opening_columns || post_statement_file) && prepack) {
         std::fprintf(stderr, "The integrated graph packs the original witness on replay\n");
@@ -274,6 +281,34 @@ int main(int argc, char** argv) {
                               cudaMemcpyHostToDevice, stream));
         check(cudaStreamSynchronize(stream));
     }
+    if (ring_statement_file) {
+        std::ifstream file(ring_statement_file, std::ios::binary);
+        uint32_t header[3]{};
+        if (!file.read(reinterpret_cast<char*>(header),sizeof(header)) ||
+            header[0]!=0x31474e52u || !header[1] || header[1]>4096 ||
+            (header[2] && header[2]!=t+s-7)) {
+            std::fprintf(stderr,"Invalid ring switch fixture: %s\n",ring_statement_file);
+            return 1;
+        }
+        std::vector<uint8_t> statement(header[1]);
+        std::vector<F128> ood(header[2] ? header[2]+1 : 0);
+        if (!file.read(reinterpret_cast<char*>(statement.data()),statement.size()) ||
+            (!ood.empty() && !file.read(reinterpret_cast<char*>(ood.data()),ood.size()*sizeof(F128))) ||
+            file.peek()!=std::char_traits<char>::eof()) {
+            std::fprintf(stderr,"Malformed ring switch fixture: %s\n",ring_statement_file);
+            return 1;
+        }
+        auto* binding=buffer<uint8_t>(statement.size());
+        check(cudaMemcpyAsync(binding,statement.data(),statement.size(),cudaMemcpyHostToDevice,stream));
+        F128* point=nullptr;
+        if (!ood.empty()) {
+            point=buffer<F128>(ood.size());
+            check(cudaMemcpyAsync(point,ood.data(),ood.size()*sizeof(F128),cudaMemcpyHostToDevice,stream));
+        }
+        out.ring={binding,statement.size(),point,point ? point+header[2] : nullptr,
+                  buffer<RingState>(1),buffer<F128>(128)};
+        check(cudaStreamSynchronize(stream));
+    }
     GkrPlan* plan = nullptr;
     if (check_api) {
         auto invalid = out;
@@ -388,9 +423,15 @@ int main(int argc, char** argv) {
         bitz_cuda::PostTiming record;
         check(cudaMemcpy(&record, out.post.timing, sizeof(record), cudaMemcpyDeviceToHost));
         constexpr double ms = 1e6;
-        std::printf("post_timing=1 digest_ready_ms=%.6f elapsed_ms=%.6f tail_index=%u\n",
+        std::printf("post_timing=1 digest_ready_ms=%.6f elapsed_ms=%.6f projection_ms=%.6f "
+                    "row_rounds_ms=%.6f column_contraction_ms=%.6f column_rounds_ms=%.6f ring_ms=%.6f\n",
                     (record.digest_done_ns - record.start_ns) / ms,
-                    (record.finish_ns - record.start_ns) / ms, record.tail_index);
+                    (record.finish_ns - record.start_ns) / ms,
+                    (record.projection_done_ns - record.start_ns) / ms,
+                    (record.rows_done_ns - record.projection_done_ns) / ms,
+                    (record.columns_ready_ns - record.rows_done_ns) / ms,
+                    (record.finish_ns - record.columns_ready_ns) / ms,
+                    out.ring.state ? (record.ring_done_ns - record.finish_ns) / ms : 0.0);
         u64 last = record.start_ns;
         for (unsigned round = 0; round < t+s; ++round) {
             const u64 done = record.round_done_ns[round];
@@ -398,6 +439,16 @@ int main(int argc, char** argv) {
                         round + 1, (done - record.start_ns) / ms, (done - last) / ms);
             last = done;
         }
+    }
+
+    RingState ring{};
+    if (out.ring.state) {
+        check(cudaMemcpy(&ring,out.ring.state,sizeof(ring),cudaMemcpyDeviceToHost));
+        if (!ring.valid) {
+            std::fprintf(stderr,"Ring switch claim failed its device check\n");
+            return 1;
+        }
+        std::printf("ring_valid=1 packed_target=%016llx%016llx\n",ring.target.hi,ring.target.lo);
     }
 
     if (export_proof) {
@@ -445,7 +496,9 @@ int main(int argc, char** argv) {
             std::vector<F128> records(2*(t+s)+1);
             check(cudaMemcpy(records.data(),out.post.messages,records.size()*sizeof(F128),
                              cudaMemcpyDeviceToHost));
-            post_handoff_challenge<<<1,32,0,stream>>>(out.post.state,challenge);
+            const auto* post_shake=reinterpret_cast<const bitz_cuda::ShakeState*>(
+                reinterpret_cast<const char*>(out.post.state)+offsetof(PostState,shake));
+            continuation_challenge<<<1,32,0,stream>>>(post_shake,challenge);
             F128 next;
             check(cudaMemcpyAsync(&next,challenge,sizeof(F128),cudaMemcpyDeviceToHost,stream));
             check(cudaStreamSynchronize(stream));
@@ -458,10 +511,47 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
+        if (out.ring.state) {
+            const std::string path=std::string(argv[6])+".ring";
+            std::ofstream ring_file(path,std::ios::binary);
+            const auto write_host=[&](const F128* records,uint64_t count) {
+                ring_file.write(reinterpret_cast<const char*>(records),count*sizeof(F128));
+            };
+            const auto* ring_shake=reinterpret_cast<const bitz_cuda::ShakeState*>(
+                reinterpret_cast<const char*>(out.ring.state)+offsetof(RingState,shake));
+            continuation_challenge<<<1,32,0,stream>>>(ring_shake,challenge);
+            F128 next,claims[128];
+            check(cudaMemcpy(claims,out.ring.claims,sizeof(claims),cudaMemcpyDeviceToHost));
+            check(cudaMemcpy(&next,challenge,sizeof(F128),cudaMemcpyDeviceToHost));
+            write_host(claims,128);
+            write_host(ring.batching_point,7);
+            write_host(&ring.ood_coefficient,1);
+            write_host(&ring.target,1);
+            write_host(&next,1);
+            const auto* basis=bitz_cuda::ring_basis(plan);
+            const uint64_t count=rows*columns/128;
+            std::vector<F128> chunk(std::min<uint64_t>(count,1u<<16));
+            for (uint64_t i=0;i<count;i+=chunk.size()) {
+                const uint64_t n=std::min<uint64_t>(chunk.size(),count-i);
+                check(cudaMemcpy(chunk.data(),basis+i,n*sizeof(F128),cudaMemcpyDeviceToHost));
+                write_host(chunk.data(),n);
+            }
+            ring_file.close();
+            if (!ring_file) {
+                std::fprintf(stderr,"Cannot write ring switch proof: %s\n",path.c_str());
+                return 1;
+            }
+        }
         check(cudaFree(challenge));
     }
 
     bitz_cuda::destroy(plan);
+    if (out.ring.state) {
+        if (out.ring.ood_point) check(cudaFree(const_cast<F128*>(out.ring.ood_point)));
+        check(cudaFree(out.ring.claims));
+        check(cudaFree(out.ring.state));
+        check(cudaFree(const_cast<uint8_t*>(out.ring.statement)));
+    }
     if (out.post.state) {
         if (out.post.timing) check(cudaFree(out.post.timing));
         check(cudaFree(out.post.messages));

@@ -27,6 +27,7 @@ CASES = (
 
 
 POST_CHECK_SHAPES = {(13, 7), (8, 12)}
+RING_CHECK_SHAPES = {(13, 7), (15, 7)}
 POST_CASES = (
     (13, 7, ("baseline", "post")),
     (8, 12, ("baseline", "post")),
@@ -35,6 +36,14 @@ POST_CASES = (
     (21, 13, ("baseline", "post")),
     (21, 14, ("baseline", "post")),
 )
+
+RING_CASES = tuple((t, s, ("baseline", "prefix"))
+                   for t, s in ((13, 7), (15, 7), (20, 12), (25, 7), (21, 13), (21, 14)))
+
+
+def validation_shapes(args):
+    return RING_CHECK_SHAPES if args.ring_switch else POST_CHECK_SHAPES
+
 
 def fixture_path(folder, t, s, opening_columns):
     suffix = "columns" if opening_columns else "p0"
@@ -62,6 +71,11 @@ def reference_path(folder, t, s):
     return folder / f"r{t}-c{s}-post-reference.bin"
 
 
+def ring_path(folder, t, s, reference=False):
+    suffix = "-reference" if reference else ""
+    return folder / f"r{t}-c{s}-ring{suffix}.bin"
+
+
 def command(args, case, variant, reps, export=None):
     t, s = case
     tail = 256 if variant == "tail-256" else 1024
@@ -72,8 +86,10 @@ def command(args, case, variant, reps, export=None):
     has_fixture = fixture.is_file()
     if args.opening_columns and not has_fixture:
         raise FileNotFoundError(f"missing columns fixture: {fixture}")
-    if variant == "post":
+    if variant in ("post", "prefix"):
         env["BITZ_POST_STATEMENT"] = str(statement_path(args.fixtures, t, s))
+    if variant == "prefix":
+        env["BITZ_RING_STATEMENT"] = str(ring_path(args.fixtures, t, s))
     argv = [args.binary, t, s, reps, tail]
     if export is not None:
         argv.extend([fixture if has_fixture else "-", export])
@@ -102,13 +118,15 @@ def sample(args, case, folder, variant, deadline):
     proof = folder / f"{variant}.bin"
     sums = proof.with_suffix(".bin.columns")
     post_proof = proof.with_suffix(".bin.post")
-    keep = case in (POST_CHECK_SHAPES if args.post_gkr else {(13, 7)})
+    ring_proof = proof.with_suffix(".bin.ring")
+    keep = case in (validation_shapes(args) if args.post_gkr else {(13, 7)})
     export = not args.post_gkr or keep
     argv, env, has_fixture = command(args, case, variant, 5, proof if export else None)
     if args.opening_columns:
         sums.unlink(missing_ok=True)
     if args.post_gkr:
         post_proof.unlink(missing_ok=True)
+        ring_proof.unlink(missing_ok=True)
         proof.unlink(missing_ok=True)
     status = bounded_run(argv, log, env, deadline, 150)
     if status is None:
@@ -117,6 +135,7 @@ def sample(args, case, folder, variant, deadline):
         proof.unlink(missing_ok=True)
         sums.unlink(missing_ok=True)
         post_proof.unlink(missing_ok=True)
+        ring_proof.unlink(missing_ok=True)
         return {"status": "failed", "log": log.name, "exit": status}
     samples = read_samples(log, "gpu_sample=")
     if len(samples) != 5:
@@ -134,7 +153,7 @@ def sample(args, case, folder, variant, deadline):
         result["proof_sha256"] = digest(proof)
         if args.opening_columns:
             result["column_sums_sha256"] = digest(sums)
-    if variant == "post":
+    if variant in ("post", "prefix"):
         value = re.search(r"\bpost_valid=1 post_evaluation=([0-9a-f]{32})", log.read_text())
         if not value:
             raise ValueError(f"missing device post-GKR claim check in {log}")
@@ -145,6 +164,17 @@ def sample(args, case, folder, variant, deadline):
             result["post_reference_match"] = result["post_sha256"] == expected
             if not result["post_reference_match"]:
                 result["status"] = "mismatch against World post-GKR"
+    if variant == "prefix":
+        value = re.search(r"\bring_valid=1 packed_target=([0-9a-f]{32})", log.read_text())
+        if not value:
+            raise ValueError(f"missing device ring-switch claim check in {log}")
+        result["packed_target"] = value.group(1)
+        if export:
+            result["ring_sha256"] = digest(ring_proof)
+            expected = digest(ring_path(args.fixtures, *case, reference=True))
+            result["ring_reference_match"] = result["ring_sha256"] == expected
+            if not result["ring_reference_match"]:
+                result["status"] = "mismatch against World ring switch"
     if not args.post_gkr and (not keep or variant != "baseline"):
         proof.unlink()
         sums.unlink(missing_ok=True)
@@ -160,9 +190,13 @@ def stage(name):
     name = name.replace("message<(unsigned int)", "message<")
     for label, patterns in (
         ("post statement digest", ("post_blake_",)),
-        ("post packed rounds", ("post_packed", "post_tables", "post_fold_adjacent")),
-        ("post expansion and transpose", ("post_materialize", "post_copy_factors")),
-        ("post dense rounds", ("post_dense", "post_fold_factor")),
+        ("post row projection", ("post_projection_tables", "project_rows", "sum_projected_rows")),
+        ("post row and column sumchecks", ("post_axis_",)),
+        ("packed column contraction or ring scan", ("ring_contract_bits", "ring_direct_columns")),
+        ("post column weights", ("ring_join_",)),
+        ("ring claims", ("ring_reduce_retained", "ring_claim_reduce")),
+        ("ring transcript", ("ring_bind",)),
+        ("ring packed basis and target", ("ring_fill_basis", "ring_scale_ood", "ring_byte_tables", "ring_target")),
         ("post reduction and transcript", ("post_finish",)),
         ("post tail", ("post_tail",)),
         ("post timestamps", ("post_start_timing",)),
@@ -223,28 +257,15 @@ def post_timing(log, case):
     if not summaries or len(rounds) != sum(case):
         return {}
     summary = summaries[-1]
-    tail_index = int(summary["tail_index"])
     if any(round["post_round"] != index for index, round in enumerate(rounds, 1)):
         raise ValueError(f"post-GKR timing omitted a round in {log}")
-    if not 6 <= tail_index < len(rounds):
-        raise ValueError(f"invalid post-GKR tail timing in {log}")
-    before_tail = rounds[tail_index-1]["elapsed_ms"]
-    witness_bytes = 1 << (sum(case) - 3)
-    values_bytes = 1 << (sum(case) - 1)
-    # Value storage alone: each dense launch reads the live table and stores
-    # half as many entries. These are logical bytes, independent of cache hits.
-    dense_value_bytes = sum((values_bytes >> i) + (values_bytes >> (i + 1))
-                            for i in range(tail_index - 6))
     return {
-        "packed_input_bytes": 5 * witness_bytes,
-        "materialize_input_output_bytes": witness_bytes + values_bytes,
-        "dense_value_bytes": dense_value_bytes,
-        "expanded_values_bytes": values_bytes,
         "rounds": rounds, "digest_ready_ms": summary["digest_ready_ms"],
-        "packed_ms": rounds[4]["elapsed_ms"],
-        "materialize_ms": rounds[5]["interval_ms"],
-        "dense_ms": before_tail - rounds[5]["elapsed_ms"],
-        "tail_ms": summary["elapsed_ms"] - before_tail,
+        "projection_ms": summary["projection_ms"],
+        "row_rounds_ms": summary["row_rounds_ms"],
+        "column_contraction_ms": summary["column_contraction_ms"],
+        "column_rounds_ms": summary["column_rounds_ms"],
+        "ring_ms": summary["ring_ms"],
         "elapsed_ms": summary["elapsed_ms"],
     }
 
@@ -268,7 +289,7 @@ def trace(args, case, folder, variant, deadline):
             reason = str(error)
         else:
             result["diagnostics"] = read_samples(prefix.with_suffix(".log"), "gpu_diagnostics=")[-1]
-            if variant == "post":
+            if variant in ("post", "prefix"):
                 result["post_timing"] = post_timing(prefix.with_suffix(".log"), case)
             return {"status": "ok", **result}
     else:
@@ -277,9 +298,9 @@ def trace(args, case, folder, variant, deadline):
         log = prefix.with_suffix(".log")
         result = {"status": "raw trace saved", "reason": reason,
                   "diagnostics": read_samples(log, "gpu_diagnostics=")[-1]}
-        if variant == "post":
+        if variant in ("post", "prefix"):
             result["post_timing"] = post_timing(log, case)
-        if variant != "post" or result["post_timing"]:
+        if variant not in ("post", "prefix") or result["post_timing"]:
             return result
     env.pop("BITZ_PROFILE")
     env["BITZ_TIMING"] = "1"
@@ -287,7 +308,7 @@ def trace(args, case, folder, variant, deadline):
     if bounded_run(argv, log, env, deadline, 30) == 0:
         result = {"status": "internal timing only", "reason": reason,
                   "diagnostics": read_samples(log, "gpu_diagnostics=")[-1]}
-        if variant == "post":
+        if variant in ("post", "prefix"):
             result["post_timing"] = post_timing(log, case)
         return result
     return {"status": "failed", "reason": reason}
@@ -298,8 +319,10 @@ def counters(args, case, folder, deadline):
         return {"status": "unavailable"}
     names = ["make_tables", "compressed_message<0", "message<4"] if case[1] == 7 else ["message<4"]
     if args.post_gkr:
-        names = ["post_packed", "post_materialize", "post_dense"]
-    argv, env, _ = command(args, case, "post" if args.post_gkr else "baseline", 1)
+        names = ["project_rows", "ring_contract_bits", "ring_fill_basis"] if args.ring_switch else [
+            "project_rows", "ring_direct_columns", "post_axis_fold"]
+    variant = "prefix" if args.ring_switch else "post" if args.post_gkr else "baseline"
+    argv, env, _ = command(args, case, variant, 1)
     env["BITZ_PROFILE"] = "1"
     result = {}
     for index, kernel in enumerate(names):
@@ -321,7 +344,8 @@ def counters(args, case, folder, deadline):
 
 def report(output, data):
     safe_write(output / "diagnostics.json", data)
-    scope = ("column fold through post-GKR" if data.get("post_gkr") else
+    scope = ("column fold through Flock handoff" if data.get("ring_switch") else
+             "column fold through post-GKR" if data.get("post_gkr") else
              "column fold and GKR" if data.get("opening_columns") else "GKR")
     lines = [f"# B300 {scope} diagnostics", "", f"- GPU: {data['gpu']}", ""]
     if "device_copy_gb_s" in data:
@@ -338,7 +362,7 @@ def report(output, data):
                     f"{result['resident_mib']:.0f} MiB resident, {result['input']} input")
             if variant != "baseline" and baseline.get("status") == "ok":
                 delta = baseline["wall"]["median_ms"] - wall
-                if variant == "post":
+                if variant in ("post", "prefix"):
                     extra_vram = result["resident_mib"] - baseline["resident_mib"]
                     check = "proof and column records" if "proof_sha256" in result else "GKR target"
                     text += f", {-delta:+.3f} ms and {extra_vram:+.0f} MiB, matching {check}"
@@ -347,27 +371,27 @@ def report(output, data):
                     text += f", {delta:+.3f} ms saved, {'matching' if same else 'MISMATCH'} proof"
             if result.get("post_reference_match"):
                 text += ", matching World post-GKR reference"
+            if result.get("ring_reference_match"):
+                text += ", matching World and Flock ring reference"
             lines.append(f"- {variant}: {text}.")
         for variant, trace_result in case.get("traces", {}).items():
             lines.append(f"- {variant} trace: {trace_result['status']}.")
             stages = trace_result.get("post_timing")
-            if stages:
-                lines.append(f"  - Post-GKR total {stages['elapsed_ms']:.3f} ms, "
-                             f"packed {stages['packed_ms']:.3f}, "
-                             f"expansion {stages['materialize_ms']:.3f}, "
-                             f"dense {stages['dense_ms']:.3f}, tail {stages['tail_ms']:.3f}.")
+            if stages and "projection_ms" in stages:
+                lines.append(f"  - Post-GKR {stages['elapsed_ms']:.3f} ms, including row projection "
+                             f"{stages['projection_ms']:.3f}, row rounds {stages['row_rounds_ms']:.3f}, "
+                             f"column contraction {stages['column_contraction_ms']:.3f}, "
+                             f"column rounds {stages['column_rounds_ms']:.3f}.")
+                if data.get("ring_switch"):
+                    lines.append(f"  - Ring switch and basis {stages['ring_ms']:.3f} ms.")
                 lines.append(f"  - Overlapped digest ready at {stages['digest_ready_ms']:.3f} ms.")
-                lines.append(f"  - Logical bytes from the kernels' value layout: "
-                             f"{stages['packed_input_bytes'] / 2**30:.2f} GiB packed reads, "
-                             f"{stages['materialize_input_output_bytes'] / 2**30:.2f} GiB expansion, "
-                             f"{stages['dense_value_bytes'] / 2**30:.2f} GiB dense reads and writes.")
             if trace_result["status"] == "ok":
                 for phase, elapsed in sorted(trace_result["stages_ms"].items(), key=lambda item: -item[1]):
                     lines.append(f"  - {phase}: {elapsed:.3f} ms.")
                 lines.append(f"  - Between kernel nodes: {trace_result['gaps_ms']:.3f} ms.")
         lines.append("")
     for slow, reference in (("r25-c7", "r20-c12"), ("r21-c14", "r21-c13")):
-        key = "post" if data.get("post_gkr") else "baseline"
+        key = "prefix" if data.get("ring_switch") else "post" if data.get("post_gkr") else "baseline"
         traces = [data["cases"].get(name, {}).get("traces", {}).get(key, {})
                   for name in (slow, reference)]
         if all(t.get("status") == "ok" for t in traces):
@@ -391,9 +415,12 @@ def main():
                         help="include the column fold and require a columns fixture for every shape")
     parser.add_argument("--post-gkr", action="store_true",
                         help="measure matched column/GKR and post-GKR runs with World fixtures")
+    parser.add_argument("--ring-switch", action="store_true",
+                        help="measure the World opening prefix through the Flock handoff")
     args = parser.parse_args()
+    args.post_gkr |= args.ring_switch
     args.opening_columns |= args.post_gkr
-    cases = POST_CASES if args.post_gkr else CASES
+    cases = RING_CASES if args.ring_switch else POST_CASES if args.post_gkr else CASES
     if not math.isfinite(args.budget_minutes) or args.budget_minutes <= 0:
         parser.error("budget must be positive")
     args.output = args.output.resolve()
@@ -409,17 +436,31 @@ def main():
                     statement = statement_path(args.fixtures, t, s)
                     if not statement.is_file() or not statement.stat().st_size:
                         raise ValueError(f"missing post-GKR statement: {statement}")
-                    if (t, s) in POST_CHECK_SHAPES:
+                    if (t, s) in validation_shapes(args):
                         reference = reference_path(args.fixtures, t, s)
                         if reference.stat().st_size != 16 * (3 * (t + s) + 2):
                             raise ValueError(f"invalid World post-GKR reference: {reference}")
+                    if args.ring_switch:
+                        ring = ring_path(args.fixtures, t, s)
+                        with ring.open("rb") as stream:
+                            header = stream.read(12)
+                        if len(header) != 12:
+                            raise ValueError(f"truncated ring fixture: {ring}")
+                        magic, size, ood = struct.unpack("<4sII", header)
+                        if (magic != b"RNG1" or not size or ood not in (0, t+s-7) or
+                                ring.stat().st_size != 12 + size + (16*(ood+1) if ood else 0)):
+                            raise ValueError(f"invalid ring fixture: {ring}")
+                        if (t, s) in validation_shapes(args):
+                            reference = ring_path(args.fixtures, t, s, reference=True)
+                            if reference.stat().st_size != 16 * (138 + (1 << (t + s - 7))):
+                                raise ValueError(f"invalid World ring reference: {reference}")
             except (OSError, ValueError) as error:
                 parser.error(str(error))
     args.output.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + args.budget_minutes * 60
     data = {"gpu": metadata(["nvidia-smi", "--query-gpu=name,driver_version,memory.total",
                              "--format=csv,noheader"]), "cases": {}, "opening_columns": args.opening_columns,
-            "post_gkr": args.post_gkr, "nsys": metadata(["nsys", "--version"]), "ncu": metadata(["ncu", "--version"])}
+            "post_gkr": args.post_gkr, "ring_switch": args.ring_switch, "nsys": metadata(["nsys", "--version"]), "ncu": metadata(["ncu", "--version"])}
     copy_log = args.output / "device-copy.log"
     if bounded_run([args.binary, "--bandwidth"], copy_log, os.environ, deadline, 25) == 0:
         copy_samples = read_samples(copy_log, "hbm_copy_sample=")
@@ -437,13 +478,13 @@ def main():
             case["variants"][variant] = entry
             report(args.output, data)
             print(f"{name} {variant}: {entry['status']}", flush=True)
-            if args.post_gkr and (t, s) in POST_CHECK_SHAPES and entry["status"] != "ok":
+            if args.post_gkr and (t, s) in validation_shapes(args) and entry["status"] != "ok":
                 raise SystemExit(f"{name} {variant}: small validation failed; see {folder}")
             baseline = case["variants"]["baseline"]
             if (entry["status"] == baseline["status"] == "ok" and
                     not same_prefix(entry, baseline)):
                 raise SystemExit(f"{name} {variant}: proof or column sums differ from baseline")
-    trace_variant = "post" if args.post_gkr else "baseline"
+    trace_variant = "prefix" if args.ring_switch else "post" if args.post_gkr else "baseline"
     trace_cases = sorted(cases, key=lambda shape: -(shape[0]+shape[1])) if args.post_gkr else cases
     for t, s, _ in trace_cases:
         name = f"r{t}-c{s}"

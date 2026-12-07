@@ -60,8 +60,11 @@ struct PostTiming {
     u64 start_ns;
     u64 digest_done_ns;
     u64 round_done_ns[35];
+    u64 projection_done_ns;
+    u64 rows_done_ns;
+    u64 columns_ready_ns;
     u64 finish_ns;
-    unsigned tail_index; // first coefficient emitted by the tail, zero-based
+    u64 ring_done_ns;
 };
 
 struct PostSumcheck {
@@ -74,6 +77,25 @@ struct PostSumcheck {
     PostTiming* timing = nullptr;
 };
 
+struct RingState {
+    ShakeState shake;
+    F128 batching_point[7];
+    F128 ood_coefficient;
+    F128 target;
+    unsigned valid;
+};
+
+struct RingSwitch {
+    // World MLE statement through the point length. The graph appends the
+    // point and evaluation, then emits 128 claims and samples its challenges.
+    const uint8_t* statement;
+    uint64_t statement_bytes;
+    const F128* ood_point; // Optional. Suffix coordinates of the initial OOD claim.
+    const F128* ood_value; // Both OOD pointers must be provided together.
+    RingState* state;
+    F128* claims; // 128 World proof records in bit order
+};
+
 struct Outputs {
     GkrState* state;
     F128* messages;  // two field elements per round and per layer close
@@ -82,6 +104,7 @@ struct Outputs {
     F128* target;
     GkrTiming* timing = nullptr; // optional, diagnostic launches only
     PostSumcheck post{};
+    RingSwitch ring{};
 };
 
 struct GkrPlan;
@@ -105,5 +128,8 @@ cudaError_t rebind(GkrPlan*, Inputs, Outputs);
 cudaError_t launch(const GkrPlan*, cudaStream_t);
 void destroy(GkrPlan*);
 uint64_t message_count(unsigned row_log, unsigned column_log);
+// Available after a successful ring switch and until the next replay or destroy.
+// Length is 2^(row_log + column_log - 7); the input bits remain the packed witness.
+const F128* ring_basis(const GkrPlan*);
 
 } // namespace bitz_cuda

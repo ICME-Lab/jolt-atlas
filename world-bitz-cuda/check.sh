@@ -48,6 +48,18 @@ for shape in "8 12 0" "13 7 0"; do
     "$oracle" verify-post "$scratch/post-proof"
 done
 
+# Narrow rows stream the ring claims. Tall rows reuse the column contraction.
+for shape in "8 12 0 100" "15 7 0 128"; do
+    read -r t s pattern profile <<< "$shape"
+    "$oracle" prepare-columns-compact "$scratch/ring-input" "$t" "$s" "$pattern"
+    "$oracle" prepare-post-statement "$scratch/ring-post" "$t" "$s" "$profile"
+    "$oracle" prepare-ring-statement "$scratch/ring-statement" "$t" "$s" "$pattern" "$profile"
+    BITZ_OPENING_COLUMNS=1 BITZ_POST_STATEMENT="$scratch/ring-post" \
+        BITZ_RING_STATEMENT="$scratch/ring-statement" BITZ_CHECK_API=1 \
+        "$bench" "$t" "$s" 1 1024 "$scratch/ring-input" "$scratch/ring-proof"
+    "$oracle" verify-ring "$scratch/ring-proof" "$scratch/ring-statement"
+done
+
 BITZ_ZERO_POINT=1 "$bench" 12 9 1 256 "$scratch/input" "$scratch/zero"
 "$oracle" verify "$scratch/zero"
 

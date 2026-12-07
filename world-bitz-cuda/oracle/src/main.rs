@@ -72,12 +72,14 @@ impl Fixture {
         })
     }
 
+    fn packed_word(self, i: usize) -> F128 {
+        let word = |offset| u64::from(self.word(4 * i + offset));
+        F128::new(word(0) | (word(1) << 32), word(2) | (word(3) << 32))
+    }
+
     fn packed(self) -> Vec<F128> {
         (0usize..(1 << (self.t + self.s - 7)))
-            .map(|i| {
-                let word = |offset| u64::from(self.word(4 * i + offset));
-                F128::new(word(0) | (word(1) << 32), word(2) | (word(3) << 32))
-            })
+            .map(|i| self.packed_word(i))
             .collect()
     }
 
@@ -315,9 +317,9 @@ fn verify(bytes: &[u8], column_bytes: Option<&[u8]>) -> Result<(), Box<dyn Error
     Ok(())
 }
 
-fn post_statement(t: usize, s: usize) -> Result<Vec<u8>, Box<dyn Error>> {
+fn post_statement(t: usize, s: usize, security: SecurityLevel) -> Result<Vec<u8>, Box<dyn Error>> {
     let shape = Shape::new(t, s).map_err(|e| format!("{e:?}"))?;
-    let pcs = pcs::Pcs::new(&shape, SecurityLevel::Bits100).map_err(|e| format!("{e:?}"))?;
+    let pcs = pcs::Pcs::new(&shape, security).map_err(|e| format!("{e:?}"))?;
     let mut bytes = b"bitz/pcs/bit-inner-product/v3".to_vec();
     bytes.extend([0x42; 32]);
     bytes.extend_from_slice(pcs.encode().as_ref());
@@ -327,7 +329,9 @@ fn post_statement(t: usize, s: usize) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(bytes)
 }
 
-fn post_reference(fixture: Fixture) -> Result<Vec<u8>, Box<dyn Error>> {
+fn native_post(fixture: Fixture, security: SecurityLevel)
+    -> Result<(transcript::ProverState, Vec<F128>, F128), Box<dyn Error>>
+{
     let (fold, prefix) = fixture.fold()?;
     let shape = Shape::new(fixture.t, fixture.s).map_err(|e| format!("{e:?}"))?;
     let params =
@@ -339,7 +343,7 @@ fn post_reference(fixture: Fixture) -> Result<Vec<u8>, Box<dyn Error>> {
     transcript.public_message(prefix.narg_string.as_slice());
     let zeta: Vec<F128> = (0..fixture.s).map(|_| transcript.verifier_message()).collect();
     let (point, leaf) =
-        gkr::gpgkr_prove(&mut transcript, &zeta, witnesses, SecurityLevel::Bits100);
+        gkr::gpgkr_prove(&mut transcript, &zeta, witnesses, security);
     let rows = eq_table(&point[fixture.s..])
         .into_iter()
         .zip(&fold.row_images)
@@ -348,7 +352,7 @@ fn post_reference(fixture: Fixture) -> Result<Vec<u8>, Box<dyn Error>> {
     let cols = eq_table(&point[..fixture.s]);
     let claim = LinearClaim::from_shape(&shape, rows, cols, leaf + ONE)
         .map_err(|e| format!("{e:?}"))?;
-    transcript.public_message(post_statement(fixture.t, fixture.s)?.as_slice());
+    transcript.public_message(post_statement(fixture.t, fixture.s, security)?.as_slice());
     let mut hash = blake3::Hasher::new_derive_key("bitz/pcs/bit-inner-product-weights/v1");
     for weight in claim.row_weights().iter().chain(claim.column_weights()) {
         hash.update(&weight.to_bytes());
@@ -357,11 +361,16 @@ fn post_reference(fixture: Fixture) -> Result<Vec<u8>, Box<dyn Error>> {
     transcript.public_message(&claim.target());
     transcript.public_message(b"bitz/pcs/inner-product-sumcheck/v2".as_slice());
 
-    let query = post_gkr::prove(&claim, &packed, SecurityLevel::Bits100, &mut transcript)
+    let query = post_gkr::prove(&claim, &packed, security, &mut transcript)
         .map_err(|e| format!("{e:?}"))?;
-    let common::OpeningQuery::Mle { point, .. } = query else {
+    let common::OpeningQuery::Mle { point, target } = query else {
         return Err("World post-GKR did not emit an MLE claim".into());
     };
+    Ok((transcript, point, target))
+}
+
+fn post_reference_for(fixture: Fixture, security: SecurityLevel) -> Result<Vec<u8>, Box<dyn Error>> {
+    let (mut transcript, point, _) = native_post(fixture, security)?;
     transcript.public_message(&TRAILER);
     let next: F128 = transcript.verifier_message();
     let proof = transcript.finish();
@@ -373,7 +382,11 @@ fn post_reference(fixture: Fixture) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(bytes)
 }
 
-fn verify_post(path: &str) -> Result<(), Box<dyn Error>> {
+fn post_reference(fixture: Fixture) -> Result<Vec<u8>, Box<dyn Error>> {
+    post_reference_for(fixture, SecurityLevel::Bits100)
+}
+
+fn verified_fixture(path: &str) -> Result<Fixture, Box<dyn Error>> {
     let gkr = fs::read(path)?;
     let columns_path = format!("{path}.columns");
     let columns = match fs::read(columns_path) {
@@ -388,14 +401,146 @@ fn verify_post(path: &str) -> Result<(), Box<dyn Error>> {
     if word() != 0 {
         return Err("post-GKR check requires ordinary GKR challenges".into());
     }
+    Ok(fixture)
+}
+
+fn verify_post_for(path: &str, fixture: Fixture, security: SecurityLevel) -> Result<(), Box<dyn Error>> {
     let actual = fs::read(format!("{path}.post"))?;
-    let expected = post_reference(fixture)?;
+    let expected = post_reference_for(fixture, security)?;
     if actual != expected {
         let first = actual.iter().zip(&expected).position(|(a, b)| a != b);
         return Err(format!("World post-GKR export differs at byte {first:?} ({} versus {} bytes)",
                            actual.len(), expected.len()).into());
     }
     println!("World BitZ matched all CUDA post-GKR coefficients, challenges, and the handoff");
+    Ok(())
+}
+
+fn verify_post(path: &str) -> Result<(), Box<dyn Error>> {
+    verify_post_for(path, verified_fixture(path)?, SecurityLevel::Bits100)
+}
+
+fn profile(value: &str) -> Result<SecurityLevel, Box<dyn Error>> {
+    match value {
+        "100" => Ok(SecurityLevel::Bits100),
+        "128" => Ok(SecurityLevel::Bits128),
+        _ => Err("PCS profile must be 100 or 128".into()),
+    }
+}
+
+fn ring_statement(fixture: Fixture, security: SecurityLevel) -> Result<Vec<u8>, Box<dyn Error>> {
+    let shape = Shape::new(fixture.t, fixture.s).map_err(|e| format!("{e:?}"))?;
+    let pcs = pcs::Pcs::new(&shape, security).map_err(|e| format!("{e:?}"))?;
+    let mut bytes = b"bitz/pcs/mle-opening/v1".to_vec();
+    bytes.extend([0x42; 32]);
+    bytes.extend_from_slice(pcs.encode().as_ref());
+    bytes.extend_from_slice(((fixture.t + fixture.s) as u64).encode().as_ref());
+    Ok(bytes)
+}
+
+fn ring_fixture(fixture: Fixture, security: SecurityLevel) -> Result<Vec<u8>, Box<dyn Error>> {
+    let prefix = ring_statement(fixture, security)?;
+    let suffix = fixture.t + fixture.s - 7;
+    let has_ood = security == SecurityLevel::Bits100;
+    let mut bytes = b"RNG1".to_vec();
+    bytes.extend_from_slice(&(prefix.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&(if has_ood { suffix as u32 } else { 0 }).to_le_bytes());
+    bytes.extend(prefix);
+    if has_ood {
+        // An actual packed-witness evaluation with four non-Boolean coordinates.
+        // Keeping the remaining fixture coordinates Boolean makes local setup small.
+        let free = [F128::new(2, 7), F128::new(3, 6), F128::new(10, 5), F128::new(11, 0)];
+        let fixed = (1 << suffix) - 16;
+        let value: F128 = eq_table(&free).into_iter().enumerate()
+            .map(|(i,w)| w * fixture.packed_word(fixed+i)).sum();
+        for i in 0..suffix {
+            let q = if i<4 { free[i] } else { ONE };
+            bytes.extend_from_slice(&q.to_bytes());
+        }
+        bytes.extend_from_slice(&value.to_bytes());
+    }
+    Ok(bytes)
+}
+
+fn ring_reference(fixture: Fixture, input: &[u8]) -> Result<(SecurityLevel, Vec<u8>), Box<dyn Error>> {
+    use flock_core::field::F128 as K;
+    use flock_core::pcs::ring_switch::{fold_1b_rows_naive, fold_b128_elems, tensor_algebra_transpose};
+    let to_k = |x: F128| K { lo: x.lo, hi: x.hi };
+    let from_k = |x: K| F128::new(x.lo,x.hi);
+
+    if input.len() < 12 || &input[..4] != b"RNG1" {
+        return Err("Invalid ring fixture magic".into());
+    }
+    let prefix_len = u32::from_le_bytes(input[4..8].try_into()?) as usize;
+    let count = u32::from_le_bytes(input[8..12].try_into()?) as usize;
+    let suffix = fixture.t + fixture.s - 7;
+    if (count != 0 && count != suffix) ||
+        input.len() != 12 + prefix_len + if count == 0 { 0 } else { 16*(count+1) } {
+        return Err("Invalid ring fixture lengths".into());
+    }
+    let security = if count == 0 { SecurityLevel::Bits128 } else { SecurityLevel::Bits100 };
+    let prefix = &input[12..12+prefix_len];
+    if prefix != ring_statement(fixture, security)? {
+        return Err("Invalid World ring statement".into());
+    }
+    let (mut transcript, point, target) = native_post(fixture, security)?;
+    let suffix_weights = eq_table(&point[7..]);
+    let packed: Vec<_> = fixture.packed().into_iter().map(to_k).collect();
+    let suffix_weights: Vec<_> = suffix_weights.into_iter().map(to_k).collect();
+    let claims = fold_1b_rows_naive(&packed, &suffix_weights);
+    let rebuilt: F128 = eq_table(&point[..7]).into_iter()
+        .zip(&claims).map(|(w,&v)| w*from_k(v)).sum();
+    assert_eq!(rebuilt,target);
+    transcript.public_message(prefix);
+    for q in &point { transcript.public_message(q); }
+    transcript.public_message(&target);
+    transcript.public_message(b"bitz/pcs/mle-claims/v1".as_slice());
+    for &claim in &claims { transcript.prover_message(&from_k(claim)); }
+    transcript.public_message(b"bitz/pcs/ring-switch-challenges/v1".as_slice());
+    let batch: Vec<F128> = (0..7).map(|_| transcript.verifier_message()).collect();
+    let weights = eq_table(&batch);
+    let reordered = tensor_algebra_transpose(&claims);
+    let mut reduced_target: F128 = reordered.into_iter().zip(&weights)
+        .map(|(x,w)| from_k(x)* *w).sum();
+    let mut basis = fold_b128_elems(&suffix_weights, &weights.into_iter().map(to_k).collect::<Vec<_>>());
+    let mut ood_coefficient=ZERO;
+    if count != 0 {
+        transcript.public_message(b"bitz/pcs/ood-batching/v1".as_slice());
+        ood_coefficient=transcript.verifier_message();
+        let ood: Vec<_> = input[12+prefix_len..].chunks_exact(16)
+            .map(|chunk| F128::from_bytes(chunk.try_into().unwrap())).collect();
+        reduced_target+=ood_coefficient*ood[count];
+        for (basis,w) in basis.iter_mut().zip(eq_table(&ood[..count])) {
+            *basis=to_k(from_k(*basis)+ood_coefficient*w);
+        }
+    }
+    let basis_evaluation: F128 = packed.into_iter().zip(&basis)
+        .map(|(p,b)| from_k(p)*from_k(*b)).sum();
+    if basis_evaluation != reduced_target {
+        return Err("Packed basis does not open to its ring-switch target".into());
+    }
+    transcript.public_message(&TRAILER);
+    let next: F128 = transcript.verifier_message();
+    let mut export=Vec::with_capacity(16*(128+10+basis.len()));
+    for v in claims.into_iter().map(from_k).chain(batch)
+        .chain([ood_coefficient,reduced_target,next]).chain(basis.into_iter().map(from_k))
+    {
+        export.extend_from_slice(&v.to_bytes());
+    }
+    Ok((security,export))
+}
+
+fn verify_ring(path: &str, statement_path: &str) -> Result<(), Box<dyn Error>> {
+    let fixture=verified_fixture(path)?;
+    let (security,reference)=ring_reference(fixture,&fs::read(statement_path)?)?;
+    verify_post_for(path,fixture,security)?;
+    let actual=fs::read(format!("{path}.ring"))?;
+    if actual!=reference {
+        let first=actual.iter().zip(&reference).position(|(a,b)|a!=b);
+        return Err(format!("World ring export differs at byte {first:?} ({} versus {} bytes)",
+                           actual.len(),reference.len()).into());
+    }
+    println!("World and Flock matched all ring claims, packed basis, target, and continuation");
     Ok(())
 }
 
@@ -494,9 +639,26 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .prepare_columns(path, mode == "prepare-columns-compact")
         }
         [mode, path, t, s] if mode == "prepare-post-statement" => {
-            fs::write(path, post_statement(t.parse()?, s.parse()?)?)?;
+            fs::write(path, post_statement(t.parse()?, s.parse()?, SecurityLevel::Bits100)?)?;
             Ok(())
         }
+        [mode, path, t, s, security] if mode == "prepare-post-statement" => {
+            fs::write(path, post_statement(t.parse()?, s.parse()?, profile(security)?)?)?;
+            Ok(())
+        }
+        [mode, path, t, s, pattern, security] if mode == "prepare-ring-statement" => {
+            let fixture=Fixture::new(t.parse()?,s.parse()?,pattern.parse()?)?;
+            fs::write(path,ring_fixture(fixture,profile(security)?)?)?;
+            Ok(())
+        }
+        [mode, path, t, s, pattern, security] if mode == "prepare-ring-reference" => {
+            let fixture=Fixture::new(t.parse()?,s.parse()?,pattern.parse()?)?;
+            let input=ring_fixture(fixture,profile(security)?)?;
+            let (_,reference)=ring_reference(fixture,&input)?;
+            fs::write(path,reference)?;
+            Ok(())
+        }
+        [mode, path, statement] if mode == "verify-ring" => verify_ring(path,statement),
         [mode, path, t, s, pattern] if mode == "prepare-post-reference" => {
             let fixture = Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?;
             fs::write(path, post_reference(fixture)?)?;
@@ -512,7 +674,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             verify(&fs::read(path)?, Some(&fs::read(format!("{path}.columns"))?))
         }
         _ => Err(
-            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns[-compact] FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF | prepare-post-statement FILE ROW_LOG COLUMN_LOG | prepare-post-reference FILE ROW_LOG COLUMN_LOG PATTERN | verify-post PROOF"
+            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns[-compact] FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF | prepare-post-statement FILE ROW_LOG COLUMN_LOG [100|128] | prepare-post-reference FILE ROW_LOG COLUMN_LOG PATTERN | verify-post PROOF | prepare-ring-statement FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ring-reference FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | verify-ring PROOF STATEMENT"
                 .into(),
         ),
     }
@@ -525,11 +687,24 @@ mod tests {
     #[test]
     fn native_post_reference_covers_both_factor_orders() {
         for fixture in [Fixture::new(8, 12, 0).unwrap(), Fixture::new(13, 7, 0).unwrap()] {
-            let statement = post_statement(fixture.t, fixture.s).unwrap();
+            let statement = post_statement(fixture.t, fixture.s, SecurityLevel::Bits100).unwrap();
             assert!(statement.starts_with(b"bitz/pcs/bit-inner-product/v3"));
             let bytes = post_reference(fixture).unwrap();
             assert_eq!(bytes.len(), 16 * (3 * (fixture.t + fixture.s) + 2));
             assert_ne!(&bytes[0..16], &[0; 16]);
+        }
+    }
+
+    #[test]
+    fn ring_reference_matches_flock_with_and_without_ood() {
+        for (fixture, security) in [
+            (Fixture::new(8, 12, 0).unwrap(), SecurityLevel::Bits100),
+            (Fixture::new(15, 7, 0).unwrap(), SecurityLevel::Bits128),
+        ] {
+            let input=ring_fixture(fixture,security).unwrap();
+            let (used,reference)=ring_reference(fixture,&input).unwrap();
+            assert_eq!(security,used);
+            assert_eq!(reference.len(),16*(128+10+(1<<(fixture.t+fixture.s-7))));
         }
     }
 

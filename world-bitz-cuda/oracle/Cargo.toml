@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-common = { path = "../../world-bitz-cpu/.upstream/crates/common" }
+common = { path = "../../world-bitz-cpu/.upstream/crates/common", features = ["opening-no-pow"] }
 field = { path = "../../world-bitz-cpu/.upstream/crates/field" }
 gkr = { path = "../../world-bitz-cpu/.upstream/crates/gkr" }
 poly = { path = "../../world-bitz-cpu/.upstream/crates/poly" }
@@ -15,3 +15,6 @@ pcs = { path = "../../world-bitz-cpu/.upstream/crates/pcs" }
 post_gkr = { path = "../../world-bitz-cpu/.upstream/crates/post_gkr" }
 blake3 = "1"
 flock-core = { git = "https://github.com/succinctlabs/flock.git", rev = "879072249e52b8b9054bf0c6a034cec20f8f6fc7" }
+
+[dev-dependencies]
+proptest = "=1.11.0"

@@ -73,8 +73,9 @@ The ring stage reduces its 128 claims to the packed target and basis, including 
 when supplied. The original packed witness is still `Inputs::bits`, and
 `ring_basis(plan)` exposes the device basis after replay, until the next replay or
 destruction of the plan. The caller also receives `RingState` with the target and
-the continuing transcript. Commitment data and execution of Flock belong to the
-caller. Projection scratch, retained values, and the final basis share the GKR arena.
+the continuing transcript. A caller supplies the initial commitment data when
+launching the Ligerito graph. Projection scratch, retained values, and the final
+basis share the GKR arena.
 
 After column totals, a separate stream hashes their ordered little-endian bytes
 with BLAKE3. The final reduction and sampling share one CUDA kernel. Only the
@@ -182,3 +183,23 @@ both large inputs. It compares complete exports on the small fixtures. On
 the large inputs it compares column sums, GKR, post-GKR and ring-switch
 records and checks the packed basis on device. The large basis is kept on
 device during export.
+
+## Add the Ligerito opening
+
+Supply `BITZ_LIGERITO_INPUT` alongside the column, post-GKR and ring fixtures.
+The oracle's `prepare-ligerito FILE ROW_LOG COLUMN_LOG PATTERN PROFILE` builds
+the reusable initial codeword and Merkle tree using the pinned CPU Flock.
+These inputs are uploaded before timing. The opening borrows the tail of the
+prefix arena after ring switch. Its CUDA Graph keeps SHAKE128, folded vectors,
+recursive commitments, query sampling and PoW attempts on the device.
+
+With an export prefix, `verify-ligerito PROOF RING_STATEMENT` compares the
+reduced opening records and subsequent challenge with the pinned World/Flock
+CPU prover. The benchmark fixtures test the CUDA handoff at the reduced claim.
+The `.ligerito` export contains the opening records for this comparison.
+Callers can access those same device records through `ligerito_records` and
+`ligerito_opening`. Sample timings show the prefix and Ligerito separately.
+
+The additive NTT CUDA headers are from [Flock d5050a6](https://github.com/succinctlabs/flock/tree/d5050a6baaccec3270c0609dd74c9f8d75dd5f24/cuda-ghash)
+with stream-aware forward launches. The transpose skips the zero windows of
+the initial sparse input, then runs the remaining layers on the full domain.

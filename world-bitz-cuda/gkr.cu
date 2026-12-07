@@ -736,6 +736,13 @@ const F128* ring_basis(const GkrPlan* p) {
     return p && p->ring_state ? p->arena : nullptr;
 }
 
+OpeningScratch opening_scratch(const GkrPlan* p) {
+    if (!p || !p->ring_state) return {};
+    const Index count = pow2(p->row_log + p->col_log);
+    const Index basis_words = count / 128;
+    return {p->arena + basis_words, count / 4 - basis_words};
+}
+
 cudaError_t check_ring_basis(const GkrPlan* p, unsigned* valid, cudaStream_t stream) {
     if (!p || !p->ring_state || !valid) return cudaErrorInvalidValue;
     const Index words=pow2(p->row_log+p->col_log-7);

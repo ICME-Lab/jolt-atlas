@@ -134,6 +134,13 @@ uint64_t message_count(unsigned row_log, unsigned column_log);
 // Available after a successful ring switch and until the next replay or destroy.
 // Length is 2^(row_log + column_log - 7); the input bits remain the packed witness.
 const F128* ring_basis(const GkrPlan*);
+struct OpeningScratch {
+    F128* words;
+    uint64_t length;
+};
+// The tail of the arena after the live ring basis. Borrow after ring switch on
+// the same stream and return it before replaying or destroying the prefix.
+OpeningScratch opening_scratch(const GkrPlan*);
 // Enqueue after a ring replay on the same stream, or after waiting for it.
 // Uses plan scratch and writes a single result to a separate device buffer.
 cudaError_t check_ring_basis(const GkrPlan*, unsigned* valid, cudaStream_t);

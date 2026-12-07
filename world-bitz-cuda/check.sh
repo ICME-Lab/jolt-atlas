@@ -61,6 +61,22 @@ for shape in "8 17 0 100" "16 7 0 128"; do
     "$oracle" verify-ring "$scratch/ring-proof" "$scratch/ring-statement"
 done
 
+# Check the opening records and subsequent Fiat-Shamir challenge against the
+# fixed World/Flock CPU prover under both proof profiles.
+for shape in "15 7 0 100" "13 7 0 128"; do
+    read -r t s pattern profile <<< "$shape"
+    "$oracle" prepare-columns-compact "$scratch/lig-input" "$t" "$s" "$pattern"
+    "$oracle" prepare-post-statement "$scratch/lig-post" "$t" "$s" "$profile"
+    "$oracle" prepare-ring-statement "$scratch/lig-ring" "$t" "$s" "$pattern" "$profile"
+    "$oracle" prepare-ligerito "$scratch/lig-commit" "$t" "$s" "$pattern" "$profile"
+    BITZ_OPENING_COLUMNS=1 BITZ_POST_STATEMENT="$scratch/lig-post" \
+        BITZ_RING_STATEMENT="$scratch/lig-ring" BITZ_LIGERITO_INPUT="$scratch/lig-commit" \
+        BITZ_WARMUPS=0 BITZ_SKIP_BATCH=1 \
+        "$bench" "$t" "$s" 1 1024 "$scratch/lig-input" "$scratch/lig-proof"
+    "$oracle" verify-ring "$scratch/lig-proof" "$scratch/lig-ring"
+    "$oracle" verify-ligerito "$scratch/lig-proof" "$scratch/lig-ring"
+done
+
 BITZ_ZERO_POINT=1 "$bench" 12 9 1 256 "$scratch/input" "$scratch/zero"
 "$oracle" verify "$scratch/zero"
 

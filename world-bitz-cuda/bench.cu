@@ -1,4 +1,5 @@
 #include "shake.cuh"
+#include "ligerito.cuh"
 #include <cuda_profiler_api.h>
 
 #include <algorithm>
@@ -73,6 +74,44 @@ __global__ void continuation_challenge(const bitz_cuda::ShakeState* state, F128*
     shake.absorb({1, 0}, {2, 0});
     const auto challenge = shake.sample();
     if (!threadIdx.x) *next = challenge;
+}
+
+template<class T>
+static void write_device(std::ofstream& out, const T* data, size_t count) {
+    if (!count) return;
+    std::vector<T> host(count);
+    check(cudaMemcpy(host.data(), data, count * sizeof(T), cudaMemcpyDeviceToHost));
+    out.write(reinterpret_cast<const char*>(host.data()), count * sizeof(T));
+}
+
+static bool export_ligerito(const bitz_cuda::LigeritoPlan* plan, unsigned levels,
+                            const std::string& path, cudaStream_t stream) {
+    const auto proof = bitz_cuda::ligerito_records(plan);
+    auto* continuation = buffer<F128>(1);
+    continuation_challenge<<<1, 32, 0, stream>>>(proof.shake, continuation);
+    check(cudaStreamSynchronize(stream));
+    std::ofstream out(path, std::ios::binary);
+    const uint32_t header[] = {levels, proof.sumcheck_count, proof.ood_count, proof.fold_count};
+    out.write("LGO1", 4);
+    out.write(reinterpret_cast<const char*>(header), sizeof(header));
+    write_device(out, proof.roots, size_t(levels) * 32);
+    write_device(out, proof.sumcheck, size_t(proof.sumcheck_count) * 2);
+    write_device(out, proof.ood, proof.ood_count);
+    write_device(out, proof.residual, 32);
+    write_device(out, proof.fold_nonces, proof.fold_count);
+    write_device(out, proof.query_nonces, levels);
+    write_device(out, continuation, 1);
+    check(cudaFree(continuation));
+    for (unsigned i = 0; i < levels; ++i) {
+        const auto opening = bitz_cuda::ligerito_opening(plan, i);
+        uint32_t geometry[] = {opening.row_count, opening.row_width, 0};
+        check(cudaMemcpy(&geometry[2], opening.path_count, sizeof(uint32_t), cudaMemcpyDeviceToHost));
+        out.write(reinterpret_cast<const char*>(geometry), sizeof(geometry));
+        write_device(out, opening.rows, size_t(geometry[0]) * geometry[1]);
+        write_device(out, opening.path, size_t(geometry[2]) * 32);
+    }
+    out.close();
+    return bool(out);
 }
 
 static unsigned number(const char* text) {
@@ -350,35 +389,103 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    bitz_cuda::LigeritoPlan* back = nullptr;
+    uint32_t back_levels = 0;
+    F128* initial_codeword = nullptr;
+    uint8_t* initial_tree = nullptr;
+    if (const char* path = std::getenv("BITZ_LIGERITO_INPUT")) {
+        if (!out.ring.state) {
+            std::fprintf(stderr, "BITZ_LIGERITO_INPUT requires the opening through ring switch\n");
+            return 1;
+        }
+        std::ifstream file(path, std::ios::binary);
+        char magic[4];
+        uint32_t geometry[2];
+        if (!file.read(magic, sizeof(magic)) || std::memcmp(magic, "LGI1", 4) != 0 ||
+            !file.read(reinterpret_cast<char*>(geometry), sizeof(geometry)) ||
+            geometry[0] != t + s - 7 || geometry[1] < 2 || geometry[1] > 8) {
+            std::fprintf(stderr, "Invalid Ligerito commitment fixture: %s\n", path);
+            return 1;
+        }
+        back_levels = geometry[1];
+        bitz_cuda::LigeritoLevel levels[8]{};
+        static_assert(sizeof(bitz_cuda::LigeritoLevel) == 9 * sizeof(uint32_t));
+        if (!file.read(reinterpret_cast<char*>(levels), back_levels * sizeof(levels[0])) ||
+            levels[0].folds != 4 || levels[0].log_inverse_rate != 1) {
+            std::fprintf(stderr, "Invalid Ligerito parameters: %s\n", path);
+            return 1;
+        }
+        const size_t leaves = size_t{1} << (geometry[0] - 3);
+        const size_t codeword_words = leaves * 16;
+        const size_t tree_bytes = (2 * leaves - 1) * 32;
+        initial_codeword = buffer<F128>(codeword_words);
+        initial_tree = buffer<uint8_t>(tree_bytes);
+        // Stream the reusable commitment to VRAM without retaining a host copy.
+        std::vector<char> chunk(1 << 20);
+        auto upload = [&](void* dest, size_t bytes) {
+            auto* output = static_cast<char*>(dest);
+            for (size_t done = 0; done < bytes;) {
+                const size_t count = std::min(bytes - done, chunk.size());
+                if (!file.read(chunk.data(), count)) return false;
+                check(cudaMemcpy(output + done, chunk.data(), count, cudaMemcpyHostToDevice));
+                done += count;
+            }
+            return true;
+        };
+        if (!upload(initial_codeword, codeword_words * sizeof(F128)) ||
+            !upload(initial_tree, tree_bytes) || file.peek() != std::char_traits<char>::eof()) {
+            std::fprintf(stderr, "Invalid Ligerito commitment data: %s\n", path);
+            return 1;
+        }
+        check(bitz_cuda::make_ligerito_plan(&back, {geometry[0], bits, bitz_cuda::ring_basis(plan),
+              out.ring.state, initial_codeword, initial_tree, bitz_cuda::opening_scratch(plan)},
+              levels, back_levels));
+    }
+    const auto launch_opening = [&] {
+        check(bitz_cuda::launch(plan, stream));
+        if (back) check(bitz_cuda::launch_ligerito(back, stream));
+    };
     check(cudaMemGetInfo(&free_resident, &capacity));
     const auto first_start = Clock::now();
-    check(bitz_cuda::launch(plan, stream));
+    launch_opening();
     check(cudaStreamSynchronize(stream));
     const double first_ms = elapsed(first_start);
     const char* warmup_setting = std::getenv("BITZ_WARMUPS");
     const unsigned warmups = warmup_setting ? number(warmup_setting) : 2;
-    for (unsigned i = 0; i < warmups; ++i) check(bitz_cuda::launch(plan, stream));
+    for (unsigned i = 0; i < warmups; ++i) launch_opening();
     check(cudaStreamSynchronize(stream));
-    cudaEvent_t begin, end;
+    cudaEvent_t begin, end, handoff{};
     check(cudaEventCreate(&begin));
     check(cudaEventCreate(&end));
+    if (back) check(cudaEventCreate(&handoff));
     double device_total = 0;
     for (unsigned i = 0; i < replays; ++i) {
         check(cudaEventRecord(begin, stream));
         const auto start = Clock::now();
         check(bitz_cuda::launch(plan, stream));
+        if (back) {
+            check(cudaEventRecord(handoff, stream));
+            check(bitz_cuda::launch_ligerito(back, stream));
+        }
         check(cudaEventRecord(end, stream));
         check(cudaEventSynchronize(end));
         const auto wall = elapsed(start);
         float device;
         check(cudaEventElapsedTime(&device, begin, end));
         device_total += device;
+        if (back) {
+            float prefix_ms, ligerito_ms;
+            check(cudaEventElapsedTime(&prefix_ms, begin, handoff));
+            check(cudaEventElapsedTime(&ligerito_ms, handoff, end));
+            std::printf("opening_sample=%u prefix_ms=%.6f ligerito_ms=%.6f\n",
+                        i + 1, double(prefix_ms), double(ligerito_ms));
+        }
         std::printf("gpu_sample=%u wall_ms=%.6f device_ms=%.6f\n", i + 1, wall, double(device));
     }
     if (!std::getenv("BITZ_SKIP_BATCH")) {
         check(cudaEventRecord(begin, stream));
         const auto batch_start = Clock::now();
-        for (unsigned i = 0; i < replays; ++i) check(bitz_cuda::launch(plan, stream));
+        for (unsigned i = 0; i < replays; ++i) launch_opening();
         check(cudaEventRecord(end, stream));
         check(cudaEventSynchronize(end));
         const auto batch_wall = elapsed(batch_start);
@@ -390,7 +497,7 @@ int main(int argc, char** argv) {
 
     if (profile) {
         check(cudaProfilerStart());
-        check(bitz_cuda::launch(plan, stream));
+        launch_opening();
         check(cudaStreamSynchronize(stream));
         check(cudaProfilerStop());
     }
@@ -466,6 +573,33 @@ int main(int argc, char** argv) {
         }
         std::puts("ring_basis_valid=1");
         std::printf("ring_valid=1 packed_target=%016llx%016llx\n",ring.target.hi,ring.target.lo);
+    }
+
+    if (back) {
+        unsigned valid;
+        check(cudaMemcpy(&valid, bitz_cuda::ligerito_records(back).valid, sizeof(valid),
+                         cudaMemcpyDeviceToHost));
+        if (!valid) {
+            std::fprintf(stderr, "Ligerito CUDA rejected the handoff or exhausted a nonce range\n");
+            return 1;
+        }
+        const auto records = bitz_cuda::ligerito_records(back);
+        uint64_t fold_attempts[28], query_attempts[8];
+        check(cudaMemcpy(fold_attempts, records.fold_attempts,
+                         records.fold_count * sizeof(uint64_t), cudaMemcpyDeviceToHost));
+        check(cudaMemcpy(query_attempts, records.query_attempts,
+                         back_levels * sizeof(uint64_t), cudaMemcpyDeviceToHost));
+        uint64_t fold_total = 0, query_total = 0;
+        for (unsigned i = 0; i < records.fold_count; ++i) fold_total += fold_attempts[i];
+        for (unsigned i = 0; i < back_levels; ++i) query_total += query_attempts[i];
+        std::printf("ligerito_levels=%u fold_hashes=%llu query_hashes=%llu\n",
+                    back_levels, static_cast<unsigned long long>(fold_total),
+                    static_cast<unsigned long long>(query_total));
+        if (export_proof && !export_ligerito(back, back_levels, std::string(argv[6]) + ".ligerito",
+                                             stream)) return 1;
+        bitz_cuda::destroy_ligerito(back);
+        check(cudaFree(initial_codeword));
+        check(cudaFree(initial_tree));
     }
 
     if (export_proof) {
@@ -594,6 +728,7 @@ int main(int argc, char** argv) {
     check(cudaFree(column_weights));
     check(cudaFree(target));
     if (timing) check(cudaFree(timing));
+    if (handoff) check(cudaEventDestroy(handoff));
     check(cudaEventDestroy(begin));
     check(cudaEventDestroy(end));
     check(cudaStreamDestroy(stream));

@@ -13,6 +13,19 @@ use prover::BitZProver;
 use spongefish::Encoding;
 use transcript::{PROTOCOL_LABEL, Proof, build_prover, build_verifier};
 
+// Compile the same parameter derivation and transcript adapter as World.
+#[path = "../../../world-bitz-cpu/.upstream/crates/pcs/src/profiles.rs"]
+mod profiles;
+#[allow(dead_code)]
+#[path = "../../../world-bitz-cpu/.upstream/crates/pcs/src/bridge.rs"]
+mod bridge;
+#[allow(dead_code)]
+#[path = "../../../world-bitz-cpu/.upstream/crates/pcs/src/challenger.rs"]
+mod challenger;
+mod ligerito;
+
+use pcs::ConfigError;
+
 const SESSION: [u8; 9] = *b"gkr-cuda!";
 const INSTANCE: [u8; 16] = *b"bitz-cuda-oracle";
 const ZERO: F128 = F128::new(0, 0);
@@ -467,7 +480,17 @@ fn ring_fixture(fixture: Fixture, security: SecurityLevel) -> Result<Vec<u8>, Bo
     Ok(bytes)
 }
 
-fn ring_reference(fixture: Fixture, input: &[u8]) -> Result<(SecurityLevel, Vec<u8>), Box<dyn Error>> {
+struct Reduced {
+    security: SecurityLevel,
+    transcript: transcript::ProverState,
+    claims: Vec<F128>,
+    batch: Vec<F128>,
+    ood_coefficient: F128,
+    target: F128,
+    basis: Vec<flock_core::field::F128>,
+}
+
+fn ring_reduction(fixture: Fixture, input: &[u8]) -> Result<Reduced, Box<dyn Error>> {
     use flock_core::field::F128 as K;
     use flock_core::pcs::ring_switch::{fold_1b_rows_naive, fold_b128_elems, tensor_algebra_transpose};
     let to_k = |x: F128| K { lo: x.lo, hi: x.hi };
@@ -524,15 +547,24 @@ fn ring_reference(fixture: Fixture, input: &[u8]) -> Result<(SecurityLevel, Vec<
     if basis_evaluation != reduced_target {
         return Err("Packed basis does not open to its ring-switch target".into());
     }
+    Ok(Reduced {
+        security, transcript, claims: claims.into_iter().map(from_k).collect(),
+        batch, ood_coefficient, target: reduced_target, basis,
+    })
+}
+
+fn ring_reference(fixture: Fixture, input: &[u8]) -> Result<(SecurityLevel, Vec<u8>), Box<dyn Error>> {
+    let Reduced { security, mut transcript, claims, batch, ood_coefficient, target, basis } =
+        ring_reduction(fixture, input)?;
     transcript.public_message(&TRAILER);
     let next: F128 = transcript.verifier_message();
-    let mut export=Vec::with_capacity(16*(128+10+basis.len()));
-    for v in claims.into_iter().map(from_k).chain(batch)
-        .chain([ood_coefficient,reduced_target,next]).chain(basis.into_iter().map(from_k))
+    let mut export = Vec::with_capacity(16 * (128 + 10 + basis.len()));
+    for v in claims.into_iter().chain(batch).chain([ood_coefficient, target, next])
+        .chain(basis.into_iter().map(bridge::from_flock_f128))
     {
         export.extend_from_slice(&v.to_bytes());
     }
-    Ok((security,export))
+    Ok((security, export))
 }
 
 fn verify_ring(path: &str, statement_path: &str) -> Result<(), Box<dyn Error>> {
@@ -664,6 +696,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             Ok(())
         }
         [mode, path, statement] if mode == "verify-ring" => verify_ring(path,statement),
+        [mode, path, t, s, pattern, security] if mode == "prepare-ligerito" =>
+            ligerito::prepare(path, Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?, profile(security)?),
+        [mode, path, t, s, pattern, statement] if mode == "prepare-ligerito-reference" =>
+            ligerito::prepare_reference(path, Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?, statement),
+        [mode, path, statement] if mode == "verify-ligerito" =>
+            ligerito::verify(path, statement),
         [mode, path, t, s, pattern] if mode == "prepare-post-reference" => {
             let fixture = Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?;
             fs::write(path, post_reference(fixture)?)?;
@@ -679,7 +717,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             verify(&fs::read(path)?, Some(&fs::read(format!("{path}.columns"))?))
         }
         _ => Err(
-            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns[-compact] FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF | prepare-post-statement FILE ROW_LOG COLUMN_LOG [100|128] | prepare-post-reference FILE ROW_LOG COLUMN_LOG PATTERN | verify-post PROOF | prepare-ring-statement FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ring-reference FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | verify-ring PROOF STATEMENT"
+            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns[-compact] FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF | prepare-post-statement FILE ROW_LOG COLUMN_LOG [100|128] | prepare-post-reference FILE ROW_LOG COLUMN_LOG PATTERN | verify-post PROOF | prepare-ring-statement FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ring-reference FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | verify-ring PROOF STATEMENT | prepare-ligerito FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ligerito-reference FILE ROW_LOG COLUMN_LOG PATTERN STATEMENT | verify-ligerito PROOF STATEMENT"
                 .into(),
         ),
     }

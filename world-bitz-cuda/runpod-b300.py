@@ -17,9 +17,10 @@ def ssh_command(pod_id, run_dir, deadline):
     last_error = "SSH port is not ready"
     while time.monotonic() < deadline:
         try:
-            info = json.loads(subprocess.check_output(
-                ["runpodctl", "ssh", "info", pod_id, "--output", "json"], timeout=12,
+            detail = json.loads(subprocess.check_output(
+                ["runpodctl", "pod", "get", pod_id, "--output", "json"], timeout=12,
             ))
+            info = detail.get("ssh") or {}
             address = ipaddress.IPv4Address(info["ip"])
             port = int(info["port"])
             if not 0 < port <= 65535:

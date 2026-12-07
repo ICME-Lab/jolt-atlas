@@ -187,8 +187,11 @@ device during export.
 ## Add the Ligerito opening
 
 Supply `BITZ_LIGERITO_INPUT` alongside the column, post-GKR and ring fixtures.
-The oracle's `prepare-ligerito FILE ROW_LOG COLUMN_LOG PATTERN PROFILE` builds
-the reusable initial codeword and Merkle tree using the pinned CPU Flock.
+The oracle's `prepare-ligerito FILE ROW_LOG COLUMN_LOG PATTERN 128` builds
+the reusable initial codeword and Merkle tree using the pinned CPU Flock. Use
+profile `128` for the post-GKR and ring fixtures as well. This opening uses
+unique decoding, the World 128-bit profile's query counts and fold grinding,
+and zero query grinding. The benchmark rejects old Ligerito fixtures.
 These inputs are uploaded before timing. The opening borrows the tail of the
 prefix arena after ring switch. Its CUDA Graph keeps SHAKE128, folded vectors,
 recursive commitments, query sampling and PoW attempts on the device.

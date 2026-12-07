@@ -61,15 +61,15 @@ for shape in "8 17 0 100" "16 7 0 128"; do
     "$oracle" verify-ring "$scratch/ring-proof" "$scratch/ring-statement"
 done
 
-# Check the opening records and subsequent Fiat-Shamir challenge against the
-# fixed World/Flock CPU prover under both proof profiles.
-for shape in "15 7 0 100" "13 7 0 128"; do
+# Check the fold-only PoW opening and continuation against World/Flock using
+# both GPU-generated and imported initial commitments.
+for shape in "15 7 0 128" "13 7 0 128"; do
     read -r t s pattern profile <<< "$shape"
     "$oracle" prepare-columns-compact "$scratch/lig-input" "$t" "$s" "$pattern"
     "$oracle" prepare-post-statement "$scratch/lig-post" "$t" "$s" "$profile"
     "$oracle" prepare-ring-statement "$scratch/lig-ring" "$t" "$s" "$pattern" "$profile"
     prepare=prepare-ligerito
-    if [[ $profile == 100 ]]; then
+    if [[ $t == 15 ]]; then
         prepare=prepare-ligerito-config
     fi
     "$oracle" "$prepare" "$scratch/lig-commit" "$t" "$s" "$pattern" "$profile"

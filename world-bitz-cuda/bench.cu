@@ -114,6 +114,16 @@ static bool export_ligerito(const bitz_cuda::LigeritoPlan* plan, unsigned levels
     return bool(out);
 }
 
+static bool is_bitz_128_statement(const std::vector<uint8_t>& statement, size_t suffix_bytes) {
+    constexpr char tag[] = "bitz/pcs/security/v1";
+    constexpr uint8_t profile[] = {128, 0, 0, 0};
+    constexpr size_t pcs_bytes = sizeof(tag) - 1 + sizeof(uint64_t) + sizeof(profile);
+    if (statement.size() < suffix_bytes + pcs_bytes) return false;
+    const auto* pcs = statement.data() + statement.size() - suffix_bytes - pcs_bytes;
+    return std::memcmp(pcs, tag, sizeof(tag) - 1) == 0 &&
+           std::memcmp(pcs + pcs_bytes - sizeof(profile), profile, sizeof(profile)) == 0;
+}
+
 static unsigned number(const char* text) {
     unsigned value = 0;
     const auto end = text + std::strlen(text);
@@ -192,6 +202,7 @@ int main(int argc, char** argv) {
     }
     const auto* post_statement_file = std::getenv("BITZ_POST_STATEMENT");
     const auto* ring_statement_file = std::getenv("BITZ_RING_STATEMENT");
+    const auto* ligerito_file = std::getenv("BITZ_LIGERITO_INPUT");
     if (ring_statement_file && !post_statement_file) {
         std::fprintf(stderr, "BITZ_RING_STATEMENT requires BITZ_POST_STATEMENT\n");
         return 2;
@@ -312,6 +323,10 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "Missing post-GKR statement: %s\n", post_statement_file);
             return 1;
         }
+        if (ligerito_file && !is_bitz_128_statement(statement, 2 * sizeof(uint64_t))) {
+            std::fprintf(stderr, "Ligerito requires a 128-bit post-GKR fixture: %s\n", post_statement_file);
+            return 1;
+        }
         auto* device_statement = buffer<uint8_t>(statement.size());
         out.post = {device_statement, statement.size(),
                     buffer<PostState>(1), buffer<F128>(2*(t+s)+1),
@@ -335,6 +350,10 @@ int main(int argc, char** argv) {
             (!ood.empty() && !file.read(reinterpret_cast<char*>(ood.data()),ood.size()*sizeof(F128))) ||
             file.peek()!=std::char_traits<char>::eof()) {
             std::fprintf(stderr,"Malformed ring switch fixture: %s\n",ring_statement_file);
+            return 1;
+        }
+        if (ligerito_file && (!ood.empty() || !is_bitz_128_statement(statement, sizeof(uint64_t)))) {
+            std::fprintf(stderr, "Ligerito requires a 128-bit ring fixture: %s\n", ring_statement_file);
             return 1;
         }
         auto* binding=buffer<uint8_t>(statement.size());
@@ -393,17 +412,17 @@ int main(int argc, char** argv) {
     uint32_t back_levels = 0;
     F128* initial_codeword = nullptr;
     uint8_t* initial_tree = nullptr;
-    if (const char* path = std::getenv("BITZ_LIGERITO_INPUT")) {
+    if (const char* path = ligerito_file) {
         if (!out.ring.state) {
-            std::fprintf(stderr, "BITZ_LIGERITO_INPUT requires the opening through ring switch\n");
+            std::fprintf(stderr, "BITZ_LIGERITO_INPUT requires the 128-bit ring fixture\n");
             return 1;
         }
         std::ifstream file(path, std::ios::binary);
         char magic[4]{};
         uint32_t geometry[2];
         file.read(magic, sizeof(magic));
-        const bool generate = std::memcmp(magic, "LGC1", 4) == 0;
-        if ((!generate && std::memcmp(magic, "LGI1", 4) != 0) ||
+        const bool generate = std::memcmp(magic, "LGC2", 4) == 0;
+        if ((!generate && std::memcmp(magic, "LGI2", 4) != 0) ||
             !file.read(reinterpret_cast<char*>(geometry), sizeof(geometry)) ||
             geometry[0] != t + s - 7 || geometry[1] < 2 || geometry[1] > 8) {
             std::fprintf(stderr, "Invalid Ligerito commitment fixture: %s\n", path);
@@ -416,6 +435,12 @@ int main(int argc, char** argv) {
             levels[0].folds != 4 || levels[0].log_inverse_rate != 1) {
             std::fprintf(stderr, "Invalid Ligerito parameters: %s\n", path);
             return 1;
+        }
+        for (unsigned i = 0; i < back_levels; ++i) {
+            if (levels[i].query_grind || levels[i].ood) {
+                std::fprintf(stderr, "Expected unique decoding with fold-only PoW: %s\n", path);
+                return 1;
+            }
         }
         const size_t leaves = size_t{1} << (geometry[0] - 3);
         const size_t codeword_words = leaves * 16;

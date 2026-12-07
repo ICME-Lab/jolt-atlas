@@ -1,12 +1,13 @@
 use super::bridge::{as_flock_f128, into_flock_f128s};
 use super::challenger::ProverChallenger;
-use super::{Fixture, Reduced, SecurityLevel, TRAILER, profiles, ring_reduction, verified_fixture};
+use super::{
+    Fixture, Reduced, SecurityLevel, Shape, TRAILER, profiles, ring_reduction, verified_fixture,
+};
 use flock_core::challenger::Challenger;
 use flock_core::field::F128;
 use flock_core::hash::HashKind;
 use flock_core::pcs::ligerito::{
-    LigeritoProfile, LigeritoProof, LigeritoSecurityConfig, SoundnessRegime,
-    recursive_prover_with_basis,
+    LigeritoProfile, LigeritoProof, LigeritoSecurityConfig, recursive_prover_with_basis,
 };
 use flock_core::pcs::{PcsParams, ProverData, commit};
 use std::{
@@ -50,24 +51,12 @@ fn fields(out: &mut impl Write, values: &[F128]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn difficulties(
-    level: &flock_core::pcs::ligerito::LigeritoLevelConfig,
-) -> impl Iterator<Item = (u32, u32)> {
-    let raw = level.fold_grinding_bits as u32;
-    (0..level.k_recursive as u32)
-        .map(move |j| {
-            let native = raw - j;
-            let effective = if level.regime == SoundnessRegime::Udr {
-                raw
-            } else {
-                native
-            };
-            (native, effective)
-        })
-        .chain(std::iter::once((
-            level.grinding_bits as u32,
-            level.grinding_bits as u32,
-        )))
+fn fold_only_pcs(fixture: Fixture, security: SecurityLevel) -> Result<pcs::Pcs, Box<dyn Error>> {
+    if security != SecurityLevel::Bits128 {
+        return Err("CUDA Ligerito requires the 128-bit profile with fold-only PoW".into());
+    }
+    let shape = Shape::new(fixture.t, fixture.s).map_err(|e| format!("{e:?}"))?;
+    pcs::Pcs::new(&shape, security).map_err(|e| format!("{e:?}").into())
 }
 
 pub(super) fn prepare(
@@ -76,18 +65,29 @@ pub(super) fn prepare(
     security: SecurityLevel,
     config_only: bool,
 ) -> Result<(), Box<dyn Error>> {
+    let pcs = fold_only_pcs(fixture, security)?;
     let config =
         profiles::security_config(fixture.t + fixture.s, security).map_err(|e| format!("{e:?}"))?;
+    let mut schedule = pcs.pow_schedule().iter().copied();
     let mut out = BufWriter::new(fs::File::create(path)?);
-    out.write_all(if config_only { b"LGC1" } else { b"LGI1" })?;
+    out.write_all(if config_only { b"LGC2" } else { b"LGI2" })?;
     u32s(&mut out, [config.log_n, config.levels.len()])?;
-    for (i, level) in config.levels.iter().enumerate() {
+    for level in &config.levels {
         let mut folds = [0; 4];
-        for (slot, (_, effective)) in folds
-            .iter_mut()
-            .zip(difficulties(level).take(level.k_recursive))
-        {
+        for slot in folds.iter_mut().take(level.k_recursive) {
+            let (_, effective) = schedule
+                .next()
+                .ok_or("Missing fold PoW in World schedule")?;
             *slot = effective as usize;
+        }
+        let (native_query, effective_query) = schedule
+            .next()
+            .ok_or("Missing query PoW in World schedule")?;
+        if native_query as usize != level.grinding_bits
+            || effective_query != 0
+            || level.ood_samples != 0
+        {
+            return Err("World is not configured for unique decoding with fold-only PoW".into());
         }
         u32s(
             &mut out,
@@ -95,14 +95,17 @@ pub(super) fn prepare(
                 level.k_recursive,
                 level.log_inv_rate,
                 level.queries,
-                level.grinding_bits,
+                effective_query as usize,
                 folds[0],
                 folds[1],
                 folds[2],
                 folds[3],
-                if i == 0 { 0 } else { level.ood_samples },
+                level.ood_samples,
             ],
         )?;
+    }
+    if schedule.next().is_some() {
+        return Err("Unused PoW calls in World schedule".into());
     }
     if !config_only {
         let packed = into_flock_f128s(fixture.packed());
@@ -181,9 +184,10 @@ fn reference(fixture: Fixture, statement: &[u8]) -> Result<Vec<u8>, Box<dyn Erro
     let packed = into_flock_f128s(fixture.packed());
     let (config, data) = setup(fixture, security, &packed)?;
     let (prover, _) = config.to_prover_verifier_configs()?;
-    let calls: Vec<_> = config.levels.iter().flat_map(difficulties).collect();
+    let pcs = fold_only_pcs(fixture, security)?;
     let target = as_flock_f128(target);
-    let mut challenger = ProverChallenger::new_ligerito(&mut transcript, target, &calls);
+    let mut challenger =
+        ProverChallenger::new_ligerito(&mut transcript, target, pcs.pow_schedule());
     let proof = recursive_prover_with_basis(
         &prover,
         packed,
@@ -230,4 +234,35 @@ pub(super) fn verify(path: &str, statement_path: &str) -> Result<(), Box<dyn Err
     }
     println!("World matched the Ligerito proof and continuing transcript");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maximum_cuda_opening_uses_unique_decoding_and_fold_only_grinding() {
+        let fixture = Fixture::new(14, 21, 0).unwrap();
+        assert!(fold_only_pcs(fixture, SecurityLevel::Bits100).is_err());
+        let pcs = fold_only_pcs(fixture, SecurityLevel::Bits128).unwrap();
+        let config = profiles::security_config(35, SecurityLevel::Bits128).unwrap();
+        let mut calls = pcs.pow_schedule().iter().copied();
+        let query_counts = [309, 189, 155, 141, 134, 131, 130, 129];
+        assert_eq!(config.levels.len(), query_counts.len());
+        for (level, expected_queries) in config.levels.iter().zip(query_counts) {
+            assert_eq!(
+                level.regime,
+                flock_core::pcs::ligerito::SoundnessRegime::Udr
+            );
+            assert_eq!(level.queries, expected_queries);
+            assert_eq!(level.ood_samples, 0);
+            for round in 0..level.k_recursive {
+                let effective = level.fold_grinding_bits as u32;
+                assert!(effective > 0);
+                assert_eq!(calls.next(), Some((effective - round as u32, effective)));
+            }
+            assert_eq!(calls.next(), Some((4, 0)));
+        }
+        assert_eq!(calls.next(), None);
+    }
 }

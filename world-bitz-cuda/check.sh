@@ -21,6 +21,12 @@ case_run() {
     "$oracle" verify "$scratch/plain"
     "$oracle" verify "$scratch/ahead"
     cmp "$scratch/plain" "$scratch/ahead"
+    BITZ_GKR_VARIANT=delayed-leaf "$bench" "$t" "$s" 1 "$tail" 0 "$scratch/input" "$scratch/delayed"
+    cmp "$scratch/plain" "$scratch/delayed"
+    if [[ "$s" == 7 ]]; then
+        BITZ_GKR_VARIANT=paired-short-columns "$bench" "$t" "$s" 1 "$tail" 0 "$scratch/input" "$scratch/paired"
+        cmp "$scratch/plain" "$scratch/paired"
+    fi
 }
 
 case_run 11 12 0 1024 8192

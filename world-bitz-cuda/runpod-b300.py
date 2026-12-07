@@ -68,8 +68,9 @@ def main():
     budget = (measurement_deadline - time.monotonic() - 15) / 60
     if budget <= 0:
         raise RuntimeError("No measurement time remaining after upload")
+    script = "gpu-diagnostics.py" if os.environ.get("BITZ_GKR_DIAGNOSTICS") == "1" else "gpu-campaign.py"
     campaign = shlex.join([
-        "python3", "gpu-campaign.py", "--output", "results/b300",
+        "python3", script, "--output", "results/b300",
         "--binary", f"{remote}/bin/gkr-bench",
         "--fixtures", "fixtures/b300", "--budget-minutes", str(budget),
     ])

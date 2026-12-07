@@ -69,7 +69,38 @@ static unsigned number(const char* text) {
     return value;
 }
 
+static int bandwidth() {
+    constexpr size_t bytes = size_t(1) << 30;
+    auto* input = buffer<uint32_t>(bytes / sizeof(uint32_t));
+    auto* output = buffer<uint32_t>(bytes / sizeof(uint32_t));
+    cudaStream_t stream;
+    cudaEvent_t begin, end;
+    check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    check(cudaEventCreate(&begin));
+    check(cudaEventCreate(&end));
+    check(cudaMemsetAsync(input, 0xa5, bytes, stream));
+    check(cudaMemcpyAsync(output, input, bytes, cudaMemcpyDeviceToDevice, stream));
+    check(cudaStreamSynchronize(stream));
+    for (unsigned i = 0; i < 5; ++i) {
+        check(cudaEventRecord(begin, stream));
+        check(cudaMemcpyAsync(output, input, bytes, cudaMemcpyDeviceToDevice, stream));
+        check(cudaEventRecord(end, stream));
+        check(cudaEventSynchronize(end));
+        float ms;
+        check(cudaEventElapsedTime(&ms, begin, end));
+        std::printf("hbm_copy_sample=%u wall_ms=%.6f read_write_gb_s=%.6f\n",
+                    i + 1, double(ms), 2.0 * bytes / (1e6 * ms));
+    }
+    check(cudaEventDestroy(begin));
+    check(cudaEventDestroy(end));
+    check(cudaStreamDestroy(stream));
+    check(cudaFree(input));
+    check(cudaFree(output));
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--bandwidth") == 0) return bandwidth();
     if (argc < 3 || argc == 7 || argc > 8) {
         std::fprintf(stderr, "Usage: %s ROW_LOG COLUMN_LOG [REPLAYS] [TAIL_PAIRS] [LOOKAHEAD_PAIRS] [FIXTURE PROOF]\n", argv[0]);
         return 2;
@@ -96,11 +127,23 @@ int main(int argc, char** argv) {
 
     cudaStream_t stream;
     check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-    const bool fixture = argc == 8;
+    const bool export_proof = argc == 8;
+    const bool fixture = export_proof && std::strcmp(argv[6], "-") != 0;
     const bool zero_point = fixture && std::getenv("BITZ_ZERO_POINT");
     const bool prepack = std::getenv("BITZ_PREPACK");
     const bool check_api = std::getenv("BITZ_CHECK_API");
     const bool profile = std::getenv("BITZ_PROFILE");
+    auto variant = bitz_cuda::GkrVariant::baseline;
+    if (const char* value = std::getenv("BITZ_GKR_VARIANT")) {
+        if (std::strcmp(value, "paired-short-columns") == 0)
+            variant = bitz_cuda::GkrVariant::paired_short_columns;
+        else if (std::strcmp(value, "delayed-leaf") == 0)
+            variant = bitz_cuda::GkrVariant::delayed_leaf;
+        else {
+            std::fprintf(stderr, "Unknown BITZ_GKR_VARIANT: %s\n", value);
+            return 2;
+        }
+    }
     auto* timing = profile || std::getenv("BITZ_TIMING") ? buffer<bitz_cuda::GkrTiming>(1) : nullptr;
     using Clock = std::chrono::steady_clock;
     const auto elapsed = [](Clock::time_point start) {
@@ -172,7 +215,7 @@ int main(int argc, char** argv) {
             return 1;
     }
     const auto plan_start = Clock::now();
-    check(bitz_cuda::make_plan(&plan, t, s, in, out, tail, lookahead));
+    check(bitz_cuda::make_plan(&plan, t, s, in, out, tail, lookahead, variant));
     const double plan_ms = elapsed(plan_start);
     double rebind_ms = 0;
     if (check_api) {
@@ -259,7 +302,7 @@ int main(int argc, char** argv) {
                 free_before > free_resident ? double(free_before - free_resident) / (1 << 20) : 0.0,
                 result.hi, result.lo);
 
-    if (fixture) {
+    if (export_proof) {
         auto* challenge = buffer<F128>(1);
         handoff_challenge<<<1, 32, 0, stream>>>(state, challenge);
         check(cudaStreamSynchronize(stream));

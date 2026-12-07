@@ -345,7 +345,7 @@ __device__ __forceinline__ void bucket_xor(F128* row, unsigned key, F128 e, unsi
     __syncwarp(live);
 }
 
-template<unsigned Depth>
+template<unsigned Depth, unsigned GroupThreads = threads>
 __global__ void compressed_message(const uint32_t* bits, const F128* tables, const F128* products,
                                     Index table_groups, unsigned col_log, const F128* lo,
                                     const F128* hi, unsigned split, unsigned axis,
@@ -353,12 +353,15 @@ __global__ void compressed_message(const uint32_t* bits, const F128* tables, con
     __shared__ WidePair warps[threads / 32];
     const auto eq = weights(lo, hi, split, axis);
     const Index span = eq.width; // for LUT round 1, this never spans a table's column run
-    const Index base = Index(blockIdx.x) * span;
+    const unsigned local = threadIdx.x % GroupThreads;
+    const unsigned group = threadIdx.x / GroupThreads;
+    const Index group_index = Index(blockIdx.x) * (threads / GroupThreads) + group;
+    const Index base = group_index * span;
     const Index stride = Index(1) << axis;
     const bool at_one = (state->point[axis].lo | state->point[axis].hi) == 0;
     WidePair sum{};
     if constexpr (Depth == 2) {
-        for (Index k = threadIdx.x; k < span; k += blockDim.x) {
+        for (Index k = local; k < span; k += GroupThreads) {
             accumulate(sum, from_table<Depth>(bits, tables, col_log, base + k, stride),
                        at_one, eq.inner[k], span == 1);
         }
@@ -368,8 +371,8 @@ __global__ void compressed_message(const uint32_t* bits, const F128* tables, con
         for (unsigned k = threadIdx.x; k < (threads / 32) * bins; k += blockDim.x) buckets[k] = {};
         __syncthreads();
         F128* bucket = buckets + (threadIdx.x / 32) * bins;
-        for (Index start = 0; start < span; start += blockDim.x) {
-            const Index k = start + threadIdx.x;
+        for (Index start = 0; start < span; start += GroupThreads) {
+            const Index k = start + local;
             const unsigned live = __ballot_sync(warp_mask, k < span);
             if (k < span) {
                 const Index j = base + k;
@@ -385,11 +388,12 @@ __global__ void compressed_message(const uint32_t* bits, const F128* tables, con
             }
         }
         __syncthreads();
-        if (threadIdx.x < bins) {
-            const unsigned k = threadIdx.x, p = k & 15;
+        if (local < bins) {
+            const unsigned k = local, p = k & 15;
             const Index g = base >> col_log;
             F128 e{};
-            for (unsigned w = 0; w < threads / 32; ++w) e = add(e, buckets[w * bins + k]);
+            for (unsigned w = 0; w < GroupThreads / 32; ++w)
+                e = add(e, buckets[(group * (GroupThreads / 32) + w) * bins + k]);
             if constexpr (Depth == 0) {
                 sum.value = mul_unreduced_karatsuba(e, tables[g * 16 + (p & (at_one ? 10 : 5))]);
                 sum.leading = mul_unreduced_karatsuba(e, products[g * 16 + p]);
@@ -403,8 +407,28 @@ __global__ void compressed_message(const uint32_t* bits, const F128* tables, con
             }
         }
     }
-    sum = block_sum(sum, warps);
-    if (!threadIdx.x) partial[blockIdx.x] = weighted(sum, eq, blockIdx.x);
+    if constexpr (GroupThreads == threads) {
+        sum = block_sum(sum, warps);
+        if (!threadIdx.x) partial[blockIdx.x] = weighted(sum, eq, group_index);
+    } else {
+        static_assert(GroupThreads * 2 == threads);
+        __shared__ FieldPair group_sums[2];
+        const unsigned lane = local & 31;
+        sum = {warp_sum(sum.value), warp_sum(sum.leading)};
+        if (!lane) warps[threadIdx.x / 32] = sum;
+        __syncthreads();
+        if (local < 32) {
+            sum = local < GroupThreads / 32 ? warps[group * (GroupThreads / 32) + local] : WidePair{};
+            sum = {warp_sum(sum.value), warp_sum(sum.leading)};
+            if (!local) group_sums[group] = weighted(sum, eq, group_index);
+        }
+        __syncthreads();
+        if (!threadIdx.x) {
+            FieldPair total = group_sums[0];
+            merge(total, group_sums[1]);
+            partial[blockIdx.x] = total;
+        }
+    }
 }
 
 template<unsigned Depth>
@@ -442,9 +466,11 @@ __device__ __forceinline__ Children dense_pair(F128* left, F128* right, Index j,
     }
 }
 
+enum class LeafMode { store, omit_store, recompute };
+
 // Depth 0..2 binds the compressed first round and accumulates round two on
 // the fly. Depth 3 starts with dense input. Depth 4 or 5 binds one or two challenges.
-template<unsigned Depth>
+template<unsigned Depth, LeafMode Mode = LeafMode::store>
 __global__ void message(F128* left, F128* right, const uint32_t* bits, const F128* tables,
                         unsigned col_log, const F128* lo, const F128* hi, unsigned split,
                         unsigned axis, const GkrState* state, FieldPair* partial) {
@@ -461,9 +487,20 @@ __global__ void message(F128* left, F128* right, const uint32_t* bits, const F12
         const Index j = base + k;
         Children c;
         if constexpr (Depth < 3) {
-            c = bind_packed<Depth>(bits, tables, col_log, j, half, r);
-            left[j] = c.l0; left[j + half] = c.l1;
-            right[j] = c.r0; right[j + half] = c.r1;
+            if constexpr (Mode == LeafMode::recompute) {
+                static_assert(Depth == 0);
+                const F128 first = state->next[axis + 2];
+                const Children a = bind_packed<0>(bits, tables, col_log, j, 2 * half, first);
+                const Children b = bind_packed<0>(bits, tables, col_log, j + half, 2 * half, first);
+                c = {fold(a.l0, a.l1, r), fold(b.l0, b.l1, r),
+                     fold(a.r0, a.r1, r), fold(b.r0, b.r1, r)};
+            } else {
+                c = bind_packed<Depth>(bits, tables, col_log, j, half, r);
+            }
+            if constexpr (Mode != LeafMode::omit_store) {
+                left[j] = c.l0; left[j + half] = c.l1;
+                right[j] = c.r0; right[j + half] = c.r1;
+            }
         } else {
             c = dense_pair<Depth - 3>(left, right, j, half, r, older);
         }

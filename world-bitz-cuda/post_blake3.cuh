@@ -116,7 +116,7 @@ __global__ void post_blake_chunks(const F128 *rows, const F128 *cols, Index row_
     out[i] = cv;
 }
 
-__global__ void post_blake_parents(const BlakeCv *in, Index count, const BlakeCv *key, BlakeCv *out) {
+__global__ void post_blake_parents(const BlakeCv *in, Index count, const BlakeCv *key, BlakeCv *out, PostTiming *timing) {
     const Index i = Index(blockIdx.x) * blockDim.x + threadIdx.x;
     if (2 * i >= count)
         return;
@@ -134,6 +134,7 @@ __global__ void post_blake_parents(const BlakeCv *in, Index count, const BlakeCv
     }
     const uint32_t flags = derive_material | parent | (count == 2 ? root : 0);
     out[i] = blake_compress(*key, m, 0, 64, flags);
+    if (timing && count == 2) timing->digest_done_ns = diagnostic_stamp(true);
 }
 
 } // namespace bitz_cuda

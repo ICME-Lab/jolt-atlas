@@ -294,7 +294,7 @@ void enqueue_post_digest(cudaStream_t stream, const PostWorkspace& w,
         out.row_weights,out.column_weights,row_chunks,total,w.key,current);
     for (Index count=total;count>1;count=ceil_div(count,2)) {
         post_blake_parents<<<grid(ceil_div(count,2)),threads,0,stream>>>(
-            current,count,w.key,count==2 ? w.digest : next);
+            current,count,w.key,count==2 ? w.digest : next,out.post.timing);
         std::swap(current,next);
     }
 }
@@ -302,7 +302,7 @@ void enqueue_post_digest(cudaStream_t stream, const PostWorkspace& w,
 void enqueue_post_finish(cudaStream_t stream, const GkrPlan& p, const Outputs& out,
                          const PostWorkspace& w, unsigned blocks, unsigned round) {
     post_finish<<<1,threads,0,stream>>>(p.partial,blocks,w.checks,w.digest,out.state,out.target,
-        out.post.statement,out.post.statement_bytes,out.post.state,out.post.messages,round);
+        out.post.statement,out.post.statement_bytes,out.post.state,out.post.messages,round,out.post.timing);
 }
 
 template<unsigned Fixed>
@@ -324,6 +324,7 @@ cudaError_t enqueue_post(cudaStream_t stream, cudaStream_t hash_stream, cudaEven
                          cudaEvent_t join, const GkrPlan& p, const Inputs& in, const Outputs& out) {
     const auto w=post_workspace(p);
     const unsigned t=p.row_log,s=p.col_log;
+    if (out.post.timing) post_start_timing<<<1,1,0,stream>>>(out.post.timing);
     auto error=cudaEventRecord(fork,stream);
     if (error!=cudaSuccess) return error;
     if ((error=cudaStreamWaitEvent(hash_stream,fork,0))!=cudaSuccess) return error;
@@ -368,7 +369,7 @@ cudaError_t enqueue_post(cudaStream_t stream, cudaStream_t hash_stream, cudaEven
         enqueue_post_finish(stream,p,out,w,blocks,round);
     }
     post_tail<<<1,threads,0,stream>>>(w.values,row_b,w.cols,row_log,col_log,round,
-        out.post.state,out.post.messages);
+        out.post.state,out.post.messages,out.post.timing);
     return cudaGetLastError();
 }
 
@@ -400,7 +401,7 @@ bool disjoint(unsigned t, unsigned s, Inputs in, Outputs out) {
                             fold.sums || fold.row_images || fold.prefix;
     if (integrated && (in.packed || in.row_images || in.prefix)) return false;
     const auto& post = out.post;
-    const bool post_enabled = post.state || post.messages || post.statement || post.statement_bytes;
+    const bool post_enabled = post.state || post.messages || post.statement || post.statement_bytes || post.timing;
     if (post_enabled && (!post.statement_bytes || !in.bits || in.packed)) return false;
     const Index table_bytes = pow2(t + s) / 8;
     const Range ranges[] = {
@@ -418,6 +419,7 @@ bool disjoint(unsigned t, unsigned s, Inputs in, Outputs out) {
         {post.statement, post.statement_bytes},
         {post.state, post_enabled ? sizeof(PostState) : 0},
         {post.messages, post_enabled ? (2*(t+s)+1)*sizeof(F128) : 0},
+        {post.timing, post.timing ? sizeof(PostTiming) : 0},
     };
     for (unsigned i = 0; i < sizeof(ranges) / sizeof(*ranges); ++i) {
         if (!ranges[i].bytes) continue;

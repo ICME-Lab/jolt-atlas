@@ -69,13 +69,15 @@ def main():
     if budget <= 0:
         raise RuntimeError("No measurement time remaining after upload")
     opening_columns = os.environ.get("BITZ_OPENING_COLUMNS") == "1"
-    diagnostics = opening_columns or os.environ.get("BITZ_GKR_DIAGNOSTICS") == "1"
+    post_gkr = os.environ.get("BITZ_POST_GKR_DIAGNOSTICS") == "1"
+    diagnostics = post_gkr or opening_columns or os.environ.get("BITZ_GKR_DIAGNOSTICS") == "1"
     script = "gpu-diagnostics.py" if diagnostics else "gpu-campaign.py"
     campaign = shlex.join([
         "python3", script, "--output", "results/b300",
         "--binary", f"{remote}/bin/gkr-bench",
         "--fixtures", "fixtures/b300", "--budget-minutes", str(budget),
         *(["--opening-columns"] if opening_columns else []),
+        *(["--post-gkr"] if post_gkr else []),
     ])
     action = f"""set -e
 cd {remote}/world-bitz-cuda

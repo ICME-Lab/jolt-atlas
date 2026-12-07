@@ -10,6 +10,10 @@ constexpr unsigned post_tile = 1u << post_tile_log;
 constexpr unsigned post_tail_elements = 512;
 static __device__ __constant__ uint8_t post_label[] = "bitz/pcs/inner-product-sumcheck/v2";
 
+__global__ void post_start_timing(PostTiming *timing) {
+    timing->start_ns = diagnostic_stamp(true);
+}
+
 __device__ __forceinline__ Index post_reverse(Index i, unsigned width) {
     return width ? __brevll(i) >> (64 - width) : 0;
 }
@@ -263,7 +267,7 @@ __device__ __forceinline__ void post_draw(ShakeLane &shake, PostState *state, F1
 __global__ void post_finish(const FieldPair *partial, Index count, const F128 *checks,
                             const BlakeCv *digest, const GkrState *gkr, const F128 *target,
                             const uint8_t *statement, Index statement_bytes, PostState *state,
-                            F128 *messages, unsigned round) {
+                            F128 *messages, unsigned round, PostTiming *timing) {
     __shared__ FieldPair warps[threads / 32];
     const auto sum = partial_sum(partial, 0, count, warps);
     __syncthreads();
@@ -288,14 +292,16 @@ __global__ void post_finish(const FieldPair *partial, Index count, const F128 *c
         }
         post_draw(shake, state, messages, round, sum);
         shake.save_absorbing(state->shake);
+        if (timing && !threadIdx.x) timing->round_done_ns[round] = diagnostic_stamp(true);
     }
 }
 
 __global__ void post_tail(const F128 *values, const F128 *rows, const F128 *cols, unsigned row_log,
-                          unsigned col_log, unsigned first, PostState *state, F128 *messages) {
+                          unsigned col_log, unsigned first, PostState *state, F128 *messages, PostTiming *timing) {
     __shared__ F128 local[post_tail_elements], row[post_tail_elements], col[post_tail_elements];
     __shared__ WidePair warps[threads / 32];
     const unsigned end = first + row_log + col_log;
+    if (timing && !threadIdx.x) timing->tail_index = first + 1;
     unsigned len = 1u << (row_log + col_log);
     for (unsigned j = threadIdx.x; j < len; j += blockDim.x)
         local[j] = values[j];
@@ -335,8 +341,10 @@ __global__ void post_tail(const F128 *values, const F128 *rows, const F128 *cols
             post_accumulate(sum, local[j], add(local[j], local[b]), a0, add(a0, a1));
         }
         sum = block_sum(sum, warps);
-        if (transcript)
+        if (transcript) {
             post_draw(shake, state, messages, round + 1, reduce_pair(sum));
+            if (timing && !threadIdx.x) timing->round_done_ns[round + 1] = diagnostic_stamp(true);
+        }
         __syncthreads();
     }
     if (transcript) {
@@ -348,6 +356,7 @@ __global__ void post_tail(const F128 *values, const F128 *rows, const F128 *cols
         }
         shake.absorb_bytes(reinterpret_cast<const uint8_t *>(local), sizeof(F128));
         shake.save(state->shake);
+        if (timing && !threadIdx.x) timing->finish_ns = diagnostic_stamp(true);
     }
 }
 

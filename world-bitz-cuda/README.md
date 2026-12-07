@@ -75,6 +75,28 @@ oracle/target/release/bitz-cuda-oracle verify-post /tmp/bitz-gkr
 The post fixture supplies a test root and World PCS parameters. The oracle compares every
 coefficient, challenge, the evaluation and the continuation challenge with World Rust.
 
+For a single rental, set `BITZ_POST_GKR_DIAGNOSTICS=1` on the launcher or pass `--post-gkr` to
+`gpu-diagnostics.py`. Prepare these fixtures locally. The compact form reconstructs the same
+deterministic row exponents on the device before the measured graph runs.
+
+```sh
+for geometry in "13 7" "8 12" "20 12" "25 7" "21 13" "21 14"; do
+    read -r t s <<< "$geometry"
+    oracle/target/release/bitz-cuda-oracle prepare-columns-compact "fixtures/b300/r${t}-c${s}-columns.bin" "$t" "$s" 0
+    oracle/target/release/bitz-cuda-oracle prepare-post-statement "fixtures/b300/r${t}-c${s}-post.bin" "$t" "$s"
+done
+oracle/target/release/bitz-cuda-oracle prepare-post-reference fixtures/b300/r13-c7-post-reference.bin 13 7 0
+oracle/target/release/bitz-cuda-oracle prepare-post-reference fixtures/b300/r8-c12-post-reference.bin 8 12 0
+```
+
+The two small cases must match the precomputed World records before any large case runs.
+The campaign measures the same six inputs with and without the post stage before spending time on
+profiles. It preserves both small integrated proofs for local World verification and checks that
+each paired run reaches the same GKR target. Separate diagnostic replays record all post round
+timestamps even if the profiler cannot export its trace. The digest time can overlap the first
+packed round. Large runs only copy summary scalars to the host. The campaign retains raw Nsight
+traces when conversion needs to run on a separate machine.
+
 ## One-session CPU/CUDA campaign
 
 Prepare the deterministic World fixtures on the CPU before starting a rental. For example, to sweep through `2^32` and include two large representative shapes:

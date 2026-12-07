@@ -56,6 +56,14 @@ struct PostState {
     unsigned valid;
 };
 
+struct PostTiming {
+    u64 start_ns;
+    u64 digest_done_ns;
+    u64 round_done_ns[35];
+    u64 finish_ns;
+    unsigned tail_index; // first coefficient emitted by the tail, zero-based
+};
+
 struct PostSumcheck {
     // Exact World encodings of the inner-product label, root, PCS and both
     // factor lengths. The graph appends the digest, target and sumcheck label.
@@ -63,6 +71,7 @@ struct PostSumcheck {
     uint64_t statement_bytes;
     PostState* state;
     F128* messages; // 2 * (row_log + column_log) coefficients, then evaluation
+    PostTiming* timing = nullptr;
 };
 
 struct Outputs {

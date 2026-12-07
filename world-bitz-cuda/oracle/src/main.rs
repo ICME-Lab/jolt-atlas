@@ -91,14 +91,14 @@ impl Fixture {
             .collect()
     }
 
-    fn prepare_columns(self, path: &str) -> Result<(), Box<dyn Error>> {
+    fn prepare_columns(self, path: &str, compact: bool) -> Result<(), Box<dyn Error>> {
         let destination = std::path::Path::new(path);
         let temp = destination.with_extension("partial");
         let mut output = std::io::BufWriter::new(fs::File::create(&temp)?);
         for value in [self.t as u32, self.s as u32, self.pattern] {
             output.write_all(&value.to_le_bytes())?;
         }
-        output.write_all(b"COL1")?;
+        output.write_all(if compact { b"COLS" } else { b"COL1" })?;
         let mut base = smallest_generator();
         for _ in 0..16 {
             let mut value = ONE;
@@ -110,12 +110,14 @@ impl Fixture {
                 base = base.square();
             }
         }
-        let shape = Shape::new(self.t, self.s).map_err(|e| format!("{e:?}"))?;
-        let zero = FqDefault::from(0u128);
-        let claim = LinearClaim::from_shape(&shape, self.row_weights(), vec![zero; 1 << self.s], zero)
-            .map_err(|e| format!("{e:?}"))?;
-        for exp in claim.row_exponents() {
-            output.write_all(&exp.to_le_bytes())?;
+        if !compact {
+            let shape = Shape::new(self.t, self.s).map_err(|e| format!("{e:?}"))?;
+            let zero = FqDefault::from(0u128);
+            let claim = LinearClaim::from_shape(&shape, self.row_weights(), vec![zero; 1 << self.s], zero)
+                .map_err(|e| format!("{e:?}"))?;
+            for exp in claim.row_exponents() {
+                output.write_all(&exp.to_le_bytes())?;
+            }
         }
         output.write_all(&fixture_domain())?;
         output.flush()?;
@@ -485,11 +487,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         [mode, path, t, s, pattern] if mode == "prepare" => {
             Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?.prepare(path)
         }
-        [mode, path, t, s, pattern] if mode == "prepare-columns" => {
-            Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?.prepare_columns(path)
+        [mode, path, t, s, pattern]
+            if mode == "prepare-columns" || mode == "prepare-columns-compact" =>
+        {
+            Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?
+                .prepare_columns(path, mode == "prepare-columns-compact")
         }
         [mode, path, t, s] if mode == "prepare-post-statement" => {
             fs::write(path, post_statement(t.parse()?, s.parse()?)?)?;
+            Ok(())
+        }
+        [mode, path, t, s, pattern] if mode == "prepare-post-reference" => {
+            let fixture = Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?;
+            fs::write(path, post_reference(fixture)?)?;
             Ok(())
         }
         [mode, path] if mode == "verify-post" => verify_post(path),
@@ -502,7 +512,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             verify(&fs::read(path)?, Some(&fs::read(format!("{path}.columns"))?))
         }
         _ => Err(
-            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF | prepare-post-statement FILE ROW_LOG COLUMN_LOG | verify-post PROOF"
+            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns[-compact] FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF | prepare-post-statement FILE ROW_LOG COLUMN_LOG | prepare-post-reference FILE ROW_LOG COLUMN_LOG PATTERN | verify-post PROOF"
                 .into(),
         ),
     }

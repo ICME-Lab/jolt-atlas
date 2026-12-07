@@ -49,6 +49,11 @@ __global__ void seed_input(uint32_t* bits, uint64_t words, F128* images, uint64_
     }
 }
 
+__global__ void fixture_row_exponents(Integer128* rows, uint64_t count, unsigned pattern) {
+    const uint64_t i = uint64_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < count) rows[i] = {mix(i), pattern == 4 ? (1ull << 35) : 0};
+}
+
 __global__ void zero_points(GkrState* prefix, unsigned columns) {
     prefix->point[columns - 1] = {};
     prefix->point[columns - 2] = {};
@@ -161,6 +166,7 @@ int main(int argc, char** argv) {
     uint32_t shape[] = {t, s, 0, uint32_t(zero_point)};
     std::vector<F128> fixture_images, fixture_powers;
     std::vector<Integer128> fixture_exponents;
+    bool compact_columns = false;
     std::vector<uint8_t> transcript;
     if (fixture) {
         std::ifstream input(argv[5], std::ios::binary);
@@ -172,12 +178,19 @@ int main(int argc, char** argv) {
         if (opening_columns) {
             uint32_t format;
             fixture_powers.resize(16 * 256);
-            fixture_exponents.resize(rows);
-            if (!input.read(reinterpret_cast<char*>(&format), sizeof(format)) || format != 0x314C4F43u ||
-                !input.read(reinterpret_cast<char*>(fixture_powers.data()), fixture_powers.size() * sizeof(F128)) ||
-                !input.read(reinterpret_cast<char*>(fixture_exponents.data()), rows * sizeof(Integer128))) {
+            if (!input.read(reinterpret_cast<char*>(&format), sizeof(format)) ||
+                (format != 0x314C4F43u && format != 0x534C4F43u) ||
+                !input.read(reinterpret_cast<char*>(fixture_powers.data()), fixture_powers.size() * sizeof(F128))) {
                 std::fprintf(stderr, "Invalid column opening fixture: %s\n", argv[5]);
                 return 1;
+            }
+            compact_columns = format == 0x534C4F43u;
+            if (!compact_columns) {
+                fixture_exponents.resize(rows);
+                if (!input.read(reinterpret_cast<char*>(fixture_exponents.data()), rows * sizeof(Integer128))) {
+                    std::fprintf(stderr, "Short fixture row exponents: %s\n", argv[5]);
+                    return 1;
+                }
             }
         } else {
             fixture_images.resize(rows);
@@ -209,8 +222,13 @@ int main(int argc, char** argv) {
         column_sums = buffer<Integer128>(columns);
         powers = buffer<F128>(fixture_powers.size());
         opening_transcript = buffer<bitz_cuda::ShakeState>(1);
-        check(cudaMemcpyAsync(row_exponents, fixture_exponents.data(), rows * sizeof(Integer128),
-                              cudaMemcpyHostToDevice, stream));
+        if (compact_columns) {
+            fixture_row_exponents<<<unsigned((rows + 255) / 256), 256, 0, stream>>>(
+                row_exponents, rows, shape[2]);
+        } else {
+            check(cudaMemcpyAsync(row_exponents, fixture_exponents.data(), rows * sizeof(Integer128),
+                                  cudaMemcpyHostToDevice, stream));
+        }
         check(cudaMemcpyAsync(powers, fixture_powers.data(), fixture_powers.size() * sizeof(F128),
                               cudaMemcpyHostToDevice, stream));
         check(bitz_cuda::prepare_transcript(opening_transcript, encoded, transcript.size(), stream));
@@ -250,7 +268,8 @@ int main(int argc, char** argv) {
         }
         auto* device_statement = buffer<uint8_t>(statement.size());
         out.post = {device_statement, statement.size(),
-                    buffer<PostState>(1), buffer<F128>(2*(t+s)+1)};
+                    buffer<PostState>(1), buffer<F128>(2*(t+s)+1),
+                    timing ? buffer<bitz_cuda::PostTiming>(1) : nullptr};
         check(cudaMemcpyAsync(device_statement, statement.data(), statement.size(),
                               cudaMemcpyHostToDevice, stream));
         check(cudaStreamSynchronize(stream));
@@ -362,6 +381,23 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "Post-GKR inner-product claim failed its device check\n");
             return 1;
         }
+        std::printf("post_valid=1 post_evaluation=%016llx%016llx\n",
+                    post.evaluation.hi, post.evaluation.lo);
+    }
+    if (out.post.timing) {
+        bitz_cuda::PostTiming record;
+        check(cudaMemcpy(&record, out.post.timing, sizeof(record), cudaMemcpyDeviceToHost));
+        constexpr double ms = 1e6;
+        std::printf("post_timing=1 digest_ready_ms=%.6f elapsed_ms=%.6f tail_index=%u\n",
+                    (record.digest_done_ns - record.start_ns) / ms,
+                    (record.finish_ns - record.start_ns) / ms, record.tail_index);
+        u64 last = record.start_ns;
+        for (unsigned round = 0; round < t+s; ++round) {
+            const u64 done = record.round_done_ns[round];
+            std::printf("post_round=%u elapsed_ms=%.6f interval_ms=%.6f\n",
+                        round + 1, (done - record.start_ns) / ms, (done - last) / ms);
+            last = done;
+        }
     }
 
     if (export_proof) {
@@ -427,6 +463,7 @@ int main(int argc, char** argv) {
 
     bitz_cuda::destroy(plan);
     if (out.post.state) {
+        if (out.post.timing) check(cudaFree(out.post.timing));
         check(cudaFree(out.post.messages));
         check(cudaFree(out.post.state));
         check(cudaFree(const_cast<uint8_t*>(out.post.statement)));

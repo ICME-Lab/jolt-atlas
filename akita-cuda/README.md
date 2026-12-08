@@ -92,6 +92,43 @@ slices, both compression modes, packed and tensor-packed witnesses, a 2048-point
 NTT that requires the fourth CRT prime, and graph replay. `make host-check`
 also checks the decomposition and CRT arithmetic without a CUDA device.
 
+### Recursive commitment handoff
+
+[commitment_handoff.cuh](commitment_handoff.cuh) binds a recursive commitment's
+device payload into the clear Akita transcript. The terminal successor writes
+the A-row prefix and the SHA3-256 digest of the omitted last A block. The
+nonterminal path draws the three ring-switch challenge messages with Akita's
+pooled fp64 challenge codec and retains the scheduled PoW before each message.
+It exposes the packed witness, equality point, and continuing checkpoint via
+the existing `Stage1Source`. A separate device operation evaluates the
+schedule-provided RHS rows at the ring-switch point and can supply
+`Stage2Relation::relation_claim`.
+
+The handoff consumes an already constructed recursive witness. Opening-side
+witness construction, the remaining relation weights, extension-opening
+reduction, and the terminal response are separate from this entry point.
+
+### Upstream fixtures and B300 package
+
+```sh
+python3 export-commitment.py /path/to/pinned/akita build/commitment-fixtures
+./runpod-b300.py --prepare-only --commitment-fixtures build/commitment-fixtures build/commitment-run
+```
+
+The exporter generates a real fp64 dense CPU commitment and transcript oracle
+using the pinned Akita libraries. The workload fixture resolves the complete
+4 GiB fp64 dense recursive catalog entry, including the terminal A-only shape.
+The B300 worker checks the public payload and handoff proof bytes against the
+upstream fixtures before running the workload. Its schedule and geometry come
+from Akita, and its large inputs and public matrix are generated deterministically
+on the GPU. It reports the independent matrix preparation time, CUDA Graph
+replay timings for A, B and compression, and the allocation delta while the
+plan and source are resident. The shared public matrix allocation is reported
+separately. The setup transfer and input generation are outside the replay timer.
+
+The package command runs locally. To execute the saved package later, use
+`./runpod-b300.py --prepared --pod-id POD_ID build/commitment-run`.
+
 ## Build and check
 
 ```sh

@@ -18,28 +18,40 @@ import uuid
 ROOT = Path(__file__).resolve().parent
 BITZ = ROOT.parent / "world-bitz-cuda"
 BINARY = ROOT / "build/sm_103/sumcheck-check"
+COMMITMENT_BINARY = ROOT / "build/sm_103/commitment-check"
+COMMITMENT_FILES = ("oracle.akcommit", "workload.akcommit", "binding.akcommit")
 
 
-def preflight():
+def preflight_connection():
     for command in ("runpodctl", "ssh"):
         if not shutil.which(command):
             raise SystemExit(f"Missing {command}")
     key = Path.home() / ".runpod/ssh/runpodctl-ssh-key"
     if not os.access(key, os.R_OK):
         raise SystemExit(f"Cannot read SSH key: {key}")
+
+
+def preflight(binary, fixtures):
     try:
-        with BINARY.open("rb") as source:
+        with binary.open("rb") as source:
             header = source.read(20)
     except FileNotFoundError:
-        raise SystemExit(f"Build the B300 executable first: {BINARY}") from None
+        raise SystemExit(f"Build the B300 executable first: {binary}") from None
     if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00":
-        raise SystemExit(f"Expected a Linux x86-64 executable: {BINARY}")
+        raise SystemExit(f"Expected a Linux x86-64 executable: {binary}")
+
+    if fixtures:
+        for name in COMMITMENT_FILES:
+            path = fixtures / name
+            if not path.is_file():
+                raise SystemExit(f"Missing commitment fixture: {path}")
 
 
-def worker(digest, witness_log2, replays, range_benchmark=False):
+def worker(digest, witness_log2, replays, range_benchmark=False, commitment=False):
+    binary = COMMITMENT_BINARY.name if commitment else BINARY.name
     script = f"""#!/usr/bin/env bash
 set -euo pipefail
-printf '%s  sumcheck-check\\n' {shlex.quote(digest)} | sha256sum -c -
+printf '%s  {binary}\\n' {shlex.quote(digest)} | sha256sum -c -
 gpu=$(nvidia-smi --query-gpu=name --format=csv,noheader)
 printf 'GPU: %s\\n' "$gpu"
 [[ "$gpu" == *B300* && "$gpu" != *$'\\n'* ]]
@@ -52,7 +64,12 @@ if (( ${{driver%%.*}} < 610 )); then
     export LD_LIBRARY_PATH="$compat:$LD_LIBRARY_PATH"
 fi
 printf '\\n=== Proof checks ===\\n'
-./sumcheck-check
+./{binary}
+"""
+    if commitment:
+        return script + f"""./commitment-check --oracle oracle.akcommit
+./commitment-check --binding-oracle binding.akcommit
+./commitment-check --bench-catalog workload.akcommit {replays}
 """
     if range_benchmark:
         return script + "./sumcheck-check --bench-range\n"
@@ -61,6 +78,28 @@ printf '\\n=== Proof checks ===\\n'
 printf '\\n=== Dense weights ===\\n'
 ./sumcheck-check --bench {witness_log2} {replays} dense
 """
+
+
+def prepare_payload(run_dir, binary, fixtures, witness_log2, replays, range_benchmark, pod_id, minutes):
+    run_dir.mkdir(parents=True, exist_ok=False)
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    script = run_dir / "worker.sh"
+    script.write_text(worker(digest, witness_log2, replays, range_benchmark, bool(fixtures)))
+    with tarfile.open(run_dir / "payload.tar.gz", "w:gz", compresslevel=1) as bundle:
+        bundle.add(script, arcname="worker.sh")
+        bundle.add(binary, arcname=binary.name)
+        if fixtures:
+            for name in COMMITMENT_FILES:
+                bundle.add(fixtures / name, arcname=name)
+    (run_dir / "manifest.json").write_text(json.dumps({
+        "binary_sha256": digest,
+        "pod_id": pod_id,
+        "minutes": minutes,
+        "witness_log2": witness_log2,
+        "replays": replays,
+        "range_benchmark": range_benchmark,
+        "commitment": bool(fixtures),
+    }, indent=2) + "\n")
 
 
 def workload():
@@ -149,34 +188,48 @@ def main():
     parser.add_argument("--witness-log2", type=int, default=20)
     parser.add_argument("--replays", type=int, default=5)
     parser.add_argument("--range-benchmark", action="store_true")
+    parser.add_argument("--commitment-fixtures", type=Path)
+    parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--prepared", action="store_true", help="use an existing prepared payload")
     parser.add_argument("run_dir", type=Path, nargs="?")
     args = parser.parse_args()
     if not (1 < args.minutes <= 60 and 12 <= args.witness_log2 <= 32 and 0 < args.replays < 2**32):
         parser.error("expected minutes in (1, 60], witness log2 in [12, 32], and positive uint32 replays")
-    if not args.check and not (args.pod_id and args.run_dir):
-        parser.error("provide --pod-id and a fresh run directory, or use --check")
-    preflight()
+    if args.commitment_fixtures and (args.range_benchmark or args.replays > 100):
+        parser.error("commitment fixtures require their own benchmark and at most 100 samples")
+    if sum((args.prepare_only, args.prepared, args.check)) > 1:
+        parser.error("use only one of --check, --prepare-only, and --prepared")
+    if args.prepared and (args.commitment_fixtures or args.range_benchmark):
+        parser.error("the prepared payload already selects the workload")
+    if not args.check and (args.run_dir is None or not (args.prepare_only or args.pod_id)):
+        parser.error("provide a run directory and an existing Pod, or use --check / --prepare-only")
+    binary = COMMITMENT_BINARY if args.commitment_fixtures else BINARY
+    if not args.prepared:
+        preflight(binary, args.commitment_fixtures)
     if args.check:
-        print(f"Local prerequisites ready: {BINARY}")
+        preflight_connection()
+        print(f"Local prerequisites ready: {binary}")
         return 0
-
-    subprocess.run(["runpodctl", "user"], check=True, stdout=subprocess.DEVNULL, timeout=15)
     run_dir = args.run_dir.resolve()
-    run_dir.mkdir(parents=True, exist_ok=False)
-    digest = hashlib.sha256(BINARY.read_bytes()).hexdigest()
-    script = run_dir / "worker.sh"
-    script.write_text(worker(digest, args.witness_log2, args.replays, args.range_benchmark))
-    with tarfile.open(run_dir / "payload.tar.gz", "w:gz", compresslevel=1) as bundle:
-        bundle.add(script, arcname="worker.sh")
-        bundle.add(BINARY, arcname="sumcheck-check")
-    (run_dir / "manifest.json").write_text(json.dumps({
-        "binary_sha256": digest,
-        "pod_id": args.pod_id,
-        "minutes": args.minutes,
-        "witness_log2": args.witness_log2,
-        "replays": args.replays,
-        "range_benchmark": args.range_benchmark,
-    }, indent=2) + "\n")
+    if not args.prepare_only:
+        preflight_connection()
+    if args.prepared:
+        if (run_dir / "runpod.log").exists():
+            parser.error("the prepared run directory already has a Runpod log")
+        if not (run_dir / "payload.tar.gz").is_file() or not (run_dir / "manifest.json").is_file():
+            parser.error("the prepared run directory is missing its payload or manifest")
+        manifest_path = run_dir / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["pod_id"] = args.pod_id
+        manifest["minutes"] = args.minutes
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    else:
+        prepare_payload(run_dir, binary, args.commitment_fixtures, args.witness_log2, args.replays,
+                        args.range_benchmark, args.pod_id, args.minutes)
+    if args.prepare_only:
+        print(f"Prepared payload: {run_dir / 'payload.tar.gz'}")
+        return 0
+    subprocess.run(["runpodctl", "user"], check=True, stdout=subprocess.DEVNULL, timeout=15)
     return subprocess.call([
         sys.executable, str(BITZ / "runpod-run.py"), "--pod-id", args.pod_id,
         "--minutes", str(args.minutes), str(run_dir), str(Path(__file__).resolve()),

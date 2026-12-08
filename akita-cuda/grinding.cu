@@ -9,7 +9,8 @@ namespace {
 
 constexpr unsigned threads = 128;
 
-__global__ void start(const Duplex* input, GrindWork* work) {
+__global__ void start(const Duplex* input, GrindWork* work, const unsigned* success) {
+    if (!*success) return;
     const unsigned i = threadIdx.x;
     if (i < 25) work->transcript.words[i] = input->words[i];
     if (i == 0) {
@@ -32,6 +33,7 @@ __device__ DuplexWarp candidate(DuplexWarp transcript, uint64_t nonce) {
 // The winning warp already holds the transcript after the smallest nonce.
 __global__ void search_small(Duplex* state, uint64_t end, uint64_t mask,
                              uint64_t* nonce, unsigned* success) {
+    if (!*success) return;
     constexpr unsigned warps = threads / 32;
     __shared__ unsigned hits[warps], winner;
     const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32;
@@ -64,7 +66,8 @@ __global__ void search_small(Duplex* state, uint64_t end, uint64_t mask,
     }
 }
 
-__global__ void search(GrindWork* work, uint64_t end, uint64_t mask) {
+__global__ void search(GrindWork* work, uint64_t end, uint64_t mask, const unsigned* success) {
+    if (!*success) return;
     DuplexWarp initial(work->transcript);
     const unsigned lane = threadIdx.x % 32;
     // Deal with a full absorbing block once per warp, before testing nonces.
@@ -96,6 +99,7 @@ __global__ void search(GrindWork* work, uint64_t end, uint64_t mask) {
 }
 
 __global__ void finish(GrindWork* work, Duplex* output, uint64_t* nonce, unsigned* success) {
+    if (!*success) return;
     if (work->found) candidate(DuplexWarp(work->transcript), work->best).store(*output);
     if (threadIdx.x == 0) {
         *nonce = work->best;
@@ -114,8 +118,8 @@ cudaError_t record_grind(Duplex* transcript, unsigned bits, unsigned blocks, Gri
         search_small<<<1, threads, 0, stream>>>(transcript, end, mask, nonce, success);
         return cudaGetLastError();
     }
-    start<<<1, 32, 0, stream>>>(transcript, work);
-    search<<<blocks, threads, 0, stream>>>(work, end, mask);
+    start<<<1, 32, 0, stream>>>(transcript, work, success);
+    search<<<blocks, threads, 0, stream>>>(work, end, mask, success);
     finish<<<1, 32, 0, stream>>>(work, transcript, nonce, success);
     return cudaGetLastError();
 }

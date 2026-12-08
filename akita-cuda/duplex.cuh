@@ -92,18 +92,27 @@ struct DuplexWarp {
 
         // Jolt ChallengeCodec for one Ext2<Prime64Offset59> squeezes a
         // fixed pool of four u64 words, then takes the first two below p.
-        const uint64_t a = lane_word(word, squeeze_at);
-        const uint64_t b = lane_word(word, squeeze_at + 1);
-        const uint64_t c = lane_word(word, squeeze_at + 2);
-        const uint64_t d = lane_word(word, squeeze_at + 3);
-        squeeze_at += 4;
-        if (a < modulus && b < modulus) {
-            result = {a, b};
+        uint64_t candidates[4];
+        if (squeeze_at <= 13) {
+            #pragma unroll
+            for (unsigned i = 0; i < 4; ++i) candidates[i] = lane_word(word, squeeze_at + i);
+            squeeze_at += 4;
+        } else {
+            #pragma unroll
+            for (unsigned i = 0; i < 4; ++i) {
+                if (squeeze_at == 17) {
+                    word = keccak(word, lane);
+                    squeeze_at = 0;
+                }
+                candidates[i] = lane_word(word, squeeze_at++);
+            }
+        }
+        if (candidates[0] < modulus && candidates[1] < modulus) {
+            result = {candidates[0], candidates[1]};
             return true;
         }
         unsigned selected = 0;
         uint64_t values[2] = {};
-        const uint64_t candidates[4] = {a, b, c, d};
         for (const uint64_t candidate : candidates) {
             if (candidate < modulus) {
                 values[selected++] = candidate;

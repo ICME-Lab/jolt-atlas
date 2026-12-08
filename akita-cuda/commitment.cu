@@ -552,7 +552,7 @@ cudaError_t prepare_commitment(CommitmentPlan** result, const CommitmentSchedule
 }
 
 cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size_t coefficients,
-                              cudaStream_t stream) {
+                              cudaStream_t stream, const CommitmentEvents* events) {
     if (!p || !device_source || !coefficients || coefficients > size_t(p->blocks) * p->inner.shape.degree *
         (p->inner.shape.width / p->inner_digits.count) || (p->tensor && coefficients % 2))
         return cudaErrorInvalidValue;
@@ -569,6 +569,12 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
         else multiply<true>(a, InnerLoader<SourceKind::Packed>{source}, count, p->inputs, p->products, output, stream);
         start += count;
     }
+    auto status = cudaGetLastError();
+    if (status != cudaSuccess) return status;
+    if (events) {
+        status = cudaEventRecordWithFlags(events->after_inner, stream, cudaEventRecordExternal);
+        if (status != cudaSuccess) return status;
+    }
     const auto& b = p->outer;
     const size_t b_stride = size_t(b.shape.degree) * b.shape.rows;
     for (unsigned start = 0; start < p->slice_count;) {
@@ -577,6 +583,12 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
                                  p->outer_digits.count, start, p->outer_decomposition};
         multiply<true>(b, source, count, p->inputs, p->products, p->outer_image + size_t(start) * b_stride, stream);
         start += count;
+    }
+    status = cudaGetLastError();
+    if (status != cudaSuccess) return status;
+    if (events) {
+        status = cudaEventRecordWithFlags(events->after_outer, stream, cudaEventRecordExternal);
+        if (status != cudaSuccess) return status;
     }
     const uint64_t* current = p->outer_image;
     for (auto& map : p->maps) {
@@ -591,7 +603,10 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
         }
         current = map.image;
     }
-    return cudaGetLastError();
+    status = cudaGetLastError();
+    if (status == cudaSuccess && events)
+        status = cudaEventRecordWithFlags(events->after_compression, stream, cudaEventRecordExternal);
+    return status;
 }
 
 CommitmentView commitment_view(const CommitmentPlan* p) {
@@ -600,7 +615,7 @@ CommitmentView commitment_view(const CommitmentPlan* p) {
     const size_t outer = size_t(p->slice_count) * p->outer.shape.rows * p->outer.shape.degree;
     CommitmentView result{p->inner_image, inner, p->outer_image, outer,
                           outer ? p->outer_image : p->inner_image, outer ? outer : inner,
-                          p->stage_views.data(), unsigned(p->stage_views.size())};
+                          p->stage_views.data(), unsigned(p->stage_views.size()), p->digit_bits};
     if (!p->stage_views.empty()) {
         result.public_payload = p->stage_views.back().image;
         result.public_coefficients = p->stage_views.back().coefficients;

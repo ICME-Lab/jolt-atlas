@@ -63,6 +63,13 @@ struct CommitmentView {
     size_t public_coefficients;
     const CommitmentStageView* stages; // host descriptors, device data
     unsigned stage_count;
+    unsigned input_digit_bits; // zero for a canonical fp64 source
+};
+
+struct CommitmentEvents {
+    cudaEvent_t after_inner;
+    cudaEvent_t after_outer;
+    cudaEvent_t after_compression;
 };
 
 struct CommitmentPlan;
@@ -72,8 +79,10 @@ struct CommitmentPlan;
 // alive through its last GPU use; its views are replaced by the next record.
 cudaError_t prepare_commitment(CommitmentPlan** plan, const CommitmentSchedule& schedule,
                                cudaStream_t stream);
+// Events are optional. Supply them while recording a CUDA Graph to record
+// device timestamps at the stage boundaries on every replay.
 cudaError_t record_commitment(CommitmentPlan* plan, const void* device_source, size_t coefficients,
-                              cudaStream_t stream);
+                              cudaStream_t stream, const CommitmentEvents* events = nullptr);
 CommitmentView commitment_view(const CommitmentPlan* plan);
 void free_commitment(CommitmentPlan* plan);
 

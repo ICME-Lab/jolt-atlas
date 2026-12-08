@@ -1,8 +1,16 @@
 #include "commitment.cuh"
 #include "commitment_math.cuh"
+#include "commitment_handoff.cuh"
+#include "duplex.cuh"
+#include "fold_prefix.cuh"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <stdexcept>
+#include <string>
 #include <cstdlib>
 #include <random>
 #include <vector>
@@ -246,11 +254,401 @@ static void run(unsigned degree, CommitmentDigits inner_digits, unsigned packed_
     check(cudaStreamDestroy(stream));
 }
 
-int main() {
+static void synthetic_checks() {
     run(64, {22, 3}, 0, false, true, true, true);
     run(64, {1, 5}, 5, false, true, false, true);
     run(64, {3, 3}, 6, true, true, false, false);
     run(64, {1, 6}, 6, true, false, false, false);
     run(2048, {4, 16}, 0, false, false, false, false);
     std::puts("Akita CUDA commitment checks passed");
+}
+
+
+struct FileCase {
+    CommitmentSchedule schedule{};
+    size_t live{};
+    std::vector<CommitmentSlice> slices;
+    std::vector<CommitmentCompression> maps;
+    std::vector<uint64_t> source, expected;
+
+    void bind(const uint64_t* matrix) {
+        schedule.inner.coefficients = matrix;
+        if (!slices.empty()) schedule.outer.coefficients = matrix;
+        schedule.slice_count = slices.size();
+        schedule.slices = slices.data();
+        schedule.map_count = maps.size();
+        schedule.maps = maps.data();
+        for (auto& map : maps) map.matrix.coefficients = matrix;
+    }
+};
+
+class FixtureFile {
+public:
+    explicit FixtureFile(const char* path) : input(path, std::ios::binary) {
+        char magic[8];
+        read(magic, sizeof(magic));
+        if (std::memcmp(magic, "AKCMT002", sizeof(magic))) throw std::runtime_error("invalid commitment fixture version");
+        matrix_capacity = size(16u << 20);
+        const size_t stored = size(matrix_capacity);
+        const unsigned count = size(64);
+        if (!matrix_capacity || !count || (stored && stored != matrix_capacity))
+            throw std::runtime_error("invalid commitment fixture matrix extent");
+        matrix = fields(stored);
+        cases.reserve(count);
+        for (unsigned i = 0; i < count; ++i) cases.push_back(read_case());
+        if (input.peek() != EOF) throw std::runtime_error("extra data in commitment fixture");
+    }
+
+    size_t matrix_capacity{};
+    std::vector<uint64_t> matrix;
+    std::vector<FileCase> cases;
+
+private:
+    std::ifstream input;
+
+    void read(void* data, size_t count) {
+        if (!input.read(static_cast<char*>(data), count)) throw std::runtime_error("truncated commitment fixture");
+    }
+
+    uint64_t word() {
+        uint8_t bytes[8];
+        read(bytes, sizeof(bytes));
+        uint64_t value = 0;
+        for (unsigned i = 0; i < 8; ++i) value |= uint64_t(bytes[i]) << (8 * i);
+        return value;
+    }
+
+    size_t size(size_t limit) {
+        const uint64_t value = word();
+        if (value > limit) throw std::runtime_error("commitment fixture dimension exceeds its limit");
+        return size_t(value);
+    }
+
+    std::vector<uint64_t> fields(size_t count) {
+        std::vector<uint64_t> result(count);
+        for (auto& value : result) {
+            value = word();
+            if (value >= modulus) throw std::runtime_error("noncanonical commitment fixture coefficient");
+        }
+        return result;
+    }
+
+    CommitmentMatrix shape() {
+        const unsigned d = size(2048), rows = size(UINT32_MAX), columns = size(UINT32_MAX);
+        if (d && (!rows || columns > matrix_capacity / (size_t(d) * rows)))
+            throw std::runtime_error("commitment fixture exceeds the public matrix prefix");
+        return {d, rows, columns, nullptr};
+    }
+
+    FileCase read_case() {
+        FileCase result;
+        auto& s = result.schedule;
+        s.inner = shape();
+        s.outer = shape();
+        s.blocks = size(UINT32_MAX);
+        s.positions_per_block = size(UINT32_MAX);
+        s.inner_digits = {unsigned(size(64)), unsigned(size(16))};
+        s.outer_digits = {unsigned(size(64)), unsigned(size(16))};
+        s.recursive_digit_bits = size(8);
+        s.tensor_pack_ext2 = size(1);
+        result.live = size(size_t{1} << 32);
+        const unsigned slices = size(64), maps = size(8);
+        const size_t source = size(1u << 20), expected = size(1u << 20);
+        if ((source == 0) != (expected == 0) || (source && (source != result.live || s.recursive_digit_bits)))
+            throw std::runtime_error("invalid embedded commitment oracle");
+        for (unsigned i = 0; i < slices; ++i)
+            result.slices.push_back({unsigned(size(s.blocks)), unsigned(size(s.blocks))});
+        for (unsigned i = 0; i < maps; ++i) result.maps.push_back({shape(), bool(size(1))});
+        result.source = fields(source);
+        result.expected = fields(expected);
+        return result;
+    }
+};
+
+__device__ uint64_t fixture_random(uint64_t x) {
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+    return x ^ (x >> 31);
+}
+
+template <typename T>
+__global__ void fill_fixture(T* source, size_t count, uint64_t seed) {
+    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    const uint64_t x = fixture_random(i + seed);
+    if constexpr (sizeof(T) == 8) source[i] = x >= modulus ? x - modulus : x;
+    else source[i] = uint8_t(x);
+}
+
+static void run_fixture(const char* path, unsigned samples) {
+    FixtureFile fixture(path);
+    if (samples ? !fixture.matrix.empty() : fixture.matrix.empty())
+        throw std::runtime_error("wrong public matrix for the requested command");
+    cudaStream_t stream;
+    check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    uint64_t* matrix = nullptr;
+    const size_t matrix_bytes = fixture.matrix_capacity * sizeof(uint64_t);
+    check(cudaMalloc(&matrix, matrix_bytes));
+    if (samples) {
+        constexpr unsigned block = 256;
+        fill_fixture<<<dim3((fixture.matrix_capacity + block - 1) / block), block, 0, stream>>>(
+            matrix, fixture.matrix_capacity, 0xa0761d6478bd642full);
+        check(cudaGetLastError());
+    } else {
+        check(cudaMemcpyAsync(matrix, fixture.matrix.data(), matrix_bytes, cudaMemcpyHostToDevice, stream));
+    }
+    check(cudaStreamSynchronize(stream));
+    for (size_t index = 0; index < fixture.cases.size(); ++index) {
+        auto& c = fixture.cases[index];
+        if (samples ? !c.expected.empty() : c.expected.empty())
+            throw std::runtime_error("wrong fixture type for the requested command");
+        c.bind(matrix);
+        size_t before{}, capacity{}, during{};
+        check(cudaMemGetInfo(&before, &capacity));
+        const unsigned bits = c.schedule.recursive_digit_bits;
+        const size_t source_bytes = bits ? (c.live * bits + 7) / 8 : c.live * 8;
+        void* device_source = nullptr;
+        check(cudaMalloc(&device_source, source_bytes));
+        if (!samples) {
+            check(cudaMemcpyAsync(device_source, c.source.data(), source_bytes, cudaMemcpyHostToDevice, stream));
+        } else {
+            constexpr unsigned block = 256;
+            if (bits) fill_fixture<<<dim3((source_bytes+block-1)/block), block, 0, stream>>>(
+                static_cast<uint8_t*>(device_source), source_bytes, 0x9e3779b97f4a7c15ull);
+            else fill_fixture<<<dim3((c.live+block-1)/block), block, 0, stream>>>(
+                static_cast<uint64_t*>(device_source), c.live, 0x9e3779b97f4a7c15ull);
+            check(cudaGetLastError());
+        }
+        check(cudaStreamSynchronize(stream));
+        CommitmentPlan* plan = nullptr;
+        const auto started = std::chrono::steady_clock::now();
+        check(prepare_commitment(&plan, c.schedule, stream));
+        check(cudaStreamSynchronize(stream));
+        const double prepare_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - started).count();
+        if (!samples) {
+            check(record_commitment(plan, device_source, c.live, stream));
+            check(cudaStreamSynchronize(stream));
+            const auto view = commitment_view(plan);
+            compare("Akita upstream public commitment", view.public_payload, view.public_coefficients, c.expected);
+            std::puts("Akita upstream CPU commitment matches CUDA");
+        } else {
+            cudaEvent_t start;
+            CommitmentEvents events{};
+            check(cudaEventCreate(&start));
+            check(cudaEventCreate(&events.after_inner));
+            check(cudaEventCreate(&events.after_outer));
+            check(cudaEventCreate(&events.after_compression));
+            cudaGraph_t graph;
+            cudaGraphExec_t executable;
+            check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
+            check(record_commitment(plan, device_source, c.live, stream, &events));
+            check(cudaStreamEndCapture(stream, &graph));
+            check(cudaGraphInstantiate(&executable, graph, 0));
+            for (unsigned i = 0; i < 2; ++i) check(cudaGraphLaunch(executable, stream));
+            check(cudaStreamSynchronize(stream));
+            check(cudaMemGetInfo(&during, &capacity));
+            const size_t resident = before > during ? before - during : 0;
+            std::printf("case=%zu live=%zu ring=%u packed_bits=%u tensor=%u matrix_prepare_ms=%.6f "
+                        "matrix_bytes=%zu source_bytes=%zu commitment_resident_bytes=%zu\n",
+                        index, c.live, c.schedule.inner.degree, bits, unsigned(c.schedule.tensor_pack_ext2),
+                        prepare_ms, matrix_bytes, source_bytes, resident);
+            for (unsigned i = 0; i < samples; ++i) {
+                check(cudaEventRecord(start, stream));
+                check(cudaGraphLaunch(executable, stream));
+                check(cudaEventSynchronize(events.after_compression));
+                float a, b, compression, total;
+                check(cudaEventElapsedTime(&a, start, events.after_inner));
+                check(cudaEventElapsedTime(&b, events.after_inner, events.after_outer));
+                check(cudaEventElapsedTime(&compression, events.after_outer, events.after_compression));
+                check(cudaEventElapsedTime(&total, start, events.after_compression));
+                std::printf("case=%zu sample=%u inner_ms=%.6f outer_ms=%.6f compression_ms=%.6f total_ms=%.6f\n",
+                            index, i + 1, a, b, compression, total);
+            }
+            std::fflush(stdout);
+            check(cudaStreamSynchronize(stream));
+            check(cudaGraphExecDestroy(executable));
+            check(cudaGraphDestroy(graph));
+            check(cudaEventDestroy(start));
+            check(cudaEventDestroy(events.after_inner));
+            check(cudaEventDestroy(events.after_outer));
+            check(cudaEventDestroy(events.after_compression));
+        }
+        free_commitment(plan);
+        check(cudaFree(device_source));
+    }
+    check(cudaFree(matrix));
+    check(cudaStreamDestroy(stream));
+}
+
+__global__ void probe_handoff(const WitnessBindingRecords* records, uint64_t* output) {
+    DuplexWarp transcript(records->transcript);
+    Ext challenge{};
+    const bool good = transcript.challenge(challenge);
+    if (threadIdx.x == 0) {
+        output[0] = challenge.c0;
+        output[1] = challenge.c1;
+        output[2] = good;
+    }
+}
+
+static void check_ring_rhs_and_fold(WitnessBindingRecords* device, const WitnessBindingRecords& host) {
+    const std::vector<RingRhsRow> rows{{0, 4, false}, {4, 2, true}, {6, 2, false}};
+    const std::vector<uint64_t> input{1, modulus - 1, 17, 41, 0, 0, 3, modulus - 17};
+    Buffer<RingRhsRow> device_rows(rows);
+    Buffer<uint64_t> rhs(input);
+    Buffer<Ext> powers(std::vector<Ext>(4)), partials(std::vector<Ext>(rows.size())),
+        claim(std::vector<Ext>(1)), opening(std::vector<Ext>(1));
+    check(record_ring_rhs_claim(device, 2, rhs.ptr, input.size(), device_rows.ptr, rows.size(),
+                                4, powers.ptr, partials.ptr, claim.ptr, nullptr));
+    check(cudaDeviceSynchronize());
+    Ext expected{};
+    for (unsigned i = 0; i < rows.size(); ++i) {
+        Ext dot{};
+        for (unsigned k = rows[i].width; k-- > 0;) dot = dot * host.alpha + Ext{input[rows[i].offset + k], 0};
+        Ext eq{1, 0};
+        for (unsigned k = 0; k < 2; ++k)
+            eq = eq * ((i >> k & 1) ? host.tau1[k] : Ext{1, 0} - host.tau1[k]);
+        expected = expected + eq * dot;
+    }
+    Ext actual{};
+    check(cudaMemcpy(&actual, claim.ptr, sizeof(actual), cudaMemcpyDeviceToHost));
+    if (actual.c0 != expected.c0 || actual.c1 != expected.c1)
+        throw std::runtime_error("ring-switch RHS evaluation differs");
+
+    // The composed small fixture uses the zero relation so it can exercise the
+    // native handoff without a separate upstream relation compiler.
+    check(cudaMemset(rhs.ptr, 0, input.size() * sizeof(uint64_t)));
+    check(record_ring_rhs_claim(device, 2, rhs.ptr, input.size(), device_rows.ptr, rows.size(),
+                                4, powers.ptr, partials.ptr, claim.ptr, nullptr));
+    Buffer<Stage1Records> first(std::vector<Stage1Records>(1));
+    Buffer<Stage2Records> second(std::vector<Stage2Records>(1));
+    FoldPrefixPlan* fold = nullptr;
+    const auto source = reinterpret_cast<const Stage1Source*>(
+        reinterpret_cast<const uint8_t*>(device) + offsetof(WitnessBindingRecords, source));
+    check(build_fold_prefix(&fold, {64, 3, 6, 8}, {}, source, {claim.ptr, opening.ptr},
+                            first.ptr, second.ptr));
+    check(launch_fold_prefix(fold, nullptr));
+    check(cudaDeviceSynchronize());
+    Stage2Records end{};
+    check(cudaMemcpy(&end, second.ptr, sizeof(end), cudaMemcpyDeviceToHost));
+    if (!end.success || !end.proof_size) throw std::runtime_error("GPU binding to fold prefix failed");
+    free_fold_prefix(fold);
+}
+
+static void check_binding(const char* path) {
+    std::ifstream fixture(path, std::ios::binary);
+    const auto read = [&](auto* pointer, size_t count) {
+        if (!fixture.read(reinterpret_cast<char*>(pointer), sizeof(*pointer) * count))
+            throw std::runtime_error("truncated witness-binding fixture");
+    };
+    char magic[8];
+    read(magic, sizeof(magic));
+    if (std::memcmp(magic, "AKBND001", sizeof(magic))) throw std::runtime_error("invalid witness-binding fixture");
+    uint64_t count{};
+    read(&count, 1);
+    if (!count || count > 16) throw std::runtime_error("invalid witness-binding fixture count");
+
+    constexpr unsigned degree = 32;
+    std::vector<uint64_t> identity(degree), zero_probe(3);
+    identity.front() = 1;
+    Buffer<uint64_t> device_matrix(identity), probe(zero_probe);
+    std::vector<int> digits(2 * degree);
+    for (unsigned i = 0; i < digits.size(); ++i) digits[i] = int((i * 5 + 3) % 8) - 4;
+    Buffer<uint8_t> device_witness(pack(digits, 3));
+    Duplex seed{};
+    seed.squeeze = 17;
+    Buffer<Duplex> device_seed(std::vector<Duplex>{seed});
+    Buffer<WitnessBindingRecords> output(std::vector<WitnessBindingRecords>(1));
+    const CommitmentMatrix m{degree, 1, 1, device_matrix.ptr};
+    const CommitmentSlice slices[] = {{0, 1}, {1, 2}};
+
+    for (unsigned i = 0; i < count; ++i) {
+        uint64_t e[7];
+        read(e, 7);
+        if (e[0] > degree || e[1] > 57 || e[2] > 57 || e[3] > 57 ||
+            e[4] > 32 || e[5] > 32 || e[6] > 1024)
+            throw std::runtime_error("invalid witness-binding fixture geometry");
+        const WitnessBindingSchedule schedule{unsigned(e[0]), unsigned(e[1]), unsigned(e[2]),
+                                               unsigned(e[3]), unsigned(e[4]), unsigned(e[5])};
+        std::vector<uint8_t> expected(e[6]);
+        std::vector<uint64_t> challenges((e[0] ? 0 : 2) + 2 * (e[4] + e[5]) + 2);
+        read(expected.data(), expected.size());
+        read(challenges.data(), challenges.size());
+
+        CommitmentSchedule c{m, 2, 1, {1, 3}, 3, false};
+        if (!schedule.terminal_tail_fields) {
+            c.outer = m;
+            c.outer_digits = {1, 3};
+            c.slices = slices;
+            c.slice_count = 2;
+        }
+        CommitmentPlan* commitment = nullptr;
+        WitnessBindingPlan* binding = nullptr;
+        check(prepare_commitment(&commitment, c, nullptr));
+        check(prepare_witness_binding(&binding, commitment, schedule));
+        const size_t capacity = witness_binding_capacity(binding);
+        Buffer<uint8_t> proof(std::vector<uint8_t>(capacity, 0));
+        check(record_witness_binding(binding, device_witness.ptr, digits.size(), device_seed.ptr,
+                                     proof.ptr, capacity, output.ptr, nullptr));
+        probe_handoff<<<1, 32>>>(output.ptr, probe.ptr);
+        check(cudaGetLastError());
+        check(cudaDeviceSynchronize());
+
+        WitnessBindingRecords records{};
+        check(cudaMemcpy(&records, output.ptr, sizeof(records), cudaMemcpyDeviceToHost));
+        if (!records.success) throw std::runtime_error("witness binding rejected the fixture");
+        compare("Akita witness-binding wire", proof.ptr, records.proof_bytes, expected);
+        std::vector<uint64_t> actual;
+        const auto append = [&](Ext value) {
+            actual.push_back(value.c0);
+            actual.push_back(value.c1);
+        };
+        if (!schedule.terminal_tail_fields) {
+            append(records.alpha);
+            for (unsigned k = 0; k < schedule.tau0_count; ++k) append(records.tau0[k]);
+            for (unsigned k = 0; k < schedule.tau1_count; ++k) append(records.tau1[k]);
+        }
+        uint64_t after[3]{};
+        check(cudaMemcpy(after, probe.ptr, sizeof(after), cudaMemcpyDeviceToHost));
+        append(Ext{after[0], after[1]});
+        if (!after[2] || actual != challenges)
+            throw std::runtime_error("Akita ring-switch challenge or subsequent transcript differs");
+        if (schedule.tau0_count == 6 && schedule.tau1_count == 2)
+            check_ring_rhs_and_fold(output.ptr, records);
+        free_witness_binding(binding);
+        free_commitment(commitment);
+    }
+    if (fixture.peek() != EOF) throw std::runtime_error("extra witness-binding fixture data");
+    std::puts("Akita upstream witness-binding wire and challenges match CUDA");
+}
+
+int main(int argc, char** argv) {
+    try {
+        if (argc == 1) {
+            synthetic_checks();
+            return 0;
+        }
+        if (argc == 3 && !std::strcmp(argv[1], "--oracle")) {
+            run_fixture(argv[2], 0);
+            return 0;
+        }
+        if (argc == 3 && !std::strcmp(argv[1], "--binding-oracle")) {
+            check_binding(argv[2]);
+            return 0;
+        }
+        if (argc == 4 && !std::strcmp(argv[1], "--bench-catalog")) {
+            const std::string text = argv[3];
+            size_t end = 0;
+            const unsigned long samples = std::stoul(text, &end);
+            if (!samples || samples > 100 || end != text.size())
+                throw std::runtime_error("samples must be from 1 to 100");
+            run_fixture(argv[2], samples);
+            return 0;
+        }
+        throw std::runtime_error("usage: commitment-check [--oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES]");
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
 }

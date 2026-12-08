@@ -1,4 +1,5 @@
 #include "stage2_math.cuh"
+#include "commitment_math.cuh"
 #include "range_math.cuh"
 #include "physical_math.cuh"
 
@@ -105,12 +106,57 @@ static void compare_physical(std::mt19937_64& random) {
     assert(add_norm({{UINT64_MAX, UINT64_MAX}, 0}, {{1, 0}, 0}).overflow);
 }
 
+template <unsigned Count>
+static void check_commit_crt(std::mt19937_64& random) {
+    const auto crt = commit_crt(Count);
+    U128 product = 1;
+    for (unsigned i = 0; i < Count; ++i) product *= crt.primes[i].value;
+    for (unsigned i = 0; i < 10000; ++i) {
+        const U128 x = i < 5 ? product / 2 + i - 2
+                             : ((U128(random()) << 64) | random()) % product;
+        uint32_t residues[Count];
+        for (unsigned j = 0; j < Count; ++j) {
+            const auto prime = crt.primes[j];
+            residues[j] = x % prime.value;
+            const uint64_t a = i == 0 ? UINT64_MAX : random();
+            assert(commit_reduce(a, prime) == a % prime.value);
+            const uint32_t b = random() % prime.value;
+            assert(commit_mul(residues[j], commit_twiddle(b, prime.value), prime.value)
+                   == uint64_t(residues[j]) * b % prime.value);
+        }
+        const uint64_t expected = x <= product / 2 ? x % modulus : (x + modulus - product % modulus) % modulus;
+        assert(commit_reconstruct(residues, crt) == expected);
+    }
+}
+
+static void check_commitment_math(std::mt19937_64& random) {
+    check_commit_crt<3>(random);
+    check_commit_crt<4>(random);
+    for (const unsigned log_basis : {3, 5, 6, 16}) {
+        const unsigned count = (64 + log_basis - 1) / log_basis;
+        const auto decompose = commit_decomposition(count, log_basis);
+        for (unsigned i = 0; i < 1000; ++i) {
+            const uint64_t x = i < 5 ? decompose.threshold + i - 2 : random() % modulus;
+            __int128 sum = 0, factor = 1;
+            for (unsigned digit = 0; digit < count; ++digit) {
+                const int value = commit_digit(x, digit, decompose);
+                assert(value >= -(1 << (log_basis - 1)) && value < (1 << (log_basis - 1)));
+                sum += value * factor;
+                factor <<= log_basis;
+            }
+            const __int128 expected = x > decompose.threshold ? __int128(x) - modulus : __int128(x);
+            assert(sum == expected);
+        }
+    }
+}
+
 int main() {
     constexpr uint64_t edge[] = {0, 1, 59, 1ull << 32, 1ull << 63, modulus - 2, modulus - 1};
     for (auto a : edge) for (auto b : edge) for (auto c : edge) for (auto d : edge) {
         compare({a, b}, {c, d});
     }
     std::mt19937_64 random(0xb300);
+    check_commitment_math(random);
     DotProduct dot{};
     uint64_t expected = 0;
     for (unsigned i = 0; i < 100000; ++i) {

@@ -59,6 +59,39 @@ transcript and is not part of this graph. Ring-switch and relation input
 production, extension-opening reduction and the recursive suffix are
 outside the current graph.
 
+## Dense fp64 commitment
+
+[commitment.cuh](commitment.cuh) exposes a device-resident singleton commitment
+for the same Akita revision. Populate `CommitmentSchedule` from the selected
+Akita plan, with canonical device matrix prefixes in row/column/coefficient
+order, the exact B slice ranges, and each compression map. Use the profile's
+input width including digit columns and its physical B width. Matrix
+preparation transforms these public prefixes once.
+
+The source is either a canonical fp64 coefficient array or a packed signed
+witness. The recursive mode also supports the canonical Ext2 tensor packing.
+Input digitization and negacyclic NTT loads are fused. Short transforms are
+batched four to a block. Frequency-domain matrix products reuse public
+coefficients across pairs of input blocks and reduce bounded integer dot
+products before inverse NTT and centered CRT. The paths use Akita's three
+30-bit auxiliary primes, adding 12289 when the signed accumulation bound
+requires it. Cyclic transforms are used by compression maps that retain a
+quotient.
+
+`record_commitment` enqueues the complete A-only, A/B, or compressed A/B
+calculation on the caller's stream and can be recorded in a CUDA Graph.
+`commitment_view` exposes device pointers to the A image, the stacked B image,
+the compressed public payload, and the per-map packed digits and optional
+quotients used by an opening. The terminal route exposes its A image for the
+caller's terminal transcript binding. Reuse the prepared plan serially and
+retain its output view until the following GPU consumer has finished.
+
+`build/sm_103/commitment-check` compares these outputs against schoolbook
+polynomial arithmetic on CPU for synthetic fixtures. It covers unequal B
+slices, both compression modes, packed and tensor-packed witnesses, a 2048-point
+NTT that requires the fourth CRT prime, and graph replay. `make host-check`
+also checks the decomposition and CRT arithmetic without a CUDA device.
+
 ## Build and check
 
 ```sh

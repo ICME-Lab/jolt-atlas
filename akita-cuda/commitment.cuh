@@ -1,0 +1,80 @@
+#pragma once
+
+#include <cuda_runtime.h>
+#include <cstddef>
+#include <cstdint>
+
+namespace akita_cuda {
+
+struct CommitmentMatrix {
+    unsigned degree;
+    unsigned rows;
+    unsigned columns;
+    // Device-resident canonical fp64 coefficients, [row][column][coefficient].
+    const uint64_t* coefficients;
+};
+
+struct CommitmentDigits {
+    unsigned count;
+    unsigned log_basis;
+};
+
+struct CommitmentSlice {
+    unsigned begin_block;
+    unsigned end_block;
+};
+
+struct CommitmentCompression {
+    CommitmentMatrix matrix;
+    bool quotient_lift;
+};
+
+// Host description of one checked Akita singleton commitment. Slices and
+// compression maps come from the existing schedule, in its canonical order.
+struct CommitmentSchedule {
+    CommitmentMatrix inner;
+    unsigned blocks;
+    unsigned positions_per_block;
+    CommitmentDigits inner_digits;
+    unsigned recursive_digit_bits; // zero selects canonical fp64 input
+    bool tensor_pack_ext2;
+    CommitmentMatrix outer{};     // absent for the terminal A-only route
+    CommitmentDigits outer_digits{};
+    const CommitmentSlice* slices{};
+    unsigned slice_count{};
+    const CommitmentCompression* maps{};
+    unsigned map_count{};
+};
+
+struct CommitmentStageView {
+    const uint8_t* packed_negative_binary;
+    size_t packed_bytes;
+    const uint64_t* image;
+    const uint64_t* quotient;
+    size_t coefficients;
+};
+
+struct CommitmentView {
+    const uint64_t* inner;
+    size_t inner_coefficients;
+    const uint64_t* outer;
+    size_t outer_coefficients;
+    const uint64_t* public_payload; // terminal: same storage as inner
+    size_t public_coefficients;
+    const CommitmentStageView* stages; // host descriptors, device data
+    unsigned stage_count;
+};
+
+struct CommitmentPlan;
+// Prepare fixed matrix transforms on stream outside graph capture. Matrix
+// buffers must remain valid until that stream completes preparation. Record
+// on the same stream or after a dependency on preparation. Keep each plan
+// alive through its last GPU use; its views are replaced by the next record.
+cudaError_t prepare_commitment(CommitmentPlan** plan, const CommitmentSchedule& schedule,
+                               cudaStream_t stream);
+cudaError_t record_commitment(CommitmentPlan* plan, const void* device_source, size_t coefficients,
+                              cudaStream_t stream);
+CommitmentView commitment_view(const CommitmentPlan* plan);
+void free_commitment(CommitmentPlan* plan);
+
+} // namespace akita_cuda

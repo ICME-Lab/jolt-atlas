@@ -1146,7 +1146,105 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
     free_fold_prefix(plan);
 }
 
+static void benchmark_range(bool skewed) {
+    constexpr unsigned variables = 26;
+    constexpr size_t live = 62418560;
+    constexpr unsigned samples = 8;
+    std::mt19937_64 random(17);
+    std::vector<uint8_t> packed(live * 3 / 8);
+    for (size_t i = 0; i < live; i += 8) {
+        uint32_t word = 0;
+        for (unsigned digit = 0; digit < 8; ++digit) {
+            const uint64_t draw = random();
+            const unsigned bits = skewed && ((draw >> 3) & 3) ? 0 : unsigned(draw & 7);
+            word |= bits << (3 * digit);
+        }
+        for (unsigned byte = 0; byte < 3; ++byte)
+            packed[3 * (i / 8) + byte] = uint8_t(word >> (8 * byte));
+    }
+    std::array<Ext, variables> point{};
+    for (auto& r : point) r = {random() % modulus, random() % modulus};
+    Duplex seed{};
+    seed.absorb = seed.squeeze = 17;
+    Buffer<uint8_t> digits(packed.size());
+    Buffer<Ext> equality(variables), challenges(variables), terminal(2);
+    Buffer<Duplex> input_transcript(1), output_transcript(1);
+    Buffer<RangeRound> messages(variables);
+    Buffer<unsigned> success(1);
+    digits.upload(packed.data(), packed.size());
+    equality.upload(point.data(), point.size());
+    input_transcript.upload(&seed);
+    const Stage1Input input{digits.device, equality.device, input_transcript.device, live, 3, variables, 8};
+    const Stage1Output output{messages.device, challenges.device, terminal.device, terminal.device + 1,
+                              output_transcript.device, success.device};
+    cudaEvent_t begin, end;
+    check(cudaEventCreate(&begin));
+    check(cudaEventCreate(&end));
+    Stage1Plan* plans[2]{};
+    RangeBenchmark timings[2]{};
+    for (unsigned i = 0; i < 2; ++i) {
+        auto& timer = timings[i];
+        check(cudaEventCreate(&timer.histogram_start));
+        check(cudaEventCreate(&timer.histogram_done));
+        check(cudaEventCreate(&timer.merge_done));
+        timer.integer_bins = i;
+        check(build_stage1(&plans[i], input, output, &timer));
+    }
+    struct RangeProof {
+        std::array<RangeRound, variables> messages{};
+        std::array<Ext, variables> challenges{};
+        std::array<Ext, 2> terminal{};
+        Duplex transcript{};
+    } reference{}, actual{};
+    for (unsigned i = 0; i < 2; ++i) {
+        check(launch_stage1(plans[i], nullptr));
+        unsigned passed{};
+        success.download(&passed);
+        require(passed == 1, "Stage 1 range check");
+        auto& proof = i ? actual : reference;
+        messages.download(proof.messages.data(), variables);
+        challenges.download(proof.challenges.data(), variables);
+        terminal.download(proof.terminal.data(), 2);
+        output_transcript.download(&proof.transcript);
+    }
+    require(!std::memcmp(reference.messages.data(), actual.messages.data(), sizeof(reference.messages))
+         && !std::memcmp(reference.challenges.data(), actual.challenges.data(), sizeof(reference.challenges))
+         && !std::memcmp(reference.terminal.data(), actual.terminal.data(), sizeof(reference.terminal))
+         && !std::memcmp(&reference.transcript, &actual.transcript, sizeof(Duplex)),
+         "integer histogram changed the range proof");
+    for (unsigned sample = 0; sample < samples; ++sample) {
+        for (unsigned order = 0; order < 2; ++order) {
+            const unsigned i = (order + sample) % 2;
+            check(cudaEventRecord(begin));
+            check(launch_stage1(plans[i], nullptr));
+            check(cudaEventRecord(end));
+            check(cudaEventSynchronize(end));
+            float histogram, merge, total;
+            check(cudaEventElapsedTime(&histogram, timings[i].histogram_start, timings[i].histogram_done));
+            check(cudaEventElapsedTime(&merge, timings[i].histogram_done, timings[i].merge_done));
+            check(cudaEventElapsedTime(&total, begin, end));
+            std::printf("range_case=%s bins=%s live=%zu sample=%u histogram_ms=%.6f merge_ms=%.6f stage1_range_ms=%.6f\n",
+                        skewed ? "skewed" : "uniform", i ? "integer" : "field", live, sample + 1,
+                        histogram, merge, total);
+        }
+    }
+    std::fflush(stdout);
+    for (unsigned i = 0; i < 2; ++i) {
+        free_stage1(plans[i]);
+        check(cudaEventDestroy(timings[i].histogram_start));
+        check(cudaEventDestroy(timings[i].histogram_done));
+        check(cudaEventDestroy(timings[i].merge_done));
+    }
+    check(cudaEventDestroy(begin));
+    check(cudaEventDestroy(end));
+}
+
 int main(int argc, char** argv) {
+    if (argc == 2 && !std::strcmp(argv[1], "--bench-range")) {
+        benchmark_range(false);
+        benchmark_range(true);
+        return 0;
+    }
     if (argc == 2 && !std::strcmp(argv[1], "--check-stage1-norm")) {
         check_stage1_opening(7, 4, true);
         check_stage1_opening(10, 4, true);

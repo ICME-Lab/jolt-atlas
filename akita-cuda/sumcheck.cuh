@@ -39,8 +39,14 @@ struct Stage1Output {
     unsigned* success;
 };
 
+struct RangeBenchmark {
+    cudaEvent_t histogram_start, histogram_done, merge_done;
+    bool integer_bins;
+};
+
 struct Stage1Plan;
-cudaError_t build_stage1(Stage1Plan** plan, Stage1Input input, Stage1Output output);
+cudaError_t build_stage1(Stage1Plan** plan, Stage1Input input, Stage1Output output,
+                         const RangeBenchmark* benchmark = nullptr);
 cudaError_t launch_stage1(const Stage1Plan* plan, cudaStream_t stream);
 void free_stage1(Stage1Plan* plan);
 

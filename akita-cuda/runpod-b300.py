@@ -36,8 +36,8 @@ def preflight():
         raise SystemExit(f"Expected a Linux x86-64 executable: {BINARY}")
 
 
-def worker(digest, witness_log2, replays):
-    return f"""#!/usr/bin/env bash
+def worker(digest, witness_log2, replays, range_benchmark=False):
+    script = f"""#!/usr/bin/env bash
 set -euo pipefail
 printf '%s  sumcheck-check\\n' {shlex.quote(digest)} | sha256sum -c -
 gpu=$(nvidia-smi --query-gpu=name --format=csv,noheader)
@@ -53,7 +53,10 @@ if (( ${{driver%%.*}} < 610 )); then
 fi
 printf '\\n=== Proof checks ===\\n'
 ./sumcheck-check
-printf '\\n=== Factored weights ===\\n'
+"""
+    if range_benchmark:
+        return script + "./sumcheck-check --bench-range\n"
+    return script + f"""printf '\\n=== Factored weights ===\\n'
 ./sumcheck-check --bench {witness_log2} {replays} factored
 printf '\\n=== Dense weights ===\\n'
 ./sumcheck-check --bench {witness_log2} {replays} dense
@@ -145,6 +148,7 @@ def main():
     parser.add_argument("--minutes", type=float, default=15)
     parser.add_argument("--witness-log2", type=int, default=20)
     parser.add_argument("--replays", type=int, default=5)
+    parser.add_argument("--range-benchmark", action="store_true")
     parser.add_argument("run_dir", type=Path, nargs="?")
     args = parser.parse_args()
     if not (1 < args.minutes <= 60 and 12 <= args.witness_log2 <= 32 and 0 < args.replays < 2**32):
@@ -161,7 +165,7 @@ def main():
     run_dir.mkdir(parents=True, exist_ok=False)
     digest = hashlib.sha256(BINARY.read_bytes()).hexdigest()
     script = run_dir / "worker.sh"
-    script.write_text(worker(digest, args.witness_log2, args.replays))
+    script.write_text(worker(digest, args.witness_log2, args.replays, args.range_benchmark))
     with tarfile.open(run_dir / "payload.tar.gz", "w:gz", compresslevel=1) as bundle:
         bundle.add(script, arcname="worker.sh")
         bundle.add(BINARY, arcname="sumcheck-check")
@@ -171,6 +175,7 @@ def main():
         "minutes": args.minutes,
         "witness_log2": args.witness_log2,
         "replays": args.replays,
+        "range_benchmark": args.range_benchmark,
     }, indent=2) + "\n")
     return subprocess.call([
         sys.executable, str(BITZ / "runpod-run.py"), "--pod-id", args.pod_id,

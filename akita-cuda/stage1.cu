@@ -34,13 +34,44 @@ constexpr unsigned class_count = 1u << (8 * class_bits<Degree>);
 template <unsigned Degree>
 constexpr unsigned quad_count = 1u << (4 * class_bits<Degree>);
 
-__device__ void add_class(unsigned active, unsigned code, Ext* histogram, Ext weight) {
+struct alignas(16) IntegerBin {
+    unsigned long long low0, high0, low1, high1;
+};
+
+// Even at 2^32 input digits, a bin receives at most 2^29 octets.
+// Each integer counter therefore needs at most 61 bits.
+__device__ void add_weight(IntegerBin* bin, Ext weight) {
+    atomicAdd(&bin->low0, static_cast<unsigned long long>(uint32_t(weight.c0)));
+    atomicAdd(&bin->high0, static_cast<unsigned long long>(weight.c0 >> 32));
+    atomicAdd(&bin->low1, static_cast<unsigned long long>(uint32_t(weight.c1)));
+    atomicAdd(&bin->high1, static_cast<unsigned long long>(weight.c1 >> 32));
+}
+
+__device__ void add_weight(Ext* bin, Ext weight) { atomic_ext_add(bin, weight); }
+
+__device__ uint64_t reduce_limbs(uint64_t low, uint64_t high) {
+    const uint64_t joined = low + (high << 32);
+    return reduce({joined, (high >> 32) + (joined < low)});
+}
+
+__device__ Ext bin_value(IntegerBin bin) {
+    return {reduce_limbs(bin.low0, bin.high0), reduce_limbs(bin.low1, bin.high1)};
+}
+
+__device__ Ext bin_value(Ext bin) { return bin; }
+
+__device__ IntegerBin operator+(IntegerBin a, IntegerBin b) {
+    return {a.low0 + b.low0, a.high0 + b.high0, a.low1 + b.low1, a.high1 + b.high1};
+}
+
+template <typename Bin>
+__device__ void add_class(unsigned active, unsigned code, Bin* histogram, Ext weight) {
     const unsigned group = __match_any_sync(active, code);
     if (!code) return;
     if (__popc(group) > 1) {
         weight = {warp_field_sum(group, weight.c0), warp_field_sum(group, weight.c1)};
     }
-    if ((threadIdx.x % 32) == unsigned(__ffs(group) - 1)) atomic_ext_add(histogram, weight);
+    if ((threadIdx.x % 32) == unsigned(__ffs(group) - 1)) add_weight(histogram, weight);
 }
 
 template <unsigned Degree>
@@ -161,30 +192,31 @@ __global__ void eq_factors(const Ext* point, Ext* low, Ext* high,
     if (i < (size_t{1} << high_bits)) high[i] = eq_table(point + low_bits, high_bits, i);
 }
 
-template <unsigned Degree>
+template <unsigned Degree, typename Bin>
 __global__ void class_histogram(Stage1Input input, RangeState* state, const Ext* low, const Ext* high,
-                                Ext* hist, size_t pairs) {
+                                Bin* hist, size_t pairs) {
     const size_t i = size_t(blockIdx.x) * threads + threadIdx.x;
     const unsigned active = __ballot_sync(0xffffffffu, i < pairs);
     if (i >= pairs) return;
     const unsigned even = octet_class<Degree>(input, 16 * i, state);
     const unsigned odd = octet_class<Degree>(input, 16 * i + 8, state);
     const Ext weight = low[threadIdx.x] * high[blockIdx.x];
-    Ext* row = hist + (blockIdx.x % shards) * (2 * class_count<Degree>);
+    Bin* row = hist + (blockIdx.x % shards) * (2 * class_count<Degree>);
     add_class(active, even, &row[2 * even], weight);
     add_class(active, odd, &row[2 * odd + 1], weight);
 }
 
-template <unsigned Degree>
-__global__ void merge_histogram(const Ext* hist, Ext* pair_weights, Ext* quad_weights,
+template <unsigned Degree, typename Bin>
+__global__ void merge_histogram(const Bin* hist, Ext* pair_weights, Ext* quad_weights,
                                  const Ext* tau) {
     const unsigned code = blockIdx.x * threads + threadIdx.x;
-    Ext even{}, odd{};
+    Bin even_sum{}, odd_sum{};
     for (unsigned shard = 0; shard < shards; ++shard) {
-        const Ext* weights = hist + shard * (2 * class_count<Degree>);
-        even = even + weights[2 * code];
-        odd = odd + weights[2 * code + 1];
+        const Bin* weights = hist + shard * (2 * class_count<Degree>);
+        even_sum = even_sum + weights[2 * code];
+        odd_sum = odd_sum + weights[2 * code + 1];
     }
+    const Ext even = bin_value(even_sum), odd = bin_value(odd_sum);
     pair_weights[2 * code] = even;
     pair_weights[2 * code + 1] = odd;
     if (!code) return;
@@ -392,7 +424,7 @@ struct Stage1Plan {
     RangeState* state{};
     Ext* low{};
     Ext* high{};
-    Ext* histogram{};
+    void* histogram{};
     Ext* pair_weights{};
     Ext* quad_weights{};
     Ext* quads{};
@@ -427,7 +459,7 @@ bool use_prefix(Stage1Input input) {
 }
 
 template <unsigned Degree>
-cudaError_t prepare(Stage1Plan& p, Stage1Input input, bool prefix) {
+cudaError_t prepare(Stage1Plan& p, Stage1Input input, bool prefix, size_t bin_bytes) {
     const size_t domain = size_t{1} << input.variables;
     const size_t suffix = prefix ? domain / 16 : domain;
     const unsigned large = suffix > (1 << tail_bits) ? blocks_for(suffix / 2) : 0;
@@ -439,7 +471,7 @@ cudaError_t prepare(Stage1Plan& p, Stage1Input input, bool prefix) {
     if ((status = allocate(p.state, 1)) != cudaSuccess ||
         (status = allocate(p.low, sum_count ? threads : 0)) != cudaSuccess ||
         (status = allocate(p.high, std::max(large, prefix ? blocks_for(domain / 16) : 0u))) != cudaSuccess ||
-        (status = allocate(p.histogram, 2 * shards * classes)) != cudaSuccess ||
+        (status = classes ? scratch_allocate(&p.histogram, 2 * shards * classes * bin_bytes) : cudaSuccess) != cudaSuccess ||
         (status = allocate(p.pair_weights, 2 * classes)) != cudaSuccess ||
         (status = allocate(p.quad_weights, quads)) != cudaSuccess ||
         (status = allocate(p.quads, quads)) != cudaSuccess ||
@@ -474,9 +506,9 @@ void fill_eq(Stage1Plan& plan, const Ext* tau, unsigned bits, cudaStream_t strea
         tau, plan.low, plan.high, low_bits, high_bits);
 }
 
-template <unsigned Degree>
+template <unsigned Degree, typename Bin>
 cudaError_t record_range(Stage1Plan& plan, Stage1Input input, Stage1Output output, bool prefix,
-                         cudaStream_t stream) {
+                         cudaStream_t stream, const RangeBenchmark* bench) {
     cudaError_t status = cudaSuccess;
     init_range<<<1, 32, 0, stream>>>(input, output, plan.state);
     if (prefix) {
@@ -484,14 +516,27 @@ cudaError_t record_range(Stage1Plan& plan, Stage1Input input, Stage1Output outpu
         const size_t pairs = (input.live_digits + 15) / 16;
         const unsigned grid = blocks_for(pairs);
         const Ext* tau = input.equality_point;
-        status = cudaMemsetAsync(plan.histogram, 0, 2 * shards * class_count<Degree> * sizeof(Ext), stream);
+        status = cudaMemsetAsync(plan.histogram, 0, 2 * shards * class_count<Degree> * sizeof(Bin), stream);
         if (status == cudaSuccess) status = cudaMemsetAsync(plan.quad_weights, 0, quad_count<Degree> * sizeof(Ext), stream);
         if (status == cudaSuccess) {
             fill_eq(plan, tau + 4, input.variables - 4, stream);
+            auto* histogram = static_cast<Bin*>(plan.histogram);
+            if (bench) {
+                status = cudaEventRecord(bench->histogram_start, stream);
+                if (status != cudaSuccess) return status;
+            }
             class_histogram<Degree><<<grid, threads, 0, stream>>>(input, plan.state, plan.low, plan.high,
-                                                                   plan.histogram, pairs);
-            merge_histogram<Degree><<<classes_grid, threads, 0, stream>>>(plan.histogram, plan.pair_weights,
-                                                                            plan.quad_weights, tau);
+                                                                   histogram, pairs);
+            if (bench) {
+                status = cudaEventRecord(bench->histogram_done, stream);
+                if (status != cudaSuccess) return status;
+            }
+            merge_histogram<Degree><<<classes_grid, threads, 0, stream>>>(histogram, plan.pair_weights,
+                                                                           plan.quad_weights, tau);
+            if (bench) {
+                status = cudaEventRecord(bench->merge_done, stream);
+                if (status != cudaSuccess) return status;
+            }
             for (unsigned round = 0; round < 2; ++round) {
                 quad_round<Degree><<<1, threads, 0, stream>>>(round, plan.quad_weights, tau, plan.state, plan.sums[0]);
                 finish_sums<Degree>(plan, input, output, 1, round, stream);
@@ -540,24 +585,36 @@ cudaError_t record_range(Stage1Plan& plan, Stage1Input input, Stage1Output outpu
 
 }  // namespace
 
-cudaError_t prepare_stage1_range(Stage1Plan** result, Stage1Input input) {
+static cudaError_t prepare_range(Stage1Plan** result, Stage1Input input, size_t bin_bytes) {
     auto* plan = new (std::nothrow) Stage1Plan{};
     if (!plan) return cudaErrorMemoryAllocation;
     const bool prefix = use_prefix(input);
-    const auto status = input.basis == 4 ? prepare<2>(*plan, input, prefix) : prepare<4>(*plan, input, prefix);
+    const auto status = input.basis == 4 ? prepare<2>(*plan, input, prefix, bin_bytes)
+                                         : prepare<4>(*plan, input, prefix, bin_bytes);
     if (status == cudaSuccess) *result = plan;
     else free_stage1(plan);
     return status;
 }
 
-cudaError_t record_stage1_range(Stage1Plan* plan, Stage1Input input,
-                               Stage1Output output, cudaStream_t stream) {
-    const bool prefix = use_prefix(input);
-    return input.basis == 4 ? record_range<2>(*plan, input, output, prefix, stream)
-                            : record_range<4>(*plan, input, output, prefix, stream);
+cudaError_t prepare_stage1_range(Stage1Plan** result, Stage1Input input) {
+    return prepare_range(result, input, sizeof(Ext));
 }
 
-cudaError_t build_stage1(Stage1Plan** result, Stage1Input input, Stage1Output output) {
+template <typename Bin>
+static cudaError_t record_range_by_basis(Stage1Plan* plan, Stage1Input input, Stage1Output output,
+                                        cudaStream_t stream, const RangeBenchmark* bench) {
+    const bool prefix = use_prefix(input);
+    return input.basis == 4 ? record_range<2, Bin>(*plan, input, output, prefix, stream, bench)
+                            : record_range<4, Bin>(*plan, input, output, prefix, stream, bench);
+}
+
+cudaError_t record_stage1_range(Stage1Plan* plan, Stage1Input input,
+                               Stage1Output output, cudaStream_t stream) {
+    return record_range_by_basis<Ext>(plan, input, output, stream, nullptr);
+}
+
+cudaError_t build_stage1(Stage1Plan** result, Stage1Input input, Stage1Output output,
+                         const RangeBenchmark* bench) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
     if ((input.basis != 4 && input.basis != 8) || input.variables == 0 || input.variables > 32 ||
@@ -568,12 +625,14 @@ cudaError_t build_stage1(Stage1Plan** result, Stage1Input input, Stage1Output ou
         !output.success) return cudaErrorInvalidValue;
 
     Stage1Plan* plan = nullptr;
-    auto status = prepare_stage1_range(&plan, input);
+    const bool integer_bins = bench && bench->integer_bins;
+    auto status = prepare_range(&plan, input, integer_bins ? sizeof(IntegerBin) : sizeof(Ext));
     cudaStream_t stream = nullptr;
     if (status == cudaSuccess) status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
     if (status == cudaSuccess) status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (status == cudaSuccess) {
-        status = record_stage1_range(plan, input, output, stream);
+        status = integer_bins ? record_range_by_basis<IntegerBin>(plan, input, output, stream, bench)
+                              : record_range_by_basis<Ext>(plan, input, output, stream, bench);
         cudaGraph_t graph = nullptr;
         const auto end = cudaStreamEndCapture(stream, &graph);
         if (status == cudaSuccess) status = end;

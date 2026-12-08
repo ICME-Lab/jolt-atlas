@@ -169,13 +169,7 @@ __global__ void round_products(const Entry* input, Entry* folded, size_t pairs, 
     if (!threadIdx.x) sums[blockIdx.x] = sum;
 }
 
-__global__ void emit_round(const Totals* sums, unsigned count, unsigned round, EorRecords* out) {
-    if (!out->success) return;
-    __shared__ Totals warps[threads / 32];
-    Totals total{};
-    for (unsigned i = threadIdx.x; i < count; i += threads) total = total + sums[i];
-    total = block_sum(total, warps);
-    if (threadIdx.x >= 32) return;
+__device__ void publish_round(Totals total, unsigned round, EorRecords* out) {
     const Ext constant{lane_word(total.a.c0, 0), lane_word(total.a.c1, 0)};
     const Ext at_one{lane_word(total.b.c0, 0), lane_word(total.b.c1, 0)};
     const Ext quadratic{lane_word(total.c.c0, 0), lane_word(total.c.c1, 0)};
@@ -196,10 +190,16 @@ __global__ void emit_round(const Totals* sums, unsigned count, unsigned round, E
     }
 }
 
-__global__ void finish(const Entry* input, unsigned rounds, unsigned ring_bits, EorRecords* out) {
+__global__ void emit_round(const Totals* sums, unsigned count, unsigned round, EorRecords* out) {
     if (!out->success) return;
-    const Entry eval = rounds ? bind(input[0], input[1], out->point[rounds - 1])
-                              : Entry{input[0].value, one - out->eta};
+    __shared__ Totals warps[threads / 32];
+    Totals total{};
+    for (unsigned i = threadIdx.x; i < count; i += threads) total = total + sums[i];
+    total = block_sum(total, warps);
+    if (threadIdx.x < 32) publish_round(total, round, out);
+}
+
+__device__ void publish_final(Entry eval, unsigned rounds, unsigned ring_bits, EorRecords* out) {
     const Ext final_claim = eval.value * eval.factor;
     DuplexWarp transcript(out->transcript);
     absorb(transcript, final_claim);
@@ -214,6 +214,43 @@ __global__ void finish(const Entry* input, unsigned rounds, unsigned ring_bits, 
         for (unsigned i = rounds; i >= ring_bits; --i) out->point[i] = out->point[i - 1];
         out->point[ring_bits - 1] = {};
     }
+}
+
+__global__ void finish(const Entry* input, unsigned rounds, unsigned ring_bits, EorRecords* out) {
+    if (!out->success) return;
+    const Entry eval = rounds ? bind(input[0], input[1], out->point[rounds - 1])
+                              : Entry{input[0].value, one - out->eta};
+    publish_final(eval, rounds, ring_bits, out);
+}
+
+// Once the whole folded table fits in one block, retain it in shared memory.
+// Every round uses the same proof message and duplex as the large-table path.
+__global__ void finish_small(const Entry* input, unsigned count, unsigned first_round,
+                             unsigned rounds, unsigned ring_bits, EorRecords* out) {
+    if (!out->success) return;
+    __shared__ Entry table[threads];
+    __shared__ Totals warps[threads / 32];
+    const unsigned lane = threadIdx.x;
+    if (lane < count) table[lane] = bind(input[2 * lane], input[2 * lane + 1], out->point[first_round - 1]);
+    __syncthreads();
+    for (unsigned round = first_round; round < rounds; ++round) {
+        const unsigned pairs = count / 2;
+        Entry a{}, b{};
+        Totals partial{};
+        if (lane < pairs) {
+            a = table[2 * lane];
+            b = table[2 * lane + 1];
+            partial = {a.value * a.factor, b.value * b.factor, (b.value - a.value) * (b.factor - a.factor)};
+        }
+        const auto sum = block_sum(partial, warps);
+        if (lane < 32) publish_round(sum, round, out);
+        __syncthreads();
+        if (!out->success) return;
+        if (lane < pairs) table[lane] = bind(a, b, out->point[round]);
+        __syncthreads();
+        count = pairs;
+    }
+    if (lane < 32) publish_final(table[0], rounds, ring_bits, out);
 }
 
 } // namespace
@@ -241,7 +278,7 @@ cudaError_t prepare_eor(EorPlan** result, EorInput input, EorRecords* output) {
     const size_t len = size_t{1} << (input.variables - 1);
     const unsigned windows = (input.variables - 1 + window_bits - 1) / window_bits;
     auto status = cudaMalloc(&plan->first, len * sizeof(Entry));
-    if (status == cudaSuccess && len > 2) status = cudaMalloc(&plan->second, len / 2 * sizeof(Entry));
+    if (status == cudaSuccess && len > 2 * threads) status = cudaMalloc(&plan->second, len / 2 * sizeof(Entry));
     if (status == cudaSuccess && windows) status = cudaMalloc(&plan->windows, windows * threads * sizeof(Ext));
     if (status == cudaSuccess) status = cudaMalloc(&plan->sums, grid(len) * sizeof(Totals));
     if (status == cudaSuccess && input.point_work > single_block_grind_bits) {
@@ -281,6 +318,10 @@ cudaError_t record_eor(const EorPlan* plan, cudaStream_t stream) {
     }
     for (unsigned round = 1; round < rounds; ++round) {
         const size_t pairs = len >> (round + 1);
+        if (2 * pairs <= threads) {
+            finish_small<<<1, threads, 0, stream>>>(read, unsigned(2 * pairs), round, rounds, input.ring_bits, out);
+            return cudaGetLastError();
+        }
         const unsigned blocks = grid(pairs);
         round_products<false><<<blocks, threads, 0, stream>>>(read, write, pairs, round, out, plan->sums);
         emit_round<<<1, threads, 0, stream>>>(plan->sums, blocks, round, out);

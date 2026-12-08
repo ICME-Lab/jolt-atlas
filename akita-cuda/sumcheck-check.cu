@@ -796,16 +796,25 @@ static void check_witness_layout() {
     WitnessPlan* plan = nullptr;
     check(prepare_witness(&plan, segments, 4, digits.size(), 3, nullptr));
     Buffer<uint8_t> output(witness_bytes(plan));
-    check(record_witness(plan, output.device, witness_bytes(plan), nullptr));
+    Buffer<unsigned> ok(1);
+    check(record_witness(plan, output.device, witness_bytes(plan), ok.device, nullptr));
     check(cudaDeviceSynchronize());
     std::vector<uint8_t> actual(witness_bytes(plan));
     output.download(actual.data(), actual.size());
+    unsigned success = 0;
+    ok.download(&success);
+    require(success && actual == expected, "recursive witness order and padding");
+    const int64_t too_large = 6; // two balanced base-4 digits top out at 5
+    responses.upload(&too_large);
+    check(record_witness(plan, output.device, witness_bytes(plan), ok.device, nullptr));
+    check(cudaDeviceSynchronize());
+    ok.download(&success);
+    require(!success, "recursive witness accepted a truncated response");
     free_witness(plan);
-    require(actual == expected, "recursive witness order and padding");
 }
 
-static void check_fold_response(bool packed) {
-    constexpr unsigned degree = 64, blocks = 11, positions = 3, bits = 3;
+static void check_fold_response(bool packed, unsigned degree) {
+    constexpr unsigned blocks = 11, positions = 3, bits = 3;
     const size_t live = size_t(blocks) * positions * degree - 29;
     std::vector<uint8_t> digits((live * bits + 7) / 8);
     std::vector<uint64_t> fields(live);
@@ -855,8 +864,15 @@ static void check_fold_response(bool packed) {
     ok.download(&success);
     std::vector<int64_t> actual(expected.size());
     response.download(actual.data(), actual.size());
-    free_fold_response(plan);
     require(success && actual == expected, "native sparse ring fold response");
+    terms[1].position = degree;
+    device_terms.upload(terms.data(), terms.size());
+    check(record_fold_response(plan, response.device, ok.device, nullptr));
+    check(cudaDeviceSynchronize());
+    ok.download(&success);
+    response.download(actual.data(), actual.size());
+    free_fold_response(plan);
+    require(!success && actual == std::vector<int64_t>(expected.size()), "native fold accepted an invalid position");
 }
 
 static void check_opening_wire() {
@@ -879,6 +895,8 @@ static void check_opening_wire() {
     check(prepare_opening_wire(&plan, parts, 3, nullptr));
     Buffer<uint8_t> proof(opening_wire_capacity(plan));
     Buffer<OpeningWireRecords> output(1);
+    require(record_opening_wire(plan, source.device, sizeof(bytes), output.device, nullptr) == cudaErrorInvalidValue,
+            "opening wire accepted overlapping source and output");
     check(record_opening_wire(plan, proof.device, opening_wire_capacity(plan), output.device, nullptr));
     check(cudaDeviceSynchronize());
     OpeningWireRecords state{};
@@ -1520,15 +1538,20 @@ static void benchmark_range(bool skewed) {
 
 static void check_opening_components() {
     check_eor(1, 1, 0);
+    check_eor(2, 2, 0);
     check_eor(9, 6, 3);
+    check_eor(10, 6, 0);
     check_eor(12, 6, 7);
     check_eor(3, 2, 0, true);
     check_witness_layout();
     check_terminal(0, false);
     check_terminal(4, false);
     check_terminal(4, true);
-    check_fold_response(false);
-    check_fold_response(true);
+    check_fold_response(false, 64);
+    check_fold_response(true, 64);
+    check_fold_response(false, 512);
+    check_fold_response(false, 1024);
+    check_fold_response(false, 2048);
     check_opening_wire();
 }
 

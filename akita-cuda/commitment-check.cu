@@ -606,6 +606,15 @@ static void check_ring_rhs_and_fold(WitnessBindingRecords* device, const Witness
     RecursiveFoldPlan* recursive = nullptr;
     const RecursiveFoldInput fold_input{witness, binding, seed, rhs.ptr, device_rows.ptr,
         input.size(), unsigned(rows.size()), 4, {64, 3, 6, 8}, {}, {nullptr, opening.ptr}};
+    WitnessPlan* mismatched = nullptr;
+    check(prepare_witness(&mismatched, &segment, 1, 64, 4, nullptr));
+    auto wrong_width = fold_input;
+    wrong_width.witness = mismatched;
+    wrong_width.stage1.digit_bits = 4;
+    const auto wrong = build_recursive_fold(&recursive, wrong_width,
+        {proof.ptr, witness_binding_capacity(binding), device, first.ptr, second.ptr});
+    if (wrong != cudaErrorInvalidValue || recursive) throw std::runtime_error("fold accepted a different packed digit width");
+    free_witness(mismatched);
     check(build_recursive_fold(&recursive, fold_input,
         {proof.ptr, witness_binding_capacity(binding), device, first.ptr, second.ptr}));
     check(launch_recursive_fold(recursive, nullptr));

@@ -250,6 +250,10 @@ WitnessBindingSchedule witness_binding_schedule(const WitnessBindingPlan* plan) 
     return plan ? plan->schedule : WitnessBindingSchedule{};
 }
 
+unsigned witness_binding_digit_bits(const WitnessBindingPlan* plan) {
+    return plan ? plan->view.input_digit_bits : 0;
+}
+
 cudaError_t record_witness_binding(const WitnessBindingPlan* plan, const uint8_t* witness,
                                    size_t digits, const Duplex* seed, uint8_t* proof,
                                    size_t capacity, WitnessBindingRecords* records, cudaStream_t stream) {

@@ -8,7 +8,8 @@
 namespace akita_cuda {
 namespace {
 
-constexpr unsigned threads = 128, max_blocks = 1024, blocks_per_part = 8;
+constexpr unsigned threads = 128, max_blocks = 1024, minimum_blocks_per_part = 8;
+constexpr size_t partial_budget = 128u << 20;
 
 struct Digits {
     const uint8_t* digits;
@@ -17,46 +18,85 @@ struct Digits {
     unsigned indirect_digits{};
 };
 
-template<bool packed>
+// Validate the shared challenge stream once, rather than at each coefficient.
+__global__ void validate_challenges(FoldResponseInput input, unsigned* success) {
+    bool valid = true;
+    for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+         i <= input.blocks || i < input.term_count; i += gridDim.x * blockDim.x) {
+        if (i <= input.blocks) {
+            const unsigned offset = input.term_offsets[i];
+            valid &= offset <= input.term_count;
+            if (i == 0) valid &= offset == 0;
+            if (i == input.blocks) valid &= offset == input.term_count;
+            else valid &= offset <= input.term_offsets[i + 1];
+        }
+        if (i < input.term_count) valid &= input.terms[i].position < input.degree;
+    }
+    if (__syncthreads_or(!valid) && !threadIdx.x) atomicExch(success, 0u);
+}
+
+template<bool packed, unsigned Coefficients>
 __global__ void fold_blocks(FoldResponseInput input, CommitDecomposition decomposition,
-                            size_t count, int64_t* partials, unsigned* success) {
+                            size_t count, unsigned blocks_per_part, int64_t* partials, const unsigned* success) {
+    extern __shared__ int16_t digits[];
     const size_t first = size_t(blockIdx.y) * blocks_per_part;
-    for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < count;
-         i += gridDim.x * blockDim.x) {
-        const unsigned coefficient = i & (input.degree - 1);
-        const size_t row = i / input.degree;
+    const size_t last = min(size_t(input.blocks), first + blocks_per_part);
+    const size_t rows = count / input.degree;
+    const bool valid = *success != 0;
+    for (size_t row = blockIdx.x; row < rows; row += gridDim.x) {
         const unsigned plane = row % input.digit_planes;
         const size_t position = row / input.digit_planes;
-        int64_t total = 0;
-        for (size_t b = first; b < min(size_t(input.blocks), first + blocks_per_part); ++b) {
+        int64_t total[Coefficients]{};
+        if (valid) for (size_t b = first; b < last; ++b) {
             const size_t base = (b * input.positions + position) * input.degree;
             if (base >= input.live_coefficients) continue;
             const unsigned start = input.term_offsets[b], end = input.term_offsets[b + 1];
-            if (start > end || end > input.term_count || (!b && start) ||
-                (b + 1 == input.blocks && end != input.term_count)) {
-                atomicExch(success, 0u);
-                continue;
-            }
-            for (unsigned t = start; t < end; ++t) {
-                const auto term = input.terms[t];
-                if (term.position >= input.degree) {
-                    atomicExch(success, 0u);
-                    continue;
-                }
-                const size_t at = base + ((coefficient - term.position) & (input.degree - 1));
+            if (start == end) continue;
+            // All warps in the block reuse this digit plane for every term.
+            #pragma unroll
+            for (unsigned k = 0; k < Coefficients; ++k) {
+                const unsigned i = threadIdx.x + k * blockDim.x;
+                const size_t at = base + i;
                 int value;
                 if constexpr (packed) {
-                    const auto* digits = static_cast<const uint8_t*>(input.source);
-                    value = read_digit(Digits{digits, input.live_coefficients, input.digit_bits}, at);
+                    value = read_digit(Digits{static_cast<const uint8_t*>(input.source),
+                                              input.live_coefficients, input.digit_bits}, at);
                 } else {
                     const auto* fields = static_cast<const uint64_t*>(input.source);
                     value = commit_digit(at < input.live_coefficients ? fields[at] : 0, plane, decomposition);
                 }
-                const int factor = coefficient < term.position ? -int(term.coefficient) : int(term.coefficient);
-                total += int64_t(value) * factor;
+                digits[i] = int16_t(value);
             }
+            __syncthreads();
+            for (unsigned t = start; t < end; ++t) {
+                const auto term = input.terms[t];
+                #pragma unroll
+                for (unsigned k = 0; k < Coefficients; ++k) {
+                    const unsigned i = threadIdx.x + k * blockDim.x;
+                    const int factor = i < term.position ? -int(term.coefficient) : int(term.coefficient);
+                    total[k] += int64_t(digits[(i - term.position) & (input.degree - 1)]) * factor;
+                }
+            }
+            __syncthreads();
         }
-        partials[blockIdx.y * count + i] = total;
+        #pragma unroll
+        for (unsigned k = 0; k < Coefficients; ++k)
+            partials[blockIdx.y * count + row * input.degree + threadIdx.x + k * blockDim.x] = total[k];
+    }
+}
+
+template<bool packed>
+void launch_fold_blocks(FoldResponseInput input, CommitDecomposition decomposition, size_t count,
+                        unsigned parts, unsigned blocks_per_part, int64_t* partials, const unsigned* success,
+                        cudaStream_t stream) {
+    const unsigned lanes = std::min(256u, input.degree);
+    const dim3 grid(unsigned(std::min<size_t>(max_blocks, count / input.degree)), parts);
+    const size_t shared = input.degree * sizeof(int16_t);
+    switch (input.degree / lanes) {
+        case 1: fold_blocks<packed, 1><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success); break;
+        case 2: fold_blocks<packed, 2><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success); break;
+        case 4: fold_blocks<packed, 4><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success); break;
+        default: fold_blocks<packed, 8><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success); break;
     }
 }
 
@@ -77,7 +117,8 @@ __global__ void begin(unsigned* success) { *success = 1; }
 struct FoldResponsePlan {
     FoldResponseInput input;
     CommitDecomposition decomposition;
-    size_t count, parts;
+    size_t count;
+    unsigned parts, blocks_per_part;
     int64_t* partials{};
 };
 
@@ -93,15 +134,20 @@ cudaError_t prepare_fold_response(FoldResponsePlan** result, FoldResponseInput i
         return cudaErrorInvalidValue;
     const size_t ring_size = size_t(input.positions) * input.degree;
     const size_t count = ring_size * input.digit_planes;
-    const size_t parts = (size_t(input.blocks) + blocks_per_part - 1) / blocks_per_part;
-    if (parts > 65535 || input.blocks > SIZE_MAX / ring_size || input.live_coefficients > input.blocks * ring_size
+    if (input.blocks > SIZE_MAX / ring_size || input.live_coefficients > input.blocks * ring_size
         || (input.live_coefficients - 1) / ring_size + 1 != input.blocks
         || (input.packed && input.live_coefficients > SIZE_MAX / input.digit_bits)
-        || count > SIZE_MAX / sizeof(int64_t) / parts)
+        || count > SIZE_MAX / sizeof(int64_t))
         return cudaErrorInvalidValue;
+    // A full response plane is large for the root. Limit its replication
+    // across partitions while keeping the position/plane tiles independent.
+    const auto max_parts = std::clamp<size_t>(partial_budget / (count * sizeof(int64_t)), 1, 65535);
+    const unsigned blocks_per_part = std::max(minimum_blocks_per_part,
+        unsigned((size_t(input.blocks) - 1) / max_parts + 1));
+    const unsigned parts = (input.blocks - 1) / blocks_per_part + 1;
     const auto decomposition = input.packed ? CommitDecomposition{}
         : commit_decomposition(input.digit_planes, input.digit_bits);
-    auto* plan = new (std::nothrow) FoldResponsePlan{input, decomposition, count, parts};
+    auto* plan = new (std::nothrow) FoldResponsePlan{input, decomposition, count, parts, blocks_per_part};
     if (!plan) return cudaErrorMemoryAllocation;
     const auto status = cudaMalloc(&plan->partials, count * parts * sizeof(int64_t));
     if (status == cudaSuccess) *result = plan;
@@ -115,14 +161,16 @@ cudaError_t record_fold_response(const FoldResponsePlan* plan, int64_t* response
                                  cudaStream_t stream) {
     if (!plan || !response || !success) return cudaErrorInvalidValue;
     const unsigned blocks = unsigned(std::min<size_t>(max_blocks, (plan->count + threads - 1) / threads));
-    const dim3 grid(blocks, unsigned(plan->parts));
+    const size_t entries = std::max(size_t(plan->input.blocks) + 1, size_t(plan->input.term_count));
+    const unsigned checks = unsigned(std::min<size_t>(max_blocks, (entries + threads - 1) / threads));
     begin<<<1, 1, 0, stream>>>(success);
+    validate_challenges<<<checks, threads, 0, stream>>>(plan->input, success);
     if (plan->input.packed)
-        fold_blocks<true><<<grid, threads, 0, stream>>>(plan->input, plan->decomposition,
-            plan->count, plan->partials, success);
+        launch_fold_blocks<true>(plan->input, plan->decomposition, plan->count,
+                                  plan->parts, plan->blocks_per_part, plan->partials, success, stream);
     else
-        fold_blocks<false><<<grid, threads, 0, stream>>>(plan->input, plan->decomposition,
-            plan->count, plan->partials, success);
+        launch_fold_blocks<false>(plan->input, plan->decomposition, plan->count,
+                                   plan->parts, plan->blocks_per_part, plan->partials, success, stream);
     merge<<<blocks, threads, 0, stream>>>(plan->partials, plan->count, plan->parts, response, success);
     return cudaGetLastError();
 }

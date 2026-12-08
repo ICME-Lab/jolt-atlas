@@ -27,6 +27,7 @@ cudaError_t prepare_witness_binding(WitnessBindingPlan** plan, CommitmentPlan* c
                                     WitnessBindingSchedule schedule);
 size_t witness_binding_capacity(const WitnessBindingPlan* plan);
 WitnessBindingSchedule witness_binding_schedule(const WitnessBindingPlan* plan);
+unsigned witness_binding_digit_bits(const WitnessBindingPlan* plan);
 
 // The commitment, its proof message, and its ring-switch transcript are
 // produced on the stream. The caller owns the device proof and record buffers.

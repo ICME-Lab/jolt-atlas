@@ -77,6 +77,12 @@ size_t opening_wire_capacity(const OpeningWirePlan* plan) { return plan ? plan->
 cudaError_t record_opening_wire(const OpeningWirePlan* plan, uint8_t* proof, size_t capacity,
                                 OpeningWireRecords* output, cudaStream_t stream) {
     if (!plan || !proof || !output || capacity < plan->capacity) return cudaErrorInvalidValue;
+    const auto destination = reinterpret_cast<uintptr_t>(proof);
+    for (const auto& part : plan->host) {
+        const auto source = reinterpret_cast<uintptr_t>(part.bytes);
+        if (source <= destination ? destination - source < part.capacity : source - destination < plan->capacity)
+            return cudaErrorInvalidValue;
+    }
     const unsigned count = unsigned(plan->host.size());
     layout<<<1, 1, 0, stream>>>(plan->fragments, count, plan->offsets, output);
     assemble<<<count, 128, 0, stream>>>(plan->fragments, plan->offsets, output, proof);

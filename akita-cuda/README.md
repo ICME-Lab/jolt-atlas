@@ -129,9 +129,12 @@ witness material and the remaining relation weights are supplied by the caller.
 
 - `fold_response.cuh` computes the signed negacyclic response for supplied
   sparse fold challenges. It supports canonical coefficients and tight
-  signed digits already in physical A-ring order.
+  signed digits already in physical A-ring order. The block reuses one
+  decoded ring plane across all sparse terms. The plan groups input blocks
+  within a bounded partial-response allocation.
 - `witness.cuh` composes exact coefficient, signed digit, and negative-bit
-  spans in the public `WitnessLayout` order, including alignment gaps.
+  spans in the public `WitnessLayout` order, including alignment gaps. A
+  coefficient outside its scheduled digit range causes replay to fail.
 - `recursive_fold.cuh` builds a graph that packs the witness, commits and
   binds it, evaluates the ring RHS, and runs Stages 1–3. It skips the stages
   if the binding or RHS check fails. The remaining relation weights and
@@ -139,6 +142,7 @@ witness material and the remaining relation weights are supplied by the caller.
 - `eor.cuh` reduces a clear singleton Ext2 opening. It emits the column
   partials, scheduled point grind, quadratic sumcheck, and final claim.
   The reduced point includes the zero coordinate at the subfield boundary.
+  The final rounds share one kernel once the table fits in one block.
 - `terminal.cuh` checks the supplied centered terminal response against
   the caps, encodes the bounded Golomb–Rice payload, and absorbs it into
   the continuing transcript.

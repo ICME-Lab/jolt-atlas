@@ -23,13 +23,14 @@ __global__ void lengths(TerminalInput input, uint64_t* sizes, ExactNorm* norms) 
     __shared__ ExactNorm scratch[threads];
     ExactNorm norm{};
     const auto cap = uint64_t(input.max_payload_bytes) * 8;
+    const bool available = !input.response_success || *input.response_success;
     for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < input.count;
          i += gridDim.x * blockDim.x) {
-        const int64_t value = input.response[i];
+        const int64_t value = available ? input.response[i] : 0;
         const uint64_t magnitude = value < 0 ? uint64_t{0} - uint64_t(value) : uint64_t(value);
         const uint64_t u = zigzag(value);
         const uint64_t length = (u >> input.rice_low_bits) + 1 + input.rice_low_bits;
-        const bool valid = magnitude <= input.linf_cap && u < (uint64_t{1} << input.zigzag_width)
+        const bool valid = available && magnitude <= input.linf_cap && u < (uint64_t{1} << input.zigzag_width)
             && length <= cap;
         norm = add_norm(norm, {wide(magnitude, magnitude), valid ? 0u : 2u});
         sizes[i] = valid ? length : 0;

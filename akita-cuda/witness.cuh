@@ -26,7 +26,9 @@ cudaError_t prepare_witness(WitnessPlan** plan, const WitnessSegment* segments, 
 size_t witness_bytes(const WitnessPlan* plan);
 size_t witness_digits(const WitnessPlan* plan);
 unsigned witness_digit_bits(const WitnessPlan* plan);
-cudaError_t record_witness(const WitnessPlan* plan, uint8_t* packed, size_t capacity, cudaStream_t stream);
+// success is set to zero if a coefficient does not fit its scheduled planes.
+cudaError_t record_witness(const WitnessPlan* plan, uint8_t* packed, size_t capacity,
+                           unsigned* success, cudaStream_t stream);
 void free_witness(WitnessPlan* plan);
 
 } // namespace akita_cuda

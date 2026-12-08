@@ -346,14 +346,6 @@ __global__ void reconstruct_split(CommitCrt crt, size_t count, unsigned degree,
 
 using U128 = unsigned __int128;
 
-unsigned choose_primes(CommitmentMatrix m, unsigned bound) {
-    const auto crt = commit_crt(4);
-    const U128 twice_bound = U128{modulus - 1} * m.degree * m.columns * bound;
-    U128 product = U128{crt.primes[0].value} * crt.primes[1].value * crt.primes[2].value;
-    if (product > twice_bound) return 3;
-    return product * crt.primes[3].value > twice_bound ? 4 : 0;
-}
-
 bool valid_matrix(CommitmentMatrix m) {
     return m.coefficients && m.rows && m.columns && m.degree >= 32 && m.degree <= 2048
         && !(m.degree & (m.degree - 1)) && size_t(m.rows) * m.columns <= INT32_MAX
@@ -420,7 +412,8 @@ void launch_inverse(Transform t, size_t polynomials, uint32_t* data, cudaStream_
 cudaError_t prepare_matrix(MatrixPlan& plan, CommitmentMatrix desc, unsigned batches,
                            unsigned bound, bool negacyclic, cudaStream_t stream,
                            unsigned limbs = 0, size_t scratch_bytes = scratch_target) {
-    const unsigned primes = limbs ? 2 : choose_primes(desc, bound);
+    bool wide_fourth = false;
+    const unsigned primes = limbs ? 2 : commit_prime_count(desc.degree, desc.columns, bound, wide_fourth);
     if (!primes) return cudaErrorInvalidValue;
     if (limbs) {
         const auto crt = commit_crt(2);
@@ -440,7 +433,7 @@ cudaError_t prepare_matrix(MatrixPlan& plan, CommitmentMatrix desc, unsigned bat
     // Keep pairs within tiles. Only the final tile may contain an unpaired input.
     if (plan.batch_tile < batches && plan.batch_tile > 1)
         plan.batch_tile -= plan.batch_tile % rhs_tile;
-    plan.shape = {desc.degree, desc.rows, desc.columns, primes, commit_crt(primes), nullptr, nullptr};
+    plan.shape = {desc.degree, desc.rows, desc.columns, primes, commit_crt(primes, wide_fourth), nullptr, nullptr};
     make_roots(plan, negacyclic);
     auto status = cudaMalloc(&plan.roots, plan.host_roots.size() * sizeof(CommitTwiddle));
     if (status != cudaSuccess) return status;

@@ -143,16 +143,30 @@ inline CommitTwiddle commit_twiddle(uint32_t x, uint32_t p) {
     return {x, uint32_t((uint64_t(x) << 32) / p)};
 }
 
-inline CommitCrt commit_crt(unsigned count) {
-    constexpr uint32_t primes[] = {1073692673, 1073668097, 1073655809, 12289};
+inline constexpr uint32_t commit_primes[] = {1073692673, 1073668097, 1073655809, 12289};
+inline constexpr uint32_t commit_wide_fourth_prime = 998244353;
+
+inline unsigned commit_prime_count(unsigned degree, unsigned columns, unsigned bound, bool& wide_fourth) {
+    using U128 = unsigned __int128;
+    const U128 factor = U128{2} * degree * columns * bound;
+    const U128 product = U128{commit_primes[0]} * commit_primes[1] * commit_primes[2];
+    wide_fourth = false;
+    if (factor <= (product - 1) / (modulus - 1)) return 3;
+    if (factor <= (product * commit_primes[3] - 1) / (modulus - 1)) return 4;
+    if (factor > (product * commit_wide_fourth_prime - 1) / (modulus - 1)) return 0;
+    wide_fourth = true;
+    return 4;
+}
+
+inline CommitCrt commit_crt(unsigned count, bool wide_fourth = false) {
     CommitCrt crt{};
     crt.product_in_field = 1;
     for (unsigned i = 0; i < count; ++i) {
-        const uint32_t p = primes[i];
+        const uint32_t p = i == 3 && wide_fourth ? commit_wide_fourth_prime : commit_primes[i];
         crt.primes[i] = {p, UINT64_MAX / p};
         crt.product_in_field = reduce(wide(crt.product_in_field, p));
         for (unsigned j = 0; j < i; ++j) {
-            crt.inverses[j][i] = commit_twiddle(commit_pow(primes[j] % p, p - 2, p), p);
+            crt.inverses[j][i] = commit_twiddle(commit_pow(crt.primes[j].value % p, p - 2, p), p);
         }
     }
     return crt;

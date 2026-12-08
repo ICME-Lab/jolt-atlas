@@ -108,8 +108,8 @@ static void compare_physical(std::mt19937_64& random) {
 }
 
 template <unsigned Count>
-static void check_commit_crt(std::mt19937_64& random) {
-    const auto crt = commit_crt(Count);
+static void check_commit_crt(std::mt19937_64& random, bool wide_fourth = false) {
+    const auto crt = commit_crt(Count, wide_fourth);
     U128 product = 1;
     for (unsigned i = 0; i < Count; ++i) product *= crt.primes[i].value;
     for (unsigned i = 0; i < 10000; ++i) {
@@ -147,7 +147,13 @@ static void check_matrix_limb_split(std::mt19937_64& random) {
 static void check_commitment_math(std::mt19937_64& random) {
     check_commit_crt<3>(random);
     check_commit_crt<4>(random);
+    check_commit_crt<4>(random, true);
     check_commit_crt<2>(random);
+    bool wide_fourth = false;
+    assert(commit_prime_count(2048, 2048, 32768, wide_fourth) == 4 && !wide_fourth);
+    assert(commit_prime_count(2048, 2048, 76695844, wide_fourth) == 4 && wide_fourth);
+    assert(commit_prime_count(2048, UINT32_MAX, UINT32_MAX, wide_fourth) == 0);
+    static_assert((commit_wide_fourth_prime - 1) % 4096 == 0);
     const auto small_prime = commit_crt(4).primes[3];
     for (int digit = -32768; digit < 32768; ++digit) {
         const int prime = int(small_prime.value);

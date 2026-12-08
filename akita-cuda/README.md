@@ -207,6 +207,8 @@ starting CUDA. The same applies to
 On a B300, the deterministic 2^21-coefficient fixture produced a proof
 identical to the CPU reference and passed the pinned upstream verifier
 with the sumcheck-round PoW policy below.
+The 2^29-coefficient dense fixture also passed, including its scheduled
+Stage 3.
 
 The component tests include coefficient-packing and terminal byte checks
 through `sumcheck-check --check-opening-components`. A synthetic opening

@@ -129,6 +129,20 @@ static void check_commit_crt(std::mt19937_64& random) {
     }
 }
 
+template <unsigned Count>
+static void check_matrix_limb_split(std::mt19937_64& random) {
+    const auto matrix_split = commit_decomposition(Count, commit_matrix_limb_bits(Count));
+    for (unsigned i = 0; i < 1000; ++i) {
+        const uint64_t x = i < 5 ? modulus / 2 + i - 2 : random() % modulus;
+        uint64_t limbs[Count];
+        for (unsigned limb = 0; limb < Count; ++limb) {
+            const int64_t digit = commit_wide_digit(x, limb, matrix_split);
+            limbs[limb] = digit < 0 ? modulus - uint64_t(-digit) : uint64_t(digit);
+        }
+        assert(commit_merge_matrix_limbs(limbs) == x);
+    }
+}
+
 static void check_commitment_math(std::mt19937_64& random) {
     check_commit_crt<3>(random);
     check_commit_crt<4>(random);
@@ -138,16 +152,8 @@ static void check_commitment_math(std::mt19937_64& random) {
         const int prime = int(small_prime.value);
         assert(commit_signed_residue(digit, small_prime) == unsigned((digit % prime + prime) % prime));
     }
-    const auto matrix_split = commit_decomposition(commit_matrix_limbs, commit_matrix_limb_bits);
-    for (unsigned i = 0; i < 1000; ++i) {
-        const uint64_t x = i < 5 ? modulus / 2 + i - 2 : random() % modulus;
-        uint64_t limbs[commit_matrix_limbs];
-        for (unsigned limb = 0; limb < commit_matrix_limbs; ++limb) {
-            const int digit = commit_digit(x, limb, matrix_split);
-            limbs[limb] = digit < 0 ? modulus - unsigned(-digit) : unsigned(digit);
-        }
-        assert(commit_merge_matrix_limbs(limbs[0], limbs[1], limbs[2]) == x);
-    }
+    check_matrix_limb_split<2>(random);
+    check_matrix_limb_split<3>(random);
     for (const unsigned log_basis : {3, 5, 6, 16}) {
         const unsigned count = (64 + log_basis - 1) / log_basis;
         const auto decompose = commit_decomposition(count, log_basis);

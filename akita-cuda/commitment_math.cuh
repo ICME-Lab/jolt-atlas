@@ -79,7 +79,7 @@ struct CommitDecomposition {
     unsigned log_basis;
 };
 
-AKITA_HD int commit_digit(uint64_t residue, unsigned level, CommitDecomposition d) {
+AKITA_HD uint64_t commit_digit_bits(uint64_t residue, unsigned level, CommitDecomposition d) {
     const Wide bias = residue > d.threshold ? d.negative_bias : d.positive_bias;
     const uint64_t lo = residue + bias.lo;
     const uint64_t hi = bias.hi + (lo < residue);
@@ -90,8 +90,17 @@ AKITA_HD int commit_digit(uint64_t residue, unsigned level, CommitDecomposition 
         bits = lo >> shift;
         if (shift + d.log_basis > 64) bits |= hi << (64 - shift);
     }
+    return bits;
+}
+
+AKITA_HD int64_t commit_wide_digit(uint64_t residue, unsigned level, CommitDecomposition d) {
+    const uint64_t base = uint64_t{1} << d.log_basis;
+    return int64_t(commit_digit_bits(residue, level, d) & (base - 1)) - int64_t(base / 2);
+}
+
+AKITA_HD int commit_digit(uint64_t residue, unsigned level, CommitDecomposition d) {
     const unsigned base = 1u << d.log_basis;
-    return int(bits & (base - 1)) - int(base / 2);
+    return int(commit_digit_bits(residue, level, d) & (base - 1)) - int(base / 2);
 }
 
 inline CommitDecomposition commit_decomposition(unsigned count, unsigned log_basis) {
@@ -109,12 +118,17 @@ inline CommitDecomposition commit_decomposition(unsigned count, unsigned log_bas
             {uint64_t(negative), uint64_t(negative >> 64)}, log_basis};
 }
 
-constexpr unsigned commit_matrix_limb_bits = 22;
-constexpr unsigned commit_matrix_limbs = 3;
+AKITA_HD constexpr unsigned commit_matrix_limb_bits(unsigned count) {
+    return (65 + count - 1) / count;
+}
 
-AKITA_HD uint64_t commit_merge_matrix_limbs(uint64_t lo, uint64_t mid, uint64_t hi) {
-    return add(lo, add(reduce(wide(mid, uint64_t{1} << commit_matrix_limb_bits)),
-                       reduce(wide(hi, uint64_t{1} << (2 * commit_matrix_limb_bits)))));
+template <unsigned Count>
+AKITA_HD uint64_t commit_merge_matrix_limbs(const uint64_t (&limbs)[Count]) {
+    uint64_t value = limbs[0];
+    #pragma unroll
+    for (unsigned i = 1; i < Count; ++i)
+        value = add(value, reduce(wide(limbs[i], uint64_t{1} << (i * commit_matrix_limb_bits(Count)))));
+    return value;
 }
 
 inline uint32_t commit_pow(uint32_t x, uint32_t power, uint32_t p) {

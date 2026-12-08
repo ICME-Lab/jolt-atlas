@@ -267,6 +267,7 @@ static void synthetic_checks() {
     run(256, {3, 3}, 6, true, true, false, true, 3, true);
     run(64, {4, 16}, 0, false, true, true, true, 1, false, 5, true);
     run(2048, {4, 16}, 0, false, false, false, true, 1, true, 2, true);
+    run(256, {1, 3}, 3, false, true, true, true, 3, false, 69, true);
     std::puts("Akita CUDA commitment checks passed");
 }
 
@@ -387,8 +388,11 @@ __global__ void fill_fixture(T* source, size_t count, uint64_t seed) {
     else source[i] = uint8_t(x);
 }
 
-static void run_fixture(const char* path, unsigned samples, bool compare_limbs = false) {
+static void run_fixture(const char* path, unsigned samples, int limb_case = -1) {
     FixtureFile fixture(path);
+    const bool compare_limbs = limb_case >= 0;
+    if (compare_limbs && size_t(limb_case) >= fixture.cases.size())
+        throw std::runtime_error("missing requested limb benchmark case");
     if (samples ? !fixture.matrix.empty() : fixture.matrix.empty())
         throw std::runtime_error("wrong public matrix for the requested command");
     cudaStream_t stream;
@@ -405,12 +409,11 @@ static void run_fixture(const char* path, unsigned samples, bool compare_limbs =
         check(cudaMemcpyAsync(matrix, fixture.matrix.data(), matrix_bytes, cudaMemcpyHostToDevice, stream));
     }
     check(cudaStreamSynchronize(stream));
-    std::vector<uint64_t> reference_inner, reference_public;
+    std::vector<std::vector<uint64_t>> reference_rows;
+    std::vector<std::vector<uint8_t>> reference_digits;
     for (size_t index = 0; index < (compare_limbs ? 3 : fixture.cases.size()); ++index) {
-        auto& c = fixture.cases[compare_limbs ? 0 : index];
+        auto& c = fixture.cases[compare_limbs ? size_t(limb_case) : index];
         if (compare_limbs) {
-            if (c.schedule.recursive_digit_bits || c.schedule.inner.rows != 1)
-                throw std::runtime_error("limb comparison requires a dense initial commitment");
             // Keep a same-budget baseline, then give both CUDA paths the same larger budget.
             c.schedule.split_inner_matrix = index == 2;
             c.schedule.inner_scratch_bytes = index ? size_t{1} << 30 : 0;
@@ -509,16 +512,28 @@ static void run_fixture(const char* path, unsigned samples, bool compare_limbs =
             if (compare_limbs) {
                 for (const auto* event : tile_events) check(cudaEventDestroy(*event));
                 const auto view = commitment_view(plan);
-                if (index == 0) {
-                    reference_inner.resize(view.inner_coefficients);
-                    reference_public.resize(view.public_coefficients);
-                    check(cudaMemcpy(reference_inner.data(), view.inner, reference_inner.size() * 8, cudaMemcpyDeviceToHost));
-                    check(cudaMemcpy(reference_public.data(), view.public_payload, reference_public.size() * 8, cudaMemcpyDeviceToHost));
-                } else {
-                    compare("full-size inner commitment", view.inner, view.inner_coefficients, reference_inner);
-                    compare("full-size public commitment", view.public_payload, view.public_coefficients, reference_public);
-                    std::printf("case=%zu full-size commitment matches baseline\n", index);
+                size_t row = 0, digits = 0;
+                const auto verify = [index](const char* label, const auto* data, size_t count,
+                                            auto& references, size_t& slot) {
+                    if (!data) return;
+                    if (index == 0) {
+                        auto& reference = references.emplace_back(count);
+                        check(cudaMemcpy(reference.data(), data, count * sizeof(*data), cudaMemcpyDeviceToHost));
+                    } else {
+                        compare(label, data, count, references.at(slot));
+                    }
+                    ++slot;
+                };
+                verify("full-size inner commitment", view.inner, view.inner_coefficients, reference_rows, row);
+                verify("full-size outer commitment", view.outer, view.outer_coefficients, reference_rows, row);
+                for (unsigned stage = 0; stage < view.stage_count; ++stage) {
+                    const auto& map = view.stages[stage];
+                    verify("full-size compression image", map.image, map.coefficients, reference_rows, row);
+                    verify("full-size compression quotient", map.quotient, map.coefficients, reference_rows, row);
+                    verify("full-size compression digits", map.packed_negative_binary, map.packed_bytes, reference_digits, digits);
                 }
+                if (index != 0)
+                    std::printf("case=%zu full-size commitment and intermediates match baseline\n", index);
             }
         }
         free_commitment(plan);
@@ -583,7 +598,7 @@ static void check_ring_rhs_and_fold(WitnessBindingRecords* device, const Witness
     free_fold_prefix(fold);
 }
 
-static void check_binding(const char* path) {
+static void check_binding(const char* path, bool split = false) {
     std::ifstream fixture(path, std::ios::binary);
     const auto read = [&](auto* pointer, size_t count) {
         if (!fixture.read(reinterpret_cast<char*>(pointer), sizeof(*pointer) * count))
@@ -624,6 +639,7 @@ static void check_binding(const char* path) {
         read(challenges.data(), challenges.size());
 
         CommitmentSchedule c{m, 2, 1, {1, 3}, 3, false};
+        c.split_inner_matrix = split;
         if (!schedule.terminal_tail_fields) {
             c.outer = m;
             c.outer_digits = {1, 3};
@@ -667,7 +683,7 @@ static void check_binding(const char* path) {
         free_commitment(commitment);
     }
     if (fixture.peek() != EOF) throw std::runtime_error("extra witness-binding fixture data");
-    std::puts("Akita upstream witness-binding wire and challenges match CUDA");
+    std::printf("Akita upstream witness-binding wire and challenges match CUDA (split=%u)\n", unsigned(split));
 }
 
 int main(int argc, char** argv) {
@@ -682,19 +698,21 @@ int main(int argc, char** argv) {
         }
         if (argc == 3 && !std::strcmp(argv[1], "--binding-oracle")) {
             check_binding(argv[2]);
+            check_binding(argv[2], true);
             return 0;
         }
-        const bool compare_limbs = argc == 4 && !std::strcmp(argv[1], "--bench-limbs");
-        if (argc == 4 && (compare_limbs || !std::strcmp(argv[1], "--bench-catalog"))) {
+        const int limb_case = argc == 4 && !std::strcmp(argv[1], "--bench-fold-limbs") ? 1
+                            : argc == 4 && !std::strcmp(argv[1], "--bench-limbs") ? 0 : -1;
+        if (argc == 4 && (limb_case >= 0 || !std::strcmp(argv[1], "--bench-catalog"))) {
             const std::string text = argv[3];
             size_t end = 0;
             const unsigned long samples = std::stoul(text, &end);
             if (!samples || samples > 100 || end != text.size())
                 throw std::runtime_error("samples must be from 1 to 100");
-            run_fixture(argv[2], samples, compare_limbs);
+            run_fixture(argv[2], samples, limb_case);
             return 0;
         }
-        throw std::runtime_error("usage: commitment-check [--oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES | --bench-limbs FILE SAMPLES]");
+        throw std::runtime_error("usage: commitment-check [--oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES | --bench-limbs FILE SAMPLES | --bench-fold-limbs FILE SAMPLES]");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

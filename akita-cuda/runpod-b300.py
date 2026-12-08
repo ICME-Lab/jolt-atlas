@@ -47,7 +47,8 @@ def preflight(binary, fixtures):
                 raise SystemExit(f"Missing commitment fixture: {path}")
 
 
-def worker(digest, witness_log2, replays, range_benchmark=False, commitment=False, commitment_limbs=False):
+def worker(digest, witness_log2, replays, range_benchmark=False, commitment=False, commitment_limbs=False,
+           commitment_fold_limbs=False):
     binary = COMMITMENT_BINARY.name if commitment else BINARY.name
     script = f"""#!/usr/bin/env bash
 set -euo pipefail
@@ -67,7 +68,8 @@ printf '\\n=== Proof checks ===\\n'
 ./{binary}
 """
     if commitment:
-        command = "--bench-limbs" if commitment_limbs else "--bench-catalog"
+        command = ("--bench-fold-limbs" if commitment_fold_limbs else
+                   "--bench-limbs" if commitment_limbs else "--bench-catalog")
         return script + f"""./commitment-check --oracle oracle.akcommit
 ./commitment-check --binding-oracle binding.akcommit
 ./commitment-check {command} workload.akcommit {replays}
@@ -82,11 +84,12 @@ printf '\\n=== Dense weights ===\\n'
 
 
 def prepare_payload(run_dir, binary, fixtures, witness_log2, replays, range_benchmark, pod_id, minutes,
-                    commitment_limbs=False):
+                    commitment_limbs=False, commitment_fold_limbs=False):
     run_dir.mkdir(parents=True, exist_ok=False)
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     script = run_dir / "worker.sh"
-    script.write_text(worker(digest, witness_log2, replays, range_benchmark, bool(fixtures), commitment_limbs))
+    script.write_text(worker(digest, witness_log2, replays, range_benchmark, bool(fixtures), commitment_limbs,
+                             commitment_fold_limbs))
     with tarfile.open(run_dir / "payload.tar.gz", "w:gz", compresslevel=1) as bundle:
         bundle.add(script, arcname="worker.sh")
         bundle.add(binary, arcname=binary.name)
@@ -102,6 +105,7 @@ def prepare_payload(run_dir, binary, fixtures, witness_log2, replays, range_benc
         "range_benchmark": range_benchmark,
         "commitment": bool(fixtures),
         "commitment_limbs": commitment_limbs,
+        "commitment_fold_limbs": commitment_fold_limbs,
     }, indent=2) + "\n")
 
 
@@ -192,7 +196,9 @@ def main():
     parser.add_argument("--replays", type=int, default=5)
     parser.add_argument("--range-benchmark", action="store_true")
     parser.add_argument("--commitment-fixtures", type=Path)
-    parser.add_argument("--commitment-limbs", action="store_true", help="compare root commitment limb splitting")
+    limb_modes = parser.add_mutually_exclusive_group()
+    limb_modes.add_argument("--commitment-limbs", action="store_true", help="compare root commitment limb splitting")
+    limb_modes.add_argument("--commitment-fold-limbs", action="store_true", help="compare first fold commitment limb splitting")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--prepared", action="store_true", help="use an existing prepared payload")
     parser.add_argument("run_dir", type=Path, nargs="?")
@@ -201,8 +207,8 @@ def main():
         parser.error("expected minutes in (1, 60], witness log2 in [12, 32], and positive uint32 replays")
     if args.commitment_fixtures and (args.range_benchmark or args.replays > 100):
         parser.error("commitment fixtures require their own benchmark and at most 100 samples")
-    if args.commitment_limbs and not args.commitment_fixtures:
-        parser.error("--commitment-limbs requires --commitment-fixtures")
+    if (args.commitment_limbs or args.commitment_fold_limbs) and not args.commitment_fixtures:
+        parser.error("commitment limb comparisons require --commitment-fixtures")
     if sum((args.prepare_only, args.prepared, args.check)) > 1:
         parser.error("use only one of --check, --prepare-only, and --prepared")
     if args.prepared and (args.commitment_fixtures or args.range_benchmark):
@@ -231,7 +237,8 @@ def main():
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     else:
         prepare_payload(run_dir, binary, args.commitment_fixtures, args.witness_log2, args.replays,
-                        args.range_benchmark, args.pod_id, args.minutes, args.commitment_limbs)
+                        args.range_benchmark, args.pod_id, args.minutes, args.commitment_limbs,
+                        args.commitment_fold_limbs)
     if args.prepare_only:
         print(f"Prepared payload: {run_dir / 'payload.tar.gz'}")
         return 0

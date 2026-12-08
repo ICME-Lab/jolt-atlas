@@ -32,6 +32,7 @@ struct Transform {
 struct MatrixPlan {
     Transform shape{};
     unsigned batch_tile{};
+    bool split{};
     uint32_t* transformed{};
     CommitTwiddle* roots{};
     std::vector<CommitTwiddle> host_roots;
@@ -53,6 +54,17 @@ struct MatrixSource {
         const bool negative = x > modulus / 2;
         const uint32_t magnitude = commit_reduce(negative ? modulus - x : x, p);
         return negative && magnitude ? p.value - magnitude : magnitude;
+    }
+};
+
+struct SplitMatrixSource {
+    const uint64_t* coefficients;
+    CommitDecomposition decomposition;
+    __device__ uint32_t load(size_t polynomial, unsigned k, Transform t, CommitPrime p) const {
+        const unsigned limb = polynomial / t.width;
+        const size_t column = polynomial % t.width;
+        const uint64_t x = coefficients[column * t.degree + k];
+        return commit_signed_residue(commit_digit(x, limb, decomposition), p);
     }
 };
 
@@ -321,6 +333,22 @@ __global__ void reconstruct(CommitCrt crt, size_t count, const uint32_t* data, u
     }
 }
 
+__global__ void reconstruct_split(CommitCrt crt, size_t count, unsigned degree,
+                                  const uint32_t* products, uint64_t* output) {
+    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    const size_t base = (i / degree) * commit_matrix_limbs * degree + i % degree;
+    const size_t stride = count * commit_matrix_limbs;
+    uint64_t limbs[commit_matrix_limbs];
+    #pragma unroll
+    for (unsigned limb = 0; limb < commit_matrix_limbs; ++limb) {
+        const size_t k = base + limb * degree;
+        uint32_t residues[2] = {products[k], products[stride + k]};
+        limbs[limb] = commit_reconstruct(residues, crt);
+    }
+    output[i] = commit_merge_matrix_limbs(limbs[0], limbs[1], limbs[2]);
+}
+
 using U128 = unsigned __int128;
 
 unsigned choose_primes(CommitmentMatrix m, unsigned bound) {
@@ -395,12 +423,22 @@ void launch_inverse(Transform t, size_t polynomials, uint32_t* data, cudaStream_
 }
 
 cudaError_t prepare_matrix(MatrixPlan& plan, CommitmentMatrix desc, unsigned batches,
-                           unsigned bound, bool negacyclic, cudaStream_t stream) {
-    const unsigned primes = choose_primes(desc, bound);
+                           unsigned bound, bool negacyclic, cudaStream_t stream,
+                           bool split = false, size_t scratch_bytes = scratch_target) {
+    const unsigned primes = split ? 2 : choose_primes(desc, bound);
     if (!primes) return cudaErrorInvalidValue;
+    if (split) {
+        const auto crt = commit_crt(2);
+        const U128 twice_bound = (U128{1} << commit_matrix_limb_bits) * desc.degree * desc.columns * bound;
+        if (!negacyclic || desc.rows != 1 || desc.columns > INT32_MAX / commit_matrix_limbs
+            || twice_bound >= U128{crt.primes[0].value} * crt.primes[1].value)
+            return cudaErrorInvalidValue;
+        desc.rows = commit_matrix_limbs;
+    }
+    plan.split = split;
     const size_t polynomials = size_t(desc.rows) * desc.columns;
     const size_t batch_bytes = size_t(primes) * desc.degree * (size_t(desc.rows) + desc.columns) * sizeof(uint32_t);
-    const size_t slice = std::max<size_t>(1, scratch_target / batch_bytes);
+    const size_t slice = std::max<size_t>(1, scratch_bytes / batch_bytes);
     plan.batch_tile = unsigned(std::min({size_t(batches), slice, size_t(INT32_MAX) / std::max(desc.rows, desc.columns),
         size_t(INT32_MAX) / (size_t(desc.rows) * (desc.degree / frequencies))}));
     if (!plan.batch_tile) return cudaErrorInvalidValue;
@@ -418,19 +456,27 @@ cudaError_t prepare_matrix(MatrixPlan& plan, CommitmentMatrix desc, unsigned bat
     if (status != cudaSuccess) return status;
     plan.shape.roots = plan.roots;
     plan.shape.matrix = plan.transformed;
-    if (negacyclic) launch_forward<true>(plan.shape, MatrixSource{desc.coefficients}, polynomials, plan.transformed, stream);
+    if (split) {
+        const SplitMatrixSource source{desc.coefficients, commit_decomposition(commit_matrix_limbs, commit_matrix_limb_bits)};
+        launch_forward<true>(plan.shape, source, polynomials, plan.transformed, stream);
+    } else if (negacyclic) launch_forward<true>(plan.shape, MatrixSource{desc.coefficients}, polynomials, plan.transformed, stream);
     else launch_forward<false>(plan.shape, MatrixSource{desc.coefficients}, polynomials, plan.transformed, stream);
     return cudaGetLastError();
 }
 
 template <bool Negacyclic, typename Source>
-void multiply(const MatrixPlan& plan, Source source, unsigned batches, uint32_t* inputs,
-              uint32_t* products, uint64_t* result, cudaStream_t stream, const uint64_t* negacyclic = nullptr) {
+cudaError_t multiply(const MatrixPlan& plan, Source source, unsigned batches, uint32_t* inputs,
+                     uint32_t* products, uint64_t* result, cudaStream_t stream,
+                     const uint64_t* negacyclic = nullptr, const CommitmentTileEvents* events = nullptr) {
+    const auto mark = [&](cudaEvent_t event) { return cudaEventRecordWithFlags(event, stream, cudaEventRecordExternal); };
+    auto status = cudaSuccess;
+    if (events && (status = mark(events->begin)) != cudaSuccess) return status;
     const auto t = plan.shape;
     const size_t input_rings = size_t(batches) * t.width;
     const size_t output_rings = size_t(batches) * t.rows;
     const size_t count = output_rings * t.degree;
     launch_forward<Negacyclic>(t, source, input_rings, inputs, stream);
+    if (events && (status = mark(events->after_forward)) != cudaSuccess) return status;
     const unsigned tiles = grid_for(batches, rhs_tile) * (t.degree / frequencies);
     const dim3 block(frequencies, splits);
     // Small multi-row matrices share each transformed input across all rows.
@@ -440,13 +486,18 @@ void multiply(const MatrixPlan& plan, Source source, unsigned batches, uint32_t*
         matrix_products<2><<<dim3(tiles, t.primes), block, 0, stream>>>(t, inputs, batches, products);
     else
         matrix_products<1><<<dim3(tiles * t.rows, t.primes), block, 0, stream>>>(t, inputs, batches, products);
+    if (events && (status = mark(events->after_products)) != cudaSuccess) return status;
     launch_inverse(t, output_rings, products, stream);
-    if (t.primes == 3)
+    if (plan.split) {
+        const size_t coefficients = size_t(batches) * t.degree;
+        reconstruct_split<<<grid_for(coefficients, threads), threads, 0, stream>>>(t.crt, coefficients, t.degree, products, result);
+    } else if (t.primes == 3)
         reconstruct<3, !Negacyclic><<<grid_for(count, threads), threads, 0, stream>>>(
             t.crt, count, products, result, negacyclic);
     else
         reconstruct<4, !Negacyclic><<<grid_for(count, threads), threads, 0, stream>>>(
             t.crt, count, products, result, negacyclic);
+    return events ? mark(events->after_reconstruct) : cudaSuccess;
 }
 
 void free_matrix(MatrixPlan& plan) {
@@ -458,7 +509,7 @@ void free_matrix(MatrixPlan& plan) {
 
 struct CommitmentPlan {
     MatrixPlan inner, outer;
-    unsigned blocks{}, slice_count{}, digit_bits{};
+    unsigned blocks{}, slice_count{}, digit_bits{}, inner_rows{};
     bool tensor{};
     CommitmentDigits inner_digits{}, outer_digits{};
     CommitDecomposition inner_decomposition{}, outer_decomposition{};
@@ -493,6 +544,7 @@ void free_commitment(CommitmentPlan* p) {
 
 static cudaError_t prepare(CommitmentPlan& p, const CommitmentSchedule& s, cudaStream_t stream) {
     p.blocks = s.blocks;
+    p.inner_rows = s.inner.rows;
     p.digit_bits = s.recursive_digit_bits;
     p.tensor = s.tensor_pack_ext2;
     p.inner_digits = s.inner_digits;
@@ -500,7 +552,8 @@ static cudaError_t prepare(CommitmentPlan& p, const CommitmentSchedule& s, cudaS
     const unsigned input_bound = p.digit_bits && p.inner_digits.count == 1
         ? (1u << (p.digit_bits - 1)) * (p.tensor ? 2u : 1u)
         : 1u << (s.inner_digits.log_basis - 1);
-    auto status = prepare_matrix(p.inner, s.inner, s.blocks, input_bound, true, stream);
+    auto status = prepare_matrix(p.inner, s.inner, s.blocks, input_bound, true, stream, s.split_inner_matrix,
+                                 s.inner_scratch_bytes ? s.inner_scratch_bytes : scratch_target);
     if (status != cudaSuccess) return status;
     status = cudaMalloc(&p.inner_image, size_t(s.blocks) * s.inner.rows * s.inner.degree * sizeof(uint64_t));
     if (status != cudaSuccess) return status;
@@ -563,7 +616,8 @@ cudaError_t prepare_commitment(CommitmentPlan** result, const CommitmentSchedule
     if (!valid_matrix(s.inner) || !s.blocks || !s.positions_per_block || !valid_digits(s.inner_digits)
         || s.inner.columns != size_t(s.positions_per_block) * s.inner_digits.count
         || size_t(s.blocks) * s.inner.rows * s.inner.degree > SIZE_MAX / sizeof(uint64_t)
-        || s.recursive_digit_bits > 8 || (s.tensor_pack_ext2 && (!s.recursive_digit_bits || s.inner.degree % 4)))
+        || s.recursive_digit_bits > 8 || (s.split_inner_matrix && s.recursive_digit_bits)
+        || (s.tensor_pack_ext2 && (!s.recursive_digit_bits || s.inner.degree % 4)))
         return cudaErrorInvalidValue;
     if (s.slice_count) {
         if (!s.slices || !valid_matrix(s.outer) || s.inner.degree % s.outer.degree
@@ -614,7 +668,7 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
         (p->inner.shape.width / p->inner_digits.count) || (p->tensor && coefficients % 2))
         return cudaErrorInvalidValue;
     const auto& a = p->inner;
-    const size_t a_stride = size_t(a.shape.degree) * a.shape.rows;
+    const size_t a_stride = size_t(a.shape.degree) * p->inner_rows;
     const size_t per_block = size_t(a.shape.degree) * (a.shape.width / p->inner_digits.count);
     const unsigned live_blocks = unsigned(1 + (coefficients - 1) / per_block);
     for (unsigned start = 0; start < live_blocks;) {
@@ -623,9 +677,16 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
                                  static_cast<const uint8_t*>(device_source), coefficients,
                                  p->digit_bits, 0, start, p->inner_digits.count, p->inner_decomposition};
         auto* output = p->inner_image + size_t(start) * a_stride;
-        if (!p->digit_bits) multiply<true>(a, InnerLoader<SourceKind::Dense>{source}, count, p->inputs, p->products, output, stream);
-        else if (p->tensor) multiply<true>(a, InnerLoader<SourceKind::Tensor>{source}, count, p->inputs, p->products, output, stream);
-        else multiply<true>(a, InnerLoader<SourceKind::Packed>{source}, count, p->inputs, p->products, output, stream);
+        const auto* tile_events = events && start <= live_blocks / 2 && live_blocks / 2 < start + count
+            ? events->inner_tile : nullptr;
+        cudaError_t recorded;
+        if (!p->digit_bits) recorded = multiply<true>(a, InnerLoader<SourceKind::Dense>{source}, count, p->inputs, p->products,
+                                                     output, stream, nullptr, tile_events);
+        else if (p->tensor) recorded = multiply<true>(a, InnerLoader<SourceKind::Tensor>{source}, count, p->inputs, p->products,
+                                                       output, stream, nullptr, tile_events);
+        else recorded = multiply<true>(a, InnerLoader<SourceKind::Packed>{source}, count, p->inputs, p->products,
+                                       output, stream, nullptr, tile_events);
+        if (recorded != cudaSuccess) return recorded;
         start += count;
     }
     auto status = cudaGetLastError();
@@ -643,7 +704,7 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
     const size_t b_stride = size_t(b.shape.degree) * b.shape.rows;
     for (unsigned start = 0; start < p->slice_count;) {
         const unsigned count = std::min(b.batch_tile, p->slice_count - start);
-        const OuterSource source{p->inner_image, p->slices, a.shape.degree, a.shape.rows,
+        const OuterSource source{p->inner_image, p->slices, a.shape.degree, p->inner_rows,
                                  p->outer_digits.count, start, p->outer_decomposition};
         multiply<true>(b, source, count, p->inputs, p->products, p->outer_image + size_t(start) * b_stride, stream);
         start += count;
@@ -672,7 +733,7 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
 
 CommitmentView commitment_view(const CommitmentPlan* p) {
     if (!p) return {};
-    const size_t inner = size_t(p->blocks) * p->inner.shape.rows * p->inner.shape.degree;
+    const size_t inner = size_t(p->blocks) * p->inner_rows * p->inner.shape.degree;
     const size_t outer = size_t(p->slice_count) * p->outer.shape.rows * p->outer.shape.degree;
     CommitmentView result{p->inner_image, inner, p->outer_image, outer,
                           outer ? p->outer_image : p->inner_image, outer ? outer : inner,

@@ -109,6 +109,14 @@ inline CommitDecomposition commit_decomposition(unsigned count, unsigned log_bas
             {uint64_t(negative), uint64_t(negative >> 64)}, log_basis};
 }
 
+constexpr unsigned commit_matrix_limb_bits = 22;
+constexpr unsigned commit_matrix_limbs = 3;
+
+AKITA_HD uint64_t commit_merge_matrix_limbs(uint64_t lo, uint64_t mid, uint64_t hi) {
+    return add(lo, add(reduce(wide(mid, uint64_t{1} << commit_matrix_limb_bits)),
+                       reduce(wide(hi, uint64_t{1} << (2 * commit_matrix_limb_bits)))));
+}
+
 inline uint32_t commit_pow(uint32_t x, uint32_t power, uint32_t p) {
     uint32_t result = 1;
     for (; power; power >>= 1, x = uint64_t(x) * x % p) {

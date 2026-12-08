@@ -134,7 +134,7 @@ static std::vector<uint64_t> matrix(std::mt19937_64& random, unsigned d, unsigne
 
 static void run(unsigned degree, CommitmentDigits inner_digits, unsigned packed_bits, bool tensor,
                 bool outer, bool quotient, bool graph, unsigned rows = 2, bool zero_last_block = false,
-                unsigned positions = 2) {
+                unsigned positions = 2, bool split = false) {
     std::mt19937_64 random(0x16ba);
     constexpr unsigned blocks = 3;
     const unsigned width = positions * inner_digits.count;
@@ -142,6 +142,7 @@ static void run(unsigned degree, CommitmentDigits inner_digits, unsigned packed_
     Buffer<uint64_t> device_inner(host_inner);
     CommitmentSchedule schedule{{degree, rows, width, device_inner.ptr}, blocks, positions, inner_digits,
                                 packed_bits, tensor};
+    schedule.split_inner_matrix = split;
     constexpr unsigned outer_degree = 32, outer_rows = 2;
     const CommitmentDigits outer_digits{22, 3};
     const unsigned per_block = (degree / outer_degree) * rows * outer_digits.count;
@@ -264,6 +265,8 @@ static void synthetic_checks() {
     // Width 69 exercises the periodic reduction in each column partition.
     run(128, {3, 3}, 6, true, true, true, true, 3, false, 23);
     run(256, {3, 3}, 6, true, true, false, true, 3, true);
+    run(64, {4, 16}, 0, false, true, true, true, 1, false, 5, true);
+    run(2048, {4, 16}, 0, false, false, false, true, 1, true, 2, true);
     std::puts("Akita CUDA commitment checks passed");
 }
 
@@ -384,7 +387,7 @@ __global__ void fill_fixture(T* source, size_t count, uint64_t seed) {
     else source[i] = uint8_t(x);
 }
 
-static void run_fixture(const char* path, unsigned samples) {
+static void run_fixture(const char* path, unsigned samples, bool compare_limbs = false) {
     FixtureFile fixture(path);
     if (samples ? !fixture.matrix.empty() : fixture.matrix.empty())
         throw std::runtime_error("wrong public matrix for the requested command");
@@ -402,8 +405,16 @@ static void run_fixture(const char* path, unsigned samples) {
         check(cudaMemcpyAsync(matrix, fixture.matrix.data(), matrix_bytes, cudaMemcpyHostToDevice, stream));
     }
     check(cudaStreamSynchronize(stream));
-    for (size_t index = 0; index < fixture.cases.size(); ++index) {
-        auto& c = fixture.cases[index];
+    std::vector<uint64_t> reference_inner, reference_public;
+    for (size_t index = 0; index < (compare_limbs ? 3 : fixture.cases.size()); ++index) {
+        auto& c = fixture.cases[compare_limbs ? 0 : index];
+        if (compare_limbs) {
+            if (c.schedule.recursive_digit_bits || c.schedule.inner.rows != 1)
+                throw std::runtime_error("limb comparison requires a dense initial commitment");
+            // Keep a same-budget baseline, then give both CUDA paths the same larger budget.
+            c.schedule.split_inner_matrix = index == 2;
+            c.schedule.inner_scratch_bytes = index ? size_t{1} << 30 : 0;
+        }
         if (samples ? !c.expected.empty() : c.expected.empty())
             throw std::runtime_error("wrong fixture type for the requested command");
         c.bind(matrix);
@@ -443,6 +454,13 @@ static void run_fixture(const char* path, unsigned samples) {
             check(cudaEventCreate(&events.after_inner));
             check(cudaEventCreate(&events.after_outer));
             check(cudaEventCreate(&events.after_compression));
+            CommitmentTileEvents tile{};
+            const cudaEvent_t* tile_events[] = {&tile.begin, &tile.after_forward, &tile.after_products, &tile.after_reconstruct};
+            if (compare_limbs) {
+                for (auto* event : {&tile.begin, &tile.after_forward, &tile.after_products, &tile.after_reconstruct})
+                    check(cudaEventCreate(event));
+                events.inner_tile = &tile;
+            }
             cudaGraph_t graph;
             cudaGraphExec_t executable;
             check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
@@ -457,6 +475,9 @@ static void run_fixture(const char* path, unsigned samples) {
                         "matrix_bytes=%zu source_bytes=%zu commitment_resident_bytes=%zu\n",
                         index, c.live, c.schedule.inner.degree, bits, unsigned(c.schedule.tensor_pack_ext2),
                         prepare_ms, matrix_bytes, source_bytes, resident);
+            if (compare_limbs)
+                std::printf("case=%zu split=%u inner_scratch_budget=%zu\n",
+                            index, unsigned(c.schedule.split_inner_matrix), c.schedule.inner_scratch_bytes);
             for (unsigned i = 0; i < samples; ++i) {
                 check(cudaEventRecord(start, stream));
                 check(cudaGraphLaunch(executable, stream));
@@ -468,6 +489,14 @@ static void run_fixture(const char* path, unsigned samples) {
                 check(cudaEventElapsedTime(&total, start, events.after_compression));
                 std::printf("case=%zu sample=%u inner_ms=%.6f outer_ms=%.6f compression_ms=%.6f total_ms=%.6f\n",
                             index, i + 1, a, b, compression, total);
+                if (compare_limbs) {
+                    float forward, products, reconstruct;
+                    check(cudaEventElapsedTime(&forward, tile.begin, tile.after_forward));
+                    check(cudaEventElapsedTime(&products, tile.after_forward, tile.after_products));
+                    check(cudaEventElapsedTime(&reconstruct, tile.after_products, tile.after_reconstruct));
+                    std::printf("case=%zu sample=%u tile_forward_ms=%.6f tile_products_ms=%.6f tile_inverse_crt_ms=%.6f\n",
+                                index, i + 1, forward, products, reconstruct);
+                }
             }
             std::fflush(stdout);
             check(cudaStreamSynchronize(stream));
@@ -477,6 +506,20 @@ static void run_fixture(const char* path, unsigned samples) {
             check(cudaEventDestroy(events.after_inner));
             check(cudaEventDestroy(events.after_outer));
             check(cudaEventDestroy(events.after_compression));
+            if (compare_limbs) {
+                for (const auto* event : tile_events) check(cudaEventDestroy(*event));
+                const auto view = commitment_view(plan);
+                if (index == 0) {
+                    reference_inner.resize(view.inner_coefficients);
+                    reference_public.resize(view.public_coefficients);
+                    check(cudaMemcpy(reference_inner.data(), view.inner, reference_inner.size() * 8, cudaMemcpyDeviceToHost));
+                    check(cudaMemcpy(reference_public.data(), view.public_payload, reference_public.size() * 8, cudaMemcpyDeviceToHost));
+                } else {
+                    compare("full-size inner commitment", view.inner, view.inner_coefficients, reference_inner);
+                    compare("full-size public commitment", view.public_payload, view.public_coefficients, reference_public);
+                    std::printf("case=%zu full-size commitment matches baseline\n", index);
+                }
+            }
         }
         free_commitment(plan);
         check(cudaFree(device_source));
@@ -641,16 +684,17 @@ int main(int argc, char** argv) {
             check_binding(argv[2]);
             return 0;
         }
-        if (argc == 4 && !std::strcmp(argv[1], "--bench-catalog")) {
+        const bool compare_limbs = argc == 4 && !std::strcmp(argv[1], "--bench-limbs");
+        if (argc == 4 && (compare_limbs || !std::strcmp(argv[1], "--bench-catalog"))) {
             const std::string text = argv[3];
             size_t end = 0;
             const unsigned long samples = std::stoul(text, &end);
             if (!samples || samples > 100 || end != text.size())
                 throw std::runtime_error("samples must be from 1 to 100");
-            run_fixture(argv[2], samples);
+            run_fixture(argv[2], samples, compare_limbs);
             return 0;
         }
-        throw std::runtime_error("usage: commitment-check [--oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES]");
+        throw std::runtime_error("usage: commitment-check [--oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES | --bench-limbs FILE SAMPLES]");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

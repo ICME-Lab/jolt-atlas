@@ -24,7 +24,7 @@ $(OUT)/commitment.o: kernel_common.cuh
 $(OUT)/commitment_handoff.o $(OUT)/commitment-check.o: commitment_handoff.cuh opening.cuh
 $(OUT)/commitment_handoff.o $(OUT)/commitment-check.o: duplex.cuh
 $(OUT)/commitment-check.o: fold_prefix.cuh stage3.cuh
-$(OUT)/commitment_handoff.o: opening_kernels.cuh proof_wire.cuh
+$(OUT)/commitment_handoff.o: commitment.cuh opening_kernels.cuh proof_wire.cuh
 
 $(OUT)/stage1.o: duplex.cuh kernel_common.cuh range_math.cuh workspace.cuh
 $(OUT)/stage2.o: duplex.cuh kernel_common.cuh stage2_math.cuh workspace.cuh opening_kernels.cuh opening.cuh physical_math.cuh

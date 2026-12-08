@@ -86,6 +86,20 @@ quotients used by an opening. The terminal route exposes its A image for the
 caller's terminal transcript binding. Reuse the prepared plan serially and
 retain its output view until the following GPU consumer has finished.
 
+For the dense single-row A matrix, `split_inner_matrix` selects the exact
+two-prime path. It transforms the input once per prime, shares the two input
+transforms across the three balanced 22-bit matrix limbs, and recombines the
+three outputs before B reads A's image. Preparation rejects the split when
+the signed accumulation bound exceeds the two-prime CRT capacity.
+
+`commitment-check --bench-limbs workload.akcommit 7` compares the original
+scratch budget with a 1 GiB budget, then uses the same 1 GiB budget with
+matrix limbs. It compares the full-size A image and public commitment
+coefficient by coefficient. The additional CUDA events measure the forward
+NTT, pointwise products, and inverse NTT plus CRT on one middle A tile.
+Use `--commitment-limbs` with `runpod-b300.py --commitment-fixtures` to package
+this benchmark.
+
 `build/sm_103/commitment-check` compares these outputs against schoolbook
 polynomial arithmetic on CPU for synthetic fixtures. It covers unequal B
 slices, both compression modes, packed and tensor-packed witnesses, a 2048-point

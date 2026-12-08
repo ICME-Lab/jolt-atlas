@@ -44,6 +44,8 @@ struct CommitmentSchedule {
     unsigned slice_count{};
     const CommitmentCompression* maps{};
     unsigned map_count{};
+    bool split_inner_matrix{};
+    size_t inner_scratch_bytes{}; // zero selects the default budget
 };
 
 struct CommitmentStageView {
@@ -66,10 +68,15 @@ struct CommitmentView {
     unsigned input_digit_bits; // zero for a canonical fp64 source
 };
 
+struct CommitmentTileEvents {
+    cudaEvent_t begin, after_forward, after_products, after_reconstruct;
+};
+
 struct CommitmentEvents {
     cudaEvent_t after_inner;
     cudaEvent_t after_outer;
     cudaEvent_t after_compression;
+    const CommitmentTileEvents* inner_tile{}; // one tile around the middle of A
 };
 
 struct CommitmentPlan;

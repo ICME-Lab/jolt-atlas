@@ -666,6 +666,8 @@ static void verify_stage1_opening(const Stage1Records& records, Stage1Schedule s
             merge = oracle.challenge(schedule.norm_merge_work);
             claim = claim + merge * Ext{uint64_t(exact % modulus), 0};
         }
+        // The prover binds each substage's input claim before the first round.
+        absorb(oracle.transcript, claim);
         std::vector<Row> rows(size);
         const unsigned span = basis / (2 * lanes);
         for (size_t i = 0; i < size; ++i) {
@@ -925,6 +927,9 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
                               bool benchmark_dense = false) {
     size_t free_before{}, capacity{};
     if (replays) check(cudaMemGetInfo(&free_before, &capacity));
+    else std::printf("checking fold prefix: witness_log2=%u physical=%u compressed=%u trace=%u\n",
+                     n, unsigned(physical), unsigned(compressed), unsigned(with_trace));
+    std::fflush(stdout);
     const size_t size = size_t{1} << n, live = size - 3, len = size / 4;
     const size_t width = size_t{1} << coefficient_bits, lanes = size / width;
     const unsigned ring = replays ? unsigned(width) : 8;

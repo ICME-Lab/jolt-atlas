@@ -316,9 +316,11 @@ cudaError_t capture_second(FoldPrefixPlan& plan, Stage1Schedule first_schedule, 
 cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule first_schedule, Stage2Schedule schedule,
                               const Stage1Source* source, Stage2Relation relation,
                               Stage1Records* first, Stage2Records* second,
-                              const Stage3Setup* setup, Stage3Records* third) {
+                              const Stage3Setup* setup, Stage3Records* third, const FoldPrefixEvents* events) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
+    if (events && (!events->begin || !events->after_first || !events->after_second ||
+                   (setup && !events->after_third))) return cudaErrorInvalidValue;
     const auto variables = first_schedule.variables;
     const bool physical = first_schedule.physical.length != 0;
     if (!first || !second || bool(setup) != bool(third) || !relation.relation_claim || !relation.opening_claim ||
@@ -413,14 +415,29 @@ cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule first_sche
     if (status == cudaSuccess && setup)
         status = build_stage3_child(&plan->third, *setup, variables, second, third, &third_graph);
     if (status == cudaSuccess) status = cudaGraphCreate(&combined, 0);
-    cudaGraphNode_t first_node{}, second_node{};
-    if (status == cudaSuccess)
-        status = cudaGraphAddChildGraphNode(&first_node, combined, nullptr, 0, first_graph);
-    if (status == cudaSuccess)
-        status = cudaGraphAddChildGraphNode(&second_node, combined, &first_node, 1, second_graph);
-    if (status == cudaSuccess && third_graph) {
-        cudaGraphNode_t third_node{};
-        status = cudaGraphAddChildGraphNode(&third_node, combined, &second_node, 1, third_graph);
+    cudaGraphNode_t previous{};
+    const auto mark = [&](cudaEvent_t event) {
+        if (status != cudaSuccess) return;
+        cudaGraphNode_t node{};
+        status = cudaGraphAddEventRecordNode(&node, combined, previous ? &previous : nullptr,
+                                             previous ? 1 : 0, event);
+        previous = node;
+    };
+    const auto append = [&](cudaGraph_t child) {
+        if (status != cudaSuccess) return;
+        cudaGraphNode_t node{};
+        status = cudaGraphAddChildGraphNode(&node, combined, previous ? &previous : nullptr,
+                                            previous ? 1 : 0, child);
+        previous = node;
+    };
+    if (events) mark(events->begin);
+    append(first_graph);
+    if (events) mark(events->after_first);
+    append(second_graph);
+    if (events) mark(events->after_second);
+    if (third_graph) {
+        append(third_graph);
+        if (events) mark(events->after_third);
     }
     if (status == cudaSuccess) status = cudaGraphInstantiate(&plan->graph, combined, 0);
     if (combined) cudaGraphDestroy(combined);

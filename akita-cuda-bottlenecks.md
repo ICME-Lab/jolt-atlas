@@ -25,3 +25,5 @@
 
 - Stage 1の各範囲検査、ノルム、Stage 2の圧縮集計、最初の配列展開、展開後のラウンド、Stage 3の重み生成、行列の各走査、sumcheck。PoWは各箇所の時間とnonceを併記する。
 - 圧縮経路と密な重みの経路では、入力の桁数、行列サイズ、ピークVRAMも採る。Stage別の合計と合わせると、アトミック加算の競合、配列の読み書き、拡大体の演算を切り分けやすい。
+
+- カタログ由来の上限ケースは、Stage 3が最初の段で走る `fp64_dense_recursive` の `2^29` 要素（元の64ビットテンソルが4 GiB）を対象にする。CUDAの `sumcheck-check --bench` はStage 3込みの合成入力の計測で、引数は前処理後の証人の変数数。カタログ由来の証人を使う計測とは入力を区別する。[CUDA計測方法](akita-cuda/README.md#measure-stage-1-through-stage-3)

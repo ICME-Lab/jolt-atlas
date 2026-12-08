@@ -77,3 +77,21 @@ factored and unaligned L2 contributions, and a separate opening trace.
 It also checks Stage 3 against a direct product sumcheck and scalar transcript
 with zero rounds and with multi-block coefficient or row rounds. The remaining
 CUDA tests cover the individual kernels.
+
+## Measure Stage 1 through Stage 3
+
+Run the proof checks, then replay the same Stage 1–3 graph with synthetic
+device-resident inputs. CUDA events on the graph boundaries report milliseconds
+for each stage and the full replay after two warmups.
+
+```sh
+build/sm_103/sumcheck-check
+build/sm_103/sumcheck-check --bench 20 5 factored
+build/sm_103/sumcheck-check --bench 20 5 dense
+```
+
+The first number selects the log of the packed witness domain. The second is the
+number of timed replays. Both cases enable Stage 3. The memory figure is the
+increase in resident device usage from before allocation to after warmup. The
+synthetic inputs exercise the graph without requiring an upstream commitment or
+ring switch. Timing excludes the CPU oracle and input preparation.

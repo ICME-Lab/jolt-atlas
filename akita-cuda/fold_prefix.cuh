@@ -38,11 +38,17 @@ struct Stage2Records {
     uint8_t proof[stage2_proof_capacity];
 };
 
+// Optional timing events recorded by graph nodes at stage boundaries.
+struct FoldPrefixEvents {
+    cudaEvent_t begin, after_first, after_second, after_third;
+};
+
 struct FoldPrefixPlan;
 cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule stage1, Stage2Schedule stage2,
                               const Stage1Source* source, Stage2Relation relation,
                               Stage1Records* first, Stage2Records* second,
-                              const Stage3Setup* setup = nullptr, Stage3Records* third = nullptr);
+                              const Stage3Setup* setup = nullptr, Stage3Records* third = nullptr,
+                              const FoldPrefixEvents* events = nullptr);
 // Replays share device scratch. Order launches of a plan on one stream or
 // through events, and keep the input/output device addresses live until done.
 cudaError_t launch_fold_prefix(const FoldPrefixPlan* plan, cudaStream_t stream);

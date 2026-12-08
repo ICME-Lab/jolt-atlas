@@ -921,27 +921,32 @@ static void verify_stage3_opening(const Stage3Records& records, const Stage2Reco
 }
 
 static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physical,
-                              bool compressed, bool with_trace) {
+                              bool compressed, bool with_trace, unsigned replays = 0,
+                              bool benchmark_dense = false) {
+    size_t free_before{}, capacity{};
+    if (replays) check(cudaMemGetInfo(&free_before, &capacity));
     const size_t size = size_t{1} << n, live = size - 3, len = size / 4;
     const size_t width = size_t{1} << coefficient_bits, lanes = size / width;
-    const PhysicalSegment segments[] = {{0, len / 2, 0}, {len / 2, len / 2, len + 8}};
+    const unsigned ring = replays ? unsigned(width) : 8;
+    const PhysicalSegment segments[] = {{0, len / 2, 0}, {len / 2, len / 2, len + ring}};
     Stage1Schedule schedule1{live, 3, n, 8};
     if (physical) {
-        schedule1.physical = {segments, 2, len, 8, 2, 3, {UINT64_MAX, UINT64_MAX}};
+        schedule1.physical = {segments, 2, len, ring, 2, 3, {UINT64_MAX, UINT64_MAX}};
         schedule1.norm_merge_work = 3;
     }
-    const bool grind = n != 13;
+    const bool grind = replays || n != 13;
     const Stage2Schedule schedule2{compressed, physical && grind ? 4u : 0u,
                                   compressed && grind ? 5u : 0u, grind ? 3u : 0u, coefficient_bits};
-    const size_t dense_len = (n == 10 || n == 14) ? size - 13 : 0;
+    const bool dense_input = replays ? benchmark_dense : n == 10 || n == 14;
+    const size_t dense_len = dense_input ? size - 13 : 0;
     std::mt19937_64 random(n + coefficient_bits);
     const auto ext = [&] { return Ext{random() % modulus, random() % modulus}; };
-    std::vector<uint8_t> digits(live), packed((3 * live + 7) / 8), flags;
+    std::vector<uint8_t> digits(replays ? 0 : live), packed((3 * live + 7) / 8), flags;
     std::vector<uint32_t> support;
     std::vector<Ext> sparse, coefficients(width), lane_weights(lanes), source_rows(2 * width);
     std::vector<uint32_t> offsets(lanes + 1);
     std::vector<TraceTerm> terms(lanes);
-    std::vector<Ext> total(size), point(n), dense(dense_len);
+    std::vector<Ext> total(replays ? 0 : size), point(n), dense(dense_len);
     for (auto& v : coefficients) v = ext();
     for (auto& v : lane_weights) v = ext();
     for (auto& v : source_rows) v = ext();
@@ -955,30 +960,32 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
     Ext relation_claim{}, opening_claim{};
     for (size_t i = 0; i < live; ++i) {
         int d = int(random() % 8) - 4;
+        Ext weight{};
         if (compressed && i % 19 <= 2) {
             const bool binary = i % 19 != 2;
             if (binary) d = i % 2 ? -1 : 0;
             support.push_back(uint32_t(i));
             flags.push_back(uint8_t(binary));
             sparse.push_back(ext());
-            total[i] = sparse.back();
+            weight = sparse.back();
         }
-        digits[i] = uint8_t(d);
+        if (!replays) digits[i] = uint8_t(d);
         for (unsigned j = 0; j < 3; ++j) {
             const size_t bit = 3 * i + j;
             packed[bit / 8] |= ((unsigned(d) >> j) & 1) << (bit % 8);
         }
-        total[i] = total[i] + coefficients[i % width] * lane_weights[i / width];
-        if (i < dense_len) total[i] = total[i] + dense[i];
-        relation_claim = relation_claim + signed_digit(d) * total[i];
+        weight = weight + coefficients[i % width] * lane_weights[i / width];
+        if (i < dense_len) weight = weight + dense[i];
+        relation_claim = relation_claim + signed_digit(d) * weight;
         if (with_trace) {
             const auto term = terms[i / width];
-            const Ext weight = source_rows[term.source_lane * width + i % width] * term.factor;
-            opening_claim = opening_claim + signed_digit(d) * weight;
-            total[i] = total[i] + weight;
+            const Ext trace_weight = source_rows[term.source_lane * width + i % width] * term.factor;
+            opening_claim = opening_claim + signed_digit(d) * trace_weight;
+            weight = weight + trace_weight;
         }
+        if (!replays) total[i] = weight;
     }
-    for (size_t i = live; i < size; ++i) {
+    for (size_t i = live; i < total.size(); ++i) {
         total[i] = coefficients[i % width] * lane_weights[i / width];
         if (with_trace) {
             const auto term = terms[i / width];
@@ -1024,8 +1031,8 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
         relation.sparse_linear = d_sparse.device;
         relation.binary_support = d_flags.device;
     }
-    const unsigned setup_rows = n <= 9 ? 0 : n == 13 ? 14 : 6;
-    const unsigned setup_columns = n == 8 ? 0 : n == 9 ? 1 : n == 12 ? 10 : 5;
+    const unsigned setup_rows = replays ? std::min(n, 22u) - 7 : n <= 9 ? 0 : n == 13 ? 14 : 6;
+    const unsigned setup_columns = replays ? 7 : n == 8 ? 0 : n == 9 ? 1 : n == 12 ? 10 : 5;
     const size_t setup_width = size_t{1} << setup_columns;
     const size_t active_rows = (size_t{1} << setup_rows) - (setup_rows ? 3 : 0);
     std::vector<uint64_t> matrix(size_t{1} << (setup_rows + setup_columns));
@@ -1055,11 +1062,47 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
         slot.data(), slot.size(), unsigned(setup_terms.size()), unsigned(active_rows), setup_rows, setup_columns,
         coefficient_bits};
     FoldPrefixPlan* plan = nullptr;
-    const bool run_stage3 = n != 10;
+    const bool run_stage3 = replays || n != 10;
+    FoldPrefixEvents events{};
+    if (replays) {
+        check(cudaEventCreate(&events.begin));
+        check(cudaEventCreate(&events.after_first));
+        check(cudaEventCreate(&events.after_second));
+        check(cudaEventCreate(&events.after_third));
+    }
     check(build_fold_prefix(&plan, schedule1, schedule2, d_source.device, relation, d_first.device, d_second.device,
-                            run_stage3 ? &setup : nullptr, run_stage3 ? d_third.device : nullptr));
+                            run_stage3 ? &setup : nullptr, run_stage3 ? d_third.device : nullptr,
+                            replays ? &events : nullptr));
     check(launch_fold_prefix(plan, nullptr));
     check(launch_fold_prefix(plan, nullptr));
+    if (replays) {
+        check(cudaStreamSynchronize(nullptr));
+        size_t free_after{};
+        check(cudaMemGetInfo(&free_after, &capacity));
+        const size_t resident = free_after < free_before ? free_before - free_after : 0;
+        std::printf("case=synthetic stage2=%s witness_digits=%zu setup_fields=%zu resident_delta_bytes=%zu\n",
+                    benchmark_dense ? "dense_weight" : "factored_weight", live, matrix.size(), resident);
+        for (unsigned r = 0; r < replays; ++r) {
+            check(launch_fold_prefix(plan, nullptr));
+            check(cudaStreamSynchronize(nullptr));
+            float first{}, second{}, third{}, total_ms{};
+            check(cudaEventElapsedTime(&first, events.begin, events.after_first));
+            check(cudaEventElapsedTime(&second, events.after_first, events.after_second));
+            check(cudaEventElapsedTime(&third, events.after_second, events.after_third));
+            check(cudaEventElapsedTime(&total_ms, events.begin, events.after_third));
+            std::printf("sample=%u stage1_ms=%.6f stage2_ms=%.6f stage3_ms=%.6f total_ms=%.6f\n",
+                        r + 1, first, second, third, total_ms);
+        }
+        Stage3Records third{};
+        d_third.download(&third);
+        require(third.success && third.proof_size, "timed Stage 3 graph rejected");
+        free_fold_prefix(plan);
+        check(cudaEventDestroy(events.after_third));
+        check(cudaEventDestroy(events.after_second));
+        check(cudaEventDestroy(events.after_first));
+        check(cudaEventDestroy(events.begin));
+        return;
+    }
     Stage1Records first{};
     Stage2Records second{};
     d_second.download(&second);
@@ -1089,7 +1132,24 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
     free_fold_prefix(plan);
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1) {
+        if ((argc != 4 && argc != 5) || std::strcmp(argv[1], "--bench")) {
+            std::fprintf(stderr, "usage: %s [--bench WITNESS_LOG2 REPLAYS [dense|factored]]\n", argv[0]);
+            return 2;
+        }
+        char *end_n{}, *end_replays{};
+        const auto n = std::strtoul(argv[2], &end_n, 10);
+        const auto replays = std::strtoul(argv[3], &end_replays, 10);
+        const bool dense = argc == 5 && !std::strcmp(argv[4], "dense");
+        if (*end_n || *end_replays || n < 12 || n > 32 || !replays || replays > UINT32_MAX ||
+            (argc == 5 && !dense && std::strcmp(argv[4], "factored"))) {
+            std::fprintf(stderr, "expected witness log2 12 through 32, positive replays and dense or factored\n");
+            return 2;
+        }
+        check_fold_prefix(unsigned(n), 6, true, false, true, unsigned(replays), dense);
+        return 0;
+    }
     check_fold_prefix(8, 3, false, true, false);
     check_fold_prefix(9, 3, false, false, false);
     check_fold_prefix(12, 3, true, true, true);

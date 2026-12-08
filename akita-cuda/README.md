@@ -1,6 +1,6 @@
 # Akita fp64 CUDA opening
 
-This directory implements the opening prover in CUDA over
+This directory implements CUDA opening components over
 `Ext2<Prime64Offset59>`. The native library does not link Akita's Rust prover.
 The protocol baseline is Akita revision
 `b2a2506e0f3b4f86321106d253c4a8521c434e99` with the
@@ -123,8 +123,34 @@ schedule-provided RHS rows at the ring-switch point and can supply
 `Stage2Relation::relation_claim`.
 
 The handoff consumes an already constructed recursive witness. Opening-side
-witness construction, the remaining relation weights, extension-opening
-reduction, and the terminal response are separate from this entry point.
+witness material and the remaining relation weights are supplied by the caller.
+
+## Opening components
+
+- `fold_response.cuh` computes the signed negacyclic response for supplied
+  sparse fold challenges. It supports canonical coefficients and tight
+  signed digits already in physical A-ring order.
+- `witness.cuh` composes exact coefficient, signed digit, and negative-bit
+  spans in the public `WitnessLayout` order, including alignment gaps.
+- `recursive_fold.cuh` builds a graph that packs the witness, commits and
+  binds it, evaluates the ring RHS, and runs Stages 1–3. It skips the stages
+  if the binding or RHS check fails. The remaining relation weights and
+  witness span sources are device inputs.
+- `eor.cuh` reduces a clear singleton Ext2 opening. It emits the column
+  partials, scheduled point grind, quadratic sumcheck, and final claim.
+  The reduced point includes the zero coordinate at the subfield boundary.
+- `terminal.cuh` checks the supplied centered terminal response against
+  the caps, encodes the bounded Golomb–Rice payload, and absorbs it into
+  the continuing transcript.
+- `opening_wire.cuh` assembles completed proof fragments in the supplied
+  transcript order, checks their lengths and success flags, and returns
+  the proof bytes and length on device.
+
+The new components are exercised by `sumcheck-check --check-opening-components`
+and `commitment-check --binding-oracle binding.akcommit`. Full opening
+integration still needs to generate the ring-relation material and weights,
+draw and admit the sparse fold responses from the transcript, and connect
+the root, recursive, and terminal proof fragments to the upstream verifier.
 
 ### Upstream fixtures and B300 package
 

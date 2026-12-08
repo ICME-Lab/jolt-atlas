@@ -313,10 +313,11 @@ cudaError_t capture_second(FoldPrefixPlan& plan, Stage1Schedule first_schedule, 
 
 }  // namespace
 
-cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule first_schedule, Stage2Schedule schedule,
+static cudaError_t prepare_fold_prefix(FoldPrefixPlan** result, Stage1Schedule first_schedule, Stage2Schedule schedule,
                               const Stage1Source* source, Stage2Relation relation,
                               Stage1Records* first, Stage2Records* second,
-                              const Stage3Setup* setup, Stage3Records* third, const FoldPrefixEvents* events) {
+                              const Stage3Setup* setup, Stage3Records* third, const FoldPrefixEvents* events,
+                              cudaGraph_t* child) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
     if (events && (!events->begin || !events->after_first || !events->after_second ||
@@ -439,7 +440,11 @@ cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule first_sche
         append(third_graph);
         if (events) mark(events->after_third);
     }
-    if (status == cudaSuccess) status = cudaGraphInstantiate(&plan->graph, combined, 0);
+    if (status == cudaSuccess && !child) status = cudaGraphInstantiate(&plan->graph, combined, 0);
+    if (status == cudaSuccess && child) {
+        *child = combined;
+        combined = nullptr;
+    }
     if (combined) cudaGraphDestroy(combined);
     if (first_graph) cudaGraphDestroy(first_graph);
     if (second_graph) cudaGraphDestroy(second_graph);
@@ -449,8 +454,26 @@ cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule first_sche
     return status;
 }
 
+cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule first, Stage2Schedule second,
+                             const Stage1Source* source, Stage2Relation relation, Stage1Records* first_records,
+                             Stage2Records* second_records, const Stage3Setup* setup, Stage3Records* third,
+                             const FoldPrefixEvents* events) {
+    return prepare_fold_prefix(result, first, second, source, relation, first_records, second_records,
+                               setup, third, events, nullptr);
+}
+
+cudaError_t build_fold_prefix_child(FoldPrefixPlan** result, Stage1Schedule first, Stage2Schedule second,
+                                    const Stage1Source* source, Stage2Relation relation, Stage1Records* first_records,
+                                    Stage2Records* second_records, const Stage3Setup* setup, Stage3Records* third,
+                                    cudaGraph_t* graph) {
+    if (!graph) return cudaErrorInvalidValue;
+    *graph = nullptr;
+    return prepare_fold_prefix(result, first, second, source, relation, first_records, second_records,
+                               setup, third, nullptr, graph);
+}
+
 cudaError_t launch_fold_prefix(const FoldPrefixPlan* plan, cudaStream_t stream) {
-    return plan ? cudaGraphLaunch(plan->graph, stream) : cudaErrorInvalidValue;
+    return plan && plan->graph ? cudaGraphLaunch(plan->graph, stream) : cudaErrorInvalidValue;
 }
 
 }  // namespace akita_cuda

@@ -246,6 +246,10 @@ size_t witness_binding_capacity(const WitnessBindingPlan* plan) {
         (unsigned(s.alpha_work != 0) + unsigned(s.tau0_work != 0) + unsigned(s.tau1_work != 0));
 }
 
+WitnessBindingSchedule witness_binding_schedule(const WitnessBindingPlan* plan) {
+    return plan ? plan->schedule : WitnessBindingSchedule{};
+}
+
 cudaError_t record_witness_binding(const WitnessBindingPlan* plan, const uint8_t* witness,
                                    size_t digits, const Duplex* seed, uint8_t* proof,
                                    size_t capacity, WitnessBindingRecords* records, cudaStream_t stream) {

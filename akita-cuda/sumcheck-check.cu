@@ -1,4 +1,9 @@
 #include "fold_prefix.cuh"
+#include "eor.cuh"
+#include "fold_response.cuh"
+#include "opening_wire.cuh"
+#include "terminal.cuh"
+#include "witness.cuh"
 #include "range_math.cuh"
 
 #include <array>
@@ -78,16 +83,18 @@ static void permute(uint64_t* words) {
     }
 }
 
-static void absorb(Duplex& state, Ext value) {
-    const uint64_t words[] = {value.c0, value.c1};
+static void absorb_word(Duplex& state, uint64_t word) {
     state.squeeze = 17;
-    for (uint64_t word : words) {
-        if (state.absorb == 17) {
-            permute(state.words);
-            state.absorb = 0;
-        }
-        state.words[state.absorb++] = word;
+    if (state.absorb == 17) {
+        permute(state.words);
+        state.absorb = 0;
     }
+    state.words[state.absorb++] = word;
+}
+
+static void absorb(Duplex& state, Ext value) {
+    absorb_word(state, value.c0);
+    absorb_word(state, value.c1);
 }
 
 static Ext sample(Duplex& state) {
@@ -614,6 +621,278 @@ struct ProofReader {
         return sample(transcript);
     }
 };
+
+static void check_eor(unsigned n, unsigned ring_bits, unsigned work, bool reject = false) {
+    constexpr unsigned bits = 3;
+    const size_t count = size_t{1} << n;
+    const size_t live = n == 1 ? count : count - 3;
+    std::vector<uint8_t> digits((live * bits + 7) / 8);
+    std::vector<Ext> point(n), packed(count / 2), equality(count / 2);
+    std::mt19937_64 random(0xe012 + n);
+    for (auto& r : point) r = {random() % modulus, random() % modulus};
+    for (size_t i = 0; i < live; ++i) {
+        const int x = int(random() % 8) - 4;
+        const uint64_t field = x < 0 ? modulus - uint64_t(-x) : unsigned(x);
+        if (i & 1) packed[i / 2].c1 = field;
+        else packed[i / 2].c0 = field;
+        for (unsigned b = 0; b < bits; ++b)
+            digits[(i * bits + b) / 8] |= (unsigned(x) >> b & 1) << ((i * bits + b) % 8);
+    }
+    Ext partials[2]{};
+    for (size_t i = 0; i < equality.size(); ++i) {
+        const Ext w = equality[i] = eq_at_bits(point, 1, i);
+        partials[0] = partials[0] + w * Ext{packed[i].c0, 0};
+        partials[1] = partials[1] + w * Ext{packed[i].c1, 0};
+    }
+    const Ext opening = fold(partials[0], partials[1], point[0]) + (reject ? one : Ext{});
+    Duplex seed{};
+    seed.squeeze = 17;
+    Buffer<uint8_t> device_digits(digits.size());
+    Buffer<Ext> device_point(n), device_opening(1);
+    Buffer<Duplex> device_seed(1);
+    Buffer<EorRecords> device_records(1);
+    device_digits.upload(digits.data(), digits.size());
+    device_point.upload(point.data(), n);
+    device_opening.upload(&opening);
+    device_seed.upload(&seed);
+    EorPlan* plan = nullptr;
+    check(prepare_eor(&plan, {device_digits.device, device_point.device, device_opening.device,
+                             device_seed.device, live, bits, n, ring_bits, work}, device_records.device));
+    cudaStream_t stream;
+    cudaGraph_t graph;
+    cudaGraphExec_t executable;
+    check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
+    check(record_eor(plan, stream));
+    check(cudaStreamEndCapture(stream, &graph));
+    check(cudaGraphInstantiate(&executable, graph, 0));
+    check(cudaGraphLaunch(executable, stream));
+    check(cudaStreamSynchronize(stream));
+    EorRecords records{};
+    device_records.download(&records);
+    check(cudaGraphExecDestroy(executable));
+    check(cudaGraphDestroy(graph));
+    check(cudaStreamDestroy(stream));
+    free_eor(plan);
+    if (reject) {
+        require(!records.success && !records.proof_size, "EOR accepted a false input opening");
+        return;
+    }
+    require(records.success && records.proof_size <= eor_proof_capacity, "EOR failed");
+    ProofReader proof{records.proof, records.proof_size, seed};
+    absorb(proof.transcript, opening);
+    require(same(proof.field(), partials[0]) && same(proof.field(), partials[1]), "EOR column partials");
+    const Ext eta = proof.challenge(work);
+    require(same(eta, records.eta), "EOR eta");
+    Ext claim = fold({partials[0].c0, partials[1].c0}, {partials[0].c1, partials[1].c1}, eta);
+    require(same(claim, records.input_claim), "EOR public claim");
+    absorb(proof.transcript, claim);
+    for (auto& w : equality) w = (one - eta) * Ext{w.c0, 0} + eta * Ext{w.c1, 0};
+    for (unsigned round = 0; round < n - 1; ++round) {
+        Ext c{}, q{}, at_one{};
+        for (size_t i = 0; i < packed.size(); i += 2) {
+            c = c + packed[i] * equality[i];
+            at_one = at_one + packed[i + 1] * equality[i + 1];
+            q = q + (packed[i + 1] - packed[i]) * (equality[i + 1] - equality[i]);
+        }
+        require(same(c, proof.field()) && same(q, proof.field()) && same(c + at_one, claim), "EOR round");
+        const Ext r = proof.challenge(0);
+        const unsigned physical_bit = round + unsigned(round >= ring_bits - 1);
+        require(same(r, records.point[physical_bit]), "EOR point ordering");
+        claim = c + r * (at_one - c - q + r * q);
+        for (size_t i = 0; i < packed.size() / 2; ++i) {
+            packed[i] = fold(packed[2 * i], packed[2 * i + 1], r);
+            equality[i] = fold(equality[2 * i], equality[2 * i + 1], r);
+        }
+        packed.resize(packed.size() / 2);
+        equality.resize(equality.size() / 2);
+    }
+    require(same(records.point[ring_bits - 1], Ext{}), "EOR subfield coordinate");
+    require(same(packed[0] * equality[0], claim) && same(proof.field(), claim) &&
+            same(records.final_claim, claim) && same(records.packed_evaluation, packed[0]) &&
+            same(records.factor, equality[0]) && proof.offset == records.proof_size &&
+            !std::memcmp(&proof.transcript, &records.transcript, sizeof(Duplex)), "EOR final handoff");
+}
+
+static void check_terminal(unsigned low_bits, bool reject) {
+    constexpr unsigned count = 1031, cap = 4096;
+    std::vector<int64_t> response(count);
+    Wide norm{};
+    std::vector<uint8_t> expected(4);
+    size_t next_bit = 32;
+    const auto push = [&](bool bit) {
+        if (next_bit / 8 == expected.size()) expected.push_back(0);
+        expected[next_bit / 8] |= unsigned(bit) << (next_bit % 8);
+        ++next_bit;
+    };
+    for (unsigned i = 0; i < count; ++i) {
+        const int64_t value = response[i] = int(i * 17 % 33) - 16;
+        norm.lo += value * value;
+        const uint64_t code = value < 0 ? 2 * uint64_t(-value) - 1 : 2 * uint64_t(value);
+        for (unsigned j = 0; j < code >> low_bits; ++j) push(true);
+        push(false);
+        for (unsigned j = 0; j < low_bits; ++j) push((code >> j) & 1);
+    }
+    const unsigned bytes = unsigned(expected.size() - 4);
+    for (unsigned k = 0; k < 4; ++k) expected[k] = uint8_t(bytes >> (8 * k));
+    Duplex transcript{};
+    transcript.squeeze = 17;
+    Buffer<int64_t> values(count);
+    Buffer<Duplex> seed(1);
+    Buffer<TerminalRecords> output(1);
+    values.upload(response.data(), count);
+    seed.upload(&transcript);
+    TerminalPlan* plan = nullptr;
+    const Wide norm_cap{norm.lo - unsigned(reject), 0};
+    check(prepare_terminal(&plan, {values.device, seed.device, count, low_bits, 6, cap, 16, norm_cap, true},
+                           output.device));
+    Buffer<uint8_t> proof(terminal_proof_capacity(plan));
+    check(record_terminal(plan, proof.device, terminal_proof_capacity(plan), nullptr));
+    check(cudaDeviceSynchronize());
+    TerminalRecords records{};
+    output.download(&records);
+    free_terminal(plan);
+    require(records.l2_sq.hi == 0 && records.l2_sq.lo == norm.lo, "terminal norm");
+    if (reject) {
+        require(!records.success && !records.proof_size, "terminal accepted over-budget norm");
+        return;
+    }
+    require(records.success && records.proof_size == expected.size(), "terminal size");
+    std::vector<uint8_t> actual(records.proof_size);
+    proof.download(actual.data(), actual.size());
+    require(actual == expected, "terminal encoding");
+    absorb_word(transcript, bytes);
+    for (size_t start = 4; start < expected.size(); start += 8) {
+        uint64_t word = 0;
+        for (unsigned b = 0; b < 8 && start + b < expected.size(); ++b)
+            word |= uint64_t(expected[start + b]) << (8 * b);
+        absorb_word(transcript, word);
+    }
+    require(!std::memcmp(&records.transcript, &transcript, sizeof(Duplex)), "terminal transcript");
+}
+
+static void check_witness_layout() {
+    const uint64_t coefficients[]{3, modulus - 3};
+    const int64_t centered[]{1, 5};
+    const uint8_t negative_binary = 0x05, packed = 0x0d;
+    Buffer<uint64_t> matrix(2);
+    Buffer<int64_t> responses(2);
+    Buffer<uint8_t> binary(1), signed_digits(1);
+    matrix.upload(coefficients, 2);
+    responses.upload(centered, 2);
+    binary.upload(&negative_binary);
+    signed_digits.upload(&packed);
+    const WitnessSegment segments[]{
+        {1, 4, matrix.device, 2, WitnessEncoding::CanonicalRows, 2, 2, 2},
+        {5, 4, responses.device, 2, WitnessEncoding::CenteredRows, 2, 2, 2},
+        {11, 5, binary.device, 3, WitnessEncoding::NegativeBinary},
+        {17, 3, signed_digits.device, 2, WitnessEncoding::PackedSigned, 0, 0, 2},
+    };
+    const std::vector<int> digits{0, -1, 1, 1, -1, 1, 1, 0, 1, 0, 0, -1, 0, -1, 0, 0, 0, 1, -1, 0, 0};
+    std::vector<uint8_t> expected((digits.size() * 3 + 7) / 8);
+    for (size_t i = 0; i < digits.size(); ++i)
+        for (unsigned bit = 0; bit < 3; ++bit)
+            expected[(3 * i + bit) / 8] |= ((unsigned(digits[i]) >> bit) & 1) << ((3 * i + bit) % 8);
+    WitnessPlan* plan = nullptr;
+    check(prepare_witness(&plan, segments, 4, digits.size(), 3, nullptr));
+    Buffer<uint8_t> output(witness_bytes(plan));
+    check(record_witness(plan, output.device, witness_bytes(plan), nullptr));
+    check(cudaDeviceSynchronize());
+    std::vector<uint8_t> actual(witness_bytes(plan));
+    output.download(actual.data(), actual.size());
+    free_witness(plan);
+    require(actual == expected, "recursive witness order and padding");
+}
+
+static void check_fold_response(bool packed) {
+    constexpr unsigned degree = 64, blocks = 11, positions = 3, bits = 3;
+    const size_t live = size_t(blocks) * positions * degree - 29;
+    std::vector<uint8_t> digits((live * bits + 7) / 8);
+    std::vector<uint64_t> fields(live);
+    std::vector<int> base(live);
+    std::vector<uint32_t> offsets{0};
+    std::vector<FoldTerm> terms;
+    for (size_t i = 0; i < live; ++i) {
+        const int x = base[i] = int(i % 8) - 4;
+        fields[i] = x < 0 ? modulus - uint64_t(-x) : unsigned(x);
+        for (unsigned b = 0; b < bits; ++b)
+            digits[(i * bits + b) / 8] |= ((unsigned(x) >> b) & 1) << ((i * bits + b) % 8);
+    }
+    std::vector<int64_t> expected(positions * degree);
+    for (unsigned b = 0; b < blocks; ++b) {
+        terms.push_back({uint16_t(2 * b), 1});
+        terms.push_back({uint16_t(degree - 1 - b), -2});
+        offsets.push_back(unsigned(terms.size()));
+        for (unsigned position = 0; position < positions; ++position)
+            for (unsigned i = 0; i < degree; ++i) {
+                const size_t at = (size_t(b) * positions + position) * degree + i;
+                if (at >= live) continue;
+                for (const FoldTerm term : {terms[2 * b], terms[2 * b + 1]}) {
+                    const unsigned q = i + term.position;
+                    const int coefficient = q >= degree ? -term.coefficient : term.coefficient;
+                    expected[position * degree + (q % degree)] += base[at] * coefficient;
+                }
+            }
+    }
+    Buffer<uint8_t> device_digits(digits.size());
+    Buffer<uint64_t> device_fields(fields.size());
+    Buffer<uint32_t> device_offsets(offsets.size());
+    Buffer<FoldTerm> device_terms(terms.size());
+    device_digits.upload(digits.data(), digits.size());
+    device_fields.upload(fields.data(), fields.size());
+    device_offsets.upload(offsets.data(), offsets.size());
+    device_terms.upload(terms.data(), terms.size());
+    FoldResponsePlan* plan = nullptr;
+    const void* source = packed ? static_cast<void*>(device_digits.device) : device_fields.device;
+    check(prepare_fold_response(&plan, {source, live, device_offsets.device, device_terms.device,
+        unsigned(terms.size()), blocks, positions, degree, 1, bits, packed}));
+    require(fold_response_coefficients(plan) == expected.size(), "fold response shape");
+    Buffer<int64_t> response(expected.size());
+    Buffer<unsigned> ok(1);
+    check(record_fold_response(plan, response.device, ok.device, nullptr));
+    check(cudaDeviceSynchronize());
+    unsigned success = 0;
+    ok.download(&success);
+    std::vector<int64_t> actual(expected.size());
+    response.download(actual.data(), actual.size());
+    free_fold_response(plan);
+    require(success && actual == expected, "native sparse ring fold response");
+}
+
+static void check_opening_wire() {
+    const uint8_t bytes[]{10, 20, 30, 40, 50, 60, 70};
+    const unsigned two = 2, one = 1, zero = 0;
+    const size_t wide = 1;
+    Buffer<uint8_t> source(sizeof(bytes));
+    Buffer<unsigned> narrow(1), success(1);
+    Buffer<size_t> wide_length(1);
+    source.upload(bytes, sizeof(bytes));
+    narrow.upload(&two);
+    success.upload(&one);
+    wide_length.upload(&wide);
+    const OpeningFragment parts[]{
+        {source.device, 2},
+        {source.device + 2, 3, narrow.device, nullptr, success.device},
+        {source.device + 5, 2, nullptr, wide_length.device},
+    };
+    OpeningWirePlan* plan = nullptr;
+    check(prepare_opening_wire(&plan, parts, 3, nullptr));
+    Buffer<uint8_t> proof(opening_wire_capacity(plan));
+    Buffer<OpeningWireRecords> output(1);
+    check(record_opening_wire(plan, proof.device, opening_wire_capacity(plan), output.device, nullptr));
+    check(cudaDeviceSynchronize());
+    OpeningWireRecords state{};
+    output.download(&state);
+    uint8_t actual[5]{};
+    proof.download(actual, sizeof(actual));
+    require(state.success && state.size == 5 && !std::memcmp(actual, bytes, 4) && actual[4] == 60, "opening wire");
+    success.upload(&zero);
+    check(record_opening_wire(plan, proof.device, opening_wire_capacity(plan), output.device, nullptr));
+    check(cudaDeviceSynchronize());
+    output.download(&state);
+    require(!state.success && !state.size, "opening wire accepted a failed fragment");
+    free_opening_wire(plan);
+}
 
 static Ext product_at(unsigned begin, unsigned end, Ext x) {
     Ext value = one;
@@ -1239,7 +1518,25 @@ static void benchmark_range(bool skewed) {
     check(cudaEventDestroy(end));
 }
 
+static void check_opening_components() {
+    check_eor(1, 1, 0);
+    check_eor(9, 6, 3);
+    check_eor(12, 6, 7);
+    check_eor(3, 2, 0, true);
+    check_witness_layout();
+    check_terminal(0, false);
+    check_terminal(4, false);
+    check_terminal(4, true);
+    check_fold_response(false);
+    check_fold_response(true);
+    check_opening_wire();
+}
+
 int main(int argc, char** argv) {
+    if (argc == 2 && !std::strcmp(argv[1], "--check-opening-components")) {
+        check_opening_components();
+        return 0;
+    }
     if (argc == 2 && !std::strcmp(argv[1], "--bench-range")) {
         benchmark_range(false);
         benchmark_range(true);
@@ -1252,7 +1549,7 @@ int main(int argc, char** argv) {
     }
     if (argc > 1) {
         if ((argc != 4 && argc != 5) || std::strcmp(argv[1], "--bench")) {
-            std::fprintf(stderr, "usage: %s [--check-stage1-norm | --bench WITNESS_LOG2 REPLAYS [dense|factored]]\n", argv[0]);
+            std::fprintf(stderr, "usage: %s [--check-opening-components | --check-stage1-norm | --bench WITNESS_LOG2 REPLAYS [dense|factored]]\n", argv[0]);
             return 2;
         }
         char *end_n{}, *end_replays{};
@@ -1267,6 +1564,7 @@ int main(int argc, char** argv) {
         check_fold_prefix(unsigned(n), 6, true, false, true, unsigned(replays), dense);
         return 0;
     }
+    check_opening_components();
     check_fold_prefix(8, 3, false, true, false);
     check_fold_prefix(9, 3, false, false, false);
     check_fold_prefix(12, 3, true, true, true);

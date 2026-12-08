@@ -3,6 +3,7 @@
 #include "commitment_handoff.cuh"
 #include "duplex.cuh"
 #include "fold_prefix.cuh"
+#include "recursive_fold.cuh"
 
 #include <algorithm>
 #include <chrono>
@@ -554,7 +555,8 @@ __global__ void probe_handoff(const WitnessBindingRecords* records, uint64_t* ou
     }
 }
 
-static void check_ring_rhs_and_fold(WitnessBindingRecords* device, const WitnessBindingRecords& host) {
+static void check_ring_rhs_and_fold(WitnessBindingRecords* device, const WitnessBindingRecords& host,
+                                    const WitnessBindingPlan* binding, const Duplex* seed) {
     const std::vector<RingRhsRow> rows{{0, 4, false}, {4, 2, true}, {6, 2, false}};
     const std::vector<uint64_t> input{1, modulus - 1, 17, 41, 0, 0, 3, modulus - 17};
     Buffer<RingRhsRow> device_rows(rows);
@@ -596,6 +598,33 @@ static void check_ring_rhs_and_fold(WitnessBindingRecords* device, const Witness
     check(cudaMemcpy(&end, second.ptr, sizeof(end), cudaMemcpyDeviceToHost));
     if (!end.success || !end.proof_size) throw std::runtime_error("GPU binding to fold prefix failed");
     free_fold_prefix(fold);
+
+    const WitnessSegment segment{0, 64, host.source.digits, 64, WitnessEncoding::PackedSigned, 0, 0, 3};
+    WitnessPlan* witness = nullptr;
+    check(prepare_witness(&witness, &segment, 1, 64, 3, nullptr));
+    Buffer<uint8_t> proof(std::vector<uint8_t>(witness_binding_capacity(binding)));
+    RecursiveFoldPlan* recursive = nullptr;
+    const RecursiveFoldInput fold_input{witness, binding, seed, rhs.ptr, device_rows.ptr,
+        input.size(), unsigned(rows.size()), 4, {64, 3, 6, 8}, {}, {nullptr, opening.ptr}};
+    check(build_recursive_fold(&recursive, fold_input,
+        {proof.ptr, witness_binding_capacity(binding), device, first.ptr, second.ptr}));
+    check(launch_recursive_fold(recursive, nullptr));
+    check(cudaDeviceSynchronize());
+    Stage2Records replay{};
+    check(cudaMemcpy(&replay, second.ptr, sizeof(replay), cudaMemcpyDeviceToHost));
+    if (!replay.success || replay.proof_size != end.proof_size ||
+        std::memcmp(replay.proof, end.proof, end.proof_size) ||
+        std::memcmp(&replay.transcript, &end.transcript, sizeof(Duplex)))
+        throw std::runtime_error("captured witness-to-fold graph differs from separate GPU launches");
+
+    const uint64_t invalid = 1;
+    check(cudaMemcpy(rhs.ptr + 4, &invalid, sizeof(invalid), cudaMemcpyHostToDevice));
+    check(launch_recursive_fold(recursive, nullptr));
+    check(cudaDeviceSynchronize());
+    check(cudaMemcpy(&replay, second.ptr, sizeof(replay), cudaMemcpyDeviceToHost));
+    if (replay.success || replay.proof_size) throw std::runtime_error("fold consumed a rejected relation");
+    free_recursive_fold(recursive);
+    free_witness(witness);
 }
 
 static void check_binding(const char* path, bool split = false) {
@@ -678,7 +707,7 @@ static void check_binding(const char* path, bool split = false) {
         if (!after[2] || actual != challenges)
             throw std::runtime_error("Akita ring-switch challenge or subsequent transcript differs");
         if (schedule.tau0_count == 6 && schedule.tau1_count == 2)
-            check_ring_rhs_and_fold(output.ptr, records);
+            check_ring_rhs_and_fold(output.ptr, records, binding, device_seed.ptr);
         free_witness_binding(binding);
         free_commitment(commitment);
     }

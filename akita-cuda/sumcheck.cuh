@@ -8,12 +8,40 @@
 namespace akita_cuda {
 
 // Spongefish 0.8 overwrite duplex. Positions are in 64-bit words. The caller
-// supplies the exact public transcript state before Stage 2 binds its claim.
+// supplies the exact public transcript state before the stage binds its claim.
 struct Duplex {
     uint64_t words[25];
     unsigned absorb;
     unsigned squeeze;
 };
+
+struct RangeRound {
+    Ext terms[4];              // q1 through q2 or q4, according to the basis
+};
+
+struct Stage1Input {
+    const uint8_t* digits;      // Akita packed signed digits in witness order
+    const Ext* equality_point;  // In increasing physical-address-bit order
+    const Duplex* transcript;
+    size_t live_digits;
+    unsigned digit_bits;
+    unsigned variables;
+    unsigned basis;             // Direct range leaf, basis 4 or 8
+};
+
+struct Stage1Output {
+    RangeRound* messages;
+    Ext* challenges;
+    Ext* range_image_evaluation;
+    Ext* output_claim;
+    Duplex* transcript;
+    unsigned* success;
+};
+
+struct Stage1Plan;
+cudaError_t build_stage1(Stage1Plan** plan, Stage1Input input, Stage1Output output);
+cudaError_t launch_stage1(const Stage1Plan* plan, cudaStream_t stream);
+void free_stage1(Stage1Plan* plan);
 
 struct Round {
     Ext constant, quadratic, cubic;

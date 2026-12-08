@@ -1,4 +1,5 @@
 #include "stage2_math.cuh"
+#include "range_math.cuh"
 
 #include <cassert>
 #include <random>
@@ -22,6 +23,20 @@ static void compare(Ext a, Ext b) {
     assert(sub(a.c0, b.c0) == (U128(a.c0) + modulus - b.c0) % modulus);
 }
 
+template <unsigned Degree>
+static void compare_range(Ext left, Ext right, Ext weight, Ext at) {
+    Ext all[4]{}, high[4]{};
+    range_terms<Degree>(all, left, right, weight);
+    range_terms<Degree, false>(high, left, right, weight);
+    Ext expected = weight;
+    const Ext x = fold(left, right, at);
+    for (unsigned i = 0; i < Degree; ++i) expected = expected * (x - range_image(i));
+    Ext partial{};
+    for (unsigned i = Degree; i > 0; --i) partial = (partial + all[i - 1]) * at;
+    assert(same(partial + weight * range_polynomial<Degree>(left), expected));
+    for (unsigned i = 1; i < Degree; ++i) assert(same(all[i], high[i]));
+}
+
 int main() {
     constexpr uint64_t edge[] = {0, 1, 59, 1ull << 32, 1ull << 63, modulus - 2, modulus - 1};
     for (auto a : edge) for (auto b : edge) for (auto c : edge) for (auto d : edge) {
@@ -31,6 +46,8 @@ int main() {
     auto field = [&] { return Ext{random() % modulus, random() % modulus}; };
     for (unsigned i = 0; i < 100000; ++i) {
         compare(field(), field());
+        compare_range<2>(field(), field(), field(), field());
+        compare_range<4>(field(), field(), field(), field());
         const int a = int(random() % 256) - 128;
         const int b = int(random() % 256) - 128;
         const Ext l = field(), r = field(), eq = field(), x = field();

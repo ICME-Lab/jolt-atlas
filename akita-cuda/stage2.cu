@@ -1,5 +1,6 @@
 #include "duplex.cuh"
 #include "stage2_math.cuh"
+#include "kernel_common.cuh"
 
 #include <algorithm>
 #include <new>
@@ -16,41 +17,11 @@ struct State {
     bool valid;
 };
 
-__device__ int read_digit(Stage2Input input, size_t index) {
-    if (index >= input.live_digits) return 0;
-    const size_t bit = index * input.digit_bits;
-    const unsigned shift = bit % 8;
-    unsigned word = input.digits[bit / 8];
-    if (shift + input.digit_bits > 8) word |= unsigned(input.digits[bit / 8 + 1]) << 8;
-    const unsigned mask = (1u << input.digit_bits) - 1;
-    const unsigned sign = 1u << (input.digit_bits - 1);
-    const unsigned digit = (word >> shift) & mask;
-    return int(digit ^ sign) - int(sign);
-}
-
-__device__ Ext eq_coordinate(Ext t, Ext x) {
-    return one - t + (t + t - one) * x;
-}
-
-__device__ Ext eq_table(const Ext* point, unsigned bits, size_t index) {
-    Ext weight = one;
-    for (unsigned bit = 0; bit < bits; ++bit) {
-        const Ext r = point[bit];
-        weight = weight * ((index >> bit & 1) ? r : one - r);
-    }
-    return weight;
-}
-
 __global__ void make_eq_tables(const Ext* point, unsigned low_bits, unsigned high_bits,
                                Ext* low, Ext* high) {
     const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
     if (i < (size_t{1} << low_bits)) low[i] = eq_table(point, low_bits, i);
     if (i < (size_t{1} << high_bits)) high[i] = eq_table(point + low_bits, high_bits, i);
-}
-
-__device__ Ext shuffle_down(Ext value, unsigned step) {
-    return {__shfl_down_sync(0xffffffffu, value.c0, step),
-            __shfl_down_sync(0xffffffffu, value.c1, step)};
 }
 
 __device__ Partial warp_sum(Partial a) {

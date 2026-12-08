@@ -219,7 +219,122 @@ static void run(unsigned n, unsigned digit_bits, unsigned start) {
     std::printf("Stage 2 passed at 2^%u entries (%u-bit digits)\n", n, digit_bits);
 }
 
+static Ext range_eval(Ext input, unsigned basis) {
+    Ext result = one;
+    for (unsigned i = 0; i < basis / 2; ++i) result = result * (input - Ext{i * (i + 1), 0});
+    return result;
+}
+
+static void run_range(unsigned n, unsigned basis, size_t live, bool bad_digit = false) {
+    const size_t size = size_t{1} << n;
+    const unsigned digit_bits = basis == 4 ? 3 : 5;
+    const unsigned degree = basis / 2;
+    std::mt19937_64 random(n + basis);
+    auto ext = [&] { return Ext{random() % modulus, random() % modulus}; };
+    std::vector<uint8_t> digits((live * digit_bits + 7) / 8);
+    std::vector<Ext> image(size), point(n);
+    for (auto& r : point) r = ext();
+    for (size_t i = 0; i < live; ++i) {
+        // Favor repeated nonzero classes to exercise grouped histogram updates.
+        const int value = bad_digit && i == 0 ? int(degree) :
+            (i % 64 < 32 ? 1 : int(random() % basis) - int(degree));
+        const unsigned raw = unsigned(value) & ((1u << digit_bits) - 1);
+        image[i] = {uint64_t(value * (value + 1)), 0};
+        for (unsigned j = 0; j < digit_bits; ++j) {
+            const size_t bit = i * digit_bits + j;
+            digits[bit / 8] |= ((raw >> j) & 1) << (bit % 8);
+        }
+    }
+
+    Duplex transcript{};
+    for (auto& word : transcript.words) word = random();
+    transcript.absorb = 16;
+    transcript.squeeze = 17;
+
+    Buffer<uint8_t> d_digits(digits.size());
+    Buffer<Ext> d_point(n), d_challenges(n), d_image(1), d_final(1);
+    Buffer<Duplex> d_seed(1), d_transcript(1);
+    Buffer<RangeRound> d_messages(n);
+    Buffer<unsigned> d_success(1);
+    d_digits.upload(digits.data(), digits.size());
+    d_point.upload(point.data(), n);
+    d_seed.upload(&transcript);
+    Stage1Plan* plan = nullptr;
+    check(build_stage1(&plan, {d_digits.device, d_point.device, d_seed.device, live, digit_bits, n, basis},
+                              {d_messages.device, d_challenges.device, d_image.device, d_final.device,
+                               d_transcript.device, d_success.device}));
+    check(launch_stage1(plan, nullptr));
+    check(launch_stage1(plan, nullptr));
+    check(cudaDeviceSynchronize());
+    free_stage1(plan);
+
+    unsigned success;
+    d_success.download(&success);
+    require(success == !bad_digit, "direct range acceptance mismatch");
+    if (bad_digit) return;
+
+    std::vector<RangeRound> rounds(n);
+    std::vector<Ext> challenges(n);
+    d_messages.download(rounds.data(), n);
+    d_challenges.download(challenges.data(), n);
+    absorb(transcript, {});
+    Ext claim{};
+    for (unsigned round = 0; round < n; ++round) {
+        Ext at_one{};
+        for (unsigned i = 0; i < degree; ++i) {
+            at_one = at_one + rounds[round].terms[i];
+            absorb(transcript, rounds[round].terms[i]);
+        }
+        for (unsigned i = degree; i < 4; ++i) {
+            require(same(rounds[round].terms[i], {}), "unexpected coefficient", round);
+        }
+        const auto polynomial = [&](Ext t) {
+            Ext sum{};
+            for (unsigned i = degree; i > 0; --i) sum = (sum + rounds[round].terms[i - 1]) * t;
+            return claim - point[round] * at_one + sum;
+        };
+
+        std::vector<Ext> weights(1, one);
+        for (unsigned i = n; i > round + 1; --i) {
+            const size_t count = weights.size();
+            weights.resize(2 * count);
+            for (size_t j = count; j > 0; --j) {
+                const Ext weight = weights[j - 1];
+                weights[2 * (j - 1)] = weight * (one - point[i - 1]);
+                weights[2 * (j - 1) + 1] = weight * point[i - 1];
+            }
+        }
+        for (unsigned x = 0; x <= degree; ++x) {
+            const Ext t{x, 0};
+            Ext expected{};
+            for (size_t i = 0; i < weights.size(); ++i) {
+                expected = expected + weights[i] * range_eval(fold(image[2 * i], image[2 * i + 1], t), basis);
+            }
+            require(same(expected, polynomial(t)), "range polynomial differs from direct summation", round);
+        }
+        const Ext r = sample(transcript);
+        require(same(r, challenges[round]), "range challenge differs from CPU duplex", round);
+        claim = polynomial(r);
+        const size_t half = image.size() / 2;
+        for (size_t i = 0; i < half; ++i) image[i] = fold(image[2 * i], image[2 * i + 1], r);
+        image.resize(half);
+    }
+    Ext final_image, final_claim;
+    Duplex final_state;
+    d_image.download(&final_image);
+    d_final.download(&final_claim);
+    d_transcript.download(&final_state);
+    require(same(image[0], final_image) && same(claim, final_claim), "final range claim mismatch");
+    require(std::memcmp(&final_state, &transcript, sizeof(Duplex)) == 0, "range duplex state mismatch");
+    std::printf("Stage 1 passed at 2^%u entries (basis %u)\n", n, basis);
+}
+
 int main() {
+    run_range(3, 4, 7);
+    run_range(10, 8, 1001);
+    run_range(12, 4, 4001);
+    run_range(19, 8, 262151);
+    run_range(3, 4, 7, true);
     run(2, 3, 17);
     run(9, 4, 16);
     run(10, 5, 15);

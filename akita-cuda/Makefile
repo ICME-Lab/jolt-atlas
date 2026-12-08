@@ -3,15 +3,20 @@ CXX ?= c++
 CUDA_ARCH ?= sm_103
 NVCCFLAGS ?= -O3 -std=c++17
 OUT := build/$(CUDA_ARCH)
+HEADERS := sumcheck.cuh duplex.cuh fp64.cuh stage2_math.cuh kernel_common.cuh range_math.cuh
+OBJECTS := $(addprefix $(OUT)/,stage1.o stage2.o sumcheck-check.o)
 
 .PHONY: all host-check
-all: $(OUT)/stage2-check
+all: $(OUT)/sumcheck-check
 
-$(OUT)/stage2-check: stage2.cu stage2-check.cu sumcheck.cuh duplex.cuh fp64.cuh stage2_math.cuh
+$(OUT)/sumcheck-check: $(OBJECTS)
+	$(NVCC) $(NVCCFLAGS) -arch=$(CUDA_ARCH) $^ -o $@
+
+$(OUT)/%.o: %.cu $(HEADERS)
 	mkdir -p $(OUT)
-	$(NVCC) $(NVCCFLAGS) -arch=$(CUDA_ARCH) stage2.cu stage2-check.cu -o $@
+	$(NVCC) $(NVCCFLAGS) -arch=$(CUDA_ARCH) -c $< -o $@
 
-host-check: host-check.cpp fp64.cuh stage2_math.cuh
+host-check: host-check.cpp fp64.cuh stage2_math.cuh range_math.cuh
 	mkdir -p build
 	$(CXX) -O2 -std=c++17 -Wall -Wextra -Werror host-check.cpp -o build/host-check
 	./build/host-check

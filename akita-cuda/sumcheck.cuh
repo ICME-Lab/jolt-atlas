@@ -99,6 +99,8 @@ struct TraceWeights {
     unsigned source_lanes{};
     unsigned live_lanes{};
     unsigned coefficient_bits{};
+    const Ext* norm_coefficients{};  // Optional rank-one response-norm contribution
+    const Ext* norm_lanes{};         // Same live lane domain and coefficient width
 };
 
 struct Stage2Input {

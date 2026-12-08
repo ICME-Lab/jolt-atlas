@@ -1,5 +1,6 @@
 #include "duplex.cuh"
 #include "opening_kernels.cuh"
+#include "proof_wire.cuh"
 #include "workspace.cuh"
 
 #include <new>
@@ -147,26 +148,9 @@ __global__ void finish(Stage1Records* records, State* state, bool norm) {
     if (i == 0 && !state->substage_ok) records->success = 0;
 }
 
-__device__ void put_word(uint8_t* out, Ext value) {
-    for (unsigned j = 0; j < 8; ++j) {
-        out[j] = uint8_t(value.c0 >> (8 * j));
-        out[8 + j] = uint8_t(value.c1 >> (8 * j));
-    }
-}
-
 __device__ void append_words(uint8_t* bytes, unsigned offset, const Ext* words, unsigned count) {
     for (unsigned i = threadIdx.x; i < count; i += blockDim.x)
-        put_word(bytes + offset + i * sizeof(Ext), words[i]);
-}
-
-__device__ unsigned append_nonce(uint8_t* proof, unsigned offset, uint64_t nonce) {
-    do {
-        unsigned byte = nonce & 127;
-        nonce >>= 7;
-        if (threadIdx.x == 0) proof[offset] = uint8_t(byte | (nonce ? 128 : 0));
-        ++offset;
-    } while (nonce);
-    return offset;
+        encode_extension(bytes + offset + i * sizeof(Ext), words[i]);
 }
 
 // Write Akita's headerless atoms directly. Nonces vary in byte length, so
@@ -179,11 +163,11 @@ __global__ void encode(Stage1Records* records, unsigned variables, unsigned stag
         const unsigned lanes = stage ? 8 : first_lanes;
         const unsigned arity = stage || lanes == 4 ? 4 : 2;
         for (unsigned i = threadIdx.x; i < variables * arity; i += blockDim.x)
-            put_word(proof + offset + i * sizeof(Ext), records->range[stage][i / arity].terms[i % arity]);
+            encode_extension(proof + offset + i * sizeof(Ext), records->range[stage][i / arity].terms[i % arity]);
         offset += variables * arity * sizeof(Ext);
         append_words(proof, offset, records->children[stage], lanes);
         offset += lanes * sizeof(Ext);
-        if (nonce_mask >> stage & 1) offset = append_nonce(proof, offset, records->nonces[stage]);
+        if (nonce_mask >> stage & 1) offset = encode_nonce(proof, offset, records->nonces[stage]);
     }
     if (norm) {
         if (threadIdx.x < 16) {
@@ -192,13 +176,13 @@ __global__ void encode(Stage1Records* records, unsigned variables, unsigned stag
             proof[offset + i] = uint8_t(word >> (8 * (i % 8)));
         }
         offset += sizeof(Wide);
-        if (nonce_mask & 4) offset = append_nonce(proof, offset, records->nonces[2]);
+        if (nonce_mask & 4) offset = encode_nonce(proof, offset, records->nonces[2]);
     }
     const unsigned leaf_terms = degree + norm;
     for (unsigned i = threadIdx.x; i < variables * leaf_terms; i += blockDim.x) {
         const unsigned r = i / leaf_terms, term = i % leaf_terms;
         const Ext value = norm ? records->norm_rounds[r].terms[term] : records->range[stages][r].terms[term];
-        put_word(proof + offset + i * sizeof(Ext), value);
+        encode_extension(proof + offset + i * sizeof(Ext), value);
     }
     offset += variables * leaf_terms * sizeof(Ext);
     if (norm) {
@@ -242,7 +226,7 @@ namespace {
 
 cudaError_t capture(Stage1ProofPlan& plan, Stage1Input witness, Stage1Schedule schedule,
                     const Stage1Source* source, Stage1Records* records, unsigned grind_blocks,
-                    cudaStream_t stream) {
+                    cudaStream_t stream, cudaGraph_t* child) {
     auto* state = plan.state;
     const auto count = products(schedule.basis);
     const bool norm = plan.physical != nullptr;
@@ -305,15 +289,18 @@ cudaError_t capture(Stage1ProofPlan& plan, Stage1Input witness, Stage1Schedule s
     const auto end = cudaStreamEndCapture(stream, &graph);
     if (status == cudaSuccess) status = launch;
     if (status == cudaSuccess) status = end;
-    if (status == cudaSuccess) status = cudaGraphInstantiate(&plan.graph, graph, 0);
+    if (status == cudaSuccess && child) {
+        *child = graph;
+        graph = nullptr;
+    } else if (status == cudaSuccess) status = cudaGraphInstantiate(&plan.graph, graph, 0);
     if (graph) cudaGraphDestroy(graph);
     return status;
 }
 
 }  // namespace
 
-cudaError_t build_stage1_proof(Stage1ProofPlan** result, Stage1Schedule schedule,
-                              const Stage1Source* source, Stage1Records* records) {
+cudaError_t build_stage1_child(Stage1ProofPlan** result, Stage1Schedule schedule,
+                               const Stage1Source* source, Stage1Records* records, cudaGraph_t* child) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
     const auto basis = schedule.basis, variables = schedule.variables;
@@ -363,11 +350,16 @@ cudaError_t build_stage1_proof(Stage1ProofPlan** result, Stage1Schedule schedule
     }
     cudaStream_t stream = nullptr;
     if (status == cudaSuccess) status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
-    if (status == cudaSuccess) status = capture(*plan, witness, schedule, source, records, blocks * 4, stream);
+    if (status == cudaSuccess) status = capture(*plan, witness, schedule, source, records, blocks * 4, stream, child);
     if (stream) cudaStreamDestroy(stream);
     if (status == cudaSuccess) *result = plan;
     else free_stage1_proof(plan);
     return status;
+}
+
+cudaError_t build_stage1_proof(Stage1ProofPlan** result, Stage1Schedule schedule,
+                              const Stage1Source* source, Stage1Records* records) {
+    return build_stage1_child(result, schedule, source, records, nullptr);
 }
 
 cudaError_t launch_stage1_proof(const Stage1ProofPlan* plan, cudaStream_t stream) {

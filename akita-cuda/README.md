@@ -23,11 +23,26 @@ records, the encoded Stage 1 bytes, and the continuing transcript on the
 GPU. A graph can be replayed with a different device input slot of the same
 geometry. The scalar norm cap check stays in the graph.
 
-The Stage 2 CUDA sumcheck in [sumcheck.cuh](sumcheck.cuh) remains a separate
-primitive with factored relation and trace weights, sparse compression
-terms and a compact quotient prefix. This checkout does not yet provide
-the Stage 2 boundary preparation, extension-opening reduction, ring-switch
-prover, Stage 3 or recursive suffix for a complete opening.
+## Stage 1 through Stage 2
+
+[fold_prefix.cuh](fold_prefix.cuh) builds one executable graph for both
+stages. The device reads the Stage 1 checkpoint, draws the scheduled L2,
+compression and relation batching challenges, and writes the Stage 2
+sumcheck and final witness evaluation. Both proof fragments and the
+continuing transcript stay on the device. The caller supplies the resident
+ordinary relation and opening weights and their claims. Sparse support
+indices are public plan data. The graph evaluates their binary weights at
+the Stage 1 point.
+
+The aligned L2 path keeps the virtual response weights factored into one
+coefficient row and one lane vector. Compatible inputs still use the compact
+quotient prefix. If the physical response map does not align with the
+coefficient blocks, a GPU linear addend preserves the same weight at each
+witness address. Its larger temporary buffer is limited to the live extent
+of the input weights and mapped response.
+
+Ring-switch and ordinary relation weight production, extension-opening
+reduction, Stage 3 and the recursive suffix are outside the current graph.
 
 ## Build and check
 
@@ -41,5 +56,7 @@ The B300 executable requires a CUDA device to run. Its standalone Stage 1
 check reads the emitted proof bytes and compares their round polynomials,
 nonce search, final claims and checkpoint against scalar computations. The
 fixtures exercise bases 4, 8, 16, 32 and 64, with and without direct L2. The
-test rebinds the device source and replays the same graph. The remaining
-CUDA tests cover the individual Stage 1 and Stage 2 kernels.
+test rebinds the device source and replays the same graph. A second wire
+proof check covers the combined graph with compressed and raw inputs,
+factored and unaligned L2 contributions, and a separate opening trace. The
+remaining CUDA tests cover the individual kernels.

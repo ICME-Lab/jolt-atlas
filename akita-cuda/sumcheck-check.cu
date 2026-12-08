@@ -1,4 +1,4 @@
-#include "opening.cuh"
+#include "fold_prefix.cuh"
 #include "range_math.cuh"
 
 #include <array>
@@ -563,15 +563,16 @@ static void run_tree(unsigned n, unsigned basis, unsigned arity, unsigned lanes,
 
 // Read the wire proof, independently recompute the round sums and carry the
 // scalar Keccak transcript over each substage. No CUDA round buffers are used.
-struct Stage1Oracle {
-    const Stage1Records& proof;
+struct ProofReader {
+    const uint8_t* proof;
+    unsigned size;
     Duplex transcript;
     unsigned offset = 0;
 
     uint64_t word() {
-        require(offset + 8 <= proof.proof_size, "stage 1 proof truncated");
+        require(offset + 8 <= size, "opening proof truncated");
         uint64_t result = 0;
-        for (unsigned j = 0; j < 8; ++j) result |= uint64_t(proof.proof[offset++]) << (8 * j);
+        for (unsigned j = 0; j < 8; ++j) result |= uint64_t(proof[offset++]) << (8 * j);
         return result;
     }
 
@@ -587,8 +588,8 @@ struct Stage1Oracle {
             uint64_t nonce = 0;
             unsigned shift = 0, byte;
             do {
-                require(offset < proof.proof_size && shift < 63, "invalid stage 1 work record");
-                byte = proof.proof[offset++];
+                require(offset < size && shift < 63, "invalid opening work record");
+                byte = proof[offset++];
                 nonce |= uint64_t(byte & 127) << shift;
                 shift += 7;
             } while (byte & 128);
@@ -624,7 +625,7 @@ static void verify_stage1_opening(const Stage1Records& records, Stage1Schedule s
                                   std::vector<Ext> point, const std::vector<uint8_t>& digits) {
     using Row = std::array<Ext, 8>;
     require(records.success && records.proof_size <= stage1_proof_capacity, "standalone Stage 1 rejected");
-    Stage1Oracle oracle{records, seed};
+    ProofReader oracle{records.proof, records.proof_size, seed};
     const unsigned n = schedule.variables, basis = schedule.basis;
     const unsigned stages = basis <= 8 ? 0 : basis == 64 ? 2 : 1;
     const unsigned leaf_degree = basis == 4 ? 2 : 4;
@@ -784,7 +785,198 @@ static void check_stage1_opening(unsigned n, unsigned basis, bool norm) {
     free_stage1_proof(plan);
 }
 
+static void verify_stage2_opening(const Stage2Records& records, const Stage1Records& first,
+                                  Stage1Schedule schedule1, Stage2Schedule schedule2,
+                                  const std::vector<uint8_t>& digits, std::vector<Ext> weights,
+                                  const std::vector<uint32_t>& support,
+                                  const std::vector<uint8_t>& binary_support, Ext relation_claim, Ext opening_claim) {
+    require(records.success && records.proof_size <= stage2_proof_capacity, "standalone Stage 2 rejected");
+    ProofReader oracle{records.proof, records.proof_size, first.transcript};
+    const unsigned vars = schedule1.variables;
+    const std::vector<Ext> point(first.point, first.point + vars);
+    const bool norm = schedule1.physical.length != 0;
+    const Ext eta = norm ? oracle.challenge(schedule2.l2_virtual_work) : Ext{};
+    const Ext beta = schedule2.compressed ? oracle.challenge(schedule2.compression_work) : Ext{};
+    const Ext gamma = oracle.challenge(schedule2.batch_work);
+    const size_t domain = size_t{1} << vars;
+    std::vector<Ext> binary(domain), witness(domain);
+    for (size_t i = 0; i < digits.size(); ++i) witness[i] = signed_digit(int(int8_t(digits[i])));
+    for (size_t i = 0; i < support.size(); ++i) {
+        if (binary_support[i]) binary[support[i]] = beta * eq_at_bits(point, 0, support[i]);
+    }
+    if (norm) {
+        const auto& geometry = schedule1.physical;
+        for (size_t s = 0; s < geometry.count; ++s) {
+            const auto segment = geometry.segments[s];
+            for (size_t i = 0; i < segment.length; ++i) {
+                const size_t row = (i / geometry.ring) * geometry.ring * geometry.limbs;
+                const Ext factor = eta * eq_at_bits(point, 0, segment.response_offset + i);
+                for (unsigned l = 0; l < geometry.limbs; ++l) {
+                    const size_t target = segment.witness_offset + row + l * geometry.ring + i % geometry.ring;
+                    weights[target] = weights[target] + factor * Ext{uint64_t{1} << (l * geometry.basis_bits), 0};
+                }
+            }
+        }
+    }
+    Ext prefix = gamma;
+    Ext claim = gamma * first.range_image + relation_claim + opening_claim + eta * first.norm_evaluation;
+    absorb(oracle.transcript, claim);
+    for (unsigned round = 0; round < vars; ++round) {
+        const Ext a0 = oracle.field(), a2 = oracle.field(), a3 = oracle.field();
+        const Ext a1 = claim - a0 - a0 - a2 - a3;
+        const auto polynomial = [&](Ext x) { return a0 + x * (a1 + x * (a2 + x * a3)); };
+        const size_t half = witness.size() / 2;
+        for (unsigned x = 0; x <= 3; ++x) {
+            const Ext at{x, 0};
+            Ext expected{};
+            for (size_t i = 0; i < half; ++i) {
+                const Ext eq = prefix * eq_at(point[round], at) * eq_at_bits(point, round + 1, i)
+                             + fold(binary[2 * i], binary[2 * i + 1], at);
+                expected = expected + formula(fold(witness[2 * i], witness[2 * i + 1], at),
+                    fold(weights[2 * i], weights[2 * i + 1], at), eq);
+            }
+            require(same(expected, polynomial(at)), "standalone Stage 2 differs from direct sum", round);
+        }
+        const Ext at = oracle.challenge(0);
+        require(same(records.point[round], at), "wrong Stage 2 handoff point", round);
+        claim = polynomial(at);
+        prefix = prefix * eq_at(point[round], at);
+        for (size_t i = 0; i < half; ++i) {
+            witness[i] = fold(witness[2 * i], witness[2 * i + 1], at);
+            weights[i] = fold(weights[2 * i], weights[2 * i + 1], at);
+            binary[i] = fold(binary[2 * i], binary[2 * i + 1], at);
+        }
+        witness.resize(half);
+    }
+    require(same(oracle.field(), witness[0]) && same(records.witness_evaluation, witness[0]) &&
+            same(records.final_claim, claim) && oracle.offset == records.proof_size &&
+            std::memcmp(&records.transcript, &oracle.transcript, sizeof(Duplex)) == 0,
+            "wrong standalone Stage 2 handoff");
+}
+
+static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physical,
+                              bool compressed, bool with_trace) {
+    const size_t size = size_t{1} << n, live = size - 3, len = size / 4;
+    const size_t width = size_t{1} << coefficient_bits, lanes = size / width;
+    const PhysicalSegment segments[] = {{0, len / 2, 0}, {len / 2, len / 2, len + 8}};
+    Stage1Schedule schedule1{live, 3, n, 8};
+    if (physical) {
+        schedule1.physical = {segments, 2, len, 8, 2, 3, {UINT64_MAX, UINT64_MAX}};
+        schedule1.norm_merge_work = 3;
+    }
+    const bool grind = n != 13;
+    const Stage2Schedule schedule2{compressed, physical && grind ? 4u : 0u,
+                                  compressed && grind ? 5u : 0u, grind ? 3u : 0u, coefficient_bits};
+    const size_t dense_len = n == 10 ? size - 13 : 0;
+    std::mt19937_64 random(n + coefficient_bits);
+    const auto ext = [&] { return Ext{random() % modulus, random() % modulus}; };
+    std::vector<uint8_t> digits(live), packed((3 * live + 7) / 8), flags;
+    std::vector<uint32_t> support;
+    std::vector<Ext> sparse, coefficients(width), lane_weights(lanes), source_rows(2 * width);
+    std::vector<uint32_t> offsets(lanes + 1);
+    std::vector<TraceTerm> terms(lanes);
+    std::vector<Ext> total(size), point(n), dense(dense_len);
+    for (auto& v : coefficients) v = ext();
+    for (auto& v : lane_weights) v = ext();
+    for (auto& v : source_rows) v = ext();
+    for (auto& v : point) v = ext();
+    for (auto& v : dense) v = ext();
+    for (size_t i = 0; i < lanes; ++i) {
+        offsets[i] = i;
+        terms[i] = {unsigned(i % 2), ext()};
+    }
+    offsets.back() = lanes;
+    Ext relation_claim{}, opening_claim{};
+    for (size_t i = 0; i < live; ++i) {
+        int d = int(random() % 8) - 4;
+        if (compressed && i % 19 <= 2) {
+            const bool binary = i % 19 != 2;
+            if (binary) d = i % 2 ? -1 : 0;
+            support.push_back(uint32_t(i));
+            flags.push_back(uint8_t(binary));
+            sparse.push_back(ext());
+            total[i] = sparse.back();
+        }
+        digits[i] = uint8_t(d);
+        for (unsigned j = 0; j < 3; ++j) {
+            const size_t bit = 3 * i + j;
+            packed[bit / 8] |= ((unsigned(d) >> j) & 1) << (bit % 8);
+        }
+        total[i] = total[i] + coefficients[i % width] * lane_weights[i / width];
+        if (i < dense_len) total[i] = total[i] + dense[i];
+        relation_claim = relation_claim + signed_digit(d) * total[i];
+        if (with_trace) {
+            const auto term = terms[i / width];
+            const Ext weight = source_rows[term.source_lane * width + i % width] * term.factor;
+            opening_claim = opening_claim + signed_digit(d) * weight;
+            total[i] = total[i] + weight;
+        }
+    }
+    for (size_t i = live; i < size; ++i) {
+        total[i] = coefficients[i % width] * lane_weights[i / width];
+        if (with_trace) {
+            const auto term = terms[i / width];
+            total[i] = total[i] + source_rows[term.source_lane * width + i % width] * term.factor;
+        }
+    }
+    Duplex seed{};
+    seed.absorb = 17;
+    seed.squeeze = 17;
+    Buffer<uint8_t> d_packed(packed.size()), d_flags(std::max<size_t>(1, flags.size()));
+    Buffer<Ext> d_coefficients(width), d_lanes(lanes), d_rows(source_rows.size()), d_point(n),
+        d_sparse(std::max<size_t>(1, sparse.size())), d_dense(std::max<size_t>(1, dense_len)),
+        d_relation_claim(1), d_opening_claim(1);
+    Buffer<uint32_t> d_offsets(offsets.size());
+    Buffer<TraceTerm> d_terms(terms.size());
+    Buffer<Duplex> d_seed(1);
+    Buffer<Stage1Source> d_source(1);
+    Buffer<Stage1Records> d_first(1);
+    Buffer<Stage2Records> d_second(1);
+    d_packed.upload(packed.data(), packed.size());
+    d_coefficients.upload(coefficients.data(), width);
+    d_lanes.upload(lane_weights.data(), lanes);
+    d_rows.upload(source_rows.data(), source_rows.size());
+    d_offsets.upload(offsets.data(), offsets.size());
+    d_terms.upload(terms.data(), terms.size());
+    if (dense_len) d_dense.upload(dense.data(), dense_len);
+    if (compressed) {
+        d_sparse.upload(sparse.data(), sparse.size());
+        d_flags.upload(flags.data(), flags.size());
+    }
+    d_point.upload(point.data(), n);
+    d_seed.upload(&seed);
+    d_relation_claim.upload(&relation_claim);
+    d_opening_claim.upload(&opening_claim);
+    const Stage1Source source{d_packed.device, d_point.device, d_seed.device};
+    d_source.upload(&source);
+    Stage2Relation relation{d_relation_claim.device, d_opening_claim.device,
+                           dense_len ? d_dense.device : nullptr, dense_len, d_coefficients.device, d_lanes.device};
+    if (with_trace) relation.trace = {d_rows.device, d_offsets.device, d_terms.device, 2, unsigned(lanes), coefficient_bits};
+    if (compressed) {
+        relation.sparse_indices = support.data();
+        relation.sparse_count = support.size();
+        relation.sparse_linear = d_sparse.device;
+        relation.binary_support = d_flags.device;
+    }
+    FoldPrefixPlan* plan = nullptr;
+    check(build_fold_prefix(&plan, schedule1, schedule2, d_source.device, relation, d_first.device, d_second.device));
+    check(launch_fold_prefix(plan, nullptr));
+    check(launch_fold_prefix(plan, nullptr));
+    Stage1Records first{};
+    Stage2Records second{};
+    d_second.download(&second);
+    d_first.download(&first);
+    free_fold_prefix(plan);
+    verify_stage1_opening(first, schedule1, seed, point, digits);
+    verify_stage2_opening(second, first, schedule1, schedule2, digits, std::move(total),
+                         support, flags, relation_claim, opening_claim);
+}
+
 int main() {
+    check_fold_prefix(8, 3, false, true, false);
+    check_fold_prefix(12, 3, true, true, true);
+    check_fold_prefix(13, 3, true, false, false);
+    check_fold_prefix(10, 4, true, true, true);
     check_stage1_opening(7, 4, false);
     check_stage1_opening(10, 4, true);
     check_stage1_opening(8, 8, true);

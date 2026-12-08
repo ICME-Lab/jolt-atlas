@@ -11,6 +11,11 @@ cudaError_t prepare_stage1_tree(Stage1TreePlan** plan, Stage1TreeInput input, un
 cudaError_t record_stage1_tree(Stage1TreePlan* plan, Stage1TreeInput input,
                               Stage1TreeOutput output, cudaStream_t stream);
 
+cudaError_t build_stage1_child(Stage1ProofPlan** plan, Stage1Schedule schedule,
+                               const Stage1Source* source, Stage1Records* records, cudaGraph_t* child);
+cudaError_t prepare_stage2(Stage2Plan** plan, Stage2Input input, Stage2Output output);
+cudaError_t record_stage2(Stage2Plan* plan, Stage2Input input, Stage2Output output, cudaStream_t stream);
+
 struct PhysicalPlan;
 cudaError_t build_physical(PhysicalPlan** plan, Stage1Input witness, PhysicalSchedule schedule);
 cudaError_t record_physical(const PhysicalPlan* plan, cudaStream_t stream);

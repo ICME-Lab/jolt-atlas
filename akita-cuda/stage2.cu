@@ -2,6 +2,7 @@
 #include "workspace.cuh"
 #include "stage2_math.cuh"
 #include "kernel_common.cuh"
+#include "opening_kernels.cuh"
 
 #include <algorithm>
 #include <new>
@@ -31,17 +32,26 @@ struct Trace {
     const uint32_t* offsets;
     const TraceTerm* terms;
     unsigned live_lanes, bits;
+    unsigned source_lanes{};
+    const Ext* norm_coefficients{};
+    const Ext* norm_lanes{};
+
+    __host__ __device__ bool present() const { return rows || norm_coefficients; }
+    __device__ const Ext* source(unsigned index) const {
+        return index < source_lanes ? rows + (size_t(index) << bits) : norm_coefficients;
+    }
+    __device__ uint32_t begin(size_t lane) const { return offsets ? offsets[lane] : 0; }
+    __device__ uint32_t end(size_t lane) const { return offsets ? offsets[lane + 1] : 0; }
 
     __device__ __forceinline__ Ext at(size_t i) const {
-        if (!rows) return {};
         const size_t lane = i >> bits;
         if (lane >= live_lanes) return {};
-        if (!offsets) return rows[lane];
+        if (rows && !offsets) return rows[lane];
         const size_t coefficient = i & ((size_t{1} << bits) - 1);
-        Ext value{};
-        for (uint32_t j = offsets[lane]; j < offsets[lane + 1]; ++j) {
+        Ext value = norm_coefficients ? norm_coefficients[coefficient] * norm_lanes[lane] : Ext{};
+        for (uint32_t j = begin(lane), last = end(lane); j < last; ++j) {
             const auto term = terms[j];
-            value = value + rows[(size_t(term.source_lane) << bits) + coefficient] * term.factor;
+            value = value + source(term.source_lane)[coefficient] * term.factor;
         }
         return value;
     }
@@ -206,10 +216,18 @@ __global__ void scan_prefix(Stage2Input input, CompactPrefix prefix, const Ext* 
     Ext* masses = prefix.moment_shards + (lane % prefix.shards) * prefix.moment_count + coefficient;
     accumulate_class_moment(prefix, masses, input.lanes[lane], even, odd);
     if (lane < input.trace.live_lanes) {
-        for (uint32_t i = input.trace.offsets[lane]; i < input.trace.offsets[lane + 1]; ++i) {
-            const auto term = input.trace.terms[i];
-            accumulate_class_moment(prefix, masses + (size_t(term.source_lane) + 1) * width,
-                                    term.factor, even, odd);
+        if (input.trace.offsets) {
+            for (uint32_t i = input.trace.offsets[lane]; i < input.trace.offsets[lane + 1]; ++i) {
+                const auto term = input.trace.terms[i];
+                accumulate_class_moment(prefix, masses + (size_t(term.source_lane) + 1) * width,
+                                        term.factor, even, odd);
+            }
+        }
+        if (input.trace.norm_lanes) {
+            const Ext factor = input.trace.norm_lanes[lane];
+            if (factor.c0 || factor.c1)
+                accumulate_class_moment(prefix, masses + (size_t(input.trace.source_lanes) + 1) * width,
+                                        factor, even, odd);
         }
     }
 }
@@ -255,7 +273,8 @@ __global__ void prefix_relation(const Ext* moments, size_t count, Factors factor
     Partial value{};
     if (i < count) {
         const size_t pos = 2 * i, width = size_t{1} << factors.bits;
-        const Ext* pair = pos < width ? factors.coefficients + pos : trace.rows + (pos - width);
+        const Ext* pair = pos < width ? factors.coefficients + pos
+                                      : trace.source(unsigned((pos - width) >> factors.bits)) + (pos & (width - 1));
         value = relation_moment_terms(moments[pos], moments[pos + 1], pair[0], pair[1]);
     }
     __shared__ Partial shared[threads / 32];
@@ -354,6 +373,16 @@ __global__ void fold_factor(const Ext* input, Ext* output, size_t count, const S
     if (i < count) output[i] = fold(input[2 * i], input[2 * i + 1], state->challenge);
 }
 
+__global__ void fold_trace_sources(Trace trace, Ext* output, size_t count, const State* state) {
+    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    const size_t base_count = size_t(trace.source_lanes) << (trace.bits - 1);
+    const bool norm = i >= base_count;
+    const auto* rows = norm ? trace.norm_coefficients : trace.rows;
+    const size_t pos = 2 * (norm ? i - base_count : i);
+    output[i] = fold(rows[pos], rows[pos + 1], state->challenge);
+}
+
 __global__ void fold_trace_lanes(Trace trace, Ext* output, const State* state) {
     const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
     if (2 * i >= trace.live_lanes) return;
@@ -405,9 +434,12 @@ __device__ void add_trace_relation(Partial& partial, Ext witness_at_one, Ext wit
     const unsigned warp_lane = threadIdx.x % 32;
     const unsigned leader = warp_lane & ~(width - 1);
     const unsigned mask = width == 32 ? 0xffffffffu : ((1u << width) - 1) << leader;
-    for (uint32_t j = trace.offsets[lane]; j < trace.offsets[lane + 1]; ++j) {
-        const auto term = trace.terms[j];
-        const auto* row = trace.rows + (size_t(term.source_lane) << trace.bits);
+    const uint32_t last = trace.end(lane);
+    const Ext norm = trace.norm_lanes ? trace.norm_lanes[lane] : Ext{};
+    const size_t end = size_t(last) + bool(norm.c0 || norm.c1);
+    for (size_t j = trace.begin(lane); j < end; ++j) {
+        const auto term = j < last ? trace.terms[j] : TraceTerm{trace.source_lanes, norm};
+        const auto* row = trace.source(term.source_lane);
         const Ext right = row[coefficient + 1];
         Ext at_one = witness_at_one * right;
         Ext quadratic = witness_delta * (right - row[coefficient]);
@@ -446,8 +478,8 @@ __global__ void evaluate_round(Stage2Input input, const State* state, Folded sou
     const size_t index = size_t(blockIdx.x) * threads + threadIdx.x;
     const size_t pos = 2 * index;
     const Ext weight = low[threadIdx.x];
-    const bool grouped_trace = factors.coefficients && !input.linear_weight && trace.offsets && trace.bits > 2;
-    const bool independent_linear = input.linear_weight || (trace.rows && !grouped_trace);
+    const bool grouped_trace = factors.coefficients && !input.linear_weight && trace.present() && trace.bits > 2;
+    const bool independent_linear = input.linear_weight || (trace.present() && !grouped_trace);
     Partial partial{};
     Ext witness_at_one{}, witness_delta{};
     if (pos < live) {
@@ -814,13 +846,13 @@ size_t prefix_range_blocks(CompactPrefix prefix, unsigned round) {
 cudaError_t prepare_prefix(CompactPrefix& prefix, Stage2Input input) {
     if (input.linear_weight || !input.coefficients || input.digit_bits > 3 ||
         input.coefficient_bits < 3 || input.variables < 12 || !input.live_digits ||
-        (input.trace.sources && input.trace.coefficient_bits != input.coefficient_bits)) return cudaSuccess;
+        ((input.trace.sources || input.trace.norm_coefficients) && input.trace.coefficient_bits != input.coefficient_bits)) return cudaSuccess;
     prefix.rounds = std::min({max_prefix_rounds, input.coefficient_bits, input.variables - 9});
     prefix.digit_bits = input.digit_bits;
     prefix.coefficient_bits = input.coefficient_bits;
     prefix.octets = (input.live_digits + 7) / 8;
     const size_t width = size_t{1} << input.coefficient_bits;
-    prefix.moment_count = width * (size_t(input.trace.source_lanes) + 1);
+    prefix.moment_count = width * (size_t(input.trace.source_lanes) + 1 + bool(input.trace.norm_coefficients));
     // Shard recurring coefficient addresses even when different lane terms
     // refer to the same trace row. Cap the extra accumulators by size.
     constexpr size_t shard_budget = size_t{64} << 20;
@@ -852,14 +884,15 @@ cudaError_t prepare(Stage2Plan& plan, Stage2Input input) {
             prefix_range_blocks(plan.prefix, 2) + blocks_for(plan.prefix.moment_count / 8),
             size_t(active_blocks(input, 3)) + blocks_for(plan.prefix.moment_count / 16)});
     }
-    if (input.trace.sources) {
+    if (input.trace.sources || input.trace.norm_coefficients) {
         const auto& trace = input.trace;
         const unsigned large_rounds = input.variables - 9;
         const unsigned source_rounds = std::min(large_rounds, trace.coefficient_bits);
         const unsigned lane_rounds = large_rounds - source_rounds;
         for (unsigned i = 0; i < 2; ++i) {
             if (i < source_rounds) {
-                const size_t count = size_t(trace.source_lanes) << (trace.coefficient_bits - i - 1);
+                const size_t sources = size_t(trace.source_lanes) + bool(trace.norm_coefficients);
+                const size_t count = sources << (trace.coefficient_bits - i - 1);
                 if ((status = allocate(plan.trace_sources[i], count)) != cudaSuccess) return status;
             }
             if (i < lane_rounds) {
@@ -906,9 +939,8 @@ cudaError_t prepare(Stage2Plan& plan, Stage2Input input) {
     return status;
 }
 
-cudaError_t capture(Stage2Plan& plan, Stage2Input input, Stage2Output output, cudaStream_t stream) {
-    cudaError_t status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
-    if (status != cudaSuccess) return status;
+cudaError_t record_relation(Stage2Plan& plan, Stage2Input input, Stage2Output output, cudaStream_t stream) {
+    cudaError_t status = cudaSuccess;
     initialize<<<1, 32, 0, stream>>>(input, output, plan.state);
     unsigned round = 0;
     Folded source{};
@@ -917,7 +949,8 @@ cudaError_t capture(Stage2Plan& plan, Stage2Input input, Stage2Output output, cu
     const unsigned materialize = prefix.rounds ? prefix.rounds : materialize_round(input);
     Factors factors{input.coefficients, input.lanes, input.coefficient_bits};
     Trace trace{input.trace.sources, input.trace.offsets, input.trace.terms, input.trace.live_lanes,
-                input.trace.coefficient_bits};
+                input.trace.coefficient_bits, input.trace.source_lanes,
+                input.trace.norm_coefficients, input.trace.norm_lanes};
     unsigned lane_folds = 0;
     const SparseWeight* sparse_weights = input.sparse_weights;
     if (prefix.rounds) {
@@ -932,7 +965,7 @@ cudaError_t capture(Stage2Plan& plan, Stage2Input input, Stage2Output output, cu
             merge_prefix<<<blocks_for(std::max(size_t(prefix.histogram_count()), prefix.moment_count)), threads, 0, stream>>>(prefix);
         }
     }
-    for (unsigned bits = input.variables; bits > 9; --bits, ++round) {
+    for (unsigned bits = input.variables; bits > 9 && status == cudaSuccess; --bits, ++round) {
         unsigned blocks = active_blocks(input, round);
         const bool compact = round < prefix.rounds;
         if (prefix.rounds && round >= 2 && round <= prefix.rounds) {
@@ -1010,13 +1043,15 @@ cudaError_t capture(Stage2Plan& plan, Stage2Input input, Stage2Output output, cu
                 factors.lanes = next;
             }
         }
-        if (trace.rows) {
+        if (trace.present()) {
             if (trace.bits) {
-                const size_t count = size_t(input.trace.source_lanes) << --trace.bits;
+                const size_t sources = size_t(trace.source_lanes) + bool(trace.norm_coefficients);
+                const size_t count = sources << (trace.bits - 1);
                 Ext* next = plan.trace_sources[round % 2];
-                fold_factor<<<(count + threads - 1) / threads, threads, 0, stream>>>(
-                    trace.rows, next, count, plan.state);
-                trace.rows = next;
+                fold_trace_sources<<<blocks_for(count), threads, 0, stream>>>(trace, next, count, plan.state);
+                --trace.bits;
+                if (trace.rows) trace.rows = next;
+                if (trace.norm_coefficients) trace.norm_coefficients = next + (size_t(trace.source_lanes) << trace.bits);
             } else {
                 const unsigned count = unsigned((size_t(trace.live_lanes) + 1) / 2);
                 Ext* next = plan.trace_lanes[(round - input.trace.coefficient_bits) % 2];
@@ -1025,25 +1060,23 @@ cudaError_t capture(Stage2Plan& plan, Stage2Input input, Stage2Output output, cu
             }
         }
     }
+    if (status != cudaSuccess) return status;
     if (prefix.rounds && round == prefix.rounds) {
         const dim3 grid(unsigned(blocks_for(prefix.class_count())), 1u << (round - 2));
         make_quad_lut<<<grid, threads, 0, stream>>>(prefix, output.challenges, round);
     }
     tail<<<1, threads, 0, stream>>>(input, output, plan.state, round, source, lut, factors,
                                     sparse_at(plan, sparse_weights, round), trace);
-    const cudaError_t launch_status = cudaGetLastError();
-    cudaGraph_t graph = nullptr;
-    const auto capture_status = cudaStreamEndCapture(stream, &graph);
-    if (status == cudaSuccess) status = launch_status;
-    if (status == cudaSuccess) status = capture_status;
-    if (status == cudaSuccess) status = cudaGraphInstantiate(&plan.graph, graph, 0);
-    if (graph) cudaGraphDestroy(graph);
-    return status;
+    return cudaGetLastError();
 }
 
 }  // namespace
 
-cudaError_t build_stage2(Stage2Plan** result, Stage2Input input, Stage2Output output) {
+cudaError_t record_stage2(Stage2Plan* plan, Stage2Input input, Stage2Output output, cudaStream_t stream) {
+    return record_relation(*plan, input, output, stream);
+}
+
+cudaError_t prepare_stage2(Stage2Plan** result, Stage2Input input, Stage2Output output) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
     if (input.variables == 0 || input.variables > 32 || input.digit_bits == 0 ||
@@ -1057,14 +1090,17 @@ cudaError_t build_stage2(Stage2Plan** result, Stage2Input input, Stage2Output ou
 
     if (input.linear_weight_live && (!input.linear_weight || input.linear_weight_live > (size_t{1} << input.variables))) return cudaErrorInvalidValue;
     const auto& trace = input.trace;
+    if (bool(trace.norm_coefficients) != bool(trace.norm_lanes)) return cudaErrorInvalidValue;
     if (trace.sources) {
-        if (!trace.offsets || !trace.terms || !trace.source_lanes || !trace.live_lanes ||
+        if (!trace.offsets || !trace.terms || !trace.source_lanes ||
             trace.coefficient_bits > input.variables ||
-            trace.live_lanes > (size_t{1} << (input.variables - trace.coefficient_bits)) ||
-            trace.source_lanes > (size_t{1} << (32 - trace.coefficient_bits))) return cudaErrorInvalidValue;
-    } else if (trace.offsets || trace.terms || trace.source_lanes || trace.live_lanes || trace.coefficient_bits) {
-        return cudaErrorInvalidValue;
-    }
+            size_t(trace.source_lanes) + bool(trace.norm_coefficients) >
+                (size_t{1} << (32 - trace.coefficient_bits))) return cudaErrorInvalidValue;
+    } else if (trace.offsets || trace.terms || trace.source_lanes) return cudaErrorInvalidValue;
+    if (trace.sources || trace.norm_coefficients) {
+        if (!trace.live_lanes || trace.coefficient_bits > input.variables ||
+            trace.live_lanes > (size_t{1} << (input.variables - trace.coefficient_bits))) return cudaErrorInvalidValue;
+    } else if (trace.live_lanes || trace.coefficient_bits) return cudaErrorInvalidValue;
 
     if (input.sparse_count) {
         if (!input.sparse_indices || !input.sparse_weights || input.sparse_count >= missing ||
@@ -1081,13 +1117,33 @@ cudaError_t build_stage2(Stage2Plan** result, Stage2Input input, Stage2Output ou
 
     auto* plan = new (std::nothrow) Stage2Plan{};
     if (!plan) return cudaErrorMemoryAllocation;
-    cudaError_t status = prepare(*plan, input);
-    cudaStream_t capture_stream = nullptr;
-    if (status == cudaSuccess) status = cudaStreamCreateWithFlags(&capture_stream, cudaStreamNonBlocking);
-    if (status == cudaSuccess) status = capture(*plan, input, output, capture_stream);
-    if (capture_stream) cudaStreamDestroy(capture_stream);
+    const auto status = prepare(*plan, input);
     if (status == cudaSuccess) *result = plan;
     else free_stage2(plan);
+    return status;
+}
+
+cudaError_t build_stage2(Stage2Plan** result, Stage2Input input, Stage2Output output) {
+    if (!result) return cudaErrorInvalidValue;
+    Stage2Plan* plan = nullptr;
+    auto status = prepare_stage2(&plan, input, output);
+    cudaStream_t stream = nullptr;
+    if (status == cudaSuccess) status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
+    if (status == cudaSuccess) status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
+    if (status == cudaSuccess) {
+        status = record_stage2(plan, input, output, stream);
+        cudaGraph_t graph = nullptr;
+        const auto end = cudaStreamEndCapture(stream, &graph);
+        if (status == cudaSuccess) status = end;
+        if (status == cudaSuccess) status = cudaGraphInstantiate(&plan->graph, graph, 0);
+        if (graph) cudaGraphDestroy(graph);
+    }
+    if (stream) cudaStreamDestroy(stream);
+    if (status == cudaSuccess) *result = plan;
+    else {
+        if (result) *result = nullptr;
+        free_stage2(plan);
+    }
     return status;
 }
 

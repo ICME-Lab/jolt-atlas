@@ -204,7 +204,9 @@ the root commitment digest.
 `commitment-check --opening-layout FILE` checks an exported layout without
 starting CUDA. The same applies to
 `commitment-check --opening-case-info LAYOUT CASE` for a full fixture.
-GPU-produced proof bytes have yet to pass the upstream verifier end to end.
+On a B300, the deterministic 2^21-coefficient fixture produced a proof
+identical to the CPU reference and passed the pinned upstream verifier
+with the sumcheck-round PoW policy below.
 
 The component tests include coefficient-packing and terminal byte checks
 through `sumcheck-check --check-opening-components`. A synthetic opening

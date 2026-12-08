@@ -5,7 +5,9 @@
 namespace akita_cuda {
 
 // The root is already committed. The shared setup, polynomial and opening
-// claim are device allocations. The public preamble is copied during build.
+// claim are device allocations. The polynomial has 2^layout.variables
+// coefficients and the point has layout.variables coordinates.
+// The public preamble is copied during build.
 struct DenseOpeningInput {
     const uint64_t* shared_matrix;
     size_t setup_fields;

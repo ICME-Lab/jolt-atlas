@@ -19,12 +19,31 @@ __global__ void begin(cudaGraphConditionalHandle condition, const unsigned* prio
     cudaGraphSetConditional(condition, !prior_success || *prior_success);
 }
 
-__global__ void ready(cudaGraphConditionalHandle condition, const unsigned* packed_ok, RecursiveFoldOutput output) {
-    if (!*packed_ok) {
-        output.binding->success = 0;
-        output.binding->proof_bytes = 0;
-    }
-    cudaGraphSetConditional(condition, output.binding->success != 0);
+__global__ void admit(cudaGraphConditionalHandle condition, const unsigned* success) {
+    cudaGraphSetConditional(condition, *success != 0);
+}
+
+cudaError_t append_if(cudaGraph_t graph, cudaGraphNode_t before, cudaGraphConditionalHandle handle,
+                      cudaGraphNode_t* node, cudaGraph_t* body) {
+    cudaGraphNodeParams params{};
+    params.type = cudaGraphNodeTypeConditional;
+    params.conditional.handle = handle;
+    params.conditional.type = cudaGraphCondTypeIf;
+    params.conditional.size = 1;
+    const auto status = cudaGraphAddNode(node, graph, &before, nullptr, 1, &params);
+    if (status == cudaSuccess) *body = params.conditional.phGraph_out[0];
+    return status;
+}
+
+cudaError_t append_admit(cudaGraph_t graph, cudaGraphNode_t before, cudaGraphConditionalHandle handle,
+                         const unsigned* success) {
+    void* args[] = {&handle, &success};
+    cudaKernelNodeParams params{};
+    params.func = reinterpret_cast<void*>(admit);
+    params.gridDim = params.blockDim = 1;
+    params.kernelParams = args;
+    cudaGraphNode_t node{};
+    return cudaGraphAddKernelNode(&node, graph, &before, 1, &params);
 }
 
 } // namespace
@@ -69,7 +88,7 @@ cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph,
     if (status == cudaSuccess) status = cudaMalloc(&plan->partials, input.rhs_row_count * sizeof(Ext));
     if (status == cudaSuccess) status = cudaMalloc(&plan->claim, sizeof(Ext));
 
-    cudaGraph_t prefix{}, binding_graph{};
+    cudaGraph_t prefix{}, witness_graph{}, binding_graph{};
     cudaStream_t stream = nullptr;
     input.relation.relation_claim = plan->claim;
     if (input.reduced) bind_reduced_relation(input.reduced, input.relation);
@@ -96,7 +115,12 @@ cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph,
         }
         if (status == cudaSuccess)
             status = record_witness(input.witness, plan->packed, bytes, plan->packed_ok, stream);
-        if (status == cudaSuccess) status = record_witness_binding(input.binding, plan->packed,
+        const auto end = cudaStreamEndCapture(stream, &witness_graph);
+        if (status == cudaSuccess) status = end;
+    }
+    if (status == cudaSuccess) status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
+    if (status == cudaSuccess) {
+        status = record_witness_binding(input.binding, plan->packed,
             input.stage1.live_digits, input.transcript, output.binding_proof,
             output.binding_capacity, output.binding, stream);
         if (status == cudaSuccess) status = record_ring_rhs_claim(output.binding, binding.tau1_count,
@@ -113,39 +137,27 @@ cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph,
     }
     if (stream) cudaStreamDestroy(stream);
 
-    cudaGraphNode_t start{}, bind_node{}, ready_node{}, condition_node{}, prefix_node{};
-    cudaGraphConditionalHandle request{}, gate{};
+    cudaGraphNode_t start{}, request_node{}, witness_node{}, commitment_node{}, bind_node{}, prefix_node{};
+    cudaGraph_t witness_body{}, commitment_body{}, prefix_body{};
+    cudaGraphConditionalHandle request{}, packed{}, bound{};
     if (status == cudaSuccess) status = cudaGraphConditionalHandleCreate(&request, graph, 0, cudaGraphCondAssignDefault);
+    if (status == cudaSuccess) status = cudaGraphConditionalHandleCreate(&packed, graph, 0, cudaGraphCondAssignDefault);
+    if (status == cudaSuccess) status = cudaGraphConditionalHandleCreate(&bound, graph, 0, cudaGraphCondAssignDefault);
     void* start_args[] = {&request, &input.prior_success, &output};
     cudaKernelNodeParams start_node{};
     start_node.func = reinterpret_cast<void*>(begin);
     start_node.gridDim = start_node.blockDim = 1;
     start_node.kernelParams = start_args;
     if (status == cudaSuccess) status = cudaGraphAddKernelNode(&start, graph, before ? &before : nullptr, before ? 1 : 0, &start_node);
-    cudaGraphNodeParams outer{};
-    outer.type = cudaGraphNodeTypeConditional;
-    outer.conditional.handle = request;
-    outer.conditional.type = cudaGraphCondTypeIf;
-    outer.conditional.size = 1;
-    if (status == cudaSuccess) status = cudaGraphAddNode(after, graph, &start, nullptr, 1, &outer);
-    const auto admitted = status == cudaSuccess ? outer.conditional.phGraph_out[0] : nullptr;
-    if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&bind_node, admitted, nullptr, 0, binding_graph);
-    if (status == cudaSuccess) status = cudaGraphConditionalHandleCreate(&gate, graph, 0, cudaGraphCondAssignDefault);
-    void* args[] = {&gate, &plan->packed_ok, &output};
-    cudaKernelNodeParams gate_node{};
-    gate_node.func = reinterpret_cast<void*>(ready);
-    gate_node.gridDim = 1;
-    gate_node.blockDim = 1;
-    gate_node.kernelParams = args;
-    if (status == cudaSuccess) status = cudaGraphAddKernelNode(&ready_node, admitted, &bind_node, 1, &gate_node);
-    cudaGraphNodeParams condition{};
-    condition.type = cudaGraphNodeTypeConditional;
-    condition.conditional.handle = gate;
-    condition.conditional.type = cudaGraphCondTypeIf;
-    condition.conditional.size = 1;
-    if (status == cudaSuccess) status = cudaGraphAddNode(&condition_node, admitted, &ready_node, nullptr, 1, &condition);
-    if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(
-        &prefix_node, condition.conditional.phGraph_out[0], nullptr, 0, prefix);
+    if (status == cudaSuccess) status = append_if(graph, start, request, &request_node, &witness_body);
+    if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&witness_node, witness_body, nullptr, 0, witness_graph);
+    if (status == cudaSuccess) status = append_admit(witness_body, witness_node, packed, plan->packed_ok);
+    if (status == cudaSuccess) status = append_if(graph, request_node, packed, &commitment_node, &commitment_body);
+    if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&bind_node, commitment_body, nullptr, 0, binding_graph);
+    if (status == cudaSuccess) status = append_admit(commitment_body, bind_node, bound, &output.binding->success);
+    if (status == cudaSuccess) status = append_if(graph, commitment_node, bound, after, &prefix_body);
+    if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&prefix_node, prefix_body, nullptr, 0, prefix);
+    if (witness_graph) cudaGraphDestroy(witness_graph);
     if (binding_graph) cudaGraphDestroy(binding_graph);
     if (prefix) cudaGraphDestroy(prefix);
     if (status == cudaSuccess) *result = plan;

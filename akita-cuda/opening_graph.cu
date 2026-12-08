@@ -16,6 +16,11 @@ struct PayloadRecords {
     uint64_t row_nonce;
 };
 
+__global__ void admit_material(cudaGraphConditionalHandle handle, const unsigned* preceding_ok,
+                               const unsigned* prepared_ok) {
+    cudaGraphSetConditional(handle, (!preceding_ok || *preceding_ok) && (!prepared_ok || *prepared_ok));
+}
+
 __global__ void publish(const Duplex* source, const unsigned* preceding_ok, const unsigned* prepared_ok,
                         const uint64_t* fields, size_t count, PayloadRecords* output) {
     const bool ok = (!preceding_ok || *preceding_ok) && (!prepared_ok || *prepared_ok)
@@ -93,6 +98,30 @@ cudaError_t append_level(Level& plan, OpeningLevel level, const Duplex* transcri
         status = cudaGraphAddChildGraphNode(&child, graph, previous ? &previous : nullptr,
             previous ? 1 : 0, level.preparation);
         if (status == cudaSuccess) previous = child;
+    }
+    if (status == cudaSuccess && level.opening_material) {
+        cudaGraphConditionalHandle handle{};
+        status = cudaGraphConditionalHandleCreate(&handle, graph, 0, cudaGraphCondAssignDefault);
+        void* gate_args[] = {&handle, &preceding_ok, &level.preparation_success};
+        cudaKernelNodeParams gate{};
+        gate.func = reinterpret_cast<void*>(admit_material);
+        gate.gridDim = gate.blockDim = 1;
+        gate.kernelParams = gate_args;
+        cudaGraphNode_t gate_node{}, material_node{};
+        if (status == cudaSuccess) status = cudaGraphAddKernelNode(&gate_node, graph,
+            previous ? &previous : nullptr, previous ? 1 : 0, &gate);
+        cudaGraphNodeParams branch{};
+        branch.type = cudaGraphNodeTypeConditional;
+        branch.conditional.handle = handle;
+        branch.conditional.type = cudaGraphCondTypeIf;
+        branch.conditional.size = 1;
+        if (status == cudaSuccess) status = cudaGraphAddNode(&material_node, graph, &gate_node, nullptr, 1, &branch);
+        if (status == cudaSuccess) {
+            cudaGraphNode_t child{};
+            status = cudaGraphAddChildGraphNode(&child, branch.conditional.phGraph_out[0], nullptr, 0,
+                level.opening_material);
+            previous = material_node;
+        }
     }
     cudaGraphNode_t payload{}, search{};
     void* args[] = {&transcript, &preceding_ok, &level.preparation_success, &level.opening_payload,

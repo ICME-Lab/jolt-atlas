@@ -237,7 +237,8 @@ cudaError_t prepare_scheduled_witness(ScheduledWitness** out, const OpeningLevel
                                       OpeningMaterialView opening, cudaStream_t stream) {
     if (!out) return cudaErrorInvalidValue;
     *out = nullptr;
-    if (!groups || count != level.groups.size() || opening.stage_count != level.maps ||
+    if (!groups || !count || count != level.groups.size() || opening.stage_count != level.maps ||
+        !level.range_basis_bits || level.range_basis_bits > 8 ||
         opening.coefficients != size_t(level.d_rows) * level.d_degree ||
         (opening.stage_count && !opening.stages) || opening.public_coefficients != level.payload_fields)
         return cudaErrorInvalidValue;
@@ -263,6 +264,7 @@ cudaError_t prepare_scheduled_witness(ScheduledWitness** out, const OpeningLevel
                                 g.d_b, g.t_planes, g.t_bits});
         }
         for (const auto& comp : level.compression) {
+            if (comp.layer >= level.maps || (!comp.opening && comp.group >= count)) return cudaErrorInvalidValue;
             const auto& stage = comp.opening ? opening.stages[comp.layer] : groups[comp.group].commitment.stages[comp.layer];
             if (!stage.packed_negative_binary || stage.packed_bytes != (comp.real_digits + 7) / 8)
                 return cudaErrorInvalidValue;
@@ -271,6 +273,7 @@ cudaError_t prepare_scheduled_witness(ScheduledWitness** out, const OpeningLevel
         }
         plan->host_rows.reserve(level.rows.size());
         for (const auto& row : level.rows) {
+            if (!row.width || row.group >= count) return cudaErrorInvalidValue;
             RingRhsRow rhs{};
             if (!public_rhs(row, level, groups, opening, rhs)) return cudaErrorInvalidValue;
             plan->max_width = std::max(plan->max_width, rhs.width);
@@ -402,6 +405,7 @@ void free_scheduled_fold(ScheduledFold* plan) {
 struct ScheduledOpening {
     std::vector<ScheduledFold*> folds;
     std::vector<cudaGraph_t> preparation;
+    std::vector<cudaGraph_t> material;
     std::vector<OpeningFragment> eor_fragments;
     struct Checkpoint { Duplex transcript; unsigned success; };
     std::vector<Checkpoint*> checkpoints;
@@ -447,10 +451,11 @@ __global__ void bind_packed_claims(PackingBinding b, ScheduledOpening::Checkpoin
     state.store(checkpoint->transcript);
 }
 
-cudaError_t prepare_opening_material_graph(const ScheduledOpeningLevel& source,
+cudaError_t prepare_opening_material_graphs(const ScheduledOpeningLevel& source,
                                           const OpeningLevelLayout& level,
                                           ScheduledOpening::Checkpoint* checkpoint,
-                                          cudaGraph_t* graph, cudaStream_t stream) {
+                                          cudaGraph_t* preparation, cudaGraph_t* material,
+                                          cudaStream_t stream) {
     if (!source.opening_material || !source.opening_digits ||
         source.opening_digit_count != opening_material_digit_count(source.opening_material) ||
         bool(source.packing) != bool(level.quotient_planes) ||
@@ -507,13 +512,18 @@ cudaError_t prepare_opening_material_graph(const ScheduledOpeningLevel& source,
             status = record_evaluation_trace_digits(source.trace, level.d_degree, group.e_planes,
                 group.e_bits, source.opening_digits, stream);
     }
-    if (status == cudaSuccess) status = record_opening_material(source.opening_material, source.opening_digits, stream);
     if (status == cudaSuccess && checkpoint) {
         bind_packed_claims<<<1, 32, 0, stream>>>(source.binding, checkpoint);
         status = cudaGetLastError();
     }
-    const auto end = cudaStreamEndCapture(stream, graph);
-    return status == cudaSuccess ? end : status;
+    const auto end = cudaStreamEndCapture(stream, preparation);
+    if (status != cudaSuccess) return status;
+    if (end != cudaSuccess) return end;
+    status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
+    if (status != cudaSuccess) return status;
+    status = record_opening_material(source.opening_material, source.opening_digits, stream);
+    const auto material_end = cudaStreamEndCapture(stream, material);
+    return status == cudaSuccess ? material_end : status;
 }
 
 } // namespace
@@ -533,6 +543,7 @@ cudaError_t build_scheduled_opening(ScheduledOpening** out, const OpeningLayout&
     try {
         plan->folds.resize(count);
         plan->preparation.resize(count);
+        plan->material.resize(count);
         plan->eor_fragments.resize(count);
         plan->checkpoints.resize(count);
         levels.resize(count);
@@ -555,7 +566,7 @@ cudaError_t build_scheduled_opening(ScheduledOpening** out, const OpeningLayout&
             !material.groups)
             return cudaErrorInvalidValue;
         if (sources[i].opening_material) {
-            if (execution.preparation) return cudaErrorInvalidValue;
+            if (execution.preparation || execution.opening_material) return cudaErrorInvalidValue;
             material.opening = opening_material(sources[i].opening_material);
             ScheduledOpening::Checkpoint*& checkpoint = plan->checkpoints[i];
             if (sources[i].binding.groups) {
@@ -571,9 +582,11 @@ cudaError_t build_scheduled_opening(ScheduledOpening** out, const OpeningLayout&
                 execution.transcript = &checkpoint->transcript;
                 execution.preparation_success = &checkpoint->success;
             }
-            const auto status = prepare_opening_material_graph(sources[i], level, checkpoint, &plan->preparation[i], stream);
+            const auto status = prepare_opening_material_graphs(sources[i], level, checkpoint,
+                &plan->preparation[i], &plan->material[i], stream);
             if (status != cudaSuccess) return status;
             execution.preparation = plan->preparation[i];
+            execution.opening_material = plan->material[i];
             if (!level.quotient_planes) {
                 if (execution.preparation_count) return cudaErrorInvalidValue;
                 const auto& trace = sources[i].trace;
@@ -607,6 +620,8 @@ void free_scheduled_opening(ScheduledOpening* plan) {
     if (!plan) return;
     free_opening_graph(plan->graph);
     for (auto graph : plan->preparation)
+        if (graph) cudaGraphDestroy(graph);
+    for (auto graph : plan->material)
         if (graph) cudaGraphDestroy(graph);
     for (auto* fold : plan->folds) free_scheduled_fold(fold);
     for (auto* checkpoint : plan->checkpoints) cudaFree(checkpoint);

@@ -49,7 +49,7 @@ cudaError_t compression_matrices(const OpeningLevelLayout& level, const DenseOpe
         const auto row = std::find_if(level.rows.begin(), level.rows.end(), [&](const auto& r) {
             return r.kind == kind && r.index == span.layer && (opening || r.group == group);
         });
-        if (row == level.rows.end() || span.layer != maps.size() || span.span.length % row->width)
+        if (row == level.rows.end() || !row->width || span.layer != maps.size() || span.span.length % row->width)
             return cudaErrorInvalidValue;
         const auto m = matrix(input, row->width, 1, span.span.length / row->width);
         if (!m.coefficients) return cudaErrorInvalidValue;
@@ -84,7 +84,11 @@ cudaError_t prepare_groups(DenseOpeningPlan& plan, const OpeningLayout& layout,
     for (size_t i = 0; i < layout.levels.size(); ++i) {
         const auto& l = layout.levels[i];
         auto& f = plan.folds[i];
-        if (l.groups.empty() || l.groups.size() > 2 || (l.groups.size() > 1 && !l.quotient_planes) ||
+        if (!l.d_degree || !l.d_rows || !l.variables || l.variables > 32 ||
+            l.coefficient_bits > l.variables || !l.digit_bits || l.digit_bits > 8 ||
+            !l.witness_digits || l.witness_digits > (size_t{1} << l.variables) ||
+            l.setup_prefix_fields > input.setup_fields ||
+            l.groups.empty() || l.groups.size() > 2 || (l.groups.size() > 1 && !l.quotient_planes) ||
             (i == 0 && (l.groups.size() != 1 || !l.quotient_planes)))
             return cudaErrorInvalidValue;
         f.groups.resize(l.groups.size());
@@ -106,7 +110,8 @@ cudaError_t prepare_groups(DenseOpeningPlan& plan, const OpeningLayout& layout,
                 g.z.length % g.z_planes || g.bounds.negative > UINT32_MAX || g.bounds.positive > UINT32_MAX)
                 return cudaErrorInvalidValue;
             const bool final_group = j + 1 == l.groups.size();
-            if (!final_group && (!i || layout.levels[i-1].setup_prefix_fields != g.source_length ||
+            if (!final_group && (!i || layout.levels[i-1].setup_slot.empty() || g.source_length > input.setup_fields ||
+                layout.levels[i-1].setup_prefix_fields != g.source_length ||
                 g.source_length != (size_t{1} << g.source_variables) || g.source_tensor))
                 return cudaErrorInvalidValue;
             if (final_group && (g.source_variables != (i ? layout.levels[i-1].variables : layout.variables) ||
@@ -154,9 +159,10 @@ cudaError_t allocate_outputs(DenseOpeningPlan& plan, const OpeningLevelLayout& l
     if (status == cudaSuccess && !level.setup_slot.empty()) status = allocate(plan, out.third, 1);
     size_t fields = commitment_view(successor).public_coefficients;
     if (terminal) {
-        if (fields <= terminal_prefix) return cudaErrorInvalidValue;
+        if (fields <= terminal_prefix || terminal_prefix > SIZE_MAX - 4) return cudaErrorInvalidValue;
         fields = terminal_prefix + 4;
     }
+    if (!fields || fields > (SIZE_MAX - 30) / sizeof(uint64_t)) return cudaErrorInvalidValue;
     out.binding_capacity = fields * sizeof(uint64_t) + 30;
     out.next_witness_capacity = (level.witness_digits * level.digit_bits + 7) / 8;
     if (status == cudaSuccess) status = allocate(plan, out.binding_proof, out.binding_capacity);
@@ -185,7 +191,11 @@ cudaError_t prepare_fold(DenseOpeningPlan& plan, const OpeningLayout& layout, co
     if (status == cudaSuccess)
         status = compression_matrices(level, input, true, 0, f.maps, f.compression);
     size_t d_columns = 0;
-    for (const auto& g : level.groups) d_columns += g.e.length / level.d_degree;
+    for (const auto& g : level.groups) {
+        if (g.e.offset > level.witness_digits || g.e.length > level.witness_digits - g.e.offset ||
+            g.e.length / level.d_degree > SIZE_MAX - d_columns) return cudaErrorInvalidValue;
+        d_columns += g.e.length / level.d_degree;
+    }
     const auto d = matrix(input, level.d_degree, level.d_rows, d_columns);
     if (!d.coefficients || (groups > 1 && d.rows != 1)) return cudaErrorInvalidValue;
     if (status == cudaSuccess)

@@ -182,7 +182,8 @@ cudaError_t record_witness(const WitnessPlan* plan, uint8_t* packed, size_t capa
         const size_t source_bytes = segment.encoding == WitnessEncoding::NegativeBinary
             ? (segment.source_count + 7) / 8
             : segment.encoding == WitnessEncoding::PackedSigned
-                ? (segment.source_count * segment.source_bits + 7) / 8 : segment.source_count * sizeof(uint64_t);
+                ? (segment.source_count * segment.source_bits + 7) / 8
+                : segment.source_count * (segment.encoding == WitnessEncoding::SignedDigits ? 1 : sizeof(uint64_t));
         if (source_bytes && (source <= destination ? destination - source < source_bytes : source - destination < plan->bytes))
             return cudaErrorInvalidValue;
     }

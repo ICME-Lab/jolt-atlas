@@ -6,9 +6,9 @@
 namespace akita_cuda {
 
 // One nonterminal level in Akita's admitted schedule, in proof order.
-// The optional preparation child produces the ring-relation inputs and
-// transcript before publishing the opening payload. Its proof fragments
-// precede the payload. All message and witness buffers are device buffers.
+// Preparation binds the claims before opening_material consumes the digits.
+// Preparation proof fragments precede the payload. All message and witness
+// buffers are device buffers.
 struct OpeningLevel {
     cudaGraph_t preparation{};
     const OpeningFragment* preparation_proof{};
@@ -23,6 +23,7 @@ struct OpeningLevel {
     unsigned row_count{}, row_work{};
     RecursiveFoldInput fold{};
     RecursiveFoldOutput output{};
+    cudaGraph_t opening_material{};
 };
 
 struct AkitaOpeningPlan;

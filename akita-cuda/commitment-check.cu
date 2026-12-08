@@ -681,10 +681,12 @@ static void check_ring_products() {
 
 static void check_opening_graph() {
     constexpr unsigned degree = 32, positions = 2, live = degree * positions, variables = 6;
+    constexpr size_t packed_bytes = (3 * live + 7) / 8;
     Buffer<uint64_t> root(std::vector<uint64_t>(live, 0)), matrix(std::vector<uint64_t>(live, 1));
     Buffer<uint64_t> payload(std::vector<uint64_t>(1, 0));
     Buffer<RingRhsRow> rhs(std::vector<RingRhsRow>{{0, 1, true}});
     Buffer<int64_t> response(std::vector<int64_t>(live, 0));
+    Buffer<uint8_t> digits(std::vector<uint8_t>(live + packed_bytes, 0));
     Buffer<Ext> opening(std::vector<Ext>(1)), row(std::vector<Ext>(1));
     Buffer<FoldTerm> challenge(std::vector<FoldTerm>(1));
     Buffer<WitnessBindingRecords> binding_out(std::vector<WitnessBindingRecords>(1));
@@ -700,7 +702,7 @@ static void check_opening_graph() {
     check(prepare_witness_binding(&binding, commitment, {degree, 3, 0, 0, variables, 0}));
     Buffer<uint8_t> binding_proof(std::vector<uint8_t>(witness_binding_capacity(binding)));
 
-    const WitnessSegment segment{0, live, response.ptr, live, WitnessEncoding::CenteredRows, degree, 1, 3};
+    const WitnessSegment segment{0, live, digits.ptr, live, WitnessEncoding::SignedDigits, 0, 0, 3};
     WitnessPlan* witness = nullptr;
     check(prepare_witness(&witness, &segment, 1, live, 3, nullptr));
     const FoldSearchResponse job{{root.ptr, live, nullptr, nullptr, 0, 1, positions, degree, 1, 3, false}, 0, response.ptr};
@@ -717,6 +719,8 @@ static void check_opening_graph() {
     level.fold = {witness, binding, nullptr, payload.ptr, rhs.ptr, 1, 1, 1,
                   {live, 3, variables, 8}, {}, {nullptr, opening.ptr}};
     level.output = {binding_proof.ptr, witness_binding_capacity(binding), binding_out.ptr, first.ptr, second.ptr};
+    level.output.next_witness = digits.ptr + live;
+    level.output.next_witness_capacity = packed_bytes;
     TerminalOpeningInput terminal{};
     terminal.opening.ring_bits = 5;
     terminal.stream = {degree, degree, 1, 0, 1, 1, 6};
@@ -733,6 +737,15 @@ static void check_opening_graph() {
     check(cudaMemcpy(&proof, opening_records(plan), sizeof(proof), cudaMemcpyDeviceToHost));
     if (!proof.success || !proof.size || proof.size > opening_capacity(plan) || !opening_bytes(plan))
         throw std::runtime_error("synthetic opening graph failed");
+
+    check(cudaMemset(digits.ptr, 4, 1));
+    check(launch_opening_graph(plan, nullptr));
+    check(cudaMemcpy(&proof, opening_records(plan), sizeof(proof), cudaMemcpyDeviceToHost));
+    OpeningLevelStatus rejected{};
+    check(read_opening_level_status(plan, 0, rejected));
+    if (proof.success || proof.size || !rejected.fold_search || rejected.binding || rejected.stage1 || rejected.stage2)
+        throw std::runtime_error("invalid witness reached recursive binding");
+    check(cudaMemset(digits.ptr, 0, 1));
 
     const uint64_t inconsistent_rhs = 1;
     check(cudaMemcpy(payload.ptr, &inconsistent_rhs, sizeof(inconsistent_rhs), cudaMemcpyHostToDevice));

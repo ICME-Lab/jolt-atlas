@@ -132,6 +132,11 @@ static void check_commit_crt(std::mt19937_64& random) {
 static void check_commitment_math(std::mt19937_64& random) {
     check_commit_crt<3>(random);
     check_commit_crt<4>(random);
+    const auto small_prime = commit_crt(4).primes[3];
+    for (int digit = -32768; digit < 32768; ++digit) {
+        const int prime = int(small_prime.value);
+        assert(commit_signed_residue(digit, small_prime) == unsigned((digit % prime + prime) % prime));
+    }
     for (const unsigned log_basis : {3, 5, 6, 16}) {
         const unsigned count = (64 + log_basis - 1) / log_basis;
         const auto decompose = commit_decomposition(count, log_basis);

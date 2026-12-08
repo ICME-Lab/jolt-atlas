@@ -15,6 +15,12 @@ AKITA_HD uint32_t commit_reduce(uint64_t x, CommitPrime p) {
     return uint32_t(remainder >= p.value ? remainder - p.value : remainder);
 }
 
+AKITA_HD uint32_t commit_signed_residue(int value, CommitPrime prime) {
+    uint32_t magnitude = value < 0 ? uint32_t(-int64_t(value)) : uint32_t(value);
+    if (magnitude >= prime.value) magnitude = commit_reduce(magnitude, prime);
+    return value < 0 && magnitude ? prime.value - magnitude : magnitude;
+}
+
 AKITA_HD uint32_t commit_add(uint32_t a, uint32_t b, uint32_t p) {
     const uint32_t sum = a + b;
     return sum >= p ? sum - p : sum;

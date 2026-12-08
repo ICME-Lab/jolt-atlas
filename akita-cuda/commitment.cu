@@ -46,10 +46,6 @@ struct CompressionPlan {
     size_t input_coefficients{};
 };
 
-AKITA_HD uint32_t signed_residue(int value, uint32_t prime) {
-    return value < 0 ? prime - unsigned(-value) : unsigned(value);
-}
-
 struct MatrixSource {
     const uint64_t* coefficients;
     __device__ uint32_t load(size_t polynomial, unsigned k, Transform t, CommitPrime p) const {
@@ -104,7 +100,7 @@ struct InnerLoader : InnerSource {
                 value = commit_digit(x, column % planes, decomposition);
             }
         }
-        return signed_residue(value, p.value);
+        return commit_signed_residue(value, p);
     }
 };
 
@@ -124,7 +120,7 @@ struct OuterSource {
         const unsigned row = within / (subcolumns * planes);
         const unsigned subcolumn = (within / planes) % subcolumns;
         const size_t index = (size_t(block) * inner_rows + row) * inner_degree + subcolumn * t.degree + k;
-        return signed_residue(commit_digit(inner[index], within % planes, decomposition), p.value);
+        return commit_signed_residue(commit_digit(inner[index], within % planes, decomposition), p);
     }
 };
 

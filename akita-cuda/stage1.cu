@@ -522,19 +522,19 @@ cudaError_t record_range(Stage1Plan& plan, Stage1Input input, Stage1Output outpu
             fill_eq(plan, tau + 4, input.variables - 4, stream);
             auto* histogram = static_cast<Bin*>(plan.histogram);
             if (bench) {
-                status = cudaEventRecord(bench->histogram_start, stream);
+                status = cudaEventRecordWithFlags(bench->histogram_start, stream, cudaEventRecordExternal);
                 if (status != cudaSuccess) return status;
             }
             class_histogram<Degree><<<grid, threads, 0, stream>>>(input, plan.state, plan.low, plan.high,
                                                                    histogram, pairs);
             if (bench) {
-                status = cudaEventRecord(bench->histogram_done, stream);
+                status = cudaEventRecordWithFlags(bench->histogram_done, stream, cudaEventRecordExternal);
                 if (status != cudaSuccess) return status;
             }
             merge_histogram<Degree><<<classes_grid, threads, 0, stream>>>(histogram, plan.pair_weights,
                                                                            plan.quad_weights, tau);
             if (bench) {
-                status = cudaEventRecord(bench->merge_done, stream);
+                status = cudaEventRecordWithFlags(bench->merge_done, stream, cudaEventRecordExternal);
                 if (status != cudaSuccess) return status;
             }
             for (unsigned round = 0; round < 2; ++round) {

@@ -89,8 +89,9 @@ __device__ Ext image_at(unsigned code, unsigned index) {
     return range_image(code >> (class_bits<Degree> * index) & (Degree - 1));
 }
 
-template <unsigned Degree>
-__device__ RangeRound block_sum(RangeRound in, Ext* shared) {
+template <unsigned Degree, size_t Capacity>
+__device__ RangeRound block_sum(RangeRound in, Ext (&shared)[Capacity]) {
+    static_assert(Capacity >= Degree * (threads / 32), "insufficient shared storage for block reduction");
     const unsigned lane = threadIdx.x % 32;
     const unsigned warp = threadIdx.x / 32;
     #pragma unroll
@@ -930,7 +931,9 @@ __global__ void tree_tail(Stage1TreeInput input, Stage1TreeOutput output, RangeS
                           const Node<Lanes>* pairs, const Node<Lanes>* source,
                           const Ext* norm_source, size_t norm_live, size_t norm_previous) {
     __shared__ Node<Lanes> rows[tree_tail_size];
-    __shared__ Ext shared[Degree * (threads / 32)];
+    // The optional norm reduces three coefficients, even for a quadratic range leaf.
+    constexpr unsigned terms = Lanes == 1 && Degree < 3 ? 3 : Degree;
+    __shared__ Ext shared[terms * (threads / 32)];
     __shared__ Ext norms[Lanes == 1 ? tree_tail_size : 1];
     const unsigned i = threadIdx.x;
     unsigned size = 1u << (input.witness.variables - start);
@@ -949,12 +952,15 @@ __global__ void tree_tail(Stage1TreeInput input, Stage1TreeOutput output, RangeS
             for (unsigned j = 0; j < Degree; ++j) local.terms[j] = local.terms[j] * eq;
         }
         auto sum = block_sum<Degree>(local, shared);
-        if (fused) {
-            __syncthreads();
-            const auto local_norm = i < size / 2 ? norm_terms(norms[2 * i], norms[2 * i + 1]) : RangeRound{};
-            const auto norm = block_sum<3>(local_norm, shared);
-            if (i < 32) emit_norm<Degree>(sum, norm, input.witness.equality_point[r], r, state, input, output);
-        } else {
+        if constexpr (Lanes == 1) {
+            if (fused) {
+                __syncthreads();
+                const auto local_norm = i < size / 2 ? norm_terms(norms[2 * i], norms[2 * i + 1]) : RangeRound{};
+                const auto norm = block_sum<3>(local_norm, shared);
+                if (i < 32) emit_norm<Degree>(sum, norm, input.witness.equality_point[r], r, state, input, output);
+            }
+        }
+        if (!fused) {
             if (i == 0) sum = tree_coefficients<Degree>(sum);
             if (i < 32) emit<Degree>(sum, input.witness.equality_point[r], r, state, output);
         }

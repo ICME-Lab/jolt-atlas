@@ -624,7 +624,13 @@ static Ext product_at(unsigned begin, unsigned end, Ext x) {
 static void verify_stage1_opening(const Stage1Records& records, Stage1Schedule schedule, Duplex seed,
                                   std::vector<Ext> point, const std::vector<uint8_t>& digits) {
     using Row = std::array<Ext, 8>;
-    require(records.success && records.proof_size <= stage1_proof_capacity, "standalone Stage 1 rejected");
+    if (!records.success || records.proof_size > stage1_proof_capacity) {
+        std::fprintf(stderr, "Stage 1 status=%u proof_bytes=%u norm=(%llu,%llu) norm_nonce=%llu\n",
+            records.success, records.proof_size, static_cast<unsigned long long>(records.norm.lo),
+            static_cast<unsigned long long>(records.norm.hi),
+            static_cast<unsigned long long>(records.nonces[2]));
+        require(false, "standalone Stage 1 rejected");
+    }
     ProofReader oracle{records.proof, records.proof_size, seed};
     const unsigned n = schedule.variables, basis = schedule.basis;
     const unsigned stages = basis <= 8 ? 0 : basis == 64 ? 2 : 1;
@@ -748,6 +754,9 @@ static void verify_stage1_opening(const Stage1Records& records, Stage1Schedule s
 }
 
 static void check_stage1_opening(unsigned n, unsigned basis, bool norm) {
+    std::printf("checking Stage 1 opening: witness_log2=%u basis=%u physical=%u\n",
+                n, basis, unsigned(norm));
+    std::fflush(stdout);
     const size_t size = size_t{1} << n, live = size - 3, len = size / 4;
     const PhysicalSegment segments[] = {{0, len / 2, 0}, {len / 2, len / 2, len + 4}};
     Stage1Schedule schedule{live, 8, n, basis};
@@ -1138,9 +1147,14 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
 }
 
 int main(int argc, char** argv) {
+    if (argc == 2 && !std::strcmp(argv[1], "--check-stage1-norm")) {
+        check_stage1_opening(7, 4, true);
+        check_stage1_opening(10, 4, true);
+        return 0;
+    }
     if (argc > 1) {
         if ((argc != 4 && argc != 5) || std::strcmp(argv[1], "--bench")) {
-            std::fprintf(stderr, "usage: %s [--bench WITNESS_LOG2 REPLAYS [dense|factored]]\n", argv[0]);
+            std::fprintf(stderr, "usage: %s [--check-stage1-norm | --bench WITNESS_LOG2 REPLAYS [dense|factored]]\n", argv[0]);
             return 2;
         }
         char *end_n{}, *end_replays{};
@@ -1162,6 +1176,7 @@ int main(int argc, char** argv) {
     check_fold_prefix(10, 4, true, true, true);
     check_fold_prefix(14, 4, true, true, true);
     check_stage1_opening(7, 4, false);
+    check_stage1_opening(7, 4, true);
     check_stage1_opening(10, 4, true);
     check_stage1_opening(8, 8, true);
     check_stage1_opening(10, 16, false);

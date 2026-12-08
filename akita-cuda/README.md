@@ -78,6 +78,9 @@ It also checks Stage 3 against a direct product sumcheck and scalar transcript
 with zero rounds and with multi-block coefficient or row rounds. The remaining
 CUDA tests cover the individual kernels.
 
+For a short check of the Stage 1 path that combines a quadratic range check
+with a physical norm, run `build/sm_103/sumcheck-check --check-stage1-norm`.
+
 ## Measure Stage 1 through Stage 3
 
 Run the proof checks, then replay the same Stage 1–3 graph with synthetic

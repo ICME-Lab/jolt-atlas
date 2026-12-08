@@ -41,6 +41,7 @@ struct RingRhsRow {
     size_t offset;       // canonical flat RHS coefficient offset
     unsigned width;
     bool must_be_zero;   // coefficient-packing consistency rows
+    const uint64_t* source{}; // optional direct view of a complete native row
 };
 
 // Evaluate the heterogeneous RHS at the sampled (tau1, alpha). Caller

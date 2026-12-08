@@ -1,6 +1,7 @@
 #include "terminal_opening.cuh"
 #include "field_digest.cuh"
 #include "kernel_common.cuh"
+#include "commitment_math.cuh"
 
 #include <algorithm>
 #include <memory>
@@ -23,12 +24,20 @@ __global__ void project(EorInput input, unsigned degree, uint64_t* physical, siz
         physical[i] = signed_digit(tensor_ring_digit(digits, i - i % degree, degree, i % degree)).c0;
 }
 
-__global__ void position_weights(const EorRecords* records, unsigned variables, unsigned ring_bits,
-                                  unsigned position_bits, size_t positions, Ext* weights) {
+__global__ void make_weights(const EorRecords* records, unsigned variables, unsigned ring_bits,
+                             unsigned position_bits, unsigned positions, unsigned blocks, Ext* weights,
+                             Ext* block_weights) {
     if (!records->success) return;
-    const unsigned live_bits = min(position_bits, variables - ring_bits);
-    for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < positions; i += size_t(gridDim.x) * blockDim.x)
-        weights[i] = (i >> live_bits) ? Ext{} : eq_table(records->point + ring_bits, live_bits, i);
+    const unsigned positional = min(position_bits, variables - ring_bits);
+    const unsigned block_start = ring_bits + position_bits;
+    const unsigned block_bits = variables > block_start ? variables - block_start : 0;
+    const size_t end = block_weights ? max(positions, blocks) : positions;
+    for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < end; i += size_t(gridDim.x) * blockDim.x) {
+        if (i < positions)
+            weights[i] = (i >> positional) ? Ext{} : eq_table(records->point + ring_bits, positional, i);
+        if (block_weights && i < blocks)
+            block_weights[i] = (i >> block_bits) ? Ext{} : eq_table(records->point + min(block_start, variables), block_bits, i);
+    }
 }
 
 __global__ void fold_positions(const EorRecords* records, const uint64_t* physical, size_t count,
@@ -56,15 +65,8 @@ __global__ void fold_positions(const EorRecords* records, const uint64_t* physic
     }
 }
 
-__global__ void publish_rows(const EorRecords* eor, unsigned variables, const uint64_t* fields, size_t prefix,
-                             unsigned degree, uint64_t* proof, TerminalRows* out) {
-    if (!eor->success) {
-        if (!threadIdx.x) out->success = 0;
-        return;
-    }
+__device__ void absorb_point(DuplexWarp& state, const EorRecords* eor, unsigned variables) {
     const unsigned lane = threadIdx.x;
-    auto state = DuplexWarp(eor->transcript);
-    // TerminalPoint is public and does not occupy bytes in the proof.
     for (unsigned start = 0; start < 2 * variables; start += 32) {
         const unsigned take = min(32u, 2 * variables - start);
         uint64_t word = 0;
@@ -74,6 +76,35 @@ __global__ void publish_rows(const EorRecords* eor, unsigned variables, const ui
         }
         state.absorb_words(word, take);
     }
+}
+
+__global__ void publish_point(const EorRecords* eor, unsigned variables, Duplex* checkpoint) {
+    if (!eor->success) return;
+    auto state = DuplexWarp(eor->transcript);
+    absorb_point(state, eor, variables);
+    state.store(*checkpoint);
+}
+
+__global__ void split_trace_digits(const EorRecords* eor, const uint64_t* rows, size_t count, unsigned degree,
+                                    unsigned planes, CommitDecomposition decomposition, int8_t* output) {
+    if (!eor->success) return;
+    const unsigned stride = degree * planes;
+    for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < count; i += size_t(gridDim.x) * blockDim.x) {
+        const size_t row = i / stride;
+        const auto c = rows[row * degree + i % degree];
+        output[i] = int8_t(commit_digit(c, (i % stride) / degree, decomposition));
+    }
+}
+
+__global__ void publish_rows(const EorRecords* eor, unsigned variables, const uint64_t* fields, size_t prefix,
+                             unsigned degree, uint64_t* proof, TerminalRows* out) {
+    if (!eor->success) {
+        if (!threadIdx.x) out->success = 0;
+        return;
+    }
+    const unsigned lane = threadIdx.x;
+    auto state = DuplexWarp(eor->transcript);
+    absorb_point(state, eor, variables);
     for (size_t start = 0; start < prefix; start += 32) {
         const unsigned take = unsigned(min(size_t{32}, prefix - start));
         uint64_t word = 0;
@@ -95,6 +126,35 @@ unsigned blocks_for(size_t count) {
 }
 
 } // namespace
+
+cudaError_t record_evaluation_trace(const EvaluationTraceRows& t, cudaStream_t stream) {
+    if (!t.eor || !t.input.digits || !t.degree || t.degree < 32 || t.degree > 2048 ||
+        t.input.ring_bits >= 32 || (1u << t.input.ring_bits) != t.degree ||
+        t.input.variables < t.input.ring_bits || t.input.variables > 32 || !t.positions ||
+        (t.positions & (t.positions - 1)) || !t.blocks || !t.physical || !t.folded || !t.weights ||
+        !t.input.live_digits || t.physical_count < t.input.live_digits ||
+        t.physical_count - t.input.live_digits >= t.degree || t.physical_count % t.degree ||
+        (t.physical_count - 1) / (size_t(t.positions) * t.degree) + 1 != t.blocks)
+        return cudaErrorInvalidValue;
+    project<<<blocks_for(t.physical_count), threads, 0, stream>>>(t.input, t.degree, t.physical, t.physical_count, t.eor);
+    const unsigned size = t.block_weights ? std::max(t.positions, t.blocks) : t.positions;
+    make_weights<<<blocks_for(size), threads, 0, stream>>>(t.eor, t.input.variables, t.input.ring_bits,
+        __builtin_ctz(t.positions), t.positions, t.blocks, t.weights, t.block_weights);
+    fold_positions<<<std::min(4096u, t.blocks), threads, 0, stream>>>(t.eor, t.physical, t.physical_count,
+        t.degree, t.positions, t.blocks, t.weights, t.folded);
+    if (t.checkpoint) publish_point<<<1, 32, 0, stream>>>(t.eor, t.input.variables, t.checkpoint);
+    return cudaGetLastError();
+}
+
+cudaError_t record_evaluation_trace_digits(const EvaluationTraceRows& t, unsigned degree,
+                                            unsigned planes, unsigned bits, int8_t* out, cudaStream_t stream) {
+    if (!t.eor || !t.folded || !t.blocks || !degree || t.degree % degree || !out ||
+        !planes || !bits || bits > 8 || planes > (64 + bits - 1) / bits) return cudaErrorInvalidValue;
+    const size_t count = size_t(t.blocks) * t.degree * planes;
+    split_trace_digits<<<blocks_for(count), threads, 0, stream>>>(t.eor, t.folded, count, degree, planes,
+        commit_decomposition(planes, bits), out);
+    return cudaGetLastError();
+}
 
 struct TerminalOpeningPlan {
     EorPlan* eor{};
@@ -171,14 +231,10 @@ cudaError_t append_terminal_opening(TerminalOpeningPlan** out, TerminalOpeningIn
     if (status == cudaSuccess) status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (status == cudaSuccess) {
         status = record_eor(plan->eor, stream);
+        if (status == cudaSuccess)
+            status = record_evaluation_trace({opening, plan->eor_records, physical_count, degree, input.positions,
+                input.blocks, plan->physical, plan->folded, plan->weights}, stream);
         if (status == cudaSuccess) {
-            const unsigned position_bits = __builtin_ctz(input.positions);
-            project<<<blocks_for(physical_count), threads, 0, stream>>>(opening, degree, plan->physical, physical_count, plan->eor_records);
-            position_weights<<<blocks_for(input.positions), threads, 0, stream>>>(plan->eor_records, opening.variables,
-                opening.ring_bits, position_bits, input.positions, plan->weights);
-            const unsigned grid = std::min(4096u, input.blocks);
-            fold_positions<<<grid, threads, 0, stream>>>(plan->eor_records, plan->physical, physical_count, degree,
-                input.positions, input.blocks, plan->weights, plan->folded);
             publish_rows<<<1, 32, 0, stream>>>(plan->eor_records, opening.variables, plan->folded, prefix, degree,
                 plan->e_wire, plan->rows);
             status = cudaGetLastError();
@@ -191,7 +247,8 @@ cudaError_t append_terminal_opening(TerminalOpeningPlan** out, TerminalOpeningIn
     if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&rows_node, graph,
         before ? &before : nullptr, before ? 1 : 0, prelude);
     const FoldSearchResponse response{{plan->physical, physical_count, nullptr, nullptr, 0, input.blocks,
-        input.positions, degree, input.inner_digit_planes, input.inner_digit_bits, false}, 0, plan->response};
+        input.positions, degree, input.inner_digit_planes, input.inner_digit_bits, false,
+        input.inner_digit_planes == 1}, 0, plan->response};
     const FoldSearchGroup group{s, plan->challenges, &response, 1, b};
     if (status == cudaSuccess) status = append_fold_search(&plan->search, graph, rows_node, &search_node,
         &plan->rows->transcript, input.fold_work, input.grind_blocks, &group, 1, plan->search_records, plan->nonces,

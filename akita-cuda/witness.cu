@@ -51,6 +51,12 @@ __device__ int digit(const Segment& s, size_t i, unsigned* success) {
         return commit_digit(value, plane, s.decomposition);
     }
     if (i >= s.source_count) return 0;
+    if (s.encoding == WitnessEncoding::SignedDigits) {
+        const int value = static_cast<const int8_t*>(s.source)[i];
+        const int half = 1 << (s.source_bits - 1);
+        if (value < -half || value >= half) atomicExch(success, 0u);
+        return value;
+    }
     const auto* packed = static_cast<const uint8_t*>(s.source);
     if (s.encoding == WitnessEncoding::NegativeBinary) return -int(packed[i / 8] >> (i % 8) & 1);
     return read_digit(PackedSource{packed, s.source_count, s.source_bits}, i);
@@ -128,10 +134,10 @@ cudaError_t prepare_witness(WitnessPlan** result, const WitnessSegment* segments
                   s.length % stride || s.source_count != s.length / s.digit_planes ||
                   s.source_count > SIZE_MAX / sizeof(uint64_t))) ||
                 (s.encoding == WitnessEncoding::NegativeBinary && s.source_count > s.length) ||
-                (s.encoding == WitnessEncoding::PackedSigned &&
+                ((s.encoding == WitnessEncoding::PackedSigned || s.encoding == WitnessEncoding::SignedDigits) &&
                  (!s.source_bits || s.source_bits > bits || s.source_count > s.length)) ||
                 (!rows && s.encoding != WitnessEncoding::NegativeBinary &&
-                 s.encoding != WitnessEncoding::PackedSigned)) {
+                 s.encoding != WitnessEncoding::PackedSigned && s.encoding != WitnessEncoding::SignedDigits)) {
                 free_witness(plan);
                 return cudaErrorInvalidValue;
             }

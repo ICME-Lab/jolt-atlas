@@ -5,6 +5,7 @@
 #include "fold_prefix.cuh"
 #include "recursive_fold.cuh"
 #include "opening_graph.cuh"
+#include "opening_layout.cuh"
 
 #include <algorithm>
 #include <chrono>
@@ -838,6 +839,14 @@ int main(int argc, char** argv) {
             synthetic_checks();
             return 0;
         }
+        if (argc == 3 && !std::strcmp(argv[1], "--opening-layout")) {
+            std::ifstream file(argv[2]);
+            OpeningLayout layout{};
+            if (!file || !read_opening_layout(file, layout))
+                throw std::runtime_error("invalid recursive opening layout");
+            std::printf("parsed fp64 recursive layout: variables=%u, folds=%zu\n", layout.variables, layout.levels.size());
+            return 0;
+        }
         if (argc == 3 && !std::strcmp(argv[1], "--oracle")) {
             run_fixture(argv[2], 0);
             return 0;
@@ -858,7 +867,7 @@ int main(int argc, char** argv) {
             run_fixture(argv[2], samples, limb_case);
             return 0;
         }
-        throw std::runtime_error("usage: commitment-check [--oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES | --bench-limbs FILE SAMPLES | --bench-fold-limbs FILE SAMPLES]");
+        throw std::runtime_error("usage: commitment-check [--opening-layout FILE | --oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES | --bench-limbs FILE SAMPLES | --bench-fold-limbs FILE SAMPLES]");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

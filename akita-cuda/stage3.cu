@@ -1,4 +1,5 @@
 #include "stage3.cuh"
+#include "scheduled_stage3.cuh"
 #include "duplex.cuh"
 #include "fold_prefix.cuh"
 #include "kernel_common.cuh"
@@ -422,7 +423,8 @@ cudaError_t build_stage3_child(Stage3Plan** result, Stage3Setup setup, unsigned 
     *result = nullptr;
     *graph = nullptr;
     if (!second || !third || stage2_variables > 32 ||
-        !setup.matrix || !setup.coefficient_weight || !setup.row_offsets || (setup.term_count && !setup.terms) ||
+        !setup.matrix || !setup.coefficient_weight ||
+        (!setup.scheduled && (!setup.row_offsets || (setup.term_count && !setup.terms))) ||
         !setup.slot || !setup.slot_size || setup.slot_size > UINT32_MAX - 7 ||
         setup.row_bits > 32 || setup.coefficient_bits > 32 ||
         setup.row_bits + setup.coefficient_bits > stage3_max_rounds ||
@@ -466,10 +468,14 @@ cudaError_t build_stage3_child(Stage3Plan** result, Stage3Setup setup, unsigned 
     if (status == cudaSuccess) {
         const Slot slot{plan->slot, slot_words};
         begin<<<1, 32, 0, stream>>>(second, plan->state);
-        if (windows)
-            equality_windows<<<windows, threads, 0, stream>>>(
+        if (setup.scheduled) {
+            status = record_scheduled_stage3(setup.scheduled, second, plan->weight, stream);
+        } else {
+            if (windows) equality_windows<<<windows, threads, 0, stream>>>(
                 second->point + setup.stage2_coefficient_bits, bits, plan->eq);
-        setup_weights<<<grid(setup.active_rows), threads, 0, stream>>>(setup, bits, windows, plan->eq, plan->weight, &plan->state->bad_recipe);
+            setup_weights<<<grid(setup.active_rows), threads, 0, stream>>>(setup, bits, windows, plan->eq, plan->weight,
+                &plan->state->bad_recipe);
+        }
         if (setup.coefficient_bits) {
             auto* partials = static_cast<Ext*>(plan->partials);
             if (tiles == 1) {
@@ -498,7 +504,7 @@ cudaError_t build_stage3_child(Stage3Plan** result, Stage3Setup setup, unsigned 
         record_rounds(*plan, rows, setup.coefficient_bits, third, slot, plan->endpoint + 1, stream);
         finish<<<1, 32, 0, stream>>>(plan->state, plan->endpoint + 1, third,
                                     setup.coefficient_bits + setup.row_bits, slot);
-        status = cudaGetLastError();
+        if (status == cudaSuccess) status = cudaGetLastError();
         const auto end = cudaStreamEndCapture(stream, graph);
         if (status == cudaSuccess) status = end;
     }

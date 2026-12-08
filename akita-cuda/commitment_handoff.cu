@@ -103,7 +103,7 @@ __global__ void evaluate_rows(WitnessBindingRecords* binding, unsigned tau1_coun
         return;
     }
     const auto item = rows[row];
-    if (item.offset > coefficients || item.width > coefficients - item.offset
+    if ((!item.source && (item.offset > coefficients || item.width > coefficients - item.offset))
         || (!item.must_be_zero && item.width > max_width)) {
         if (threadIdx.x == 0) {
             atomicExch(&binding->success, 0u);
@@ -114,7 +114,7 @@ __global__ void evaluate_rows(WitnessBindingRecords* binding, unsigned tau1_coun
     DotProduct c0{}, c1{};
     bool valid = true;
     for (unsigned i = threadIdx.x; i < item.width; i += blockDim.x) {
-        const uint64_t coefficient = rhs[item.offset + i];
+        const uint64_t coefficient = item.source ? item.source[i] : rhs[item.offset + i];
         valid &= coefficient < modulus && (!item.must_be_zero || coefficient == 0);
         if (!item.must_be_zero) {
             c0.accumulate(coefficient, powers[i].c0);
@@ -228,7 +228,7 @@ cudaError_t record_ring_rhs_claim(WitnessBindingRecords* binding, unsigned tau1_
                                  const RingRhsRow* rows, unsigned row_count,
                                  unsigned max_width, Ext* powers, Ext* partials,
                                  Ext* claim, cudaStream_t stream) {
-    if (!binding || !rhs || !rhs_coefficients || !rows || !row_count || row_count > INT32_MAX
+    if (!binding || (bool(rhs) != bool(rhs_coefficients)) || !rows || !row_count || row_count > INT32_MAX
         || tau1_count > 32 || row_count > (uint64_t{1} << tau1_count)
         || !max_width || max_width > 2048 || !powers || !partials || !claim)
         return cudaErrorInvalidValue;

@@ -43,9 +43,11 @@ cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph,
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
     const auto binding = witness_binding_schedule(input.binding);
-    if (!graph || !after || !input.witness || !input.binding || !input.transcript || !input.rhs || !input.rhs_rows ||
+    if (input.reduced && input.lifted_relation) return cudaErrorInvalidValue;
+    if (!graph || !after || !input.witness || !input.binding || !input.transcript || (bool(input.rhs) != bool(input.rhs_coefficients)) || !input.rhs_rows ||
         !output.binding_proof || !output.binding || !output.first || !output.second ||
         (input.product_count && !input.products) ||
+        (input.inner_count && !input.inner_products) ||
         (input.packing_count && (!input.packing_products || !input.prior_success)) ||
         bool(input.setup) != bool(output.third) || !binding.tau0_count ||
         binding.tau0_count != input.stage1.variables || input.stage1.live_digits != witness_digits(input.witness) ||
@@ -70,6 +72,8 @@ cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph,
     cudaGraph_t prefix{}, binding_graph{};
     cudaStream_t stream = nullptr;
     input.relation.relation_claim = plan->claim;
+    if (input.reduced) bind_reduced_relation(input.reduced, input.relation);
+    if (input.lifted_relation) bind_lifted_relation(input.lifted_relation, input.relation);
     if (status == cudaSuccess) status = build_fold_prefix_child(
         &plan->prefix, input.stage1, input.stage2, &output.binding->source, input.relation,
         output.first, output.second, input.setup, output.third, &prefix);
@@ -80,6 +84,11 @@ cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph,
             const auto& product = input.packing_products[i];
             status = record_packing_fold(product.plan, product.terms, product.weight, input.prior_success,
                 product.reduced, product.quotient, stream);
+        }
+        for (unsigned i = 0; status == cudaSuccess && i < input.inner_count; ++i) {
+            const auto& product = input.inner_products[i];
+            status = record_inner_quotient(product.plan, product.image, product.terms, product.response,
+                                            product.quotient, stream);
         }
         for (unsigned i = 0; status == cudaSuccess && i < input.product_count; ++i) {
             const auto& product = input.products[i];
@@ -93,8 +102,12 @@ cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph,
         if (status == cudaSuccess) status = record_ring_rhs_claim(output.binding, binding.tau1_count,
             input.rhs, input.rhs_coefficients, input.rhs_rows, input.rhs_row_count,
             input.rhs_max_width, plan->powers, plan->partials, plan->claim, stream);
+        if (status == cudaSuccess && input.reduced)
+            status = record_reduced_relation(input.reduced, output.binding, stream);
         if (status == cudaSuccess && input.weight_plan)
             status = record_ring_weights(input.weight_plan, output.binding, stream);
+        if (status == cudaSuccess && input.lifted_relation)
+            status = record_lifted_relation(input.lifted_relation, output.binding, stream);
         const auto end = cudaStreamEndCapture(stream, &binding_graph);
         if (status == cudaSuccess) status = end;
     }

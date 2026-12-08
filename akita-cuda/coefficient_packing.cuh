@@ -18,8 +18,15 @@ struct PackingInput {
 };
 
 struct PackingPlan;
+struct PackingWeights {
+    const Ext* positions; // [position][low-index]
+    const Ext* tail;
+    const Ext* blocks;
+};
 cudaError_t prepare_packing(PackingPlan** plan, PackingInput input, uint64_t* partials,
                             Ext* opening, unsigned* success);
+PackingWeights packing_weights(const PackingPlan* plan);
+size_t packing_digit_count(const PackingPlan* plan, unsigned digit_planes);
 cudaError_t record_packing(const PackingPlan* plan, cudaStream_t stream);
 // terms are the accepted challenges embedded in the ambient A ring;
 // reduced and quotient each have two planes of subring coefficients.
@@ -29,7 +36,7 @@ cudaError_t record_packing_fold(const PackingPlan* plan, const FoldTerm* terms, 
 // D-role input in [partial block][D subcolumn][digit plane][coefficient]
 // order. Supply blocks * 2 * subring * digit_planes output coefficients.
 cudaError_t record_packing_digits(const PackingPlan* plan, unsigned degree, unsigned digit_planes,
-                                   unsigned digit_bits, int64_t* output, cudaStream_t stream);
+                                   unsigned digit_bits, int8_t* output, cudaStream_t stream);
 void free_packing(PackingPlan* plan);
 
 } // namespace akita_cuda

@@ -2,9 +2,12 @@
 
 #include "commitment_handoff.cuh"
 #include "coefficient_packing.cuh"
+#include "inner_quotient.cuh"
 #include "fold_prefix.cuh"
 #include "witness.cuh"
 #include "ring_weights.cuh"
+#include "reduced_relation.cuh"
+#include "lifted_relation.cuh"
 
 namespace akita_cuda {
 
@@ -13,6 +16,14 @@ struct RecursiveRingProduct {
     const int64_t* centered;
     uint64_t* result;
     uint64_t* negacyclic{};
+};
+
+struct RecursiveInnerProduct {
+    const InnerQuotientPlan* plan;
+    const uint64_t* image;
+    const FoldTerm* terms;
+    const int64_t* response;
+    uint64_t* quotient;
 };
 
 struct RecursivePackingProduct {
@@ -41,6 +52,10 @@ struct RecursiveFoldInput {
     const RingWeightPlan* weight_plan{};
     const RecursivePackingProduct* packing_products{};
     unsigned packing_count{};
+    const RecursiveInnerProduct* inner_products{};
+    unsigned inner_count{};
+    const ReducedRelationPlan* reduced{};
+    const LiftedRelationPlan* lifted_relation{};
 };
 
 struct RecursiveFoldOutput {

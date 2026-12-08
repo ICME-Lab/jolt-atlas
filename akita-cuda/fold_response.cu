@@ -38,13 +38,17 @@ __global__ void validate_challenges(FoldResponseInput input, unsigned* success, 
 
 template<bool packed, unsigned Coefficients>
 __global__ void fold_blocks(FoldResponseInput input, CommitDecomposition decomposition,
-                            size_t count, unsigned blocks_per_part, int64_t* partials, const unsigned* success, const unsigned* challenge_success) {
+                            size_t count, unsigned blocks_per_part, int64_t* partials, unsigned* success, const unsigned* challenge_success) {
     extern __shared__ int16_t digits[];
     const size_t first = size_t(blockIdx.y) * blocks_per_part;
     const size_t last = min(size_t(input.blocks), first + blocks_per_part);
     const size_t rows = count / input.degree;
     if (challenge_success && !*challenge_success) return;
-    const bool valid = *success != 0;
+    // A centered-value overflow in another block must not make the
+    // digit-loading barriers divergent in this block.
+    __shared__ unsigned valid;
+    if (!threadIdx.x) valid = atomicAdd(success, 0u);
+    __syncthreads();
     for (size_t row = blockIdx.x; row < rows; row += gridDim.x) {
         const unsigned plane = row % input.digit_planes;
         const size_t position = row / input.digit_planes;
@@ -65,7 +69,15 @@ __global__ void fold_blocks(FoldResponseInput input, CommitDecomposition decompo
                                               input.live_coefficients, input.digit_bits}, at);
                 } else {
                     const auto* fields = static_cast<const uint64_t*>(input.source);
-                    value = commit_digit(at < input.live_coefficients ? fields[at] : 0, plane, decomposition);
+                    const uint64_t x = at < input.live_coefficients ? fields[at] : 0;
+                    if (input.centered_single) {
+                        const int64_t centered = x > modulus / 2 ? -int64_t(modulus - x) : int64_t(x);
+                        const bool outside = centered < INT16_MIN || centered > INT16_MAX;
+                        if (outside) atomicExch(success, 0u);
+                        value = outside ? 0 : int(centered);
+                    } else {
+                        value = commit_digit(x, plane, decomposition);
+                    }
                 }
                 digits[i] = int16_t(value);
             }
@@ -89,7 +101,7 @@ __global__ void fold_blocks(FoldResponseInput input, CommitDecomposition decompo
 
 template<bool packed>
 void launch_fold_blocks(FoldResponseInput input, CommitDecomposition decomposition, size_t count,
-                        unsigned parts, unsigned blocks_per_part, int64_t* partials, const unsigned* success,
+                        unsigned parts, unsigned blocks_per_part, int64_t* partials, unsigned* success,
                         cudaStream_t stream, const unsigned* challenge_success) {
     const unsigned lanes = std::min(256u, input.degree);
     const dim3 grid(unsigned(std::min<size_t>(max_blocks, count / input.degree)), parts);
@@ -135,6 +147,7 @@ cudaError_t prepare_fold_response(FoldResponsePlan** result, FoldResponseInput i
         input.degree < 32 || input.degree > 2048 || (input.degree & (input.degree - 1)) ||
         !input.digit_bits || input.digit_bits > (input.packed ? 8u : 16u) ||
         !input.digit_planes || (input.packed && input.digit_planes != 1) ||
+        (input.centered_single && (input.packed || input.digit_planes != 1)) ||
         input.digit_planes > (64 + input.digit_bits - 1) / input.digit_bits + 1)
         return cudaErrorInvalidValue;
     const size_t ring_size = size_t(input.positions) * input.degree;

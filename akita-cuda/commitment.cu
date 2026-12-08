@@ -509,7 +509,7 @@ void free_matrix(MatrixPlan& plan) {
 } // namespace
 
 struct CommitmentPlan {
-    MatrixPlan inner, outer;
+    MatrixPlan inner, outer, outer_cyclic;
     unsigned blocks{}, slice_count{}, digit_bits{}, inner_rows{};
     bool tensor{};
     CommitmentDigits inner_digits{}, outer_digits{};
@@ -521,27 +521,103 @@ struct CommitmentPlan {
     uint32_t* inputs{};
     uint32_t* products{};
     uint64_t* inner_image{};
-    uint64_t* outer_image{};
+    uint64_t* outer_image{}, *outer_quotients{};
 };
+
+namespace {
+void free_compression(std::vector<CompressionPlan>& maps);
+}
 
 void free_commitment(CommitmentPlan* p) {
     if (!p) return;
     free_matrix(p->inner);
     free_matrix(p->outer);
-    for (auto& map : p->maps) {
+    free_matrix(p->outer_cyclic);
+    free_compression(p->maps);
+    if (p->slices) cudaFree(p->slices);
+    if (p->inputs) cudaFree(p->inputs);
+    if (p->products) cudaFree(p->products);
+    if (p->inner_image) cudaFree(p->inner_image);
+    if (p->outer_image) cudaFree(p->outer_image);
+    if (p->outer_quotients) cudaFree(p->outer_quotients);
+    delete p;
+}
+
+namespace {
+
+cudaError_t prepare_compression(std::vector<CompressionPlan>& maps, std::vector<CommitmentStageView>& views,
+                                const CommitmentCompression* stages, unsigned count, size_t input,
+                                size_t& input_words, size_t& output_words, cudaStream_t stream) {
+    auto status = cudaSuccess;
+    maps.resize(count);
+    views.reserve(count);
+    const auto account = [&](const MatrixPlan& m) {
+        const size_t extent = size_t(m.shape.degree) * m.shape.primes;
+        input_words = std::max(input_words, extent * m.shape.width);
+        output_words = std::max(output_words, extent * m.shape.rows);
+    };
+    for (unsigned i = 0; i < count; ++i) {
+        const auto desc = stages[i];
+        auto& map = maps[i];
+        map.input_coefficients = input;
+        status = prepare_matrix(map.negacyclic, desc.matrix, 1, 1, true, stream);
+        if (status != cudaSuccess) return status;
+        account(map.negacyclic);
+
+        const size_t output = size_t(desc.matrix.rows) * desc.matrix.degree;
+        status = cudaMalloc(&map.packed, input * sizeof(uint64_t));
+        if (status == cudaSuccess) status = cudaMalloc(&map.image, output * sizeof(uint64_t));
+        if (status == cudaSuccess && desc.quotient_lift) {
+            status = prepare_matrix(map.cyclic, desc.matrix, 1, 1, false, stream);
+            if (status != cudaSuccess) return status;
+            account(map.cyclic);
+            status = cudaMalloc(&map.quotient, output * sizeof(uint64_t));
+        }
+        if (status != cudaSuccess) return status;
+        views.push_back({map.packed, input * sizeof(uint64_t), map.image, map.quotient, output});
+        input = output;
+    }
+    return status;
+}
+
+bool valid_compression(const CommitmentCompression* stages, unsigned count, size_t input) {
+    if (count && !stages) return false;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto matrix = stages[i].matrix;
+        if (!valid_matrix(matrix) || matrix.rows != 1 || !input || input > SIZE_MAX / 64 ||
+            matrix.columns != (input * 64 - 1) / matrix.degree + 1)
+            return false;
+        input = matrix.degree;
+    }
+    return true;
+}
+
+cudaError_t record_compression(const std::vector<CompressionPlan>& maps, const uint64_t* input,
+                               uint32_t* inputs, uint32_t* products, cudaStream_t stream) {
+    for (const auto& map : maps) {
+        pack_negative_binary<<<grid_for(map.input_coefficients * 8, threads), threads, 0, stream>>>(
+            input, map.input_coefficients, map.packed);
+        const CompressionSource source{map.packed, map.input_coefficients * 64};
+        auto status = multiply<true>(map.negacyclic, source, 1, inputs, products, map.image, stream);
+        if (status == cudaSuccess && map.quotient)
+            status = multiply<false>(map.cyclic, source, 1, inputs, products, map.quotient, stream, map.image);
+        if (status != cudaSuccess) return status;
+        input = map.image;
+    }
+    return cudaGetLastError();
+}
+
+void free_compression(std::vector<CompressionPlan>& maps) {
+    for (auto& map : maps) {
         free_matrix(map.negacyclic);
         free_matrix(map.cyclic);
         if (map.packed) cudaFree(map.packed);
         if (map.image) cudaFree(map.image);
         if (map.quotient) cudaFree(map.quotient);
     }
-    if (p->slices) cudaFree(p->slices);
-    if (p->inputs) cudaFree(p->inputs);
-    if (p->products) cudaFree(p->products);
-    if (p->inner_image) cudaFree(p->inner_image);
-    if (p->outer_image) cudaFree(p->outer_image);
-    delete p;
 }
+
+} // namespace
 
 static cudaError_t prepare(CommitmentPlan& p, const CommitmentSchedule& s, cudaStream_t stream) {
     p.blocks = s.blocks;
@@ -582,30 +658,17 @@ static cudaError_t prepare(CommitmentPlan& p, const CommitmentSchedule& s, cudaS
         size_t current = size_t(s.slice_count) * s.outer.rows * s.outer.degree;
         status = cudaMalloc(&p.outer_image, current * sizeof(uint64_t));
         if (status != cudaSuccess) return status;
-        p.maps.resize(s.map_count);
-        p.stage_views.reserve(s.map_count);
-        for (unsigned i = 0; i < s.map_count; ++i) {
-            const auto desc = s.maps[i];
-            auto& m = p.maps[i];
-            m.input_coefficients = current;
-            status = prepare_matrix(m.negacyclic, desc.matrix, 1, 1, true, stream);
+        if (s.retain_outer_quotients) {
+            status = prepare_matrix(p.outer_cyclic, s.outer, s.slice_count, 1u << (s.outer_digits.log_basis - 1),
+                                    false, stream);
             if (status != cudaSuccess) return status;
-            account(m.negacyclic);
-            status = cudaMalloc(&m.packed, current * 8);
+            account(p.outer_cyclic);
+            status = cudaMalloc(&p.outer_quotients, current * sizeof(uint64_t));
             if (status != cudaSuccess) return status;
-            const size_t output_size = size_t(desc.matrix.rows) * desc.matrix.degree;
-            status = cudaMalloc(&m.image, output_size * sizeof(uint64_t));
-            if (status != cudaSuccess) return status;
-            if (desc.quotient_lift) {
-                status = prepare_matrix(m.cyclic, desc.matrix, 1, 1, false, stream);
-                if (status != cudaSuccess) return status;
-                account(m.cyclic);
-                status = cudaMalloc(&m.quotient, output_size * sizeof(uint64_t));
-                if (status != cudaSuccess) return status;
-            }
-            p.stage_views.push_back({m.packed, current * 8, m.image, m.quotient, output_size});
-            current = output_size;
         }
+        status = prepare_compression(p.maps, p.stage_views, s.maps, s.map_count,
+                                     current, input_words, output_words, stream);
+        if (status != cudaSuccess) return status;
     }
     status = cudaMalloc(&p.inputs, input_words * sizeof(uint32_t));
     if (status != cudaSuccess) return status;
@@ -637,15 +700,9 @@ cudaError_t prepare_commitment(CommitmentPlan** result, const CommitmentSchedule
             (s.inner.degree / s.outer.degree) * s.outer_digits.count
             || size_t(s.slice_count) * s.outer.rows * s.outer.degree > SIZE_MAX / sizeof(uint64_t))
             return cudaErrorInvalidValue;
-        size_t live = size_t(s.slice_count) * s.outer.rows * s.outer.degree;
-        for (unsigned i = 0; i < s.map_count; ++i) {
-            const auto m = s.maps[i].matrix;
-            if (!valid_matrix(m) || m.rows != 1 || live > SIZE_MAX / 64
-                || m.columns != (live * 64 + m.degree - 1) / m.degree)
-                return cudaErrorInvalidValue;
-            live = m.degree;
-        }
-    } else if (s.outer.coefficients || s.map_count) {
+        if (!valid_compression(s.maps, s.map_count, size_t(s.slice_count) * s.outer.rows * s.outer.degree))
+            return cudaErrorInvalidValue;
+    } else if (s.outer.coefficients || s.map_count || s.retain_outer_quotients) {
         return cudaErrorInvalidValue;
     }
     auto* p = new (std::nothrow) CommitmentPlan;
@@ -705,10 +762,16 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
     const auto& b = p->outer;
     const size_t b_stride = size_t(b.shape.degree) * b.shape.rows;
     for (unsigned start = 0; start < p->slice_count;) {
-        const unsigned count = std::min(b.batch_tile, p->slice_count - start);
+        const unsigned tile = p->outer_quotients ? std::min(b.batch_tile, p->outer_cyclic.batch_tile) : b.batch_tile;
+        const unsigned count = std::min(tile, p->slice_count - start);
         const OuterSource source{p->inner_image, p->slices, a.shape.degree, p->inner_rows,
                                  p->outer_digits.count, start, p->outer_decomposition};
-        multiply<true>(b, source, count, p->inputs, p->products, p->outer_image + size_t(start) * b_stride, stream);
+        auto* image = p->outer_image + size_t(start) * b_stride;
+        status = multiply<true>(b, source, count, p->inputs, p->products, image, stream);
+        if (status == cudaSuccess && p->outer_quotients)
+            status = multiply<false>(p->outer_cyclic, source, count, p->inputs, p->products,
+                p->outer_quotients + size_t(start) * b_stride, stream, image);
+        if (status != cudaSuccess) return status;
         start += count;
     }
     status = cudaGetLastError();
@@ -717,17 +780,7 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
         status = cudaEventRecordWithFlags(events->after_outer, stream, cudaEventRecordExternal);
         if (status != cudaSuccess) return status;
     }
-    const uint64_t* current = p->outer_image;
-    for (auto& map : p->maps) {
-        pack_negative_binary<<<grid_for(map.input_coefficients * 8, threads), threads, 0, stream>>>(
-            current, map.input_coefficients, map.packed);
-        const CompressionSource source{map.packed, map.input_coefficients * 64};
-        multiply<true>(map.negacyclic, source, 1, p->inputs, p->products, map.image, stream);
-        if (map.quotient)
-            multiply<false>(map.cyclic, source, 1, p->inputs, p->products, map.quotient, stream, map.image);
-        current = map.image;
-    }
-    status = cudaGetLastError();
+    status = record_compression(p->maps, p->outer_image, p->inputs, p->products, stream);
     if (status == cudaSuccess && events)
         status = cudaEventRecordWithFlags(events->after_compression, stream, cudaEventRecordExternal);
     return status;
@@ -739,7 +792,7 @@ CommitmentView commitment_view(const CommitmentPlan* p) {
     const size_t outer = size_t(p->slice_count) * p->outer.shape.rows * p->outer.shape.degree;
     CommitmentView result{p->inner_image, inner, p->outer_image, outer,
                           outer ? p->outer_image : p->inner_image, outer ? outer : inner,
-                          p->stage_views.data(), unsigned(p->stage_views.size()), p->digit_bits};
+                          p->stage_views.data(), unsigned(p->stage_views.size()), p->digit_bits, p->outer_quotients};
     if (!p->stage_views.empty()) {
         result.public_payload = p->stage_views.back().image;
         result.public_coefficients = p->stage_views.back().coefficients;
@@ -821,6 +874,95 @@ void free_ring_product(RingProductPlan* plan) {
     cudaFree(plan->inputs);
     cudaFree(plan->products);
     cudaFree(plan->image);
+    delete plan;
+}
+
+namespace {
+
+struct OpeningDigitSource {
+    const int8_t* values;
+
+    __device__ uint32_t load(size_t polynomial, unsigned k, Transform t, CommitPrime prime) const {
+        return commit_signed_residue(values[polynomial * t.degree + k], prime);
+    }
+};
+
+} // namespace
+
+struct OpeningMaterialPlan {
+    MatrixPlan reduced, cyclic;
+    std::vector<CompressionPlan> maps;
+    std::vector<CommitmentStageView> views;
+    uint32_t* inputs{}, *products{};
+    uint64_t* image{}, *quotient{};
+    size_t count{};
+    size_t digits{};
+};
+
+cudaError_t prepare_opening_material(OpeningMaterialPlan** out, CommitmentMatrix matrix,
+                                     unsigned digit_bits, bool quotient, const CommitmentCompression* maps,
+                                     unsigned map_count, cudaStream_t stream) {
+    if (!out) return cudaErrorInvalidValue;
+    *out = nullptr;
+    const size_t count = size_t(matrix.rows) * matrix.degree;
+    if (!valid_matrix(matrix) || !digit_bits || digit_bits > 8 || !valid_compression(maps, map_count, count))
+        return cudaErrorInvalidValue;
+    for (unsigned i = 0; i < map_count; ++i)
+        if (maps[i].quotient_lift != quotient) return cudaErrorInvalidValue;
+    auto* plan = new (std::nothrow) OpeningMaterialPlan;
+    if (!plan) return cudaErrorMemoryAllocation;
+    plan->count = count;
+    plan->digits = size_t(matrix.degree) * matrix.columns;
+    cudaError_t status;
+    try {
+        const unsigned bound = 1u << (digit_bits - 1);
+        status = prepare_matrix(plan->reduced, matrix, 1, bound, true, stream);
+        if (status == cudaSuccess && quotient) status = prepare_matrix(plan->cyclic, matrix, 1, bound, false, stream);
+        const size_t size = size_t(matrix.degree) * plan->reduced.shape.primes;
+        size_t input_words = size * matrix.columns, output_words = size * matrix.rows;
+        if (status == cudaSuccess) status = prepare_compression(plan->maps, plan->views, maps, map_count,
+            count, input_words, output_words, stream);
+        if (status == cudaSuccess) status = cudaMalloc(&plan->inputs, input_words * sizeof(uint32_t));
+        if (status == cudaSuccess) status = cudaMalloc(&plan->products, output_words * sizeof(uint32_t));
+        if (status == cudaSuccess) status = cudaMalloc(&plan->image, count * sizeof(uint64_t));
+        if (status == cudaSuccess && quotient) status = cudaMalloc(&plan->quotient, count * sizeof(uint64_t));
+    } catch (const std::bad_alloc&) {
+        status = cudaErrorMemoryAllocation;
+    }
+    if (status == cudaSuccess) *out = plan;
+    else free_opening_material(plan);
+    return status;
+}
+
+cudaError_t record_opening_material(const OpeningMaterialPlan* plan, const int8_t* digits, cudaStream_t stream) {
+    if (!plan || !digits) return cudaErrorInvalidValue;
+    const OpeningDigitSource source{digits};
+    auto status = multiply<true>(plan->reduced, source, 1, plan->inputs, plan->products, plan->image, stream);
+    if (status == cudaSuccess && plan->quotient)
+        status = multiply<false>(plan->cyclic, source, 1, plan->inputs, plan->products, plan->quotient, stream, plan->image);
+    if (status == cudaSuccess)
+        status = record_compression(plan->maps, plan->image, plan->inputs, plan->products, stream);
+    return status;
+}
+
+OpeningMaterialView opening_material(const OpeningMaterialPlan* plan) {
+    if (!plan) return {};
+    const auto* payload = plan->views.empty() ? plan->image : plan->views.back().image;
+    const size_t count = plan->views.empty() ? plan->count : plan->views.back().coefficients;
+    return {plan->image, plan->quotient, plan->count, payload, count, plan->views.data(), unsigned(plan->views.size())};
+}
+
+size_t opening_material_digit_count(const OpeningMaterialPlan* plan) { return plan ? plan->digits : 0; }
+
+void free_opening_material(OpeningMaterialPlan* plan) {
+    if (!plan) return;
+    free_matrix(plan->reduced);
+    free_matrix(plan->cyclic);
+    free_compression(plan->maps);
+    cudaFree(plan->image);
+    cudaFree(plan->quotient);
+    cudaFree(plan->inputs);
+    cudaFree(plan->products);
     delete plan;
 }
 

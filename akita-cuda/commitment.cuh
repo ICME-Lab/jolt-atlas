@@ -46,6 +46,7 @@ struct CommitmentSchedule {
     unsigned map_count{};
     bool split_inner_matrix{};
     size_t inner_scratch_bytes{}; // zero selects the default budget
+    bool retain_outer_quotients{}; // quotient-lift relation material
 };
 
 struct CommitmentStageView {
@@ -66,6 +67,7 @@ struct CommitmentView {
     const CommitmentStageView* stages; // host descriptors, device data
     unsigned stage_count;
     unsigned input_digit_bits; // zero for a canonical fp64 source
+    const uint64_t* outer_quotients{};
 };
 
 struct CommitmentTileEvents {
@@ -103,5 +105,27 @@ cudaError_t prepare_ring_product(RingProductPlan** plan, CommitmentMatrix matrix
 cudaError_t record_ring_product(const RingProductPlan* plan, const int64_t* centered, uint64_t* result,
                                 cudaStream_t stream, uint64_t* negacyclic = nullptr);
 void free_ring_product(RingProductPlan* plan);
+
+// D image, its optional ordinary-product quotient and the scheduled H chain.
+// E digits are concatenated in relation-group order, then block, D-ring
+// subcolumn, digit plane, coefficient order.
+struct OpeningMaterialView {
+    const uint64_t* image;
+    const uint64_t* quotient;
+    size_t coefficients;
+    const uint64_t* public_payload;
+    size_t public_coefficients;
+    const CommitmentStageView* stages;
+    unsigned stage_count;
+};
+
+struct OpeningMaterialPlan;
+cudaError_t prepare_opening_material(OpeningMaterialPlan** plan, CommitmentMatrix matrix,
+                                     unsigned digit_bits, bool quotient, const CommitmentCompression* maps,
+                                     unsigned map_count, cudaStream_t stream);
+cudaError_t record_opening_material(const OpeningMaterialPlan* plan, const int8_t* digits, cudaStream_t stream);
+OpeningMaterialView opening_material(const OpeningMaterialPlan* plan);
+size_t opening_material_digit_count(const OpeningMaterialPlan* plan);
+void free_opening_material(OpeningMaterialPlan* plan);
 
 } // namespace akita_cuda

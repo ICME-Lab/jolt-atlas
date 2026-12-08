@@ -21,6 +21,7 @@ def main():
     proof_mode = parser.add_mutually_exclusive_group()
     proof_mode.add_argument("--verify-opening", type=Path, metavar="PROOF")
     proof_mode.add_argument("--write-opening-reference", type=Path, metavar="PROOF")
+    proof_mode.add_argument("--write-opening-layout", type=Path, metavar="LAYOUT")
     parser.add_argument("--variables", type=int, default=21)
     args = parser.parse_args()
     root = args.akita.resolve()
@@ -30,19 +31,25 @@ def main():
     files = ("oracle.akcommit", "workload.akcommit", "binding.akcommit")
     output = args.output.resolve()
     opening = args.verify_opening or args.write_opening_reference
-    if not opening:
+    layout = args.write_opening_layout
+    if not (opening or layout):
         output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as task:
         project = Path(task)
         (project / "src").mkdir()
         source = Path(__file__).with_name("opening-oracle.rs") if opening else Path(__file__).with_suffix(".rs")
+        if layout:
+            source = source.with_name("opening-layout.rs")
         shutil.copyfile(source, project / "src/main.rs")
         crates = ["akita-config", "akita-params", "akita-types", "akita-cpu-backend", "akita-pcs"]
-        if opening:
+        if opening or layout:
             crates.remove("akita-pcs")
-            crates.extend(["akita-prover", "akita-verifier"])
-        deps = "\n".join(f'{name} = {{ path = {json.dumps(str(root / "crates" / name))} }}' for name in crates)
         if opening:
+            crates.extend(["akita-prover", "akita-verifier"])
+        if layout:
+            crates.append("akita-serialization")
+        deps = "\n".join(f'{name} = {{ path = {json.dumps(str(root / "crates" / name))} }}' for name in crates)
+        if opening or layout:
             deps += f'\nakita-pcs = {{ path = {json.dumps(str(root / "crates/akita-pcs"))}, features = ["cuda-sumcheck-no-pow"] }}'
         (project / "Cargo.toml").write_text(f"""[package]
 name = "akita-cuda-commitment-fixture"
@@ -60,6 +67,8 @@ jolt-field = {{ git = "https://github.com/a16z/jolt", rev = "{JOLT}", default-fe
         if opening:
             mode = "verify" if args.verify_opening else "reference"
             arguments = [str(opening.resolve()), mode, str(args.variables)]
+        if layout:
+            arguments = [str(layout.resolve()), str(args.variables)]
         command = ["cargo", f"+{args.toolchain}", "run", "--quiet"]
         if opening:
             command.append("--release")
@@ -67,7 +76,7 @@ jolt-field = {{ git = "https://github.com/a16z/jolt", rev = "{JOLT}", default-fe
             *command, "--manifest-path", str(project / "Cargo.toml"),
             "--target-dir", str((args.target_dir or root / "target").resolve()), "--", str(root), *arguments,
         ], check=True)
-        if not opening:
+        if not (opening or layout):
             for path in staged:
                 shutil.copyfile(path, output / path.name)
 

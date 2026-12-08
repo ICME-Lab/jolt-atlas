@@ -145,7 +145,7 @@ __global__ void finish_product(const Ext* scratch, unsigned width, unsigned part
 }
 
 __global__ void unpack_digits(const uint64_t* partials, size_t count, unsigned degree, unsigned planes,
-                              CommitDecomposition decomposition, const unsigned* success, int64_t* output) {
+                              CommitDecomposition decomposition, const unsigned* success, int8_t* output) {
     if (!*success) return;
     const unsigned row_stride = degree * planes;
     for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < count;
@@ -166,6 +166,14 @@ struct PackingPlan {
     unsigned* success;
     Ext* weights{}, *tail{}, *blocks{}, *partial_opening{}, *folded{};
 };
+
+PackingWeights packing_weights(const PackingPlan* plan) {
+    return plan ? PackingWeights{plan->weights, plan->tail, plan->blocks} : PackingWeights{};
+}
+
+size_t packing_digit_count(const PackingPlan* plan, unsigned digit_planes) {
+    return plan ? size_t(plan->input.blocks) * 2 * plan->input.subring * digit_planes : 0;
+}
 
 cudaError_t prepare_packing(PackingPlan** out, PackingInput input, uint64_t* partials,
                             Ext* opening, unsigned* success) {
@@ -226,7 +234,7 @@ cudaError_t record_packing_fold(const PackingPlan* plan, const FoldTerm* terms, 
 }
 
 cudaError_t record_packing_digits(const PackingPlan* plan, unsigned degree, unsigned digit_planes,
-                                   unsigned digit_bits, int64_t* output, cudaStream_t stream) {
+                                   unsigned digit_bits, int8_t* output, cudaStream_t stream) {
     if (!plan || !degree || (degree & (degree - 1)) || (2 * plan->input.subring) % degree ||
         !digit_bits || digit_bits > 8 || !digit_planes || digit_planes > (64 + digit_bits - 1) / digit_bits ||
         !output) return cudaErrorInvalidValue;

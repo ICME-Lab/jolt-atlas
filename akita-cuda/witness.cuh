@@ -6,7 +6,7 @@
 
 namespace akita_cuda {
 
-enum class WitnessEncoding : unsigned { CanonicalRows, CenteredRows, NegativeBinary, PackedSigned };
+enum class WitnessEncoding : unsigned { CanonicalRows, CenteredRows, NegativeBinary, PackedSigned, SignedDigits };
 
 // Physical intervals from Akita's WitnessLayout. Gaps are zero. Canonical
 // and centered rows store contiguous u64 field residues and i64 fold

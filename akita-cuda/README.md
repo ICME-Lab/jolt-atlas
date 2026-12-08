@@ -175,12 +175,29 @@ runs EOR, projects the logical digits into the A ring, publishes the E
 prefix and omitted-block digest, searches the terminal response, and
 writes its Golomb–Rice payload. The graph assembles the proof on device.
 
-The public Akita schedule still needs an adapter that constructs all level
-descriptions. In particular, the per-level opening preparation graphs,
-witness spans, D/compression material and relation-weight term recipes
-must be derived from that schedule. The graph driver does not compile
-those inputs itself. The upstream verifier has not verified GPU-generated
-bytes end to end.
+`export-commitment.py --write-opening-layout` exports the typed witness
+layout, challenge bounds and transcript work from the upstream fp64
+recursive catalog. `opening_layout.cuh` binds that layout to device
+material for Z, E, T, the explicit quotient rows and the compression
+witness. The commitment kernels can produce D and H as well as the
+retained B and F material. `inner_quotient.cuh` produces the A quotient
+from the accepted sparse fold and the retained A evaluations.
+`reduced_relation.cuh` prepares the singleton evaluation-trace Stage 2
+weights on device. `lifted_relation.cuh` prepares the coefficient factor,
+Z/E/T and quotient lanes, the coefficient-packing opening terms, and
+the sparse compression weights. `scheduled_stage3.cuh` prepares the
+setup-product weights using the live Stage 2 point, alpha and tau1. The
+catalog supplies the serialized setup-prefix slot and its geometry.
+`build_scheduled_opening` assembles these parts and the successor
+commitments into one graph from the exported schedule.
+
+The scheduled graph can record coefficient-packing or EOR and the D/H
+material ahead of the fold search. The caller still prepares the physical
+setup views, device buffers, fold-search inputs, and the initial transcript.
+GPU-produced proof bytes
+have yet to pass end-to-end verification by the upstream verifier.
+`commitment-check --opening-layout FILE` checks an exported layout
+without starting CUDA.
 
 The component tests include coefficient-packing and terminal byte checks
 through `sumcheck-check --check-opening-components`. A synthetic opening

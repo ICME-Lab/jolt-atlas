@@ -7,6 +7,26 @@
 
 namespace akita_cuda {
 
+// Materialize the native E rows of a clear singleton Ext2 evaluation trace
+// after EOR. The same physical ring table feeds the accepted response.
+// Buffer extents are in coefficients: physical rounds the logical witness up
+// to one A ring, folded has blocks * degree, and weights has positions entries.
+struct EvaluationTraceRows {
+    EorInput input;
+    const EorRecords* eor;
+    size_t physical_count;
+    unsigned degree, positions, blocks;
+    uint64_t* physical;
+    uint64_t* folded;
+    Ext* weights;
+    Ext* block_weights{}; // optional, blocks entries
+    Duplex* checkpoint{}; // optional, after absorbing the public EOR point
+};
+
+cudaError_t record_evaluation_trace(const EvaluationTraceRows& trace, cudaStream_t stream);
+cudaError_t record_evaluation_trace_digits(const EvaluationTraceRows& trace, unsigned d_degree,
+                                            unsigned planes, unsigned bits, int8_t* output, cudaStream_t stream);
+
 // Clear, singleton fp64 Ext2 suffix, after the predecessor's final sumcheck.
 // The witness is in logical packed-digit order. This plan performs the
 // terminal ring-subfield projection and retains the exact Akita message order.

@@ -5,6 +5,7 @@
 namespace akita_cuda {
 
 struct Stage2Records;
+struct ScheduledStage3;
 
 // Ring-side setup projection supplied in sparse row order. Each term adds
 // scale * eq(Stage2.point[coefficient_bits..], lane) to its setup row.
@@ -26,6 +27,7 @@ struct Stage3Setup {
     unsigned row_bits;
     unsigned coefficient_bits;
     unsigned stage2_coefficient_bits;
+    const ScheduledStage3* scheduled{};
 };
 
 struct Stage3Round { Ext constant, quadratic; };

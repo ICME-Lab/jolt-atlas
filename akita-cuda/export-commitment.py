@@ -25,7 +25,11 @@ def main():
     proof_mode.add_argument("--write-opening-layout", type=Path, metavar="LAYOUT")
     parser.add_argument("--variables", type=int, default=21)
     parser.add_argument("--onehot", action="store_true", help="use the upstream fp64 onehot schedule")
+    parser.add_argument("--matched-dense", action="store_true",
+                        help="use the direct dense schedule and the same indicator table as --onehot")
     args = parser.parse_args()
+    if args.onehot and args.matched_dense:
+        parser.error("choose --onehot or --matched-dense")
     root = args.akita.resolve()
     actual = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
     if actual != REVISION:
@@ -47,7 +51,7 @@ def main():
         if opening or layout:
             crates.remove("akita-pcs")
         if opening:
-            crates.extend(["akita-prover", "akita-verifier"])
+            crates.extend(["akita-prover", "akita-verifier", "akita-serialization"])
         if layout:
             crates.append("akita-serialization")
         deps = "\n".join(f'{name} = {{ path = {json.dumps(str(root / "crates" / name))} }}' for name in crates)
@@ -72,10 +76,10 @@ jolt-field = {{ git = "https://github.com/a16z/jolt", rev = "{JOLT}", default-fe
             arguments = [str(opening.resolve()), mode, str(args.variables)]
         if layout:
             arguments = [str(layout.resolve()), str(args.variables)]
-        if args.onehot:
+        if args.onehot or args.matched_dense:
             if not (opening or layout):
-                parser.error("--onehot requires an opening fixture or layout action")
-            arguments.append("onehot")
+                parser.error("select an opening fixture or layout action")
+            arguments.append("onehot" if args.onehot else "matched-dense")
         command = ["cargo", f"+{args.toolchain}", "run", "--quiet"]
         if opening:
             command.append("--release")

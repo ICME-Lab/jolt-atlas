@@ -230,24 +230,34 @@ python3 export-commitment.py /path/to/akita ./build --verify-opening proof.bin -
 ### Fp64 one-hot commitment and opening
 
 The one-hot root uses the upstream `fp64_onehot` singleton catalog. Each
-group of 16 logical coefficients is stored on device as one byte, from 0
-to 15 for the selected coefficient or 255 for an empty group. The
-commitment NTT reads those bytes directly. The opening gathers only
-selected coefficients for coefficient packing and the first fold; later
-folds use the scheduled recursive witness. The CUDA sumcheck Pow policy
-also applies to this catalog.
+group of 16 logical coefficients uses one device byte, from 0 to 15 for
+the selected coefficient or 255 for an empty group. The root A
+commitment fuses batches of eight NTTs with their matrix partial sums.
+The first fold uses the alignment of the scheduled challenges to
+accumulate in registers. Later folds use the scheduled recursive witness.
 
-The catalog has entries with 28, 30, 32, 34 and 35 input variables.
-Use the patched verifier for the selected sumcheck Pow policy. The CUDA
-fixture compares its commitment against the CPU oracle and reports commit
-and opening times separately using CUDA events. Setup and file transfers
-are outside the timed intervals.
+The GPU absorbs the root commitment digest from its own commitment
+output. Supply the public transcript prefix and canonical commitment
+profile bytes when building the opening plan. The fixture checks the
+GPU commitment against the CPU oracle after commit and opening finish.
+It reports separate CUDA times and the search time and number of trials
+for each fold. Setup and file transfers are outside the timed intervals.
+
+Use the same generated indicator table and opening claim with each of
+the direct catalogs for a comparison at 28 variables. The schedules
+select their own parameters and recursive folds. Apply the sumcheck Pow
+patch to the pinned upstream checkout.
 
 ```sh
 python3 export-commitment.py /path/to/akita ./build --onehot --variables 28 --write-opening-layout onehot.layout
 python3 export-commitment.py /path/to/akita ./build --onehot --variables 28 --write-opening-case onehot.case
-build/sm_103/commitment-check --onehot-opening onehot.layout onehot.case proof.bin
-python3 export-commitment.py /path/to/akita ./build --onehot --variables 28 --verify-opening proof.bin
+python3 export-commitment.py /path/to/akita ./build --matched-dense --variables 28 --write-opening-layout dense.layout
+python3 export-commitment.py /path/to/akita ./build --matched-dense --variables 28 --write-opening-case dense.case
+
+build/sm_103/commitment-check --onehot-opening onehot.layout onehot.case onehot.proof
+build/sm_103/commitment-check --dense-opening dense.layout dense.case dense.proof
+python3 export-commitment.py /path/to/akita ./build --onehot --variables 28 --verify-opening onehot.proof
+python3 export-commitment.py /path/to/akita ./build --matched-dense --variables 28 --verify-opening dense.proof
 ```
 
 ### Upstream fixtures and B300 package

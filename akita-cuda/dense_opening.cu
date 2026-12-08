@@ -178,7 +178,7 @@ cudaError_t allocate_outputs(OpeningPlan& plan, const OpeningLevelLayout& level,
 }
 
 cudaError_t prepare_fold(OpeningPlan& plan, const OpeningLayout& layout, const OpeningInput& input,
-                         uint64_t* preamble, std::vector<ScheduledOpeningLevel>& sources,
+                         uint64_t* preamble, const uint8_t* digest_prefix, std::vector<ScheduledOpeningLevel>& sources,
                          size_t index, cudaStream_t stream) {
     auto& f = plan.folds[index];
     const auto& level = layout.levels[index];
@@ -224,6 +224,12 @@ cudaError_t prepare_fold(OpeningPlan& plan, const OpeningLayout& layout, const O
         if (!index) {
             source.binding.preamble = preamble;
             source.binding.preamble_words = input.preamble_words;
+            if (digest_prefix) {
+                source.binding.digest_prefix = digest_prefix;
+                source.binding.digest_prefix_bytes = input.digest_prefix_bytes;
+                source.binding.root_payload = input.root_commitment.public_payload;
+                source.binding.root_payload_fields = input.root_commitment.public_coefficients;
+            }
         }
         material.lifted = {openings, execution.row_coefficients, nullptr,
             size_t{1} << (level.variables - level.coefficient_bits), f.lifted.data(), f.compression.data()};
@@ -368,7 +374,9 @@ cudaError_t build_opening(OpeningPlan** result, const OpeningLayout& layout,
         !input.shared_matrix || !input.root_point || !input.root_value ||
         (layout.onehot_k ? !input.root_indices || input.root_polynomial : !input.root_polynomial || input.root_indices) ||
         layout.onehot_k != input.root_commitment.onehot_k ||
-        !input.preamble || !input.preamble_words || !input.root_commitment.public_payload)
+        !input.preamble || !input.preamble_words || !input.root_commitment.public_payload ||
+        bool(input.digest_prefix) != bool(input.digest_prefix_bytes) ||
+        (layout.onehot_k && !input.digest_prefix))
         return cudaErrorInvalidValue;
 
     std::unique_ptr<OpeningPlan, decltype(&free_opening)> plan(
@@ -382,6 +390,13 @@ cudaError_t build_opening(OpeningPlan** result, const OpeningLayout& layout,
         if (status == cudaSuccess)
             status = cudaMemcpyAsync(preamble, input.preamble, size_t(input.preamble_words) * 8,
                 cudaMemcpyHostToDevice, stream);
+        uint8_t* digest_prefix{};
+        if (status == cudaSuccess && input.digest_prefix) {
+            status = allocate(*plan, digest_prefix, input.digest_prefix_bytes);
+            if (status == cudaSuccess)
+                status = cudaMemcpyAsync(digest_prefix, input.digest_prefix, input.digest_prefix_bytes,
+                    cudaMemcpyHostToDevice, stream);
+        }
         if (status == cudaSuccess) status = prepare_groups(*plan, layout, input, stream);
         for (size_t i = 0; status == cudaSuccess && i < sources.size(); ++i) {
             const bool last = i + 1 == sources.size();
@@ -391,7 +406,7 @@ cudaError_t build_opening(OpeningPlan** result, const OpeningLayout& layout,
                 sources[i].execution);
         }
         for (size_t i = 0; status == cudaSuccess && i < sources.size(); ++i)
-            status = prepare_fold(*plan, layout, input, preamble, sources, i, stream);
+            status = prepare_fold(*plan, layout, input, preamble, digest_prefix, sources, i, stream);
         int device{}, sms{};
         if (status == cudaSuccess) status = cudaGetDevice(&device);
         if (status == cudaSuccess) status = cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device);

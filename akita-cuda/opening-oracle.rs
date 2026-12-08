@@ -7,6 +7,7 @@ use akita_cpu_backend::{CpuBackend, DensePoly, GroupContext, OneHotPoly};
 use akita_params::{BasisMode, ChunkedWitnessCfg, lagrange_weights};
 use akita_pcs::AkitaCommitmentScheme;
 use akita_prover::SelectedProverOpeningData;
+use akita_serialization::{AkitaSerialize, Compress};
 use akita_types::{GroupBatchStatement, OpeningClaims, PolynomialGroupClaims};
 use akita_verifier::SetupPolicy;
 use jolt_field::{CanonicalEncoding, ExtField, Ring, Zero};
@@ -38,6 +39,7 @@ fn run<Config: CommitmentConfig<Field = F, ExtField = E>>(
     variables: usize,
     mode: &str,
     onehot: bool,
+    matched_dense: bool,
 ) -> Result<()> {
     let session = b"akita-cuda-fp64-opening";
     let basis = BasisMode::Lagrange;
@@ -55,7 +57,7 @@ fn run<Config: CommitmentConfig<Field = F, ExtField = E>>(
         .collect();
     let mut source = Vec::new();
     let mut indices = Vec::new();
-    let (handle, evaluation) = if onehot {
+    let (handle, evaluation) = if onehot || matched_dense {
         let k = 16;
         let rows = 1usize << (variables - 4);
         let choices: Vec<_> = (0..rows)
@@ -84,16 +86,24 @@ fn run<Config: CommitmentConfig<Field = F, ExtField = E>>(
                 sum + part * high_weight
             },
         );
-        if mode == "case" {
+        if onehot && mode == "case" {
             indices = choices
                 .iter()
                 .map(|choice| choice.unwrap_or(u8::MAX))
                 .collect();
         }
-        (
-            backend.import_source(vec![OneHotPoly::<F, u8>::new(k, choices)?])?,
-            evaluation,
-        )
+        let handle = if onehot {
+            backend.import_source(vec![OneHotPoly::<F, u8>::new(k, choices)?])?
+        } else {
+            source.resize(rows * k, F::zero());
+            for (row, choice) in choices.into_iter().enumerate() {
+                if let Some(choice) = choice {
+                    source[k * row + usize::from(choice)] = F::from_u64(1);
+                }
+            }
+            backend.import_source(vec![DensePoly::from_field_evals(variables, &source)?])?
+        };
+        (handle, evaluation)
     } else {
         source = (0..1usize << variables)
             .map(|i| F::from_u128_reduced((i as u64).wrapping_mul(0x9e3779b97f4a7c15) as u128))
@@ -168,8 +178,18 @@ fn run<Config: CommitmentConfig<Field = F, ExtField = E>>(
 
         let matrix = setup.expanded.shared_matrix().as_field_slice();
         let payload = commitment.rows().coeffs();
+        let mut digest_prefix = Vec::from(akita_transcript::COMMITMENT_DIGEST_TAG);
+        commitment.serialize_with_mode(&mut digest_prefix, Compress::No)?;
+        let mut payload_bytes = Vec::new();
+        write_fields(&mut payload_bytes, payload)?;
+        let prefix_len = digest_prefix
+            .strip_suffix(payload_bytes.as_slice())
+            .ok_or("commitment payload is not the canonical serialization suffix")?
+            .len();
+        digest_prefix.truncate(prefix_len);
+        preamble.truncate(preamble.len() - commitment.digest().as_bytes().len());
         let mut out = BufWriter::new(fs::File::create(proof_path)?);
-        out.write_all(if onehot { b"AK1HOT16" } else { b"AKDENSE1" })?;
+        out.write_all(if onehot { b"AK1HOT17" } else { b"AKDENSE2" })?;
         for n in [variables, matrix.len(), preamble.len() / 8, payload.len()] {
             out.write_all(&(n as u64).to_le_bytes())?;
         }
@@ -187,6 +207,8 @@ fn run<Config: CommitmentConfig<Field = F, ExtField = E>>(
         write_fields(&mut out, &claim)?;
         out.write_all(&preamble)?;
         write_fields(&mut out, payload)?;
+        out.write_all(&(digest_prefix.len() as u64).to_le_bytes())?;
+        out.write_all(&digest_prefix)?;
         out.flush()?;
         println!("Exported fp64 opening case for 2^{variables} coefficients");
         return Ok(());
@@ -216,17 +238,22 @@ fn run<Config: CommitmentConfig<Field = F, ExtField = E>>(
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let onehot = args.get(4).is_some_and(|arg| arg == "onehot");
-    if args.len() != 4 + usize::from(onehot)
+    let profile = args.get(4).and_then(|arg| arg.to_str());
+    let onehot = profile == Some("onehot");
+    let matched_dense = profile == Some("matched-dense");
+    if args.len() != 4 + usize::from(onehot || matched_dense)
         || (args[2] != "verify" && args[2] != "reference" && args[2] != "case")
     {
-        return Err("expected: CHECKOUT OUTPUT verify|reference|case VARIABLES [onehot]".into());
+        return Err(
+            "expected: CHECKOUT OUTPUT verify|reference|case VARIABLES [onehot|matched-dense]"
+                .into(),
+        );
     }
     let variables = args[3]
         .to_str()
         .ok_or("invalid variables")?
         .parse::<usize>()?;
-    if variables >= usize::BITS as usize || (onehot && variables < 4) {
+    if variables >= usize::BITS as usize || ((onehot || matched_dense) && variables < 4) {
         return Err("variables overflow the source length".into());
     }
     // Akita uses fixed-size ring buffers on the prover's stack.
@@ -237,9 +264,11 @@ fn main() -> Result<()> {
             let path = Path::new(&args[1]);
             let mode = args[2].to_str().ok_or("invalid mode")?;
             if onehot {
-                run::<fp64::OneHot>(checkout, path, variables, mode, true)
+                run::<fp64::OneHot>(checkout, path, variables, mode, true, false)
+            } else if matched_dense {
+                run::<fp64::Dense>(checkout, path, variables, mode, false, true)
             } else {
-                run::<Dense>(checkout, path, variables, mode, false)
+                run::<Dense>(checkout, path, variables, mode, false, false)
             }
             .map_err(|error| error.to_string())
         })?

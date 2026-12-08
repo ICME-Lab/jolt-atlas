@@ -39,6 +39,8 @@ size_t opening_capacity(const AkitaOpeningPlan* plan);
 struct OpeningLevelStatus {
     unsigned payload, fold_search, binding, stage1, stage2, stage3;
     bool has_stage3;
+    unsigned fold_trials;
+    uint64_t fold_search_ns;
 };
 // A diagnostic read after replay has finished.
 cudaError_t read_opening_level_status(const AkitaOpeningPlan* plan, unsigned level, OpeningLevelStatus& status);

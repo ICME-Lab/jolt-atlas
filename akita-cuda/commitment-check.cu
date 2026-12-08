@@ -853,7 +853,7 @@ struct OpeningFixture {
     OpeningLayout layout;
     std::vector<uint64_t> matrix, polynomial, preamble, payload;
     std::vector<Ext> point_and_value;
-    std::vector<uint8_t> indices;
+    std::vector<uint8_t> indices, digest_prefix;
 };
 
 static OpeningFixture read_opening_fixture(const char* layout_path, const char* path) {
@@ -871,7 +871,9 @@ static OpeningFixture read_opening_fixture(const char* layout_path, const char* 
     };
     char magic[8];
     read(magic, sizeof(magic));
-    if (std::memcmp(magic, fixture.layout.onehot_k ? "AK1HOT16" : "AKDENSE1", sizeof(magic))) throw std::runtime_error("invalid opening fixture version");
+    const bool device_digest = !std::memcmp(magic, fixture.layout.onehot_k ? "AK1HOT17" : "AKDENSE2", sizeof(magic));
+    if (!device_digest && (fixture.layout.onehot_k || std::memcmp(magic, "AKDENSE1", sizeof(magic))))
+        throw std::runtime_error("invalid opening fixture version");
     uint64_t header[4];
     read(header, sizeof(header));
     const auto vars = fixture.layout.variables;
@@ -900,6 +902,13 @@ static OpeningFixture read_opening_fixture(const char* layout_path, const char* 
     for (unsigned i = 0; i <= vars; ++i) fixture.point_and_value[i] = {claim[2*i], claim[2*i+1]};
     words(fixture.preamble, header[2], false);
     words(fixture.payload, header[3], true);
+    if (device_digest) {
+        uint64_t length{};
+        read(&length, sizeof(length));
+        if (!length || length > (1ull << 20)) throw std::runtime_error("invalid digest prefix size");
+        fixture.digest_prefix.resize(length);
+        read(fixture.digest_prefix.data(), length);
+    }
     if (input.peek() != EOF) throw std::runtime_error("extra data in opening fixture");
     return fixture;
 }
@@ -913,32 +922,34 @@ static void run_opening_fixture(const OpeningFixture& fixture, const char* proof
     CommitmentPlan* root{};
     check(prepare_root_commitment(&root, fixture.layout, matrix.ptr, fixture.matrix.size(), stream));
     const std::unique_ptr<CommitmentPlan, decltype(&free_commitment)> root_owner(root, free_commitment);
-    cudaEvent_t begin{}, end{};
-    check(cudaEventCreate(&begin));
-    check(cudaEventCreate(&end));
-    const void* root_source = fixture.layout.onehot_k ? static_cast<const void*>(indices.ptr) : source.ptr;
-    check(cudaEventRecord(begin, stream));
-    check(record_commitment(root, root_source, size_t{1} << fixture.layout.variables, stream));
-    check(cudaEventRecord(end, stream));
-    check(cudaStreamSynchronize(stream));
-    float commit_ms{};
-    check(cudaEventElapsedTime(&commit_ms, begin, end));
     const auto commitment = commitment_view(root);
-    compare("opening root commitment", commitment.public_payload, commitment.public_coefficients, fixture.payload);
     const OpeningInput input{matrix.ptr, fixture.matrix.size(), commitment, source.ptr, claim.ptr,
-        claim.ptr + fixture.layout.variables, fixture.preamble.data(), unsigned(fixture.preamble.size()), false, indices.ptr};
+        claim.ptr + fixture.layout.variables, fixture.preamble.data(), unsigned(fixture.preamble.size()), false, indices.ptr,
+        fixture.digest_prefix.empty() ? nullptr : fixture.digest_prefix.data(), unsigned(fixture.digest_prefix.size())};
     OpeningPlan* plan{};
     check(build_opening(&plan, fixture.layout, input, stream));
     const std::unique_ptr<OpeningPlan, decltype(&free_opening)> owner(plan, free_opening);
     const auto* graph = opening_graph(plan);
+
+    cudaEvent_t begin{}, committed{}, end{};
+    check(cudaEventCreate(&begin));
+    check(cudaEventCreate(&committed));
+    check(cudaEventCreate(&end));
+    const void* root_source = fixture.layout.onehot_k ? static_cast<const void*>(indices.ptr) : source.ptr;
     check(cudaEventRecord(begin, stream));
+    check(record_commitment(root, root_source, size_t{1} << fixture.layout.variables, stream));
+    check(cudaEventRecord(committed, stream));
     check(launch_opening_graph(graph, stream));
     check(cudaEventRecord(end, stream));
     check(cudaStreamSynchronize(stream));
-    float opening_ms{};
-    check(cudaEventElapsedTime(&opening_ms, begin, end));
+
+    float commit_ms{}, opening_ms{};
+    check(cudaEventElapsedTime(&commit_ms, begin, committed));
+    check(cudaEventElapsedTime(&opening_ms, committed, end));
     check(cudaEventDestroy(begin));
+    check(cudaEventDestroy(committed));
     check(cudaEventDestroy(end));
+    compare("opening root commitment", commitment.public_payload, commitment.public_coefficients, fixture.payload);
     OpeningWireRecords result{};
     check(cudaMemcpy(&result, opening_records(graph), sizeof(result), cudaMemcpyDeviceToHost));
     if (!result.success || !result.size || result.size > opening_capacity(graph)) {
@@ -955,6 +966,11 @@ static void run_opening_fixture(const OpeningFixture& fixture, const char* proof
             break;
         }
         throw std::runtime_error("CUDA opening graph did not produce a proof");
+    }
+    for (unsigned i = 0; i < fixture.layout.levels.size(); ++i) {
+        OpeningLevelStatus status{};
+        check(read_opening_level_status(graph, i, status));
+        std::printf("fold=%u search_ms=%.3f trials=%u\n", i, status.fold_search_ns / 1e6, status.fold_trials);
     }
     std::vector<uint8_t> bytes(result.size);
     check(cudaMemcpy(bytes.data(), opening_bytes(graph), bytes.size(), cudaMemcpyDeviceToHost));

@@ -51,9 +51,17 @@ struct Group {
     int64_t* roots{};
 };
 
+__device__ uint64_t device_nanoseconds() {
+    uint64_t value;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(value));
+    return value;
+}
+
 __global__ void begin(const Duplex* original, const unsigned* prior, FoldSearchRecords* result,
                       cudaGraphConditionalHandle repeat) {
-    result->nonce = 0;
+    result->nonce = result->trials = 0;
+    result->search_start_ns = device_nanoseconds();
+    result->search_elapsed_ns = 0;
     result->success = result->proof_size = 0;
     cudaGraphSetConditional(repeat, (!prior || *prior) && original->absorb <= 17 && original->squeeze <= 17);
 }
@@ -243,6 +251,8 @@ __global__ void check_group(const ExactNorm* totals, unsigned count, ResponseBou
 
 __global__ void finish(FoldSearchRecords* result, unsigned work_bits, uint8_t* proof,
                        cudaGraphConditionalHandle repeat) {
+    result->trials = result->nonce + 1;
+    result->search_elapsed_ns = device_nanoseconds() - result->search_start_ns;
     if (result->work_ok && result->trial_ok) {
         unsigned size = encode_nonce(proof, 0, result->nonce);
         if (work_bits) size = encode_nonce(proof, size, result->work_nonce);
@@ -372,6 +382,8 @@ cudaError_t prepare_group(Group& group, FoldSearchGroup input, size_t& scan_byte
         fold.term_offsets = response.offsets;
         fold.terms = input.challenges + size_t(job.first_challenge) * weight;
         fold.term_count = fold.blocks * weight;
+        if (fold.onehot_k && s.ambient_degree % s.degree == 0)
+            fold.onehot_shift = s.ambient_degree / s.degree;
         response.values = job.output;
         if (status == cudaSuccess) status = prepare_fold_response(&response.fold, fold);
         if (status == cudaSuccess && bounds.rice_width && fold_response_coefficients(response.fold) >= INT32_MAX)

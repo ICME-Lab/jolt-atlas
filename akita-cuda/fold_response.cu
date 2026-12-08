@@ -10,6 +10,7 @@ namespace {
 
 constexpr unsigned threads = 128, max_blocks = 1024, minimum_blocks_per_part = 8;
 constexpr size_t partial_budget = 128u << 20;
+constexpr unsigned onehot_ring_tile = 8;
 
 struct Digits {
     const uint8_t* digits;
@@ -29,12 +30,17 @@ __global__ void validate_challenges(FoldResponseInput input, unsigned* success, 
             valid &= offset <= input.term_count;
             if (i == 0) valid &= offset == 0;
             if (i == input.blocks) valid &= offset == input.term_count;
-            else valid &= offset <= input.term_offsets[i + 1];
+            else {
+                const unsigned next = input.term_offsets[i + 1];
+                valid &= offset <= next;
+                if (input.onehot_shift) valid &= next - offset < 32768 / (2 * onehot_ring_tile);
+            }
         }
         if (i < input.term_count) {
             const auto term = input.terms[i];
             valid &= term.position < input.degree;
             if (input.onehot_k) valid &= term.coefficient >= -2 && term.coefficient <= 2;
+            if (input.onehot_shift) valid &= term.position % input.onehot_shift == 0;
         }
     }
     if (__syncthreads_or(!valid) && !threadIdx.x) atomicExch(success, 0u);
@@ -140,6 +146,72 @@ __global__ void fold_onehot(FoldResponseInput input, size_t count, unsigned bloc
     }
 }
 
+// Challenges in the shipped one-hot schedules shift by multiples of eight.
+// Each thread owns one aligned group of adjacent outputs. Signed additions to the packed
+// counters cannot borrow or carry into neighboring slots: an eight-ring tile
+// contributes at most 8 * degree * 2 to any slot and the offsets are centered.
+template<unsigned Group>
+__global__ void fold_onehot_aligned(FoldResponseInput input, size_t count, unsigned blocks_per_part,
+                                    int64_t* partials, const unsigned* success, const unsigned* challenge_success) {
+    if (challenge_success && !*challenge_success) return;
+    extern __shared__ uint8_t choices[];
+    const auto* indices = static_cast<const uint8_t*>(input.source);
+    const unsigned choices_per_ring = input.degree / 16;
+    const size_t first = size_t(blockIdx.y) * blocks_per_part;
+    const size_t last = min(size_t(input.blocks), first + blocks_per_part);
+    const unsigned output_group = blockIdx.z * blockDim.x + threadIdx.x;
+    const unsigned output = output_group * Group;
+    const unsigned mask = input.degree - 1;
+    const bool active = output < input.degree;
+    constexpr uint64_t midpoint = 0x8000800080008000ull;
+    for (size_t position = blockIdx.x; position < input.positions; position += gridDim.x) {
+        int32_t sums[Group]{};
+        if (*success) for (size_t start = first; start < last; start += onehot_ring_tile) {
+            const unsigned rings = unsigned(min(size_t{onehot_ring_tile}, last - start));
+            for (unsigned i = threadIdx.x; i < rings * choices_per_ring; i += blockDim.x) {
+                const size_t ring = start + i / choices_per_ring;
+                const size_t index = (ring * input.positions + position) * choices_per_ring + i % choices_per_ring;
+                choices[i] = index < input.live_coefficients / 16 ? indices[index] : UINT8_MAX;
+            }
+            __syncthreads();
+            uint64_t a = midpoint, b = midpoint, c = midpoint, d = midpoint;
+            if (active) for (unsigned ring = 0; ring < rings; ++ring) {
+                const size_t block = start + ring;
+                for (unsigned t = input.term_offsets[block]; t < input.term_offsets[block + 1]; ++t) {
+                    const auto term = input.terms[t];
+                    const unsigned src = (output - term.position) & mask;
+                    const unsigned choice = choices[ring * choices_per_ring + src / 16];
+                    const unsigned local = choice - (src & (16 - Group));
+                    if (local >= Group) continue;
+                    const int value = output < term.position ? -int(term.coefficient) : term.coefficient;
+                    const uint64_t digit = uint64_t(value) << ((local & 3) * 16);
+                    if (local < 4) a += digit;
+                    else if (local < 8) b += digit;
+                    else if constexpr (Group == 16) {
+                        if (local < 12) c += digit;
+                        else d += digit;
+                    }
+                }
+            }
+            __syncthreads();
+            #pragma unroll
+            for (unsigned i = 0; i < 4; ++i) {
+                sums[i] += int((a >> (16 * i)) & 65535) - 32768;
+                sums[4 + i] += int((b >> (16 * i)) & 65535) - 32768;
+                if constexpr (Group == 16) {
+                    sums[8 + i] += int((c >> (16 * i)) & 65535) - 32768;
+                    sums[12 + i] += int((d >> (16 * i)) & 65535) - 32768;
+                }
+            }
+        }
+        if (active) {
+            auto* dst = partials + blockIdx.y * count + position * input.degree + output;
+            #pragma unroll
+            for (unsigned i = 0; i < Group; ++i) dst[i] = sums[i];
+        }
+    }
+}
+
 template<bool packed>
 void launch_fold_blocks(FoldResponseInput input, CommitDecomposition decomposition, size_t count,
                         unsigned parts, unsigned blocks_per_part, int64_t* partials, unsigned* success,
@@ -228,10 +300,17 @@ cudaError_t record_fold_response(const FoldResponsePlan* plan, int64_t* response
     const unsigned checks = unsigned(std::min<size_t>(max_blocks, (entries + threads - 1) / threads));
     begin<<<1, 1, 0, stream>>>(success, challenge_success);
     validate_challenges<<<checks, threads, 0, stream>>>(plan->input, success, challenge_success);
-    if (plan->input.onehot_k)
-        fold_onehot<<<dim3(std::min(max_blocks, plan->input.positions), plan->parts), threads,
-            plan->input.degree * sizeof(unsigned), stream>>>(
-            plan->input, plan->count, plan->blocks_per_part, plan->partials, success, challenge_success);
+    const auto& in = plan->input;
+    const dim3 onehot_grid(std::min(max_blocks, in.positions), plan->parts);
+    if (in.onehot_k && in.onehot_shift && !(in.onehot_shift % 16))
+        fold_onehot_aligned<16><<<onehot_grid, in.degree / 16, onehot_ring_tile * (in.degree / 16), stream>>>(
+            in, plan->count, plan->blocks_per_part, plan->partials, success, challenge_success);
+    else if (in.onehot_k && in.onehot_shift && !(in.onehot_shift % 8))
+        fold_onehot_aligned<8><<<onehot_grid, in.degree / 8, onehot_ring_tile * (in.degree / 16), stream>>>(
+            in, plan->count, plan->blocks_per_part, plan->partials, success, challenge_success);
+    else if (in.onehot_k)
+        fold_onehot<<<onehot_grid, threads, in.degree * sizeof(unsigned), stream>>>(
+            in, plan->count, plan->blocks_per_part, plan->partials, success, challenge_success);
     else if (plan->input.packed)
         launch_fold_blocks<true>(plan->input, plan->decomposition, plan->count,
                                   plan->parts, plan->blocks_per_part, plan->partials, success, stream, challenge_success);

@@ -21,6 +21,10 @@ struct OpeningInput {
     bool monomial{};
     // For a one-hot layout, supply logical rows as byte indices here instead.
     const uint8_t* root_indices{};
+    // Canonical commitment digest tag and serialized profile, without fields.
+    // When supplied, preamble ends immediately before the root digest.
+    const uint8_t* digest_prefix{};
+    unsigned digest_prefix_bytes{};
 };
 
 struct OpeningPlan;

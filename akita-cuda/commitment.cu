@@ -6,6 +6,7 @@
 #include <array>
 #include <limits>
 #include <new>
+#include <type_traits>
 #include <vector>
 
 namespace akita_cuda {
@@ -169,19 +170,15 @@ __device__ void sync_transform() {
 }
 
 template <bool Negacyclic, bool Short, typename Source>
-__global__ void forward(Transform t, Source source, size_t polynomials, uint32_t* output) {
-    extern __shared__ uint32_t shared_values[];
-    const unsigned group = Short ? threadIdx.x / 32 : 0;
-    const unsigned lane = Short ? threadIdx.x % 32 : threadIdx.x;
-    const unsigned stride_threads = Short ? 32 : blockDim.x;
-    const size_t polynomial = (Short ? size_t(blockIdx.x) * short_transforms_per_block : blockIdx.x) + group;
-    if (polynomial >= polynomials) return;
-    auto* values = shared_values + group * t.degree;
-    const auto prime = t.crt.primes[blockIdx.y];
-    const auto* roots = t.roots + size_t(blockIdx.y) * 4 * t.degree;
+__device__ void forward_head(Transform t, Source source, size_t polynomial, unsigned lane,
+                             unsigned stride_threads, CommitPrime prime,
+                             const CommitTwiddle* roots, uint32_t* values) {
     for (unsigned k = lane; k < t.degree; k += stride_threads) {
         const uint32_t x = source.load(polynomial, k, t, prime);
-        values[k] = Negacyclic ? commit_mul(x, roots[2 * t.degree + k], prime.value) : x;
+        if constexpr (Negacyclic && std::is_same_v<Source, InnerLoader<SourceKind::OneHot>>)
+            values[k] = x ? roots[2 * t.degree + k].value : 0;
+        else
+            values[k] = Negacyclic ? commit_mul(x, roots[2 * t.degree + k], prime.value) : x;
     }
     sync_transform<Short>();
     // The last five DIF stages stay within consecutive groups of 32 values.
@@ -197,22 +194,82 @@ __global__ void forward(Transform t, Source source, size_t polynomials, uint32_t
         }
         sync_transform<Short>();
     }
-    uint32_t* dst = output + (blockIdx.y * polynomials + polynomial) * t.degree;
-    for (unsigned k = lane; k < t.degree; k += stride_threads) {
-        uint32_t x = values[k];
-        #pragma unroll
-        for (unsigned half = 16; half > 1; half >>= 1) {
-            const uint32_t peer = __shfl_xor_sync(0xffffffffu, x, half);
-            if (k & half) {
-                const unsigned root = (k & (half - 1)) * (t.degree / (2 * half));
-                x = commit_mul(commit_sub(peer, x, prime.value), roots[root], prime.value);
-            } else {
-                x = commit_add(x, peer, prime.value);
-            }
+}
+
+__device__ uint32_t forward_tail(Transform t, CommitPrime prime, const CommitTwiddle* roots,
+                                 const uint32_t* values, unsigned k) {
+    uint32_t x = values[k];
+    #pragma unroll
+    for (unsigned half = 16; half > 1; half >>= 1) {
+        const uint32_t peer = __shfl_xor_sync(0xffffffffu, x, half);
+        if (k & half) {
+            const unsigned root = (k & (half - 1)) * (t.degree / (2 * half));
+            x = commit_mul(commit_sub(peer, x, prime.value), roots[root], prime.value);
+        } else {
+            x = commit_add(x, peer, prime.value);
         }
-        const uint32_t peer = __shfl_xor_sync(0xffffffffu, x, 1);
-        dst[k] = (k & 1) ? commit_sub(peer, x, prime.value) : commit_add(x, peer, prime.value);
     }
+    const uint32_t peer = __shfl_xor_sync(0xffffffffu, x, 1);
+    return (k & 1) ? commit_sub(peer, x, prime.value) : commit_add(x, peer, prime.value);
+}
+
+template <bool Negacyclic, bool Short, typename Source>
+__global__ void forward(Transform t, Source source, size_t polynomials, uint32_t* output) {
+    extern __shared__ uint32_t shared_values[];
+    const unsigned group = Short ? threadIdx.x / 32 : 0;
+    const unsigned lane = Short ? threadIdx.x % 32 : threadIdx.x;
+    const unsigned stride_threads = Short ? 32 : blockDim.x;
+    const size_t polynomial = (Short ? size_t(blockIdx.x) * short_transforms_per_block : blockIdx.x) + group;
+    if (polynomial >= polynomials) return;
+    auto* values = shared_values + group * t.degree;
+    const auto prime = t.crt.primes[blockIdx.y];
+    const auto* roots = t.roots + size_t(blockIdx.y) * 4 * t.degree;
+    forward_head<Negacyclic, Short>(t, source, polynomial, lane, stride_threads, prime, roots, values);
+    auto* dst = output + (blockIdx.y * polynomials + polynomial) * t.degree;
+    for (unsigned k = lane; k < t.degree; k += stride_threads)
+        dst[k] = forward_tail(t, prime, roots, values, k);
+}
+
+// Keep each tile of transformed one-hot rings in a CTA. Only the matrix
+// partial sum leaves shared memory and registers.
+constexpr unsigned onehot_columns = 8;
+constexpr unsigned onehot_degree = 1024;
+
+__global__ void onehot_products(Transform t, InnerLoader<SourceKind::OneHot> source,
+                                unsigned batches, unsigned tiles, uint32_t* partials) {
+    __shared__ uint32_t values[onehot_degree];
+    const unsigned tile = blockIdx.x % tiles;
+    const unsigned batch = blockIdx.x / tiles;
+    const auto prime = t.crt.primes[blockIdx.y];
+    const auto* roots = t.roots + size_t(blockIdx.y) * 4 * onehot_degree;
+    const auto* matrix = t.matrix + size_t(blockIdx.y) * t.width * onehot_degree;
+    uint64_t sums[onehot_degree / threads]{};
+    for (unsigned column = tile * onehot_columns; column < (tile + 1) * onehot_columns; ++column) {
+        forward_head<true, false>(t, source, size_t(batch) * t.width + column, threadIdx.x,
+            threads, prime, roots, values);
+        #pragma unroll
+        for (unsigned i = 0; i < onehot_degree / threads; ++i) {
+            const unsigned k = threadIdx.x + i * threads;
+            sums[i] += uint64_t(forward_tail(t, prime, roots, values, k)) *
+                matrix[size_t(column) * onehot_degree + k];
+        }
+        __syncthreads();
+    }
+    auto* dst = partials + ((size_t(blockIdx.y) * batches + batch) * tiles + tile) * onehot_degree;
+    #pragma unroll
+    for (unsigned i = 0; i < onehot_degree / threads; ++i)
+        dst[threadIdx.x + i * threads] = commit_reduce(sums[i], prime);
+}
+
+__global__ void onehot_reduce(Transform t, unsigned batches, unsigned tiles,
+                              const uint32_t* partials, uint32_t* products) {
+    const unsigned batch = blockIdx.x / (onehot_degree / threads);
+    const unsigned k = (blockIdx.x % (onehot_degree / threads)) * threads + threadIdx.x;
+    const auto prime = t.crt.primes[blockIdx.y];
+    const auto* src = partials + (size_t(blockIdx.y) * batches + batch) * tiles * onehot_degree + k;
+    uint64_t sum = 0;
+    for (unsigned tile = 0; tile < tiles; ++tile) sum += src[size_t(tile) * onehot_degree];
+    products[(size_t(blockIdx.y) * batches + batch) * onehot_degree + k] = commit_reduce(sum, prime);
 }
 
 template <bool Short>
@@ -416,7 +473,7 @@ void launch_inverse(Transform t, size_t polynomials, uint32_t* data, cudaStream_
 
 cudaError_t prepare_matrix(MatrixPlan& plan, CommitmentMatrix desc, unsigned batches,
                            unsigned bound, bool negacyclic, cudaStream_t stream,
-                           unsigned limbs = 0, size_t scratch_bytes = scratch_target) {
+                           unsigned limbs = 0, size_t scratch_bytes = scratch_target, unsigned input_tile = 1) {
     bool wide_fourth = false;
     const unsigned primes = limbs ? 2 : commit_prime_count(desc.degree, desc.columns, bound, wide_fourth);
     if (!primes) return cudaErrorInvalidValue;
@@ -430,7 +487,7 @@ cudaError_t prepare_matrix(MatrixPlan& plan, CommitmentMatrix desc, unsigned bat
     }
     plan.limbs = limbs;
     const size_t polynomials = size_t(desc.rows) * desc.columns;
-    const size_t batch_bytes = size_t(primes) * desc.degree * (size_t(desc.rows) + desc.columns) * sizeof(uint32_t);
+    const size_t batch_bytes = size_t(primes) * desc.degree * (size_t(desc.rows) + desc.columns / input_tile) * sizeof(uint32_t);
     const size_t slice = std::max<size_t>(1, scratch_bytes / batch_bytes);
     plan.batch_tile = unsigned(std::min({size_t(batches), slice, size_t(INT32_MAX) / std::max(desc.rows, desc.columns),
         size_t(INT32_MAX) / (size_t(desc.rows) * (desc.degree / frequencies))}));
@@ -497,6 +554,43 @@ cudaError_t multiply(const MatrixPlan& plan, Source source, unsigned batches, ui
         reconstruct<4, Quotient><<<grid_for(count, threads), threads, 0, stream>>>(
             t.crt, count, products, result, negacyclic);
     return events ? mark(events->after_reconstruct) : cudaSuccess;
+}
+
+bool fuse_onehot(Transform t) {
+    return t.degree == onehot_degree && t.rows == 1 && t.width % onehot_columns == 0;
+}
+
+cudaError_t multiply_onehot(const MatrixPlan& plan, InnerLoader<SourceKind::OneHot> source,
+                            unsigned batches, uint32_t* inputs, uint32_t* products,
+                            uint64_t* result, cudaStream_t stream, const CommitmentTileEvents* events) {
+    const auto t = plan.shape;
+    if (!fuse_onehot(t)) return multiply<true>(plan, source, batches, inputs, products, result, stream, nullptr, events);
+    const unsigned tiles = t.width / onehot_columns;
+    const auto mark = [&](cudaEvent_t event) {
+        return cudaEventRecordWithFlags(event, stream, cudaEventRecordExternal);
+    };
+    if (events) {
+        const auto status = mark(events->begin);
+        if (status != cudaSuccess) return status;
+    }
+    onehot_products<<<dim3(batches * tiles, t.primes), threads, 0, stream>>>(t, source, batches, tiles, inputs);
+    if (events) {
+        const auto status = mark(events->after_forward);
+        if (status != cudaSuccess) return status;
+    }
+    onehot_reduce<<<dim3(batches * (onehot_degree / threads), t.primes), threads, 0, stream>>>(
+        t, batches, tiles, inputs, products);
+    if (events) {
+        const auto status = mark(events->after_products);
+        if (status != cudaSuccess) return status;
+    }
+    launch_inverse(t, batches, products, stream);
+    const size_t count = size_t(batches) * onehot_degree;
+    if (t.primes == 3) reconstruct<3, false><<<grid_for(count, threads), threads, 0, stream>>>(
+        t.crt, count, products, result, nullptr);
+    else reconstruct<4, false><<<grid_for(count, threads), threads, 0, stream>>>(
+        t.crt, count, products, result, nullptr);
+    return events ? mark(events->after_reconstruct) : cudaGetLastError();
 }
 
 void free_matrix(MatrixPlan& plan) {
@@ -629,8 +723,10 @@ static cudaError_t prepare(CommitmentPlan& p, const CommitmentSchedule& s, cudaS
         ? (1u << (p.digit_bits - 1)) * (p.tensor ? 2u : 1u)
         : 1u << (s.inner_digits.log_basis - 1);
     const unsigned limbs = !s.split_inner_matrix ? 0 : (p.digit_bits ? 2 : 3);
+    const unsigned input_tile = s.onehot_k && s.inner.degree == onehot_degree &&
+        s.inner.rows == 1 && s.inner.columns % onehot_columns == 0 ? onehot_columns : 1;
     auto status = prepare_matrix(p.inner, s.inner, s.blocks, input_bound, true, stream, limbs,
-                                 s.inner_scratch_bytes ? s.inner_scratch_bytes : scratch_target);
+                                 s.inner_scratch_bytes ? s.inner_scratch_bytes : scratch_target, input_tile);
     if (status != cudaSuccess) return status;
     status = cudaMalloc(&p.inner_image, size_t(s.blocks) * s.inner.rows * s.inner.degree * sizeof(uint64_t));
     if (status != cudaSuccess) return status;
@@ -640,7 +736,9 @@ static cudaError_t prepare(CommitmentPlan& p, const CommitmentSchedule& s, cudaS
         input_words = std::max(input_words, extent * m.shape.width);
         output_words = std::max(output_words, extent * m.shape.rows);
     };
-    account(p.inner);
+    const size_t inner_extent = size_t(p.inner.batch_tile) * p.inner.shape.degree * p.inner.shape.primes;
+    input_words = inner_extent * (p.inner.shape.width / input_tile);
+    output_words = inner_extent * p.inner.shape.rows;
     if (s.slice_count) {
         p.slice_count = s.slice_count;
         p.outer_digits = s.outer_digits;
@@ -741,8 +839,8 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
         const auto* tile_events = events && start <= live_blocks / 2 && live_blocks / 2 < start + count
             ? events->inner_tile : nullptr;
         cudaError_t recorded;
-        if (p->onehot_k) recorded = multiply<true>(a, InnerLoader<SourceKind::OneHot>{source}, count, p->inputs,
-            p->products, output, stream, nullptr, tile_events);
+        if (p->onehot_k) recorded = multiply_onehot(a, InnerLoader<SourceKind::OneHot>{source}, count, p->inputs,
+            p->products, output, stream, tile_events);
         else if (!p->digit_bits) recorded = multiply<true>(a, InnerLoader<SourceKind::Dense>{source}, count, p->inputs, p->products,
                                                      output, stream, nullptr, tile_events);
         else if (p->tensor) recorded = multiply<true>(a, InnerLoader<SourceKind::Tensor>{source}, count, p->inputs, p->products,

@@ -39,9 +39,9 @@ struct FoldSearchGroup {
 
 struct FoldSearchRecords {
     Duplex transcript;
-    uint64_t work_nonce;
+    uint64_t work_nonce, search_start_ns, search_elapsed_ns;
     unsigned nonce, proof_size, success;
-    unsigned trial_ok, work_ok;
+    unsigned trial_ok, work_ok, trials;
 };
 
 struct FoldSearchPlan;

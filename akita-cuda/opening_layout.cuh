@@ -108,6 +108,10 @@ struct PackingBinding {
     const Ext* openings{};          // packed scalar closing each claim
     const unsigned* success[2]{};
     const unsigned* predecessor_success{};
+    const uint8_t* digest_prefix{};
+    unsigned digest_prefix_bytes{};
+    const uint64_t* root_payload{};
+    size_t root_payload_fields{};
 };
 
 struct ScheduledOpeningLevel {

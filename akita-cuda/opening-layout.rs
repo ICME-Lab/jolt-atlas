@@ -391,12 +391,15 @@ fn write_layout<
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if args.len() != 3 && !(args.len() == 4 && args[3] == "onehot") {
-        return Err("expected CHECKOUT OUTPUT VARIABLES [onehot]".into());
+    let mode = args.get(3).and_then(|value| value.to_str());
+    if args.len() != 3 && !(args.len() == 4 && matches!(mode, Some("onehot" | "matched-dense"))) {
+        return Err("expected CHECKOUT OUTPUT VARIABLES [onehot|matched-dense]".into());
     }
     let variables = args[2].to_str().ok_or("invalid variables")?.parse()?;
-    if args.len() == 4 {
+    if mode == Some("onehot") {
         write_layout::<fp64::OneHot>(Path::new(&args[0]), Path::new(&args[1]), variables, true)
+    } else if mode == Some("matched-dense") {
+        write_layout::<fp64::Dense>(Path::new(&args[0]), Path::new(&args[1]), variables, false)
     } else {
         write_layout::<RecursiveCommitmentConfig<fp64::Dense>>(
             Path::new(&args[0]),

@@ -1,4 +1,5 @@
 #include "opening_layout.cuh"
+#include "field_digest.cuh"
 #include "scheduled_stage3.cuh"
 #include "duplex.cuh"
 
@@ -449,6 +450,11 @@ __global__ void bind_packed_claims(PackingBinding b, ScheduledOpening::Checkpoin
         const auto word = threadIdx.x < count ? b.preamble[start + threadIdx.x] : 0;
         state.absorb_words(word, count);
     }
+    if (b.digest_prefix) {
+        const auto lane = commitment_digest_lane(b.digest_prefix, b.digest_prefix_bytes,
+            b.root_payload, b.root_payload_fields);
+        state.absorb_words(lane, 4);
+    }
     for (unsigned i = 0; i < b.groups; ++i)
         absorb_extensions(state, b.points[i], b.variables[i]);
     absorb_extensions(state, b.openings, b.groups);
@@ -576,7 +582,8 @@ cudaError_t build_scheduled_opening(ScheduledOpening** out, const OpeningLayout&
             if (sources[i].binding.groups) {
                 const auto& b = sources[i].binding;
                 if (!level.quotient_planes || b.groups > 2 || b.groups != level.groups.size() ||
-                    !b.openings || (i ? !b.previous || b.preamble : b.previous || !b.preamble || !b.preamble_words))
+                    !b.openings || (i ? !b.previous || b.preamble : b.previous || !b.preamble || !b.preamble_words) ||
+                    (b.digest_prefix && (i || !b.digest_prefix_bytes || !b.root_payload || !b.root_payload_fields)))
                     return cudaErrorInvalidValue;
                 for (unsigned g = 0; g < b.groups; ++g)
                     if (!b.points[g] || !b.values[g] || !b.success[g] || !b.variables[g] || b.variables[g] > (!i && layout.onehot_k ? 35u : 32u))

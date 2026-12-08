@@ -25,6 +25,7 @@ struct FoldResponseInput {
     bool centered_single{};
     unsigned packed_bits{};
     unsigned onehot_k{};
+    unsigned onehot_shift{}; // certified challenge step; zero uses generic sparse scatter
 };
 
 struct FoldResponsePlan;

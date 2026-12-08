@@ -275,6 +275,10 @@ cudaError_t read_opening_level_status(const AkitaOpeningPlan* plan, unsigned i, 
     };
     read(out.payload, &level.payload->success);
     read(out.fold_search, &level.search_output->success);
+    read(out.fold_trials, &level.search_output->trials);
+    if (status == cudaSuccess)
+        status = cudaMemcpy(&out.fold_search_ns, &level.search_output->search_elapsed_ns,
+            sizeof(out.fold_search_ns), cudaMemcpyDeviceToHost);
     read(out.binding, &proof.binding->success);
     read(out.stage1, &proof.first->success);
     read(out.stage2, &proof.second->success);

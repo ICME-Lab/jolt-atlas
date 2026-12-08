@@ -71,5 +71,16 @@ int main() {
         };
         const auto poly = coefficients(round, eval({}) + eval(one), prefix, tau);
         assert(same(eval(x), poly.constant + x * (poly.linear + x * (poly.quadratic + x * poly.cubic))));
+        const Ext bl = field(), br = field();
+        const auto extra = sparse_terms({signed_digit(a), l}, {signed_digit(b), r}, bl, br);
+        const auto eval_sparse = [&](Ext t) {
+            const Ext w = fold(signed_digit(a), signed_digit(b), t);
+            return w * fold(l, r, t) + fold(bl, br, t) * (w * (w + one));
+        };
+        const auto sparse_constant = eval_sparse({});
+        const auto sparse_linear = extra.relation_one - sparse_constant -
+                                   extra.relation_quadratic - extra.range_quadratic;
+        assert(same(eval_sparse(x), sparse_constant + x * (sparse_linear +
+                    x * (extra.relation_quadratic + x * extra.range_quadratic))));
     }
 }

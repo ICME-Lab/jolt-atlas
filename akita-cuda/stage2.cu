@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <new>
+#include <stdexcept>
+#include <vector>
 
 namespace akita_cuda {
 namespace {
@@ -11,11 +13,48 @@ namespace {
 constexpr unsigned threads = 256;
 constexpr unsigned tail_entries = 2 * threads;
 
+struct Factors {
+    const Ext* coefficients;
+    const Ext* lanes;
+    unsigned bits;
+
+    __device__ __forceinline__ Ext at(size_t i) const {
+        if (!coefficients) return {};
+        const size_t mask = (size_t{1} << bits) - 1;
+        return coefficients[i & mask] * lanes[i >> bits];
+    }
+};
+
+constexpr uint32_t missing = UINT32_MAX;
+
+struct SparsePair {
+    uint32_t parent, left, right;
+};
+
+struct SparseRound {
+    const SparsePair* pairs;
+    const SparseWeight* weights;
+    unsigned count;
+
+    __device__ SparseWeight get(uint32_t slot) const {
+        return slot == missing ? SparseWeight{} : weights[slot];
+    }
+};
+
 struct State {
     Ext claim, prefix, challenge;
     Duplex transcript;
     bool valid;
 };
+
+__device__ Ext linear_at(Stage2Input input, size_t i) {
+    return input.linear_weight ? input.linear_weight[i] : Ext{};
+}
+
+__global__ void fold_factor(const Ext* input, Ext* output, size_t count, const State* state) {
+    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < count) output[i] = fold(input[2 * i], input[2 * i + 1], state->challenge);
+}
 
 __global__ void make_eq_tables(const Ext* point, unsigned low_bits, unsigned high_bits,
                                Ext* low, Ext* high) {
@@ -44,6 +83,37 @@ __device__ Partial block_sum(Partial a, Partial* shared) {
     return a;
 }
 
+// Consecutive coefficient pairs share a lane weight. During coefficient
+// rounds reduce those moments within each warp before applying the lane.
+__device__ __forceinline__ void add_factored_relation(Partial& partial, Ext witness_at_one,
+                                                      Ext witness_delta, size_t pair,
+                                                      Factors factors) {
+    if (!factors.coefficients) return;
+    const size_t pos = 2 * pair;
+    if (!factors.bits) {
+        const Ext left = factors.lanes[pos];
+        const Ext right = factors.lanes[pos + 1];
+        partial.relation_one = partial.relation_one + witness_at_one * right;
+        partial.relation_quadratic = partial.relation_quadratic + witness_delta * (right - left);
+        return;
+    }
+    const size_t mask = (size_t{1} << factors.bits) - 1;
+    const Ext left = factors.coefficients[pos & mask];
+    const Ext right = factors.coefficients[(pos + 1) & mask];
+    Ext at_one = witness_at_one * right;
+    Ext quadratic = witness_delta * (right - left);
+    const unsigned width = 1u << min(factors.bits - 1, 5u);
+    for (unsigned step = width / 2; step; step >>= 1) {
+        at_one = at_one + shuffle_down(at_one, step);
+        quadratic = quadratic + shuffle_down(quadratic, step);
+    }
+    if ((threadIdx.x & (width - 1)) == 0) {
+        const Ext lane = factors.lanes[pos >> factors.bits];
+        partial.relation_one = partial.relation_one + at_one * lane;
+        partial.relation_quadratic = partial.relation_quadratic + quadratic * lane;
+    }
+}
+
 __global__ void initialize(Stage2Input input, Stage2Output output, State* state) {
     const unsigned lane = threadIdx.x;
     const Ext claim = *input.input_claim;
@@ -61,22 +131,30 @@ __global__ void initialize(Stage2Input input, Stage2Output output, State* state)
 template <bool first, bool packed>
 __global__ void evaluate_round(Stage2Input input, const State* state, const Values* source,
                                Values* destination, const Ext* low, const Ext* high,
-                               Partial* blocks) {
+                               Factors factors, Partial* blocks) {
     const size_t index = size_t(blockIdx.x) * threads + threadIdx.x;
     const Ext weight = low[threadIdx.x];
     Partial partial;
+    Ext witness_at_one, witness_delta;
     if constexpr (first) {
         const size_t pos = 2 * index;
-        partial = digit_terms(read_digit(input, pos), read_digit(input, pos + 1),
-                              input.linear_weight[pos], input.linear_weight[pos + 1], weight);
+        const int a = read_digit(input, pos), b = read_digit(input, pos + 1);
+        Ext left = linear_at(input, pos), right = linear_at(input, pos + 1);
+        if (input.linear_weight) {
+            left = left + factors.at(pos);
+            right = right + factors.at(pos + 1);
+        }
+        partial = digit_terms(a, b, left, right, weight);
+        witness_at_one = signed_digit(b);
+        witness_delta = signed_digit(b - a);
     } else {
         const size_t pos = 4 * index;
         Values left, right;
         if constexpr (packed) {
-            const Values a{signed_digit(read_digit(input, pos)), input.linear_weight[pos]};
-            const Values b{signed_digit(read_digit(input, pos + 1)), input.linear_weight[pos + 1]};
-            const Values c{signed_digit(read_digit(input, pos + 2)), input.linear_weight[pos + 2]};
-            const Values d{signed_digit(read_digit(input, pos + 3)), input.linear_weight[pos + 3]};
+            const Values a{signed_digit(read_digit(input, pos)), linear_at(input, pos)};
+            const Values b{signed_digit(read_digit(input, pos + 1)), linear_at(input, pos + 1)};
+            const Values c{signed_digit(read_digit(input, pos + 2)), linear_at(input, pos + 2)};
+            const Values d{signed_digit(read_digit(input, pos + 3)), linear_at(input, pos + 3)};
             left = fold_values(a, b, state->challenge);
             right = fold_values(c, d, state->challenge);
         } else {
@@ -85,17 +163,62 @@ __global__ void evaluate_round(Stage2Input input, const State* state, const Valu
         }
         destination[2 * index] = left;
         destination[2 * index + 1] = right;
+        if (input.linear_weight) {
+            left.weight = left.weight + factors.at(2 * index);
+            right.weight = right.weight + factors.at(2 * index + 1);
+        }
         partial = pair_terms(left, right, weight);
+        witness_at_one = right.witness;
+        witness_delta = right.witness - left.witness;
+    }
+    const bool reduce_factors = factors.coefficients && !input.linear_weight;
+    if (reduce_factors) {
+        add_factored_relation(partial, witness_at_one, witness_delta, index, factors);
     }
     __shared__ Partial shared[threads / 32];
     partial = block_sum(partial, shared);
     if (threadIdx.x == 0) {
+        if (reduce_factors && !factors.bits) {
+            const Ext coefficient = factors.coefficients[0];
+            partial.relation_one = partial.relation_one * coefficient;
+            partial.relation_quadratic = partial.relation_quadratic * coefficient;
+        }
         const Ext outer = high[blockIdx.x];
         partial.range_one = partial.range_one * outer;
         partial.range_linear = partial.range_linear * outer;
         partial.range_quadratic = partial.range_quadratic * outer;
         blocks[blockIdx.x] = partial;
     }
+}
+
+// Compression terms have their own sparse support. Process each parent once,
+// with absent children implicitly zero, without creating full-sized tables.
+__global__ void evaluate_sparse(Stage2Input input, SparseRound sparse, const Values* current,
+                                Partial* blocks) {
+    const unsigned i = blockIdx.x * threads + threadIdx.x;
+    Partial local{};
+    if (i < sparse.count) {
+        const SparsePair pair = sparse.pairs[i];
+        const auto left = sparse.get(pair.left);
+        const auto right = sparse.get(pair.right);
+        const size_t pos = size_t(pair.parent) * 2;
+        const Ext w0 = current ? current[pos].witness : signed_digit(read_digit(input, pos));
+        const Ext w1 = current ? current[pos + 1].witness : signed_digit(read_digit(input, pos + 1));
+        local = sparse_terms({w0, left.linear}, {w1, right.linear}, left.binary, right.binary);
+    }
+    __shared__ Partial shared[threads / 32];
+    const Partial sum = block_sum(local, shared);
+    if (threadIdx.x == 0) blocks[blockIdx.x] = sum;
+}
+
+__global__ void fold_sparse(SparseRound sparse, const State* state, SparseWeight* output) {
+    const unsigned i = blockIdx.x * threads + threadIdx.x;
+    if (i >= sparse.count) return;
+    const SparsePair pair = sparse.pairs[i];
+    const auto left = sparse.get(pair.left);
+    const auto right = sparse.get(pair.right);
+    const Ext r = state->challenge;
+    output[i] = {fold(left.linear, right.linear, r), fold(left.binary, right.binary, r)};
 }
 
 __global__ void reduce_blocks(const Partial* input, unsigned count, Partial* output) {
@@ -105,15 +228,18 @@ __global__ void reduce_blocks(const Partial* input, unsigned count, Partial* out
     if (threadIdx.x == 0) output[blockIdx.x] = sum;
 }
 
-__device__ void emit_round(Partial sum, Ext tau, unsigned round, State* state, Stage2Output output) {
+__device__ void emit_round(Partial sum, Partial extra, Ext tau, unsigned round,
+                            State* state, Stage2Output output) {
     // Only the first warp enters. Broadcast the six canonical proof words
     // from lane zero before overwriting the duplex rate.
     Round message{};
     Ext linear{};
     if (threadIdx.x == 0) {
+        sum.relation_one = sum.relation_one + extra.relation_one;
+        sum.relation_quadratic = sum.relation_quadratic + extra.relation_quadratic;
         const Coefficients poly = coefficients(sum, state->claim, state->prefix, tau);
-        message = {poly.constant, poly.quadratic, poly.cubic};
-        linear = poly.linear;
+        message = {poly.constant, poly.quadratic, poly.cubic + extra.range_quadratic};
+        linear = poly.linear - extra.range_quadratic;
         output.messages[round] = message;
     }
     const unsigned lane = threadIdx.x;
@@ -140,17 +266,24 @@ __device__ void emit_round(Partial sum, Ext tau, unsigned round, State* state, S
     }
 }
 
-__global__ void finish_round(const Partial* blocks, unsigned count, const Ext* tau,
-                             unsigned round, State* state, Stage2Output output) {
+__global__ void finish_round(const Partial* blocks, unsigned count, const Partial* sparse,
+                             unsigned sparse_count, const Ext* tau, unsigned round,
+                             State* state, Stage2Output output) {
     __shared__ Partial shared[threads / 32];
     const unsigned i = threadIdx.x;
     const Partial sum = block_sum(i < count ? blocks[i] : Partial{}, shared);
-    if (i < 32) emit_round(sum, tau[round], round, state, output);
+    Partial extra{};
+    if (sparse_count) {
+        __syncthreads();
+        extra = block_sum(i < sparse_count ? sparse[i] : Partial{}, shared);
+    }
+    if (i < 32) emit_round(sum, extra, tau[round], round, state, output);
 }
 
 __global__ void tail(Stage2Input input, Stage2Output output, State* state, unsigned start,
-                     const Values* source) {
+                     const Values* source, Factors factors, SparseRound sparse) {
     __shared__ Values table[tail_entries];
+    __shared__ Ext binary[tail_entries];
     __shared__ Partial shared[threads / 32];
     const unsigned i = threadIdx.x;
     unsigned remaining = input.variables - start;
@@ -158,14 +291,14 @@ __global__ void tail(Stage2Input input, Stage2Output output, State* state, unsig
     if (i < size / 2) {
         if (start == 0) {
             for (unsigned j = 2 * i; j < 2 * i + 2; ++j) {
-                table[j] = {signed_digit(read_digit(input, j)), input.linear_weight[j]};
+                table[j] = {signed_digit(read_digit(input, j)), linear_at(input, j)};
             }
         } else {
             const size_t pos = size_t(i) * 4;
             if (start == 1) {
                 Values v[4];
                 for (unsigned j = 0; j < 4; ++j) {
-                    v[j] = {signed_digit(read_digit(input, pos + j)), input.linear_weight[pos + j]};
+                    v[j] = {signed_digit(read_digit(input, pos + j)), linear_at(input, pos + j)};
                 }
                 table[2 * i] = fold_values(v[0], v[1], state->challenge);
                 table[2 * i + 1] = fold_values(v[2], v[3], state->challenge);
@@ -174,6 +307,23 @@ __global__ void tail(Stage2Input input, Stage2Output output, State* state, unsig
                 table[2 * i + 1] = fold_values(source[pos + 2], source[pos + 3], state->challenge);
             }
         }
+        table[2 * i].weight = table[2 * i].weight + factors.at(2 * i);
+        table[2 * i + 1].weight = table[2 * i + 1].weight + factors.at(2 * i + 1);
+        if (sparse.count) {
+            binary[2 * i] = {};
+            binary[2 * i + 1] = {};
+        }
+    }
+    __syncthreads();
+    if (i < sparse.count) {
+        const SparsePair pair = sparse.pairs[i];
+        const auto left = sparse.get(pair.left);
+        const auto right = sparse.get(pair.right);
+        const unsigned pos = 2 * pair.parent;
+        table[pos].weight = table[pos].weight + left.linear;
+        table[pos + 1].weight = table[pos + 1].weight + right.linear;
+        binary[pos] = left.binary;
+        binary[pos + 1] = right.binary;
     }
     __syncthreads();
 
@@ -184,12 +334,28 @@ __global__ void tail(Stage2Input input, Stage2Output output, State* state, unsig
                                eq_table(input.equality_point + round + 1, remaining - 1, i));
         }
         const Partial sum = block_sum(local, shared);
-        if (i < 32) emit_round(sum, input.equality_point[round], round, state, output);
+        Partial extra{};
+        if (sparse.count) {
+            __syncthreads();
+            if (i < size / 2) {
+                extra = sparse_terms({table[2 * i].witness, {}}, {table[2 * i + 1].witness, {}},
+                                     binary[2 * i], binary[2 * i + 1]);
+            }
+            extra = block_sum(extra, shared);
+        }
+        if (i < 32) emit_round(sum, extra, input.equality_point[round], round, state, output);
         __syncthreads();
         Values folded{};
-        if (i < size / 2) folded = fold_values(table[2 * i], table[2 * i + 1], state->challenge);
+        Ext folded_binary{};
+        if (i < size / 2) {
+            folded = fold_values(table[2 * i], table[2 * i + 1], state->challenge);
+            if (sparse.count) folded_binary = fold(binary[2 * i], binary[2 * i + 1], state->challenge);
+        }
         __syncthreads();
-        if (i < size / 2) table[i] = folded;
+        if (i < size / 2) {
+            table[i] = folded;
+            if (sparse.count) binary[i] = folded_binary;
+        }
         __syncthreads();
         size /= 2;
         --remaining;
@@ -200,7 +366,8 @@ __global__ void tail(Stage2Input input, Stage2Output output, State* state, unsig
     }
     if (i == 0) {
         const Values v = table[0];
-        const Ext expected = state->prefix * (v.witness * (v.witness + one)) + v.witness * v.weight;
+        const Ext eq = state->prefix + (sparse.count ? binary[0] : Ext{});
+        const Ext expected = eq * (v.witness * (v.witness + one)) + v.witness * v.weight;
         *output.witness_evaluation = v.witness;
         *output.output_claim = state->claim;
         *output.success = state->valid && expected.c0 == state->claim.c0
@@ -217,6 +384,12 @@ struct Stage2Plan {
     Partial* partials[2]{};
     Ext* low{};
     Ext* high{};
+    Ext* coefficients[2]{};
+    Ext* lanes[2]{};
+    SparsePair* sparse_pairs{};
+    SparseWeight* sparse_work[2]{};
+    Partial* sparse_partials[2]{};
+    std::vector<size_t> sparse_offsets;
 };
 
 void free_stage2(Stage2Plan* plan) {
@@ -224,6 +397,11 @@ void free_stage2(Stage2Plan* plan) {
     if (plan->graph) cudaGraphExecDestroy(plan->graph);
     for (auto* p : plan->values) if (p) cudaFree(p);
     for (auto* p : plan->partials) if (p) cudaFree(p);
+    for (auto* p : plan->coefficients) if (p) cudaFree(p);
+    for (auto* p : plan->lanes) if (p) cudaFree(p);
+    for (auto* p : plan->sparse_work) if (p) cudaFree(p);
+    for (auto* p : plan->sparse_partials) if (p) cudaFree(p);
+    if (plan->sparse_pairs) cudaFree(plan->sparse_pairs);
     if (plan->state) cudaFree(plan->state);
     if (plan->low) cudaFree(plan->low);
     if (plan->high) cudaFree(plan->high);
@@ -237,11 +415,96 @@ cudaError_t allocate(T*& pointer, size_t count) {
     return cudaMalloc(reinterpret_cast<void**>(&pointer), count * sizeof(T));
 }
 
+cudaError_t prepare_sparse(Stage2Plan& plan, Stage2Input input) {
+    if (!input.sparse_count) return cudaSuccess;
+    try {
+        const unsigned rounds = input.variables > 9 ? input.variables - 9 : 0;
+        std::vector<uint32_t> children(input.sparse_indices, input.sparse_indices + input.sparse_count);
+        std::vector<SparsePair> pairs;
+        plan.sparse_offsets.push_back(0);
+        for (unsigned r = 0; r <= rounds; ++r) {
+            std::vector<uint32_t> parents;
+            for (uint32_t j = 0; j < children.size(); ++j) {
+                const uint32_t child = children[j];
+                const uint32_t parent = child >> 1;
+                if (parents.empty() || parents.back() != parent) {
+                    parents.push_back(parent);
+                    pairs.push_back({parent, missing, missing});
+                }
+                auto& entry = pairs.back();
+                (child & 1 ? entry.right : entry.left) = j;
+            }
+            plan.sparse_offsets.push_back(pairs.size());
+            children.swap(parents);
+        }
+        cudaError_t status = allocate(plan.sparse_pairs, pairs.size());
+        if (status != cudaSuccess) return status;
+        status = cudaMemcpy(plan.sparse_pairs, pairs.data(), pairs.size() * sizeof(SparsePair),
+                            cudaMemcpyHostToDevice);
+        if (status != cudaSuccess || !rounds) return status;
+        const size_t work = plan.sparse_offsets[1];
+        const size_t partials = (work + threads - 1) / threads;
+        if ((status = allocate(plan.sparse_work[0], work)) != cudaSuccess ||
+            (status = allocate(plan.sparse_partials[0], partials)) != cudaSuccess) return status;
+        if (rounds > 1) {
+            status = allocate(plan.sparse_work[1], plan.sparse_offsets[2] - work);
+            if (status != cudaSuccess) return status;
+        }
+        if (partials > threads) {
+            status = allocate(plan.sparse_partials[1], (partials + threads - 1) / threads);
+        }
+        return status;
+    } catch (const std::bad_alloc&) {
+        return cudaErrorMemoryAllocation;
+    } catch (const std::length_error&) {
+        return cudaErrorInvalidValue;
+    }
+}
+
+struct Reduction {
+    const Partial* partials;
+    unsigned count;
+};
+
+Reduction reduce_to_block(Partial* const* partials, unsigned count, cudaStream_t stream) {
+    unsigned from = 0;
+    while (count > threads) {
+        const unsigned next = (count + threads - 1) / threads;
+        reduce_blocks<<<next, threads, 0, stream>>>(partials[from], count, partials[1 - from]);
+        count = next;
+        from = 1 - from;
+    }
+    return {partials[from], count};
+}
+
+SparseRound sparse_at(Stage2Plan& plan, const SparseWeight* weights, unsigned round) {
+    if (!weights) return {};
+    const size_t offset = plan.sparse_offsets[round];
+    return {plan.sparse_pairs + offset, weights,
+            unsigned(plan.sparse_offsets[round + 1] - offset)};
+}
+
 cudaError_t prepare(Stage2Plan& plan, Stage2Input input) {
-    cudaError_t status = allocate(plan.state, 1);
+    cudaError_t status = prepare_sparse(plan, input);
+    if (status != cudaSuccess) return status;
+    status = allocate(plan.state, 1);
     const size_t size = size_t{1} << input.variables;
     if (status != cudaSuccess || size <= tail_entries) return status;
     const size_t blocks = size / (2 * threads);
+    if (input.coefficients) {
+        const size_t coefficient_count = size_t{1} << input.coefficient_bits;
+        const size_t lane_count = size / coefficient_count;
+        for (unsigned i = 0; i < 2; ++i) {
+            if (coefficient_count >> (i + 1)) {
+                status = allocate(plan.coefficients[i], coefficient_count >> (i + 1));
+                if (status != cudaSuccess) return status;
+            }
+            if (lane_count >> (i + 1)) {
+                status = allocate(plan.lanes[i], lane_count >> (i + 1));
+                if (status != cudaSuccess) return status;
+            }
+        }
+    }
     if ((status = allocate(plan.low, threads)) != cudaSuccess ||
         (status = allocate(plan.high, blocks)) != cudaSuccess ||
         (status = allocate(plan.partials[0], blocks)) != cudaSuccess) return status;
@@ -263,6 +526,9 @@ cudaError_t capture(Stage2Plan& plan, Stage2Input input, Stage2Output output, cu
     initialize<<<1, 32, 0, stream>>>(input, output, plan.state);
     unsigned round = 0;
     const Values* source = nullptr;
+    Factors factors{input.coefficients, input.lanes, input.coefficient_bits};
+    unsigned lane_folds = 0;
+    const SparseWeight* sparse_weights = input.sparse_weights;
     for (unsigned bits = input.variables; bits > 9; --bits, ++round) {
         const unsigned blocks = 1u << (bits - 9);
         const unsigned grid = (std::max(blocks, threads) + threads - 1) / threads;
@@ -270,32 +536,55 @@ cudaError_t capture(Stage2Plan& plan, Stage2Input input, Stage2Output output, cu
                                                     8, bits - 9, plan.low, plan.high);
         if (round == 0) {
             evaluate_round<true, false><<<blocks, threads, 0, stream>>>(
-                input, plan.state, nullptr, nullptr, plan.low, plan.high, plan.partials[0]);
+                input, plan.state, nullptr, nullptr, plan.low, plan.high, factors, plan.partials[0]);
         } else {
             Values* next = plan.values[(round - 1) % 2];
             if (round == 1) {
                 evaluate_round<false, true><<<blocks, threads, 0, stream>>>(
-                    input, plan.state, nullptr, next, plan.low, plan.high, plan.partials[0]);
+                    input, plan.state, nullptr, next, plan.low, plan.high, factors, plan.partials[0]);
             } else {
                 evaluate_round<false, false><<<blocks, threads, 0, stream>>>(
-                    input, plan.state, source, next, plan.low, plan.high, plan.partials[0]);
+                    input, plan.state, source, next, plan.low, plan.high, factors, plan.partials[0]);
             }
             source = next;
         }
 
-        unsigned from = 0;
-        unsigned count = blocks;
-        while (count > threads) {
-            const unsigned next = (count + threads - 1) / threads;
-            reduce_blocks<<<next, threads, 0, stream>>>(plan.partials[from], count,
-                                                         plan.partials[1 - from]);
-            count = next;
-            from = 1 - from;
+        const Reduction dense = reduce_to_block(plan.partials, blocks, stream);
+        Reduction extra{};
+        const SparseRound sparse = sparse_at(plan, sparse_weights, round);
+        unsigned sparse_blocks = 0;
+        if (sparse.count) {
+            sparse_blocks = (sparse.count + threads - 1) / threads;
+            evaluate_sparse<<<sparse_blocks, threads, 0, stream>>>(
+                input, sparse, source, plan.sparse_partials[0]);
+            extra = reduce_to_block(plan.sparse_partials, sparse_blocks, stream);
         }
-        finish_round<<<1, threads, 0, stream>>>(plan.partials[from], count, input.equality_point,
-                                                 round, plan.state, output);
+        finish_round<<<1, threads, 0, stream>>>(dense.partials, dense.count, extra.partials,
+                                                 extra.count, input.equality_point, round,
+                                                 plan.state, output);
+        if (sparse_blocks) {
+            SparseWeight* next = plan.sparse_work[round % 2];
+            fold_sparse<<<sparse_blocks, threads, 0, stream>>>(sparse, plan.state, next);
+            sparse_weights = next;
+        }
+        if (factors.coefficients) {
+            if (factors.bits) {
+                const size_t count = size_t{1} << --factors.bits;
+                Ext* next = plan.coefficients[round % 2];
+                fold_factor<<<(count + threads - 1) / threads, threads, 0, stream>>>(
+                    factors.coefficients, next, count, plan.state);
+                factors.coefficients = next;
+            } else {
+                const size_t count = size_t{1} << (bits - 1);
+                Ext* next = plan.lanes[lane_folds++ % 2];
+                fold_factor<<<(count + threads - 1) / threads, threads, 0, stream>>>(
+                    factors.lanes, next, count, plan.state);
+                factors.lanes = next;
+            }
+        }
     }
-    tail<<<1, threads, 0, stream>>>(input, output, plan.state, round, source);
+    tail<<<1, threads, 0, stream>>>(input, output, plan.state, round, source, factors,
+                                    sparse_at(plan, sparse_weights, round));
     const cudaError_t launch_status = cudaGetLastError();
     cudaGraph_t graph = nullptr;
     status = cudaStreamEndCapture(stream, &graph);
@@ -312,10 +601,25 @@ cudaError_t build_stage2(Stage2Plan** result, Stage2Input input, Stage2Output ou
     *result = nullptr;
     if (input.variables == 0 || input.variables > 32 || input.digit_bits == 0 ||
         input.digit_bits > 8 || input.live_digits > (size_t{1} << input.variables) ||
-        (input.live_digits && !input.digits) || !input.linear_weight || !input.equality_point ||
+        (input.live_digits && !input.digits) || (!input.linear_weight && !input.coefficients && !input.sparse_count) ||
+        bool(input.coefficients) != bool(input.lanes) || input.coefficient_bits > input.variables ||
+        (!input.coefficients && input.coefficient_bits) || !input.equality_point ||
         !input.transcript || !input.input_claim || !input.gamma || !output.messages ||
         !output.challenges || !output.witness_evaluation || !output.output_claim ||
         !output.transcript || !output.success) return cudaErrorInvalidValue;
+
+    if (input.sparse_count) {
+        if (!input.sparse_indices || !input.sparse_weights || input.sparse_count >= missing ||
+            input.sparse_count > (size_t{1} << input.variables)) return cudaErrorInvalidValue;
+        for (size_t i = 0; i < input.sparse_count; ++i) {
+            if (input.sparse_indices[i] >= (size_t{1} << input.variables) ||
+                (i && input.sparse_indices[i - 1] >= input.sparse_indices[i])) {
+                return cudaErrorInvalidValue;
+            }
+        }
+    } else if (input.sparse_indices || input.sparse_weights) {
+        return cudaErrorInvalidValue;
+    }
 
     auto* plan = new (std::nothrow) Stage2Plan{};
     if (!plan) return cudaErrorMemoryAllocation;

@@ -1,0 +1,18 @@
+--- a/src/duplex_sponge.rs
++++ b/src/duplex_sponge.rs
+@@ -159,6 +159,15 @@
+ where
+     P: Permutation<WIDTH>,
+ {
++    /// Read the permutation state and both cursors for accelerator handoff.
++    ///
++    /// This exposes raw transcript state under the same opt-in as direct
++    /// access to the prover sponge. Keep the caller's transcript order.
++    #[cfg(feature = "yolocrypto")]
++    pub fn duplex_checkpoint(&self) -> (&[P::U; WIDTH], usize, usize) {
++        (&self.permutation_state, self.absorb_pos, self.squeeze_pos)
++    }
++
+     fn with_permutation(permutation: P) -> Self {
+         assert!(WIDTH > RATE, "capacity segment must be non-empty");
+         assert!(RATE > 0, "rate segment must be non-empty");

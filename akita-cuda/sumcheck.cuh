@@ -47,9 +47,13 @@ struct Round {
     Ext constant, quadratic, cubic;
 };
 
+struct SparseWeight {
+    Ext linear, binary;        // Binary coefficient already includes its batch scalar
+};
+
 struct Stage2Input {
     const uint8_t* digits;       // Akita packed signed digits in witness order
-    const Ext* linear_weight;    // Dense R_rel + C_method, padded to 2^variables
+    const Ext* linear_weight;    // Optional dense linear component, padded to 2^variables
     const Ext* equality_point;   // Stage 1 point in Stage 2's physical order
     const Duplex* transcript;
     const Ext* input_claim;
@@ -57,6 +61,12 @@ struct Stage2Input {
     size_t live_digits;
     unsigned digit_bits;
     unsigned variables;
+    const Ext* coefficients{};  // Optional low-coordinate relation factor
+    const Ext* lanes{};         // Optional high-coordinate relation factor
+    unsigned coefficient_bits{};
+    const uint32_t* sparse_indices{};   // Host, sorted and unique. Read only while building.
+    const SparseWeight* sparse_weights{};  // Device, in that same order
+    size_t sparse_count{};
 };
 
 struct Stage2Output {

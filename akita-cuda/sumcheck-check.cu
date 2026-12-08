@@ -117,7 +117,8 @@ static Ext eq_at_bits(const std::vector<Ext>& point, unsigned start, size_t bits
 
 static Ext formula(Ext w, Ext weight, Ext eq) { return eq * (w * (w + one)) + w * weight; }
 
-static void run(unsigned n, unsigned digit_bits, unsigned start) {
+static void run(unsigned n, unsigned digit_bits, unsigned start, unsigned factor_bits = 0,
+                bool compressed = false, bool dense_linear = true) {
     const size_t size = size_t{1} << n;
     const size_t live = size - 3;
     std::mt19937_64 random(n);
@@ -125,7 +126,29 @@ static void run(unsigned n, unsigned digit_bits, unsigned start) {
     std::vector<uint8_t> digits((live * digit_bits + 7) / 8);
     std::vector<Ext> w(size), weight(size), point(n);
     for (auto& r : point) r = ext();
-    for (auto& r : weight) r = ext();
+    if (dense_linear) for (auto& r : weight) r = ext();
+    const std::vector<Ext> linear_weight = weight;
+    const size_t coeff_count = size_t{1} << factor_bits;
+    std::vector<Ext> coefficients(coeff_count), lanes(factor_bits ? size / coeff_count : 1);
+    if (factor_bits) {
+        for (auto& r : coefficients) r = ext();
+        for (auto& r : lanes) r = ext();
+        for (size_t i = 0; i < size; ++i) weight[i] = weight[i] + coefficients[i % coeff_count] * lanes[i / coeff_count];
+    }
+    std::vector<uint32_t> indices;
+    std::vector<SparseWeight> sparse;
+    std::vector<Ext> binary(size);
+    if (compressed) {
+        for (size_t i = 0; i < size; ++i) {
+            if (i % 17 < 3) {
+                const SparseWeight v{ext(), ext()};
+                indices.push_back(uint32_t(i));
+                sparse.push_back(v);
+                weight[i] = weight[i] + v.linear;
+                binary[i] = v.binary;
+            }
+        }
+    }
     for (size_t i = 0; i < live; ++i) {
         const unsigned raw = unsigned(random()) & ((1u << digit_bits) - 1);
         const unsigned sign = 1u << (digit_bits - 1);
@@ -138,7 +161,7 @@ static void run(unsigned n, unsigned digit_bits, unsigned start) {
     const Ext gamma = ext();
     Ext claim{};
     for (size_t i = 0; i < live; ++i) {
-        claim = claim + formula(w[i], weight[i], gamma * eq_at_bits(point, 0, i));
+        claim = claim + formula(w[i], weight[i], gamma * eq_at_bits(point, 0, i) + binary[i]);
     }
 
     Duplex transcript{};
@@ -147,21 +170,32 @@ static void run(unsigned n, unsigned digit_bits, unsigned start) {
     transcript.squeeze = 17;
 
     Buffer<uint8_t> d_digits(digits.size());
-    Buffer<Ext> d_weight(size), d_point(n), d_claim(1), d_gamma(1), d_challenges(n),
+    Buffer<Ext> d_weight(dense_linear ? size : 1), d_point(n), d_claim(1), d_gamma(1), d_challenges(n),
                 d_evaluation(1), d_final(1);
+    Buffer<Ext> d_coefficients(coeff_count), d_lanes(lanes.size());
+    Buffer<SparseWeight> d_sparse(compressed ? sparse.size() : 1);
     Buffer<Duplex> d_seed(1), d_transcript(1);
     Buffer<Round> d_messages(n);
     Buffer<unsigned> d_success(1);
     d_digits.upload(digits.data(), digits.size());
-    d_weight.upload(weight.data(), size);
+    if (dense_linear) d_weight.upload(linear_weight.data(), size);
+    if (factor_bits) {
+        d_coefficients.upload(coefficients.data(), coefficients.size());
+        d_lanes.upload(lanes.data(), lanes.size());
+    }
+    if (compressed) d_sparse.upload(sparse.data(), sparse.size());
     d_point.upload(point.data(), n);
     d_claim.upload(&claim);
     d_gamma.upload(&gamma);
     d_seed.upload(&transcript);
 
     Stage2Plan* plan = nullptr;
-    check(build_stage2(&plan, {d_digits.device, d_weight.device, d_point.device,
-                              d_seed.device, d_claim.device, d_gamma.device, live, digit_bits, n},
+    check(build_stage2(&plan, {d_digits.device, dense_linear ? d_weight.device : nullptr, d_point.device,
+                              d_seed.device, d_claim.device, d_gamma.device, live, digit_bits, n,
+                              factor_bits ? d_coefficients.device : nullptr,
+                              factor_bits ? d_lanes.device : nullptr, factor_bits,
+                              compressed ? indices.data() : nullptr,
+                              compressed ? d_sparse.device : nullptr, sparse.size()},
                         {d_messages.device, d_challenges.device, d_evaluation.device, d_final.device,
                          d_transcript.device, d_success.device}));
     check(launch_stage2(plan, nullptr));
@@ -187,7 +221,8 @@ static void run(unsigned n, unsigned digit_bits, unsigned start) {
             const Ext t{x, 0};
             Ext sum{};
             for (size_t i = 0; i < w.size() / 2; ++i) {
-                const Ext eq = prefix * eq_at(point[round], t) * eq_at_bits(point, round + 1, i);
+                const Ext eq = prefix * eq_at(point[round], t) * eq_at_bits(point, round + 1, i)
+                               + fold(binary[2 * i], binary[2 * i + 1], t);
                 sum = sum + formula(fold(w[2 * i], w[2 * i + 1], t),
                                     fold(weight[2 * i], weight[2 * i + 1], t), eq);
             }
@@ -204,9 +239,11 @@ static void run(unsigned n, unsigned digit_bits, unsigned start) {
         for (size_t i = 0; i < w.size() / 2; ++i) {
             w[i] = fold(w[2 * i], w[2 * i + 1], r);
             weight[i] = fold(weight[2 * i], weight[2 * i + 1], r);
+            binary[i] = fold(binary[2 * i], binary[2 * i + 1], r);
         }
         w.resize(w.size() / 2);
         weight.resize(weight.size() / 2);
+        binary.resize(binary.size() / 2);
     }
     Ext witness, final_claim;
     Duplex final_state;
@@ -339,5 +376,8 @@ int main() {
     run(9, 4, 16);
     run(10, 5, 15);
     run(11, 6, 0);
-    run(18, 8, 16);
+    run(18, 8, 16, 8, true);
+    run(12, 4, 17, 1, true);
+    run(13, 4, 17, 3, true, false);
+    run(9, 4, 16, 4, true);
 }

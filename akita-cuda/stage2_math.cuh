@@ -51,6 +51,20 @@ AKITA_HD Partial operator+(Partial a, Partial b) {
             a.relation_quadratic + b.relation_quadratic};
 }
 
+AKITA_HD Partial sparse_terms(Values left, Values right, Ext binary_left, Ext binary_right) {
+    const Ext delta = right.witness - left.witness;
+    const Ext binary_delta = binary_right - binary_left;
+    const Ext d2 = square(delta);
+    const Ext range_linear = delta * (left.witness + left.witness + one);
+    // Use the range-quadratic slot for the sparse cubic, which is collected
+    // separately from the equality-weighted dense range polynomial.
+    return {
+        {}, {}, binary_delta * d2,
+        right.witness * (right.weight + binary_right * (right.witness + one)),
+        delta * (right.weight - left.weight) + binary_left * d2 + binary_delta * range_linear,
+    };
+}
+
 struct Coefficients {
     Ext constant, linear, quadratic, cubic;
 };

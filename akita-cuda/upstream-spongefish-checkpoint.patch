@@ -1,6 +1,6 @@
 --- a/src/duplex_sponge.rs
 +++ b/src/duplex_sponge.rs
-@@ -159,6 +159,15 @@
+@@ -159,6 +159,32 @@
  where
      P: Permutation<WIDTH>,
  {
@@ -11,6 +11,23 @@
 +    #[cfg(feature = "yolocrypto")]
 +    pub fn duplex_checkpoint(&self) -> (&[P::U; WIDTH], usize, usize) {
 +        (&self.permutation_state, self.absorb_pos, self.squeeze_pos)
++    }
++
++    /// Restore a checkpoint produced by the trusted accelerator for this sponge.
++    #[cfg(feature = "yolocrypto")]
++    pub fn restore_duplex_checkpoint(
++        &mut self,
++        state: [P::U; WIDTH],
++        absorb: usize,
++        squeeze: usize,
++    ) -> bool {
++        if absorb > RATE || squeeze > RATE || (absorb != 0 && squeeze != RATE) {
++            return false;
++        }
++        self.permutation_state = state;
++        self.absorb_pos = absorb;
++        self.squeeze_pos = squeeze;
++        true
 +    }
 +
      fn with_permutation(permutation: P) -> Self {

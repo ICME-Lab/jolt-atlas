@@ -59,6 +59,7 @@ struct Stage1TreeInput {
     size_t norm_response_len{};
     const Ext* norm_range_claim{};
     const Ext* norm_merge{};
+    unsigned indirect_norm{}; // Internal bridge: norm_response points to a device pointer slot
 };
 
 struct NormRound { Ext terms[5]; };   // Constant and coefficients of degrees two through five
@@ -152,6 +153,15 @@ struct HostResult {
 
 extern "C" unsigned akita_cuda_upload_witness(const uint8_t* input, size_t bytes, void** device);
 extern "C" void akita_cuda_free_witness(void* device);
+struct PhysicalSegment {
+    size_t response_offset, length, witness_offset;
+};
+
+extern "C" unsigned akita_cuda_prepare_physical(const uint8_t* digits, size_t live, unsigned digit_bits,
+    const PhysicalSegment* segments, size_t segment_count, size_t response_len, unsigned ring,
+    unsigned limbs, unsigned basis_bits, Ext** response, uint64_t norm[2]);
+extern "C" void akita_cuda_free_physical(Ext* response);
+extern "C" unsigned akita_cuda_grind(const Duplex* input, unsigned bits, uint64_t* nonce, Duplex* result);
 extern "C" unsigned akita_cuda_stage1(const Stage1TreeInput* input, HostResult* result);
 extern "C" unsigned akita_cuda_stage2(const Stage2Input* input, size_t trace_terms, HostResult* result);
 

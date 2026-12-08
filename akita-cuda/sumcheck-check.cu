@@ -499,6 +499,37 @@ static void run_tree(unsigned n, unsigned basis, unsigned arity, unsigned lanes,
     d_message.download(messages.data(), n);
     d_norm_message.download(norm_messages.data(), n);
     d_challenge.download(challenges.data(), n);
+    if (norm) {
+        // Keep both allocations live so replay must read the newly bound response.
+        Buffer<Ext> other_response(response_len);
+        auto values = response;
+        const size_t changed = response_len - 1;
+        values[changed] = values[changed] + one;
+        other_response.upload(values.data(), response_len);
+        const Ext other_claim = claim + merge * (square(values[changed]) - square(response[changed]));
+        HostResult result{};
+        for (unsigned alternate : {0u, 1u, 0u}) {
+            const Stage1TreeInput input{{d_digits.device, point.data(), &seed, live, 8, n, basis},
+                alternate ? &other_claim : &claim, nullptr, nullptr, leaf.data(), lanes, 0,
+                alternate ? other_response.device : d_response.device, response_len, &range_claim, &merge};
+            check(cudaError_t(akita_cuda_stage1(&input, &result)));
+            require(result.success, "norm graph replay used stale response pointer");
+            const auto& expected = alternate ? values : response;
+            require(!alternate || !same(result.coefficients[0][0], norm_messages[0].terms[0]) ||
+                    !same(result.coefficients[0][1], norm_messages[0].terms[1]),
+                    "rebinding the norm input did not change the round");
+            Ext evaluation{};
+            for (size_t i = 0; i < response_len; ++i) {
+                Ext weight = one;
+                for (unsigned j = 0; j < n; ++j) {
+                    const Ext at = result.challenges[j];
+                    weight = weight * ((i >> j & 1) ? at : one - at);
+                }
+                evaluation = evaluation + weight * expected[i];
+            }
+            require(same(evaluation, result.norm), "norm graph replay returned a wrong evaluation");
+        }
+    }
     absorb(seed, claim);
     Ext prefix = one;
     for (unsigned round = 0; round < n; ++round) {
@@ -622,7 +653,72 @@ static void check_bridge_replay() {
     for (void* witness : witnesses) akita_cuda_free_witness(witness);
 }
 
+static void check_physical() {
+    constexpr unsigned ring = 4, limbs = 3, bits = 5, base_bits = 3;
+    constexpr PhysicalSegment segments[] = {{0, 4, 0}, {4, 8, 15}};
+    constexpr size_t count = 39;
+    std::array<uint8_t, (count * bits + 7) / 8> digits{};
+    int signed_digits[count];
+    for (unsigned i = 0; i < count; ++i) {
+        signed_digits[i] = int(i % 7) - 3;
+        const unsigned raw = unsigned(signed_digits[i]) & 31;
+        for (unsigned bit = 0; bit < bits; ++bit)
+            digits[(i * bits + bit) / 8] |= ((raw >> bit) & 1) << ((i * bits + bit) % 8);
+    }
+    Buffer<uint8_t> witness(digits.size());
+    witness.upload(digits.data(), digits.size());
+    Ext* device{};
+    uint64_t norm[2]{};
+    check(cudaError_t(akita_cuda_prepare_physical(witness.device, count, bits, segments, 2, 12,
+                                                ring, limbs, base_bits, &device, norm)));
+    Ext actual[12];
+    check(cudaMemcpy(actual, device, sizeof(actual), cudaMemcpyDeviceToHost));
+    akita_cuda_free_physical(device);
+    uint64_t sum = 0;
+    for (const auto& segment : segments) for (size_t i = 0; i < segment.length; ++i) {
+        int value = 0;
+        for (unsigned limb = 0; limb < limbs; ++limb) {
+            const size_t index = segment.witness_offset + (i / ring) * ring * limbs + limb * ring + i % ring;
+            value += signed_digits[index] * int(1u << (limb * base_bits));
+        }
+        sum += uint64_t(value * value);
+        require(same(actual[segment.response_offset + i], signed_digit(value)), "physical response differs");
+    }
+    require(norm[0] == sum && norm[1] == 0, "physical norm differs");
+}
+
+static void check_grinding() {
+    for (unsigned absorb : {0u, 16u, 17u}) {
+        Duplex start{};
+        start.absorb = absorb;
+        start.squeeze = absorb ? 17 : 11;
+        for (unsigned i = 0; i < 25; ++i) start.words[i] = i * 0x123456789abcdefULL + absorb;
+        constexpr unsigned bits = 11;
+        Duplex expected{};
+        uint64_t first = 0;
+        for (;; ++first) {
+            expected = start;
+            if (expected.absorb == 17) {
+                permute(expected.words);
+                expected.absorb = 0;
+            }
+            expected.words[expected.absorb] = first;
+            permute(expected.words);
+            expected.absorb = 0;
+            expected.squeeze = 1;
+            if ((expected.words[0] & ((1u << bits) - 1)) == 0) break;
+        }
+        Duplex actual{};
+        uint64_t nonce{};
+        check(cudaError_t(akita_cuda_grind(&start, bits, &nonce, &actual)));
+        require(nonce == first && std::memcmp(&expected, &actual, sizeof(actual)) == 0,
+                "CUDA PoW differs from the native nonce search");
+    }
+}
+
 int main() {
+    check_physical();
+    check_grinding();
     check_bridge_replay();
     run_range(3, 4, 7);
     run_range(10, 8, 1001);

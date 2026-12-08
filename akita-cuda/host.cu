@@ -132,7 +132,7 @@ struct GraphCache {
 static thread_local GraphCache cache;
 
 static_assert(sizeof(Ext) == 16 && sizeof(Duplex) == 208);
-static_assert(sizeof(Stage1TreeInput) == 120 && sizeof(Stage2Input) == 168);
+static_assert(sizeof(Stage1TreeInput) == 128 && sizeof(Stage2Input) == 168);
 static_assert(sizeof(HostResult) == 3456 && offsetof(HostResult, checkpoint) == 3232);
 
 struct Output {
@@ -206,6 +206,7 @@ struct Stage1Control {
     Ext leaf[5];
     Ext range_claim;
     Ext merge;
+    alignas(16) const Ext* response;
 };
 
 struct Stage2Control {
@@ -238,6 +239,7 @@ static cudaError_t stage1(CachedGraph& graph, Stage1TreeInput in, HostResult* re
         if (norm) {
             host.range_claim = *in.norm_range_claim;
             host.merge = *in.norm_merge;
+            host.response = in.norm_response;
         }
     }
     const auto* control = memory.copy(&host, 1);
@@ -255,7 +257,8 @@ static cudaError_t stage1(CachedGraph& graph, Stage1TreeInput in, HostResult* re
             in.leaf_polynomial = control->leaf;
         }
         if (norm) {
-            in.norm_response = memory.copy(in.norm_response, in.norm_response_len);
+            in.norm_response = reinterpret_cast<const Ext*>(&control->response);
+            in.indirect_norm = 1;
             in.norm_range_claim = &control->range_claim;
             in.norm_merge = &control->merge;
         }
@@ -288,6 +291,7 @@ extern "C" unsigned akita_cuda_stage1(const Stage1TreeInput* host, HostResult* r
     if (!direct && !in.claim) return cudaErrorInvalidValue;
     if (in.arity && (!in.class_nodes || !in.parent_weights || !in.lanes || in.lanes > 8 ||
         (in.arity != 2 && in.arity != 4) || in.lanes / in.arity > 2)) return cudaErrorInvalidValue;
+    if (in.indirect_norm) return cudaErrorInvalidValue;
     if (in.norm_response && (direct || in.arity || !in.norm_range_claim || !in.norm_merge ||
         !in.norm_response_len)) return cudaErrorInvalidValue;
     const Shape shape{1, witness.variables, witness.live_digits, witness.digit_bits, witness.basis,

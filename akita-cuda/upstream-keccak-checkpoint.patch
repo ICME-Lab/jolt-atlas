@@ -12,10 +12,10 @@ index ff472a7..b1207b3 100644
  transcript-blake2b = ["jolt-transcript/transcript-blake2b"]
 diff --git a/crates/akita-transcript/src/cuda_checkpoint.rs b/crates/akita-transcript/src/cuda_checkpoint.rs
 new file mode 100644
-index 0000000..f3814a2
+index 0000000..a9e8815
 --- /dev/null
 +++ b/crates/akita-transcript/src/cuda_checkpoint.rs
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,93 @@
 +//! Word-aligned Keccak state for the CUDA sumcheck entry point.
 +
 +use crate::TranscriptSponge;
@@ -44,6 +44,39 @@ index 0000000..f3814a2
 +        absorb: (absorb / 8) as u32,
 +        squeeze: (squeeze / 8) as u32,
 +    })
++}
++
++/// Transfer completed clear proof records and their Keccak state to the proof writer.
++pub fn accept_cuda_records(
++    state: &mut crate::ProverChannel,
++    records: &[u8],
++    checkpoint: &CudaCheckpoint,
++) -> Result<(), AkitaError> {
++    let mut bytes = [0; 200];
++    for (chunk, word) in bytes.chunks_exact_mut(8).zip(checkpoint.words) {
++        chunk.copy_from_slice(&word.to_le_bytes());
++    }
++    let mut sponge = state.duplex_sponge_state.clone();
++    if checkpoint.absorb > 17
++        || checkpoint.squeeze > 17
++        || !sponge.restore_duplex_checkpoint(
++            bytes,
++            checkpoint.absorb as usize * 8,
++            checkpoint.squeeze as usize * 8,
++        )
++    {
++        return Err(AkitaError::InvalidInput(
++            "invalid CUDA Keccak checkpoint".into(),
++        ));
++    }
++    // FoldWork::commit uses the same writer-only transfer.
++    state.prover_message_with(
++        &records,
++        |_| [0u8; 0],
++        |records, output| output.extend_from_slice(records),
++    );
++    state.duplex_sponge_state = sponge;
++    Ok(())
 +}
 +
 +#[cfg(test)]
@@ -77,7 +110,7 @@ index 0000000..f3814a2
 +    }
 +}
 diff --git a/crates/akita-transcript/src/lib.rs b/crates/akita-transcript/src/lib.rs
-index bab93d3..6306a30 100644
+index bab93d3..9a47198 100644
 --- a/crates/akita-transcript/src/lib.rs
 +++ b/crates/akita-transcript/src/lib.rs
 @@ -53,6 +53,11 @@ pub type TranscriptSponge = jolt_transcript::Blake2b512;
@@ -87,7 +120,7 @@ index bab93d3..6306a30 100644
 +#[cfg(all(feature = "cuda-checkpoint", feature = "transcript-keccak"))]
 +mod cuda_checkpoint;
 +#[cfg(all(feature = "cuda-checkpoint", feature = "transcript-keccak"))]
-+pub use cuda_checkpoint::{cuda_checkpoint, CudaCheckpoint};
++pub use cuda_checkpoint::{accept_cuda_records, cuda_checkpoint, CudaCheckpoint};
 +
  /// Prover end of the proof channel. The prover's private coins come from
  /// SHAKE128.

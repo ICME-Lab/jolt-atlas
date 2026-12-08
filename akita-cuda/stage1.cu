@@ -730,7 +730,8 @@ __device__ Ext norm_folded(const Ext* source, size_t index, size_t length, Ext c
 }
 
 __global__ void collect_norm(const Ext* source, Ext* next, size_t live, size_t previous,
-                             unsigned round, RangeState* state, RangeRound* sums) {
+                             unsigned round, bool indirect, RangeState* state, RangeRound* sums) {
+    if (indirect) source = *reinterpret_cast<const Ext* const*>(source);
     const size_t i = 2 * (size_t(blockIdx.x) * threads + threadIdx.x);
     RangeRound local{};
     if (i < live) {
@@ -914,6 +915,7 @@ __global__ void tree_tail(Stage1TreeInput input, Stage1TreeOutput output, RangeS
     const bool fused = Lanes == 1 && Degree == 4 && input.norm_response;
     if (i < size) rows[i] = tree_load<Lanes, Mode>(input, state, i, live, previous, pairs, source);
     if (fused && i < size) {
+        if (input.indirect_norm && start <= 1) norm_source = *reinterpret_cast<const Ext* const*>(norm_source);
         norms[i] = start ? norm_folded(norm_source, i, norm_previous, state->challenge)
                          : norm_value(norm_source, i, norm_live);
     }
@@ -1098,7 +1100,8 @@ cudaError_t build_tree(Stage1TreePlan& plan, Stage1TreeInput input, Stage1TreeOu
             unsigned norm_count = std::max(1u, blocks_for((live_norm + 1) / 2));
             Ext* norm_next = round == 0 ? nullptr : plan.norm_rows[(round - 1) % 2];
             collect_norm<<<norm_count, threads, 0, stream>>>(norm_old, norm_next, live_norm,
-                round ? norm_live(input, round - 1) : 0, round, plan.state, plan.norm_sums[0]);
+                round ? norm_live(input, round - 1) : 0, round, input.indirect_norm && round <= 1,
+                plan.state, plan.norm_sums[0]);
             const auto* norm_reduced = tree_reduce<3>(plan.norm_sums, norm_count, stream);
             finish_norm<<<1, threads, 0, stream>>>(reduced, count, norm_reduced, norm_count, round, plan.state, input, output);
             if (norm_next) norm_old = norm_next;

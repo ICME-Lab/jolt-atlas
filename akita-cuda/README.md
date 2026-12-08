@@ -5,10 +5,12 @@ clear `fp64::Dense` opening over `Ext2<Prime64Offset59>`. It uses the selected
 Akita schedule and retains proof of work at sites outside sumcheck rounds.
 The same packed witness allocation serves both stages of each fold.
 The device draws the round challenges inside the CUDA graphs. The host reads
-back the completed rounds in one transfer and appends them through Akita's
-standard proof channel. It checks the challenges and final Keccak checkpoint
-before the opening continues. Akita's ordinary verifier reads the resulting
-argument under the same no-round-Pow configuration.
+back the completed rounds in one transfer, appends the canonical proof
+records and installs the GPU's final Keccak checkpoint. The CUDA opening also
+searches the scheduled transcript PoW on the GPU, including the fold preview's
+PoW. The proof keeps the least-nonce rule, canonical encoding and check bytes.
+Akita's ordinary verifier reads the result under the same no-round-Pow
+configuration.
 
 `cuda-opening` makes the backend available. `AKITA_CUDA_OPENING=1` selects
 both the backend and the corresponding proof policy for `fp64::Dense`.
@@ -22,8 +24,10 @@ ordered class pairs before evaluating them, use the small quartet histogram
 where Akita does, and only materialize folded rows after the first two rounds.
 The direct physical-norm route merges the response square sum into the leaf
 sumcheck using the scheduled challenge. This is the route selected by the
-catalog rows for `2^20` and `2^29` entries. The integer norm claim and its
-response inputs use Akita's existing host preparation.
+catalog rows for `2^20` and `2^29` entries. The GPU recomposes the response
+from the resident packed digits and accumulates its exact integer square sum.
+Only the square sum is returned for the public claim. The response stays on
+device until the fused sumcheck consumes it.
 
 Stage 2 folds quotient relation factors independently, processes compression
 terms only on their support, and keeps opening-trace sources separate from
@@ -46,10 +50,12 @@ ordered compression indices as it emits them. Native callers that omit the
 identity for sparse input build an uncached graph. Cached graphs are bounded
 by size and count. Different shapes can reuse the scratch allocation pool.
 
-Commitment, setup, recursive ring operations, the extension-opening
-reduction, and Stage 3 use Akita's host implementation. The supported CUDA
-physical-norm route is the direct square sum. The limb-Gram route is outside
-this path.
+The host still drives transitions between sumchecks and constructs Stage 2
+weights. Relation witness generation, recursive ring operations (including
+fold-response construction and its norm test), extension-opening reduction
+and Stage 3 use Akita's host implementation. The CUDA physical-norm route
+covers the direct square sum. Commitment creation and setup remain separate
+from this opening path.
 
 ## Build and verify
 

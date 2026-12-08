@@ -1,5 +1,6 @@
 #include "stage2_math.cuh"
 #include "range_math.cuh"
+#include "physical_math.cuh"
 
 #include <cassert>
 #include <random>
@@ -81,12 +82,36 @@ static void compare_prefix(Random& random, const Field& field) {
     }
 }
 
+static void compare_physical(std::mt19937_64& random) {
+    for (unsigned trial = 0; trial < 1000; ++trial) {
+        __int128 expected = 0;
+        Wide value{};
+        for (unsigned limb = 0; limb < 14; ++limb) {
+            const int digit = int(random() % 16) - 8;
+            expected = 16 * expected + digit;
+            value = append_digit(value, 4, digit);
+        }
+        Ext field{};
+        const auto actual = physical_value(value, field);
+        const U128 magnitude = expected < 0 ? -expected : expected;
+        const uint64_t residue = magnitude % modulus;
+        assert(field.c0 == (expected < 0 && residue ? modulus - residue : residue));
+        assert(field.c1 == 0 && !actual.overflow);
+        const U128 square = magnitude * magnitude;
+        assert(actual.sum.lo == uint64_t(square) && actual.sum.hi == uint64_t(square >> 64));
+    }
+    Ext field{};
+    assert(physical_value({0, 1}, field).overflow);
+    assert(add_norm({{UINT64_MAX, UINT64_MAX}, 0}, {{1, 0}, 0}).overflow);
+}
+
 int main() {
     constexpr uint64_t edge[] = {0, 1, 59, 1ull << 32, 1ull << 63, modulus - 2, modulus - 1};
     for (auto a : edge) for (auto b : edge) for (auto c : edge) for (auto d : edge) {
         compare({a, b}, {c, d});
     }
     std::mt19937_64 random(0xb300);
+    compare_physical(random);
     auto field = [&] { return Ext{random() % modulus, random() % modulus}; };
     for (unsigned i = 0; i < 1000; ++i) compare_prefix(random, field);
     for (unsigned i = 0; i < 100000; ++i) {

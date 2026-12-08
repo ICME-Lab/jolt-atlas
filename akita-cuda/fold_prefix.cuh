@@ -1,6 +1,7 @@
 #pragma once
 
 #include "opening.cuh"
+#include "stage3.cuh"
 
 namespace akita_cuda {
 
@@ -40,7 +41,8 @@ struct Stage2Records {
 struct FoldPrefixPlan;
 cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule stage1, Stage2Schedule stage2,
                               const Stage1Source* source, Stage2Relation relation,
-                              Stage1Records* first, Stage2Records* second);
+                              Stage1Records* first, Stage2Records* second,
+                              const Stage3Setup* setup = nullptr, Stage3Records* third = nullptr);
 cudaError_t launch_fold_prefix(const FoldPrefixPlan* plan, cudaStream_t stream);
 void free_fold_prefix(FoldPrefixPlan* plan);
 

@@ -173,6 +173,7 @@ size_t blocks(size_t count) { return (count + threads - 1) / threads; }
 struct FoldPrefixPlan {
     Stage1ProofPlan* first{};
     Stage2Plan* second{};
+    Stage3Plan* third{};
     cudaGraphExec_t graph{};
     State* state{};
     GrindWork* grind{};
@@ -189,6 +190,7 @@ void free_fold_prefix(FoldPrefixPlan* plan) {
     if (plan->graph) cudaGraphExecDestroy(plan->graph);
     free_stage1_proof(plan->first);
     free_stage2(plan->second);
+    free_stage3(plan->third);
     scratch_release(plan->state);
     scratch_release(plan->grind);
     scratch_release(plan->tables);
@@ -313,13 +315,15 @@ cudaError_t capture_second(FoldPrefixPlan& plan, Stage1Schedule first_schedule, 
 
 cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule first_schedule, Stage2Schedule schedule,
                               const Stage1Source* source, Stage2Relation relation,
-                              Stage1Records* first, Stage2Records* second) {
+                              Stage1Records* first, Stage2Records* second,
+                              const Stage3Setup* setup, Stage3Records* third) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
     const auto variables = first_schedule.variables;
     const bool physical = first_schedule.physical.length != 0;
-    if (!first || !second || !relation.relation_claim || !relation.opening_claim ||
+    if (!first || !second || bool(setup) != bool(third) || !relation.relation_claim || !relation.opening_claim ||
         variables == 0 || variables > 32 || schedule.coefficient_bits > variables ||
+        (setup && setup->stage2_coefficient_bits != schedule.coefficient_bits) ||
         schedule.l2_virtual_work > 57 || schedule.compression_work > 57 || schedule.batch_work > 57 ||
         (!physical && schedule.l2_virtual_work) || (!schedule.compressed && schedule.compression_work) ||
         bool(relation.sparse_indices) != bool(relation.sparse_count) ||
@@ -334,7 +338,7 @@ cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule first_sche
 
     auto* plan = new (std::nothrow) FoldPrefixPlan{};
     if (!plan) return cudaErrorMemoryAllocation;
-    cudaGraph_t first_graph = nullptr, second_graph = nullptr, combined = nullptr;
+    cudaGraph_t first_graph = nullptr, second_graph = nullptr, third_graph = nullptr, combined = nullptr;
     auto status = build_stage1_child(&plan->first, first_schedule, source, first, &first_graph);
     if (status == cudaSuccess) status = allocate(plan->state);
 
@@ -405,16 +409,23 @@ cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule first_sche
                                     input, output, norm, grind_blocks, stream, &second_graph);
         if (stream) cudaStreamDestroy(stream);
     }
+    if (status == cudaSuccess && setup)
+        status = build_stage3_child(&plan->third, *setup, variables, second, third, &third_graph);
     if (status == cudaSuccess) status = cudaGraphCreate(&combined, 0);
     cudaGraphNode_t first_node{}, second_node{};
     if (status == cudaSuccess)
         status = cudaGraphAddChildGraphNode(&first_node, combined, nullptr, 0, first_graph);
     if (status == cudaSuccess)
         status = cudaGraphAddChildGraphNode(&second_node, combined, &first_node, 1, second_graph);
+    if (status == cudaSuccess && third_graph) {
+        cudaGraphNode_t third_node{};
+        status = cudaGraphAddChildGraphNode(&third_node, combined, &second_node, 1, third_graph);
+    }
     if (status == cudaSuccess) status = cudaGraphInstantiate(&plan->graph, combined, 0);
     if (combined) cudaGraphDestroy(combined);
     if (first_graph) cudaGraphDestroy(first_graph);
     if (second_graph) cudaGraphDestroy(second_graph);
+    if (third_graph) cudaGraphDestroy(third_graph);
     if (status == cudaSuccess) *result = plan;
     else free_fold_prefix(plan);
     return status;

@@ -4,8 +4,8 @@ CUDA_ARCH ?= sm_103
 NVCCFLAGS ?= -O3 -std=c++17
 OUT := build/$(CUDA_ARCH)
 HEADERS := sumcheck.cuh fp64.cuh
-OBJECTS := $(addprefix $(OUT)/,stage1.o stage2.o physical.o grinding.o opening.o fold_prefix.o sumcheck-check.o)
-LIB_OBJECTS := $(addprefix $(OUT)/,stage1.o stage2.o physical.o grinding.o opening.o fold_prefix.o)
+OBJECTS := $(addprefix $(OUT)/,stage1.o stage2.o stage3.o physical.o grinding.o opening.o fold_prefix.o sumcheck-check.o)
+LIB_OBJECTS := $(addprefix $(OUT)/,stage1.o stage2.o stage3.o physical.o grinding.o opening.o fold_prefix.o)
 
 .PHONY: all host-check
 all: $(OUT)/sumcheck-check $(OUT)/libakita_cuda.a
@@ -18,12 +18,13 @@ $(OUT)/libakita_cuda.a: $(LIB_OBJECTS)
 
 $(OUT)/stage1.o: duplex.cuh kernel_common.cuh range_math.cuh workspace.cuh
 $(OUT)/stage2.o: duplex.cuh kernel_common.cuh stage2_math.cuh workspace.cuh opening_kernels.cuh opening.cuh physical_math.cuh
-$(OUT)/fold_prefix.o: fold_prefix.cuh opening.cuh opening_kernels.cuh duplex.cuh kernel_common.cuh proof_wire.cuh workspace.cuh
+$(OUT)/stage3.o: stage3.cuh fold_prefix.cuh duplex.cuh kernel_common.cuh proof_wire.cuh workspace.cuh
+$(OUT)/fold_prefix.o: stage3.cuh fold_prefix.cuh opening.cuh opening_kernels.cuh duplex.cuh kernel_common.cuh proof_wire.cuh workspace.cuh
 $(OUT)/opening.o: opening.cuh opening_kernels.cuh duplex.cuh proof_wire.cuh workspace.cuh
 $(OUT)/stage1.o $(OUT)/physical.o $(OUT)/grinding.o: opening_kernels.cuh opening.cuh physical_math.cuh
 $(OUT)/physical.o: kernel_common.cuh physical_math.cuh workspace.cuh
 $(OUT)/grinding.o: duplex.cuh workspace.cuh
-$(OUT)/sumcheck-check.o: range_math.cuh fold_prefix.cuh opening.cuh physical_math.cuh
+$(OUT)/sumcheck-check.o: stage3.cuh range_math.cuh fold_prefix.cuh opening.cuh physical_math.cuh
 
 $(OUT)/%.o: %.cu $(HEADERS)
 	mkdir -p $(OUT)

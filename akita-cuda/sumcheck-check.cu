@@ -854,6 +854,72 @@ static void verify_stage2_opening(const Stage2Records& records, const Stage1Reco
             "wrong standalone Stage 2 handoff");
 }
 
+static void verify_stage3_opening(const Stage3Records& records, const Stage2Records& second,
+                                  const Stage3Setup& setup, unsigned stage2_variables,
+                                  const std::vector<uint64_t>& matrix, const std::vector<Ext>& coefficient,
+                                  const std::vector<uint32_t>& offsets, const std::vector<SetupWeightTerm>& terms) {
+    const unsigned rounds = setup.row_bits + setup.coefficient_bits;
+    require(records.success && records.proof_size == (2 * rounds + 2) * sizeof(Ext), "Stage 3 proof size");
+    ProofReader oracle{records.proof, records.proof_size, second.transcript};
+    oracle.transcript.squeeze = 17;
+    for (size_t i = 0; i < setup.slot_size; i += 8) {
+        if (oracle.transcript.absorb == 17) {
+            permute(oracle.transcript.words);
+            oracle.transcript.absorb = 0;
+        }
+        uint64_t word = 0;
+        for (unsigned j = 0; j < 8 && i + j < setup.slot_size; ++j)
+            word |= uint64_t(setup.slot[i + j]) << (8 * j);
+        oracle.transcript.words[oracle.transcript.absorb++] = word;
+    }
+    const std::vector<Ext> stage2_point(second.point, second.point + stage2_variables);
+    std::vector<Ext> values(matrix.size()), weights(matrix.size());
+    const size_t width = coefficient.size();
+    Ext expected{};
+    for (size_t row = 0; row < matrix.size() / width; ++row) {
+        Ext factor{};
+        if (row < setup.active_rows)
+            for (unsigned j = offsets[row]; j < offsets[row + 1]; ++j)
+                factor = factor + terms[j].scale * eq_at_bits(stage2_point, setup.stage2_coefficient_bits, terms[j].lane);
+        for (size_t col = 0; col < width; ++col) {
+            const size_t i = row * width + col;
+            values[i] = {matrix[i], 0};
+            weights[i] = factor * coefficient[col];
+            expected = expected + values[i] * weights[i];
+        }
+    }
+    Ext claim = oracle.field();
+    require(same(claim, expected) && same(claim, records.input_claim), "Stage 3 input claim");
+    absorb(oracle.transcript, claim);
+    for (unsigned round = 0; round < rounds; ++round) {
+        const Ext a0 = oracle.field(), a2 = oracle.field();
+        const Ext a1 = claim - a0 - a0 - a2;
+        const auto polynomial = [&](Ext x) { return a0 + x * (a1 + x * a2); };
+        const size_t half = values.size() / 2;
+        for (unsigned x = 0; x <= 2; ++x) {
+            const Ext at{x, 0};
+            Ext direct{};
+            for (size_t i = 0; i < half; ++i)
+                direct = direct + fold(values[2 * i], values[2 * i + 1], at)
+                                * fold(weights[2 * i], weights[2 * i + 1], at);
+            require(same(polynomial(at), direct), "Stage 3 round differs from direct product", round);
+        }
+        const Ext at = oracle.challenge(0);
+        require(same(at, records.point[round]), "Stage 3 challenge", round);
+        claim = polynomial(at);
+        for (size_t i = 0; i < half; ++i) {
+            values[i] = fold(values[2 * i], values[2 * i + 1], at);
+            weights[i] = fold(weights[2 * i], weights[2 * i + 1], at);
+        }
+        values.resize(half);
+        weights.resize(half);
+    }
+    require(same(oracle.field(), values[0]) && same(records.setup_evaluation, values[0]) &&
+            same(claim, values[0] * weights[0]) && oracle.offset == oracle.size &&
+            std::memcmp(&records.transcript, &oracle.transcript, sizeof(Duplex)) == 0,
+            "Stage 3 endpoint or checkpoint");
+}
+
 static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physical,
                               bool compressed, bool with_trace) {
     const size_t size = size_t{1} << n, live = size - 3, len = size / 4;
@@ -958,8 +1024,40 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
         relation.sparse_linear = d_sparse.device;
         relation.binary_support = d_flags.device;
     }
+    const unsigned setup_rows = n == 8 ? 0 : n == 13 ? 11 : 6;
+    const unsigned setup_columns = n == 8 ? 0 : n == 12 ? 10 : 5;
+    const size_t setup_width = size_t{1} << setup_columns;
+    const size_t active_rows = (size_t{1} << setup_rows) - (setup_rows ? 3 : 0);
+    std::vector<uint64_t> matrix(size_t{1} << (setup_rows + setup_columns));
+    std::vector<Ext> coeff(setup_width);
+    std::vector<uint32_t> row_offsets(active_rows + 1);
+    std::vector<SetupWeightTerm> setup_terms;
+    std::array<uint8_t, 157> slot{};
+    for (auto& value : matrix) value = random() % modulus;
+    for (auto& value : coeff) value = ext();
+    for (auto& value : slot) value = uint8_t(random());
+    for (size_t row = 0; row < active_rows; ++row) {
+        row_offsets[row] = setup_terms.size();
+        for (unsigned term = 0; term < 1 + row % 5; ++term)
+            setup_terms.push_back({unsigned(random() % lanes), ext()});
+    }
+    row_offsets.back() = setup_terms.size();
+    Buffer<uint64_t> d_matrix(matrix.size());
+    Buffer<Ext> d_setup_coeff(coeff.size());
+    Buffer<uint32_t> d_setup_offsets(row_offsets.size());
+    Buffer<SetupWeightTerm> d_setup_terms(setup_terms.size());
+    Buffer<Stage3Records> d_third(1);
+    d_matrix.upload(matrix.data(), matrix.size());
+    d_setup_coeff.upload(coeff.data(), coeff.size());
+    d_setup_offsets.upload(row_offsets.data(), row_offsets.size());
+    d_setup_terms.upload(setup_terms.data(), setup_terms.size());
+    const Stage3Setup setup{d_matrix.device, d_setup_coeff.device, d_setup_offsets.device, d_setup_terms.device,
+        slot.data(), slot.size(), unsigned(setup_terms.size()), unsigned(active_rows), setup_rows, setup_columns,
+        coefficient_bits};
     FoldPrefixPlan* plan = nullptr;
-    check(build_fold_prefix(&plan, schedule1, schedule2, d_source.device, relation, d_first.device, d_second.device));
+    const bool run_stage3 = n != 10;
+    check(build_fold_prefix(&plan, schedule1, schedule2, d_source.device, relation, d_first.device, d_second.device,
+                            run_stage3 ? &setup : nullptr, run_stage3 ? d_third.device : nullptr));
     check(launch_fold_prefix(plan, nullptr));
     check(launch_fold_prefix(plan, nullptr));
     Stage1Records first{};
@@ -970,6 +1068,11 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
     verify_stage1_opening(first, schedule1, seed, point, digits);
     verify_stage2_opening(second, first, schedule1, schedule2, digits, std::move(total),
                          support, flags, relation_claim, opening_claim);
+    if (run_stage3) {
+        Stage3Records third{};
+        d_third.download(&third);
+        verify_stage3_opening(third, second, setup, n, matrix, coeff, row_offsets, setup_terms);
+    }
 }
 
 int main() {

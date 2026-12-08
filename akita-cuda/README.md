@@ -41,8 +41,23 @@ coefficient blocks, a GPU linear addend preserves the same weight at each
 witness address. Its larger temporary buffer is limited to the live extent
 of the input weights and mapped response.
 
-Ring-switch and ordinary relation weight production, extension-opening
-reduction, Stage 3 and the recursive suffix are outside the current graph.
+## Stage 3
+
+For a fold with a recursive setup contribution, the same graph can run the
+ordinary Stage 3 after Stage 2. The caller provides the committed setup matrix
+prefix in the base field, its coefficient weights, a device-resident
+ring-side row projection recipe and the public setup slot ID. Stage 3 uses
+the Stage 2 point to evaluate the recipe on the GPU and emits the degree-two
+sumcheck and the setup opening evaluation. The opening point, proof bytes
+and continuing transcript stay on the device. The graph contracts the base
+matrix in two passes, along the row axis first and the coefficient axis
+second, so it does not allocate a full extension-field matrix.
+
+The graph supports an ordinary single setup contribution. The upstream
+protocol also has an inherited setup-claim batch path, which uses a different
+transcript and is not part of this graph. Ring-switch and relation input
+production, extension-opening reduction and the recursive suffix are
+outside the current graph.
 
 ## Build and check
 
@@ -58,5 +73,7 @@ nonce search, final claims and checkpoint against scalar computations. The
 fixtures exercise bases 4, 8, 16, 32 and 64, with and without direct L2. The
 test rebinds the device source and replays the same graph. A second wire
 proof check covers the combined graph with compressed and raw inputs,
-factored and unaligned L2 contributions, and a separate opening trace. The
-remaining CUDA tests cover the individual kernels.
+factored and unaligned L2 contributions, and a separate opening trace.
+It also checks Stage 3 against a direct product sumcheck and scalar transcript
+with zero rounds and with multi-block coefficient or row rounds. The remaining
+CUDA tests cover the individual kernels.

@@ -23,6 +23,28 @@ static __device__ __forceinline__ int read_digit(Input input, size_t index) {
     return int(digit ^ sign) - int(sign);
 }
 
+struct PackedDigitPair {
+    int left, right;
+};
+
+// Adjacent packed digits often share a byte. Decode their common byte span once.
+template <typename Input>
+static __device__ __forceinline__ PackedDigitPair read_digit_pair(Input input, size_t index) {
+    if (index + 1 >= input.live_digits) return {read_digit(input, index), 0};
+    const size_t bit = index * input.digit_bits;
+    const unsigned shift = bit % 8;
+    const unsigned end = shift + 2 * input.digit_bits;
+    const auto* bytes = digit_bytes(input) + bit / 8;
+    unsigned word = bytes[0];
+    if (end > 8) word |= unsigned(bytes[1]) << 8;
+    if (end > 16) word |= unsigned(bytes[2]) << 16;
+    const unsigned sign = 1u << (input.digit_bits - 1);
+    const unsigned mask = 2 * sign - 1;
+    const unsigned left = (word >> shift) & mask;
+    const unsigned right = (word >> (shift + input.digit_bits)) & mask;
+    return {int(left ^ sign) - int(sign), int(right ^ sign) - int(sign)};
+}
+
 static __device__ __forceinline__ Ext eq_coordinate(Ext t, Ext x) {
     return Ext{1, 0} - t + (t + t - Ext{1, 0}) * x;
 }

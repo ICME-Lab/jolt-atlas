@@ -85,8 +85,8 @@ struct Folded {
     Ext* linear{};
     size_t live{};
 
-    __device__ Values at(size_t i) const {
-        return i < live ? Values{witness[i], linear ? linear[i] : Ext{}} : Values{};
+    __device__ Ext at(const Ext* values, size_t i) const {
+        return values && i < live ? values[i] : Ext{};
     }
 };
 
@@ -111,7 +111,6 @@ __device__ Partial block_sum(Partial a, Partial* shared) {
 }
 
 constexpr unsigned max_prefix_rounds = 6;
-constexpr unsigned histogram_shards = 16;
 
 struct CompactPrefix {
     uint16_t* classes{};
@@ -121,7 +120,7 @@ struct CompactPrefix {
     Ext* moments[2]{};
     unsigned rounds{};
     unsigned digit_bits{}, coefficient_bits{};
-    unsigned shards{};
+    unsigned histogram_shards{}, shards{};
     size_t octets{}, moment_count{};
 
     AKITA_HD unsigned class_count() const { return 1u << (4 * digit_bits); }
@@ -204,7 +203,7 @@ __global__ void scan_prefix(Stage2Input input, CompactPrefix prefix, const Ext* 
     const unsigned active = __ballot_sync(0xffffffffu, nonzero);
     if (!nonzero) return;
     const Ext weight = low[threadIdx.x] * high[blockIdx.x];
-    Ext* histogram = prefix.histogram + (blockIdx.x % histogram_shards) * prefix.histogram_count();
+    Ext* histogram = prefix.histogram + (blockIdx.x % prefix.histogram_shards) * prefix.histogram_count();
     prefix_count(active, histogram, even, weight);
     prefix_count(active, histogram + prefix.class_count(), odd, weight);
     prefix_count(active, histogram + 2 * prefix.class_count(), difference, weight);
@@ -237,7 +236,7 @@ __global__ void merge_prefix(CompactPrefix prefix) {
     const size_t bins = prefix.histogram_count();
     if (i < bins) {
         Ext value = prefix.histogram[i];
-        for (unsigned shard = 1; shard < histogram_shards; ++shard)
+        for (unsigned shard = 1; shard < prefix.histogram_shards; ++shard)
             value = value + prefix.histogram[shard * bins + i];
         prefix.histogram[i] = value;
     }
@@ -303,8 +302,9 @@ struct PairLut {
 
     __device__ Ext at(Stage2Input input, size_t i) const {
         const int shift = 1 << (digit_bits - 1);
-        const unsigned left = read_digit(input, 2 * i) + shift;
-        const unsigned right = read_digit(input, 2 * i + 1) + shift;
+        const PackedDigitPair digits = read_digit_pair(input, 2 * i);
+        const unsigned left = digits.left + shift;
+        const unsigned right = digits.right + shift;
         return values[(left << digit_bits) | right];
     }
 };
@@ -327,21 +327,18 @@ __device__ Ext linear_at(Stage2Input input, size_t i) {
     return i < linear_live(input) ? input.linear_weight[i] : Ext{};
 }
 
-__device__ Values read_current(Stage2Input input, Folded source, PairLut lut,
+__device__ Ext read_witness(Stage2Input input, Folded source, PairLut lut,
                                const State* state, unsigned round, size_t i) {
-    if (source.witness || source.linear) {
-        const auto left = source.at(2 * i);
-        const auto right = source.at(2 * i + 1);
-        return {fold(left.witness, right.witness, state->challenge),
-                source.linear ? fold(left.weight, right.weight, state->challenge) : Ext{}};
-    }
+    if (source.witness)
+        return fold(source.at(source.witness, 2 * i), source.at(source.witness, 2 * i + 1),
+                    state->challenge);
     if (lut.prefix.rounds) {
         const auto& prefix = lut.prefix;
         const size_t start = i << round;
         if (start >= input.live_digits) return {};
-        if (round == 0) return {signed_digit(prefix.layout().digit(prefix.code(i / 4), i % 4)), {}};
+        if (round == 0) return signed_digit(prefix.layout().digit(prefix.code(i / 4), i % 4));
         if (round == 1) {
-            return {prefix.layout().pair(prefix.code(i / 2), 2 * (i % 2), state->challenge), {}};
+            return prefix.layout().pair(prefix.code(i / 2), 2 * (i % 2), state->challenge);
         }
         const unsigned count = 1u << (round - 2);
         const size_t offset = start / 4;
@@ -350,22 +347,31 @@ __device__ Values read_current(Stage2Input input, Folded source, PairLut lut,
         Ext value{};
         for (unsigned j = 0; j < count && offset + j < live_quads; ++j)
             value = value + table[j * prefix.class_count() + prefix.code(offset + j)];
-        return {value, {}};
+        return value;
     }
-    if (round == 0) {
-        return {signed_digit(read_digit(input, i)), linear_at(input, i)};
-    }
+    if (round == 0) return signed_digit(read_digit(input, i));
     if (lut.values) {
-        if (round == 1) return {lut.at(input, i), {}};
-        if (round == 2) return {fold(lut.at(input, 2 * i), lut.at(input, 2 * i + 1), state->challenge), {}};
+        if (round == 1) return lut.at(input, i);
+        if (round == 2) return fold(lut.at(input, 2 * i), lut.at(input, 2 * i + 1), state->challenge);
         const auto left = fold(lut.at(input, 4 * i), lut.at(input, 4 * i + 1), state->second_challenge);
         const auto right = fold(lut.at(input, 4 * i + 2), lut.at(input, 4 * i + 3), state->second_challenge);
-        return {fold(left, right, state->challenge), {}};
+        return fold(left, right, state->challenge);
     }
-    const Values left{signed_digit(read_digit(input, 2 * i)), linear_at(input, 2 * i)};
-    const Values right{signed_digit(read_digit(input, 2 * i + 1)), linear_at(input, 2 * i + 1)};
-    return {fold(left.witness, right.witness, state->challenge),
-            input.linear_weight ? fold(left.weight, right.weight, state->challenge) : Ext{}};
+    const PackedDigitPair digits = read_digit_pair(input, 2 * i);
+    return fold(signed_digit(digits.left), signed_digit(digits.right), state->challenge);
+}
+
+__device__ Values read_current(Stage2Input input, Folded source, PairLut lut,
+                               const State* state, unsigned round, size_t i) {
+    Ext weight{};
+    if (source.linear) {
+        weight = fold(source.at(source.linear, 2 * i), source.at(source.linear, 2 * i + 1),
+                      state->challenge);
+    } else if (input.linear_weight) {
+        weight = round ? fold(linear_at(input, 2 * i), linear_at(input, 2 * i + 1), state->challenge)
+                       : linear_at(input, i);
+    }
+    return {read_witness(input, source, lut, state, round, i), weight};
 }
 
 __global__ void fold_factor(const Ext* input, Ext* output, size_t count, const State* state) {
@@ -484,7 +490,7 @@ __global__ void evaluate_round(Stage2Input input, const State* state, Folded sou
     Ext witness_at_one{}, witness_delta{};
     if (pos < live) {
         if constexpr (first) {
-            const int a = read_digit(input, pos), b = read_digit(input, pos + 1);
+            const auto [a, b] = read_digit_pair(input, pos);
             const auto left = linear_at(input, pos);
             const auto right = linear_at(input, pos + 1);
             partial = digit_terms(a, b, left + (grouped_trace ? Ext{} : trace.at(pos)),
@@ -497,10 +503,10 @@ __global__ void evaluate_round(Stage2Input input, const State* state, Folded sou
             if (destination.witness) {
                 destination.witness[pos] = left.witness;
                 if (pos + 1 < live) destination.witness[pos + 1] = right.witness;
-                if (destination.linear) {
-                    destination.linear[pos] = left.weight;
-                    if (pos + 1 < live) destination.linear[pos + 1] = right.weight;
-                }
+            }
+            if (destination.linear) {
+                destination.linear[pos] = left.weight;
+                if (pos + 1 < live) destination.linear[pos + 1] = right.weight;
             }
             if (!grouped_trace) {
                 left.weight = left.weight + trace.at(pos);
@@ -538,7 +544,7 @@ __global__ void evaluate_sparse(Stage2Input input, SparseRound sparse, Folded cu
         const auto right = sparse.get(pair.right);
         const size_t pos = size_t(pair.parent) * 2;
         const auto witness_at = [&](size_t index) {
-            return current.witness ? current.at(index).witness : read_current(input, source, lut, state, round, index).witness;
+            return current.witness ? current.at(current.witness, index) : read_witness(input, source, lut, state, round, index);
         };
         const Ext w0 = witness_at(pos), w1 = witness_at(pos + 1);
         local = sparse_terms({w0, left.linear}, {w1, right.linear}, left.binary, right.binary);
@@ -823,7 +829,7 @@ SparseRound sparse_at(Stage2Plan& plan, const SparseWeight* weights, unsigned ro
 // Small balanced digits stay packed through the first three challenges.
 // Reduced relations may have a dense addend, so their folds retain its domain.
 unsigned materialize_round(Stage2Input input) {
-    return !input.linear_weight && input.digit_bits <= 3 ? 3 : 1;
+    return input.digit_bits <= 3 ? 3 : 1;
 }
 
 size_t active_rows(Stage2Input input, unsigned round) {
@@ -851,6 +857,12 @@ cudaError_t prepare_prefix(CompactPrefix& prefix, Stage2Input input) {
     prefix.digit_bits = input.digit_bits;
     prefix.coefficient_bits = input.coefficient_bits;
     prefix.octets = (input.live_digits + 7) / 8;
+    // Spread large scans over more independent histograms. Keep the reset
+    // and merge bounded and small scans on just the stripes they can use.
+    constexpr size_t histogram_budget = size_t{32} << 20;
+    const size_t bytes_per_histogram = prefix.histogram_count() * sizeof(Ext);
+    prefix.histogram_shards = unsigned(std::min({size_t{64}, blocks_for(prefix.octets),
+        histogram_budget / bytes_per_histogram}));
     const size_t width = size_t{1} << input.coefficient_bits;
     prefix.moment_count = width * (size_t(input.trace.source_lanes) + 1 + bool(input.trace.norm_coefficients));
     // Shard recurring coefficient addresses even when different lane terms
@@ -860,7 +872,7 @@ cudaError_t prepare_prefix(CompactPrefix& prefix, Stage2Input input) {
     prefix.shards = unsigned(std::min({size_t{32}, lanes,
         std::max(size_t{1}, shard_budget / (sizeof(Ext) * prefix.moment_count))}));
     auto status = allocate(prefix.classes, 2 * prefix.octets);
-    if (status == cudaSuccess) status = allocate(prefix.histogram, histogram_shards * prefix.histogram_count());
+    if (status == cudaSuccess) status = allocate(prefix.histogram, prefix.histogram_shards * prefix.histogram_count());
     if (status == cudaSuccess) status = allocate(prefix.quads, prefix.class_count() * (1 + (1u << (prefix.rounds - 2))));
     if (status == cudaSuccess) status = allocate(prefix.moment_shards, prefix.shards * prefix.moment_count);
     if (status == cudaSuccess) status = allocate(prefix.moments[0], prefix.moment_count);
@@ -923,16 +935,17 @@ cudaError_t prepare(Stage2Plan& plan, Stage2Input input) {
         if (status != cudaSuccess) return status;
     }
     const unsigned materialize = plan.prefix.rounds ? plan.prefix.rounds : materialize_round(input);
-    if (!plan.prefix.rounds && materialize == 3) {
+    if (!plan.prefix.rounds && materialize == 3 && input.variables > 9) {
         status = allocate(plan.pair_lut, 1u << (2 * input.digit_bits));
         if (status != cudaSuccess) return status;
     }
-    for (unsigned i = 0; i < 2 && materialize + i < input.variables - 9; ++i) {
-        const auto live = active_rows(input, materialize + i);
-        status = allocate(plan.witness[i], std::max<size_t>(1, live));
-        if (status != cudaSuccess) return status;
-        if (input.linear_weight) {
-            status = allocate(plan.linear[i], live);
+    for (unsigned i = 0; i < 2; ++i) {
+        if (materialize + i + 9 < input.variables) {
+            status = allocate(plan.witness[i], active_rows(input, materialize + i));
+            if (status != cudaSuccess) return status;
+        }
+        if (input.linear_weight && 10 + i < input.variables) {
+            status = allocate(plan.linear[i], active_rows(input, 1 + i));
             if (status != cudaSuccess) return status;
         }
     }
@@ -954,7 +967,7 @@ cudaError_t record_relation(Stage2Plan& plan, Stage2Input input, Stage2Output ou
     unsigned lane_folds = 0;
     const SparseWeight* sparse_weights = input.sparse_weights;
     if (prefix.rounds) {
-        status = cudaMemsetAsync(prefix.histogram, 0, histogram_shards * prefix.histogram_count() * sizeof(Ext), stream);
+        status = cudaMemsetAsync(prefix.histogram, 0, prefix.histogram_shards * prefix.histogram_count() * sizeof(Ext), stream);
         if (status == cudaSuccess) status = cudaMemsetAsync(prefix.moment_shards, 0,
             prefix.shards * prefix.moment_count * sizeof(Ext), stream);
         if (status == cudaSuccess) {
@@ -973,11 +986,8 @@ cudaError_t record_relation(Stage2Plan& plan, Stage2Input input, Stage2Output ou
             make_quad_lut<<<grid, threads, 0, stream>>>(prefix, output.challenges, round);
         }
         const size_t live = active_rows(input, round);
-        Folded next{};
-        if (round >= materialize) {
-            const unsigned slot = (round - materialize) % 2;
-            next = {plan.witness[slot], plan.linear[slot], live};
-        }
+        Folded next{round >= materialize ? plan.witness[(round - materialize) % 2] : nullptr,
+                    round > 0 ? plan.linear[(round - 1) % 2] : nullptr, live};
         if (compact && round < 3) {
             blocks = unsigned(prefix_range_blocks(prefix, round));
             prefix_range<<<blocks, threads, 0, stream>>>(prefix, input.equality_point,

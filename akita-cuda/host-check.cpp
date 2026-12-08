@@ -111,6 +111,15 @@ int main() {
         compare({a, b}, {c, d});
     }
     std::mt19937_64 random(0xb300);
+    DotProduct dot{};
+    uint64_t expected = 0;
+    for (unsigned i = 0; i < 100000; ++i) {
+        const uint64_t a = i % 2 ? modulus - 1 : random() % modulus;
+        const uint64_t b = i % 2 ? modulus - 1 : random() % modulus;
+        dot.accumulate(a, b);
+        expected = (U128(expected) + product(a, b)) % modulus;
+        assert(dot.value() == expected);
+    }
     compare_physical(random);
     auto field = [&] { return Ext{random() % modulus, random() % modulus}; };
     for (unsigned i = 0; i < 1000; ++i) compare_prefix(random, field);

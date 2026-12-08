@@ -933,7 +933,7 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
     const bool grind = n != 13;
     const Stage2Schedule schedule2{compressed, physical && grind ? 4u : 0u,
                                   compressed && grind ? 5u : 0u, grind ? 3u : 0u, coefficient_bits};
-    const size_t dense_len = n == 10 ? size - 13 : 0;
+    const size_t dense_len = (n == 10 || n == 14) ? size - 13 : 0;
     std::mt19937_64 random(n + coefficient_bits);
     const auto ext = [&] { return Ext{random() % modulus, random() % modulus}; };
     std::vector<uint8_t> digits(live), packed((3 * live + 7) / 8), flags;
@@ -1024,7 +1024,7 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
         relation.sparse_linear = d_sparse.device;
         relation.binary_support = d_flags.device;
     }
-    const unsigned setup_rows = n <= 9 ? 0 : n == 13 ? 13 : 6;
+    const unsigned setup_rows = n <= 9 ? 0 : n == 13 ? 14 : 6;
     const unsigned setup_columns = n == 8 ? 0 : n == 9 ? 1 : n == 12 ? 10 : 5;
     const size_t setup_width = size_t{1} << setup_columns;
     const size_t active_rows = (size_t{1} << setup_rows) - (setup_rows ? 3 : 0);
@@ -1095,6 +1095,7 @@ int main() {
     check_fold_prefix(12, 3, true, true, true);
     check_fold_prefix(13, 3, true, false, false);
     check_fold_prefix(10, 4, true, true, true);
+    check_fold_prefix(14, 4, true, true, true);
     check_stage1_opening(7, 4, false);
     check_stage1_opening(10, 4, true);
     check_stage1_opening(8, 8, true);
@@ -1127,6 +1128,7 @@ int main() {
     run(12, 2, 17, 3, true, false, 3, 0, 2971);
     run(15, 3, 16, 6, true, false, 6, 0, 16639);
     run(16, 3, 16, 7, true, false, 7, 0, 33417);
+    run(18, 3, 16, 7, true, false, 7, 0, 130123);
     run(12, 4, 15, 4, true, true, 3, 1239, 1511);
     run(9, 4, 16, 4, true);
 }

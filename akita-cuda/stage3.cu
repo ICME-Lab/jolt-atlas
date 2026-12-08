@@ -156,6 +156,17 @@ __device__ Ext mul_base(uint64_t value, Ext weight) {
     return {reduce(wide(value, weight.c0)), reduce(wide(value, weight.c1))};
 }
 
+struct SetupDot {
+    DotProduct real, imaginary;
+
+    __device__ void accumulate(uint64_t value, Ext weight) {
+        real.accumulate(value, weight.c0);
+        imaginary.accumulate(value, weight.c1);
+    }
+
+    __device__ Ext value() const { return {real.value(), imaginary.value()}; }
+};
+
 // Scan active rows in base-field form and contract across rows before the
 // coefficient rounds. Keep a bounded number of partials per coefficient tile.
 template<bool single_tile>
@@ -170,9 +181,16 @@ __global__ void contract_coefficients(const uint64_t* matrix, size_t active_rows
     const size_t coefficient = (blockIdx.x / tiles) * tile + col;
     const unsigned row_tile = blockIdx.x % tiles;
     Ext sum{};
-    for (size_t row = row_tile * rows_per_block + lane_row; row < active_rows;
-         row += tiles * rows_per_block)
-        sum = sum + mul_base(matrix[row * width + coefficient], weight[row]);
+    const size_t start = row_tile * rows_per_block + lane_row;
+    const size_t stride = tiles * rows_per_block;
+    if (active_rows <= stride) {
+        if (start < active_rows) sum = mul_base(matrix[start * width + coefficient], weight[start]);
+    } else {
+        SetupDot dot{};
+        for (size_t row = start; row < active_rows; row += stride)
+            dot.accumulate(matrix[row * width + coefficient], weight[row]);
+        sum = dot.value();
+    }
     values[threadIdx.x] = sum;
     for (unsigned step = threads / 2; step >= tile; step >>= 1) {
         __syncthreads();
@@ -233,10 +251,19 @@ __global__ void contract_rows(Stage3Setup setup, const Ext* weight, const Ext* e
     const Ext scale = folded ? folded->weight : setup.coefficient_weight[0];
     for (size_t row = (blockIdx.x * threads + threadIdx.x) / group_size; row < rows;
          row += gridDim.x * (threads / group_size)) {
+        const auto* coefficients = setup.matrix + row * width;
         Ext sum{};
-        for (size_t col = lane; col < width; col += group_size) {
-            const uint64_t value = setup.matrix[row * width + col];
-            sum = sum + (eq ? mul_base(value, eq[col]) : Ext{value, 0});
+        if (width == 1) {
+            output[row] = {{coefficients[0], 0}, row < setup.active_rows ? scale * weight[row] : Ext{}};
+            continue;
+        }
+        if (width == group_size) {
+            sum = mul_base(coefficients[lane], eq[lane]);
+        } else {
+            SetupDot dot{};
+            for (size_t col = lane; col < width; col += group_size)
+                dot.accumulate(coefficients[col], eq[col]);
+            sum = dot.value();
         }
         sum = {warp_field_sum(mask, sum.c0), warp_field_sum(mask, sum.c1)};
         if (lane == 0) output[row] = {sum, row < setup.active_rows ? scale * weight[row] : Ext{}};

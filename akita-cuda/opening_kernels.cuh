@@ -23,6 +23,8 @@ const Ext* physical_response(const PhysicalPlan* plan);
 const ExactNorm* physical_norm(const PhysicalPlan* plan);
 void free_physical(PhysicalPlan* plan);
 
+constexpr unsigned single_block_grind_bits = 4;
+
 struct GrindWork {
     Duplex transcript;
     unsigned long long best;

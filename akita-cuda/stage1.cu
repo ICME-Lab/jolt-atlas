@@ -701,17 +701,22 @@ __global__ void finish_tree(const RangeRound* input, unsigned count, const Ext* 
     if (i < 32) emit<Degree>(sum, point[round], round, state, output);
 }
 
-__device__ unsigned tree_class(Stage1TreeInput input, size_t index, RangeState* state) {
-    const int digit = read_digit(input.witness, index);
+__device__ unsigned tree_class_id(int digit, unsigned classes, RangeState* state) {
     const unsigned id = digit < 0 ? unsigned(-digit - 1) : unsigned(digit);
-    if (id < input.witness.basis / 2) return id;
+    if (id < classes) return id;
     atomicOr(&state->invalid, 1u);
     return 0;
 }
 
+__device__ unsigned tree_class(Stage1TreeInput input, size_t index, RangeState* state) {
+    return tree_class_id(read_digit(input.witness, index), input.witness.basis / 2, state);
+}
+
 __device__ unsigned tree_pair(Stage1TreeInput input, size_t index, RangeState* state) {
-    return tree_class(input, 2 * index, state) * (input.witness.basis / 2) +
-           tree_class(input, 2 * index + 1, state);
+    const PackedDigitPair digits = read_digit_pair(input.witness, 2 * index);
+    const unsigned classes = input.witness.basis / 2;
+    return tree_class_id(digits.left, classes, state) * classes +
+           tree_class_id(digits.right, classes, state);
 }
 
 __global__ void init_tree(Stage1TreeInput input, Stage1TreeOutput output, RangeState* state) {

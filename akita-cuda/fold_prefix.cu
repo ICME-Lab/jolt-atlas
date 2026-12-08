@@ -383,7 +383,8 @@ cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule first_sche
         }
     }
     int grind_blocks = 0;
-    if (status == cudaSuccess && (schedule.l2_virtual_work || schedule.compression_work || schedule.batch_work)) {
+    const auto largest_work = std::max({schedule.l2_virtual_work, schedule.compression_work, schedule.batch_work});
+    if (status == cudaSuccess && largest_work > single_block_grind_bits) {
         int device, sms;
         status = cudaGetDevice(&device);
         if (status == cudaSuccess) status = cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device);

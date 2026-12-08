@@ -338,7 +338,9 @@ cudaError_t build_stage1_child(Stage1ProofPlan** result, Stage1Schedule schedule
         status = prepare_stage1_tree(&plan->tree, largest, count ? lanes_at(basis, count - 1) : 1);
     }
     int blocks = 0;
-    if (status == cudaSuccess && (schedule.interstage_work[0] || schedule.interstage_work[1] || schedule.norm_merge_work)) {
+    const auto largest_work = std::max({schedule.interstage_work[0], schedule.interstage_work[1],
+                                       schedule.norm_merge_work});
+    if (status == cudaSuccess && largest_work > single_block_grind_bits) {
         int device;
         status = cudaGetDevice(&device);
         if (status == cudaSuccess) status = cudaDeviceGetAttribute(&blocks, cudaDevAttrMultiProcessorCount, device);

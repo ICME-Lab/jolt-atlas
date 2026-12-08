@@ -53,6 +53,25 @@ AKITA_HD uint64_t reduce_pair(Wide a, Wide b) {
     return add(reduce({lo, carried}), overflow ? 59 * 59 : 0);
 }
 
+// An exact sum of fewer than 2^64 base-field products fits in 192 bits.
+struct DotProduct {
+    uint64_t lo{}, mid{}, hi{};
+
+    AKITA_HD void accumulate(uint64_t a, uint64_t b) {
+        const Wide term = wide(a, b);
+        const uint64_t old_lo = lo;
+        lo += term.lo;
+        const uint64_t upper = mid + term.hi;
+        hi += upper < mid;
+        mid = upper + (lo < old_lo);
+        hi += mid < upper;
+    }
+
+    AKITA_HD uint64_t value() const {
+        return reduce({lo, hi ? reduce({mid, hi}) : mid});
+    }
+};
+
 struct alignas(16) Ext {
     uint64_t c0, c1;
 };

@@ -28,6 +28,42 @@ __device__ DuplexWarp candidate(DuplexWarp transcript, uint64_t nonce) {
     return transcript;
 }
 
+// For small targets a single block tests a consecutive batch per iteration.
+// The winning warp already holds the transcript after the smallest nonce.
+__global__ void search_small(Duplex* state, uint64_t end, uint64_t mask,
+                             uint64_t* nonce, unsigned* success) {
+    constexpr unsigned warps = threads / 32;
+    __shared__ unsigned hits[warps], winner;
+    const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32;
+    DuplexWarp initial(*state);
+    if (initial.absorb_at == 17) {
+        initial.word = keccak(initial.word, lane);
+        initial.absorb_at = 0;
+    }
+    for (uint64_t base = 0; base <= end; base += warps) {
+        const auto trial = candidate(initial, base + warp);
+        const bool match = (lane_word(trial.word, 0) & mask) == 0;
+        if (lane == 0) hits[warp] = match;
+        __syncthreads();
+        if (threadIdx.x == 0) {
+            winner = 0;
+            while (winner < warps && !hits[winner]) ++winner;
+        }
+        __syncthreads();
+        if (winner < warps) {
+            if (warp == winner) {
+                trial.store(*state);
+                if (lane == 0) *nonce = base + warp;
+            }
+            return;
+        }
+    }
+    if (threadIdx.x == 0) {
+        *nonce = UINT64_MAX;
+        *success = 0;
+    }
+}
+
 __global__ void search(GrindWork* work, uint64_t end, uint64_t mask) {
     DuplexWarp initial(work->transcript);
     const unsigned lane = threadIdx.x % 32;
@@ -72,8 +108,14 @@ __global__ void finish(GrindWork* work, Duplex* output, uint64_t* nonce, unsigne
 cudaError_t record_grind(Duplex* transcript, unsigned bits, unsigned blocks, GrindWork* work,
                          uint64_t* nonce, unsigned* success, cudaStream_t stream) {
     if (!bits) return cudaSuccess;
+    const uint64_t end = UINT64_MAX >> (57 - bits);
+    const uint64_t mask = (uint64_t{1} << bits) - 1;
+    if (bits <= single_block_grind_bits) {
+        search_small<<<1, threads, 0, stream>>>(transcript, end, mask, nonce, success);
+        return cudaGetLastError();
+    }
     start<<<1, 32, 0, stream>>>(transcript, work);
-    search<<<blocks, threads, 0, stream>>>(work, UINT64_MAX >> (57 - bits), (uint64_t{1} << bits) - 1);
+    search<<<blocks, threads, 0, stream>>>(work, end, mask);
     finish<<<1, 32, 0, stream>>>(work, transcript, nonce, success);
     return cudaGetLastError();
 }

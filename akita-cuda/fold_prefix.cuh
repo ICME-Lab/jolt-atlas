@@ -43,6 +43,8 @@ cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule stage1, St
                               const Stage1Source* source, Stage2Relation relation,
                               Stage1Records* first, Stage2Records* second,
                               const Stage3Setup* setup = nullptr, Stage3Records* third = nullptr);
+// Replays share device scratch. Order launches of a plan on one stream or
+// through events, and keep the input/output device addresses live until done.
 cudaError_t launch_fold_prefix(const FoldPrefixPlan* plan, cudaStream_t stream);
 void free_fold_prefix(FoldPrefixPlan* plan);
 

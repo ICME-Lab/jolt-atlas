@@ -1024,8 +1024,8 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
         relation.sparse_linear = d_sparse.device;
         relation.binary_support = d_flags.device;
     }
-    const unsigned setup_rows = n == 8 ? 0 : n == 13 ? 11 : 6;
-    const unsigned setup_columns = n == 8 ? 0 : n == 12 ? 10 : 5;
+    const unsigned setup_rows = n <= 9 ? 0 : n == 13 ? 13 : 6;
+    const unsigned setup_columns = n == 8 ? 0 : n == 9 ? 1 : n == 12 ? 10 : 5;
     const size_t setup_width = size_t{1} << setup_columns;
     const size_t active_rows = (size_t{1} << setup_rows) - (setup_rows ? 3 : 0);
     std::vector<uint64_t> matrix(size_t{1} << (setup_rows + setup_columns));
@@ -1038,7 +1038,7 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
     for (auto& value : slot) value = uint8_t(random());
     for (size_t row = 0; row < active_rows; ++row) {
         row_offsets[row] = setup_terms.size();
-        for (unsigned term = 0; term < 1 + row % 5; ++term)
+        for (unsigned term = 0; term < 2 + row % 5; ++term)
             setup_terms.push_back({unsigned(random() % lanes), ext()});
     }
     row_offsets.back() = setup_terms.size();
@@ -1064,7 +1064,6 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
     Stage2Records second{};
     d_second.download(&second);
     d_first.download(&first);
-    free_fold_prefix(plan);
     verify_stage1_opening(first, schedule1, seed, point, digits);
     verify_stage2_opening(second, first, schedule1, schedule2, digits, std::move(total),
                          support, flags, relation_claim, opening_claim);
@@ -1072,11 +1071,27 @@ static void check_fold_prefix(unsigned n, unsigned coefficient_bits, bool physic
         Stage3Records third{};
         d_third.download(&third);
         verify_stage3_opening(third, second, setup, n, matrix, coeff, row_offsets, setup_terms);
+        if (n == 9) {
+            // An otherwise in-bounds CSR range must consume the entire term buffer.
+            const uint32_t missing = row_offsets.back() - 1;
+            check(cudaMemcpy(d_setup_offsets.device + active_rows, &missing, sizeof(missing),
+                             cudaMemcpyHostToDevice));
+            check(launch_fold_prefix(plan, nullptr));
+            d_third.download(&third);
+            require(!third.success && !third.proof_size, "Stage 3 accepted a truncated recipe");
+
+            d_setup_offsets.upload(row_offsets.data(), row_offsets.size());
+            check(launch_fold_prefix(plan, nullptr));
+            d_third.download(&third);
+            verify_stage3_opening(third, second, setup, n, matrix, coeff, row_offsets, setup_terms);
+        }
     }
+    free_fold_prefix(plan);
 }
 
 int main() {
     check_fold_prefix(8, 3, false, true, false);
+    check_fold_prefix(9, 3, false, false, false);
     check_fold_prefix(12, 3, true, true, true);
     check_fold_prefix(13, 3, true, false, false);
     check_fold_prefix(10, 4, true, true, true);

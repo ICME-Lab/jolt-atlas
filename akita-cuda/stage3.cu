@@ -130,7 +130,8 @@ __global__ void setup_weights(Stage3Setup setup, unsigned bits, unsigned windows
     for (size_t row = blockIdx.x * threads + threadIdx.x; row < setup.active_rows; row += gridDim.x * threads) {
         Ext sum{};
         const unsigned begin = setup.row_offsets[row], end = setup.row_offsets[row + 1];
-        if (begin > end || end > setup.term_count) {
+        if (begin > end || end > setup.term_count || (!row && begin) ||
+            (row + 1 == setup.active_rows && end != setup.term_count)) {
             atomicOr(bad_recipe, 1u);
             weight[row] = {};
             continue;
@@ -157,8 +158,10 @@ __device__ Ext mul_base(uint64_t value, Ext weight) {
 
 // Scan active rows in base-field form and contract across rows before the
 // coefficient rounds. Keep a bounded number of partials per coefficient tile.
+template<bool single_tile>
 __global__ void contract_coefficients(const uint64_t* matrix, size_t active_rows, size_t width,
-                                      const Ext* weight, unsigned tiles, Ext* partials) {
+                                      const Ext* weight, unsigned tiles, Ext* partials,
+                                      const Ext* coefficient_weight, Product* output) {
     __shared__ Ext values[threads];
     const unsigned tile = min(size_t{32}, width);
     const unsigned col = threadIdx.x % tile;
@@ -175,15 +178,42 @@ __global__ void contract_coefficients(const uint64_t* matrix, size_t active_rows
         __syncthreads();
         if (threadIdx.x < step) values[threadIdx.x] = values[threadIdx.x] + values[threadIdx.x + step];
     }
-    if (!lane_row) partials[size_t(row_tile) * width + coefficient] = values[col];
+    if (!lane_row) {
+        if constexpr (single_tile) output[coefficient] = {values[col], coefficient_weight[coefficient]};
+        else partials[coefficient * tiles + row_tile] = values[col];
+    }
+}
+
+// Pack several short columns into each block. Larger columns use a full
+// block each so the reduction also scales when the matrix is narrow.
+__global__ void finish_short_coefficients(const Ext* partials, unsigned count, size_t width,
+                                         unsigned group, const Ext* weight, Product* output) {
+    const unsigned lane = threadIdx.x % group;
+    const unsigned mask = (0xffffffffu >> (32 - group)) << (threadIdx.x % 32 - lane);
+    for (size_t col = (blockIdx.x * threads + threadIdx.x) / group; col < width;
+         col += gridDim.x * (threads / group)) {
+        const Ext value = lane < count ? partials[col * count + lane] : Ext{};
+        const Ext sum{warp_field_sum(mask, value.c0), warp_field_sum(mask, value.c1)};
+        if (lane == 0) output[col] = {sum, weight[col]};
+    }
 }
 
 __global__ void finish_coefficients(const Ext* partials, unsigned count, size_t width,
                                     const Ext* weight, Product* output) {
-    for (size_t col = blockIdx.x * threads + threadIdx.x; col < width; col += gridDim.x * threads) {
+    __shared__ Ext warps[threads / 32];
+    const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32;
+    for (size_t col = blockIdx.x; col < width; col += gridDim.x) {
         Ext sum{};
-        for (unsigned i = 0; i < count; ++i) sum = sum + partials[size_t(i) * width + col];
-        output[col] = {sum, weight[col]};
+        const Ext* column = partials + col * count;
+        for (unsigned i = threadIdx.x; i < count; i += threads) sum = sum + column[i];
+        sum = warp_sum(sum);
+        if (lane == 0) warps[warp] = sum;
+        __syncthreads();
+        if (warp == 0) {
+            sum = warp_sum(lane < threads / 32 ? warps[lane] : Ext{});
+            if (lane == 0) output[col] = {sum, weight[col]};
+        }
+        __syncthreads();
     }
 }
 
@@ -275,8 +305,15 @@ __global__ void tail(const Product* input, size_t len, Product* endpoint, State*
 
 __global__ void finish(State* state, const Product* endpoint, Stage3Records* output,
                        unsigned rounds, Slot slot) {
-    const Product result = *endpoint;
     const unsigned lane = threadIdx.x;
+    if (!state->valid || state->bad_recipe) {
+        if (lane == 0) {
+            output->success = 0;
+            output->proof_size = 0;
+        }
+        return;
+    }
+    const Product result = *endpoint;
     DuplexWarp transcript(state->transcript);
     if (!rounds) bind_input(transcript, state, output, result.value * result.weight, slot);
     absorb_extension(transcript, result.value);
@@ -289,7 +326,7 @@ __global__ void finish(State* state, const Product* endpoint, Stage3Records* out
     }
     if (lane == 0) {
         const Ext check = state->claim - result.value * result.weight;
-        output->success = state->valid && !state->bad_recipe && check.c0 == 0 && check.c1 == 0;
+        output->success = check.c0 == 0 && check.c1 == 0;
         output->proof_size = output->success ? elements * sizeof(Ext) : 0;
         output->setup_evaluation = result.value;
     }
@@ -307,9 +344,8 @@ struct Stage3Plan {
     State* state{};
     Ext* weight{};
     Ext* eq{};  // Reused for coefficient equality after the row weights are built.
-    Ext* coefficient_partials{};
     Product *table{}, *scratch{}, *endpoint{};
-    Polynomial* partials{};
+    void* partials{};  // Coefficient contraction and sumcheck use this in turn.
     uint64_t* slot{};
 };
 
@@ -318,7 +354,6 @@ void free_stage3(Stage3Plan* plan) {
     scratch_release(plan->state);
     scratch_release(plan->weight);
     scratch_release(plan->eq);
-    scratch_release(plan->coefficient_partials);
     scratch_release(plan->table);
     scratch_release(plan->scratch);
     scratch_release(plan->endpoint);
@@ -333,18 +368,19 @@ void record_rounds(Stage3Plan& plan, size_t len, unsigned round, Stage3Records* 
                    Slot slot, Product* endpoint, cudaStream_t stream) {
     Product* input = plan.table;
     Product* out = plan.scratch;
+    auto* partials = static_cast<Polynomial*>(plan.partials);
     bool previous = false;
     for (; len > threads; len /= 2, ++round) {
         const unsigned blocks = grid(len / 2);
         if (previous) {
             round_partials<true><<<blocks, threads, 0, stream>>>(
-                input, out, len / 2, plan.state, plan.partials);
+                input, out, len / 2, plan.state, partials);
             std::swap(input, out);
         } else {
             round_partials<false><<<blocks, threads, 0, stream>>>(
-                input, nullptr, len / 2, plan.state, plan.partials);
+                input, nullptr, len / 2, plan.state, partials);
         }
-        finish_round<<<1, threads, 0, stream>>>(plan.partials, blocks, plan.state, output, round, slot);
+        finish_round<<<1, threads, 0, stream>>>(partials, blocks, plan.state, output, round, slot);
         previous = true;
     }
     if (previous) tail<true><<<1, threads, 0, stream>>>(input, len, endpoint, plan.state, output, round, slot);
@@ -381,12 +417,13 @@ cudaError_t build_stage3_child(Stage3Plan** result, Stage3Setup setup, unsigned 
     auto status = allocate(plan->state, 1);
     if (status == cudaSuccess) status = allocate(plan->weight, setup.active_rows);
     if (status == cudaSuccess) status = allocate(plan->eq, std::max<size_t>(width, windows * threads));
-    if (status == cudaSuccess && setup.coefficient_bits)
-        status = allocate(plan->coefficient_partials, width * tiles);
     if (status == cudaSuccess) status = allocate(plan->table, length);
     if (status == cudaSuccess && length > threads) status = allocate(plan->scratch, length / 2);
     if (status == cudaSuccess) status = allocate(plan->endpoint, 2);
-    if (status == cudaSuccess && length > threads) status = allocate(plan->partials, grid(length / 2));
+    const size_t coefficient_bytes = setup.coefficient_bits && tiles > 1 ? width * tiles * sizeof(Ext) : 0;
+    const size_t round_bytes = length > threads ? grid(length / 2) * sizeof(Polynomial) : 0;
+    if (status == cudaSuccess)
+        status = scratch_allocate(&plan->partials, std::max(coefficient_bytes, round_bytes));
     if (status == cudaSuccess) status = allocate(plan->slot, slot_words);
     cudaStream_t stream{};
     if (status == cudaSuccess) status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
@@ -407,10 +444,24 @@ cudaError_t build_stage3_child(Stage3Plan** result, Stage3Setup setup, unsigned 
                 second->point + setup.stage2_coefficient_bits, bits, plan->eq);
         setup_weights<<<grid(setup.active_rows), threads, 0, stream>>>(setup, bits, windows, plan->eq, plan->weight, &plan->state->bad_recipe);
         if (setup.coefficient_bits) {
-            contract_coefficients<<<tiles * (width / tile), threads, 0, stream>>>(
-                setup.matrix, setup.active_rows, width, plan->weight, tiles, plan->coefficient_partials);
-            finish_coefficients<<<grid(width), threads, 0, stream>>>(
-                plan->coefficient_partials, tiles, width, setup.coefficient_weight, plan->table);
+            auto* partials = static_cast<Ext*>(plan->partials);
+            if (tiles == 1) {
+                contract_coefficients<true><<<width / tile, threads, 0, stream>>>(
+                    setup.matrix, setup.active_rows, width, plan->weight, 1, nullptr,
+                    setup.coefficient_weight, plan->table);
+            } else {
+                contract_coefficients<false><<<tiles * (width / tile), threads, 0, stream>>>(
+                    setup.matrix, setup.active_rows, width, plan->weight, tiles, partials, nullptr, nullptr);
+                if (tiles <= 32) {
+                    unsigned group = 2;
+                    while (group < tiles) group *= 2;
+                    finish_short_coefficients<<<grid(width * group), threads, 0, stream>>>(
+                        partials, tiles, width, group, setup.coefficient_weight, plan->table);
+                } else {
+                    finish_coefficients<<<std::min<size_t>(max_blocks, width), threads, 0, stream>>>(
+                        partials, tiles, width, setup.coefficient_weight, plan->table);
+                }
+            }
             record_rounds(*plan, width, 0, third, slot, plan->endpoint, stream);
             coefficient_equality<<<grid(width), threads, 0, stream>>>(third, setup.coefficient_bits, plan->eq);
         }

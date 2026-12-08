@@ -24,6 +24,7 @@ struct FoldResponseInput {
     // A one-plane tensor source keeps its centered coefficient verbatim.
     bool centered_single{};
     unsigned packed_bits{};
+    unsigned onehot_k{};
 };
 
 struct FoldResponsePlan;

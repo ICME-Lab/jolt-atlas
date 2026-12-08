@@ -50,6 +50,7 @@ $(OUT)/lifted_relation.o: lifted_relation.cuh opening_layout.cuh kernel_common.c
 $(OUT)/dense_opening.o: dense_opening.cuh opening_layout.cuh opening_graph.cuh
 $(OUT)/opening_layout.o: opening_layout.cuh opening_graph.cuh inner_quotient.cuh scheduled_stage3.cuh duplex.cuh
 $(OUT)/inner_quotient.o: inner_quotient.cuh commitment.cuh fold_response.cuh
+$(addprefix $(OUT)/,dense_opening.o opening_layout.o recursive_fold.o opening_graph.o lifted_relation.o reduced_relation.o scheduled_stage3.o ring_weights.o): commitment.cuh fold_response.cuh coefficient_packing.cuh
 $(OUT)/ring_weights.o: ring_weights.cuh commitment_handoff.cuh kernel_common.cuh
 $(addprefix $(OUT)/,dense_opening.o lifted_relation.o opening_graph.o opening_layout.o reduced_relation.o recursive_fold.o ring_weights.o scheduled_stage3.o): commitment_handoff.cuh opening.cuh
 $(OUT)/recursive_fold.o $(OUT)/commitment-check.o: ring_weights.cuh recursive_fold.cuh coefficient_packing.cuh inner_quotient.cuh reduced_relation.cuh lifted_relation.cuh witness.cuh commitment_handoff.cuh fold_prefix.cuh

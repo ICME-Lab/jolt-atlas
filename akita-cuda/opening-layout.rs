@@ -18,13 +18,20 @@ use std::{
     path::Path,
 };
 
-type Config = RecursiveCommitmentConfig<fp64::Dense>;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const FIELD_BITS: u32 = 64;
 const EXTENSION_DEGREE: usize = 2;
 
-fn write_layout(checkout: &Path, path: &Path, variables: usize) -> Result<()> {
-    let catalog = fs::read(checkout.join("artifacts/schedules/fp64_dense_recursive.aks"))?;
+fn write_layout<
+    Config: akita_config::CommitmentConfig<Field = fp64::Field, ExtField = fp64::ExtensionField>,
+>(
+    checkout: &Path,
+    path: &Path,
+    variables: usize,
+    onehot: bool,
+) -> Result<()> {
+    let family = Config::schedule_family_name();
+    let catalog = fs::read(checkout.join(format!("artifacts/schedules/{family}.aks")))?;
     let scheme = AkitaCommitmentScheme::<Config>::from_schedule_artifact(
         &catalog,
         ChunkedWitnessCfg::default_non_chunked(),
@@ -45,10 +52,14 @@ fn write_layout(checkout: &Path, path: &Path, variables: usize) -> Result<()> {
     let levels = std::iter::once(&schedule.root).chain(&schedule.recursive_folds);
     writeln!(
         output,
-        "AKOPENINGLAYOUT3 {} {}",
+        "AKOPENINGLAYOUT{} {} {}",
+        if onehot { 4 } else { 3 },
         variables,
         1 + schedule.recursive_folds.len()
     )?;
+    if onehot {
+        writeln!(output, "onehot 16")?;
+    }
     let mut previous_rounds = variables;
     for (level_index, fold) in levels.enumerate() {
         let level = u32::try_from(level_index)?;
@@ -380,9 +391,18 @@ fn write_layout(checkout: &Path, path: &Path, variables: usize) -> Result<()> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if args.len() != 3 {
-        return Err("expected CHECKOUT OUTPUT VARIABLES".into());
+    if args.len() != 3 && !(args.len() == 4 && args[3] == "onehot") {
+        return Err("expected CHECKOUT OUTPUT VARIABLES [onehot]".into());
     }
     let variables = args[2].to_str().ok_or("invalid variables")?.parse()?;
-    write_layout(Path::new(&args[0]), Path::new(&args[1]), variables)
+    if args.len() == 4 {
+        write_layout::<fp64::OneHot>(Path::new(&args[0]), Path::new(&args[1]), variables, true)
+    } else {
+        write_layout::<RecursiveCommitmentConfig<fp64::Dense>>(
+            Path::new(&args[0]),
+            Path::new(&args[1]),
+            variables,
+            false,
+        )
+    }
 }

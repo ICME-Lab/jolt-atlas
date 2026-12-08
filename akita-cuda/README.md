@@ -227,6 +227,29 @@ build/sm_103/commitment-check --dense-opening layout.txt opening.akdense proof.b
 python3 export-commitment.py /path/to/akita ./build --verify-opening proof.bin --variables 21
 ```
 
+### Fp64 one-hot commitment and opening
+
+The one-hot root uses the upstream `fp64_onehot` singleton catalog. Each
+group of 16 logical coefficients is stored on device as one byte, from 0
+to 15 for the selected coefficient or 255 for an empty group. The
+commitment NTT reads those bytes directly. The opening gathers only
+selected coefficients for coefficient packing and the first fold; later
+folds use the scheduled recursive witness. The CUDA sumcheck Pow policy
+also applies to this catalog.
+
+The catalog has entries with 28, 30, 32, 34 and 35 input variables.
+Use the patched verifier for the selected sumcheck Pow policy. The CUDA
+fixture compares its commitment against the CPU oracle and reports commit
+and opening times separately using CUDA events. Setup and file transfers
+are outside the timed intervals.
+
+```sh
+python3 export-commitment.py /path/to/akita ./build --onehot --variables 28 --write-opening-layout onehot.layout
+python3 export-commitment.py /path/to/akita ./build --onehot --variables 28 --write-opening-case onehot.case
+build/sm_103/commitment-check --onehot-opening onehot.layout onehot.case proof.bin
+python3 export-commitment.py /path/to/akita ./build --onehot --variables 28 --verify-opening proof.bin
+```
+
 ### Upstream fixtures and B300 package
 
 ```sh

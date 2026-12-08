@@ -1,8 +1,9 @@
 // Test the GPU wire bytes with the pinned public verifier.
 use akita_config::{
-    RecursiveCommitmentConfig, proof_optimized::fp64, transcript_instance_descriptor,
+    CommitmentConfig, RecursiveCommitmentConfig, proof_optimized::fp64,
+    transcript_instance_descriptor,
 };
-use akita_cpu_backend::{CpuBackend, DensePoly, GroupContext};
+use akita_cpu_backend::{CpuBackend, DensePoly, GroupContext, OneHotPoly};
 use akita_params::{BasisMode, ChunkedWitnessCfg, lagrange_weights};
 use akita_pcs::AkitaCommitmentScheme;
 use akita_prover::SelectedProverOpeningData;
@@ -14,7 +15,7 @@ use spongefish::{DuplexSpongeInterface, Encoding, instantiations::Keccak};
 use std::io::{BufWriter, Write};
 use std::{env, error::Error, fs, path::Path};
 
-type Config = RecursiveCommitmentConfig<fp64::Dense>;
+type Dense = RecursiveCommitmentConfig<fp64::Dense>;
 type F = fp64::Field;
 type E = fp64::ExtensionField;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -31,10 +32,17 @@ fn write_fields(out: &mut impl Write, fields: &[F]) -> Result<()> {
     Ok(())
 }
 
-fn run(checkout: &Path, proof_path: &Path, variables: usize, mode: &str) -> Result<()> {
+fn run<Config: CommitmentConfig<Field = F, ExtField = E>>(
+    checkout: &Path,
+    proof_path: &Path,
+    variables: usize,
+    mode: &str,
+    onehot: bool,
+) -> Result<()> {
     let session = b"akita-cuda-fp64-opening";
     let basis = BasisMode::Lagrange;
-    let catalog = fs::read(checkout.join("artifacts/schedules/fp64_dense_recursive.aks"))?;
+    let family = Config::schedule_family_name();
+    let catalog = fs::read(checkout.join(format!("artifacts/schedules/{family}.aks")))?;
     let scheme = AkitaCommitmentScheme::<Config>::from_schedule_artifact(
         &catalog,
         ChunkedWitnessCfg::default_non_chunked(),
@@ -42,21 +50,68 @@ fn run(checkout: &Path, proof_path: &Path, variables: usize, mode: &str) -> Resu
     let setup = scheme.setup_prover(variables, 1)?;
     let backend = CpuBackend::<F, E>::new(setup.expanded.clone())?;
 
-    let source: Vec<F> = (0..1usize << variables)
-        .map(|i| F::from_u128_reduced((i as u64).wrapping_mul(0x9e3779b97f4a7c15) as u128))
-        .collect();
     let point: Vec<E> = (0..variables)
         .map(|i| E::from_base_slice(&[F::from_u64(i as u64 + 2), F::from_u64(i as u64 + 3)]))
         .collect();
-    let evaluation = source
-        .iter()
-        .zip(lagrange_weights(&point)?)
-        .fold(E::zero(), |sum, (&value, weight)| {
-            sum + weight * E::from_base_slice(&[value, F::zero()])
-        });
+    let mut source = Vec::new();
+    let mut indices = Vec::new();
+    let (handle, evaluation) = if onehot {
+        let k = 16;
+        let rows = 1usize << (variables - 4);
+        let choices: Vec<_> = (0..rows)
+            .map(|row| {
+                let mut x = (row as u64).wrapping_add(0x9e3779b97f4a7c15);
+                x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+                x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+                x ^= x >> 31;
+                (row % 97 != 0).then_some((x % k as u64) as u8)
+            })
+            .collect();
+        let split = 4 + (variables - 4) / 2;
+        let choice_weights = lagrange_weights(&point[..4])?;
+        let low = lagrange_weights(&point[4..split])?;
+        let high = lagrange_weights(&point[split..])?;
+        let evaluation = choices.chunks_exact(low.len()).zip(high).fold(
+            E::zero(),
+            |sum, (chunk, high_weight)| {
+                let part = chunk
+                    .iter()
+                    .zip(&low)
+                    .fold(E::zero(), |sum, (choice, &weight)| match choice {
+                        Some(index) => sum + weight * choice_weights[*index as usize],
+                        None => sum,
+                    });
+                sum + part * high_weight
+            },
+        );
+        if mode == "case" {
+            indices = choices
+                .iter()
+                .map(|choice| choice.unwrap_or(u8::MAX))
+                .collect();
+        }
+        (
+            backend.import_source(vec![OneHotPoly::<F, u8>::new(k, choices)?])?,
+            evaluation,
+        )
+    } else {
+        source = (0..1usize << variables)
+            .map(|i| F::from_u128_reduced((i as u64).wrapping_mul(0x9e3779b97f4a7c15) as u128))
+            .collect();
+        let evaluation = source
+            .iter()
+            .zip(lagrange_weights(&point)?)
+            .fold(E::zero(), |sum, (&value, weight)| {
+                sum + weight * E::from_base_slice(&[value, F::zero()])
+            });
+        (
+            backend.import_source(vec![DensePoly::from_field_evals(variables, &source)?])?,
+            evaluation,
+        )
+    };
     let output = backend.commit(
         scheme.schedules(),
-        &backend.import_source(vec![DensePoly::from_field_evals(variables, &source)?])?,
+        &handle,
         GroupContext::scheduler_without_precommitted_groups(),
     )?;
     let commitment = output.committed_group;
@@ -114,12 +169,16 @@ fn run(checkout: &Path, proof_path: &Path, variables: usize, mode: &str) -> Resu
         let matrix = setup.expanded.shared_matrix().as_field_slice();
         let payload = commitment.rows().coeffs();
         let mut out = BufWriter::new(fs::File::create(proof_path)?);
-        out.write_all(b"AKDENSE1")?;
+        out.write_all(if onehot { b"AK1HOT16" } else { b"AKDENSE1" })?;
         for n in [variables, matrix.len(), preamble.len() / 8, payload.len()] {
             out.write_all(&(n as u64).to_le_bytes())?;
         }
         write_fields(&mut out, matrix)?;
-        write_fields(&mut out, &source)?;
+        if onehot {
+            out.write_all(&indices)?;
+        } else {
+            write_fields(&mut out, &source)?;
+        }
         let claim: Vec<F> = point
             .iter()
             .chain(std::iter::once(&evaluation))
@@ -157,26 +216,31 @@ fn run(checkout: &Path, proof_path: &Path, variables: usize, mode: &str) -> Resu
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if args.len() != 4 || (args[2] != "verify" && args[2] != "reference" && args[2] != "case") {
-        return Err("expected: CHECKOUT OUTPUT verify|reference|case VARIABLES".into());
+    let onehot = args.get(4).is_some_and(|arg| arg == "onehot");
+    if args.len() != 4 + usize::from(onehot)
+        || (args[2] != "verify" && args[2] != "reference" && args[2] != "case")
+    {
+        return Err("expected: CHECKOUT OUTPUT verify|reference|case VARIABLES [onehot]".into());
     }
     let variables = args[3]
         .to_str()
         .ok_or("invalid variables")?
         .parse::<usize>()?;
-    if variables >= usize::BITS as usize {
+    if variables >= usize::BITS as usize || (onehot && variables < 4) {
         return Err("variables overflow the source length".into());
     }
     // Akita uses fixed-size ring buffers on the prover's stack.
     std::thread::Builder::new()
         .stack_size(64 << 20)
         .spawn(move || {
-            run(
-                Path::new(&args[0]),
-                Path::new(&args[1]),
-                variables,
-                args[2].to_str().ok_or("invalid mode")?,
-            )
+            let checkout = Path::new(&args[0]);
+            let path = Path::new(&args[1]);
+            let mode = args[2].to_str().ok_or("invalid mode")?;
+            if onehot {
+                run::<fp64::OneHot>(checkout, path, variables, mode, true)
+            } else {
+                run::<Dense>(checkout, path, variables, mode, false)
+            }
             .map_err(|error| error.to_string())
         })?
         .join()

@@ -15,6 +15,7 @@ struct PackingInput {
     unsigned digit_bits{}; // zero for canonical base-field coefficients
     bool monomial{};
     const unsigned* prior_success{};
+    unsigned onehot_k{};
 };
 
 struct PackingPlan;

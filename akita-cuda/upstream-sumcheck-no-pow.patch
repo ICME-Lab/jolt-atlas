@@ -11,10 +11,10 @@ index 9bcd080..c3dd9c5 100644
  transcript-blake2b = [
    "akita-challenges/transcript-blake2b",
 diff --git a/crates/akita-config/src/transcript_grinding_plan.rs b/crates/akita-config/src/transcript_grinding_plan.rs
-index df24bc0..ca27c2e 100644
+index df24bc0..89849d6 100644
 --- a/crates/akita-config/src/transcript_grinding_plan.rs
 +++ b/crates/akita-config/src/transcript_grinding_plan.rs
-@@ -27,20 +27,79 @@ where
+@@ -27,20 +27,81 @@ where
          extension_degree,
          Cfg::sis_modulus_profile().modulus(),
      )?;
@@ -32,6 +32,7 @@ index df24bc0..ca27c2e 100644
 +    let family = Cfg::schedule_family_name();
 +    if cfg!(feature = "cuda-sumcheck-no-pow")
 +        && (family == fp64::Dense::schedule_family_name()
++            || family == fp64::OneHot::schedule_family_name()
 +            || family == RecursiveDense::schedule_family_name())
 +    {
 +        return plan.without_sumcheck_round_work();
@@ -51,17 +52,18 @@ index df24bc0..ca27c2e 100644
 +    fn cuda_profile_omits_only_sumcheck_work() {
 +        use crate::proof_optimized::fp64;
 +
-+        check_cuda_policy::<fp64::Dense>();
-+        check_cuda_policy::<crate::RecursiveCommitmentConfig<fp64::Dense>>();
++        check_cuda_policy::<fp64::Dense>(29);
++        check_cuda_policy::<crate::RecursiveCommitmentConfig<fp64::Dense>>(29);
++        check_cuda_policy::<fp64::OneHot>(28);
 +    }
 +
 +    #[cfg(feature = "cuda-sumcheck-no-pow")]
-+    fn check_cuda_policy<Cfg: CommitmentConfig>() {
++    fn check_cuda_policy<Cfg: CommitmentConfig>(variables: usize) {
 +        let catalog = crate::test_support::workspace_schedule_catalog::<Cfg>(
 +            akita_params::ChunkedWitnessCfg::default_non_chunked(),
 +        )
 +        .unwrap();
-+        let layout = OpeningClaimsLayout::new(29, 1).unwrap();
++        let layout = OpeningClaimsLayout::new(variables, 1).unwrap();
 +        let row = catalog
 +            .resolve_key(&akita_params::ScheduleLookupKey::single(
 +                layout.root_final_group_layout().unwrap(),

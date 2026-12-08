@@ -24,6 +24,7 @@ def main():
     proof_mode.add_argument("--write-opening-case", type=Path, metavar="CASE")
     proof_mode.add_argument("--write-opening-layout", type=Path, metavar="LAYOUT")
     parser.add_argument("--variables", type=int, default=21)
+    parser.add_argument("--onehot", action="store_true", help="use the upstream fp64 onehot schedule")
     args = parser.parse_args()
     root = args.akita.resolve()
     actual = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
@@ -71,6 +72,10 @@ jolt-field = {{ git = "https://github.com/a16z/jolt", rev = "{JOLT}", default-fe
             arguments = [str(opening.resolve()), mode, str(args.variables)]
         if layout:
             arguments = [str(layout.resolve()), str(args.variables)]
+        if args.onehot:
+            if not (opening or layout):
+                parser.error("--onehot requires an opening fixture or layout action")
+            arguments.append("onehot")
         command = ["cargo", f"+{args.toolchain}", "run", "--quiet"]
         if opening:
             command.append("--release")

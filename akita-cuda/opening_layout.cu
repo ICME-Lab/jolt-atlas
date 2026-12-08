@@ -32,7 +32,7 @@ bool kind(std::istream& file, LayoutRowKind& value) {
     return true;
 }
 
-bool group(std::istream& file, LayoutGroup& g, unsigned id, size_t live, bool with_sources) {
+bool group(std::istream& file, LayoutGroup& g, unsigned id, size_t live, bool with_sources, unsigned max_source_variables) {
     unsigned index, check_l2, slice_count;
     auto& s = g.stream;
     auto& b = g.bounds;
@@ -58,7 +58,7 @@ bool group(std::istream& file, LayoutGroup& g, unsigned id, size_t live, bool wi
     if (with_sources) {
         unsigned tensor;
         if (!tag(file, "source") || !(file >> g.source_variables >> g.source_length >> tensor) ||
-            !g.source_variables || g.source_variables > 32 || !g.source_length ||
+            !g.source_variables || g.source_variables > max_source_variables || !g.source_length ||
             g.source_length > (size_t{1} << g.source_variables) || tensor > 1)
             return false;
         g.source_tensor = tensor;
@@ -67,7 +67,7 @@ bool group(std::istream& file, LayoutGroup& g, unsigned id, size_t live, bool wi
         && tag(file, "t") && span(file, g.t, live);
 }
 
-bool level(std::istream& file, OpeningLevelLayout& l, unsigned index, bool with_sources) {
+bool level(std::istream& file, OpeningLevelLayout& l, unsigned index, bool with_sources, unsigned max_source_variables) {
     unsigned groups, rows;
     if (!tag(file, "level") || !(file >> l.ordinal >> groups >> l.witness_digits >> l.digit_bits
         >> l.range_basis_bits >> l.tau1_bits >> l.variables >> l.coefficient_bits >> rows >> l.quotient_planes
@@ -82,7 +82,7 @@ bool level(std::istream& file, OpeningLevelLayout& l, unsigned index, bool with_
         || !tag(file, "compression_work") || !(file >> l.compression_work)) return false;
     l.groups.resize(groups);
     for (unsigned id = 0; id < groups; ++id)
-        if (!group(file, l.groups[id], id, l.witness_digits, with_sources)) return false;
+        if (!group(file, l.groups[id], id, l.witness_digits, with_sources, max_source_variables)) return false;
     l.rows.resize(rows);
     for (auto& row : l.rows) {
         if (!tag(file, "row") || !kind(file, row.kind) ||
@@ -206,13 +206,17 @@ bool read_opening_layout(std::istream& file, OpeningLayout& result) {
     OpeningLayout parsed{};
     unsigned count;
     std::string version;
-    if (!(file >> version) || (version != "AKOPENINGLAYOUT2" && version != "AKOPENINGLAYOUT3") ||
+    if (!(file >> version) || (version != "AKOPENINGLAYOUT2" && version != "AKOPENINGLAYOUT3" &&
+        version != "AKOPENINGLAYOUT4") ||
         !(file >> parsed.variables >> count) || !count) return false;
-    const bool with_sources = version == "AKOPENINGLAYOUT3";
+    const bool with_sources = version != "AKOPENINGLAYOUT2";
+    if (version == "AKOPENINGLAYOUT4" &&
+        (!tag(file, "onehot") || !(file >> parsed.onehot_k) || parsed.onehot_k != 16))
+        return false;
     try {
         parsed.levels.resize(count);
         for (unsigned i = 0; i < count; ++i)
-            if (!level(file, parsed.levels[i], i, with_sources)) return false;
+            if (!level(file, parsed.levels[i], i, with_sources, !i && parsed.onehot_k ? 35 : 32)) return false;
         if (!terminal(file, parsed) || (file >> std::ws).peek() != std::istream::traits_type::eof())
             return false;
     } catch (const std::bad_alloc&) {
@@ -575,7 +579,7 @@ cudaError_t build_scheduled_opening(ScheduledOpening** out, const OpeningLayout&
                     !b.openings || (i ? !b.previous || b.preamble : b.previous || !b.preamble || !b.preamble_words))
                     return cudaErrorInvalidValue;
                 for (unsigned g = 0; g < b.groups; ++g)
-                    if (!b.points[g] || !b.values[g] || !b.success[g] || !b.variables[g] || b.variables[g] > 32)
+                    if (!b.points[g] || !b.values[g] || !b.success[g] || !b.variables[g] || b.variables[g] > (!i && layout.onehot_k ? 35u : 32u))
                         return cudaErrorInvalidValue;
                 const auto status = cudaMalloc(&checkpoint, sizeof(ScheduledOpening::Checkpoint));
                 if (status != cudaSuccess) return status;

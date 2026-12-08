@@ -51,7 +51,7 @@ __device__ Ext reduce_block(Ext x, Ext* sums) {
     return {};
 }
 
-template<bool packed>
+template<bool packed, bool onehot = false>
 __global__ void produce(PackingInput input, const Ext* weights, const Ext* tail, const Ext* blocks,
                          uint64_t* partials, Ext* opening) {
     if (input.prior_success && !*input.prior_success) return;
@@ -65,9 +65,19 @@ __global__ void produce(PackingInput input, const Ext* weights, const Ext* tail,
         Ext scalar{};
         for (unsigned c = threadIdx.x; c < input.subring; c += threads) {
             DotProduct low{}, high{};
+            Ext sparse{};
             for (unsigned p = 0; p < live; ++p) {
                 const size_t start = (first + p) * input.degree + c * stride;
-                for (unsigned j = 0; j < stride; ++j) {
+                if constexpr (onehot) {
+                    const size_t end = min(start + stride, input.live);
+                    const auto* indices = static_cast<const uint8_t*>(input.source);
+                    for (size_t base = start & ~size_t{15}; base < end; base += 16) {
+                        const unsigned index = indices[base / 16];
+                        const size_t selected = base + index;
+                        if (index < 16 && selected >= start && selected < end)
+                            sparse = sparse + weights[p * stride + selected - start];
+                    }
+                } else for (unsigned j = 0; j < stride; ++j) {
                     const size_t i = start + j;
                     uint64_t value;
                     if constexpr (packed) value = signed_digit(read_digit(source, i)).c0;
@@ -77,7 +87,7 @@ __global__ void produce(PackingInput input, const Ext* weights, const Ext* tail,
                     high.accumulate(value, w.c1);
                 }
             }
-            const Ext value{low.value(), high.value()};
+            const Ext value = onehot ? sparse : Ext{low.value(), high.value()};
             const size_t offset = 2 * block * input.subring + c;
             partials[offset] = value.c0;
             partials[offset + input.subring] = value.c1;
@@ -225,11 +235,12 @@ cudaError_t prepare_packing(PackingPlan** out, PackingInput input, uint64_t* par
     if (!out) return cudaErrorInvalidValue;
     *out = nullptr;
     if (!input.source || !input.point || !partials || !opening || !success || !input.live || !input.variables ||
-        input.variables > 32 || input.live > (size_t{1} << input.variables)
+        input.variables > (input.onehot_k ? 35u : 32u) || input.live > (size_t{1} << input.variables)
         || input.degree < 32 || input.degree > 2048 || (input.degree & (input.degree - 1))
         || !input.subring || input.subring > input.degree || (input.subring & (input.subring - 1))
         || !input.positions || (input.positions & (input.positions - 1)) || !input.blocks
-        || input.blocks > 32 * 65535 || input.digit_bits > 8)
+        || input.blocks > 32 * 65535 || input.digit_bits > 8
+        || (input.onehot_k && (input.onehot_k != 16 || input.digit_bits || input.live % input.onehot_k)))
         return cudaErrorInvalidValue;
     const size_t span = size_t(input.positions) * input.degree;
     if ((input.live - 1) / span + 1 != input.blocks || span / input.subring > SIZE_MAX / sizeof(Ext))
@@ -241,7 +252,7 @@ cudaError_t prepare_packing(PackingPlan** out, PackingInput input, uint64_t* par
     auto* plan = new (std::nothrow) PackingPlan{input, axes, partials, opening, success};
     if (!plan) return cudaErrorMemoryAllocation;
     const unsigned stride = input.degree / input.subring;
-    if (!input.digit_bits && stride >= 8) {
+    if (!input.onehot_k && !input.digit_bits && stride >= 8) {
         plan->dense_lanes = std::min(32u, stride);
         const unsigned per_tile = threads / plan->dense_lanes;
         plan->tiles = (input.subring - 1) / per_tile + 1;
@@ -264,7 +275,9 @@ cudaError_t record_packing(const PackingPlan* plan, cudaStream_t stream) {
                                     size_t(input.subring), size_t(input.blocks)});
     axis_weights<<<(count + threads - 1) / threads, threads, 0, stream>>>(input, plan->axes, plan->weights, plan->tail, plan->blocks);
     const auto blocks = std::min(65535u, input.blocks);
-    if (input.digit_bits) produce<true><<<blocks, threads, 0, stream>>>(input, plan->weights, plan->tail, plan->blocks,
+    if (input.onehot_k) produce<false, true><<<blocks, threads, 0, stream>>>(input, plan->weights,
+        plan->tail, plan->blocks, plan->partials, plan->partial_opening);
+    else if (input.digit_bits) produce<true><<<blocks, threads, 0, stream>>>(input, plan->weights, plan->tail, plan->blocks,
         plan->partials, plan->partial_opening);
     else if (plan->dense_lanes) produce_dense<<<dim3(blocks, plan->tiles), threads, 0, stream>>>(
         input, plan->dense_lanes, plan->weights, plan->tail, plan->blocks, plan->partials, plan->partial_opening);

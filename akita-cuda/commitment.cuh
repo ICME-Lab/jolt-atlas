@@ -47,6 +47,7 @@ struct CommitmentSchedule {
     bool split_inner_matrix{};
     size_t inner_scratch_bytes{}; // zero selects the default budget
     bool retain_outer_quotients{}; // quotient-lift relation material
+    unsigned onehot_k{}; // one byte index per block; 0xff is empty
 };
 
 struct CommitmentStageView {
@@ -68,6 +69,7 @@ struct CommitmentView {
     unsigned stage_count;
     unsigned input_digit_bits; // zero for a canonical fp64 source
     const uint64_t* outer_quotients{};
+    unsigned onehot_k{};
 };
 
 struct CommitmentTileEvents {
@@ -90,6 +92,7 @@ cudaError_t prepare_commitment(CommitmentPlan** plan, const CommitmentSchedule& 
                                cudaStream_t stream);
 // Events are optional. Supply them while recording a CUDA Graph to record
 // device timestamps at the stage boundaries on every replay.
+// coefficients is the logical polynomial length, including one-hot zeros.
 cudaError_t record_commitment(CommitmentPlan* plan, const void* device_source, size_t coefficients,
                               cudaStream_t stream, const CommitmentEvents* events = nullptr);
 CommitmentView commitment_view(const CommitmentPlan* plan);

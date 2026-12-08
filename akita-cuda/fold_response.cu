@@ -31,7 +31,11 @@ __global__ void validate_challenges(FoldResponseInput input, unsigned* success, 
             if (i == input.blocks) valid &= offset == input.term_count;
             else valid &= offset <= input.term_offsets[i + 1];
         }
-        if (i < input.term_count) valid &= input.terms[i].position < input.degree;
+        if (i < input.term_count) {
+            const auto term = input.terms[i];
+            valid &= term.position < input.degree;
+            if (input.onehot_k) valid &= term.coefficient >= -2 && term.coefficient <= 2;
+        }
     }
     if (__syncthreads_or(!valid) && !threadIdx.x) atomicExch(success, 0u);
 }
@@ -103,6 +107,39 @@ __global__ void fold_blocks(FoldResponseInput input, CommitDecomposition decompo
     }
 }
 
+__global__ void fold_onehot(FoldResponseInput input, size_t count, unsigned blocks_per_part,
+                            int64_t* partials, const unsigned* success, const unsigned* challenge_success) {
+    if (challenge_success && !*challenge_success) return;
+    extern __shared__ unsigned sums[];
+    const auto* indices = static_cast<const uint8_t*>(input.source);
+    const size_t first = size_t(blockIdx.y) * blocks_per_part;
+    const size_t last = min(size_t(input.blocks), first + blocks_per_part);
+    const unsigned rows = input.degree / 16;
+    const unsigned row = threadIdx.x % rows;
+    const unsigned block_stride = blockDim.x / rows;
+    for (size_t position = blockIdx.x; position < input.positions; position += gridDim.x) {
+        for (unsigned i = threadIdx.x; i < input.degree; i += blockDim.x) sums[i] = 0;
+        __syncthreads();
+        if (*success) for (size_t block = first + threadIdx.x / rows; block < last; block += block_stride) {
+            const size_t base = (block * input.positions + position) * input.degree + row * 16;
+            if (base >= input.live_coefficients) continue;
+            const unsigned choice = indices[base / 16];
+            if (choice >= 16) continue;
+            const unsigned selected = row * 16 + choice;
+            for (unsigned t = input.term_offsets[block]; t < input.term_offsets[block + 1]; ++t) {
+                const auto term = input.terms[t];
+                const unsigned shifted = selected + term.position;
+                const int coefficient = shifted < input.degree ? term.coefficient : -int(term.coefficient);
+                atomicAdd(sums + (shifted & (input.degree - 1)), static_cast<unsigned>(coefficient));
+            }
+        }
+        __syncthreads();
+        for (unsigned i = threadIdx.x; i < input.degree; i += blockDim.x)
+            partials[blockIdx.y * count + position * input.degree + i] = static_cast<int32_t>(sums[i]);
+        __syncthreads();
+    }
+}
+
 template<bool packed>
 void launch_fold_blocks(FoldResponseInput input, CommitDecomposition decomposition, size_t count,
                         unsigned parts, unsigned blocks_per_part, int64_t* partials, unsigned* success,
@@ -153,6 +190,9 @@ cudaError_t prepare_fold_response(FoldResponsePlan** result, FoldResponseInput i
         !input.digit_bits || input.digit_bits > 16 ||
         !input.digit_planes || (input.packed && input.packed_bits > 8) ||
         (input.centered_single && (input.packed || input.digit_planes != 1)) ||
+        (input.onehot_k && (input.onehot_k != 16 || input.packed || input.centered_single
+            || input.digit_planes != 1 || input.live_coefficients % input.onehot_k
+            || input.term_count > INT32_MAX / 2)) ||
         input.digit_planes > (64 + input.digit_bits - 1) / input.digit_bits + 1)
         return cudaErrorInvalidValue;
     const size_t ring_size = size_t(input.positions) * input.degree;
@@ -188,7 +228,11 @@ cudaError_t record_fold_response(const FoldResponsePlan* plan, int64_t* response
     const unsigned checks = unsigned(std::min<size_t>(max_blocks, (entries + threads - 1) / threads));
     begin<<<1, 1, 0, stream>>>(success, challenge_success);
     validate_challenges<<<checks, threads, 0, stream>>>(plan->input, success, challenge_success);
-    if (plan->input.packed)
+    if (plan->input.onehot_k)
+        fold_onehot<<<dim3(std::min(max_blocks, plan->input.positions), plan->parts), threads,
+            plan->input.degree * sizeof(unsigned), stream>>>(
+            plan->input, plan->count, plan->blocks_per_part, plan->partials, success, challenge_success);
+    else if (plan->input.packed)
         launch_fold_blocks<true>(plan->input, plan->decomposition, plan->count,
                                   plan->parts, plan->blocks_per_part, plan->partials, success, stream, challenge_success);
     else

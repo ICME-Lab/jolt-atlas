@@ -34,13 +34,13 @@ struct Fold {
 
 unsigned log2_exact(size_t n) { return unsigned(__builtin_ctzll(n)); }
 
-CommitmentMatrix matrix(const DenseOpeningInput& in, unsigned degree, unsigned rows, size_t columns) {
+CommitmentMatrix matrix(const OpeningInput& in, unsigned degree, unsigned rows, size_t columns) {
     if (!degree || !rows || !columns || columns > UINT32_MAX ||
         columns > in.setup_fields / degree / rows) return {};
     return {degree, rows, unsigned(columns), in.shared_matrix};
 }
 
-cudaError_t compression_matrices(const OpeningLevelLayout& level, const DenseOpeningInput& input,
+cudaError_t compression_matrices(const OpeningLevelLayout& level, const OpeningInput& input,
                                  bool opening, unsigned group, std::vector<CommitmentCompression>& maps,
                                  std::vector<CommitmentMatrix>& matrices) {
     for (const auto& span : level.compression) {
@@ -61,7 +61,7 @@ cudaError_t compression_matrices(const OpeningLevelLayout& level, const DenseOpe
 
 } // namespace
 
-struct DenseOpeningPlan {
+struct OpeningPlan {
     std::vector<Fold> folds;
     std::vector<void*> buffers;
     CommitmentPlan* terminal{};
@@ -71,7 +71,7 @@ struct DenseOpeningPlan {
 namespace {
 
 template<typename T>
-cudaError_t allocate(DenseOpeningPlan& plan, T*& output, size_t count) {
+cudaError_t allocate(OpeningPlan& plan, T*& output, size_t count) {
     if (!count || count > SIZE_MAX / sizeof(T)) return cudaErrorInvalidValue;
     plan.buffers.push_back(nullptr);
     const auto status = cudaMalloc(&output, count * sizeof(T));
@@ -79,8 +79,8 @@ cudaError_t allocate(DenseOpeningPlan& plan, T*& output, size_t count) {
     return status;
 }
 
-cudaError_t prepare_groups(DenseOpeningPlan& plan, const OpeningLayout& layout,
-                           const DenseOpeningInput& input, cudaStream_t stream) {
+cudaError_t prepare_groups(OpeningPlan& plan, const OpeningLayout& layout,
+                           const OpeningInput& input, cudaStream_t stream) {
     for (size_t i = 0; i < layout.levels.size(); ++i) {
         const auto& l = layout.levels[i];
         auto& f = plan.folds[i];
@@ -104,7 +104,7 @@ cudaError_t prepare_groups(DenseOpeningPlan& plan, const OpeningLayout& layout,
         for (unsigned j = 0; j < l.groups.size(); ++j) {
             const auto& g = l.groups[j];
             auto& p = f.groups[j];
-            if (!g.source_length || !g.source_variables || g.source_variables > 32 || !g.e_bits ||
+            if (!g.source_length || !g.source_variables || g.source_variables > (!i && layout.onehot_k ? 35u : 32u) || !g.e_bits ||
                 !g.d_a || !g.d_b || !g.a_rows || !g.a_planes || g.a_bits > 16 ||
                 g.e.length % l.d_degree || !g.stream.pm1 || !g.z_planes ||
                 g.z.length % g.z_planes || g.bounds.negative > UINT32_MAX || g.bounds.positive > UINT32_MAX)
@@ -156,7 +156,7 @@ cudaError_t prepare_groups(DenseOpeningPlan& plan, const OpeningLayout& layout,
     return prepare_commitment(&plan.terminal, tail, stream);
 }
 
-cudaError_t allocate_outputs(DenseOpeningPlan& plan, const OpeningLevelLayout& level,
+cudaError_t allocate_outputs(OpeningPlan& plan, const OpeningLevelLayout& level,
                               CommitmentPlan* successor, bool terminal, size_t terminal_prefix, OpeningLevel& execution) {
     auto& out = execution.output;
     auto status = allocate(plan, out.binding, 1);
@@ -177,7 +177,7 @@ cudaError_t allocate_outputs(DenseOpeningPlan& plan, const OpeningLevelLayout& l
     return status;
 }
 
-cudaError_t prepare_fold(DenseOpeningPlan& plan, const OpeningLayout& layout, const DenseOpeningInput& input,
+cudaError_t prepare_fold(OpeningPlan& plan, const OpeningLayout& layout, const OpeningInput& input,
                          uint64_t* preamble, std::vector<ScheduledOpeningLevel>& sources,
                          size_t index, cudaStream_t stream) {
     auto& f = plan.folds[index];
@@ -236,9 +236,11 @@ cudaError_t prepare_fold(DenseOpeningPlan& plan, const OpeningLayout& layout, co
         const auto& g = level.groups[i];
         auto& m = f.material[i];
         const bool witness = index && i + 1 == groups;
-        const auto* table = !index ? input.root_polynomial : input.shared_matrix;
+        const unsigned onehot_k = !index ? layout.onehot_k : 0;
+        const void* table = index ? static_cast<const void*>(input.shared_matrix) :
+            onehot_k ? static_cast<const void*>(input.root_indices) : input.root_polynomial;
         const void* polynomial = witness ? static_cast<const void*>(before.next_witness)
-                                         : static_cast<const void*>(table);
+                                         : table;
         const auto* point = !index ? input.root_point : witness ? before.second->point :
             before.third ? before.third->point : nullptr;
         const auto* value = !index ? input.root_value : witness ? &before.second->witness_evaluation :
@@ -262,7 +264,7 @@ cudaError_t prepare_fold(DenseOpeningPlan& plan, const OpeningLayout& layout, co
         m.z = response;
         f.search[i] = {g.stream, challenges, &f.responses[i], 1, g.bounds};
         f.responses[i] = {{polynomial, g.source_length, nullptr, nullptr, 0, g.blocks, g.positions, g.d_a,
-            g.a_planes, g.a_bits, witness, false, digits}, 0, response};
+            g.a_planes, g.a_bits, witness, false, digits, onehot_k}, 0, response};
 
         if (lifted) {
             uint64_t* partials{}, *reduced{}, *q{}, *a{};
@@ -273,7 +275,7 @@ cudaError_t prepare_fold(DenseOpeningPlan& plan, const OpeningLayout& layout, co
             if (status == cudaSuccess) status = allocate(plan, p.packed_success, 1);
             if (g.source_tensor) return cudaErrorInvalidValue;
             const PackingInput packing{polynomial, point, g.source_length, g.source_variables,
-                g.d_a, g.stream.degree, g.positions, g.blocks, digits, !index && input.monomial, ok};
+                g.d_a, g.stream.degree, g.positions, g.blocks, digits, !index && input.monomial, ok, onehot_k};
             if (status == cudaSuccess)
                 status = prepare_packing(&p.packing, packing, partials, openings + i, p.packed_success);
             if (status == cudaSuccess)
@@ -332,7 +334,7 @@ cudaError_t prepare_fold(DenseOpeningPlan& plan, const OpeningLayout& layout, co
 
 } // namespace
 
-cudaError_t prepare_dense_root_commitment(CommitmentPlan** out, const OpeningLayout& layout,
+cudaError_t prepare_root_commitment(CommitmentPlan** out, const OpeningLayout& layout,
                                          const uint64_t* shared_matrix, size_t setup_fields,
                                          cudaStream_t stream) {
     if (!out) return cudaErrorInvalidValue;
@@ -341,7 +343,7 @@ cudaError_t prepare_dense_root_commitment(CommitmentPlan** out, const OpeningLay
         layout.levels.front().groups.size() != 1) return cudaErrorInvalidValue;
     const auto& level = layout.levels.front();
     const auto& g = level.groups.front();
-    const DenseOpeningInput input{shared_matrix, setup_fields};
+    const OpeningInput input{shared_matrix, setup_fields};
     try {
         std::vector<CommitmentCompression> maps;
         std::vector<CommitmentMatrix> matrices;
@@ -351,24 +353,26 @@ cudaError_t prepare_dense_root_commitment(CommitmentPlan** out, const OpeningLay
         const auto b = matrix(input, g.d_b, g.b_rows, g.b_columns);
         const CommitmentSchedule schedule{a, g.blocks, g.positions, {g.a_planes, g.a_bits}, 0, false,
             b, {g.t_planes, g.t_bits}, g.slices.data(), unsigned(g.slices.size()), maps.data(), level.maps,
-            false, 0, level.quotient_planes != 0};
+            false, 0, level.quotient_planes != 0, layout.onehot_k};
         return prepare_commitment(out, schedule, stream);
     } catch (const std::bad_alloc&) {
         return cudaErrorMemoryAllocation;
     }
 }
 
-cudaError_t build_dense_opening(DenseOpeningPlan** result, const OpeningLayout& layout,
-                               const DenseOpeningInput& input, cudaStream_t stream) {
+cudaError_t build_opening(OpeningPlan** result, const OpeningLayout& layout,
+                               const OpeningInput& input, cudaStream_t stream) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
-    if (!stream || layout.levels.empty() || !layout.variables || layout.variables > 32 ||
-        !input.shared_matrix || !input.root_polynomial || !input.root_point || !input.root_value ||
+    if (!stream || layout.levels.empty() || !layout.variables || layout.variables > (layout.onehot_k ? 35u : 32u) ||
+        !input.shared_matrix || !input.root_point || !input.root_value ||
+        (layout.onehot_k ? !input.root_indices || input.root_polynomial : !input.root_polynomial || input.root_indices) ||
+        layout.onehot_k != input.root_commitment.onehot_k ||
         !input.preamble || !input.preamble_words || !input.root_commitment.public_payload)
         return cudaErrorInvalidValue;
 
-    std::unique_ptr<DenseOpeningPlan, decltype(&free_dense_opening)> plan(
-        new (std::nothrow) DenseOpeningPlan, free_dense_opening);
+    std::unique_ptr<OpeningPlan, decltype(&free_opening)> plan(
+        new (std::nothrow) OpeningPlan, free_opening);
     if (!plan) return cudaErrorMemoryAllocation;
     try {
         plan->folds.resize(layout.levels.size());
@@ -401,11 +405,11 @@ cudaError_t build_dense_opening(DenseOpeningPlan** result, const OpeningLayout& 
     }
 }
 
-const AkitaOpeningPlan* dense_opening_graph(const DenseOpeningPlan* plan) {
+const AkitaOpeningPlan* opening_graph(const OpeningPlan* plan) {
     return plan ? scheduled_opening_graph(plan->opening) : nullptr;
 }
 
-void free_dense_opening(DenseOpeningPlan* plan) {
+void free_opening(OpeningPlan* plan) {
     if (!plan) return;
     free_scheduled_opening(plan->opening);
     for (auto& f : plan->folds) {

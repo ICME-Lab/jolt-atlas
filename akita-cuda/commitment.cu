@@ -73,7 +73,7 @@ struct SplitMatrixSource {
     }
 };
 
-enum class SourceKind { Dense, Packed, Tensor };
+enum class SourceKind { Dense, Packed, Tensor, OneHot };
 
 struct InnerSource {
     const uint64_t* coefficients;
@@ -89,24 +89,29 @@ struct InnerSource {
 template <SourceKind Kind>
 struct InnerLoader : InnerSource {
     __device__ uint32_t load(size_t polynomial, unsigned k, Transform t, CommitPrime p) const {
-        const size_t block = first_block + polynomial / t.width;
-        const unsigned column = polynomial % t.width;
-        const size_t ring = block * (t.width / planes) + column / planes;
-        const size_t start = ring * t.degree;
-        int value;
-        if constexpr (Kind == SourceKind::Dense) {
-            const size_t i = start + k;
-            const uint64_t x = i < live_digits ? coefficients[i] : 0;
-            value = commit_digit(x, column % planes, decomposition);
+        if constexpr (Kind == SourceKind::OneHot) {
+            const size_t i = (size_t(first_block) * t.width + polynomial) * t.degree + k;
+            return i < live_digits && digits[i / 16] == i % 16;
         } else {
-            if constexpr (Kind == SourceKind::Tensor) value = tensor_ring_digit(*this, start, t.degree, k);
-            else value = read_digit(*this, start + k);
-            if (planes > 1) {
-                const uint64_t x = value < 0 ? modulus - uint64_t(-value) : uint64_t(value);
-                value = commit_digit(x, column % planes, decomposition);
+            const size_t block = first_block + polynomial / t.width;
+            const unsigned column = polynomial % t.width;
+            const size_t ring = block * (t.width / planes) + column / planes;
+            const size_t start = ring * t.degree;
+            if constexpr (Kind == SourceKind::Dense) {
+                const size_t i = start + k;
+                const uint64_t x = i < live_digits ? coefficients[i] : 0;
+                return commit_signed_residue(commit_digit(x, column % planes, decomposition), p);
+            } else {
+                int value;
+                if constexpr (Kind == SourceKind::Tensor) value = tensor_ring_digit(*this, start, t.degree, k);
+                else value = read_digit(*this, start + k);
+                if (planes > 1) {
+                    const uint64_t x = value < 0 ? modulus - uint64_t(-value) : uint64_t(value);
+                    value = commit_digit(x, column % planes, decomposition);
+                }
+                return commit_signed_residue(value, p);
             }
         }
-        return commit_signed_residue(value, p);
     }
 };
 
@@ -503,7 +508,7 @@ void free_matrix(MatrixPlan& plan) {
 
 struct CommitmentPlan {
     MatrixPlan inner, outer, outer_cyclic;
-    unsigned blocks{}, slice_count{}, digit_bits{}, inner_rows{};
+    unsigned blocks{}, slice_count{}, digit_bits{}, inner_rows{}, onehot_k{};
     bool tensor{};
     CommitmentDigits inner_digits{}, outer_digits{};
     CommitDecomposition inner_decomposition{}, outer_decomposition{};
@@ -617,9 +622,10 @@ static cudaError_t prepare(CommitmentPlan& p, const CommitmentSchedule& s, cudaS
     p.inner_rows = s.inner.rows;
     p.digit_bits = s.recursive_digit_bits;
     p.tensor = s.tensor_pack_ext2;
+    p.onehot_k = s.onehot_k;
     p.inner_digits = s.inner_digits;
     p.inner_decomposition = commit_decomposition(s.inner_digits.count, s.inner_digits.log_basis);
-    const unsigned input_bound = p.digit_bits && p.inner_digits.count == 1
+    const unsigned input_bound = p.onehot_k ? 1 : p.digit_bits && p.inner_digits.count == 1
         ? (1u << (p.digit_bits - 1)) * (p.tensor ? 2u : 1u)
         : 1u << (s.inner_digits.log_basis - 1);
     const unsigned limbs = !s.split_inner_matrix ? 0 : (p.digit_bits ? 2 : 3);
@@ -675,6 +681,8 @@ cudaError_t prepare_commitment(CommitmentPlan** result, const CommitmentSchedule
         || s.inner.columns != size_t(s.positions_per_block) * s.inner_digits.count
         || size_t(s.blocks) * s.inner.rows * s.inner.degree > SIZE_MAX / sizeof(uint64_t)
         || s.recursive_digit_bits > 8
+        || (s.onehot_k && (s.onehot_k != 16 || s.inner_digits.count != 1
+            || s.recursive_digit_bits || s.inner.degree % s.onehot_k || s.split_inner_matrix))
         || (s.tensor_pack_ext2 && (!s.recursive_digit_bits || s.inner.degree % 4)))
         return cudaErrorInvalidValue;
     if (s.slice_count) {
@@ -717,7 +725,8 @@ cudaError_t prepare_commitment(CommitmentPlan** result, const CommitmentSchedule
 cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size_t coefficients,
                               cudaStream_t stream, const CommitmentEvents* events) {
     if (!p || !device_source || !coefficients || coefficients > size_t(p->blocks) * p->inner.shape.degree *
-        (p->inner.shape.width / p->inner_digits.count) || (p->tensor && coefficients % 2))
+        (p->inner.shape.width / p->inner_digits.count) || (p->tensor && coefficients % 2) ||
+        (p->onehot_k && coefficients % p->onehot_k))
         return cudaErrorInvalidValue;
     const auto& a = p->inner;
     const size_t a_stride = size_t(a.shape.degree) * p->inner_rows;
@@ -732,7 +741,9 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
         const auto* tile_events = events && start <= live_blocks / 2 && live_blocks / 2 < start + count
             ? events->inner_tile : nullptr;
         cudaError_t recorded;
-        if (!p->digit_bits) recorded = multiply<true>(a, InnerLoader<SourceKind::Dense>{source}, count, p->inputs, p->products,
+        if (p->onehot_k) recorded = multiply<true>(a, InnerLoader<SourceKind::OneHot>{source}, count, p->inputs,
+            p->products, output, stream, nullptr, tile_events);
+        else if (!p->digit_bits) recorded = multiply<true>(a, InnerLoader<SourceKind::Dense>{source}, count, p->inputs, p->products,
                                                      output, stream, nullptr, tile_events);
         else if (p->tensor) recorded = multiply<true>(a, InnerLoader<SourceKind::Tensor>{source}, count, p->inputs, p->products,
                                                        output, stream, nullptr, tile_events);
@@ -785,7 +796,7 @@ CommitmentView commitment_view(const CommitmentPlan* p) {
     const size_t outer = size_t(p->slice_count) * p->outer.shape.rows * p->outer.shape.degree;
     CommitmentView result{p->inner_image, inner, p->outer_image, outer,
                           outer ? p->outer_image : p->inner_image, outer ? outer : inner,
-                          p->stage_views.data(), unsigned(p->stage_views.size()), p->digit_bits, p->outer_quotients};
+                          p->stage_views.data(), unsigned(p->stage_views.size()), p->digit_bits, p->outer_quotients, p->onehot_k};
     if (!p->stage_views.empty()) {
         result.public_payload = p->stage_views.back().image;
         result.public_coefficients = p->stage_views.back().coefficients;

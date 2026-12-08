@@ -57,6 +57,7 @@ struct OpeningLayout {
     std::vector<OpeningLevelLayout> levels;
     TerminalOpeningInput terminal;
     size_t terminal_witness_digits, terminal_e_fields, terminal_t_fields, terminal_z_fields;
+    unsigned onehot_k{};
 };
 
 // Parse only the exact version emitted by opening-layout.rs.

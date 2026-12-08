@@ -406,8 +406,6 @@ __global__ void reconstruct_split(CommitCrt crt, size_t count, unsigned degree,
     output[i] = commit_merge_matrix_limbs(limbs);
 }
 
-using U128 = unsigned __int128;
-
 bool valid_matrix(CommitmentMatrix m) {
     return m.coefficients && m.rows && m.columns && m.degree >= 32 && m.degree <= 2048
         && !(m.degree & (m.degree - 1)) && size_t(m.rows) * m.columns <= INT32_MAX
@@ -478,10 +476,8 @@ cudaError_t prepare_matrix(MatrixPlan& plan, CommitmentMatrix desc, unsigned bat
     const unsigned primes = limbs ? 2 : commit_prime_count(desc.degree, desc.columns, bound, wide_fourth);
     if (!primes) return cudaErrorInvalidValue;
     if (limbs) {
-        const auto crt = commit_crt(2);
-        const U128 twice_bound = (U128{1} << commit_matrix_limb_bits(limbs)) * desc.degree * desc.columns * bound;
         if (!negacyclic || desc.rows > unsigned(INT32_MAX) / limbs / desc.columns
-            || twice_bound >= U128{crt.primes[0].value} * crt.primes[1].value)
+            || !commit_split_fits(desc.degree, desc.columns, bound, limbs))
             return cudaErrorInvalidValue;
         desc.rows *= limbs;
     }

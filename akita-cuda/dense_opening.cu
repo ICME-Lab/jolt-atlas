@@ -1,4 +1,5 @@
 #include "dense_opening.cuh"
+#include "commitment_math.cuh"
 
 #include <algorithm>
 #include <memory>
@@ -68,6 +69,17 @@ struct OpeningPlan {
     ScheduledOpening* opening{};
 };
 
+bool split_recursive_commitment(const OpeningLayout& layout, unsigned level) {
+    if (!level || level >= layout.levels.size() || layout.levels[level].groups.empty()) return false;
+    const auto& g = layout.levels[level].groups.back();
+    const unsigned bits = layout.levels[level - 1].digit_bits;
+    if (!bits || bits > 8 || g.source_tensor || g.a_planes != 1) return false;
+    // Limit the split to the large, narrow A matrices. Short rings and
+    // wider output shapes keep the common NTT path and its row reuse.
+    return g.d_a >= 256 && g.positions >= 512 && g.a_rows && g.a_rows <= 3 &&
+        commit_split_fits(g.d_a, g.positions, 1u << (bits - 1), 2);
+}
+
 namespace {
 
 template<typename T>
@@ -130,9 +142,7 @@ cudaError_t prepare_groups(OpeningPlan& plan, const OpeningLayout& layout,
                 final_group ? layout.levels[i-1].digit_bits : 0, g.source_tensor,
                 p.b, {g.t_planes, g.t_bits}, g.slices.data(), unsigned(g.slices.size()),
                 p.maps.data(), l.maps, false, 0, l.quotient_planes != 0};
-            // B300 measurements cover this packed, three-row recursive commitment.
-            if (g.blocks == 120 && p.a.degree == 256 && p.a.rows == 3 && p.a.columns == 2048 &&
-                schedule.recursive_digit_bits == 3 && !g.source_tensor && g.a_planes == 1) {
+            if (final_group && split_recursive_commitment(layout, i)) {
                 schedule.split_inner_matrix = true;
                 schedule.inner_scratch_bytes = size_t{1} << 30;
             }

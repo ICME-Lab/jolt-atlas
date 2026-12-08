@@ -99,6 +99,46 @@ __global__ void produce(PackingInput input, const Ext* weights, const Ext* tail,
     }
 }
 
+// Consecutive threads read consecutive one-hot groups. Divide the ring
+// positions among all warps, then combine each subring coefficient once.
+template<unsigned Subring, unsigned Stride>
+__global__ void produce_onehot(PackingInput input, const Ext* weights, const Ext* tail,
+                               const Ext* blocks, uint64_t* partials, Ext* opening) {
+    if (input.prior_success && !*input.prior_success) return;
+    constexpr unsigned positions_per_step = threads / Subring;
+    const unsigned c = threadIdx.x % Subring;
+    const unsigned lane = threadIdx.x / Subring;
+    const auto* indices = static_cast<const uint8_t*>(input.source);
+    const size_t live_positions = (input.live - 1) / input.degree + 1;
+    __shared__ Ext lanes[threads];
+    __shared__ Ext sums[threads / 32];
+    for (size_t block = blockIdx.x; block < input.blocks; block += gridDim.x) {
+        const size_t first = block * input.positions;
+        const unsigned live = unsigned(min(size_t(input.positions), live_positions - first));
+        Ext sum{};
+        for (unsigned p = lane; p < live; p += positions_per_step) {
+            const size_t start = (first + p) * input.degree + c * Stride;
+            if (start >= input.live) continue;
+            const unsigned choice = indices[start / 16] - unsigned(start % 16);
+            if (choice < Stride) sum = sum + weights[p * Stride + choice];
+        }
+        lanes[threadIdx.x] = sum;
+        __syncthreads();
+        Ext scalar{};
+        if (!lane) {
+            #pragma unroll
+            for (unsigned i = 1; i < positions_per_step; ++i) sum = sum + lanes[i * Subring + c];
+            const size_t offset = 2 * block * Subring + c;
+            partials[offset] = sum.c0;
+            partials[offset + Subring] = sum.c1;
+            scalar = sum * tail[c];
+        }
+        scalar = reduce_block(scalar, sums);
+        if (!threadIdx.x) opening[block] = scalar * blocks[block];
+        __syncthreads();
+    }
+}
+
 __global__ void produce_dense(PackingInput input, unsigned lanes, const Ext* weights, const Ext* tail,
                                const Ext* blocks, uint64_t* partials, Ext* opening) {
     if (input.prior_success && !*input.prior_success) return;
@@ -275,7 +315,14 @@ cudaError_t record_packing(const PackingPlan* plan, cudaStream_t stream) {
                                     size_t(input.subring), size_t(input.blocks)});
     axis_weights<<<(count + threads - 1) / threads, threads, 0, stream>>>(input, plan->axes, plan->weights, plan->tail, plan->blocks);
     const auto blocks = std::min(65535u, input.blocks);
-    if (input.onehot_k) produce<false, true><<<blocks, threads, 0, stream>>>(input, plan->weights,
+    const unsigned stride = input.degree / input.subring;
+    if (input.onehot_k && input.subring == 64 && stride == 16)
+        produce_onehot<64, 16><<<blocks, threads, 0, stream>>>(input, plan->weights,
+            plan->tail, plan->blocks, plan->partials, plan->partial_opening);
+    else if (input.onehot_k && input.subring == 128 && stride == 8)
+        produce_onehot<128, 8><<<blocks, threads, 0, stream>>>(input, plan->weights,
+            plan->tail, plan->blocks, plan->partials, plan->partial_opening);
+    else if (input.onehot_k) produce<false, true><<<blocks, threads, 0, stream>>>(input, plan->weights,
         plan->tail, plan->blocks, plan->partials, plan->partial_opening);
     else if (input.digit_bits) produce<true><<<blocks, threads, 0, stream>>>(input, plan->weights, plan->tail, plan->blocks,
         plan->partials, plan->partial_opening);

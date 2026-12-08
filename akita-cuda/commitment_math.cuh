@@ -146,6 +146,12 @@ inline CommitTwiddle commit_twiddle(uint32_t x, uint32_t p) {
 inline constexpr uint32_t commit_primes[] = {1073692673, 1073668097, 1073655809, 12289};
 inline constexpr uint32_t commit_wide_fourth_prime = 998244353;
 
+inline bool commit_split_fits(unsigned degree, unsigned columns, unsigned bound, unsigned limbs) {
+    using U128 = unsigned __int128;
+    const U128 twice_bound = (U128{1} << commit_matrix_limb_bits(limbs)) * degree * columns * bound;
+    return twice_bound < U128{commit_primes[0]} * commit_primes[1];
+}
+
 inline unsigned commit_prime_count(unsigned degree, unsigned columns, unsigned bound, bool& wide_fourth) {
     using U128 = unsigned __int128;
     const U128 factor = U128{2} * degree * columns * bound;

@@ -153,6 +153,9 @@ static void check_commitment_math(std::mt19937_64& random) {
     assert(commit_prime_count(2048, 2048, 32768, wide_fourth) == 4 && !wide_fourth);
     assert(commit_prime_count(2048, 2048, 76695844, wide_fourth) == 4 && wide_fourth);
     assert(commit_prime_count(2048, UINT32_MAX, UINT32_MAX, wide_fourth) == 0);
+    assert(commit_split_fits(256, 2048, 4, 2));
+    assert(commit_split_fits(1024, 1024, 4, 2));
+    assert(!commit_split_fits(2048, 2048, 32768, 2));
     static_assert((commit_wide_fourth_prime - 1) % 4096 == 0);
     const auto small_prime = commit_crt(4).primes[3];
     for (int digit = -32768; digit < 32768; ++digit) {

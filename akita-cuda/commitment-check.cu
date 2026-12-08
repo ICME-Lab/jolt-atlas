@@ -1007,6 +1007,9 @@ int main(int argc, char** argv) {
             if (!file || !read_opening_layout(file, layout))
                 throw std::runtime_error("invalid recursive opening layout");
             std::printf("parsed fp64 recursive layout: variables=%u, folds=%zu\n", layout.variables, layout.levels.size());
+            for (unsigned level = 1; level < layout.levels.size(); ++level)
+                std::printf("recursive commitment fold=%u split=%u\n", level,
+                    unsigned(split_recursive_commitment(layout, level)));
             return 0;
         }
         if (argc == 3 && !std::strcmp(argv[1], "--oracle")) {

@@ -234,7 +234,12 @@ group of 16 logical coefficients uses one device byte, from 0 to 15 for
 the selected coefficient or 255 for an empty group. The root A
 commitment fuses batches of eight NTTs with their matrix partial sums.
 The first fold uses the alignment of the scheduled challenges to
-accumulate in registers. Later folds use the scheduled recursive witness.
+accumulate in registers. Coefficient packing distributes positions across
+warps while consecutive lanes read consecutive index groups. Later folds
+use the scheduled recursive witness. Large, narrow A matrices with
+packed single-plane inputs use the same checked two-prime NTT and
+scratch budget as the tuned dense recursive path. The schedule and proof
+parameters come from upstream.
 
 The GPU absorbs the root commitment digest from its own commitment
 output. Supply the public transcript prefix and canonical commitment

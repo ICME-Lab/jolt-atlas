@@ -28,6 +28,8 @@ struct OpeningInput {
 };
 
 struct OpeningPlan;
+// Reports the commitment route selected for a recursive witness.
+bool split_recursive_commitment(const OpeningLayout& layout, unsigned level);
 cudaError_t prepare_root_commitment(CommitmentPlan** plan, const OpeningLayout& layout,
                                          const uint64_t* shared_matrix, size_t setup_fields,
                                          cudaStream_t stream);

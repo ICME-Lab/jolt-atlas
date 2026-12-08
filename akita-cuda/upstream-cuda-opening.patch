@@ -50,14 +50,22 @@ index d281053..296deaa 100644
              canonical.expanded_query_count(),
              selected.expanded_query_count()
 diff --git a/crates/akita-cpu-backend/Cargo.toml b/crates/akita-cpu-backend/Cargo.toml
-index 4a34998..1b00364 100644
+index 4a34998..9e4c5a2 100644
 --- a/crates/akita-cpu-backend/Cargo.toml
 +++ b/crates/akita-cpu-backend/Cargo.toml
-@@ -45,6 +45,7 @@ akita-types = { version = "0.1.0", path = "../akita-types", default-features = f
+@@ -26,6 +26,7 @@ akita-types = { version = "0.1.0", path = "../akita-types", default-features = f
+ akita-params = { version = "0.1.0", path = "../akita-params", default-features = false }
+ rayon = { version = "1.10", optional = true }
+ tracing = "0.1"
++sha3 = { version = "0.12.0", optional = true }
+
+ [dev-dependencies]
+ akita-params = { version = "0.1.0", path = "../akita-params", default-features = false, features = [
+@@ -45,6 +46,7 @@ akita-types = { version = "0.1.0", path = "../akita-types", default-features = f
  akita-verifier = { version = "0.1.0", path = "../akita-verifier", default-features = false }
 
  [features]
-+cuda-opening = ["akita-prover/cuda-opening", "akita-transcript/cuda-checkpoint"]
++cuda-opening = ["akita-prover/cuda-opening", "akita-transcript/cuda-checkpoint", "dep:sha3"]
  default = ["transcript-keccak"]
  transcript-blake2b = [
    "akita-prover/transcript-blake2b",
@@ -87,10 +95,10 @@ index 0000000..8f7c0ae
 +}
 diff --git a/crates/akita-cpu-backend/src/cuda.rs b/crates/akita-cpu-backend/src/cuda.rs
 new file mode 100644
-index 0000000..1a510a5
+index 0000000..6a409ca
 --- /dev/null
 +++ b/crates/akita-cpu-backend/src/cuda.rs
-@@ -0,0 +1,633 @@
+@@ -0,0 +1,641 @@
 +//! Narrow host ABI for the fp64 CUDA sumcheck graphs.
 +
 +use std::{
@@ -258,6 +266,7 @@ index 0000000..1a510a5
 +    sparse_count: usize,
 +    trace: TraceInput,
 +    linear_weight_live: usize,
++    sparse_identity: *const u8,
 +}
 +
 +#[repr(C)]
@@ -275,7 +284,7 @@ index 0000000..1a510a5
 +    assert!(std::mem::size_of::<Ext>() == 16);
 +    assert!(std::mem::size_of::<CudaCheckpoint>() == 208);
 +    assert!(std::mem::size_of::<Stage1Input>() == 120);
-+    assert!(std::mem::size_of::<Stage2Input>() == 160);
++    assert!(std::mem::size_of::<Stage2Input>() == 168);
 +    assert!(std::mem::size_of::<HostResult>() == 3456);
 +    assert!(std::mem::offset_of!(HostResult, checkpoint) == 3232);
 +};
@@ -410,6 +419,13 @@ index 0000000..1a510a5
 +    }
 +}
 +
++#[derive(Default)]
++pub(crate) struct CompressionWeights {
++    pub(crate) indices: Vec<u32>,
++    pub(crate) weights: Vec<SparseWeight>,
++    pub(crate) identity: [u8; 32],
++}
++
 +pub(crate) struct Relation<E> {
 +    pub(crate) digits: PackedSignedDigits,
 +    pub(crate) gpu: std::sync::Arc<Witness>,
@@ -419,8 +435,7 @@ index 0000000..1a510a5
 +    pub(crate) coefficients: Vec<Ext>,
 +    pub(crate) lanes: Vec<Ext>,
 +    pub(crate) coefficient_bits: u32,
-+    pub(crate) indices: Vec<u32>,
-+    pub(crate) sparse: Vec<SparseWeight>,
++    pub(crate) compression: CompressionWeights,
 +    pub(crate) trace: Trace,
 +}
 +
@@ -469,11 +484,12 @@ index 0000000..1a510a5
 +            lanes: optional(&self.lanes),
 +            coefficient_bits: self.coefficient_bits,
 +            indirect_digits: 0,
-+            sparse_indices: optional(&self.indices),
-+            sparse_weights: optional(&self.sparse),
-+            sparse_count: self.indices.len(),
++            sparse_indices: optional(&self.compression.indices),
++            sparse_weights: optional(&self.compression.weights),
++            sparse_count: self.compression.indices.len(),
 +            trace,
 +            linear_weight_live: self.dense.len(),
++            sparse_identity: self.compression.identity.as_ptr(),
 +        };
 +        let mut result = HostResult::new();
 +        check(unsafe { akita_cuda_stage2(&input, self.trace.terms.len(), &mut result) })?;
@@ -893,7 +909,7 @@ index 0bee64e..c11ad04 100644
                  binding: witness.binding.for_operation(0),
                  packed,
 diff --git a/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs b/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs
-index 8b7b333..3efade5 100644
+index 8b7b333..1fa7c9c 100644
 --- a/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs
 +++ b/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs
 @@ -8,14 +8,19 @@ use jolt_poly::{UnivariatePoly, UnivariatePolynomial};
@@ -1050,7 +1066,7 @@ index 8b7b333..3efade5 100644
          let mut linear_terms = match plan.into_linear_terms() {
              crate::opaque::Stage2OpeningDescription::EvaluationTrace {
                  trace,
-@@ -434,6 +482,64 @@ where
+@@ -434,6 +482,63 @@ where
                  )?,
              )?;
          }
@@ -1061,7 +1077,7 @@ index 8b7b333..3efade5 100644
 +                    "CUDA sumcheck requires the fp64 extension field".into(),
 +                ));
 +            }
-+            let (indices, sparse) = additional
++            let compression = additional
 +                .as_ref()
 +                .map(|extra| extra.cuda_weights())
 +                .transpose()?
@@ -1106,8 +1122,7 @@ index 8b7b333..3efade5 100644
 +                    coefficients,
 +                    lanes,
 +                    coefficient_bits,
-+                    indices,
-+                    sparse,
++                    compression,
 +                    trace: linear_terms.cuda_trace()?,
 +                }),
 +            });
@@ -1115,7 +1130,7 @@ index 8b7b333..3efade5 100644
          let prover = relation_range_image::RelationRangeImageProver::new(
              batching_coefficient,
              witness.packed,
-@@ -452,7 +558,12 @@ where
+@@ -452,7 +557,12 @@ where
          Ok(Self {
              binding: witness.binding.for_operation(0),
              lease: None,
@@ -1129,7 +1144,7 @@ index 8b7b333..3efade5 100644
              claim,
              next_round: 0,
              pending: None,
-@@ -475,6 +586,22 @@ where
+@@ -475,6 +585,22 @@ where
                  "Stage 1 plan disagrees with its witness or operation context".into(),
              ));
          }
@@ -1152,7 +1167,7 @@ index 8b7b333..3efade5 100644
          let session_state = digit_range::DigitRangeSession::new(
              DigitRangeProver::from_packed_digits(
                  witness.packed.clone(),
-@@ -487,7 +614,9 @@ where
+@@ -487,7 +613,9 @@ where
          Ok(Self {
              binding,
              lease,
@@ -1203,32 +1218,45 @@ index 3eb47ab..0c9f7bd 100644
      integers: &[Vec<i128>],
  ) -> Result<(u128, Vec<E>), AkitaError> {
 diff --git a/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/additional_terms.rs b/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/additional_terms.rs
-index f5af78e..08f067d 100644
+index f5af78e..741c7f9 100644
 --- a/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/additional_terms.rs
 +++ b/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/additional_terms.rs
-@@ -73,6 +73,27 @@ pub struct AdditionalRelationTerms<E: Field> {
+@@ -73,6 +73,40 @@ pub struct AdditionalRelationTerms<E: Field> {
  }
 
  impl<E: Field + Ring> AdditionalRelationTerms<E> {
 +    #[cfg(feature = "cuda-opening")]
 +    pub(crate) fn cuda_weights(
 +        &self,
-+    ) -> Result<(Vec<u32>, Vec<crate::cuda::SparseWeight>), AkitaError>
++    ) -> Result<crate::cuda::CompressionWeights, AkitaError>
 +    where
 +        E: 'static,
 +    {
++        use sha3::{Digest, Sha3_256};
++
 +        let mut indices = Vec::with_capacity(self.weights.len());
 +        let mut weights = Vec::with_capacity(self.weights.len());
-+        for entry in &self.weights {
-+            indices.push(u32::try_from(entry.index).map_err(|_| {
-+                AkitaError::InvalidInput("CUDA compression support index overflow".into())
-+            })?);
-+            weights.push(crate::cuda::SparseWeight {
-+                linear: crate::cuda::Ext::from_field(entry.linear),
-+                binary: crate::cuda::Ext::from_field(self.binary_batching * entry.binary),
-+            });
++        let mut digest = Sha3_256::new();
++        let mut bytes = [0; 1024];
++        for chunk in self.weights.chunks(bytes.len() / 4) {
++            for (entry, slot) in chunk.iter().zip(bytes.chunks_exact_mut(4)) {
++                let index = u32::try_from(entry.index).map_err(|_| {
++                    AkitaError::InvalidInput("CUDA compression support index overflow".into())
++                })?;
++                slot.copy_from_slice(&index.to_le_bytes());
++                indices.push(index);
++                weights.push(crate::cuda::SparseWeight {
++                    linear: crate::cuda::Ext::from_field(entry.linear),
++                    binary: crate::cuda::Ext::from_field(self.binary_batching * entry.binary),
++                });
++            }
++            digest.update(&bytes[..4 * chunk.len()]);
 +        }
-+        Ok((indices, weights))
++        Ok(crate::cuda::CompressionWeights {
++            indices,
++            weights,
++            identity: digest.finalize().into(),
++        })
 +    }
 +
      #[tracing::instrument(skip_all, name = "additional_relation_new")]

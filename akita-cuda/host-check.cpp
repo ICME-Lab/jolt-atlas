@@ -37,6 +37,50 @@ static void compare_range(Ext left, Ext right, Ext weight, Ext at) {
     for (unsigned i = 1; i < Degree; ++i) assert(same(all[i], high[i]));
 }
 
+template <typename Random, typename Field>
+static void compare_prefix(Random& random, const Field& field) {
+    for (unsigned bits = 1; bits <= 3; ++bits) {
+        const QuadLayout layout{bits};
+        const Ext tau1 = field(), tau2 = field(), r0 = field(), r1 = field();
+        const Ext mass = field();
+        int digits[8];
+        Ext values[8];
+        unsigned even = 0, odd = 0, delta = 0;
+        for (unsigned i = 0; i < 8; ++i) {
+            digits[i] = int(random() & layout.mask()) - (1 << (bits - 1));
+            values[i] = signed_digit(digits[i]);
+        }
+        for (unsigned i = 0, stride = 1; i < 4; ++i, stride *= layout.radix()) {
+            even |= unsigned(digits[i] + (1 << (bits - 1))) << (i * bits);
+            odd |= unsigned(digits[4 + i] + (1 << (bits - 1))) << (i * bits);
+            delta += unsigned(digits[4 + i] - digits[i] + int(layout.mask())) * stride;
+        }
+        for (unsigned round = 0; round < 3; ++round) {
+            const auto actual = norm_class_terms(layout, even, mass, {}, tau1, tau2, r0, r1, round)
+                              + norm_class_terms(layout, odd, {}, mass, tau1, tau2, r0, r1, round)
+                              + (round == 2 ? norm_delta_terms(layout, delta, mass, r0, r1) : Partial{});
+            Partial expected{};
+            for (unsigned i = 0; i < (4u >> round); ++i) {
+                Ext weight = mass;
+                if (round == 0) weight = weight * (i & 1 ? tau1 : one - tau1);
+                if (round < 2) weight = weight * (i >> (1 - round) ? tau2 : one - tau2);
+                expected = expected + pair_terms({values[2 * i], {}}, {values[2 * i + 1], {}}, weight, false);
+            }
+            assert(same(actual.range_one, expected.range_one));
+            assert(same(actual.range_linear, expected.range_linear));
+            assert(same(actual.range_quadratic, expected.range_quadratic));
+            for (unsigned i = 0; i < (4u >> round); ++i)
+                values[i] = fold(values[2 * i], values[2 * i + 1], round == 0 ? r0 : r1);
+        }
+        const Ext a = field(), b = field(), l = field(), r = field(), u = field(), v = field();
+        const auto left = pair_terms({a, l * u}, {b, r * u}, {});
+        const auto right = pair_terms({r0, l * v}, {r1, r * v}, {});
+        const auto combined = relation_moment_terms(a * u + r0 * v, b * u + r1 * v, l, r);
+        assert(same(combined.relation_one, left.relation_one + right.relation_one));
+        assert(same(combined.relation_quadratic, left.relation_quadratic + right.relation_quadratic));
+    }
+}
+
 int main() {
     constexpr uint64_t edge[] = {0, 1, 59, 1ull << 32, 1ull << 63, modulus - 2, modulus - 1};
     for (auto a : edge) for (auto b : edge) for (auto c : edge) for (auto d : edge) {
@@ -44,6 +88,7 @@ int main() {
     }
     std::mt19937_64 random(0xb300);
     auto field = [&] { return Ext{random() % modulus, random() % modulus}; };
+    for (unsigned i = 0; i < 1000; ++i) compare_prefix(random, field);
     for (unsigned i = 0; i < 100000; ++i) {
         compare(field(), field());
         compare_range<2>(field(), field(), field(), field());

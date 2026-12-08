@@ -31,6 +31,11 @@ inline ScratchPool& scratch_pool() {
 
 inline thread_local size_t scratch_requested = 0;
 
+inline cudaError_t consume_allocation_error() {
+    const auto pending = cudaGetLastError();
+    return pending == cudaErrorMemoryAllocation ? cudaSuccess : pending;
+}
+
 inline cudaError_t scratch_allocate(void** out, size_t bytes) {
     *out = nullptr;
     if (!bytes) return cudaSuccess;
@@ -49,6 +54,8 @@ inline cudaError_t scratch_allocate(void** out, size_t bytes) {
     } else {
         status = cudaMalloc(out, bytes);
         if (status == cudaErrorMemoryAllocation) {
+            status = consume_allocation_error();
+            if (status != cudaSuccess) return status;
             for (auto it = pool.free.begin(); it != pool.free.end();) {
                 if (it->device != device) { ++it; continue; }
                 cudaFree(it->pointer);
@@ -56,6 +63,10 @@ inline cudaError_t scratch_allocate(void** out, size_t bytes) {
                 it = pool.free.erase(it);
             }
             status = cudaMalloc(out, bytes);
+            if (status == cudaErrorMemoryAllocation) {
+                const auto pending = consume_allocation_error();
+                if (pending != cudaSuccess) return pending;
+            }
         }
         if (status != cudaSuccess) return status;
     }

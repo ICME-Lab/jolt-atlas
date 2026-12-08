@@ -46,20 +46,19 @@ struct Device {
 };
 
 using Shape = std::array<size_t, 20>;
+using Support = std::array<uint8_t, 32>;
 
 struct CachedGraph {
     int device;
     Shape shape;
-    std::vector<uint32_t> support;
+    Support support;
     Device memory;
     Stage1Plan* direct{};
     Stage1TreePlan* tree{};
     Stage2Plan* relation{};
     size_t bytes{};
 
-    CachedGraph(int d, Shape key, const uint32_t* indices, size_t count) : device(d), shape(key) {
-        if (count) support.assign(indices, indices + count);
-    }
+    CachedGraph(int d, Shape key, Support identity) : device(d), shape(key), support(identity) {}
     ~CachedGraph() {
         free_stage1(direct);
         free_stage1_tree(tree);
@@ -79,14 +78,15 @@ struct GraphCache {
     }
 
     template <typename Run>
-    cudaError_t run(Shape shape, const uint32_t* indices, size_t count, Run run_graph) {
+    cudaError_t run(Shape shape, const uint8_t* identity, bool reuse, Run run_graph) {
         int device;
         auto status = cudaGetDevice(&device);
         if (status != cudaSuccess) return status;
-        auto match = std::find_if(entries.begin(), entries.end(), [&](const auto& graph) {
-            return graph->device == device && graph->shape == shape && graph->support.size() == count &&
-                (!count || std::equal(graph->support.begin(), graph->support.end(), indices));
-        });
+        Support support{};
+        if (identity) std::copy_n(identity, support.size(), support.begin());
+        const auto match = reuse ? std::find_if(entries.begin(), entries.end(), [&](const auto& graph) {
+            return graph->device == device && graph->shape == shape && graph->support == support;
+        }) : entries.end();
         if (match != entries.end()) {
             status = run_graph(**match);
             if (status == cudaSuccess) entries.splice(entries.begin(), entries, match);
@@ -98,13 +98,13 @@ struct GraphCache {
         }
         for (unsigned attempt = 0; attempt < 2; ++attempt) {
             const size_t start = scratch_requested;
-            auto graph = std::make_unique<CachedGraph>(device, shape, indices, count);
+            auto graph = std::make_unique<CachedGraph>(device, shape, support);
             status = run_graph(*graph);
             if (status == cudaSuccess) {
                 constexpr size_t capacity = size_t{512} << 20;
                 constexpr size_t max_entries = 24;
                 graph->bytes = scratch_requested - start;
-                if (graph->bytes <= capacity) {
+                if (reuse && graph->bytes <= capacity) {
                     while (bytes + graph->bytes > capacity || entries.size() >= max_entries) {
                         erase(std::prev(entries.end()));
                     }
@@ -113,8 +113,15 @@ struct GraphCache {
                 }
                 return cudaSuccess;
             }
-            cudaStreamSynchronize(nullptr);
-            if (status != cudaErrorMemoryAllocation || entries.empty()) return status;
+            if (status != cudaErrorMemoryAllocation) {
+                cudaStreamSynchronize(nullptr);
+                return status;
+            }
+            const auto pending = consume_allocation_error();
+            const auto synchronized = cudaStreamSynchronize(nullptr);
+            if (pending != cudaSuccess) return pending;
+            if (synchronized != cudaSuccess) return synchronized;
+            if (entries.empty() || attempt != 0) return status;
             entries.clear();
             bytes = 0;
         }
@@ -125,7 +132,7 @@ struct GraphCache {
 static thread_local GraphCache cache;
 
 static_assert(sizeof(Ext) == 16 && sizeof(Duplex) == 208);
-static_assert(sizeof(Stage1TreeInput) == 120 && sizeof(Stage2Input) == 160);
+static_assert(sizeof(Stage1TreeInput) == 120 && sizeof(Stage2Input) == 168);
 static_assert(sizeof(HostResult) == 3456 && offsetof(HostResult, checkpoint) == 3232);
 
 struct Output {
@@ -288,7 +295,7 @@ extern "C" unsigned akita_cuda_stage1(const Stage1TreeInput* host, HostResult* r
                       bool(in.claim), bool(in.class_nodes), bool(in.parent_weights), bool(in.norm_range_claim),
                       bool(in.norm_merge), bool(witness.equality_point), bool(witness.transcript)};
     try {
-        return cache.run(shape, nullptr, 0, [&](CachedGraph& graph) { return stage1(graph, in, result); });
+        return cache.run(shape, nullptr, true, [&](CachedGraph& graph) { return stage1(graph, in, result); });
     } catch (const std::bad_alloc&) {
         return cudaErrorMemoryAllocation;
     }
@@ -343,7 +350,7 @@ extern "C" unsigned akita_cuda_stage2(const Stage2Input* host, size_t trace_term
                       bool(in.trace.terms), bool(in.equality_point), bool(in.transcript), in.linear_weight_live};
     if (!in.input_claim || !in.gamma || !in.transcript || !in.equality_point) return cudaErrorInvalidValue;
     try {
-        return cache.run(shape, in.sparse_indices, in.sparse_count,
+        return cache.run(shape, in.sparse_identity, !in.sparse_count || in.sparse_identity,
                          [&](CachedGraph& graph) { return stage2(graph, in, trace_terms, result); });
     } catch (const std::bad_alloc&) {
         return cudaErrorMemoryAllocation;

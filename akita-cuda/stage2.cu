@@ -80,7 +80,205 @@ struct Folded {
     }
 };
 
+__device__ Partial warp_sum(Partial a) {
+    for (unsigned step = 16; step; step >>= 1) {
+        a = a + Partial{shuffle_down(a.range_one, step), shuffle_down(a.range_linear, step),
+                        shuffle_down(a.range_quadratic, step), shuffle_down(a.relation_one, step),
+                        shuffle_down(a.relation_quadratic, step)};
+    }
+    return a;
+}
+
+// The result is valid in lane zero. Every thread in the block must participate.
+__device__ Partial block_sum(Partial a, Partial* shared) {
+    const unsigned lane = threadIdx.x % 32;
+    const unsigned warp = threadIdx.x / 32;
+    a = warp_sum(a);
+    if (lane == 0) shared[warp] = a;
+    __syncthreads();
+    if (warp == 0) a = warp_sum(lane < threads / 32 ? shared[lane] : Partial{});
+    return a;
+}
+
+constexpr unsigned max_prefix_rounds = 6;
+constexpr unsigned histogram_shards = 16;
+
+struct CompactPrefix {
+    uint16_t* classes{};
+    Ext* histogram{};
+    Ext* quads{};
+    Ext* moment_shards{};
+    Ext* moments[2]{};
+    unsigned rounds{};
+    unsigned digit_bits{}, coefficient_bits{};
+    unsigned shards{};
+    size_t octets{}, moment_count{};
+
+    AKITA_HD unsigned class_count() const { return 1u << (4 * digit_bits); }
+    AKITA_HD QuadLayout layout() const { return {digit_bits}; }
+    AKITA_HD unsigned histogram_count() const {
+        const unsigned r = layout().radix();
+        return 2 * class_count() + r * r * r * r;
+    }
+    __device__ unsigned code(size_t index) const {
+        return classes[index];
+    }
+};
+
+__device__ Ext scale_digit(Ext weight, int digit) {
+    const auto magnitude = uint64_t(digit < 0 ? -digit : digit);
+    Ext result{reduce(wide(weight.c0, magnitude)), reduce(wide(weight.c1, magnitude))};
+    return digit < 0 ? Ext{} - result : result;
+}
+
+__device__ void prefix_count(unsigned active, Ext* histogram, unsigned bin, Ext weight) {
+    const unsigned group = __match_any_sync(active, bin);
+    if (__popc(group) > 1) {
+        weight = {warp_field_sum(group, weight.c0), warp_field_sum(group, weight.c1)};
+    }
+    if (threadIdx.x % 32 == unsigned(__ffs(group) - 1)) atomic_ext_add(histogram + bin, weight);
+}
+
+__device__ void accumulate_class_moment(CompactPrefix prefix, Ext* target, Ext weight,
+                                        unsigned even, unsigned odd) {
+    const bool overlap = prefix.coefficient_bits < 8;
+    const unsigned active = __activemask();
+    const unsigned group = overlap ? __match_any_sync(active, reinterpret_cast<uint64_t>(target)) : active;
+    const bool reduce_group = overlap && __popc(group) > 1;
+    const bool leader = !reduce_group || threadIdx.x % 32 == unsigned(__ffs(group) - 1);
+    const auto contribute = [&](unsigned offset, int digit) {
+        Ext value = digit ? scale_digit(weight, digit) : Ext{};
+        if (reduce_group) value = {warp_field_sum(group, value.c0), warp_field_sum(group, value.c1)};
+        if (leader) atomic_ext_add(target + offset, value);
+    };
+    const auto layout = prefix.layout();
+    for (unsigned j = 0; j < 4; ++j) {
+        contribute(j, layout.digit(even, j));
+        contribute(j + 4, layout.digit(odd, j));
+    }
+}
+
+// Match CompactQuotientPrefix: a single packed digit pass builds the two
+// quad codes per octet, weighted norm histograms and relation source masses.
+__global__ void scan_prefix(Stage2Input input, CompactPrefix prefix, const Ext* low, const Ext* high) {
+    const size_t octet = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    int digits[8]{};
+    unsigned even = 0, odd = 0, difference = 0;
+    bool nonzero = false;
+    if (octet < prefix.octets) {
+        const unsigned bias = 1u << (prefix.digit_bits - 1);
+        const size_t start = 8 * octet;
+        unsigned packed = 0;
+        if (start + 8 <= input.live_digits) {
+            const auto* bytes = digit_bytes(input) + octet * prefix.digit_bits;
+            for (unsigned j = 0; j < prefix.digit_bits; ++j) packed |= unsigned(bytes[j]) << (8 * j);
+        } else {
+            for (unsigned j = 0; j < 8; ++j) {
+                packed |= (unsigned(read_digit(input, start + j)) & prefix.layout().mask()) << (j * prefix.digit_bits);
+            }
+        }
+        for (unsigned j = 0; j < 8; ++j) {
+            const unsigned code = ((packed >> (j * prefix.digit_bits)) & prefix.layout().mask()) ^ bias;
+            digits[j] = int(code) - int(bias);
+            nonzero |= digits[j] != 0;
+        }
+        for (unsigned j = 0, stride = 1; j < 4; ++j, stride *= prefix.layout().radix()) {
+            even |= unsigned(digits[j] + bias) << (j * prefix.digit_bits);
+            odd |= unsigned(digits[4 + j] + bias) << (j * prefix.digit_bits);
+            difference += unsigned(digits[4 + j] - digits[j] + prefix.layout().mask()) * stride;
+        }
+        prefix.classes[2 * octet] = uint16_t(even);
+        prefix.classes[2 * octet + 1] = uint16_t(odd);
+    }
+
+    const unsigned active = __ballot_sync(0xffffffffu, nonzero);
+    if (!nonzero) return;
+    const Ext weight = low[threadIdx.x] * high[blockIdx.x];
+    Ext* histogram = prefix.histogram + (blockIdx.x % histogram_shards) * prefix.histogram_count();
+    prefix_count(active, histogram, even, weight);
+    prefix_count(active, histogram + prefix.class_count(), odd, weight);
+    prefix_count(active, histogram + 2 * prefix.class_count(), difference, weight);
+
+    const size_t start = 8 * octet;
+    const size_t width = size_t{1} << input.coefficient_bits;
+    const size_t lane = start >> input.coefficient_bits;
+    const size_t coefficient = start & (width - 1);
+    Ext* masses = prefix.moment_shards + (lane % prefix.shards) * prefix.moment_count + coefficient;
+    accumulate_class_moment(prefix, masses, input.lanes[lane], even, odd);
+    if (lane < input.trace.live_lanes) {
+        for (uint32_t i = input.trace.offsets[lane]; i < input.trace.offsets[lane + 1]; ++i) {
+            const auto term = input.trace.terms[i];
+            accumulate_class_moment(prefix, masses + (size_t(term.source_lane) + 1) * width,
+                                    term.factor, even, odd);
+        }
+    }
+}
+
+__global__ void merge_prefix(CompactPrefix prefix) {
+    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t bins = prefix.histogram_count();
+    if (i < bins) {
+        Ext value = prefix.histogram[i];
+        for (unsigned shard = 1; shard < histogram_shards; ++shard)
+            value = value + prefix.histogram[shard * bins + i];
+        prefix.histogram[i] = value;
+    }
+    if (i < prefix.moment_count) {
+        Ext value{};
+        for (unsigned shard = 0; shard < prefix.shards; ++shard)
+            value = value + prefix.moment_shards[shard * prefix.moment_count + i];
+        prefix.moments[0][i] = value;
+    }
+}
+
+__global__ void prefix_range(CompactPrefix prefix, const Ext* point, const Ext* challenges,
+                             unsigned round, Partial* output) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned classes = prefix.class_count();
+    Partial value{};
+    const Ext r0 = round > 0 ? challenges[0] : Ext{};
+    const Ext r1 = round > 1 ? challenges[1] : Ext{};
+    if (i < classes) {
+        value = norm_class_terms(prefix.layout(), i, prefix.histogram[i], prefix.histogram[classes + i],
+                                 point[1], point[2], r0, r1, round);
+    } else if (round == 2 && i < prefix.histogram_count() - classes) {
+        value = norm_delta_terms(prefix.layout(), i - classes, prefix.histogram[i + classes], r0, r1);
+    }
+    __shared__ Partial shared[threads / 32];
+    const Partial sum = block_sum(value, shared);
+    if (threadIdx.x == 0) output[blockIdx.x] = sum;
+}
+
+__global__ void prefix_relation(const Ext* moments, size_t count, Factors factors, Trace trace,
+                                Partial* output) {
+    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    Partial value{};
+    if (i < count) {
+        const size_t pos = 2 * i, width = size_t{1} << factors.bits;
+        const Ext* pair = pos < width ? factors.coefficients + pos : trace.rows + (pos - width);
+        value = relation_moment_terms(moments[pos], moments[pos + 1], pair[0], pair[1]);
+    }
+    __shared__ Partial shared[threads / 32];
+    const Partial sum = block_sum(value, shared);
+    if (threadIdx.x == 0) output[blockIdx.x] = sum;
+}
+
+__global__ void make_quad_lut(CompactPrefix prefix, const Ext* challenges, unsigned round) {
+    const unsigned code = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned classes = prefix.class_count();
+    const unsigned group = blockIdx.y;
+    if (round == 2) {
+        if (code < classes) prefix.quads[code] = prefix.layout().quad(code, challenges[0], challenges[1]);
+        return;
+    }
+    __shared__ Ext scale;
+    if (threadIdx.x == 0) scale = eq_table(challenges + 2, round - 2, group);
+    __syncthreads();
+    if (code < classes) prefix.quads[(group + 1) * classes + code] = prefix.quads[code] * scale;
+}
+
 struct PairLut {
+    CompactPrefix prefix;
     const Ext* values;
     unsigned digit_bits;
 
@@ -118,6 +316,23 @@ __device__ Values read_current(Stage2Input input, Folded source, PairLut lut,
         return {fold(left.witness, right.witness, state->challenge),
                 source.linear ? fold(left.weight, right.weight, state->challenge) : Ext{}};
     }
+    if (lut.prefix.rounds) {
+        const auto& prefix = lut.prefix;
+        const size_t start = i << round;
+        if (start >= input.live_digits) return {};
+        if (round == 0) return {signed_digit(prefix.layout().digit(prefix.code(i / 4), i % 4)), {}};
+        if (round == 1) {
+            return {prefix.layout().pair(prefix.code(i / 2), 2 * (i % 2), state->challenge), {}};
+        }
+        const unsigned count = 1u << (round - 2);
+        const size_t offset = start / 4;
+        const auto* table = prefix.quads + (round == 2 ? 0 : prefix.class_count());
+        const size_t live_quads = 2 * prefix.octets;
+        Ext value{};
+        for (unsigned j = 0; j < count && offset + j < live_quads; ++j)
+            value = value + table[j * prefix.class_count() + prefix.code(offset + j)];
+        return {value, {}};
+    }
     if (round == 0) {
         return {signed_digit(read_digit(input, i)), linear_at(input, i)};
     }
@@ -150,26 +365,6 @@ __global__ void make_eq_tables(const Ext* point, unsigned low_bits, unsigned hig
     const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
     if (i < (size_t{1} << low_bits)) low[i] = eq_table(point, low_bits, i);
     if (i < active_blocks) high[i] = eq_table(point + low_bits, high_bits, i);
-}
-
-__device__ Partial warp_sum(Partial a) {
-    for (unsigned step = 16; step; step >>= 1) {
-        a = a + Partial{shuffle_down(a.range_one, step), shuffle_down(a.range_linear, step),
-                        shuffle_down(a.range_quadratic, step), shuffle_down(a.relation_one, step),
-                        shuffle_down(a.relation_quadratic, step)};
-    }
-    return a;
-}
-
-// The result is valid in lane zero. Every thread in the block must participate.
-__device__ Partial block_sum(Partial a, Partial* shared) {
-    const unsigned lane = threadIdx.x % 32;
-    const unsigned warp = threadIdx.x / 32;
-    a = warp_sum(a);
-    if (lane == 0) shared[warp] = a;
-    __syncthreads();
-    if (warp == 0) a = warp_sum(lane < threads / 32 ? shared[lane] : Partial{});
-    return a;
 }
 
 // Consecutive coefficient pairs share a lane weight. During coefficient
@@ -478,6 +673,7 @@ struct Stage2Plan {
     Ext* witness[2]{};
     Ext* linear[2]{};
     Ext* pair_lut{};
+    CompactPrefix prefix;
     Partial* partials[2]{};
     Ext* low{};
     Ext* high{};
@@ -497,6 +693,11 @@ void free_stage2(Stage2Plan* plan) {
     for (auto* p : plan->witness) if (p) scratch_release(p);
     for (auto* p : plan->linear) if (p) scratch_release(p);
     if (plan->pair_lut) scratch_release(plan->pair_lut);
+    scratch_release(plan->prefix.classes);
+    scratch_release(plan->prefix.histogram);
+    scratch_release(plan->prefix.quads);
+    scratch_release(plan->prefix.moment_shards);
+    for (auto* p : plan->prefix.moments) scratch_release(p);
     for (auto* p : plan->partials) if (p) scratch_release(p);
     for (auto* p : plan->coefficients) if (p) scratch_release(p);
     for (auto* p : plan->lanes) if (p) scratch_release(p);
@@ -602,13 +803,55 @@ unsigned active_blocks(Stage2Input input, unsigned round) {
     return std::max(1u, unsigned((active_rows(input, round) + 2 * threads - 1) / (2 * threads)));
 }
 
+size_t blocks_for(size_t entries) {
+    return (entries + threads - 1) / threads;
+}
+
+size_t prefix_range_blocks(CompactPrefix prefix, unsigned round) {
+    return blocks_for(round == 2 ? prefix.histogram_count() - prefix.class_count() : prefix.class_count());
+}
+
+cudaError_t prepare_prefix(CompactPrefix& prefix, Stage2Input input) {
+    if (input.linear_weight || !input.coefficients || input.digit_bits > 3 ||
+        input.coefficient_bits < 3 || input.variables < 12 || !input.live_digits ||
+        (input.trace.sources && input.trace.coefficient_bits != input.coefficient_bits)) return cudaSuccess;
+    prefix.rounds = std::min({max_prefix_rounds, input.coefficient_bits, input.variables - 9});
+    prefix.digit_bits = input.digit_bits;
+    prefix.coefficient_bits = input.coefficient_bits;
+    prefix.octets = (input.live_digits + 7) / 8;
+    const size_t width = size_t{1} << input.coefficient_bits;
+    prefix.moment_count = width * (size_t(input.trace.source_lanes) + 1);
+    // Shard recurring coefficient addresses even when different lane terms
+    // refer to the same trace row. Cap the extra accumulators by size.
+    constexpr size_t shard_budget = size_t{64} << 20;
+    const size_t lanes = (input.live_digits + width - 1) / width;
+    prefix.shards = unsigned(std::min({size_t{32}, lanes,
+        std::max(size_t{1}, shard_budget / (sizeof(Ext) * prefix.moment_count))}));
+    auto status = allocate(prefix.classes, 2 * prefix.octets);
+    if (status == cudaSuccess) status = allocate(prefix.histogram, histogram_shards * prefix.histogram_count());
+    if (status == cudaSuccess) status = allocate(prefix.quads, prefix.class_count() * (1 + (1u << (prefix.rounds - 2))));
+    if (status == cudaSuccess) status = allocate(prefix.moment_shards, prefix.shards * prefix.moment_count);
+    if (status == cudaSuccess) status = allocate(prefix.moments[0], prefix.moment_count);
+    if (status == cudaSuccess) status = allocate(prefix.moments[1], prefix.moment_count / 2);
+    return status;
+}
+
 cudaError_t prepare(Stage2Plan& plan, Stage2Input input) {
     cudaError_t status = prepare_sparse(plan, input);
     if (status != cudaSuccess) return status;
     status = allocate(plan.state, 1);
     const size_t size = size_t{1} << input.variables;
     if (status != cudaSuccess || size <= tail_entries) return status;
+    const auto prefix_status = prepare_prefix(plan.prefix, input);
+    if (prefix_status != cudaSuccess) return prefix_status;
     const unsigned blocks = active_blocks(input, 0);
+    size_t partials = blocks;
+    if (plan.prefix.rounds) {
+        partials = std::max({partials,
+            prefix_range_blocks(plan.prefix, 0) + blocks_for(plan.prefix.moment_count / 2),
+            prefix_range_blocks(plan.prefix, 2) + blocks_for(plan.prefix.moment_count / 8),
+            size_t(active_blocks(input, 3)) + blocks_for(plan.prefix.moment_count / 16)});
+    }
     if (input.trace.sources) {
         const auto& trace = input.trace;
         const unsigned large_rounds = input.variables - 9;
@@ -640,14 +883,14 @@ cudaError_t prepare(Stage2Plan& plan, Stage2Input input) {
         }
     }
     if ((status = allocate(plan.low, threads)) != cudaSuccess ||
-        (status = allocate(plan.high, blocks)) != cudaSuccess ||
-        (status = allocate(plan.partials[0], blocks)) != cudaSuccess) return status;
-    if (blocks > threads) {
-        status = allocate(plan.partials[1], (blocks + threads - 1) / threads);
+        (status = allocate(plan.high, plan.prefix.rounds ? std::max(blocks_for(plan.prefix.octets), size_t(blocks)) : blocks)) != cudaSuccess ||
+        (status = allocate(plan.partials[0], partials)) != cudaSuccess) return status;
+    if (partials > threads) {
+        status = allocate(plan.partials[1], blocks_for(partials));
         if (status != cudaSuccess) return status;
     }
-    const unsigned materialize = materialize_round(input);
-    if (materialize == 3) {
+    const unsigned materialize = plan.prefix.rounds ? plan.prefix.rounds : materialize_round(input);
+    if (!plan.prefix.rounds && materialize == 3) {
         status = allocate(plan.pair_lut, 1u << (2 * input.digit_bits));
         if (status != cudaSuccess) return status;
     }
@@ -669,30 +912,62 @@ cudaError_t capture(Stage2Plan& plan, Stage2Input input, Stage2Output output, cu
     initialize<<<1, 32, 0, stream>>>(input, output, plan.state);
     unsigned round = 0;
     Folded source{};
-    PairLut lut{plan.pair_lut, input.digit_bits};
-    const unsigned materialize = materialize_round(input);
+    const auto prefix = plan.prefix;
+    PairLut lut{prefix, plan.pair_lut, input.digit_bits};
+    const unsigned materialize = prefix.rounds ? prefix.rounds : materialize_round(input);
     Factors factors{input.coefficients, input.lanes, input.coefficient_bits};
     Trace trace{input.trace.sources, input.trace.offsets, input.trace.terms, input.trace.live_lanes,
                 input.trace.coefficient_bits};
     unsigned lane_folds = 0;
     const SparseWeight* sparse_weights = input.sparse_weights;
+    if (prefix.rounds) {
+        status = cudaMemsetAsync(prefix.histogram, 0, histogram_shards * prefix.histogram_count() * sizeof(Ext), stream);
+        if (status == cudaSuccess) status = cudaMemsetAsync(prefix.moment_shards, 0,
+            prefix.shards * prefix.moment_count * sizeof(Ext), stream);
+        if (status == cudaSuccess) {
+            const unsigned octet_blocks = unsigned(blocks_for(prefix.octets));
+            make_eq_tables<<<blocks_for(std::max(octet_blocks, threads)), threads, 0, stream>>>(
+                input.equality_point + 3, 8, input.variables - 11, plan.low, plan.high, octet_blocks);
+            scan_prefix<<<octet_blocks, threads, 0, stream>>>(input, prefix, plan.low, plan.high);
+            merge_prefix<<<blocks_for(std::max(size_t(prefix.histogram_count()), prefix.moment_count)), threads, 0, stream>>>(prefix);
+        }
+    }
     for (unsigned bits = input.variables; bits > 9; --bits, ++round) {
-        const unsigned blocks = active_blocks(input, round);
-        const unsigned grid = (std::max(blocks, threads) + threads - 1) / threads;
-        make_eq_tables<<<grid, threads, 0, stream>>>(input.equality_point + round + 1,
-                                                    8, bits - 9, plan.low, plan.high, blocks);
+        unsigned blocks = active_blocks(input, round);
+        const bool compact = round < prefix.rounds;
+        if (prefix.rounds && round >= 2 && round <= prefix.rounds) {
+            const dim3 grid(unsigned(blocks_for(prefix.class_count())), 1u << (round - 2));
+            make_quad_lut<<<grid, threads, 0, stream>>>(prefix, output.challenges, round);
+        }
         const size_t live = active_rows(input, round);
         Folded next{};
         if (round >= materialize) {
             const unsigned slot = (round - materialize) % 2;
             next = {plan.witness[slot], plan.linear[slot], live};
         }
-        if (round == 0) {
-            evaluate_round<true><<<blocks, threads, 0, stream>>>(input, plan.state, source,
-                next, lut, live, round, plan.low, plan.high, factors, trace, plan.partials[0]);
+        if (compact && round < 3) {
+            blocks = unsigned(prefix_range_blocks(prefix, round));
+            prefix_range<<<blocks, threads, 0, stream>>>(prefix, input.equality_point,
+                output.challenges, round, plan.partials[0]);
         } else {
-            evaluate_round<false><<<blocks, threads, 0, stream>>>(input, plan.state, source,
-                next, lut, live, round, plan.low, plan.high, factors, trace, plan.partials[0]);
+            const unsigned grid = unsigned(blocks_for(std::max(blocks, threads)));
+            make_eq_tables<<<grid, threads, 0, stream>>>(input.equality_point + round + 1,
+                8, bits - 9, plan.low, plan.high, blocks);
+            if (round == 0) {
+                evaluate_round<true><<<blocks, threads, 0, stream>>>(input, plan.state, source,
+                    next, lut, live, round, plan.low, plan.high, factors, trace, plan.partials[0]);
+            } else {
+                evaluate_round<false><<<blocks, threads, 0, stream>>>(input, plan.state, source,
+                    next, lut, live, round, plan.low, plan.high, compact ? Factors{} : factors,
+                    compact ? Trace{} : trace, plan.partials[0]);
+            }
+        }
+        if (compact) {
+            const size_t count = prefix.moment_count >> (round + 1);
+            const unsigned relation_blocks = unsigned(blocks_for(count));
+            prefix_relation<<<relation_blocks, threads, 0, stream>>>(prefix.moments[round % 2],
+                count, factors, trace, plan.partials[0] + blocks);
+            blocks += relation_blocks;
         }
 
         const Reduction dense = reduce_to_block(plan.partials, blocks, stream);
@@ -710,6 +985,11 @@ cudaError_t capture(Stage2Plan& plan, Stage2Input input, Stage2Output output, cu
                                                  plan.state, output);
         if (round == 0 && lut.values) make_pair_lut<<<1, 64, 0, stream>>>(plan.pair_lut, input.digit_bits, plan.state);
         source = next;
+        if (round + 1 < prefix.rounds) {
+            const size_t count = prefix.moment_count >> (round + 1);
+            fold_factor<<<blocks_for(count), threads, 0, stream>>>(prefix.moments[round % 2],
+                prefix.moments[(round + 1) % 2], count, plan.state);
+        }
         if (sparse_blocks) {
             SparseWeight* next = plan.sparse_work[round % 2];
             fold_sparse<<<sparse_blocks, threads, 0, stream>>>(sparse, plan.state, next);
@@ -745,12 +1025,17 @@ cudaError_t capture(Stage2Plan& plan, Stage2Input input, Stage2Output output, cu
             }
         }
     }
+    if (prefix.rounds && round == prefix.rounds) {
+        const dim3 grid(unsigned(blocks_for(prefix.class_count())), 1u << (round - 2));
+        make_quad_lut<<<grid, threads, 0, stream>>>(prefix, output.challenges, round);
+    }
     tail<<<1, threads, 0, stream>>>(input, output, plan.state, round, source, lut, factors,
                                     sparse_at(plan, sparse_weights, round), trace);
     const cudaError_t launch_status = cudaGetLastError();
     cudaGraph_t graph = nullptr;
-    status = cudaStreamEndCapture(stream, &graph);
-    if (launch_status != cudaSuccess) status = launch_status;
+    const auto capture_status = cudaStreamEndCapture(stream, &graph);
+    if (status == cudaSuccess) status = launch_status;
+    if (status == cudaSuccess) status = capture_status;
     if (status == cudaSuccess) status = cudaGraphInstantiate(&plan.graph, graph, 0);
     if (graph) cudaGraphDestroy(graph);
     return status;

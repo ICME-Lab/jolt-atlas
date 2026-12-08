@@ -120,6 +120,7 @@ struct Stage2Input {
     size_t sparse_count{};
     TraceWeights trace{};      // Opening and optional rank-one response-norm terms
     size_t linear_weight_live{}; // Zero selects the full Boolean domain
+    const uint8_t* sparse_identity{}; // Optional host SHA3-256 of ordered little-endian indices
 };
 
 struct Stage2Output {

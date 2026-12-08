@@ -41,4 +41,30 @@ static __device__ __forceinline__ Ext shuffle_down(Ext value, unsigned step) {
             __shfl_down_sync(0xffffffffu, value.c1, step)};
 }
 
+static __device__ void atomic_field_add(uint64_t* target, uint64_t addend) {
+    auto* address = reinterpret_cast<unsigned long long*>(target);
+    uint64_t previous = atomicCAS(address, 0ull, 0ull);
+    for (;;) {
+        const uint64_t old = atomicCAS(address, previous, add(previous, addend));
+        if (old == previous) return;
+        previous = old;
+    }
+}
+
+static __device__ void atomic_ext_add(Ext* target, Ext value) {
+    if (value.c0) atomic_field_add(&target->c0, value.c0);
+    if (value.c1) atomic_field_add(&target->c1, value.c1);
+}
+
+// Each partial column sum fits in 32 bits: at most 32 packed 24-bit
+// pieces contribute. Recombine them with the same wide reduction as Fp64.
+static __device__ uint64_t warp_field_sum(unsigned group, uint64_t value) {
+    const uint64_t low = __reduce_add_sync(group, unsigned(value & 0xffffffu));
+    const uint64_t mid = __reduce_add_sync(group, unsigned(value >> 24 & 0xffffffu));
+    const uint64_t high = __reduce_add_sync(group, unsigned(value >> 48));
+    const uint64_t prefix = low + (mid << 24);
+    const uint64_t total = prefix + (high << 48);
+    return reduce({total, (high >> 16) + (total < prefix)});
+}
+
 }  // namespace akita_cuda

@@ -30,16 +30,21 @@ terms only on their support, and keeps opening-trace sources separate from
 physical-lane weights. It folds source coefficients before collapsing the
 linear trace to one weight per lane. The same trace representation carries the
 response-norm weights. The graph does not expand these trace sources over the
-full coefficient domain. When the input uses small packed digits and no
-dense relation table, the first three rounds use a packed-pair lookup and
-delay witness materialization. Folded buffers only cover the live prefix and
-allocate linear-weight storage only for the dense component. The quotient
-factor contribution is reduced independently of the opening trace.
+full coefficient domain. For factored inputs with up to three bits per digit
+and at least three coefficient rounds outside the tail, the CUDA graph uses
+Akita's compact quotient prefix. One packed scan builds quad classes, range
+histograms, and coefficient moments for the quotient and trace terms. The
+first three rounds use the histograms. Later prefix rounds use scaled quad
+lookups and reuse the coefficient moments until materialization or the
+single-block tail. Folded buffers only cover live entries and allocate
+linear-weight storage only for the dense component.
 
 The bridge batches the transcript, equality point, and other small controls
 into one transfer per sumcheck. It reuses instantiated graphs for matching
-shapes and exact compression support. Cached graphs are bounded by size and
-count. Different shapes can reuse the scratch allocation pool.
+shapes and compression support identities. The Rust bridge hashes the
+ordered compression indices as it emits them. Native callers that omit the
+identity for sparse input build an uncached graph. Cached graphs are bounded
+by size and count. Different shapes can reuse the scratch allocation pool.
 
 Commitment, setup, recursive ring operations, the extension-opening
 reduction, and Stage 3 use Akita's host implementation. The supported CUDA

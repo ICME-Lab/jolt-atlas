@@ -596,6 +596,29 @@ static void check_bridge_replay() {
                 same(result.claim, expected), "cached relation graph read stale inputs");
         tau = tau + one;
     }
+    // Equal cardinalities can still have different compression topology.
+    // Alternate identities, then repeat the first with a new weight.
+    uint8_t identities[2][32]{};
+    identities[1][31] = 1;
+    const uint32_t support[] = {0, 1};
+    for (unsigned trial = 0; trial < 4; ++trial) {
+        const unsigned index = trial % 2;
+        const SparseWeight sparse{{11 + trial, 2}, {5, 4}};
+        const Ext claim = tau * (gamma + gamma) + (index ? sparse.linear + sparse.binary + sparse.binary : Ext{});
+        Stage2Input input{static_cast<const uint8_t*>(witnesses[0]), nullptr, &tau,
+                          &transcript, &claim, &gamma, 2, 2, 1};
+        input.sparse_indices = support + index;
+        input.sparse_weights = &sparse;
+        input.sparse_count = 1;
+        input.sparse_identity = trial == 3 ? nullptr : identities[index];
+        check(cudaError_t(akita_cuda_stage2(&input, 0, &result)));
+        const Ext r = result.challenges[0];
+        const Ext basis = index ? r : one - r;
+        const Ext expected = (gamma * eq_at(tau, r) + basis * sparse.binary) * r * (r + one)
+                           + basis * sparse.linear * r;
+        require(result.success && same(result.terminal[0], r) && same(result.claim, expected),
+                "cached relation graph used different compression support");
+    }
     for (void* witness : witnesses) akita_cuda_free_witness(witness);
 }
 
@@ -623,6 +646,9 @@ int main() {
     run(11, 3, 15, 4, true, false, 3, 0, 633);
     run(12, 3, 16, 4, true, false, 3, 0, 1343);
     run(15, 3, 17, 4, true, false, 3, 0, 15921);
+    run(12, 2, 17, 3, true, false, 3, 0, 2971);
+    run(15, 3, 16, 6, true, false, 6, 0, 16639);
+    run(16, 3, 16, 7, true, false, 7, 0, 33417);
     run(12, 4, 15, 4, true, true, 3, 1239, 1511);
     run(9, 4, 16, 4, true);
 }

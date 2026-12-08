@@ -51,6 +51,57 @@ AKITA_HD Partial operator+(Partial a, Partial b) {
             a.relation_quadratic + b.relation_quadratic};
 }
 
+struct QuadLayout {
+    unsigned bits;
+
+    AKITA_HD unsigned mask() const { return (1u << bits) - 1; }
+    AKITA_HD unsigned radix() const { return 2 * mask() + 1; }
+    AKITA_HD int digit(unsigned code, unsigned position) const {
+        return int((code >> (position * bits)) & mask()) - (1 << (bits - 1));
+    }
+
+    AKITA_HD Ext pair(unsigned code, unsigned pos, Ext r) const {
+        return fold(signed_digit(digit(code, pos)), signed_digit(digit(code, pos + 1)), r);
+    }
+
+    AKITA_HD Ext quad(unsigned code, Ext r0, Ext r1) const {
+        return fold(pair(code, 0, r0), pair(code, 2, r0), r1);
+    }
+
+    AKITA_HD Ext delta(unsigned code, Ext r0, Ext r1) const {
+        Ext digits[4];
+        for (unsigned j = 0; j < 4; ++j) {
+            digits[j] = signed_digit(int(code % radix()) - int(mask()));
+            code /= radix();
+        }
+        return fold(fold(digits[0], digits[1], r0), fold(digits[2], digits[3], r0), r1);
+    }
+};
+
+AKITA_HD Partial norm_class_terms(QuadLayout layout, unsigned code, Ext even, Ext odd,
+                                  Ext tau1, Ext tau2, Ext r0, Ext r1, unsigned round) {
+    if (round == 2) {
+        const Ext value = layout.quad(code, r0, r1);
+        const Ext norm = value * (value + one);
+        return {odd * norm, (odd - even) * norm, {}, {}, {}};
+    }
+    const Ext mass = fold(even, odd, tau2);
+    if (round == 0) {
+        return digit_terms(layout.digit(code, 0), layout.digit(code, 1), {}, {}, mass * (one - tau1), false)
+             + digit_terms(layout.digit(code, 2), layout.digit(code, 3), {}, {}, mass * tau1, false);
+    }
+    return pair_terms({layout.pair(code, 0, r0), {}}, {layout.pair(code, 2, r0), {}}, mass, false);
+}
+
+AKITA_HD Partial norm_delta_terms(QuadLayout layout, unsigned code, Ext mass, Ext r0, Ext r1) {
+    const Ext quadratic = mass * square(layout.delta(code, r0, r1));
+    return {{}, Ext{} - quadratic, quadratic, {}, {}};
+}
+
+AKITA_HD Partial relation_moment_terms(Ext mass_left, Ext mass_right, Ext weight_left, Ext weight_right) {
+    return {{}, {}, {}, mass_right * weight_right, (mass_right - mass_left) * (weight_right - weight_left)};
+}
+
 AKITA_HD Partial sparse_terms(Values left, Values right, Ext binary_left, Ext binary_right) {
     const Ext delta = right.witness - left.witness;
     const Ext binary_delta = binary_right - binary_left;

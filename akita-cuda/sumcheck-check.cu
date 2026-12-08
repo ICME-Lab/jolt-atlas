@@ -1,6 +1,7 @@
 #include "fold_prefix.cuh"
 #include "eor.cuh"
 #include "fold_response.cuh"
+#include "fold_search.cuh"
 #include "opening_wire.cuh"
 #include "terminal.cuh"
 #include "witness.cuh"
@@ -1536,7 +1537,99 @@ static void benchmark_range(bool skewed) {
     check(cudaEventDestroy(end));
 }
 
+static uint64_t fold_search_word(Duplex& state) {
+    state.absorb = 0;
+    if (state.squeeze == 17) {
+        permute(state.words);
+        state.squeeze = 0;
+    }
+    return state.words[state.squeeze++];
+}
+
+static void check_fold_search(bool filtered, bool impossible) {
+    constexpr unsigned degree = 32, pow_bits = 3, draws = 2;
+    // The two responses share one group-wide norm cap. Their individual
+    // norms are 1, so a cap of 1 must reject every nonce.
+    const uint64_t value = 1;
+    Buffer<uint64_t> source(2 * degree);
+    std::array<uint64_t, 2 * degree> coefficients{};
+    coefficients[0] = coefficients[degree] = value;
+    source.upload(coefficients.data(), coefficients.size());
+    Buffer<int64_t> responses(2 * degree);
+    Buffer<FoldTerm> terms(draws);
+    Buffer<FoldSearchRecords> records(1);
+    Buffer<uint8_t> proof(12);
+    Buffer<Duplex> seed(1);
+    Buffer<int64_t> roots(degree * (degree / 2));
+    std::array<int64_t, degree * (degree / 2)> zero_roots{};
+    roots.upload(zero_roots.data(), zero_roots.size());
+    Duplex initial{};
+    initial.words[24] = 918121;
+    initial.squeeze = 17;
+    seed.upload(&initial);
+
+    const FoldSearchResponse jobs[]{
+        {{source.device, degree, nullptr, nullptr, 0, 1, 1, degree, 1, 2, false}, 0, responses.device},
+        {{source.device + degree, degree, nullptr, nullptr, 0, 1, 1, degree, 1, 2, false}, 1, responses.device + degree}
+    };
+    const unsigned candidates = filtered ? 32 : draws;
+    const FoldSearchGroup group{
+        {degree, degree, 1, 0, draws, candidates, 6, filtered ? roots.device : nullptr,
+         filtered ? roots.device : nullptr, 0, filtered ? 1u : 0u, filtered ? 1u : 0u},
+        terms.device, jobs, 2, {0, 1, {impossible ? 1u : 2u, 0}, true}
+    };
+    FoldSearchPlan* plan = nullptr;
+    check(build_fold_search(&plan, seed.device, pow_bits, 4, &group, 1, records.device, proof.device));
+    check(launch_fold_search(plan, nullptr));
+    check(cudaDeviceSynchronize());
+    FoldSearchRecords actual{};
+    records.download(&actual);
+
+    if (impossible) {
+        require(!actual.success && !actual.proof_size && actual.nonce == 4096, "fold search exhaustion");
+        free_fold_search(plan);
+        return;
+    }
+    // Enumerate the transcript and signed monomials independently of CUDA.
+    Duplex expected{};
+    unsigned nonce = 0, work = 0;
+    std::array<unsigned, draws> positions{};
+    for (;; ++nonce) {
+        auto prefix = initial;
+        absorb_word(prefix, nonce);
+        for (work = 0;; ++work) {
+            expected = prefix;
+            absorb_word(expected, work);
+            if (!(fold_search_word(expected) & 7)) break;
+        }
+        uint64_t words[3]{};
+        for (unsigned i = 0; i < (candidates * 6 + 63) / 64; ++i) words[i] = fold_search_word(expected);
+        bool negative = false;
+        for (unsigned i = 0; i < draws; ++i) {
+            const unsigned term = (words[0] >> (6 * i)) & 63;
+            negative |= term & 1;
+            positions[i] = term >> 1;
+        }
+        if (!negative) break;
+    }
+    require(actual.success && actual.nonce == nonce && actual.work_nonce == work &&
+            !std::memcmp(&actual.transcript, &expected, sizeof(Duplex)), "fold search transcript/nonce");
+    std::array<FoldTerm, draws> accepted{};
+    std::array<int64_t, 2 * degree> values{};
+    terms.download(accepted.data(), accepted.size());
+    responses.download(values.data(), values.size());
+    for (unsigned i = 0; i < draws; ++i) {
+        require(accepted[i].position == positions[i] && accepted[i].coefficient == 1, "fold search challenge");
+        for (unsigned j = 0; j < degree; ++j)
+            require(values[i * degree + j] == int64_t(j == positions[i]), "fold search accepted response");
+    }
+    free_fold_search(plan);
+}
+
 static void check_opening_components() {
+    check_fold_search(false, false);
+    check_fold_search(true, false);
+    check_fold_search(true, true);
     check_eor(1, 1, 0);
     check_eor(2, 2, 0);
     check_eor(9, 6, 3);

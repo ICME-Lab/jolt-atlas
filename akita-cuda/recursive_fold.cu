@@ -5,7 +5,9 @@
 namespace akita_cuda {
 namespace {
 
-__global__ void ready(cudaGraphConditionalHandle condition, const unsigned* packed_ok, RecursiveFoldOutput output) {
+__global__ void begin(cudaGraphConditionalHandle condition, const unsigned* prior_success, RecursiveFoldOutput output) {
+    output.binding->success = 0;
+    output.binding->proof_bytes = 0;
     output.first->success = 0;
     output.first->proof_size = 0;
     output.second->success = 0;
@@ -14,6 +16,10 @@ __global__ void ready(cudaGraphConditionalHandle condition, const unsigned* pack
         output.third->success = 0;
         output.third->proof_size = 0;
     }
+    cudaGraphSetConditional(condition, !prior_success || *prior_success);
+}
+
+__global__ void ready(cudaGraphConditionalHandle condition, const unsigned* packed_ok, RecursiveFoldOutput output) {
     if (!*packed_ok) {
         output.binding->success = 0;
         output.binding->proof_bytes = 0;
@@ -37,6 +43,7 @@ cudaError_t build_recursive_fold(RecursiveFoldPlan** result, RecursiveFoldInput 
     const auto binding = witness_binding_schedule(input.binding);
     if (!input.witness || !input.binding || !input.transcript || !input.rhs || !input.rhs_rows ||
         !output.binding_proof || !output.binding || !output.first || !output.second ||
+        (input.product_count && !input.products) ||
         bool(input.setup) != bool(output.third) || !binding.tau0_count || binding.terminal_tail_fields ||
         binding.tau0_count != input.stage1.variables || input.stage1.live_digits != witness_digits(input.witness) ||
         input.stage1.digit_bits != witness_digit_bits(input.witness) ||
@@ -63,7 +70,12 @@ cudaError_t build_recursive_fold(RecursiveFoldPlan** result, RecursiveFoldInput 
     if (status == cudaSuccess) status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
     if (status == cudaSuccess) status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (status == cudaSuccess) {
-        status = record_witness(input.witness, plan->packed, bytes, plan->packed_ok, stream);
+        for (unsigned i = 0; status == cudaSuccess && i < input.product_count; ++i) {
+            const auto& product = input.products[i];
+            status = record_ring_product(product.plan, product.centered, product.result, stream, product.negacyclic);
+        }
+        if (status == cudaSuccess)
+            status = record_witness(input.witness, plan->packed, bytes, plan->packed_ok, stream);
         if (status == cudaSuccess) status = record_witness_binding(input.binding, plan->packed,
             input.stage1.live_digits, input.transcript, output.binding_proof,
             output.binding_capacity, output.binding, stream);
@@ -76,9 +88,23 @@ cudaError_t build_recursive_fold(RecursiveFoldPlan** result, RecursiveFoldInput 
     if (stream) cudaStreamDestroy(stream);
 
     if (status == cudaSuccess) status = cudaGraphCreate(&graph, 0);
-    cudaGraphNode_t bind_node{}, ready_node{}, condition_node{}, prefix_node{};
-    cudaGraphConditionalHandle gate{};
-    if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&bind_node, graph, nullptr, 0, binding_graph);
+    cudaGraphNode_t start{}, entry{}, bind_node{}, ready_node{}, condition_node{}, prefix_node{};
+    cudaGraphConditionalHandle request{}, gate{};
+    if (status == cudaSuccess) status = cudaGraphConditionalHandleCreate(&request, graph, 0, cudaGraphCondAssignDefault);
+    void* start_args[] = {&request, &input.prior_success, &output};
+    cudaKernelNodeParams start_node{};
+    start_node.func = reinterpret_cast<void*>(begin);
+    start_node.gridDim = start_node.blockDim = 1;
+    start_node.kernelParams = start_args;
+    if (status == cudaSuccess) status = cudaGraphAddKernelNode(&start, graph, nullptr, 0, &start_node);
+    cudaGraphNodeParams outer{};
+    outer.type = cudaGraphNodeTypeConditional;
+    outer.conditional.handle = request;
+    outer.conditional.type = cudaGraphCondTypeIf;
+    outer.conditional.size = 1;
+    if (status == cudaSuccess) status = cudaGraphAddNode(&entry, graph, &start, nullptr, 1, &outer);
+    const auto admitted = status == cudaSuccess ? outer.conditional.phGraph_out[0] : nullptr;
+    if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&bind_node, admitted, nullptr, 0, binding_graph);
     if (status == cudaSuccess) status = cudaGraphConditionalHandleCreate(&gate, graph, 0, cudaGraphCondAssignDefault);
     void* args[] = {&gate, &plan->packed_ok, &output};
     cudaKernelNodeParams gate_node{};
@@ -86,13 +112,13 @@ cudaError_t build_recursive_fold(RecursiveFoldPlan** result, RecursiveFoldInput 
     gate_node.gridDim = 1;
     gate_node.blockDim = 1;
     gate_node.kernelParams = args;
-    if (status == cudaSuccess) status = cudaGraphAddKernelNode(&ready_node, graph, &bind_node, 1, &gate_node);
+    if (status == cudaSuccess) status = cudaGraphAddKernelNode(&ready_node, admitted, &bind_node, 1, &gate_node);
     cudaGraphNodeParams condition{};
     condition.type = cudaGraphNodeTypeConditional;
     condition.conditional.handle = gate;
     condition.conditional.type = cudaGraphCondTypeIf;
     condition.conditional.size = 1;
-    if (status == cudaSuccess) status = cudaGraphAddNode(&condition_node, graph, &ready_node, nullptr, 1, &condition);
+    if (status == cudaSuccess) status = cudaGraphAddNode(&condition_node, admitted, &ready_node, nullptr, 1, &condition);
     if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(
         &prefix_node, condition.conditional.phGraph_out[0], nullptr, 0, prefix);
     if (status == cudaSuccess) status = cudaGraphInstantiate(&plan->graph, graph, 0);

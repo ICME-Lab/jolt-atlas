@@ -1,3 +1,4 @@
+#include "sparse_rank.cuh"
 #include "stage2_math.cuh"
 #include "commitment_math.cuh"
 #include "range_math.cuh"
@@ -172,7 +173,54 @@ static void check_commitment_math(std::mt19937_64& random) {
     }
 }
 
+static void check_sparse_rank() {
+    const uint64_t message[]{0x8941123fdef2340a, 0x89d235cb122388ab, 0x9782398abc09efd2};
+    using akita_cuda::Rank;
+    for (unsigned first = 0; first < 65; ++first) {
+        for (unsigned count = 0; count <= 128; ++count) {
+            Rank expected = 0;
+            for (unsigned i = 0; i < count; ++i) {
+                const unsigned bit = first + i;
+                expected |= Rank((message[bit / 64] >> (bit % 64)) & 1) << i;
+            }
+            assert(akita_cuda::read_rank(message, first, count) == expected);
+        }
+    }
+    // Exhaust the colex order on a small shell and an independent complement.
+    constexpr unsigned rows = 9, pm1 = 3, pm2 = 2;
+    Rank table[4][rows]{};
+    for (unsigned n = 0; n < rows; ++n) {
+        table[0][n] = 1;
+        for (unsigned k = 1; k <= pm1 && k <= n; ++k)
+            table[k][n] = table[k][n - 1] + table[k - 1][n - 1];
+    }
+    struct Position { uint16_t position; };
+    for (unsigned c = 2, rank = 0; c < 8; ++c)
+        for (unsigned b = 1; b < c; ++b)
+            for (unsigned a = 0; a < b; ++a, ++rank) {
+                unsigned available[5]{}, count = 0;
+                for (unsigned i = 0; i < 8; ++i)
+                    if (i != a && i != b && i != c) available[count++] = i;
+                for (unsigned y = 1, r = 0; y < 5; ++y) for (unsigned x = 0; x < y; ++x, ++r) {
+                    Rank first, second;
+                    assert(akita_cuda::split_rank(rank + 56 * r, 56, 560, pm2, first, second));
+                    Position terms[pm1 + pm2]{};
+                    akita_cuda::unrank(first, &table[0][0], rows, 8, pm1, terms);
+                    akita_cuda::unrank(second, &table[0][0], rows, 5, pm2, terms + pm1);
+                    akita_cuda::map_complement(terms, pm1, pm2);
+                    assert(terms[0].position == a && terms[1].position == b && terms[2].position == c);
+                    assert(terms[3].position == available[x] && terms[4].position == available[y]);
+                }
+            }
+    Rank first, second;
+    assert(!akita_cuda::split_rank(560, 56, 560, pm2, first, second));
+    const Rank base = (Rank{1} << 70) + 3;
+    assert(akita_cuda::split_rank(2 * base + 9, base, 3 * base, pm2, first, second));
+    assert(first == 9 && second == 2);
+}
+
 int main() {
+    check_sparse_rank();
     constexpr uint64_t edge[] = {0, 1, 59, 1ull << 32, 1ull << 63, modulus - 2, modulus - 1};
     for (auto a : edge) for (auto b : edge) for (auto c : edge) for (auto d : edge) {
         compare({a, b}, {c, d});

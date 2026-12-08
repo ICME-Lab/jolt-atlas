@@ -28,7 +28,8 @@ cudaError_t prepare_fold_response(FoldResponsePlan** plan, FoldResponseInput inp
 // Responses are stored in [position][digit plane][coefficient] order.
 size_t fold_response_coefficients(const FoldResponsePlan* plan);
 cudaError_t record_fold_response(const FoldResponsePlan* plan, int64_t* response,
-                                 unsigned* success, cudaStream_t stream);
+                                 unsigned* success, cudaStream_t stream,
+                                 const unsigned* challenge_success = nullptr);
 void free_fold_response(FoldResponsePlan* plan);
 
 } // namespace akita_cuda

@@ -132,13 +132,22 @@ witness material and the remaining relation weights are supplied by the caller.
   signed digits already in physical A-ring order. The block reuses one
   decoded ring plane across all sparse terms. The plan groups input blocks
   within a bounded partial-response allocation.
+- `fold_search.cuh` draws the scheduled sparse challenge stream from the
+  current transcript and selects the first jointly accepted response on device.
+  It preserves the fold-response nonce, scheduled fold challenge PoW, exact
+  rank decoding, operator-norm filter, signed bounds, group-wide L2 cap,
+  and terminal Golomb–Rice length check. The caller supplies the public
+  stream dimensions from the Akita schedule. The exact certified D64 and
+  D128 fixed-point roots are included.
 - `witness.cuh` composes exact coefficient, signed digit, and negative-bit
   spans in the public `WitnessLayout` order, including alignment gaps. A
   coefficient outside its scheduled digit range causes replay to fail.
 - `recursive_fold.cuh` builds a graph that packs the witness, commits and
   binds it, evaluates the ring RHS, and runs Stages 1–3. It skips the stages
-  if the binding or RHS check fails. The remaining relation weights and
-  witness span sources are device inputs.
+  if the prior fold response, binding, or RHS check fails. Ring products and
+  quotient rows can be recorded before packing with the commitment NTT/CRT
+  kernels. The remaining relation weights and witness span sources are
+  device inputs.
 - `eor.cuh` reduces a clear singleton Ext2 opening. It emits the column
   partials, scheduled point grind, quadratic sumcheck, and final claim.
   The reduced point includes the zero coordinate at the subfield boundary.
@@ -152,9 +161,9 @@ witness material and the remaining relation weights are supplied by the caller.
 
 The new components are exercised by `sumcheck-check --check-opening-components`
 and `commitment-check --binding-oracle binding.akcommit`. Full opening
-integration still needs to generate the ring-relation material and weights,
-draw and admit the sparse fold responses from the transcript, and connect
-the root, recursive, and terminal proof fragments to the upstream verifier.
+integration still needs to supply the schedule's stream and ring-product
+descriptors, generate the remaining witness spans and relation weights, and
+connect the root, recursive, and terminal fragments to the upstream verifier.
 
 ### Upstream fixtures and B300 package
 

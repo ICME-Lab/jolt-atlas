@@ -636,7 +636,47 @@ static void check_ring_rhs_and_fold(WitnessBindingRecords* device, const Witness
     free_witness(witness);
 }
 
+static void check_ring_products() {
+    constexpr unsigned degree = 64, rows = 2, columns = 3;
+    std::vector<uint64_t> matrix(rows * columns * degree);
+    std::vector<int64_t> input(columns * degree);
+    std::vector<uint64_t> low(rows * degree), high(rows * degree);
+    for (size_t i = 0; i < matrix.size(); ++i)
+        matrix[i] = (i & 1) ? modulus - 1 - i : i * UINT64_C(2718281828459);
+    for (size_t i = 0; i < input.size(); ++i) input[i] = int(i % 23) - 11;
+    for (unsigned r = 0; r < rows; ++r)
+        for (unsigned c = 0; c < columns; ++c)
+            for (unsigned a = 0; a < degree; ++a)
+                for (unsigned b = 0; b < degree; ++b) {
+                    const uint64_t x = matrix[(r * columns + c) * degree + a];
+                    const int64_t y = input[c * degree + b];
+                    const uint64_t field = y < 0 ? modulus - uint64_t(-y) : uint64_t(y);
+                    auto& result = (a + b < degree ? low : high)[r * degree + (a + b) % degree];
+                    result = add(result, reduce(wide(x, field)));
+                }
+    Buffer<uint64_t> a(matrix), result(low), negacyclic(low);
+    Buffer<int64_t> b(input);
+    for (auto mode : {RingProduct::Cyclic, RingProduct::Negacyclic, RingProduct::Quotient}) {
+        RingProductPlan* plan = nullptr;
+        check(prepare_ring_product(&plan, {degree, rows, columns, a.ptr}, 11, mode, nullptr));
+        check(record_ring_product(plan, b.ptr, result.ptr, nullptr,
+            mode == RingProduct::Quotient ? negacyclic.ptr : nullptr));
+        std::vector<uint64_t> received(low.size()), reduced(low.size());
+        check(cudaMemcpy(received.data(), result.ptr, low.size() * sizeof(uint64_t), cudaMemcpyDeviceToHost));
+        if (mode == RingProduct::Quotient)
+            check(cudaMemcpy(reduced.data(), negacyclic.ptr, low.size() * sizeof(uint64_t), cudaMemcpyDeviceToHost));
+        for (size_t i = 0; i < low.size(); ++i) {
+            const auto expected = mode == RingProduct::Quotient ? high[i] :
+                mode == RingProduct::Cyclic ? add(low[i], high[i]) : sub(low[i], high[i]);
+            if (received[i] != expected || (mode == RingProduct::Quotient && reduced[i] != sub(low[i], high[i])))
+                throw std::runtime_error("ring switch product differs from the direct convolution");
+        }
+        free_ring_product(plan);
+    }
+}
+
 static void check_binding(const char* path, bool split = false) {
+    check_ring_products();
     std::ifstream fixture(path, std::ios::binary);
     const auto read = [&](auto* pointer, size_t count) {
         if (!fixture.read(reinterpret_cast<char*>(pointer), sizeof(*pointer) * count))

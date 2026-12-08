@@ -473,7 +473,7 @@ cudaError_t prepare_matrix(MatrixPlan& plan, CommitmentMatrix desc, unsigned bat
     return cudaGetLastError();
 }
 
-template <bool Negacyclic, typename Source>
+template <bool Negacyclic, bool Quotient = !Negacyclic, typename Source>
 cudaError_t multiply(const MatrixPlan& plan, Source source, unsigned batches, uint32_t* inputs,
                      uint32_t* products, uint64_t* result, cudaStream_t stream,
                      const uint64_t* negacyclic = nullptr, const CommitmentTileEvents* events = nullptr) {
@@ -504,10 +504,10 @@ cudaError_t multiply(const MatrixPlan& plan, Source source, unsigned batches, ui
         const size_t coefficients = count / 3;
         reconstruct_split<3><<<grid_for(coefficients, threads), threads, 0, stream>>>(t.crt, coefficients, t.degree, products, result);
     } else if (t.primes == 3)
-        reconstruct<3, !Negacyclic><<<grid_for(count, threads), threads, 0, stream>>>(
+        reconstruct<3, Quotient><<<grid_for(count, threads), threads, 0, stream>>>(
             t.crt, count, products, result, negacyclic);
     else
-        reconstruct<4, !Negacyclic><<<grid_for(count, threads), threads, 0, stream>>>(
+        reconstruct<4, Quotient><<<grid_for(count, threads), threads, 0, stream>>>(
             t.crt, count, products, result, negacyclic);
     return events ? mark(events->after_reconstruct) : cudaSuccess;
 }
@@ -756,6 +756,83 @@ CommitmentView commitment_view(const CommitmentPlan* p) {
         result.public_coefficients = p->stage_views.back().coefficients;
     }
     return result;
+}
+
+namespace {
+
+struct CenteredSource {
+    const int64_t* values;
+
+    __device__ uint32_t load(size_t polynomial, unsigned k, Transform t, CommitPrime prime) const {
+        const int64_t value = values[polynomial * t.degree + k];
+        const uint64_t magnitude = value < 0 ? uint64_t{0} - uint64_t(value) : uint64_t(value);
+        const uint32_t residue = commit_reduce(magnitude, prime);
+        return value < 0 && residue ? prime.value - residue : residue;
+    }
+};
+
+} // namespace
+
+struct RingProductPlan {
+    MatrixPlan cyclic, negacyclic;
+    RingProduct operation{};
+    uint32_t* inputs{}, *products{};
+    uint64_t* image{};
+};
+
+cudaError_t prepare_ring_product(RingProductPlan** out, CommitmentMatrix matrix, unsigned coefficient_bound,
+                                 RingProduct operation, cudaStream_t stream) {
+    if (!out) return cudaErrorInvalidValue;
+    *out = nullptr;
+    if (!valid_matrix(matrix) || !coefficient_bound || (operation != RingProduct::Cyclic &&
+        operation != RingProduct::Negacyclic && operation != RingProduct::Quotient))
+        return cudaErrorInvalidValue;
+    auto* plan = new (std::nothrow) RingProductPlan;
+    if (!plan) return cudaErrorMemoryAllocation;
+    plan->operation = operation;
+    auto status = cudaSuccess;
+    if (operation != RingProduct::Cyclic)
+        status = prepare_matrix(plan->negacyclic, matrix, 1, coefficient_bound, true, stream);
+    if (status == cudaSuccess && operation != RingProduct::Negacyclic)
+        status = prepare_matrix(plan->cyclic, matrix, 1, coefficient_bound, false, stream);
+    const unsigned primes = std::max(plan->cyclic.shape.primes, plan->negacyclic.shape.primes);
+    const size_t words = size_t(primes) * matrix.degree;
+    if (status == cudaSuccess) status = cudaMalloc(&plan->inputs, words * matrix.columns * sizeof(uint32_t));
+    if (status == cudaSuccess) status = cudaMalloc(&plan->products, words * matrix.rows * sizeof(uint32_t));
+    if (status == cudaSuccess && operation == RingProduct::Quotient)
+        status = cudaMalloc(&plan->image, size_t(matrix.degree) * matrix.rows * sizeof(uint64_t));
+    if (status == cudaSuccess) *out = plan;
+    else free_ring_product(plan);
+    return status;
+}
+
+cudaError_t record_ring_product(const RingProductPlan* plan, const int64_t* centered, uint64_t* result,
+                                cudaStream_t stream, uint64_t* negacyclic) {
+    if (!plan || !centered || !result || (negacyclic && (negacyclic == result || plan->operation != RingProduct::Quotient)))
+        return cudaErrorInvalidValue;
+    const CenteredSource source{centered};
+    auto status = cudaSuccess;
+    if (plan->operation == RingProduct::Cyclic)
+        status = multiply<false, false>(plan->cyclic, source, 1, plan->inputs, plan->products, result, stream);
+    else if (plan->operation == RingProduct::Negacyclic)
+        status = multiply<true>(plan->negacyclic, source, 1, plan->inputs, plan->products, result, stream);
+    else {
+        auto* reduced = negacyclic ? negacyclic : plan->image;
+        status = multiply<true>(plan->negacyclic, source, 1, plan->inputs, plan->products, reduced, stream);
+        if (status == cudaSuccess)
+            status = multiply<false>(plan->cyclic, source, 1, plan->inputs, plan->products, result, stream, reduced);
+    }
+    return status == cudaSuccess ? cudaGetLastError() : status;
+}
+
+void free_ring_product(RingProductPlan* plan) {
+    if (!plan) return;
+    free_matrix(plan->cyclic);
+    free_matrix(plan->negacyclic);
+    cudaFree(plan->inputs);
+    cudaFree(plan->products);
+    cudaFree(plan->image);
+    delete plan;
 }
 
 } // namespace akita_cuda

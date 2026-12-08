@@ -93,4 +93,15 @@ cudaError_t record_commitment(CommitmentPlan* plan, const void* device_source, s
 CommitmentView commitment_view(const CommitmentPlan* plan);
 void free_commitment(CommitmentPlan* plan);
 
+// Fixed ring-switch matrix times a bounded signed coefficient vector.
+// All signed source coefficients must satisfy coefficient_bound. Each
+// result contains rows * degree canonical coefficients.
+enum class RingProduct { Cyclic, Negacyclic, Quotient };
+struct RingProductPlan;
+cudaError_t prepare_ring_product(RingProductPlan** plan, CommitmentMatrix matrix, unsigned coefficient_bound,
+                                 RingProduct operation, cudaStream_t stream);
+cudaError_t record_ring_product(const RingProductPlan* plan, const int64_t* centered, uint64_t* result,
+                                cudaStream_t stream, uint64_t* negacyclic = nullptr);
+void free_ring_product(RingProductPlan* plan);
+
 } // namespace akita_cuda

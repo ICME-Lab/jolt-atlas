@@ -19,7 +19,8 @@ struct Digits {
 };
 
 // Validate the shared challenge stream once, rather than at each coefficient.
-__global__ void validate_challenges(FoldResponseInput input, unsigned* success) {
+__global__ void validate_challenges(FoldResponseInput input, unsigned* success, const unsigned* challenge_success) {
+    if (challenge_success && !*challenge_success) return;
     bool valid = true;
     for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
          i <= input.blocks || i < input.term_count; i += gridDim.x * blockDim.x) {
@@ -37,11 +38,12 @@ __global__ void validate_challenges(FoldResponseInput input, unsigned* success) 
 
 template<bool packed, unsigned Coefficients>
 __global__ void fold_blocks(FoldResponseInput input, CommitDecomposition decomposition,
-                            size_t count, unsigned blocks_per_part, int64_t* partials, const unsigned* success) {
+                            size_t count, unsigned blocks_per_part, int64_t* partials, const unsigned* success, const unsigned* challenge_success) {
     extern __shared__ int16_t digits[];
     const size_t first = size_t(blockIdx.y) * blocks_per_part;
     const size_t last = min(size_t(input.blocks), first + blocks_per_part);
     const size_t rows = count / input.degree;
+    if (challenge_success && !*challenge_success) return;
     const bool valid = *success != 0;
     for (size_t row = blockIdx.x; row < rows; row += gridDim.x) {
         const unsigned plane = row % input.digit_planes;
@@ -88,19 +90,20 @@ __global__ void fold_blocks(FoldResponseInput input, CommitDecomposition decompo
 template<bool packed>
 void launch_fold_blocks(FoldResponseInput input, CommitDecomposition decomposition, size_t count,
                         unsigned parts, unsigned blocks_per_part, int64_t* partials, const unsigned* success,
-                        cudaStream_t stream) {
+                        cudaStream_t stream, const unsigned* challenge_success) {
     const unsigned lanes = std::min(256u, input.degree);
     const dim3 grid(unsigned(std::min<size_t>(max_blocks, count / input.degree)), parts);
     const size_t shared = input.degree * sizeof(int16_t);
     switch (input.degree / lanes) {
-        case 1: fold_blocks<packed, 1><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success); break;
-        case 2: fold_blocks<packed, 2><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success); break;
-        case 4: fold_blocks<packed, 4><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success); break;
-        default: fold_blocks<packed, 8><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success); break;
+        case 1: fold_blocks<packed, 1><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success, challenge_success); break;
+        case 2: fold_blocks<packed, 2><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success, challenge_success); break;
+        case 4: fold_blocks<packed, 4><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success, challenge_success); break;
+        default: fold_blocks<packed, 8><<<grid, lanes, shared, stream>>>(input, decomposition, count, blocks_per_part, partials, success, challenge_success); break;
     }
 }
 
-__global__ void merge(const int64_t* partials, size_t count, size_t parts, int64_t* response, unsigned* success) {
+__global__ void merge(const int64_t* partials, size_t count, size_t parts, int64_t* response, unsigned* success, const unsigned* challenge_success) {
+    if (challenge_success && !*challenge_success) return;
     for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < count;
          i += gridDim.x * blockDim.x) {
         int64_t total = 0;
@@ -110,7 +113,9 @@ __global__ void merge(const int64_t* partials, size_t count, size_t parts, int64
     }
 }
 
-__global__ void begin(unsigned* success) { *success = 1; }
+__global__ void begin(unsigned* success, const unsigned* challenge_success) {
+    *success = !challenge_success || *challenge_success;
+}
 
 } // namespace
 
@@ -158,20 +163,20 @@ cudaError_t prepare_fold_response(FoldResponsePlan** result, FoldResponseInput i
 size_t fold_response_coefficients(const FoldResponsePlan* plan) { return plan ? plan->count : 0; }
 
 cudaError_t record_fold_response(const FoldResponsePlan* plan, int64_t* response, unsigned* success,
-                                 cudaStream_t stream) {
+                                 cudaStream_t stream, const unsigned* challenge_success) {
     if (!plan || !response || !success) return cudaErrorInvalidValue;
     const unsigned blocks = unsigned(std::min<size_t>(max_blocks, (plan->count + threads - 1) / threads));
     const size_t entries = std::max(size_t(plan->input.blocks) + 1, size_t(plan->input.term_count));
     const unsigned checks = unsigned(std::min<size_t>(max_blocks, (entries + threads - 1) / threads));
-    begin<<<1, 1, 0, stream>>>(success);
-    validate_challenges<<<checks, threads, 0, stream>>>(plan->input, success);
+    begin<<<1, 1, 0, stream>>>(success, challenge_success);
+    validate_challenges<<<checks, threads, 0, stream>>>(plan->input, success, challenge_success);
     if (plan->input.packed)
         launch_fold_blocks<true>(plan->input, plan->decomposition, plan->count,
-                                  plan->parts, plan->blocks_per_part, plan->partials, success, stream);
+                                  plan->parts, plan->blocks_per_part, plan->partials, success, stream, challenge_success);
     else
         launch_fold_blocks<false>(plan->input, plan->decomposition, plan->count,
-                                   plan->parts, plan->blocks_per_part, plan->partials, success, stream);
-    merge<<<blocks, threads, 0, stream>>>(plan->partials, plan->count, plan->parts, response, success);
+                                   plan->parts, plan->blocks_per_part, plan->partials, success, stream, challenge_success);
+    merge<<<blocks, threads, 0, stream>>>(plan->partials, plan->count, plan->parts, response, success, challenge_success);
     return cudaGetLastError();
 }
 

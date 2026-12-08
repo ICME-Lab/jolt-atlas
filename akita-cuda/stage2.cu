@@ -114,13 +114,14 @@ constexpr unsigned max_prefix_rounds = 6;
 
 struct CompactPrefix {
     uint16_t* classes{};
+    PrefixMass* histogram_shards{};
     Ext* histogram{};
     Ext* quads{};
-    Ext* moment_shards{};
+    PrefixMass* moment_shards{};
     Ext* moments[2]{};
     unsigned rounds{};
     unsigned digit_bits{}, coefficient_bits{};
-    unsigned histogram_shards{}, shards{};
+    unsigned histograms{}, shards{};
     size_t octets{}, moment_count{};
 
     AKITA_HD unsigned class_count() const { return 1u << (4 * digit_bits); }
@@ -140,15 +141,27 @@ __device__ Ext scale_digit(Ext weight, int digit) {
     return digit < 0 ? Ext{} - result : result;
 }
 
-__device__ void prefix_count(unsigned active, Ext* histogram, unsigned bin, Ext weight) {
+__device__ __forceinline__ void add_prefix_sum(PrefixSum& sum, uint64_t value) {
+    if (value) {
+        atomicAdd(&sum.low, uint32_t(value));
+        atomicAdd(&sum.high, value >> 32);
+    }
+}
+
+__device__ __forceinline__ void add_prefix_mass(PrefixMass& mass, Ext value) {
+    add_prefix_sum(mass.c0, value.c0);
+    add_prefix_sum(mass.c1, value.c1);
+}
+
+__device__ void prefix_count(unsigned active, PrefixMass* histogram, unsigned bin, Ext weight) {
     const unsigned group = __match_any_sync(active, bin);
     if (__popc(group) > 1) {
         weight = {warp_field_sum(group, weight.c0), warp_field_sum(group, weight.c1)};
     }
-    if (threadIdx.x % 32 == unsigned(__ffs(group) - 1)) atomic_ext_add(histogram + bin, weight);
+    if (threadIdx.x % 32 == unsigned(__ffs(group) - 1)) add_prefix_mass(histogram[bin], weight);
 }
 
-__device__ void accumulate_class_moment(CompactPrefix prefix, Ext* target, Ext weight,
+__device__ void accumulate_class_moment(CompactPrefix prefix, PrefixMass* target, Ext weight,
                                         unsigned even, unsigned odd) {
     const bool overlap = prefix.coefficient_bits < 8;
     const unsigned active = __activemask();
@@ -158,7 +171,7 @@ __device__ void accumulate_class_moment(CompactPrefix prefix, Ext* target, Ext w
     const auto contribute = [&](unsigned offset, int digit) {
         Ext value = digit ? scale_digit(weight, digit) : Ext{};
         if (reduce_group) value = {warp_field_sum(group, value.c0), warp_field_sum(group, value.c1)};
-        if (leader) atomic_ext_add(target + offset, value);
+        if (leader) add_prefix_mass(target[offset], value);
     };
     const auto layout = prefix.layout();
     for (unsigned j = 0; j < 4; ++j) {
@@ -171,10 +184,10 @@ __device__ void accumulate_class_moment(CompactPrefix prefix, Ext* target, Ext w
 // quad codes per octet, weighted norm histograms and relation source masses.
 __global__ void scan_prefix(Stage2Input input, CompactPrefix prefix, const Ext* low, const Ext* high) {
     const size_t octet = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-    int digits[8]{};
     unsigned even = 0, odd = 0, difference = 0;
     bool nonzero = false;
     if (octet < prefix.octets) {
+        const auto layout = prefix.layout();
         const unsigned bias = 1u << (prefix.digit_bits - 1);
         const size_t start = 8 * octet;
         unsigned packed = 0;
@@ -183,18 +196,21 @@ __global__ void scan_prefix(Stage2Input input, CompactPrefix prefix, const Ext* 
             for (unsigned j = 0; j < prefix.digit_bits; ++j) packed |= unsigned(bytes[j]) << (8 * j);
         } else {
             for (unsigned j = 0; j < 8; ++j) {
-                packed |= (unsigned(read_digit(input, start + j)) & prefix.layout().mask()) << (j * prefix.digit_bits);
+                packed |= (unsigned(read_digit(input, start + j)) & layout.mask()) << (j * prefix.digit_bits);
             }
         }
-        for (unsigned j = 0; j < 8; ++j) {
-            const unsigned code = ((packed >> (j * prefix.digit_bits)) & prefix.layout().mask()) ^ bias;
-            digits[j] = int(code) - int(bias);
-            nonzero |= digits[j] != 0;
-        }
-        for (unsigned j = 0, stride = 1; j < 4; ++j, stride *= prefix.layout().radix()) {
-            even |= unsigned(digits[j] + bias) << (j * prefix.digit_bits);
-            odd |= unsigned(digits[4 + j] + bias) << (j * prefix.digit_bits);
-            difference += unsigned(digits[4 + j] - digits[j] + prefix.layout().mask()) * stride;
+        nonzero = packed != 0;
+        const unsigned quad_bits = 4 * prefix.digit_bits;
+        const unsigned quad_mask = (1u << quad_bits) - 1;
+        const unsigned pair_signs = bias | (bias << prefix.digit_bits);
+        const unsigned signs = pair_signs | (pair_signs << (2 * prefix.digit_bits));
+        even = (packed & quad_mask) ^ signs;
+        odd = (packed >> quad_bits) ^ signs;
+        for (unsigned j = 0, stride = 1; j < 4; ++j, stride *= layout.radix()) {
+            const unsigned shift = j * prefix.digit_bits;
+            const unsigned a = (even >> shift) & layout.mask();
+            const unsigned b = (odd >> shift) & layout.mask();
+            difference += (b + layout.mask() - a) * stride;
         }
         prefix.classes[2 * octet] = uint16_t(even);
         prefix.classes[2 * octet + 1] = uint16_t(odd);
@@ -203,7 +219,7 @@ __global__ void scan_prefix(Stage2Input input, CompactPrefix prefix, const Ext* 
     const unsigned active = __ballot_sync(0xffffffffu, nonzero);
     if (!nonzero) return;
     const Ext weight = low[threadIdx.x] * high[blockIdx.x];
-    Ext* histogram = prefix.histogram + (blockIdx.x % prefix.histogram_shards) * prefix.histogram_count();
+    PrefixMass* histogram = prefix.histogram_shards + (blockIdx.x % prefix.histograms) * prefix.histogram_count();
     prefix_count(active, histogram, even, weight);
     prefix_count(active, histogram + prefix.class_count(), odd, weight);
     prefix_count(active, histogram + 2 * prefix.class_count(), difference, weight);
@@ -212,7 +228,7 @@ __global__ void scan_prefix(Stage2Input input, CompactPrefix prefix, const Ext* 
     const size_t width = size_t{1} << input.coefficient_bits;
     const size_t lane = start >> input.coefficient_bits;
     const size_t coefficient = start & (width - 1);
-    Ext* masses = prefix.moment_shards + (lane % prefix.shards) * prefix.moment_count + coefficient;
+    PrefixMass* masses = prefix.moment_shards + (lane % prefix.shards) * prefix.moment_count + coefficient;
     accumulate_class_moment(prefix, masses, input.lanes[lane], even, odd);
     if (lane < input.trace.live_lanes) {
         if (input.trace.offsets) {
@@ -235,16 +251,16 @@ __global__ void merge_prefix(CompactPrefix prefix) {
     const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
     const size_t bins = prefix.histogram_count();
     if (i < bins) {
-        Ext value = prefix.histogram[i];
-        for (unsigned shard = 1; shard < prefix.histogram_shards; ++shard)
-            value = value + prefix.histogram[shard * bins + i];
-        prefix.histogram[i] = value;
+        PrefixMass value{};
+        for (unsigned shard = 0; shard < prefix.histograms; ++shard)
+            value.merge(prefix.histogram_shards[shard * bins + i]);
+        prefix.histogram[i] = value.value();
     }
     if (i < prefix.moment_count) {
-        Ext value{};
+        PrefixMass value{};
         for (unsigned shard = 0; shard < prefix.shards; ++shard)
-            value = value + prefix.moment_shards[shard * prefix.moment_count + i];
-        prefix.moments[0][i] = value;
+            value.merge(prefix.moment_shards[shard * prefix.moment_count + i]);
+        prefix.moments[0][i] = value.value();
     }
 }
 
@@ -732,6 +748,7 @@ void free_stage2(Stage2Plan* plan) {
     for (auto* p : plan->linear) if (p) scratch_release(p);
     if (plan->pair_lut) scratch_release(plan->pair_lut);
     scratch_release(plan->prefix.classes);
+    scratch_release(plan->prefix.histogram_shards);
     scratch_release(plan->prefix.histogram);
     scratch_release(plan->prefix.quads);
     scratch_release(plan->prefix.moment_shards);
@@ -859,20 +876,21 @@ cudaError_t prepare_prefix(CompactPrefix& prefix, Stage2Input input) {
     prefix.octets = (input.live_digits + 7) / 8;
     // Spread large scans over more independent histograms. Keep the reset
     // and merge bounded and small scans on just the stripes they can use.
-    constexpr size_t histogram_budget = size_t{32} << 20;
-    const size_t bytes_per_histogram = prefix.histogram_count() * sizeof(Ext);
-    prefix.histogram_shards = unsigned(std::min({size_t{64}, blocks_for(prefix.octets),
+    constexpr size_t histogram_budget = size_t{64} << 20;
+    const size_t bytes_per_histogram = prefix.histogram_count() * sizeof(PrefixMass);
+    prefix.histograms = unsigned(std::min({size_t{64}, blocks_for(prefix.octets),
         histogram_budget / bytes_per_histogram}));
     const size_t width = size_t{1} << input.coefficient_bits;
     prefix.moment_count = width * (size_t(input.trace.source_lanes) + 1 + bool(input.trace.norm_coefficients));
     // Shard recurring coefficient addresses even when different lane terms
     // refer to the same trace row. Cap the extra accumulators by size.
-    constexpr size_t shard_budget = size_t{64} << 20;
+    constexpr size_t shard_budget = size_t{128} << 20;
     const size_t lanes = (input.live_digits + width - 1) / width;
     prefix.shards = unsigned(std::min({size_t{32}, lanes,
-        std::max(size_t{1}, shard_budget / (sizeof(Ext) * prefix.moment_count))}));
+        std::max(size_t{1}, shard_budget / (sizeof(PrefixMass) * prefix.moment_count))}));
     auto status = allocate(prefix.classes, 2 * prefix.octets);
-    if (status == cudaSuccess) status = allocate(prefix.histogram, prefix.histogram_shards * prefix.histogram_count());
+    if (status == cudaSuccess) status = allocate(prefix.histogram_shards, prefix.histograms * prefix.histogram_count());
+    if (status == cudaSuccess) status = allocate(prefix.histogram, prefix.histogram_count());
     if (status == cudaSuccess) status = allocate(prefix.quads, prefix.class_count() * (1 + (1u << (prefix.rounds - 2))));
     if (status == cudaSuccess) status = allocate(prefix.moment_shards, prefix.shards * prefix.moment_count);
     if (status == cudaSuccess) status = allocate(prefix.moments[0], prefix.moment_count);
@@ -967,9 +985,9 @@ cudaError_t record_relation(Stage2Plan& plan, Stage2Input input, Stage2Output ou
     unsigned lane_folds = 0;
     const SparseWeight* sparse_weights = input.sparse_weights;
     if (prefix.rounds) {
-        status = cudaMemsetAsync(prefix.histogram, 0, prefix.histogram_shards * prefix.histogram_count() * sizeof(Ext), stream);
+        status = cudaMemsetAsync(prefix.histogram_shards, 0, prefix.histograms * prefix.histogram_count() * sizeof(PrefixMass), stream);
         if (status == cudaSuccess) status = cudaMemsetAsync(prefix.moment_shards, 0,
-            prefix.shards * prefix.moment_count * sizeof(Ext), stream);
+            prefix.shards * prefix.moment_count * sizeof(PrefixMass), stream);
         if (status == cudaSuccess) {
             const unsigned octet_blocks = unsigned(blocks_for(prefix.octets));
             make_eq_tables<<<blocks_for(std::max(octet_blocks, threads)), threads, 0, stream>>>(

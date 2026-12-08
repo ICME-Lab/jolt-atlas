@@ -78,6 +78,35 @@ struct QuadLayout {
     }
 };
 
+// Each 32-bit limb can receive at most UINT32_MAX contributions. For trace
+// moments this follows from the uint32_t term offsets: each term contributes
+// at most once per coefficient. Other bins receive at most one per octet.
+struct PrefixSum {
+    unsigned long long low, high;
+
+    AKITA_HD uint64_t value() const {
+        const uint64_t shifted = uint64_t(high) << 32;
+        const uint64_t sum = low + shifted;
+        return reduce({sum, (high >> 32) + (sum < low)});
+    }
+
+    AKITA_HD void merge(PrefixSum other) {
+        low += other.low;
+        high += other.high;
+    }
+};
+
+struct PrefixMass {
+    PrefixSum c0, c1;
+
+    AKITA_HD Ext value() const { return {c0.value(), c1.value()}; }
+
+    AKITA_HD void merge(PrefixMass other) {
+        c0.merge(other.c0);
+        c1.merge(other.c1);
+    }
+};
+
 AKITA_HD Partial norm_class_terms(QuadLayout layout, unsigned code, Ext even, Ext odd,
                                   Ext tau1, Ext tau2, Ext r0, Ext r1, unsigned round) {
     if (round == 2) {

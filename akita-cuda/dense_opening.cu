@@ -130,6 +130,12 @@ cudaError_t prepare_groups(DenseOpeningPlan& plan, const OpeningLayout& layout,
                 final_group ? layout.levels[i-1].digit_bits : 0, g.source_tensor,
                 p.b, {g.t_planes, g.t_bits}, g.slices.data(), unsigned(g.slices.size()),
                 p.maps.data(), l.maps, false, 0, l.quotient_planes != 0};
+            // B300 measurements cover this packed, three-row recursive commitment.
+            if (g.blocks == 120 && p.a.degree == 256 && p.a.rows == 3 && p.a.columns == 2048 &&
+                schedule.recursive_digit_bits == 3 && !g.source_tensor && g.a_planes == 1) {
+                schedule.split_inner_matrix = true;
+                schedule.inner_scratch_bytes = size_t{1} << 30;
+            }
             status = prepare_commitment(&p.commitment, schedule, stream);
             if (status == cudaSuccess && !final_group)
                 status = record_commitment(p.commitment, input.shared_matrix, g.source_length, stream);

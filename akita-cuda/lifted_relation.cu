@@ -81,22 +81,26 @@ __global__ void factors(LiftedRelationInput input, unsigned groups, unsigned tra
         rows[i] = eq_table(binding->tau1, row_bits, i);
 }
 
+template<bool SingleRow>
 __global__ void project_columns(Columns c, const Ext* powers, const Ext* rows,
                                  const WitnessBindingRecords* binding) {
     if (!binding->success) return;
     const auto m = c.matrix;
     __shared__ Ext partial[threads / 32];
-    for (unsigned i = blockIdx.x; i < m.columns * c.repetitions; i += gridDim.x) {
-        const unsigned slice = i / m.columns, col = i % m.columns;
+    const unsigned count = SingleRow ? m.columns : m.columns * c.repetitions;
+    for (unsigned i = blockIdx.x; i < count; i += gridDim.x) {
+        const unsigned slice = SingleRow ? 0 : i / m.columns;
+        const unsigned col = SingleRow ? i : i % m.columns;
         Ext total{};
-        for (unsigned r = 0; r < m.rows; ++r) {
+        for (unsigned r = 0; r < (SingleRow ? 1 : m.rows); ++r) {
             DotProduct c0{}, c1{};
             const auto* polynomial = m.coefficients + (size_t(r) * m.columns + col) * m.degree;
             for (unsigned k = threadIdx.x; k < m.degree; k += blockDim.x) {
                 c0.accumulate(powers[k].c0, polynomial[k]);
                 c1.accumulate(powers[k].c1, polynomial[k]);
             }
-            total = total + Ext{c0.value(), c1.value()} * rows[c.first_row + slice * m.rows + r];
+            if constexpr (SingleRow) total = {c0.value(), c1.value()};
+            else total = total + Ext{c0.value(), c1.value()} * rows[c.first_row + slice * m.rows + r];
         }
         total = {warp_field_sum(0xffffffff, total.c0), warp_field_sum(0xffffffff, total.c1)};
         if (!(threadIdx.x & 31)) partial[threadIdx.x / 32] = total;
@@ -104,10 +108,25 @@ __global__ void project_columns(Columns c, const Ext* powers, const Ext* rows,
         if (!threadIdx.x) {
             Ext sum{};
             for (const auto& item : partial) sum = sum + item;
-            c.projected[i] = sum;
+            if constexpr (SingleRow) {
+                // The matrix and alpha are shared across slices. Only the row weight changes.
+                for (unsigned j = 0; j < c.repetitions; ++j)
+                    c.projected[size_t(j) * m.columns + col] = sum * rows[c.first_row + j];
+            } else {
+                c.projected[i] = sum;
+            }
         }
         __syncthreads();
     }
+}
+
+void record_columns(Columns c, const Ext* powers, const Ext* rows,
+                    const WitnessBindingRecords* binding, cudaStream_t stream) {
+    if (c.matrix.rows == 1)
+        project_columns<true><<<std::min(4096u, c.matrix.columns), threads, 0, stream>>>(c, powers, rows, binding);
+    else
+        project_columns<false><<<std::min(4096u, c.matrix.columns * c.repetitions), threads, 0, stream>>>(
+            c, powers, rows, binding);
 }
 
 __global__ void evaluate_challenges(LiftedGroup g, const Ext* powers, const WitnessBindingRecords* binding) {
@@ -499,10 +518,8 @@ cudaError_t record_lifted_relation(const LiftedRelationPlan* plan, const Witness
     factors<<<1, threads, 0, stream>>>(plan->input, plan->groups, plan->trace_row, plan->row_bits, plan->max_degree,
         plan->factors, plan->equality, plan->factors + plan->max_degree + 1, binding);
     for (const auto& g : plan->projections) {
-        for (const auto* c : {&g.a, &g.b, &g.d}) {
-            const unsigned blocks = std::min(4096u, c->matrix.columns * c->repetitions);
-            project_columns<<<blocks, threads, 0, stream>>>(*c, plan->factors, plan->equality, binding);
-        }
+        for (const auto* c : {&g.a, &g.b, &g.d})
+            record_columns(*c, plan->factors, plan->equality, binding, stream);
         evaluate_challenges<<<grid(g.blocks), threads, 0, stream>>>(g, plan->factors, binding);
         opening_sources<<<grid(size_t(g.positions) * g.a.matrix.degree + 2 * g.subring), threads, 0, stream>>>(
             g, plan->factors, plan->sources, binding);
@@ -511,8 +528,7 @@ cudaError_t record_lifted_relation(const LiftedRelationPlan* plan, const Witness
             plan->trace_row, binding);
     }
     for (const auto& c : plan->compression) {
-        const unsigned blocks = std::min(4096u, c.columns.matrix.columns);
-        project_columns<<<blocks, threads, 0, stream>>>(c.columns, plan->factors, plan->equality, binding);
+        record_columns(c.columns, plan->factors, plan->equality, binding, stream);
         compression_weights<<<grid(c.digits.length + c.quotient.length), threads, 0, stream>>>(
             c, plan->basis_bits, plan->factors, plan->equality, plan->compression_weights, binding);
     }

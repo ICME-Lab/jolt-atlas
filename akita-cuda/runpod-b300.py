@@ -76,9 +76,22 @@ def workload():
             raise TimeoutError("Akita benchmark deadline reached")
         return min(seconds, cap)
 
-    upload = f"umask 077; mkdir -p {remote} && tar -xf - -C {remote}"
-    with (run_dir / "payload.tar").open("rb") as payload:
-        subprocess.run([*ssh, upload], stdin=payload, check=True, timeout=remaining(work_deadline, 60))
+    for attempt in range(2):
+        # A failed SSH stream may leave files on the Pod. Use a fresh remote
+        # directory for the retry so a former transfer cannot affect this one.
+        if attempt:
+            remote = "/tmp/akita-bench-" + uuid.uuid4().hex
+        upload = f"umask 077; mkdir -p {remote} && tar -xzf - -C {remote}"
+        try:
+            with (run_dir / "payload.tar.gz").open("rb") as payload:
+                subprocess.run([*ssh, upload], stdin=payload, check=True,
+                               timeout=remaining(work_deadline, 45))
+            break
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt:
+                raise
+            print("Retrying compressed benchmark transfer", flush=True)
+            ssh = bitz["ssh_command"](pod_id, run_dir, min(work_deadline, time.monotonic() + 20))
 
     # The benchmark and its log survive an SSH disconnect. Publish exit status
     # only after the log is complete, then let the local supervisor stop the Pod.
@@ -149,7 +162,7 @@ def main():
     digest = hashlib.sha256(BINARY.read_bytes()).hexdigest()
     script = run_dir / "worker.sh"
     script.write_text(worker(digest, args.witness_log2, args.replays))
-    with tarfile.open(run_dir / "payload.tar", "w") as bundle:
+    with tarfile.open(run_dir / "payload.tar.gz", "w:gz", compresslevel=1) as bundle:
         bundle.add(script, arcname="worker.sh")
         bundle.add(BINARY, arcname="sumcheck-check")
     (run_dir / "manifest.json").write_text(json.dumps({

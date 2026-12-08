@@ -9,6 +9,7 @@
 #include "witness.cuh"
 #include "range_math.cuh"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -1076,7 +1077,6 @@ static void check_stage1_opening(unsigned n, unsigned basis, bool norm) {
     Buffer<Duplex> d_seed(1);
     Buffer<Stage1Source> source(1);
     Buffer<Stage1Records> output(1);
-    d_point.upload(point.data(), n);
     d_seed.upload(&seed);
     Stage1ProofPlan* plan = nullptr;
     check(build_stage1_proof(&plan, schedule, source.device, output.device));
@@ -1086,7 +1086,11 @@ static void check_stage1_opening(unsigned n, unsigned basis, bool norm) {
         for (auto& d : digits) d = uint8_t(int(random() % basis) - int(basis / 2));
         auto& packed = trial ? second : first;
         packed.upload(digits.data(), digits.size());
-        const Stage1Source in{packed.device, d_point.device, d_seed.device};
+        const unsigned low_bits = trial ? 3 : 0;
+        auto transcript_point = point;
+        std::rotate(transcript_point.begin(), transcript_point.begin() + low_bits, transcript_point.end());
+        d_point.upload(transcript_point.data(), n);
+        const Stage1Source in{packed.device, d_point.device, d_seed.device, low_bits};
         source.upload(&in);
         check(launch_stage1_proof(plan, nullptr));
         Stage1Records records{};

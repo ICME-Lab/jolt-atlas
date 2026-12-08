@@ -55,7 +55,12 @@ Tables make_tables(unsigned basis) {
 __global__ void initialize(const Stage1Source* source, State* state, Stage1Records* records,
                            unsigned variables) {
     const unsigned i = threadIdx.x;
-    if (i < variables) state->equality[i] = source->equality[i];
+    if (i < variables) {
+        const unsigned low = source->equality_low_bits;
+        // Akita draws columns before ring slots. The flat digit table binds ring slots first.
+        const unsigned index = i < low ? variables - low + i : i - low;
+        state->equality[i] = source->equality[index];
+    }
     if (i < 8) state->weights[i] = {uint64_t(i == 0), 0};
     if (i < 25) state->transcript.words[i] = source->transcript->words[i];
     if (i == 0) {

@@ -12,14 +12,16 @@ namespace {
 constexpr size_t max_nonce_bytes = 10;
 
 __global__ void put_binding(const uint64_t* payload, size_t fields, unsigned tail,
-                            const uint8_t* witness, unsigned tau0_count, const Duplex* seed, uint8_t* proof,
+                            const uint8_t* witness, unsigned tau0_count, unsigned equality_low_bits,
+                            const Duplex* seed, uint8_t* proof,
                             WitnessBindingRecords* records) {
     auto* words = reinterpret_cast<uint64_t*>(proof);
     const size_t prefix = fields - tail;
     if (threadIdx.x == 0) {
         records->success = seed->absorb <= 17 && seed->squeeze <= 17;
         records->proof_bytes = 0;
-        records->source = tau0_count ? Stage1Source{witness, records->tau0, &records->transcript} : Stage1Source{};
+        records->source = tau0_count
+            ? Stage1Source{witness, records->tau0, &records->transcript, equality_low_bits} : Stage1Source{};
     }
     if (seed->absorb > 17 || seed->squeeze > 17) return;
 
@@ -152,7 +154,7 @@ cudaError_t prepare_witness_binding(WitnessBindingPlan** output, CommitmentPlan*
     if (!output) return cudaErrorInvalidValue;
     *output = nullptr;
     if (!commitment || schedule.alpha_work > 57 || schedule.tau0_work > 57 || schedule.tau1_work > 57
-        || schedule.tau0_count > 32 || schedule.tau1_count > 32)
+        || schedule.tau0_count > 32 || schedule.tau1_count > 32 || schedule.equality_low_bits > schedule.tau0_count)
         return cudaErrorInvalidValue;
     const auto view = commitment_view(commitment);
     if (!view.input_digit_bits || view.public_coefficients > (UINT32_MAX - 3 * max_nonce_bytes) / 8
@@ -207,7 +209,8 @@ cudaError_t record_witness_binding(const WitnessBindingPlan* plan, const uint8_t
     if (status != cudaSuccess) return status;
     const auto s = plan->schedule;
     put_binding<<<1, 32, 0, stream>>>(plan->view.public_payload, plan->view.public_coefficients,
-                                     s.terminal_tail_fields, witness, s.tau0_count, seed, proof, records);
+                                     s.terminal_tail_fields, witness, s.tau0_count, s.equality_low_bits,
+                                     seed, proof, records);
     status = cudaGetLastError();
     if (status != cudaSuccess || !s.tau0_count) return status;
     const unsigned work[] = {s.alpha_work, s.tau0_work, s.tau1_work};

@@ -360,7 +360,7 @@ cudaError_t prepare_scheduled_fold(ScheduledFold** out, const OpeningLevelLayout
     plan->records = binding;
     plan->payload = input.opening.public_payload;
     const WitnessBindingSchedule handoff{input.terminal_tail_fields, level.alpha_work, level.tau0_work,
-        level.tau1_work, level.variables, level.tau1_bits};
+        level.tau1_work, level.variables, level.tau1_bits, level.coefficient_bits};
     auto status = prepare_witness_binding(&plan->binding, input.successor, handoff);
     if (status == cudaSuccess) status = prepare_scheduled_witness(&plan->witness, level, input.groups,
         plan->group_count, input.opening, stream);

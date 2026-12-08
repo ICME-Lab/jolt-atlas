@@ -27,6 +27,7 @@ struct Stage1Source {
     const uint8_t* digits;
     const Ext* equality;
     const Duplex* transcript;
+    unsigned equality_low_bits{}; // trailing ring coordinates in transcript order
 };
 
 constexpr unsigned stage1_proof_capacity = 32 * (2 + 4 + 5) * 16 + (2 + 8 + 3) * 16 + 3 * 10;

@@ -11,6 +11,7 @@ struct WitnessBindingSchedule {
     // Predecessor ring-switch challenges, independent of the successor payload.
     unsigned alpha_work{}, tau0_work{}, tau1_work{};
     unsigned tau0_count{}, tau1_count{};
+    unsigned equality_low_bits{};
 };
 
 struct WitnessBindingRecords {

@@ -89,14 +89,58 @@ __global__ void produce(PackingInput input, const Ext* weights, const Ext* tail,
     }
 }
 
-__global__ void publish(PackingInput input, const Ext* parts, Ext* opening, unsigned* success) {
+__global__ void produce_dense(PackingInput input, unsigned lanes, const Ext* weights, const Ext* tail,
+                               const Ext* blocks, uint64_t* partials, Ext* opening) {
+    if (input.prior_success && !*input.prior_success) return;
+    const unsigned stride = input.degree / input.subring;
+    const unsigned c = blockIdx.y * (blockDim.x / lanes) + threadIdx.x / lanes;
+    const unsigned lane = threadIdx.x % lanes;
+    const auto* source = static_cast<const uint64_t*>(input.source);
+    const size_t live_positions = (input.live - 1) / input.degree + 1;
+    __shared__ Ext sums[threads / 32];
+    for (size_t block = blockIdx.x; block < input.blocks; block += gridDim.x) {
+        DotProduct low{}, high{};
+        if (c < input.subring) {
+            const size_t first = block * input.positions;
+            const unsigned live = unsigned(min(size_t(input.positions), live_positions - first));
+            for (unsigned p = 0; p < live; ++p) {
+                const size_t start = (first + p) * input.degree + c * stride;
+                for (unsigned j = lane; j < stride; j += lanes) {
+                    const size_t i = start + j;
+                    const uint64_t value = i < input.live ? source[i] : 0;
+                    const auto w = weights[p * stride + j];
+                    low.accumulate(value, w.c0);
+                    high.accumulate(value, w.c1);
+                }
+            }
+        }
+        Ext value{low.value(), high.value()};
+        for (unsigned step = lanes / 2; step; step /= 2) {
+            const Ext other{__shfl_down_sync(0xffffffffu, value.c0, step, lanes),
+                            __shfl_down_sync(0xffffffffu, value.c1, step, lanes)};
+            value = value + other;
+        }
+        Ext scalar{};
+        if (!lane && c < input.subring) {
+            const size_t offset = 2 * block * input.subring + c;
+            partials[offset] = value.c0;
+            partials[offset + input.subring] = value.c1;
+            scalar = value * tail[c];
+        }
+        scalar = reduce_block(scalar, sums);
+        if (!threadIdx.x) opening[block * gridDim.y + blockIdx.y] = scalar * blocks[block];
+        __syncthreads();
+    }
+}
+
+__global__ void publish(PackingInput input, const Ext* parts, size_t count, Ext* opening, unsigned* success) {
     if (input.prior_success && !*input.prior_success) {
         if (!threadIdx.x) *success = 0;
         return;
     }
     __shared__ Ext sums[threads / 32];
     Ext total{};
-    for (unsigned i = threadIdx.x; i < input.blocks; i += blockDim.x) total = total + parts[i];
+    for (size_t i = threadIdx.x; i < count; i += blockDim.x) total = total + parts[i];
     total = reduce_block(total, sums);
     if (!threadIdx.x) {
         *opening = total;
@@ -164,6 +208,7 @@ struct PackingPlan {
     uint64_t* partials;
     Ext* opening;
     unsigned* success;
+    unsigned dense_lanes{}, tiles{1};
     Ext* weights{}, *tail{}, *blocks{}, *partial_opening{}, *folded{};
 };
 
@@ -195,10 +240,17 @@ cudaError_t prepare_packing(PackingPlan** out, PackingInput input, uint64_t* par
     if (input.variables > axes.packing + axes.tail + axes.position + axes.block) return cudaErrorInvalidValue;
     auto* plan = new (std::nothrow) PackingPlan{input, axes, partials, opening, success};
     if (!plan) return cudaErrorMemoryAllocation;
+    const unsigned stride = input.degree / input.subring;
+    if (!input.digit_bits && stride >= 8) {
+        plan->dense_lanes = std::min(32u, stride);
+        const unsigned per_tile = threads / plan->dense_lanes;
+        plan->tiles = (input.subring - 1) / per_tile + 1;
+    }
     auto status = cudaMalloc(&plan->weights, span / input.subring * sizeof(Ext));
     if (status == cudaSuccess) status = cudaMalloc(&plan->tail, input.subring * sizeof(Ext));
     if (status == cudaSuccess) status = cudaMalloc(&plan->blocks, input.blocks * sizeof(Ext));
-    if (status == cudaSuccess) status = cudaMalloc(&plan->partial_opening, input.blocks * sizeof(Ext));
+    if (status == cudaSuccess)
+        status = cudaMalloc(&plan->partial_opening, size_t(input.blocks) * plan->tiles * sizeof(Ext));
     if (status == cudaSuccess) status = cudaMalloc(&plan->folded, size_t((input.blocks - 1) / 32 + 1) * 2 * input.subring * sizeof(Ext));
     if (status == cudaSuccess) *out = plan;
     else free_packing(plan);
@@ -214,9 +266,12 @@ cudaError_t record_packing(const PackingPlan* plan, cudaStream_t stream) {
     const auto blocks = std::min(65535u, input.blocks);
     if (input.digit_bits) produce<true><<<blocks, threads, 0, stream>>>(input, plan->weights, plan->tail, plan->blocks,
         plan->partials, plan->partial_opening);
+    else if (plan->dense_lanes) produce_dense<<<dim3(blocks, plan->tiles), threads, 0, stream>>>(
+        input, plan->dense_lanes, plan->weights, plan->tail, plan->blocks, plan->partials, plan->partial_opening);
     else produce<false><<<blocks, threads, 0, stream>>>(input, plan->weights, plan->tail, plan->blocks,
         plan->partials, plan->partial_opening);
-    publish<<<1, threads, 0, stream>>>(input, plan->partial_opening, plan->opening, plan->success);
+    publish<<<1, threads, 0, stream>>>(input, plan->partial_opening, size_t(input.blocks) * plan->tiles,
+        plan->opening, plan->success);
     return cudaGetLastError();
 }
 

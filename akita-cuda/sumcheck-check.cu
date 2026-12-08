@@ -1707,8 +1707,11 @@ static void check_terminal_opening() {
     free_terminal_opening(suffix);
 }
 
+template<unsigned degree, unsigned subring>
 static void check_coefficient_packing() {
-    constexpr unsigned degree = 64, subring = 32, positions = 2, blocks = 2, variables = 8;
+    constexpr unsigned positions = 2, blocks = 2, stride = degree / subring;
+    constexpr unsigned packing_bits = __builtin_ctz(stride), tail_bits = __builtin_ctz(subring);
+    constexpr unsigned ring_bits = packing_bits + tail_bits, variables = ring_bits + 2;
     constexpr size_t live = degree * positions * blocks - 3;
     const Ext unit{1, 0};
     std::array<Ext, variables> point{};
@@ -1722,7 +1725,7 @@ static void check_coefficient_packing() {
     Buffer<unsigned> success(1);
     coefficients.upload(source.data(), source.size());
     logical_point.upload(point.data(), point.size());
-    const FoldTerm terms[]{{0, -1}, {62, 2}, {14, 1}, {20, -2}};
+    const FoldTerm terms[]{{0, -1}, {degree - 2, 2}, {degree / 4, 1}, {degree / 2, -2}};
     challenges.upload(terms, std::size(terms));
     PackingPlan* plan = nullptr;
     check(prepare_packing(&plan, {coefficients.device, logical_point.device, live,
@@ -1743,14 +1746,14 @@ static void check_coefficient_packing() {
         for (unsigned c = 0; c < subring; ++c) {
             Ext value{};
             for (unsigned p = 0; p < positions; ++p) {
-                for (unsigned l = 0; l < 2; ++l) {
-                    const size_t i = (b * positions + p) * degree + 2 * c + l;
-                    if (i < live) value = value + Ext{source[i], 0} * eq(0, 1, l) * eq(6, 1, p);
+                for (unsigned l = 0; l < stride; ++l) {
+                    const size_t i = (b * positions + p) * degree + stride * c + l;
+                    if (i < live) value = value + Ext{source[i], 0} * eq(0, packing_bits, l) * eq(ring_bits, 1, p);
                 }
             }
             expected[2 * b * subring + c] = value.c0;
             expected[(2 * b + 1) * subring + c] = value.c1;
-            scalar = scalar + value * eq(1, 5, c) * eq(7, 1, b);
+            scalar = scalar + value * eq(packing_bits, tail_bits, c) * eq(ring_bits + 1, 1, b);
         }
     }
     std::array<uint64_t, 2 * subring> expected_reduced{}, expected_quotient{}, actual_reduced{}, actual_quotient{};
@@ -1759,7 +1762,7 @@ static void check_coefficient_packing() {
             for (unsigned c = 0; c < subring; ++c)
                 for (unsigned t = 0; t < 2; ++t) {
                     const auto term = terms[2 * b + t];
-                    const unsigned target = c + term.position / 2;
+                    const unsigned target = c + term.position / stride;
                     const unsigned index = plane * subring + target % subring;
                     const uint64_t value = reduce(wide(expected[(2 * b + plane) * subring + c],
                         signed_digit(term.coefficient).c0));
@@ -1782,7 +1785,11 @@ static void check_coefficient_packing() {
 }
 
 static void check_opening_components() {
-    check_coefficient_packing();
+    check_coefficient_packing<64, 32>();
+    check_coefficient_packing<64, 8>();
+    check_coefficient_packing<128, 8>();
+    check_coefficient_packing<2048, 64>();
+    check_coefficient_packing<2048, 32>();
     check_terminal_opening();
     check_fold_search(false, false);
     check_fold_search(true, false);

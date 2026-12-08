@@ -53,6 +53,11 @@ cudaError_t build_fold_search(FoldSearchPlan** plan, const Duplex* transcript, u
                               unsigned grind_blocks, const FoldSearchGroup* groups, unsigned group_count,
                               FoldSearchRecords* records, uint8_t* proof,
                               const unsigned* prior_success = nullptr);
+// Append to a containing graph. Keep the plan alive until that graph is destroyed.
+cudaError_t append_fold_search(FoldSearchPlan** plan, cudaGraph_t graph, cudaGraphNode_t before,
+                               cudaGraphNode_t* after, const Duplex* transcript, unsigned work_bits,
+                               unsigned grind_blocks, const FoldSearchGroup* groups, unsigned group_count,
+                               FoldSearchRecords* records, uint8_t* proof, const unsigned* prior_success);
 cudaError_t launch_fold_search(const FoldSearchPlan* plan, cudaStream_t stream);
 void free_fold_search(FoldSearchPlan* plan);
 

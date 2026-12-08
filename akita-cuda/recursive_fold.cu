@@ -33,35 +33,41 @@ struct RecursiveFoldPlan {
     cudaGraphExec_t graph{};
     FoldPrefixPlan* prefix{};
     uint8_t* packed{};
+    bool owned_packed{};
     unsigned* packed_ok{};
     Ext* powers{}, *partials{}, *claim{};
 };
 
-cudaError_t build_recursive_fold(RecursiveFoldPlan** result, RecursiveFoldInput input, RecursiveFoldOutput output) {
+cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph, cudaGraphNode_t before,
+                                   cudaGraphNode_t* after, RecursiveFoldInput input, RecursiveFoldOutput output) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
     const auto binding = witness_binding_schedule(input.binding);
-    if (!input.witness || !input.binding || !input.transcript || !input.rhs || !input.rhs_rows ||
+    if (!graph || !after || !input.witness || !input.binding || !input.transcript || !input.rhs || !input.rhs_rows ||
         !output.binding_proof || !output.binding || !output.first || !output.second ||
         (input.product_count && !input.products) ||
-        bool(input.setup) != bool(output.third) || !binding.tau0_count || binding.terminal_tail_fields ||
+        (input.packing_count && (!input.packing_products || !input.prior_success)) ||
+        bool(input.setup) != bool(output.third) || !binding.tau0_count ||
         binding.tau0_count != input.stage1.variables || input.stage1.live_digits != witness_digits(input.witness) ||
         input.stage1.digit_bits != witness_digit_bits(input.witness) ||
         input.stage1.digit_bits != witness_binding_digit_bits(input.binding) ||
         !input.rhs_row_count || input.rhs_row_count > INT32_MAX || !input.rhs_max_width || input.rhs_max_width > 2048 ||
-        output.binding_capacity < witness_binding_capacity(input.binding))
+        output.binding_capacity < witness_binding_capacity(input.binding) ||
+        (output.next_witness && output.next_witness_capacity < witness_bytes(input.witness)))
         return cudaErrorInvalidValue;
 
     auto* plan = new (std::nothrow) RecursiveFoldPlan;
     if (!plan) return cudaErrorMemoryAllocation;
     const size_t bytes = witness_bytes(input.witness);
-    auto status = cudaMalloc(&plan->packed, bytes);
+    plan->packed = output.next_witness;
+    plan->owned_packed = !plan->packed;
+    auto status = plan->owned_packed ? cudaMalloc(&plan->packed, bytes) : cudaSuccess;
     if (status == cudaSuccess) status = cudaMalloc(&plan->packed_ok, sizeof(unsigned));
     if (status == cudaSuccess) status = cudaMalloc(&plan->powers, input.rhs_max_width * sizeof(Ext));
     if (status == cudaSuccess) status = cudaMalloc(&plan->partials, input.rhs_row_count * sizeof(Ext));
     if (status == cudaSuccess) status = cudaMalloc(&plan->claim, sizeof(Ext));
 
-    cudaGraph_t prefix = nullptr, binding_graph = nullptr, graph = nullptr;
+    cudaGraph_t prefix{}, binding_graph{};
     cudaStream_t stream = nullptr;
     input.relation.relation_claim = plan->claim;
     if (status == cudaSuccess) status = build_fold_prefix_child(
@@ -70,6 +76,11 @@ cudaError_t build_recursive_fold(RecursiveFoldPlan** result, RecursiveFoldInput 
     if (status == cudaSuccess) status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
     if (status == cudaSuccess) status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (status == cudaSuccess) {
+        for (unsigned i = 0; status == cudaSuccess && i < input.packing_count; ++i) {
+            const auto& product = input.packing_products[i];
+            status = record_packing_fold(product.plan, product.terms, product.weight, input.prior_success,
+                product.reduced, product.quotient, stream);
+        }
         for (unsigned i = 0; status == cudaSuccess && i < input.product_count; ++i) {
             const auto& product = input.products[i];
             status = record_ring_product(product.plan, product.centered, product.result, stream, product.negacyclic);
@@ -82,13 +93,14 @@ cudaError_t build_recursive_fold(RecursiveFoldPlan** result, RecursiveFoldInput 
         if (status == cudaSuccess) status = record_ring_rhs_claim(output.binding, binding.tau1_count,
             input.rhs, input.rhs_coefficients, input.rhs_rows, input.rhs_row_count,
             input.rhs_max_width, plan->powers, plan->partials, plan->claim, stream);
+        if (status == cudaSuccess && input.weight_plan)
+            status = record_ring_weights(input.weight_plan, output.binding, stream);
         const auto end = cudaStreamEndCapture(stream, &binding_graph);
         if (status == cudaSuccess) status = end;
     }
     if (stream) cudaStreamDestroy(stream);
 
-    if (status == cudaSuccess) status = cudaGraphCreate(&graph, 0);
-    cudaGraphNode_t start{}, entry{}, bind_node{}, ready_node{}, condition_node{}, prefix_node{};
+    cudaGraphNode_t start{}, bind_node{}, ready_node{}, condition_node{}, prefix_node{};
     cudaGraphConditionalHandle request{}, gate{};
     if (status == cudaSuccess) status = cudaGraphConditionalHandleCreate(&request, graph, 0, cudaGraphCondAssignDefault);
     void* start_args[] = {&request, &input.prior_success, &output};
@@ -96,13 +108,13 @@ cudaError_t build_recursive_fold(RecursiveFoldPlan** result, RecursiveFoldInput 
     start_node.func = reinterpret_cast<void*>(begin);
     start_node.gridDim = start_node.blockDim = 1;
     start_node.kernelParams = start_args;
-    if (status == cudaSuccess) status = cudaGraphAddKernelNode(&start, graph, nullptr, 0, &start_node);
+    if (status == cudaSuccess) status = cudaGraphAddKernelNode(&start, graph, before ? &before : nullptr, before ? 1 : 0, &start_node);
     cudaGraphNodeParams outer{};
     outer.type = cudaGraphNodeTypeConditional;
     outer.conditional.handle = request;
     outer.conditional.type = cudaGraphCondTypeIf;
     outer.conditional.size = 1;
-    if (status == cudaSuccess) status = cudaGraphAddNode(&entry, graph, &start, nullptr, 1, &outer);
+    if (status == cudaSuccess) status = cudaGraphAddNode(after, graph, &start, nullptr, 1, &outer);
     const auto admitted = status == cudaSuccess ? outer.conditional.phGraph_out[0] : nullptr;
     if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&bind_node, admitted, nullptr, 0, binding_graph);
     if (status == cudaSuccess) status = cudaGraphConditionalHandleCreate(&gate, graph, 0, cudaGraphCondAssignDefault);
@@ -121,8 +133,6 @@ cudaError_t build_recursive_fold(RecursiveFoldPlan** result, RecursiveFoldInput 
     if (status == cudaSuccess) status = cudaGraphAddNode(&condition_node, admitted, &ready_node, nullptr, 1, &condition);
     if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(
         &prefix_node, condition.conditional.phGraph_out[0], nullptr, 0, prefix);
-    if (status == cudaSuccess) status = cudaGraphInstantiate(&plan->graph, graph, 0);
-    if (graph) cudaGraphDestroy(graph);
     if (binding_graph) cudaGraphDestroy(binding_graph);
     if (prefix) cudaGraphDestroy(prefix);
     if (status == cudaSuccess) *result = plan;
@@ -130,15 +140,35 @@ cudaError_t build_recursive_fold(RecursiveFoldPlan** result, RecursiveFoldInput 
     return status;
 }
 
+cudaError_t build_recursive_fold(RecursiveFoldPlan** out, RecursiveFoldInput input, RecursiveFoldOutput output) {
+    if (!out) return cudaErrorInvalidValue;
+    *out = nullptr;
+    cudaGraph_t graph{};
+    cudaGraphNode_t last{};
+    auto status = cudaGraphCreate(&graph, 0);
+    if (status == cudaSuccess) status = append_recursive_fold(out, graph, nullptr, &last, input, output);
+    if (status == cudaSuccess) status = cudaGraphInstantiate(&(*out)->graph, graph, 0);
+    if (graph) cudaGraphDestroy(graph);
+    if (status != cudaSuccess) {
+        free_recursive_fold(*out);
+        *out = nullptr;
+    }
+    return status;
+}
+
 cudaError_t launch_recursive_fold(const RecursiveFoldPlan* plan, cudaStream_t stream) {
-    return plan ? cudaGraphLaunch(plan->graph, stream) : cudaErrorInvalidValue;
+    return plan && plan->graph ? cudaGraphLaunch(plan->graph, stream) : cudaErrorInvalidValue;
+}
+
+const uint8_t* recursive_witness(const RecursiveFoldPlan* plan) {
+    return plan ? plan->packed : nullptr;
 }
 
 void free_recursive_fold(RecursiveFoldPlan* plan) {
     if (!plan) return;
     if (plan->graph) cudaGraphExecDestroy(plan->graph);
     if (plan->prefix) free_fold_prefix(plan->prefix);
-    if (plan->packed) cudaFree(plan->packed);
+    if (plan->owned_packed) cudaFree(plan->packed);
     if (plan->packed_ok) cudaFree(plan->packed_ok);
     if (plan->powers) cudaFree(plan->powers);
     if (plan->partials) cudaFree(plan->partials);

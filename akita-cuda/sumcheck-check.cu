@@ -1,9 +1,11 @@
 #include "fold_prefix.cuh"
+#include "coefficient_packing.cuh"
 #include "eor.cuh"
 #include "fold_response.cuh"
 #include "fold_search.cuh"
 #include "opening_wire.cuh"
 #include "terminal.cuh"
+#include "terminal_opening.cuh"
 #include "witness.cuh"
 #include "range_math.cuh"
 
@@ -1626,7 +1628,162 @@ static void check_fold_search(bool filtered, bool impossible) {
     free_fold_search(plan);
 }
 
+static void check_terminal_opening() {
+    constexpr unsigned variables = 5, degree = 32;
+    std::array<uint8_t, 12> zeros{}; // 32 logical digits, three bits per digit
+    std::array<Ext, variables> point{};
+    for (unsigned i = 0; i < variables; ++i) point[i] = {i + 2, i + 3};
+    Buffer<uint8_t> witness(zeros.size());
+    Buffer<Ext> logical_point(variables), opening(1);
+    Buffer<Duplex> seed(1);
+    Buffer<unsigned> predecessor(1);
+    witness.upload(zeros.data(), zeros.size());
+    logical_point.upload(point.data(), point.size());
+    const Ext zero{};
+    opening.upload(&zero);
+    Duplex initial{};
+    initial.words[24] = 517;
+    initial.squeeze = 17;
+    seed.upload(&initial);
+    const unsigned live = 1;
+    predecessor.upload(&live);
+    const TerminalOpeningInput input{
+        {witness.device, logical_point.device, opening.device, seed.device, degree, 3, variables, variables, 0,
+         predecessor.device},
+        {degree, degree, 1, 0, 1, 1, 6}, {0, 0, {}, false, 0, 2, 4},
+        1, 1, 1, 3, 0, 4
+    };
+    cudaGraph_t graph{};
+    cudaGraphExec_t exec{};
+    cudaGraphNode_t terminal{}, assemble{};
+    TerminalOpeningPlan* suffix = nullptr;
+    OpeningWirePlan* wire = nullptr;
+    check(cudaGraphCreate(&graph, 0));
+    check(append_terminal_opening(&suffix, input, graph, nullptr, &terminal));
+    const auto* fragments = terminal_opening_fragments(suffix);
+    check(prepare_opening_wire(&wire, fragments, terminal_opening_fragment_count, nullptr));
+    Buffer<uint8_t> proof(opening_wire_capacity(wire));
+    Buffer<OpeningWireRecords> output(1);
+    cudaStream_t stream{};
+    cudaGraph_t captured{};
+    check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
+    check(record_opening_wire(wire, proof.device, opening_wire_capacity(wire), output.device, stream));
+    check(cudaStreamEndCapture(stream, &captured));
+    check(cudaGraphAddChildGraphNode(&assemble, graph, &terminal, 1, captured));
+    check(cudaGraphInstantiate(&exec, graph, 0));
+    check(cudaGraphDestroy(captured));
+    check(cudaGraphDestroy(graph));
+    check(cudaStreamDestroy(stream));
+    check(cudaGraphLaunch(exec, nullptr));
+    check(cudaDeviceSynchronize());
+
+    // Two column partials, four quadratic sumcheck messages and the final
+    // claim all vanish. The first nonce is admissible. The zero Z encoding
+    // has 32 one-bit codewords and one four-byte length.
+    constexpr unsigned eor_size = 32 + (variables - 1) * 32 + 16;
+    constexpr unsigned expected_size = eor_size + 32 + 1 + 8;
+    OpeningWireRecords record{};
+    output.download(&record);
+    require(record.success && record.size == expected_size, "terminal suffix wire length");
+    std::array<uint8_t, expected_size> bytes{};
+    proof.download(bytes.data(), bytes.size());
+    for (unsigned i = 0; i < eor_size; ++i) require(bytes[i] == 0, "terminal suffix EOR");
+    // SHA3-256 over the upstream field-digest tag followed by one zero ring.
+    constexpr uint8_t digest[]{
+        0x77, 0x38, 0x64, 0xe6, 0xba, 0x30, 0x2e, 0xe5, 0x57, 0xa0, 0x63, 0xfb, 0x4a, 0xb6, 0xd4, 0x43, 0x74, 0xa8, 0x48, 0x1f, 0x53, 0xa9, 0x52, 0x3e, 0x22, 0x86, 0xaf, 0xcd, 0x07, 0xa8, 0xb1, 0x2d
+    };
+    require(!std::memcmp(bytes.data() + eor_size, digest, sizeof(digest)), "terminal suffix E digest");
+    const uint8_t z[]{0, 4, 0, 0, 0, 0, 0, 0, 0};
+    require(!std::memcmp(bytes.data() + eor_size + 32, z, sizeof(z)), "terminal suffix nonce and Golomb–Rice wire");
+    const unsigned rejected = 0;
+    predecessor.upload(&rejected);
+    check(cudaGraphLaunch(exec, nullptr));
+    check(cudaDeviceSynchronize());
+    output.download(&record);
+    require(!record.success && record.size == 0, "terminal suffix consumed a rejected predecessor");
+    check(cudaGraphExecDestroy(exec));
+    free_opening_wire(wire);
+    free_terminal_opening(suffix);
+}
+
+static void check_coefficient_packing() {
+    constexpr unsigned degree = 64, subring = 32, positions = 2, blocks = 2, variables = 8;
+    constexpr size_t live = degree * positions * blocks - 3;
+    const Ext unit{1, 0};
+    std::array<Ext, variables> point{};
+    std::vector<uint64_t> source(live);
+    for (unsigned i = 0; i < variables; ++i) point[i] = {3 + i, 5 + i};
+    for (size_t i = 0; i < live; ++i) source[i] = (i * 13) % 79;
+    Buffer<uint64_t> coefficients(source.size()), partials(2 * subring * blocks);
+    Buffer<uint64_t> reduced(2 * subring), quotient(2 * subring);
+    Buffer<FoldTerm> challenges(2 * blocks);
+    Buffer<Ext> logical_point(variables), evaluation(1);
+    Buffer<unsigned> success(1);
+    coefficients.upload(source.data(), source.size());
+    logical_point.upload(point.data(), point.size());
+    const FoldTerm terms[]{{0, -1}, {62, 2}, {14, 1}, {20, -2}};
+    challenges.upload(terms, std::size(terms));
+    PackingPlan* plan = nullptr;
+    check(prepare_packing(&plan, {coefficients.device, logical_point.device, live,
+        variables, degree, subring, positions, blocks}, partials.device, evaluation.device, success.device));
+    check(record_packing(plan, nullptr));
+    check(record_packing_fold(plan, challenges.device, 2, success.device, reduced.device, quotient.device, nullptr));
+    check(cudaDeviceSynchronize());
+
+    const auto eq = [&](unsigned start, unsigned bits, unsigned index) {
+        Ext value = unit;
+        for (unsigned i = 0; i < bits; ++i)
+            value = value * ((index & (1u << i)) ? point[start + i] : unit - point[start + i]);
+        return value;
+    };
+    std::array<uint64_t, 2 * subring * blocks> expected{};
+    Ext scalar{};
+    for (unsigned b = 0; b < blocks; ++b) {
+        for (unsigned c = 0; c < subring; ++c) {
+            Ext value{};
+            for (unsigned p = 0; p < positions; ++p) {
+                for (unsigned l = 0; l < 2; ++l) {
+                    const size_t i = (b * positions + p) * degree + 2 * c + l;
+                    if (i < live) value = value + Ext{source[i], 0} * eq(0, 1, l) * eq(6, 1, p);
+                }
+            }
+            expected[2 * b * subring + c] = value.c0;
+            expected[(2 * b + 1) * subring + c] = value.c1;
+            scalar = scalar + value * eq(1, 5, c) * eq(7, 1, b);
+        }
+    }
+    std::array<uint64_t, 2 * subring> expected_reduced{}, expected_quotient{}, actual_reduced{}, actual_quotient{};
+    for (unsigned b = 0; b < blocks; ++b)
+        for (unsigned plane = 0; plane < 2; ++plane)
+            for (unsigned c = 0; c < subring; ++c)
+                for (unsigned t = 0; t < 2; ++t) {
+                    const auto term = terms[2 * b + t];
+                    const unsigned target = c + term.position / 2;
+                    const unsigned index = plane * subring + target % subring;
+                    const uint64_t value = reduce(wide(expected[(2 * b + plane) * subring + c],
+                        signed_digit(term.coefficient).c0));
+                    if (target >= subring) {
+                        expected_reduced[index] = sub(expected_reduced[index], value);
+                        expected_quotient[index] = add(expected_quotient[index], value);
+                    } else {
+                        expected_reduced[index] = add(expected_reduced[index], value);
+                    }
+                }
+    std::array<uint64_t, 2 * subring * blocks> actual{};
+    Ext folded{};
+    partials.download(actual.data(), actual.size());
+    reduced.download(actual_reduced.data(), actual_reduced.size());
+    quotient.download(actual_quotient.data(), actual_quotient.size());
+    evaluation.download(&folded);
+    require(actual == expected && folded.c0 == scalar.c0 && folded.c1 == scalar.c1, "coefficient packing partials");
+    require(expected_reduced == actual_reduced && expected_quotient == actual_quotient, "coefficient packing products");
+    free_packing(plan);
+}
+
 static void check_opening_components() {
+    check_coefficient_packing();
+    check_terminal_opening();
     check_fold_search(false, false);
     check_fold_search(true, false);
     check_fold_search(true, true);

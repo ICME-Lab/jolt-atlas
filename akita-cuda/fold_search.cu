@@ -417,12 +417,13 @@ cudaError_t record_group(FoldSearchPlan& plan, const Group& group, FoldSearchRec
 
 } // namespace
 
-cudaError_t build_fold_search(FoldSearchPlan** out, const Duplex* transcript, unsigned work_bits,
-                              unsigned grind_blocks, const FoldSearchGroup* groups, unsigned group_count,
-                              FoldSearchRecords* records, uint8_t* proof, const unsigned* prior_success) {
+cudaError_t append_fold_search(FoldSearchPlan** out, cudaGraph_t graph, cudaGraphNode_t before,
+                               cudaGraphNode_t* after, const Duplex* transcript, unsigned work_bits,
+                               unsigned grind_blocks, const FoldSearchGroup* groups, unsigned group_count,
+                               FoldSearchRecords* records, uint8_t* proof, const unsigned* prior_success) {
     if (!out) return cudaErrorInvalidValue;
     *out = nullptr;
-    if (!transcript || !groups || !group_count || !records || !proof || work_bits > 57 || !grind_blocks)
+    if (!graph || !after || !transcript || !groups || !group_count || !records || !proof || work_bits > 57 || !grind_blocks)
         return cudaErrorInvalidValue;
 
     std::unique_ptr<FoldSearchPlan, decltype(&free_fold_search)> plan(new (std::nothrow) FoldSearchPlan, free_fold_search);
@@ -440,23 +441,21 @@ cudaError_t build_fold_search(FoldSearchPlan** out, const Duplex* transcript, un
     if (status == cudaSuccess && plan->scan_bytes) status = cudaMalloc(&plan->scan, plan->scan_bytes);
     if (status == cudaSuccess && work_bits > single_block_grind_bits) status = cudaMalloc(&plan->grind, sizeof(GrindWork));
 
-    cudaGraph_t graph{};
-    cudaGraphNode_t start{}, loop{};
+    cudaGraphNode_t start{};
     cudaGraphConditionalHandle repeat{};
-    if (status == cudaSuccess) status = cudaGraphCreate(&graph, 0);
     if (status == cudaSuccess) status = cudaGraphConditionalHandleCreate(&repeat, graph, 0, cudaGraphCondAssignDefault);
     void* args[] = {&transcript, &prior_success, &records, &repeat};
     cudaKernelNodeParams init{};
     init.func = reinterpret_cast<void*>(begin);
     init.gridDim = init.blockDim = 1;
     init.kernelParams = args;
-    if (status == cudaSuccess) status = cudaGraphAddKernelNode(&start, graph, nullptr, 0, &init);
+    if (status == cudaSuccess) status = cudaGraphAddKernelNode(&start, graph, before ? &before : nullptr, before ? 1 : 0, &init);
     cudaGraphNodeParams condition{};
     condition.type = cudaGraphNodeTypeConditional;
     condition.conditional.handle = repeat;
     condition.conditional.type = cudaGraphCondTypeWhile;
     condition.conditional.size = 1;
-    if (status == cudaSuccess) status = cudaGraphAddNode(&loop, graph, &start, nullptr, 1, &condition);
+    if (status == cudaSuccess) status = cudaGraphAddNode(after, graph, &start, nullptr, 1, &condition);
     cudaStream_t stream{};
     if (status == cudaSuccess) status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
     if (status == cudaSuccess) status = cudaStreamBeginCaptureToGraph(
@@ -478,14 +477,31 @@ cudaError_t build_fold_search(FoldSearchPlan** out, const Duplex* transcript, un
         if (status == cudaSuccess) status = end;
     }
     if (stream) cudaStreamDestroy(stream);
-    if (status == cudaSuccess) status = cudaGraphInstantiate(&plan->executable, graph, 0);
-    if (graph) cudaGraphDestroy(graph);
     if (status == cudaSuccess) *out = plan.release();
     return status;
 }
 
+cudaError_t build_fold_search(FoldSearchPlan** out, const Duplex* transcript, unsigned work_bits,
+                              unsigned grind_blocks, const FoldSearchGroup* groups, unsigned group_count,
+                              FoldSearchRecords* records, uint8_t* proof, const unsigned* prior_success) {
+    if (!out) return cudaErrorInvalidValue;
+    *out = nullptr;
+    cudaGraph_t graph{};
+    auto status = cudaGraphCreate(&graph, 0);
+    cudaGraphNode_t last{};
+    if (status == cudaSuccess) status = append_fold_search(out, graph, nullptr, &last, transcript,
+        work_bits, grind_blocks, groups, group_count, records, proof, prior_success);
+    if (status == cudaSuccess) status = cudaGraphInstantiate(&(*out)->executable, graph, 0);
+    if (graph) cudaGraphDestroy(graph);
+    if (status != cudaSuccess) {
+        free_fold_search(*out);
+        *out = nullptr;
+    }
+    return status;
+}
+
 cudaError_t launch_fold_search(const FoldSearchPlan* plan, cudaStream_t stream) {
-    return plan ? cudaGraphLaunch(plan->executable, stream) : cudaErrorInvalidValue;
+    return plan && plan->executable ? cudaGraphLaunch(plan->executable, stream) : cudaErrorInvalidValue;
 }
 
 void free_fold_search(FoldSearchPlan* plan) {

@@ -1,0 +1,103 @@
+// Test the GPU wire bytes with the pinned public verifier.
+use akita_config::{RecursiveCommitmentConfig, proof_optimized::fp64};
+use akita_cpu_backend::{CpuBackend, DensePoly, GroupContext};
+use akita_params::{BasisMode, ChunkedWitnessCfg, lagrange_weights};
+use akita_pcs::AkitaCommitmentScheme;
+use akita_prover::SelectedProverOpeningData;
+use akita_types::{GroupBatchStatement, OpeningClaims, PolynomialGroupClaims};
+use akita_verifier::SetupPolicy;
+use jolt_field::{CanonicalEncoding, ExtField, Ring, Zero};
+use std::{env, error::Error, fs, path::Path};
+
+type Config = RecursiveCommitmentConfig<fp64::Dense>;
+type F = fp64::Field;
+type E = fp64::ExtensionField;
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+fn run(checkout: &Path, proof_path: &Path, variables: usize, reference: bool) -> Result<()> {
+    let session = b"akita-cuda-fp64-opening";
+    let basis = BasisMode::Lagrange;
+    let catalog = fs::read(checkout.join("artifacts/schedules/fp64_dense_recursive.aks"))?;
+    let scheme = AkitaCommitmentScheme::<Config>::from_schedule_artifact(
+        &catalog,
+        ChunkedWitnessCfg::default_non_chunked(),
+    )?;
+    let setup = scheme.setup_prover(variables, 1)?;
+    let backend = CpuBackend::<F, E>::new(setup.expanded.clone())?;
+
+    let source: Vec<F> = (0..1usize << variables)
+        .map(|i| F::from_u128_reduced((i as u64).wrapping_mul(0x9e3779b97f4a7c15) as u128))
+        .collect();
+    let point: Vec<E> = (0..variables)
+        .map(|i| E::from_base_slice(&[F::from_u64(i as u64 + 2), F::from_u64(i as u64 + 3)]))
+        .collect();
+    let evaluation = source
+        .iter()
+        .zip(lagrange_weights(&point)?)
+        .fold(E::zero(), |sum, (&value, weight)| {
+            sum + weight * E::from_base_slice(&[value, F::zero()])
+        });
+    let output = backend.commit(
+        scheme.schedules(),
+        &backend.import_source(vec![DensePoly::from_field_evals(variables, &source)?])?,
+        GroupContext::scheduler_without_precommitted_groups(),
+    )?;
+    let commitment = output.committed_group;
+    let claim = PolynomialGroupClaims::new(point.clone(), vec![evaluation], commitment.clone())?;
+    let opening = SelectedProverOpeningData::from_committed_claims::<Config>(
+        OpeningClaims::from_groups(vec![claim])?,
+        vec![output.private_handle],
+        scheme.schedules(),
+    )?;
+    let selection = opening.selection();
+    let proof = if reference {
+        scheme.batched_prove(&setup, opening, &backend, session, basis)?
+    } else {
+        fs::read(proof_path)?
+    };
+    let claims = OpeningClaims::from_groups(vec![PolynomialGroupClaims::new(
+        point,
+        vec![evaluation],
+        &commitment,
+    )?])?;
+    let statement = GroupBatchStatement::new(selection, claims)?;
+    let verifier = scheme.verifier(scheme.setup_verifier(&setup)?)?;
+    verifier.batched_verify(&proof, session, statement, basis, SetupPolicy::Check(None))?;
+    if reference {
+        fs::write(proof_path, &proof)?;
+    }
+    println!(
+        "Verified {} proof bytes for 2^{variables} fp64 coefficients",
+        proof.len()
+    );
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.len() != 4 || (args[2] != "verify" && args[2] != "reference") {
+        return Err("expected: CHECKOUT PROOF verify|reference VARIABLES".into());
+    }
+    let variables = args[3]
+        .to_str()
+        .ok_or("invalid variables")?
+        .parse::<usize>()?;
+    if variables >= usize::BITS as usize {
+        return Err("variables overflow the source length".into());
+    }
+    // Akita uses fixed-size ring buffers on the prover's stack.
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(move || {
+            run(
+                Path::new(&args[0]),
+                Path::new(&args[1]),
+                variables,
+                args[2] == "reference",
+            )
+            .map_err(|error| error.to_string())
+        })?
+        .join()
+        .map_err(|_| "Akita oracle thread panicked")??;
+    Ok(())
+}

@@ -1,5 +1,5 @@
 #include "commitment_handoff.cuh"
-#include "duplex.cuh"
+#include "field_digest.cuh"
 #include "kernel_common.cuh"
 #include "opening_kernels.cuh"
 #include "proof_wire.cuh"
@@ -11,42 +11,15 @@ namespace {
 
 constexpr size_t max_nonce_bytes = 10;
 
-// DigestHasher under Akita's default transcript-keccak feature is SHA3-256.
-// The proof sponge itself remains the ordinary Keccak overwrite duplex.
-__device__ uint64_t field_digest_lane(const uint64_t* fields, unsigned count) {
-    constexpr char tag[32] = "akita-pcs/field-digest/v8";
-    const unsigned lane = threadIdx.x;
-    uint64_t tag_word = 0;
-    if (lane < 4) {
-        for (unsigned byte = 0; byte < 8; ++byte)
-            tag_word |= uint64_t(uint8_t(tag[lane * 8 + byte])) << (byte * 8);
-    }
-    uint64_t state = 0;
-    for (size_t begin = 0; begin <= size_t(count) + 4; begin += 17) {
-        const size_t i = begin + lane;
-        uint64_t word = 0;
-        if (lane < 17) {
-            if (i < 4) word = tag_word;
-            else if (i < size_t(count) + 4) word = fields[i - 4];
-            if (begin + 17 > size_t(count) + 4) {
-                if (i == size_t(count) + 4) word ^= 0x06;
-                if (lane == 16) word ^= uint64_t{1} << 63;
-            }
-        }
-        state = keccak(state ^ word, lane);
-    }
-    return state;
-}
-
 __global__ void put_binding(const uint64_t* payload, size_t fields, unsigned tail,
-                            const uint8_t* witness, const Duplex* seed, uint8_t* proof,
+                            const uint8_t* witness, unsigned tau0_count, const Duplex* seed, uint8_t* proof,
                             WitnessBindingRecords* records) {
     auto* words = reinterpret_cast<uint64_t*>(proof);
     const size_t prefix = fields - tail;
     if (threadIdx.x == 0) {
         records->success = seed->absorb <= 17 && seed->squeeze <= 17;
         records->proof_bytes = 0;
-        records->source = tail ? Stage1Source{} : Stage1Source{witness, records->tau0, &records->transcript};
+        records->source = tau0_count ? Stage1Source{witness, records->tau0, &records->transcript} : Stage1Source{};
     }
     if (seed->absorb > 17 || seed->squeeze > 17) return;
 
@@ -70,16 +43,6 @@ __global__ void put_binding(const uint64_t* payload, size_t fields, unsigned tai
     if (threadIdx.x == 0) records->proof_bytes = (prefix + (tail ? 4 : 0)) * 8;
 }
 
-unsigned challenge_words(unsigned count) {
-    const unsigned needed = 2 * count;
-    for (unsigned spare = 0;; ++spare) {
-        unsigned log = 0;
-        for (unsigned x = needed + spare - 1; x; x >>= 1) ++log;
-        // Jolt's pooled rejection rule: 64 - ceil_log2(59) = 58.
-        if ((spare + 1) * (58 - log) >= 161) return needed + spare;
-    }
-}
-
 __global__ void ring_challenges(unsigned slot, unsigned count, unsigned candidates,
                                 unsigned work, uint8_t* proof, WitnessBindingRecords* records) {
     if (!records->success) return;
@@ -89,30 +52,9 @@ __global__ void ring_challenges(unsigned slot, unsigned count, unsigned candidat
     }
     Ext* output = slot == 0 ? &records->alpha : slot == 1 ? records->tau0 : records->tau1;
     DuplexWarp transcript(records->transcript);
-    transcript.absorb_at = 0;
-    unsigned accepted = 0;
-    while (candidates) {
-        if (transcript.squeeze_at == 17) {
-            transcript.word = keccak(transcript.word, threadIdx.x);
-            transcript.squeeze_at = 0;
-        }
-        const unsigned take = min(candidates, 17 - transcript.squeeze_at);
-        const bool active = threadIdx.x < take;
-        const uint64_t value = lane_word(transcript.word, active ? transcript.squeeze_at + threadIdx.x : 0);
-        const unsigned mask = __ballot_sync(0xffffffffu, active && value < modulus);
-        if (mask & (1u << threadIdx.x)) {
-            const unsigned index = accepted + __popc(mask & ((1u << threadIdx.x) - 1));
-            if (index < 2 * count) {
-                if (index & 1) output[index / 2].c1 = value;
-                else output[index / 2].c0 = value;
-            }
-        }
-        accepted += __popc(mask);
-        candidates -= take;
-        transcript.squeeze_at += take;
-    }
+    const bool accepted = draw_extensions(transcript, output, count, candidates);
     transcript.store(records->transcript);
-    if (threadIdx.x == 0) records->success = accepted >= 2 * count;
+    if (threadIdx.x == 0) records->success = accepted;
 }
 
 constexpr unsigned rhs_threads = 256;
@@ -215,8 +157,8 @@ cudaError_t prepare_witness_binding(WitnessBindingPlan** output, CommitmentPlan*
     const auto view = commitment_view(commitment);
     if (!view.input_digit_bits || view.public_coefficients > (UINT32_MAX - 3 * max_nonce_bytes) / 8
         || (schedule.terminal_tail_fields > view.public_coefficients)
-        || (schedule.terminal_tail_fields && (view.outer || schedule.tau0_count || schedule.tau1_count
-            || schedule.alpha_work || schedule.tau0_work || schedule.tau1_work))
+        || (schedule.terminal_tail_fields && view.outer)
+        || (!schedule.tau0_count && (schedule.alpha_work || schedule.tau0_work || schedule.tau1_count))
         || (!schedule.terminal_tail_fields && (!view.outer || !schedule.tau0_count))
         || (!schedule.tau1_count && schedule.tau1_work))
         return cudaErrorInvalidValue;
@@ -241,8 +183,9 @@ cudaError_t prepare_witness_binding(WitnessBindingPlan** output, CommitmentPlan*
 size_t witness_binding_capacity(const WitnessBindingPlan* plan) {
     if (!plan) return 0;
     const auto s = plan->schedule;
-    if (s.terminal_tail_fields) return (plan->view.public_coefficients - s.terminal_tail_fields + 4) * 8;
-    return plan->view.public_coefficients * 8 + max_nonce_bytes *
+    const size_t fields = s.terminal_tail_fields
+        ? plan->view.public_coefficients - s.terminal_tail_fields + 4 : plan->view.public_coefficients;
+    return fields * 8 + max_nonce_bytes *
         (unsigned(s.alpha_work != 0) + unsigned(s.tau0_work != 0) + unsigned(s.tau1_work != 0));
 }
 
@@ -264,9 +207,9 @@ cudaError_t record_witness_binding(const WitnessBindingPlan* plan, const uint8_t
     if (status != cudaSuccess) return status;
     const auto s = plan->schedule;
     put_binding<<<1, 32, 0, stream>>>(plan->view.public_payload, plan->view.public_coefficients,
-                                     s.terminal_tail_fields, witness, seed, proof, records);
+                                     s.terminal_tail_fields, witness, s.tau0_count, seed, proof, records);
     status = cudaGetLastError();
-    if (status != cudaSuccess || s.terminal_tail_fields) return status;
+    if (status != cudaSuccess || !s.tau0_count) return status;
     const unsigned work[] = {s.alpha_work, s.tau0_work, s.tau1_work};
     const unsigned count[] = {1, s.tau0_count, s.tau1_count};
     for (unsigned i = 0; i < 3 && status == cudaSuccess; ++i) {
@@ -274,7 +217,7 @@ cudaError_t record_witness_binding(const WitnessBindingPlan* plan, const uint8_t
         status = record_grind(&records->transcript, work[i], plan->blocks, plan->scratch,
                               records->nonces + i, &records->success, stream);
         if (status != cudaSuccess) return status;
-        ring_challenges<<<1, 32, 0, stream>>>(i, count[i], challenge_words(count[i]), work[i], proof, records);
+        ring_challenges<<<1, 32, 0, stream>>>(i, count[i], pooled_extension_words(count[i]), work[i], proof, records);
         status = cudaGetLastError();
     }
     return status;

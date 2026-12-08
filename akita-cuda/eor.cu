@@ -57,7 +57,8 @@ __device__ void absorb(DuplexWarp& transcript, Ext x) {
 
 // A table per eight-coordinate window avoids recomputing the full equality
 // polynomial independently for each tail entry.
-__global__ void equality_windows(const Ext* point, unsigned bits, Ext* windows) {
+__global__ void equality_windows(const Ext* point, unsigned bits, Ext* windows, const unsigned* prior_success) {
+    if (prior_success && !*prior_success) return;
     const unsigned start = blockIdx.x * window_bits;
     const unsigned width = min(window_bits, bits - start);
     if (threadIdx.x < (1u << width))
@@ -66,6 +67,7 @@ __global__ void equality_windows(const Ext* point, unsigned bits, Ext* windows) 
 
 __global__ void prepare_tables(EorInput input, unsigned windows, const Ext* eq, Entry* entries,
                                Totals* sums) {
+    if (input.prior_success && !*input.prior_success) return;
     __shared__ Totals warps[threads / 32];
     Totals sum{};
     const size_t len = size_t{1} << (input.variables - 1);
@@ -86,6 +88,10 @@ __global__ void prepare_tables(EorInput input, unsigned windows, const Ext* eq, 
 }
 
 __global__ void bind_partials(EorInput input, const Totals* sums, unsigned count, EorRecords* out) {
+    if (input.prior_success && !*input.prior_success) {
+        if (!threadIdx.x) out->success = out->proof_size = 0;
+        return;
+    }
     __shared__ Totals warps[threads / 32];
     Totals total{};
     for (unsigned i = threadIdx.x; i < count; i += threads) total = total + sums[i];
@@ -300,7 +306,7 @@ cudaError_t record_eor(const EorPlan* plan, cudaStream_t stream) {
     const unsigned rounds = input.variables - 1;
     const size_t len = size_t{1} << rounds;
     const unsigned windows = (rounds + window_bits - 1) / window_bits;
-    if (windows) equality_windows<<<windows, threads, 0, stream>>>(input.point + 1, rounds, plan->windows);
+    if (windows) equality_windows<<<windows, threads, 0, stream>>>(input.point + 1, rounds, plan->windows, input.prior_success);
     prepare_tables<<<grid(len), threads, 0, stream>>>(input, windows, plan->windows, plan->first, plan->sums);
     bind_partials<<<1, threads, 0, stream>>>(input, plan->sums, grid(len), out);
     auto status = cudaGetLastError();

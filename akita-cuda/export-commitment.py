@@ -17,6 +17,11 @@ def main():
     parser.add_argument("akita", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--toolchain", default="1.99.1")
+    parser.add_argument("--target-dir", type=Path)
+    proof_mode = parser.add_mutually_exclusive_group()
+    proof_mode.add_argument("--verify-opening", type=Path, metavar="PROOF")
+    proof_mode.add_argument("--write-opening-reference", type=Path, metavar="PROOF")
+    parser.add_argument("--variables", type=int, default=21)
     args = parser.parse_args()
     root = args.akita.resolve()
     actual = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
@@ -24,13 +29,21 @@ def main():
         parser.error(f"Expected Akita {REVISION}, found {actual}")
     files = ("oracle.akcommit", "workload.akcommit", "binding.akcommit")
     output = args.output.resolve()
-    output.mkdir(parents=True, exist_ok=True)
+    opening = args.verify_opening or args.write_opening_reference
+    if not opening:
+        output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as task:
         project = Path(task)
         (project / "src").mkdir()
-        shutil.copyfile(Path(__file__).with_suffix(".rs"), project / "src/main.rs")
+        source = Path(__file__).with_name("opening-oracle.rs") if opening else Path(__file__).with_suffix(".rs")
+        shutil.copyfile(source, project / "src/main.rs")
         crates = ["akita-config", "akita-params", "akita-types", "akita-cpu-backend", "akita-pcs"]
+        if opening:
+            crates.remove("akita-pcs")
+            crates.extend(["akita-prover", "akita-verifier"])
         deps = "\n".join(f'{name} = {{ path = {json.dumps(str(root / "crates" / name))} }}' for name in crates)
+        if opening:
+            deps += f'\nakita-pcs = {{ path = {json.dumps(str(root / "crates/akita-pcs"))}, features = ["cuda-sumcheck-no-pow"] }}'
         (project / "Cargo.toml").write_text(f"""[package]
 name = "akita-cuda-commitment-fixture"
 version = "0.1.0"
@@ -43,14 +56,20 @@ jolt-transcript = {{ git = "https://github.com/a16z/jolt", rev = "{JOLT}", featu
 jolt-field = {{ git = "https://github.com/a16z/jolt", rev = "{JOLT}", default-features = false }}
 """)
         staged = [project / filename for filename in files]
+        arguments = [str(path) for path in staged]
+        if opening:
+            mode = "verify" if args.verify_opening else "reference"
+            arguments = [str(opening.resolve()), mode, str(args.variables)]
+        command = ["cargo", f"+{args.toolchain}", "run", "--quiet"]
+        if opening:
+            command.append("--release")
         subprocess.run([
-            "cargo", f"+{args.toolchain}", "run", "--quiet",
-            "--manifest-path", str(project / "Cargo.toml"),
-            "--target-dir", str(root / "target"), "--", str(root),
-            *(str(path) for path in staged),
+            *command, "--manifest-path", str(project / "Cargo.toml"),
+            "--target-dir", str((args.target_dir or root / "target").resolve()), "--", str(root), *arguments,
         ], check=True)
-        for path in staged:
-            shutil.copyfile(path, output / path.name)
+        if not opening:
+            for path in staged:
+                shutil.copyfile(path, output / path.name)
 
 
 if __name__ == "__main__":

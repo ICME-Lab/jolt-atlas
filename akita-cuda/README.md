@@ -159,11 +159,42 @@ witness material and the remaining relation weights are supplied by the caller.
   transcript order, checks their lengths and success flags, and returns
   the proof bytes and length on device.
 
-The new components are exercised by `sumcheck-check --check-opening-components`
-and `commitment-check --binding-oracle binding.akcommit`. Full opening
-integration still needs to supply the schedule's stream and ring-product
-descriptors, generate the remaining witness spans and relation weights, and
-connect the root, recursive, and terminal fragments to the upstream verifier.
+`coefficient_packing.cuh` produces per-block Ext2 partials, the scalar
+opening, D-role digits, and the reduced and high-half products of accepted
+fold challenges on device. `ring_weights.cuh` evaluates schedule-supplied
+relation terms after the live ring-switch challenge, using the sampled
+alpha and tau1.
+
+`opening_graph.cuh` orders the GPU stages given prepared level descriptions.
+Each level publishes the opening payload, runs scheduled evaluation
+batching and fold-response search, commits the successor, and runs the
+selected sumcheck stages. The predecessor still draws its ring-switch
+challenges when the successor commitment is A-only.
+`terminal_opening.cuh` consumes the final Stage 2 point and witness. It
+runs EOR, projects the logical digits into the A ring, publishes the E
+prefix and omitted-block digest, searches the terminal response, and
+writes its Golomb–Rice payload. The graph assembles the proof on device.
+
+The public Akita schedule still needs an adapter that constructs all level
+descriptions. In particular, the per-level opening preparation graphs,
+witness spans, D/compression material and relation-weight term recipes
+must be derived from that schedule. The graph driver does not compile
+those inputs itself. The upstream verifier has not verified GPU-generated
+bytes end to end.
+
+The component tests include coefficient-packing and terminal byte checks
+through `sumcheck-check --check-opening-components`. A synthetic opening
+graph and terminal successor binding are included in
+`commitment-check --binding-oracle binding.akcommit`.
+
+Apply `upstream-sumcheck-no-pow.patch` to the pinned checkout to verify a
+proof for the deterministic recursive reference input, whose smallest
+admitted root has 21 variables. `--write-opening-reference` generates and
+verifies a CPU fixture for comparison.
+
+```sh
+python3 export-commitment.py /path/to/akita ./build --verify-opening proof.bin --variables 21
+```
 
 ### Upstream fixtures and B300 package
 

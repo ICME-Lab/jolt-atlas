@@ -1,0 +1,39 @@
+#pragma once
+
+#include "recursive_fold.cuh"
+#include "terminal_opening.cuh"
+
+namespace akita_cuda {
+
+// One nonterminal level in Akita's admitted schedule, in proof order.
+// The optional preparation child produces the ring-relation inputs and
+// transcript before publishing the opening payload. Its proof fragments
+// precede the payload. All message and witness buffers are device buffers.
+struct OpeningLevel {
+    cudaGraph_t preparation{};
+    const OpeningFragment* preparation_proof{};
+    unsigned preparation_count{};
+    const unsigned* preparation_success{};
+    const Duplex* transcript{};
+    const uint64_t* opening_payload{};
+    size_t payload_fields{};
+    const FoldSearchGroup* groups{};
+    unsigned group_count{}, fold_work{}, grind_blocks{};
+    Ext* row_coefficients{}; // EvaluationBatch output, after publishing the payload
+    unsigned row_count{}, row_work{};
+    RecursiveFoldInput fold{};
+    RecursiveFoldOutput output{};
+};
+
+struct AkitaOpeningPlan;
+// Launch on preparation_stream or after its uploads have completed. Retain
+// the caller's public descriptors and device buffers through replay.
+cudaError_t build_opening_graph(AkitaOpeningPlan** plan, const OpeningLevel* levels, unsigned level_count,
+                                TerminalOpeningInput terminal, cudaStream_t preparation_stream);
+cudaError_t launch_opening_graph(const AkitaOpeningPlan* plan, cudaStream_t stream);
+const uint8_t* opening_bytes(const AkitaOpeningPlan* plan);
+const OpeningWireRecords* opening_records(const AkitaOpeningPlan* plan);
+size_t opening_capacity(const AkitaOpeningPlan* plan);
+void free_opening_graph(AkitaOpeningPlan* plan);
+
+} // namespace akita_cuda

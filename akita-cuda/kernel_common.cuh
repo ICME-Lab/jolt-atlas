@@ -23,6 +23,18 @@ static __device__ __forceinline__ int read_digit(Input input, size_t index) {
     return int(digit ^ sign) - int(sign);
 }
 
+template <typename Input>
+static __device__ __forceinline__ int tensor_ring_digit(Input input, size_t ring_start, unsigned degree,
+                                                        unsigned coefficient) {
+    const unsigned quarter = degree / 4;
+    const unsigned i = coefficient % quarter;
+    const unsigned stripe = coefficient / quarter;
+    if (stripe == 0 || stripe == 2) return read_digit(input, ring_start + stripe * quarter + 2 * i);
+    const int low = read_digit(input, ring_start + 2 * i + 1);
+    const int high = read_digit(input, ring_start + 2 * quarter + 2 * i + 1);
+    return high + (stripe == 1 ? low : -low);
+}
+
 struct PackedDigitPair {
     int left, right;
 };

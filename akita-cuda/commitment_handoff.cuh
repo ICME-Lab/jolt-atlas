@@ -8,7 +8,7 @@ namespace akita_cuda {
 struct WitnessBindingSchedule {
     // A-only terminal successor. The last A block is hashed on device.
     unsigned terminal_tail_fields{};
-    // Nonterminal ring-switch challenge messages, after commitment binding.
+    // Predecessor ring-switch challenges, independent of the successor payload.
     unsigned alpha_work{}, tau0_work{}, tau1_work{};
     unsigned tau0_count{}, tau1_count{};
 };

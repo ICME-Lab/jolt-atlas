@@ -4,6 +4,7 @@
 #include "duplex.cuh"
 #include "fold_prefix.cuh"
 #include "recursive_fold.cuh"
+#include "opening_graph.cuh"
 
 #include <algorithm>
 #include <chrono>
@@ -675,8 +676,75 @@ static void check_ring_products() {
     }
 }
 
+static void check_opening_graph() {
+    constexpr unsigned degree = 32, positions = 2, live = degree * positions, variables = 6;
+    Buffer<uint64_t> root(std::vector<uint64_t>(live, 0)), matrix(std::vector<uint64_t>(live, 1));
+    Buffer<uint64_t> payload(std::vector<uint64_t>(1, 0));
+    Buffer<RingRhsRow> rhs(std::vector<RingRhsRow>{{0, 1, true}});
+    Buffer<int64_t> response(std::vector<int64_t>(live, 0));
+    Buffer<Ext> opening(std::vector<Ext>(1)), row(std::vector<Ext>(1));
+    Buffer<FoldTerm> challenge(std::vector<FoldTerm>(1));
+    Buffer<WitnessBindingRecords> binding_out(std::vector<WitnessBindingRecords>(1));
+    Buffer<Stage1Records> first(std::vector<Stage1Records>(1));
+    Buffer<Stage2Records> second(std::vector<Stage2Records>(1));
+    Duplex initial{};
+    initial.squeeze = 17;
+    Buffer<Duplex> seed(std::vector<Duplex>{initial});
+
+    CommitmentPlan* commitment = nullptr;
+    check(prepare_commitment(&commitment, {{degree, 1, positions, matrix.ptr}, 1, positions, {1, 3}, 3, true}, nullptr));
+    WitnessBindingPlan* binding = nullptr;
+    check(prepare_witness_binding(&binding, commitment, {degree, 3, 0, 0, variables, 0}));
+    Buffer<uint8_t> binding_proof(std::vector<uint8_t>(witness_binding_capacity(binding)));
+
+    const WitnessSegment segment{0, live, response.ptr, live, WitnessEncoding::CenteredRows, degree, 1, 3};
+    WitnessPlan* witness = nullptr;
+    check(prepare_witness(&witness, &segment, 1, live, 3, nullptr));
+    const FoldSearchResponse job{{root.ptr, live, nullptr, nullptr, 0, 1, positions, degree, 1, 3, false}, 0, response.ptr};
+    const FoldSearchGroup group{{degree, degree, 1, 0, 1, 1, 6}, challenge.ptr, &job, 1, {0, 0, {}, false}};
+    OpeningLevel level{};
+    level.transcript = seed.ptr;
+    level.opening_payload = payload.ptr;
+    level.payload_fields = 1;
+    level.groups = &group;
+    level.group_count = 1;
+    level.grind_blocks = 4;
+    level.row_coefficients = row.ptr;
+    level.row_count = 1;
+    level.fold = {witness, binding, nullptr, payload.ptr, rhs.ptr, 1, 1, 1,
+                  {live, 3, variables, 8}, {}, {nullptr, opening.ptr}};
+    level.output = {binding_proof.ptr, witness_binding_capacity(binding), binding_out.ptr, first.ptr, second.ptr};
+    TerminalOpeningInput terminal{};
+    terminal.opening.ring_bits = 5;
+    terminal.stream = {degree, degree, 1, 0, 1, 1, 6};
+    terminal.bounds = {0, 0, {}, false, 0, 2, live / 8};
+    terminal.positions = positions;
+    terminal.blocks = terminal.inner_digit_planes = 1;
+    terminal.inner_digit_bits = 3;
+    terminal.grind_blocks = 4;
+
+    AkitaOpeningPlan* plan = nullptr;
+    check(build_opening_graph(&plan, &level, 1, terminal, nullptr));
+    check(launch_opening_graph(plan, nullptr));
+    OpeningWireRecords proof{};
+    check(cudaMemcpy(&proof, opening_records(plan), sizeof(proof), cudaMemcpyDeviceToHost));
+    if (!proof.success || !proof.size || proof.size > opening_capacity(plan) || !opening_bytes(plan))
+        throw std::runtime_error("synthetic opening graph failed");
+
+    const uint64_t inconsistent_rhs = 1;
+    check(cudaMemcpy(payload.ptr, &inconsistent_rhs, sizeof(inconsistent_rhs), cudaMemcpyHostToDevice));
+    check(launch_opening_graph(plan, nullptr));
+    check(cudaMemcpy(&proof, opening_records(plan), sizeof(proof), cudaMemcpyDeviceToHost));
+    if (proof.success || proof.size) throw std::runtime_error("failed relation emitted a proof");
+    free_opening_graph(plan);
+    free_witness(witness);
+    free_witness_binding(binding);
+    free_commitment(commitment);
+}
+
 static void check_binding(const char* path, bool split = false) {
     check_ring_products();
+    check_opening_graph();
     std::ifstream fixture(path, std::ios::binary);
     const auto read = [&](auto* pointer, size_t count) {
         if (!fixture.read(reinterpret_cast<char*>(pointer), sizeof(*pointer) * count))
@@ -712,7 +780,7 @@ static void check_binding(const char* path, bool split = false) {
         const WitnessBindingSchedule schedule{unsigned(e[0]), unsigned(e[1]), unsigned(e[2]),
                                                unsigned(e[3]), unsigned(e[4]), unsigned(e[5])};
         std::vector<uint8_t> expected(e[6]);
-        std::vector<uint64_t> challenges((e[0] ? 0 : 2) + 2 * (e[4] + e[5]) + 2);
+        std::vector<uint64_t> challenges((e[4] ? 2 : 0) + 2 * (e[4] + e[5]) + 2);
         read(expected.data(), expected.size());
         read(challenges.data(), challenges.size());
 
@@ -745,7 +813,7 @@ static void check_binding(const char* path, bool split = false) {
             actual.push_back(value.c0);
             actual.push_back(value.c1);
         };
-        if (!schedule.terminal_tail_fields) {
+        if (schedule.tau0_count) {
             append(records.alpha);
             for (unsigned k = 0; k < schedule.tau0_count; ++k) append(records.tau0[k]);
             for (unsigned k = 0; k < schedule.tau1_count; ++k) append(records.tau1[k]);

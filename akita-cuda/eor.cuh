@@ -13,6 +13,7 @@ struct EorInput {
     const Duplex* transcript;
     size_t live_digits;
     unsigned digit_bits, variables, ring_bits, point_work;
+    const unsigned* prior_success{};
 };
 
 constexpr unsigned eor_proof_capacity = 32 + 10 + 31 * 32 + 16;

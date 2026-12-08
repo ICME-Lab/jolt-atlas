@@ -99,19 +99,8 @@ struct InnerLoader : InnerSource {
             const uint64_t x = i < live_digits ? coefficients[i] : 0;
             value = commit_digit(x, column % planes, decomposition);
         } else {
-            if constexpr (Kind == SourceKind::Tensor) {
-                const unsigned quarter = t.degree / 4;
-                const unsigned i = k % quarter;
-                const unsigned q = k / quarter;
-                if (q == 0 || q == 2) value = read_digit(*this, start + q * quarter + 2 * i);
-                else {
-                    const int low = read_digit(*this, start + 2 * i + 1);
-                    const int high = read_digit(*this, start + 2 * quarter + 2 * i + 1);
-                    value = high + (q == 1 ? low : -low);
-                }
-            } else {
-                value = read_digit(*this, start + k);
-            }
+            if constexpr (Kind == SourceKind::Tensor) value = tensor_ring_digit(*this, start, t.degree, k);
+            else value = read_digit(*this, start + k);
             if (planes > 1) {
                 const uint64_t x = value < 0 ? modulus - uint64_t(-value) : uint64_t(value);
                 value = commit_digit(x, column % planes, decomposition);

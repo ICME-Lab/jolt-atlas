@@ -127,4 +127,41 @@ struct DuplexWarp {
     }
 };
 
+inline unsigned pooled_extension_words(unsigned count) {
+    const unsigned needed = 2 * count;
+    for (unsigned spare = 0;; ++spare) {
+        unsigned log = 0;
+        for (unsigned x = needed + spare - 1; x; x >>= 1) ++log;
+        // Jolt's pooled rejection rule: 64 - ceil_log2(59) = 58.
+        if ((spare + 1) * (58 - log) >= 161) return needed + spare;
+    }
+}
+
+__device__ inline bool draw_extensions(DuplexWarp& transcript, Ext* output, unsigned count, unsigned candidates) {
+    const unsigned lane = threadIdx.x % 32;
+    transcript.absorb_at = 0;
+    unsigned accepted = 0;
+    while (candidates) {
+        if (transcript.squeeze_at == 17) {
+            transcript.word = keccak(transcript.word, lane);
+            transcript.squeeze_at = 0;
+        }
+        const unsigned take = min(candidates, 17 - transcript.squeeze_at);
+        const bool active = lane < take;
+        const uint64_t value = lane_word(transcript.word, active ? transcript.squeeze_at + lane : 0);
+        const unsigned mask = __ballot_sync(0xffffffffu, active && value < modulus);
+        if (mask & (1u << lane)) {
+            const unsigned index = accepted + __popc(mask & ((1u << lane) - 1));
+            if (index < 2 * count) {
+                if (index & 1) output[index / 2].c1 = value;
+                else output[index / 2].c0 = value;
+            }
+        }
+        accepted += __popc(mask);
+        candidates -= take;
+        transcript.squeeze_at += take;
+    }
+    return accepted >= 2 * count;
+}
+
 }  // namespace akita_cuda

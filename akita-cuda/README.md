@@ -10,6 +10,12 @@ standard proof channel. It checks the challenges and final Keccak checkpoint
 before the opening continues. Akita's ordinary verifier reads the resulting
 argument under the same no-round-Pow configuration.
 
+`cuda-opening` makes the backend available. `AKITA_CUDA_OPENING=1` selects
+both the backend and the corresponding proof policy for `fp64::Dense`.
+Set it for the prover and verifier when exchanging CUDA proofs. Leaving it
+unset selects the canonical CPU grinding plan. A verifier-only build can
+enable `cuda-sumcheck-no-pow` and set the same flag without linking CUDA.
+
 Stage 1 keeps the existing direct basis-4 and basis-8 path. Larger bases use the
 canonical product substages and their batched leaf. The kernels aggregate
 ordered class pairs before evaluating them, use the small quartet histogram
@@ -24,7 +30,16 @@ terms only on their support, and keeps opening-trace sources separate from
 physical-lane weights. It folds source coefficients before collapsing the
 linear trace to one weight per lane. The same trace representation carries the
 response-norm weights. The graph does not expand these trace sources over the
-full coefficient domain.
+full coefficient domain. When the input uses small packed digits and no
+dense relation table, the first three rounds use a packed-pair lookup and
+delay witness materialization. Folded buffers only cover the live prefix and
+allocate linear-weight storage only for the dense component. The quotient
+factor contribution is reduced independently of the opening trace.
+
+The bridge batches the transcript, equality point, and other small controls
+into one transfer per sumcheck. It reuses instantiated graphs for matching
+shapes and exact compression support. Cached graphs are bounded by size and
+count. Different shapes can reuse the scratch allocation pool.
 
 Commitment, setup, recursive ring operations, the extension-opening
 reduction, and Stage 3 use Akita's host implementation. The supported CUDA

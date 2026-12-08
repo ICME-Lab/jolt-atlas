@@ -1,4 +1,5 @@
 #include "duplex.cuh"
+#include "workspace.cuh"
 #include "kernel_common.cuh"
 #include "range_math.cuh"
 
@@ -84,7 +85,7 @@ __device__ unsigned octet_class(Stage1Input input, size_t start, RangeState* sta
     if (start + 8 <= input.live_digits) {
         // Every octet starts on a byte boundary. Load its packed bytes once.
         const unsigned width = input.digit_bits;
-        const uint8_t* bytes = input.digits + start / 8 * width;
+        const uint8_t* bytes = digit_bytes(input) + start / 8 * width;
         uint64_t word = 0;
         for (unsigned i = 0; i < width; ++i) word |= uint64_t(bytes[i]) << (8 * i);
         const unsigned mask = (1u << width) - 1;
@@ -430,7 +431,7 @@ void free_stage1(Stage1Plan* plan) {
     void* buffers[] = {plan->state, plan->low, plan->high, plan->histogram, plan->pair_weights,
                        plan->quad_weights, plan->quads, plan->octets, plan->values[0], plan->values[1],
                        plan->sums[0], plan->sums[1]};
-    for (auto* p : buffers) if (p) cudaFree(p);
+    for (auto* p : buffers) if (p) scratch_release(p);
     delete plan;
 }
 
@@ -438,7 +439,7 @@ namespace {
 
 template <typename T>
 cudaError_t allocate(T*& pointer, size_t count) {
-    return count ? cudaMalloc(reinterpret_cast<void**>(&pointer), count * sizeof(T)) : cudaSuccess;
+    return count ? scratch_allocate(reinterpret_cast<void**>(&pointer), count * sizeof(T)) : cudaSuccess;
 }
 
 unsigned blocks_for(size_t count) {
@@ -1014,7 +1015,7 @@ void free_stage1_tree(Stage1TreePlan* plan) {
     void* buffers[] = {plan->state, plan->low, plan->high, plan->histogram, plan->sums[0],
                        plan->sums[1], plan->pairs, plan->rows[0], plan->rows[1],
                        plan->norm_sums[0], plan->norm_sums[1], plan->norm_rows[0], plan->norm_rows[1]};
-    for (void* ptr : buffers) if (ptr) cudaFree(ptr);
+    for (void* ptr : buffers) if (ptr) scratch_release(ptr);
     delete plan;
 }
 

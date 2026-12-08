@@ -5,12 +5,18 @@
 namespace akita_cuda {
 
 template <typename Input>
+static __device__ __forceinline__ const uint8_t* digit_bytes(Input input) {
+    return input.indirect_digits ? *reinterpret_cast<const uint8_t* const*>(input.digits) : input.digits;
+}
+
+template <typename Input>
 static __device__ __forceinline__ int read_digit(Input input, size_t index) {
     if (index >= input.live_digits) return 0;
     const size_t bit = index * input.digit_bits;
     const unsigned shift = bit % 8;
-    unsigned word = input.digits[bit / 8];
-    if (shift + input.digit_bits > 8) word |= unsigned(input.digits[bit / 8 + 1]) << 8;
+    const auto* bytes = digit_bytes(input);
+    unsigned word = bytes[bit / 8];
+    if (shift + input.digit_bits > 8) word |= unsigned(bytes[bit / 8 + 1]) << 8;
     const unsigned mask = (1u << input.digit_bits) - 1;
     const unsigned sign = 1u << (input.digit_bits - 1);
     const unsigned digit = (word >> shift) & mask;

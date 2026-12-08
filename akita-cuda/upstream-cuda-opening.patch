@@ -1,3 +1,54 @@
+diff --git a/crates/akita-config/src/transcript_grinding_plan.rs b/crates/akita-config/src/transcript_grinding_plan.rs
+index d281053..296deaa 100644
+--- a/crates/akita-config/src/transcript_grinding_plan.rs
++++ b/crates/akita-config/src/transcript_grinding_plan.rs
+@@ -34,7 +34,18 @@ where
+         extension_degree,
+         setup_batch_level,
+     )?;
+-    if cfg!(feature = "cuda-sumcheck-no-pow")
++    apply_cuda_policy::<Cfg>(
++        plan,
++        cfg!(feature = "cuda-sumcheck-no-pow")
++            && std::env::var_os("AKITA_CUDA_OPENING").is_some_and(|value| value == "1"),
++    )
++}
++
++fn apply_cuda_policy<Cfg: CommitmentConfig>(
++    plan: GrindingPlan,
++    requested: bool,
++) -> Result<GrindingPlan, AkitaError> {
++    if requested
+         && Cfg::schedule_family_name()
+             == crate::proof_optimized::fp64::Dense::schedule_family_name()
+     {
+@@ -47,7 +58,7 @@ where
+ mod tests {
+     use super::*;
+     use crate::proof_optimized::fp128;
+-    use akita_params::{GRINDING_NONCE_SLACK_BITS, GrindingQueryKind, GrindingSite};
++    use akita_params::{GrindingQueryKind, GrindingSite, GRINDING_NONCE_SLACK_BITS};
+
+     #[cfg(feature = "cuda-sumcheck-no-pow")]
+     #[test]
+@@ -73,8 +84,15 @@ mod tests {
+             None,
+         )
+         .unwrap();
+-        let selected =
+-            derive_transcript_grinding_plan::<fp64::Dense>(row.schedule(), &layout, None).unwrap();
++        let selected = apply_cuda_policy::<fp64::Dense>(canonical.clone(), true).unwrap();
++        assert!(selected.sumcheck_round_work_omitted());
++        for unchanged in [
++            apply_cuda_policy::<fp64::Dense>(canonical.clone(), false).unwrap(),
++            apply_cuda_policy::<fp64::OneHot>(canonical.clone(), true).unwrap(),
++        ] {
++            assert!(!unchanged.sumcheck_round_work_omitted());
++            assert_eq!(unchanged.digest().unwrap(), canonical.digest().unwrap());
++        }
+         assert_eq!(
+             canonical.expanded_query_count(),
+             selected.expanded_query_count()
 diff --git a/crates/akita-cpu-backend/Cargo.toml b/crates/akita-cpu-backend/Cargo.toml
 index 4a34998..1b00364 100644
 --- a/crates/akita-cpu-backend/Cargo.toml
@@ -36,10 +87,10 @@ index 0000000..8f7c0ae
 +}
 diff --git a/crates/akita-cpu-backend/src/cuda.rs b/crates/akita-cpu-backend/src/cuda.rs
 new file mode 100644
-index 0000000..564e574
+index 0000000..1a510a5
 --- /dev/null
 +++ b/crates/akita-cpu-backend/src/cuda.rs
-@@ -0,0 +1,628 @@
+@@ -0,0 +1,633 @@
 +//! Narrow host ABI for the fp64 CUDA sumcheck graphs.
 +
 +use std::{
@@ -57,9 +108,8 @@ index 0000000..564e574
 +
 +type E64 = Ext2<Prime64Offset59>;
 +
-+pub(crate) fn enabled<E: Field + 'static>() -> bool {
++pub(crate) fn supported_field<E: Field + 'static>() -> bool {
 +    TypeId::of::<E>() == TypeId::of::<E64>()
-+        && std::env::var_os("AKITA_CUDA_OPENING").is_some_and(|value| value == "1")
 +}
 +
 +#[repr(C, align(16))]
@@ -138,6 +188,7 @@ index 0000000..564e574
 +    digit_bits: u32,
 +    variables: u32,
 +    basis: u32,
++    indirect_digits: u32,
 +}
 +
 +#[repr(C)]
@@ -201,10 +252,12 @@ index 0000000..564e574
 +    coefficients: *const Ext,
 +    lanes: *const Ext,
 +    coefficient_bits: u32,
++    indirect_digits: u32,
 +    sparse_indices: *const u32,
 +    sparse_weights: *const SparseWeight,
 +    sparse_count: usize,
 +    trace: TraceInput,
++    linear_weight_live: usize,
 +}
 +
 +#[repr(C)]
@@ -222,7 +275,7 @@ index 0000000..564e574
 +    assert!(std::mem::size_of::<Ext>() == 16);
 +    assert!(std::mem::size_of::<CudaCheckpoint>() == 208);
 +    assert!(std::mem::size_of::<Stage1Input>() == 120);
-+    assert!(std::mem::size_of::<Stage2Input>() == 152);
++    assert!(std::mem::size_of::<Stage2Input>() == 160);
 +    assert!(std::mem::size_of::<HostResult>() == 3456);
 +    assert!(std::mem::offset_of!(HostResult, checkpoint) == 3232);
 +};
@@ -327,6 +380,7 @@ index 0000000..564e574
 +                digit_bits: digits.bit_width().into(),
 +                variables: point.len() as u32,
 +                basis: self.basis as u32,
++                indirect_digits: 0,
 +            },
 +            claim: &claim,
 +            class_nodes: optional(&self.nodes),
@@ -414,10 +468,12 @@ index 0000000..564e574
 +            coefficients: optional(&self.coefficients),
 +            lanes: optional(&self.lanes),
 +            coefficient_bits: self.coefficient_bits,
++            indirect_digits: 0,
 +            sparse_indices: optional(&self.indices),
 +            sparse_weights: optional(&self.sparse),
 +            sparse_count: self.indices.len(),
 +            trace,
++            linear_weight_live: self.dense.len(),
 +        };
 +        let mut result = HostResult::new();
 +        check(unsafe { akita_cuda_stage2(&input, self.trace.terms.len(), &mut result) })?;
@@ -837,7 +893,7 @@ index 0bee64e..c11ad04 100644
                  binding: witness.binding.for_operation(0),
                  packed,
 diff --git a/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs b/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs
-index 8b7b333..f225013 100644
+index 8b7b333..3efade5 100644
 --- a/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs
 +++ b/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs
 @@ -8,14 +8,19 @@ use jolt_poly::{UnivariatePoly, UnivariatePolynomial};
@@ -985,12 +1041,26 @@ index 8b7b333..f225013 100644
      pub(crate) fn new<F>(
          prepared: &crate::opaque::CpuPreparedSetup<F>,
          witness: ConsumerRelationWitness,
-@@ -434,6 +480,52 @@ where
+@@ -384,6 +430,8 @@ where
+         let live_lane_count = plan.live_lane_count();
+         let lane_bits = plan.lane_bits();
+         let coefficient_bits = plan.coefficient_bits();
++        #[cfg(feature = "cuda-opening")]
++        let device_sumcheck = plan.device_sumcheck();
+         let mut linear_terms = match plan.into_linear_terms() {
+             crate::opaque::Stage2OpeningDescription::EvaluationTrace {
+                 trace,
+@@ -434,6 +482,64 @@ where
                  )?,
              )?;
          }
 +        #[cfg(feature = "cuda-opening")]
-+        if crate::cuda::enabled::<E>() {
++        if device_sumcheck {
++            if !crate::cuda::supported_field::<E>() {
++                return Err(AkitaError::InvalidSetup(
++                    "CUDA sumcheck requires the fp64 extension field".into(),
++                ));
++            }
 +            let (indices, sparse) = additional
 +                .as_ref()
 +                .map(|extra| extra.cuda_weights())
@@ -1004,7 +1074,14 @@ index 8b7b333..f225013 100644
 +                    coefficient_bits as u32,
 +                ),
 +                relation_range_image::RelationWeightOracle::ReducedDense(weights) => (
-+                    crate::cuda::words(weights.evaluations().iter().copied()),
++                    {
++                        let weights = weights.evaluations();
++                        let live = weights
++                            .iter()
++                            .rposition(|weight| !weight.is_zero())
++                            .map_or(0, |last| last + 1);
++                        crate::cuda::words(weights[..live].iter().copied())
++                    },
 +                    Vec::new(),
 +                    Vec::new(),
 +                    0,
@@ -1038,7 +1115,7 @@ index 8b7b333..f225013 100644
          let prover = relation_range_image::RelationRangeImageProver::new(
              batching_coefficient,
              witness.packed,
-@@ -452,7 +544,12 @@ where
+@@ -452,7 +558,12 @@ where
          Ok(Self {
              binding: witness.binding.for_operation(0),
              lease: None,
@@ -1052,12 +1129,17 @@ index 8b7b333..f225013 100644
              claim,
              next_round: 0,
              pending: None,
-@@ -475,6 +572,17 @@ where
+@@ -475,6 +586,22 @@ where
                  "Stage 1 plan disagrees with its witness or operation context".into(),
              ));
          }
 +        #[cfg(feature = "cuda-opening")]
-+        if crate::cuda::enabled::<E>() {
++        if plan.device_sumcheck() {
++            if !crate::cuda::supported_field::<E>() {
++                return Err(AkitaError::InvalidSetup(
++                    "CUDA sumcheck requires the fp64 extension field".into(),
++                ));
++            }
 +            let device =
 +                crate::cuda::Stage1::new(witness.packed.clone(), witness.cuda_witness()?, plan)?;
 +            return Ok(Self {
@@ -1070,7 +1152,7 @@ index 8b7b333..f225013 100644
          let session_state = digit_range::DigitRangeSession::new(
              DigitRangeProver::from_packed_digits(
                  witness.packed.clone(),
-@@ -487,7 +595,9 @@ where
+@@ -487,7 +614,9 @@ where
          Ok(Self {
              binding,
              lease,
@@ -1218,6 +1300,51 @@ index d432deb..bc6d96f 100644
      /// Prepare an empty linear contribution for the declared Stage-2 geometry.
      pub fn zero(live_lane_count: usize, coeff_count: usize) -> Self {
          Self {
+diff --git a/crates/akita-params/src/transcript_grinding.rs b/crates/akita-params/src/transcript_grinding.rs
+index df90ee1..4297b24 100644
+--- a/crates/akita-params/src/transcript_grinding.rs
++++ b/crates/akita-params/src/transcript_grinding.rs
+@@ -1,7 +1,7 @@
+ //! Public transcript-grinding policy and canonical replay plan.
+
+-use crate::OpeningMethod;
+ use crate::descriptor_bytes::digest_descriptor_bytes;
++use crate::OpeningMethod;
+ use akita_error::AkitaError;
+ use akita_transcript::nonce_max_bytes;
+
+@@ -642,6 +642,7 @@ fn pow_nonce_bits(grind_bits: u8) -> Result<u8, AkitaError> {
+ #[derive(Clone, Debug, Eq, PartialEq)]
+ pub struct GrindingPlan {
+     runs: Vec<GrindingRun>,
++    sumcheck_round_work_omitted: bool,
+     challenge_order: ChallengeFieldOrder,
+     total_nonce_bits: usize,
+     nonce_max_bytes: usize,
+@@ -862,6 +863,7 @@ impl GrindingPlan {
+         }
+         Ok(Self {
+             runs,
++            sumcheck_round_work_omitted: false,
+             challenge_order,
+             total_nonce_bits: cost.total_nonce_bits,
+             nonce_max_bytes: cost.nonce_max_bytes,
+@@ -884,9 +886,15 @@ impl GrindingPlan {
+         let cost = accumulator.cost();
+         self.total_nonce_bits = cost.total_nonce_bits;
+         self.nonce_max_bytes = cost.nonce_max_bytes;
++        self.sumcheck_round_work_omitted = true;
+         Ok(self)
+     }
+
++    /// Whether the selected proof policy explicitly removed sumcheck work.
++    pub const fn sumcheck_round_work_omitted(&self) -> bool {
++        self.sumcheck_round_work_omitted
++    }
++
+     /// Compact ordered runs in this validated plan.
+     #[must_use]
+     pub fn runs(&self) -> &[GrindingRun] {
 diff --git a/crates/akita-pcs/Cargo.toml b/crates/akita-pcs/Cargo.toml
 index d937f50..b846d15 100644
 --- a/crates/akita-pcs/Cargo.toml
@@ -1325,6 +1452,80 @@ index 72de69e..2373d27 100644
 +    /// Device transcript before the enclosing prover sends the terminal values.
 +    pub checkpoint: akita_transcript::CudaCheckpoint,
 +}
+diff --git a/crates/akita-prover/src/backend/plans/mod.rs b/crates/akita-prover/src/backend/plans/mod.rs
+index c902eb8..38f655e 100644
+--- a/crates/akita-prover/src/backend/plans/mod.rs
++++ b/crates/akita-prover/src/backend/plans/mod.rs
+@@ -198,9 +198,23 @@ pub struct ValidatedStage1Plan<E: Field> {
+     equality: akita_types::DigitRangeEqualityPoint<E>,
+     physical: Option<akita_types::PhysicalResponsePlan>,
+     witness_len: usize,
++    #[cfg(feature = "cuda-opening")]
++    device_sumcheck: bool,
+ }
+
+ impl<E: Field> ValidatedStage1Plan<E> {
++    #[cfg(feature = "cuda-opening")]
++    pub(crate) fn with_device_sumcheck(mut self, selected: bool) -> Self {
++        self.device_sumcheck = selected;
++        self
++    }
++
++    /// Whether this setup and transcript selected the device sumcheck.
++    #[cfg(feature = "cuda-opening")]
++    pub const fn device_sumcheck(&self) -> bool {
++        self.device_sumcheck
++    }
++
+     #[allow(clippy::too_many_arguments)]
+     pub(crate) const fn new(
+         digit_range: akita_params::DigitRangePlan,
+@@ -210,6 +224,8 @@ impl<E: Field> ValidatedStage1Plan<E> {
+         witness_len: usize,
+     ) -> Self {
+         Self {
++            #[cfg(feature = "cuda-opening")]
++            device_sumcheck: false,
+             digit_range,
+             domain,
+             equality,
+diff --git a/crates/akita-prover/src/backend/plans/relation.rs b/crates/akita-prover/src/backend/plans/relation.rs
+index 6d256ac..2089f38 100644
+--- a/crates/akita-prover/src/backend/plans/relation.rs
++++ b/crates/akita-prover/src/backend/plans/relation.rs
+@@ -105,9 +105,23 @@ pub struct ValidatedRelationSessionPlan<'a, F: Field, E: Field> {
+     pub(crate) witness_len: usize,
+     pub(crate) physical_l2: Option<PhysicalL2WeightRequest<'a, E>>,
+     pub(crate) binary_batching: E,
++    #[cfg(feature = "cuda-opening")]
++    device_sumcheck: bool,
+ }
+
+ impl<'a, F: Field, E: Field> ValidatedRelationSessionPlan<'a, F, E> {
++    #[cfg(feature = "cuda-opening")]
++    pub(crate) fn with_device_sumcheck(mut self, selected: bool) -> Self {
++        self.device_sumcheck = selected;
++        self
++    }
++
++    /// Whether this setup and transcript selected the device sumcheck.
++    #[cfg(feature = "cuda-opening")]
++    pub const fn device_sumcheck(&self) -> bool {
++        self.device_sumcheck
++    }
++
+     pub fn batching_coefficient(&self) -> E {
+         self.batching_coefficient
+     }
+@@ -180,6 +194,8 @@ impl<'a, F: Field, E: Field> ValidatedRelationSessionPlan<'a, F, E> {
+         binary_batching: E,
+     ) -> Self {
+         Self {
++            #[cfg(feature = "cuda-opening")]
++            device_sumcheck: false,
+             batching_coefficient,
+             stage1_point,
+             range_image_evaluation,
 diff --git a/crates/akita-prover/src/backend/traits.rs b/crates/akita-prover/src/backend/traits.rs
 index 4ea22bb..d52cbbe 100644
 --- a/crates/akita-prover/src/backend/traits.rs
@@ -1365,7 +1566,7 @@ index 4ea22bb..d52cbbe 100644
          &self,
          session_handle: &mut Self::Stage2SessionHandle,
 diff --git a/crates/akita-prover/src/protocol/prove/fold/sumcheck.rs b/crates/akita-prover/src/protocol/prove/fold/sumcheck.rs
-index 6c29044..3c24d7c 100644
+index 6c29044..c1947a2 100644
 --- a/crates/akita-prover/src/protocol/prove/fold/sumcheck.rs
 +++ b/crates/akita-prover/src/protocol/prove/fold/sumcheck.rs
 @@ -3,6 +3,41 @@ use akita_transcript::ChallengeCodec;
@@ -1410,16 +1611,47 @@ index 6c29044..3c24d7c 100644
  struct Stage1EqSumcheck<
      'a,
      F: Field + CanonicalEncoding,
-@@ -244,10 +279,37 @@ where
+@@ -204,6 +239,14 @@ where
+             "physical L2 norm requires a clear channel".into(),
+         ));
+     }
++    #[cfg(feature = "cuda-opening")]
++    let device_sumcheck = grinding.sumcheck_round_work_omitted();
++    #[cfg(feature = "cuda-opening")]
++    if device_sumcheck && akita_transcript::PrivateProofChannel::is_masked(grinding.state_mut()) {
++        return Err(AkitaError::InvalidInput(
++            "CUDA sumcheck requires a clear proof channel".into(),
++        ));
++    }
+     let mut equality_coordinates = equality_point.clone().into_coordinates();
+     let stage1_plan = crate::backend::ValidatedStage1Plan::new(
+         plan.digit_range_plan(),
+@@ -212,6 +255,8 @@ where
+         physical_plan.clone(),
+         rs.witness_len,
+     );
++    #[cfg(feature = "cuda-opening")]
++    let stage1_plan = stage1_plan.with_device_sumcheck(device_sumcheck);
+     let mut session_handle = crate::backend::OpaqueStage1Kernel::begin_stage1(
+         ctx.backend(),
+         &rs.relation_handle,
+@@ -244,10 +289,44 @@ where
              level,
              stage,
          );
 +        let cuda_shape = akita_sumcheck::SumcheckShape::new(rounds, shape.sumcheck_proof.1)?;
 +        #[cfg(feature = "cuda-opening")]
-+        let device = if std::env::var_os("AKITA_CUDA_OPENING").is_some_and(|value| value == "1") {
-+            kernel
-+                .backend
-+                .cuda_stage1(kernel.session, step, &cuda_checkpoint(&mut channel)?)?
++        let device = if device_sumcheck {
++            Some(
++                kernel
++                    .backend
++                    .cuda_stage1(kernel.session, step, &cuda_checkpoint(&mut channel)?)?
++                    .ok_or_else(|| {
++                        AkitaError::InvalidSetup(
++                            "selected backend does not provide CUDA sumcheck".into(),
++                        )
++                    })?,
++            )
 +        } else {
 +            None
 +        };
@@ -1449,7 +1681,7 @@ index 6c29044..3c24d7c 100644
              0,
          )?;
          let crate::backend::Stage1PublicTransition::ProductChildClaims(mut child_claims) =
-@@ -358,12 +420,25 @@ where
+@@ -358,12 +437,32 @@ where
              level,
              0,
          );
@@ -1462,10 +1694,17 @@ index 6c29044..3c24d7c 100644
 +        let cuda_shape =
 +            akita_sumcheck::SumcheckShape::new(rounds, plan.digit_range_plan().leaf_degree() + 1)?;
 +        #[cfg(feature = "cuda-opening")]
-+        let device = if std::env::var_os("AKITA_CUDA_OPENING").is_some_and(|value| value == "1") {
-+            kernel
-+                .backend
-+                .cuda_stage1(kernel.session, step, &cuda_checkpoint(&mut channel)?)?
++        let device = if device_sumcheck {
++            Some(
++                kernel
++                    .backend
++                    .cuda_stage1(kernel.session, step, &cuda_checkpoint(&mut channel)?)?
++                    .ok_or_else(|| {
++                        AkitaError::InvalidSetup(
++                            "selected backend does not provide CUDA sumcheck".into(),
++                        )
++                    })?,
++            )
 +        } else {
 +            None
 +        };
@@ -1481,17 +1720,24 @@ index 6c29044..3c24d7c 100644
          claim = output_claim;
          final_point = point;
          let crate::backend::Stage1PublicTransition::Final {
-@@ -409,10 +484,38 @@ where
+@@ -409,10 +508,45 @@ where
              level,
              stage,
          );
 +        let cuda_shape =
 +            akita_sumcheck::SumcheckShape::new(rounds, plan.digit_range_plan().leaf_degree())?;
 +        #[cfg(feature = "cuda-opening")]
-+        let device = if std::env::var_os("AKITA_CUDA_OPENING").is_some_and(|value| value == "1") {
-+            kernel
-+                .backend
-+                .cuda_stage1(kernel.session, step, &cuda_checkpoint(&mut channel)?)?
++        let device = if device_sumcheck {
++            Some(
++                kernel
++                    .backend
++                    .cuda_stage1(kernel.session, step, &cuda_checkpoint(&mut channel)?)?
++                    .ok_or_else(|| {
++                        AkitaError::InvalidSetup(
++                            "selected backend does not provide CUDA sumcheck".into(),
++                        )
++                    })?,
++            )
 +        } else {
 +            None
 +        };
@@ -1521,7 +1767,18 @@ index 6c29044..3c24d7c 100644
              0,
          )?;
          claim = output_claim;
-@@ -594,12 +697,24 @@ where
+@@ -559,6 +693,10 @@ where
+             }),
+         binary_batching,
+     );
++    #[cfg(feature = "cuda-opening")]
++    let device_sumcheck = grinding.sumcheck_round_work_omitted();
++    #[cfg(feature = "cuda-opening")]
++    let relation_plan = relation_plan.with_device_sumcheck(device_sumcheck);
+     let mut session_handle = crate::backend::OpaqueStage2Kernel::begin_stage2(
+         ctx.backend(),
+         rs.relation_handle,
+@@ -594,12 +732,31 @@ where
          level,
          0,
      );
@@ -1533,10 +1790,17 @@ index 6c29044..3c24d7c 100644
 -    )?;
 +    let cuda_shape = akita_sumcheck::SumcheckShape::new(num_rounds, 3)?;
 +    #[cfg(feature = "cuda-opening")]
-+    let device = if std::env::var_os("AKITA_CUDA_OPENING").is_some_and(|value| value == "1") {
-+        kernel
-+            .backend
-+            .cuda_stage2(kernel.session, &cuda_checkpoint(&mut channel)?)?
++    let device = if device_sumcheck {
++        Some(
++            kernel
++                .backend
++                .cuda_stage2(kernel.session, &cuda_checkpoint(&mut channel)?)?
++                .ok_or_else(|| {
++                    AkitaError::InvalidSetup(
++                        "selected backend does not provide CUDA sumcheck".into(),
++                    )
++                })?,
++        )
 +    } else {
 +        None
 +    };
@@ -1552,3 +1816,19 @@ index 6c29044..3c24d7c 100644
      let final_output =
          crate::backend::OpaqueStage2Kernel::finish_stage2(ctx.backend(), session_handle)?;
      if claim != final_output.final_claim() {
+diff --git a/crates/akita-types/src/transcript_grinding/replay.rs b/crates/akita-types/src/transcript_grinding/replay.rs
+index 79be272..54cba9a 100644
+--- a/crates/akita-types/src/transcript_grinding/replay.rs
++++ b/crates/akita-types/src/transcript_grinding/replay.rs
+@@ -349,6 +349,11 @@ impl<'plan, C: ProverGrindingChannel> ProverGrinding<'plan, C> {
+         }
+     }
+
++    /// Whether the public proof policy allows batched device sumcheck rounds.
++    pub const fn sumcheck_round_work_omitted(&self) -> bool {
++        self.cursor.plan.sumcheck_round_work_omitted()
++    }
++
+     fn grind_query_inner(
+         &mut self,
+         site: GrindingSite,

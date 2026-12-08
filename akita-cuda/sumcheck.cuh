@@ -27,6 +27,7 @@ struct Stage1Input {
     unsigned digit_bits;
     unsigned variables;
     unsigned basis;             // Direct range leaf, basis 4 or 8
+    unsigned indirect_digits{}; // Internal bridge: digits points to a device pointer slot
 };
 
 struct Stage1Output {
@@ -113,10 +114,12 @@ struct Stage2Input {
     const Ext* coefficients{};  // Optional low-coordinate relation factor
     const Ext* lanes{};         // Optional high-coordinate relation factor
     unsigned coefficient_bits{};
+    unsigned indirect_digits{}; // Internal bridge: digits points to a device pointer slot
     const uint32_t* sparse_indices{};   // Host, sorted and unique. Read only while building.
     const SparseWeight* sparse_weights{};  // Device, in that same order
     size_t sparse_count{};
     TraceWeights trace{};      // Opening and optional rank-one response-norm terms
+    size_t linear_weight_live{}; // Zero selects the full Boolean domain
 };
 
 struct Stage2Output {
@@ -134,5 +137,21 @@ struct Stage2Plan;
 cudaError_t build_stage2(Stage2Plan** plan, Stage2Input input, Stage2Output output);
 cudaError_t launch_stage2(const Stage2Plan* plan, cudaStream_t stream);
 void free_stage2(Stage2Plan* plan);
+
+// Synchronous prover bridge. The witness stays on the device across calls.
+struct HostResult {
+    Ext coefficients[32][5];
+    Ext challenges[32];
+    Ext terminal[8];
+    Ext claim;
+    Ext norm;
+    Duplex checkpoint;
+    unsigned success;
+};
+
+extern "C" unsigned akita_cuda_upload_witness(const uint8_t* input, size_t bytes, void** device);
+extern "C" void akita_cuda_free_witness(void* device);
+extern "C" unsigned akita_cuda_stage1(const Stage1TreeInput* input, HostResult* result);
+extern "C" unsigned akita_cuda_stage2(const Stage2Input* input, size_t trace_terms, HostResult* result);
 
 }  // namespace akita_cuda

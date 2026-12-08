@@ -21,18 +21,18 @@ AKITA_HD Values fold_values(Values left, Values right, Ext r) {
     return {fold(left.witness, right.witness, r), fold(left.weight, right.weight, r)};
 }
 
-AKITA_HD Partial pair_terms(Values left, Values right, Ext eq) {
+AKITA_HD Partial pair_terms(Values left, Values right, Ext eq, bool linear = true) {
     const Ext delta = right.witness - left.witness;
     return {
         eq * (right.witness * (right.witness + one)),
         eq * (delta * (left.witness + left.witness + one)),
         eq * square(delta),
-        right.witness * right.weight,
-        delta * (right.weight - left.weight),
+        linear ? right.witness * right.weight : Ext{},
+        linear ? delta * (right.weight - left.weight) : Ext{},
     };
 }
 
-AKITA_HD Partial digit_terms(int a, int b, Ext left, Ext right, Ext eq) {
+AKITA_HD Partial digit_terms(int a, int b, Ext left, Ext right, Ext eq, bool linear = true) {
     const int delta = b - a;
     const Ext at_one = signed_digit(b);
     const Ext diff = signed_digit(delta);
@@ -40,8 +40,8 @@ AKITA_HD Partial digit_terms(int a, int b, Ext left, Ext right, Ext eq) {
         eq * signed_digit(b * (b + 1)),
         eq * signed_digit(delta * (2 * a + 1)),
         eq * signed_digit(delta * delta),
-        at_one * right,
-        diff * (right - left),
+        linear ? at_one * right : Ext{},
+        linear ? diff * (right - left) : Ext{},
     };
 }
 

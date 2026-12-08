@@ -120,15 +120,16 @@ static Ext eq_at_bits(const std::vector<Ext>& point, unsigned start, size_t bits
 static Ext formula(Ext w, Ext weight, Ext eq) { return eq * (w * (w + one)) + w * weight; }
 
 static void run(unsigned n, unsigned digit_bits, unsigned start, unsigned factor_bits = 0,
-                bool compressed = false, bool dense_linear = true, unsigned trace_bits = 0) {
+                bool compressed = false, bool dense_linear = true, unsigned trace_bits = 0,
+                size_t linear_live = 0, size_t witness_live = 0) {
     const size_t size = size_t{1} << n;
-    const size_t live = size - 3;
+    const size_t live = witness_live ? witness_live : size - 3;
     std::mt19937_64 random(n);
     auto ext = [&] { return Ext{random() % modulus, random() % modulus}; };
     std::vector<uint8_t> digits((live * digit_bits + 7) / 8);
     std::vector<Ext> w(size), weight(size), point(n);
     for (auto& r : point) r = ext();
-    if (dense_linear) for (auto& r : weight) r = ext();
+    if (dense_linear) for (size_t i = 0; i < (linear_live ? linear_live : size); ++i) weight[i] = ext();
     const std::vector<Ext> linear_weight = weight;
     const size_t coeff_count = size_t{1} << factor_bits;
     std::vector<Ext> coefficients(coeff_count), lanes(factor_bits ? size / coeff_count : 1);
@@ -193,7 +194,8 @@ static void run(unsigned n, unsigned digit_bits, unsigned start, unsigned factor
     transcript.squeeze = 17;
 
     Buffer<uint8_t> d_digits(digits.size());
-    Buffer<Ext> d_weight(dense_linear ? size : 1), d_point(n), d_claim(1), d_gamma(1), d_challenges(n),
+    const size_t dense_count = linear_live ? linear_live : size;
+    Buffer<Ext> d_weight(dense_linear ? dense_count : 1), d_point(n), d_claim(1), d_gamma(1), d_challenges(n),
                 d_evaluation(1), d_final(1);
     Buffer<Ext> d_coefficients(coeff_count), d_lanes(lanes.size());
     Buffer<SparseWeight> d_sparse(compressed ? sparse.size() : 1);
@@ -204,7 +206,7 @@ static void run(unsigned n, unsigned digit_bits, unsigned start, unsigned factor
     Buffer<Round> d_messages(n);
     Buffer<unsigned> d_success(1);
     d_digits.upload(digits.data(), digits.size());
-    if (dense_linear) d_weight.upload(linear_weight.data(), size);
+    if (dense_linear) d_weight.upload(linear_weight.data(), dense_count);
     if (factor_bits) {
         d_coefficients.upload(coefficients.data(), coefficients.size());
         d_lanes.upload(lanes.data(), lanes.size());
@@ -226,9 +228,9 @@ static void run(unsigned n, unsigned digit_bits, unsigned start, unsigned factor
     check(build_stage2(&plan, {d_digits.device, dense_linear ? d_weight.device : nullptr, d_point.device,
                               d_seed.device, d_claim.device, d_gamma.device, live, digit_bits, n,
                               factor_bits ? d_coefficients.device : nullptr,
-                              factor_bits ? d_lanes.device : nullptr, factor_bits,
+                              factor_bits ? d_lanes.device : nullptr, factor_bits, 0,
                               compressed ? indices.data() : nullptr,
-                              compressed ? d_sparse.device : nullptr, sparse.size(), trace},
+                              compressed ? d_sparse.device : nullptr, sparse.size(), trace, linear_live},
                         {d_messages.device, d_challenges.device, d_evaluation.device, d_final.device,
                          d_transcript.device, d_success.device}));
     check(launch_stage2(plan, nullptr));
@@ -559,7 +561,46 @@ static void run_tree(unsigned n, unsigned basis, unsigned arity, unsigned lanes,
     require(std::memcmp(&end, &seed, sizeof(Duplex)) == 0, "tree duplex state mismatch");
 }
 
+static void check_bridge_replay() {
+    // Both allocations stay live so their addresses are distinct. Replaying
+    // the same graph must read the newly bound witness and transcript inputs.
+    const uint8_t first = 4, second = 0;
+    void* witnesses[2]{};
+    check(cudaError_t(akita_cuda_upload_witness(&first, 1, &witnesses[0])));
+    check(cudaError_t(akita_cuda_upload_witness(&second, 1, &witnesses[1])));
+    require(witnesses[0] != witnesses[1], "bridge test needs different allocations");
+    Duplex transcript{};
+    transcript.squeeze = 17;
+    Ext tau{9, 1};
+    HostResult result{};
+    for (unsigned trial : {0u, 1u, 0u}) {
+        Stage1TreeInput input{};
+        input.witness = {static_cast<const uint8_t*>(witnesses[trial]), &tau,
+                         &transcript, 2, 2, 1, 4};
+        check(cudaError_t(akita_cuda_stage1(&input, &result)));
+        const Ext range = fold({}, trial ? Ext{} : Ext{2, 0}, result.challenges[0]);
+        require(result.success && same(result.terminal[0], range) &&
+                same(result.claim, range_polynomial<2>(range)), "cached range graph read stale inputs");
+        tau = tau + one;
+    }
+    const Ext gamma{7, 4};
+    for (unsigned trial : {0u, 1u, 0u}) {
+        const Ext claim = trial ? Ext{} : tau * (gamma + gamma);
+        Stage2Input input{static_cast<const uint8_t*>(witnesses[trial]), nullptr, &tau,
+                          &transcript, &claim, &gamma, 2, 2, 1};
+        check(cudaError_t(akita_cuda_stage2(&input, 0, &result)));
+        const Ext r = result.challenges[0];
+        const Ext witness = trial ? Ext{} : r;
+        const Ext expected = gamma * eq_at(tau, r) * witness * (witness + one);
+        require(result.success && same(result.terminal[0], witness) &&
+                same(result.claim, expected), "cached relation graph read stale inputs");
+        tau = tau + one;
+    }
+    for (void* witness : witnesses) akita_cuda_free_witness(witness);
+}
+
 int main() {
+    check_bridge_replay();
     run_range(3, 4, 7);
     run_range(10, 8, 1001);
     run_range(12, 4, 4001);
@@ -579,5 +620,9 @@ int main() {
     run(12, 4, 17, 1, true);
     run(13, 4, 17, 3, true, false);
     run(15, 4, 17, 3, true, false, 3);
+    run(11, 3, 15, 4, true, false, 3, 0, 633);
+    run(12, 3, 16, 4, true, false, 3, 0, 1343);
+    run(15, 3, 17, 4, true, false, 3, 0, 15921);
+    run(12, 4, 15, 4, true, true, 3, 1239, 1511);
     run(9, 4, 16, 4, true);
 }

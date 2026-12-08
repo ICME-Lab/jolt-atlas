@@ -38,13 +38,6 @@ __device__ uint64_t field_digest_lane(const uint64_t* fields, unsigned count) {
     return state;
 }
 
-__device__ void absorb_payload(DuplexWarp& transcript, const uint64_t* fields, size_t count) {
-    for (size_t start = 0; start < count; start += 32) {
-        const unsigned take = unsigned(min(size_t{32}, count - start));
-        transcript.absorb_words(threadIdx.x < take ? fields[start + threadIdx.x] : 0, take);
-    }
-}
-
 __global__ void put_binding(const uint64_t* payload, size_t fields, unsigned tail,
                             const uint8_t* witness, const Duplex* seed, uint8_t* proof,
                             WitnessBindingRecords* records) {
@@ -58,8 +51,16 @@ __global__ void put_binding(const uint64_t* payload, size_t fields, unsigned tai
     if (seed->absorb > 17 || seed->squeeze > 17) return;
 
     DuplexWarp transcript(*seed);
-    absorb_payload(transcript, payload, prefix);
-    for (size_t i = threadIdx.x; i < prefix; i += 32) words[i] = payload[i];
+    for (size_t start = 0; start < prefix; start += 32) {
+        const unsigned take = unsigned(min(size_t{32}, prefix - start));
+        uint64_t word = 0;
+        if (threadIdx.x < take) {
+            const size_t i = start + threadIdx.x;
+            word = payload[i];
+            words[i] = word;
+        }
+        transcript.absorb_words(word, take);
+    }
     if (tail) {
         const uint64_t word = field_digest_lane(payload + prefix, tail);
         if (threadIdx.x < 4) words[prefix + threadIdx.x] = word;

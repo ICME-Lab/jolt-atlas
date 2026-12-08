@@ -176,7 +176,9 @@ __global__ void forward(Transform t, Source source, size_t polynomials, uint32_t
         values[k] = Negacyclic ? commit_mul(x, roots[2 * t.degree + k], prime.value) : x;
     }
     sync_transform<Short>();
-    for (unsigned half = t.degree / 2; half; half >>= 1) {
+    // The last five DIF stages stay within consecutive groups of 32 values.
+    // Finish each group in registers, with no shared-memory round trips.
+    for (unsigned half = t.degree / 2; half >= 32; half >>= 1) {
         const unsigned stride = t.degree / (2 * half);
         for (unsigned i = lane; i < t.degree / 2; i += stride_threads) {
             const unsigned offset = i & (half - 1);
@@ -188,7 +190,21 @@ __global__ void forward(Transform t, Source source, size_t polynomials, uint32_t
         sync_transform<Short>();
     }
     uint32_t* dst = output + (blockIdx.y * polynomials + polynomial) * t.degree;
-    for (unsigned k = lane; k < t.degree; k += stride_threads) dst[k] = values[k];
+    for (unsigned k = lane; k < t.degree; k += stride_threads) {
+        uint32_t x = values[k];
+        #pragma unroll
+        for (unsigned half = 16; half > 1; half >>= 1) {
+            const uint32_t peer = __shfl_xor_sync(0xffffffffu, x, half);
+            if (k & half) {
+                const unsigned root = (k & (half - 1)) * (t.degree / (2 * half));
+                x = commit_mul(commit_sub(peer, x, prime.value), roots[root], prime.value);
+            } else {
+                x = commit_add(x, peer, prime.value);
+            }
+        }
+        const uint32_t peer = __shfl_xor_sync(0xffffffffu, x, 1);
+        dst[k] = (k & 1) ? commit_sub(peer, x, prime.value) : commit_add(x, peer, prime.value);
+    }
 }
 
 template <bool Short>
@@ -220,62 +236,78 @@ __global__ void inverse(Transform t, size_t polynomials, uint32_t* data) {
         dst[k] = commit_mul(values[k], roots[2 * t.degree + k], prime.value);
 }
 
+template <unsigned RowCount>
 __global__ void matrix_products(Transform t, const uint32_t* inputs, unsigned batches, uint32_t* output) {
-    __shared__ uint32_t partial[rhs_tile][splits][frequencies];
+    __shared__ uint32_t partial[RowCount][rhs_tile][splits][frequencies];
     const unsigned frequency_tiles = t.degree / frequencies;
     const unsigned k = (blockIdx.x % frequency_tiles) * frequencies + threadIdx.x;
-    const unsigned row = blockIdx.x / frequency_tiles % t.rows;
-    const unsigned batch = (blockIdx.x / frequency_tiles / t.rows) * rhs_tile;
+    const unsigned row_tiles = t.rows / RowCount;
+    const unsigned row = (blockIdx.x / frequency_tiles % row_tiles) * RowCount;
+    const unsigned batch = (blockIdx.x / frequency_tiles / row_tiles) * rhs_tile;
     const auto prime = t.crt.primes[blockIdx.y];
     const auto* matrix = t.matrix + (size_t(blockIdx.y) * t.rows + row) * t.width * t.degree + k;
     const size_t stride = size_t(t.width) * t.degree;
     const auto* rhs = inputs + (size_t(blockIdx.y) * batches + batch) * stride + k;
     const bool second = batch + 1 < batches;
-    uint64_t first = 0, next = 0;
+    uint64_t first[RowCount]{}, next[RowCount]{};
     unsigned terms = 0;
     for (unsigned column = threadIdx.y; column < t.width; column += splits) {
         const size_t i = size_t(column) * t.degree;
-        const uint64_t a = matrix[i];
-        first += a * rhs[i];
-        if (second) next += a * rhs[i + stride];
+        const uint32_t x = rhs[i], y = second ? rhs[i + stride] : 0;
+        #pragma unroll
+        for (unsigned r = 0; r < RowCount; ++r) {
+            const uint64_t a = matrix[i + r * stride];
+            first[r] += a * x;
+            next[r] += a * y;
+        }
         // Each residue is below 2^30, so sixteen products plus the
         // previous reduced residue fit in 64 bits.
         if (++terms == 16) {
-            first = commit_reduce(first, prime);
-            next = commit_reduce(next, prime);
+            #pragma unroll
+            for (unsigned r = 0; r < RowCount; ++r) {
+                first[r] = commit_reduce(first[r], prime);
+                if (second) next[r] = commit_reduce(next[r], prime);
+            }
             terms = 0;
         }
     }
-    partial[0][threadIdx.y][threadIdx.x] = commit_reduce(first, prime);
-    partial[1][threadIdx.y][threadIdx.x] = commit_reduce(next, prime);
+    #pragma unroll
+    for (unsigned r = 0; r < RowCount; ++r) {
+        partial[r][0][threadIdx.y][threadIdx.x] = commit_reduce(first[r], prime);
+        if (second) partial[r][1][threadIdx.y][threadIdx.x] = commit_reduce(next[r], prime);
+    }
     __syncthreads();
     if (threadIdx.y == 0) {
         auto* dst = output + ((size_t(blockIdx.y) * batches + batch) * t.rows + row) * t.degree + k;
-        for (unsigned b = 0; b < rhs_tile && batch + b < batches; ++b) {
-            uint32_t sum = partial[b][0][threadIdx.x];
-            #pragma unroll
-            for (unsigned s = 1; s < splits; ++s)
-                sum = commit_add(sum, partial[b][s][threadIdx.x], prime.value);
-            dst[size_t(b) * t.rows * t.degree] = sum;
+        #pragma unroll
+        for (unsigned r = 0; r < RowCount; ++r) {
+            for (unsigned b = 0; b < rhs_tile && batch + b < batches; ++b) {
+                uint32_t sum = partial[r][b][0][threadIdx.x];
+                #pragma unroll
+                for (unsigned s = 1; s < splits; ++s)
+                    sum = commit_add(sum, partial[r][b][s][threadIdx.x], prime.value);
+                dst[(size_t(b) * t.rows + r) * t.degree] = sum;
+            }
         }
     }
 }
 
-template <unsigned Primes>
-__global__ void reconstruct(CommitCrt crt, size_t count, const uint32_t* data, uint64_t* output) {
+template <unsigned Primes, bool Quotient>
+__global__ void reconstruct(CommitCrt crt, size_t count, const uint32_t* data, uint64_t* output,
+                            const uint64_t* negacyclic) {
     const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
     if (i >= count) return;
     uint32_t residues[Primes];
     #pragma unroll
     for (unsigned p = 0; p < Primes; ++p) residues[p] = data[p * count + i];
-    output[i] = commit_reconstruct(residues, crt);
-}
-
-__global__ void extract_quotient(const uint64_t* negacyclic, uint64_t* cyclic, size_t count) {
-    const size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (i >= count) return;
-    const uint64_t delta = sub(cyclic[i], negacyclic[i]);
-    cyclic[i] = (delta >> 1) + ((delta & 1) ? modulus / 2 + 1 : 0);
+    const uint64_t value = commit_reconstruct(residues, crt);
+    if constexpr (Quotient) {
+        // The two ring images differ by twice the polynomial quotient.
+        const uint64_t delta = sub(value, negacyclic[i]);
+        output[i] = (delta >> 1) + ((delta & 1) ? modulus / 2 + 1 : 0);
+    } else {
+        output[i] = value;
+    }
 }
 
 using U128 = unsigned __int128;
@@ -379,17 +411,28 @@ cudaError_t prepare_matrix(MatrixPlan& plan, CommitmentMatrix desc, unsigned bat
 
 template <bool Negacyclic, typename Source>
 void multiply(const MatrixPlan& plan, Source source, unsigned batches, uint32_t* inputs,
-              uint32_t* products, uint64_t* result, cudaStream_t stream) {
+              uint32_t* products, uint64_t* result, cudaStream_t stream, const uint64_t* negacyclic = nullptr) {
     const auto t = plan.shape;
     const size_t input_rings = size_t(batches) * t.width;
     const size_t output_rings = size_t(batches) * t.rows;
     const size_t count = output_rings * t.degree;
     launch_forward<Negacyclic>(t, source, input_rings, inputs, stream);
-    matrix_products<<<dim3(grid_for(batches, rhs_tile) * t.rows * (t.degree / frequencies), t.primes),
-        dim3(frequencies, splits), 0, stream>>>(t, inputs, batches, products);
+    const unsigned tiles = grid_for(batches, rhs_tile) * (t.degree / frequencies);
+    const dim3 block(frequencies, splits);
+    // Small multi-row matrices share each transformed input across all rows.
+    if (t.rows == 3)
+        matrix_products<3><<<dim3(tiles, t.primes), block, 0, stream>>>(t, inputs, batches, products);
+    else if (t.rows == 2)
+        matrix_products<2><<<dim3(tiles, t.primes), block, 0, stream>>>(t, inputs, batches, products);
+    else
+        matrix_products<1><<<dim3(tiles * t.rows, t.primes), block, 0, stream>>>(t, inputs, batches, products);
     launch_inverse(t, output_rings, products, stream);
-    if (t.primes == 3) reconstruct<3><<<grid_for(count, threads), threads, 0, stream>>>(t.crt, count, products, result);
-    else reconstruct<4><<<grid_for(count, threads), threads, 0, stream>>>(t.crt, count, products, result);
+    if (t.primes == 3)
+        reconstruct<3, !Negacyclic><<<grid_for(count, threads), threads, 0, stream>>>(
+            t.crt, count, products, result, negacyclic);
+    else
+        reconstruct<4, !Negacyclic><<<grid_for(count, threads), threads, 0, stream>>>(
+            t.crt, count, products, result, negacyclic);
 }
 
 void free_matrix(MatrixPlan& plan) {
@@ -558,8 +601,10 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
         return cudaErrorInvalidValue;
     const auto& a = p->inner;
     const size_t a_stride = size_t(a.shape.degree) * a.shape.rows;
-    for (unsigned start = 0; start < p->blocks;) {
-        const unsigned count = std::min(a.batch_tile, p->blocks - start);
+    const size_t per_block = size_t(a.shape.degree) * (a.shape.width / p->inner_digits.count);
+    const unsigned live_blocks = unsigned(1 + (coefficients - 1) / per_block);
+    for (unsigned start = 0; start < live_blocks;) {
+        const unsigned count = std::min(a.batch_tile, live_blocks - start);
         const InnerSource source{static_cast<const uint64_t*>(device_source),
                                  static_cast<const uint8_t*>(device_source), coefficients,
                                  p->digit_bits, 0, start, p->inner_digits.count, p->inner_decomposition};
@@ -571,6 +616,11 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
     }
     auto status = cudaGetLastError();
     if (status != cudaSuccess) return status;
+    if (live_blocks < p->blocks) {
+        status = cudaMemsetAsync(p->inner_image + size_t(live_blocks) * a_stride, 0,
+                                 size_t(p->blocks - live_blocks) * a_stride * sizeof(uint64_t), stream);
+        if (status != cudaSuccess) return status;
+    }
     if (events) {
         status = cudaEventRecordWithFlags(events->after_inner, stream, cudaEventRecordExternal);
         if (status != cudaSuccess) return status;
@@ -596,11 +646,8 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
             current, map.input_coefficients, map.packed);
         const CompressionSource source{map.packed, map.input_coefficients * 64};
         multiply<true>(map.negacyclic, source, 1, p->inputs, p->products, map.image, stream);
-        if (map.quotient) {
-            multiply<false>(map.cyclic, source, 1, p->inputs, p->products, map.quotient, stream);
-            const size_t d = map.negacyclic.shape.degree;
-            extract_quotient<<<grid_for(d, threads), threads, 0, stream>>>(map.image, map.quotient, d);
-        }
+        if (map.quotient)
+            multiply<false>(map.cyclic, source, 1, p->inputs, p->products, map.quotient, stream, map.image);
         current = map.image;
     }
     status = cudaGetLastError();

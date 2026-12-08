@@ -133,9 +133,9 @@ static std::vector<uint64_t> matrix(std::mt19937_64& random, unsigned d, unsigne
 }
 
 static void run(unsigned degree, CommitmentDigits inner_digits, unsigned packed_bits, bool tensor,
-                bool outer, bool quotient, bool graph) {
+                bool outer, bool quotient, bool graph, unsigned rows = 2, bool zero_last_block = false) {
     std::mt19937_64 random(0x16ba);
-    constexpr unsigned positions = 2, blocks = 3, rows = 2;
+    constexpr unsigned positions = 2, blocks = 3;
     const unsigned width = positions * inner_digits.count;
     const auto host_inner = matrix(random, degree, rows, width, degree >= 256);
     Buffer<uint64_t> device_inner(host_inner);
@@ -164,7 +164,7 @@ static void run(unsigned degree, CommitmentDigits inner_digits, unsigned packed_
         schedule.maps = maps;
         schedule.map_count = graph ? 2 : 0;
     }
-    const size_t live = size_t(degree) * (positions * blocks - 1) - 2;
+    const size_t live = size_t(degree) * (positions * (blocks - unsigned(zero_last_block)) - 1) - 2;
     std::vector<uint64_t> dense(live);
     std::vector<int> digits(live);
     for (size_t i = 0; i < live; ++i) {
@@ -260,6 +260,8 @@ static void synthetic_checks() {
     run(64, {3, 3}, 6, true, true, false, false);
     run(64, {1, 6}, 6, true, false, false, false);
     run(2048, {4, 16}, 0, false, false, false, false);
+    run(128, {3, 3}, 6, true, true, true, true, 3);
+    run(256, {3, 3}, 6, true, true, false, true, 3, true);
     std::puts("Akita CUDA commitment checks passed");
 }
 

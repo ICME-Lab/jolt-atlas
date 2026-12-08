@@ -1,4 +1,4 @@
-#include "sumcheck.cuh"
+#include "opening.cuh"
 #include "range_math.cuh"
 
 #include <array>
@@ -499,37 +499,6 @@ static void run_tree(unsigned n, unsigned basis, unsigned arity, unsigned lanes,
     d_message.download(messages.data(), n);
     d_norm_message.download(norm_messages.data(), n);
     d_challenge.download(challenges.data(), n);
-    if (norm) {
-        // Keep both allocations live so replay must read the newly bound response.
-        Buffer<Ext> other_response(response_len);
-        auto values = response;
-        const size_t changed = response_len - 1;
-        values[changed] = values[changed] + one;
-        other_response.upload(values.data(), response_len);
-        const Ext other_claim = claim + merge * (square(values[changed]) - square(response[changed]));
-        HostResult result{};
-        for (unsigned alternate : {0u, 1u, 0u}) {
-            const Stage1TreeInput input{{d_digits.device, point.data(), &seed, live, 8, n, basis},
-                alternate ? &other_claim : &claim, nullptr, nullptr, leaf.data(), lanes, 0,
-                alternate ? other_response.device : d_response.device, response_len, &range_claim, &merge};
-            check(cudaError_t(akita_cuda_stage1(&input, &result)));
-            require(result.success, "norm graph replay used stale response pointer");
-            const auto& expected = alternate ? values : response;
-            require(!alternate || !same(result.coefficients[0][0], norm_messages[0].terms[0]) ||
-                    !same(result.coefficients[0][1], norm_messages[0].terms[1]),
-                    "rebinding the norm input did not change the round");
-            Ext evaluation{};
-            for (size_t i = 0; i < response_len; ++i) {
-                Ext weight = one;
-                for (unsigned j = 0; j < n; ++j) {
-                    const Ext at = result.challenges[j];
-                    weight = weight * ((i >> j & 1) ? at : one - at);
-                }
-                evaluation = evaluation + weight * expected[i];
-            }
-            require(same(evaluation, result.norm), "norm graph replay returned a wrong evaluation");
-        }
-    }
     absorb(seed, claim);
     Ext prefix = one;
     for (unsigned round = 0; round < n; ++round) {
@@ -592,134 +561,237 @@ static void run_tree(unsigned n, unsigned basis, unsigned arity, unsigned lanes,
     require(std::memcmp(&end, &seed, sizeof(Duplex)) == 0, "tree duplex state mismatch");
 }
 
-static void check_bridge_replay() {
-    // Both allocations stay live so their addresses are distinct. Replaying
-    // the same graph must read the newly bound witness and transcript inputs.
-    const uint8_t first = 4, second = 0;
-    void* witnesses[2]{};
-    check(cudaError_t(akita_cuda_upload_witness(&first, 1, &witnesses[0])));
-    check(cudaError_t(akita_cuda_upload_witness(&second, 1, &witnesses[1])));
-    require(witnesses[0] != witnesses[1], "bridge test needs different allocations");
-    Duplex transcript{};
-    transcript.squeeze = 17;
-    Ext tau{9, 1};
-    HostResult result{};
-    for (unsigned trial : {0u, 1u, 0u}) {
-        Stage1TreeInput input{};
-        input.witness = {static_cast<const uint8_t*>(witnesses[trial]), &tau,
-                         &transcript, 2, 2, 1, 4};
-        check(cudaError_t(akita_cuda_stage1(&input, &result)));
-        const Ext range = fold({}, trial ? Ext{} : Ext{2, 0}, result.challenges[0]);
-        require(result.success && same(result.terminal[0], range) &&
-                same(result.claim, range_polynomial<2>(range)), "cached range graph read stale inputs");
-        tau = tau + one;
-    }
-    const Ext gamma{7, 4};
-    for (unsigned trial : {0u, 1u, 0u}) {
-        const Ext claim = trial ? Ext{} : tau * (gamma + gamma);
-        Stage2Input input{static_cast<const uint8_t*>(witnesses[trial]), nullptr, &tau,
-                          &transcript, &claim, &gamma, 2, 2, 1};
-        check(cudaError_t(akita_cuda_stage2(&input, 0, &result)));
-        const Ext r = result.challenges[0];
-        const Ext witness = trial ? Ext{} : r;
-        const Ext expected = gamma * eq_at(tau, r) * witness * (witness + one);
-        require(result.success && same(result.terminal[0], witness) &&
-                same(result.claim, expected), "cached relation graph read stale inputs");
-        tau = tau + one;
-    }
-    // Equal cardinalities can still have different compression topology.
-    // Alternate identities, then repeat the first with a new weight.
-    uint8_t identities[2][32]{};
-    identities[1][31] = 1;
-    const uint32_t support[] = {0, 1};
-    for (unsigned trial = 0; trial < 4; ++trial) {
-        const unsigned index = trial % 2;
-        const SparseWeight sparse{{11 + trial, 2}, {5, 4}};
-        const Ext claim = tau * (gamma + gamma) + (index ? sparse.linear + sparse.binary + sparse.binary : Ext{});
-        Stage2Input input{static_cast<const uint8_t*>(witnesses[0]), nullptr, &tau,
-                          &transcript, &claim, &gamma, 2, 2, 1};
-        input.sparse_indices = support + index;
-        input.sparse_weights = &sparse;
-        input.sparse_count = 1;
-        input.sparse_identity = trial == 3 ? nullptr : identities[index];
-        check(cudaError_t(akita_cuda_stage2(&input, 0, &result)));
-        const Ext r = result.challenges[0];
-        const Ext basis = index ? r : one - r;
-        const Ext expected = (gamma * eq_at(tau, r) + basis * sparse.binary) * r * (r + one)
-                           + basis * sparse.linear * r;
-        require(result.success && same(result.terminal[0], r) && same(result.claim, expected),
-                "cached relation graph used different compression support");
-    }
-    for (void* witness : witnesses) akita_cuda_free_witness(witness);
-}
+// Read the wire proof, independently recompute the round sums and carry the
+// scalar Keccak transcript over each substage. No CUDA round buffers are used.
+struct Stage1Oracle {
+    const Stage1Records& proof;
+    Duplex transcript;
+    unsigned offset = 0;
 
-static void check_physical() {
-    constexpr unsigned ring = 4, limbs = 3, bits = 5, base_bits = 3;
-    constexpr PhysicalSegment segments[] = {{0, 4, 0}, {4, 8, 15}};
-    constexpr size_t count = 39;
-    std::array<uint8_t, (count * bits + 7) / 8> digits{};
-    int signed_digits[count];
-    for (unsigned i = 0; i < count; ++i) {
-        signed_digits[i] = int(i % 7) - 3;
-        const unsigned raw = unsigned(signed_digits[i]) & 31;
-        for (unsigned bit = 0; bit < bits; ++bit)
-            digits[(i * bits + bit) / 8] |= ((raw >> bit) & 1) << ((i * bits + bit) % 8);
+    uint64_t word() {
+        require(offset + 8 <= proof.proof_size, "stage 1 proof truncated");
+        uint64_t result = 0;
+        for (unsigned j = 0; j < 8; ++j) result |= uint64_t(proof.proof[offset++]) << (8 * j);
+        return result;
     }
-    Buffer<uint8_t> witness(digits.size());
-    witness.upload(digits.data(), digits.size());
-    Ext* device{};
-    uint64_t norm[2]{};
-    check(cudaError_t(akita_cuda_prepare_physical(witness.device, count, bits, segments, 2, 12,
-                                                ring, limbs, base_bits, &device, norm)));
-    Ext actual[12];
-    check(cudaMemcpy(actual, device, sizeof(actual), cudaMemcpyDeviceToHost));
-    akita_cuda_free_physical(device);
-    uint64_t sum = 0;
-    for (const auto& segment : segments) for (size_t i = 0; i < segment.length; ++i) {
-        int value = 0;
-        for (unsigned limb = 0; limb < limbs; ++limb) {
-            const size_t index = segment.witness_offset + (i / ring) * ring * limbs + limb * ring + i % ring;
-            value += signed_digits[index] * int(1u << (limb * base_bits));
-        }
-        sum += uint64_t(value * value);
-        require(same(actual[segment.response_offset + i], signed_digit(value)), "physical response differs");
-    }
-    require(norm[0] == sum && norm[1] == 0, "physical norm differs");
-}
 
-static void check_grinding() {
-    for (unsigned absorb : {0u, 16u, 17u}) {
-        Duplex start{};
-        start.absorb = absorb;
-        start.squeeze = absorb ? 17 : 11;
-        for (unsigned i = 0; i < 25; ++i) start.words[i] = i * 0x123456789abcdefULL + absorb;
-        constexpr unsigned bits = 11;
-        Duplex expected{};
-        uint64_t first = 0;
-        for (;; ++first) {
-            expected = start;
-            if (expected.absorb == 17) {
-                permute(expected.words);
-                expected.absorb = 0;
+    Ext field() {
+        const Ext value{word(), word()};
+        require(value.c0 < modulus && value.c1 < modulus, "noncanonical field atom");
+        absorb(transcript, value);
+        return value;
+    }
+
+    Ext challenge(unsigned work) {
+        if (work) {
+            uint64_t nonce = 0;
+            unsigned shift = 0, byte;
+            do {
+                require(offset < proof.proof_size && shift < 63, "invalid stage 1 work record");
+                byte = proof.proof[offset++];
+                nonce |= uint64_t(byte & 127) << shift;
+                shift += 7;
+            } while (byte & 128);
+            require(shift == 7 || byte != 0, "noncanonical nonce");
+            for (uint64_t trial = 0; trial <= nonce; ++trial) {
+                auto state = transcript;
+                if (state.absorb == 17) {
+                    permute(state.words);
+                    state.absorb = 0;
+                }
+                state.words[state.absorb] = trial;
+                permute(state.words);
+                if (state.words[0] & ((1u << work) - 1)) continue;
+                require(trial == nonce, "CUDA did not choose the first valid nonce");
+                state.absorb = 0;
+                state.squeeze = 1;
+                transcript = state;
+                return sample(transcript);
             }
-            expected.words[expected.absorb] = first;
-            permute(expected.words);
-            expected.absorb = 0;
-            expected.squeeze = 1;
-            if ((expected.words[0] & ((1u << bits) - 1)) == 0) break;
+            require(false, "invalid stage 1 work");
         }
-        Duplex actual{};
-        uint64_t nonce{};
-        check(cudaError_t(akita_cuda_grind(&start, bits, &nonce, &actual)));
-        require(nonce == first && std::memcmp(&expected, &actual, sizeof(actual)) == 0,
-                "CUDA PoW differs from the native nonce search");
+        return sample(transcript);
     }
+};
+
+static Ext product_at(unsigned begin, unsigned end, Ext x) {
+    Ext value = one;
+    for (unsigned i = begin; i < end; ++i) value = value * (x - range_image(i));
+    return value;
+}
+
+static void verify_stage1_opening(const Stage1Records& records, Stage1Schedule schedule, Duplex seed,
+                                  std::vector<Ext> point, const std::vector<uint8_t>& digits) {
+    using Row = std::array<Ext, 8>;
+    require(records.success && records.proof_size <= stage1_proof_capacity, "standalone Stage 1 rejected");
+    Stage1Oracle oracle{records, seed};
+    const unsigned n = schedule.variables, basis = schedule.basis;
+    const unsigned stages = basis <= 8 ? 0 : basis == 64 ? 2 : 1;
+    const unsigned leaf_degree = basis == 4 ? 2 : 4;
+    const size_t size = size_t{1} << n;
+    std::vector<Ext> images(size), response(size);
+    std::vector<Ext> weights(1, one);
+    Ext claim{}, merge{};
+    for (size_t i = 0; i < digits.size(); ++i) {
+        const int d = int(int8_t(digits[i]));
+        images[i] = signed_digit(d * (d + 1));
+    }
+    const bool norm = schedule.physical.length != 0;
+    for (unsigned stage = 0; stage <= stages; ++stage) {
+        const bool leaf = stage == stages;
+        const bool fused = leaf && norm;
+        const unsigned lanes = leaf ? 1 : stage ? 8 : basis == 32 ? 4 : 2;
+        const unsigned arity = leaf ? 1 : lanes / weights.size();
+        const unsigned degree = leaf ? leaf_degree + fused : arity;
+        if (fused) {
+            unsigned __int128 exact = 0;
+            const auto& layout = schedule.physical;
+            for (size_t s = 0; s < layout.count; ++s) {
+                const auto segment = layout.segments[s];
+                for (size_t i = 0; i < segment.length; ++i) {
+                    const size_t row = (i / layout.ring) * layout.ring * layout.limbs;
+                    int value = 0;
+                    for (unsigned l = 0; l < layout.limbs; ++l) {
+                        const size_t address = segment.witness_offset + row + l * layout.ring + i % layout.ring;
+                        value += int(int8_t(digits[address])) * int(1u << (l * layout.basis_bits));
+                    }
+                    response[segment.response_offset + i] = signed_digit(value);
+                    exact += value * value;
+                }
+            }
+            const uint64_t low = oracle.word(), high = oracle.word();
+            require(exact == (static_cast<unsigned __int128>(high) << 64 | low), "wrong integer norm in proof");
+            absorb(oracle.transcript, {low, high});
+            merge = oracle.challenge(schedule.norm_merge_work);
+            claim = claim + merge * Ext{uint64_t(exact % modulus), 0};
+        }
+        std::vector<Row> rows(size);
+        const unsigned span = basis / (2 * lanes);
+        for (size_t i = 0; i < size; ++i) {
+            for (unsigned j = 0; j < lanes; ++j)
+                rows[i][j] = leaf ? images[i] : product_at(j * span, (j + 1) * span, images[i]);
+        }
+        auto evaluate = [&](const Row& row) {
+            Ext value{};
+            for (unsigned g = 0; g < weights.size(); ++g) {
+                Ext term = weights[g];
+                if (leaf) term = term * product_at(g * leaf_degree, (g + 1) * leaf_degree, row[0]);
+                else for (unsigned l = 0; l < arity; ++l) term = term * row[g * arity + l];
+                value = value + term;
+            }
+            return value;
+        };
+        std::vector<Ext> next_point(n);
+        Ext prefix = one;
+        for (unsigned round = 0; round < n; ++round) {
+            Ext coefficients[6]{}, rest{};
+            if (fused) coefficients[0] = oracle.field();
+            for (unsigned j = fused ? 2 : 1; j <= degree; ++j) {
+                coefficients[j] = oracle.field();
+                rest = rest + coefficients[j];
+            }
+            if (fused) coefficients[1] = claim - coefficients[0] - coefficients[0] - rest;
+            else coefficients[0] = claim - point[round] * rest;
+            auto polynomial = [&](Ext x) {
+                Ext value{};
+                for (unsigned j = degree + 1; j--;) value = value * x + coefficients[j];
+                return value;
+            };
+            for (unsigned x = 0; x <= degree; ++x) {
+                const Ext at{x, 0};
+                Ext expected{}, square_sum{};
+                for (size_t i = 0; i < rows.size() / 2; ++i) {
+                    Row value{};
+                    for (unsigned j = 0; j < lanes; ++j) value[j] = fold(rows[2 * i][j], rows[2 * i + 1][j], at);
+                    expected = expected + eq_at_bits(point, round + 1, i) * evaluate(value);
+                    if (fused) square_sum = square_sum + square(fold(response[2 * i], response[2 * i + 1], at));
+                }
+                if (fused) expected = prefix * eq_at(point[round], at) * expected + merge * square_sum;
+                require(same(expected, polynomial(at)), "standalone Stage 1 round differs from direct sum", round);
+            }
+            const Ext at = oracle.challenge(0);
+            next_point[round] = at;
+            claim = polynomial(at);
+            prefix = prefix * eq_at(point[round], at);
+            const size_t half = rows.size() / 2;
+            for (size_t i = 0; i < half; ++i) {
+                for (unsigned j = 0; j < lanes; ++j) rows[i][j] = fold(rows[2 * i][j], rows[2 * i + 1][j], at);
+                if (fused) response[i] = fold(response[2 * i], response[2 * i + 1], at);
+            }
+            rows.resize(half);
+        }
+        point.swap(next_point);
+        if (!leaf) {
+            Ext children[8]{};
+            for (unsigned j = 0; j < lanes; ++j) {
+                children[j] = oracle.field();
+                require(same(children[j], rows[0][j]), "wrong child in proof");
+            }
+            const auto gamma = oracle.challenge(schedule.interstage_work[stage]);
+            weights.assign(lanes, one);
+            claim = {};
+            for (unsigned j = 0; j < lanes; ++j) {
+                if (j) weights[j] = weights[j - 1] * gamma;
+                claim = claim + weights[j] * children[j];
+            }
+        } else {
+            if (norm) require(same(oracle.field(), response[0]), "wrong norm evaluation in proof");
+            require(same(oracle.field(), rows[0][0]), "wrong range image in proof");
+        }
+    }
+    for (unsigned i = 0; i < n; ++i) require(same(records.point[i], point[i]), "wrong handoff point");
+    require(same(records.final_claim, claim) && oracle.offset == records.proof_size &&
+            std::memcmp(&records.transcript, &oracle.transcript, sizeof(Duplex)) == 0, "wrong standalone handoff");
+}
+
+static void check_stage1_opening(unsigned n, unsigned basis, bool norm) {
+    const size_t size = size_t{1} << n, live = size - 3, len = size / 4;
+    const PhysicalSegment segments[] = {{0, len / 2, 0}, {len / 2, len / 2, len + 4}};
+    Stage1Schedule schedule{live, 8, n, basis};
+    if (basis >= 16) schedule.interstage_work[0] = 4;
+    if (basis == 64) schedule.interstage_work[1] = 5;
+    if (norm) {
+        schedule.physical = {segments, 2, len, 4, 2, 4, {UINT64_MAX, UINT64_MAX}};
+        schedule.norm_merge_work = 5;
+    }
+    std::vector<Ext> point(n);
+    Duplex seed{};
+    seed.absorb = 17;
+    seed.squeeze = 17;
+    for (unsigned j = 0; j < n; ++j) point[j] = {17 + uint64_t(j), 91 + uint64_t(j)};
+    Buffer<uint8_t> first(live), second(live);
+    Buffer<Ext> d_point(n);
+    Buffer<Duplex> d_seed(1);
+    Buffer<Stage1Source> source(1);
+    Buffer<Stage1Records> output(1);
+    d_point.upload(point.data(), n);
+    d_seed.upload(&seed);
+    Stage1ProofPlan* plan = nullptr;
+    check(build_stage1_proof(&plan, schedule, source.device, output.device));
+    std::vector<uint8_t> digits(live);
+    for (unsigned trial = 0; trial < 2; ++trial) {
+        std::mt19937_64 random(basis + trial);
+        for (auto& d : digits) d = uint8_t(int(random() % basis) - int(basis / 2));
+        auto& packed = trial ? second : first;
+        packed.upload(digits.data(), digits.size());
+        const Stage1Source in{packed.device, d_point.device, d_seed.device};
+        source.upload(&in);
+        check(launch_stage1_proof(plan, nullptr));
+        Stage1Records records{};
+        output.download(&records);
+        verify_stage1_opening(records, schedule, seed, point, digits);
+    }
+    free_stage1_proof(plan);
 }
 
 int main() {
-    check_physical();
-    check_grinding();
-    check_bridge_replay();
+    check_stage1_opening(7, 4, false);
+    check_stage1_opening(10, 4, true);
+    check_stage1_opening(8, 8, true);
+    check_stage1_opening(10, 16, false);
+    check_stage1_opening(11, 32, true);
+    check_stage1_opening(12, 64, false);
+    check_stage1_opening(13, 64, true);
     run_range(3, 4, 7);
     run_range(10, 8, 1001);
     run_range(12, 4, 4001);

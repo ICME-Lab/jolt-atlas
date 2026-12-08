@@ -59,7 +59,6 @@ struct Stage1TreeInput {
     size_t norm_response_len{};
     const Ext* norm_range_claim{};
     const Ext* norm_merge{};
-    unsigned indirect_norm{}; // Internal bridge: norm_response points to a device pointer slot
 };
 
 struct NormRound { Ext terms[5]; };   // Constant and coefficients of degrees two through five
@@ -121,7 +120,6 @@ struct Stage2Input {
     size_t sparse_count{};
     TraceWeights trace{};      // Opening and optional rank-one response-norm terms
     size_t linear_weight_live{}; // Zero selects the full Boolean domain
-    const uint8_t* sparse_identity{}; // Optional host SHA3-256 of ordered little-endian indices
 };
 
 struct Stage2Output {
@@ -140,29 +138,8 @@ cudaError_t build_stage2(Stage2Plan** plan, Stage2Input input, Stage2Output outp
 cudaError_t launch_stage2(const Stage2Plan* plan, cudaStream_t stream);
 void free_stage2(Stage2Plan* plan);
 
-// Synchronous prover bridge. The witness stays on the device across calls.
-struct HostResult {
-    Ext coefficients[32][5];
-    Ext challenges[32];
-    Ext terminal[8];
-    Ext claim;
-    Ext norm;
-    Duplex checkpoint;
-    unsigned success;
-};
-
-extern "C" unsigned akita_cuda_upload_witness(const uint8_t* input, size_t bytes, void** device);
-extern "C" void akita_cuda_free_witness(void* device);
 struct PhysicalSegment {
     size_t response_offset, length, witness_offset;
 };
-
-extern "C" unsigned akita_cuda_prepare_physical(const uint8_t* digits, size_t live, unsigned digit_bits,
-    const PhysicalSegment* segments, size_t segment_count, size_t response_len, unsigned ring,
-    unsigned limbs, unsigned basis_bits, Ext** response, uint64_t norm[2]);
-extern "C" void akita_cuda_free_physical(Ext* response);
-extern "C" unsigned akita_cuda_grind(const Duplex* input, unsigned bits, uint64_t* nonce, Duplex* result);
-extern "C" unsigned akita_cuda_stage1(const Stage1TreeInput* input, HostResult* result);
-extern "C" unsigned akita_cuda_stage2(const Stage2Input* input, size_t trace_terms, HostResult* result);
 
 }  // namespace akita_cuda

@@ -1,6 +1,7 @@
 #include "duplex.cuh"
 #include "workspace.cuh"
 #include "kernel_common.cuh"
+#include "opening_kernels.cuh"
 #include "range_math.cuh"
 
 #include <algorithm>
@@ -473,10 +474,9 @@ void fill_eq(Stage1Plan& plan, const Ext* tau, unsigned bits, cudaStream_t strea
 }
 
 template <unsigned Degree>
-cudaError_t capture(Stage1Plan& plan, Stage1Input input, Stage1Output output, bool prefix,
-                    cudaStream_t stream) {
-    cudaError_t status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
-    if (status != cudaSuccess) return status;
+cudaError_t record_range(Stage1Plan& plan, Stage1Input input, Stage1Output output, bool prefix,
+                         cudaStream_t stream) {
+    cudaError_t status = cudaSuccess;
     init_range<<<1, 32, 0, stream>>>(input, output, plan.state);
     if (prefix) {
         const unsigned classes_grid = blocks_for(class_count<Degree>);
@@ -533,16 +533,28 @@ cudaError_t capture(Stage1Plan& plan, Stage1Input input, Stage1Output output, bo
         else range_tail<Degree, 0><<<1, threads, 0, stream>>>(input, output, plan.state, round, nullptr, nullptr);
     }
 
-    const cudaError_t launch = cudaGetLastError();
-    cudaGraph_t graph = nullptr;
-    const cudaError_t end = cudaStreamEndCapture(stream, &graph);
-    if (status == cudaSuccess) status = launch == cudaSuccess ? end : launch;
-    if (status == cudaSuccess) status = cudaGraphInstantiate(&plan.graph, graph, 0);
-    if (graph) cudaGraphDestroy(graph);
-    return status;
+    const auto launch = cudaGetLastError();
+    return status == cudaSuccess ? launch : status;
 }
 
 }  // namespace
+
+cudaError_t prepare_stage1_range(Stage1Plan** result, Stage1Input input) {
+    auto* plan = new (std::nothrow) Stage1Plan{};
+    if (!plan) return cudaErrorMemoryAllocation;
+    const bool prefix = use_prefix(input);
+    const auto status = input.basis == 4 ? prepare<2>(*plan, input, prefix) : prepare<4>(*plan, input, prefix);
+    if (status == cudaSuccess) *result = plan;
+    else free_stage1(plan);
+    return status;
+}
+
+cudaError_t record_stage1_range(Stage1Plan* plan, Stage1Input input,
+                               Stage1Output output, cudaStream_t stream) {
+    const bool prefix = use_prefix(input);
+    return input.basis == 4 ? record_range<2>(*plan, input, output, prefix, stream)
+                            : record_range<4>(*plan, input, output, prefix, stream);
+}
 
 cudaError_t build_stage1(Stage1Plan** result, Stage1Input input, Stage1Output output) {
     if (!result) return cudaErrorInvalidValue;
@@ -554,15 +566,18 @@ cudaError_t build_stage1(Stage1Plan** result, Stage1Input input, Stage1Output ou
         !output.range_image_evaluation || !output.output_claim || !output.transcript ||
         !output.success) return cudaErrorInvalidValue;
 
-    auto* plan = new (std::nothrow) Stage1Plan{};
-    if (!plan) return cudaErrorMemoryAllocation;
-    const bool prefix = use_prefix(input);
-    cudaError_t status = input.basis == 4 ? prepare<2>(*plan, input, prefix) : prepare<4>(*plan, input, prefix);
+    Stage1Plan* plan = nullptr;
+    auto status = prepare_stage1_range(&plan, input);
     cudaStream_t stream = nullptr;
     if (status == cudaSuccess) status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
+    if (status == cudaSuccess) status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (status == cudaSuccess) {
-        status = input.basis == 4 ? capture<2>(*plan, input, output, prefix, stream)
-                                 : capture<4>(*plan, input, output, prefix, stream);
+        status = record_stage1_range(plan, input, output, stream);
+        cudaGraph_t graph = nullptr;
+        const auto end = cudaStreamEndCapture(stream, &graph);
+        if (status == cudaSuccess) status = end;
+        if (status == cudaSuccess) status = cudaGraphInstantiate(&plan->graph, graph, 0);
+        if (graph) cudaGraphDestroy(graph);
     }
     if (stream) cudaStreamDestroy(stream);
     if (status == cudaSuccess) *result = plan;
@@ -730,8 +745,7 @@ __device__ Ext norm_folded(const Ext* source, size_t index, size_t length, Ext c
 }
 
 __global__ void collect_norm(const Ext* source, Ext* next, size_t live, size_t previous,
-                             unsigned round, bool indirect, RangeState* state, RangeRound* sums) {
-    if (indirect) source = *reinterpret_cast<const Ext* const*>(source);
+                             unsigned round, RangeState* state, RangeRound* sums) {
     const size_t i = 2 * (size_t(blockIdx.x) * threads + threadIdx.x);
     RangeRound local{};
     if (i < live) {
@@ -748,47 +762,49 @@ __global__ void collect_norm(const Ext* source, Ext* next, size_t live, size_t p
     if (threadIdx.x == 0) sums[blockIdx.x] = sum;
 }
 
+template <unsigned Degree>
 __device__ void emit_norm(RangeRound range, RangeRound norm, Ext tau, unsigned round,
                           RangeState* state, Stage1TreeInput input, Stage1TreeOutput output) {
     const unsigned lane = threadIdx.x;
     Ext q[5]{}, full[6]{};
     NormRound message{};
     if (lane == 0) {
-        range = tree_coefficients<4>(range);
+        range = tree_coefficients<Degree>(range);
         q[0] = state->range_claim;
         Ext nonconstant{};
-        for (unsigned j = 1; j < 5; ++j) {
+        for (unsigned j = 1; j <= Degree; ++j) {
             q[j] = range.terms[j - 1];
             nonconstant = nonconstant + q[j];
         }
         q[0] = q[0] - tau * nonconstant;
         const Ext constant = state->eq_prefix * (Ext{1, 0} - tau);
         const Ext slope = state->eq_prefix * (times_two(tau) - Ext{1, 0});
-        for (unsigned j = 0; j < 5; ++j) {
+        for (unsigned j = 0; j <= Degree; ++j) {
             full[j] = full[j] + constant * q[j];
             full[j + 1] = slope * q[j];
         }
         for (unsigned j = 0; j < 3; ++j) full[j] = full[j] + *input.norm_merge * norm.terms[j];
-        message = {{full[0], full[2], full[3], full[4], full[5]}};
+        message.terms[0] = full[0];
+        for (unsigned j = 1; j <= Degree; ++j) message.terms[j] = full[j + 1];
     }
     uint64_t word = 0;
-    for (unsigned j = 0; j < 5; ++j) {
+    for (unsigned j = 0; j <= Degree; ++j) {
         const uint64_t lo = lane_word(message.terms[j].c0, 0);
         const uint64_t hi = lane_word(message.terms[j].c1, 0);
         if (lane == 2 * j) word = lo;
         if (lane == 2 * j + 1) word = hi;
     }
     DuplexWarp transcript(state->transcript);
-    transcript.absorb_words(word, 10);
+    transcript.absorb_words(word, 2 * (Degree + 1));
     Ext challenge{};
     const bool accepted = transcript.challenge(challenge);
     transcript.store(state->transcript);
     if (lane == 0) {
         Ext q_eval{}, result{}, endpoints = full[0];
-        for (unsigned j = 0; j < 6; ++j) endpoints = endpoints + full[j];
+        for (unsigned j = 0; j <= Degree + 1; ++j) endpoints = endpoints + full[j];
         if (endpoints.c0 != state->claim.c0 || endpoints.c1 != state->claim.c1 || !accepted) state->invalid = 1;
-        for (int j = 4; j >= 0; --j) q_eval = q_eval * challenge + q[j];
-        for (int j = 5; j >= 0; --j) result = result * challenge + full[j];
+        for (int j = Degree; j >= 0; --j) q_eval = q_eval * challenge + q[j];
+        for (int j = Degree + 1; j >= 0; --j) result = result * challenge + full[j];
         state->range_claim = q_eval;
         state->claim = result;
         state->challenge = challenge;
@@ -798,15 +814,16 @@ __device__ void emit_norm(RangeRound range, RangeRound norm, Ext tau, unsigned r
     }
 }
 
+template <unsigned Degree>
 __global__ void finish_norm(const RangeRound* range, unsigned range_count, const RangeRound* norm,
                              unsigned norm_count, unsigned round, RangeState* state,
                              Stage1TreeInput input, Stage1TreeOutput output) {
     const unsigned i = threadIdx.x;
     __shared__ Ext shared[4 * (threads / 32)];
-    const auto range_sum = block_sum<4>(i < range_count ? range[i] : RangeRound{}, shared);
+    const auto range_sum = block_sum<Degree>(i < range_count ? range[i] : RangeRound{}, shared);
     __syncthreads();
     const auto norm_sum = block_sum<3>(i < norm_count ? norm[i] : RangeRound{}, shared);
-    if (i < 32) emit_norm(range_sum, norm_sum, input.witness.equality_point[round], round, state, input, output);
+    if (i < 32) emit_norm<Degree>(range_sum, norm_sum, input.witness.equality_point[round], round, state, input, output);
 }
 
 template <bool Quartet>
@@ -909,13 +926,12 @@ __global__ void tree_tail(Stage1TreeInput input, Stage1TreeOutput output, RangeS
                           const Ext* norm_source, size_t norm_live, size_t norm_previous) {
     __shared__ Node<Lanes> rows[tree_tail_size];
     __shared__ Ext shared[Degree * (threads / 32)];
-    __shared__ Ext norms[Lanes == 1 && Degree == 4 ? tree_tail_size : 1];
+    __shared__ Ext norms[Lanes == 1 ? tree_tail_size : 1];
     const unsigned i = threadIdx.x;
     unsigned size = 1u << (input.witness.variables - start);
-    const bool fused = Lanes == 1 && Degree == 4 && input.norm_response;
+    const bool fused = Lanes == 1 && input.norm_response;
     if (i < size) rows[i] = tree_load<Lanes, Mode>(input, state, i, live, previous, pairs, source);
     if (fused && i < size) {
-        if (input.indirect_norm && start <= 1) norm_source = *reinterpret_cast<const Ext* const*>(norm_source);
         norms[i] = start ? norm_folded(norm_source, i, norm_previous, state->challenge)
                          : norm_value(norm_source, i, norm_live);
     }
@@ -932,7 +948,7 @@ __global__ void tree_tail(Stage1TreeInput input, Stage1TreeOutput output, RangeS
             __syncthreads();
             const auto local_norm = i < size / 2 ? norm_terms(norms[2 * i], norms[2 * i + 1]) : RangeRound{};
             const auto norm = block_sum<3>(local_norm, shared);
-            if (i < 32) emit_norm(sum, norm, input.witness.equality_point[r], r, state, input, output);
+            if (i < 32) emit_norm<Degree>(sum, norm, input.witness.equality_point[r], r, state, input, output);
         } else {
             if (i == 0) sum = tree_coefficients<Degree>(sum);
             if (i < 32) emit<Degree>(sum, input.witness.equality_point[r], r, state, output);
@@ -1033,10 +1049,8 @@ void tree_eq(Stage1TreePlan& plan, Stage1TreeInput input, unsigned round, unsign
         input.witness.equality_point + round + 1, plan.low, plan.high, remaining - 8, blocks);
 }
 
-template <unsigned Degree, unsigned Lanes>
-cudaError_t build_tree(Stage1TreePlan& plan, Stage1TreeInput input, Stage1TreeOutput output,
-                       cudaStream_t stream) {
-    using Row = Node<Lanes>;
+cudaError_t allocate_tree(Stage1TreePlan& plan, Stage1TreeInput input, unsigned lanes) {
+    const size_t row_bytes = sizeof(Ext) * lanes;
     const size_t domain = size_t{1} << input.witness.variables;
     const unsigned class_count = input.witness.basis / 2;
     const unsigned pair_count = class_count * class_count;
@@ -1052,9 +1066,9 @@ cudaError_t build_tree(Stage1TreePlan& plan, Stage1TreeInput input, Stage1TreeOu
         (status = allocate(plan.histogram, large ? span * shards : 0)) != cudaSuccess ||
         (status = allocate(plan.sums[0], large ? sum_count : 0)) != cudaSuccess ||
         (status = allocate(plan.sums[1], large && sum_count > threads ? blocks_for(sum_count) : 0)) != cudaSuccess ||
-        (status = allocate(plan.pairs, large ? pair_count * sizeof(Row) : 0)) != cudaSuccess ||
-        (status = allocate(plan.rows[0], domain > 4 * tree_tail_size ? tree_live(input, 2) * sizeof(Row) : 0)) != cudaSuccess ||
-        (status = allocate(plan.rows[1], domain > 8 * tree_tail_size ? tree_live(input, 3) * sizeof(Row) : 0)) != cudaSuccess) return status;
+        (status = allocate(plan.pairs, large ? pair_count * row_bytes : 0)) != cudaSuccess ||
+        (status = allocate(plan.rows[0], domain > 4 * tree_tail_size ? tree_live(input, 2) * row_bytes : 0)) != cudaSuccess ||
+        (status = allocate(plan.rows[1], domain > 8 * tree_tail_size ? tree_live(input, 3) * row_bytes : 0)) != cudaSuccess) return status;
     if (large && input.norm_response) {
         const unsigned blocks = std::max(1u, blocks_for((norm_live(input, 0) + 1) / 2));
         if ((status = allocate(plan.norm_sums[0], blocks)) != cudaSuccess ||
@@ -1062,8 +1076,19 @@ cudaError_t build_tree(Stage1TreePlan& plan, Stage1TreeInput input, Stage1TreeOu
             (status = allocate(plan.norm_rows[0], domain > 2 * tree_tail_size ? norm_live(input, 1) : 0)) != cudaSuccess ||
             (status = allocate(plan.norm_rows[1], domain > 4 * tree_tail_size ? norm_live(input, 2) : 0)) != cudaSuccess) return status;
     }
-    status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
-    if (status != cudaSuccess) return status;
+    return cudaSuccess;
+}
+
+template <unsigned Degree, unsigned Lanes>
+cudaError_t record_tree(Stage1TreePlan& plan, Stage1TreeInput input, Stage1TreeOutput output,
+                        cudaStream_t stream) {
+    using Row = Node<Lanes>;
+    const size_t domain = size_t{1} << input.witness.variables;
+    const unsigned class_count = input.witness.basis / 2;
+    const unsigned pair_count = class_count * class_count;
+    const bool quartets = domain > 2 * tree_tail_size && class_count == 8;
+    const unsigned span = quartets ? pair_count * pair_count : pair_count;
+    cudaError_t status = cudaSuccess;
     auto* pairs = reinterpret_cast<Row*>(plan.pairs);
     init_tree<<<1, 32, 0, stream>>>(input, output, plan.state);
     const Row* old = nullptr;
@@ -1100,10 +1125,9 @@ cudaError_t build_tree(Stage1TreePlan& plan, Stage1TreeInput input, Stage1TreeOu
             unsigned norm_count = std::max(1u, blocks_for((live_norm + 1) / 2));
             Ext* norm_next = round == 0 ? nullptr : plan.norm_rows[(round - 1) % 2];
             collect_norm<<<norm_count, threads, 0, stream>>>(norm_old, norm_next, live_norm,
-                round ? norm_live(input, round - 1) : 0, round, input.indirect_norm && round <= 1,
-                plan.state, plan.norm_sums[0]);
+                round ? norm_live(input, round - 1) : 0, round, plan.state, plan.norm_sums[0]);
             const auto* norm_reduced = tree_reduce<3>(plan.norm_sums, norm_count, stream);
-            finish_norm<<<1, threads, 0, stream>>>(reduced, count, norm_reduced, norm_count, round, plan.state, input, output);
+            finish_norm<Degree><<<1, threads, 0, stream>>>(reduced, count, norm_reduced, norm_count, round, plan.state, input, output);
             if (norm_next) norm_old = norm_next;
         } else {
             finish_tree<Degree><<<1, threads, 0, stream>>>(reduced, count, input.witness.equality_point, round, plan.state, output);
@@ -1120,16 +1144,29 @@ cudaError_t build_tree(Stage1TreePlan& plan, Stage1TreeInput input, Stage1TreeOu
         else if (round == 2) tree_tail<Degree, Lanes, 2><<<1, threads, 0, stream>>>(input, output, plan.state, round, live, 0, pairs, nullptr, norm_old, live_norm, prior_norm);
         else tree_tail<Degree, Lanes, 3><<<1, threads, 0, stream>>>(input, output, plan.state, round, live, tree_live(input, round - 1), pairs, old, norm_old, live_norm, prior_norm);
     }
-    const cudaError_t launch = cudaGetLastError();
-    cudaGraph_t graph = nullptr;
-    const cudaError_t end = cudaStreamEndCapture(stream, &graph);
-    if (status == cudaSuccess) status = launch == cudaSuccess ? end : launch;
-    if (status == cudaSuccess) status = cudaGraphInstantiate(&plan.graph, graph, 0);
-    if (graph) cudaGraphDestroy(graph);
-    return status;
+    const auto launch = cudaGetLastError();
+    return status == cudaSuccess ? launch : status;
 }
 
 }  // namespace
+
+cudaError_t prepare_stage1_tree(Stage1TreePlan** result, Stage1TreeInput input, unsigned max_lanes) {
+    auto* plan = new (std::nothrow) Stage1TreePlan{};
+    if (!plan) return cudaErrorMemoryAllocation;
+    const auto status = allocate_tree(*plan, input, max_lanes);
+    if (status == cudaSuccess) *result = plan;
+    else free_stage1_tree(plan);
+    return status;
+}
+
+cudaError_t record_stage1_tree(Stage1TreePlan* plan, Stage1TreeInput input,
+                              Stage1TreeOutput output, cudaStream_t stream) {
+    if (!input.arity && input.witness.basis == 4) return record_tree<2, 1>(*plan, input, output, stream);
+    if (!input.arity) return record_tree<4, 1>(*plan, input, output, stream);
+    if (input.lanes == 2) return record_tree<2, 2>(*plan, input, output, stream);
+    if (input.lanes == 4) return record_tree<4, 4>(*plan, input, output, stream);
+    return record_tree<4, 8>(*plan, input, output, stream);
+}
 
 cudaError_t build_stage1_tree(Stage1TreePlan** result, Stage1TreeInput input, Stage1TreeOutput output) {
     if (!result) return cudaErrorInvalidValue;
@@ -1148,23 +1185,25 @@ cudaError_t build_stage1_tree(Stage1TreePlan** result, Stage1TreeInput input, St
                          input.class_nodes && input.parent_weights;
     if (!leaf && !product) return cudaErrorInvalidValue;
     if (input.norm_response) {
-        if (!leaf || witness.basis == 4 || !input.norm_response_len ||
+        if (!leaf || !input.norm_response_len ||
             input.norm_response_len > (size_t{1} << witness.variables) || !input.norm_range_claim ||
             !input.norm_merge || !output.norm_messages || !output.norm_evaluation) return cudaErrorInvalidValue;
     } else if (input.norm_response_len || input.norm_range_claim || input.norm_merge ||
                output.norm_messages || output.norm_evaluation) {
         return cudaErrorInvalidValue;
     }
-    auto* plan = new (std::nothrow) Stage1TreePlan{};
-    if (!plan) return cudaErrorMemoryAllocation;
+    Stage1TreePlan* plan = nullptr;
+    auto status = prepare_stage1_tree(&plan, input, input.lanes);
     cudaStream_t stream = nullptr;
-    cudaError_t status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
+    if (status == cudaSuccess) status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
+    if (status == cudaSuccess) status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (status == cudaSuccess) {
-        if (leaf && witness.basis == 4) status = build_tree<2, 1>(*plan, input, output, stream);
-        else if (leaf) status = build_tree<4, 1>(*plan, input, output, stream);
-        else if (input.lanes == 2) status = build_tree<2, 2>(*plan, input, output, stream);
-        else if (input.lanes == 4) status = build_tree<4, 4>(*plan, input, output, stream);
-        else status = build_tree<4, 8>(*plan, input, output, stream);
+        status = record_stage1_tree(plan, input, output, stream);
+        cudaGraph_t graph = nullptr;
+        const auto end = cudaStreamEndCapture(stream, &graph);
+        if (status == cudaSuccess) status = end;
+        if (status == cudaSuccess) status = cudaGraphInstantiate(&plan->graph, graph, 0);
+        if (graph) cudaGraphDestroy(graph);
     }
     if (stream) cudaStreamDestroy(stream);
     if (status == cudaSuccess) *result = plan;

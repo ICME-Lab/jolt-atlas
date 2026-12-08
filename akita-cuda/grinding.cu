@@ -1,4 +1,5 @@
 #include "duplex.cuh"
+#include "opening_kernels.cuh"
 #include "workspace.cuh"
 
 #include <cuda/atomic>
@@ -8,12 +9,16 @@ namespace {
 
 constexpr unsigned threads = 128;
 
-struct Work {
-    Duplex transcript;
-    Duplex result;
-    unsigned long long best;
-    unsigned found;
-};
+__global__ void start(const Duplex* input, GrindWork* work) {
+    const unsigned i = threadIdx.x;
+    if (i < 25) work->transcript.words[i] = input->words[i];
+    if (i == 0) {
+        work->transcript.absorb = input->absorb;
+        work->transcript.squeeze = input->squeeze;
+        work->best = UINT64_MAX;
+        work->found = 0;
+    }
+}
 
 __device__ DuplexWarp candidate(DuplexWarp transcript, uint64_t nonce) {
     transcript.absorb_words(nonce, 1);
@@ -23,7 +28,7 @@ __device__ DuplexWarp candidate(DuplexWarp transcript, uint64_t nonce) {
     return transcript;
 }
 
-__global__ void search(Work* work, uint64_t end, uint64_t mask) {
+__global__ void search(GrindWork* work, uint64_t end, uint64_t mask) {
     DuplexWarp initial(work->transcript);
     const unsigned lane = threadIdx.x % 32;
     // Deal with a full absorbing block once per warp, before testing nonces.
@@ -54,41 +59,23 @@ __global__ void search(Work* work, uint64_t end, uint64_t mask) {
     }
 }
 
-__global__ void finish(Work* work) {
-    if (work->found) candidate(DuplexWarp(work->transcript), work->best).store(work->result);
+__global__ void finish(GrindWork* work, Duplex* output, uint64_t* nonce, unsigned* success) {
+    if (work->found) candidate(DuplexWarp(work->transcript), work->best).store(*output);
+    if (threadIdx.x == 0) {
+        *nonce = work->best;
+        if (!work->found) *success = 0;
+    }
 }
 
 }  // namespace
 
-extern "C" unsigned akita_cuda_grind(const Duplex* input, unsigned bits,
-                                    uint64_t* nonce, Duplex* result) {
-    if (!input || !nonce || !result || bits == 0 || bits > 57 ||
-        input->absorb > 17 || input->squeeze > 17) return cudaErrorInvalidValue;
-    int device, sms;
-    auto status = cudaGetDevice(&device);
-    if (status == cudaSuccess) status = cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device);
-    void* memory = nullptr;
-    if (status == cudaSuccess) status = scratch_allocate(&memory, sizeof(Work));
-    if (status != cudaSuccess) return status;
-    Work host{*input, {}, ~0ull, 0};
-    auto* work = static_cast<Work*>(memory);
-    status = cudaMemcpy(work, &host, sizeof(host), cudaMemcpyHostToDevice);
-    if (status == cudaSuccess) {
-        search<<<4 * sms, threads>>>(work, UINT64_MAX >> (57 - bits), (uint64_t{1} << bits) - 1);
-        status = cudaGetLastError();
-        if (status == cudaSuccess) {
-            finish<<<1, 32>>>(work);
-            status = cudaGetLastError();
-        }
-        if (status == cudaSuccess) status = cudaMemcpy(&host, work, sizeof(host), cudaMemcpyDeviceToHost);
-        else cudaStreamSynchronize(nullptr);
-    }
-    scratch_release(memory);
-    if (status != cudaSuccess) return status;
-    if (!host.found) return cudaErrorInvalidValue;
-    *nonce = host.best;
-    *result = host.result;
-    return cudaSuccess;
+cudaError_t record_grind(Duplex* transcript, unsigned bits, unsigned blocks, GrindWork* work,
+                         uint64_t* nonce, unsigned* success, cudaStream_t stream) {
+    if (!bits) return cudaSuccess;
+    start<<<1, 32, 0, stream>>>(transcript, work);
+    search<<<blocks, threads, 0, stream>>>(work, UINT64_MAX >> (57 - bits), (uint64_t{1} << bits) - 1);
+    finish<<<1, 32, 0, stream>>>(work, transcript, nonce, success);
+    return cudaGetLastError();
 }
 
 }  // namespace akita_cuda

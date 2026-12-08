@@ -1,6 +1,8 @@
 #include "kernel_common.cuh"
-#include "physical_math.cuh"
+#include "opening_kernels.cuh"
 #include "workspace.cuh"
+
+#include <new>
 
 namespace akita_cuda {
 namespace {
@@ -57,65 +59,94 @@ size_t blocks(size_t entries) { return (entries + threads - 1) / threads; }
 
 }  // namespace
 
-extern "C" unsigned akita_cuda_prepare_physical(const uint8_t* digits, size_t live, unsigned digit_bits,
-    const PhysicalSegment* segments, size_t segment_count, size_t response_len, unsigned ring,
-    unsigned limbs, unsigned basis_bits, Ext** response, uint64_t norm[2]) {
-    *response = nullptr;
-    if (!digits || !live || !digit_bits || digit_bits > 8 || !segments || !segment_count ||
-        !response_len || !ring || !limbs || !basis_bits || basis_bits >= 64 ||
-        limbs > 126 / basis_bits || (limbs - 1) * basis_bits + digit_bits > 126 || response_len > live / limbs)
+struct PhysicalPlan {
+    Stage1Input witness{};
+    PhysicalSchedule schedule{};
+    std::vector<PhysicalSegment> segments;
+    Ext* response{};
+    ExactNorm* partials[2]{};
+    const ExactNorm* norm{};
+    size_t count{};
+};
+
+void free_physical(PhysicalPlan* plan) {
+    if (!plan) return;
+    scratch_release(plan->response);
+    for (auto* p : plan->partials) scratch_release(p);
+    delete plan;
+}
+
+cudaError_t build_physical(PhysicalPlan** result, Stage1Input witness, PhysicalSchedule schedule) {
+    *result = nullptr;
+    const auto [segments, segment_count, len, ring, limbs, bits, cap] = schedule;
+    const auto live = witness.live_digits;
+    if (!witness.digits || !live || !witness.digit_bits || witness.digit_bits > 8 ||
+        !segments || !segment_count || !len || !ring || !limbs || !bits || bits >= 64 ||
+        limbs > 126 / bits || (limbs - 1) * bits + witness.digit_bits > 126 || len > live / limbs)
         return cudaErrorInvalidValue;
-    size_t cursor = 0, partial_count = 0;
+
+    size_t cursor = 0, count = 0;
     for (size_t i = 0; i < segment_count; ++i) {
         const auto segment = segments[i];
         if (segment.response_offset != cursor || !segment.length || segment.length % ring ||
-            segment.length > response_len - cursor || segment.witness_offset > live ||
+            segment.length > len - cursor || segment.witness_offset > live ||
             segment.length > (live - segment.witness_offset) / limbs) return cudaErrorInvalidValue;
         cursor += segment.length;
-        partial_count += blocks(segment.length);
+        count += blocks(segment.length);
     }
-    if (cursor != response_len) return cudaErrorInvalidValue;
+    if (cursor != len) return cudaErrorInvalidValue;
 
-    void *values = nullptr, *partials = nullptr, *temporary = nullptr;
-    cudaError_t status = scratch_allocate(&values, response_len * sizeof(Ext));
-    if (status == cudaSuccess) status = scratch_allocate(&partials, partial_count * sizeof(ExactNorm));
-    if (status == cudaSuccess && partial_count > 1)
-        status = scratch_allocate(&temporary, blocks(partial_count) * sizeof(ExactNorm));
-    ExactNorm result{};
-    if (status == cudaSuccess) {
-        auto* output = static_cast<Ext*>(values);
-        auto* sums = static_cast<ExactNorm*>(partials);
-        size_t offset = 0;
-        for (size_t i = 0; i < segment_count; ++i) {
-            const auto segment = segments[i];
-            const size_t count = blocks(segment.length);
-            recompose<<<count, threads>>>(Digits{digits, live, digit_bits}, segment, ring, limbs,
-                                         basis_bits, output, sums + offset);
-            offset += count;
-        }
-        auto* work = static_cast<ExactNorm*>(temporary);
-        for (size_t count = partial_count; count > 1;) {
-            const size_t next = blocks(count);
-            reduce_norm<<<next, threads>>>(sums, count, work);
-            std::swap(work, sums);
-            count = next;
-        }
-        status = cudaGetLastError();
-        if (status == cudaSuccess) status = cudaMemcpy(&result, sums, sizeof(result), cudaMemcpyDeviceToHost);
-        else cudaStreamSynchronize(nullptr);
+    auto* plan = new (std::nothrow) PhysicalPlan{};
+    if (!plan) return cudaErrorMemoryAllocation;
+    plan->witness = witness;
+    plan->schedule = schedule;
+    plan->schedule.segments = nullptr;
+    plan->count = count;
+    try {
+        plan->segments.assign(segments, segments + segment_count);
+    } catch (const std::bad_alloc&) {
+        free_physical(plan);
+        return cudaErrorMemoryAllocation;
     }
-    scratch_release(partials);
-    scratch_release(temporary);
-    if (status != cudaSuccess || result.overflow) {
-        scratch_release(values);
-        return status != cudaSuccess ? status : cudaErrorInvalidValue;
+    auto status = scratch_allocate(reinterpret_cast<void**>(&plan->response), len * sizeof(Ext));
+    if (status == cudaSuccess)
+        status = scratch_allocate(reinterpret_cast<void**>(&plan->partials[0]), count * sizeof(ExactNorm));
+    if (status == cudaSuccess && count > 1)
+        status = scratch_allocate(reinterpret_cast<void**>(&plan->partials[1]), blocks(count) * sizeof(ExactNorm));
+    if (status != cudaSuccess) {
+        free_physical(plan);
+        return status;
     }
-    *response = static_cast<Ext*>(values);
-    norm[0] = result.sum.lo;
-    norm[1] = result.sum.hi;
+    unsigned slot = 0;
+    for (size_t n = count; n > 1; n = blocks(n)) slot ^= 1;
+    plan->norm = plan->partials[slot];
+    *result = plan;
     return cudaSuccess;
 }
 
-extern "C" void akita_cuda_free_physical(Ext* response) { scratch_release(response); }
+cudaError_t record_physical(const PhysicalPlan* plan, cudaStream_t stream) {
+    const auto& witness = plan->witness;
+    const auto& schedule = plan->schedule;
+    const Digits digits{witness.digits, witness.live_digits, witness.digit_bits, bool(witness.indirect_digits)};
+    size_t offset = 0;
+    auto* partials = plan->partials[0];
+    for (const auto segment : plan->segments) {
+        const size_t count = blocks(segment.length);
+        recompose<<<count, threads, 0, stream>>>(digits, segment, schedule.ring, schedule.limbs,
+            schedule.basis_bits, plan->response, partials + offset);
+        offset += count;
+    }
+    unsigned slot = 0;
+    for (size_t n = plan->count; n > 1;) {
+        const size_t next = blocks(n);
+        reduce_norm<<<next, threads, 0, stream>>>(plan->partials[slot], n, plan->partials[1 - slot]);
+        slot ^= 1;
+        n = next;
+    }
+    return cudaGetLastError();
+}
+
+const Ext* physical_response(const PhysicalPlan* plan) { return plan->response; }
+const ExactNorm* physical_norm(const PhysicalPlan* plan) { return plan->norm; }
 
 }  // namespace akita_cuda

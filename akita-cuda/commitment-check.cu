@@ -6,6 +6,7 @@
 #include "recursive_fold.cuh"
 #include "opening_graph.cuh"
 #include "opening_layout.cuh"
+#include "dense_opening.cuh"
 
 #include <algorithm>
 #include <chrono>
@@ -16,6 +17,7 @@
 #include <string>
 #include <cstdlib>
 #include <random>
+#include <memory>
 #include <vector>
 
 using namespace akita_cuda;
@@ -833,10 +835,111 @@ static void check_binding(const char* path, bool split = false) {
     std::printf("Akita upstream witness-binding wire and challenges match CUDA (split=%u)\n", unsigned(split));
 }
 
+struct DenseFixture {
+    OpeningLayout layout;
+    std::vector<uint64_t> matrix, polynomial, preamble, payload;
+    std::vector<Ext> point_and_value;
+};
+
+static DenseFixture read_dense_fixture(const char* layout_path, const char* path) {
+    DenseFixture fixture;
+    std::ifstream layout(layout_path);
+    if (!layout || !read_opening_layout(layout, fixture.layout) ||
+        fixture.layout.variables < 1 || fixture.layout.variables > 29 ||
+        fixture.layout.levels.front().groups.front().source_length != (size_t{1} << fixture.layout.variables))
+        throw std::runtime_error("invalid dense opening layout");
+    std::ifstream input(path, std::ios::binary);
+    const auto read = [&](void* dst, size_t bytes) {
+        if (!input.read(static_cast<char*>(dst), bytes)) throw std::runtime_error("truncated dense fixture");
+    };
+    char magic[8];
+    read(magic, sizeof(magic));
+    if (std::memcmp(magic, "AKDENSE1", sizeof(magic))) throw std::runtime_error("invalid dense fixture version");
+    uint64_t header[4];
+    read(header, sizeof(header));
+    const auto vars = fixture.layout.variables;
+    if (header[0] != vars || !header[1] || header[1] > (1ull << 31) ||
+        !header[2] || header[2] > (1ull << 20) || !header[3] || header[3] > (1ull << 20))
+        throw std::runtime_error("invalid dense fixture geometry");
+    const auto words = [&](std::vector<uint64_t>& data, size_t size, bool canonical) {
+        data.resize(size);
+        read(data.data(), size * sizeof(uint64_t));
+        if (canonical && std::any_of(data.begin(), data.end(), [](auto x) { return x >= modulus; }))
+            throw std::runtime_error("noncanonical dense fixture coefficient");
+    };
+    words(fixture.matrix, header[1], true);
+    words(fixture.polynomial, size_t{1} << vars, true);
+    std::vector<uint64_t> claim;
+    words(claim, 2 * (vars + 1), true);
+    fixture.point_and_value.resize(vars + 1);
+    for (unsigned i = 0; i <= vars; ++i) fixture.point_and_value[i] = {claim[2*i], claim[2*i+1]};
+    words(fixture.preamble, header[2], false);
+    words(fixture.payload, header[3], true);
+    if (input.peek() != EOF) throw std::runtime_error("extra data in dense fixture");
+    return fixture;
+}
+
+static void run_dense_fixture(const DenseFixture& fixture, const char* proof_path) {
+    Buffer<uint64_t> matrix(fixture.matrix), source(fixture.polynomial);
+    Buffer<Ext> claim(fixture.point_and_value);
+    cudaStream_t stream{};
+    check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    CommitmentPlan* root{};
+    check(prepare_dense_root_commitment(&root, fixture.layout, matrix.ptr, fixture.matrix.size(), stream));
+    const std::unique_ptr<CommitmentPlan, decltype(&free_commitment)> root_owner(root, free_commitment);
+    check(record_commitment(root, source.ptr, fixture.polynomial.size(), stream));
+    check(cudaStreamSynchronize(stream));
+    const auto commitment = commitment_view(root);
+    compare("dense opening root commitment", commitment.public_payload, commitment.public_coefficients, fixture.payload);
+    const DenseOpeningInput input{matrix.ptr, fixture.matrix.size(), commitment, source.ptr, claim.ptr,
+        claim.ptr + fixture.layout.variables, fixture.preamble.data(), unsigned(fixture.preamble.size())};
+    DenseOpeningPlan* plan{};
+    check(build_dense_opening(&plan, fixture.layout, input, stream));
+    const std::unique_ptr<DenseOpeningPlan, decltype(&free_dense_opening)> owner(plan, free_dense_opening);
+    const auto* graph = dense_opening_graph(plan);
+    check(launch_opening_graph(graph, stream));
+    check(cudaStreamSynchronize(stream));
+    OpeningWireRecords result{};
+    check(cudaMemcpy(&result, opening_records(graph), sizeof(result), cudaMemcpyDeviceToHost));
+    if (!result.success || !result.size || result.size > opening_capacity(graph)) {
+        for (unsigned i = 0; i < fixture.layout.levels.size(); ++i) {
+            OpeningLevelStatus status{};
+            check(read_opening_level_status(graph, i, status));
+            if (status.payload && status.fold_search && status.binding && status.stage1 && status.stage2 &&
+                (!status.has_stage3 || status.stage3))
+                continue;
+            std::fprintf(stderr, "Fold %u: payload=%u search=%u binding=%u stage1=%u stage2=%u",
+                i, status.payload, status.fold_search, status.binding, status.stage1, status.stage2);
+            if (status.has_stage3) std::fprintf(stderr, " stage3=%u", status.stage3);
+            std::fputc('\n', stderr);
+            break;
+        }
+        throw std::runtime_error("dense CUDA opening graph did not produce a proof");
+    }
+    std::vector<uint8_t> bytes(result.size);
+    check(cudaMemcpy(bytes.data(), opening_bytes(graph), bytes.size(), cudaMemcpyDeviceToHost));
+    std::ofstream proof(proof_path, std::ios::binary);
+    if (!proof.write(reinterpret_cast<const char*>(bytes.data()), bytes.size()))
+        throw std::runtime_error("could not write dense proof");
+    check(cudaStreamDestroy(stream));
+    std::printf("Generated a %zu byte fp64 CUDA proof from 2^%u coefficients\n", bytes.size(), fixture.layout.variables);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc == 1) {
             synthetic_checks();
+            return 0;
+        }
+        if (argc == 4 && !std::strcmp(argv[1], "--opening-case-info")) {
+            const auto fixture = read_dense_fixture(argv[2], argv[3]);
+            std::printf("parsed dense opening fixture: variables=%u, setup=%zu coefficients\n",
+                fixture.layout.variables, fixture.matrix.size());
+            return 0;
+        }
+        if (argc == 5 && !std::strcmp(argv[1], "--dense-opening")) {
+            const auto fixture = read_dense_fixture(argv[2], argv[3]);
+            run_dense_fixture(fixture, argv[4]);
             return 0;
         }
         if (argc == 3 && !std::strcmp(argv[1], "--opening-layout")) {
@@ -867,7 +970,7 @@ int main(int argc, char** argv) {
             run_fixture(argv[2], samples, limb_case);
             return 0;
         }
-        throw std::runtime_error("usage: commitment-check [--opening-layout FILE | --oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES | --bench-limbs FILE SAMPLES | --bench-fold-limbs FILE SAMPLES]");
+        throw std::runtime_error("usage: commitment-check [--dense-opening LAYOUT CASE PROOF | --opening-case-info LAYOUT CASE | --opening-layout FILE | --oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES | --bench-limbs FILE SAMPLES | --bench-fold-limbs FILE SAMPLES]");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

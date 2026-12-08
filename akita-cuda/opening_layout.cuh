@@ -18,6 +18,9 @@ struct LayoutGroup {
     LayoutSpan z, e, t;
     std::vector<CommitmentSlice> slices;
     unsigned b_columns;
+    unsigned source_variables{};
+    size_t source_length{};
+    bool source_tensor{};
 };
 
 enum class LayoutRowKind { Consistency, A, B, D, F, H };
@@ -93,6 +96,19 @@ cudaError_t prepare_scheduled_fold(ScheduledFold** plan, const OpeningLevelLayou
 void bind_scheduled_fold(const ScheduledFold* plan, OpeningLevel& level);
 void free_scheduled_fold(ScheduledFold* plan);
 
+// Exact clear-transcript messages preceding a coefficient-packing relation.
+struct PackingBinding {
+    const Duplex* previous{};        // recursive levels only
+    const uint64_t* preamble{};     // root: session, framed descriptor and digest
+    unsigned preamble_words{};
+    const Ext* points[2]{};
+    const Ext* values[2]{};         // expected public or predecessor openings
+    unsigned variables[2]{}, groups{};
+    const Ext* openings{};          // packed scalar closing each claim
+    const unsigned* success[2]{};
+    const unsigned* predecessor_success{};
+};
+
 struct ScheduledOpeningLevel {
     ScheduledFoldInput material;
     OpeningLevel execution; // fold search and proof buffers
@@ -102,6 +118,7 @@ struct ScheduledOpeningLevel {
     const PackingPlan* const* packing{}; // one producer per quotient-lift group
     const EorPlan* eor{};
     EvaluationTraceRows trace{};
+    PackingBinding binding{};
 };
 
 struct ScheduledOpening;

@@ -58,6 +58,7 @@ struct Level {
     GrindWork* row_grind{};
     FoldSearchPlan* search{};
     RecursiveFoldPlan* fold{};
+    RecursiveFoldOutput output{};
 };
 
 } // namespace
@@ -134,6 +135,7 @@ cudaError_t append_level(Level& plan, OpeningLevel level, const Duplex* transcri
     if (status != cudaSuccess) return status;
 
     const auto out = level.output;
+    plan.output = out;
     if (level.preparation_count)
         fragments.insert(fragments.end(), level.preparation_proof, level.preparation_proof + level.preparation_count);
     fragments.push_back({reinterpret_cast<const uint8_t*>(level.opening_payload), level.payload_fields * 8,
@@ -231,6 +233,25 @@ cudaError_t launch_opening_graph(const AkitaOpeningPlan* plan, cudaStream_t stre
 const uint8_t* opening_bytes(const AkitaOpeningPlan* plan) { return plan ? plan->proof : nullptr; }
 const OpeningWireRecords* opening_records(const AkitaOpeningPlan* plan) { return plan ? plan->records : nullptr; }
 size_t opening_capacity(const AkitaOpeningPlan* plan) { return plan ? opening_wire_capacity(plan->wire) : 0; }
+
+cudaError_t read_opening_level_status(const AkitaOpeningPlan* plan, unsigned i, OpeningLevelStatus& out) {
+    if (!plan || i >= plan->levels.size()) return cudaErrorInvalidValue;
+    const auto& level = plan->levels[i];
+    const auto& proof = level.output;
+    out = {};
+    out.has_stage3 = proof.third != nullptr;
+    auto status = cudaSuccess;
+    const auto read = [&](unsigned& value, const unsigned* source) {
+        if (status == cudaSuccess) status = cudaMemcpy(&value, source, sizeof(value), cudaMemcpyDeviceToHost);
+    };
+    read(out.payload, &level.payload->success);
+    read(out.fold_search, &level.search_output->success);
+    read(out.binding, &proof.binding->success);
+    read(out.stage1, &proof.first->success);
+    read(out.stage2, &proof.second->success);
+    if (out.has_stage3) read(out.stage3, &proof.third->success);
+    return status;
+}
 
 void free_opening_graph(AkitaOpeningPlan* plan) {
     if (!plan) return;

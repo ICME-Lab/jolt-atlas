@@ -12,8 +12,8 @@ struct FoldTerm {
 };
 
 struct FoldResponseInput {
-    // Physical A-ring order. Packed input is the tight single-digit suffix
-    // representation. Canonical input is decomposed using the A digit shape.
+    // Physical A-ring order. Packed coefficients use packed_bits when set.
+    // Canonical or multi-plane packed coefficients are decomposed for A.
     const void* source;
     size_t live_coefficients;
     const uint32_t* term_offsets; // blocks + 1 device entries
@@ -23,6 +23,7 @@ struct FoldResponseInput {
     bool packed;
     // A one-plane tensor source keeps its centered coefficient verbatim.
     bool centered_single{};
+    unsigned packed_bits{};
 };
 
 struct FoldResponsePlan;

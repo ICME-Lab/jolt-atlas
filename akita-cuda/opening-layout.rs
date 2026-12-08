@@ -45,7 +45,7 @@ fn write_layout(checkout: &Path, path: &Path, variables: usize) -> Result<()> {
     let levels = std::iter::once(&schedule.root).chain(&schedule.recursive_folds);
     writeln!(
         output,
-        "AKOPENINGLAYOUT2 {} {}",
+        "AKOPENINGLAYOUT3 {} {}",
         variables,
         1 + schedule.recursive_folds.len()
     )?;
@@ -211,6 +211,26 @@ fn write_layout(checkout: &Path, path: &Path, variables: usize) -> Result<()> {
             for range in slices.block_ranges() {
                 writeln!(output, "{} {}", range.start, range.end)?;
             }
+            let point_vars = layout.group_layout(group)?.num_vars();
+            let final_group = group + 1 == layout.num_groups();
+            let logical_len = if final_group {
+                fold.input_witness_len
+            } else {
+                1usize
+                    .checked_shl(u32::try_from(point_vars)?)
+                    .ok_or("setup prefix length overflow")?
+            };
+            let tensor = level != 0
+                && final_group
+                && params.source_encoding
+                    == akita_params::CommittedSourceEncoding::TensorSubfieldProjection {
+                        extension_degree: 2,
+                    };
+            writeln!(
+                output,
+                "source {point_vars} {logical_len} {}",
+                u8::from(tensor)
+            )?;
             for (name, range) in [
                 ("z", unit.z_range()),
                 ("e", unit.e_range()),

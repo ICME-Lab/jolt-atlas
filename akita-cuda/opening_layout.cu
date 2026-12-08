@@ -1,5 +1,6 @@
 #include "opening_layout.cuh"
 #include "scheduled_stage3.cuh"
+#include "duplex.cuh"
 
 #include <algorithm>
 #include <memory>
@@ -31,7 +32,7 @@ bool kind(std::istream& file, LayoutRowKind& value) {
     return true;
 }
 
-bool group(std::istream& file, LayoutGroup& g, unsigned id, size_t live) {
+bool group(std::istream& file, LayoutGroup& g, unsigned id, size_t live, bool with_sources) {
     unsigned index, check_l2, slice_count;
     auto& s = g.stream;
     auto& b = g.bounds;
@@ -54,11 +55,19 @@ bool group(std::istream& file, LayoutGroup& g, unsigned id, size_t live) {
         begin = slice.end_block;
     }
     if (begin != g.blocks) return false;
+    if (with_sources) {
+        unsigned tensor;
+        if (!tag(file, "source") || !(file >> g.source_variables >> g.source_length >> tensor) ||
+            !g.source_variables || g.source_variables > 32 || !g.source_length ||
+            g.source_length > (size_t{1} << g.source_variables) || tensor > 1)
+            return false;
+        g.source_tensor = tensor;
+    }
     return tag(file, "z") && span(file, g.z, live) && tag(file, "e") && span(file, g.e, live)
         && tag(file, "t") && span(file, g.t, live);
 }
 
-bool level(std::istream& file, OpeningLevelLayout& l, unsigned index) {
+bool level(std::istream& file, OpeningLevelLayout& l, unsigned index, bool with_sources) {
     unsigned groups, rows;
     if (!tag(file, "level") || !(file >> l.ordinal >> groups >> l.witness_digits >> l.digit_bits
         >> l.range_basis_bits >> l.tau1_bits >> l.variables >> l.coefficient_bits >> rows >> l.quotient_planes
@@ -73,7 +82,7 @@ bool level(std::istream& file, OpeningLevelLayout& l, unsigned index) {
         || !tag(file, "compression_work") || !(file >> l.compression_work)) return false;
     l.groups.resize(groups);
     for (unsigned id = 0; id < groups; ++id)
-        if (!group(file, l.groups[id], id, l.witness_digits)) return false;
+        if (!group(file, l.groups[id], id, l.witness_digits, with_sources)) return false;
     l.rows.resize(rows);
     for (auto& row : l.rows) {
         if (!tag(file, "row") || !kind(file, row.kind) ||
@@ -196,11 +205,14 @@ bool public_rhs(const LayoutRow& row, const OpeningLevelLayout& level, const Gro
 bool read_opening_layout(std::istream& file, OpeningLayout& result) {
     OpeningLayout parsed{};
     unsigned count;
-    if (!tag(file, "AKOPENINGLAYOUT2") || !(file >> parsed.variables >> count) || !count) return false;
+    std::string version;
+    if (!(file >> version) || (version != "AKOPENINGLAYOUT2" && version != "AKOPENINGLAYOUT3") ||
+        !(file >> parsed.variables >> count) || !count) return false;
+    const bool with_sources = version == "AKOPENINGLAYOUT3";
     try {
         parsed.levels.resize(count);
         for (unsigned i = 0; i < count; ++i)
-            if (!level(file, parsed.levels[i], i)) return false;
+            if (!level(file, parsed.levels[i], i, with_sources)) return false;
         if (!terminal(file, parsed) || (file >> std::ws).peek() != std::istream::traits_type::eof())
             return false;
     } catch (const std::bad_alloc&) {
@@ -391,13 +403,53 @@ struct ScheduledOpening {
     std::vector<ScheduledFold*> folds;
     std::vector<cudaGraph_t> preparation;
     std::vector<OpeningFragment> eor_fragments;
+    struct Checkpoint { Duplex transcript; unsigned success; };
+    std::vector<Checkpoint*> checkpoints;
     AkitaOpeningPlan* graph{};
 };
 
 namespace {
 
+__device__ void absorb_extensions(DuplexWarp& state, const Ext* values, unsigned count) {
+    const unsigned lane = threadIdx.x;
+    for (unsigned first = 0; first < 2 * count; first += 32) {
+        const unsigned take = min(2 * count - first, 32u);
+        uint64_t word = 0;
+        if (lane < take) {
+            const auto v = values[(first + lane) / 2];
+            word = lane & 1 ? v.c1 : v.c0;
+        }
+        state.absorb_words(word, take);
+    }
+}
+
+__global__ void bind_packed_claims(PackingBinding b, ScheduledOpening::Checkpoint* checkpoint) {
+    bool ok = !b.predecessor_success || *b.predecessor_success;
+    if (ok) for (unsigned i = 0; i < b.groups; ++i) {
+        if (!*b.success[i]) {
+            ok = false;
+            break;
+        }
+        const auto actual = b.openings[i], claim = *b.values[i];
+        ok &= actual.c0 == claim.c0 && actual.c1 == claim.c1;
+    }
+    if (!threadIdx.x) checkpoint->success = ok;
+    if (!ok) return;
+    auto state = b.previous ? DuplexWarp(*b.previous) : DuplexWarp();
+    if (b.preamble) for (unsigned start = 0; start < b.preamble_words; start += 32) {
+        const unsigned count = min(b.preamble_words - start, 32u);
+        const auto word = threadIdx.x < count ? b.preamble[start + threadIdx.x] : 0;
+        state.absorb_words(word, count);
+    }
+    for (unsigned i = 0; i < b.groups; ++i)
+        absorb_extensions(state, b.points[i], b.variables[i]);
+    absorb_extensions(state, b.openings, b.groups);
+    state.store(checkpoint->transcript);
+}
+
 cudaError_t prepare_opening_material_graph(const ScheduledOpeningLevel& source,
                                           const OpeningLevelLayout& level,
+                                          ScheduledOpening::Checkpoint* checkpoint,
                                           cudaGraph_t* graph, cudaStream_t stream) {
     if (!source.opening_material || !source.opening_digits ||
         source.opening_digit_count != opening_material_digit_count(source.opening_material) ||
@@ -456,6 +508,10 @@ cudaError_t prepare_opening_material_graph(const ScheduledOpeningLevel& source,
                 group.e_bits, source.opening_digits, stream);
     }
     if (status == cudaSuccess) status = record_opening_material(source.opening_material, source.opening_digits, stream);
+    if (status == cudaSuccess && checkpoint) {
+        bind_packed_claims<<<1, 32, 0, stream>>>(source.binding, checkpoint);
+        status = cudaGetLastError();
+    }
     const auto end = cudaStreamEndCapture(stream, graph);
     return status == cudaSuccess ? end : status;
 }
@@ -478,13 +534,21 @@ cudaError_t build_scheduled_opening(ScheduledOpening** out, const OpeningLayout&
         plan->folds.resize(count);
         plan->preparation.resize(count);
         plan->eor_fragments.resize(count);
+        plan->checkpoints.resize(count);
         levels.resize(count);
     } catch (const std::bad_alloc&) {
         return cudaErrorMemoryAllocation;
     }
     for (unsigned i = 0; i < count; ++i) {
         auto material = sources[i].material;
-        material.terminal_tail_fields = i + 1 == count ? layout.terminal.stream.degree : 0;
+        if (i + 1 == count) {
+            const size_t fields = commitment_view(material.successor).public_coefficients;
+            if (fields <= layout.terminal_t_fields || fields - layout.terminal_t_fields > UINT32_MAX)
+                return cudaErrorInvalidValue;
+            material.terminal_tail_fields = unsigned(fields - layout.terminal_t_fields);
+        } else {
+            material.terminal_tail_fields = 0;
+        }
         auto& execution = levels[i] = sources[i].execution;
         const auto& level = layout.levels[i];
         if (bool(execution.output.third) != !level.setup_slot.empty() || !execution.row_coefficients ||
@@ -493,7 +557,21 @@ cudaError_t build_scheduled_opening(ScheduledOpening** out, const OpeningLayout&
         if (sources[i].opening_material) {
             if (execution.preparation) return cudaErrorInvalidValue;
             material.opening = opening_material(sources[i].opening_material);
-            const auto status = prepare_opening_material_graph(sources[i], level, &plan->preparation[i], stream);
+            ScheduledOpening::Checkpoint*& checkpoint = plan->checkpoints[i];
+            if (sources[i].binding.groups) {
+                const auto& b = sources[i].binding;
+                if (!level.quotient_planes || b.groups > 2 || b.groups != level.groups.size() ||
+                    !b.openings || (i ? !b.previous || b.preamble : b.previous || !b.preamble || !b.preamble_words))
+                    return cudaErrorInvalidValue;
+                for (unsigned g = 0; g < b.groups; ++g)
+                    if (!b.points[g] || !b.values[g] || !b.success[g] || !b.variables[g] || b.variables[g] > 32)
+                        return cudaErrorInvalidValue;
+                const auto status = cudaMalloc(&checkpoint, sizeof(ScheduledOpening::Checkpoint));
+                if (status != cudaSuccess) return status;
+                execution.transcript = &checkpoint->transcript;
+                execution.preparation_success = &checkpoint->success;
+            }
+            const auto status = prepare_opening_material_graph(sources[i], level, checkpoint, &plan->preparation[i], stream);
             if (status != cudaSuccess) return status;
             execution.preparation = plan->preparation[i];
             if (!level.quotient_planes) {
@@ -531,6 +609,7 @@ void free_scheduled_opening(ScheduledOpening* plan) {
     for (auto graph : plan->preparation)
         if (graph) cudaGraphDestroy(graph);
     for (auto* fold : plan->folds) free_scheduled_fold(fold);
+    for (auto* checkpoint : plan->checkpoints) cudaFree(checkpoint);
     delete plan;
 }
 

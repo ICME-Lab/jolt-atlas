@@ -50,6 +50,8 @@ struct DuplexWarp {
     uint64_t word;
     unsigned absorb_at, squeeze_at;
 
+    __device__ DuplexWarp() : word(0), absorb_at(0), squeeze_at(17) {}
+
     __device__ explicit DuplexWarp(const Duplex& state)
         : word(threadIdx.x % 32 < 25 ? state.words[threadIdx.x % 32] : 0),
           absorb_at(state.absorb), squeeze_at(state.squeeze) {}

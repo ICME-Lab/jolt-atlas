@@ -34,6 +34,13 @@ cudaError_t launch_opening_graph(const AkitaOpeningPlan* plan, cudaStream_t stre
 const uint8_t* opening_bytes(const AkitaOpeningPlan* plan);
 const OpeningWireRecords* opening_records(const AkitaOpeningPlan* plan);
 size_t opening_capacity(const AkitaOpeningPlan* plan);
+
+struct OpeningLevelStatus {
+    unsigned payload, fold_search, binding, stage1, stage2, stage3;
+    bool has_stage3;
+};
+// A diagnostic read after replay has finished.
+cudaError_t read_opening_level_status(const AkitaOpeningPlan* plan, unsigned level, OpeningLevelStatus& status);
 void free_opening_graph(AkitaOpeningPlan* plan);
 
 } // namespace akita_cuda

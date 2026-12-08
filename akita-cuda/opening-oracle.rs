@@ -1,5 +1,7 @@
 // Test the GPU wire bytes with the pinned public verifier.
-use akita_config::{RecursiveCommitmentConfig, proof_optimized::fp64};
+use akita_config::{
+    RecursiveCommitmentConfig, proof_optimized::fp64, transcript_instance_descriptor,
+};
 use akita_cpu_backend::{CpuBackend, DensePoly, GroupContext};
 use akita_params::{BasisMode, ChunkedWitnessCfg, lagrange_weights};
 use akita_pcs::AkitaCommitmentScheme;
@@ -7,6 +9,9 @@ use akita_prover::SelectedProverOpeningData;
 use akita_types::{GroupBatchStatement, OpeningClaims, PolynomialGroupClaims};
 use akita_verifier::SetupPolicy;
 use jolt_field::{CanonicalEncoding, ExtField, Ring, Zero};
+use jolt_transcript::{BytesMsg, Shake128};
+use spongefish::{DuplexSpongeInterface, Encoding, instantiations::Keccak};
+use std::io::{BufWriter, Write};
 use std::{env, error::Error, fs, path::Path};
 
 type Config = RecursiveCommitmentConfig<fp64::Dense>;
@@ -14,7 +19,19 @@ type F = fp64::Field;
 type E = fp64::ExtensionField;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn run(checkout: &Path, proof_path: &Path, variables: usize, reference: bool) -> Result<()> {
+fn write_fields(out: &mut impl Write, fields: &[F]) -> Result<()> {
+    for value in fields {
+        out.write_all(
+            &value
+                .to_u64_checked()
+                .ok_or("invalid fp64 coefficient")?
+                .to_le_bytes(),
+        )?;
+    }
+    Ok(())
+}
+
+fn run(checkout: &Path, proof_path: &Path, variables: usize, mode: &str) -> Result<()> {
     let session = b"akita-cuda-fp64-opening";
     let basis = BasisMode::Lagrange;
     let catalog = fs::read(checkout.join("artifacts/schedules/fp64_dense_recursive.aks"))?;
@@ -50,7 +67,72 @@ fn run(checkout: &Path, proof_path: &Path, variables: usize, reference: bool) ->
         scheme.schedules(),
     )?;
     let selection = opening.selection();
-    let proof = if reference {
+    if mode == "case" {
+        let resolved = scheme.schedules().resolve_selection(selection)?;
+        let (_, descriptor) = transcript_instance_descriptor::<F, Config>(
+            &setup.expanded.descriptor,
+            opening.opening_layout(),
+            selection,
+            resolved.schedule(),
+            basis,
+            None,
+        )?;
+        let session_id =
+            spongefish::derive_session_id::<Shake128>(&akita_transcript::STANDALONE_SESSION_TAG);
+        let mut preamble = session_id.as_bytes().to_vec();
+        preamble.extend_from_slice(BytesMsg(session.as_slice()).encode().as_ref());
+        preamble.extend_from_slice(&akita_transcript::PROTOCOL_TAG);
+        preamble.extend_from_slice(BytesMsg(descriptor.as_slice()).encode().as_ref());
+        preamble.extend_from_slice(commitment.digest().as_bytes());
+        if preamble.len() % 8 != 0 {
+            return Err("unaligned standalone preamble".into());
+        }
+        let mut expected = akita_transcript::new_prover_channel(session);
+        akita_transcript::bind_instance(&mut expected, &descriptor)?;
+        let site = akita_types::FoldSite::RootCommitment {
+            group: 0,
+            ring_dimension: commitment
+                .profile()
+                .outer_compression_plan()?
+                .maps()
+                .last()
+                .ok_or("missing root compression map")?
+                .ring_dimension(),
+        }
+        .id()?;
+        akita_transcript::public_bytes(&mut expected, site, commitment.digest().as_bytes())?;
+        let mut reconstructed = Keccak::default();
+        reconstructed.absorb(&preamble);
+        let mut intended = [0u8; 32];
+        let mut obtained = [0u8; 32];
+        expected.duplex_sponge_state.squeeze(&mut intended);
+        reconstructed.squeeze(&mut obtained);
+        if intended != obtained {
+            return Err("standalone preamble differs from Akita channel".into());
+        }
+
+        let matrix = setup.expanded.shared_matrix().as_field_slice();
+        let payload = commitment.rows().coeffs();
+        let mut out = BufWriter::new(fs::File::create(proof_path)?);
+        out.write_all(b"AKDENSE1")?;
+        for n in [variables, matrix.len(), preamble.len() / 8, payload.len()] {
+            out.write_all(&(n as u64).to_le_bytes())?;
+        }
+        write_fields(&mut out, matrix)?;
+        write_fields(&mut out, &source)?;
+        let claim: Vec<F> = point
+            .iter()
+            .chain(std::iter::once(&evaluation))
+            .flat_map(|value| [value.base_coefficient(0), value.base_coefficient(1)])
+            .collect();
+        write_fields(&mut out, &claim)?;
+        out.write_all(&preamble)?;
+        write_fields(&mut out, payload)?;
+        out.flush()?;
+        println!("Exported fp64 opening case for 2^{variables} coefficients");
+        return Ok(());
+    }
+    let proof = if mode == "reference" {
         scheme.batched_prove(&setup, opening, &backend, session, basis)?
     } else {
         fs::read(proof_path)?
@@ -63,7 +145,7 @@ fn run(checkout: &Path, proof_path: &Path, variables: usize, reference: bool) ->
     let statement = GroupBatchStatement::new(selection, claims)?;
     let verifier = scheme.verifier(scheme.setup_verifier(&setup)?)?;
     verifier.batched_verify(&proof, session, statement, basis, SetupPolicy::Check(None))?;
-    if reference {
+    if mode == "reference" {
         fs::write(proof_path, &proof)?;
     }
     println!(
@@ -75,8 +157,8 @@ fn run(checkout: &Path, proof_path: &Path, variables: usize, reference: bool) ->
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if args.len() != 4 || (args[2] != "verify" && args[2] != "reference") {
-        return Err("expected: CHECKOUT PROOF verify|reference VARIABLES".into());
+    if args.len() != 4 || (args[2] != "verify" && args[2] != "reference" && args[2] != "case") {
+        return Err("expected: CHECKOUT OUTPUT verify|reference|case VARIABLES".into());
     }
     let variables = args[3]
         .to_str()
@@ -93,7 +175,7 @@ fn main() -> Result<()> {
                 Path::new(&args[0]),
                 Path::new(&args[1]),
                 variables,
-                args[2] == "reference",
+                args[2].to_str().ok_or("invalid mode")?,
             )
             .map_err(|error| error.to_string())
         })?

@@ -191,13 +191,20 @@ catalog supplies the serialized setup-prefix slot and its geometry.
 `build_scheduled_opening` assembles these parts and the successor
 commitments into one graph from the exported schedule.
 
-The scheduled graph can record coefficient-packing or EOR and the D/H
-material ahead of the fold search. The caller still prepares the physical
-setup views, device buffers, fold-search inputs, and the initial transcript.
-GPU-produced proof bytes
-have yet to pass end-to-end verification by the upstream verifier.
-`commitment-check --opening-layout FILE` checks an exported layout
-without starting CUDA.
+`build_dense_opening` accepts the device-resident setup, root commitment
+material, polynomial and public claim. The layout supplies the per-fold
+storage and matrix geometry. The GPU absorbs the public Akita preamble
+and binds the claims as part of the graph. Later commitments, the setup
+prefix when required, and all proof buffers are prepared by the entry
+point. The root material should come from `prepare_dense_root_commitment`
+or include the same retained A/B/F witness material and outer quotients.
+The root preamble contains the framed session and instance descriptor and
+the root commitment digest.
+
+`commitment-check --opening-layout FILE` checks an exported layout without
+starting CUDA. The same applies to
+`commitment-check --opening-case-info LAYOUT CASE` for a full fixture.
+GPU-produced proof bytes have yet to pass the upstream verifier end to end.
 
 The component tests include coefficient-packing and terminal byte checks
 through `sumcheck-check --check-opening-components`. A synthetic opening
@@ -210,6 +217,9 @@ admitted root has 21 variables. `--write-opening-reference` generates and
 verifies a CPU fixture for comparison.
 
 ```sh
+python3 export-commitment.py /path/to/akita ./build --write-opening-layout layout.txt --variables 21
+python3 export-commitment.py /path/to/akita ./build --write-opening-case opening.akdense --variables 21
+build/sm_103/commitment-check --dense-opening layout.txt opening.akdense proof.bin
 python3 export-commitment.py /path/to/akita ./build --verify-opening proof.bin --variables 21
 ```
 

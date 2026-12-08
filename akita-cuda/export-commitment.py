@@ -21,6 +21,7 @@ def main():
     proof_mode = parser.add_mutually_exclusive_group()
     proof_mode.add_argument("--verify-opening", type=Path, metavar="PROOF")
     proof_mode.add_argument("--write-opening-reference", type=Path, metavar="PROOF")
+    proof_mode.add_argument("--write-opening-case", type=Path, metavar="CASE")
     proof_mode.add_argument("--write-opening-layout", type=Path, metavar="LAYOUT")
     parser.add_argument("--variables", type=int, default=21)
     args = parser.parse_args()
@@ -30,7 +31,7 @@ def main():
         parser.error(f"Expected Akita {REVISION}, found {actual}")
     files = ("oracle.akcommit", "workload.akcommit", "binding.akcommit")
     output = args.output.resolve()
-    opening = args.verify_opening or args.write_opening_reference
+    opening = args.verify_opening or args.write_opening_reference or args.write_opening_case
     layout = args.write_opening_layout
     if not (opening or layout):
         output.mkdir(parents=True, exist_ok=True)
@@ -60,12 +61,13 @@ edition = "2024"
 {deps}
 akita-transcript = {{ path = {json.dumps(str(root / "crates/akita-transcript"))}, features = ["prover"] }}
 jolt-transcript = {{ git = "https://github.com/a16z/jolt", rev = "{JOLT}", features = ["prover-grinding"] }}
+spongefish = {{ version = "=0.8.0", default-features = false }}
 jolt-field = {{ git = "https://github.com/a16z/jolt", rev = "{JOLT}", default-features = false }}
 """)
         staged = [project / filename for filename in files]
         arguments = [str(path) for path in staged]
         if opening:
-            mode = "verify" if args.verify_opening else "reference"
+            mode = "verify" if args.verify_opening else "case" if args.write_opening_case else "reference"
             arguments = [str(opening.resolve()), mode, str(args.variables)]
         if layout:
             arguments = [str(layout.resolve()), str(args.variables)]

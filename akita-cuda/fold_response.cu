@@ -66,7 +66,11 @@ __global__ void fold_blocks(FoldResponseInput input, CommitDecomposition decompo
                 int value;
                 if constexpr (packed) {
                     value = read_digit(Digits{static_cast<const uint8_t*>(input.source),
-                                              input.live_coefficients, input.digit_bits}, at);
+                                              input.live_coefficients, input.packed_bits}, at);
+                    if (input.digit_planes > 1) {
+                        const uint64_t x = value < 0 ? modulus - uint64_t(-value) : uint64_t(value);
+                        value = commit_digit(x, plane, decomposition);
+                    }
                 } else {
                     const auto* fields = static_cast<const uint64_t*>(input.source);
                     const uint64_t x = at < input.live_coefficients ? fields[at] : 0;
@@ -142,11 +146,12 @@ struct FoldResponsePlan {
 cudaError_t prepare_fold_response(FoldResponsePlan** result, FoldResponseInput input) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
+    if (input.packed && !input.packed_bits) input.packed_bits = input.digit_bits;
     if (!input.source || !input.term_offsets || (!input.terms && input.term_count) ||
         !input.positions || !input.blocks || !input.live_coefficients ||
         input.degree < 32 || input.degree > 2048 || (input.degree & (input.degree - 1)) ||
-        !input.digit_bits || input.digit_bits > (input.packed ? 8u : 16u) ||
-        !input.digit_planes || (input.packed && input.digit_planes != 1) ||
+        !input.digit_bits || input.digit_bits > 16 ||
+        !input.digit_planes || (input.packed && input.packed_bits > 8) ||
         (input.centered_single && (input.packed || input.digit_planes != 1)) ||
         input.digit_planes > (64 + input.digit_bits - 1) / input.digit_bits + 1)
         return cudaErrorInvalidValue;
@@ -154,7 +159,7 @@ cudaError_t prepare_fold_response(FoldResponsePlan** result, FoldResponseInput i
     const size_t count = ring_size * input.digit_planes;
     if (input.blocks > SIZE_MAX / ring_size || input.live_coefficients > input.blocks * ring_size
         || (input.live_coefficients - 1) / ring_size + 1 != input.blocks
-        || (input.packed && input.live_coefficients > SIZE_MAX / input.digit_bits)
+        || (input.packed && input.live_coefficients > SIZE_MAX / input.packed_bits)
         || count > SIZE_MAX / sizeof(int64_t))
         return cudaErrorInvalidValue;
     // A full response plane is large for the root. Limit its replication
@@ -163,7 +168,7 @@ cudaError_t prepare_fold_response(FoldResponsePlan** result, FoldResponseInput i
     const unsigned blocks_per_part = std::max(minimum_blocks_per_part,
         unsigned((size_t(input.blocks) - 1) / max_parts + 1));
     const unsigned parts = (input.blocks - 1) / blocks_per_part + 1;
-    const auto decomposition = input.packed ? CommitDecomposition{}
+    const auto decomposition = input.packed && input.digit_planes == 1 ? CommitDecomposition{}
         : commit_decomposition(input.digit_planes, input.digit_bits);
     auto* plan = new (std::nothrow) FoldResponsePlan{input, decomposition, count, parts, blocks_per_part};
     if (!plan) return cudaErrorMemoryAllocation;

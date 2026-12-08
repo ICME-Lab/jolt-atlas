@@ -95,3 +95,22 @@ number of timed replays. Both cases enable Stage 3. The memory figure is the
 increase in resident device usage from before allocation to after warmup. The
 synthetic inputs exercise the graph without requiring an upstream commitment or
 ring switch. Timing excludes the CPU oracle and input preparation.
+
+### Run on an existing Runpod B300 Pod
+
+Use a stopped Pod with one B300, SSH access, and a compatible CUDA 13.3 image.
+The launcher uploads the prebuilt Linux x86-64 binary, runs the proof checks
+and both benchmark cases, and writes the remote output to `benchmark.log`.
+The detached local supervisor retries stopping the Pod and checks its final
+state in `runpod.log`. The Mac must stay online for the stop request. A stopped
+Pod can still incur storage charges.
+
+```sh
+./runpod-b300.py --check
+./runpod-b300.py --pod-id "$POD_ID" --minutes 15 --witness-log2 20 --replays 5 build/b300-run
+```
+
+Use a fresh run directory for each launch. The time budget includes Pod start,
+upload, execution, and log retrieval. The remote benchmark has its own deadline
+and survives SSH disconnects. The local supervisor collects its log after
+reconnection.

@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Run the prebuilt Akita Stage 1–3 benchmark under the Runpod supervisor."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parent
+BITZ = ROOT.parent / "world-bitz-cuda"
+BINARY = ROOT / "build/sm_103/sumcheck-check"
+
+
+def preflight():
+    for command in ("runpodctl", "ssh"):
+        if not shutil.which(command):
+            raise SystemExit(f"Missing {command}")
+    key = Path.home() / ".runpod/ssh/runpodctl-ssh-key"
+    if not os.access(key, os.R_OK):
+        raise SystemExit(f"Cannot read SSH key: {key}")
+    try:
+        with BINARY.open("rb") as source:
+            header = source.read(20)
+    except FileNotFoundError:
+        raise SystemExit(f"Build the B300 executable first: {BINARY}") from None
+    if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00":
+        raise SystemExit(f"Expected a Linux x86-64 executable: {BINARY}")
+
+
+def worker(digest, witness_log2, replays):
+    return f"""#!/usr/bin/env bash
+set -euo pipefail
+printf '%s  sumcheck-check\\n' {shlex.quote(digest)} | sha256sum -c -
+gpu=$(nvidia-smi --query-gpu=name --format=csv,noheader)
+printf 'GPU: %s\\n' "$gpu"
+[[ "$gpu" == *B300* && "$gpu" != *$'\\n'* ]]
+nvidia-smi
+export LD_LIBRARY_PATH="/usr/local/cuda/lib64:/usr/local/nvidia/lib64:${{LD_LIBRARY_PATH:-}}"
+driver=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader)
+if (( ${{driver%%.*}} < 610 )); then
+    compat=/usr/local/cuda-13.3/compat
+    test -r "$compat/libcuda.so.1"
+    export LD_LIBRARY_PATH="$compat:$LD_LIBRARY_PATH"
+fi
+printf '\\n=== Proof checks ===\\n'
+./sumcheck-check
+printf '\\n=== Factored weights ===\\n'
+./sumcheck-check --bench {witness_log2} {replays} factored
+printf '\\n=== Dense weights ===\\n'
+./sumcheck-check --bench {witness_log2} {replays} dense
+"""
+
+
+def workload():
+    run_dir = Path(os.environ["BITZ_RUN_DIR"])
+    pod_id = os.environ["BITZ_POD_ID"]
+    deadline = float(os.environ["BITZ_RENTAL_DEADLINE"])
+    # Leave time for a final log fetch before the supervisor stops the Pod.
+    work_deadline = deadline - 30
+    bitz = runpy.run_path(str(BITZ / "runpod-b300.py"))
+    ssh = bitz["ssh_command"](pod_id, run_dir, min(work_deadline, time.monotonic() + 180))
+    remote = "/tmp/akita-bench-" + uuid.uuid4().hex
+
+    def remaining(end, cap):
+        seconds = end - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError("Akita benchmark deadline reached")
+        return min(seconds, cap)
+
+    upload = f"umask 077; mkdir -p {remote} && tar -xf - -C {remote}"
+    with (run_dir / "payload.tar").open("rb") as payload:
+        subprocess.run([*ssh, upload], stdin=payload, check=True, timeout=remaining(work_deadline, 60))
+
+    # The benchmark and its log survive an SSH disconnect. Publish exit status
+    # only after the log is complete, then let the local supervisor stop the Pod.
+    seconds = max(1, int(remaining(work_deadline, 3600)))
+    command = (f"timeout --kill-after=5s {seconds}s bash worker.sh >bench.log 2>&1; "
+               'printf "%s\\n" "$?" >status.tmp; mv status.tmp status')
+    start = (f"cd {remote} && if mkdir started 2>/dev/null; then "
+             f"nohup bash -c {shlex.quote(command)} </dev/null >/dev/null 2>&1 & fi")
+    try:
+        subprocess.run([*ssh, start], check=True, timeout=remaining(work_deadline, 12))
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        # An SSH response can be lost after the worker starts. The marker makes
+        # a retry safe while the original worker remains on the Pod.
+        ssh = bitz["ssh_command"](pod_id, run_dir, min(work_deadline, time.monotonic() + 20))
+        subprocess.run([*ssh, start], check=True, timeout=remaining(work_deadline, 12))
+
+    snapshot = (f"cd {remote} || exit; "
+                "printf '%s\\n' \"$(cat status 2>/dev/null || printf running)\"; "
+                "if test -f bench.log; then cat bench.log; fi")
+    while time.monotonic() < deadline - 5:
+        try:
+            data = subprocess.check_output([*ssh, snapshot], timeout=remaining(deadline - 5, 10))
+            status, separator, log = data.partition(b"\n")
+            if not separator or (status != b"running" and not status.isdigit()):
+                raise ValueError("Invalid remote status record")
+            partial = run_dir / "benchmark.log.partial"
+            partial.write_bytes(log)
+            partial.replace(run_dir / "benchmark.log")
+            if status != b"running":
+                print(f"Akita benchmark exited with {status.decode()}. Log: {run_dir / 'benchmark.log'}",
+                      flush=True)
+                return int(status)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as error:
+            print(f"Retrying log collection: {error}", flush=True)
+            try:
+                ssh = bitz["ssh_command"](pod_id, run_dir,
+                                          min(deadline - 5, time.monotonic() + 10))
+            except RuntimeError:
+                pass
+        time.sleep(2)
+    print("Akita benchmark deadline reached. Collected log is retained.", flush=True)
+    return 124
+
+
+def main():
+    if "AKITA_B300_WORKLOAD" in os.environ:
+        return workload()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="check local prerequisites without starting a Pod")
+    parser.add_argument("--pod-id", help="existing stopped B300 Pod")
+    parser.add_argument("--minutes", type=float, default=15)
+    parser.add_argument("--witness-log2", type=int, default=20)
+    parser.add_argument("--replays", type=int, default=5)
+    parser.add_argument("run_dir", type=Path, nargs="?")
+    args = parser.parse_args()
+    if not (1 < args.minutes <= 60 and 12 <= args.witness_log2 <= 32 and 0 < args.replays < 2**32):
+        parser.error("expected minutes in (1, 60], witness log2 in [12, 32], and positive uint32 replays")
+    if not args.check and not (args.pod_id and args.run_dir):
+        parser.error("provide --pod-id and a fresh run directory, or use --check")
+    preflight()
+    if args.check:
+        print(f"Local prerequisites ready: {BINARY}")
+        return 0
+
+    subprocess.run(["runpodctl", "user"], check=True, stdout=subprocess.DEVNULL, timeout=15)
+    run_dir = args.run_dir.resolve()
+    run_dir.mkdir(parents=True, exist_ok=False)
+    digest = hashlib.sha256(BINARY.read_bytes()).hexdigest()
+    script = run_dir / "worker.sh"
+    script.write_text(worker(digest, args.witness_log2, args.replays))
+    with tarfile.open(run_dir / "payload.tar", "w") as bundle:
+        bundle.add(script, arcname="worker.sh")
+        bundle.add(BINARY, arcname="sumcheck-check")
+    (run_dir / "manifest.json").write_text(json.dumps({
+        "binary_sha256": digest,
+        "pod_id": args.pod_id,
+        "minutes": args.minutes,
+        "witness_log2": args.witness_log2,
+        "replays": args.replays,
+    }, indent=2) + "\n")
+    return subprocess.call([
+        sys.executable, str(BITZ / "runpod-run.py"), "--pod-id", args.pod_id,
+        "--minutes", str(args.minutes), str(run_dir), str(Path(__file__).resolve()),
+    ], env={**os.environ, "AKITA_B300_WORKLOAD": "1"})
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

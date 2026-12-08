@@ -133,9 +133,10 @@ static std::vector<uint64_t> matrix(std::mt19937_64& random, unsigned d, unsigne
 }
 
 static void run(unsigned degree, CommitmentDigits inner_digits, unsigned packed_bits, bool tensor,
-                bool outer, bool quotient, bool graph, unsigned rows = 2, bool zero_last_block = false) {
+                bool outer, bool quotient, bool graph, unsigned rows = 2, bool zero_last_block = false,
+                unsigned positions = 2) {
     std::mt19937_64 random(0x16ba);
-    constexpr unsigned positions = 2, blocks = 3;
+    constexpr unsigned blocks = 3;
     const unsigned width = positions * inner_digits.count;
     const auto host_inner = matrix(random, degree, rows, width, degree >= 256);
     Buffer<uint64_t> device_inner(host_inner);
@@ -260,7 +261,8 @@ static void synthetic_checks() {
     run(64, {3, 3}, 6, true, true, false, false);
     run(64, {1, 6}, 6, true, false, false, false);
     run(2048, {4, 16}, 0, false, false, false, false);
-    run(128, {3, 3}, 6, true, true, true, true, 3);
+    // Width 69 exercises the periodic reduction in each column partition.
+    run(128, {3, 3}, 6, true, true, true, true, 3, false, 23);
     run(256, {3, 3}, 6, true, true, false, true, 3, true);
     std::puts("Akita CUDA commitment checks passed");
 }

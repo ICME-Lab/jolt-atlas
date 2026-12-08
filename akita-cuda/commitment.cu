@@ -15,7 +15,8 @@ constexpr unsigned threads = 256;
 constexpr unsigned frequencies = 32;
 constexpr unsigned splits = 4;
 constexpr unsigned rhs_tile = 2;
-constexpr size_t scratch_target = 256u << 20;
+// Four full-size A batches use 256 MiB of inputs plus 128 KiB of products.
+constexpr size_t scratch_target = 257u << 20;
 
 unsigned grid_for(size_t count, unsigned block_size) {
     return unsigned((count + block_size - 1) / block_size);
@@ -236,6 +237,56 @@ __global__ void inverse(Transform t, size_t polynomials, uint32_t* data) {
         dst[k] = commit_mul(values[k], roots[2 * t.degree + k], prime.value);
 }
 
+template <unsigned RowCount, unsigned BatchCount>
+__device__ __forceinline__ void matrix_product_tile(Transform t, CommitPrime prime, size_t stride,
+    const uint32_t* matrix, const uint32_t* rhs, uint32_t* dst,
+    uint32_t (&partial)[RowCount][rhs_tile][splits][frequencies]) {
+    uint64_t sums[RowCount][BatchCount]{};
+    unsigned terms = 0;
+    for (unsigned column = threadIdx.y; column < t.width; column += splits) {
+        const size_t i = size_t(column) * t.degree;
+        uint32_t input[BatchCount];
+        #pragma unroll
+        for (unsigned b = 0; b < BatchCount; ++b) input[b] = rhs[i + b * stride];
+        #pragma unroll
+        for (unsigned r = 0; r < RowCount; ++r) {
+            const uint64_t a = matrix[i + r * stride];
+            #pragma unroll
+            for (unsigned b = 0; b < BatchCount; ++b) sums[r][b] += a * input[b];
+        }
+        // Each residue is below 2^30, so sixteen products plus the
+        // previous reduced residue fit in 64 bits.
+        if (++terms == 16) {
+            #pragma unroll
+            for (unsigned r = 0; r < RowCount; ++r) {
+                #pragma unroll
+                for (unsigned b = 0; b < BatchCount; ++b) sums[r][b] = commit_reduce(sums[r][b], prime);
+            }
+            terms = 0;
+        }
+    }
+    #pragma unroll
+    for (unsigned r = 0; r < RowCount; ++r) {
+        #pragma unroll
+        for (unsigned b = 0; b < BatchCount; ++b)
+            partial[r][b][threadIdx.y][threadIdx.x] = commit_reduce(sums[r][b], prime);
+    }
+    __syncthreads();
+    if (threadIdx.y == 0) {
+        #pragma unroll
+        for (unsigned r = 0; r < RowCount; ++r) {
+            #pragma unroll
+            for (unsigned b = 0; b < BatchCount; ++b) {
+                uint32_t sum = partial[r][b][0][threadIdx.x];
+                #pragma unroll
+                for (unsigned s = 1; s < splits; ++s)
+                    sum = commit_add(sum, partial[r][b][s][threadIdx.x], prime.value);
+                dst[(size_t(b) * t.rows + r) * t.degree] = sum;
+            }
+        }
+    }
+}
+
 template <unsigned RowCount>
 __global__ void matrix_products(Transform t, const uint32_t* inputs, unsigned batches, uint32_t* output) {
     __shared__ uint32_t partial[RowCount][rhs_tile][splits][frequencies];
@@ -245,51 +296,15 @@ __global__ void matrix_products(Transform t, const uint32_t* inputs, unsigned ba
     const unsigned row = (blockIdx.x / frequency_tiles % row_tiles) * RowCount;
     const unsigned batch = (blockIdx.x / frequency_tiles / row_tiles) * rhs_tile;
     const auto prime = t.crt.primes[blockIdx.y];
-    const auto* matrix = t.matrix + (size_t(blockIdx.y) * t.rows + row) * t.width * t.degree + k;
     const size_t stride = size_t(t.width) * t.degree;
+    const auto* matrix = t.matrix + (size_t(blockIdx.y) * t.rows + row) * stride + k;
     const auto* rhs = inputs + (size_t(blockIdx.y) * batches + batch) * stride + k;
-    const bool second = batch + 1 < batches;
-    uint64_t first[RowCount]{}, next[RowCount]{};
-    unsigned terms = 0;
-    for (unsigned column = threadIdx.y; column < t.width; column += splits) {
-        const size_t i = size_t(column) * t.degree;
-        const uint32_t x = rhs[i], y = second ? rhs[i + stride] : 0;
-        #pragma unroll
-        for (unsigned r = 0; r < RowCount; ++r) {
-            const uint64_t a = matrix[i + r * stride];
-            first[r] += a * x;
-            next[r] += a * y;
-        }
-        // Each residue is below 2^30, so sixteen products plus the
-        // previous reduced residue fit in 64 bits.
-        if (++terms == 16) {
-            #pragma unroll
-            for (unsigned r = 0; r < RowCount; ++r) {
-                first[r] = commit_reduce(first[r], prime);
-                if (second) next[r] = commit_reduce(next[r], prime);
-            }
-            terms = 0;
-        }
-    }
-    #pragma unroll
-    for (unsigned r = 0; r < RowCount; ++r) {
-        partial[r][0][threadIdx.y][threadIdx.x] = commit_reduce(first[r], prime);
-        if (second) partial[r][1][threadIdx.y][threadIdx.x] = commit_reduce(next[r], prime);
-    }
-    __syncthreads();
-    if (threadIdx.y == 0) {
-        auto* dst = output + ((size_t(blockIdx.y) * batches + batch) * t.rows + row) * t.degree + k;
-        #pragma unroll
-        for (unsigned r = 0; r < RowCount; ++r) {
-            for (unsigned b = 0; b < rhs_tile && batch + b < batches; ++b) {
-                uint32_t sum = partial[r][b][0][threadIdx.x];
-                #pragma unroll
-                for (unsigned s = 1; s < splits; ++s)
-                    sum = commit_add(sum, partial[r][b][s][threadIdx.x], prime.value);
-                dst[(size_t(b) * t.rows + r) * t.degree] = sum;
-            }
-        }
-    }
+    auto* dst = output + ((size_t(blockIdx.y) * batches + batch) * t.rows + row) * t.degree + k;
+    // This condition is uniform across the block, including at the barrier.
+    if (batch + 1 < batches)
+        matrix_product_tile<RowCount, rhs_tile>(t, prime, stride, matrix, rhs, dst, partial);
+    else
+        matrix_product_tile<RowCount, 1>(t, prime, stride, matrix, rhs, dst, partial);
 }
 
 template <unsigned Primes, bool Quotient>
@@ -393,6 +408,9 @@ cudaError_t prepare_matrix(MatrixPlan& plan, CommitmentMatrix desc, unsigned bat
     plan.batch_tile = unsigned(std::min({size_t(batches), slice, size_t(INT32_MAX) / std::max(desc.rows, desc.columns),
         size_t(INT32_MAX) / (size_t(desc.rows) * (desc.degree / frequencies))}));
     if (!plan.batch_tile) return cudaErrorInvalidValue;
+    // Keep pairs within tiles. Only the final tile may contain an unpaired input.
+    if (plan.batch_tile < batches && plan.batch_tile > 1)
+        plan.batch_tile -= plan.batch_tile % rhs_tile;
     plan.shape = {desc.degree, desc.rows, desc.columns, primes, commit_crt(primes), nullptr, nullptr};
     make_roots(plan, negacyclic);
     auto status = cudaMalloc(&plan.roots, plan.host_roots.size() * sizeof(CommitTwiddle));

@@ -1,0 +1,740 @@
+{
+  "cases": {
+    "r12-c8": {
+      "row_log": 12,
+      "column_log": 8,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 766.815788,
+        "wall": {
+          "mad_ms": 1.2694019999999,
+          "median_ms": 770.646545
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 1.1537140000000363,
+            "median_ms": 740.233861
+          },
+          "tree_ms": {
+            "mad_ms": 0.08998899999999921,
+            "median_ms": 26.608238
+          },
+          "weights_ms": {
+            "mad_ms": 0.012280000000000069,
+            "median_ms": 3.790857
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 5.885147999999999,
+        "first_replay_ms": 4.933921,
+        "device": {
+          "mad_ms": 0.0007039999999998159,
+          "median_ms": 4.887392
+        },
+        "wall": {
+          "mad_ms": 0.00016000000000016001,
+          "median_ms": 4.894201
+        },
+        "metrics": {
+          "column_log": 8.0,
+          "first_ms": 4.933921,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 4.887622,
+          "plan_ms": 0.924968,
+          "prepack_ms": 0.026259,
+          "rebind_ms": 0.0,
+          "resident_mib": 16.0,
+          "row_log": 12.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r13-c7": {
+      "row_log": 13,
+      "column_log": 7,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 789.072347,
+        "wall": {
+          "mad_ms": 0.399045000000001,
+          "median_ms": 787.346962
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 0.28220699999997123,
+            "median_ms": 752.338762
+          },
+          "tree_ms": {
+            "mad_ms": 0.1613679999999995,
+            "median_ms": 27.612763
+          },
+          "weights_ms": {
+            "mad_ms": 0.02695000000000025,
+            "median_ms": 7.18458
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 6.273142999999999,
+        "first_replay_ms": 5.164598,
+        "device": {
+          "mad_ms": 0.00019200000000019202,
+          "median_ms": 5.109952
+        },
+        "wall": {
+          "mad_ms": 0.00026100000000006673,
+          "median_ms": 5.116738
+        },
+        "metrics": {
+          "column_log": 7.0,
+          "first_ms": 5.164598,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 5.110061,
+          "plan_ms": 1.083455,
+          "prepack_ms": 0.02509,
+          "rebind_ms": 0.0,
+          "resident_mib": 18.0,
+          "row_log": 13.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r14-c8": {
+      "row_log": 14,
+      "column_log": 8,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 1662.972637,
+        "wall": {
+          "mad_ms": 0.9410680000000866,
+          "median_ms": 1661.706916
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 0.8563080000001264,
+            "median_ms": 1587.292607
+          },
+          "tree_ms": {
+            "mad_ms": 0.1302689999999984,
+            "median_ms": 60.496604
+          },
+          "weights_ms": {
+            "mad_ms": 0.017419000000000295,
+            "median_ms": 13.945405
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 7.734652,
+        "first_replay_ms": 6.44787,
+        "device": {
+          "mad_ms": 0.00015999999999927184,
+          "median_ms": 6.391264
+        },
+        "wall": {
+          "mad_ms": 0.0002300000000001745,
+          "median_ms": 6.39823
+        },
+        "metrics": {
+          "column_log": 8.0,
+          "first_ms": 6.44787,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 6.391226,
+          "plan_ms": 1.258712,
+          "prepack_ms": 0.02807,
+          "rebind_ms": 0.0,
+          "resident_mib": 44.0,
+          "row_log": 14.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r15-c7": {
+      "row_log": 15,
+      "column_log": 7,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 1732.391296,
+        "wall": {
+          "mad_ms": 2.3670669999999063,
+          "median_ms": 1732.243438
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 2.265817999999854,
+            "median_ms": 1640.809337
+          },
+          "tree_ms": {
+            "mad_ms": 0.14301799999999787,
+            "median_ms": 64.237191
+          },
+          "weights_ms": {
+            "mad_ms": 0.0444699999999969,
+            "median_ms": 27.294858
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 8.190175,
+        "first_replay_ms": 6.774125,
+        "device": {
+          "mad_ms": 0.0009600000000000719,
+          "median_ms": 6.713632
+        },
+        "wall": {
+          "mad_ms": 0.0007099999999997664,
+          "median_ms": 6.720356
+        },
+        "metrics": {
+          "column_log": 7.0,
+          "first_ms": 6.774125,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 6.713389,
+          "plan_ms": 1.386611,
+          "prepack_ms": 0.029439,
+          "rebind_ms": 0.0,
+          "resident_mib": 48.0,
+          "row_log": 15.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r15-c9": {
+      "row_log": 15,
+      "column_log": 9,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 4371.884067,
+        "wall": {
+          "mad_ms": 6.096005000000332,
+          "median_ms": 4378.207849
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 5.593821000000389,
+            "median_ms": 4171.550151
+          },
+          "tree_ms": {
+            "mad_ms": 0.23020600000000968,
+            "median_ms": 178.667179
+          },
+          "weights_ms": {
+            "mad_ms": 0.009589999999999321,
+            "median_ms": 27.487815
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 10.323935,
+        "first_replay_ms": 8.823596,
+        "device": {
+          "mad_ms": 0.0012479999999985836,
+          "median_ms": 8.763744
+        },
+        "wall": {
+          "mad_ms": 0.0017499999999994742,
+          "median_ms": 8.771037
+        },
+        "metrics": {
+          "column_log": 9.0,
+          "first_ms": 8.823596,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 8.763411,
+          "plan_ms": 1.4688,
+          "prepack_ms": 0.031539,
+          "rebind_ms": 0.0,
+          "resident_mib": 146.0,
+          "row_log": 15.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r16-c10": {
+      "row_log": 16,
+      "column_log": 10,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 14286.28043,
+        "wall": {
+          "mad_ms": 3.444209999999657,
+          "median_ms": 14304.434452
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 9.062141999998858,
+            "median_ms": 13620.435188
+          },
+          "tree_ms": {
+            "mad_ms": 1.9538029999999935,
+            "median_ms": 631.575549
+          },
+          "weights_ms": {
+            "mad_ms": 0.06654999999999944,
+            "median_ms": 54.376728
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 16.597354,
+        "first_replay_ms": 14.712391,
+        "device": {
+          "mad_ms": 0.0007999999999999119,
+          "median_ms": 14.637408
+        },
+        "wall": {
+          "mad_ms": 0.0006209999999988725,
+          "median_ms": 14.645143
+        },
+        "metrics": {
+          "column_log": 10.0,
+          "first_ms": 14.712391,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 14.640742,
+          "plan_ms": 1.848573,
+          "prepack_ms": 0.03639,
+          "rebind_ms": 0.0,
+          "resident_mib": 550.0,
+          "row_log": 16.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r17-c11": {
+      "row_log": 17,
+      "column_log": 11,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 52649.572566,
+        "wall": {
+          "mad_ms": 9.210808999996516,
+          "median_ms": 52632.597147
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 4.340287999999418,
+            "median_ms": 50152.480846
+          },
+          "tree_ms": {
+            "mad_ms": 2.430776000000151,
+            "median_ms": 2374.061776
+          },
+          "weights_ms": {
+            "mad_ms": 0.2750959999999907,
+            "median_ms": 108.209185
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 36.736298999999995,
+        "first_replay_ms": 34.344273,
+        "device": {
+          "mad_ms": 0.006880999999999915,
+          "median_ms": 34.237408
+        },
+        "wall": {
+          "mad_ms": 0.00853999999999644,
+          "median_ms": 34.244564
+        },
+        "metrics": {
+          "column_log": 11.0,
+          "first_ms": 34.344273,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 34.241626,
+          "plan_ms": 2.325087,
+          "prepack_ms": 0.066939,
+          "rebind_ms": 0.0,
+          "resident_mib": 2152.0,
+          "row_log": 17.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r17-c7": {
+      "row_log": 17,
+      "column_log": 7,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 4851.059821,
+        "wall": {
+          "mad_ms": 1.6276200000002063,
+          "median_ms": 4845.100579
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 0.3585510000002614,
+            "median_ms": 4531.1503
+          },
+          "tree_ms": {
+            "mad_ms": 0.00231899999999996,
+            "median_ms": 205.201429
+          },
+          "weights_ms": {
+            "mad_ms": 0.20072799999999802,
+            "median_ms": 107.352497
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 11.561986000000001,
+        "first_replay_ms": 9.783531,
+        "device": {
+          "mad_ms": 0.001376000000000488,
+          "median_ms": 9.717152
+        },
+        "wall": {
+          "mad_ms": 0.0011299999999998533,
+          "median_ms": 9.724582
+        },
+        "metrics": {
+          "column_log": 7.0,
+          "first_ms": 9.783531,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 9.717024,
+          "plan_ms": 1.748015,
+          "prepack_ms": 0.03044,
+          "rebind_ms": 0.0,
+          "resident_mib": 170.0,
+          "row_log": 17.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r19-c7": {
+      "row_log": 19,
+      "column_log": 7,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 16613.111467,
+        "wall": {
+          "mad_ms": 6.7336340000001655,
+          "median_ms": 16573.692726
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 9.237158999998428,
+            "median_ms": 15377.264601
+          },
+          "tree_ms": {
+            "mad_ms": 1.7171559999999317,
+            "median_ms": 768.164071
+          },
+          "weights_ms": {
+            "mad_ms": 0.03850899999997637,
+            "median_ms": 428.263254
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 20.503209,
+        "first_replay_ms": 18.36932,
+        "device": {
+          "mad_ms": 0.001502999999999588,
+          "median_ms": 18.288063
+        },
+        "wall": {
+          "mad_ms": 0.0017910000000007642,
+          "median_ms": 18.29612
+        },
+        "metrics": {
+          "column_log": 7.0,
+          "first_ms": 18.36932,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 18.287456,
+          "plan_ms": 2.09682,
+          "prepack_ms": 0.037069,
+          "rebind_ms": 0.0,
+          "resident_mib": 656.0,
+          "row_log": 19.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r21-c7": {
+      "row_log": 21,
+      "column_log": 7,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 62761.976527,
+        "wall": {
+          "mad_ms": 36.93410700000095,
+          "median_ms": 62658.335608
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 10.349812999993446,
+            "median_ms": 57938.912989
+          },
+          "tree_ms": {
+            "mad_ms": 2.6970420000002377,
+            "median_ms": 3009.769356
+          },
+          "weights_ms": {
+            "mad_ms": 5.02804900000001,
+            "median_ms": 1704.624174
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 50.86770799999999,
+        "first_replay_ms": 48.153586,
+        "device": {
+          "mad_ms": 0.0036769999999961556,
+          "median_ms": 48.043262
+        },
+        "wall": {
+          "mad_ms": 0.0007909999999995421,
+          "median_ms": 48.051299
+        },
+        "metrics": {
+          "column_log": 7.0,
+          "first_ms": 48.153586,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 48.046642,
+          "plan_ms": 2.646533,
+          "prepack_ms": 0.067589,
+          "rebind_ms": 0.0,
+          "resident_mib": 2600.0,
+          "row_log": 21.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r7-c13": {
+      "row_log": 7,
+      "column_log": 13,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 711.519482,
+        "wall": {
+          "mad_ms": 0.48481200000003355,
+          "median_ms": 708.744231
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 0.6013120000000072,
+            "median_ms": 691.124578
+          },
+          "tree_ms": {
+            "mad_ms": 0.04110900000000228,
+            "median_ms": 17.052442
+          },
+          "weights_ms": {
+            "mad_ms": 0.012029000000000067,
+            "median_ms": 0.69557
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 4.701464,
+        "first_replay_ms": 3.779887,
+        "device": {
+          "mad_ms": 0.000576000000000132,
+          "median_ms": 3.729568
+        },
+        "wall": {
+          "mad_ms": 0.001611000000000029,
+          "median_ms": 3.737358
+        },
+        "metrics": {
+          "column_log": 13.0,
+          "first_ms": 3.779887,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 3.732947,
+          "plan_ms": 0.895807,
+          "prepack_ms": 0.02577,
+          "rebind_ms": 0.0,
+          "resident_mib": 16.0,
+          "row_log": 7.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r7-c15": {
+      "row_log": 7,
+      "column_log": 15,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 1430.272354,
+        "wall": {
+          "mad_ms": 1.9616530000000694,
+          "median_ms": 1430.626919
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 0.1815480000000207,
+            "median_ms": 1388.641437
+          },
+          "tree_ms": {
+            "mad_ms": 0.34330500000000086,
+            "median_ms": 38.785057
+          },
+          "weights_ms": {
+            "mad_ms": 0.005659000000000081,
+            "median_ms": 1.225842
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 5.508523,
+        "first_replay_ms": 4.381389,
+        "device": {
+          "mad_ms": 0.00038399999999949586,
+          "median_ms": 4.333632
+        },
+        "wall": {
+          "mad_ms": 0.00018999999999991246,
+          "median_ms": 4.341139
+        },
+        "metrics": {
+          "column_log": 15.0,
+          "first_ms": 4.381389,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 4.333299,
+          "plan_ms": 1.098915,
+          "prepack_ms": 0.028219,
+          "rebind_ms": 0.0,
+          "resident_mib": 40.0,
+          "row_log": 7.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r7-c17": {
+      "row_log": 7,
+      "column_log": 17,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 3791.033891,
+        "wall": {
+          "mad_ms": 0.7796589999998105,
+          "median_ms": 3787.973864
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 0.4537439999999151,
+            "median_ms": 3657.468847
+          },
+          "tree_ms": {
+            "mad_ms": 0.4075639999999936,
+            "median_ms": 127.373632
+          },
+          "weights_ms": {
+            "mad_ms": 0.02931999999999979,
+            "median_ms": 3.078366
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 7.2695170000000005,
+        "first_replay_ms": 5.854597,
+        "device": {
+          "mad_ms": 0.0024959999999998317,
+          "median_ms": 5.769312
+        },
+        "wall": {
+          "mad_ms": 0.0021100000000000563,
+          "median_ms": 5.776778
+        },
+        "metrics": {
+          "column_log": 17.0,
+          "first_ms": 5.854597,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 5.773997,
+          "plan_ms": 1.343671,
+          "prepack_ms": 0.071249,
+          "rebind_ms": 0.0,
+          "resident_mib": 142.0,
+          "row_log": 7.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    },
+    "r7-c19": {
+      "row_log": 7,
+      "column_log": 19,
+      "cpu": {
+        "status": "ok",
+        "first_ms": 12947.20313,
+        "wall": {
+          "mad_ms": 17.007809000000634,
+          "median_ms": 12927.673197
+        },
+        "stages": {
+          "rounds_ms": {
+            "mad_ms": 11.814911999999822,
+            "median_ms": 12434.623672
+          },
+          "tree_ms": {
+            "mad_ms": 0.8834270000000402,
+            "median_ms": 480.67153
+          },
+          "weights_ms": {
+            "mad_ms": 0.09782800000000069,
+            "median_ms": 8.067605
+          }
+        }
+      },
+      "single": {
+        "status": "ok",
+        "first_ms": 12.306064999999998,
+        "first_replay_ms": 10.850826,
+        "device": {
+          "mad_ms": 0.001760000000000872,
+          "median_ms": 10.79792
+        },
+        "wall": {
+          "mad_ms": 0.0016210000000000946,
+          "median_ms": 10.806056
+        },
+        "metrics": {
+          "column_log": 19.0,
+          "first_ms": 10.850826,
+          "lookahead_pairs": 0.0,
+          "lookahead_steps": 0.0,
+          "mean_ms": 10.798009,
+          "plan_ms": 1.35854,
+          "prepack_ms": 0.096699,
+          "rebind_ms": 0.0,
+          "resident_mib": 544.0,
+          "row_log": 7.0,
+          "tail_pairs": 1024.0
+        }
+      }
+    }
+  },
+  "environment": {
+    "arch": "sm_103",
+    "cpu": "Architecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           52 bits physical, 57 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  128\nOn-line CPU(s) list:                     0-127\nVendor ID:                               AuthenticAMD\nModel name:                              AMD EPYC 9555 64-Core Processor\nCPU family:                              26\nModel:                                   2\nThread(s) per core:                      1\nCore(s) per socket:                      64\nSocket(s):                               2\nStepping:                                1\nFrequency boost:                         enabled\nCPU(s) scaling MHz:                      52%\nCPU max MHz:                             4409.3750\nCPU min MHz:                             1500.0000\nBogoMIPS:                                6399.98\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good amd_lbr_v2 nopl nonstop_tsc cpuid extd_apicid aperfmperf rapl pni pclmulqdq monitor ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand lahf_lm cmp_legacy svm extapic cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw ibs skinit wdt tce topoext perfctr_core perfctr_nb bpext perfctr_llc mwaitx cpb cat_l3 cdp_l3 hw_pstate ssbd mba perfmon_v2 ibrs ibpb stibp ibrs_enhanced vmmcall fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid cqm rdt_a avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves cqm_llc cqm_occup_llc cqm_mbm_total cqm_mbm_local user_shstk avx_vnni avx512_bf16 clzero irperf xsaveerptr rdpru wbnoinvd amd_ppin cppc amd_ibpb_ret arat npt lbrv svm_lock nrip_save tsc_scale vmcb_clean flushbyasid decodeassists pausefilter pfthreshold avic v_vmsave_vmload vgif x2avic v_spec_ctrl vnmi avx512vbmi umip pku ospke avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq la57 rdpid bus_lock_detect movdiri movdir64b overflow_recov succor smca fsrm avx512_vp2intersect flush_l1d debug_swap srso_user_kernel_no\nVirtualization:                          AMD-V\nL1d cache:                               6 MiB (128 instances)\nL1i cache:                               4 MiB (128 instances)\nL2 cache:                                128 MiB (128 instances)\nL3 cache:                                512 MiB (16 instances)\nNUMA node(s):                            2\nNUMA node0 CPU(s):                       0-63\nNUMA node1 CPU(s):                       64-127\nVulnerability Gather data sampling:      Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Not affected\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; STIBP disabled; PBRSB-eIBRS Not affected; BHI Not affected\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected",
+    "cpu_threads": null,
+    "gpu": "GPU-ce01df31-3727-e712-eaf0-3d462ab0130f, NVIDIA B300 SXM6 PC, 595.112.07, 275040",
+    "cpu_quota": "1360000 100000\n",
+    "memory_limit": "376999997440\n"
+  }
+}

@@ -1,0 +1,581 @@
+{
+  "gpu": "NVIDIA B300 SXM6 PC, 595.112.07, 275040 MiB",
+  "device_copy_gb_s": 6484.574821,
+  "opening_columns": true,
+  "gkr_variants": true,
+  "post_gkr": true,
+  "ring_switch": true,
+  "cases": {
+    "r13-c7": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 7.761699,
+          "resident_mib": 14.0,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.00016000000000016001,
+            "median_ms": 6.104896
+          },
+          "wall": {
+            "mad_ms": 0.0004499999999998394,
+            "median_ms": 6.112289
+          }
+        },
+        "combined": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 7.780518000000001,
+          "resident_mib": 14.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.0008639999999999759,
+            "median_ms": 6.052448
+          },
+          "wall": {
+            "mad_ms": 0.0003589999999995541,
+            "median_ms": 6.05917
+          }
+        },
+        "dense-tiles": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 7.777908,
+          "resident_mib": 14.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.0009280000000000399,
+            "median_ms": 6.10256
+          },
+          "wall": {
+            "mad_ms": 0.000720000000000276,
+            "median_ms": 6.109329
+          }
+        },
+        "fold-tables": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 7.779548,
+          "resident_mib": 14.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.00028799999999939985,
+            "median_ms": 6.092672
+          },
+          "wall": {
+            "mad_ms": 0.0003399999999995629,
+            "median_ms": 6.099959
+          }
+        },
+        "shared-xor": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 8.008671999999999,
+          "resident_mib": 14.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.0007039999999998159,
+            "median_ms": 6.07136
+          },
+          "wall": {
+            "mad_ms": 0.0006899999999996353,
+            "median_ms": 6.0787
+          }
+        }
+      }
+    },
+    "r14-c21": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 3248.528546,
+          "resident_mib": 139918.0,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.13598599999977523,
+            "median_ms": 3233.786133
+          },
+          "wall": {
+            "mad_ms": 0.12382799999977578,
+            "median_ms": 3233.831438
+          }
+        },
+        "combined": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 1874.9697820000001,
+          "resident_mib": 139918.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.09411599999998543,
+            "median_ms": 1860.092773
+          },
+          "wall": {
+            "mad_ms": 0.10263800000006995,
+            "median_ms": 1860.131218
+          }
+        },
+        "dense-tiles": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 3058.1710829999997,
+          "resident_mib": 139918.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.06372099999998682,
+            "median_ms": 3044.361084
+          },
+          "wall": {
+            "mad_ms": 0.07168799999999464,
+            "median_ms": 3044.399123
+          }
+        },
+        "fold-tables": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 2673.72403,
+          "resident_mib": 139918.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.05151299999988623,
+            "median_ms": 2658.903809
+          },
+          "wall": {
+            "mad_ms": 0.04957899999999427,
+            "median_ms": 2658.938936
+          }
+        },
+        "shared-xor": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 2639.931854,
+          "resident_mib": 139918.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.2307130000003781,
+            "median_ms": 2624.871582
+          },
+          "wall": {
+            "mad_ms": 0.2211529999999584,
+            "median_ms": 2624.909246
+          }
+        }
+      },
+      "traces": {
+        "baseline": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.137792,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 8.893632,
+            "tail_arithmetic_ms": 0.776352
+          },
+          "post_timing": {
+            "column_contraction_ms": 5.019424,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 101.459808,
+              "wait_ms": 0.0
+            },
+            "column_rounds_ms": 0.665888,
+            "digest_ready_ms": 14.274656,
+            "elapsed_ms": 20.455616,
+            "projection_ms": 14.381472,
+            "ring_ms": 19.469632,
+            "row_rounds_ms": 0.388832
+          }
+        },
+        "combined": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.139136,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 8.893024,
+            "tail_arithmetic_ms": 0.777088
+          },
+          "post_timing": {
+            "column_contraction_ms": 5.017344,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 101.4848,
+              "wait_ms": 0.0
+            },
+            "column_rounds_ms": 0.665376,
+            "digest_ready_ms": 14.281984,
+            "elapsed_ms": 20.460992,
+            "projection_ms": 14.389248,
+            "ring_ms": 19.473504,
+            "row_rounds_ms": 0.389024
+          }
+        },
+        "dense-tiles": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.1392,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 8.89504,
+            "tail_arithmetic_ms": 0.775424
+          },
+          "post_timing": {
+            "column_contraction_ms": 5.021248,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 101.54,
+              "wait_ms": 0.0
+            },
+            "column_rounds_ms": 0.66528,
+            "digest_ready_ms": 14.281696,
+            "elapsed_ms": 20.464096,
+            "projection_ms": 14.388736,
+            "ring_ms": 19.479712,
+            "row_rounds_ms": 0.388832
+          }
+        },
+        "fold-tables": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.137472,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 8.89472,
+            "tail_arithmetic_ms": 0.775456
+          },
+          "post_timing": {
+            "column_contraction_ms": 5.019744,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 101.540512,
+              "wait_ms": 0.0
+            },
+            "column_rounds_ms": 0.665152,
+            "digest_ready_ms": 14.283168,
+            "elapsed_ms": 20.462304,
+            "projection_ms": 14.388768,
+            "ring_ms": 19.470752,
+            "row_rounds_ms": 0.38864
+          }
+        },
+        "shared-xor": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.13856,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 8.894944,
+            "tail_arithmetic_ms": 0.777056
+          },
+          "post_timing": {
+            "column_contraction_ms": 5.020544,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 101.586496,
+              "wait_ms": 0.0
+            },
+            "column_rounds_ms": 0.666208,
+            "digest_ready_ms": 14.290976,
+            "elapsed_ms": 20.473824,
+            "projection_ms": 14.397696,
+            "ring_ms": 19.481888,
+            "row_rounds_ms": 0.389376
+          }
+        }
+      },
+      "counters": {
+        "baseline": {
+          "status": "permission denied"
+        }
+      }
+    },
+    "r21-c14": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 3289.4037949999997,
+          "resident_mib": 140332.0,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.26635699999997087,
+            "median_ms": 3273.351318
+          },
+          "wall": {
+            "mad_ms": 0.26335199999994074,
+            "median_ms": 3273.389459
+          }
+        },
+        "combined": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 1907.286574,
+          "resident_mib": 140330.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.032469999999875654,
+            "median_ms": 1891.658936
+          },
+          "wall": {
+            "mad_ms": 0.0291700000000219,
+            "median_ms": 1891.691348
+          }
+        },
+        "dense-tiles": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 3099.5011010000003,
+          "resident_mib": 140330.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.059570000000348955,
+            "median_ms": 3083.929199
+          },
+          "wall": {
+            "mad_ms": 0.06040800000027957,
+            "median_ms": 3083.968843
+          }
+        },
+        "fold-tables": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 2706.290601,
+          "resident_mib": 140332.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.09497099999998682,
+            "median_ms": 2690.564209
+          },
+          "wall": {
+            "mad_ms": 0.08386799999971117,
+            "median_ms": 2690.598658
+          }
+        },
+        "shared-xor": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 2679.483972,
+          "resident_mib": 140332.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.02661199999965902,
+            "median_ms": 2663.960449
+          },
+          "wall": {
+            "mad_ms": 0.02232000000003609,
+            "median_ms": 2663.993434
+          }
+        }
+      },
+      "traces": {
+        "baseline": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.14528,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.760736,
+            "tail_arithmetic_ms": 1.161664
+          },
+          "post_timing": {
+            "column_contraction_ms": 12.25664,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 0.23632,
+              "wait_ms": 0.0
+            },
+            "column_rounds_ms": 0.364032,
+            "digest_ready_ms": 14.552864,
+            "elapsed_ms": 27.832768,
+            "projection_ms": 14.502592,
+            "ring_ms": 6.813664,
+            "row_rounds_ms": 0.709504
+          }
+        },
+        "combined": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.138784,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.76256,
+            "tail_arithmetic_ms": 1.163936
+          },
+          "post_timing": {
+            "column_contraction_ms": 12.258432,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 0.236256,
+              "wait_ms": 0.0
+            },
+            "column_rounds_ms": 0.364416,
+            "digest_ready_ms": 14.549248,
+            "elapsed_ms": 27.830432,
+            "projection_ms": 14.497184,
+            "ring_ms": 6.813888,
+            "row_rounds_ms": 0.7104
+          }
+        },
+        "dense-tiles": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.139648,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.759264,
+            "tail_arithmetic_ms": 1.1648
+          },
+          "post_timing": {
+            "column_contraction_ms": 12.258112,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 0.236032,
+              "wait_ms": 0.0
+            },
+            "column_rounds_ms": 0.364544,
+            "digest_ready_ms": 14.551264,
+            "elapsed_ms": 27.832384,
+            "projection_ms": 14.49872,
+            "ring_ms": 6.81328,
+            "row_rounds_ms": 0.711008
+          }
+        },
+        "fold-tables": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.145696,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.760512,
+            "tail_arithmetic_ms": 1.162272
+          },
+          "post_timing": {
+            "column_contraction_ms": 12.256512,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 0.235456,
+              "wait_ms": 0.0
+            },
+            "column_rounds_ms": 0.36464,
+            "digest_ready_ms": 14.552416,
+            "elapsed_ms": 27.831712,
+            "projection_ms": 14.496128,
+            "ring_ms": 6.812192,
+            "row_rounds_ms": 0.714432
+          }
+        },
+        "shared-xor": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.146144,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.760064,
+            "tail_arithmetic_ms": 1.162912
+          },
+          "post_timing": {
+            "column_contraction_ms": 12.259616,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 0.23616,
+              "wait_ms": 0.0
+            },
+            "column_rounds_ms": 0.364352,
+            "digest_ready_ms": 14.550272,
+            "elapsed_ms": 27.832736,
+            "projection_ms": 14.49664,
+            "ring_ms": 6.81184,
+            "row_rounds_ms": 0.712128
+          }
+        }
+      }
+    },
+    "r7-c14": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 6.675766,
+          "resident_mib": 16.0,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.000288000000000288,
+            "median_ms": 5.099808
+          },
+          "wall": {
+            "mad_ms": 0.00021000000000004349,
+            "median_ms": 5.106794
+          }
+        },
+        "combined": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 6.8887599999999996,
+          "resident_mib": 16.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.00019200000000019202,
+            "median_ms": 5.17568
+          },
+          "wall": {
+            "mad_ms": 0.000440000000000218,
+            "median_ms": 5.182902
+          }
+        },
+        "dense-tiles": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 7.0793360000000005,
+          "resident_mib": 16.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.0008639999999999759,
+            "median_ms": 5.456448
+          },
+          "wall": {
+            "mad_ms": 0.0008400000000001739,
+            "median_ms": 5.463525
+          }
+        },
+        "fold-tables": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 6.653525999999999,
+          "resident_mib": 16.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.00015999999999927184,
+            "median_ms": 5.068736
+          },
+          "wall": {
+            "mad_ms": 0.0002899999999996794,
+            "median_ms": 5.075995
+          }
+        },
+        "shared-xor": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 6.5658080000000005,
+          "resident_mib": 16.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.0007359999999998479,
+            "median_ms": 4.850976
+          },
+          "wall": {
+            "mad_ms": 0.0003700000000002035,
+            "median_ms": 4.85823
+          }
+        }
+      }
+    }
+  }
+}

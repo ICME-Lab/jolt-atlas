@@ -1,0 +1,41 @@
+{
+  "r13-c7": {
+    "cpu": {
+      "wall_ms": 10.15825,
+      "columns_ms": 0.374041,
+      "gkr_ms": 4.557417,
+      "post_ms": 4.755708,
+      "ring_ms": 0.396541
+    },
+    "gpu_device_ms": 6.30096,
+    "gpu_wall_ms": 6.308295,
+    "cpu_over_gpu_device": 1.6121749701632768,
+    "cpu_mad_ms": 0.8964169999999996
+  },
+  "r16-c7": {
+    "cpu": {
+      "wall_ms": 48.583708,
+      "columns_ms": 2.2615,
+      "gkr_ms": 19.392417,
+      "post_ms": 26.024083,
+      "ring_ms": 0.775416
+    },
+    "gpu_device_ms": 9.218368,
+    "gpu_wall_ms": 9.225162,
+    "cpu_over_gpu_device": 5.270315526566091,
+    "cpu_mad_ms": 3.5023750000000007
+  },
+  "r7-c14": {
+    "cpu": {
+      "wall_ms": 14.489167,
+      "columns_ms": 0.625458,
+      "gkr_ms": 6.490209,
+      "post_ms": 6.718959,
+      "ring_ms": 0.533459
+    },
+    "gpu_device_ms": 32.015362,
+    "gpu_wall_ms": 32.02328,
+    "cpu_over_gpu_device": 0.4525692072449469,
+    "cpu_mad_ms": 0.27379200000000026
+  }
+}

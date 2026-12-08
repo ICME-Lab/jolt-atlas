@@ -1,0 +1,393 @@
+{
+  "gpu": "NVIDIA B300 SXM6 PC, 595.112.07, 275040 MiB",
+  "device_copy_gb_s": 6512.894265,
+  "opening_columns": true,
+  "post_gkr": true,
+  "ring_switch": true,
+  "cases": {
+    "r13-c7": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 8.1041,
+          "resident_mib": 14.0,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.0006399999999997519,
+            "median_ms": 6.331232
+          },
+          "wall": {
+            "mad_ms": 0.0003100000000006986,
+            "median_ms": 6.338923
+          }
+        },
+        "deferred": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 8.172938,
+          "resident_mib": 14.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.00047999999999959186,
+            "median_ms": 6.300704
+          },
+          "wall": {
+            "mad_ms": 0.0005500000000004945,
+            "median_ms": 6.308454
+          }
+        },
+        "prefix": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 8.033032,
+          "resident_mib": 14.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 3.2000000000032e-05,
+            "median_ms": 6.30096
+          },
+          "wall": {
+            "mad_ms": 0.0002689999999994086,
+            "median_ms": 6.308295
+          }
+        }
+      },
+      "traces": {
+        "prefix": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.035904,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 3.980928,
+            "tail_arithmetic_ms": 0.41216
+          },
+          "post_timing": {
+            "column_contraction_ms": 0.01792,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 0.23168,
+              "wait_ms": 0.193632
+            },
+            "column_rounds_ms": 0.182272,
+            "digest_ready_ms": 0.057664,
+            "elapsed_ms": 0.598944,
+            "projection_ms": 0.008288,
+            "ring_ms": 0.358976,
+            "row_rounds_ms": 0.390464
+          }
+        }
+      }
+    },
+    "r14-c21": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 6755.804985,
+          "resident_mib": 139916.0,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.21191499999986263,
+            "median_ms": 6737.344727
+          },
+          "wall": {
+            "mad_ms": 0.22254400000019814,
+            "median_ms": 6737.39212
+          }
+        },
+        "deferred": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 6656.844047,
+          "resident_mib": 139916.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.14404300000023795,
+            "median_ms": 6641.495605
+          },
+          "wall": {
+            "mad_ms": 0.14829699999972945,
+            "median_ms": 6641.539654
+          }
+        },
+        "prefix": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 6662.235855,
+          "resident_mib": 139916.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.07177800000044954,
+            "median_ms": 6648.066406
+          },
+          "wall": {
+            "mad_ms": 0.07067800000004354,
+            "median_ms": 6648.134542
+          }
+        }
+      },
+      "traces": {
+        "prefix": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.13584,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 8.987104,
+            "tail_arithmetic_ms": 0.786592
+          },
+          "post_timing": {
+            "column_contraction_ms": 5.021792,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 3515.439392,
+              "wait_ms": 3413.234272
+            },
+            "column_rounds_ms": 0.673184,
+            "digest_ready_ms": 14.29216,
+            "elapsed_ms": 20.485504,
+            "projection_ms": 14.398656,
+            "ring_ms": 19.453376,
+            "row_rounds_ms": 0.391872
+          }
+        }
+      },
+      "counters": {
+        "log": {},
+        "status": {}
+      }
+    },
+    "r16-c7": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 11.343919999999999,
+          "resident_mib": 58.0,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.0008319999999990557,
+            "median_ms": 9.269728
+          },
+          "wall": {
+            "mad_ms": 0.0005499999999987182,
+            "median_ms": 9.277261
+          }
+        },
+        "deferred": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 11.34657,
+          "resident_mib": 58.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.00047999999999959186,
+            "median_ms": 9.212448
+          },
+          "wall": {
+            "mad_ms": 0.0010289999999990584,
+            "median_ms": 9.220093
+          }
+        },
+        "prefix": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 11.446677,
+          "resident_mib": 58.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.00015999999999927184,
+            "median_ms": 9.218368
+          },
+          "wall": {
+            "mad_ms": 0.00029000000000145576,
+            "median_ms": 9.225162
+          }
+        }
+      },
+      "traces": {
+        "prefix": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.044544,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 5.446592,
+            "tail_arithmetic_ms": 0.502048
+          },
+          "post_timing": {
+            "column_contraction_ms": 0.02688,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 0.243296,
+              "wait_ms": 0.172128
+            },
+            "column_rounds_ms": 0.181056,
+            "digest_ready_ms": 0.080064,
+            "elapsed_ms": 0.721792,
+            "projection_ms": 0.014752,
+            "ring_ms": 0.370912,
+            "row_rounds_ms": 0.499104
+          }
+        }
+      }
+    },
+    "r21-c14": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 3316.692213,
+          "resident_mib": 140332.0,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.09961000000021158,
+            "median_ms": 3301.905029
+          },
+          "wall": {
+            "mad_ms": 0.08864799999992101,
+            "median_ms": 3301.938967
+          }
+        },
+        "deferred": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 3281.9539200000004,
+          "resident_mib": 140332.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.15893499999992855,
+            "median_ms": 3267.494873
+          },
+          "wall": {
+            "mad_ms": 0.16849500000034823,
+            "median_ms": 3267.540855
+          }
+        },
+        "prefix": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 3288.5957550000003,
+          "resident_mib": 140332.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.1218260000000555,
+            "median_ms": 3274.147461
+          },
+          "wall": {
+            "mad_ms": 0.11752700000033656,
+            "median_ms": 3274.187221
+          }
+        }
+      },
+      "traces": {
+        "prefix": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.18128,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.67088,
+            "tail_arithmetic_ms": 1.14144
+          },
+          "post_timing": {
+            "column_contraction_ms": 12.268448,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 40.383648,
+              "wait_ms": 0.0
+            },
+            "column_rounds_ms": 0.369856,
+            "digest_ready_ms": 14.565536,
+            "elapsed_ms": 27.872032,
+            "projection_ms": 14.508672,
+            "ring_ms": 6.85152,
+            "row_rounds_ms": 0.725056
+          }
+        }
+      }
+    },
+    "r7-c14": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 33.854286,
+          "resident_mib": 16.0,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.0004160000000013042,
+            "median_ms": 32.408928
+          },
+          "wall": {
+            "mad_ms": 0.0002309999999994261,
+            "median_ms": 32.416121
+          }
+        },
+        "deferred": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 33.524653,
+          "resident_mib": 16.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.0002250000000003638,
+            "median_ms": 32.008991
+          },
+          "wall": {
+            "mad_ms": 0.0006500000000002615,
+            "median_ms": 32.01639
+          }
+        },
+        "prefix": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 33.560772,
+          "resident_mib": 16.0,
+          "prefix_match": true,
+          "ring_basis_match": true,
+          "device": {
+            "mad_ms": 0.001888000000001,
+            "median_ms": 32.015362
+          },
+          "wall": {
+            "mad_ms": 0.002209999999998047,
+            "median_ms": 32.02328
+          }
+        }
+      },
+      "traces": {
+        "prefix": {
+          "status": "raw trace saved",
+          "diagnostics": {
+            "finish_reduce_ms": 0.027584,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 2.764384,
+            "tail_arithmetic_ms": 0.374656
+          },
+          "post_timing": {
+            "column_contraction_ms": 0.026176,
+            "column_hash": {
+              "column_timing": 1.0,
+              "hash_ms": 26.96016,
+              "wait_ms": 26.932832
+            },
+            "column_rounds_ms": 0.345568,
+            "digest_ready_ms": 0.065248,
+            "elapsed_ms": 0.636224,
+            "projection_ms": 0.053984,
+            "ring_ms": 0.383488,
+            "row_rounds_ms": 0.210496
+          }
+        }
+      }
+    }
+  }
+}

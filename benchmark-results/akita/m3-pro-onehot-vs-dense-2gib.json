@@ -1,0 +1,25 @@
+{
+  "cpu": "Apple M3 Pro",
+  "rayon_threads": 11,
+  "build": "native Rust release",
+  "akita_revision": "b2a2506e0f3b4f86321106d253c4a8521c434e99",
+  "root_variables": 28,
+  "logical_coefficients": 268435456,
+  "dense_equivalent_bytes": 2147483648,
+  "onehot_width": 16,
+  "pow_policy": "upstream default",
+  "matched_inputs": "same indicator coefficients and opening claim",
+  "warm_runs": 3,
+  "variants": {
+    "fp64_onehot": {
+      "commit_median_ms": 245.367,
+      "opening_median_ms": 265.756,
+      "verified_proof_bytes": 70392
+    },
+    "fp64_dense": {
+      "commit_median_ms": 285.34,
+      "opening_median_ms": 768.862,
+      "verified_proof_bytes": 72711
+    }
+  }
+}

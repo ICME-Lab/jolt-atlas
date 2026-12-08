@@ -1,6 +1,6 @@
 # Akita CUDAのボトルネックメモ
 
-前回までのAkita計測は、ring switch済みのデータをGPUに置いた状態から、再帰1段のStage 1〜3が終わるまで。以下のコミットメント計測とは対象が異なる。BitZの最大入力のB300トレースでは、前半約1.86秒のうち通常の大きなGKRラウンドが約1.46秒、圧縮した最初のラウンドが約0.19秒だった。列データのハッシュ待ちはゼロだった。[BitZの計測](world-bitz-cuda/results/b300-ligerito-max/report.md) [カーネルトレース](world-bitz-cuda/results/b300-ligerito-max/out/r14-c21-100-trace.sqlite)
+前回までのAkita計測は、ring switch済みのデータをGPUに置いた状態から、再帰1段のStage 1〜3が終わるまで。以下のコミットメント計測とは対象が異なる。BitZの最大入力のB300トレースでは、前半約1.86秒のうち通常の大きなGKRラウンドが約1.46秒、圧縮した最初のラウンドが約0.19秒だった。列データのハッシュ待ちはゼロだった。[BitZの計測](benchmark-results/bitz/b300-ligerito-max/report.md) [カーネルトレース](world-bitz-cuda/results/b300-ligerito-max/out/r14-c21-100-trace.sqlite)
 
 ## プロトコルを変えずに改善できる箇所
 

@@ -1,0 +1,230 @@
+{
+  "gpu": "NVIDIA B300 SXM6 AC",
+  "gpu_count": 1,
+  "gpu_memory_total_mib": 275040,
+  "driver": "595.112.07",
+  "akita_revision": "b2a2506e0f3b4f86321106d253c4a8521c434e99",
+  "cuda_arch": "sm_103",
+  "challenge_extension_degree": 2,
+  "root_variables": 28,
+  "logical_coefficients": 268435456,
+  "dense_equivalent_bytes": 2147483648,
+  "onehot_width": 16,
+  "onehot_schedule_source": "upstream shipped catalog",
+  "pow_policy": "sumcheck-round Pow disabled",
+  "matched_inputs": "same indicator coefficients, evaluation point and claimed value",
+  "time_method": "CUDA events; setup and file transfers excluded",
+  "vram_method": "highest nvidia-smi device memory sample, 50 ms polling",
+  "variants": {
+    "previous": {
+      "schedule": "fp64_onehot",
+      "cuda_revision": "da11106",
+      "runs": 3,
+      "commit_median_ms": 14.948,
+      "opening_median_ms": 54.616,
+      "end_to_end_median_ms": 69.564,
+      "sampled_peak_vram_mib": 1906,
+      "proof_bytes": 69870,
+      "proof_verification": "byte-identical to the independently verified one-hot proof",
+      "fold_search": [
+        {
+          "fold": 0,
+          "search_median_ms": 2.19,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 1,
+          "search_median_ms": 0.617,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 2,
+          "search_median_ms": 0.244,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 3,
+          "search_median_ms": 0.146,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 4,
+          "search_median_ms": 0.898,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 5,
+          "search_median_ms": 0.828,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "onehot": {
+      "schedule": "fp64_onehot",
+      "cuda_revision": "0ad1ac1",
+      "runs": 3,
+      "commit_median_ms": 14.942,
+      "opening_median_ms": 53.632,
+      "end_to_end_median_ms": 68.577,
+      "sampled_peak_vram_mib": 1866,
+      "proof_bytes": 69870,
+      "proof_verification": "passed the pinned upstream verifier",
+      "fold_search": [
+        {
+          "fold": 0,
+          "search_median_ms": 2.188,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 1,
+          "search_median_ms": 0.617,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 2,
+          "search_median_ms": 0.248,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 3,
+          "search_median_ms": 0.148,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 4,
+          "search_median_ms": 0.899,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 5,
+          "search_median_ms": 0.826,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "dense": {
+      "schedule": "fp64_dense",
+      "cuda_revision": "0ad1ac1",
+      "runs": 3,
+      "commit_median_ms": 107.332,
+      "opening_median_ms": 92.082,
+      "end_to_end_median_ms": 199.414,
+      "sampled_peak_vram_mib": 5294,
+      "proof_bytes": 72224,
+      "proof_verification": "passed the pinned upstream verifier",
+      "fold_search": [
+        {
+          "fold": 0,
+          "search_median_ms": 25.632,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 1,
+          "search_median_ms": 1.345,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 2,
+          "search_median_ms": 0.338,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 3,
+          "search_median_ms": 0.25,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 4,
+          "search_median_ms": 1.245,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 5,
+          "search_median_ms": 0.881,
+          "trial_counts": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fold": 6,
+          "search_median_ms": 2.564,
+          "trial_counts": [
+            3,
+            3,
+            3
+          ]
+        }
+      ]
+    }
+  }
+}

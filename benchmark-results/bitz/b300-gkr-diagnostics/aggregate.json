@@ -1,0 +1,406 @@
+{
+  "gpu": "NVIDIA B300 SXM6 PC, 595.112.07, 275040 MiB",
+  "device_copy_gb_s": 6499.64804,
+  "cases": {
+    "r13-c7": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 6.264914,
+          "resident_mib": 18.0,
+          "device": {
+            "mad_ms": 0.000288000000000288,
+            "median_ms": 5.111808
+          },
+          "wall": {
+            "mad_ms": 0.00032000000000032003,
+            "median_ms": 5.1189
+          }
+        },
+        "delayed-leaf": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 6.285404,
+          "resident_mib": 14.0,
+          "device": {
+            "mad_ms": 0.0007039999999998159,
+            "median_ms": 5.118752
+          },
+          "wall": {
+            "mad_ms": 9.999999999976694e-05,
+            "median_ms": 5.12552
+          }
+        },
+        "paired-short-columns": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 6.232446,
+          "resident_mib": 18.0,
+          "device": {
+            "mad_ms": 0.00048000000000048004,
+            "median_ms": 5.093568
+          },
+          "wall": {
+            "mad_ms": 0.0001710000000008094,
+            "median_ms": 5.10087
+          }
+        },
+        "tail-256": {
+          "status": "ok",
+          "input": "World",
+          "first_ms": 6.253445,
+          "resident_mib": 18.0,
+          "device": {
+            "mad_ms": 9.600000000009601e-05,
+            "median_ms": 5.112064
+          },
+          "wall": {
+            "mad_ms": 0.0003399999999995629,
+            "median_ms": 5.11908
+          }
+        }
+      },
+      "traces": {
+        "baseline": {
+          "status": "ok",
+          "diagnostics": {
+            "finish_reduce_ms": 0.02784,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 3.98928,
+            "tail_arithmetic_ms": 0.416832
+          },
+          "stages_ms": {
+            "compressed first rounds": 0.065824,
+            "dense rounds": 0.2451839999999999,
+            "equality weights": 0.09065700000000002,
+            "final reduction and transcript": 1.3467580000000006,
+            "layer tails": 3.261108,
+            "lookup tables": 0.009888,
+            "output weights": 0.017248,
+            "packed folds and expansion": 0.041440000000000005,
+            "partial reduction": 0.005728,
+            "product tree": 0.014751999999999998,
+            "reset and transpose": 0.001312
+          },
+          "gaps_ms": 0.026976
+        }
+      }
+    },
+    "r20-c12": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "synthetic",
+          "first_ms": 403.113884,
+          "resident_mib": 34096.0,
+          "device": {
+            "mad_ms": 0.06530799999995907,
+            "median_ms": 397.437531
+          },
+          "wall": {
+            "mad_ms": 0.06529899999998179,
+            "median_ms": 397.448022
+          }
+        },
+        "delayed-leaf": {
+          "status": "ok",
+          "input": "synthetic",
+          "first_ms": 414.846755,
+          "resident_mib": 17712.0,
+          "device": {
+            "mad_ms": 0.019957999999974163,
+            "median_ms": 410.434723
+          },
+          "wall": {
+            "mad_ms": 0.018610000000023774,
+            "median_ms": 410.444664
+          }
+        },
+        "tail-256": {
+          "status": "ok",
+          "input": "synthetic",
+          "first_ms": 403.41672,
+          "resident_mib": 34096.0,
+          "device": {
+            "mad_ms": 0.004577999999980875,
+            "median_ms": 397.312775
+          },
+          "wall": {
+            "mad_ms": 0.004361000000017157,
+            "median_ms": 397.323144
+          }
+        }
+      },
+      "traces": {
+        "baseline": {
+          "status": "ok",
+          "diagnostics": {
+            "finish_reduce_ms": 0.11104,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 9.922464,
+            "tail_arithmetic_ms": 1.10448
+          },
+          "stages_ms": {
+            "compressed first rounds": 100.54554300000001,
+            "dense rounds": 156.41703900000005,
+            "equality weights": 0.308673,
+            "final reduction and transcript": 5.162747,
+            "layer tails": 6.508741,
+            "lookup tables": 0.139009,
+            "output weights": 0.053345000000000004,
+            "packed folds and expansion": 116.011361,
+            "partial reduction": 0.279588,
+            "product tree": 12.178534999999998,
+            "reset and transpose": 0.001952
+          },
+          "gaps_ms": 0.10701
+        }
+      }
+    },
+    "r21-c13": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "synthetic",
+          "first_ms": 1560.451185,
+          "resident_mib": 135912.0,
+          "device": {
+            "mad_ms": 0.04455600000005688,
+            "median_ms": 1545.015015
+          },
+          "wall": {
+            "mad_ms": 0.04458999999997104,
+            "median_ms": 1545.032526
+          }
+        },
+        "delayed-leaf": {
+          "status": "ok",
+          "input": "synthetic",
+          "first_ms": 1608.0198970000001,
+          "resident_mib": 70376.0,
+          "device": {
+            "mad_ms": 0.06372099999998682,
+            "median_ms": 1597.923706
+          },
+          "wall": {
+            "mad_ms": 0.06465800000000854,
+            "median_ms": 1597.941545
+          }
+        }
+      },
+      "traces": {
+        "baseline": {
+          "status": "ok",
+          "diagnostics": {
+            "finish_reduce_ms": 0.12816,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.210464,
+            "tail_arithmetic_ms": 1.152544
+          },
+          "stages_ms": {
+            "compressed first rounds": 401.358108,
+            "dense rounds": 622.156898,
+            "equality weights": 0.38301099999999993,
+            "final reduction and transcript": 6.265735999999992,
+            "layer tails": 6.870603999999999,
+            "lookup tables": 0.267393,
+            "output weights": 0.08048,
+            "packed folds and expansion": 457.723548,
+            "partial reduction": 0.59831,
+            "product tree": 48.681266,
+            "reset and transpose": 0.002368
+          },
+          "gaps_ms": 0.130944
+        },
+        "delayed-leaf": {
+          "status": "ok",
+          "diagnostics": {
+            "finish_reduce_ms": 0.130592,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.210208,
+            "tail_arithmetic_ms": 1.15456
+          },
+          "stages_ms": {
+            "compressed first rounds": 401.36070800000005,
+            "dense rounds": 499.5365019999999,
+            "equality weights": 0.3816999999999999,
+            "final reduction and transcript": 6.268899999999994,
+            "layer tails": 6.861514,
+            "lookup tables": 0.268321,
+            "output weights": 0.08057599999999998,
+            "packed folds and expansion": 633.3088290000001,
+            "partial reduction": 0.5956509999999999,
+            "product tree": 48.674227999999985,
+            "reset and transpose": 0.002336
+          },
+          "gaps_ms": 0.131072
+        }
+      }
+    },
+    "r21-c14": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "synthetic",
+          "first_ms": 3095.697584,
+          "resident_mib": 271372.0,
+          "device": {
+            "mad_ms": 0.2600100000004204,
+            "median_ms": 3067.442871
+          },
+          "wall": {
+            "mad_ms": 0.25519600000006903,
+            "median_ms": 3067.470169
+          }
+        },
+        "delayed-leaf": {
+          "status": "ok",
+          "input": "synthetic",
+          "first_ms": 3195.254118,
+          "resident_mib": 140298.0,
+          "device": {
+            "mad_ms": 0.20190400000001318,
+            "median_ms": 3177.074219
+          },
+          "wall": {
+            "mad_ms": 0.1947970000001078,
+            "median_ms": 3177.109615
+          }
+        }
+      },
+      "traces": {
+        "baseline": {
+          "status": "ok",
+          "diagnostics": {
+            "finish_reduce_ms": 0.177632,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.704704,
+            "tail_arithmetic_ms": 1.154976
+          },
+          "stages_ms": {
+            "compressed first rounds": 802.159221,
+            "dense rounds": 1240.3465969999997,
+            "equality weights": 0.41974599999999973,
+            "final reduction and transcript": 6.759238999999992,
+            "layer tails": 6.937391,
+            "lookup tables": 0.265218,
+            "output weights": 0.080832,
+            "packed folds and expansion": 911.552321,
+            "partial reduction": 0.9392089999999996,
+            "product tree": 97.33170700000001,
+            "reset and transpose": 0.002368
+          },
+          "gaps_ms": 0.141889
+        },
+        "delayed-leaf": {
+          "status": "ok",
+          "diagnostics": {
+            "finish_reduce_ms": 0.162432,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.693888,
+            "tail_arithmetic_ms": 1.155104
+          },
+          "stages_ms": {
+            "compressed first rounds": 802.238876,
+            "dense rounds": 995.2094609999998,
+            "equality weights": 0.41693199999999986,
+            "final reduction and transcript": 6.742212999999992,
+            "layer tails": 6.953613000000001,
+            "lookup tables": 0.26707400000000003,
+            "output weights": 0.08067299999999998,
+            "packed folds and expansion": 1266.148326,
+            "partial reduction": 0.9364539999999999,
+            "product tree": 97.314556,
+            "reset and transpose": 0.002528
+          },
+          "gaps_ms": 0.141664
+        }
+      }
+    },
+    "r25-c7": {
+      "variants": {
+        "baseline": {
+          "status": "ok",
+          "input": "synthetic",
+          "first_ms": 623.7681660000001,
+          "resident_mib": 41480.0,
+          "device": {
+            "mad_ms": 0.012695000000007894,
+            "median_ms": 617.06311
+          },
+          "wall": {
+            "mad_ms": 0.011489999999980682,
+            "median_ms": 617.074387
+          }
+        },
+        "paired-short-columns": {
+          "status": "ok",
+          "input": "synthetic",
+          "first_ms": 538.582348,
+          "resident_mib": 41480.0,
+          "device": {
+            "mad_ms": 0.06732199999999011,
+            "median_ms": 531.637207
+          },
+          "wall": {
+            "mad_ms": 0.06717000000003281,
+            "median_ms": 531.648461
+          }
+        }
+      },
+      "traces": {
+        "baseline": {
+          "status": "ok",
+          "diagnostics": {
+            "finish_reduce_ms": 0.156992,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.086784,
+            "tail_arithmetic_ms": 0.814144
+          },
+          "stages_ms": {
+            "compressed first rounds": 225.11260699999997,
+            "dense rounds": 203.352922,
+            "equality weights": 0.5142119999999999,
+            "final reduction and transcript": 6.161956999999991,
+            "layer tails": 6.4277500000000005,
+            "lookup tables": 4.1078969999999995,
+            "output weights": 0.799269,
+            "packed folds and expansion": 157.562731,
+            "partial reduction": 0.49373300000000014,
+            "product tree": 12.182120999999999,
+            "reset and transpose": 0.001632
+          },
+          "gaps_ms": 0.12704
+        },
+        "paired-short-columns": {
+          "status": "ok",
+          "diagnostics": {
+            "finish_reduce_ms": 0.156832,
+            "gpu_diagnostics": 1.0,
+            "shake_ms": 11.088832,
+            "tail_arithmetic_ms": 0.814496
+          },
+          "stages_ms": {
+            "compressed first rounds": 139.855425,
+            "dense rounds": 203.42914999999996,
+            "equality weights": 0.51437,
+            "final reduction and transcript": 6.163392999999997,
+            "layer tails": 6.4255450000000005,
+            "lookup tables": 4.112857,
+            "output weights": 0.8011889999999999,
+            "packed folds and expansion": 157.61249,
+            "partial reduction": 0.45357200000000003,
+            "product tree": 12.190281,
+            "reset and transpose": 0.001888
+          },
+          "gaps_ms": 0.126466
+        }
+      },
+      "counters": {
+        "log": {},
+        "status": {}
+      }
+    }
+  }
+}

@@ -1,0 +1,1554 @@
+diff --git a/crates/akita-cpu-backend/Cargo.toml b/crates/akita-cpu-backend/Cargo.toml
+index 4a34998..1b00364 100644
+--- a/crates/akita-cpu-backend/Cargo.toml
++++ b/crates/akita-cpu-backend/Cargo.toml
+@@ -45,6 +45,7 @@ akita-types = { version = "0.1.0", path = "../akita-types", default-features = f
+ akita-verifier = { version = "0.1.0", path = "../akita-verifier", default-features = false }
+
+ [features]
++cuda-opening = ["akita-prover/cuda-opening", "akita-transcript/cuda-checkpoint"]
+ default = ["transcript-keccak"]
+ transcript-blake2b = [
+   "akita-prover/transcript-blake2b",
+diff --git a/crates/akita-cpu-backend/build.rs b/crates/akita-cpu-backend/build.rs
+new file mode 100644
+index 0000000..8f7c0ae
+--- /dev/null
++++ b/crates/akita-cpu-backend/build.rs
+@@ -0,0 +1,18 @@
++fn main() {
++    println!("cargo:rerun-if-env-changed=AKITA_CUDA_LIB_DIR");
++    println!("cargo:rerun-if-env-changed=CUDA_HOME");
++    if std::env::var_os("CARGO_FEATURE_CUDA_OPENING").is_none()
++        || std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux")
++    {
++        return;
++    }
++    let path = std::env::var("AKITA_CUDA_LIB_DIR")
++        .expect("AKITA_CUDA_LIB_DIR must contain libakita_cuda.a");
++    let cuda = std::env::var("CUDA_HOME").unwrap_or_else(|_| "/usr/local/cuda".to_owned());
++    println!("cargo:rerun-if-changed={path}/libakita_cuda.a");
++    println!("cargo:rustc-link-search=native={path}");
++    println!("cargo:rustc-link-search=native={cuda}/lib64");
++    println!("cargo:rustc-link-lib=static=akita_cuda");
++    println!("cargo:rustc-link-lib=dylib=cudart");
++    println!("cargo:rustc-link-lib=dylib=stdc++");
++}
+diff --git a/crates/akita-cpu-backend/src/cuda.rs b/crates/akita-cpu-backend/src/cuda.rs
+new file mode 100644
+index 0000000..564e574
+--- /dev/null
++++ b/crates/akita-cpu-backend/src/cuda.rs
+@@ -0,0 +1,628 @@
++//! Narrow host ABI for the fp64 CUDA sumcheck graphs.
++
++use std::{
++    any::{Any, TypeId},
++    ffi::c_void,
++    ptr,
++};
++
++use akita_error::AkitaError;
++use akita_prover::backend::CudaRounds;
++use akita_transcript::CudaCheckpoint;
++use jolt_field::{CanonicalEncoding, Ext2, Field, Prime64Offset59};
++
++use crate::sources::packed_digits::PackedSignedDigits;
++
++type E64 = Ext2<Prime64Offset59>;
++
++pub(crate) fn enabled<E: Field + 'static>() -> bool {
++    TypeId::of::<E>() == TypeId::of::<E64>()
++        && std::env::var_os("AKITA_CUDA_OPENING").is_some_and(|value| value == "1")
++}
++
++#[repr(C, align(16))]
++#[derive(Clone, Copy, Default)]
++pub(crate) struct Ext([u64; 2]);
++
++impl Ext {
++    pub(crate) fn from_field<E: Field + 'static>(value: E) -> Self {
++        let field = (&value as &dyn Any)
++            .downcast_ref::<E64>()
++            .expect("CUDA is restricted to Akita fp64");
++        Self(
++            field
++                .coeffs
++                .map(|v| v.to_u64_checked().expect("canonical fp64")),
++        )
++    }
++
++    fn into_field<E: Field + 'static>(self) -> Result<E, AkitaError> {
++        let [lo, hi] = self.0;
++        let canonical = |word: u64| {
++            Prime64Offset59::from_u128_checked(word.into())
++                .ok_or_else(|| error("non-canonical device scalar"))
++        };
++        let value = E64::new(canonical(lo)?, canonical(hi)?);
++        (&value as &dyn Any)
++            .downcast_ref::<E>()
++            .copied()
++            .ok_or_else(|| error("CUDA is restricted to Akita fp64"))
++    }
++}
++
++pub(crate) fn words<E: Field + 'static>(values: impl IntoIterator<Item = E>) -> Vec<Ext> {
++    values.into_iter().map(Ext::from_field).collect()
++}
++
++fn error(message: &str) -> AkitaError {
++    AkitaError::Internal(message.into())
++}
++
++fn check(status: u32) -> Result<(), AkitaError> {
++    if status == 0 {
++        Ok(())
++    } else {
++        Err(error(&format!(
++            "Akita CUDA failed with runtime status {status}"
++        )))
++    }
++}
++
++pub(crate) struct Witness(*mut c_void);
++// The allocation is immutable once copied. Both entry points wait for the
++// graph on the calling device before returning.
++unsafe impl Send for Witness {}
++unsafe impl Sync for Witness {}
++impl Witness {
++    pub(crate) fn upload(digits: &PackedSignedDigits) -> Result<Self, AkitaError> {
++        let mut device = ptr::null_mut();
++        let bytes = digits.encoded_bytes();
++        check(unsafe { akita_cuda_upload_witness(bytes.as_ptr(), bytes.len(), &mut device) })?;
++        Ok(Self(device))
++    }
++}
++impl Drop for Witness {
++    fn drop(&mut self) {
++        unsafe { akita_cuda_free_witness(self.0) }
++    }
++}
++
++#[repr(C)]
++struct Stage1Witness {
++    digits: *const c_void,
++    equality_point: *const Ext,
++    transcript: *const CudaCheckpoint,
++    live_digits: usize,
++    digit_bits: u32,
++    variables: u32,
++    basis: u32,
++}
++
++#[repr(C)]
++struct Stage1Input {
++    witness: Stage1Witness,
++    claim: *const Ext,
++    class_nodes: *const Ext,
++    parent_weights: *const Ext,
++    leaf_polynomial: *const Ext,
++    lanes: u32,
++    arity: u32,
++    norm_response: *const Ext,
++    norm_response_len: usize,
++    norm_range_claim: *const Ext,
++    norm_merge: *const Ext,
++}
++
++#[repr(C)]
++#[derive(Clone, Copy)]
++pub(crate) struct SparseWeight {
++    pub(crate) linear: Ext,
++    pub(crate) binary: Ext,
++}
++
++#[repr(C)]
++#[derive(Clone, Copy)]
++pub(crate) struct TraceTerm {
++    pub(crate) source_lane: u32,
++    pub(crate) factor: Ext,
++}
++
++#[derive(Default)]
++pub(crate) struct Trace {
++    pub(crate) sources: Vec<Ext>,
++    pub(crate) offsets: Vec<u32>,
++    pub(crate) terms: Vec<TraceTerm>,
++    pub(crate) coefficient_bits: u32,
++}
++
++#[repr(C)]
++struct TraceInput {
++    sources: *const Ext,
++    offsets: *const u32,
++    terms: *const TraceTerm,
++    source_lanes: u32,
++    live_lanes: u32,
++    coefficient_bits: u32,
++}
++
++#[repr(C)]
++struct Stage2Input {
++    digits: *const c_void,
++    linear_weight: *const Ext,
++    equality_point: *const Ext,
++    transcript: *const CudaCheckpoint,
++    claim: *const Ext,
++    gamma: *const Ext,
++    live_digits: usize,
++    digit_bits: u32,
++    variables: u32,
++    coefficients: *const Ext,
++    lanes: *const Ext,
++    coefficient_bits: u32,
++    sparse_indices: *const u32,
++    sparse_weights: *const SparseWeight,
++    sparse_count: usize,
++    trace: TraceInput,
++}
++
++#[repr(C)]
++struct HostResult {
++    coefficients: [[Ext; 5]; 32],
++    challenges: [Ext; 32],
++    terminal: [Ext; 8],
++    claim: Ext,
++    norm: Ext,
++    checkpoint: CudaCheckpoint,
++    success: u32,
++}
++
++const _: () = {
++    assert!(std::mem::size_of::<Ext>() == 16);
++    assert!(std::mem::size_of::<CudaCheckpoint>() == 208);
++    assert!(std::mem::size_of::<Stage1Input>() == 120);
++    assert!(std::mem::size_of::<Stage2Input>() == 152);
++    assert!(std::mem::size_of::<HostResult>() == 3456);
++    assert!(std::mem::offset_of!(HostResult, checkpoint) == 3232);
++};
++
++impl HostResult {
++    fn new() -> Self {
++        Self {
++            coefficients: [[Ext::default(); 5]; 32],
++            challenges: [Ext::default(); 32],
++            terminal: [Ext::default(); 8],
++            claim: Ext::default(),
++            norm: Ext::default(),
++            checkpoint: CudaCheckpoint {
++                words: [0; 25],
++                absorb: 0,
++                squeeze: 0,
++            },
++            success: 0,
++        }
++    }
++
++    fn decode<E: Field + 'static>(
++        self,
++        rounds: usize,
++        degree: usize,
++        lanes: usize,
++        norm: bool,
++    ) -> Result<CudaRounds<E>, AkitaError> {
++        if self.success == 0 {
++            return Err(error("CUDA sumcheck terminal check failed"));
++        }
++        let coefficients = self.coefficients[..rounds]
++            .iter()
++            .flat_map(|row| row[..degree].iter())
++            .copied()
++            .map(Ext::into_field)
++            .collect::<Result<_, _>>()?;
++        let challenges = self.challenges[..rounds]
++            .iter()
++            .copied()
++            .map(Ext::into_field)
++            .collect::<Result<_, _>>()?;
++        let mut terminal = self.terminal[..lanes]
++            .iter()
++            .copied()
++            .map(Ext::into_field)
++            .collect::<Result<Vec<_>, _>>()?;
++        if norm {
++            terminal.push(self.norm.into_field()?);
++        }
++        Ok(CudaRounds {
++            coefficients,
++            challenges,
++            terminal,
++            final_claim: self.claim.into_field()?,
++            checkpoint: self.checkpoint,
++        })
++    }
++}
++
++fn optional<T>(values: &[T]) -> *const T {
++    if values.is_empty() {
++        ptr::null()
++    } else {
++        values.as_ptr()
++    }
++}
++
++pub(crate) struct Range<E> {
++    pub(crate) basis: usize,
++    pub(crate) arity: usize,
++    pub(crate) lanes: usize,
++    pub(crate) claim: E,
++    pub(crate) nodes: Vec<Ext>,
++    pub(crate) weights: Vec<Ext>,
++    pub(crate) leaf: Vec<Ext>,
++    pub(crate) norm: Option<(Vec<Ext>, E, E)>,
++}
++
++impl<E: Field + 'static> Range<E> {
++    pub(crate) fn run(
++        self,
++        gpu: &Witness,
++        digits: &PackedSignedDigits,
++        point: &[E],
++        checkpoint: &CudaCheckpoint,
++    ) -> Result<CudaRounds<E>, AkitaError> {
++        if point.len() > 32 {
++            return Err(error("CUDA range domain is too wide"));
++        }
++        let point = words(point.iter().copied());
++        let claim = Ext::from_field(self.claim);
++        let norm_params = self.norm.as_ref().map(|(response, range, merge)| {
++            (response, Ext::from_field(*range), Ext::from_field(*merge))
++        });
++        let input = Stage1Input {
++            witness: Stage1Witness {
++                digits: gpu.0,
++                equality_point: point.as_ptr(),
++                transcript: checkpoint,
++                live_digits: digits.len(),
++                digit_bits: digits.bit_width().into(),
++                variables: point.len() as u32,
++                basis: self.basis as u32,
++            },
++            claim: &claim,
++            class_nodes: optional(&self.nodes),
++            parent_weights: optional(&self.weights),
++            leaf_polynomial: optional(&self.leaf),
++            lanes: self.lanes as u32,
++            arity: self.arity as u32,
++            norm_response: norm_params
++                .as_ref()
++                .map_or(ptr::null(), |params| params.0.as_ptr()),
++            norm_response_len: norm_params.as_ref().map_or(0, |params| params.0.len()),
++            norm_range_claim: norm_params.as_ref().map_or(ptr::null(), |params| &params.1),
++            norm_merge: norm_params.as_ref().map_or(ptr::null(), |params| &params.2),
++        };
++        let mut result = HostResult::new();
++        check(unsafe { akita_cuda_stage1(&input, &mut result) })?;
++        let degree = if self.norm.is_some() {
++            5
++        } else if self.arity != 0 {
++            self.arity
++        } else if self.basis == 4 {
++            2
++        } else {
++            4
++        };
++        result.decode(point.len(), degree, self.lanes, self.norm.is_some())
++    }
++}
++
++pub(crate) struct Relation<E> {
++    pub(crate) digits: PackedSignedDigits,
++    pub(crate) gpu: std::sync::Arc<Witness>,
++    pub(crate) point: Vec<E>,
++    pub(crate) gamma: E,
++    pub(crate) dense: Vec<Ext>,
++    pub(crate) coefficients: Vec<Ext>,
++    pub(crate) lanes: Vec<Ext>,
++    pub(crate) coefficient_bits: u32,
++    pub(crate) indices: Vec<u32>,
++    pub(crate) sparse: Vec<SparseWeight>,
++    pub(crate) trace: Trace,
++}
++
++impl<E: Field + 'static> Relation<E> {
++    pub(crate) fn run(
++        &self,
++        claim: E,
++        checkpoint: &CudaCheckpoint,
++    ) -> Result<CudaRounds<E>, AkitaError> {
++        let point = words(self.point.iter().copied());
++        if point.len() > 32 {
++            return Err(error("CUDA relation domain is too wide"));
++        }
++        let claim = Ext::from_field(claim);
++        let gamma = Ext::from_field(self.gamma);
++        let trace = if self.trace.terms.is_empty() {
++            TraceInput {
++                sources: ptr::null(),
++                offsets: ptr::null(),
++                terms: ptr::null(),
++                source_lanes: 0,
++                live_lanes: 0,
++                coefficient_bits: 0,
++            }
++        } else {
++            TraceInput {
++                sources: optional(&self.trace.sources),
++                offsets: optional(&self.trace.offsets),
++                terms: optional(&self.trace.terms),
++                source_lanes: ((self.trace.sources.len()) >> self.trace.coefficient_bits) as u32,
++                live_lanes: (self.trace.offsets.len() - 1) as u32,
++                coefficient_bits: self.trace.coefficient_bits,
++            }
++        };
++        let input = Stage2Input {
++            digits: self.gpu.0,
++            linear_weight: optional(&self.dense),
++            equality_point: point.as_ptr(),
++            transcript: checkpoint,
++            claim: &claim,
++            gamma: &gamma,
++            live_digits: self.digits.len(),
++            digit_bits: self.digits.bit_width().into(),
++            variables: point.len() as u32,
++            coefficients: optional(&self.coefficients),
++            lanes: optional(&self.lanes),
++            coefficient_bits: self.coefficient_bits,
++            sparse_indices: optional(&self.indices),
++            sparse_weights: optional(&self.sparse),
++            sparse_count: self.indices.len(),
++            trace,
++        };
++        let mut result = HostResult::new();
++        check(unsafe { akita_cuda_stage2(&input, self.trace.terms.len(), &mut result) })?;
++        result.decode(point.len(), 3, 1, false)
++    }
++}
++
++extern "C" {
++    fn akita_cuda_upload_witness(input: *const u8, bytes: usize, device: *mut *mut c_void) -> u32;
++    fn akita_cuda_free_witness(device: *mut c_void);
++    fn akita_cuda_stage1(input: *const Stage1Input, result: *mut HostResult) -> u32;
++    fn akita_cuda_stage2(
++        input: *const Stage2Input,
++        trace_terms: usize,
++        result: *mut HostResult,
++    ) -> u32;
++}
++
++use akita_prover::backend::{
++    Stage1FinalClaims, Stage1PublicTransition, Stage1Step, Stage1Transition, ValidatedStage1Plan,
++};
++use jolt_field::Ring;
++
++struct Physical<E> {
++    response: Vec<Ext>,
++    response_l2_sq: u128,
++    merge: Option<(E, E)>,
++    sent: bool,
++}
++
++pub(crate) struct Stage1<E: Field> {
++    witness: PackedSignedDigits,
++    gpu: std::sync::Arc<Witness>,
++    plan: akita_params::DigitRangePlan,
++    equality: Vec<E>,
++    leaves: Vec<Vec<E>>,
++    weights: Vec<E>,
++    claim: E,
++    point: Vec<E>,
++    product: usize,
++    terminal: Option<(Stage1Step, Vec<E>)>,
++    pending_children: Option<Vec<E>>,
++    physical: Option<Physical<E>>,
++    finished: bool,
++}
++
++impl<E: Field + Ring + 'static> Stage1<E> {
++    pub(crate) fn new(
++        witness: PackedSignedDigits,
++        gpu: std::sync::Arc<Witness>,
++        plan: &ValidatedStage1Plan<E>,
++    ) -> Result<Self, AkitaError> {
++        let physical = if let Some(physical) = plan.physical() {
++            if !matches!(
++                physical.shape(),
++                akita_params::PhysicalL2NormProofShape::Direct { .. }
++            ) {
++                return Err(error(
++                    "CUDA opening needs the scheduled direct physical norm",
++                ));
++            }
++            let integers =
++                physical.materialize_virtual_integers(witness.len(), |start, output| {
++                    witness.view().decode_range(start, output)?;
++                    Ok(())
++                })?;
++            let (response_l2_sq, _) =
++                crate::opaque::cuda_exact_physical_claims::<E>(&physical, &integers)?;
++            let response = words(integers.into_iter().flatten().map(E::from_i128));
++            Some(Physical {
++                response,
++                response_l2_sq,
++                merge: None,
++                sent: false,
++            })
++        } else {
++            None
++        };
++        let digit_range = plan.digit_range();
++        Ok(Self {
++            witness,
++            gpu,
++            plan: digit_range,
++            equality: plan.equality().clone().into_coordinates(),
++            leaves: digit_range.leaf_coeffs(),
++            weights: vec![E::one()],
++            claim: E::zero(),
++            point: Vec::new(),
++            product: 0,
++            terminal: None,
++            pending_children: None,
++            physical,
++            finished: false,
++        })
++    }
++
++    pub(crate) fn run(
++        &mut self,
++        step: Stage1Step,
++        checkpoint: &CudaCheckpoint,
++    ) -> Result<CudaRounds<E>, AkitaError> {
++        if self.terminal.is_some() || self.pending_children.is_some() || self.finished {
++            return Err(error("unexpected CUDA Stage 1 invocation"));
++        }
++        let mut input = Range {
++            basis: self.plan.basis(),
++            arity: 0,
++            lanes: 1,
++            claim: self.claim,
++            nodes: Vec::new(),
++            weights: Vec::new(),
++            leaf: Vec::new(),
++            norm: None,
++        };
++        let product_stages = self.plan.product_stage_arities();
++        match step {
++            Stage1Step::Product(index) if index == self.product && index < product_stages.len() => {
++                input.arity = product_stages[index];
++                input.lanes = self
++                    .plan
++                    .product_stage_lane_count(index)
++                    .ok_or_else(|| error("missing CUDA product lanes"))?;
++                let per_lane = self.leaves.len() / input.lanes;
++                for class in 0..input.basis / 2 {
++                    let image = E::from_u64((class * (class + 1)) as u64);
++                    for leaves in self.leaves.chunks_exact(per_lane) {
++                        let value = leaves.iter().fold(E::one(), |value, leaf| {
++                            value * self.plan.evaluate_leaf_polynomial(leaf, image)
++                        });
++                        input.nodes.push(Ext::from_field(value));
++                    }
++                }
++                input.weights = words(self.weights.iter().copied());
++            }
++            Stage1Step::RangeLeaf
++                if self.product == product_stages.len() && self.physical.is_none() =>
++            {
++                if input.basis > 8 {
++                    input.leaf = words(
++                        self.plan
++                            .batch_leaf_polynomials(&self.weights, &self.leaves)?,
++                    );
++                }
++            }
++            Stage1Step::FusedRangeNorm if self.product == product_stages.len() => {
++                let norm = self
++                    .physical
++                    .as_mut()
++                    .ok_or_else(|| error("CUDA physical norm state missing"))?;
++                let (range, merge) = norm
++                    .merge
++                    .ok_or_else(|| error("CUDA physical norm has no merge challenge"))?;
++                input.leaf = words(
++                    self.plan
++                        .batch_leaf_polynomials(&self.weights, &self.leaves)?,
++                );
++                input.norm = Some((std::mem::take(&mut norm.response), range, merge));
++            }
++            _ => return Err(error("CUDA Stage 1 step does not match the schedule")),
++        }
++        let records = input.run(&self.gpu, &self.witness, &self.equality, checkpoint)?;
++        self.claim = records.final_claim;
++        self.point.clone_from(&records.challenges);
++        self.terminal = Some((step, records.terminal.clone()));
++        Ok(records)
++    }
++
++    pub(crate) fn public_transition(
++        &mut self,
++        step: Stage1Step,
++    ) -> Result<Stage1PublicTransition<E>, AkitaError> {
++        if self.terminal.is_none()
++            && step == Stage1Step::FusedRangeNorm
++            && self.product == self.plan.product_stage_arities().len()
++        {
++            let norm = self
++                .physical
++                .as_mut()
++                .ok_or_else(|| error("CUDA physical norm state missing"))?;
++            if norm.sent {
++                return Err(error("CUDA physical norm already sent its claim"));
++            }
++            norm.sent = true;
++            return Ok(Stage1PublicTransition::PhysicalL2Claims {
++                response_l2_sq: norm.response_l2_sq,
++                subclaims: Vec::new(),
++            });
++        }
++        let (expected, mut terminal) = self
++            .terminal
++            .take()
++            .ok_or_else(|| error("missing CUDA Stage 1 terminal records"))?;
++        if step != expected {
++            return Err(error(
++                "CUDA Stage 1 transition does not match the finished step",
++            ));
++        }
++        if matches!(step, Stage1Step::Product(_)) {
++            self.pending_children = Some(terminal.clone());
++            return Ok(Stage1PublicTransition::ProductChildClaims(terminal));
++        }
++        let virtual_evaluations = terminal.split_off(1);
++        self.finished = true;
++        Ok(Stage1PublicTransition::Final {
++            range_image_evaluation: terminal[0],
++            virtual_evaluations,
++        })
++    }
++
++    pub(crate) fn bind_batch(
++        &mut self,
++        transition: Stage1Transition,
++        challenge: E,
++    ) -> Result<(), AkitaError> {
++        match transition {
++            Stage1Transition::ProductBatch(index) if index == self.product => {
++                let children = self
++                    .pending_children
++                    .take()
++                    .ok_or_else(|| error("missing CUDA product child claims"))?;
++                self.weights = self
++                    .plan
++                    .interstage_batch_weights(challenge, children.len());
++                self.claim = self.plan.batch_claims(&self.weights, &children)?;
++                self.equality.clone_from(&self.point);
++                self.product += 1;
++            }
++            Stage1Transition::RangeNormMerge => {
++                let norm = self
++                    .physical
++                    .as_mut()
++                    .ok_or_else(|| error("missing CUDA physical norm"))?;
++                if !norm.sent || norm.merge.is_some() {
++                    return Err(error("unexpected CUDA physical norm merge"));
++                }
++                norm.merge = Some((self.claim, challenge));
++                self.claim += challenge * E::from_u128(norm.response_l2_sq);
++            }
++            _ => return Err(error("unexpected CUDA Stage 1 batching transition")),
++        }
++        Ok(())
++    }
++
++    pub(crate) fn finish(self) -> Result<Stage1FinalClaims<E>, AkitaError> {
++        if !self.finished {
++            return Err(error("CUDA Stage 1 has not sent its terminal claims"));
++        }
++        Ok(Stage1FinalClaims::new(self.point, self.claim))
++    }
++}
+diff --git a/crates/akita-cpu-backend/src/lib.rs b/crates/akita-cpu-backend/src/lib.rs
+index 187fe35..7b333a2 100644
+--- a/crates/akita-cpu-backend/src/lib.rs
++++ b/crates/akita-cpu-backend/src/lib.rs
+@@ -7,6 +7,8 @@
+ pub(crate) mod arithmetic;
+ mod cache;
+ pub(crate) mod commitment;
++#[cfg(feature = "cuda-opening")]
++mod cuda;
+ pub(crate) mod kernels;
+ pub(crate) mod opaque;
+ mod portable_witness;
+diff --git a/crates/akita-cpu-backend/src/opaque/mod.rs b/crates/akita-cpu-backend/src/opaque/mod.rs
+index 95386d3..aabe6bc 100644
+--- a/crates/akita-cpu-backend/src/opaque/mod.rs
++++ b/crates/akita-cpu-backend/src/opaque/mod.rs
+@@ -432,6 +432,24 @@ where
+         crate::opaque::CpuStage1SessionHandle::new(binding, lease, relation_handle, plan)
+     }
+
++    #[cfg(feature = "cuda-opening")]
++    fn cuda_stage1(
++        &self,
++        session_handle: &mut Self::Stage1SessionHandle,
++        step: crate::opaque::Stage1Step,
++        checkpoint: &akita_transcript::CudaCheckpoint,
++    ) -> Result<Option<akita_prover::backend::CudaRounds<E>>, AkitaError> {
++        self.validate_leased_binding(
++            &session_handle.operation_binding(),
++            session_handle.scope_lease(),
++        )?;
++        session_handle
++            .device
++            .as_mut()
++            .map(|device| device.run(step, checkpoint))
++            .transpose()
++    }
++
+     fn stage1_round_polynomial(
+         &self,
+         session_handle: &mut Self::Stage1SessionHandle,
+@@ -444,7 +462,7 @@ where
+             session_handle.scope_lease(),
+         )?;
+         session_handle
+-            .session_state
++            .cpu_mut()?
+             .round_polynomial(step, round, previous_claim)
+     }
+
+@@ -460,7 +478,7 @@ where
+             session_handle.scope_lease(),
+         )?;
+         session_handle
+-            .session_state
++            .cpu_mut()?
+             .bind_challenge(step, round, challenge)
+     }
+
+@@ -473,7 +491,11 @@ where
+             &session_handle.operation_binding(),
+             session_handle.scope_lease(),
+         )?;
+-        session_handle.session_state.public_transition(step)
++        #[cfg(feature = "cuda-opening")]
++        if let Some(device) = session_handle.device.as_mut() {
++            return device.public_transition(step);
++        }
++        session_handle.cpu_mut()?.public_transition(step)
+     }
+
+     fn bind_stage1_batch_challenge(
+@@ -486,8 +508,12 @@ where
+             &session_handle.operation_binding(),
+             session_handle.scope_lease(),
+         )?;
++        #[cfg(feature = "cuda-opening")]
++        if let Some(device) = session_handle.device.as_mut() {
++            return device.bind_batch(transition, challenge);
++        }
+         session_handle
+-            .session_state
++            .cpu_mut()?
+             .bind_batch_challenge(transition, challenge)
+     }
+
+@@ -499,7 +525,14 @@ where
+             &session_handle.operation_binding(),
+             session_handle.scope_lease(),
+         )?;
+-        session_handle.session_state.finish()
++        #[cfg(feature = "cuda-opening")]
++        if let Some(device) = session_handle.device {
++            return device.finish();
++        }
++        session_handle
++            .session_state
++            .ok_or_else(|| AkitaError::Internal("missing CPU Stage 1 session".into()))?
++            .finish()
+     }
+ }
+
+@@ -597,6 +630,19 @@ where
+         Ok(session_handle.num_rounds())
+     }
+
++    #[cfg(feature = "cuda-opening")]
++    fn cuda_stage2(
++        &self,
++        session_handle: &mut Self::Stage2SessionHandle,
++        checkpoint: &akita_transcript::CudaCheckpoint,
++    ) -> Result<Option<akita_prover::backend::CudaRounds<E>>, AkitaError> {
++        self.validate_leased_binding(
++            &session_handle.operation_binding(),
++            session_handle.scope_lease()?,
++        )?;
++        session_handle.cuda_rounds(checkpoint)
++    }
++
+     fn stage2_round_polynomial(
+         &self,
+         session_handle: &mut Self::Stage2SessionHandle,
+@@ -876,3 +922,6 @@ mod kernel_tests;
+ mod opening_tests;
+ #[cfg(test)]
+ mod relation_tests;
++
++#[cfg(feature = "cuda-opening")]
++pub(crate) use sumcheck::cuda_exact_physical_claims;
+diff --git a/crates/akita-cpu-backend/src/opaque/recursive/witness/handles_and_relation.rs b/crates/akita-cpu-backend/src/opaque/recursive/witness/handles_and_relation.rs
+index 0bee64e..c11ad04 100644
+--- a/crates/akita-cpu-backend/src/opaque/recursive/witness/handles_and_relation.rs
++++ b/crates/akita-cpu-backend/src/opaque/recursive/witness/handles_and_relation.rs
+@@ -306,6 +306,8 @@ pub(crate) struct CpuWitnessOpeningHandle<E: Field> {
+ }
+
+ pub struct CpuRelationHandle {
++    #[cfg(feature = "cuda-opening")]
++    gpu: std::sync::OnceLock<std::sync::Arc<crate::cuda::Witness>>,
+     pub(crate) relation_plan: Option<Arc<akita_types::RelationRangeImagePlan>>,
+     pub(super) binding: crate::opaque::OperationBinding,
+     pub(super) packed: PackedSignedDigits,
+@@ -334,6 +336,15 @@ macro_rules! impl_bound_handle {
+
+ impl_bound_handle!(CpuRelationHandle);
+ impl CpuRelationHandle {
++    #[cfg(feature = "cuda-opening")]
++    pub(super) fn cuda_witness(&self) -> Result<std::sync::Arc<crate::cuda::Witness>, AkitaError> {
++        if let Some(handle) = self.gpu.get() {
++            return Ok(handle.clone());
++        }
++        let handle = std::sync::Arc::new(crate::cuda::Witness::upload(&self.packed)?);
++        Ok(self.gpu.get_or_init(|| handle).clone())
++    }
++
+     pub(crate) fn len(&self) -> usize {
+         self.packed.len()
+     }
+@@ -369,6 +380,8 @@ where
+         )?;
+         Ok(crate::opaque::PreparedRelationWitness::new(
+             ConsumerRelationWitness {
++                #[cfg(feature = "cuda-opening")]
++                gpu: std::sync::OnceLock::new(),
+                 relation_plan: witness.relation_plan.clone(),
+                 binding: witness.binding.for_operation(0),
+                 packed,
+diff --git a/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs b/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs
+index 8b7b333..f225013 100644
+--- a/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs
++++ b/crates/akita-cpu-backend/src/opaque/recursive/witness/stage_sessions.rs
+@@ -8,14 +8,19 @@ use jolt_poly::{UnivariatePoly, UnivariatePolynomial};
+ pub struct CpuStage2SessionHandle<E: Field> {
+     binding: crate::opaque::OperationBinding,
+     lease: Option<crate::opaque::ScopeLease>,
+-    prover: relation_range_image::RelationRangeImageProver<E>,
++    prover: Option<relation_range_image::RelationRangeImageProver<E>>,
++    #[cfg(feature = "cuda-opening")]
++    device: Option<crate::cuda::Relation<E>>,
++    #[cfg(feature = "cuda-opening")]
++    device_final: Option<crate::opaque::RelationWitnessFinalClaims<E>>,
++    rounds: usize,
+     claim: E,
+     next_round: usize,
+     pub(super) pending: Option<UnivariatePoly<E>>,
+ }
+
+ #[cfg(test)]
+-impl<E: Field> CpuStage2SessionHandle<E> {
++impl<E: Field + Ring + jolt_field::Unreduced + jolt_field::Fold> CpuStage2SessionHandle<E> {
+     pub(super) fn for_test(
+         prover: relation_range_image::RelationRangeImageProver<E>,
+         claim: E,
+@@ -23,7 +28,12 @@ impl<E: Field> CpuStage2SessionHandle<E> {
+         Self {
+             binding: crate::opaque::OperationBinding::unbound(),
+             lease: None,
+-            prover,
++            rounds: akita_sumcheck::SumcheckInstanceProver::num_rounds(&prover),
++            prover: Some(prover),
++            #[cfg(feature = "cuda-opening")]
++            device: None,
++            #[cfg(feature = "cuda-opening")]
++            device_final: None,
+             claim,
+             next_round: 0,
+             pending: None,
+@@ -34,7 +44,9 @@ impl<E: Field> CpuStage2SessionHandle<E> {
+ pub struct CpuStage1SessionHandle<E: Field> {
+     pub(crate) binding: crate::opaque::OperationBinding,
+     pub(crate) lease: crate::opaque::ScopeLease,
+-    pub(crate) session_state: digit_range::DigitRangeSession<E>,
++    pub(crate) session_state: Option<digit_range::DigitRangeSession<E>>,
++    #[cfg(feature = "cuda-opening")]
++    pub(crate) device: Option<crate::cuda::Stage1<E>>,
+ }
+
+ pub(crate) struct CpuExtensionOpeningSession<E: Field> {
+@@ -48,6 +60,12 @@ pub(crate) struct CpuExtensionOpeningSession<E: Field> {
+ pub(crate) type ConsumerStage2Session<E> = CpuStage2SessionHandle<E>;
+
+ impl<E: Field> CpuStage1SessionHandle<E> {
++    pub(crate) fn cpu_mut(&mut self) -> Result<&mut digit_range::DigitRangeSession<E>, AkitaError> {
++        self.session_state
++            .as_mut()
++            .ok_or_else(|| AkitaError::Internal("missing CPU Stage 1 session".into()))
++    }
++
+     pub(crate) fn operation_binding(&self) -> crate::opaque::OperationBinding {
+         self.binding.clone()
+     }
+@@ -257,7 +275,7 @@ where
+     E: Field + Ring + jolt_field::Unreduced + jolt_field::Fold + 'static,
+ {
+     pub(crate) fn num_rounds(&self) -> usize {
+-        akita_sumcheck::SumcheckInstanceProver::num_rounds(&self.prover)
++        self.rounds
+     }
+
+     pub(crate) fn input_claim(&self) -> E {
+@@ -279,7 +297,9 @@ where
+             ));
+         }
+         let polynomial = akita_sumcheck::SumcheckInstanceProver::compute_round_univariate(
+-            &mut self.prover,
++            self.prover
++                .as_mut()
++                .ok_or_else(|| AkitaError::Internal("missing CPU Stage 2 session".into()))?,
+             round,
+             previous_claim,
+         );
+@@ -303,7 +323,9 @@ where
+         })?;
+         self.claim = polynomial.evaluate(challenge);
+         akita_sumcheck::SumcheckInstanceProver::ingest_challenge(
+-            &mut self.prover,
++            self.prover
++                .as_mut()
++                .ok_or_else(|| AkitaError::Internal("missing CPU Stage 2 session".into()))?,
+             round,
+             challenge,
+         );
+@@ -314,19 +336,27 @@ where
+     pub(crate) fn finish(
+         mut self,
+     ) -> Result<crate::opaque::RelationWitnessFinalClaims<E>, AkitaError> {
++        #[cfg(feature = "cuda-opening")]
++        if let Some(final_output) = self.device_final.take() {
++            return Ok(final_output);
++        }
+         if self.pending.is_some() || self.next_round != self.num_rounds() {
+             return Err(AkitaError::InvalidInput(
+                 "relation session finished before all rounds".into(),
+             ));
+         }
+-        akita_sumcheck::SumcheckInstanceProver::finalize(&mut self.prover);
+-        if self.claim != self.prover.expected_final_claim()? {
++        let prover = self
++            .prover
++            .as_mut()
++            .ok_or_else(|| AkitaError::Internal("missing CPU Stage 2 session".into()))?;
++        akita_sumcheck::SumcheckInstanceProver::finalize(prover);
++        if self.claim != prover.expected_final_claim()? {
+             return Err(AkitaError::InvalidInput(
+                 "relation session final claim disagrees with its folded oracle".into(),
+             ));
+         }
+         Ok(crate::opaque::RelationWitnessFinalClaims::new(
+-            self.prover.final_w_eval()?,
++            prover.final_w_eval()?,
+             self.claim,
+         ))
+     }
+@@ -336,6 +366,22 @@ impl<E> ConsumerStage2Session<E>
+ where
+     E: Field + Ring + jolt_field::Unreduced + jolt_field::Fold + 'static,
+ {
++    #[cfg(feature = "cuda-opening")]
++    pub(crate) fn cuda_rounds(
++        &mut self,
++        checkpoint: &akita_transcript::CudaCheckpoint,
++    ) -> Result<Option<akita_prover::backend::CudaRounds<E>>, AkitaError> {
++        let Some(device) = self.device.take() else {
++            return Ok(None);
++        };
++        let output = device.run(self.claim, checkpoint)?;
++        self.device_final = Some(crate::opaque::RelationWitnessFinalClaims::new(
++            output.terminal[0],
++            output.final_claim,
++        ));
++        Ok(Some(output))
++    }
++
+     pub(crate) fn new<F>(
+         prepared: &crate::opaque::CpuPreparedSetup<F>,
+         witness: ConsumerRelationWitness,
+@@ -434,6 +480,52 @@ where
+                 )?,
+             )?;
+         }
++        #[cfg(feature = "cuda-opening")]
++        if crate::cuda::enabled::<E>() {
++            let (indices, sparse) = additional
++                .as_ref()
++                .map(|extra| extra.cuda_weights())
++                .transpose()?
++                .unwrap_or_default();
++            let (dense, coefficients, lanes, coefficient_bits) = match relation_weights {
++                relation_range_image::RelationWeightOracle::QuotientFactored(weights) => (
++                    Vec::new(),
++                    crate::cuda::words(weights.common_alpha_factor().iter().copied()),
++                    crate::cuda::words(weights.relation_lane_weights().iter().copied()),
++                    coefficient_bits as u32,
++                ),
++                relation_range_image::RelationWeightOracle::ReducedDense(weights) => (
++                    crate::cuda::words(weights.evaluations().iter().copied()),
++                    Vec::new(),
++                    Vec::new(),
++                    0,
++                ),
++            };
++            let gpu = witness.cuda_witness()?;
++            return Ok(Self {
++                binding: witness.binding.for_operation(0),
++                lease: None,
++                prover: None,
++                rounds: stage1_point.len(),
++                claim: relation_linear_claim + batching_coefficient * range_image_evaluation,
++                next_round: 0,
++                pending: None,
++                device_final: None,
++                device: Some(crate::cuda::Relation {
++                    digits: witness.packed,
++                    gpu,
++                    point: stage1_point,
++                    gamma: batching_coefficient,
++                    dense,
++                    coefficients,
++                    lanes,
++                    coefficient_bits,
++                    indices,
++                    sparse,
++                    trace: linear_terms.cuda_trace()?,
++                }),
++            });
++        }
+         let prover = relation_range_image::RelationRangeImageProver::new(
+             batching_coefficient,
+             witness.packed,
+@@ -452,7 +544,12 @@ where
+         Ok(Self {
+             binding: witness.binding.for_operation(0),
+             lease: None,
+-            prover,
++            rounds: akita_sumcheck::SumcheckInstanceProver::num_rounds(&prover),
++            prover: Some(prover),
++            #[cfg(feature = "cuda-opening")]
++            device: None,
++            #[cfg(feature = "cuda-opening")]
++            device_final: None,
+             claim,
+             next_round: 0,
+             pending: None,
+@@ -475,6 +572,17 @@ where
+                 "Stage 1 plan disagrees with its witness or operation context".into(),
+             ));
+         }
++        #[cfg(feature = "cuda-opening")]
++        if crate::cuda::enabled::<E>() {
++            let device =
++                crate::cuda::Stage1::new(witness.packed.clone(), witness.cuda_witness()?, plan)?;
++            return Ok(Self {
++                binding,
++                lease,
++                session_state: None,
++                device: Some(device),
++            });
++        }
+         let session_state = digit_range::DigitRangeSession::new(
+             DigitRangeProver::from_packed_digits(
+                 witness.packed.clone(),
+@@ -487,7 +595,9 @@ where
+         Ok(Self {
+             binding,
+             lease,
+-            session_state,
++            session_state: Some(session_state),
++            #[cfg(feature = "cuda-opening")]
++            device: None,
+         })
+     }
+ }
+diff --git a/crates/akita-cpu-backend/src/opaque/recursive/witness/tests.rs b/crates/akita-cpu-backend/src/opaque/recursive/witness/tests.rs
+index aa61653..30a4dfb 100644
+--- a/crates/akita-cpu-backend/src/opaque/recursive/witness/tests.rs
++++ b/crates/akita-cpu-backend/src/opaque/recursive/witness/tests.rs
+@@ -528,7 +528,9 @@ fn backend_rejects_foreign_and_expired_sessions_independently() {
+     let mut stage1 = CpuStage1SessionHandle {
+         binding,
+         lease,
+-        session_state: stage1_session(),
++        session_state: Some(stage1_session()),
++        #[cfg(feature = "cuda-opening")]
++        device: None,
+     };
+     OpaqueStage1Kernel::<F, F>::stage1_round_polynomial(
+         &backend,
+diff --git a/crates/akita-cpu-backend/src/opaque/sumcheck/mod.rs b/crates/akita-cpu-backend/src/opaque/sumcheck/mod.rs
+index 843396f..738203f 100644
+--- a/crates/akita-cpu-backend/src/opaque/sumcheck/mod.rs
++++ b/crates/akita-cpu-backend/src/opaque/sumcheck/mod.rs
+@@ -130,3 +130,6 @@ pub(crate) fn fold_prefix_pair_with_zero_padding<E: Field>(row: &[E], left: usiz
+ }
+
+ pub(crate) mod setup_batch;
++
++#[cfg(feature = "cuda-opening")]
++pub(crate) use physical_l2_norm::exact_claims as cuda_exact_physical_claims;
+diff --git a/crates/akita-cpu-backend/src/opaque/sumcheck/physical_l2_norm.rs b/crates/akita-cpu-backend/src/opaque/sumcheck/physical_l2_norm.rs
+index 3eb47ab..0c9f7bd 100644
+--- a/crates/akita-cpu-backend/src/opaque/sumcheck/physical_l2_norm.rs
++++ b/crates/akita-cpu-backend/src/opaque/sumcheck/physical_l2_norm.rs
+@@ -231,7 +231,7 @@ impl<E: Field + Ring + Fold + Unreduced> SumcheckInstanceProver<E> for FusedRang
+     }
+ }
+
+-pub(super) fn exact_claims<E: Field + Ring>(
++pub(crate) fn exact_claims<E: Field + Ring>(
+     plan: &PhysicalResponsePlan,
+     integers: &[Vec<i128>],
+ ) -> Result<(u128, Vec<E>), AkitaError> {
+diff --git a/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/additional_terms.rs b/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/additional_terms.rs
+index f5af78e..08f067d 100644
+--- a/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/additional_terms.rs
++++ b/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/additional_terms.rs
+@@ -73,6 +73,27 @@ pub struct AdditionalRelationTerms<E: Field> {
+ }
+
+ impl<E: Field + Ring> AdditionalRelationTerms<E> {
++    #[cfg(feature = "cuda-opening")]
++    pub(crate) fn cuda_weights(
++        &self,
++    ) -> Result<(Vec<u32>, Vec<crate::cuda::SparseWeight>), AkitaError>
++    where
++        E: 'static,
++    {
++        let mut indices = Vec::with_capacity(self.weights.len());
++        let mut weights = Vec::with_capacity(self.weights.len());
++        for entry in &self.weights {
++            indices.push(u32::try_from(entry.index).map_err(|_| {
++                AkitaError::InvalidInput("CUDA compression support index overflow".into())
++            })?);
++            weights.push(crate::cuda::SparseWeight {
++                linear: crate::cuda::Ext::from_field(entry.linear),
++                binary: crate::cuda::Ext::from_field(self.binary_batching * entry.binary),
++            });
++        }
++        Ok((indices, weights))
++    }
++
+     #[tracing::instrument(skip_all, name = "additional_relation_new")]
+     pub(crate) fn new(
+         compact_witness: &PackedSignedDigits,
+diff --git a/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/evaluation_trace.rs b/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/evaluation_trace.rs
+index d432deb..bc6d96f 100644
+--- a/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/evaluation_trace.rs
++++ b/crates/akita-cpu-backend/src/opaque/sumcheck/relation_range_image/evaluation_trace.rs
+@@ -227,6 +227,61 @@ pub struct PreparedProverLinearTerms<E: Field> {
+ }
+
+ impl<E: Field> PreparedProverLinearTerms<E> {
++    #[cfg(feature = "cuda-opening")]
++    pub(crate) fn cuda_trace(&self) -> Result<crate::cuda::Trace, AkitaError>
++    where
++        E: 'static,
++    {
++        let mut out = crate::cuda::Trace {
++            coefficient_bits: self.coeff_count.trailing_zeros(),
++            ..Default::default()
++        };
++        let narrow = |index| {
++            u32::try_from(index)
++                .map_err(|_| AkitaError::InvalidInput("CUDA trace index overflow".into()))
++        };
++        let mut starts = Vec::with_capacity(self.sources.len());
++        for source in &self.sources {
++            starts.push(out.sources.len() / self.coeff_count);
++            out.sources.extend(
++                source
++                    .values
++                    .iter()
++                    .copied()
++                    .map(crate::cuda::Ext::from_field),
++            );
++        }
++        out.offsets.reserve(self.live_lane_count + 1);
++        for lane in 0..self.live_lane_count {
++            out.offsets.push(narrow(out.terms.len())?);
++            let mut push =
++                |source: usize, coefficient_lane: usize, factor: E| -> Result<(), AkitaError> {
++                    out.terms.push(crate::cuda::TraceTerm {
++                        source_lane: narrow(starts[source] + coefficient_lane)?,
++                        factor: crate::cuda::Ext::from_field(factor),
++                    });
++                    Ok(())
++                };
++            match &self.lane_weights {
++                PreparedLaneWeights::Sparse(lanes) => {
++                    for term in &lanes[lane] {
++                        push(term.source_index, term.lane, term.factor)?;
++                    }
++                }
++                PreparedLaneWeights::Packing(map) => {
++                    if let Some((segment, source_lane)) = map.source_lane(lane) {
++                        push(segment.source_index, source_lane, segment.factor)?;
++                    }
++                }
++                PreparedLaneWeights::Dense(_) => {
++                    return Err(AkitaError::Internal("CUDA trace was already folded".into()))
++                }
++            }
++        }
++        out.offsets.push(narrow(out.terms.len())?);
++        Ok(out)
++    }
++
+     /// Prepare an empty linear contribution for the declared Stage-2 geometry.
+     pub fn zero(live_lane_count: usize, coeff_count: usize) -> Self {
+         Self {
+diff --git a/crates/akita-pcs/Cargo.toml b/crates/akita-pcs/Cargo.toml
+index d937f50..b846d15 100644
+--- a/crates/akita-pcs/Cargo.toml
++++ b/crates/akita-pcs/Cargo.toml
+@@ -29,6 +29,7 @@ features = ["parallel", "transcript-keccak"]
+ ignored = ["akita-setup"]
+
+ [features]
++cuda-opening = ["cuda-sumcheck-no-pow", "akita-prover/cuda-opening", "akita-cpu-backend/cuda-opening"]
+ cuda-sumcheck-no-pow = ["akita-config/cuda-sumcheck-no-pow"]
+ default = ["parallel", "transcript-keccak"]
+ transcript-blake2b = [
+@@ -190,3 +191,8 @@ harness = false
+
+ [lints]
+ workspace = true
++
++[[test]]
++name = "cuda_dense"
++path = "tests/cuda_dense.rs"
++required-features = ["cuda-opening"]
+diff --git a/crates/akita-pcs/tests/cuda_dense.rs b/crates/akita-pcs/tests/cuda_dense.rs
+new file mode 100644
+index 0000000..7588fac
+--- /dev/null
++++ b/crates/akita-pcs/tests/cuda_dense.rs
+@@ -0,0 +1,45 @@
++//! Targeted verification of an fp64 dense opening produced by CUDA.
++
++#![allow(dead_code, unused_imports)]
++
++mod common;
++mod small_field_drivers;
++
++use akita_config::proof_optimized::fp64;
++use akita_cpu_backend::DensePoly;
++use akita_params::lagrange_weights;
++use jolt_field::{ExtField, Ring};
++
++#[test]
++#[ignore = "requires the CUDA device selected by AKITA_CUDA_OPENING=1"]
++fn fp64_dense() {
++    assert_eq!(std::env::var("AKITA_CUDA_OPENING").as_deref(), Ok("1"));
++    common::init_rayon_pool();
++    common::run_on_large_stack(|| {
++        const NV: usize = 20;
++        type F = fp64::Field;
++        type E = fp64::ExtensionField;
++        let values = (0..1u64 << NV)
++            .map(|i| F::from_u64(i * 7 + 13))
++            .collect::<Vec<_>>();
++        let poly = DensePoly::from_field_evals(NV, &values).expect("dense polynomial");
++        let point = (0..NV)
++            .map(|i| E::new(F::from_u64((i * 3 + 1) as u64), F::from_u64((i + 9) as u64)))
++            .collect::<Vec<_>>();
++        let expected = lagrange_weights::<E>(&point)
++            .expect("opening weights")
++            .into_iter()
++            .zip(values)
++            .fold(E::from_u64(0), |sum, (weight, value)| {
++                sum + weight * E::lift_base(value)
++            });
++        small_field_drivers::single_group_roundtrip::<fp64::Dense, _>(
++            NV,
++            &poly,
++            point,
++            expected,
++            b"cuda/fp64/dense",
++            "CUDA fp64 dense",
++        );
++    });
++}
+diff --git a/crates/akita-prover/Cargo.toml b/crates/akita-prover/Cargo.toml
+index 0fdd2ae..603ee77 100644
+--- a/crates/akita-prover/Cargo.toml
++++ b/crates/akita-prover/Cargo.toml
+@@ -40,6 +40,7 @@ akita-types = { version = "0.1.0", path = "../akita-types", default-features = f
+ ] }
+
+ [features]
++cuda-opening = ["akita-sumcheck/cuda-checkpoint", "akita-transcript/cuda-checkpoint"]
+ default = ["transcript-keccak"]
+ transcript-blake2b = [
+   "akita-challenges/transcript-blake2b",
+diff --git a/crates/akita-prover/src/backend/mod.rs b/crates/akita-prover/src/backend/mod.rs
+index 72de69e..2373d27 100644
+--- a/crates/akita-prover/src/backend/mod.rs
++++ b/crates/akita-prover/src/backend/mod.rs
+@@ -99,3 +99,18 @@ where
+
+ mod setup_batch;
+ pub use setup_batch::{SetupBatchBackend, SetupBatchKernel, SetupBatchRequest};
++
++/// Canonical output of a complete sumcheck executed by a device backend.
++#[cfg(feature = "cuda-opening")]
++pub struct CudaRounds<E> {
++    /// Flattened compressed round bodies, in transcript order.
++    pub coefficients: Vec<E>,
++    /// Fiat–Shamir point sampled on the device.
++    pub challenges: Vec<E>,
++    /// Terminal oracle evaluations required by the enclosing stage.
++    pub terminal: Vec<E>,
++    /// Claim after the last challenge.
++    pub final_claim: E,
++    /// Device transcript before the enclosing prover sends the terminal values.
++    pub checkpoint: akita_transcript::CudaCheckpoint,
++}
+diff --git a/crates/akita-prover/src/backend/traits.rs b/crates/akita-prover/src/backend/traits.rs
+index 4ea22bb..d52cbbe 100644
+--- a/crates/akita-prover/src/backend/traits.rs
++++ b/crates/akita-prover/src/backend/traits.rs
+@@ -134,6 +134,17 @@ where
+         plan: &crate::backend::ValidatedStage1Plan<E>,
+     ) -> Result<Self::Stage1SessionHandle, AkitaError>;
+
++    /// Run a whole clear-channel sumcheck from one transcript checkpoint.
++    #[cfg(feature = "cuda-opening")]
++    fn cuda_stage1(
++        &self,
++        _session: &mut Self::Stage1SessionHandle,
++        _step: crate::backend::Stage1Step,
++        _checkpoint: &akita_transcript::CudaCheckpoint,
++    ) -> Result<Option<crate::backend::CudaRounds<E>>, AkitaError> {
++        Ok(None)
++    }
++
+     fn stage1_round_polynomial(
+         &self,
+         session_handle: &mut Self::Stage1SessionHandle,
+@@ -191,6 +202,16 @@ where
+         session_handle: &Self::Stage2SessionHandle,
+     ) -> Result<usize, AkitaError>;
+
++    /// Run a whole clear-channel sumcheck from one transcript checkpoint.
++    #[cfg(feature = "cuda-opening")]
++    fn cuda_stage2(
++        &self,
++        _session: &mut Self::Stage2SessionHandle,
++        _checkpoint: &akita_transcript::CudaCheckpoint,
++    ) -> Result<Option<crate::backend::CudaRounds<E>>, AkitaError> {
++        Ok(None)
++    }
++
+     fn stage2_round_polynomial(
+         &self,
+         session_handle: &mut Self::Stage2SessionHandle,
+diff --git a/crates/akita-prover/src/protocol/prove/fold/sumcheck.rs b/crates/akita-prover/src/protocol/prove/fold/sumcheck.rs
+index 6c29044..3c24d7c 100644
+--- a/crates/akita-prover/src/protocol/prove/fold/sumcheck.rs
++++ b/crates/akita-prover/src/protocol/prove/fold/sumcheck.rs
+@@ -3,6 +3,41 @@ use akita_transcript::ChallengeCodec;
+ use akita_types::GrindingReplay;
+ use jolt_poly::UnivariatePoly;
+
++#[cfg(feature = "cuda-opening")]
++fn cuda_checkpoint<E>(
++    channel: &mut impl akita_sumcheck::SumcheckProverChannel<E>,
++) -> Result<akita_transcript::CudaCheckpoint, AkitaError> {
++    akita_transcript::cuda_checkpoint(&channel.state_mut().duplex_sponge_state)
++}
++
++#[cfg(feature = "cuda-opening")]
++fn append_cuda<F, E>(
++    channel: &mut impl akita_sumcheck::SumcheckProverChannel<E>,
++    shape: akita_sumcheck::SumcheckShape,
++    claim: E,
++    equality: Option<&[E]>,
++    records: crate::backend::CudaRounds<E>,
++) -> Result<(Vec<E>, E), AkitaError>
++where
++    F: Field + CanonicalEncoding,
++    E: ExtField<F>,
++{
++    akita_sumcheck::append_cuda_sumcheck::<F, E, _>(
++        channel,
++        shape,
++        0,
++        claim,
++        akita_sumcheck::CudaSumcheckRecords {
++            coefficients: &records.coefficients,
++            challenges: &records.challenges,
++            equality_point: equality,
++            final_claim: records.final_claim,
++            checkpoint: &records.checkpoint,
++        },
++    )?;
++    Ok((records.challenges, records.final_claim))
++}
++
+ struct Stage1EqSumcheck<
+     'a,
+     F: Field + CanonicalEncoding,
+@@ -244,10 +279,37 @@ where
+             level,
+             stage,
+         );
++        let cuda_shape = akita_sumcheck::SumcheckShape::new(rounds, shape.sumcheck_proof.1)?;
++        #[cfg(feature = "cuda-opening")]
++        let device = if std::env::var_os("AKITA_CUDA_OPENING").is_some_and(|value| value == "1") {
++            kernel
++                .backend
++                .cuda_stage1(kernel.session, step, &cuda_checkpoint(&mut channel)?)?
++        } else {
++            None
++        };
++        #[cfg(feature = "cuda-opening")]
++        let (challenges, _output_claim) = if let Some(records) = device {
++            append_cuda::<F, E>(
++                &mut channel,
++                cuda_shape,
++                claim,
++                Some(&equality_coordinates),
++                records,
++            )?
++        } else {
++            akita_sumcheck::prove_eq_factored_sumcheck::<F, E, _, _>(
++                &mut kernel,
++                &mut channel,
++                cuda_shape,
++                0,
++            )?
++        };
++        #[cfg(not(feature = "cuda-opening"))]
+         let (challenges, _output_claim) = akita_sumcheck::prove_eq_factored_sumcheck::<F, E, _, _>(
+             &mut kernel,
+             &mut channel,
+-            akita_sumcheck::SumcheckShape::new(rounds, shape.sumcheck_proof.1)?,
++            cuda_shape,
+             0,
+         )?;
+         let crate::backend::Stage1PublicTransition::ProductChildClaims(mut child_claims) =
+@@ -358,12 +420,25 @@ where
+             level,
+             0,
+         );
+-        let (point, output_claim) = akita_sumcheck::prove_sumcheck::<F, E, _, _>(
+-            &mut kernel,
+-            &mut channel,
+-            akita_sumcheck::SumcheckShape::new(rounds, plan.digit_range_plan().leaf_degree() + 1)?,
+-            0,
+-        )?;
++        let cuda_shape =
++            akita_sumcheck::SumcheckShape::new(rounds, plan.digit_range_plan().leaf_degree() + 1)?;
++        #[cfg(feature = "cuda-opening")]
++        let device = if std::env::var_os("AKITA_CUDA_OPENING").is_some_and(|value| value == "1") {
++            kernel
++                .backend
++                .cuda_stage1(kernel.session, step, &cuda_checkpoint(&mut channel)?)?
++        } else {
++            None
++        };
++        #[cfg(feature = "cuda-opening")]
++        let (point, output_claim) = if let Some(records) = device {
++            append_cuda::<F, E>(&mut channel, cuda_shape, claim, None, records)?
++        } else {
++            akita_sumcheck::prove_sumcheck::<F, E, _, _>(&mut kernel, &mut channel, cuda_shape, 0)?
++        };
++        #[cfg(not(feature = "cuda-opening"))]
++        let (point, output_claim) =
++            akita_sumcheck::prove_sumcheck::<F, E, _, _>(&mut kernel, &mut channel, cuda_shape, 0)?;
+         claim = output_claim;
+         final_point = point;
+         let crate::backend::Stage1PublicTransition::Final {
+@@ -409,10 +484,38 @@ where
+             level,
+             stage,
+         );
++        let cuda_shape =
++            akita_sumcheck::SumcheckShape::new(rounds, plan.digit_range_plan().leaf_degree())?;
++        #[cfg(feature = "cuda-opening")]
++        let device = if std::env::var_os("AKITA_CUDA_OPENING").is_some_and(|value| value == "1") {
++            kernel
++                .backend
++                .cuda_stage1(kernel.session, step, &cuda_checkpoint(&mut channel)?)?
++        } else {
++            None
++        };
++        #[cfg(feature = "cuda-opening")]
++        let (point, output_claim) = if let Some(records) = device {
++            append_cuda::<F, E>(
++                &mut channel,
++                cuda_shape,
++                claim,
++                Some(&equality_coordinates),
++                records,
++            )?
++        } else {
++            akita_sumcheck::prove_eq_factored_sumcheck::<F, E, _, _>(
++                &mut kernel,
++                &mut channel,
++                cuda_shape,
++                0,
++            )?
++        };
++        #[cfg(not(feature = "cuda-opening"))]
+         let (point, output_claim) = akita_sumcheck::prove_eq_factored_sumcheck::<F, E, _, _>(
+             &mut kernel,
+             &mut channel,
+-            akita_sumcheck::SumcheckShape::new(rounds, plan.digit_range_plan().leaf_degree())?,
++            cuda_shape,
+             0,
+         )?;
+         claim = output_claim;
+@@ -594,12 +697,24 @@ where
+         level,
+         0,
+     );
+-    let (sumcheck_challenges, claim) = akita_sumcheck::prove_sumcheck::<F, E, _, _>(
+-        &mut kernel,
+-        &mut channel,
+-        akita_sumcheck::SumcheckShape::new(num_rounds, 3)?,
+-        0,
+-    )?;
++    let cuda_shape = akita_sumcheck::SumcheckShape::new(num_rounds, 3)?;
++    #[cfg(feature = "cuda-opening")]
++    let device = if std::env::var_os("AKITA_CUDA_OPENING").is_some_and(|value| value == "1") {
++        kernel
++            .backend
++            .cuda_stage2(kernel.session, &cuda_checkpoint(&mut channel)?)?
++    } else {
++        None
++    };
++    #[cfg(feature = "cuda-opening")]
++    let (sumcheck_challenges, claim) = if let Some(records) = device {
++        append_cuda::<F, E>(&mut channel, cuda_shape, claim, None, records)?
++    } else {
++        akita_sumcheck::prove_sumcheck::<F, E, _, _>(&mut kernel, &mut channel, cuda_shape, 0)?
++    };
++    #[cfg(not(feature = "cuda-opening"))]
++    let (sumcheck_challenges, claim) =
++        akita_sumcheck::prove_sumcheck::<F, E, _, _>(&mut kernel, &mut channel, cuda_shape, 0)?;
+     let final_output =
+         crate::backend::OpaqueStage2Kernel::finish_stage2(ctx.backend(), session_handle)?;
+     if claim != final_output.final_claim() {

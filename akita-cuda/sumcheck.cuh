@@ -43,12 +43,61 @@ cudaError_t build_stage1(Stage1Plan** plan, Stage1Input input, Stage1Output outp
 cudaError_t launch_stage1(const Stage1Plan* plan, cudaStream_t stream);
 void free_stage1(Stage1Plan* plan);
 
+// One canonical Stage 1 product substage, or its batched range leaf.
+// The surrounding protocol binds the returned claims and draws the separate
+// interstage challenge before launching the next substage.
+struct Stage1TreeInput {
+    Stage1Input witness;
+    const Ext* claim;
+    const Ext* class_nodes;      // Product only, class-major rows of `lanes` elements
+    const Ext* parent_weights;   // Product only, one per group of `arity` children
+    const Ext* leaf_polynomial;  // Leaf only, low coefficient first
+    unsigned lanes;
+    unsigned arity;             // Two or four for a product, zero for the leaf
+    const Ext* norm_response{}; // Direct physical L2 only, zero past its explicit prefix
+    size_t norm_response_len{};
+    const Ext* norm_range_claim{};
+    const Ext* norm_merge{};
+};
+
+struct NormRound { Ext terms[5]; };   // Constant and coefficients of degrees two through five
+
+struct Stage1TreeOutput {
+    RangeRound* messages;
+    Ext* challenges;
+    Ext* terminal;              // Product child evaluations, or one range-image evaluation
+    Ext* claim;
+    Duplex* transcript;
+    unsigned* success;
+    NormRound* norm_messages{};
+    Ext* norm_evaluation{};
+};
+
+struct Stage1TreePlan;
+cudaError_t build_stage1_tree(Stage1TreePlan** plan, Stage1TreeInput input, Stage1TreeOutput output);
+cudaError_t launch_stage1_tree(const Stage1TreePlan* plan, cudaStream_t stream);
+void free_stage1_tree(Stage1TreePlan* plan);
+
 struct Round {
     Ext constant, quadratic, cubic;
 };
 
 struct SparseWeight {
     Ext linear, binary;        // Binary coefficient already includes its batch scalar
+};
+
+struct TraceTerm {
+    uint32_t source_lane;
+    Ext factor;
+};
+
+struct TraceWeights {
+    const Ext* sources{};       // Device source rows, coefficient coordinate contiguous
+    const uint32_t* offsets{};  // Device CSR lane offsets, live_lanes + 1 entries
+    const TraceTerm* terms{};   // Device contributions in each physical lane
+    unsigned source_lanes{};
+    unsigned live_lanes{};
+    unsigned coefficient_bits{};
 };
 
 struct Stage2Input {
@@ -67,6 +116,7 @@ struct Stage2Input {
     const uint32_t* sparse_indices{};   // Host, sorted and unique. Read only while building.
     const SparseWeight* sparse_weights{};  // Device, in that same order
     size_t sparse_count{};
+    TraceWeights trace{};      // Opening and optional rank-one response-norm terms
 };
 
 struct Stage2Output {

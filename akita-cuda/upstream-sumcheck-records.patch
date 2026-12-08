@@ -1,0 +1,203 @@
+diff --git a/crates/akita-sumcheck/Cargo.toml b/crates/akita-sumcheck/Cargo.toml
+index 6c64004..b9f68c9 100644
+--- a/crates/akita-sumcheck/Cargo.toml
++++ b/crates/akita-sumcheck/Cargo.toml
+@@ -20,6 +20,7 @@ akita-serialization = { version = "0.1.0", path = "../akita-serialization" }
+ akita-transcript = { version = "0.1.0", path = "../akita-transcript", default-features = false }
+
+ [features]
++cuda-checkpoint = ["akita-transcript/cuda-checkpoint", "transcript-keccak"]
+ default = ["transcript-keccak"]
+ transcript-blake2b = ["akita-transcript/transcript-blake2b"]
+ transcript-keccak = ["akita-transcript/transcript-keccak"]
+diff --git a/crates/akita-sumcheck/src/cuda_replay.rs b/crates/akita-sumcheck/src/cuda_replay.rs
+new file mode 100644
+index 0000000..3bfda8e
+--- /dev/null
++++ b/crates/akita-sumcheck/src/cuda_replay.rs
+@@ -0,0 +1,82 @@
++//! Replay a finished device sumcheck through the standard prover channel.
++
++use crate::{advance_eq_factored_claim, SumcheckProverChannel, SumcheckRole, SumcheckShape};
++use akita_error::AkitaError;
++use akita_transcript::{cuda_checkpoint, CudaCheckpoint};
++use jolt_field::{CanonicalEncoding, ExtField, Field};
++use jolt_poly::{CompressedPoly, OmittedConstantPoly};
++
++/// Host view of the records returned by one device graph. Only the small
++/// proof payload and its final checkpoint have to cross the device boundary.
++pub struct CudaSumcheckRecords<'a, E> {
++    /// Consecutive compressed round bodies, each of the configured degree.
++    pub coefficients: &'a [E],
++    /// Challenges sampled by the device from those round bodies.
++    pub challenges: &'a [E],
++    /// Equality coordinates for an equality-factored substage, if applicable.
++    pub equality_point: Option<&'a [E]>,
++    /// Final claim reported by the graph.
++    pub final_claim: E,
++    /// Device checkpoint after the last round, before any enclosing message.
++    pub checkpoint: &'a CudaCheckpoint,
++}
++
++/// Append completed device rounds in the native proof grammar. This advances
++/// Akita's scheduled-round cursor and checks both Fiat–Shamir evaluations
++/// without stopping the device between rounds. A caller must abort the proof
++/// on error because the proof channel may already have advanced.
++pub fn append_cuda_sumcheck<F, E, C>(
++    channel: &mut C,
++    shape: SumcheckShape,
++    invocation: u32,
++    mut claim: E,
++    records: CudaSumcheckRecords<'_, E>,
++) -> Result<(), AkitaError>
++where
++    F: Field + CanonicalEncoding,
++    E: ExtField<F>,
++    C: SumcheckProverChannel<E>,
++{
++    let rounds = shape.num_rounds();
++    let degree = shape.degree_bound();
++    if records.coefficients.len() != rounds * degree
++        || records.challenges.len() != rounds
++        || records
++            .equality_point
++            .is_some_and(|point| point.len() != rounds)
++    {
++        return Err(AkitaError::InvalidInput(
++            "CUDA sumcheck record shape differs".into(),
++        ));
++    }
++    let site = channel.sumcheck_site(invocation, 0, SumcheckRole::Claim);
++    channel.bind_input_claim::<F>(site, &claim)?;
++    for (round, body) in records.coefficients.chunks_exact(degree).enumerate() {
++        let mut body = body.to_vec();
++        let site = channel.sumcheck_site(invocation, round as u32, SumcheckRole::RoundBody);
++        channel.exchange_round_body::<F>(site, &mut body)?;
++        let challenge = channel.round_challenge(invocation, round as u32)?;
++        if challenge != records.challenges[round] {
++            return Err(AkitaError::Internal(
++                "CUDA sumcheck challenge differs from proof channel".into(),
++            ));
++        }
++        claim = match records.equality_point {
++            Some(point) => advance_eq_factored_claim(
++                claim,
++                point[round],
++                &OmittedConstantPoly::new(body),
++                challenge,
++            ),
++            None => CompressedPoly::new(body).eval_from_hint(&claim, &challenge),
++        };
++    }
++    if claim != records.final_claim
++        || cuda_checkpoint(&channel.state_mut().duplex_sponge_state)? != *records.checkpoint
++    {
++        return Err(AkitaError::Internal(
++            "CUDA sumcheck terminal state differs from proof channel".into(),
++        ));
++    }
++    Ok(())
++}
+diff --git a/crates/akita-sumcheck/src/lib.rs b/crates/akita-sumcheck/src/lib.rs
+index 97562af..92360ff 100644
+--- a/crates/akita-sumcheck/src/lib.rs
++++ b/crates/akita-sumcheck/src/lib.rs
+@@ -6,6 +6,8 @@
+
+ mod accum;
+ mod compact_fold;
++#[cfg(feature = "cuda-checkpoint")]
++mod cuda_replay;
+ mod proof_stream;
+ mod single;
+ mod traits;
+@@ -15,6 +17,8 @@ pub use akita_algebra::poly::{fold_evals_in_place, multilinear_eval};
+
+ pub use accum::reduce_signed_accum;
+ pub use compact_fold::CompactPairFoldLut;
++#[cfg(feature = "cuda-checkpoint")]
++pub use cuda_replay::{append_cuda_sumcheck, CudaSumcheckRecords};
+ pub use proof_stream::{
+     prove_eq_factored_sumcheck, prove_sumcheck, verify_eq_factored_sumcheck,
+     verify_eq_factored_sumcheck_rounds, verify_sumcheck, verify_sumcheck_rounds,
+diff --git a/crates/akita-sumcheck/src/proof_stream.rs b/crates/akita-sumcheck/src/proof_stream.rs
+index 5d7559f..ff7d744 100644
+--- a/crates/akita-sumcheck/src/proof_stream.rs
++++ b/crates/akita-sumcheck/src/proof_stream.rs
+@@ -727,6 +727,76 @@ mod tests {
+         assert!(verifier.state.check_eof().is_ok());
+     }
+
++    #[cfg(feature = "cuda-checkpoint")]
++    #[test]
++    fn bulk_cuda_records_use_the_native_proof_grammar() {
++        use crate::{append_cuda_sumcheck, CudaSumcheckRecords};
++        use akita_transcript::cuda_checkpoint;
++
++        const LABEL: &[u8] = b"cuda-native-sumcheck";
++        let (evaluations, claim) = fixture();
++        let shape = SumcheckShape::new(4, 1).unwrap();
++        let instance = |evaluations: Vec<F>| DenseInstance {
++            evaluations,
++            rounds: 4,
++            claim,
++        };
++        let mut original = TestProverChannel {
++            state: new_prover_channel(LABEL),
++            invocation: 7,
++        };
++        let (point, final_claim) = prove_sumcheck(
++            &mut crate::InfallibleSumcheck(&mut instance(evaluations.clone())),
++            &mut original,
++            shape,
++            7,
++        )
++        .unwrap();
++        let proof = original.state.narg_string();
++        let checkpoint = cuda_checkpoint(&original.state.duplex_sponge_state).unwrap();
++        // Decode the proof's existing records rather than duplicating the
++        // normal proof-generation logic to prepare this fixture.
++        let mut decoder = TestVerifierChannel {
++            state: new_verifier_channel(LABEL, proof),
++            invocation: 7,
++        };
++        let mut bodies = Vec::new();
++        for round in 0..4 {
++            let site = decoder.sumcheck_site(7, round, SumcheckRole::RoundBody);
++            let mut body = [F::zero()];
++            exchange_extension_group::<F, F, _>(decoder.state_mut(), site, &mut body).unwrap();
++            bodies.push(body[0]);
++        }
++        let mut imported = TestProverChannel {
++            state: new_prover_channel(LABEL),
++            invocation: 7,
++        };
++        append_cuda_sumcheck::<F, F, _>(
++            &mut imported,
++            shape,
++            7,
++            claim,
++            CudaSumcheckRecords {
++                coefficients: &bodies,
++                challenges: &point,
++                equality_point: None,
++                final_claim,
++                checkpoint: &checkpoint,
++            },
++        )
++        .unwrap();
++        assert_eq!(imported.state.narg_string(), proof);
++        let mut verifier = TestVerifierChannel {
++            state: new_verifier_channel(LABEL, imported.state.narg_string()),
++            invocation: 7,
++        };
++        assert_eq!(
++            verify_sumcheck(&instance(evaluations), &mut verifier, shape, 7).unwrap(),
++            point
++        );
++        assert!(verifier.state.check_eof().is_ok());
++    }
++
+     #[test]
+     fn sumcheck_rejects_truncation() {
+         let (evaluations, claim) = fixture();

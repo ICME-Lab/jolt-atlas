@@ -1,5 +1,7 @@
 #include "sumcheck.cuh"
+#include "range_math.cuh"
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -118,7 +120,7 @@ static Ext eq_at_bits(const std::vector<Ext>& point, unsigned start, size_t bits
 static Ext formula(Ext w, Ext weight, Ext eq) { return eq * (w * (w + one)) + w * weight; }
 
 static void run(unsigned n, unsigned digit_bits, unsigned start, unsigned factor_bits = 0,
-                bool compressed = false, bool dense_linear = true) {
+                bool compressed = false, bool dense_linear = true, unsigned trace_bits = 0) {
     const size_t size = size_t{1} << n;
     const size_t live = size - 3;
     std::mt19937_64 random(n);
@@ -134,6 +136,27 @@ static void run(unsigned n, unsigned digit_bits, unsigned start, unsigned factor
         for (auto& r : coefficients) r = ext();
         for (auto& r : lanes) r = ext();
         for (size_t i = 0; i < size; ++i) weight[i] = weight[i] + coefficients[i % coeff_count] * lanes[i / coeff_count];
+    }
+    const size_t trace_width = size_t{1} << trace_bits;
+    const unsigned trace_lanes = trace_bits ? (size / trace_width - 1) : 0;
+    constexpr unsigned source_lanes = 3;
+    std::vector<Ext> traces(trace_width * source_lanes);
+    std::vector<uint32_t> trace_offsets{0};
+    std::vector<TraceTerm> trace_terms;
+    if (trace_bits) {
+        for (auto& r : traces) r = ext();
+        for (unsigned lane = 0; lane < trace_lanes; ++lane) {
+            for (unsigned term = 0; term < lane % 3; ++term) {
+                const unsigned source = (lane + term) % source_lanes;
+                const Ext factor = ext();
+                trace_terms.push_back({source, factor});
+                for (size_t j = 0; j < trace_width; ++j) {
+                    const size_t i = lane * trace_width + j;
+                    weight[i] = weight[i] + factor * traces[source * trace_width + j];
+                }
+            }
+            trace_offsets.push_back(trace_terms.size());
+        }
     }
     std::vector<uint32_t> indices;
     std::vector<SparseWeight> sparse;
@@ -174,6 +197,9 @@ static void run(unsigned n, unsigned digit_bits, unsigned start, unsigned factor
                 d_evaluation(1), d_final(1);
     Buffer<Ext> d_coefficients(coeff_count), d_lanes(lanes.size());
     Buffer<SparseWeight> d_sparse(compressed ? sparse.size() : 1);
+    Buffer<Ext> d_traces(traces.size());
+    Buffer<uint32_t> d_offsets(trace_offsets.size());
+    Buffer<TraceTerm> d_terms(trace_bits ? trace_terms.size() : 1);
     Buffer<Duplex> d_seed(1), d_transcript(1);
     Buffer<Round> d_messages(n);
     Buffer<unsigned> d_success(1);
@@ -184,6 +210,13 @@ static void run(unsigned n, unsigned digit_bits, unsigned start, unsigned factor
         d_lanes.upload(lanes.data(), lanes.size());
     }
     if (compressed) d_sparse.upload(sparse.data(), sparse.size());
+    TraceWeights trace{};
+    if (trace_bits) {
+        d_traces.upload(traces.data(), traces.size());
+        d_offsets.upload(trace_offsets.data(), trace_offsets.size());
+        d_terms.upload(trace_terms.data(), trace_terms.size());
+        trace = {d_traces.device, d_offsets.device, d_terms.device, source_lanes, trace_lanes, trace_bits};
+    }
     d_point.upload(point.data(), n);
     d_claim.upload(&claim);
     d_gamma.upload(&gamma);
@@ -195,7 +228,7 @@ static void run(unsigned n, unsigned digit_bits, unsigned start, unsigned factor
                               factor_bits ? d_coefficients.device : nullptr,
                               factor_bits ? d_lanes.device : nullptr, factor_bits,
                               compressed ? indices.data() : nullptr,
-                              compressed ? d_sparse.device : nullptr, sparse.size()},
+                              compressed ? d_sparse.device : nullptr, sparse.size(), trace},
                         {d_messages.device, d_challenges.device, d_evaluation.device, d_final.device,
                          d_transcript.device, d_success.device}));
     check(launch_stage2(plan, nullptr));
@@ -366,12 +399,178 @@ static void run_range(unsigned n, unsigned basis, size_t live, bool bad_digit = 
     std::printf("Stage 1 passed at 2^%u entries (basis %u)\n", n, basis);
 }
 
+// Compare the canonical Stage 1 product or batched leaf against direct
+// evaluations of each polynomial, including the fused direct norm route.
+static void run_tree(unsigned n, unsigned basis, unsigned arity, unsigned lanes, bool norm) {
+    using Row = std::array<Ext, 8>;
+    const size_t size = size_t{1} << n;
+    const size_t live = size / 2 + 3;
+    const size_t response_len = size / 8 + 1;
+    const unsigned degree = arity ? arity : 4;
+    std::mt19937_64 random(n + basis + lanes);
+    auto ext = [&] { return Ext{random() % modulus, random() % modulus}; };
+    std::vector<Ext> point(n), class_nodes(basis / 2 * lanes), parents(arity ? lanes / arity : 1);
+    std::array<Ext, 5> leaf{};
+    for (auto& tau : point) tau = ext();
+    for (auto& weight : parents) weight = ext();
+    for (auto& c : leaf) c = ext();
+    for (unsigned c = 0; c < basis / 2; ++c) {
+        for (unsigned lane = 0; lane < lanes; ++lane) {
+            Ext value = one;
+            const unsigned span = basis / (2 * lanes);
+            for (unsigned j = 0; j < span; ++j) value = value * (range_image(c) - range_image(lane * span + j));
+            class_nodes[c * lanes + lane] = value;
+        }
+    }
+    const auto evaluate = [&](Row row) {
+        Ext result{};
+        if (arity) {
+            for (unsigned parent = 0; parent < lanes / arity; ++parent) {
+                Ext value = parents[parent];
+                for (unsigned i = 0; i < arity; ++i) value = value * row[parent * arity + i];
+                result = result + value;
+            }
+        } else {
+            for (unsigned i = 5; i > 0; --i) result = result * row[0] + leaf[i - 1];
+        }
+        return result;
+    };
+    const auto fold_row = [&](Row a, Row b, Ext at) {
+        for (unsigned lane = 0; lane < lanes; ++lane) a[lane] = fold(a[lane], b[lane], at);
+        return a;
+    };
+    std::vector<Row> rows(size);
+    std::vector<uint8_t> digits(live);
+    for (size_t i = 0; i < size; ++i) {
+        const unsigned c = i < live ? unsigned(random() % (basis / 2)) : 0;
+        if (i < live) digits[i] = uint8_t(i % 2 ? -int(c) - 1 : int(c));
+        for (unsigned j = 0; j < lanes; ++j) rows[i][j] = arity ? class_nodes[c * lanes + j] : range_image(c);
+    }
+    std::vector<Ext> response(size);
+    for (size_t i = 0; i < response_len; ++i) response[i] = signed_digit(int(random() % 99) - 49);
+    const Ext merge = ext();
+    Ext claim{}, norm_claim{};
+    for (size_t i = 0; i < size; ++i) {
+        claim = claim + eq_at_bits(point, 0, i) * evaluate(rows[i]);
+        norm_claim = norm_claim + square(response[i]);
+    }
+    const Ext range_claim = claim;
+    if (norm) claim = claim + merge * norm_claim;
+    Duplex seed{};
+    for (auto& word : seed.words) word = random();
+    seed.absorb = 15;
+    seed.squeeze = 17;
+    Buffer<Ext> d_point(n), d_nodes(class_nodes.size()), d_parents(parents.size()), d_leaf(5);
+    Buffer<Ext> d_claim(1), d_range_claim(1), d_merge(1), d_response(response_len), d_challenge(n);
+    Buffer<Ext> d_terminal(lanes), d_final(1), d_norm_evaluation(1);
+    Buffer<uint8_t> d_digits(digits.size());
+    Buffer<Duplex> d_seed(1), d_end(1);
+    Buffer<unsigned> d_success(1);
+    Buffer<RangeRound> d_message(n);
+    Buffer<NormRound> d_norm_message(n);
+    d_digits.upload(digits.data(), digits.size());
+    d_nodes.upload(class_nodes.data(), class_nodes.size());
+    d_parents.upload(parents.data(), parents.size());
+    d_leaf.upload(leaf.data(), leaf.size());
+    d_response.upload(response.data(), response_len);
+    d_claim.upload(&claim);
+    d_range_claim.upload(&range_claim);
+    d_merge.upload(&merge);
+    d_point.upload(point.data(), n);
+    d_seed.upload(&seed);
+    Stage1TreePlan* plan = nullptr;
+    check(build_stage1_tree(&plan, {{d_digits.device, d_point.device, d_seed.device, live, 8, n, basis},
+        d_claim.device, d_nodes.device, d_parents.device, d_leaf.device, lanes, arity,
+        norm ? d_response.device : nullptr, norm ? response_len : 0, norm ? d_range_claim.device : nullptr,
+        norm ? d_merge.device : nullptr}, {d_message.device, d_challenge.device, d_terminal.device,
+        d_final.device, d_end.device, d_success.device, norm ? d_norm_message.device : nullptr,
+        norm ? d_norm_evaluation.device : nullptr}));
+    check(launch_stage1_tree(plan, nullptr));
+    check(cudaDeviceSynchronize());
+    free_stage1_tree(plan);
+    unsigned success;
+    d_success.download(&success);
+    require(success == 1, "tree sumcheck terminal check failed");
+    std::vector<RangeRound> messages(n);
+    std::vector<NormRound> norm_messages(n);
+    std::vector<Ext> challenges(n);
+    d_message.download(messages.data(), n);
+    d_norm_message.download(norm_messages.data(), n);
+    d_challenge.download(challenges.data(), n);
+    absorb(seed, claim);
+    Ext prefix = one;
+    for (unsigned round = 0; round < n; ++round) {
+        const unsigned bound = norm ? 5 : degree;
+        std::array<Ext, 6> poly{};
+        Ext sum{};
+        if (norm) {
+            poly[0] = norm_messages[round].terms[0];
+            absorb(seed, poly[0]);
+            for (unsigned j = 2; j <= bound; ++j) {
+                poly[j] = norm_messages[round].terms[j - 1];
+                sum = sum + poly[j];
+                absorb(seed, poly[j]);
+            }
+            poly[1] = claim - poly[0] - poly[0] - sum;
+        } else {
+            for (unsigned j = 1; j <= bound; ++j) {
+                poly[j] = messages[round].terms[j - 1];
+                sum = sum + poly[j];
+                absorb(seed, poly[j]);
+            }
+            poly[0] = claim - point[round] * sum;
+        }
+        const auto eval_poly = [&](Ext x) {
+            Ext value{};
+            for (int j = int(bound); j >= 0; --j) value = value * x + poly[j];
+            return value;
+        };
+        for (unsigned at = 0; at <= bound; ++at) {
+            Ext q{}, l2{}, x{at, 0};
+            for (size_t i = 0; i < rows.size() / 2; ++i) {
+                q = q + eq_at_bits(point, round + 1, i) * evaluate(fold_row(rows[2 * i], rows[2 * i + 1], x));
+                if (norm) l2 = l2 + square(fold(response[2 * i], response[2 * i + 1], x));
+            }
+            if (norm) q = q * prefix * eq_at(point[round], x) + merge * l2;
+            require(same(q, eval_poly(x)), "tree polynomial differs from direct sum", round);
+        }
+        const auto challenge = sample(seed);
+        require(same(challenge, challenges[round]), "tree challenge differs from CPU duplex", round);
+        claim = eval_poly(challenge);
+        prefix = prefix * eq_at(point[round], challenge);
+        for (size_t i = 0; i < rows.size() / 2; ++i) {
+            rows[i] = fold_row(rows[2 * i], rows[2 * i + 1], challenge);
+            response[i] = fold(response[2 * i], response[2 * i + 1], challenge);
+        }
+        rows.resize(rows.size() / 2);
+    }
+    Row terminal{};
+    Ext final_claim{}, norm_evaluation{};
+    Duplex end{};
+    d_terminal.download(terminal.data(), lanes);
+    d_final.download(&final_claim);
+    d_end.download(&end);
+    for (unsigned lane = 0; lane < lanes; ++lane) require(same(terminal[lane], rows[0][lane]), "tree child claim mismatch");
+    if (norm) {
+        d_norm_evaluation.download(&norm_evaluation);
+        require(same(norm_evaluation, response[0]), "physical response evaluation mismatch");
+    }
+    require(same(final_claim, claim), "tree final claim mismatch");
+    require(std::memcmp(&end, &seed, sizeof(Duplex)) == 0, "tree duplex state mismatch");
+}
+
 int main() {
     run_range(3, 4, 7);
     run_range(10, 8, 1001);
     run_range(12, 4, 4001);
     run_range(19, 8, 262151);
     run_range(3, 4, 7, true);
+    run_tree(7, 16, 2, 2, false);
+    run_tree(10, 16, 2, 2, false);
+    run_tree(11, 32, 4, 4, false);
+    run_tree(12, 64, 4, 8, false);
+    run_tree(10, 32, 0, 1, true);
+    run_tree(13, 64, 0, 1, true);
     run(2, 3, 17);
     run(9, 4, 16);
     run(10, 5, 15);
@@ -379,5 +578,6 @@ int main() {
     run(18, 8, 16, 8, true);
     run(12, 4, 17, 1, true);
     run(13, 4, 17, 3, true, false);
+    run(15, 4, 17, 3, true, false, 3);
     run(9, 4, 16, 4, true);
 }

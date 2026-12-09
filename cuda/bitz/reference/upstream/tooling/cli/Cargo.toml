@@ -1,0 +1,39 @@
+[package]
+name = "bitz-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+argh.workspace = true
+circuit.workspace = true
+common.workspace = true
+field = { workspace = true, features = ["spongefish"] }
+num-bigint.workspace = true
+num-traits.workspace = true
+rand.workspace = true
+rayon.workspace = true
+sha2 = { version = "0.10", features = ["compress"] }
+pcs.workspace = true
+poly.workspace = true
+prover.workspace = true
+spartan.workspace = true
+thiserror.workspace = true
+transcript.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+verifier.workspace = true
+
+[dev-dependencies]
+divan.workspace = true
+
+[[bench]]
+name = "circuits"
+harness = false
+
+[[bench]]
+name = "sha256_spartan"
+harness = false

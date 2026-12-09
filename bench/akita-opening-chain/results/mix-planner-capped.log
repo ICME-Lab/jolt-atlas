@@ -1,0 +1,15 @@
+trial dense=23 lookup=20 cap=3
+lookup basis=3 A=512 B=128
+A live=8658944 prefix=false
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=23; the guided search was also infeasible: adapted schedule bases are outside the current planner policy; trying full search
+failed 23/20: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=23
+trial dense=23 lookup=20 cap=4
+lookup basis=3 A=512 B=128
+A live=8658944 prefix=false
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=23; the guided search was also infeasible: adapted schedule bases are outside the current planner policy; trying full search
+failed 23/20: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=23
+trial dense=21 lookup=16 cap=3
+lookup basis=3 A=512 B=64
+A live=3477504 prefix=false
+B live=4807680 prefix=false
+PASS dense=21 lookup=16

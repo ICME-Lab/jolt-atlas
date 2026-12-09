@@ -1,0 +1,7 @@
+   Compiling akita-prover v0.1.0 (/tmp/akita-fp64-dense.Y2fjh1/crates/akita-prover)
+   Compiling akita-verifier v0.1.0 (/tmp/akita-fp64-dense.Y2fjh1/crates/akita-verifier)
+   Compiling akita-cpu-backend v0.1.0 (/tmp/akita-fp64-dense.Y2fjh1/crates/akita-cpu-backend)
+   Compiling akita-setup v0.1.0 (/tmp/akita-fp64-dense.Y2fjh1/crates/akita-setup)
+   Compiling akita-pcs v0.1.0 (/tmp/akita-fp64-dense.Y2fjh1/crates/akita-pcs)
+   Compiling akita-fold-check v0.1.0 (/tmp/akita-fold-check.bs8E82)
+    Finished `release` profile [optimized] target(s) in 1m 46s

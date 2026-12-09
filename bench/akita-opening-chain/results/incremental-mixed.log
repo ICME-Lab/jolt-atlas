@@ -1,0 +1,7 @@
+catalog_row vars=27 prefix_levels=[1]
+catalog_row vars=23 prefix_levels=[]
+catalog_row vars=21 prefix_levels=[]
+catalog_row vars=25 prefix_levels=[1]
+catalog_row vars=29 prefix_levels=[1]
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=23; the guided search was also infeasible: adapted schedule bases are outside the current planner policy; trying full search
+UnsupportedSchedule("no multi-group schedule in the audited fold domain for num_vars=23")

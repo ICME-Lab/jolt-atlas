@@ -1,0 +1,10 @@
+catalog_row vars=27 prefix_levels=[1]
+catalog_row vars=23 prefix_levels=[]
+catalog_row vars=21 prefix_levels=[]
+catalog_row vars=25 prefix_levels=[1]
+catalog_row vars=29 prefix_levels=[1]
+lookup_profile GroupCommitPhaseParams { version: 4, group: PolynomialGroupLayout { num_vars: 20, num_polynomials: 1 }, blocks: BlockGeometry { live_ring_elements_per_claim: 2048, positions_per_block: 128, live_blocks: 16 }, outer_slice_count: CommitmentSliceCount(4), inner: RoleParams { digits: GadgetDigits { log_basis: 3, num_digits: 1 }, matrix: InnerCommitMatrixParams { output_rank: 1, input_width: 128, security_route: Linf(SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Inner, ring_dimension: 512, coeff_linf_bound: 104244 }) } }, outer: RoleParams { digits: GadgetDigits { log_basis: 3, num_digits: 22 }, matrix: LinfCommitMatrix { output_rank: 1, input_width: 352, sis_table_key: SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Outer, ring_dimension: 128, coeff_linf_bound: 7 }, role: PhantomData<akita_params::sis::ajtai_key::Outer> } } }
+planning A
+planning B
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=23; the guided search was also infeasible: adapted schedule bases are outside the current planner policy; trying full search
+UnsupportedSchedule("no multi-group schedule in the audited fold domain for num_vars=23")

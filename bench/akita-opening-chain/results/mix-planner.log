@@ -1,0 +1,12 @@
+trial dense=23 lookup=20
+lookup basis=3 A=1024 B=128
+guided schedule: Invalid or missing setup file: one-hot sources require one digit plane; trying full search
+failed 23/20: Invalid or missing setup file: one-hot sources require one digit plane
+trial dense=23 lookup=16
+lookup basis=3 A=512 B=128
+guided schedule: Invalid or missing setup file: one-hot sources require one digit plane; trying full search
+failed 23/16: Invalid or missing setup file: one-hot sources require one digit plane
+trial dense=21 lookup=16
+lookup basis=3 A=512 B=128
+guided schedule: Invalid or missing setup file: one-hot sources require one digit plane; trying full search
+failed 21/16: Invalid or missing setup file: one-hot sources require one digit plane

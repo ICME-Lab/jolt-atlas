@@ -1,0 +1,87 @@
+catalog_row vars=27 prefix_levels=[1]
+catalog_row vars=23 prefix_levels=[]
+catalog_row vars=21 prefix_levels=[]
+catalog_row vars=25 prefix_levels=[1]
+catalog_row vars=29 prefix_levels=[1]
+planned A logical=15724160 basis=3 root_prefix=true selection=ScheduleRowDigest([216, 135, 80, 81, 168, 44, 157, 53, 232, 208, 109, 15, 143, 9, 155, 113, 201, 160, 237, 67, 225, 20, 145, 56, 12, 150, 129, 79, 167, 216, 181, 12]) new_group_matches_baseline=true
+planned B logical=15611904 basis=4 root_prefix=true selection=ScheduleRowDigest([59, 109, 145, 162, 160, 51, 22, 168, 72, 130, 30, 6, 54, 40, 172, 85, 172, 68, 183, 110, 44, 175, 60, 58, 158, 3, 74, 209, 170, 175, 176, 116]) new_group_matches_baseline=false
+planned C logical=15736832 basis=4 root_prefix=true selection=ScheduleRowDigest([26, 186, 102, 125, 230, 192, 158, 220, 39, 110, 66, 227, 109, 55, 56, 249, 124, 56, 103, 198, 134, 113, 200, 114, 152, 171, 128, 50, 17, 81, 186, 228]) new_group_matches_baseline=false
+phase abc A
+ INFO opening_root_prove: close
+carry A->B logical=15724160 packed_bytes=5896560 commitment_coefficients=32 setup_prefix=true root_wire_bytes=3981 point_vars=24 A_dim=512 A_rank=2 A_basis=3 A_digits=1 B_dim=128 B_rank=1 B_basis=4 B_digits=16 slots_per_block=512 live_blocks=60 B_slices=CommitmentSliceCount(2) payload=Compressed relation=QuotientLift
+carry_profile A->B GroupCommitPhaseParams { version: 4, group: PolynomialGroupLayout { num_vars: 20, num_polynomials: 1 }, blocks: BlockGeometry { live_ring_elements_per_claim: 2048, positions_per_block: 64, live_blocks: 32 }, outer_slice_count: CommitmentSliceCount(1), inner: RoleParams { digits: GadgetDigits { log_basis: 8, num_digits: 8 }, matrix: InnerCommitMatrixParams { output_rank: 2, input_width: 512, security_route: Linf(SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Inner, ring_dimension: 512, coeff_linf_bound: 13369140 }) } }, outer: RoleParams { digits: GadgetDigits { log_basis: 4, num_digits: 16 }, matrix: LinfCommitMatrix { output_rank: 1, input_width: 4096, sis_table_key: SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Outer, ring_dimension: 128, coeff_linf_bound: 15 }, role: PhantomData<akita_params::sis::ajtai_key::Outer> } } }
+carry_profile A->B GroupCommitPhaseParams { version: 4, group: PolynomialGroupLayout { num_vars: 24, num_polynomials: 1 }, blocks: BlockGeometry { live_ring_elements_per_claim: 30712, positions_per_block: 512, live_blocks: 60 }, outer_slice_count: CommitmentSliceCount(2), inner: RoleParams { digits: GadgetDigits { log_basis: 3, num_digits: 1 }, matrix: InnerCommitMatrixParams { output_rank: 2, input_width: 512, security_route: Linf(SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Inner, ring_dimension: 512, coeff_linf_bound: 835380 }) } }, outer: RoleParams { digits: GadgetDigits { log_basis: 4, num_digits: 16 }, matrix: LinfCommitMatrix { output_rank: 1, input_width: 3840, sis_table_key: SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Outer, ring_dimension: 128, coeff_linf_bound: 15 }, role: PhantomData<akita_params::sis::ajtai_key::Outer> } } }
+phase abc B
+ INFO opening_root_prove: close
+carry B->C logical=15611904 packed_bytes=7805952 commitment_coefficients=32 setup_prefix=true root_wire_bytes=4806 point_vars=24 A_dim=512 A_rank=2 A_basis=4 A_digits=1 B_dim=128 B_rank=1 B_basis=4 B_digits=16 slots_per_block=512 live_blocks=60 B_slices=CommitmentSliceCount(2) payload=Compressed relation=QuotientLift
+carry_profile B->C GroupCommitPhaseParams { version: 4, group: PolynomialGroupLayout { num_vars: 20, num_polynomials: 1 }, blocks: BlockGeometry { live_ring_elements_per_claim: 2048, positions_per_block: 64, live_blocks: 32 }, outer_slice_count: CommitmentSliceCount(1), inner: RoleParams { digits: GadgetDigits { log_basis: 8, num_digits: 8 }, matrix: InnerCommitMatrixParams { output_rank: 2, input_width: 512, security_route: Linf(SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Inner, ring_dimension: 512, coeff_linf_bound: 13369140 }) } }, outer: RoleParams { digits: GadgetDigits { log_basis: 4, num_digits: 16 }, matrix: LinfCommitMatrix { output_rank: 1, input_width: 4096, sis_table_key: SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Outer, ring_dimension: 128, coeff_linf_bound: 15 }, role: PhantomData<akita_params::sis::ajtai_key::Outer> } } }
+carry_profile B->C GroupCommitPhaseParams { version: 4, group: PolynomialGroupLayout { num_vars: 24, num_polynomials: 1 }, blocks: BlockGeometry { live_ring_elements_per_claim: 30492, positions_per_block: 512, live_blocks: 60 }, outer_slice_count: CommitmentSliceCount(2), inner: RoleParams { digits: GadgetDigits { log_basis: 4, num_digits: 1 }, matrix: InnerCommitMatrixParams { output_rank: 2, input_width: 512, security_route: Linf(SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Inner, ring_dimension: 512, coeff_linf_bound: 835380 }) } }, outer: RoleParams { digits: GadgetDigits { log_basis: 4, num_digits: 16 }, matrix: LinfCommitMatrix { output_rank: 1, input_width: 3840, sis_table_key: SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Outer, ring_dimension: 128, coeff_linf_bound: 15 }, role: PhantomData<akita_params::sis::ajtai_key::Outer> } } }
+phase abc C + suffix
+ INFO opening_root_prove: close
+ INFO opening_suffix_prove: close
+ INFO opening_root_verify: close
+ INFO opening_root_verify: close
+ INFO opening_root_verify: close
+ INFO opening_suffix_verify: close
+three_verified proof_bytes=84074 root_C_plus_suffix_bytes=75287
+baseline_exact_commitments=false
+phase AB sample=0
+ INFO opening_root_prove: close
+ INFO opening_root_prove: close
+ INFO opening_suffix_prove: close
+ INFO opening_root_verify: close
+ INFO opening_root_verify: close
+ INFO opening_suffix_verify: close
+measurement AB sample=0 proof_bytes=78895 prove_s=0.641785 verify_s=0.004999 final_prove_s=0.487127 final_verify_s=0.004344 first_fold_bytes=3980
+phase A sample=0
+ INFO opening_root_prove: close
+ INFO opening_suffix_prove: close
+ INFO opening_root_verify: close
+ INFO opening_suffix_verify: close
+measurement A sample=0 proof_bytes=74132 prove_s=0.367838 verify_s=0.004052 final_prove_s=0.367838 final_verify_s=0.004052 first_fold_bytes=0
+phase B sample=0
+ INFO opening_root_prove: close
+ INFO opening_suffix_prove: close
+ INFO opening_root_verify: close
+ INFO opening_suffix_verify: close
+measurement B sample=0 proof_bytes=74055 prove_s=0.367797 verify_s=0.003937 final_prove_s=0.367796 final_verify_s=0.003937 first_fold_bytes=0
+phase AB sample=1
+ INFO opening_root_prove: close
+ INFO opening_root_prove: close
+ INFO opening_suffix_prove: close
+ INFO opening_root_verify: close
+ INFO opening_root_verify: close
+ INFO opening_suffix_verify: close
+measurement AB sample=1 proof_bytes=78916 prove_s=0.641219 verify_s=0.005090 final_prove_s=0.486125 final_verify_s=0.004372 first_fold_bytes=3980
+phase A sample=1
+ INFO opening_root_prove: close
+ INFO opening_suffix_prove: close
+ INFO opening_root_verify: close
+ INFO opening_suffix_verify: close
+measurement A sample=1 proof_bytes=74085 prove_s=0.371552 verify_s=0.004211 final_prove_s=0.371552 final_verify_s=0.004211 first_fold_bytes=0
+phase B sample=1
+ INFO opening_root_prove: close
+ INFO opening_suffix_prove: close
+ INFO opening_root_verify: close
+ INFO opening_suffix_verify: close
+measurement B sample=1 proof_bytes=74115 prove_s=0.371795 verify_s=0.004082 final_prove_s=0.371795 final_verify_s=0.004082 first_fold_bytes=0
+phase AB sample=2
+ INFO opening_root_prove: close
+ INFO opening_root_prove: close
+ INFO opening_suffix_prove: close
+ INFO opening_root_verify: close
+ INFO opening_root_verify: close
+ INFO opening_suffix_verify: close
+measurement AB sample=2 proof_bytes=78836 prove_s=0.847698 verify_s=0.005466 final_prove_s=0.633834 final_verify_s=0.004691 first_fold_bytes=3980
+phase A sample=2
+ INFO opening_root_prove: close
+ INFO opening_suffix_prove: close
+ INFO opening_root_verify: close
+ INFO opening_suffix_verify: close
+measurement A sample=2 proof_bytes=74090 prove_s=0.416028 verify_s=0.004210 final_prove_s=0.416028 final_verify_s=0.004210 first_fold_bytes=0
+phase B sample=2
+ INFO opening_root_prove: close
+ INFO opening_suffix_prove: close
+ INFO opening_root_verify: close
+ INFO opening_suffix_verify: close
+measurement B sample=2 proof_bytes=74085 prove_s=0.389393 verify_s=0.004048 final_prove_s=0.389393 final_verify_s=0.004048 first_fold_bytes=0

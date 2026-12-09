@@ -1,0 +1,128 @@
+catalog_row vars=27 prefix_levels=[1]
+catalog_row vars=23 prefix_levels=[]
+catalog_row vars=21 prefix_levels=[]
+catalog_row vars=25 prefix_levels=[1]
+catalog_row vars=29 prefix_levels=[1]
+planning A
+planning B
+planning C
+planned A logical=3331712 basis=3 root_prefix=false selection=ScheduleRowDigest([192, 234, 114, 251, 170, 206, 66, 39, 179, 198, 185, 195, 245, 75, 68, 130, 70, 154, 117, 112, 27, 69, 160, 119, 169, 148, 156, 135, 69, 66, 203, 14]) new_group_matches_baseline=true
+planned B logical=4634624 basis=3 root_prefix=false selection=ScheduleRowDigest([243, 142, 64, 20, 47, 16, 238, 196, 156, 171, 171, 151, 230, 170, 134, 218, 23, 15, 159, 222, 57, 17, 129, 89, 8, 164, 115, 178, 212, 220, 37, 168]) new_group_matches_baseline=true
+planned C logical=4888576 basis=3 root_prefix=false selection=ScheduleRowDigest([105, 218, 108, 150, 54, 105, 165, 170, 148, 78, 216, 66, 219, 48, 64, 208, 54, 7, 141, 176, 96, 23, 48, 253, 101, 3, 38, 99, 101, 210, 242, 18]) new_group_matches_baseline=true
+phase abc A
+   0.108037084s  INFO opening_root_prove: close time.busy=47.1ms time.idle=1.96µs
+carry A->B logical=3331712 packed_bytes=1249392 commitment_coefficients=32 setup_prefix=false root_wire_bytes=3061 point_vars=22 A_dim=1024 A_rank=1 A_basis=3 A_digits=1 B_dim=128 B_rank=1 B_basis=3 B_digits=22 slots_per_block=128 live_blocks=26 B_slices=CommitmentSliceCount(8) payload=Compressed relation=QuotientLift
+carry_profile A->B GroupCommitPhaseParams { version: 4, group: PolynomialGroupLayout { num_vars: 22, num_polynomials: 1 }, blocks: BlockGeometry { live_ring_elements_per_claim: 3254, positions_per_block: 128, live_blocks: 26 }, outer_slice_count: CommitmentSliceCount(8), inner: RoleParams { digits: GadgetDigits { log_basis: 3, num_digits: 1 }, matrix: InnerCommitMatrixParams { output_rank: 1, input_width: 128, security_route: Linf(SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Inner, ring_dimension: 1024, coeff_linf_bound: 835380 }) } }, outer: RoleParams { digits: GadgetDigits { log_basis: 3, num_digits: 22 }, matrix: LinfCommitMatrix { output_rank: 1, input_width: 704, sis_table_key: SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Outer, ring_dimension: 128, coeff_linf_bound: 7 }, role: PhantomData<akita_params::sis::ajtai_key::Outer> } } }
+phase abc B
+   0.197755667s  INFO opening_root_prove: close time.busy=58.9ms time.idle=1.25µs
+carry B->C logical=4634624 packed_bytes=1737984 commitment_coefficients=32 setup_prefix=false root_wire_bytes=3175 point_vars=23 A_dim=1024 A_rank=1 A_basis=3 A_digits=1 B_dim=128 B_rank=1 B_basis=3 B_digits=22 slots_per_block=128 live_blocks=36 B_slices=CommitmentSliceCount(8) payload=Compressed relation=QuotientLift
+carry_profile B->C GroupCommitPhaseParams { version: 4, group: PolynomialGroupLayout { num_vars: 23, num_polynomials: 1 }, blocks: BlockGeometry { live_ring_elements_per_claim: 4526, positions_per_block: 128, live_blocks: 36 }, outer_slice_count: CommitmentSliceCount(8), inner: RoleParams { digits: GadgetDigits { log_basis: 3, num_digits: 1 }, matrix: InnerCommitMatrixParams { output_rank: 1, input_width: 128, security_route: Linf(SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Inner, ring_dimension: 1024, coeff_linf_bound: 835380 }) } }, outer: RoleParams { digits: GadgetDigits { log_basis: 3, num_digits: 22 }, matrix: LinfCommitMatrix { output_rank: 1, input_width: 880, sis_table_key: SisTableKey { policy: Quantum169BitADPS16, table_digest: SisTableDigest([229, 166, 191, 135, 11, 146, 9, 169, 197, 16, 162, 81, 12, 203, 117, 110, 229, 71, 157, 129, 30, 58, 169, 235, 53, 90, 205, 66, 233, 7, 71, 121]), modulus_profile: Q64Offset59, role: Outer, ring_dimension: 128, coeff_linf_bound: 7 }, role: PhantomData<akita_params::sis::ajtai_key::Outer> } } }
+phase abc C + suffix
+   0.290107000s  INFO opening_root_prove: close time.busy=61.3ms time.idle=2.38µs
+   0.424189250s  INFO opening_suffix_prove:opening_recursive_prove: close time.busy=134ms time.idle=374ns
+   0.427228084s  INFO opening_suffix_prove:opening_terminal_prove: close time.busy=3.02ms time.idle=500ns
+   0.427247000s  INFO opening_suffix_prove: close time.busy=137ms time.idle=751ns
+   0.428272000s  INFO opening_root_verify: close time.busy=937µs time.idle=376ns
+   0.429312417s  INFO opening_root_verify: close time.busy=976µs time.idle=250ns
+   0.430423875s  INFO opening_root_verify: close time.busy=1.05ms time.idle=250ns
+   0.432585500s  INFO opening_suffix_verify:opening_recursive_verify: close time.busy=2.16ms time.idle=168ns
+   0.433318209s  INFO opening_suffix_verify:opening_terminal_verify: close time.busy=726µs time.idle=417ns
+   0.433330834s  INFO opening_suffix_verify: close time.busy=2.90ms time.idle=292ns
+three_verified proof_bytes=77374 root_C_plus_suffix_bytes=71138
+baseline_exact_commitments=true
+phase AB sample=0
+   0.474303334s  INFO opening_root_prove: close time.busy=40.9ms time.idle=458ns
+   0.530078459s  INFO opening_root_prove: close time.busy=55.7ms time.idle=792ns
+   0.657260834s  INFO opening_suffix_prove:opening_recursive_prove: close time.busy=127ms time.idle=333ns
+   0.660077792s  INFO opening_suffix_prove:opening_terminal_prove: close time.busy=2.79ms time.idle=291ns
+   0.660089875s  INFO opening_suffix_prove: close time.busy=130ms time.idle=667ns
+   0.660996667s  INFO opening_root_verify: close time.busy=835µs time.idle=291ns
+   0.662131375s  INFO opening_root_verify: close time.busy=1.07ms time.idle=250ns
+   0.664256792s  INFO opening_suffix_verify:opening_recursive_verify: close time.busy=2.12ms time.idle=166ns
+   0.664948417s  INFO opening_suffix_verify:opening_terminal_verify: close time.busy=684µs time.idle=250ns
+   0.664955084s  INFO opening_suffix_verify: close time.busy=2.82ms time.idle=250ns
+measurement AB sample=0 proof_bytes=74256 prove_s=0.226747 verify_s=0.004862 final_prove_s=0.185770 final_verify_s=0.003953 first_fold_bytes=3060
+phase A sample=0
+   0.706759209s  INFO opening_root_prove: close time.busy=41.7ms time.idle=625ns
+   0.832083709s  INFO opening_suffix_prove:opening_recursive_prove: close time.busy=125ms time.idle=375ns
+   0.835070709s  INFO opening_suffix_prove:opening_terminal_prove: close time.busy=2.95ms time.idle=500ns
+   0.835086000s  INFO opening_suffix_prove: close time.busy=128ms time.idle=417ns
+   0.835997334s  INFO opening_root_verify: close time.busy=840µs time.idle=334ns
+   0.838073084s  INFO opening_suffix_verify:opening_recursive_verify: close time.busy=2.06ms time.idle=209ns
+   0.838764000s  INFO opening_suffix_verify:opening_terminal_verify: close time.busy=686µs time.idle=209ns
+   0.838769209s  INFO opening_suffix_verify: close time.busy=2.76ms time.idle=249ns
+measurement A sample=0 proof_bytes=70994 prove_s=0.170121 verify_s=0.003680 final_prove_s=0.170121 final_verify_s=0.003680 first_fold_bytes=0
+phase B sample=0
+   0.880693292s  INFO opening_root_prove: close time.busy=41.8ms time.idle=583ns
+   1.001960959s  INFO opening_suffix_prove:opening_recursive_prove: close time.busy=121ms time.idle=250ns
+   1.004966959s  INFO opening_suffix_prove:opening_terminal_prove: close time.busy=2.98ms time.idle=541ns
+   1.004983334s  INFO opening_suffix_prove: close time.busy=124ms time.idle=1.00µs
+   1.005872917s  INFO opening_root_verify: close time.busy=822µs time.idle=375ns
+   1.007919792s  INFO opening_suffix_verify:opening_recursive_verify: close time.busy=2.04ms time.idle=166ns
+   1.008611000s  INFO opening_suffix_verify:opening_terminal_verify: close time.busy=686µs time.idle=167ns
+   1.008617667s  INFO opening_suffix_verify: close time.busy=2.74ms time.idle=208ns
+measurement B sample=0 proof_bytes=71096 prove_s=0.166200 verify_s=0.003645 final_prove_s=0.166200 final_verify_s=0.003645 first_fold_bytes=0
+phase AB sample=1
+   1.050126250s  INFO opening_root_prove: close time.busy=41.4ms time.idle=708ns
+   1.106474542s  INFO opening_root_prove: close time.busy=56.2ms time.idle=542ns
+   1.235043084s  INFO opening_suffix_prove:opening_recursive_prove: close time.busy=129ms time.idle=251ns
+   1.237982167s  INFO opening_suffix_prove:opening_terminal_prove: close time.busy=2.90ms time.idle=584ns
+   1.237990667s  INFO opening_suffix_prove: close time.busy=131ms time.idle=625ns
+   1.238887459s  INFO opening_root_verify: close time.busy=824µs time.idle=417ns
+   1.240016000s  INFO opening_root_verify: close time.busy=1.07ms time.idle=209ns
+   1.242146500s  INFO opening_suffix_verify:opening_recursive_verify: close time.busy=2.12ms time.idle=167ns
+   1.242837792s  INFO opening_suffix_verify:opening_terminal_verify: close time.busy=684µs time.idle=207ns
+   1.242842292s  INFO opening_suffix_verify: close time.busy=2.82ms time.idle=208ns
+measurement AB sample=1 proof_bytes=74222 prove_s=0.229352 verify_s=0.004844 final_prove_s=0.187852 final_verify_s=0.003950 first_fold_bytes=3060
+phase A sample=1
+   1.285231584s  INFO opening_root_prove: close time.busy=42.3ms time.idle=375ns
+   1.407327792s  INFO opening_suffix_prove:opening_recursive_prove: close time.busy=122ms time.idle=291ns
+   1.410533000s  INFO opening_suffix_prove:opening_terminal_prove: close time.busy=3.18ms time.idle=459ns
+   1.410545417s  INFO opening_suffix_prove: close time.busy=125ms time.idle=667ns
+   1.411429250s  INFO opening_root_verify: close time.busy=816µs time.idle=375ns
+   1.413478500s  INFO opening_suffix_verify:opening_recursive_verify: close time.busy=2.04ms time.idle=167ns
+   1.414174792s  INFO opening_suffix_verify:opening_terminal_verify: close time.busy=690µs time.idle=332ns
+   1.414181584s  INFO opening_suffix_verify: close time.busy=2.75ms time.idle=291ns
+measurement A sample=1 proof_bytes=71083 prove_s=0.167689 verify_s=0.003633 final_prove_s=0.167689 final_verify_s=0.003633 first_fold_bytes=0
+phase B sample=1
+   1.455445334s  INFO opening_root_prove: close time.busy=41.2ms time.idle=375ns
+   1.577429917s  INFO opening_suffix_prove:opening_recursive_prove: close time.busy=122ms time.idle=124ns
+   1.580234584s  INFO opening_suffix_prove:opening_terminal_prove: close time.busy=2.78ms time.idle=458ns
+   1.580243042s  INFO opening_suffix_prove: close time.busy=125ms time.idle=500ns
+   1.581111167s  INFO opening_root_verify: close time.busy=790µs time.idle=333ns
+   1.583167209s  INFO opening_suffix_verify:opening_recursive_verify: close time.busy=2.05ms time.idle=84.0ns
+   1.583861500s  INFO opening_suffix_verify:opening_terminal_verify: close time.busy=687µs time.idle=333ns
+   1.583867500s  INFO opening_suffix_verify: close time.busy=2.75ms time.idle=291ns
+measurement B sample=1 proof_bytes=71036 prove_s=0.166052 verify_s=0.003616 final_prove_s=0.166052 final_verify_s=0.003616 first_fold_bytes=0
+phase AB sample=2
+   1.625294459s  INFO opening_root_prove: close time.busy=41.3ms time.idle=417ns
+   1.681392625s  INFO opening_root_prove: close time.busy=56.0ms time.idle=833ns
+   1.810727709s  INFO opening_suffix_prove:opening_recursive_prove: close time.busy=129ms time.idle=292ns
+   1.813846792s  INFO opening_suffix_prove:opening_terminal_prove: close time.busy=3.09ms time.idle=458ns
+   1.813856959s  INFO opening_suffix_prove: close time.busy=132ms time.idle=584ns
+   1.814755750s  INFO opening_root_verify: close time.busy=830µs time.idle=292ns
+   1.815814500s  INFO opening_root_verify: close time.busy=993µs time.idle=251ns
+   1.817920375s  INFO opening_suffix_verify:opening_recursive_verify: close time.busy=2.10ms time.idle=125ns
+   1.818604750s  INFO opening_suffix_verify:opening_terminal_verify: close time.busy=680µs time.idle=208ns
+   1.818608917s  INFO opening_suffix_verify: close time.busy=2.79ms time.idle=208ns
+measurement AB sample=2 proof_bytes=74256 prove_s=0.229976 verify_s=0.004748 final_prove_s=0.188546 final_verify_s=0.003847 first_fold_bytes=3060
+phase A sample=2
+   1.859443334s  INFO opening_root_prove: close time.busy=40.7ms time.idle=500ns
+   1.982612500s  INFO opening_suffix_prove:opening_recursive_prove: close time.busy=123ms time.idle=334ns
+   1.985497125s  INFO opening_suffix_prove:opening_terminal_prove: close time.busy=2.86ms time.idle=542ns
+   1.985507542s  INFO opening_suffix_prove: close time.busy=126ms time.idle=541ns
+   1.986382875s  INFO opening_root_verify: close time.busy=810µs time.idle=334ns
+   1.988550625s  INFO opening_suffix_verify:opening_recursive_verify: close time.busy=2.16ms time.idle=125ns
+   1.989233334s  INFO opening_suffix_verify:opening_terminal_verify: close time.busy=676µs time.idle=209ns
+   1.989240125s  INFO opening_suffix_verify: close time.busy=2.85ms time.idle=250ns
+measurement A sample=2 proof_bytes=71085 prove_s=0.166878 verify_s=0.003730 final_prove_s=0.166878 final_verify_s=0.003730 first_fold_bytes=0
+phase B sample=2
+   2.030739334s  INFO opening_root_prove: close time.busy=41.4ms time.idle=583ns
+   2.152184792s  INFO opening_suffix_prove:opening_recursive_prove: close time.busy=121ms time.idle=334ns
+   2.154967250s  INFO opening_suffix_prove:opening_terminal_prove: close time.busy=2.76ms time.idle=458ns
+   2.154975625s  INFO opening_suffix_prove: close time.busy=124ms time.idle=376ns
+   2.155860250s  INFO opening_root_verify: close time.busy=815µs time.idle=209ns
+   2.157899542s  INFO opening_suffix_verify:opening_recursive_verify: close time.busy=2.03ms time.idle=125ns
+   2.158605417s  INFO opening_suffix_verify:opening_terminal_verify: close time.busy=700µs time.idle=167ns
+   2.158613625s  INFO opening_suffix_verify: close time.busy=2.74ms time.idle=250ns
+measurement B sample=2 proof_bytes=71040 prove_s=0.165725 verify_s=0.003631 final_prove_s=0.165725 final_verify_s=0.003631 first_fold_bytes=0

@@ -1,0 +1,1446 @@
+diff --git a/crates/akita-cpu-backend/src/opaque/admission.rs b/crates/akita-cpu-backend/src/opaque/admission.rs
+--- a/crates/akita-cpu-backend/src/opaque/admission.rs
++++ b/crates/akita-cpu-backend/src/opaque/admission.rs
+@@ -193,6 +193,55 @@
+         Ok(context)
+     }
+ 
++    fn carry_witness_into_root(
++        &self,
++        previous: &Self::ProofSessionHandle,
++        session: &Self::ProofSessionHandle,
++        group: usize,
++        commitment: &Commitment<F>,
++        witness: &mut Self::WitnessHandle,
++        material: &mut Self::CommitmentMaterialHandle,
++    ) -> Result<(), AkitaError> {
++        let source = previous.validate_owner(self.owner())?;
++        let (previous_schedule, _) = source.proof_plan()?;
++        let successor = previous_schedule
++            .recursive_folds
++            .first()
++            .ok_or(AkitaError::InvalidProof)?;
++        let old_binding = witness.operation_binding();
++        self.validate_binding(&old_binding)?;
++        self.validate_binding(&material.binding())?;
++        old_binding.validate_lineage(&material.binding())?;
++        if old_binding.scope_id() != previous.scope_id()
++            || witness.phase != super::WitnessPhase::ReadyInput(1)
++            || material.commitment_id() != Some(old_binding.operation_id())
++        {
++            return Err(AkitaError::InvalidInput(
++                "carry does not belong to the previous root".into(),
++            ));
++        }
++        material.validate_public_commitment(commitment.rows())?;
++        let context = self.proof_context(session, 0)?.for_group(group);
++        let new_binding = self.binding(session, &context)?;
++        let (schedule, layout) = new_binding.scope_lease().proof_plan()?;
++        let root = &schedule.root.params;
++        let profile = &root.group_params(&layout, group)?.profile;
++        let expected = GroupCommitPhaseParams::try_from_params(profile.group, &successor.params)?;
++        if profile != &expected
++            || root.payload_mode != successor.params.payload_mode
++            || root.ring_relation_mode != successor.params.ring_relation_mode
++        {
++            return Err(AkitaError::InvalidInput(
++                "grouped root changes the carried commitment parameters".into(),
++            ));
++        }
++        let new_binding = new_binding.for_operation(old_binding.operation_id());
++        witness.set_operation_binding(new_binding.clone());
++        witness.phase = super::WitnessPhase::ReadyInput(0);
++        material.bind(new_binding);
++        Ok(())
++    }
++
+     fn validate_commitment(
+         &self,
+         session: &Self::ProofSessionHandle,
+diff --git a/crates/akita-cpu-backend/src/opaque/recursive/commit.rs b/crates/akita-cpu-backend/src/opaque/recursive/commit.rs
+--- a/crates/akita-cpu-backend/src/opaque/recursive/commit.rs
++++ b/crates/akita-cpu-backend/src/opaque/recursive/commit.rs
+@@ -98,6 +98,10 @@
+ impl crate::opaque::RecursiveWitnessHandle for CpuWitnessHandle {
+     fn manifest(&self) -> crate::opaque::RecursiveWitnessManifest {
+         self.manifest
++    }
++
++    fn packed_witness_bytes(&self) -> Option<usize> {
++        Some(self.logical.packed_digits().encoded_bytes().len())
+     }
+ }
+ 
+diff --git a/crates/akita-params/src/transcript_grinding.rs b/crates/akita-params/src/transcript_grinding.rs
+--- a/crates/akita-params/src/transcript_grinding.rs
++++ b/crates/akita-params/src/transcript_grinding.rs
+@@ -869,6 +869,18 @@
+         })
+     }
+ 
++    /// Keep the level-zero grinding runs of a root that will be carried.
++    pub fn root_only(&self) -> Result<Self, AkitaError> {
++        Self::new(
++            self.runs
++                .iter()
++                .copied()
++                .take_while(|run| run.site().level() == 0)
++                .collect(),
++            self.challenge_order,
++        )
++    }
++
+     /// Compact ordered runs in this validated plan.
+     #[must_use]
+     pub fn runs(&self) -> &[GrindingRun] {
+diff --git a/crates/akita-prover/src/backend/admission.rs b/crates/akita-prover/src/backend/admission.rs
+--- a/crates/akita-prover/src/backend/admission.rs
++++ b/crates/akita-prover/src/backend/admission.rs
+@@ -34,6 +34,22 @@
+         session: &Self::ProofSessionHandle,
+         level: u32,
+     ) -> Result<ProofContext, AkitaError>;
++    /// Rebind a ready successor and its material to a grouped root on the same backend.
++    #[allow(clippy::too_many_arguments)]
++    fn carry_witness_into_root(
++        &self,
++        _previous: &Self::ProofSessionHandle,
++        _session: &Self::ProofSessionHandle,
++        _group: usize,
++        _commitment: &Commitment<F>,
++        _witness: &mut Self::WitnessHandle,
++        _material: &mut Self::CommitmentMaterialHandle,
++    ) -> Result<(), AkitaError> {
++        Err(AkitaError::InvalidInput(
++            "backend does not support carried root openings".into(),
++        ))
++    }
++
+     /// Validate retained source, exact public commitment and parameters together.
+     fn validate_commitment(
+         &self,
+diff --git a/crates/akita-prover/src/backend/handles.rs b/crates/akita-prover/src/backend/handles.rs
+--- a/crates/akita-prover/src/backend/handles.rs
++++ b/crates/akita-prover/src/backend/handles.rs
+@@ -138,6 +138,11 @@
+ pub trait RecursiveWitnessHandle: Send + Sync + 'static {
+     /// Immutable public geometry planned for this witness.
+     fn manifest(&self) -> RecursiveWitnessManifest;
++
++    /// Encoded bytes of the logical witness when the backend stores packed digits.
++    fn packed_witness_bytes(&self) -> Option<usize> {
++        None
++    }
+ }
+ 
+ /// Public dimensions and producer provenance of reusable, immutable committed
+diff --git a/crates/akita-prover/src/protocol/prove/execution.rs b/crates/akita-prover/src/protocol/prove/execution.rs
+--- a/crates/akita-prover/src/protocol/prove/execution.rs
++++ b/crates/akita-prover/src/protocol/prove/execution.rs
+@@ -2,14 +2,22 @@
+ use super::registry::*;
+ pub use super::registry::{BackendId, BackendRegistry, FixedFoldRoute, FoldExecutionPolicy};
+ use super::{root, suffix, FoldPublicState, SuffixProverState};
++use super::{CommitmentHandleMetadata, NextWitnessState, OpeningSource, SetupPrefixProverRegistry};
+ use crate::backend::*;
+ use crate::SelectedProverOpeningData;
+ use akita_config::{CommitmentConfig, TrustedScheduleCatalog};
+ use akita_error::AkitaError;
+ use akita_params::BasisMode;
+-use akita_serialization::AkitaSerialize;
++use akita_params::{CommittedGroupBatchProfile, FoldSchedule, OpeningScheduleSelection};
++use akita_serialization::{AkitaSerialize, Valid};
+ use akita_transcript::{CommitmentDigest, ProverChannel};
+-use akita_types::{AkitaSetupDescriptor, Commitment, FpExtEncoding, OpeningClaims, ProverGrinding};
++use akita_types::opening_claims::{
++    carried_opening_groups, validate_carried_root, CARRIED_ROOT_TAG,
++};
++use akita_types::{
++    AkitaSetupDescriptor, Commitment, FpExtEncoding, GroupBatchStatement, OpeningClaims,
++    PolynomialGroupClaims, ProverGrinding,
++};
+ use jolt_field::{
+     AdditiveGroup, CanonicalEncoding, ExtField, Fold, MulBaseUnreduced, PseudoMersenne, Ring,
+     Unreduced,
+@@ -37,6 +45,7 @@
+     fn identity(&self) -> BackendInstanceIdentity {
+         self.backend.instance_identity()
+     }
++
+     fn backend_type_id(&self) -> TypeId {
+         TypeId::of::<B>()
+     }
+@@ -415,6 +424,497 @@
+     Ok(())
+ }
+ 
++/// The new opening claims and commitment handles for one root in a chain.
++pub struct OpeningFoldStage<'a, E: Clone, H, F: jolt_field::Field> {
++    pub statement: GroupBatchStatement<'a, E, F>,
++    pub handles: Vec<H>,
++}
++
++/// Sizes of the state passed between opening folds.
++#[derive(Debug)]
++pub struct OpeningCarrySize {
++    pub logical_coefficients: usize,
++    pub packed_witness_bytes: Option<usize>,
++    pub commitment_coefficients: usize,
++    pub setup_prefix: bool,
++}
++
++type CarriedProverFold<'a, Cfg, B> = (
++    &'a FoldSchedule,
++    ProofScope<'a, B>,
++    SuffixProverState<
++        <Cfg as CommitmentConfig>::Field,
++        <Cfg as CommitmentConfig>::ExtField,
++        <B as ProverHandleFamily<
++            <Cfg as CommitmentConfig>::Field,
++            <Cfg as CommitmentConfig>::ExtField,
++        >>::CommitmentMaterialHandle,
++        <B as ProverHandleFamily<
++            <Cfg as CommitmentConfig>::Field,
++            <Cfg as CommitmentConfig>::ExtField,
++        >>::WitnessHandle,
++    >,
++);
++
++/// A sequence of Lagrange opening folds on one backend and transcript.
++pub struct OpeningChainProver<
++    'a,
++    Cfg: CommitmentConfig,
++    B: ProverBackend<Cfg::Field, Cfg::ExtField>,
++> {
++    setup: &'a AkitaSetupDescriptor,
++    schedules: &'a TrustedScheduleCatalog<Cfg>,
++    prefixes: &'a SetupPrefixProverRegistry<Cfg::Field, B::CommitmentHandle>,
++    backend: &'a B,
++    channel: &'a mut ProverChannel,
++    carry: Option<CarriedProverFold<'a, Cfg, B>>,
++    expected: Option<OpeningScheduleSelection>,
++    failed: bool,
++}
++
++impl<'a, Cfg, B> OpeningChainProver<'a, Cfg, B>
++where
++    Cfg: CommitmentConfig,
++    Cfg::Field:
++        CanonicalEncoding + Valid + AkitaSerialize + Unreduced + PseudoMersenne + Ring + 'static,
++    <Cfg::Field as Unreduced>::Wide: From<Cfg::Field> + AdditiveGroup,
++    Cfg::ExtField: FpExtEncoding<Cfg::Field>
++        + ExtField<Cfg::Field>
++        + Unreduced
++        + Fold
++        + Ring
++        + MulBaseUnreduced<Cfg::Field>
++        + AkitaSerialize
++        + 'static,
++    B: ProverBackend<Cfg::Field, Cfg::ExtField> + 'static,
++{
++    pub fn new(
++        setup: &'a AkitaSetupDescriptor,
++        schedules: &'a TrustedScheduleCatalog<Cfg>,
++        prefixes: &'a SetupPrefixProverRegistry<Cfg::Field, B::CommitmentHandle>,
++        backend: &'a B,
++        channel: &'a mut ProverChannel,
++    ) -> Self {
++        Self {
++            setup,
++            schedules,
++            prefixes,
++            backend,
++            channel,
++            carry: None,
++            expected: None,
++            failed: false,
++        }
++    }
++
++    pub fn transcript_mut(&mut self) -> &mut ProverChannel {
++        self.channel
++    }
++
++    /// Prove one root and retain its successor until the next stage is supplied.
++    pub fn fold(
++        &mut self,
++        stage: OpeningFoldStage<'_, Cfg::ExtField, B::CommitmentHandle, Cfg::Field>,
++        next: OpeningScheduleSelection,
++    ) -> Result<OpeningCarrySize, AkitaError> {
++        let result = self.prove_stage(stage, Some(next), None).and_then(|size| {
++            size.ok_or_else(|| AkitaError::Internal("root fold did not return a successor".into()))
++        });
++        self.failed |= result.is_err();
++        result
++    }
++
++    /// Prove the final root and close its recursive and terminal folds.
++    pub fn close(
++        mut self,
++        stage: OpeningFoldStage<'_, Cfg::ExtField, B::CommitmentHandle, Cfg::Field>,
++        setup_batch: Option<(
++            u32,
++            &akita_types::setup_claims::SetupBatchStatement<Cfg::ExtField>,
++        )>,
++    ) -> Result<(), AkitaError> {
++        self.prove_stage(stage, None, setup_batch).map(|_| ())
++    }
++
++    fn prove_stage(
++        &mut self,
++        stage: OpeningFoldStage<'_, Cfg::ExtField, B::CommitmentHandle, Cfg::Field>,
++        next: Option<OpeningScheduleSelection>,
++        stage_batch: Option<(
++            u32,
++            &akita_types::setup_claims::SetupBatchStatement<Cfg::ExtField>,
++        )>,
++    ) -> Result<Option<OpeningCarrySize>, AkitaError> {
++        if self.failed
++            || self
++                .expected
++                .is_some_and(|expected| expected != stage.statement.selection())
++        {
++            return Err(AkitaError::InvalidInput(
++                "opening stage differs from the active chain".into(),
++            ));
++        }
++        let Self {
++            setup,
++            schedules,
++            prefixes,
++            backend,
++            channel,
++            ..
++        } = self;
++        let (setup, schedules, prefixes, backend) = (*setup, *schedules, *prefixes, *backend);
++        let close = next.is_none();
++        let selection = stage.statement.selection();
++        let resolved = schedules.resolve_selection(selection)?;
++        let schedule = resolved.schedule();
++        if let Some(next) = next {
++            validate_carried_root(schedule, schedules.resolve_selection(next)?.schedule())?;
++        }
++        if stage_batch.is_some_and(|(level, _)| level as usize >= schedule.num_fold_levels() - 1) {
++            return Err(AkitaError::InvalidInput(
++                "setup batch target must be a nonterminal fold".into(),
++            ));
++        }
++        let mut groups = Vec::new();
++        let mut sources = Vec::new();
++        let mut previous_witness = None;
++        let mut previous_material = None;
++        let mut previous_scope: Option<ProofScope<'_, B>> = None;
++        if let Some((prior_schedule, prior_scope, prior_state)) = self.carry.take() {
++            let SuffixProverState {
++                public,
++                witness_handle,
++                commitment_material,
++            }: SuffixProverState<
++                Cfg::Field,
++                Cfg::ExtField,
++                B::CommitmentMaterialHandle,
++                B::WitnessHandle,
++            > = prior_state;
++            let NextWitnessState::OuterPayload(rows) = public.binding else {
++                return Err(AkitaError::InvalidInput(
++                    "carried root has no outer commitment".into(),
++                ));
++            };
++            groups = carried_opening_groups(
++                prior_schedule,
++                rows,
++                public.sumcheck_challenges,
++                public.opening,
++                public.setup_prefix_opening,
++                |id| prefixes.get(id)?.public.commitment.rows.first().cloned(),
++            )?;
++            if let Some(id) = prior_schedule
++                .recursive_folds
++                .first()
++                .and_then(|fold| fold.params.setup_prefix())
++                .and_then(|group| group.slot_id())
++            {
++                let slot = prefixes.get(&id).ok_or_else(|| {
++                    AkitaError::InvalidSetup("carried setup prefix handle is missing".into())
++                })?;
++                sources.push((OpeningSource::Commitment(&slot.commitment_handle), None));
++            }
++            previous_scope = Some(prior_scope);
++            previous_witness = Some(witness_handle);
++            previous_material = Some(commitment_material);
++        }
++        let carried_index = groups.len().checked_sub(1);
++        let fresh = stage.statement.into_claims();
++        if fresh.num_groups() != stage.handles.len()
++            || stage
++                .handles
++                .last()
++                .map(CommitmentHandleMetadata::producer_contract)
++                != Some(Cfg::committed_source_contract()?)
++        {
++            return Err(AkitaError::InvalidInput(
++                "fresh root claims and handles disagree".into(),
++            ));
++        }
++        for (claim, handle) in fresh.groups().iter().zip(&stage.handles) {
++            let profile = claim.commitment().profile();
++            let meta = handle.metadata();
++            if profile.group.num_vars() != meta.num_vars()
++                || profile.group.num_polynomials() != meta.num_polynomials()
++            {
++                return Err(AkitaError::InvalidInput(
++                    "fresh root handle has the wrong shape".into(),
++                ));
++            }
++            groups.push(PolynomialGroupClaims::new(
++                claim.point().to_vec(),
++                claim.evaluations().to_vec(),
++                (*claim.commitment()).clone(),
++            )?);
++        }
++        let claims = OpeningClaims::from_groups(groups)?;
++        claims.validate(setup)?;
++        let layout = claims.committed_layout()?;
++        resolved.validate_opening_layout(&layout)?;
++        let profiles = CommittedGroupBatchProfile::from_profiles(
++            claims
++                .groups()
++                .iter()
++                .map(|group| *group.commitment().profile())
++                .collect(),
++        )?;
++        if &profiles != resolved.profiles() {
++            return Err(AkitaError::InvalidInput(
++                "root profiles differ from selected schedule".into(),
++            ));
++        }
++        let (plan, mut descriptor) = akita_config::transcript_instance_descriptor::<Cfg::Field, Cfg>(
++            setup,
++            &layout,
++            selection,
++            schedule,
++            BasisMode::Lagrange,
++            stage_batch.map(|(level, _)| level),
++        )?;
++        let plan = if close {
++            plan
++        } else {
++            descriptor.extend_from_slice(CARRIED_ROOT_TAG);
++            plan.root_only()?
++        };
++        let scope = ProofScope::admitted(
++            backend,
++            backend.prepare_executor(setup, schedules, schedule, &layout)?,
++        );
++        let levels = if close { schedule.num_fold_levels() } else { 2 };
++        for level in 0..levels {
++            backend.begin_fold(
++                scope.session(),
++                &FoldExecutionRequirements::new(schedule, &layout, level)?,
++            )?;
++        }
++        if let (Some(index), Some(prior_scope), Some(witness), Some(mut material)) = (
++            carried_index,
++            previous_scope,
++            previous_witness.as_mut(),
++            previous_material,
++        ) {
++            backend.carry_witness_into_root(
++                prior_scope.session(),
++                scope.session(),
++                index,
++                claims.group_commitment(index)?.commitment(),
++                witness,
++                &mut material,
++            )?;
++            prior_scope.finish()?;
++            sources.push((OpeningSource::Witness(witness), Some(material)));
++        }
++        sources.extend(
++            stage
++                .handles
++                .iter()
++                .map(|handle| (OpeningSource::Commitment(handle), None)),
++        );
++        let digests = claims
++            .groups()
++            .iter()
++            .map(|group| *group.commitment().digest())
++            .collect::<Vec<_>>();
++        let raw = OpeningClaims::from_groups(
++            claims
++                .groups()
++                .iter()
++                .map(|group| {
++                    PolynomialGroupClaims::new(
++                        group.point().to_vec(),
++                        group.evaluations().to_vec(),
++                        group.commitment().commitment().clone(),
++                    )
++                })
++                .collect::<Result<Vec<_>, _>>()?,
++        )?;
++
++        akita_transcript::bind_instance(*channel, &descriptor)?;
++        let mut grinding = ProverGrinding::new(*channel, &plan);
++        if let Some((level, statement)) = stage_batch {
++            akita_types::setup_claims::transcript::bind_outer_statement::<
++                Cfg::Field,
++                Cfg::ExtField,
++                _,
++            >(
++                akita_types::GrindingReplay::state_mut(&mut grinding),
++                level,
++                statement,
++            )?;
++        }
++        let root_span = tracing::info_span!("opening_root_prove");
++        let state = root_span
++            .in_scope(|| {
++                root::prove_root_with::<Cfg, B, ProverChannel>(
++                    setup,
++                    prefixes,
++                    backend,
++                    &raw,
++                    &digests,
++                    &layout,
++                    sources,
++                    schedule,
++                    scope.session(),
++                    &mut grinding,
++                    BasisMode::Lagrange,
++                    stage_batch
++                        .filter(|(level, _)| *level == 0)
++                        .map(|(_, statement)| statement),
++                    |_, _, _, _, _| Ok(()),
++                )
++            })?
++            .next_state;
++        drop(root_span);
++        if let Some(witness) = previous_witness {
++            backend.release_witness_handle(witness)?;
++        }
++        if close {
++            tracing::info_span!("opening_suffix_prove").in_scope(|| {
++                close_opening::<Cfg, B>(
++                    setup,
++                    prefixes,
++                    backend,
++                    schedule,
++                    scope.session(),
++                    &mut grinding,
++                    state,
++                    stage_batch,
++                )
++            })?;
++            grinding.finish()?;
++            scope.finish()?;
++            Ok(None)
++        } else {
++            grinding.finish()?;
++            let NextWitnessState::OuterPayload(rows) = &state.public.binding else {
++                return Err(AkitaError::Internal(
++                    "root fold has no carried commitment".into(),
++                ));
++            };
++            let size = OpeningCarrySize {
++                logical_coefficients: state.witness_handle.manifest().logical_len(),
++                packed_witness_bytes: state.witness_handle.packed_witness_bytes(),
++                commitment_coefficients: rows.coeff_len(),
++                setup_prefix: state.public.setup_prefix_opening.is_some(),
++            };
++            self.carry = Some((schedule, scope, state));
++            self.expected = next;
++            Ok(Some(size))
++        }
++    }
++}
++
++/// Fold successive openings, then close the final suffix.
++#[allow(clippy::too_many_arguments)]
++pub fn prove_opening_chain<Cfg, B>(
++    setup: &AkitaSetupDescriptor,
++    schedules: &TrustedScheduleCatalog<Cfg>,
++    prefixes: &SetupPrefixProverRegistry<Cfg::Field, B::CommitmentHandle>,
++    backend: &B,
++    stages: Vec<OpeningFoldStage<'_, Cfg::ExtField, B::CommitmentHandle, Cfg::Field>>,
++    channel: &mut ProverChannel,
++    setup_batch: Option<(
++        u32,
++        &akita_types::setup_claims::SetupBatchStatement<Cfg::ExtField>,
++    )>,
++) -> Result<(), AkitaError>
++where
++    Cfg: CommitmentConfig,
++    Cfg::Field:
++        CanonicalEncoding + Valid + AkitaSerialize + Unreduced + PseudoMersenne + Ring + 'static,
++    <Cfg::Field as Unreduced>::Wide: From<Cfg::Field> + AdditiveGroup,
++    Cfg::ExtField: FpExtEncoding<Cfg::Field>
++        + ExtField<Cfg::Field>
++        + Unreduced
++        + Fold
++        + Ring
++        + MulBaseUnreduced<Cfg::Field>
++        + AkitaSerialize
++        + 'static,
++    B: ProverBackend<Cfg::Field, Cfg::ExtField> + 'static,
++{
++    let mut stages = stages.into_iter().peekable();
++    let mut chain =
++        OpeningChainProver::<'_, Cfg, B>::new(setup, schedules, prefixes, backend, channel);
++    while let Some(stage) = stages.next() {
++        match stages.peek() {
++            Some(next) => {
++                chain.fold(stage, next.statement.selection())?;
++            }
++            None => return chain.close(stage, setup_batch),
++        }
++    }
++    Err(AkitaError::InvalidInput("opening chain is empty".into()))
++}
++
++#[allow(clippy::too_many_arguments, clippy::type_complexity)]
++fn close_opening<Cfg, B>(
++    setup: &AkitaSetupDescriptor,
++    prefixes: &SetupPrefixProverRegistry<Cfg::Field, B::CommitmentHandle>,
++    backend: &B,
++    schedule: &FoldSchedule,
++    session: &B::ProofSessionHandle,
++    grinding: &mut ProverGrinding<'_>,
++    mut state: SuffixProverState<
++        Cfg::Field,
++        Cfg::ExtField,
++        B::CommitmentMaterialHandle,
++        B::WitnessHandle,
++    >,
++    setup_batch: Option<(
++        u32,
++        &akita_types::setup_claims::SetupBatchStatement<Cfg::ExtField>,
++    )>,
++) -> Result<(), AkitaError>
++where
++    Cfg: CommitmentConfig,
++    Cfg::Field: CanonicalEncoding + AkitaSerialize + Unreduced + PseudoMersenne + Ring + 'static,
++    <Cfg::Field as Unreduced>::Wide: From<Cfg::Field> + AdditiveGroup,
++    Cfg::ExtField: FpExtEncoding<Cfg::Field>
++        + ExtField<Cfg::Field>
++        + Unreduced
++        + Fold
++        + Ring
++        + MulBaseUnreduced<Cfg::Field>
++        + AkitaSerialize
++        + 'static,
++    B: ProverBackend<Cfg::Field, Cfg::ExtField> + 'static,
++{
++    let recursive = tracing::info_span!("opening_recursive_prove");
++    let entered = recursive.enter();
++    for index in 0..schedule.recursive_folds.len() {
++        state = suffix::prove_recursive_level::<Cfg, B, ProverChannel>(
++            setup,
++            prefixes,
++            backend,
++            grinding,
++            state,
++            schedule,
++            session,
++            index,
++            setup_batch
++                .filter(|(level, _)| *level as usize == index + 1)
++                .map(|(_, statement)| statement),
++            |_, _, _, _, _| Ok(()),
++        )?
++        .next_state;
++    }
++    drop(entered);
++    drop(recursive);
++    tracing::info_span!("opening_terminal_prove").in_scope(|| {
++        suffix::prove_terminal_suffix(
++            backend,
++            grinding,
++            state.public.level,
++            state,
++            &schedule.terminal,
++            session,
++        )
++    })
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/akita-prover/src/protocol/prove/root.rs b/crates/akita-prover/src/protocol/prove/root.rs
+--- a/crates/akita-prover/src/protocol/prove/root.rs
++++ b/crates/akita-prover/src/protocol/prove/root.rs
+@@ -94,7 +94,10 @@
+         claims,
+         digests,
+         layout,
+-        handles,
++        handles
++            .iter()
++            .map(|handle| (OpeningSource::Commitment(handle), None))
++            .collect(),
+         schedule,
+         proof_session,
+         grinding,
+@@ -130,7 +133,10 @@
+     claims: &akita_types::OpeningClaims<'_, Cfg::ExtField, akita_types::Commitment<Cfg::Field>>,
+     digests: &[akita_transcript::CommitmentDigest],
+     layout: &OpeningClaimsLayout,
+-    handles: &[B::CommitmentHandle],
++    sources: Vec<(
++        OpeningSource<'_, B::CommitmentHandle, B::WitnessHandle>,
++        Option<B::CommitmentMaterialHandle>,
++    )>,
+     schedule: &FoldSchedule,
+     proof_session: &B::ProofSessionHandle,
+     grinding: &mut akita_types::ProverGrinding<'_, C>,
+@@ -162,22 +168,28 @@
+     B: ProverBackend<Cfg::Field, Cfg::ExtField> + 'static,
+     C: akita_types::ProverGrindingChannel + akita_transcript::PrivateProofChannel<Cfg::Field>,
+ {
+-    let root_claims = ProverOpeningData::from_parts(
+-        claims.clone(),
+-        layout.clone(),
+-        handles.iter().map(OpeningSource::Commitment).collect(),
+-    )?;
++    let (sources, retained): (Vec<_>, Vec<_>) = sources.into_iter().unzip();
++    let root_claims = ProverOpeningData::from_parts(claims.clone(), layout.clone(), sources)?;
+     let context = backend.proof_context(proof_session, 0)?;
+     let mut material = Vec::with_capacity(layout.num_groups());
+-    for (index, handle) in handles.iter().enumerate() {
++    for (index, retained) in retained.into_iter().enumerate() {
+         let group = schedule.root.params.group_params(layout, index)?;
+-        material.push(backend.validate_commitment(
+-            proof_session,
+-            &context.for_group(index),
+-            handle,
+-            &group.profile,
+-            claims.group_commitment(index)?,
+-        )?);
++        let admitted = match (*root_claims.group(index)?, retained) {
++            (OpeningSource::Commitment(handle), None) => backend.validate_commitment(
++                proof_session,
++                &context.for_group(index),
++                handle,
++                &group.profile,
++                claims.group_commitment(index)?,
++            )?,
++            (OpeningSource::Witness(_), Some(material)) => material,
++            _ => {
++                return Err(AkitaError::Internal(
++                    "root source and retained material disagree".into(),
++                ))
++            }
++        };
++        material.push(admitted);
+     }
+     root_claims.append_to(&schedule.root.params, digests, grinding)?;
+     let (next_params, next_binding) = schedule.recursive_folds.first().map_or(
+diff --git a/crates/akita-types/src/opening_claims.rs b/crates/akita-types/src/opening_claims.rs
+--- a/crates/akita-types/src/opening_claims.rs
++++ b/crates/akita-types/src/opening_claims.rs
+@@ -145,6 +145,103 @@
+         }
+         OpeningClaimsLayout::from_groups(groups)
+     }
++}
++
++/// Domain suffix for a root whose obligations are carried into another root.
++pub const CARRIED_ROOT_TAG: &[u8] = b"/carried-root";
++
++fn carried_witness_profile(
++    schedule: &akita_params::FoldSchedule,
++    successor: &akita_params::CommittedGroupParams,
++) -> Result<akita_params::GroupCommitPhaseParams, AkitaError> {
++    let witness_domain = schedule
++        .root
++        .output_witness_len
++        .checked_next_power_of_two()
++        .ok_or(AkitaError::InvalidProof)?;
++    akita_params::GroupCommitPhaseParams::try_from_params(
++        PolynomialGroupLayout::singleton(witness_domain.trailing_zeros() as usize),
++        successor,
++    )
++}
++
++/// Check that a grouped root can open the predecessor's existing commitments.
++pub fn validate_carried_root(
++    previous: &akita_params::FoldSchedule,
++    next: &akita_params::FoldSchedule,
++) -> Result<(), AkitaError> {
++    let successor = &previous
++        .recursive_folds
++        .first()
++        .ok_or_else(|| {
++            AkitaError::InvalidInput(
++                "carrying a root requires an outer successor commitment".into(),
++            )
++        })?
++        .params;
++    let root = &next.root.params;
++    let witness = carried_witness_profile(previous, successor)?;
++    let prefix = successor.setup_prefix().and_then(|group| group.slot_id());
++    let expected = prefix
++        .iter()
++        .map(|id| id.commitment_profile)
++        .chain([witness]);
++    if root.payload_mode != successor.payload_mode
++        || root.ring_relation_mode != successor.ring_relation_mode
++        || !expected
++            .zip(root.precommitted_groups())
++            .all(|(profile, group)| profile == group.profile)
++        || root.precommitted_groups().len() < 1 + usize::from(prefix.is_some())
++    {
++        return Err(AkitaError::InvalidInput(
++            "grouped root changes the carried commitment parameters".into(),
++        ));
++    }
++    Ok(())
++}
++
++/// Construct the groups exported by a root fold in next-root claim order.
++#[allow(clippy::type_complexity)]
++pub fn carried_opening_groups<F, E>(
++    schedule: &akita_params::FoldSchedule,
++    rows: crate::RingVec<F>,
++    point: Vec<E>,
++    evaluation: E,
++    prefix: Option<(Vec<E>, E)>,
++    prefix_rows: impl FnOnce(&akita_params::SetupPrefixSlotId) -> Option<crate::RingVec<F>>,
++) -> Result<Vec<PolynomialGroupClaims<'static, E, CommittedGroup<F>>>, AkitaError>
++where
++    F: Field + CanonicalEncoding + akita_serialization::Valid + akita_serialization::AkitaSerialize,
++    E: Field + 'static,
++{
++    let next = schedule.recursive_folds.first().ok_or_else(|| {
++        AkitaError::InvalidInput("carrying a root requires an outer successor commitment".into())
++    })?;
++    let witness_profile = carried_witness_profile(schedule, &next.params)?;
++    let mut groups = Vec::new();
++    match (next.params.setup_prefix(), prefix) {
++        (Some(group), Some((point, evaluation))) => {
++            let id = group.slot_id().ok_or(AkitaError::InvalidProof)?;
++            let rows = prefix_rows(&id).ok_or_else(|| {
++                AkitaError::InvalidSetup("carried setup prefix is missing from setup".into())
++            })?;
++            groups.push(PolynomialGroupClaims::new(
++                point,
++                vec![evaluation],
++                CommittedGroup::new(id.commitment_profile, crate::Commitment::new(rows))
++                    .map_err(|_| AkitaError::InvalidProof)?,
++            )?);
++        }
++        (None, None) => {}
++        _ => return Err(AkitaError::InvalidProof),
++    }
++    groups.push(PolynomialGroupClaims::new(
++        point,
++        vec![evaluation],
++        CommittedGroup::new(witness_profile, crate::Commitment::new(rows))
++            .map_err(|_| AkitaError::InvalidProof)?,
++    )?);
++    Ok(groups)
+ }
+ 
+ impl<'a, F: Clone, C> OpeningClaims<'a, F, C> {
+diff --git a/crates/akita-verifier/src/fold/mod.rs b/crates/akita-verifier/src/fold/mod.rs
+--- a/crates/akita-verifier/src/fold/mod.rs
++++ b/crates/akita-verifier/src/fold/mod.rs
+@@ -14,6 +14,7 @@
+ mod suffix;
+ mod terminal;
+ mod verify;
++pub use verify::OpeningChainVerifier;
+ 
+ use crate::claims::ClaimReplay;
+ use crate::relation::RingSwitchReplay;
+diff --git a/crates/akita-verifier/src/fold/suffix.rs b/crates/akita-verifier/src/fold/suffix.rs
+--- a/crates/akita-verifier/src/fold/suffix.rs
++++ b/crates/akita-verifier/src/fold/suffix.rs
+@@ -364,6 +364,8 @@
+         + MulBaseUnreduced<F>
+         + ChallengeCodec,
+ {
++    let recursive = tracing::info_span!("opening_recursive_verify");
++    let entered = recursive.enter();
+     for offset in 0..schedule.recursive_folds.len() {
+         current_state = verify_suffix_level(
+             setup,
+@@ -374,11 +376,16 @@
+             setup_policy,
+         )?;
+     }
+-    verify_terminal_suffix(
+-        terminal_ntt,
+-        grinding,
+-        u32::try_from(schedule.recursive_folds.len() + 1).map_err(|_| AkitaError::InvalidProof)?,
+-        &current_state,
+-        &schedule.terminal,
+-    )
+-}
++    drop(entered);
++    drop(recursive);
++    tracing::info_span!("opening_terminal_verify").in_scope(|| {
++        verify_terminal_suffix(
++            terminal_ntt,
++            grinding,
++            u32::try_from(schedule.recursive_folds.len() + 1)
++                .map_err(|_| AkitaError::InvalidProof)?,
++            &current_state,
++            &schedule.terminal,
++        )
++    })
++}
+diff --git a/crates/akita-verifier/src/fold/verify.rs b/crates/akita-verifier/src/fold/verify.rs
+--- a/crates/akita-verifier/src/fold/verify.rs
++++ b/crates/akita-verifier/src/fold/verify.rs
+@@ -1,5 +1,6 @@
+ use super::root::verify_root;
+ use super::suffix::{verify_suffix, SuffixVerifierState};
++use super::NextWitness;
+ // Top-level batched verifier orchestration once a schedule is selected.
+ 
+ use akita_config::{transcript_instance_descriptor, CommitmentConfig};
+@@ -7,15 +8,138 @@
+ use akita_serialization::{AkitaSerialize, Valid};
+ use jolt_field::{CanonicalEncoding, ExtField, Field, PseudoMersenne, Ring};
+ 
+-use akita_params::{validate_schedule_ring_dims, BasisMode, CommittedGroupBatchProfile};
++use akita_params::{
++    validate_schedule_ring_dims, BasisMode, CommittedGroupBatchProfile, OpeningScheduleSelection,
++};
+ use akita_transcript::VerifierChannel;
+ use akita_types::setup_claims::transcript::bind_outer_statement;
+ use akita_types::{
+-    FpExtEncoding, GrindingReplay, GroupBatchStatement, OpeningClaims, PendingEof,
++    CommittedGroup, FpExtEncoding, GrindingReplay, GroupBatchStatement, OpeningClaims, PendingEof,
+     PolynomialGroupClaims,
+ };
+ 
+ use crate::{AkitaVerifier, SetupPolicy};
++use akita_types::opening_claims::{
++    carried_opening_groups, validate_carried_root, CARRIED_ROOT_TAG,
++};
++
++enum VerifiedStage<F: Field, E: Field + 'static> {
++    Carried(Vec<PolynomialGroupClaims<'static, E, CommittedGroup<F>>>),
++    Closed(PendingEof),
++}
++
++type CarriedClaims<F, E> = Vec<PolynomialGroupClaims<'static, E, CommittedGroup<F>>>;
++
++/// Incremental verification of Lagrange opening folds on one transcript.
++pub struct OpeningChainVerifier<'a, 'proof, 'policy, 'advice, Cfg: CommitmentConfig> {
++    verifier: &'a AkitaVerifier<Cfg>,
++    channel: Option<VerifierChannel<'proof>>,
++    setup_policy: SetupPolicy<'policy, 'advice, Cfg::ExtField>,
++    pending_len: usize,
++    carried: CarriedClaims<Cfg::Field, Cfg::ExtField>,
++    expected: Option<OpeningScheduleSelection>,
++    failed: bool,
++}
++
++impl<'a, 'proof, Cfg> OpeningChainVerifier<'a, 'proof, '_, '_, Cfg>
++where
++    Cfg: CommitmentConfig,
++    Cfg::Field:
++        Field + CanonicalEncoding + akita_serialization::AkitaSerialize + PseudoMersenne + Valid,
++    Cfg::ExtField: FpExtEncoding<Cfg::Field> + ExtField<Cfg::Field> + Ring + AkitaSerialize + Valid,
++{
++    pub fn transcript_mut(&mut self) -> Result<&mut VerifierChannel<'proof>, AkitaError> {
++        self.channel
++            .as_mut()
++            .filter(|_| !self.failed)
++            .ok_or(AkitaError::InvalidProof)
++    }
++
++    /// Replay one root and retain the obligations it passes to the next stage.
++    pub fn fold(
++        &mut self,
++        stage: GroupBatchStatement<'_, Cfg::ExtField, Cfg::Field>,
++        next: OpeningScheduleSelection,
++    ) -> Result<(), AkitaError> {
++        let result = (|| {
++            if self.failed
++                || self
++                    .expected
++                    .is_some_and(|expected| expected != stage.selection())
++            {
++                return Err(AkitaError::InvalidProof);
++            }
++            let state = self.channel.as_mut().ok_or(AkitaError::InvalidProof)?;
++            // Inherited batches are discharged by the final schedule. Direct
++            // obligations deferred by each root still accumulate here.
++            let batch = self.setup_policy.accumulator().and_then(|a| a.batch.take());
++            let verified = self.verifier.verify_stage(
++                state,
++                stage,
++                BasisMode::Lagrange,
++                &mut self.setup_policy,
++                &self.carried,
++                Some(next),
++            );
++            if let Some(accumulator) = self.setup_policy.accumulator() {
++                accumulator.batch = batch;
++            }
++            let VerifiedStage::Carried(claims) = verified? else {
++                return Err(AkitaError::InvalidProof);
++            };
++            self.carried = claims;
++            self.expected = Some(next);
++            Ok(())
++        })();
++        if result.is_err() {
++            self.failed = true;
++            if let Some(state) = self.channel.as_mut() {
++                let _ = akita_transcript::reject(state);
++            }
++            self.setup_policy.settle(self.pending_len, false);
++        }
++        result
++    }
++
++    /// Replay the final root and suffix and check the end of the proof.
++    pub fn close(
++        mut self,
++        stage: GroupBatchStatement<'_, Cfg::ExtField, Cfg::Field>,
++    ) -> Result<(), AkitaError> {
++        if self.failed
++            || self
++                .expected
++                .is_some_and(|expected| expected != stage.selection())
++        {
++            return Err(AkitaError::InvalidProof);
++        }
++        let mut state = self.channel.take().ok_or(AkitaError::InvalidProof)?;
++        let result = self
++            .verifier
++            .verify_stage(
++                &mut state,
++                stage,
++                BasisMode::Lagrange,
++                &mut self.setup_policy,
++                &self.carried,
++                None,
++            )
++            .and_then(|verified| match verified {
++                VerifiedStage::Closed(pending) => pending.check_eof(state).map(|_| ()),
++                VerifiedStage::Carried(_) => Err(AkitaError::InvalidProof),
++            });
++        self.setup_policy.settle(self.pending_len, result.is_ok());
++        result
++    }
++}
++
++impl<Cfg: CommitmentConfig> Drop for OpeningChainVerifier<'_, '_, '_, '_, Cfg> {
++    fn drop(&mut self) {
++        if self.channel.is_some() {
++            self.setup_policy.settle(self.pending_len, false);
++        }
++    }
++}
+ 
+ impl<Cfg> AkitaVerifier<Cfg>
+ where
+@@ -89,7 +213,45 @@
+         result
+     }
+ 
+-    /// Replay Akita's messages on `state`, poisoning it on any error.
++    /// Start an incremental proof with caller-supplied statements at each fold.
++    pub fn opening_chain<'a, 'proof, 'policy, 'advice>(
++        &'a self,
++        proof: &'proof [u8],
++        session: &[u8],
++        mut setup_policy: SetupPolicy<'policy, 'advice, Cfg::ExtField>,
++    ) -> OpeningChainVerifier<'a, 'proof, 'policy, 'advice, Cfg> {
++        let pending_len = setup_policy.pending_len();
++        OpeningChainVerifier {
++            verifier: self,
++            channel: Some(akita_transcript::new_verifier_channel(session, proof)),
++            setup_policy,
++            pending_len,
++            carried: Vec::new(),
++            expected: None,
++            failed: false,
++        }
++    }
++
++    /// Verify successive grouped root folds and close the final recursive suffix.
++    pub fn verify_opening_chain<'a>(
++        &self,
++        proof: &[u8],
++        session: &[u8],
++        stages: impl IntoIterator<Item = GroupBatchStatement<'a, Cfg::ExtField, Cfg::Field>>,
++        setup_policy: SetupPolicy<'_, '_, Cfg::ExtField>,
++    ) -> Result<(), AkitaError> {
++        let mut chain = self.opening_chain(proof, session, setup_policy);
++        let mut stages = stages.into_iter().peekable();
++        while let Some(stage) = stages.next() {
++            match stages.peek() {
++                Some(next) => chain.fold(stage, next.selection())?,
++                None => return chain.close(stage),
++            }
++        }
++        Err(AkitaError::InvalidInput("opening chain is empty".into()))
++    }
++
++    /// Replay a standalone opening on `state`, poisoning it on error.
+     fn verify_on_state(
+         &self,
+         state: &mut VerifierChannel<'_>,
+@@ -97,132 +259,170 @@
+         basis: BasisMode,
+         setup_policy: &mut SetupPolicy<'_, '_, Cfg::ExtField>,
+     ) -> Result<PendingEof, AkitaError> {
+-        let result = (|| {
+-            if self.setup_mode == crate::SetupMode::Defer
+-                && matches!(setup_policy, SetupPolicy::Check(_))
+-            {
+-                return Err(AkitaError::InvalidSetup(
+-                    "deferred verifier material cannot close direct setup obligations".into(),
++        match self.verify_stage(state, statement, basis, setup_policy, &[], None) {
++            Ok(VerifiedStage::Closed(pending)) => Ok(pending),
++            result => {
++                let _ = akita_transcript::reject(state);
++                result.and(Err(AkitaError::InvalidProof))
++            }
++        }
++    }
++
++    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
++    fn verify_stage(
++        &self,
++        state: &mut VerifierChannel<'_>,
++        statement: GroupBatchStatement<'_, Cfg::ExtField, Cfg::Field>,
++        basis: BasisMode,
++        setup_policy: &mut SetupPolicy<'_, '_, Cfg::ExtField>,
++        carried: &[PolynomialGroupClaims<'_, Cfg::ExtField, CommittedGroup<Cfg::Field>>],
++        next: Option<akita_params::OpeningScheduleSelection>,
++    ) -> Result<VerifiedStage<Cfg::Field, Cfg::ExtField>, AkitaError> {
++        if self.setup_mode == crate::SetupMode::Defer
++            && matches!(setup_policy, SetupPolicy::Check(_))
++        {
++            return Err(AkitaError::InvalidSetup(
++                "deferred verifier material cannot close direct setup obligations".into(),
++            ));
++        }
++        if let SetupPolicy::Check(Some(accumulator)) = setup_policy {
++            if !accumulator.pending.is_empty() || accumulator.advice.is_some() {
++                return Err(AkitaError::InvalidInput(
++                    "checked setup accumulator cannot contain pending claims or advice".into(),
+                 ));
+             }
+-            if let SetupPolicy::Check(Some(accumulator)) = setup_policy {
+-                if !accumulator.pending.is_empty() || accumulator.advice.is_some() {
+-                    return Err(AkitaError::InvalidInput(
+-                        "checked setup accumulator cannot contain pending claims or advice".into(),
+-                    ));
+-                }
+-            }
+-            if let Some(accumulator) = setup_policy.accumulator() {
+-                accumulator
+-                    .polynomial
+-                    .validate::<Cfg::Field, Cfg::ExtField>(self.setup.expanded())?;
+-            }
+-            let setup = &self.setup;
+-            let schedules = &self.schedules;
+-            let selection = statement.selection();
+-            let claims = statement.into_claims();
+-            claims.validate(setup.expanded().descriptor())?;
+-            let opening_batch = claims.committed_layout()?;
+-            let (final_group, precommitteds) = claims
+-                .groups()
+-                .split_last()
+-                .ok_or(AkitaError::InvalidProof)?;
+-            let final_descriptor = *final_group.commitment().profile();
+-            for group in claims.groups() {
+-                let committed = group.commitment();
+-                let descriptor = committed.profile();
+-                descriptor.validate_frozen_precommit(Cfg::decomposition().field_bits())?;
+-                let plan = descriptor.outer_compression_plan()?;
+-                if committed.commitment().rows().coeff_len() != plan.terminal_coefficients() {
+-                    return Err(AkitaError::InvalidInput(
+-                        "commitment length does not match its compression chain".to_string(),
+-                    ));
+-                }
+-            }
+-            let batch_profile = CommittedGroupBatchProfile {
+-                final_group: final_descriptor,
+-                precommitteds: precommitteds
+-                    .iter()
+-                    .map(|group| *group.commitment().profile())
+-                    .collect(),
+-            };
+-            batch_profile.validate(Cfg::decomposition().field_bits())?;
+-            let resolved = schedules.resolve_selection(selection)?;
+-            resolved.validate_opening_layout(&opening_batch)?;
+-            if resolved.profiles() != &batch_profile {
++        }
++        if let Some(accumulator) = setup_policy.accumulator() {
++            accumulator
++                .polynomial
++                .validate::<Cfg::Field, Cfg::ExtField>(self.setup.expanded())?;
++        }
++        let setup = &self.setup;
++        let schedules = &self.schedules;
++        let selection = statement.selection();
++        let fresh = statement.into_claims();
++        let claims = if carried.is_empty() {
++            fresh
++        } else {
++            let mut groups = Vec::with_capacity(carried.len() + fresh.num_groups());
++            for group in carried {
++                groups.push(PolynomialGroupClaims::new(
++                    group.point().to_vec(),
++                    group.evaluations().to_vec(),
++                    group.commitment(),
++                )?);
++            }
++            groups.extend(fresh.groups().iter().cloned());
++            OpeningClaims::from_groups(groups)?
++        };
++        claims.validate(setup.expanded().descriptor())?;
++        let opening_batch = claims.committed_layout()?;
++        let (final_group, precommitteds) = claims
++            .groups()
++            .split_last()
++            .ok_or(AkitaError::InvalidProof)?;
++        let final_descriptor = *final_group.commitment().profile();
++        for group in claims.groups() {
++            let committed = group.commitment();
++            let descriptor = committed.profile();
++            descriptor.validate_frozen_precommit(Cfg::decomposition().field_bits())?;
++            let plan = descriptor.outer_compression_plan()?;
++            if committed.commitment().rows().coeff_len() != plan.terminal_coefficients() {
+                 return Err(AkitaError::InvalidInput(
+-                    "commitment profiles do not match the selected schedule row".to_string(),
++                    "commitment length does not match its compression chain".to_string(),
+                 ));
+             }
+-            let schedule = resolved.schedule();
+-            let batch_level = setup_policy
+-                .accumulator()
+-                .and_then(|a| a.batch.as_ref())
+-                .map(|(level, _)| *level);
+-            if batch_level.is_some_and(|level| level as usize >= schedule.num_fold_levels() - 1) {
+-                return Err(AkitaError::InvalidInput(
+-                    "setup batch target must be a nonterminal fold".into(),
+-                ));
+-            }
+-            let root_params = &schedule.root_fold().params;
+-            let expected_final_descriptor = akita_params::GroupCommitPhaseParams::try_from_params(
+-                final_descriptor.group,
+-                root_params,
++        }
++        let batch_profile = CommittedGroupBatchProfile {
++            final_group: final_descriptor,
++            precommitteds: precommitteds
++                .iter()
++                .map(|group| *group.commitment().profile())
++                .collect(),
++        };
++        batch_profile.validate(Cfg::decomposition().field_bits())?;
++        let resolved = schedules.resolve_selection(selection)?;
++        resolved.validate_opening_layout(&opening_batch)?;
++        if resolved.profiles() != &batch_profile {
++            return Err(AkitaError::InvalidInput(
++                "commitment profiles do not match the selected schedule row".to_string(),
++            ));
++        }
++        let schedule = resolved.schedule();
++        let batch_level = setup_policy
++            .accumulator()
++            .and_then(|a| a.batch.as_ref())
++            .map(|(level, _)| *level);
++        if batch_level.is_some_and(|level| level as usize >= schedule.num_fold_levels() - 1) {
++            return Err(AkitaError::InvalidInput(
++                "setup batch target must be a nonterminal fold".into(),
++            ));
++        }
++        let root_params = &schedule.root_fold().params;
++        let expected_final_descriptor = akita_params::GroupCommitPhaseParams::try_from_params(
++            final_descriptor.group,
++            root_params,
++        )?;
++        if final_descriptor != expected_final_descriptor
++            || root_params.precommitted_groups().len() != precommitteds.len()
++            || root_params
++                .precommitted_groups()
++                .iter()
++                .zip(precommitteds)
++                .any(|(params, claims_group)| {
++                    params.profile != *claims_group.commitment().profile()
++                })
++        {
++            return Err(AkitaError::InvalidInput(
++                "commitment profiles do not match the selected schedule's root fold".to_string(),
++            ));
++        }
++        validate_schedule_ring_dims(schedule)?;
++        if !self.admits(selection.row_digest) {
++            return Err(AkitaError::InvalidSetup(
++                "selected schedule row does not fit this verifier's setup".to_string(),
++            ));
++        }
++        let (grinding_plan, mut descriptor_bytes) =
++            transcript_instance_descriptor::<Cfg::Field, Cfg>(
++                &setup.expanded().descriptor,
++                &opening_batch,
++                selection,
++                schedule,
++                basis,
++                batch_level,
+             )?;
+-            if final_descriptor != expected_final_descriptor
+-                || root_params.precommitted_groups().len() != precommitteds.len()
+-                || root_params
+-                    .precommitted_groups()
+-                    .iter()
+-                    .zip(precommitteds)
+-                    .any(|(params, claims_group)| {
+-                        params.profile != *claims_group.commitment().profile()
+-                    })
+-            {
+-                return Err(AkitaError::InvalidInput(
+-                    "commitment profiles do not match the selected schedule's root fold"
+-                        .to_string(),
+-                ));
+-            }
+-            validate_schedule_ring_dims(schedule)?;
+-            if !self.admits(selection.row_digest) {
+-                return Err(AkitaError::InvalidSetup(
+-                    "selected schedule row does not fit this verifier's setup".to_string(),
+-                ));
+-            }
+-            let (grinding_plan, descriptor_bytes) =
+-                transcript_instance_descriptor::<Cfg::Field, Cfg>(
+-                    &setup.expanded().descriptor,
+-                    &opening_batch,
+-                    selection,
+-                    schedule,
+-                    basis,
+-                    batch_level,
+-                )?;
+-            akita_transcript::bind_instance(state, &descriptor_bytes)?;
+-            let mut grinding = akita_types::VerifierGrinding::new(state, &grinding_plan);
+-            if let Some((level, batch)) = setup_policy.accumulator().and_then(|a| a.batch.as_ref())
+-            {
+-                bind_outer_statement::<Cfg::Field, Cfg::ExtField, _>(
+-                    grinding.state_mut(),
+-                    *level,
+-                    batch,
+-                )?;
+-            }
+-            let raw_groups = claims
+-                .groups()
+-                .iter()
+-                .map(|group| {
+-                    PolynomialGroupClaims::new(
+-                        group.point().to_vec(),
+-                        group.evaluations().to_vec(),
+-                        *group.commitment(),
+-                    )
+-                })
+-                .collect::<Result<Vec<_>, _>>()?;
+-            let raw_claims = OpeningClaims::from_groups(raw_groups)?;
+-            let openings = raw_claims.flat_evaluations();
+-            let root = verify_root::<Cfg::Field, Cfg::ExtField, _>(
++        let grinding_plan = if let Some(next) = next {
++            validate_carried_root(schedule, schedules.resolve_selection(next)?.schedule())?;
++            descriptor_bytes.extend_from_slice(CARRIED_ROOT_TAG);
++            grinding_plan.root_only()?
++        } else {
++            grinding_plan
++        };
++        akita_transcript::bind_instance(state, &descriptor_bytes)?;
++        let mut grinding = akita_types::VerifierGrinding::new(state, &grinding_plan);
++        if let Some((level, batch)) = setup_policy.accumulator().and_then(|a| a.batch.as_ref()) {
++            bind_outer_statement::<Cfg::Field, Cfg::ExtField, _>(
++                grinding.state_mut(),
++                *level,
++                batch,
++            )?;
++        }
++        let raw_groups = claims
++            .groups()
++            .iter()
++            .map(|group| {
++                PolynomialGroupClaims::new(
++                    group.point().to_vec(),
++                    group.evaluations().to_vec(),
++                    *group.commitment(),
++                )
++            })
++            .collect::<Result<Vec<_>, _>>()?;
++        let raw_claims = OpeningClaims::from_groups(raw_groups)?;
++        let openings = raw_claims.flat_evaluations();
++        let root = tracing::info_span!("opening_root_verify").in_scope(|| {
++            verify_root::<Cfg::Field, Cfg::ExtField, _>(
+                 setup,
+                 &mut grinding,
+                 &raw_claims,
+@@ -233,7 +433,34 @@
+                 schedule.recursive_folds.first(),
+                 &schedule.terminal,
+                 setup_policy,
++            )
++        })?;
++
++        if next.is_some() {
++            let NextWitness::OuterPayload(rows) = root.next_witness else {
++                return Err(AkitaError::InvalidProof);
++            };
++            let groups = carried_opening_groups(
++                schedule,
++                rows,
++                root.challenges,
++                root.opening,
++                root.setup_prefix_opening,
++                |id| {
++                    setup
++                        .prefix_slots()
++                        .get(id)?
++                        .commitment
++                        .rows
++                        .first()
++                        .cloned()
++                },
+             )?;
++            let _ = grinding.finish()?;
++            return Ok(VerifiedStage::Carried(groups));
++        }
++
++        tracing::info_span!("opening_suffix_verify").in_scope(|| {
+             verify_suffix::<Cfg::Field, Cfg::ExtField>(
+                 setup,
+                 &self.terminal_ntt,
+@@ -248,13 +475,9 @@
+                     setup_prefix_opening: root.setup_prefix_opening,
+                 },
+                 setup_policy,
+-            )?;
+-            grinding.finish()
+-        })();
+-        if result.is_err() {
+-            let _ = akita_transcript::reject(state);
+-        }
+-        result
++            )
++        })?;
++        grinding.finish().map(VerifiedStage::Closed)
+     }
+ }
+ 
+diff --git a/crates/akita-verifier/src/lib.rs b/crates/akita-verifier/src/lib.rs
+--- a/crates/akita-verifier/src/lib.rs
++++ b/crates/akita-verifier/src/lib.rs
+@@ -27,6 +27,7 @@
+ mod claims;
+ mod coefficient_packing_relation;
+ mod fold;
++pub use fold::OpeningChainVerifier;
+ mod prepared_cache;
+ mod relation;
+ mod setup_contribution;

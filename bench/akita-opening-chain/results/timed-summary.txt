@@ -1,0 +1,187 @@
+carry A->B logical=3331712 packed_bytes=1249392 commitment_coefficients=32 setup_prefix=false root_wire_bytes=3061 point_vars=22 A_dim=1024 A_rank=1 A_basis=3 A_digits=1 B_dim=128 B_rank=1 B_basis=3 B_digits=22 slots_per_block=128 live_blocks=26 B_slices=CommitmentSliceCount(8) payload=Compressed relation=QuotientLift
+carry B->C logical=4634624 packed_bytes=1737984 commitment_coefficients=32 setup_prefix=false root_wire_bytes=3175 point_vars=23 A_dim=1024 A_rank=1 A_basis=3 A_digits=1 B_dim=128 B_rank=1 B_basis=3 B_digits=22 slots_per_block=128 live_blocks=36 B_slices=CommitmentSliceCount(8) payload=Compressed relation=QuotientLift
+three_verified proof_bytes=77374 root_C_plus_suffix_bytes=71138
+baseline_exact_commitments=true
+timed-dense.log
+proof_bytes separate=142119.000000 chained=74256.000000 saved=47.75%
+prove_s separate=0.333741 chained=0.229352 saved=31.28%
+verify_s separate=0.007325 chained=0.004844 saved=33.87%
+phase abc A root_prove[1] median_ms=47.1000
+phase abc B root_prove[1] median_ms=58.9000
+phase abc C root_prove[1] median_ms=61.3000
+phase abc C recursive_prove[1] median_ms=134.0000
+phase abc C terminal_prove[1] median_ms=3.0200
+phase abc C suffix_prove[1] median_ms=137.0000
+phase abc C root_verify[1] median_ms=0.9370
+phase abc C root_verify[2] median_ms=0.9760
+phase abc C root_verify[3] median_ms=1.0500
+phase abc C recursive_verify[1] median_ms=2.1600
+phase abc C terminal_verify[1] median_ms=0.7260
+phase abc C suffix_verify[1] median_ms=2.9000
+phase AB root_prove[1] median_ms=41.3000
+phase AB root_prove[2] median_ms=56.0000
+phase AB recursive_prove[1] median_ms=129.0000
+phase AB terminal_prove[1] median_ms=2.9000
+phase AB suffix_prove[1] median_ms=131.0000
+phase AB root_verify[1] median_ms=0.8300
+phase AB root_verify[2] median_ms=1.0700
+phase AB recursive_verify[1] median_ms=2.1200
+phase AB terminal_verify[1] median_ms=0.6840
+phase AB suffix_verify[1] median_ms=2.8200
+phase A root_prove[1] median_ms=41.7000
+phase A recursive_prove[1] median_ms=123.0000
+phase A terminal_prove[1] median_ms=2.9500
+phase A suffix_prove[1] median_ms=126.0000
+phase A root_verify[1] median_ms=0.8160
+phase A recursive_verify[1] median_ms=2.0600
+phase A terminal_verify[1] median_ms=0.6860
+phase A suffix_verify[1] median_ms=2.7600
+phase B root_prove[1] median_ms=41.4000
+phase B recursive_prove[1] median_ms=121.0000
+phase B terminal_prove[1] median_ms=2.7800
+phase B suffix_prove[1] median_ms=124.0000
+phase B root_verify[1] median_ms=0.8150
+phase B recursive_verify[1] median_ms=2.0400
+phase B terminal_verify[1] median_ms=0.6870
+phase B suffix_verify[1] median_ms=2.7400
+
+carry A->B logical=8124800 packed_bytes=3046800 commitment_coefficients=32 setup_prefix=false root_wire_bytes=3174 point_vars=23 A_dim=1024 A_rank=1 A_basis=3 A_digits=1 B_dim=128 B_rank=1 B_basis=4 B_digits=16 slots_per_block=256 live_blocks=31 B_slices=CommitmentSliceCount(2) payload=Compressed relation=QuotientLift
+carry B->C logical=7598080 packed_bytes=3799040 commitment_coefficients=32 setup_prefix=false root_wire_bytes=3967 point_vars=23 A_dim=256 A_rank=3 A_basis=4 A_digits=1 B_dim=128 B_rank=1 B_basis=4 B_digits=16 slots_per_block=512 live_blocks=58 B_slices=CommitmentSliceCount(2) payload=Compressed relation=QuotientLift
+three_verified proof_bytes=78151 root_C_plus_suffix_bytes=71010
+baseline_exact_commitments=false
+timed-dense23.log
+proof_bytes separate=140422.000000 chained=74180.000000 saved=47.17%
+prove_s separate=0.448691 chained=0.357423 saved=20.34%
+verify_s separate=0.007931 chained=0.005083 saved=35.91%
+phase abc A root_prove[1] median_ms=87.0000
+phase abc B root_prove[1] median_ms=140.0000
+phase abc C root_prove[1] median_ms=133.0000
+phase abc C recursive_prove[1] median_ms=140.0000
+phase abc C terminal_prove[1] median_ms=3.1300
+phase abc C suffix_prove[1] median_ms=144.0000
+phase abc C root_verify[1] median_ms=0.9750
+phase abc C root_verify[2] median_ms=1.2100
+phase abc C root_verify[3] median_ms=1.2500
+phase abc C recursive_verify[1] median_ms=2.1500
+phase abc C terminal_verify[1] median_ms=0.7150
+phase abc C suffix_verify[1] median_ms=2.8900
+phase AB root_prove[1] median_ms=76.4000
+phase AB root_prove[2] median_ms=137.0000
+phase AB recursive_prove[1] median_ms=141.0000
+phase AB terminal_prove[1] median_ms=3.0400
+phase AB suffix_prove[1] median_ms=144.0000
+phase AB root_verify[1] median_ms=0.9460
+phase AB root_verify[2] median_ms=1.1000
+phase AB recursive_verify[1] median_ms=2.1700
+phase AB terminal_verify[1] median_ms=0.6950
+phase AB suffix_verify[1] median_ms=2.8800
+phase A root_prove[1] median_ms=78.2000
+phase A recursive_prove[1] median_ms=143.0000
+phase A terminal_prove[1] median_ms=3.1000
+phase A suffix_prove[1] median_ms=146.0000
+phase A root_verify[1] median_ms=0.9150
+phase A recursive_verify[1] median_ms=2.2500
+phase A terminal_verify[1] median_ms=0.6880
+phase A suffix_verify[1] median_ms=2.9500
+phase B root_prove[1] median_ms=77.0000
+phase B recursive_prove[1] median_ms=143.0000
+phase B terminal_prove[1] median_ms=3.0300
+phase B suffix_prove[1] median_ms=146.0000
+phase B root_verify[1] median_ms=0.9320
+phase B recursive_verify[1] median_ms=2.2400
+phase B terminal_verify[1] median_ms=0.7030
+phase B suffix_verify[1] median_ms=2.9600
+
+carry A->B logical=3818496 packed_bytes=1431936 commitment_coefficients=32 setup_prefix=false root_wire_bytes=3062 point_vars=22 A_dim=1024 A_rank=1 A_basis=3 A_digits=1 B_dim=128 B_rank=1 B_basis=3 B_digits=22 slots_per_block=128 live_blocks=30 B_slices=CommitmentSliceCount(8) payload=Compressed relation=QuotientLift
+carry B->C logical=5222400 packed_bytes=1958400 commitment_coefficients=32 setup_prefix=false root_wire_bytes=3175 point_vars=23 A_dim=1024 A_rank=1 A_basis=3 A_digits=1 B_dim=128 B_rank=1 B_basis=3 B_digits=22 slots_per_block=128 live_blocks=40 B_slices=CommitmentSliceCount(8) payload=Compressed relation=QuotientLift
+three_verified proof_bytes=77406 root_C_plus_suffix_bytes=71169
+baseline_exact_commitments=true
+timed-lookup.log
+proof_bytes separate=142058.000000 chained=74232.000000 saved=47.75%
+prove_s separate=0.373423 chained=0.260826 saved=30.15%
+verify_s separate=0.007816 chained=0.005291 saved=32.31%
+phase abc A root_prove[1] median_ms=55.9000
+phase abc B root_prove[1] median_ms=71.0000
+phase abc C root_prove[1] median_ms=73.2000
+phase abc C recursive_prove[1] median_ms=145.0000
+phase abc C terminal_prove[1] median_ms=3.1100
+phase abc C suffix_prove[1] median_ms=148.0000
+phase abc C root_verify[1] median_ms=1.0400
+phase abc C root_verify[2] median_ms=1.2000
+phase abc C root_verify[3] median_ms=1.2100
+phase abc C recursive_verify[1] median_ms=2.2100
+phase abc C terminal_verify[1] median_ms=0.7210
+phase abc C suffix_verify[1] median_ms=2.9500
+phase AB root_prove[1] median_ms=51.9000
+phase AB root_prove[2] median_ms=68.0000
+phase AB recursive_prove[1] median_ms=137.0000
+phase AB terminal_prove[1] median_ms=3.1000
+phase AB suffix_prove[1] median_ms=141.0000
+phase AB root_verify[1] median_ms=1.0300
+phase AB root_verify[2] median_ms=1.1900
+phase AB recursive_verify[1] median_ms=2.1800
+phase AB terminal_verify[1] median_ms=0.7150
+phase AB suffix_verify[1] median_ms=2.9100
+phase A root_prove[1] median_ms=51.9000
+phase A recursive_prove[1] median_ms=133.0000
+phase A terminal_prove[1] median_ms=2.9900
+phase A suffix_prove[1] median_ms=136.0000
+phase A root_verify[1] median_ms=1.0100
+phase A recursive_verify[1] median_ms=2.0900
+phase A terminal_verify[1] median_ms=0.6980
+phase A suffix_verify[1] median_ms=2.8300
+phase B root_prove[1] median_ms=51.7000
+phase B recursive_prove[1] median_ms=131.0000
+phase B terminal_prove[1] median_ms=2.8500
+phase B suffix_prove[1] median_ms=134.0000
+phase B root_verify[1] median_ms=1.0200
+phase B recursive_verify[1] median_ms=2.0800
+phase B terminal_verify[1] median_ms=0.6940
+phase B suffix_verify[1] median_ms=2.8100
+
+carry A->B logical=15724160 packed_bytes=5896560 commitment_coefficients=32 setup_prefix=true root_wire_bytes=3981 point_vars=24 A_dim=512 A_rank=2 A_basis=3 A_digits=1 B_dim=128 B_rank=1 B_basis=4 B_digits=16 slots_per_block=512 live_blocks=60 B_slices=CommitmentSliceCount(2) payload=Compressed relation=QuotientLift
+carry B->C logical=15611904 packed_bytes=7805952 commitment_coefficients=32 setup_prefix=true root_wire_bytes=4806 point_vars=24 A_dim=512 A_rank=2 A_basis=4 A_digits=1 B_dim=128 B_rank=1 B_basis=4 B_digits=16 slots_per_block=512 live_blocks=60 B_slices=CommitmentSliceCount(2) payload=Compressed relation=QuotientLift
+three_verified proof_bytes=84074 root_C_plus_suffix_bytes=75287
+baseline_exact_commitments=false
+timed-prefix.log
+proof_bytes separate=148187.000000 chained=78895.000000 saved=46.76%
+prove_s separate=0.793194 chained=0.691557 saved=12.81%
+verify_s separate=0.008206 chained=0.005224 saved=36.34%
+phase abc A root_prove[1] median_ms=174.0000
+phase abc B root_prove[1] median_ms=296.0000
+phase abc C root_prove[1] median_ms=302.0000
+phase abc C recursive_prove[1] median_ms=253.0000
+phase abc C terminal_prove[1] median_ms=3.2500
+phase abc C suffix_prove[1] median_ms=257.0000
+phase abc C root_verify[1] median_ms=0.7760
+phase abc C root_verify[2] median_ms=1.0100
+phase abc C root_verify[3] median_ms=0.9790
+phase abc C recursive_verify[1] median_ms=2.6800
+phase abc C terminal_verify[1] median_ms=0.7830
+phase abc C suffix_verify[1] median_ms=3.4800
+phase AB root_prove[1] median_ms=168.0000
+phase AB root_prove[2] median_ms=291.0000
+phase AB recursive_prove[1] median_ms=229.0000
+phase AB terminal_prove[1] median_ms=3.1600
+phase AB suffix_prove[1] median_ms=232.0000
+phase AB root_verify[1] median_ms=0.6540
+phase AB root_verify[2] median_ms=0.9940
+phase AB recursive_verify[1] median_ms=2.6300
+phase AB terminal_verify[1] median_ms=0.7620
+phase AB suffix_verify[1] median_ms=3.4100
+phase A root_prove[1] median_ms=166.0000
+phase A recursive_prove[1] median_ms=227.0000
+phase A terminal_prove[1] median_ms=3.1200
+phase A suffix_prove[1] median_ms=230.0000
+phase A root_verify[1] median_ms=0.6080
+phase A recursive_verify[1] median_ms=2.6300
+phase A terminal_verify[1] median_ms=0.7830
+phase A suffix_verify[1] median_ms=3.4300
+phase B root_prove[1] median_ms=167.0000
+phase B recursive_prove[1] median_ms=226.0000
+phase B terminal_prove[1] median_ms=3.2400
+phase B suffix_prove[1] median_ms=230.0000
+phase B root_verify[1] median_ms=0.6070
+phase B recursive_verify[1] median_ms=2.6100
+phase B terminal_verify[1] median_ms=0.7670
+phase B suffix_verify[1] median_ms=3.4000

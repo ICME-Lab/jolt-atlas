@@ -1,0 +1,24 @@
+[package]
+name = "akita-fold-check"
+version = "0.1.0"
+edition = "2021"
+default-run = "akita-fold-check"
+[dependencies]
+akita-config = { path = "akita/crates/akita-config", features = ["test-support"] }
+akita-cpu-backend = { path = "akita/crates/akita-cpu-backend" }
+akita-params = { path = "akita/crates/akita-params" }
+akita-pcs = { path = "akita/crates/akita-pcs" }
+akita-planner = { path = "akita/crates/akita-planner" }
+akita-prover = { path = "akita/crates/akita-prover" }
+akita-schedules = { path = "akita/crates/akita-schedules" }
+akita-types = { path = "akita/crates/akita-types" }
+akita-verifier = { path = "akita/crates/akita-verifier" }
+akita-transcript = { path = "akita/crates/akita-transcript", features = ["prover"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+jolt-field = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false, features = ["asm", "solinas"] }
+
+[profile.release.package.akita-fold-check]
+opt-level = 1
+
+[workspace]

@@ -1,0 +1,219 @@
+diff --git a/crates/common/Cargo.toml b/crates/common/Cargo.toml
+index bac6f47..3828c0a 100644
+--- a/crates/common/Cargo.toml
++++ b/crates/common/Cargo.toml
+@@ -8,6 +8,7 @@ license.workspace = true
+ [features]
+ default = ["parallel"]
+ parallel = ["dep:rayon"]
++opening-no-pow = []
+
+ [dependencies]
+ crypto-primitives = { workspace = true }
+diff --git a/crates/common/src/security.rs b/crates/common/src/security.rs
+index eb0217b..e792308 100644
+--- a/crates/common/src/security.rs
++++ b/crates/common/src/security.rs
+@@ -21,9 +21,11 @@ impl SecurityLevel {
+     /// Returns `ceil(log2(coefficient)) + target - 128`, bounded below by zero.
+     ///
+     /// This covers a challenge block with error at most `coefficient / 2^128`.
+-    /// A zero coefficient needs no grinding.
++    /// A zero coefficient needs no grinding. The opening-no-pow feature
++    /// disables these BitZ challenge boundaries without changing the PCS profile.
++    /// Ligerito derives its PoW schedule separately.
+     pub const fn grinding_bits(self, coefficient: usize) -> u32 {
+-        if coefficient == 0 {
++        if cfg!(feature = "opening-no-pow") || coefficient == 0 {
+             return 0;
+         }
+         let log_coefficient = usize::BITS - (coefficient - 1).leading_zeros();
+@@ -35,6 +37,18 @@ impl SecurityLevel {
+ mod tests {
+     use super::*;
+
++    #[cfg(feature = "opening-no-pow")]
++    #[test]
++    fn opening_no_pow_keeps_profile_tags_and_disables_grinding() {
++        for (profile, tag) in [(SecurityLevel::Bits100, 100), (SecurityLevel::Bits128, 128)] {
++            assert_eq!(profile.bits(), tag);
++            for coefficient in [2, 3, 7, 8, 28] {
++                assert_eq!(profile.grinding_bits(coefficient), 0);
++            }
++        }
++    }
++
++    #[cfg(not(feature = "opening-no-pow"))]
+     #[test]
+     fn grinding_covers_the_integer_error_coefficient() {
+         for (coefficient, expected) in [(0, 0), (1, 0), (2, 1), (3, 2), (7, 3), (8, 3), (15, 4)] {
+diff --git a/crates/gkr/src/lib.rs b/crates/gkr/src/lib.rs
+index bec0ba0..d507c0b 100644
+--- a/crates/gkr/src/lib.rs
++++ b/crates/gkr/src/lib.rs
+@@ -1230,10 +1230,8 @@ mod tests {
+         }
+     }
+
+-    // At 128 bits every cubic challenge is ground: the proof carries a nonce
+-    // per sumcheck round, and the verifier rejects a changed one.
+     #[test]
+-    fn gpgkr_security_targets_replay_and_reject_changed_nonces() {
++    fn gpgkr_security_targets_replay_and_reject_tampering() {
+         let (shape, packed, row_images) = instance(SMALLEST, Bits::Drawn, 6);
+         let table = table(shape, &packed);
+         let leaves = leaves(&table, &row_images);
+@@ -1244,14 +1242,16 @@ mod tests {
+
+         // One cubic challenge per coordinate of each layer's point, from the
+         // output's `s` up to the leaves' `log_bits - 1`, each with an
+-        // eight-byte nonce.
++        // eight-byte nonce when grinding is enabled.
+         let cubic_challenges: usize = (shape.log_columns()..shape.log_bits()).sum();
++        let nonce_bytes = usize::from(Bits128.grinding_bits(3) != 0) * 8;
+         assert_eq!(
+             proof.narg_string.len(),
+-            unground.narg_string.len() + 8 * cubic_challenges
++            unground.narg_string.len() + nonce_bytes * cubic_challenges
+         );
+-        // The first cubic message occupies two canonical field elements.
+-        proof.narg_string[32] ^= 1;
++        // Change the first nonce, or the first coefficient if there is no nonce.
++        let offset = if nonce_bytes != 0 { 32 } else { 0 };
++        proof.narg_string[offset] ^= 1;
+         assert!(!verify(&leaves, &output, &proof, Bits128));
+     }
+
+diff --git a/crates/post_gkr/src/lib.rs b/crates/post_gkr/src/lib.rs
+index 81a81a1..2b379ef 100644
+--- a/crates/post_gkr/src/lib.rs
++++ b/crates/post_gkr/src/lib.rs
+@@ -466,7 +466,7 @@ mod tests {
+         let rounds = 8;
+         for security in [Bits100, Bits128] {
+             let (sent, proof) = reduced(&leaf, security);
+-            let nonce_bytes = usize::from(security == Bits128) * 8;
++            let nonce_bytes = usize::from(security.grinding_bits(2) != 0) * 8;
+             assert_eq!(proof.narg_string.len(), rounds * (32 + nonce_bytes) + 16);
+             assert_eq!(verified(&leaf, &proof, security), Ok(sent.clone()));
+             let (point, target) = mle(&sent);
+@@ -476,7 +476,12 @@ mod tests {
+                 Bits100 => Bits128,
+                 Bits128 => Bits100,
+             };
+-            assert!(verified(&leaf, &proof, other).is_err());
++            // The standalone reduction distinguishes these profiles only by grinding.
++            if security.grinding_bits(2) == other.grinding_bits(2) {
++                assert_eq!(verified(&leaf, &proof, other), Ok(sent));
++            } else {
++                assert!(verified(&leaf, &proof, other).is_err());
++            }
+
+             if nonce_bytes != 0 {
+                 for round in 0..rounds {
+diff --git a/crates/tests/tests/cpu_reference.rs b/crates/tests/tests/cpu_reference.rs
+new file mode 100644
+index 0000000..9015f3e
+--- /dev/null
++++ b/crates/tests/tests/cpu_reference.rs
+@@ -0,0 +1,86 @@
++//! Native World BitZ proofs for the CPU reference used by the CUDA prefix.
++
++use common::{SecurityLevel, Shape};
++use host::wire_proof;
++use num_traits::ConstOne;
++use tests::{Instance, prover_transcript, verifier_transcript};
++
++type F = field::FqDefault;
++
++#[test]
++fn column_folds_have_no_extra_record_when_opening_pow_is_disabled() {
++    let shape = Shape::for_log_bits(20).unwrap();
++    let security = SecurityLevel::Bits128;
++    let instance = Instance::<F>::with_security(shape, 51, security);
++    let mut transcript = prover_transcript();
++    let sent = instance
++        .prover
++        .send_fold(
++            &instance.claim,
++            &instance.table(),
++            &mut transcript,
++            security,
++        )
++        .unwrap();
++    let proof = transcript.finish();
++
++    let nonce_bytes = if security.grinding_bits(shape.log_columns()) == 0 {
++        0
++    } else {
++        size_of::<u64>()
++    };
++    assert_eq!(
++        proof.narg_string.len(),
++        shape.columns() * size_of::<u128>() + nonce_bytes
++    );
++    assert!(proof.hints.is_empty());
++
++    let mut transcript = verifier_transcript(&proof);
++    let received = instance
++        .verifier
++        .receive_fold(&instance.claim, &mut transcript, security)
++        .unwrap();
++    assert_eq!(sent.zeta, received.zeta);
++    transcript.check_eof().unwrap();
++}
++
++#[test]
++fn dense_reference_proofs_round_trip_under_both_world_profiles() {
++    let shape = Shape::for_log_bits(20).unwrap();
++    for security in [SecurityLevel::Bits100, SecurityLevel::Bits128] {
++        let mut instance = Instance::<F>::with_security(shape, 52, security);
++        let mut transcript = instance.transcript.take().unwrap();
++        instance
++            .prover
++            .prove(
++                &instance.claim,
++                &instance.pcs,
++                &instance.data,
++                instance.packed.clone(),
++                &mut transcript,
++            )
++            .unwrap();
++
++        let encoded = wire_proof::encode(&transcript.finish());
++        let proof = wire_proof::decode(&encoded).unwrap();
++        instance
++            .verify(
++                &instance.claim,
++                &instance.pcs,
++                instance.com,
++                verifier_transcript(&proof),
++            )
++            .unwrap();
++        let wrong_claim = instance.with_target(instance.claim.target() + F::ONE);
++        assert!(
++            instance
++                .verify(
++                    &wrong_claim,
++                    &instance.pcs,
++                    instance.com,
++                    verifier_transcript(&proof)
++                )
++                .is_err()
++        );
++    }
++}
+diff --git a/crates/tests/tests/prove.rs b/crates/tests/tests/prove.rs
+index 01dd543..4ad64e0 100644
+--- a/crates/tests/tests/prove.rs
++++ b/crates/tests/tests/prove.rs
+@@ -215,7 +215,8 @@ fn the_128_bit_profile_verifies_and_rejects_replay_or_tampering() {
+         Err(VerifyError::Fold(ReceiveError::TargetMismatch))
+     );
+
+-    // The first nonce follows the column folds.
++    // Tamper with the first record after the column folds. It is a nonce
++    // when the prefix PoW is enabled and a GKR message otherwise.
+     proof.narg_string[16 * instance.params.shape().columns()] ^= 0xff;
+     assert!(verify(&instance.claim, &instance.pcs, &proof).is_err());
+ }

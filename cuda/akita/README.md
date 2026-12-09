@@ -2,10 +2,9 @@
 
 This directory implements CUDA opening components over
 `Ext2<Prime64Offset59>`. The native library does not link Akita's Rust prover.
-The protocol baseline is Akita revision
-`b2a2506e0f3b4f86321106d253c4a8521c434e99` with the
-[round-PoW policy](upstream-sumcheck-no-pow.patch). The policy disables
-sumcheck-round PoW and retains scheduled work between sumchecks.
+The reference uses the [Akita upstream subtree](reference/upstream/).
+The local policy disables sumcheck-round PoW and retains scheduled work
+between sumchecks.
 
 ## Stage 1
 
@@ -204,16 +203,15 @@ through `sumcheck-check --check-opening-components`. A synthetic opening
 graph and terminal successor binding are included in
 `commitment-check --binding-oracle binding.akcommit`.
 
-Apply `upstream-sumcheck-no-pow.patch` to the pinned checkout to verify a
-proof for the deterministic recursive reference input, whose smallest
-admitted root has 21 variables. `--write-opening-reference` generates and
+Use the Akita subtree to verify a proof for the deterministic recursive
+reference input, whose smallest admitted root has 21 variables. `--write-opening-reference` generates and
 verifies a CPU fixture for comparison.
 
 ```sh
-python3 export-commitment.py /path/to/akita ./build --write-opening-layout layout.txt --variables 21
-python3 export-commitment.py /path/to/akita ./build --write-opening-case opening.akdense --variables 21
+python3 export-commitment.py ./build --write-opening-layout layout.txt --variables 21
+python3 export-commitment.py ./build --write-opening-case opening.akdense --variables 21
 build/sm_103/commitment-check --dense-opening layout.txt opening.akdense proof.bin
-python3 export-commitment.py /path/to/akita ./build --verify-opening proof.bin --variables 21
+python3 export-commitment.py ./build --verify-opening proof.bin --variables 21
 ```
 
 ### Fp64 one-hot commitment and opening
@@ -239,19 +237,18 @@ for each fold. Setup and file transfers are outside the timed intervals.
 
 Use the same generated indicator table and opening claim with each of
 the direct catalogs for a comparison at 28 variables. The schedules
-select their own parameters and recursive folds. Apply the sumcheck Pow
-patch to the pinned upstream checkout.
+select their own parameters and recursive folds.
 
 ```sh
-python3 export-commitment.py /path/to/akita ./build --onehot --variables 28 --write-opening-layout onehot.layout
-python3 export-commitment.py /path/to/akita ./build --onehot --variables 28 --write-opening-case onehot.case
-python3 export-commitment.py /path/to/akita ./build --matched-dense --variables 28 --write-opening-layout dense.layout
-python3 export-commitment.py /path/to/akita ./build --matched-dense --variables 28 --write-opening-case dense.case
+python3 export-commitment.py ./build --onehot --variables 28 --write-opening-layout onehot.layout
+python3 export-commitment.py ./build --onehot --variables 28 --write-opening-case onehot.case
+python3 export-commitment.py ./build --matched-dense --variables 28 --write-opening-layout dense.layout
+python3 export-commitment.py ./build --matched-dense --variables 28 --write-opening-case dense.case
 
 build/sm_103/commitment-check --onehot-opening onehot.layout onehot.case onehot.proof
 build/sm_103/commitment-check --dense-opening dense.layout dense.case dense.proof
-python3 export-commitment.py /path/to/akita ./build --onehot --variables 28 --verify-opening onehot.proof
-python3 export-commitment.py /path/to/akita ./build --matched-dense --variables 28 --verify-opening dense.proof
+python3 export-commitment.py ./build --onehot --variables 28 --verify-opening onehot.proof
+python3 export-commitment.py ./build --matched-dense --variables 28 --verify-opening dense.proof
 ```
 
 ## Build and check

@@ -10,7 +10,7 @@ The stage takes a column-major bit table, row images and the transcript state af
 
 ## Build and check
 
-Use CUDA 13.3 or newer with `clmad` support for the target. Build products are separated by GPU architecture. The verifier needs Rust 1.97 or newer and the pinned World checkout at `./reference/.upstream`. Apply the tracked CPU patches using `./reference/verify.sh` before building the oracle.
+Use CUDA 13.3 or newer with `clmad` support for the target. Build products are separated by GPU architecture. The verifier needs Rust 1.97 or newer and uses the World BitZ and Flock subtrees. Run these commands from `cuda/bitz/`.
 
 ```sh
 CUDA_ARCH=sm_120 ./check.sh
@@ -80,8 +80,7 @@ basis share the GKR arena.
 After column totals, a separate stream hashes their ordered little-endian bytes
 with BLAKE3. The final reduction and sampling share one CUDA kernel. Only the
 column binding (label, count, digest) reaches SHAKE128. The graph joins that
-stream after packing and building the product tree. Regenerate fixtures and
-reference exports with the patched CPU prover before comparing proofs. Row
+stream after packing and building the product tree. Generate fixtures and reference exports with the vendored CPU prover. Row
 projection shares the low-coordinate table across the column tiles.
 
 ```sh

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export the CPU oracle and B300 workload from a pinned Akita checkout."""
+"""Export the CPU oracle and B300 workload from the Akita subtree."""
 import argparse
 import json
 from pathlib import Path
@@ -8,13 +8,11 @@ import subprocess
 import tempfile
 
 
-REVISION = "b2a2506e0f3b4f86321106d253c4a8521c434e99"
 JOLT = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("akita", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--toolchain", default="1.99.1")
     parser.add_argument("--target-dir", type=Path)
@@ -30,10 +28,7 @@ def main():
     args = parser.parse_args()
     if args.onehot and args.matched_dense:
         parser.error("choose --onehot or --matched-dense")
-    root = args.akita.resolve()
-    actual = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
-    if actual != REVISION:
-        parser.error(f"Expected Akita {REVISION}, found {actual}")
+    root = Path(__file__).resolve().parent / "reference" / "upstream"
     files = ("oracle.akcommit", "workload.akcommit", "binding.akcommit")
     output = args.output.resolve()
     opening = args.verify_opening or args.write_opening_reference or args.write_opening_case

@@ -2,7 +2,7 @@
 
 #include <cuda_runtime.h>
 #include <cstdint>
-#include "vendor/flock/f128.cuh"
+#include "vendor/flock-cuda/cuda-ghash/f128.cuh"
 
 namespace bitz_cuda {
 

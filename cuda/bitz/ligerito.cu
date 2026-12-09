@@ -204,8 +204,8 @@ cudaError_t add_ligerito_grind(cudaGraph_t graph, cudaGraphNode_t previous, Shak
 } // namespace
 } // namespace bitz_cuda
 
-#include "vendor/flock/ntt_f128.cuh"
-#include "vendor/flock/ntt_transpose.cuh"
+#include "vendor/flock-cuda/cuda-ghash/ntt_f128.cuh"
+#include "vendor/flock-cuda/cuda-ghash/ntt_transpose.cuh"
 #include "ligerito_kernels.cuh"
 
 #include <algorithm>

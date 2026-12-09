@@ -33,7 +33,7 @@ crypto-bigint = "0.7.5"
 crypto-primitives = { git = "https://github.com/NethermindEth/crypto-primitives.git", rev = "b744c74", features = ["rand"] }
 crypto-primitives-proc-macros = { git = "https://github.com/NethermindEth/crypto-primitives.git", rev = "3c4232b" }
 divan = "0.1.21"
-flock-core = { git = "https://github.com/succinctlabs/flock.git", rev = "879072249e52b8b9054bf0c6a034cec20f8f6fc7" }
+flock-core = { path = "../../vendor/flock-rust/crates/flock-core" }
 num-bigint = "0.4"
 num-traits = "0.2"
 pastey = "0.2.3"

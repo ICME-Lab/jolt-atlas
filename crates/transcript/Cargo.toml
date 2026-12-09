@@ -1,0 +1,12 @@
+[package]
+name = "transcript"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+blake3 = { workspace = true }
+field = { workspace = true, features = ["spongefish"] }
+spongefish = { workspace = true }
+thiserror = { workspace = true }

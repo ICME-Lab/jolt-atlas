@@ -27,20 +27,81 @@ where
         extension_degree,
         Cfg::sis_modulus_profile().modulus(),
     )?;
-    akita_params::derive_transcript_grinding_plan_from_public_shape(
+    let plan = akita_params::derive_transcript_grinding_plan_from_public_shape(
         schedule,
         root_layout,
         challenge_order,
         extension_degree,
         setup_batch_level,
-    )
+    )?;
+    use crate::proof_optimized::fp64;
+    type RecursiveDense = crate::RecursiveCommitmentConfig<fp64::Dense>;
+    let family = Cfg::schedule_family_name();
+    if cfg!(feature = "cuda-sumcheck-no-pow")
+        && (family == fp64::Dense::schedule_family_name()
+            || family == fp64::OneHot::schedule_family_name()
+            || family == RecursiveDense::schedule_family_name())
+    {
+        return plan.without_sumcheck_round_work();
+    }
+    Ok(plan)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::proof_optimized::fp128;
-    use akita_params::{GrindingQueryKind, GrindingSite, GRINDING_NONCE_SLACK_BITS};
+    use akita_params::{GRINDING_NONCE_SLACK_BITS, GrindingQueryKind, GrindingSite};
+
+    #[cfg(feature = "cuda-sumcheck-no-pow")]
+    #[test]
+    fn cuda_profile_omits_only_sumcheck_work() {
+        use crate::proof_optimized::fp64;
+
+        check_cuda_policy::<fp64::Dense>(29);
+        check_cuda_policy::<crate::RecursiveCommitmentConfig<fp64::Dense>>(29);
+        check_cuda_policy::<fp64::OneHot>(28);
+    }
+
+    #[cfg(feature = "cuda-sumcheck-no-pow")]
+    fn check_cuda_policy<Cfg: CommitmentConfig>(variables: usize) {
+        let catalog = crate::test_support::workspace_schedule_catalog::<Cfg>(
+            akita_params::ChunkedWitnessCfg::default_non_chunked(),
+        )
+        .unwrap();
+        let layout = OpeningClaimsLayout::new(variables, 1).unwrap();
+        let row = catalog
+            .resolve_key(&akita_params::ScheduleLookupKey::single(
+                layout.root_final_group_layout().unwrap(),
+            ))
+            .unwrap();
+        let canonical = akita_params::derive_transcript_grinding_plan_from_public_shape(
+            row.schedule(),
+            &layout,
+            ChallengeFieldOrder::from_field(64, 2, Cfg::sis_modulus_profile().modulus()).unwrap(),
+            2,
+            None,
+        )
+        .unwrap();
+        let selected =
+            derive_transcript_grinding_plan::<Cfg>(row.schedule(), &layout, None).unwrap();
+        assert_eq!(
+            canonical.expanded_query_count(),
+            selected.expanded_query_count()
+        );
+        assert_eq!(canonical.runs().len(), selected.runs().len());
+        assert_ne!(canonical.digest().unwrap(), selected.digest().unwrap());
+        assert!(canonical.nonce_max_bytes() > selected.nonce_max_bytes());
+        for (before, after) in canonical.runs().iter().zip(selected.runs()) {
+            if matches!(before.site(), GrindingSite::SumcheckRound { .. }) {
+                assert_eq!(before.site(), after.site());
+                assert_eq!(before.loss_factor(), after.loss_factor());
+                assert_eq!((after.grind_bits(), after.nonce_bits()), (0, 0));
+            } else {
+                assert_eq!(before, after);
+            }
+        }
+    }
 
     #[test]
     fn production_onehot_plan_is_canonical_and_fully_priced() {

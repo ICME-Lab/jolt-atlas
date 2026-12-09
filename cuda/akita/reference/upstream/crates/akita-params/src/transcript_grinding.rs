@@ -1,7 +1,7 @@
 //! Public transcript-grinding policy and canonical replay plan.
 
-use crate::descriptor_bytes::digest_descriptor_bytes;
 use crate::OpeningMethod;
+use crate::descriptor_bytes::digest_descriptor_bytes;
 use akita_error::AkitaError;
 use akita_transcript::nonce_max_bytes;
 
@@ -867,6 +867,24 @@ impl GrindingPlan {
             nonce_max_bytes: cost.nonce_max_bytes,
             expanded_query_count: cost.expanded_query_count,
         })
+    }
+
+    /// Remove the work targets of sumcheck rounds from an already validated
+    /// plan. The sites and their loss factors remain part of the transcript.
+    /// This selects a different soundness policy and proof format.
+    pub fn without_sumcheck_round_work(mut self) -> Result<Self, AkitaError> {
+        let mut accumulator = GrindingPlanAccumulator::new(self.challenge_order);
+        for run in &mut self.runs {
+            if matches!(run.site(), GrindingSite::SumcheckRound { .. }) {
+                run.grind_bits = 0;
+                run.nonce_bits = 0;
+            }
+            accumulator.count_repeated(*run, 1)?;
+        }
+        let cost = accumulator.cost();
+        self.total_nonce_bits = cost.total_nonce_bits;
+        self.nonce_max_bytes = cost.nonce_max_bytes;
+        Ok(self)
     }
 
     /// Compact ordered runs in this validated plan.

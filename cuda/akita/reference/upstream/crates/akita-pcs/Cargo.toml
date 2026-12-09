@@ -29,6 +29,7 @@ features = ["parallel", "transcript-keccak"]
 ignored = ["akita-setup"]
 
 [features]
+cuda-sumcheck-no-pow = ["akita-config/cuda-sumcheck-no-pow"]
 default = ["parallel", "transcript-keccak"]
 transcript-blake2b = [
   "akita-challenges/transcript-blake2b",

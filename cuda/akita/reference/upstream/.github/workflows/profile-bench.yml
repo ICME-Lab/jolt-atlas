@@ -1,0 +1,670 @@
+# Benchmarks run on the large runner, which is billed per minute. Every push to
+# main benchmarks and uploads its profile binaries, which later pull requests
+# reuse as their merge-base baseline. A pull request benchmarks only with the
+# run-benchmarks label: once when labelled, then on every push while labelled.
+name: Akita Profile Benchmarks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: ["**", main]
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: write
+
+env:
+  CARGO_TERM_COLOR: always
+  # Custom benchmark runners occasionally expose certificate chains that
+  # libgit2 rejects. Use the system Git client for pinned Git dependencies.
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  AKITA_BENCH_ARTIFACT_NAME: profile-bench-data
+  # The active benchmark path is pinned to explicit preset modes. It deliberately
+  # does not use the old adaptive `full`/`onehot` selectors.
+  # Every cell folds securely under honest committed-fold A-role pricing.
+  #
+  # Ring-degree choice differs by field:
+  # - Small prime fields use generated adaptive catalogs. fp32 admits A through
+  #   D1024 with a D64/D128 suffix; fp64 admits A through D2048 with a D64/D128 suffix.
+  # - fp128: `onehot_fp128` is the canonical direct one-hot profile. Recursive
+  #   and distributed profiles use the corresponding adaptive catalogs.
+  AKITA_BENCH_MODE: onehot_fp128
+  AKITA_BENCH_RUNS: "3"
+  # One warmup process per case is discarded before the measured processes.
+  # This lets the runner reach a steady state and warms operating system file
+  # caches. Each measured process constructs fresh setup and local state.
+  AKITA_BENCH_WARMUPS: "1"
+  # The profile example emits LEB128 nonce accounting and every public
+  # grinding-plan run. The detailed report separates semantic nonce bits,
+  # worst-case bytes, and expanded query counts by fold and query.
+
+concurrency:
+  # Adding any other label must not cancel a running benchmark.
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{
+    (github.event.action == 'labeled' && github.event.label.name != 'run-benchmarks') && github.run_id || 'bench' }}
+  cancel-in-progress: true
+
+jobs:
+  # Cases are split across parallel jobs. Merge-base baseline policy lives in
+  # `scripts/profile_bench_merge_base_policy.py`: per-case mode/catalog checks,
+  # then interleaved benchmarking for supported cases only. Unlike the former
+  # smoke fallback, metadata, build, and supported baseline runtime errors fail CI.
+  bench:
+    name: Bench (${{ matrix.group.name }})
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-benchmarks') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'run-benchmarks'))
+    runs-on: GitHubRunner-Large-Public
+    strategy:
+      fail-fast: false
+      matrix:
+        # Group names are index-prefixed so the `report` glob sorts
+        # deterministically, fixing case order in the comment. `cases` is a
+        # newline-separated list of MODE:NUM_VARS:NUM_POLYS[:SETUP_MODE] specs.
+        #
+        # K=16 one-hot cases use fp32 nv31, fp64 nv32, fp128 nv33,
+        # multi-group finals nv31 (W8R2 nv29), and distributed singletons nv29.
+        group:
+          - name: 1-fp32-base
+            profile_feature: profile-ci-fp32
+            cases: |
+              dense_fp32:30:1
+              onehot_fp32:31:1
+          - name: 2-fp64-base
+            profile_feature: profile-ci-fp64
+            cases: |
+              dense_fp64:29:1
+              onehot_fp64:32:1
+          - name: 3-fp128-base
+            profile_feature: profile-ci-fp128-base
+            cases: |
+              dense_fp128:28:1
+              onehot_fp128:33:1:direct
+              onehot_fp128:33:1:recursive
+          - name: 4-multi-group-direct
+            profile_feature: profile-ci-multi-group-direct
+            cases: |
+              onehot_fp128_multi_group:31:4:direct
+          - name: 5-multi-group-recursive
+            profile_feature: profile-ci-multi-group-recursive
+            cases: |
+              onehot_fp128_multi_group_recursive:31:4:recursive
+          - name: 6-multi-group-recursive-w8r2
+            profile_feature: profile-ci-multi-group-recursive-w8r2
+            cases: |
+              onehot_fp128_multi_group_recursive_multi_chunk_w8r2:29:4:recursive
+          - name: 7-distributed
+            profile_feature: profile-ci-distributed
+            cases: |
+              onehot_fp128_multi_chunk_w2r2:29:1
+              onehot_fp128_multi_chunk_w4r2:29:1
+              onehot_fp128_multi_chunk_w8r2:29:1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Initialize benchmark paths
+        id: initialize
+        run: |
+          group_dir="$RUNNER_TEMP/bench/${{ matrix.group.name }}"
+          mkdir -p "$group_dir"
+          profile_threads="$(nproc)"
+          if [ "$profile_threads" -lt 2 ]; then
+            echo "Profile CI requires at least two CPUs for the multi threaded verifier timing" >&2
+            exit 1
+          fi
+          echo "AKITA_BENCH_GROUP_DIR=$group_dir" >> "$GITHUB_ENV"
+          # pr/ holds the PR-side summary, base/ the merge-base side; both go
+          # into one per-group handoff artifact for the report job.
+          echo "AKITA_BENCH_ARTIFACT_DIR=$group_dir/pr" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_MAIN_BASELINE_DIR=$group_dir/base" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_SOURCE_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_SOURCE_BRANCH=${{ github.head_ref || github.ref_name }}" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_BASE_REF=" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_MERGE_BASE_SHA=" >> "$GITHUB_ENV"
+          echo "AKITA_PROFILE_PROVE_THREADS=$profile_threads" >> "$GITHUB_ENV"
+          echo "AKITA_PROFILE_VERIFY_THREADS=$profile_threads" >> "$GITHUB_ENV"
+
+      - name: Determine PR benchmark merge base
+        id: merge_base
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { execFileSync } = require('child_process');
+            const pullRequest = context.payload.pull_request;
+
+            core.exportVariable('AKITA_BENCH_BASE_REF', pullRequest.base.ref);
+            core.exportVariable('AKITA_BENCH_SOURCE_SHA', pullRequest.head.sha);
+            core.exportVariable('AKITA_BENCH_SOURCE_BRANCH', pullRequest.head.ref);
+
+            let mergeBaseSha = '';
+            try {
+              mergeBaseSha = execFileSync(
+                'git',
+                ['merge-base', pullRequest.base.sha, pullRequest.head.sha],
+                { encoding: 'utf8' }
+              ).trim();
+            } catch (error) {
+              core.setFailed(`Could not determine benchmark merge base: ${error.message}`);
+            }
+            if (mergeBaseSha) {
+              core.exportVariable('AKITA_BENCH_MERGE_BASE_SHA', mergeBaseSha);
+            }
+
+      - name: Resolve merge-base baseline eligibility
+        id: baseline_metadata
+        if: github.event_name == 'pull_request'
+        env:
+          AKITA_BENCH_GROUP_CASES: ${{ matrix.group.cases }}
+        run: |
+          case_args=()
+          while IFS= read -r case_spec; do
+            if [ -n "$case_spec" ]; then
+              case_args+=(--case "$case_spec")
+            fi
+          done <<< "$AKITA_BENCH_GROUP_CASES"
+
+          python3 scripts/profile_bench_merge_base_policy.py \
+            --merge-base-ref "$AKITA_BENCH_MERGE_BASE_SHA" \
+            --github-env "$GITHUB_ENV" \
+            --output "$AKITA_BENCH_GROUP_DIR/baseline-eligibility.json" \
+            "${case_args[@]}"
+
+      # Pin a fixed baseline ISA instead of `-C target-cpu=native`.
+      # GitHub-hosted `ubuntu-latest` is a heterogeneous fleet (Skylake,
+      # Cascade Lake, Ice Lake, Zen3), so `native` compiles a different binary
+      # per run. The PR run and the main-baseline run then build for, and
+      # execute on, different CPUs, which makes the per-baseline deltas
+      # apples-to-oranges and produced phantom setup-time "regressions". Every
+      # CPU in that fleet supports AVX2, so `x86-64-v3` is a deterministic
+      # floor that still keeps SIMD enabled so bench wall-time stays within the
+      # hosted-runner budget.
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          rustflags: -D warnings -C target-cpu=x86-64-v3
+          cache: false
+          components: rustfmt
+
+      - name: Record CPU fingerprint
+        run: |
+          echo "::group::CPU fingerprint"
+          lscpu || head -n 40 /proc/cpuinfo
+          echo "::endgroup::"
+
+      # PR deltas compare binaries measured on the same custom runner so
+      # hardware differences cannot create false changes.
+      - name: Verify profile benchmark feature coverage
+        run: ./scripts/check_profile_ci_features.sh
+
+      - name: Build merge-base profile binary
+        id: baseline_build
+        if: github.event_name == 'pull_request' && env.AKITA_BENCH_BASELINE_AVAILABLE == '1'
+        env:
+          AKITA_BENCH_PROFILE_FEATURE: ${{ matrix.group.profile_feature }}
+          AKITA_BENCH_GROUP: ${{ matrix.group.name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git worktree add "$RUNNER_TEMP/bench-base" "$AKITA_BENCH_MERGE_BASE_SHA"
+          mkdir -p "$RUNNER_TEMP/bench-bins"
+          features="parallel,$AKITA_BENCH_PROFILE_FEATURE"
+          fallback_features="parallel,profile-ci"
+          # Build the merge base with its own default sponge. Older revisions turn
+          # on that default through akita-sis-estimator, so naming a different
+          # sponge there enables both.
+          for backend in transcript-keccak transcript-blake2b; do
+            if python3 scripts/cargo_feature_exists.py --root "$RUNNER_TEMP/bench-base" \
+                --default akita-pcs "$backend"; then
+              features="$features,$backend"
+              fallback_features="$fallback_features,$backend"
+              break
+            fi
+          done
+          # The push to main that benchmarked the merge base uploaded its binary.
+          # Reuse it only when it was built exactly as the build below would build
+          # it: same features, flags and compiler. The binary also reads schedule
+          # artifacts at runtime from the checkout it was built in, which here is
+          # this pull request's checkout at the same path. So reuse it only when
+          # that checkout holds the merge base's schedule artifacts.
+          if ! git diff --quiet "$AKITA_BENCH_MERGE_BASE_SHA" -- artifacts/schedules; then
+            echo "This checkout's schedule artifacts differ from the merge base; building it"
+          elif (cd "$RUNNER_TEMP/bench-base" &&
+              python3 scripts/cargo_feature_exists.py akita-pcs "$AKITA_BENCH_PROFILE_FEATURE"); then
+            expected="$(printf 'features=%s\nrustflags=%s\nrustc=%s\ncheckout=%s' \
+              "$features" "$RUSTFLAGS" "$(cd "$RUNNER_TEMP/bench-base" && rustc -V)" "$GITHUB_WORKSPACE")"
+            main_run="$(gh api \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/profile-bench.yml/runs?event=push&branch=main&head_sha=$AKITA_BENCH_MERGE_BASE_SHA" \
+              --jq '.workflow_runs[0].id // empty' || true)"
+            if [ -n "$main_run" ] &&
+                gh run download "$main_run" --repo "$GITHUB_REPOSITORY" \
+                  --name "profile-binary-$AKITA_BENCH_GROUP" --dir "$RUNNER_TEMP/main-profile-binary" &&
+                [ "$(cat "$RUNNER_TEMP/main-profile-binary/build.txt")" = "$expected" ]; then
+              install -m 755 "$RUNNER_TEMP/main-profile-binary/profile" "$RUNNER_TEMP/bench-bins/profile-base"
+              echo "Reusing the merge-base binary from main run $main_run"
+              exit 0
+            fi
+            echo "No matching merge-base binary from main; building it"
+          fi
+          (
+            cd "$RUNNER_TEMP/bench-base" &&
+            if python3 scripts/cargo_feature_exists.py akita-pcs "$AKITA_BENCH_PROFILE_FEATURE"; then
+              CARGO_TARGET_DIR="$RUNNER_TEMP/bench-base-target" \
+                cargo build --release --quiet --example profile \
+                  --no-default-features --features "$features"
+            elif python3 scripts/cargo_feature_exists.py akita-pcs profile-ci; then
+              CARGO_TARGET_DIR="$RUNNER_TEMP/bench-base-target" \
+                cargo build --release --quiet --example profile \
+                  --no-default-features --features "$fallback_features"
+            else
+              CARGO_TARGET_DIR="$RUNNER_TEMP/bench-base-target" \
+                cargo build --release --quiet --example profile
+            fi
+          )
+          cp "$RUNNER_TEMP/bench-base-target/release/examples/profile" \
+             "$RUNNER_TEMP/bench-bins/profile-base"
+
+      - name: Build profile binary
+        id: head_build
+        env:
+          AKITA_BENCH_PROFILE_FEATURE: ${{ matrix.group.profile_feature }}
+        run: |
+          features="parallel,$AKITA_BENCH_PROFILE_FEATURE,transcript-keccak"
+          cargo build --release --quiet --example profile \
+            --no-default-features --features "$features"
+          # Pull requests whose merge base is this commit reuse the binary. The
+          # record lets them check that they would have built the same one.
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            mkdir -p "$RUNNER_TEMP/profile-binary"
+            cp target/release/examples/profile "$RUNNER_TEMP/profile-binary/profile"
+            printf 'features=%s\nrustflags=%s\nrustc=%s\ncheckout=%s\n' \
+              "$features" "$RUSTFLAGS" "$(rustc -V)" "$GITHUB_WORKSPACE" \
+              > "$RUNNER_TEMP/profile-binary/build.txt"
+          fi
+
+      - name: Verify profile linkage isolation
+        id: verify_linkage
+        run: >-
+          ./scripts/check_profile_ci_linkage.sh
+          target/release/examples/profile
+          ${{ matrix.group.profile_feature }}
+
+      - name: Verify runtime workload contracts
+        id: runtime_contract
+        env:
+          AKITA_BENCH_GROUP_CASES: ${{ matrix.group.cases }}
+        run: |
+          case_args=()
+          while IFS= read -r case_spec; do
+            if [ -n "$case_spec" ]; then case_args+=(--case "$case_spec"); fi
+          done <<< "$AKITA_BENCH_GROUP_CASES"
+          python3 scripts/profile_bench_merge_base_policy.py \
+            --binary ./target/release/examples/profile "${case_args[@]}"
+
+      - name: Upload profile binary for pull request baselines
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: profile-binary-${{ matrix.group.name }}
+          path: ${{ runner.temp }}/profile-binary
+          if-no-files-found: error
+          retention-days: 30
+
+      # On PRs the head and merge-base binaries run interleaved (PR, base,
+      # PR, base, ...) so machine-state drift on shared runners lands on both
+      # sides of every pair instead of on one whole block.
+      - name: Run profile benchmark cases
+        id: benchmark
+        env:
+          AKITA_BENCH_GROUP_CASES: ${{ matrix.group.cases }}
+        run: |
+          case_args=()
+          while IFS= read -r case_spec; do
+            if [ -n "$case_spec" ]; then
+              case_args+=(--case "$case_spec")
+            fi
+          done <<< "$AKITA_BENCH_GROUP_CASES"
+
+          baseline_args=()
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            baseline_args+=(--baseline-policy "$AKITA_BENCH_GROUP_DIR/baseline-eligibility.json")
+            if [ "$AKITA_BENCH_BASELINE_AVAILABLE" = "1" ]; then
+              baseline_args+=(
+                --baseline-binary "$RUNNER_TEMP/bench-bins/profile-base"
+                --baseline-output-dir "$AKITA_BENCH_MAIN_BASELINE_DIR"
+              )
+            fi
+          fi
+          python3 scripts/profile_bench_report.py run \
+            --binary ./target/release/examples/profile \
+            --output-dir "$AKITA_BENCH_ARTIFACT_DIR" \
+            --benchmark-shard "${{ matrix.group.name }}" \
+            --mode "$AKITA_BENCH_MODE" \
+            --runs "$AKITA_BENCH_RUNS" \
+            --warmups "$AKITA_BENCH_WARMUPS" \
+            "${baseline_args[@]}" \
+            "${case_args[@]}"
+
+      # One artifact per job (pr/ and base/ roots). `if: always()` so a failed
+      # case still uploads: summary.json marks failed cases and keeps metrics
+      # for passing ones, so `report` can still render a comparison.
+      - name: Record orchestration failures
+        if: failure()
+        env:
+          AKITA_BENCH_GROUP_CASES: ${{ matrix.group.cases }}
+          AKITA_BENCH_STEPS: ${{ toJSON(steps) }}
+        run: |
+          group_dir="${AKITA_BENCH_GROUP_DIR:-$RUNNER_TEMP/bench/${{ matrix.group.name }}}"
+          phase="$(python3 -c 'import json,os; print(next((k for k,v in json.loads(os.environ["AKITA_BENCH_STEPS"]).items() if v["outcome"] == "failure"), "benchmark orchestration"))')"
+          case_args=()
+          while IFS= read -r case_spec; do
+            if [ -n "$case_spec" ]; then case_args+=(--case "$case_spec"); fi
+          done <<< "$AKITA_BENCH_GROUP_CASES"
+          python3 scripts/profile_bench_report.py failure-summary \
+            --output-dir "$group_dir/pr" --only-missing \
+            --benchmark-shard "${{ matrix.group.name }}" \
+            --failure-phase "$phase" --error "Benchmark workflow step $phase failed; see job logs." \
+            "${case_args[@]}"
+
+      - name: Upload per-group benchmark artifact
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.AKITA_BENCH_ARTIFACT_NAME }}-${{ matrix.group.name }}
+          path: ${{ env.AKITA_BENCH_GROUP_DIR }}
+          if-no-files-found: warn
+          retention-days: 3
+
+  # `always() && !cancelled()` — `needs: bench` skips dependents on failure unless
+  # `always()` is present; `!cancelled()` keeps a manual cancel from running report.
+  # A failed bench leg still uploads (see upload step), so report can post a partial
+  # comment, upload `profile-bench-data`, then fail the check in the final step.
+  # An unlabelled pull request skips `bench`, and with it the report.
+  report:
+    name: Report
+    needs: bench
+    if: ${{ always() && !cancelled() && needs.bench.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Initialize report paths
+        run: |
+          echo "AKITA_BENCH_PARTS_DIR=$RUNNER_TEMP/profile-bench-parts" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_ARTIFACT_DIR=$RUNNER_TEMP/profile-bench-combined" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_MAIN_BASELINE_DIR=$RUNNER_TEMP/profile-bench-combined-base" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_PREVIOUS_RUN_DIR=$RUNNER_TEMP/profile-bench-previous-run" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_REPORT=$RUNNER_TEMP/profile-bench.md" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_COMMENT=$RUNNER_TEMP/profile-bench-comment.md" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_SOURCE_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_SOURCE_BRANCH=${{ github.head_ref || github.ref_name }}" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_BASE_REF=" >> "$GITHUB_ENV"
+          echo "AKITA_BENCH_MERGE_BASE_SHA=" >> "$GITHUB_ENV"
+          {
+            echo "AKITA_BENCH_SOURCE_SUBJECT<<EOF"
+            git log -1 --format=%s
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+
+      - name: Determine PR benchmark merge base
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { execFileSync } = require('child_process');
+            const pullRequest = context.payload.pull_request;
+
+            core.exportVariable('AKITA_BENCH_BASE_REF', pullRequest.base.ref);
+            core.exportVariable('AKITA_BENCH_SOURCE_SHA', pullRequest.head.sha);
+            core.exportVariable('AKITA_BENCH_SOURCE_BRANCH', pullRequest.head.ref);
+
+            let sourceSubject = '';
+            try {
+              sourceSubject = execFileSync(
+                'git',
+                ['log', '-1', '--format=%s', pullRequest.head.sha],
+                { encoding: 'utf8' }
+              ).trimEnd();
+            } catch (error) {
+              core.warning(`Could not read PR head subject: ${error.message}`);
+            }
+            core.exportVariable('AKITA_BENCH_SOURCE_SUBJECT', sourceSubject || pullRequest.title);
+
+            let mergeBaseSha = '';
+            try {
+              mergeBaseSha = execFileSync(
+                'git',
+                ['merge-base', pullRequest.base.sha, pullRequest.head.sha],
+                { encoding: 'utf8' }
+              ).trim();
+            } catch (error) {
+              core.warning(`Could not determine benchmark merge base: ${error.message}`);
+              core.exportVariable("AKITA_BENCH_REPORT_ERROR", error.message);
+            }
+            if (mergeBaseSha) {
+              core.exportVariable('AKITA_BENCH_MERGE_BASE_SHA', mergeBaseSha);
+            }
+
+      - name: Determine previous benchmark run for this PR
+        if: github.event_name == 'pull_request'
+        id: bench-baselines
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const artifactName = process.env.AKITA_BENCH_ARTIFACT_NAME;
+            const workflowName = process.env.GITHUB_WORKFLOW;
+            const currentRunId = Number(process.env.GITHUB_RUN_ID);
+            const pullRequest = context.payload.pull_request;
+            const headRef = pullRequest.head.ref;
+            const headSha = pullRequest.head.sha;
+
+            function setBaselineOutput(prefix, run, label) {
+              core.setOutput(`${prefix}-run-id`, run ? String(run.id) : '');
+              core.setOutput(`${prefix}-sha`, run ? run.head_sha : '');
+              core.setOutput(`${prefix}-label`, run ? label : '');
+            }
+
+            async function firstRunWithArtifact(runs, allowedConclusions = ['success']) {
+              const allowedConclusionSet = new Set(allowedConclusions);
+              for (const run of runs) {
+                if (run.id === currentRunId) {
+                  continue;
+                }
+                if (run.name !== workflowName || !allowedConclusionSet.has(run.conclusion)) {
+                  continue;
+                }
+                const artifactsResponse = await github.rest.actions.listWorkflowRunArtifacts({
+                  owner,
+                  repo,
+                  run_id: run.id,
+                  per_page: 100,
+                });
+                const artifact = artifactsResponse.data.artifacts.find(candidate =>
+                  candidate.name === artifactName && !candidate.expired
+                );
+                if (artifact) {
+                  return run;
+                }
+              }
+              return null;
+            }
+
+            setBaselineOutput('previous', null, '');
+
+            try {
+              const prRunsResponse = await github.rest.actions.listWorkflowRunsForRepo({
+                owner,
+                repo,
+                event: 'pull_request',
+                branch: headRef,
+                status: 'completed',
+                per_page: 100,
+              });
+              const previousPrCandidates = prRunsResponse.data.workflow_runs.filter(run => {
+                if (run.head_sha === headSha) {
+                  return false;
+                }
+                const prs = run.pull_requests || [];
+                return prs.length === 0 || prs.some(pr => pr.number === pullRequest.number);
+              });
+              const previousPrRun = await firstRunWithArtifact(
+                previousPrCandidates,
+                ['success', 'failure']
+              );
+              if (!previousPrRun) {
+                core.info('No previous PR baseline artifact found.');
+              }
+              setBaselineOutput('previous', previousPrRun, 'the previous PR update with a benchmark artifact');
+            } catch (error) {
+              core.warning(`Could not determine benchmark baselines: ${error.message}`);
+            }
+
+      - name: Download previous PR run artifact
+        if: github.event_name == 'pull_request' && steps.bench-baselines.outputs.previous-run-id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ env.AKITA_BENCH_ARTIFACT_NAME }}
+          path: ${{ env.AKITA_BENCH_PREVIOUS_RUN_DIR }}
+          run-id: ${{ steps.bench-baselines.outputs.previous-run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Download per-group benchmark artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: ${{ env.AKITA_BENCH_ARTIFACT_NAME }}-*
+          path: ${{ env.AKITA_BENCH_PARTS_DIR }}
+          merge-multiple: false
+
+      - name: Combine per-group summaries
+        run: |
+          python3 scripts/profile_bench_collect.py \
+            --parts-dir "$AKITA_BENCH_PARTS_DIR" \
+            --output-dir "$AKITA_BENCH_ARTIFACT_DIR" \
+            --baseline-output-dir "$AKITA_BENCH_MAIN_BASELINE_DIR"
+
+      - name: Render benchmark report
+        env:
+          AKITA_BENCH_MAIN_BASELINE_LABEL: ${{ github.event_name == 'pull_request' && 'the merge-base benchmarked on this runner' || '' }}
+          AKITA_BENCH_MAIN_BASELINE_SHA: ${{ github.event_name == 'pull_request' && env.AKITA_BENCH_MERGE_BASE_SHA || '' }}
+          AKITA_BENCH_PREVIOUS_BASELINE_LABEL: ${{ steps.bench-baselines.outputs.previous-label }}
+          AKITA_BENCH_PREVIOUS_BASELINE_SHA: ${{ steps.bench-baselines.outputs.previous-sha }}
+          # 'success' only if every bench leg passed; drives the warning banner.
+          BENCH_RESULT: ${{ needs.bench.result }}
+        run: |
+          summary_path="$AKITA_BENCH_ARTIFACT_DIR/summary.json"
+          python3 scripts/profile_bench_report.py render \
+            "$summary_path" \
+            --main-baseline-dir "$AKITA_BENCH_MAIN_BASELINE_DIR" \
+            --previous-baseline-dir "$AKITA_BENCH_PREVIOUS_RUN_DIR" > "$AKITA_BENCH_REPORT"
+          python3 scripts/profile_bench_report.py render \
+            "$summary_path" \
+            --main-baseline-dir "$AKITA_BENCH_MAIN_BASELINE_DIR" \
+            --previous-baseline-dir "$AKITA_BENCH_PREVIOUS_RUN_DIR" \
+            --compact > "$AKITA_BENCH_COMMENT"
+          cp "$AKITA_BENCH_REPORT" "$AKITA_BENCH_ARTIFACT_DIR/report.md"
+          cat "$AKITA_BENCH_REPORT" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo '<!-- akita-profile-bench-report -->'
+            echo
+            # A failed leg means a case errored; the table still compares the
+            # passing cases, so flag the partial result.
+            if [ "$BENCH_RESULT" != "success" ]; then
+              echo '> [!WARNING]'
+              echo '> One or more benchmark cases failed; the comparison below covers'
+              echo '> only the passing cases. See the **Failed cases** list for details.'
+              echo
+            fi
+            cat "$AKITA_BENCH_COMMENT"
+          } > "$AKITA_BENCH_COMMENT.marked"
+          mv "$AKITA_BENCH_COMMENT.marked" "$AKITA_BENCH_COMMENT"
+          cp "$AKITA_BENCH_COMMENT" "$AKITA_BENCH_ARTIFACT_DIR/comment.md"
+
+      - name: Upsert benchmark PR comment
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const commentPath = process.env.AKITA_BENCH_COMMENT;
+            if (!fs.existsSync(commentPath)) {
+              core.info('No benchmark comment body found.');
+              return;
+            }
+
+            const markers = [
+              '<!-- akita-profile-bench-report -->',
+            ];
+            const body = fs.readFileSync(commentPath, 'utf8');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            try {
+              const comments = await github.paginate(
+                github.rest.issues.listComments,
+                { owner, repo, issue_number, per_page: 100 }
+              );
+              const existing = comments.find(comment =>
+                comment.user?.login === 'github-actions[bot]' &&
+                markers.some(marker => comment.body?.includes(marker))
+              );
+
+              if (existing) {
+                const response = await github.rest.issues.updateComment({
+                  owner,
+                  repo,
+                  comment_id: existing.id,
+                  body,
+                });
+                core.info(`Updated benchmark PR comment: ${response.data.html_url}`);
+              } else {
+                const response = await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number,
+                  body,
+                });
+                core.info(`Created benchmark PR comment: ${response.data.html_url}`);
+              }
+            } catch (error) {
+              core.warning(`Could not upsert benchmark PR comment: ${error.message}`);
+            }
+
+      - name: Upload benchmark artifact
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.AKITA_BENCH_ARTIFACT_NAME }}
+          path: ${{ env.AKITA_BENCH_ARTIFACT_DIR }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      # Publish the comment and artifact before enforcing failure status for
+      # benchmark, metadata, and aggregation errors.
+      - name: Fail the run if any benchmark case failed
+        if: always()
+        env:
+          BENCH_RESULT: ${{ needs.bench.result }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ["AKITA_BENCH_ARTIFACT_DIR"]) / "summary.json"
+          payload = json.loads(path.read_text())
+          if (os.environ["BENCH_RESULT"] != "success"
+                  or os.environ.get("AKITA_BENCH_REPORT_ERROR")
+                  or not payload["cases"]
+                  or any(case.get("exit_code", 1) != 0 for case in payload["cases"])):
+              raise SystemExit("Benchmark failures are recorded in the PR comment and artifacts.")
+          PY

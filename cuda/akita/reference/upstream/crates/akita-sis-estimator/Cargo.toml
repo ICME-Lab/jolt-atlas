@@ -1,0 +1,39 @@
+[package]
+name = "akita-sis-estimator"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+license = "Apache-2.0 OR MIT"
+description = "Offline SIS lattice estimator for Akita table generation"
+repository = "https://github.com/LayerZero-Labs/akita"
+readme = "../../README.md"
+
+[dependencies]
+akita-params = { version = "0.1.0", path = "../akita-params", default-features = false }
+libm = "0.2"
+num-bigint = "0.5.1"
+num-traits = "0.2"
+rayon = { version = "1.10", optional = true }
+sha2 = "0.11"
+sha3 = "0.12.0"
+thiserror = "2.0"
+
+[dev-dependencies]
+criterion = { version = "0.8", features = ["html_reports"] }
+
+[features]
+default = ["transcript-keccak"]
+parallel = ["dep:rayon"]
+transcript-blake2b = ["akita-params/transcript-blake2b"]
+transcript-keccak = ["akita-params/transcript-keccak"]
+
+[[bench]]
+name = "fixed_infinity"
+harness = false
+
+[[bench]]
+name = "infinity_optimizer"
+harness = false
+
+[lints]
+workspace = true

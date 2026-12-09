@@ -58,7 +58,7 @@ sped up both operations, with the larger gain in commit.
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | BitZ | Dense | 4 GiB | 86.86 ms | 1,907.82 ms | 2.01 GiB/s | 146.64 GiB | 130 |
 | Akita fp64 | Dense | 4 GiB | 220.01 ms | 110.84 ms | 12.09 GiB/s | 7.53 GiB | 320 |
-| Akita fp64 | One-hot | 4 GiB | 29.18 ms | 56.87 ms | 46.48 GiB/s | – |
+| Akita fp64 | One-hot | 4 GiB | 29.18 ms | 56.87 ms | 46.48 GiB/s | 2.33 GiB | – |
 
 1. PCS throughput is the input size divided by the combined commit and
    opening time. A 4 GiB fp64 input contains 2^29 elements. The dense and

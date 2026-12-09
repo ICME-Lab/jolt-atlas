@@ -54,29 +54,17 @@ Akita dense. Across commit and opening, Akita dense had six times the
 throughput. In Akita, representing the same coefficients in one-hot form
 sped up both operations, with the larger gain in commit.
 
-| PCS | Input format | Input size | Commit | Opening | PCS throughput | VRAM usage | Estimated TPS |
+| PCS | Input format | Input size | Commit | Opening | PCS throughput[^1] | VRAM usage[^2] | Estimated TPS[^3] |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | BitZ | Dense | 4 GiB | 86.86 ms | 1,907.82 ms | 2.01 GiB/s | 146.64 GiB | 130 |
 | Akita fp64 | Dense | 4 GiB | 220.01 ms | 110.84 ms | 12.09 GiB/s | 7.53 GiB | 320 |
 | Akita fp64 | One-hot | 4 GiB | 29.18 ms | 56.87 ms | 46.48 GiB/s | 2.33 GiB | – |
 
-1. PCS throughput is the input size divided by the combined commit and
-   opening time. A 4 GiB fp64 input contains 2^29 elements. The dense and
-   one-hot Akita inputs represent the same coefficients. One-hot input size
-   and throughput are expressed in dense-equivalent bytes.
-2. For Akita, VRAM usage is the highest sample across commit and opening.
-   For BitZ, it is the larger CUDA allocation measurement from the two
-   operations, which were measured separately.
-3. The TPS estimates use all 28 layers of Qwen3-0.6B at 1,024 tokens, with
-   commitments at the same places for lookup addresses and rounding
-   remainders. The estimate assumes that PCS accounts for one-third of
-   proof generation time.
-
 ### BitZ opening breakdown
 
 GKR was the main bottleneck and accounted for more than 90% of opening
 time. Swapping the rows and columns of the 4 GiB input had little effect
-on commit or opening performance.
+on commit or opening performance.[^4]
 
 | Operation | Time |
 | --- | ---: |
@@ -86,11 +74,6 @@ on commit or opening performance.
 | Ring switch | 19.48 ms |
 | Ligerito | 47.18 ms |
 
-4. The comparison table uses 2^14 rows × 2^21 columns. Swapping the axes
-   gave the same 86.86 ms commit time and changed opening time by less
-   than 2%. Column aggregation through ring switch was profiled separately
-   at the same input size and shape.
-
 ### Akita fp64 opening breakdown
 
 Fold response search was the main bottleneck for dense inputs. It accounted
@@ -98,12 +81,12 @@ for 70% of the opening time difference between dense and one-hot inputs.
 For one-hot inputs, response search took less time and the range and norm
 checks became the most expensive step.
 
-| Operation | Dense | One-hot |
+| Operation[^6] | Dense | One-hot |
 | --- | ---: | ---: |
 | Evaluation claim and digit preparation | 7.74 ms | 4.87 ms |
 | Opening matrix operations and compression | 7.01 ms | 3.58 ms |
 | Public data absorption and row batching | 0.46 ms | 0.40 ms |
-| Fold response search | 44.33 ms | 6.81 ms |
+| Fold response search[^5] | 44.33 ms | 6.81 ms |
 | Ring products and packing the next witness | 4.16 ms | 2.86 ms |
 | Recursive commit | 6.60 ms | 3.99 ms |
 | Recursive commitment absorption and ring-switch challenges | 6.83 ms | 6.32 ms |
@@ -115,13 +98,6 @@ checks became the most expensive step.
 | Terminal response encoding | 2.87 ms | 2.87 ms |
 | Proof assembly | 0.06 ms | 0.06 ms |
 | Stage transitions and timing boundaries | 0.23 ms | 0.19 ms |
-
-5. During fold response search, the prover uses the challenge to form a
-   weighted sum of witness blocks. If the resulting response exceeds the
-   bounds on its coefficients or norm, the prover retries with a new
-   challenge.
-6. Each time is the median across multiple runs. The verifier evaluates
-   the public setup matrix directly. The benchmark omits Stage 3.
 
 #### B300 vs. RTX 5090
 
@@ -160,3 +136,10 @@ Pow removed. The CPU used an optimized native Rust release build with
 - Akita runs sumcheck over the quadratic extension of fp64 with
   per-round Pow removed. For a degree-3 round, a single challenge gives
   about 126 bits of soundness.
+
+[^1]: PCS throughput is the input size divided by the combined commit and opening time. A 4 GiB fp64 input contains 2^29 elements. The dense and one-hot Akita inputs represent the same coefficients. One-hot input size and throughput are expressed in dense-equivalent bytes.
+[^2]: For Akita, VRAM usage is the highest sample across commit and opening. For BitZ, it is the larger CUDA allocation measurement from the two operations, which were measured separately.
+[^3]: The TPS estimates use all 28 layers of Qwen3-0.6B at 1,024 tokens, with commitments at the same places for lookup addresses and rounding remainders. The estimate assumes that PCS accounts for one-third of proof generation time.
+[^4]: The comparison table uses 2^14 rows × 2^21 columns. Swapping the axes gave the same 86.86 ms commit time and changed opening time by less than 2%. Column aggregation through ring switch was profiled separately at the same input size and shape.
+[^5]: During fold response search, the prover uses the challenge to form a weighted sum of witness blocks. If the resulting response exceeds the bounds on its coefficients or norm, the prover retries with a new challenge.
+[^6]: Each time is the median across multiple runs. The verifier evaluates the public setup matrix directly. The benchmark omits Stage 3.

@@ -149,3 +149,4 @@ the initial sparse input, then runs the remaining layers on the full domain.
 ## Benchmark results
 
 [Maximum-size opening on B300](benchmarks/b300-ligerito-max/report.md).
+- [Full GPU commitment and fold-only opening on B300](benchmarks/b300-commitment.md).

@@ -1,0 +1,111 @@
+diff --git a/cuda-ghash/ntt_f128.cuh b/cuda-ghash/ntt_f128.cuh
+index 33bacfbec712e6bc4eecf39fdd2fba7c044c519a..491d7d5cf3e4208f91d97ef0aac9f69e70147384 100644
+--- a/cuda-ghash/ntt_f128.cuh
++++ b/cuda-ghash/ntt_f128.cuh
+@@ -275,17 +275,16 @@ __global__ void additive_ntt_shared_memory_tile(F128* data, const F128* d_tw,
+ template <int K, size_t SharedMemoryBytes = 32 * 1024>
+ inline void launch_ntt_shared_memory_chunk(F128* d_data, const F128* d_tw, int layer, int log_d,
+                               int num_ntts, int tpb,
+-                              const F128* src = nullptr, long long smask = -1) {
++                              const F128* src = nullptr, long long smask = -1, cudaStream_t stream = nullptr) {
+     int lb = num_ntts, log_lb = 0;
+     while ((1 << log_lb) < num_ntts) log_lb++;
+     while ((size_t)(1LL << K) * (size_t)lb * sizeof(F128) > SharedMemoryBytes && lb > 1) {
+         lb >>= 1; log_lb--;
+     }
+     size_t smem = ((size_t)(1LL << K) * (size_t)lb + ((1u << K) - 1)) * sizeof(F128);
+-    cudaFuncSetAttribute(additive_ntt_shared_memory_tile<K>,
+-                         cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem);
++    static_assert(SharedMemoryBytes + ((1u << K) - 1) * sizeof(F128) <= 48 * 1024);
+     long long tiles = (1LL << (log_d - K)) * (long long)(num_ntts / lb);
+-    additive_ntt_shared_memory_tile<K><<<(unsigned)tiles, tpb, smem>>>(d_data, d_tw, layer, log_d, num_ntts, log_lb,
++    additive_ntt_shared_memory_tile<K><<<(unsigned)tiles, tpb, smem, stream>>>(d_data, d_tw, layer, log_d, num_ntts, log_lb,
+                                                             src ? src : d_data, smask);
+ }
+ 
+@@ -298,7 +297,7 @@ inline void launch_ntt_shared_memory_chunk(F128* d_data, const F128* d_tw, int l
+ template <int MaxFusedLayers = 7, size_t SharedMemoryBytes = 32 * 1024>
+ inline void launch_ntt_fused_layers(F128* d_data, const F128* d_tw, const TwiddleTable& tt,
+                              int from, int to, int log_d, int num_ntts, int tpb,
+-                             const F128* src0 = nullptr, long long smask0 = -1) {
++                             const F128* src0 = nullptr, long long smask0 = -1, cudaStream_t stream = nullptr) {
+     int total = to - from;
+     if (total <= 0) return;
+     static_assert(MaxFusedLayers >= 1 && MaxFusedLayers <= 7);
+@@ -313,27 +312,27 @@ inline void launch_ntt_fused_layers(F128* d_data, const F128* d_tw, const Twiddl
+         long long smask = (p == 0) ? smask0 : -1;
+         long long total_bf, blocks;
+         switch (c) {
+-            case 7: launch_ntt_shared_memory_chunk<7, SharedMemoryBytes>(d_data, d_tw, layer, log_d, num_ntts, tpb, src, smask); break;
+-            case 6: launch_ntt_shared_memory_chunk<6, SharedMemoryBytes>(d_data, d_tw, layer, log_d, num_ntts, tpb, src, smask); break;
+-            case 5: launch_ntt_shared_memory_chunk<5, SharedMemoryBytes>(d_data, d_tw, layer, log_d, num_ntts, tpb, src, smask); break;
+-            case 3: launch_ntt_shared_memory_chunk<3, SharedMemoryBytes>(d_data, d_tw, layer, log_d, num_ntts, tpb, src, smask); break;
++            case 7: launch_ntt_shared_memory_chunk<7, SharedMemoryBytes>(d_data, d_tw, layer, log_d, num_ntts, tpb, src, smask, stream); break;
++            case 6: launch_ntt_shared_memory_chunk<6, SharedMemoryBytes>(d_data, d_tw, layer, log_d, num_ntts, tpb, src, smask, stream); break;
++            case 5: launch_ntt_shared_memory_chunk<5, SharedMemoryBytes>(d_data, d_tw, layer, log_d, num_ntts, tpb, src, smask, stream); break;
++            case 3: launch_ntt_shared_memory_chunk<3, SharedMemoryBytes>(d_data, d_tw, layer, log_d, num_ntts, tpb, src, smask, stream); break;
+             case 4:
+                 total_bf = (1LL << layer) * (1LL << (log_d - layer - 4)) * (long long)num_ntts;
+                 blocks = (total_bf + tpb - 1) / tpb;
+-                additive_ntt_four_layer_tile<<<(unsigned)blocks, tpb>>>(
++                additive_ntt_four_layer_tile<<<(unsigned)blocks, tpb, 0, stream>>>(
+                     d_data, d_tw + tt.off[layer], d_tw + tt.off[layer + 1],
+                     d_tw + tt.off[layer + 2], d_tw + tt.off[layer + 3], layer, log_d, num_ntts);
+                 break;
+             case 2:
+                 total_bf = (1LL << layer) * (1LL << (log_d - layer - 2)) * (long long)num_ntts;
+                 blocks = (total_bf + tpb - 1) / tpb;
+-                additive_ntt_two_layer_tile<<<(unsigned)blocks, tpb>>>(
++                additive_ntt_two_layer_tile<<<(unsigned)blocks, tpb, 0, stream>>>(
+                     d_data, d_tw + tt.off[layer], d_tw + tt.off[layer + 1], layer, log_d, num_ntts);
+                 break;
+             default:  // c == 1
+                 total_bf = (1LL << (log_d - 1)) * (long long)num_ntts;
+                 blocks = (total_bf + tpb - 1) / tpb;
+-                additive_ntt_layer<<<(unsigned)blocks, tpb>>>(
++                additive_ntt_layer<<<(unsigned)blocks, tpb, 0, stream>>>(
+                     d_data, d_tw + tt.off[layer], layer, log_d, num_ntts);
+                 break;
+         }
+@@ -356,10 +355,10 @@ inline bool ntt_can_fuse_source(int total_layers) {
+ inline void launch_ntt(F128* d_data, const F128* d_tw, const TwiddleTable& tt,
+                        int log_inv_rate, int k_code, int num_ntts,
+                        int tpb = 256,
+-                       const F128* src0 = nullptr, long long smask0 = -1) {
++                       const F128* src0 = nullptr, long long smask0 = -1, cudaStream_t stream = nullptr) {
+     int log_d = k_code;
+     int total_layers = k_code - log_inv_rate;
+     if (total_layers <= 0) return;
+ 
+-    launch_ntt_fused_layers(d_data, d_tw, tt, log_inv_rate, k_code, log_d, num_ntts, tpb, src0, smask0);
++    launch_ntt_fused_layers(d_data, d_tw, tt, log_inv_rate, k_code, log_d, num_ntts, tpb, src0, smask0, stream);
+ }
+diff --git a/cuda-ghash/ntt_transpose.cuh b/cuda-ghash/ntt_transpose.cuh
+index b5f258f8ad52d79b0b956dfed781c39e991b2d39..ad17fd100cf22dfbda9e795d31dfbbd4f38f9959 100644
+--- a/cuda-ghash/ntt_transpose.cuh
++++ b/cuda-ghash/ntt_transpose.cuh
+@@ -31,24 +31,3 @@ __global__ void transposed_ntt_layer(F128* __restrict__ data, const F128* __rest
+     data[base + j] = s;
+     data[base + j + bsh] = f128_add(ghash_mul_karatsuba(t, s), b);
+ }
+-
+-inline void launch_transpose_ntt(F128* d_data, const F128* d_tw, const TwiddleTable& tt,
+-                                 int log_d, int tpb = 256) {
+-    long long half = 1LL << (log_d - 1);
+-    long long blocks = (half + tpb - 1) / tpb;
+-    for (int layer = log_d - 1; layer >= 0; layer--)
+-        transposed_ntt_layer<<<(unsigned)blocks, tpb>>>(d_data, d_tw + tt.off[layer], layer, log_d);
+-}
+-
+-// Scatter sparse weights into a zeroed domain: data[queries[i]] = w[i].
+-// queries are distinct (sample_distinct_queries), so no collisions.
+-__global__ void scatter_query_weights(F128* __restrict__ data, const unsigned long long* __restrict__ queries,
+-                                const F128* __restrict__ w, int n_queries) {
+-    int i = blockIdx.x * blockDim.x + threadIdx.x;
+-    if (i >= n_queries) return;
+-    data[queries[i]] = w[i];
+-}
+-__global__ void clear_field_elements(F128* d, long long n) {
+-    long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+-    if (i < n) d[i] = F128{0ull, 0ull};
+-}

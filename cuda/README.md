@@ -5,23 +5,30 @@
 
 ## Updating upstream code
 
-The imports use squashed Git subtrees. The local proof-policy and CUDA
-changes follow their imports in separate commits. The two Flock subtrees
-serve CUDA and the Rust reference verifier respectively and have different pins.
-The import commits carry the initial pins and upstream URLs.
+Each dependency has a manifest in [upstreams/](upstreams/) with its Git URL,
+pinned commit and source directory. A neighboring `.patch` holds the local
+changes relative to that commit. Flock has independent CUDA and Rust pins.
+The committed sources are ready to build, and the manifests and patches
+remain usable when a PR is squash-merged.
 
-From the repository root, update one dependency on a clean branch with
-`git subtree pull --prefix=<directory> <url> <new-commit> --squash`.
-Resolve conflicts in the local changes and rerun the checks in the implementation
-README. When updating Flock Rust, check the World BitZ lockfile against
-the vendored package dependencies.
+Use Python 3.11 or later and run these commands from the repository root:
 
-Use these directory and repository pairs.
+```sh
+python3 cuda/update-upstream.py flock-cuda --check
+python3 cuda/update-upstream.py flock-cuda NEW_COMMIT_ID
+```
 
-- [`cuda/bitz/reference/upstream`](bitz/reference/upstream/) uses [`https://github.com/worldfnd/BitZ`](https://github.com/worldfnd/BitZ).
-- [`cuda/akita/reference/upstream`](akita/reference/upstream/) uses [`https://github.com/LayerZero-Labs/akita`](https://github.com/LayerZero-Labs/akita).
-- [`cuda/bitz/vendor/flock-cuda`](bitz/vendor/flock-cuda/) uses [`https://github.com/succinctlabs/flock`](https://github.com/succinctlabs/flock).
-- [`cuda/bitz/vendor/flock-rust`](bitz/vendor/flock-rust/) uses [`https://github.com/succinctlabs/flock`](https://github.com/succinctlabs/flock).
+Replace `flock-cuda` with `world-bitz`, `akita` or `flock-rust` as needed.
+The check recreates the committed sources from the pin and patch. An update
+stages the new sources, patch and pin together. Review the staged changes
+and run the affected checks before committing.
 
-Keep the subtree merge commits reachable on the branch used for updates.
-GitHub squash merging preserves the final files but drops the subtree import history.
+The updater delegates patch application and three-way conflict detection to
+Git. On a conflict it prints the temporary checkout and commands to export
+the staged resolution and retry. Resolve and stage the conflicts there as
+you would in any Git checkout, then use the printed commands. Remove the
+temporary checkout after a successful retry.
+
+When updating Flock Rust, check the World BitZ lockfile against the vendored
+package dependencies. If it needs to change, update it together with the
+World BitZ patch so the recorded patch still reproduces the sources.

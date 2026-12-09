@@ -31,24 +31,3 @@ __global__ void transposed_ntt_layer(F128* __restrict__ data, const F128* __rest
     data[base + j] = s;
     data[base + j + bsh] = f128_add(ghash_mul_karatsuba(t, s), b);
 }
-
-inline void launch_transpose_ntt(F128* d_data, const F128* d_tw, const TwiddleTable& tt,
-                                 int log_d, int tpb = 256) {
-    long long half = 1LL << (log_d - 1);
-    long long blocks = (half + tpb - 1) / tpb;
-    for (int layer = log_d - 1; layer >= 0; layer--)
-        transposed_ntt_layer<<<(unsigned)blocks, tpb>>>(d_data, d_tw + tt.off[layer], layer, log_d);
-}
-
-// Scatter sparse weights into a zeroed domain: data[queries[i]] = w[i].
-// queries are distinct (sample_distinct_queries), so no collisions.
-__global__ void scatter_query_weights(F128* __restrict__ data, const unsigned long long* __restrict__ queries,
-                                const F128* __restrict__ w, int n_queries) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= n_queries) return;
-    data[queries[i]] = w[i];
-}
-__global__ void clear_field_elements(F128* d, long long n) {
-    long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) d[i] = F128{0ull, 0ull};
-}

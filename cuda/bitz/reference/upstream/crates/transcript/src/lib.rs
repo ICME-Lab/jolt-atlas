@@ -16,10 +16,9 @@
 //! - **F3** Challenges leave the sponge only through `verifier_message`,
 //!   either directly or through typed [`ProverState::squeeze`] and
 //!   [`VerifierState::squeeze`] calls.
-//! - **F4** Hints bypass the sponge entirely. A value may ride as a hint
-//!   only if already-absorbed data determines it and it is verified before
-//!   the next challenge is sampled — this layer cannot enforce that, the
-//!   protocol above it must. Verification consumes both streams to the end:
+//! - **F4** Hints bypass the sponge. The protocol must either check them against
+//!   an absorbed value or absorb their binding before sampling a challenge that
+//!   depends on them. Verification consumes both streams to the end:
 //!   [`VerifierState::check_eof`] fails on leftover narg or hint bytes.
 //! - **F5** Field wire formats are fixed in `field::codec`, one canonical
 //!   form per element.

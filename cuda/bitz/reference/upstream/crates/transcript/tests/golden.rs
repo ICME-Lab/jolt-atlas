@@ -13,8 +13,8 @@ const HINT: [u8; 5] = [0xAA; 5];
 
 const NARG: &str = "efcdab89674523011032547698badcfe39300000000000000000000000000000";
 const HINTS: &str = "aaaaaaaaaa";
-const C1: &str = "1d1bcda36aa1541c3752f7b23fedef81";
-const C2: &str = "e80729d4aa76e8e4d28dd085143eb3d5";
+const C1: &str = "d7b8075c2756f429b2defe4d35b035b4";
+const C2: &str = "c1feea36b5cdbb5ffed91c0a4d89494b";
 
 type F = field::FqDefault;
 

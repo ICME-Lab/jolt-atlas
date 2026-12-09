@@ -35,10 +35,10 @@ fn a_proof_survives_the_round_trip_through_bytes() {
 
         let proof = wire_proof::decode(&proof_bytes).expect("its own encoding");
 
-        // narg string: folds, GKR messages, the opening's records
-        // hint stream: the opening proof
+        // narg string: GKR messages and the opening's records
+        // hint stream: column folds and the opening proof
         let wire_proof = wire_proof::WireProof::new(&proof);
-        assert!(wire_proof.narg_string.len() > 16 * shape.columns());
+        assert!(wire_proof.hints.len() > 16 * shape.columns());
         assert_eq!(wire_proof.byte_len(), proof_bytes.len());
 
         // Verification against the decoded proof, with the claim supplied

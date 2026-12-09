@@ -136,7 +136,8 @@ fn a_tampered_opening_proof_is_refused() {
     // nothing upstream of the opening notices this. The opening itself must.
     let mut instance = Instance::<F>::honest(narrow_shape(), 37);
     let mut proof = prove(&mut instance);
-    let middle = proof.hints.len() / 2;
+    let columns = 16 * instance.params.shape().columns();
+    let middle = columns + (proof.hints.len() - columns) / 2;
     proof.hints[middle] ^= 0xff;
 
     assert!(matches!(
@@ -215,8 +216,9 @@ fn the_128_bit_profile_verifies_and_rejects_replay_or_tampering() {
         Err(VerifyError::Fold(ReceiveError::TargetMismatch))
     );
 
-    // The first nonce follows the column folds.
-    proof.narg_string[16 * instance.params.shape().columns()] ^= 0xff;
+    // Tamper with the first record after the column folds. It is a nonce
+    // when the prefix PoW is enabled and a GKR message otherwise.
+    proof.narg_string[0] ^= 0xff;
     assert!(verify(&instance.claim, &instance.pcs, &proof).is_err());
 }
 

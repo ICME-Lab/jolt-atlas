@@ -193,8 +193,8 @@ impl Pcs {
         self.security_level
     }
 
-    /// Maps each native PoW call to its checked effective difficulty.
-    pub(crate) fn pow_schedule(&self) -> &[(u32, u32)] {
+    /// Maps each native PoW call to its checked effective difficulty in transcript order.
+    pub fn pow_schedule(&self) -> &[(u32, u32)] {
         self.checked_ligerito.pow_schedule()
     }
 

@@ -26,7 +26,7 @@ fn prove(instance: &Instance<F>) -> (common::Fold<<F as WithAssociatedInteger>::
 fn forge<I: ToBytes<Bytes: AsRef<[u8]>>>(folds: &[I]) -> Proof {
     let mut transcript = prover_transcript();
     for fold in folds {
-        transcript.prover_message(&fold.to_le_bytes().as_ref());
+        transcript.hint(&fold.to_le_bytes().as_ref());
     }
     transcript.finish()
 }
@@ -57,37 +57,44 @@ fn the_proof_carries_only_the_folds() {
     let instance = Instance::<F>::honest(narrow_shape(), 2);
     let (_, proof) = prove(&instance);
 
-    assert_eq!(
-        proof.narg_string.len(),
-        16 * instance.params.shape().columns()
-    );
-    assert!(proof.hints.is_empty());
+    assert_eq!(proof.hints.len(), 16 * instance.params.shape().columns());
+    assert!(proof.narg_string.is_empty());
 }
 
 #[test]
 fn the_challenge_depends_on_the_folds() {
-    // The folds are written and absorbed by the same call, so the challenge
-    // must move when they do. That is what binds the images the grand product
-    // consumes, since `u -> g^u` is injective over the admitted range.
-    let instance = Instance::<F>::honest(narrow_shape(), 3);
-    let (round, _) = prove(&instance);
+    let mut instance = Instance::<F>::honest(narrow_shape(), 3);
+    let shape = instance.params.shape();
+    // A zero column weight permits altering a fold without changing the target.
+    let mut weights = instance.claim.column_weights().to_vec();
+    let target = instance.claim.target() - F::from(prove(&instance).0.folds[0]) * weights[0];
+    weights[0] = F::ZERO;
+    instance.claim = LinearClaim::new(
+        &instance.params,
+        instance.claim.row_weights().to_vec(),
+        weights,
+        target,
+    )
+    .unwrap();
 
+    let (round, _) = prove(&instance);
     let echoed = forge(&round.folds);
     let mut transcript = verifier_transcript(&echoed);
-    let replayed: Vec<u128> = (0..instance.params.shape().columns())
-        .map(|_| {
-            transcript
-                .prover_message::<[u8; 16]>()
-                .map(u128::from_le_bytes)
-                .unwrap()
-        })
-        .collect();
-    assert_eq!(replayed, round.folds);
+    let replayed = instance
+        .verifier
+        .receive_fold(&instance.claim, &mut transcript, Bits100)
+        .unwrap();
+    assert_eq!(replayed.zeta, round.zeta);
 
-    let zeta: Vec<F128> = (0..instance.params.shape().log_columns())
-        .map(|_| transcript.verifier_message())
-        .collect();
-    assert_eq!(zeta, round.zeta);
+    let mut changed = round.folds;
+    changed[0] = u128::from(changed[0] == 0);
+    let proof = forge(&changed);
+    let changed = instance
+        .verifier
+        .receive_fold(&instance.claim, &mut verifier_transcript(&proof), Bits100)
+        .unwrap();
+    assert_eq!(changed.folds.len(), shape.columns());
+    assert_ne!(changed.zeta, round.zeta);
 }
 
 #[test]
@@ -194,7 +201,7 @@ fn a_truncated_proof_is_refused_rather_than_read_past() {
     let (_, proof) = prove(&instance);
 
     let mut short = proof.clone();
-    short.narg_string.truncate(proof.narg_string.len() - 16);
+    short.hints.truncate(proof.hints.len() - 16);
     let mut transcript = verifier_transcript(&short);
     assert_eq!(
         instance

@@ -1,6 +1,7 @@
 //! The fold round: send the column folds, then take the challenge.
 
 use crate::BitZProver;
+use common::fold::column_fold_binding;
 use common::{
     BitTable, BitzClaimField, Fold, FoldError, LinearClaim, SecurityLevel, column_images,
     fold_columns, row_images,
@@ -25,15 +26,9 @@ impl<F: BitzClaimField> BitZProver<F> {
     /// transmitting both would be sending the same information twice: at
     /// `k_2 = 2^21` that second copy is 32 MiB.
     ///
-    /// The folds go out on the narg channel, which writes and absorbs the same
-    /// bytes, so the challenge below depends on them. That binds the images just
-    /// as tightly, because `u -> g^u` is injective over the range the verifier
-    /// admits — which is exactly what the range check and the full order of `g`
-    /// establish.
-    ///
-    /// Each fold is one record. The count is not itself absorbed, which is safe
-    /// only because it derives from the configured shape; the wire profile is
-    /// where a length-delimited vector record would belong.
+    /// The fixed-width folds travel in the auxiliary proof stream. The
+    /// transcript absorbs their ordered BLAKE3 binding before grinding or
+    /// sampling. The range check makes the map from folds to images injective.
     #[tracing::instrument(name = "Fold columns", skip_all)]
     pub fn send_fold(
         &self,
@@ -55,9 +50,13 @@ impl<F: BitzClaimField> BitZProver<F> {
         let folds = fold_columns(table, &exponents);
 
         for fold in &folds {
-            transcript.prover_message(&fold.to_le_bytes().as_ref());
+            transcript.hint(&fold.to_le_bytes().as_ref());
         }
 
+        transcript.public_message(&column_fold_binding(
+            shape.columns(),
+            folds.iter().map(ToBytes::to_le_bytes),
+        ));
         let images = column_images(self.comb(), &folds);
         let row_images = row_images(self.comb(), &exponents);
         transcript.grind(

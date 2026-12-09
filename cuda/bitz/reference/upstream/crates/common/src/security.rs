@@ -21,9 +21,11 @@ impl SecurityLevel {
     /// Returns `ceil(log2(coefficient)) + target - 128`, bounded below by zero.
     ///
     /// This covers a challenge block with error at most `coefficient / 2^128`.
-    /// A zero coefficient needs no grinding.
+    /// A zero coefficient needs no grinding. The opening-no-pow feature
+    /// disables these BitZ challenge boundaries without changing the PCS profile.
+    /// Ligerito derives its PoW schedule separately.
     pub const fn grinding_bits(self, coefficient: usize) -> u32 {
-        if coefficient == 0 {
+        if cfg!(feature = "opening-no-pow") || coefficient == 0 {
             return 0;
         }
         let log_coefficient = usize::BITS - (coefficient - 1).leading_zeros();
@@ -35,6 +37,18 @@ impl SecurityLevel {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "opening-no-pow")]
+    #[test]
+    fn opening_no_pow_keeps_profile_tags_and_disables_grinding() {
+        for (profile, tag) in [(SecurityLevel::Bits100, 100), (SecurityLevel::Bits128, 128)] {
+            assert_eq!(profile.bits(), tag);
+            for coefficient in [2, 3, 7, 8, 28] {
+                assert_eq!(profile.grinding_bits(coefficient), 0);
+            }
+        }
+    }
+
+    #[cfg(not(feature = "opening-no-pow"))]
     #[test]
     fn grinding_covers_the_integer_error_coefficient() {
         for (coefficient, expected) in [(0, 0), (1, 0), (2, 1), (3, 2), (7, 3), (8, 3), (15, 4)] {

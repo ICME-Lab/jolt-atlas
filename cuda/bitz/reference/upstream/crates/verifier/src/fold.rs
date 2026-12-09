@@ -2,11 +2,12 @@
 //! challenge.
 
 use crate::BitZVerifier;
+use common::fold::column_fold_binding;
 use common::{
     BitzClaimField, Fold, FoldError, LinearClaim, SecurityLevel, column_images, reconstruct,
     row_images,
 };
-use num_traits::FromBytes;
+use num_traits::{FromBytes, ToBytes};
 use transcript::VerifierState;
 
 /// A fold the verifier rejects.
@@ -31,11 +32,9 @@ impl<F: BitzClaimField> BitZVerifier<F> {
     /// injective only over `[0, k_1(q-1)]`, so a fold outside it would not
     /// determine the image the grand product then proves.
     ///
-    /// The obligations fire in the order the protocol fixes — every fold is
-    /// range-checked, then the reconstruction ties them back to `mu`, and only
-    /// then is the challenge drawn. Reading a record absorbs it, so the folds are
-    /// in the sponge before either check; what the ordering protects is the
-    /// challenge, which must not be reachable until both have passed.
+    /// The folds are read from the auxiliary stream at the configured count.
+    /// After checking the range and target, bind the same ordered bytes before
+    /// grinding or drawing the challenge.
     #[tracing::instrument(name = "Verify column folds", skip_all)]
     pub fn receive_fold(
         &self,
@@ -48,7 +47,7 @@ impl<F: BitzClaimField> BitZVerifier<F> {
         let folds = (0..shape.columns())
             .map(|_| {
                 transcript
-                    .prover_message::<<F::Integer as FromBytes>::Bytes>()
+                    .hint::<<F::Integer as FromBytes>::Bytes>()
                     .map(|bs| F::Integer::from_le_bytes(&bs))
                     .map_err(|_| ReceiveError::MalformedProof)
             })
@@ -61,6 +60,10 @@ impl<F: BitzClaimField> BitZVerifier<F> {
             return Err(ReceiveError::TargetMismatch);
         }
 
+        transcript.public_message(&column_fold_binding(
+            shape.columns(),
+            folds.iter().map(ToBytes::to_le_bytes),
+        ));
         let images = column_images(self.comb(), &folds);
         let row_images = row_images(self.comb(), &claim.row_exponents());
         transcript

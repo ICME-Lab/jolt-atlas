@@ -29,8 +29,8 @@ fn the_fold_round_trips_on_the_large_shape() {
         .send_fold(&honest.claim, &honest.table(), &mut transcript, Bits100)
         .unwrap();
     let proof = transcript.finish();
-    assert_eq!(proof.narg_string.len(), 16 * shape.columns());
-    assert!(proof.hints.is_empty());
+    assert_eq!(proof.hints.len(), 16 * shape.columns());
+    assert!(proof.narg_string.is_empty());
 
     let mut transcript = verifier_transcript(&proof);
     let received = verifier
@@ -44,7 +44,7 @@ fn the_fold_round_trips_on_the_large_shape() {
     // `k_1 (q - 1)` is 117 bits wide here; one past it is still refused.
     let mut transcript = prover_transcript();
     for _ in 0..shape.columns() {
-        transcript.prover_message(&(verifier.fold_bound() + 1).to_le_bytes());
+        transcript.hint(&(verifier.fold_bound() + 1).to_le_bytes());
     }
     let over = transcript.finish();
     assert_eq!(

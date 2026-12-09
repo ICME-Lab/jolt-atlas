@@ -466,7 +466,7 @@ mod tests {
         let rounds = 8;
         for security in [Bits100, Bits128] {
             let (sent, proof) = reduced(&leaf, security);
-            let nonce_bytes = usize::from(security == Bits128) * 8;
+            let nonce_bytes = usize::from(security.grinding_bits(2) != 0) * 8;
             assert_eq!(proof.narg_string.len(), rounds * (32 + nonce_bytes) + 16);
             assert_eq!(verified(&leaf, &proof, security), Ok(sent.clone()));
             let (point, target) = mle(&sent);
@@ -476,7 +476,12 @@ mod tests {
                 Bits100 => Bits128,
                 Bits128 => Bits100,
             };
-            assert!(verified(&leaf, &proof, other).is_err());
+            // The standalone reduction distinguishes these profiles only by grinding.
+            if security.grinding_bits(2) == other.grinding_bits(2) {
+                assert_eq!(verified(&leaf, &proof, other), Ok(sent));
+            } else {
+                assert!(verified(&leaf, &proof, other).is_err());
+            }
 
             if nonce_bytes != 0 {
                 for round in 0..rounds {

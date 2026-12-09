@@ -1230,10 +1230,8 @@ mod tests {
         }
     }
 
-    // At 128 bits every cubic challenge is ground: the proof carries a nonce
-    // per sumcheck round, and the verifier rejects a changed one.
     #[test]
-    fn gpgkr_security_targets_replay_and_reject_changed_nonces() {
+    fn gpgkr_security_targets_replay_and_reject_tampering() {
         let (shape, packed, row_images) = instance(SMALLEST, Bits::Drawn, 6);
         let table = table(shape, &packed);
         let leaves = leaves(&table, &row_images);
@@ -1244,14 +1242,16 @@ mod tests {
 
         // One cubic challenge per coordinate of each layer's point, from the
         // output's `s` up to the leaves' `log_bits - 1`, each with an
-        // eight-byte nonce.
+        // eight-byte nonce when grinding is enabled.
         let cubic_challenges: usize = (shape.log_columns()..shape.log_bits()).sum();
+        let nonce_bytes = usize::from(Bits128.grinding_bits(3) != 0) * 8;
         assert_eq!(
             proof.narg_string.len(),
-            unground.narg_string.len() + 8 * cubic_challenges
+            unground.narg_string.len() + nonce_bytes * cubic_challenges
         );
-        // The first cubic message occupies two canonical field elements.
-        proof.narg_string[32] ^= 1;
+        // Change the first nonce, or the first coefficient if there is no nonce.
+        let offset = if nonce_bytes != 0 { 32 } else { 0 };
+        proof.narg_string[offset] ^= 1;
         assert!(!verify(&leaves, &output, &proof, Bits128));
     }
 

@@ -55,7 +55,16 @@ impl CheckedLigerito {
                 };
                 pow_schedule.push((native, effective));
             }
-            pow_schedule.push((level.grinding_bits as u32, level.grinding_bits as u32));
+            let query_bits = level.grinding_bits as u32;
+            // Keep the native Flock config and call sequence. Only the
+            // effective query difficulty is zero in the fold-only variant.
+            let effective_query_bits =
+                if cfg!(feature = "ligerito-fold-pow-only") && level.regime == SoundnessRegime::Udr {
+                    0
+                } else {
+                    query_bits
+                };
+            pow_schedule.push((query_bits, effective_query_bits));
         }
 
         Ok(Self {

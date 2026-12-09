@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+ligerito-fold-pow-only = []
+
 [dependencies]
 bincode = { workspace = true }
 blake3 = { workspace = true, features = ["rayon"] }

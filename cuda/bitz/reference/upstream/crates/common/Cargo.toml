@@ -8,8 +8,10 @@ license.workspace = true
 [features]
 default = ["parallel"]
 parallel = ["dep:rayon"]
+opening-no-pow = []
 
 [dependencies]
+blake3 = { workspace = true }
 crypto-primitives = { workspace = true }
 bytemuck = {workspace = true}
 field = { workspace = true, features = ["spongefish"] }

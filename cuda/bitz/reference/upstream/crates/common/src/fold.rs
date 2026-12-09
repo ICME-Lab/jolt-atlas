@@ -8,6 +8,26 @@ use rayon::prelude::*;
 
 use crate::{BitTable, BitzClaimField, BitzSemiring, LinearClaim, Shape};
 
+const COLUMN_FOLD_LABEL: &[u8] = b"bitz/columns/blake3/v1";
+pub const COLUMN_FOLD_BINDING_LEN: usize = COLUMN_FOLD_LABEL.len() + 8 + 32;
+
+/// The Fiat–Shamir record for the ordered, fixed-width column integers.
+pub fn column_fold_binding(
+    columns: usize,
+    records: impl IntoIterator<Item: AsRef<[u8]>>,
+) -> [u8; COLUMN_FOLD_BINDING_LEN] {
+    let mut hash = blake3::Hasher::new();
+    for record in records {
+        hash.update(record.as_ref());
+    }
+    let mut binding = [0; COLUMN_FOLD_BINDING_LEN];
+    let label_end = COLUMN_FOLD_LABEL.len();
+    binding[..label_end].copy_from_slice(COLUMN_FOLD_LABEL);
+    binding[label_end..label_end + 8].copy_from_slice(&(columns as u64).to_le_bytes());
+    binding[label_end + 8..].copy_from_slice(hash.finalize().as_bytes());
+    binding
+}
+
 /// A round whose parts do not describe the shape they belong to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FoldError {

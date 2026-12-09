@@ -10,7 +10,7 @@ The stage takes a column-major bit table, row images and the transcript state af
 
 ## Build and check
 
-Use CUDA 13.3 or newer with `clmad` support for the target. Build products are separated by GPU architecture. The verifier needs Rust 1.97 or newer and the pinned World checkout at `../world-bitz-cpu/.upstream`. Apply the tracked CPU patches using `../world-bitz-cpu/verify.sh` before building the oracle.
+Use CUDA 13.3 or newer with `clmad` support for the target. Build products are separated by GPU architecture. The verifier needs Rust 1.97 or newer and the pinned World checkout at `./reference/.upstream`. Apply the tracked CPU patches using `./reference/verify.sh` before building the oracle.
 
 ```sh
 CUDA_ARCH=sm_120 ./check.sh
@@ -126,3 +126,7 @@ Callers can access those same device records through `ligerito_records` and
 The additive NTT CUDA headers are from [Flock d5050a6](https://github.com/succinctlabs/flock/tree/d5050a6baaccec3270c0609dd74c9f8d75dd5f24/cuda-ghash)
 with stream-aware forward launches. The transpose skips the zero windows of
 the initial sparse input, then runs the remaining layers on the full domain.
+
+## Benchmark results
+
+[Maximum-size opening on B300](benchmarks/b300-ligerito-max/report.md).

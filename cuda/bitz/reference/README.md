@@ -8,8 +8,8 @@ CUDAで計測する構成は、両機能を有効にした128ビットプロフ�
 
 ## 実行
 
-    ./world-bitz-cpu/verify.sh
+    ./cuda/bitz/reference/verify.sh
 
-`verify.sh` は固定リビジョンを `world-bitz-cpu/.upstream` に取得してパッチを適用し、リポジトリ指定のRustツールチェーンでテストする。CPU参照テストは、World版の参考形状で密な入力をコミットし、両PCSプロファイルで証明をバイト列に書き出し、読み直した証明をFlockまで含めて検証する。列集計後のnonceが省かれることと、異なる評価主張が拒否されることも確認する。
+`verify.sh` は固定リビジョンを `cuda/bitz/reference/.upstream` に取得してパッチを適用し、リポジトリ指定のRustツールチェーンでテストする。CPU参照テストは、World版の参考形状で密な入力をコミットし、両PCSプロファイルで証明をバイト列に書き出し、読み直した証明をFlockまで含めて検証する。列集計後のnonceが省かれることと、異なる評価主張が拒否されることも確認する。
 
 CPUテストでは、コミットからLigeritoまでWorld版の検証器で開封の成立を確認する。Goldilocksの3次拡大体からの変換はこの作業の範囲外。

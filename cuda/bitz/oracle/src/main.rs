@@ -14,13 +14,13 @@ use spongefish::Encoding;
 use transcript::{PROTOCOL_LABEL, Proof, build_prover, build_verifier};
 
 // Compile the same parameter derivation and transcript adapter as World.
-#[path = "../../../world-bitz-cpu/.upstream/crates/pcs/src/profiles.rs"]
+#[path = "../../reference/.upstream/crates/pcs/src/profiles.rs"]
 mod profiles;
 #[allow(dead_code)]
-#[path = "../../../world-bitz-cpu/.upstream/crates/pcs/src/bridge.rs"]
+#[path = "../../reference/.upstream/crates/pcs/src/bridge.rs"]
 mod bridge;
 #[allow(dead_code)]
-#[path = "../../../world-bitz-cpu/.upstream/crates/pcs/src/challenger.rs"]
+#[path = "../../reference/.upstream/crates/pcs/src/challenger.rs"]
 mod challenger;
 mod ligerito;
 

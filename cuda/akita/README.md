@@ -293,3 +293,7 @@ number of timed replays. Both cases enable Stage 3. The memory figure is the
 increase in resident device usage from before allocation to after warmup. The
 synthetic inputs exercise the graph without requiring an upstream commitment or
 ring switch. Timing excludes the CPU oracle and input preparation.
+
+## Benchmark results
+
+[4 GiB dense and one-hot inputs on B300](benchmarks/b300-onehot-vs-dense-4gib.json).

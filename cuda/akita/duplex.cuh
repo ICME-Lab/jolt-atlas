@@ -4,7 +4,7 @@
 
 namespace akita_cuda {
 
-// Warp Keccak permutation adapted from world-bitz-cuda/shake.cuh.
+// Warp Keccak permutation adapted from ../bitz/shake.cuh.
 // Akita uses Spongefish's overwrite duplex with a 136-byte rate.
 static __device__ __constant__ uint64_t round_constant[24] = {
     0x0000000000000001ull, 0x0000000000008082ull, 0x800000000000808aull,

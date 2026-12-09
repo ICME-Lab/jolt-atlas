@@ -123,6 +123,18 @@ checks became the most expensive step.
 6. Each time is the median across multiple runs. The verifier evaluates
    the public setup matrix directly. The benchmark omits Stage 3.
 
+#### B300 vs. RTX 5090
+
+Akita fp64, 4 GiB dense input, one GPU per run.
+
+| GPU | Commit | Opening | Peak VRAM |
+| --- | ---: | ---: | ---: |
+| NVIDIA B300 | 220.01 ms | 110.84 ms | 7.53 GiB |
+| GeForce RTX 5090 | 142.86 ms | 72.43 ms | 7.41 GiB |
+
+The RTX 5090 was about 1.5× faster in both commit and opening.
+The reason for the speedup has not been verified.
+
 #### CPU vs. GPU opening
 
 For the same 4 GiB dense input and schedule, Akita opening ran 10.24×

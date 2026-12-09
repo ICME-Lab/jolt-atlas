@@ -1,0 +1,10 @@
+policy,modulus_profile,d,rank,coeff_linf_bound,max_width,scalar_n,search_cap,hit_cap,profile,target_bits,max_adps16_quantum_rop_log2,next_adps16_quantum_rop_log2,max_beta,max_zeta,next_beta,next_zeta,cutoff_kind
+Quantum169BitADPS16,q32,64,1,1,600,64,1024,false,local-minimum+proven-pruned-certification,169.0,above-target:169.07000000000002,168.805,638,,637,0,Exact
+Quantum169BitADPS16,q32,128,1,1,15115,128,16384,false,local-minimum+proven-pruned-certification,169.0,above-target:169.07000000000002,168.805,638,,637,0,Exact
+Quantum169BitADPS16,q32,256,1,1,256,256,256,true,local-minimum+proven-pruned-certification,169.0,above-target:169.07000000000002,,638,,,,AtLeast
+Quantum169BitADPS16,q64,32,1,1,1200,32,2048,false,local-minimum+proven-pruned-certification,169.0,above-target:169.07000000000002,168.805,638,,637,0,Exact
+Quantum169BitADPS16,q64,64,1,1,30230,64,32768,false,local-minimum+proven-pruned-certification,169.0,above-target:169.07000000000002,168.805,638,,637,0,Exact
+Quantum169BitADPS16,q64,128,1,1,512,128,512,true,local-minimum+proven-pruned-certification,169.0,above-target:169.07000000000002,,638,,,,AtLeast
+Quantum169BitADPS16,q128,16,1,1,2400,16,4096,false,local-minimum+proven-pruned-certification,169.0,above-target:169.07000000000002,168.805,638,,637,0,Exact
+Quantum169BitADPS16,q128,32,1,1,60460,32,65536,false,local-minimum+proven-pruned-certification,169.0,above-target:169.07000000000002,168.805,638,,637,0,Exact
+Quantum169BitADPS16,q128,64,1,1,1024,64,1024,true,local-minimum+proven-pruned-certification,169.0,above-target:169.07000000000002,,638,,,,AtLeast

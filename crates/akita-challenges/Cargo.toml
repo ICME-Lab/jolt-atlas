@@ -1,0 +1,41 @@
+[package]
+name = "akita-challenges"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+license = "Apache-2.0 OR MIT"
+description = "Challenge sampling for the Akita polynomial commitment scheme"
+repository = "https://github.com/LayerZero-Labs/akita"
+readme = "../../README.md"
+
+[dependencies]
+akita-error = { version = "0.1.0", path = "../akita-error" }
+serde = { version = "1", features = ["derive"] }
+jolt-field = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false, features = [
+  "asm",
+  "solinas",
+] }
+akita-transcript = { version = "0.1.0", path = "../akita-transcript", default-features = false }
+keccak = "0.2.2"
+smallvec = { version = "1.15.2", features = ["const_generics"] }
+
+[dev-dependencies]
+shake = "0.1.0"
+
+[features]
+# Host-only recursion-hint capture; also requires AKITA_CAPTURE_CHALLENGES.
+experiment-capture = []
+default = ["transcript-keccak"]
+transcript-blake2b = ["akita-transcript/transcript-blake2b"]
+transcript-keccak = ["akita-transcript/transcript-keccak"]
+parallel = ["jolt-field/parallel"]
+logging-transcript = ["akita-transcript/logging-transcript"]
+# Prover-only fold-response previews, which copy the public sponge state.
+prover = ["akita-transcript/prover"]
+
+# Recursion option (default off): the D64 selective-L2 operator-norm
+# table reads its base tables from generated static data (same entries).
+ont-static-base = []
+
+[lints]
+workspace = true

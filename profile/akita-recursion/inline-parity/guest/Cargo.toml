@@ -1,0 +1,32 @@
+[package]
+name = "akita-inline-parity-guest"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+description = "Jolt guest that runs Akita's CRT+NTT paths with the NTT guest inline enabled."
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[features]
+# `jolt build` passes `--features guest` for the RISC-V build. `random`
+# backs the `getrandom` source some dependencies seed from.
+guest = ["jolt/guest-std", "jolt/stdout", "jolt/random"]
+
+[dependencies]
+akita-algebra = { path = "../../../../crates/akita-algebra", features = [
+  "ntt-inline",
+] }
+# Aliased as `jolt` so `#[jolt::provable]` resolves as in the Jolt examples.
+jolt = { package = "jolt-sdk", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false }
+jolt-field = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false, features = [
+  "asm",
+  "solinas",
+] }
+serde = { version = "1", default-features = false, features = ["derive"] }
+
+# `#[jolt::provable]` expands `cfg(feature = "field-inline")` checks; this guest
+# has no field-inline build.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(feature, values("field-inline"))',
+] }

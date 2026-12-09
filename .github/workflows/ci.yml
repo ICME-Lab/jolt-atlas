@@ -1,0 +1,347 @@
+# Checks on standard GitHub-hosted runners, which cost nothing on a public
+# repository. They run on every pull request push, in the merge queue, and on
+# main. The workspace test pass on the large runner lives in full-tests.yml.
+#
+# Caches: a pull request restores caches saved on main and never saves its
+# own. Each job's cache is about 600 MB and the repository cap is 10 GB, so
+# pull request saves evicted main's entries and no job ever hit a cache.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: ["**", main]
+  merge_group:
+
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: -D warnings
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache: false
+          components: rustfmt
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+  taplo:
+    name: TOML format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install taplo
+        uses: taiki-e/install-action@3f74d7c16a4242f1c95561e98edc25d36adb4375 # taplo-cli
+        with:
+          tool: taplo-cli
+      - name: Check TOML formatting
+        run: taplo fmt --check
+
+  rust-file-lines:
+    name: Rust file line cap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test Rust file line checker
+        run: scripts/test-rust-file-lines.sh
+      - name: Enforce Rust file line cap (zero exceptions)
+        run: scripts/check-rust-file-lines.sh --no-baseline
+      - name: Enforce proof-input guardrails
+        run: scripts/check-proof-stream-guardrails.sh
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          components: clippy
+      - name: Clippy (transparent default features)
+        run: cargo clippy --all --all-targets --release --no-default-features --features parallel,disk-persistence,transcript-keccak -- -D warnings
+      - name: Clippy (no default features)
+        run: cargo clippy --all --all-targets --release --no-default-features --features transcript-keccak -- -D warnings
+      - name: Clippy (response model diagnostics)
+        run: cargo clippy -p akita-pcs --all-targets --release --no-default-features --features parallel,response-model-diagnostics,transcript-keccak -- -D warnings
+      - name: Rust version declarations
+        run: |
+          scripts/test-check-rust-version.sh
+          scripts/check-rust-version.sh
+      - name: Crate dependency hygiene
+        run: |
+          scripts/check-crate-deps.sh akita-error
+          scripts/check-crate-deps.sh akita-types
+          scripts/check-crate-deps.sh akita-verifier
+          scripts/check-crate-deps.sh akita-prover
+          scripts/check-crate-deps.sh akita-cpu-backend
+          scripts/check-crate-deps.sh akita-config
+          scripts/check-crate-deps.sh akita-planner
+          scripts/check-crate-deps.sh akita-setup
+          scripts/check-crate-deps.sh akita-params
+          scripts/check-crate-deps.sh akita-schedules
+          scripts/check-crate-deps.sh akita-sis-estimator
+
+  machete:
+    name: Unused dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache: false
+      - name: Install cargo-machete
+        uses: taiki-e/install-action@3f74d7c16a4242f1c95561e98edc25d36adb4375 # cargo-machete
+        with:
+          tool: cargo-machete
+      - name: Check unused dependencies
+        run: cargo machete --with-metadata
+
+  shared-field:
+    name: Shared field identity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache: false
+      - name: Require one jolt-field identity and no akita-field
+        run: scripts/check-shared-field-identity.sh
+
+  doc:
+    name: Documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build documentation
+        run: cargo doc -q --release --no-deps --no-default-features --features parallel,disk-persistence,transcript-keccak
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  test-schedule-artifact-drift:
+    name: Schedule artifact drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache: false
+          components: rustfmt
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: ci-test-schedule-artifact-drift
+          add-job-id-key: false
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Every other job consumes tracked artifacts. This is the sole CI
+      # regeneration owner and the merge gate for planner/artifact drift.
+      - name: Trusted artifact guards
+        run: |
+          scripts/check-external-schedule-artifacts.sh
+          cargo test --release -p akita-config --test trusted_schedule_artifact
+      - name: Regenerate schedule artifacts in temporary storage
+        # Planning measured about 18 minutes on CI with two workers, and runner
+        # variance alone has moved this step by about 1.3x. The bound stops a
+        # runaway search. Growth in search size (states, candidates,
+        # descriptors) fails the --planner-cost-baseline check instead; slower
+        # per-candidate pricing is caught only by this timeout.
+        timeout-minutes: 35
+        env:
+          AKITA_SCHEDULE_GEN_JOBS: 2
+        run: |
+          artifact_dir="$RUNNER_TEMP/akita-schedule-artifacts"
+          mkdir -p "$artifact_dir"
+          cargo run --release -p akita-planner --features catalog-gen \
+            --bin gen_schedule_artifacts -- "$artifact_dir" --row-progress \
+            --catalog-baseline artifacts/schedule-catalog.tsv \
+            --require-catalog-baseline-match \
+            --catalog-report "$RUNNER_TEMP/akita-schedule-baseline-comparison.tsv" \
+            --planner-cost-baseline artifacts/schedule-planner-cost.tsv
+          diff -ru artifacts/schedules "$artifact_dir"
+      - name: Direct modeled SIS cost for every schedule
+        run: |
+          cargo run --release -p akita-planner \
+            --features catalog-security \
+            --example catalog_security -- --check
+
+  test-transcript-backends:
+    name: Transcript semantics (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        backend: [transcript-blake2b, transcript-keccak]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Run semantic transcript suites
+        run: |
+          for suite in transcript_hardening transcript_hardening_proptest embedded_transcript; do
+            cargo test --release -p akita-pcs --test integration \
+              --no-default-features \
+              --features parallel,logging-transcript,${{ matrix.backend }} \
+              -- "${suite}::" --test-threads=1
+          done
+      - name: Run host challenge capture modes
+        if: matrix.backend == 'transcript-keccak'
+        run: |
+          env -u AKITA_CAPTURE_CHALLENGES cargo test --release -p akita-challenges --lib \
+            --no-default-features --features parallel,experiment-capture,transcript-keccak
+          AKITA_CAPTURE_CHALLENGES=1 cargo test --release -p akita-challenges --lib \
+            --no-default-features --features parallel,experiment-capture,transcript-keccak
+      - name: Run Spongefish stream and mutation suites
+        run: |
+          cargo test --release -p akita-transcript \
+            --no-default-features \
+            --features prover,logging-transcript,${{ matrix.backend }} \
+            proof_stream --lib
+          cargo test --release -p akita-pcs \
+            --no-default-features \
+            --features parallel,logging-transcript,${{ matrix.backend }} \
+            spongefish_roundtrip_and_statement_binding --lib
+          cargo test --release -p akita-pcs \
+            --no-default-features \
+            --features parallel,logging-transcript,${{ matrix.backend }} \
+            selective_l2_proof_rejects_transcript_mutations --lib
+      - name: Run protocol suites with proof channel tracing
+        run: |
+          for suite in protocol_soundness fold_linf; do
+            cargo test --release -p akita-pcs --test integration \
+              --no-default-features \
+              --features parallel,logging-transcript,${{ matrix.backend }} \
+              -- "${suite}::" --test-threads=1
+          done
+      - name: Audit the grinding plan across akita-types shapes
+        run: >-
+          cargo test --release -p akita-types
+          --no-default-features
+          --features prover,logging-transcript,${{ matrix.backend }}
+      - name: Keccak-256 digest known answers
+        run: >-
+          cargo test --release
+          -p akita-transcript -p akita-params -p akita-types
+          --no-default-features
+          --features akita-transcript/keccak256-digests,akita-transcript/prover,akita-transcript/${{ matrix.backend }},akita-params/${{ matrix.backend }},akita-types/${{ matrix.backend }}
+          --lib
+
+  # Exercise the proof stream through the opaque CPU backend under both
+  # transcript hashes, including a small-field Stage 1 route.
+  test-inline-backends:
+    name: Guest inline backends
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          target: riscv64gc-unknown-linux-gnu
+      # The guest backends select themselves only on riscv64. The NTT inline's
+      # portable fallback runs on any host, so its table layout is pinned here;
+      # the `inline-parity` job in jolt-verifier-profile-smoke.yml executes the
+      # inlines in a traced Jolt guest.
+      - name: Inline NTT against the portable transform
+        run: cargo test --release -p akita-algebra --features ntt-inline --lib
+      - name: Host builds with every inline feature
+        run: cargo check --release -p akita-pcs --features ntt-inline
+      # A riscv64 target compiles every guest-selected path; the inline
+      # instructions run only under Jolt's emulator, so this is a build check.
+      - name: RISC-V builds with every inline feature
+        run: >-
+          cargo check --release -p akita-pcs --target riscv64gc-unknown-linux-gnu
+          --features ntt-inline
+
+  test-proof-stream-roundtrips:
+    name: Proof channel roundtrips (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        backend: [transcript-blake2b, transcript-keccak]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Audit proof roundtrips
+        run: >-
+          cargo test --release -p akita-pcs --test integration
+          --no-default-features
+          --features parallel,${{ matrix.backend }}
+          --
+          proof_stream_smoke::
+          --test-threads=1
+      - name: Combined-family setup at exact capacities (no disk-persistence)
+        if: matrix.backend == 'transcript-keccak'
+        run: >-
+          cargo test --release -p akita-pcs --test integration
+          --no-default-features
+          --features parallel,transcript-keccak
+          --
+          --exact akita_fp128_e2e::heterogeneous::combined_family_setup_matches_per_family_proofs
+
+  script-tests:
+    name: Script tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run repository script tests
+        run: python3 -m unittest discover -s scripts/tests -p "test_*.py"
+
+  typos:
+    name: Typos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check spelling
+        uses: crate-ci/typos@d43b6c087ac471e2ea7b8af622ff15f05c0c365b # v1.50.1
+        with:
+          files: .
+
+  # The required status check for pull requests and the merge queue. A
+  # cancelled job fails the gate: GitHub counts a skipped required check as
+  # passing, so the gate itself must never be skipped.
+  gate:
+    name: CI gate
+    if: always()
+    needs:
+      - fmt
+      - taplo
+      - rust-file-lines
+      - clippy
+      - machete
+      - shared-field
+      - doc
+      - test-schedule-artifact-drift
+      - test-transcript-backends
+      - test-inline-backends
+      - test-proof-stream-roundtrips
+      - script-tests
+      - typos
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every CI job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null

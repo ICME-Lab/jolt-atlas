@@ -1,0 +1,71 @@
+[package]
+name = "akita-planner"
+autobins = false
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+license = "Apache-2.0 OR MIT"
+description = "Offline schedule planner for the Akita polynomial commitment scheme"
+repository = "https://github.com/LayerZero-Labs/akita"
+readme = "../../README.md"
+
+[dependencies]
+akita-error = { version = "0.1.0", path = "../akita-error" }
+akita-challenges = { version = "0.1.0", path = "../akita-challenges", default-features = false }
+akita-config = { version = "0.1.0", path = "../akita-config", optional = true, default-features = false }
+akita-schedules = { version = "0.1.0", path = "../akita-schedules", default-features = false }
+akita-sis-estimator = { version = "0.1.0", path = "../akita-sis-estimator", default-features = false, optional = true }
+akita-params = { version = "0.1.0", path = "../akita-params", default-features = false }
+libm = "0.2"
+
+[features]
+default = ["transcript-keccak"]
+transcript-blake2b = [
+  "akita-challenges/transcript-blake2b",
+  "akita-config?/transcript-blake2b",
+  "akita-schedules/transcript-blake2b",
+  "akita-params/transcript-blake2b",
+  "akita-sis-estimator?/transcript-blake2b",
+]
+transcript-keccak = [
+  "akita-challenges/transcript-keccak",
+  "akita-config?/transcript-keccak",
+  "akita-schedules/transcript-keccak",
+  "akita-params/transcript-keccak",
+  "akita-sis-estimator?/transcript-keccak",
+]
+catalog-gen = ["dep:akita-config"]
+catalog-check = ["catalog-gen"]
+catalog-security = ["catalog-check", "dep:akita-sis-estimator"]
+test-support = []
+
+[dev-dependencies]
+akita-config = { version = "0.1.0", path = "../akita-config", default-features = false, features = [
+  "test-support",
+] }
+akita-params = { version = "0.1.0", path = "../akita-params", default-features = false, features = [
+  "test-support",
+] }
+
+[[bin]]
+name = "gen_schedule_artifacts"
+path = "src/bin/gen_schedule_artifacts.rs"
+required-features = ["catalog-gen"]
+
+[[example]]
+name = "mixed_dimension_search"
+path = "examples/mixed_dimension_search.rs"
+required-features = ["catalog-gen"]
+
+[[example]]
+name = "compression_schedule_census"
+path = "examples/compression_schedule_census.rs"
+required-features = ["catalog-gen"]
+
+[[example]]
+name = "catalog_security"
+path = "examples/catalog_security.rs"
+required-features = ["catalog-security"]
+
+[lints]
+workspace = true

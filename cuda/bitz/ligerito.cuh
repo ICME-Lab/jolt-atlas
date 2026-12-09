@@ -49,6 +49,26 @@ struct LigeritoRecords {
     unsigned fold_count;
 };
 
+struct CommitmentPlan;
+
+struct CommitmentView {
+    const F128* codeword;
+    const uint8_t* tree;
+    const uint8_t* root;
+    const ShakeState* transcript;
+    const F128* ood_point; // log_words coordinates for the 100-bit profile
+    const F128* ood_value; // the single prover message for that profile
+};
+
+// The input is a resident packed witness and the transcript before commitment.
+// Keep both live until the last launch completes. The plan owns its output
+// buffers, which are overwritten by the next launch and usable by opening.
+cudaError_t make_commitment_plan(CommitmentPlan**, const uint32_t* witness, unsigned log_words,
+                                 unsigned profile, const ShakeState*, cudaStream_t);
+cudaError_t launch_commitment(const CommitmentPlan*, cudaStream_t);
+CommitmentView commitment_view(const CommitmentPlan*);
+void destroy_commitment(CommitmentPlan*);
+
 // Benchmark setup. Encode an already-resident witness and build World's
 // initial BLAKE3 tree. The caller provides the codeword and tree buffers.
 cudaError_t prepare_ligerito_commitment(const uint32_t* witness, unsigned log_words,

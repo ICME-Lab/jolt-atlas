@@ -135,7 +135,98 @@ static unsigned number(const char* text) {
     return value;
 }
 
+static int benchmark_commitment(int argc, char** argv) {
+    if (argc != 8 && argc != 9) {
+        std::fprintf(stderr, "Usage: %s --commit ROW_LOG COLUMN_LOG PROFILE PATTERN REPLAYS DOMAIN [EXPORT]\n", argv[0]);
+        return 2;
+    }
+    const unsigned t = number(argv[2]), s = number(argv[3]), profile = number(argv[4]);
+    const unsigned pattern = number(argv[5]), replays = number(argv[6]);
+    if (t < 7 || t > 28 || s < 7 || s > 28 || t + s < 20 || t + s > 35 ||
+        (profile != 100 && profile != 128) || pattern > 4 || !replays) {
+        std::fprintf(stderr, "Invalid World BitZ commitment settings\n");
+        return 2;
+    }
+    std::ifstream domain(argv[7], std::ios::binary);
+    const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(domain), {}};
+    if (bytes.empty() || domain.bad()) {
+        std::fprintf(stderr, "Missing commitment transcript domain\n");
+        return 2;
+    }
+    const unsigned log_words = t + s - 7;
+    const uint64_t words = uint64_t{4} << log_words;
+    cudaStream_t stream;
+    check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    size_t before, ready, resident, capacity;
+    check(cudaMemGetInfo(&before, &capacity));
+    auto* bits = buffer<uint32_t>(words);
+    seed_input<<<4096, 256, 0, stream>>>(bits, words, nullptr, 0, pattern);
+    auto* encoded = buffer<uint8_t>(bytes.size());
+    auto* seed = buffer<bitz_cuda::ShakeState>(1);
+    check(cudaMemcpyAsync(encoded, bytes.data(), bytes.size(), cudaMemcpyHostToDevice, stream));
+    check(bitz_cuda::prepare_transcript(seed, encoded, bytes.size(), stream));
+    check(cudaStreamSynchronize(stream));
+    check(cudaFree(encoded));
+    check(cudaMemGetInfo(&ready, &capacity));
+
+    using Clock = std::chrono::steady_clock;
+    const auto elapsed = [](Clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    };
+    bitz_cuda::CommitmentPlan* plan = nullptr;
+    const auto start = Clock::now();
+    check(bitz_cuda::make_commitment_plan(&plan, bits, log_words, profile, seed, stream));
+    const auto setup_ms = elapsed(start);
+    check(cudaMemGetInfo(&resident, &capacity));
+    std::printf("commit_profile=%u row_log=%u column_log=%u commit_setup_ms=%.6f "
+                "input_bytes=%zu plan_bytes=%zu resident_bytes=%zu\n",
+                profile, t, s, setup_ms, before - ready, ready - resident, before - resident);
+    cudaEvent_t begin, end;
+    check(cudaEventCreate(&begin));
+    check(cudaEventCreate(&end));
+    const auto timed = [&](const char* phase, unsigned sample) {
+        const auto wall_start = Clock::now();
+        check(cudaEventRecord(begin, stream));
+        check(bitz_cuda::launch_commitment(plan, stream));
+        check(cudaEventRecord(end, stream));
+        check(cudaEventSynchronize(end));
+        float device_ms;
+        check(cudaEventElapsedTime(&device_ms, begin, end));
+        std::printf("commit_%s=%u device_ms=%.6f wall_ms=%.6f\n",
+                    phase, sample, double(device_ms), elapsed(wall_start));
+    };
+    timed("first", 0);
+    for (unsigned i = 0; i < replays; ++i) timed("sample", i + 1);
+
+    bool ok = true;
+    if (argc == 9) {
+        const auto view = bitz_cuda::commitment_view(plan);
+        auto* continuation = buffer<F128>(1);
+        continuation_challenge<<<1, 32, 0, stream>>>(view.transcript, continuation);
+        check(cudaStreamSynchronize(stream));
+        std::ofstream proof(argv[8], std::ios::binary);
+        write_device(proof, view.root, 32);
+        if (profile == 100) {
+            write_device(proof, view.ood_point, log_words);
+            write_device(proof, view.ood_value, 1);
+        }
+        write_device(proof, continuation, 1);
+        proof.close();
+        ok = bool(proof);
+        check(cudaFree(continuation));
+    }
+    check(cudaEventDestroy(begin));
+    check(cudaEventDestroy(end));
+    bitz_cuda::destroy_commitment(plan);
+    check(cudaFree(seed));
+    check(cudaFree(bits));
+    check(cudaStreamDestroy(stream));
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::strcmp(argv[1], "--commit") == 0)
+        return benchmark_commitment(argc, argv);
     if (argc < 3 || argc > 7) {
         std::fprintf(stderr, "Usage: %s ROW_LOG COLUMN_LOG [REPLAYS] [TAIL_PAIRS] [FIXTURE [PROOF]]\n", argv[0]);
         return 2;

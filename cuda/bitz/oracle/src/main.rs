@@ -663,9 +663,62 @@ fn bench_cpu(
     Ok(())
 }
 
+fn verify_commitment(path: &str, fixture: Fixture, security: SecurityLevel)
+    -> Result<(), Box<dyn Error>> {
+    let bytes = fs::read(path)?;
+    let shape = Shape::new(fixture.t, fixture.s).map_err(|err| format!("{err:?}"))?;
+    let pcs = pcs::Pcs::new(&shape, security).map_err(|err| format!("{err:?}"))?;
+    let coordinates = if security == SecurityLevel::Bits100 { pcs.packed_len().ilog2() as usize } else { 0 };
+    let message_len = 16 * usize::from(coordinates != 0);
+    let message_start = 32 + 16 * coordinates;
+    if bytes.len() != message_start + message_len + 16 {
+        return Err("unexpected CUDA commitment record length".into());
+    }
+
+    let mut native = build_prover(&SESSION, &INSTANCE);
+    let (root, _) = pcs.commit(&fixture.packed(), &mut native).map_err(|err| format!("{err:?}"))?;
+    if root.0 != bytes[..32] {
+        return Err("CUDA Merkle root differs from World BitZ".into());
+    }
+    native.public_message(&TRAILER);
+    let next: F128 = native.verifier_message();
+    let narg = &bytes[message_start..message_start + message_len];
+    if native.finish().narg_string != narg || next.to_bytes() != bytes[message_start + message_len..] {
+        return Err("CUDA commitment message or transcript continuation differs from World BitZ".into());
+    }
+    if coordinates != 0 {
+        let mut point = build_prover(&SESSION, &INSTANCE);
+        point.public_message(b"bitz/pcs/commit/v1" as &[u8]);
+        point.public_message(&root.0);
+        point.public_message(&pcs);
+        point.public_message(b"bitz/pcs/ood/v1" as &[u8]);
+        for record in bytes[32..message_start].chunks_exact(16) {
+            let challenge: F128 = point.verifier_message();
+            if challenge.to_bytes() != record {
+                return Err("CUDA commitment OOD point differs from World BitZ".into());
+            }
+        }
+    }
+    let proof = Proof { narg_string: narg.to_vec(), hints: Vec::new() };
+    let mut verifier = build_verifier(&SESSION, &INSTANCE, &proof);
+    pcs.receive_commitment(root, &mut verifier).map_err(|err| format!("{err:?}"))?;
+    verifier.public_message(&TRAILER);
+    if verifier.verifier_message::<F128>() != next || verifier.check_eof().is_err() {
+        return Err("World BitZ verifier rejected the CUDA commitment transcript".into());
+    }
+    println!("CUDA commitment root, messages and continuation match World BitZ");
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [mode, path] if mode == "prepare-commitment-domain" => {
+            fs::write(path, fixture_domain())?;
+            Ok(())
+        }
+        [mode, path, t, s, pattern, security] if mode == "verify-commitment" =>
+            verify_commitment(path, Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?, profile(security)?),
         [mode, path, t, s, pattern] if mode == "prepare" => {
             Fixture::new(t.parse()?, s.parse()?, pattern.parse()?)?.prepare(path)
         }
@@ -717,7 +770,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             verify(&fs::read(path)?, Some(&fs::read(format!("{path}.columns"))?))
         }
         _ => Err(
-            "usage: bitz-cuda-oracle prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns[-compact] FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF | prepare-post-statement FILE ROW_LOG COLUMN_LOG [100|128] | prepare-post-reference FILE ROW_LOG COLUMN_LOG PATTERN | verify-post PROOF | prepare-ring-statement FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ring-reference FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | verify-ring PROOF STATEMENT | prepare-ligerito[-config] FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ligerito-reference FILE ROW_LOG COLUMN_LOG PATTERN STATEMENT | verify-ligerito PROOF STATEMENT"
+            "usage: bitz-cuda-oracle prepare-commitment-domain FILE | verify-commitment EXPORT ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare FIXTURE ROW_LOG COLUMN_LOG PATTERN | bench-cpu FIXTURE EXPORT ROW_LOG COLUMN_LOG PATTERN RUNS | prepare-columns[-compact] FIXTURE ROW_LOG COLUMN_LOG PATTERN | verify PROOF | verify-columns PROOF | prepare-post-statement FILE ROW_LOG COLUMN_LOG [100|128] | prepare-post-reference FILE ROW_LOG COLUMN_LOG PATTERN | verify-post PROOF | prepare-ring-statement FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ring-reference FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | verify-ring PROOF STATEMENT | prepare-ligerito[-config] FILE ROW_LOG COLUMN_LOG PATTERN PROFILE | prepare-ligerito-reference FILE ROW_LOG COLUMN_LOG PATTERN STATEMENT | verify-ligerito PROOF STATEMENT"
                 .into(),
         ),
     }

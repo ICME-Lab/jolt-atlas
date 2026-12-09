@@ -30,6 +30,26 @@ nsys profile --trace=cuda --cuda-graph-trace=node build/sm_120/gkr-bench 10 12 2
 
 Arguments are row log, column log, optional replay count, and tail cutoff. The single-block tail uses at most 1024 pairs and two equality intervals per round. The benchmark reports plan creation, prepack time when requested, optional rebind time and mean graph replay time separately. Nsight's per-node view separates tree and weight generation, dense rounds, tail rounds and final weight generation.
 
+## GPU commitment
+
+The commitment graph encodes a device-resident packed witness, builds the
+initial BLAKE3 Merkle tree and binds the root and PCS parameters to the
+supplied device transcript. The 100-bit profile also samples the initial
+OOD point, evaluates the witness there and absorbs its one proof message.
+The plan exposes the codeword, tree and continuing transcript on device.
+
+```sh
+oracle=oracle/target/release/bitz-cuda-oracle
+"$oracle" prepare-commitment-domain /tmp/bitz-commit.domain
+build/sm_103/gkr-bench --commit 13 7 100 0 5 /tmp/bitz-commit.domain /tmp/bitz-commit
+"$oracle" verify-commitment /tmp/bitz-commit 13 7 0 100
+build/sm_103/gkr-bench --commit 14 21 128 0 5 /tmp/bitz-commit.domain
+```
+
+The benchmark reports graph and twiddle setup separately from the first and
+repeated commitment launches. Inputs are resident before measurement. The
+optional export and World BitZ comparison are outside the timing.
+
 ## Column fold and GKR
 
 Set `Inputs::columns` to run the integer column fold in the same CUDA graph as GKR. Supply the

@@ -332,6 +332,11 @@ struct LigeritoPlan {
     }
 };
 
+struct CommitmentPlan {
+    LigeritoPlan storage;
+    CommitmentView view{};
+};
+
 namespace {
 
 void add_encoding(Graph& graph, cudaStream_t stream, const Ntt& ntt, const F128* f,
@@ -367,6 +372,68 @@ const BlakeCv* add_merkle(Graph& graph, const F128* codeword, BlakeCv* tree,
         children = parents;
     }
     return children;
+}
+
+__device__ __constant__ char commit_tag[] = "bitz/pcs/commit/v1";
+__device__ __constant__ char security_tag[] = "bitz/pcs/security/v1";
+__device__ __constant__ char initial_ood_tag[] = "bitz/pcs/ood/v1";
+
+__global__ void bind_commitment(const ShakeState* seed, const BlakeCv* root,
+                                unsigned log_words, uint32_t profile, ShakeState* transcript,
+                                F128* point) {
+    auto lane = resume(*seed);
+    const uint64_t bit_len = uint64_t{1} << (log_words + 7);
+    lane.absorb_bytes(reinterpret_cast<const uint8_t*>(commit_tag), sizeof(commit_tag) - 1);
+    absorb(lane, *root);
+    lane.absorb_bytes(reinterpret_cast<const uint8_t*>(security_tag), sizeof(security_tag) - 1);
+    absorb(lane, bit_len);
+    absorb(lane, profile);
+    if (point) {
+        lane.absorb_bytes(reinterpret_cast<const uint8_t*>(initial_ood_tag), sizeof(initial_ood_tag) - 1);
+        for (unsigned j = 0; j < log_words; ++j) {
+            const F128 value = lane.sample();
+            if (!threadIdx.x) point[j] = value;
+        }
+    }
+    lane.save(*transcript);
+}
+
+constexpr unsigned ood_low = 10;
+
+__global__ void commitment_weights(const F128* point, unsigned high_log, F128* low, F128* high) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < (1u << ood_low)) low[i] = eq(point, ood_low, i);
+    if (i < (1u << high_log)) high[i] = eq(point + ood_low, high_log, i);
+}
+
+__global__ void commitment_partial(const F128* witness, const F128* low, const F128* high,
+                                  unsigned groups, F128* partial) {
+    __shared__ F128 temporary[block_threads / 32];
+    constexpr unsigned width = 1u << ood_low;
+    F128 sum{};
+    for (unsigned group = blockIdx.x; group < groups; group += gridDim.x) {
+        F256 products{};
+        for (unsigned i = threadIdx.x; i < width; i += block_threads)
+            f256_xor(products, mul_unreduced_karatsuba(witness[Size(group) * width + i], low[i]));
+        const F128 value = block_product(products, temporary);
+        if (!threadIdx.x) sum = plus(sum, times(value, high[group]));
+    }
+    if (!threadIdx.x) partial[blockIdx.x] = sum;
+}
+
+__global__ void finish_commitment_ood(ShakeState* transcript, const F128* partial,
+                                      unsigned count, F128* message) {
+    __shared__ F128 temporary[block_threads / 32];
+    F128 sum{};
+    for (unsigned i = threadIdx.x; i < count; i += block_threads) sum = plus(sum, partial[i]);
+    const F128 value = block_xor(sum, temporary);
+    if (!threadIdx.x) *message = value;
+    if (threadIdx.x < 32) {
+        const F128 broadcast{lane_word(value.lo, 0), lane_word(value.hi, 0)};
+        auto lane = resume(*transcript);
+        absorb(lane, broadcast);
+        lane.save(*transcript);
+    }
 }
 
 void build_plan(LigeritoPlan& plan, LigeritoInputs in, const LigeritoLevel* levels, unsigned count,
@@ -545,6 +612,71 @@ void build_plan(LigeritoPlan& plan, LigeritoInputs in, const LigeritoLevel* leve
 }
 
 } // namespace
+
+cudaError_t make_commitment_plan(CommitmentPlan** out, const uint32_t* witness,
+                                 unsigned log_words, unsigned profile,
+                                 const ShakeState* seed, cudaStream_t stream) {
+    if (!out) return cudaErrorInvalidValue;
+    *out = nullptr;
+    if (!witness || !seed || !stream || log_words < 13 || log_words > max_dimension ||
+        (profile != 100 && profile != 128))
+        return cudaErrorInvalidValue;
+    try {
+        auto plan = std::make_unique<CommitmentPlan>();
+        auto& storage = plan->storage;
+        Graph graph;
+        require(cudaGraphCreate(&graph.graph, 0));
+
+        // Both World profiles use four initial folds and rate 1/2.
+        const LigeritoLevel first{4, 1};
+        const unsigned log_leaves = log_words - first.folds + first.log_inverse_rate;
+        const auto encoding = storage.ntt(log_leaves);
+        auto* codeword = storage.buffer<F128>(Size{1} << (log_words + first.log_inverse_rate));
+        auto* tree = storage.buffer<BlakeCv>((Size{2} << log_leaves) - 1);
+        const auto* packed = reinterpret_cast<const F128*>(witness);
+        add_encoding(graph, stream, encoding, packed, log_words, first, codeword);
+        const auto* root = add_merkle(graph, codeword, tree, log_leaves, 1u << first.folds);
+
+        auto* transcript = storage.buffer<ShakeState>(1);
+        F128* point = profile == 100 ? storage.buffer<F128>(log_words) : nullptr;
+        F128* message = nullptr;
+        graph.node(bind_commitment, 1, 32, seed, root, log_words, profile, transcript, point);
+        if (point) {
+            const unsigned high_log = log_words - ood_low;
+            const unsigned groups = 1u << high_log;
+            const unsigned count = std::min(groups, reduction_blocks);
+            auto* low = storage.buffer<F128>(1u << ood_low);
+            auto* high = storage.buffer<F128>(groups);
+            auto* partial = storage.buffer<F128>(count);
+            message = storage.buffer<F128>(1);
+            graph.node(commitment_weights, blocks(std::max(groups, 1u << ood_low)), block_threads,
+                       point, high_log, low, high);
+            graph.node(commitment_partial, count, block_threads, packed, low, high, groups, partial);
+            graph.node(finish_commitment_ood, 1, block_threads, transcript, partial, count, message);
+        }
+        require(cudaGraphInstantiate(&storage.graph, graph.graph, 0));
+        plan->view = {codeword, reinterpret_cast<const uint8_t*>(tree),
+                      reinterpret_cast<const uint8_t*>(root), transcript, point, message};
+        *out = plan.release();
+        return cudaSuccess;
+    } catch (cudaError_t err) {
+        return err;
+    } catch (const std::bad_alloc&) {
+        return cudaErrorMemoryAllocation;
+    }
+}
+
+cudaError_t launch_commitment(const CommitmentPlan* plan, cudaStream_t stream) {
+    return plan ? cudaGraphLaunch(plan->storage.graph, stream) : cudaErrorInvalidValue;
+}
+
+CommitmentView commitment_view(const CommitmentPlan* plan) {
+    return plan ? plan->view : CommitmentView{};
+}
+
+void destroy_commitment(CommitmentPlan* plan) {
+    delete plan;
+}
 
 cudaError_t prepare_ligerito_commitment(const uint32_t* witness, unsigned log_words,
                                        LigeritoLevel first, F128* codeword, uint8_t* tree,

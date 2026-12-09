@@ -11,6 +11,15 @@ oracle="$PWD/oracle/target/release/bitz-cuda-oracle"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
+"$oracle" prepare-commitment-domain "$scratch/commit.domain"
+for profile in 100 128; do
+    for shape in "13 7 0" "16 7 3"; do
+        read -r t s pattern <<< "$shape"
+        "$bench" --commit "$t" "$s" "$profile" "$pattern" 2 "$scratch/commit.domain" "$scratch/commit"
+        "$oracle" verify-commitment "$scratch/commit" "$t" "$s" "$pattern" "$profile"
+    done
+done
+
 case_run() {
     local t="$1" s="$2" pattern="$3" tail="$4"
     "$oracle" prepare "$scratch/input" "$t" "$s" "$pattern"

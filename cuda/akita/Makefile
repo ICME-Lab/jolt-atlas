@@ -3,7 +3,7 @@ CXX ?= c++
 CUDA_ARCH ?= sm_103
 NVCCFLAGS ?= -O3 -std=c++17
 OUT := build/$(CUDA_ARCH)
-HEADERS := sumcheck.cuh fp64.cuh
+HEADERS := sumcheck.cuh fp64.cuh opening_timing.cuh
 OPENING_OBJECTS := $(addprefix $(OUT)/,stage1.o stage2.o stage3.o physical.o grinding.o opening.o fold_prefix.o eor.o witness.o terminal.o fold_response.o fold_search.o opening_wire.o terminal_opening.o coefficient_packing.o scheduled_stage3.o)
 OBJECTS := $(OPENING_OBJECTS) $(OUT)/sumcheck-check.o
 LIB_OBJECTS := $(OPENING_OBJECTS) $(addprefix $(OUT)/,commitment.o commitment_handoff.o recursive_fold.o ring_weights.o opening_graph.o inner_quotient.o opening_layout.o reduced_relation.o lifted_relation.o dense_opening.o)

@@ -3,6 +3,7 @@
 #include "eor.cuh"
 #include "fold_search.cuh"
 #include "opening_wire.cuh"
+#include "opening_timing.cuh"
 #include "terminal.cuh"
 
 namespace akita_cuda {
@@ -41,7 +42,8 @@ struct TerminalOpeningInput {
 
 struct TerminalOpeningPlan;
 cudaError_t append_terminal_opening(TerminalOpeningPlan** plan, TerminalOpeningInput input,
-                                    cudaGraph_t graph, cudaGraphNode_t before, cudaGraphNode_t* after);
+                                    cudaGraph_t graph, cudaGraphNode_t before, cudaGraphNode_t* after,
+                                    OpeningTailTiming* timing = nullptr);
 // In protocol order: EOR, E prefix/digest, response and PoW nonces, and Z payload.
 const OpeningFragment* terminal_opening_fragments(const TerminalOpeningPlan* plan);
 constexpr unsigned terminal_opening_fragment_count = 4;

@@ -422,7 +422,7 @@ cudaError_t build_opening(OpeningPlan** result, const OpeningLayout& layout,
         if (status == cudaSuccess) status = cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device);
         if (status == cudaSuccess)
             status = build_scheduled_opening(&plan->opening, layout, sources.data(), unsigned(sources.size()),
-                4 * unsigned(sms), stream);
+                4 * unsigned(sms), stream, input.profile);
         if (status == cudaSuccess) *result = plan.release();
         return status;
     } catch (const std::bad_alloc&) {

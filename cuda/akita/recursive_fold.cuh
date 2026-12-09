@@ -74,7 +74,8 @@ struct RecursiveFoldPlan;
 // are consumed at build time. Retain both input plans through the last replay.
 cudaError_t build_recursive_fold(RecursiveFoldPlan** plan, RecursiveFoldInput input, RecursiveFoldOutput output);
 cudaError_t append_recursive_fold(RecursiveFoldPlan** plan, cudaGraph_t graph, cudaGraphNode_t before,
-                                   cudaGraphNode_t* after, RecursiveFoldInput input, RecursiveFoldOutput output);
+                                   cudaGraphNode_t* after, RecursiveFoldInput input, RecursiveFoldOutput output,
+                                   RecursiveFoldTiming* timing = nullptr);
 const uint8_t* recursive_witness(const RecursiveFoldPlan* plan);
 cudaError_t launch_recursive_fold(const RecursiveFoldPlan* plan, cudaStream_t stream);
 void free_recursive_fold(RecursiveFoldPlan* plan);

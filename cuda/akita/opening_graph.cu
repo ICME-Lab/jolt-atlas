@@ -75,12 +75,15 @@ struct AkitaOpeningPlan {
     OpeningWirePlan* wire{};
     uint8_t* proof{};
     OpeningWireRecords* records{};
+    OpeningLevelTiming* timing{};
+    OpeningTailTiming* tail_timing{};
 };
 
 namespace {
 
 cudaError_t append_level(Level& plan, OpeningLevel level, const Duplex* transcript, const unsigned* preceding_ok,
-                         cudaGraph_t graph, cudaGraphNode_t& previous, std::vector<OpeningFragment>& fragments) {
+                         cudaGraph_t graph, cudaGraphNode_t& previous, std::vector<OpeningFragment>& fragments,
+                         OpeningLevelTiming* timing) {
     if (level.transcript) transcript = level.transcript;
     if (!transcript || !level.opening_payload || !level.payload_fields || level.payload_fields > SIZE_MAX / 8
         || level.row_count > (1u << 25) || (level.row_count && !level.row_coefficients)
@@ -93,12 +96,14 @@ cudaError_t append_level(Level& plan, OpeningLevel level, const Duplex* transcri
     if (status == cudaSuccess && level.row_work) status = cudaMalloc(&plan.row_proof, 10);
     if (status == cudaSuccess && level.row_work > single_block_grind_bits)
         status = cudaMalloc(&plan.row_grind, sizeof(GrindWork));
+    if (timing) mark_opening_time(status, graph, previous, &timing->begin);
     if (status == cudaSuccess && level.preparation) {
         cudaGraphNode_t child{};
         status = cudaGraphAddChildGraphNode(&child, graph, previous ? &previous : nullptr,
             previous ? 1 : 0, level.preparation);
         if (status == cudaSuccess) previous = child;
     }
+    if (timing) mark_opening_time(status, graph, previous, &timing->preparation);
     if (status == cudaSuccess && level.opening_material) {
         cudaGraphConditionalHandle handle{};
         status = cudaGraphConditionalHandleCreate(&handle, graph, 0, cudaGraphCondAssignDefault);
@@ -123,6 +128,7 @@ cudaError_t append_level(Level& plan, OpeningLevel level, const Duplex* transcri
             previous = material_node;
         }
     }
+    if (timing) mark_opening_time(status, graph, previous, &timing->commitment);
     cudaGraphNode_t payload{}, search{};
     void* args[] = {&transcript, &preceding_ok, &level.preparation_success, &level.opening_payload,
                     &level.payload_fields, &plan.payload};
@@ -154,13 +160,17 @@ cudaError_t append_level(Level& plan, OpeningLevel level, const Duplex* transcri
         if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&draw, graph, &payload, 1, branch);
         if (branch) cudaGraphDestroy(branch);
     }
+    if (timing) mark_opening_time(status, graph, draw, &timing->payload);
     if (status == cudaSuccess) status = append_fold_search(&plan.search, graph, draw, &search,
         &plan.payload->transcript, level.fold_work, level.grind_blocks, level.groups, level.group_count,
         plan.search_output, plan.nonces, &plan.payload->success);
     if (status != cudaSuccess) return status;
+    if (timing) mark_opening_time(status, graph, search, &timing->search);
     level.fold.transcript = &plan.search_output->transcript;
     level.fold.prior_success = &plan.search_output->success;
-    if (status == cudaSuccess) status = append_recursive_fold(&plan.fold, graph, search, &previous, level.fold, level.output);
+    if (status == cudaSuccess) status = append_recursive_fold(&plan.fold, graph, search, &previous,
+        level.fold, level.output, timing ? &timing->fold : nullptr);
+    if (timing) mark_opening_time(status, graph, previous, &timing->end);
     if (status != cudaSuccess) return status;
 
     const auto out = level.output;
@@ -181,7 +191,7 @@ cudaError_t append_level(Level& plan, OpeningLevel level, const Duplex* transcri
 } // namespace
 
 cudaError_t build_opening_graph(AkitaOpeningPlan** out, const OpeningLevel* levels, unsigned count,
-                                TerminalOpeningInput terminal, cudaStream_t preparation_stream) {
+                                TerminalOpeningInput terminal, cudaStream_t preparation_stream, bool profile) {
     if (!out) return cudaErrorInvalidValue;
     *out = nullptr;
     if (!levels || !count) return cudaErrorInvalidValue;
@@ -194,6 +204,10 @@ cudaError_t build_opening_graph(AkitaOpeningPlan** out, const OpeningLevel* leve
     const Duplex* transcript = nullptr;
     const unsigned* success = nullptr;
     auto status = cudaGraphCreate(&graph, 0);
+    if (status == cudaSuccess && profile) status = cudaMalloc(&plan->timing, size_t(count) * sizeof(OpeningLevelTiming));
+    if (status == cudaSuccess && profile) status = cudaMalloc(&plan->tail_timing, sizeof(OpeningTailTiming));
+    if (status == cudaSuccess && profile)
+        status = cudaMemsetAsync(plan->timing, 0, size_t(count) * sizeof(OpeningLevelTiming), preparation_stream);
     try {
         if (status == cudaSuccess) plan->levels.resize(count);
         for (unsigned i = 0; status == cudaSuccess && i < count; ++i) {
@@ -203,7 +217,8 @@ cudaError_t build_opening_graph(AkitaOpeningPlan** out, const OpeningLevel* leve
                 status = cudaErrorInvalidValue;
                 break;
             }
-            status = append_level(plan->levels[i], levels[i], transcript, success, graph, previous, fragments);
+            status = append_level(plan->levels[i], levels[i], transcript, success, graph, previous,
+                                  fragments, plan->timing ? plan->timing + i : nullptr);
             if (status != cudaSuccess) break;
             const auto records = levels[i].output;
             transcript = records.third ? &records.third->transcript : &records.second->transcript;
@@ -220,7 +235,7 @@ cudaError_t build_opening_graph(AkitaOpeningPlan** out, const OpeningLevel* leve
             terminal.opening.transcript = transcript;
             terminal.opening.prior_success = success;
             cudaGraphNode_t tail{};
-            status = append_terminal_opening(&plan->terminal, terminal, graph, previous, &tail);
+            status = append_terminal_opening(&plan->terminal, terminal, graph, previous, &tail, plan->tail_timing);
             if (status == cudaSuccess) {
                 previous = tail;
                 const auto* parts = terminal_opening_fragments(plan->terminal);
@@ -248,6 +263,7 @@ cudaError_t build_opening_graph(AkitaOpeningPlan** out, const OpeningLevel* leve
     if (stream) cudaStreamDestroy(stream);
     cudaGraphNode_t assemble{};
     if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&assemble, graph, &previous, 1, wire_graph);
+    if (plan->tail_timing) mark_opening_time(status, graph, assemble, &plan->tail_timing->wire);
     if (status == cudaSuccess) status = cudaGraphInstantiate(&plan->graph, graph, 0);
     if (wire_graph) cudaGraphDestroy(wire_graph);
     if (graph) cudaGraphDestroy(graph);
@@ -286,6 +302,14 @@ cudaError_t read_opening_level_status(const AkitaOpeningPlan* plan, unsigned i, 
     return status;
 }
 
+cudaError_t read_opening_timing(const AkitaOpeningPlan* plan, OpeningLevelTiming* levels,
+                                unsigned count, OpeningTailTiming& tail) {
+    if (!plan || !plan->timing || !levels || count != plan->levels.size()) return cudaErrorInvalidValue;
+    const auto status = cudaMemcpy(levels, plan->timing, size_t(count) * sizeof(*levels), cudaMemcpyDeviceToHost);
+    return status == cudaSuccess
+        ? cudaMemcpy(&tail, plan->tail_timing, sizeof(tail), cudaMemcpyDeviceToHost) : status;
+}
+
 void free_opening_graph(AkitaOpeningPlan* plan) {
     if (!plan) return;
     if (plan->graph) cudaGraphExecDestroy(plan->graph);
@@ -302,6 +326,8 @@ void free_opening_graph(AkitaOpeningPlan* plan) {
     }
     cudaFree(plan->proof);
     cudaFree(plan->records);
+    cudaFree(plan->timing);
+    cudaFree(plan->tail_timing);
     delete plan;
 }
 

@@ -173,7 +173,8 @@ struct TerminalOpeningPlan {
 };
 
 cudaError_t append_terminal_opening(TerminalOpeningPlan** out, TerminalOpeningInput input,
-                                    cudaGraph_t graph, cudaGraphNode_t before, cudaGraphNode_t* after) {
+                                    cudaGraph_t graph, cudaGraphNode_t before, cudaGraphNode_t* after,
+                                    OpeningTailTiming* timing) {
     if (!out) return cudaErrorInvalidValue;
     *out = nullptr;
     const auto s = input.stream;
@@ -244,8 +245,10 @@ cudaError_t append_terminal_opening(TerminalOpeningPlan** out, TerminalOpeningIn
     }
 
     cudaGraphNode_t rows_node{}, search_node{};
+    if (timing) mark_opening_time(status, graph, before, &timing->begin);
     if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&rows_node, graph,
         before ? &before : nullptr, before ? 1 : 0, prelude);
+    if (timing) mark_opening_time(status, graph, rows_node, &timing->rows);
     const FoldSearchResponse response{{plan->physical, physical_count, nullptr, nullptr, 0, input.blocks,
         input.positions, degree, input.inner_digit_planes, input.inner_digit_bits, false,
         input.inner_digit_planes == 1}, 0, plan->response};
@@ -253,6 +256,7 @@ cudaError_t append_terminal_opening(TerminalOpeningPlan** out, TerminalOpeningIn
     if (status == cudaSuccess) status = append_fold_search(&plan->search, graph, rows_node, &search_node,
         &plan->rows->transcript, input.fold_work, input.grind_blocks, &group, 1, plan->search_records, plan->nonces,
         &plan->rows->success);
+    if (timing) mark_opening_time(status, graph, search_node, &timing->search);
     if (status == cudaSuccess) status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (status == cudaSuccess) {
         status = record_terminal(plan->encoder, plan->z_wire, z_bytes, stream);
@@ -261,6 +265,7 @@ cudaError_t append_terminal_opening(TerminalOpeningPlan** out, TerminalOpeningIn
     }
     if (stream) cudaStreamDestroy(stream);
     if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(after, graph, &search_node, 1, suffix);
+    if (timing) mark_opening_time(status, graph, *after, &timing->response);
     if (prelude) cudaGraphDestroy(prelude);
     if (suffix) cudaGraphDestroy(suffix);
     if (status != cudaSuccess) return status;

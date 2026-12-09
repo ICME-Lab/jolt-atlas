@@ -30,7 +30,7 @@ struct AkitaOpeningPlan;
 // Launch on preparation_stream or after its uploads have completed. Retain
 // the caller's public descriptors and device buffers through replay.
 cudaError_t build_opening_graph(AkitaOpeningPlan** plan, const OpeningLevel* levels, unsigned level_count,
-                                TerminalOpeningInput terminal, cudaStream_t preparation_stream);
+                                TerminalOpeningInput terminal, cudaStream_t preparation_stream, bool profile = false);
 cudaError_t launch_opening_graph(const AkitaOpeningPlan* plan, cudaStream_t stream);
 const uint8_t* opening_bytes(const AkitaOpeningPlan* plan);
 const OpeningWireRecords* opening_records(const AkitaOpeningPlan* plan);
@@ -44,6 +44,9 @@ struct OpeningLevelStatus {
 };
 // A diagnostic read after replay has finished.
 cudaError_t read_opening_level_status(const AkitaOpeningPlan* plan, unsigned level, OpeningLevelStatus& status);
+// Read after a successful profiled replay. Count must match the schedule.
+cudaError_t read_opening_timing(const AkitaOpeningPlan*, OpeningLevelTiming* levels,
+                                unsigned count, OpeningTailTiming& tail);
 void free_opening_graph(AkitaOpeningPlan* plan);
 
 } // namespace akita_cuda

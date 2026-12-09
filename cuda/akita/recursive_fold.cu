@@ -58,7 +58,8 @@ struct RecursiveFoldPlan {
 };
 
 cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph, cudaGraphNode_t before,
-                                   cudaGraphNode_t* after, RecursiveFoldInput input, RecursiveFoldOutput output) {
+                                   cudaGraphNode_t* after, RecursiveFoldInput input, RecursiveFoldOutput output,
+                                   RecursiveFoldTiming* timing) {
     if (!result) return cudaErrorInvalidValue;
     *result = nullptr;
     const auto binding = witness_binding_schedule(input.binding);
@@ -95,7 +96,7 @@ cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph,
     if (input.lifted_relation) bind_lifted_relation(input.lifted_relation, input.relation);
     if (status == cudaSuccess) status = build_fold_prefix_child(
         &plan->prefix, input.stage1, input.stage2, &output.binding->source, input.relation,
-        output.first, output.second, input.setup, output.third, &prefix);
+        output.first, output.second, input.setup, output.third, &prefix, timing ? &timing->prefix : nullptr);
     if (status == cudaSuccess) status = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
     if (status == cudaSuccess) status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (status == cudaSuccess) {
@@ -122,7 +123,8 @@ cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph,
     if (status == cudaSuccess) {
         status = record_witness_binding(input.binding, plan->packed,
             input.stage1.live_digits, input.transcript, output.binding_proof,
-            output.binding_capacity, output.binding, stream);
+            output.binding_capacity, output.binding, stream, timing ? &timing->commitment : nullptr);
+        if (timing) record_opening_time(status, stream, &timing->challenges);
         if (status == cudaSuccess) status = record_ring_rhs_claim(output.binding, binding.tau1_count,
             input.rhs, input.rhs_coefficients, input.rhs_rows, input.rhs_row_count,
             input.rhs_max_width, plan->powers, plan->partials, plan->claim, stream);
@@ -152,9 +154,11 @@ cudaError_t append_recursive_fold(RecursiveFoldPlan** result, cudaGraph_t graph,
     if (status == cudaSuccess) status = append_if(graph, start, request, &request_node, &witness_body);
     if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&witness_node, witness_body, nullptr, 0, witness_graph);
     if (status == cudaSuccess) status = append_admit(witness_body, witness_node, packed, plan->packed_ok);
+    if (timing) mark_opening_time(status, graph, request_node, &timing->witness);
     if (status == cudaSuccess) status = append_if(graph, request_node, packed, &commitment_node, &commitment_body);
     if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&bind_node, commitment_body, nullptr, 0, binding_graph);
     if (status == cudaSuccess) status = append_admit(commitment_body, bind_node, bound, &output.binding->success);
+    if (timing) mark_opening_time(status, graph, commitment_node, &timing->binding);
     if (status == cudaSuccess) status = append_if(graph, commitment_node, bound, after, &prefix_body);
     if (status == cudaSuccess) status = cudaGraphAddChildGraphNode(&prefix_node, prefix_body, nullptr, 0, prefix);
     if (witness_graph) cudaGraphDestroy(witness_graph);

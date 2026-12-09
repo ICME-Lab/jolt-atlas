@@ -540,7 +540,7 @@ cudaError_t prepare_opening_material_graphs(const ScheduledOpeningLevel& source,
 
 cudaError_t build_scheduled_opening(ScheduledOpening** out, const OpeningLayout& layout,
                                    const ScheduledOpeningLevel* sources, unsigned count,
-                                   unsigned grind_blocks, cudaStream_t stream) {
+                                   unsigned grind_blocks, cudaStream_t stream, bool profile) {
     if (!out) return cudaErrorInvalidValue;
     *out = nullptr;
     if (!sources || !count || count != layout.levels.size() || !grind_blocks)
@@ -618,7 +618,7 @@ cudaError_t build_scheduled_opening(ScheduledOpening** out, const OpeningLayout&
     }
     auto terminal = layout.terminal;
     terminal.grind_blocks = grind_blocks;
-    const auto status = build_opening_graph(&plan->graph, levels.data(), count, terminal, stream);
+    const auto status = build_opening_graph(&plan->graph, levels.data(), count, terminal, stream, profile);
     if (status == cudaSuccess) *out = plan.release();
     return status;
 }

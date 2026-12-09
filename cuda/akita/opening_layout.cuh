@@ -129,7 +129,7 @@ struct ScheduledOpeningLevel {
 struct ScheduledOpening;
 cudaError_t build_scheduled_opening(ScheduledOpening** plan, const OpeningLayout& layout,
                                    const ScheduledOpeningLevel* levels, unsigned count,
-                                   unsigned grind_blocks, cudaStream_t stream);
+                                   unsigned grind_blocks, cudaStream_t stream, bool profile = false);
 const AkitaOpeningPlan* scheduled_opening_graph(const ScheduledOpening* plan);
 void free_scheduled_opening(ScheduledOpening* plan);
 

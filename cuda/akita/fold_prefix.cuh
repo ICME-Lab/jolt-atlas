@@ -1,6 +1,7 @@
 #pragma once
 
 #include "opening.cuh"
+#include "opening_timing.cuh"
 #include "stage3.cuh"
 
 namespace akita_cuda {
@@ -54,7 +55,7 @@ cudaError_t build_fold_prefix(FoldPrefixPlan** result, Stage1Schedule stage1, St
 cudaError_t build_fold_prefix_child(FoldPrefixPlan** result, Stage1Schedule stage1, Stage2Schedule stage2,
                                     const Stage1Source* source, Stage2Relation relation,
                                     Stage1Records* first, Stage2Records* second,
-                                    const Stage3Setup* setup, Stage3Records* third, cudaGraph_t* graph);
+                                    const Stage3Setup* setup, Stage3Records* third, cudaGraph_t* graph, FoldPrefixTiming* timing = nullptr);
 // Replays share device scratch. Order launches of a plan on one stream or
 // through events, and keep the input/output device addresses live until done.
 cudaError_t launch_fold_prefix(const FoldPrefixPlan* plan, cudaStream_t stream);

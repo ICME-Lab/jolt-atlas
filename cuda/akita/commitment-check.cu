@@ -859,7 +859,52 @@ static OpeningFixture read_opening_fixture(const char* layout_path, const char* 
     return fixture;
 }
 
-static void run_opening_fixture(const OpeningFixture& fixture, const char* proof_path) {
+static void report_opening_timing(const AkitaOpeningPlan* plan, const OpeningLayout& layout) {
+    std::vector<OpeningLevelTiming> levels(layout.levels.size());
+    OpeningTailTiming tail{};
+    check(read_opening_timing(plan, levels.data(), unsigned(levels.size()), tail));
+    const uint64_t start = levels.front().begin;
+    uint64_t previous = start;
+    const auto elapsed = [&previous](uint64_t stamp) {
+        if (!previous || stamp < previous) throw std::runtime_error("missing or unordered opening timestamp");
+        const double duration = (stamp - previous) / 1e6;
+        previous = stamp;
+        return duration;
+    };
+    for (unsigned i = 0; i < levels.size(); ++i) {
+        const auto& level = levels[i];
+        const double handoff = elapsed(level.begin);
+        const double prep = elapsed(level.preparation);
+        const double commitment = elapsed(level.commitment);
+        const double payload = elapsed(level.payload);
+        const double search = elapsed(level.search);
+        const double witness = elapsed(level.fold.witness);
+        const double successor = elapsed(level.fold.commitment);
+        const double challenges = elapsed(level.fold.challenges);
+        const double ring = elapsed(level.fold.binding);
+        const double stage_dispatch = elapsed(level.fold.prefix.begin);
+        const double stage1 = elapsed(level.fold.prefix.first);
+        const double stage2 = elapsed(level.fold.prefix.second);
+        const double stage3 = layout.levels[i].setup_slot.empty() ? 0 : elapsed(level.fold.prefix.third);
+        const double exit = elapsed(level.end);
+        std::printf("profile_fold=%u handoff_ms=%.6f claim_preparation_ms=%.6f opening_material_ms=%.6f "
+                    "payload_and_row_batch_ms=%.6f response_search_ms=%.6f witness_and_ring_products_ms=%.6f "
+                    "successor_commitment_ms=%.6f ring_challenges_ms=%.6f ring_relation_ms=%.6f stage_dispatch_ms=%.6f "
+                    "stage1_ms=%.6f stage2_ms=%.6f stage3_ms=%.6f fold_exit_ms=%.6f\n",
+                    i, handoff, prep, commitment, payload, search, witness, successor, challenges, ring, stage_dispatch,
+                    stage1, stage2, stage3, exit);
+    }
+    const double handoff = elapsed(tail.begin);
+    const double rows = elapsed(tail.rows);
+    const double search = elapsed(tail.search);
+    const double response = elapsed(tail.response);
+    const double wire = elapsed(tail.wire);
+    std::printf("profile_terminal handoff_ms=%.6f eor_and_trace_ms=%.6f response_search_ms=%.6f "
+                "response_encoding_ms=%.6f proof_assembly_ms=%.6f traced_opening_ms=%.6f\n",
+                handoff, rows, search, response, wire, (tail.wire - start) / 1e6);
+}
+
+static void run_opening_fixture(const OpeningFixture& fixture, const char* proof_path, bool profile) {
     Buffer<uint64_t> matrix(fixture.matrix), source(fixture.polynomial);
     Buffer<uint8_t> indices(fixture.indices);
     Buffer<Ext> claim(fixture.point_and_value);
@@ -871,7 +916,8 @@ static void run_opening_fixture(const OpeningFixture& fixture, const char* proof
     const auto commitment = commitment_view(root);
     const OpeningInput input{matrix.ptr, fixture.matrix.size(), commitment, source.ptr, claim.ptr,
         claim.ptr + fixture.layout.variables, fixture.preamble.data(), unsigned(fixture.preamble.size()), false, indices.ptr,
-        fixture.digest_prefix.empty() ? nullptr : fixture.digest_prefix.data(), unsigned(fixture.digest_prefix.size())};
+        fixture.digest_prefix.empty() ? nullptr : fixture.digest_prefix.data(),
+        unsigned(fixture.digest_prefix.size()), profile};
     OpeningPlan* plan{};
     check(build_opening(&plan, fixture.layout, input, stream));
     const std::unique_ptr<OpeningPlan, decltype(&free_opening)> owner(plan, free_opening);
@@ -918,6 +964,7 @@ static void run_opening_fixture(const OpeningFixture& fixture, const char* proof
         check(read_opening_level_status(graph, i, status));
         std::printf("fold=%u search_ms=%.3f trials=%u\n", i, status.fold_search_ns / 1e6, status.fold_trials);
     }
+    if (profile) report_opening_timing(graph, fixture.layout);
     std::vector<uint8_t> bytes(result.size);
     check(cudaMemcpy(bytes.data(), opening_bytes(graph), bytes.size(), cudaMemcpyDeviceToHost));
     std::ofstream proof(proof_path, std::ios::binary);
@@ -940,11 +987,12 @@ int main(int argc, char** argv) {
                 fixture.layout.variables, fixture.matrix.size());
             return 0;
         }
-        if (argc == 5 && (!std::strcmp(argv[1], "--dense-opening") || !std::strcmp(argv[1], "--onehot-opening"))) {
+        const bool profile = argc == 6 && !std::strcmp(argv[5], "--profile-opening");
+        if ((argc == 5 || profile) && (!std::strcmp(argv[1], "--dense-opening") || !std::strcmp(argv[1], "--onehot-opening"))) {
             const auto fixture = read_opening_fixture(argv[2], argv[3]);
             if ((fixture.layout.onehot_k != 0) != (!std::strcmp(argv[1], "--onehot-opening")))
                 throw std::runtime_error("opening command and layout input types differ");
-            run_opening_fixture(fixture, argv[4]);
+            run_opening_fixture(fixture, argv[4], profile);
             return 0;
         }
         if (argc == 3 && !std::strcmp(argv[1], "--opening-layout")) {
@@ -976,7 +1024,7 @@ int main(int argc, char** argv) {
             run_fixture(argv[2], samples);
             return 0;
         }
-        throw std::runtime_error("usage: commitment-check [--dense-opening LAYOUT CASE PROOF | --onehot-opening LAYOUT CASE PROOF | --opening-case-info LAYOUT CASE | --opening-layout FILE | --oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES]");
+        throw std::runtime_error("usage: commitment-check [--dense-opening LAYOUT CASE PROOF [--profile-opening] | --onehot-opening LAYOUT CASE PROOF [--profile-opening] | --opening-case-info LAYOUT CASE | --opening-layout FILE | --oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES]");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

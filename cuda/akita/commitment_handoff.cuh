@@ -35,7 +35,7 @@ unsigned witness_binding_digit_bits(const WitnessBindingPlan* plan);
 cudaError_t record_witness_binding(const WitnessBindingPlan* plan, const uint8_t* device_witness,
                                    size_t digits, const Duplex* transcript, uint8_t* proof,
                                    size_t capacity, WitnessBindingRecords* records,
-                                   cudaStream_t stream);
+                                   cudaStream_t stream, uint64_t* commitment_time = nullptr);
 void free_witness_binding(WitnessBindingPlan* plan);
 
 struct RingRhsRow {

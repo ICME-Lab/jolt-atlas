@@ -1,4 +1,5 @@
 #include "commitment_handoff.cuh"
+#include "opening_timing.cuh"
 #include "field_digest.cuh"
 #include "kernel_common.cuh"
 #include "opening_kernels.cuh"
@@ -201,11 +202,12 @@ unsigned witness_binding_digit_bits(const WitnessBindingPlan* plan) {
 
 cudaError_t record_witness_binding(const WitnessBindingPlan* plan, const uint8_t* witness,
                                    size_t digits, const Duplex* seed, uint8_t* proof,
-                                   size_t capacity, WitnessBindingRecords* records, cudaStream_t stream) {
+                                   size_t capacity, WitnessBindingRecords* records, cudaStream_t stream, uint64_t* commitment_time) {
     if (!plan || !seed || !proof || reinterpret_cast<uintptr_t>(proof) % 8
         || !records || capacity < witness_binding_capacity(plan))
         return cudaErrorInvalidValue;
     auto status = record_commitment(plan->commitment, witness, digits, stream);
+    record_opening_time(status, stream, commitment_time);
     if (status != cudaSuccess) return status;
     const auto s = plan->schedule;
     put_binding<<<1, 32, 0, stream>>>(plan->view.public_payload, plan->view.public_coefficients,

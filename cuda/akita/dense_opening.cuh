@@ -25,6 +25,7 @@ struct OpeningInput {
     // When supplied, preamble ends immediately before the root digest.
     const uint8_t* digest_prefix{};
     unsigned digest_prefix_bytes{};
+    bool profile{};
 };
 
 struct OpeningPlan;

@@ -1,7 +1,0 @@
-Akita upstream revision b2a2506e0f3b4f86321106d253c4a8521c434e99, fp64_dense_recursive, sumcheck-round Pow disabled
-Apple M3 Pro with 11 Rayon threads, optimized native Rust release build, 4 GiB dense input
-CPU opening warm samples (ms): 1346.037, 1388.58, 1348.909
-CPU warm median: 1348.909 ms
-B300 warm median: 131.729 ms
-CPU / GPU: 10.240x
-CPU and B300 public commitment and proof files byte-identical (cmp); CPU proof verified by the patched upstream verifier.

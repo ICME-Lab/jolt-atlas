@@ -3,6 +3,8 @@ name = "bitz-cuda-oracle"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+
 [dependencies]
 common = { path = "../../world-bitz-cpu/.upstream/crates/common", features = ["opening-no-pow"] }
 field = { path = "../../world-bitz-cpu/.upstream/crates/field" }

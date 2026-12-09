@@ -1,4 +1,4 @@
-# World BitZ CUDA GKR
+# World BitZ CUDA opening
 
 The stage takes a column-major bit table, row images and the transcript state after the column point. It emits the World GKR records and the factored claim for the next sumcheck. GKR grinding is omitted. The field, coordinate order, messages and Fiat–Shamir order follow [World BitZ](https://github.com/worldfnd/BitZ/tree/266d87fa36328be31482acafd64a14dde6c862d4).
 
@@ -99,92 +99,7 @@ also compares all ring claims, batching challenges, packed basis, target, and
 continuation with the pinned Flock reduction. `check.sh` covers both retention
 and streaming, with and without OOD.
 
-For one GPU rental use `BITZ_RING_DIAGNOSTICS=1` on the launcher, or pass
-`--ring-switch` to `gpu-diagnostics.py`. Prepare the files on the build host.
-
-```sh
-mkdir -p fixtures/b300
-oracle=oracle/target/release/bitz-cuda-oracle
-for geometry in "13 7" "16 7" "7 14" "20 12" "25 7" "14 21" "21 14"; do
-    read -r t s <<< "$geometry"
-    base="fixtures/b300/r${t}-c${s}"
-    "$oracle" prepare-columns-compact "$base-columns.bin" "$t" "$s" 0
-    "$oracle" prepare-post-statement "$base-post.bin" "$t" "$s" 100
-    "$oracle" prepare-ring-statement "$base-ring.bin" "$t" "$s" 0 100
-    if [[ ( $s == 7 && ( $t == 13 || $t == 16 ) ) || ( $t == 7 && $s == 14 ) ]]; then
-        "$oracle" prepare-post-reference "$base-post-reference.bin" "$t" "$s" 0
-        "$oracle" prepare-ring-reference "$base-ring-reference.bin" "$t" "$s" 0 100
-    fi
-done
-```
-
-The three small cases must match their precomputed World and Flock records before
-any large case runs. Every prefix case checks the packed witness and basis inner
-product against the ring target on the GPU after the final replay, outside the
-timed samples. The two largest shapes have the same bit count and cover the
-streaming and retained ring paths. Timed comparisons use the same input for column-plus-GKR and the
-full prefix. Diagnostic replays separately record row projection,
-row rounds, row contraction, column rounds and ring switch, and retain unconverted
-Nsight traces for offline analysis. `--post-gkr` still measures up to the MLE
-claim boundary using the same post-GKR implementation.
-
-## One-session CPU/CUDA campaign
-
-Prepare the deterministic World fixtures on the CPU before starting a rental. For example, to sweep through `2^32` and include two large representative shapes:
-
-```sh
-python3 campaign.py --output results/b300 --fixtures fixtures/b300 --prepare-only \
-  --max-log 32 --shape 21 13 --shape 21 14
-```
-
-Copy the prepared fixture files to the server. Run the same shape selection on the B300 host:
-
-```sh
-python3 campaign.py --arch sm_103 --output results/b300 --fixtures fixtures/b300 \
-  --max-log 32 --shape 21 13 --shape 21 14 --budget-minutes 60
-```
-
-By default the campaign compares native World CPU with single-round CUDA across the coarse sizes and fills gaps at observed win/loss or VRAM boundaries. It repeats packing at one selected shape and profiles one configuration. Pass `--full` to compare all variants, tune the cutoffs and collect batch throughput. `--reps`, `--cpu-reps`, `--large-cpu-reps`, `--large-log` and `--profiles` control sampling independently. The default CPU baseline is one first run plus three warm runs, dropping to one warm run from `2^32`. The report marks one-sample warm baselines as provisional. Keep the CPU benchmark on the GPU host for a directly comparable wall time. CUDA uses the first visible device.
-
-The CPU baseline runs World's product tree, GKR and final factor generation. CUDA exports must match the CPU export byte for byte. Resident timings start with ready inputs and end with the factored claim. Input transfer, column aggregation and post-GKR proving are outside that interval. Diagnostic launches split SHAKE, final reductions and tail arithmetic. [Nsight Systems](https://docs.nvidia.com/nsight-systems/UserGuide/#cuda-graph-trace) adds per-kernel data when installed.
-
-The 60-minute limit covers the campaign and its child processes. Completed cases, raw logs and the report stay in the result directory. Repeat the command to resume and give the resumed campaign a fresh time budget. Use `--retry-failed` to retry execution failures or capacity skips. The time limit stops measurement processes. Pod billing continues until the Pod is stopped. A fixture absent from the supplied directory is generated on demand for that shape.
-
-## Stop the Runpod rental automatically
-
-Launch the rental through `python3 runpod-run.py RUN_DIR WORKLOAD -- CREATE_FLAGS...`. The launcher detaches from the terminal and keeps the Mac awake against idle sleep. Supply the flags for `runpodctl pod create` and an executable local workload that uses `BITZ_POD_ID` to connect, run the campaign and copy results into `BITZ_RUN_DIR`. Keep time for the result transfer within the rental limit.
-
-To reuse a stopped Pod, run `python3 runpod-run.py --pod-id POD_ID RUN_DIR WORKLOAD`. The launcher starts and stops that Pod ID. If the GPU on that host is unavailable, the run fails without creating a replacement Pod. The workload uploads its input and binaries again after each start.
-
-The launcher starts the 60-minute clock before creation and requests a stop when the workload returns, fails or reaches the deadline. It retries failed stop requests and records the Pod status in `RUN_DIR/runpod.log`. Check that log for confirmation. The Mac must stay on and able to reach Runpod. Stop ends GPU charges. Any attached persistent storage remains billable.
-
-For the GPU-only B300 campaign, use `./runpod-b300.py` as the workload. Place prepared World fixtures under `world-bitz-cuda/fixtures/b300` in `RUN_DIR/input.tar.zst`, the current `world-bitz-cuda` source in `RUN_DIR/source.tar.gz`, and a prebuilt Linux x86-64 `gkr-bench` for `sm_103` at the root of `RUN_DIR/b300-linux-amd64.tar.gz`. Build the executable on a separate machine using Ubuntu 24.04 and CUDA 13.3. Choose a compatible CUDA image with SSH and Zstandard support and expose `22/tcp`. Shapes without a World fixture use the benchmark's deterministic GPU-generated inputs. The workload reserves the last two minutes for downloading logs, reports and a small World-format proof to `RUN_DIR/results.tar.gz`.
-
-Set `BITZ_GKR_DIAGNOSTICS=1` on the local launcher to collect the diagnostic campaign in one rental. Build with `make CUDA_ARCH=sm_103 NVCCFLAGS="-O3 -std=c++17 -lineinfo"`. The campaign measures the adopted reduced-memory path and compares a smaller tail cutoff on selected shapes. It compares full proof export hashes on identical inputs, traces one baseline graph replay per shape, and uses Nsight Compute on selected launches if hardware counters are accessible. The small proof is in `r13-c7/baseline.bin`. Include the World fixture `r13-c7-p0.bin` to verify it off the GPU host. Other inputs can be synthetic to avoid uploading large fixtures. Timings and traces are collected separately.
-
-Set `BITZ_OPENING_COLUMNS=1` on the launcher to measure the column fold and GKR together.
-Place one `prepare-columns` fixture for each diagnostic shape under `fixtures/b300`,
-named `r{row_log}-c{column_log}-columns.bin`. The campaign checks them before running
-any benchmark. The retained small proof and its `.columns` companion can be checked
-together with `verify-columns`.
-
-
-## GKR optimization comparison
-
-`make -j2 CUDA_ARCH=sm_103 gkr-variants` builds the baseline, the three
-individual changes and their combination. Use the combined executable as
-`gkr-bench` and keep the five suffixed executables next to it. Pass
-`--gkr-variants` to `gpu-diagnostics.py` on B300, or set
-`BITZ_GKR_VARIANTS=1` for the existing B300 supervisor.
-
-The sweep compares five timings per binary on two small proof fixtures and
-on the two orientations of the large input. It records stage traces for
-both large inputs. It compares complete exports on the small fixtures. On
-the large inputs it compares column sums, GKR, post-GKR and ring-switch
-records and checks the packed basis on device. The large basis is kept on
-device during export.
-
-## Add the Ligerito opening
+## Ligerito opening
 
 Supply `BITZ_LIGERITO_INPUT` alongside the column, post-GKR and ring fixtures.
 The oracle's `prepare-ligerito FILE ROW_LOG COLUMN_LOG PATTERN 128` builds

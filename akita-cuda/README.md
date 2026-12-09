@@ -1,4 +1,4 @@
-# Akita fp64 CUDA opening
+# Akita fp64 CUDA commitment and opening
 
 This directory implements CUDA opening components over
 `Ext2<Prime64Offset59>`. The native library does not link Akita's Rust prover.
@@ -92,17 +92,6 @@ Canonical input uses three balanced 22-bit limbs. The packed recursive
 input uses two balanced 33-bit limbs. It recombines each output row before
 B reads A's image. Preparation rejects the split when the signed
 accumulation bound exceeds the two-prime CRT capacity.
-
-`commitment-check --bench-limbs workload.akcommit 7` compares the original
-scratch budget with a 1 GiB budget, then uses the same 1 GiB budget with
-matrix limbs. It compares the full-size A image and public commitment
-coefficient by coefficient. The additional CUDA events measure the forward
-NTT, pointwise products, and inverse NTT plus CRT on one middle A tile.
-Use `--commitment-limbs` with `runpod-b300.py --commitment-fixtures` to package
-this benchmark.
-Use `commitment-check --bench-fold-limbs workload.akcommit 7` and
-`runpod-b300.py --commitment-fold-limbs --commitment-fixtures` for the same
-comparison on the first recursive commitment with a generated packed witness.
 
 `build/sm_103/commitment-check` compares these outputs against schoolbook
 polynomial arithmetic on CPU for synthetic fixtures. It covers unequal B
@@ -265,27 +254,6 @@ python3 export-commitment.py /path/to/akita ./build --onehot --variables 28 --ve
 python3 export-commitment.py /path/to/akita ./build --matched-dense --variables 28 --verify-opening dense.proof
 ```
 
-### Upstream fixtures and B300 package
-
-```sh
-python3 export-commitment.py /path/to/pinned/akita build/commitment-fixtures
-./runpod-b300.py --prepare-only --commitment-fixtures build/commitment-fixtures build/commitment-run
-```
-
-The exporter generates a real fp64 dense CPU commitment and transcript oracle
-using the pinned Akita libraries. The workload fixture resolves the complete
-4 GiB fp64 dense recursive catalog entry, including the terminal A-only shape.
-The B300 worker checks the public payload and handoff proof bytes against the
-upstream fixtures before running the workload. Its schedule and geometry come
-from Akita, and its large inputs and public matrix are generated deterministically
-on the GPU. It reports the independent matrix preparation time, CUDA Graph
-replay timings for A, B and compression, and the allocation delta while the
-plan and source are resident. The shared public matrix allocation is reported
-separately. The setup transfer and input generation are outside the replay timer.
-
-The package command runs locally. To execute the saved package later, use
-`./runpod-b300.py --prepared --pod-id POD_ID build/commitment-run`.
-
 ## Build and check
 
 ```sh
@@ -325,22 +293,3 @@ number of timed replays. Both cases enable Stage 3. The memory figure is the
 increase in resident device usage from before allocation to after warmup. The
 synthetic inputs exercise the graph without requiring an upstream commitment or
 ring switch. Timing excludes the CPU oracle and input preparation.
-
-### Run on an existing Runpod B300 Pod
-
-Use a stopped Pod with one B300, SSH access, and a compatible CUDA 13.3 image.
-The launcher uploads the prebuilt Linux x86-64 binary, runs the proof checks
-and both benchmark cases, and writes the remote output to `benchmark.log`.
-The detached local supervisor retries stopping the Pod and checks its final
-state in `runpod.log`. The Mac must stay online for the stop request. A stopped
-Pod can still incur storage charges.
-
-```sh
-./runpod-b300.py --check
-./runpod-b300.py --pod-id "$POD_ID" --minutes 15 --witness-log2 20 --replays 5 build/b300-run
-```
-
-Use a fresh run directory for each launch. The time budget includes Pod start,
-upload, execution, and log retrieval. The remote benchmark has its own deadline
-and survives SSH disconnects. The local supervisor collects its log after
-reconnection.

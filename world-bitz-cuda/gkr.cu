@@ -142,7 +142,6 @@ void dense(cudaStream_t stream, const GkrPlan& p, F128* left, F128* right, const
     constexpr unsigned log_tile = dense_tile<Depth> == threads ? 8 : 10;
     const Index count = pow2(axis - std::min({axis, split, log_tile}));
     const F128* tables = p.tables;
-#if BITZ_GKR_VARIANT & 1
     if constexpr (Depth < 3) {
         const Index groups = pow2(p.row_log) / 4;
         F128* folded;
@@ -161,7 +160,6 @@ void dense(cudaStream_t stream, const GkrPlan& p, F128* left, F128* right, const
             p.tables, folded, groups, axis, state);
         tables = folded;
     }
-#endif
     message<Depth, Mode><<<unsigned(count), threads, 0, stream>>>(
         left, right, packed, tables, s, p.low, p.high, split, axis, state, p.partial);
     finish(stream, p, count, state, out, axis, timing);

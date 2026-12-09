@@ -72,15 +72,10 @@ struct CommitmentView {
     unsigned onehot_k{};
 };
 
-struct CommitmentTileEvents {
-    cudaEvent_t begin, after_forward, after_products, after_reconstruct;
-};
-
 struct CommitmentEvents {
     cudaEvent_t after_inner;
     cudaEvent_t after_outer;
     cudaEvent_t after_compression;
-    const CommitmentTileEvents* inner_tile{}; // one tile around the middle of A
 };
 
 struct CommitmentPlan;

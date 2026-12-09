@@ -135,38 +135,7 @@ static unsigned number(const char* text) {
     return value;
 }
 
-static int bandwidth() {
-    constexpr size_t bytes = size_t(1) << 30;
-    auto* input = buffer<uint32_t>(bytes / sizeof(uint32_t));
-    auto* output = buffer<uint32_t>(bytes / sizeof(uint32_t));
-    cudaStream_t stream;
-    cudaEvent_t begin, end;
-    check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-    check(cudaEventCreate(&begin));
-    check(cudaEventCreate(&end));
-    check(cudaMemsetAsync(input, 0xa5, bytes, stream));
-    check(cudaMemcpyAsync(output, input, bytes, cudaMemcpyDeviceToDevice, stream));
-    check(cudaStreamSynchronize(stream));
-    for (unsigned i = 0; i < 5; ++i) {
-        check(cudaEventRecord(begin, stream));
-        check(cudaMemcpyAsync(output, input, bytes, cudaMemcpyDeviceToDevice, stream));
-        check(cudaEventRecord(end, stream));
-        check(cudaEventSynchronize(end));
-        float ms;
-        check(cudaEventElapsedTime(&ms, begin, end));
-        std::printf("hbm_copy_sample=%u wall_ms=%.6f read_write_gb_s=%.6f\n",
-                    i + 1, double(ms), 2.0 * bytes / (1e6 * ms));
-    }
-    check(cudaEventDestroy(begin));
-    check(cudaEventDestroy(end));
-    check(cudaStreamDestroy(stream));
-    check(cudaFree(input));
-    check(cudaFree(output));
-    return 0;
-}
-
 int main(int argc, char** argv) {
-    if (argc == 2 && std::strcmp(argv[1], "--bandwidth") == 0) return bandwidth();
     if (argc < 3 || argc > 7) {
         std::fprintf(stderr, "Usage: %s ROW_LOG COLUMN_LOG [REPLAYS] [TAIL_PAIRS] [FIXTURE [PROOF]]\n", argv[0]);
         return 2;

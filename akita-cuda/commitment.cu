@@ -516,16 +516,12 @@ cudaError_t prepare_matrix(MatrixPlan& plan, CommitmentMatrix desc, unsigned bat
 template <bool Negacyclic, bool Quotient = !Negacyclic, typename Source>
 cudaError_t multiply(const MatrixPlan& plan, Source source, unsigned batches, uint32_t* inputs,
                      uint32_t* products, uint64_t* result, cudaStream_t stream,
-                     const uint64_t* negacyclic = nullptr, const CommitmentTileEvents* events = nullptr) {
-    const auto mark = [&](cudaEvent_t event) { return cudaEventRecordWithFlags(event, stream, cudaEventRecordExternal); };
-    auto status = cudaSuccess;
-    if (events && (status = mark(events->begin)) != cudaSuccess) return status;
+                     const uint64_t* negacyclic = nullptr) {
     const auto t = plan.shape;
     const size_t input_rings = size_t(batches) * t.width;
     const size_t output_rings = size_t(batches) * t.rows;
     const size_t count = output_rings * t.degree;
     launch_forward<Negacyclic>(t, source, input_rings, inputs, stream);
-    if (events && (status = mark(events->after_forward)) != cudaSuccess) return status;
     const unsigned tiles = grid_for(batches, rhs_tile) * (t.degree / frequencies);
     const dim3 block(frequencies, splits);
     // Small multi-row matrices share each transformed input across all rows.
@@ -535,7 +531,6 @@ cudaError_t multiply(const MatrixPlan& plan, Source source, unsigned batches, ui
         matrix_products<2><<<dim3(tiles * (t.rows / 2), t.primes), block, 0, stream>>>(t, inputs, batches, products);
     else
         matrix_products<1><<<dim3(tiles * t.rows, t.primes), block, 0, stream>>>(t, inputs, batches, products);
-    if (events && (status = mark(events->after_products)) != cudaSuccess) return status;
     launch_inverse(t, output_rings, products, stream);
     if (plan.limbs == 2) {
         const size_t coefficients = count / 2;
@@ -549,7 +544,7 @@ cudaError_t multiply(const MatrixPlan& plan, Source source, unsigned batches, ui
     else
         reconstruct<4, Quotient><<<grid_for(count, threads), threads, 0, stream>>>(
             t.crt, count, products, result, negacyclic);
-    return events ? mark(events->after_reconstruct) : cudaSuccess;
+    return cudaSuccess;
 }
 
 bool fuse_onehot(Transform t) {
@@ -558,35 +553,20 @@ bool fuse_onehot(Transform t) {
 
 cudaError_t multiply_onehot(const MatrixPlan& plan, InnerLoader<SourceKind::OneHot> source,
                             unsigned batches, uint32_t* inputs, uint32_t* products,
-                            uint64_t* result, cudaStream_t stream, const CommitmentTileEvents* events) {
+                            uint64_t* result, cudaStream_t stream) {
     const auto t = plan.shape;
-    if (!fuse_onehot(t)) return multiply<true>(plan, source, batches, inputs, products, result, stream, nullptr, events);
+    if (!fuse_onehot(t)) return multiply<true>(plan, source, batches, inputs, products, result, stream);
     const unsigned tiles = t.width / onehot_columns;
-    const auto mark = [&](cudaEvent_t event) {
-        return cudaEventRecordWithFlags(event, stream, cudaEventRecordExternal);
-    };
-    if (events) {
-        const auto status = mark(events->begin);
-        if (status != cudaSuccess) return status;
-    }
     onehot_products<<<dim3(batches * tiles, t.primes), threads, 0, stream>>>(t, source, batches, tiles, inputs);
-    if (events) {
-        const auto status = mark(events->after_forward);
-        if (status != cudaSuccess) return status;
-    }
     onehot_reduce<<<dim3(batches * (onehot_degree / threads), t.primes), threads, 0, stream>>>(
         t, batches, tiles, inputs, products);
-    if (events) {
-        const auto status = mark(events->after_products);
-        if (status != cudaSuccess) return status;
-    }
     launch_inverse(t, batches, products, stream);
     const size_t count = size_t(batches) * onehot_degree;
     if (t.primes == 3) reconstruct<3, false><<<grid_for(count, threads), threads, 0, stream>>>(
         t.crt, count, products, result, nullptr);
     else reconstruct<4, false><<<grid_for(count, threads), threads, 0, stream>>>(
         t.crt, count, products, result, nullptr);
-    return events ? mark(events->after_reconstruct) : cudaGetLastError();
+    return cudaGetLastError();
 }
 
 void free_matrix(MatrixPlan& plan) {
@@ -832,17 +812,15 @@ cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size
                                  static_cast<const uint8_t*>(device_source), coefficients,
                                  p->digit_bits, 0, start, p->inner_digits.count, p->inner_decomposition};
         auto* output = p->inner_image + size_t(start) * a_stride;
-        const auto* tile_events = events && start <= live_blocks / 2 && live_blocks / 2 < start + count
-            ? events->inner_tile : nullptr;
         cudaError_t recorded;
         if (p->onehot_k) recorded = multiply_onehot(a, InnerLoader<SourceKind::OneHot>{source}, count, p->inputs,
-            p->products, output, stream, tile_events);
+            p->products, output, stream);
         else if (!p->digit_bits) recorded = multiply<true>(a, InnerLoader<SourceKind::Dense>{source}, count, p->inputs, p->products,
-                                                     output, stream, nullptr, tile_events);
+                                                     output, stream);
         else if (p->tensor) recorded = multiply<true>(a, InnerLoader<SourceKind::Tensor>{source}, count, p->inputs, p->products,
-                                                       output, stream, nullptr, tile_events);
+                                                       output, stream);
         else recorded = multiply<true>(a, InnerLoader<SourceKind::Packed>{source}, count, p->inputs, p->products,
-                                       output, stream, nullptr, tile_events);
+                                       output, stream);
         if (recorded != cudaSuccess) return recorded;
         start += count;
     }

@@ -394,11 +394,8 @@ __global__ void fill_fixture(T* source, size_t count, uint64_t seed) {
     else source[i] = uint8_t(x);
 }
 
-static void run_fixture(const char* path, unsigned samples, int limb_case = -1) {
+static void run_fixture(const char* path, unsigned samples) {
     FixtureFile fixture(path);
-    const bool compare_limbs = limb_case >= 0;
-    if (compare_limbs && size_t(limb_case) >= fixture.cases.size())
-        throw std::runtime_error("missing requested limb benchmark case");
     if (samples ? !fixture.matrix.empty() : fixture.matrix.empty())
         throw std::runtime_error("wrong public matrix for the requested command");
     cudaStream_t stream;
@@ -415,15 +412,8 @@ static void run_fixture(const char* path, unsigned samples, int limb_case = -1) 
         check(cudaMemcpyAsync(matrix, fixture.matrix.data(), matrix_bytes, cudaMemcpyHostToDevice, stream));
     }
     check(cudaStreamSynchronize(stream));
-    std::vector<std::vector<uint64_t>> reference_rows;
-    std::vector<std::vector<uint8_t>> reference_digits;
-    for (size_t index = 0; index < (compare_limbs ? 3 : fixture.cases.size()); ++index) {
-        auto& c = fixture.cases[compare_limbs ? size_t(limb_case) : index];
-        if (compare_limbs) {
-            // Keep a same-budget baseline, then give both CUDA paths the same larger budget.
-            c.schedule.split_inner_matrix = index == 2;
-            c.schedule.inner_scratch_bytes = index ? size_t{1} << 30 : 0;
-        }
+    for (size_t index = 0; index < fixture.cases.size(); ++index) {
+        auto& c = fixture.cases[index];
         if (samples ? !c.expected.empty() : c.expected.empty())
             throw std::runtime_error("wrong fixture type for the requested command");
         c.bind(matrix);
@@ -463,13 +453,6 @@ static void run_fixture(const char* path, unsigned samples, int limb_case = -1) 
             check(cudaEventCreate(&events.after_inner));
             check(cudaEventCreate(&events.after_outer));
             check(cudaEventCreate(&events.after_compression));
-            CommitmentTileEvents tile{};
-            const cudaEvent_t* tile_events[] = {&tile.begin, &tile.after_forward, &tile.after_products, &tile.after_reconstruct};
-            if (compare_limbs) {
-                for (auto* event : {&tile.begin, &tile.after_forward, &tile.after_products, &tile.after_reconstruct})
-                    check(cudaEventCreate(event));
-                events.inner_tile = &tile;
-            }
             cudaGraph_t graph;
             cudaGraphExec_t executable;
             check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
@@ -484,9 +467,6 @@ static void run_fixture(const char* path, unsigned samples, int limb_case = -1) 
                         "matrix_bytes=%zu source_bytes=%zu commitment_resident_bytes=%zu\n",
                         index, c.live, c.schedule.inner.degree, bits, unsigned(c.schedule.tensor_pack_ext2),
                         prepare_ms, matrix_bytes, source_bytes, resident);
-            if (compare_limbs)
-                std::printf("case=%zu split=%u inner_scratch_budget=%zu\n",
-                            index, unsigned(c.schedule.split_inner_matrix), c.schedule.inner_scratch_bytes);
             for (unsigned i = 0; i < samples; ++i) {
                 check(cudaEventRecord(start, stream));
                 check(cudaGraphLaunch(executable, stream));
@@ -498,14 +478,6 @@ static void run_fixture(const char* path, unsigned samples, int limb_case = -1) 
                 check(cudaEventElapsedTime(&total, start, events.after_compression));
                 std::printf("case=%zu sample=%u inner_ms=%.6f outer_ms=%.6f compression_ms=%.6f total_ms=%.6f\n",
                             index, i + 1, a, b, compression, total);
-                if (compare_limbs) {
-                    float forward, products, reconstruct;
-                    check(cudaEventElapsedTime(&forward, tile.begin, tile.after_forward));
-                    check(cudaEventElapsedTime(&products, tile.after_forward, tile.after_products));
-                    check(cudaEventElapsedTime(&reconstruct, tile.after_products, tile.after_reconstruct));
-                    std::printf("case=%zu sample=%u tile_forward_ms=%.6f tile_products_ms=%.6f tile_inverse_crt_ms=%.6f\n",
-                                index, i + 1, forward, products, reconstruct);
-                }
             }
             std::fflush(stdout);
             check(cudaStreamSynchronize(stream));
@@ -515,32 +487,6 @@ static void run_fixture(const char* path, unsigned samples, int limb_case = -1) 
             check(cudaEventDestroy(events.after_inner));
             check(cudaEventDestroy(events.after_outer));
             check(cudaEventDestroy(events.after_compression));
-            if (compare_limbs) {
-                for (const auto* event : tile_events) check(cudaEventDestroy(*event));
-                const auto view = commitment_view(plan);
-                size_t row = 0, digits = 0;
-                const auto verify = [index](const char* label, const auto* data, size_t count,
-                                            auto& references, size_t& slot) {
-                    if (!data) return;
-                    if (index == 0) {
-                        auto& reference = references.emplace_back(count);
-                        check(cudaMemcpy(reference.data(), data, count * sizeof(*data), cudaMemcpyDeviceToHost));
-                    } else {
-                        compare(label, data, count, references.at(slot));
-                    }
-                    ++slot;
-                };
-                verify("full-size inner commitment", view.inner, view.inner_coefficients, reference_rows, row);
-                verify("full-size outer commitment", view.outer, view.outer_coefficients, reference_rows, row);
-                for (unsigned stage = 0; stage < view.stage_count; ++stage) {
-                    const auto& map = view.stages[stage];
-                    verify("full-size compression image", map.image, map.coefficients, reference_rows, row);
-                    verify("full-size compression quotient", map.quotient, map.coefficients, reference_rows, row);
-                    verify("full-size compression digits", map.packed_negative_binary, map.packed_bytes, reference_digits, digits);
-                }
-                if (index != 0)
-                    std::printf("case=%zu full-size commitment and intermediates match baseline\n", index);
-            }
         }
         free_commitment(plan);
         check(cudaFree(device_source));
@@ -1021,18 +967,16 @@ int main(int argc, char** argv) {
             check_binding(argv[2], true);
             return 0;
         }
-        const int limb_case = argc == 4 && !std::strcmp(argv[1], "--bench-fold-limbs") ? 1
-                            : argc == 4 && !std::strcmp(argv[1], "--bench-limbs") ? 0 : -1;
-        if (argc == 4 && (limb_case >= 0 || !std::strcmp(argv[1], "--bench-catalog"))) {
+        if (argc == 4 && !std::strcmp(argv[1], "--bench-catalog")) {
             const std::string text = argv[3];
             size_t end = 0;
             const unsigned long samples = std::stoul(text, &end);
             if (!samples || samples > 100 || end != text.size())
                 throw std::runtime_error("samples must be from 1 to 100");
-            run_fixture(argv[2], samples, limb_case);
+            run_fixture(argv[2], samples);
             return 0;
         }
-        throw std::runtime_error("usage: commitment-check [--dense-opening LAYOUT CASE PROOF | --onehot-opening LAYOUT CASE PROOF | --opening-case-info LAYOUT CASE | --opening-layout FILE | --oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES | --bench-limbs FILE SAMPLES | --bench-fold-limbs FILE SAMPLES]");
+        throw std::runtime_error("usage: commitment-check [--dense-opening LAYOUT CASE PROOF | --onehot-opening LAYOUT CASE PROOF | --opening-case-info LAYOUT CASE | --opening-layout FILE | --oracle FILE | --binding-oracle FILE | --bench-catalog FILE SAMPLES]");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

@@ -7,8 +7,6 @@ CUDA build c40f0b3. NVIDIA B300 SXM6 PC, 275,040 MiB. Both benchmarks used the 1
 
 Both maximum cases passed the device ring-basis check. The 2^22-bit smoke case validated the GPU-generated initial commitment by matching the opening records and continuation against World/Flock on the CPU. Full maximum-size CPU proof comparison was outside the run.
 
-The B300 Pod was stopped after the results were retrieved.
-
 ## Horizontal maximum-size GPU trace
 
 Ligerito kernel durations in a separately profiled replay were 14.84 ms for

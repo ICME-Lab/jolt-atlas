@@ -72,6 +72,21 @@ sped up both operations, with the larger gain in commit.
    remainders. The estimate assumes that PCS accounts for one-third of
    proof generation time.
 
+### Akita fp64 CPU vs. GPU
+
+For the same 4 GiB dense input and schedule, Akita opening ran 10.24×
+as fast on one B300 as on the MacBook's M3 Pro CPU.
+
+| Backend | Opening |
+| --- | ---: |
+| Apple M3 Pro CPU | 1,348.91 ms |
+| NVIDIA B300 GPU | 131.73 ms |
+
+Both values are medians of warm opening runs with the
+`fp64_dense_recursive` schedule, including Stage 3, and with sumcheck-round
+Pow removed. The CPU used an optimized native Rust release build with
+11 Rayon threads. The main CUDA table uses the direct verification schedule.
+
 ### BitZ opening breakdown
 
 GKR was the main bottleneck and accounted for more than 90% of opening

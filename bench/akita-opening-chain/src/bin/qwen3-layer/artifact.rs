@@ -17,7 +17,7 @@ use akita_types::CommittedGroup;
 use super::words;
 
 pub fn layout(reader: &mut impl Read) -> Result<Layout> {
-    let dims = words(reader, 10)?;
+    let dims = words(reader, 12)?;
     let dim = |i: usize| usize::try_from(dims[i]);
     let rotary = dim(0)?
         .checked_mul(dim(4)? / 2)
@@ -33,6 +33,7 @@ pub fn layout(reader: &mut impl Read) -> Result<Layout> {
         weight_bits: dims[7].try_into()?,
         epsilon: dims[8],
         exponent_shift: dims[9].try_into()?,
+        qk_gain_bits: [dims[10].try_into()?, dims[11].try_into()?],
         cos: words(reader, rotary)?,
         sin: words(reader, rotary)?,
         exp: words(reader, 4096)?,
@@ -54,7 +55,7 @@ pub fn save(
             .create_new(true)
             .open(statement_path)?,
     );
-    statement.write_all(b"QW10PUBL")?;
+    statement.write_all(b"QW11PUBL")?;
     for dim in [
         layout.tokens as i64,
         layout.hidden as i64,
@@ -66,6 +67,8 @@ pub fn save(
         i64::from(layout.weight_bits),
         layout.epsilon,
         i64::from(layout.exponent_shift),
+        i64::from(layout.qk_gain_bits[0]),
+        i64::from(layout.qk_gain_bits[1]),
     ]
     .into_iter()
     .chain(
@@ -95,7 +98,7 @@ pub fn save(
             .create_new(true)
             .open(proof_path)?,
     );
-    out.write_all(b"QW10PROF")?;
+    out.write_all(b"QW11PROF")?;
     out.write_all(&u64::try_from(proof.reductions.len())?.to_le_bytes())?;
     out.write_all(&proof.reductions)?;
     out.write_all(&proof.opening)?;
@@ -158,7 +161,7 @@ pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
 
 fn parse_proof(bytes: &[u8]) -> Result<Proof> {
     let header = bytes.get(..16).ok_or("truncated Qwen3 proof header")?;
-    if &header[..8] != b"QW10PROF" {
+    if &header[..8] != b"QW11PROF" {
         return Err("invalid Qwen3 proof format".into());
     }
     let reductions = usize::try_from(u64::from_le_bytes(header[8..16].try_into()?))?;

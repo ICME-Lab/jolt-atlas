@@ -18,6 +18,7 @@ pub struct Layout {
     /// Signed integer widths of the fixed-point operands (including the sign).
     pub activation_bits: u32,
     pub weight_bits: u32,
+    pub qk_gain_bits: [u32; 2],
     pub epsilon: i64,
     pub exponent_shift: u32,
     pub cos: Vec<i64>,
@@ -37,6 +38,7 @@ pub struct RegisteredWeights {
     commitment: Group,
     shape: [usize; 5],
     bits: u32,
+    qk_gain_bits: [u32; 2],
 }
 
 pub struct Program {
@@ -48,6 +50,7 @@ pub struct Program {
     lookups: Vec<Lookup>,
     maxima: Vec<super::maximum::Selection>,
     exponent: Option<super::exponent::Relation>,
+    score_heads: Vec<super::scores::Head>,
     group_roles: GroupRoles,
     hidden_shape: [usize; 2],
     output_indices: Vec<usize>,
@@ -79,6 +82,10 @@ impl Layout {
             || self.exponent_shift > 32
             || !(12..=20).contains(&self.activation_bits)
             || !(2..=24).contains(&self.weight_bits)
+            || self
+                .qk_gain_bits
+                .iter()
+                .any(|bits| !(2..=self.weight_bits).contains(bits))
         {
             return Err("invalid Qwen3 layer layout".into());
         }
@@ -159,6 +166,16 @@ impl Layout {
         if values.len() != count || values.iter().any(|x| !(-limit..limit).contains(x)) {
             return Err("invalid Qwen3 weight count or signed range".into());
         }
+        let start = values.len() - hidden - 2 * head_width;
+        for (gain, bits) in values[start..start + 2 * head_width]
+            .chunks_exact(head_width)
+            .zip(self.qk_gain_bits)
+        {
+            let limit = 1_i64 << (bits - 1);
+            if gain.iter().any(|value| !(-limit..limit).contains(value)) {
+                return Err("Qwen3 Q/K gain exceeds the registered bound".into());
+            }
+        }
         Ok(())
     }
 
@@ -185,6 +202,7 @@ impl Layout {
             commitment: handle.committed_group.clone(),
             shape: self.weight_shape(),
             bits: self.weight_bits,
+            qk_gain_bits: self.qk_gain_bits,
         };
         Ok((registration, handle))
     }
@@ -197,6 +215,7 @@ impl Layout {
             commitment,
             shape: self.weight_shape(),
             bits: self.weight_bits,
+            qk_gain_bits: self.qk_gain_bits,
         })
     }
 
@@ -273,6 +292,7 @@ impl Layout {
         if let Some(registered) = registered {
             if roles.iter().filter(|&&role| role == roles[WEIGHTS]).count() != 1
                 || registered.bits != self.weight_bits
+                || registered.qk_gain_bits != self.qk_gain_bits
                 || registered.shape != self.weight_shape()
             {
                 return Err("registered model weights do not match the layer layout".into());
@@ -281,8 +301,18 @@ impl Layout {
                 self.check_weight_values(weights)?;
             }
         } else if !sizing {
-            for cell in matrices.iter().flatten().chain(gains.iter().flatten()) {
+            for cell in matrices.iter().flatten() {
                 b.signed(*cell, self.weight_bits)?;
+            }
+            for (gain, bits) in gains.iter().zip([
+                self.weight_bits,
+                self.qk_gain_bits[0],
+                self.qk_gain_bits[1],
+                self.weight_bits,
+            ]) {
+                for cell in gain {
+                    b.signed(*cell, bits)?;
+                }
             }
         }
         for &cell in &x {
@@ -328,10 +358,11 @@ impl Layout {
             lookups,
             maxima,
             exponent,
+            score_heads,
             source,
         ) = b.finish()?;
         let domain = format!(
-            "qwen3/q10/v2/{}/{}/{}/{}/{}/{}/{}/{:?}",
+            "qwen3/q10/v3/{}/{}/{}/{}/{}/{}/{}/{:?}/{:?}",
             self.tokens,
             self.hidden,
             self.heads,
@@ -339,6 +370,7 @@ impl Layout {
             self.head_width,
             self.intermediate,
             self.exponent_shift,
+            self.qk_gain_bits,
             roles,
         )
         .into_bytes();
@@ -352,6 +384,7 @@ impl Layout {
                 lookups,
                 maxima,
                 exponent,
+                score_heads,
                 group_roles: roles,
                 hidden_shape: [self.tokens, self.hidden],
                 output_indices,
@@ -443,6 +476,37 @@ impl Layout {
         Ok(result)
     }
 
+    fn score_gap_bits(&self) -> u32 {
+        // sqrt(floor(4096*S/d)+epsilon) rounded down is at least half
+        // of 64*sqrt(S/d). When epsilon >= 65 the factor improves to 31/32:
+        // above 32 the floor loses at most one, and below 32 epsilon covers it.
+        let normalized = if self.epsilon >= 65 {
+            (Q as u128 * 32).div_ceil(31) + 1
+        } else {
+            2 * Q as u128 + 1
+        };
+        let rotary_squared = self
+            .cos
+            .iter()
+            .zip(&self.sin)
+            .map(|(&c, &s)| (c * c + s * s) as u128)
+            .max()
+            .unwrap();
+        let rotary = rotary_squared.isqrt();
+        let rotary = rotary + u128::from(rotary * rotary != rotary_squared);
+        // Each rounding adds at most half per component. A Q10 RoPE block
+        // has operator norm sqrt(cos^2+sin^2)/1024 on each coordinate pair.
+        let [q, k] = self.qk_gain_bits.map(|bits| {
+            let gain = 1u128 << (bits - 1);
+            let norm = (normalized * gain).div_ceil(Q as u128) + 1;
+            (norm * rotary).div_ceil(Q as u128) + 1
+        });
+        let norm_bound = 2 * self.head_width as u128 * q * k;
+        let signed_bound =
+            2 * self.head_width as u128 * (1u128 << (2 * (self.activation_bits - 1)));
+        norm_bound.min(signed_bound).max(1).ilog2() + 1
+    }
+
     fn attention(
         &self,
         b: &mut Builder<'_>,
@@ -452,7 +516,7 @@ impl Layout {
     ) -> Result<Vec<Cell>> {
         let d = self.head_width;
         b.reserve_exponent(self.tokens, self.heads)?;
-        let score_bits = 2 * self.activation_bits + d.next_power_of_two().ilog2();
+        let score_bits = self.score_gap_bits();
         // The zero sentinel represents every address beyond the useful table.
         let last_nonzero = self.exp.iter().rposition(|&weight| weight != 0).unwrap();
         let mut exp = self.exp[..=last_nonzero].to_vec();
@@ -595,6 +659,7 @@ impl Program {
             lookups: self.lookups,
             maxima: self.maxima,
             exponent: self.exponent,
+            score_heads: self.score_heads,
             groups,
             selectors,
             digit_sizes: self.digit_sizes,

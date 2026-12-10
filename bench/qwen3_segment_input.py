@@ -58,14 +58,18 @@ def main():
         "self_attn.q_norm", "self_attn.k_norm", "post_attention_layernorm",
     ]
     parameters = [q10(tensor(f"model.layers.0.{name}.weight")) for name in tensor_names]
-    magnitude = max(max(-int(a.min()) - 1, int(a.max())) for a in parameters)
-    weight_bits = max(2, magnitude.bit_length() + 1)
+    def signed_bits(arrays):
+        magnitude = max(max(-int(a.min()) - 1, int(a.max())) for a in arrays)
+        return max(2, magnitude.bit_length() + 1)
+
+    weight_bits = signed_bits(parameters)
+    qk_gain_bits = [signed_bits([gain]) for gain in parameters[8:10]]
     with args.output.open("wb") as stream:
-        stream.write(b"QWEN3S10")
-        stream.write(struct.pack("<10q", tokens, config["hidden_size"], config["num_attention_heads"],
+        stream.write(b"QWEN3S11")
+        stream.write(struct.pack("<12q", tokens, config["hidden_size"], config["num_attention_heads"],
                                  config["num_key_value_heads"], head, config["intermediate_size"],
                                  20, weight_bits, round(config["rms_norm_eps"] * 1024**2 * 4096),
-                                 shift))
+                                 shift, *qk_gain_bits))
         for values in (cos, sin, exp, silu, q10(tensor("model.embed_tokens.weight")[args.tokens])):
             values.tofile(stream)
         for values in parameters:

@@ -22,7 +22,7 @@ impl Selection {
         let rows = live
             .checked_next_power_of_two()
             .ok_or("winner domain overflow")?;
-        if live < 2
+        if live == 0
             || self.bits.len() != rows.ilog2() as usize
             || self.offsets.len() != live + 1
             || self.offsets[0] != 0
@@ -39,7 +39,10 @@ impl Selection {
         let dense = operand_len(self.group, spans, digit_sizes)?;
         append_word(bytes, self.group);
         append_word(bytes, live);
-        for cell in self.scores.iter().chain(&self.maxima) {
+        for cell in &self.scores {
+            append_word(bytes, cell.ok_or("missing virtual score")?);
+        }
+        for cell in &self.maxima {
             match cell {
                 Some(i) if *i < dense => append_word(bytes, *i),
                 _ => return Err("maximum score outside dense commitment".into()),
@@ -73,7 +76,7 @@ impl Selection {
         let score = |row: usize, key: usize| {
             ext(witness
                 .unwrap()
-                .get(self.group, self.scores[self.offsets[row] + key].unwrap()))
+                .get(scores::GROUP, self.scores[self.offsets[row] + key].unwrap()))
                 + tag
         };
         let mut scores = winners.map(|winners| {
@@ -255,7 +258,7 @@ impl Selection {
                 max[0],
             ),
             (
-                self.group,
+                scores::GROUP,
                 self.scores.as_slice(),
                 Basis::Matrix {
                     rows: row_weights.into(),
@@ -395,6 +398,8 @@ mod tests {
         let witness = WitnessView {
             physical: &physical,
             digits: &digits,
+            exponent_addresses: &[],
+            causal_scores: &physical[0],
             spans: &spans,
         };
         let anchor = vec![ext(scalar(42)); vars];

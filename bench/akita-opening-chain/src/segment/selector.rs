@@ -224,21 +224,72 @@ fn row_samples(s: &[E], l: &[E], eq: &[E], weight: E, claim: E) -> [E; 3] {
     ]
 }
 
+pub(super) struct AddressClaims<'a> {
+    pub start: usize,
+    pub rows: usize,
+    pub chunks: usize,
+    pub forms: &'a [OpeningForm<'a>],
+}
+
+impl AddressClaims<'_> {
+    fn end(&self) -> usize {
+        self.start + self.rows * self.chunks
+    }
+
+    fn visit(&self, range: &Range<usize>, mixing: &[E], mut add: impl FnMut(usize, E)) {
+        for chunk in 0..self.chunks {
+            let start = self.start + chunk * self.rows;
+            let lo = range.start.max(start);
+            let hi = range.end.min(start + self.rows);
+            if lo >= hi {
+                continue;
+            }
+            let radix = ext(scalar(1 << (BITS * chunk)));
+            for ((_, _, basis, _), &mix) in self.forms.iter().zip(mixing) {
+                let Basis::Exponent {
+                    start: first,
+                    weights,
+                    ..
+                } = basis
+                else {
+                    unreachable!("packed address claims use exponent rows");
+                };
+                let begin = (lo - start).max(*first);
+                let end = (hi - start).min(*first + weights.len());
+                if begin < end {
+                    for row in begin..end {
+                        add(start + row, weights[row - first] * (mix * radix));
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn prove(
     channel: &mut impl ProofChannel,
     stage: u32,
     digit_sizes: &[usize; BITS],
     digits: &[OpeningForm<'_>],
     forms: &[Form],
+    address: Option<AddressClaims<'_>>,
     groups: &[Group],
     keys: Option<impl Fn(Range<usize>) -> Result<Vec<u8>>>,
 ) -> Result<Vec<Evaluation>> {
-    let weights = batch_weights(channel, stage, 0, digits.len() + forms.len())?;
-    let (mix_digits, mix_forms) = weights.split_at(digits.len());
+    let address_forms = address.as_ref().map_or(&[][..], |address| address.forms);
+    let weights = batch_weights(
+        channel,
+        stage,
+        0,
+        digits.len() + forms.len() + address_forms.len(),
+    )?;
+    let (mix_digits, rest) = weights.split_at(digits.len());
+    let (mix_forms, mix_address) = rest.split_at(forms.len());
     let expected = digits
         .iter()
         .map(|form| form.3)
         .chain(forms.iter().map(|form| form.value))
+        .chain(address_forms.iter().map(|form| form.3))
         .zip(&weights)
         .fold(E::zero(), |sum, (value, &weight)| sum + weight * value);
     let digit_total = digit_sizes.iter().sum::<usize>();
@@ -262,6 +313,12 @@ pub(super) fn prove(
             Ok(capacity)
         })
         .collect::<Result<Vec<_>>>()?;
+    if address
+        .as_ref()
+        .is_some_and(|address| address.end() > live_total)
+    {
+        return Err("packed address claims lie outside selector rows".into());
+    }
     if capacity < live_total {
         return Err("Shout commitments do not cover the selectors".into());
     }
@@ -311,6 +368,21 @@ pub(super) fn prove(
             }
         };
         let mut coefficients = Vec::new();
+        let address_offset = address
+            .as_ref()
+            .map_or(0, |address| address.start.max(range.start));
+        let mut address_weights = Vec::new();
+        if let (Some(address), Some(_)) = (&address, &keys) {
+            address_weights.resize(
+                address.end().min(range.end).saturating_sub(address_offset),
+                E::zero(),
+            );
+            address.visit(&range, mix_address, |row, value| {
+                address_weights[row - address_offset] += value
+            });
+        }
+        let address_start = address_offset.saturating_sub(range.start);
+        let address_weight = |row: usize| address_weights.get(row.wrapping_sub(address_start));
         let mut root = E::zero();
         if let Some(keys) = &keys {
             coefficients.resize(digit_live, E::zero());
@@ -321,6 +393,11 @@ pub(super) fn prove(
                 .fold(hamming, |sum, (&key, (weight, lane))| {
                     sum + weight * lane.get(key as usize).copied().unwrap_or_else(E::zero)
                 });
+            if !address_weights.is_empty() {
+                for (&key, &weight) in keys[address_start..].iter().zip(&address_weights) {
+                    root += weight * digit_lane[key as usize];
+                }
+            }
         }
         exchange_extension_group::<F, E, _>(
             channel,
@@ -355,6 +432,10 @@ pub(super) fn prove(
                             weight * lanes[pair + 1] + gamma * row_weight,
                         )
                     };
+                    if let Some(&weight) = address_weight(row) {
+                        lo += weight * digit_lane[pair];
+                        hi += weight * digit_lane[pair + 1];
+                    }
                     if let Some(width) = intervals[..BITS - 1]
                         .iter()
                         .position(|part| part.contains(&row))
@@ -394,6 +475,10 @@ pub(super) fn prove(
                     gamma * eq + weight * lane.first().copied().unwrap_or_else(E::zero)
                 })
                 .collect();
+            for (i, &weight) in address_weights.iter().enumerate() {
+                linear[address_start + i] += weight * digit_lane[0];
+            }
+            drop(address_weights);
             for (width, interval) in intervals.iter().enumerate().take(BITS - 1) {
                 for row in interval.clone() {
                     linear[row] += row_eq[row] * invalid[width][0];
@@ -436,6 +521,12 @@ pub(super) fn prove(
                 .iter()
                 .zip(digit_lane)
                 .fold(E::zero(), |sum, (&eq, lane)| sum + eq * lane);
+            if let Some(address) = &address {
+                address.visit(&range, mix_address, |row, weight| {
+                    let offset = row - range.start;
+                    weighted_rows += weight * low[offset % low.len()] * high[offset / low.len()];
+                });
+            }
             linear += weighted_rows * digit_at;
             for (width, interval) in intervals.iter().enumerate().take(BITS - 1) {
                 if interval.is_empty() {
@@ -497,6 +588,36 @@ mod tests {
         let end = parts(&forms, &mixing, 8..12, 0);
         let weights: Vec<_> = rows(&end, 4).map(|(row, _)| row).collect();
         assert_eq!(weights, [9, 0, 0, 0].map(weight));
+    }
+
+    #[test]
+    fn packed_address_checks_weighted_chunks_across_shards() {
+        let w = |value| ext(scalar(value));
+        let form = |start, weights: Vec<E>| {
+            (
+                exponent::ADDRESS_GROUP,
+                &[][..],
+                Basis::Exponent {
+                    rows: Arc::new(Vec::new()),
+                    start,
+                    weights: weights.into(),
+                    source: exponent::Source::Address,
+                },
+                E::zero(),
+            )
+        };
+        let forms = [form(0, vec![w(1), w(2)]), form(2, vec![w(3), w(4)])];
+        let address = AddressClaims {
+            start: 5,
+            rows: 4,
+            chunks: 3,
+            forms: &forms,
+        };
+        let mut actual = [E::zero(); 4];
+        address.visit(&(7..11), &[w(2), w(3)], |offset, value| {
+            actual[offset - 7] += value
+        });
+        assert_eq!(actual, [9, 12, 32, 64].map(w));
     }
 
     #[test]

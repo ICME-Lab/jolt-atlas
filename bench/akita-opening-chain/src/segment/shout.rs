@@ -10,6 +10,7 @@ pub struct Lookup {
     pub group: usize,
     pub output: Vec<Option<usize>>,
     pub address: Vec<Option<usize>>,
+    pub packed_address: bool,
 }
 
 impl Lookup {
@@ -22,11 +23,20 @@ impl Lookup {
     }
 
     pub(super) fn size(&self) -> usize {
-        self.chunks() * self.address.len()
+        self.chunks() * self.output.len()
     }
 
     pub(super) fn key(&self, source: WitnessView<'_>, row: usize) -> Result<u32> {
-        let value = self.address[row].map_or(0, |i| source.get(self.group, i).to_limbs());
+        let value = if self.packed_address {
+            u64::from(
+                *source
+                    .exponent_addresses
+                    .get(row)
+                    .ok_or("missing packed lookup key")?,
+            )
+        } else {
+            self.address[row].map_or(0, |i| source.get(self.group, i).to_limbs())
+        };
         if value >= self.table.len() as u64 {
             return Err("Shout address outside the table".into());
         }
@@ -38,7 +48,7 @@ impl Lookup {
         if rows == 0
             || rows.checked_next_power_of_two().is_none()
             || !(2..=65536).contains(&self.table.len())
-            || self.address.len() != rows
+            || self.address.len() != if self.packed_address { 0 } else { rows }
         {
             return Err("invalid Shout layout".into());
         }
@@ -79,7 +89,8 @@ impl Lookup {
                     })
             })
         };
-        let identity = self.chunks() == 1
+        let identity = !self.packed_address
+            && self.chunks() == 1
             && self.output == self.address
             && self.table.iter().enumerate().all(|(i, &v)| i as i64 == v);
         let mut values = vec![eval(&self.address)];
@@ -116,7 +127,16 @@ impl Lookup {
             ));
         }
 
-        let gamma: E = ext_challenge(channel, site(stage, 2))?;
+        // The exponent arithmetic opens the key on these same selectors.
+        // The packed path only has to bind the table output to those reads.
+        let gamma: E = if self.packed_address {
+            if values[0] != E::zero() {
+                return Err("invalid packed lookup address claim".into());
+            }
+            E::zero()
+        } else {
+            ext_challenge(channel, site(stage, 2))?
+        };
         let tag: E = ext_challenge(channel, site(stage, 3))?;
         let chunks = self.chunks();
         let mut table: Vec<_> = (0..selector::LANES.pow(chunks as u32))
@@ -152,12 +172,14 @@ impl Lookup {
         }
         row_weights.truncate(live);
         let initial: Rc<[E]> = row_weights.into();
-        opens.push((
-            self.group,
-            &self.address[..],
-            Basis::Dense(Rc::clone(&initial)),
-            values[0],
-        ));
+        if !self.packed_address {
+            opens.push((
+                self.group,
+                &self.address[..],
+                Basis::Dense(Rc::clone(&initial)),
+                values[0],
+            ));
+        }
         opens.push((
             self.group,
             &self.output[..],

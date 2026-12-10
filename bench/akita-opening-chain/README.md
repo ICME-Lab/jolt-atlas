@@ -78,9 +78,14 @@ sumcheck, and split equality. A projection evaluates activations at the
 sampled token point and weights at the sampled output-channel point.
 Products with the same padded contraction width share a compressed
 sumcheck. Causal attention scores are covered by disjoint rectangles and
-diagonal entries. The attention exponent address uses a public shift of the score gap. The
+diagonal entries. Score values stay in the prover's workspace. Their claims
+reduce to Q and K evaluations and do not enter Akita directly. The attention
+exponent address uses a public shift of the score gap. The
 last lookup address gives zero weight and accepts the nonnegative quotient
-excess. Both the low bits and the excess use native range digits. The maximum
+excess. Both the low bits and the excess use native range digits. The excess
+width uses the registered Q/K normalization gain bounds and the public RoPE
+tables. The shifted exponent check evaluates the address from the same
+one-hot selectors as the lookup. The maximum
 is tied to the score at a committed row-wise binary index, with public causal
 padding checked in the selection sumcheck. The maximum reduction visits only
 valid sibling subtrees and keeps one folded score and selector per row. The
@@ -146,7 +151,7 @@ The independent verifier uses the expected public statement as its trust
 anchor. The statement pins the input, registered weights, trace and output
 commitments and includes the approved Akita schedule. The proof file
 carries the proofs for that statement. Regenerate earlier statement and proof
-files for format v10. Use `--size` to count the commitments without running
+files and re-export input files for format v11. Use `--size` to count the commitments without running
 the schedule search. Use `--trace-shard-vars N` to cap
 each trace commitment to a shipped domain of at most `N` variables.
 
@@ -158,6 +163,7 @@ two-layer test searches for compatible grouped schedules and is opt-in
 with `-- --ignored --nocapture`.
 
 Run `cargo +1.99.1 test --release --lib profile_ -- --ignored --nocapture --test-threads=1`
-to measure the shifted exponent reduction and compare the sparse winner
-sumcheck with the previous square-domain implementation. These CPU tests
+to measure the shifted exponent and virtual score reductions and compare
+the sparse winner sumcheck with the previous square-domain implementation.
+These CPU tests
 do not time Akita openings or full-layer proof generation.

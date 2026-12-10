@@ -2,11 +2,11 @@
 use super::*;
 use akita_transcript::ext_challenge;
 
+pub(super) const ADDRESS_GROUP: usize = selector::FIRST_DIGIT_GROUP - 1;
+
 #[derive(Clone, Copy)]
 pub(super) struct Row {
-    pub score: usize,
     pub max: usize,
-    pub address: usize,
     pub low: usize,
     pub low_tail: usize,
     pub high: usize,
@@ -15,7 +15,8 @@ pub(super) struct Row {
 
 #[derive(Clone, Copy)]
 pub(super) enum Source {
-    Gap,
+    Maximum,
+    Score,
     Address,
     Digits { high: bool, count: usize, tail: u32 },
 }
@@ -23,7 +24,7 @@ pub(super) enum Source {
 impl Source {
     pub(super) fn count(self) -> usize {
         match self {
-            Self::Gap => 2,
+            Self::Maximum | Self::Score => 1,
             Self::Address => 1,
             Self::Digits { count, .. } => count,
         }
@@ -31,8 +32,9 @@ impl Source {
 
     pub(super) fn cell(self, row: Row, lane: usize) -> usize {
         match self {
-            Self::Gap => [row.max, row.score][lane],
-            Self::Address => row.address,
+            Self::Maximum => row.max,
+            Self::Score => unreachable!("score is the relation row"),
+            Self::Address => unreachable!("address is the relation row"),
             Self::Digits { high, tail, .. } => {
                 let start = match (high, tail != 0) {
                     (false, false) => row.low,
@@ -47,7 +49,6 @@ impl Source {
 
     pub(super) fn factor(self, lane: usize) -> E {
         match self {
-            Self::Gap if lane == 1 => -E::one(),
             Self::Digits { .. } => ext(scalar(1 << (4 * lane))),
             _ => E::one(),
         }
@@ -57,6 +58,8 @@ impl Source {
         match self {
             Self::Digits { tail: 0, .. } => selector::FIRST_DIGIT_GROUP + 3,
             Self::Digits { tail, .. } => selector::FIRST_DIGIT_GROUP + tail as usize - 1,
+            Self::Address => ADDRESS_GROUP,
+            Self::Score => scores::GROUP,
             _ => dense,
         }
     }
@@ -91,11 +94,15 @@ fn limbs(high: bool, bits: u32) -> impl Iterator<Item = (Source, i64)> {
 
 impl Relation {
     fn columns(&self) -> Vec<(Source, i64)> {
-        [(Source::Gap, 1), (Source::Address, 1)]
-            .into_iter()
-            .chain(limbs(false, self.shift))
-            .chain(limbs(true, self.high_bits))
-            .collect()
+        [
+            (Source::Maximum, 1),
+            (Source::Score, 1),
+            (Source::Address, 1),
+        ]
+        .into_iter()
+        .chain(limbs(false, self.shift))
+        .chain(limbs(true, self.high_bits))
+        .collect()
     }
 
     pub(super) fn bind(
@@ -110,6 +117,7 @@ impl Relation {
         let domains = self
             .columns()
             .into_iter()
+            .filter(|(source, _)| !matches!(source, Source::Address | Source::Score))
             .map(|(source, _)| {
                 Ok((
                     source,
@@ -139,9 +147,6 @@ impl Relation {
                         return Err("shifted exponent operand outside commitment".into());
                     }
                     append_word(&mut bytes, start);
-                    if matches!(source, Source::Gap) {
-                        append_word(&mut bytes, end);
-                    }
                 }
             }
             public_bytes(channel, site(0, i + 1), &bytes)?;
@@ -167,11 +172,11 @@ impl Relation {
             let size = 1 << rounds;
             let anchor: Vec<E> = ext_challenges(channel, site(*stage, usize::MAX), rounds)?;
             let batch: E = ext_challenge(channel, site(*stage, usize::MAX - 1))?;
-            let mut terms = vec![(E::one(), 0, one), (-shift, 1, one)];
-            for (i, &(source, scale)) in columns.iter().enumerate().skip(2) {
+            let mut terms = vec![(E::one(), 0, one), (-E::one(), 1, one), (-shift, 2, one)];
+            for (i, &(source, scale)) in columns.iter().enumerate().skip(3) {
                 let scale = ext(scalar(scale));
                 if matches!(source, Source::Digits { high: true, .. }) {
-                    terms.push((batch * scale, i, 1));
+                    terms.push((batch * scale, i, 2));
                     terms.push((-(shift + batch * sentinel) * scale, i, one));
                 } else {
                     terms.push((-scale, i, one));
@@ -182,8 +187,11 @@ impl Relation {
                 let group = source.group(self.group);
                 let view = witness.unwrap();
                 match source {
-                    Source::Gap => ext(view.get(group, row.max) - view.get(group, row.score)),
-                    Source::Address => ext(view.get(group, row.address)),
+                    Source::Maximum => ext(view.get(group, row.max)),
+                    Source::Score => ext(view.get(group, start + i)),
+                    Source::Address => {
+                        ext(F::from_u64(u64::from(view.exponent_addresses[start + i])))
+                    }
                     Source::Digits { count, .. } => {
                         let digits = &view.digits[selector::digit_width(group).unwrap()];
                         let start = source.cell(row, 0);
@@ -250,10 +258,11 @@ mod tests {
         let pairs = heads * tokens * (tokens + 1) / 2;
         let created = Instant::now();
         let mut entries = Vec::with_capacity(pairs);
-        let mut dense = Vec::with_capacity(2 * pairs + 1);
+        let mut dense = Vec::with_capacity(pairs + 1);
+        let mut exponent_addresses = Vec::with_capacity(pairs);
         let mut digits: [selector::Digits; selector::BITS] = Default::default();
         let shift = 16;
-        let high_bits = 31;
+        let high_bits = 24;
         let sentinel = 2048;
         dense.push(F::zero());
         for i in 0..pairs {
@@ -268,27 +277,22 @@ mod tests {
                 0
             };
             let low = i as i64 & 0xffff;
-            let score = dense.len();
             dense.push(scalar(-((address + high) * (1 << shift) + low)));
-            dense.push(scalar(address));
+            exponent_addresses.push(address as u16);
             let low_start = digits[3].len();
             for lane in 0..4 {
                 digits[3].push(((low >> (4 * lane)) & 15) as u8);
             }
             let high_start = digits[3].len();
-            for lane in 0..7 {
+            for lane in 0..6 {
                 digits[3].push(((high >> (4 * lane)) & 15) as u8);
             }
-            let high_tail = digits[2].len();
-            digits[2].push((high >> 28) as u8);
             entries.push(Row {
-                score,
                 max: 0,
-                address: score + 1,
                 low: low_start,
                 low_tail: 0,
                 high: high_start,
-                high_tail,
+                high_tail: 0,
             });
         }
         let relation = Relation {
@@ -309,6 +313,8 @@ mod tests {
         let view = WitnessView {
             physical: &physical,
             digits: &digits,
+            exponent_addresses: &exponent_addresses,
+            causal_scores: &physical[0][1..],
             spans: &spans,
         };
         eprintln!(
@@ -330,7 +336,12 @@ mod tests {
         for ((_, _, _, left), (group, indices, basis, right)) in opens.iter().zip(verified) {
             let mut expected = E::zero();
             basis.visit(indices, 0..basis.len(indices), E::one(), |cell, weight| {
-                expected += weight.mul_base(view.get(group, cell));
+                let value = if group == ADDRESS_GROUP {
+                    F::from_u64(u64::from(exponent_addresses[cell]))
+                } else {
+                    view.get(group, cell)
+                };
+                expected += weight.mul_base(value);
             });
             assert_eq!(*left, right);
             assert_eq!(expected, right);

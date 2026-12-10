@@ -70,7 +70,7 @@ fn main() -> Result<()> {
         }
         let bytes = fs::read(path)?;
         let statement = bytes
-            .strip_prefix(b"QW10PUBL")
+            .strip_prefix(b"QW11PUBL")
             .ok_or("invalid public statement format")?;
         artifact::verify(statement, &proof)?;
         println!("Qwen3 layer verified from public statement and proof");
@@ -89,7 +89,7 @@ fn main() -> Result<()> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut header = [0; 8];
     reader.read_exact(&mut header)?;
-    if &header != b"QWEN3S10" {
+    if &header != b"QWEN3S11" {
         return Err("invalid Qwen3 input format".into());
     }
     let layout = artifact::layout(&mut reader)?;

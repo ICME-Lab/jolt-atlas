@@ -109,6 +109,8 @@ impl Prover {
         let view = super::WitnessView {
             physical: &witness.dense,
             digits: &witness.digits,
+            exponent_addresses: &witness.exponent_addresses,
+            causal_scores: &witness.causal_scores,
             spans: &spans,
         };
         let mut start = 0;

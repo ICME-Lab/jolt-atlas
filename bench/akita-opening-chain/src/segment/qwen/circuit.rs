@@ -4,7 +4,7 @@ use crate::segment::{
     exponent::{Relation, Row},
     maximum::Selection,
     projection::{Matrix, Projection},
-    scalar, selector,
+    scalar, scores, selector,
     shout::Lookup,
     Equation, Operand, Result, Term, Witness,
 };
@@ -55,6 +55,7 @@ type Finished = (
     Vec<Lookup>,
     Vec<Selection>,
     Option<Relation>,
+    Vec<scores::Head>,
     Option<Witness>,
 );
 
@@ -84,6 +85,11 @@ pub(super) struct Builder<'a> {
     maxima: Vec<Selection>,
     exponent: Vec<Row>,
     exponent_layout: Option<(u32, u32, i64)>,
+    exponent_addresses: Vec<u16>,
+    exponent_reads: Option<Reads>,
+    score_heads: Vec<scores::Head>,
+    score_count: usize,
+    score_values: Vec<i64>,
     source: Option<(&'a [i64], &'a [i64])>,
     witness: Option<Vec<Vec<i64>>>,
     consumed: [usize; 2],
@@ -110,6 +116,11 @@ impl<'a> Builder<'a> {
             maxima: Vec::new(),
             exponent: Vec::new(),
             exponent_layout: None,
+            exponent_addresses: Vec::new(),
+            exponent_reads: None,
+            score_heads: Vec::new(),
+            score_count: 0,
+            score_values: Vec::new(),
             source,
             witness: source.map(|_| vec![Vec::new(); groups]),
             consumed: [0; 2],
@@ -119,6 +130,9 @@ impl<'a> Builder<'a> {
     fn read(&self, value: Value) -> i128 {
         match value {
             Value::Public(value) => value,
+            Value::Private(cell) if cell.group == scores::GROUP => {
+                self.score_values[cell.offset] as i128
+            }
             Value::Private(cell) => self.witness.as_ref().unwrap()[cell.group][cell.offset] as i128,
         }
     }
@@ -313,61 +327,34 @@ impl<'a> Builder<'a> {
         width: usize,
     ) -> Result<Vec<Vec<Cell>>> {
         let tokens = query.len() / width;
+        if self.emit {
+            self.score_heads.push(scores::Head {
+                group: self.roles[TRACE],
+                start: self.score_count,
+                width,
+                query: query.iter().map(|cell| Some(cell.offset)).collect(),
+                key: key.iter().map(|cell| Some(cell.offset)).collect(),
+            });
+        }
         let mut scores = Vec::with_capacity(tokens);
         for (t, q) in query.chunks_exact(width).enumerate() {
             let mut row = Vec::with_capacity(t + 1);
             for k in key.chunks_exact(width).take(t + 1) {
-                row.push(self.put(TRACE, |b| {
-                    q.iter()
+                row.push(Cell {
+                    group: scores::GROUP,
+                    offset: self.score_count,
+                });
+                self.score_count += 1;
+                if self.witness.is_some() {
+                    let score: i128 = q
+                        .iter()
                         .zip(k)
-                        .map(|(&x, &y)| b.read(x.into()) * b.read(y.into()))
-                        .sum()
-                })?);
+                        .map(|(&x, &y)| self.read(x.into()) * self.read(y.into()))
+                        .sum();
+                    self.score_values.push(i64::try_from(score)?);
+                }
             }
             scores.push(row);
-        }
-
-        if self.emit {
-            // The causal triangle is its diagonal plus the lower-left
-            // rectangles of the dyadic partition. Prove each rectangle as
-            // a separable product, batched with the other contractions.
-            for t in 0..tokens {
-                self.raw_projection(
-                    1,
-                    width,
-                    1,
-                    matrix(&query[t * width..(t + 1) * width]),
-                    matrix(&key[t * width..(t + 1) * width]),
-                    matrix(&scores[t][t..]),
-                );
-            }
-            let mut half = 1;
-            while half < tokens {
-                for start in (0..tokens).step_by(2 * half) {
-                    let midpoint = start + half;
-                    let end = (midpoint + half).min(tokens);
-                    if midpoint >= end {
-                        continue;
-                    }
-                    let indices = scores[midpoint..end]
-                        .iter()
-                        .flat_map(|row| row[start..midpoint].iter().map(|cell| Some(cell.offset)))
-                        .collect();
-                    self.raw_projection(
-                        end - midpoint,
-                        width,
-                        half,
-                        matrix(&query[midpoint * width..end * width]),
-                        matrix(&key[start * width..midpoint * width]),
-                        Matrix {
-                            group: self.roles[TRACE],
-                            indices,
-                            offsets: None,
-                        },
-                    );
-                }
-                half *= 2;
-            }
         }
         Ok(scores)
     }
@@ -490,9 +477,6 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn select_maxima(&mut self, scores: &[Vec<Cell>]) -> Result<Vec<Cell>> {
-        if scores.len() == 1 {
-            return Ok(vec![scores[0][0]]);
-        }
         let width = scores.len().next_power_of_two().ilog2() as usize;
         let mut bits = (0..width).map(|_| Vec::new()).collect::<Vec<_>>();
         let mut maxima = Vec::with_capacity(scores.len());
@@ -571,7 +555,13 @@ impl<'a> Builder<'a> {
             .witness
             .as_ref()
             .map(|_| self.read(max.into()) - self.read(score.into()));
-        let address = self.put(TRACE, |_| (gap.unwrap() >> shift).min(last))?;
+        let address = gap.map(|gap| (gap >> shift).min(last));
+        let key = address.map(u16::try_from).transpose()?;
+        if let Some(key) = key {
+            self.exponent_addresses.push(key);
+        }
+        let output = self.put(TRACE, |_| table[usize::from(key.unwrap())] as i128)?;
+        self.selector_rows += table.len().next_power_of_two().ilog2().div_ceil(4) as usize;
         let low = self.digits(gap.map(|gap| gap.rem_euclid(1 << shift)), shift)?;
         let excess = self.digits(
             gap.map(|gap| ((gap >> shift) - last).max(0)),
@@ -582,17 +572,25 @@ impl<'a> Builder<'a> {
             self.exponent_layout = Some((shift, high_bits, i64::try_from(last)?));
             let start = |digits: &[Cell]| digits.first().map_or(0, |cell| cell.offset);
             let tail = |digits: &[Cell]| digits.last().map_or(0, |cell| cell.offset);
+            let reads = self.exponent_reads.get_or_insert_with(|| Reads {
+                table: table.to_vec(),
+                addresses: Vec::new(),
+                outputs: Vec::new(),
+            });
+            reads.outputs.push(output);
+            if score.group != scores::GROUP || score.offset != self.exponent.len() {
+                return Err("exponent order differs from the virtual scores".into());
+            }
             self.exponent.push(Row {
-                score: score.offset,
                 max: max.offset,
-                address: address.offset,
+
                 low: start(&low),
                 low_tail: tail(&low),
                 high: start(&excess),
                 high_tail: tail(&excess),
             });
         }
-        self.read_table(33, table, address)
+        Ok(output)
     }
 
     pub(super) fn floor(&mut self, value: Cell, divisor: i128) -> Result<Cell> {
@@ -810,11 +808,12 @@ impl<'a> Builder<'a> {
                 ],
             });
         }
-        let lookups = self
+        let mut lookups: Vec<_> = self
             .reads
             .into_values()
             .map(|reads| Lookup {
                 table: reads.table,
+                packed_address: false,
                 group: self.roles[TRACE],
                 address: reads
                     .addresses
@@ -828,12 +827,27 @@ impl<'a> Builder<'a> {
                     .collect(),
             })
             .collect();
+        if let Some(reads) = self.exponent_reads {
+            lookups.push(Lookup {
+                table: reads.table,
+                packed_address: true,
+                group: self.roles[TRACE],
+                address: Vec::new(),
+                output: reads
+                    .outputs
+                    .into_iter()
+                    .map(|cell| Some(cell.offset))
+                    .collect(),
+            });
+        }
         let witness = self.witness.map(|groups| Witness {
             dense: groups
                 .into_iter()
                 .map(|values| values.into_iter().map(scalar).collect())
                 .collect(),
             digits: self.digit_keys,
+            exponent_addresses: self.exponent_addresses,
+            causal_scores: self.score_values.into_iter().map(scalar).collect(),
         });
         Ok((
             self.sizes,
@@ -851,6 +865,7 @@ impl<'a> Builder<'a> {
                     sentinel,
                     rows: std::sync::Arc::new(self.exponent),
                 }),
+            self.score_heads,
             witness,
         ))
     }

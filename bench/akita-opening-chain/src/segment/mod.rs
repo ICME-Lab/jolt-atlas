@@ -5,6 +5,7 @@ pub mod maximum;
 pub mod projection;
 pub mod qwen;
 pub mod schedule;
+pub mod scores;
 pub mod selector;
 pub mod shout;
 mod sumcheck;
@@ -54,7 +55,13 @@ impl Basis {
                 ..
             } => {
                 let count = source.count();
-                Some(source.cell(rows[start + position / count], position % count))
+                Some(
+                    if matches!(source, exponent::Source::Address | exponent::Source::Score) {
+                        start + position
+                    } else {
+                        source.cell(rows[start + position / count], position % count)
+                    },
+                )
             }
             _ => indices[position],
         }
@@ -209,6 +216,7 @@ pub struct Segment {
     pub lookups: Vec<shout::Lookup>,
     pub maxima: Vec<maximum::Selection>,
     pub exponent: Option<exponent::Relation>,
+    pub score_heads: Vec<scores::Head>,
     pub groups: Vec<Group>,
     pub selectors: Vec<Group>,
     pub digit_sizes: [usize; selector::BITS],
@@ -223,6 +231,8 @@ pub struct Segment {
 pub struct Witness {
     pub dense: Vec<Vec<F>>,
     digits: [selector::Digits; selector::BITS],
+    exponent_addresses: Vec<u16>,
+    causal_scores: Vec<F>,
 }
 
 impl From<Vec<Vec<F>>> for Witness {
@@ -300,6 +310,8 @@ fn group_spans(groups: &[Group], partitions: &[usize]) -> Result<Vec<GroupSpan>>
 struct WitnessView<'a> {
     physical: &'a [Vec<F>],
     digits: &'a [selector::Digits; selector::BITS],
+    exponent_addresses: &'a [u16],
+    causal_scores: &'a [F],
     spans: &'a [GroupSpan],
 }
 
@@ -307,6 +319,9 @@ impl WitnessView<'_> {
     fn get(self, group: usize, cell: usize) -> F {
         if let Some(width) = selector::digit_width(group) {
             return F::from_u64(u64::from(self.digits[width].get(cell)));
+        }
+        if group == scores::GROUP {
+            return self.causal_scores[cell];
         }
         let (physical, offset) = self.spans[group].locate(cell);
         self.physical[physical][offset]
@@ -338,7 +353,7 @@ fn selector_keys(
         start = end;
     }
     for lookup in lookups {
-        let live = lookup.address.len();
+        let live = lookup.output.len();
         for chunk in 0..lookup.chunks() {
             let end = start + live;
             for index in range.start.max(start)..range.end.min(end) {
@@ -407,12 +422,22 @@ impl Segment {
         for count in self.digit_sizes {
             append_word(&mut bytes, count);
         }
+        if self
+            .lookups
+            .iter()
+            .filter(|lookup| lookup.packed_address)
+            .count()
+            > 1
+        {
+            return Err("multiple packed exponent lookups".into());
+        }
         append_word(&mut bytes, self.lookups.len());
         for lookup in &self.lookups {
             let span = spans.get(lookup.group).ok_or("unknown Shout commitment")?;
             lookup.validate(span.len * span.shards)?;
             append_word(&mut bytes, lookup.group);
             append_word(&mut bytes, lookup.output.len());
+            bytes.push(u8::from(lookup.packed_address));
             append_word(&mut bytes, lookup.table.len());
             for &value in &lookup.table {
                 bytes.extend_from_slice(&value.to_le_bytes());
@@ -431,6 +456,10 @@ impl Segment {
         }
         append_word(&mut bytes, self.equations.len());
         bytes.push(u8::from(self.exponent.is_some()));
+        append_word(&mut bytes, self.score_heads.len());
+        for head in &self.score_heads {
+            head.bind(&mut bytes, spans)?;
+        }
         public_bytes(channel, site(1, 0), &bytes)?;
         if let Some(exponent) = &self.exponent {
             exponent.bind(channel, spans, &self.digit_sizes)?;
@@ -508,7 +537,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v10"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v11"),
             Some(witness),
         )
     }
@@ -516,7 +545,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v10", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v11", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -535,6 +564,8 @@ impl Segment {
         let view = witness.map(|witness| WitnessView {
             physical: &witness.dense,
             digits: &witness.digits,
+            exponent_addresses: &witness.exponent_addresses,
+            causal_scores: &witness.causal_scores,
             spans: &spans,
         });
         self.bind(channel, &spans)?;
@@ -630,6 +661,16 @@ impl Segment {
         if let Some(exponent) = &self.exponent {
             openings.extend(exponent.run(channel, &mut stage, view)?);
         }
+        let (score_forms, mut openings): (Vec<_>, Vec<_>) = openings
+            .into_iter()
+            .partition(|form| form.0 == scores::GROUP);
+        openings.extend(scores::reduce(
+            &self.score_heads,
+            &score_forms,
+            channel,
+            &mut stage,
+            view,
+        )?);
         let mut selector_forms = Vec::new();
         for lookup in &self.lookups {
             let (dense, sparse) = lookup.run(channel, stage, view)?;
@@ -637,15 +678,37 @@ impl Segment {
             selector_forms.extend(sparse);
             stage += 1;
         }
+        let (address_forms, openings): (Vec<_>, Vec<_>) = openings
+            .into_iter()
+            .partition(|form| form.0 == exponent::ADDRESS_GROUP);
         let (digit_forms, openings): (Vec<_>, Vec<_>) = openings
             .into_iter()
             .partition(|form| selector::digit_width(form.0).is_some());
+        let address = self
+            .lookups
+            .iter()
+            .enumerate()
+            .find(|(_, lookup)| lookup.packed_address)
+            .map(|(index, lookup)| selector::AddressClaims {
+                start: self.digit_sizes.iter().sum::<usize>()
+                    + self.lookups[..index]
+                        .iter()
+                        .map(shout::Lookup::size)
+                        .sum::<usize>(),
+                rows: lookup.output.len(),
+                chunks: lookup.chunks(),
+                forms: &address_forms,
+            });
+        if !address_forms.is_empty() && address.is_none() {
+            return Err("missing packed lookup selectors".into());
+        }
         let selector_claims = selector::prove(
             channel,
             stage,
             &self.digit_sizes,
             &digit_forms,
             &selector_forms,
+            address,
             &self.selectors,
             view.map(|source| move |range| selector_keys(&self.lookups, source, range)),
         )?;

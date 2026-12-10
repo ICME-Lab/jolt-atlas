@@ -32,13 +32,18 @@ fn words(reader: &mut impl Read, len: usize) -> Result<Vec<i64>> {
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let path = args.next().ok_or("expected QWEN3_INPUT [--plan]")?;
+    let path = args
+        .next()
+        .ok_or("expected QWEN3_INPUT [--size | --plan]")?;
     let mut plan_only = false;
+    let mut size_only = false;
     let mut save = None;
     let mut verify = None;
     let mut max_trace_vars = None;
     while let Some(arg) = args.next() {
-        if arg == "--plan" && !plan_only {
+        if arg == "--size" && !size_only && !plan_only {
+            size_only = true;
+        } else if arg == "--plan" && !plan_only && !size_only {
             plan_only = true;
         } else if arg == "--trace-shard-vars" && max_trace_vars.is_none() {
             max_trace_vars = Some(
@@ -56,16 +61,16 @@ fn main() -> Result<()> {
         } else if arg == "--verify" && verify.is_none() {
             verify = Some(PathBuf::from(args.next().ok_or("missing proof input")?));
         } else {
-            return Err("expected INPUT [--plan] [--trace-shard-vars N] [--save STATEMENT PROOF] or STATEMENT --verify PROOF".into());
+            return Err("expected INPUT [--size | --plan] [--trace-shard-vars N] [--save STATEMENT PROOF] or STATEMENT --verify PROOF".into());
         }
     }
     if let Some(proof) = verify {
-        if plan_only || max_trace_vars.is_some() || save.is_some() {
+        if plan_only || size_only || max_trace_vars.is_some() || save.is_some() {
             return Err("--verify takes a trusted statement and proof only".into());
         }
         let bytes = fs::read(path)?;
         let statement = bytes
-            .strip_prefix(b"QWN3PUB8")
+            .strip_prefix(b"QWN3PUB9")
             .ok_or("invalid public statement format")?;
         artifact::verify(statement, &proof)?;
         println!("Qwen3 layer verified from public statement and proof");
@@ -73,6 +78,7 @@ fn main() -> Result<()> {
     }
     if let Some((statement, proof)) = &save {
         if plan_only
+            || size_only
             || statement == proof
             || statement == Path::new(&path)
             || proof == Path::new(&path)
@@ -83,7 +89,7 @@ fn main() -> Result<()> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut header = [0; 8];
     reader.read_exact(&mut header)?;
-    if &header != b"QWEN3Q10" {
+    if &header != b"QWEN3S10" {
         return Err("invalid Qwen3 input format".into());
     }
     let layout = artifact::layout(&mut reader)?;
@@ -137,6 +143,9 @@ fn main() -> Result<()> {
     let vars = (selector_rows.next_power_of_two().ilog2() as usize + BITS).clamp(20, 29);
     let selector_shards = selector_rows.div_ceil(1 << (vars - BITS));
     println!("Native Shout selectors: {selector_rows} rows in {selector_shards} shards of {vars} variables");
+    if size_only {
+        return Ok(());
+    }
     let selector = selector_profile(vars)?;
     let selector_profiles = vec![selector.descriptor(); selector_shards];
     let contract = Config::committed_source_contract()?;

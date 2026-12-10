@@ -78,7 +78,11 @@ sumcheck, and split equality. A projection evaluates activations at the
 sampled token point and weights at the sampled output-channel point.
 Products with the same padded contraction width share a compressed
 sumcheck. Causal attention scores are covered by disjoint rectangles and
-diagonal entries. The weighted-value contraction stores only the causal
+diagonal entries. The attention exponent address uses a public shift of the score gap. The
+last lookup address gives zero weight and accepts the nonnegative quotient
+excess. Both the low bits and the excess use native range digits. The maximum
+is tied to the score at a committed row-wise binary index, with public causal
+padding checked in the selection sumcheck. The weighted-value contraction stores only the causal
 prefix of each attention-weight row. Both reductions
 avoid expanding the same input values for each dot product. The opening
 forms keep the weights for the two axes separate. The rounded result
@@ -139,7 +143,8 @@ The independent verifier uses the expected public statement as its trust
 anchor. The statement pins the input, registered weights, trace and output
 commitments and includes the approved Akita schedule. The proof file
 carries the proofs for that statement. Regenerate earlier statement and proof
-files for format v8. Use `--trace-shard-vars N` to cap
+files for format v9. Use `--size` to count the commitments without running
+the schedule search. Use `--trace-shard-vars N` to cap
 each trace commitment to a shipped domain of at most `N` variables.
 
 The export uses a signed 20-bit activation bound for this CPU configuration

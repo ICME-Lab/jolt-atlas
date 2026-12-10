@@ -110,6 +110,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
         boundary: None,
         partitions: Vec::new(),
         projections: Vec::new(),
+        maxima: Vec::new(),
         lookups: vec![lookup],
         equations: vec![
             Equation {
@@ -152,9 +153,8 @@ fn full_qwen3_layer_verifies_from_a_public_program_and_proof(
 #[test]
 fn qwen3_proves_attention_after_the_exponent_address_saturates(
 ) -> akita_fold_check::segment::Result<()> {
-    // This public scale gives an attention gap of 3,560,186, past the old
-    // 12-bit pre-clipping cap. The second query gives zero weight to the first key.
-    on_prover_stack(|| qwen3_layer_case(Some(1 << 49), [3596, -1018, -634, 3603]))
+    // Without a right shift, the second query's first key is beyond the table.
+    on_prover_stack(|| qwen3_layer_case(Some(0), [3596, -1018, -634, 3603]))
 }
 
 fn qwen3_one_layer() -> akita_fold_check::segment::Result<()> {
@@ -162,12 +162,12 @@ fn qwen3_one_layer() -> akita_fold_check::segment::Result<()> {
 }
 
 fn qwen3_layer_case(
-    scale: Option<i64>,
+    shift: Option<u32>,
     expected: [i64; 4],
 ) -> akita_fold_check::segment::Result<()> {
     let (mut layout, input, weights) = qwen_example();
-    if let Some(scale) = scale {
-        layout.exponent_scale = scale;
+    if let Some(shift) = shift {
+        layout.exponent_shift = shift;
     }
     let roles = [0; 4];
     let program = layout.compile(roles)?;
@@ -379,7 +379,7 @@ fn qwen_example() -> (akita_fold_check::segment::qwen::Layout, [i64; 4], Vec<i64
         activation_bits: 18,
         weight_bits: 16,
         epsilon: 1,
-        exponent_scale: 1 << 31,
+        exponent_shift: 13,
         cos: vec![1024, 0],
         sin: vec![0, 1024],
         exp: (0..4096)

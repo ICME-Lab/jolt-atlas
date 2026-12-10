@@ -19,7 +19,7 @@ pub struct Layout {
     pub activation_bits: u32,
     pub weight_bits: u32,
     pub epsilon: i64,
-    pub exponent_scale: i64,
+    pub exponent_shift: u32,
     pub cos: Vec<i64>,
     pub sin: Vec<i64>,
     pub exp: Vec<i64>,
@@ -46,6 +46,7 @@ pub struct Program {
     equations: Vec<Equation>,
     projections: Vec<super::projection::Projection>,
     lookups: Vec<Lookup>,
+    maxima: Vec<super::maximum::Selection>,
     group_roles: GroupRoles,
     hidden_shape: [usize; 2],
     output_indices: Vec<usize>,
@@ -74,8 +75,7 @@ impl Layout {
             || intermediate == 0
             || self.epsilon <= 0
             || self.epsilon as u128 >= FIELD_MARGIN
-            || self.exponent_scale <= 0
-            || self.exponent_scale as u128 > FIELD_MARGIN
+            || self.exponent_shift > 32
             || !(12..=20).contains(&self.activation_bits)
             || !(2..=24).contains(&self.weight_bits)
         {
@@ -92,7 +92,7 @@ impl Layout {
                 .chain(&self.sin)
                 .any(|x| x.unsigned_abs() > Q as u64)
             || self.exp.len() < 2
-            || self.exp.len() > 1 << 16
+            || self.exp.len() >= 1 << 16
             || self.exp[0] == 0
             || self.exp.iter().any(|&x| !(0..=4096).contains(&x))
             || self.silu.len() != 32 * Q as usize + 1
@@ -318,17 +318,17 @@ impl Layout {
         let down = self.linear(&mut b, &gated, &matrices[6], self.intermediate, self.hidden)?;
         let output = self.residual(&mut b, &skip, &down, OUTPUT)?;
         let output_indices = output.iter().map(|cell| cell.offset).collect();
-        let (sizes, selector_rows, digit_sizes, equations, projections, lookups, source) =
+        let (sizes, selector_rows, digit_sizes, equations, projections, lookups, maxima, source) =
             b.finish()?;
         let domain = format!(
-            "qwen3/q10/v1/{}/{}/{}/{}/{}/{}/{}/{:?}",
+            "qwen3/q10/v2/{}/{}/{}/{}/{}/{}/{}/{:?}",
             self.tokens,
             self.hidden,
             self.heads,
             self.kv_heads,
             self.head_width,
             self.intermediate,
-            self.exponent_scale,
+            self.exponent_shift,
             roles,
         )
         .into_bytes();
@@ -340,6 +340,7 @@ impl Layout {
                 equations,
                 projections,
                 lookups,
+                maxima,
                 group_roles: roles,
                 hidden_shape: [self.tokens, self.hidden],
                 output_indices,
@@ -440,14 +441,10 @@ impl Layout {
     ) -> Result<Vec<Cell>> {
         let d = self.head_width;
         let score_bits = 2 * self.activation_bits + d.next_power_of_two().ilog2();
-        let address_divisor = 1i128 << 44;
-        let last = self.exp.len() as i128 - 1;
-        let scale = self.exponent_scale as i128;
-        // Addresses at or above the last table entry give the same read. Clip
-        // the gap before multiplying so larger valid score differences remain
-        // provable and the integer product is bounded independently of them.
-        let saturated_gap = (last * address_divisor + scale - 1) / scale;
-        let clip_bits = score_bits.max((saturated_gap as u128).ilog2() + 1);
+        // The zero sentinel represents every address beyond the useful table.
+        let last_nonzero = self.exp.iter().rposition(|&weight| weight != 0).unwrap();
+        let mut exp = self.exp[..=last_nonzero].to_vec();
+        exp.push(0);
         let max_weight = *self.exp.iter().max().ok_or("empty exponent table")? as u128;
         let mut output = vec![None; q.len()];
         let head = |cells: &[Cell], count: usize, h: usize| {
@@ -466,20 +463,17 @@ impl Layout {
             let scores = b.causal_scores(&query, &key, d)?;
             let mut weights = Vec::with_capacity(self.tokens);
             let mut denominators = Vec::with_capacity(self.tokens);
-            for row in scores {
-                let max = b.select_maximum(&row)?;
+            let maxima = b.select_maxima(&scores)?;
+            for (row, max) in scores.into_iter().zip(maxima) {
                 let mut row_weights = Vec::with_capacity(row.len());
                 for score in row {
-                    let gap = b.affine(TRACE, &[(1, max.into()), (-1, score.into())])?;
-                    let clipped = b.truncate_gap(gap, saturated_gap, clip_bits)?;
-                    let scaled = b.affine(TRACE, &[(scale, clipped.into())])?;
-                    let addr = if scale <= address_divisor {
-                        b.floor_for_lookup(scaled, address_divisor)?
-                    } else {
-                        let raw = b.floor(scaled, address_divisor)?;
-                        b.min(raw.into(), last.into(), 32)?
-                    };
-                    row_weights.push(b.read_table(33, &self.exp, addr)?);
+                    row_weights.push(b.exponent_weight(
+                        score,
+                        max,
+                        &exp,
+                        self.exponent_shift,
+                        score_bits,
+                    )?);
                 }
                 let terms: Vec<_> = row_weights
                     .iter()
@@ -587,6 +581,7 @@ impl Program {
             equations: self.equations,
             projections: self.projections,
             lookups: self.lookups,
+            maxima: self.maxima,
             groups,
             selectors,
             digit_sizes: self.digit_sizes,

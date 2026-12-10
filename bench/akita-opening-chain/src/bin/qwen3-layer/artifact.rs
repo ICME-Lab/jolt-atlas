@@ -32,7 +32,7 @@ pub fn layout(reader: &mut impl Read) -> Result<Layout> {
         activation_bits: dims[6].try_into()?,
         weight_bits: dims[7].try_into()?,
         epsilon: dims[8],
-        exponent_scale: dims[9],
+        exponent_shift: dims[9].try_into()?,
         cos: words(reader, rotary)?,
         sin: words(reader, rotary)?,
         exp: words(reader, 4096)?,
@@ -54,7 +54,7 @@ pub fn save(
             .create_new(true)
             .open(statement_path)?,
     );
-    statement.write_all(b"QWN3PUB8")?;
+    statement.write_all(b"QWN3PUB9")?;
     for dim in [
         layout.tokens as i64,
         layout.hidden as i64,
@@ -65,7 +65,7 @@ pub fn save(
         i64::from(layout.activation_bits),
         i64::from(layout.weight_bits),
         layout.epsilon,
-        layout.exponent_scale,
+        i64::from(layout.exponent_shift),
     ]
     .into_iter()
     .chain(
@@ -95,7 +95,7 @@ pub fn save(
             .create_new(true)
             .open(proof_path)?,
     );
-    out.write_all(b"QWN3PRF8")?;
+    out.write_all(b"QWN3PRF9")?;
     out.write_all(&u64::try_from(proof.reductions.len())?.to_le_bytes())?;
     out.write_all(&proof.reductions)?;
     out.write_all(&proof.opening)?;
@@ -158,7 +158,7 @@ pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
 
 fn parse_proof(bytes: &[u8]) -> Result<Proof> {
     let header = bytes.get(..16).ok_or("truncated Qwen3 proof header")?;
-    if &header[..8] != b"QWN3PRF8" {
+    if &header[..8] != b"QWN3PRF9" {
         return Err("invalid Qwen3 proof format".into());
     }
     let reductions = usize::try_from(u64::from_le_bytes(header[8..16].try_into()?))?;

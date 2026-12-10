@@ -217,3 +217,9 @@ Qwen3 layer verified from public statement and proof
 The four selector unit tests and three standard integration tests passed.
 A separate 1,024-token planning attempt stopped after 55 seconds without selecting a grouped schedule. No full-size proof was run.
 The isolated two-layer v8 fold verified with RUST_MIN_STACK=33554432 and RAYON_NUM_THREADS=4. Reductions: [19056, 19056] bytes. Opening: 105319 bytes.
+
+v9 shifted exponent address and binary maximum index, Qwen3-0.6B layer zero
+The public Q10 exporter selects shift 16 for head width 128 and adjusts the exponential table to the actual step in logit units.
+At 1,024 tokens, --size reports [1048576, 15730944, 111419392, 1048576] input, weight, dense trace and output field elements. The dense trace has 0.8301 GiB of live payload, down 31.1% from v8. The CLI selects one dense shard of 134217728 elements, down from 536870912. Native K=16 selectors fall from 771739424 to 561966896 live rows (27.2%), or from 23 to 17 shards at 29 variables. The sizing run did not start the schedule search or generate a proof.
+With real checkpoint token IDs 151644 8948 198, the v9 CPU CLI selected a schedule, generated a 87024-byte reduction and 90337-byte opening, and verified the proof in a separate process using the saved statement. RAYON_NUM_THREADS=4, 6.87 s wall time, 1997249088 bytes peak footprint for this run.
+The four selector tests and three regular integration tests passed, including the out-of-table zero-weight case. The isolated two-layer forward test also passed with RUST_MIN_STACK=33554432 and RAYON_NUM_THREADS=1. Reductions: [18720, 18720] bytes. Opening: 105308 bytes.

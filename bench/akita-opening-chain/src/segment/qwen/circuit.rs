@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::segment::{
+    maximum::Selection,
     projection::{Matrix, Projection},
     scalar, selector,
     shout::Lookup,
@@ -51,6 +52,7 @@ type Finished = (
     Vec<Equation>,
     Vec<Projection>,
     Vec<Lookup>,
+    Vec<Selection>,
     Option<Witness>,
 );
 
@@ -77,6 +79,7 @@ pub(super) struct Builder<'a> {
     dots: DotRows,
     projections: Vec<Projection>,
     reads: BTreeMap<usize, Reads>,
+    maxima: Vec<Selection>,
     source: Option<(&'a [i64], &'a [i64])>,
     witness: Option<Vec<Vec<i64>>>,
     consumed: [usize; 2],
@@ -100,6 +103,7 @@ impl<'a> Builder<'a> {
             dots: BTreeMap::new(),
             projections: Vec::new(),
             reads: BTreeMap::new(),
+            maxima: Vec::new(),
             source,
             witness: source.map(|_| vec![Vec::new(); groups]),
             consumed: [0; 2],
@@ -479,60 +483,124 @@ impl<'a> Builder<'a> {
         self.affine(TRACE, &[(1, a), (1, b), (-1, max.into())])
     }
 
-    // The caller establishes that every score is at most this selected one.
-    pub(super) fn select_maximum(&mut self, values: &[Cell]) -> Result<Cell> {
-        if values.len() == 1 {
-            return Ok(values[0]);
+    pub(super) fn select_maxima(&mut self, scores: &[Vec<Cell>]) -> Result<Vec<Cell>> {
+        if scores.len() == 1 {
+            return Ok(vec![scores[0][0]]);
         }
-        let selected = self.witness.as_ref().map(|_| {
-            values
-                .iter()
+        let width = scores.len().next_power_of_two().ilog2() as usize;
+        let mut bits = (0..width).map(|_| Vec::new()).collect::<Vec<_>>();
+        let mut maxima = Vec::with_capacity(scores.len());
+        for row in scores {
+            let winner = self.witness.as_ref().map_or(0, |_| {
+                (0..row.len())
+                    .max_by_key(|&i| self.read(row[i].into()))
+                    .unwrap()
+            });
+            let max = self.put(TRACE, |b| b.read(row[winner].into()))?;
+            maxima.push(max);
+            for (shift, column) in bits
+                .iter_mut()
                 .enumerate()
-                .max_by_key(|(_, cell)| self.read((**cell).into()))
-                .unwrap()
-                .0
-        });
-        let mut flags = Vec::with_capacity(values.len());
-        for i in 0..values.len() {
-            let flag = self.put(TRACE, |_| i128::from(selected == Some(i)))?;
-            self.constrain(vec![
-                (1, flag.into(), flag.into()),
-                (-1, flag.into(), 1.into()),
-            ]);
-            flags.push(flag);
+                .take(row.len().next_power_of_two().ilog2() as usize)
+            {
+                let bit = self.digits(
+                    self.witness
+                        .as_ref()
+                        .map(|_| ((winner >> shift) & 1) as i128),
+                    1,
+                )?;
+                if self.emit {
+                    column.push(Some(bit[0].offset));
+                }
+            }
+            if self.emit {
+                for column in &mut bits {
+                    column.resize(maxima.len(), None);
+                }
+            }
         }
         if self.emit {
-            let mut terms: Vec<_> = flags
-                .iter()
-                .map(|&flag| (1, flag.into(), 1.into()))
-                .collect();
-            terms.push((-1, 1.into(), 1.into()));
-            self.constrain(terms);
+            let mut offsets = Vec::with_capacity(scores.len() + 1);
+            offsets.push(0);
+            for row in scores {
+                offsets.push(offsets.last().unwrap() + row.len());
+            }
+            self.maxima.push(Selection {
+                group: self.roles[TRACE],
+                scores: scores
+                    .iter()
+                    .flatten()
+                    .map(|cell| Some(cell.offset))
+                    .collect(),
+                offsets: offsets.into(),
+                maxima: maxima.iter().map(|cell| Some(cell.offset)).collect(),
+                bits,
+            });
         }
-        self.dot(&flags, values)
+        Ok(maxima)
     }
 
-    pub(super) fn truncate_gap(&mut self, gap: Cell, cap: i128, gap_bits: u32) -> Result<Cell> {
-        let clipped = self.put(TRACE, |b| b.read(gap.into()).min(cap))?;
-        let slack = self.affine(TRACE, &[(1, cap.into()), (-1, clipped.into())])?;
-        let excess = self.affine(TRACE, &[(1, gap.into()), (-1, clipped.into())])?;
-        let cap_bits = cap.unsigned_abs().ilog2() + 1;
-        self.unsigned(clipped, cap_bits)?;
-        self.unsigned(slack, cap_bits)?;
-        self.unsigned(excess, gap_bits)?;
-        self.constrain(vec![(1, excess.into(), slack.into())]);
-        Ok(clipped)
+    pub(super) fn exponent_weight(
+        &mut self,
+        score: Cell,
+        max: Cell,
+        table: &[i64],
+        shift: u32,
+        score_bits: u32,
+    ) -> Result<Cell> {
+        let last = table.len() as i128 - 1;
+        let gap = self
+            .witness
+            .as_ref()
+            .map(|_| self.read(max.into()) - self.read(score.into()));
+        let address = self.put(TRACE, |_| (gap.unwrap() >> shift).min(last))?;
+        let low = self.digits(gap.map(|gap| gap.rem_euclid(1 << shift)), shift)?;
+        let excess = self.digits(
+            gap.map(|gap| ((gap >> shift) - last).max(0)),
+            score_bits.saturating_sub(shift),
+        )?;
+        if self.emit {
+            let mut relation = vec![
+                (1, score.into(), 1.into()),
+                (-1, max.into(), 1.into()),
+                (1 << shift, address.into(), 1.into()),
+            ];
+            relation.extend(
+                low.into_iter()
+                    .enumerate()
+                    .map(|(i, digit)| (1 << (4 * i), digit.into(), 1.into())),
+            );
+            relation.extend(
+                excess
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &digit)| (1 << (shift as usize + 4 * i), digit.into(), 1.into())),
+            );
+            self.constrain(relation);
+            if !excess.is_empty() {
+                // The excess is zero unless the address is the zero sentinel.
+                self.constrain(
+                    excess
+                        .into_iter()
+                        .enumerate()
+                        .flat_map(|(i, digit)| {
+                            let scale = 1 << (4 * i);
+                            [
+                                (scale, digit.into(), address.into()),
+                                (-last * scale, digit.into(), 1.into()),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        self.read_table(33, table, address)
     }
 
     pub(super) fn floor(&mut self, value: Cell, divisor: i128) -> Result<Cell> {
         let (q, bits) = self.floor_remainder(value, divisor)?;
         self.unsigned(q, 62 - bits)?;
         Ok(q)
-    }
-
-    /// The caller must constrain this quotient as the address of a bounded LUT.
-    pub(super) fn floor_for_lookup(&mut self, value: Cell, divisor: i128) -> Result<Cell> {
-        Ok(self.floor_remainder(value, divisor)?.0)
     }
 
     fn floor_remainder(&mut self, value: Cell, divisor: i128) -> Result<(Cell, u32)> {
@@ -776,6 +844,7 @@ impl<'a> Builder<'a> {
             equations,
             self.projections,
             lookups,
+            self.maxima,
             witness,
         ))
     }

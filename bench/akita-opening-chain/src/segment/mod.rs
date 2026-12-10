@@ -1,5 +1,6 @@
 //! Segment statements share tensor identities between arithmetic and lookup constraints.
 pub mod akita;
+pub mod maximum;
 pub mod projection;
 pub mod qwen;
 pub mod schedule;
@@ -163,6 +164,7 @@ pub struct Segment {
     pub equations: Vec<Equation>,
     pub projections: Vec<projection::Projection>,
     pub lookups: Vec<shout::Lookup>,
+    pub maxima: Vec<maximum::Selection>,
     pub groups: Vec<Group>,
     pub selectors: Vec<Group>,
     pub digit_sizes: [usize; selector::BITS],
@@ -379,6 +381,10 @@ impl Segment {
         for projection in &self.projections {
             projection.bind(&mut bytes, spans, &self.digit_sizes)?;
         }
+        append_word(&mut bytes, self.maxima.len());
+        for maximum in &self.maxima {
+            maximum.bind(&mut bytes, spans, &self.digit_sizes)?;
+        }
         append_word(&mut bytes, self.equations.len());
         public_bytes(channel, site(1, 0), &bytes)?;
         for (i, equation) in self.equations.iter().enumerate() {
@@ -454,7 +460,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v8"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v9"),
             Some(witness),
         )
     }
@@ -462,7 +468,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v8", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v9", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -567,6 +573,10 @@ impl Segment {
         }
         for projections in batches.values() {
             openings.extend(projection::reduce_batch(projections, channel, stage, view)?);
+            stage += 1;
+        }
+        for maximum in &self.maxima {
+            openings.extend(maximum.run(channel, stage, view)?);
             stage += 1;
         }
         let mut selector_forms = Vec::new();

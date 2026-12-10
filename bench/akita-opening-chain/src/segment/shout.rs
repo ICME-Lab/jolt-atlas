@@ -311,7 +311,7 @@ fn fold(values: &mut Vec<E>, challenge: E) {
     values.truncate(values.len() / 2);
 }
 
-fn sample_round(
+pub(super) fn sample_round(
     channel: &mut impl ProofChannel,
     stage: u32,
     round: usize,

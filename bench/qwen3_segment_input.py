@@ -3,7 +3,7 @@
 
 import argparse
 import json
-from math import sqrt
+from math import log2, sqrt
 from pathlib import Path
 import struct
 
@@ -44,7 +44,11 @@ def main():
     angle = np.arange(tokens)[:, None] * theta ** (-np.arange(0, head, 2) / head)
     cos = np.floor(1024 * np.cos(angle) + 0.5).astype("<i8")
     sin = np.floor(1024 * np.sin(angle) + 0.5).astype("<i8")
-    exp = np.floor(4096 * np.exp(-np.arange(4096) / 256) + 0.5).astype("<i8")
+    # Keep the old target spacing of 1/256 in real logits, with a public
+    # power-of-two shift for the Q10 Q/K dot product.
+    logit_scale = 1024**2 * sqrt(head)
+    shift = max(0, round(log2(logit_scale / 256)))
+    exp = np.floor(4096 * np.exp(-np.arange(4096) * (2**shift / logit_scale)) + 0.5).astype("<i8")
     keys = np.arange(-16384, 16385)
     silu = np.floor(keys / (1 + np.exp(-keys / 1024)) + 0.5).astype("<i8")
     silu[0], silu[-1] = 0, 16384
@@ -57,11 +61,11 @@ def main():
     magnitude = max(max(-int(a.min()) - 1, int(a.max())) for a in parameters)
     weight_bits = max(2, magnitude.bit_length() + 1)
     with args.output.open("wb") as stream:
-        stream.write(b"QWEN3Q10")
+        stream.write(b"QWEN3S10")
         stream.write(struct.pack("<10q", tokens, config["hidden_size"], config["num_attention_heads"],
                                  config["num_key_value_heads"], head, config["intermediate_size"],
                                  20, weight_bits, round(config["rms_norm_eps"] * 1024**2 * 4096),
-                                 round((1 << 24) * 256 / sqrt(head))))
+                                 shift))
         for values in (cos, sin, exp, silu, q10(tensor("model.embed_tokens.weight")[args.tokens])):
             values.tofile(stream)
         for values in parameters:

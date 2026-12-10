@@ -82,6 +82,7 @@ pub(super) fn verify(
 pub(super) enum Column<'a> {
     Dense(Vec<E>),
     Base(&'a [F]),
+    Generated(&'a dyn Fn(usize) -> E),
     Digits(&'a [Option<usize>], &'a super::selector::Digits),
     Constant(E),
 }
@@ -91,6 +92,7 @@ impl Column<'_> {
         match self {
             Self::Dense(values) => values[i],
             Self::Base(values) => ext(values[i]),
+            Self::Generated(value) => value(i),
             Self::Constant(value) => *value,
             Self::Digits(indices, values) => {
                 indices[i].map_or(E::zero(), |i| ext(F::from_u64(u64::from(values.get(i)))))
@@ -98,7 +100,7 @@ impl Column<'_> {
         }
     }
 
-    fn bind(&mut self, r: E) {
+    fn bind(&mut self, r: E, width: usize) {
         match self {
             Self::Constant(_) => {}
             Self::Base(values) => {
@@ -112,9 +114,9 @@ impl Column<'_> {
                         .collect(),
                 );
             }
-            Self::Digits(indices, _) => {
+            Self::Digits(..) | Self::Generated(_) => {
                 *self = Self::Dense(
-                    (0..indices.len() / 2)
+                    (0..width / 2)
                         .map(|i| {
                             let lo = self.at(2 * i);
                             lo + (self.at(2 * i + 1) - lo) * r
@@ -234,7 +236,7 @@ pub(super) fn prove(
             unweighted_rounds = unweighted_rounds.saturating_sub(1);
         }
         for column in &mut columns {
-            column.bind(r);
+            column.bind(r, width);
         }
         width /= 2;
         point.push(r);

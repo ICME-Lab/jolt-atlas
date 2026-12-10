@@ -215,6 +215,21 @@ fn qwen3_layer_case(
             .map(|h| h.committed_group.clone())
             .collect(),
     )?;
+    let mut frames = Vec::new();
+    let offsets = statement.write_cuda_binding(&mut frames)?;
+    assert_eq!(frames.len() % 8, 0);
+    assert_eq!(
+        offsets.len(),
+        statement.groups.len() + statement.selectors.len()
+    );
+    for (group, offset) in statement
+        .groups
+        .iter()
+        .chain(&statement.selectors)
+        .zip(offsets)
+    {
+        assert_eq!(&frames[offset..offset + 32], group.digest().as_bytes());
+    }
     let mut handles = vec![commitment];
     handles.extend(selectors);
     let proof = prover.prove(&statement, selection, &source, &handles)?;

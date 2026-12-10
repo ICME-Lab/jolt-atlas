@@ -5,27 +5,54 @@ This directory uses the CUDA Akita field, transcript and proof kernels from
 commit `a9bb9475acbe2c07cc0f63c68981f02d82608ee3`. The grouped build applies
 its patch to a generated copy in `build/akita-grouped`.
 
-The product kernel takes a factored equality and emits the compressed v16
-round evaluations. It can write the proof message, absorb its canonical
-words, sample the challenge and update the claim within the finishing
-kernel. A caller supplies the already bound transcript state. Base-field
-columns become extension columns when folded. Folding uses separate input
-and output storage so that CUDA blocks can read the old round independently.
+## Model trace and reduction components
 
-The Shout kernel emits a 16-bin weighted histogram from one native index
-per row. The caller issues it for each independent coefficient span used by
-the lane relation. It ignores 255 as the native padding sentinel and marks
-other invalid keys in a device flag that the caller initializes to zero.
+- `trace.cu` records a Qwen3 v16 block as a CUDA Graph. It computes the Q10
+  hidden state and places the range digits and lookup addresses directly in
+  the native one-hot index order. The seven projections use signed int8
+  planes, cuBLAS int32 GEMMs and exact int64 reconstruction. The graph keeps
+  causal scores in triangular layout and uses the caller's workspace when
+  supplied, so consecutive layer graphs can reuse it.
+- `projection-proof.cu` records the Q10 projection batch, evaluates
+  tensor axes with Boolean Lagrange weights and reduces the contraction.
+  `product.cu` records a product sumcheck using the split
+  equality and compressed round kernels, including device transcript,
+  challenges, folds and terminal values.
+- `lookup.cu` and `lookup-row.cu` reduce public lookup reads over the address
+  and row variables. `selector.cu` batches weighted forms for one native
+  selector shard and records its Hamming-weight, Booleanity and range checks.
+  These functions consume the incoming claims and device transcript from
+  their caller.
+- `pcs.cu` connects canonical hidden states, registered weights and native
+  selectors to the grouped Akita kernels. It supports earlier commitment
+  views for the previous hidden state or registered weights. The statement
+  binder inserts device-generated commitment digests into the CPU verifier's
+  canonical public frames before absorbing them.
+
+The components do not yet form an end-to-end CUDA model prover. A model
+driver still needs the specialized v16 reductions for causal maxima, QK
+scores, exponent gaps, attention contractions and gated SiLU, plus
+cross-operator claim routing and forward proof assembly. The
+selector and lookup device checks are prepared for execution on NVIDIA
+hardware.
 
 ```sh
-make -C cuda/qwen host-check AKITA_DIR=/path/to/cuda/akita
-make -C cuda/qwen device-check CUDA_ARCH=sm_103 AKITA_DIR=/path/to/cuda/akita
+make -C cuda/qwen prepare-akita
+make -C cuda/qwen all host-check device-check trace-check CUDA_ARCH=sm_103 \
+  AKITA_DIR="$PWD/cuda/qwen/build/akita-grouped"
+```
+
+Use the CPU Qwen fixture binary to create a trace oracle for the first
+block of an existing Qwen3 checkpoint stream.
+
+```sh
+qwen3-layer --cuda-trace-oracle /tmp/qwen-trace-oracle < /tmp/qwen-checkpoint-input
+cuda/qwen/build/sm_103/trace-check /tmp/qwen-trace-oracle
 cuda/qwen/build/sm_103/round-device-check
 ```
 
-The host check tests the arithmetic independently of CUDA. The device check
-compares round samples, graph replay of column folding, and the sparse Shout
-histograms with direct calculation. The full model prover and witness producer still need to call these components.
+The optional `--layout` argument to `trace-check` compares the public
+selector sizes from the CPU fixture without launching CUDA kernels.
 
 ## Grouped Akita opening
 

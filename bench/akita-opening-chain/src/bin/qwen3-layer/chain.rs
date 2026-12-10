@@ -1,4 +1,7 @@
-use std::{io::Read, time::Instant};
+use std::{
+    io::{BufWriter, Read, Write},
+    time::Instant,
+};
 
 use akita_config::TrustedScheduleCatalog;
 use akita_fold_check::segment::{
@@ -39,6 +42,62 @@ fn hidden_values(values: &[akita_config::proof_optimized::fp64::Field]) -> Vec<i
             }
         })
         .collect()
+}
+
+pub fn cuda_trace_oracle(mut reader: impl Read, output: impl Write) -> Result<()> {
+    let layout = read_layout(&mut reader)?;
+    let (sizes, selector_rows) = layout.registered_layout(ROLES)?;
+    let input = words(&mut reader, sizes[0])?;
+    let weights = words(&mut reader, sizes[1])?;
+    let witness = layout.trace_registered(ROLES, &input, &weights)?;
+    let (exponent, gap_bits, silu_check) = layout.cuda_trace_layout()?;
+    let (banks, keys) = witness.qwen_selector_bytes(exponent.len());
+    if keys.len() != selector_rows {
+        return Err("CUDA trace fixture does not match the registered selector count".into());
+    }
+    let mut out = BufWriter::new(output);
+    out.write_all(b"QWCUTR01")?;
+    for value in [
+        layout.tokens,
+        layout.hidden,
+        layout.heads,
+        layout.kv_heads,
+        layout.head_width,
+        layout.intermediate,
+        layout.activation_bits as usize,
+        layout.weight_bits as usize,
+        layout.qk_gain_bits[0] as usize,
+        layout.qk_gain_bits[1] as usize,
+        layout.exponent_shift as usize,
+        gap_bits as usize,
+        exponent.len(),
+        *exponent.iter().max().ok_or("empty exponent table")? as usize,
+        layout.epsilon as usize,
+        silu_check as usize,
+        selector_rows,
+    ]
+    .into_iter()
+    .chain(banks)
+    {
+        out.write_all(&u64::try_from(value)?.to_le_bytes())?;
+    }
+    let hidden = hidden_values(&witness.dense[2][..sizes[2]]);
+    for values in [
+        &input,
+        &weights,
+        &layout.cos,
+        &layout.sin,
+        &exponent,
+        &layout.silu,
+        &hidden,
+    ] {
+        for &value in values {
+            out.write_all(&i32::try_from(value)?.to_le_bytes())?;
+        }
+    }
+    out.write_all(&keys)?;
+    out.flush()?;
+    Ok(())
 }
 
 pub fn trace(mut reader: impl Read, count: usize) -> Result<()> {

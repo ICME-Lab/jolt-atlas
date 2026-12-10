@@ -38,6 +38,13 @@ fn main() -> Result<()> {
     let path = args
         .next()
         .ok_or("expected QWEN3_INPUT [--size | --plan]")?;
+    if path == "--cuda-trace-oracle" {
+        let output = args.next().ok_or("expected --cuda-trace-oracle OUTPUT")?;
+        if args.next().is_some() {
+            return Err("expected --cuda-trace-oracle OUTPUT".into());
+        }
+        return chain::cuda_trace_oracle(std::io::stdin().lock(), File::create(output)?);
+    }
     if path == "--chain" || path == "--trace-chain" {
         let layers = args.next().ok_or("missing chain layer count")?;
         let layers = layers

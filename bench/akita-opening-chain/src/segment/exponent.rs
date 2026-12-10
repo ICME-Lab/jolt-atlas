@@ -105,9 +105,9 @@ impl Relation {
         .collect()
     }
 
-    pub(super) fn bind(
+    pub(super) fn bind_frames(
         &self,
-        channel: &mut impl ProofChannel,
+        mut emit: impl FnMut(ProtocolSiteId, &[u8]) -> Result<()>,
         spans: &[GroupSpan],
         digit_sizes: &[usize; selector::BITS],
         maxima_len: usize,
@@ -140,7 +140,7 @@ impl Relation {
         ] {
             append_word(&mut bytes, value);
         }
-        public_bytes(channel, site(0, 0), &bytes)?;
+        emit(site(0, 0), &bytes)?;
         // Stream each schedule slice into the transcript with a bounded buffer.
         for (i, rows) in self.rows.chunks(4096).enumerate() {
             bytes.clear();
@@ -154,7 +154,7 @@ impl Relation {
                     append_word(&mut bytes, start);
                 }
             }
-            public_bytes(channel, site(0, i + 1), &bytes)?;
+            emit(site(0, i + 1), &bytes)?;
         }
         Ok(())
     }

@@ -521,6 +521,23 @@ impl Layout {
         norm_bound.min(signed_bound).max(1).ilog2() + 1
     }
 
+    /// Public parameters and table used by the CUDA trace fixture.
+    pub fn cuda_trace_layout(&self) -> Result<(Vec<i64>, u32, bool)> {
+        self.validate()?;
+        let bits = self.activation_bits.min(MLP_BITS);
+        let max = (1i128 << (bits - 1)) - 1;
+        let silu_check =
+            i128::from(self.silu[self.silu.len() - 1]) + (max - SILU_LIMIT).max(0) > max;
+        Ok((self.exponent_table(), self.score_gap_bits(), silu_check))
+    }
+
+    fn exponent_table(&self) -> Vec<i64> {
+        let last = self.exp.iter().rposition(|&weight| weight != 0).unwrap();
+        let mut table = self.exp[..=last].to_vec();
+        table.push(0);
+        table
+    }
+
     fn attention(
         &self,
         b: &mut Builder<'_>,
@@ -528,9 +545,7 @@ impl Layout {
         k: &[Cell],
         v: &[Cell],
     ) -> Result<Vec<Cell>> {
-        let last_nonzero = self.exp.iter().rposition(|&weight| weight != 0).unwrap();
-        let mut table = self.exp[..=last_nonzero].to_vec();
-        table.push(0);
+        let table = self.exponent_table();
         b.attention(
             q,
             k,

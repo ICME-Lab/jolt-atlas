@@ -198,3 +198,26 @@ The standalone results are recorded in the [measurement log](bench/akita-opening
 A separate three-stage CUDA run with mixed dense and one-hot inputs
 passed the CPU chain verifier. See the [grouped verification log](bench/akita-opening-chain/results/cuda-grouped-source-regression.log)
 and [reproduction instructions](cuda/qwen/README.md#pcs-benchmark-and-cpu-verification).
+
+### Akita CUDA grouped openings
+
+On one B300, the 2,048-token Qwen3-0.6B schedule handled 43 groups in one
+fold. At the last intermediate stage, the carry had stabilized. That stage
+took 1.15 s to commit its fresh inputs and 656 ms to fold the grouped opening. Closing
+the chain took 748 ms for the final opening. Commit took 63% of the
+combined PCS time for the five stages, and peak VRAM was 46.95 GiB.
+
+| Schedule | Measured stages | Max groups per stage | Commit total | Opening total | Peak VRAM |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 512 tokens | 4 | 12 | 1.013 s | 0.662 s | 14.20 GiB |
+| 1,024 tokens | 4 | 21 | 2.058 s | 1.243 s | 23.78 GiB |
+| 2,048 tokens | 5 | 43 | 5.769 s | 3.331 s | 46.95 GiB |
+
+The inputs were synthetic dense values and native 16-way one-hot
+selectors sized to the saved Qwen schedules. At 2,048 tokens, each stage
+committed 288 MiB of dense inputs and 1,248 MiB of one-hot indices.
+The largest incoming packed carry was 234 MiB. Times sum the per-stage
+CUDA-event medians of three replays following one warm-up. Input
+generation, setup, transfers and CPU verification were outside the timing.
+The pinned CPU chain verifier accepted all three proofs.
+See the [per-stage measurements](bench/akita-opening-chain/results/cuda-b300-grouped-capacity.log).

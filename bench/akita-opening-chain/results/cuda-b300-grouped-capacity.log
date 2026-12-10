@@ -1,0 +1,55 @@
+Akita fp64 grouped dense and one-hot opening chain on one B300.
+GPU code from d5fea2c7c (CUDA source unchanged since c7ec21ef5). CUDA 13.3 sm_103 binary built on Mac.
+Executable SHA-256 55eb90ad9b7d9329e9da4bc5bfd76af667bd23ea5f5e407c96a50f4bd7e4aafe
+Saved Qwen3-0.6B schedules with synthetic dense coefficients and 16-way selector indices.
+Three measured CUDA Graph replays per stage following one warm-up. Timings exclude input/graph preparation and transfers.
+sampled_peak_vram_bytes is the cumulative peak sampled by cudaMemGetInfo for the entire case.
+carry_input_bytes is the size of the packed witness entering the stage.
+
+Case 2048: 5 stages, rows 1,3,0,4,2, bench/akita-opening-chain/results/qwen3-v16-schedule-sweep/schedule-2048.akita
+Case 1024: 4 stages, rows 0,1,3,2, bench/akita-opening-chain/results/qwen3-v16-schedule-1024.akita
+Case 512: 4 stages, rows 0,1,3,2, bench/akita-opening-chain/results/qwen3-v16-schedule-sweep/schedule-512.akita
+
+name, driver_version, memory.total [MiB]
+NVIDIA B300 SXM6 AC, 595.112.07, 275040 MiB
+CASE 2048
+input: OK
+stage=0 groups=42 dense_bytes=301989888 onehot_index_bytes=1308622848 commit_ms=1152.41 opening_ms=616.101 carry_input_bytes=0 sampled_peak_vram_bytes=45822443520 proof_bytes=3915
+stage=1 groups=43 dense_bytes=301989888 onehot_index_bytes=1308622848 commit_ms=1154.3 opening_ms=660.488 carry_input_bytes=237616896 sampled_peak_vram_bytes=47808446464 proof_bytes=3914
+stage=2 groups=43 dense_bytes=301989888 onehot_index_bytes=1308622848 commit_ms=1153.92 opening_ms=651.39 carry_input_bytes=245332224 sampled_peak_vram_bytes=47835709440 proof_bytes=3914
+stage=3 groups=43 dense_bytes=301989888 onehot_index_bytes=1308622848 commit_ms=1153.77 opening_ms=655.511 carry_input_bytes=245512704 sampled_peak_vram_bytes=47837806592 proof_bytes=3915
+stage=4 groups=43 dense_bytes=301989888 onehot_index_bytes=1308622848 commit_ms=1154.45 opening_ms=747.724 carry_input_bytes=245522688 sampled_peak_vram_bytes=50408914944 proof_bytes=85778
+CASE_STATUS 2048 0
+CASE 1024
+input: OK
+stage=0 groups=20 dense_bytes=301989888 onehot_index_bytes=570425344 commit_ms=513.165 opening_ms=279.771 carry_input_bytes=0 sampled_peak_vram_bytes=22103654400 proof_bytes=3802
+stage=1 groups=21 dense_bytes=301989888 onehot_index_bytes=570425344 commit_ms=515.022 opening_ms=298.219 carry_input_bytes=108290304 sampled_peak_vram_bytes=23796056064 proof_bytes=3802
+stage=2 groups=21 dense_bytes=301989888 onehot_index_bytes=570425344 commit_ms=515.134 opening_ms=299.027 carry_input_bytes=112879104 sampled_peak_vram_bytes=23808638976 proof_bytes=3802
+stage=3 groups=21 dense_bytes=301989888 onehot_index_bytes=570425344 commit_ms=514.997 opening_ms=365.83 carry_input_bytes=112992768 sampled_peak_vram_bytes=25538789376 proof_bytes=85237
+CASE_STATUS 1024 0
+CASE 512
+input: OK
+stage=0 groups=11 dense_bytes=301989888 onehot_index_bytes=268435456 commit_ms=251.684 opening_ms=141.469 carry_input_bytes=0 sampled_peak_vram_bytes=12303663104 proof_bytes=3691
+stage=1 groups=12 dense_bytes=301989888 onehot_index_bytes=268435456 commit_ms=253.615 opening_ms=154.186 carry_input_bytes=55383552 sampled_peak_vram_bytes=13920567296 proof_bytes=3690
+stage=2 groups=12 dense_bytes=301989888 onehot_index_bytes=268435456 commit_ms=253.671 opening_ms=154.619 carry_input_bytes=58446336 sampled_peak_vram_bytes=13922664448 proof_bytes=3690
+stage=3 groups=12 dense_bytes=301989888 onehot_index_bytes=268435456 commit_ms=253.772 opening_ms=212.127 carry_input_bytes=58530816 sampled_peak_vram_bytes=15241773056 proof_bytes=80520
+CASE_STATUS 512 0
+
+512: stages=4 max_groups=12 dense_gib_per_stage=0.2812 onehot_index_gib_per_stage=0.2500 commit_ms=1012.742 opening_ms=662.401 open_carry_ms=[141.469, 154.186, 154.619] final_ms=212.127 max_carry_mib=55.819 peak_vram_gib=14.1950 proof_bytes=91591
+1024: stages=4 max_groups=21 dense_gib_per_stage=0.2812 onehot_index_gib_per_stage=0.5312 commit_ms=2058.318 opening_ms=1242.847 open_carry_ms=[279.771, 298.219, 299.027] final_ms=365.830 max_carry_mib=107.758 peak_vram_gib=23.7849 proof_bytes=96643
+2048: stages=5 max_groups=43 dense_gib_per_stage=0.2812 onehot_index_gib_per_stage=1.2188 commit_ms=5768.850 opening_ms=3331.214 open_carry_ms=[616.101, 660.488, 651.39, 655.511] final_ms=747.724 max_carry_mib=234.149 peak_vram_gib=46.9470 proof_bytes=101436
+
+512 proof: 91591 bytes, SHA-256 04ca292e609eb0f14cff3a2279f21e7923675b21abaaa5eb48682798d8da1d95
+512 payload: 11616 bytes, SHA-256 cc71751653547a653fbf5c67e3ab8d7789d61f01f90d2e2a63d61421ab2f3334
+512 nvidia-smi peak: 14536 MiB, 80 samples
+1024 proof: 96643 bytes, SHA-256 8f03ea70772cac25aa4367b509e06bad91bfdd45a7ed577060017cdb72cd2e08
+1024 payload: 21120 bytes, SHA-256 73563ae96562789347dab62421bb6de0adf9616d4f39a98d3cd8df8638d09ab1
+1024 nvidia-smi peak: 24356 MiB, 148 samples
+2048 proof: 101436 bytes, SHA-256 675e22eaab183fdf89bf2ee8f8c467d7a69d6d2b0f80efeb7347fd39593c33cc
+2048 payload: 55440 bytes, SHA-256 1512edbe816bb82a06feeab393f90d0ac9cb2aa3d76acac6d281c51bef7191cd
+2048 nvidia-smi peak: 48074 MiB, 390 samples
+
+2048: verified stages=5 proof_bytes=101436, Mac verifier process wall time 0.819 s
+1024: verified stages=4 proof_bytes=96643, Mac verifier process wall time 0.326 s
+512: verified stages=4 proof_bytes=91591, Mac verifier process wall time 0.174 s
+Runpod confirmed the existing B300 Pod stopped after collection.

@@ -278,8 +278,19 @@ impl Prover {
         &self,
         session: &[u8],
         selections: &[OpeningScheduleSelection],
-        mut next: impl FnMut(usize) -> Result<Stage>,
+        next: impl FnMut(usize) -> Result<Stage>,
     ) -> Result<(Vec<Segment>, ForwardProof)> {
+        self.prove_forward_map(session, selections, next, |segment| segment)
+    }
+
+    /// Retain only the public data the caller needs to reconstruct each segment.
+    pub fn prove_forward_map<T>(
+        &self,
+        session: &[u8],
+        selections: &[OpeningScheduleSelection],
+        mut next: impl FnMut(usize) -> Result<Stage>,
+        mut retain: impl FnMut(Segment) -> T,
+    ) -> Result<(Vec<T>, ForwardProof)> {
         if selections.is_empty() {
             return Err("empty forward proof".into());
         }
@@ -308,13 +319,14 @@ impl Prover {
         );
         let mut segments = Vec::new();
         let mut reductions = Vec::new();
+        let mut previous = None;
         for (i, &selection) in selections.iter().enumerate() {
             let Stage {
                 segment,
                 witness,
                 handles,
             } = next(i)?;
-            check_boundary(segments.last(), &segment)?;
+            previous = Some(check_boundary(previous.as_ref(), &segment)?);
             check_handles(&segment, &handles)?;
             let (reduction, evaluations) = segment.prove(&witness)?;
             let stage = OpeningFoldStage {
@@ -326,7 +338,7 @@ impl Prover {
             let Some(&next_selection) = selections.get(i + 1) else {
                 chain.close(stage, None)?;
                 reductions.push(reduction);
-                segments.push(segment);
+                segments.push(retain(segment));
                 return Ok((
                     segments,
                     ForwardProof {
@@ -337,7 +349,7 @@ impl Prover {
             };
             chain.fold(stage, next_selection)?;
             reductions.push(reduction);
-            segments.push(segment);
+            segments.push(retain(segment));
         }
         Err("missing terminal segment".into())
     }
@@ -356,10 +368,27 @@ pub fn verify_forward(
     {
         return Err("forward proof does not match the public segment count".into());
     }
+    verify_forward_with(verifier, session, selections, proof, |i| Ok(&segments[i]))
+}
+
+/// Verify a chain with one reconstructed public segment in memory at a time.
+pub fn verify_forward_with<T: std::borrow::Borrow<Segment>>(
+    verifier: &AkitaVerifier<Config>,
+    session: &[u8],
+    selections: &[OpeningScheduleSelection],
+    proof: &ForwardProof,
+    mut segment: impl FnMut(usize) -> Result<T>,
+) -> Result<()> {
+    if selections.is_empty() || selections.len() != proof.reductions.len() {
+        return Err("forward proof does not match the public segment count".into());
+    }
     let domain = forward_domain(session);
     let mut chain = verifier.opening_chain(&proof.opening, &domain, SetupPolicy::Check(None));
-    for (i, (segment, reduction)) in segments.iter().zip(&proof.reductions).enumerate() {
-        check_boundary(i.checked_sub(1).map(|j| &segments[j]), segment)?;
+    let mut previous = None;
+    for (i, reduction) in proof.reductions.iter().enumerate() {
+        let owned = segment(i)?;
+        let segment = owned.borrow();
+        previous = Some(check_boundary(previous.as_ref(), segment)?);
         let public = statement(segment, selections[i], segment.verify(reduction)?)?;
         let Some(&next_selection) = selections.get(i + 1) else {
             chain.close(public)?;
@@ -374,7 +403,10 @@ fn forward_domain(session: &[u8]) -> Vec<u8> {
     [b"atlas/forward-segment/akita-chain/v1".as_slice(), session].concat()
 }
 
-fn check_boundary(previous: Option<&Segment>, current: &Segment) -> Result<()> {
+fn check_boundary(
+    previous: Option<&(super::Boundary, super::Group)>,
+    current: &Segment,
+) -> Result<(super::Boundary, super::Group)> {
     let boundary = current.boundary.ok_or("missing forward boundary")?;
     if boundary.input == boundary.output
         || boundary.input >= current.groups.len()
@@ -382,20 +414,17 @@ fn check_boundary(previous: Option<&Segment>, current: &Segment) -> Result<()> {
     {
         return Err("invalid forward boundary".into());
     }
-    if let Some(previous) = previous {
-        let prev = previous
-            .boundary
-            .ok_or("missing previous output commitment")?;
+    if let Some((prev, prev_output)) = previous {
         if boundary.tokens != prev.tokens
             || boundary.hidden != prev.hidden
-            || current.groups[boundary.input] != previous.groups[prev.output]
+            || &current.groups[boundary.input] != prev_output
         {
             return Err(
                 "the segment input shape or commitment differs from the preceding output".into(),
             );
         }
     }
-    Ok(())
+    Ok((boundary, current.groups[boundary.output].clone()))
 }
 
 fn opening_order(segment: &Segment) -> impl Iterator<Item = usize> {

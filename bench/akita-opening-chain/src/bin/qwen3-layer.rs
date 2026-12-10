@@ -21,6 +21,9 @@ use akita_schedules::ValidatedScheduleCatalog;
 #[path = "qwen3-layer/artifact.rs"]
 mod artifact;
 
+#[path = "qwen3-layer/chain.rs"]
+mod chain;
+
 fn words(reader: &mut impl Read, len: usize) -> Result<Vec<i64>> {
     let mut bytes = vec![0; len.checked_mul(8).ok_or("model input size overflow")?];
     reader.read_exact(&mut bytes)?;
@@ -35,6 +38,14 @@ fn main() -> Result<()> {
     let path = args
         .next()
         .ok_or("expected QWEN3_INPUT [--size | --plan]")?;
+    if path == "--chain" {
+        let layers = args.next().ok_or("missing chain layer count")?;
+        let layers = layers.to_str().ok_or("invalid chain layer count")?.parse()?;
+        if args.next().is_some() {
+            return Err("expected --chain LAYERS with the checkpoint stream on stdin".into());
+        }
+        return chain::run(std::io::stdin().lock(), layers);
+    }
     let mut plan_only = false;
     let mut size_only = false;
     let mut save = None;

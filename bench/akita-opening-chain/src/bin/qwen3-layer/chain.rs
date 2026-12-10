@@ -1,0 +1,232 @@
+use std::{io::Read, time::Instant};
+
+use akita_config::TrustedScheduleCatalog;
+use akita_fold_check::segment::{
+    akita::{self, Config, GroupWitness, Prover, Stage},
+    scalar,
+    schedule::successor,
+    selector::LANES,
+    Result,
+};
+use akita_params::ChunkedWitnessCfg;
+use akita_types::opening_claims::validate_carried_root;
+
+use super::{artifact, words};
+
+const CATALOG: &[u8] = include_bytes!("../../../results/qwen3-v15-schedule-1024.akita");
+const SESSION: &[u8] = b"qwen3-0.6b/q10/1024/cpu-chain/v1";
+const ROLES: [usize; 3] = [0, 1, 2];
+
+pub fn run(mut reader: impl Read, count: usize) -> Result<()> {
+    if !(1..=28).contains(&count) {
+        return Err("expected between 1 and 28 checkpoint layers".into());
+    }
+    let total = Instant::now();
+    let chunks = ChunkedWitnessCfg::default_non_chunked();
+    let catalog = TrustedScheduleCatalog::<Config>::from_artifact_bytes(CATALOG, chunks)?;
+    let first = catalog
+        .rows()
+        .find(|row| row.profiles().precommitteds.len() == 17)
+        .ok_or("missing first Qwen3 schedule")?;
+    let sources = &first.profiles().precommitteds;
+    let selector_profiles = &sources[2..];
+    let mut rows = vec![first];
+    while rows.len() < count {
+        let previous = *rows.last().unwrap();
+        let mut expected: Vec<_> = successor(previous.schedule())?
+            .iter()
+            .map(|producer| producer.descriptor())
+            .collect();
+        expected.push(previous.profiles().final_group);
+        expected.extend_from_slice(&sources[1..]);
+        let mut matches = catalog
+            .rows()
+            .filter(|row| row.profiles().precommitteds == expected);
+        let next = matches.next().ok_or("missing Qwen3 successor schedule")?;
+        if matches.next().is_some() {
+            return Err("ambiguous Qwen3 successor schedule".into());
+        }
+        validate_carried_root(previous.schedule(), next.schedule())?;
+        rows.push(next);
+    }
+    let layouts = rows
+        .iter()
+        .map(|row| row.profiles().opening_layout())
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let selections: Vec<_> = rows.iter().map(|row| row.selection()).collect();
+    let vars = layouts
+        .iter()
+        .map(|layout| layout.max_num_vars())
+        .max()
+        .unwrap();
+    let groups = layouts
+        .iter()
+        .map(|layout| layout.num_total_polynomials())
+        .max()
+        .unwrap();
+    eprintln!("setup start layers={count} max_vars={vars} max_groups={groups}");
+    let prover = Prover::setup(catalog.clone(), vars, groups)?;
+    let verifier = prover.verifier()?;
+    eprintln!("setup done elapsed_s={:.3}", total.elapsed().as_secs_f64());
+
+    let mut previous: Option<(Vec<i64>, GroupWitness)> = None;
+    let mut previous_start = total;
+    let mut public_layouts = Vec::new();
+    let (commitments, proof) = prover.prove_forward_map(
+        SESSION,
+        &selections,
+        |index| {
+            if index > 0 {
+                eprintln!(
+                    "layer={} folded elapsed_s={:.3}",
+                    index,
+                    previous_start.elapsed().as_secs_f64()
+                );
+            }
+            let start = Instant::now();
+            previous_start = start;
+            let mut magic = [0; 8];
+            reader.read_exact(&mut magic)?;
+            if &magic != b"QWEN3S11" {
+                return Err("invalid Qwen3 checkpoint stream".into());
+            }
+            let layout = artifact::layout(&mut reader)?;
+            if layout.tokens != 1024 {
+                return Err("this schedule catalog was selected for 1,024 tokens".into());
+            }
+            let (sizes, selector_rows) = layout.registered_layout(ROLES)?;
+            let rows_per_selector = (1usize << selector_profiles[0].group.num_vars()) / LANES;
+            if selector_rows.div_ceil(rows_per_selector) != selector_profiles.len() {
+                return Err(format!(
+                    "layer {} has {selector_rows} selector rows, outside the scheduled shard count",
+                    index + 1
+                )
+                .into());
+            }
+            let (input, input_handle) = match previous.take() {
+                Some((input, handle)) => (input, Some(handle)),
+                None => (words(&mut reader, sizes[0])?, None),
+            };
+            let weights = words(&mut reader, sizes[1])?;
+            let (registered, weight) = layout.register_weights(&prover, &sources[1], &weights)?;
+            eprintln!(
+                "layer={} weights_ready elapsed_s={:.3} selector_rows={selector_rows}",
+                index + 1,
+                start.elapsed().as_secs_f64()
+            );
+            let mut witness = layout.execute_registered(ROLES, &registered, &input, &weights)?;
+            drop(weights);
+            drop(input);
+            eprintln!(
+                "layer={} trace_ready elapsed_s={:.3}",
+                index + 1,
+                start.elapsed().as_secs_f64()
+            );
+            let program = layout.compile_registered(ROLES, &registered)?;
+            let input_profile = if index == 0 {
+                &sources[0]
+            } else {
+                &rows[index - 1].profiles().final_group
+            };
+            let output_profile = &rows[index].profiles().final_group;
+            for (data, profile) in
+                witness
+                    .dense
+                    .iter_mut()
+                    .zip([input_profile, &sources[1], output_profile])
+            {
+                let len = 1 << profile.group.num_vars();
+                if data.len() > len {
+                    return Err("Qwen3 tensor exceeds its scheduled domain".into());
+                }
+                data.resize(len, scalar(0));
+            }
+            let input_handle = match input_handle {
+                Some(handle) => handle,
+                None => prover.commit(input_profile, &witness.dense[0])?,
+            };
+            let output = prover.commit(output_profile, &witness.dense[2])?;
+            if index + 1 < count {
+                // Q10 activations are represented by centered residues in this field.
+                const MODULUS: u64 = u64::MAX - 58;
+                let next = witness.dense[2][..sizes[2]]
+                    .iter()
+                    .map(|value| {
+                        let value = value.to_canonical_u64();
+                        if value > MODULUS / 2 {
+                            -((MODULUS - value) as i64)
+                        } else {
+                            value as i64
+                        }
+                    })
+                    .collect();
+                previous = Some((
+                    next,
+                    GroupWitness {
+                        committed_group: output.committed_group.clone(),
+                        private_handle: output.private_handle.clone(),
+                    },
+                ));
+            }
+            let partitions = vec![1; ROLES.len()];
+            let selectors =
+                program.commit_selectors(&prover, &witness, &partitions, selector_profiles)?;
+            let mut handles = vec![input_handle, weight, output];
+            let segment = program.bind_sharded(
+                handles
+                    .iter()
+                    .map(|handle| handle.committed_group.clone())
+                    .collect(),
+                partitions,
+                selectors
+                    .iter()
+                    .map(|handle| handle.committed_group.clone())
+                    .collect(),
+            )?;
+            handles.extend(selectors);
+            public_layouts.push(layout);
+            eprintln!(
+                "layer={} commitments_ready elapsed_s={:.3}",
+                index + 1,
+                start.elapsed().as_secs_f64()
+            );
+            Ok(Stage {
+                segment,
+                witness,
+                handles,
+            })
+        },
+        |segment| (segment.groups, segment.partitions, segment.selectors),
+    )?;
+    eprintln!(
+        "layer={count} closed elapsed_s={:.3}",
+        previous_start.elapsed().as_secs_f64()
+    );
+    if reader.read(&mut [0])? != 0 {
+        return Err("unexpected trailing checkpoint data".into());
+    }
+    drop(prover);
+    let start = Instant::now();
+    let mut statements = public_layouts.into_iter().zip(commitments);
+    akita::verify_forward_with(&verifier, SESSION, &selections, &proof, |index| {
+        let (layout, (groups, partitions, selectors)) =
+            statements.next().ok_or("missing public Qwen3 statement")?;
+        let registered = layout.trusted_registration(groups[1].clone())?;
+        eprintln!(
+            "layer={} verify_start elapsed_s={:.3}",
+            index + 1,
+            start.elapsed().as_secs_f64()
+        );
+        layout
+            .compile_registered(ROLES, &registered)?
+            .bind_sharded(groups, partitions, selectors)
+    })?;
+    eprintln!(
+        "verified layers={count} proof_bytes={} opening_bytes={} verify_s={:.3} total_s={:.3}",
+        proof.opening.len() + proof.reductions.iter().map(Vec::len).sum::<usize>(),
+        proof.opening.len(),
+        start.elapsed().as_secs_f64(),
+        total.elapsed().as_secs_f64()
+    );
+    Ok(())
+}

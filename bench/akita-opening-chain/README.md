@@ -160,6 +160,23 @@ checkpoint runs and their proof sizes are in
 two-layer test searches for compatible grouped schedules and is opt-in
 with `-- --ignored --nocapture`.
 
+To run the 1,024-token CPU opening chain, build `qwen3-layer` once and
+stream the checkpoint layers into it. The token file contains space-separated
+token IDs.
+
+```sh
+cargo +1.99.1 build --release --bin qwen3-layer
+layers=28
+python3 ../qwen3_segment_input.py "$QWEN3_CHECKPOINT" - --layers "$layers" $(cat results/qwen3-v15-cpu-chain.tokens) |
+  RAYON_NUM_THREADS=4 RUST_MIN_STACK=33554432 target/release/qwen3-layer --chain "$layers"
+```
+
+The prover carries the hidden values and the same hidden commitment forward.
+It folds each layer's PCS claims into the Akita carry and closes once.
+The verifier reconstructs each layer from its public layout and commitments.
+This covers the transformer blocks from supplied embeddings to the last
+block's hidden state.
+
 Run `cargo +1.99.1 test --release --lib profile_ -- --ignored --nocapture --test-threads=1`
 to measure the shifted exponent and virtual score reductions and compare
 the sparse winner sumcheck with the previous square-domain implementation.

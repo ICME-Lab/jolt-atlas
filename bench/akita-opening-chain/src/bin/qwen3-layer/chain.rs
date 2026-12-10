@@ -13,9 +13,65 @@ use akita_types::opening_claims::validate_carried_root;
 
 use super::{artifact, words};
 
-const CATALOG: &[u8] = include_bytes!("../../../results/qwen3-v15-schedule-1024.akita");
-const SESSION: &[u8] = b"qwen3-0.6b/q10/cpu-chain/v1";
+const CATALOG: &[u8] = include_bytes!("../../../results/qwen3-v16-schedule-1024.akita");
+const SESSION: &[u8] = b"qwen3-0.6b/q10/cpu-chain/v2";
 const ROLES: [usize; 3] = [0, 1, 2];
+
+fn read_layout(reader: &mut impl Read) -> Result<akita_fold_check::segment::qwen::Layout> {
+    let mut magic = [0; 8];
+    reader.read_exact(&mut magic)?;
+    if &magic != b"QWEN3S11" {
+        return Err("invalid Qwen3 checkpoint stream".into());
+    }
+    artifact::layout(reader)
+}
+
+fn hidden_values(values: &[akita_config::proof_optimized::fp64::Field]) -> Vec<i64> {
+    const MODULUS: u64 = u64::MAX - 58;
+    values
+        .iter()
+        .map(|value| {
+            let value = value.to_canonical_u64();
+            if value > MODULUS / 2 {
+                -((MODULUS - value) as i64)
+            } else {
+                value as i64
+            }
+        })
+        .collect()
+}
+
+pub fn trace(mut reader: impl Read, count: usize) -> Result<()> {
+    if !(1..=28).contains(&count) {
+        return Err("expected between 1 and 28 checkpoint layers".into());
+    }
+    let mut previous = None;
+    let start = Instant::now();
+    for index in 0..count {
+        let layout = read_layout(&mut reader)?;
+        let (sizes, selector_rows) = layout.registered_layout(ROLES)?;
+        let input = match previous.take() {
+            Some(input) => input,
+            None => words(&mut reader, sizes[0])?,
+        };
+        let weights = words(&mut reader, sizes[1])?;
+        let witness = layout.trace_registered(ROLES, &input, &weights)?;
+        let [gated, down, hidden] = witness.mlp_ranges.ok_or("missing Qwen3 MLP trace ranges")?;
+        previous = Some(hidden_values(&witness.dense[2][..sizes[2]]));
+        eprintln!(
+            "layer={} selector_rows={selector_rows} gated={gated:?} down={down:?} hidden={hidden:?}",
+            index + 1
+        );
+    }
+    if reader.read(&mut [0])? != 0 {
+        return Err("unexpected trailing checkpoint data".into());
+    }
+    eprintln!(
+        "trace_complete layers={count} elapsed_s={:.3}",
+        start.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
 
 pub fn run(mut reader: impl Read, count: usize, schedules: Option<&[u8]>) -> Result<()> {
     if !(1..=28).contains(&count) {
@@ -36,6 +92,17 @@ pub fn run(mut reader: impl Read, count: usize, schedules: Option<&[u8]>) -> Res
         .get(2..)
         .filter(|profiles| !profiles.is_empty())
         .ok_or("missing first Qwen3 schedule sources")?;
+    let selector_capacity = selector_profiles
+        .iter()
+        .try_fold(0_usize, |capacity, profile| {
+            let rows = 1_usize
+                .checked_shl(profile.group.num_vars() as u32)
+                .ok_or("selector domain overflow")?
+                / LANES;
+            capacity
+                .checked_add(rows)
+                .ok_or("selector capacity overflow")
+        })?;
     let mut rows = vec![first];
     while rows.len() < count {
         let previous = *rows.last().unwrap();
@@ -91,18 +158,12 @@ pub fn run(mut reader: impl Read, count: usize, schedules: Option<&[u8]>) -> Res
             }
             let start = Instant::now();
             previous_start = start;
-            let mut magic = [0; 8];
-            reader.read_exact(&mut magic)?;
-            if &magic != b"QWEN3S11" {
-                return Err("invalid Qwen3 checkpoint stream".into());
-            }
-            let layout = artifact::layout(&mut reader)?;
+            let layout = read_layout(&mut reader)?;
             if schedules.is_none() && layout.tokens != 1024 {
                 return Err("the built-in schedule catalog was selected for 1,024 tokens".into());
             }
             let (sizes, selector_rows) = layout.registered_layout(ROLES)?;
-            let rows_per_selector = (1usize << selector_profiles[0].group.num_vars()) / LANES;
-            if selector_rows.div_ceil(rows_per_selector) != selector_profiles.len() {
+            if selector_rows > selector_capacity {
                 return Err(format!(
                     "layer {} has {selector_rows} selector rows, outside the scheduled shard count",
                     index + 1
@@ -153,19 +214,7 @@ pub fn run(mut reader: impl Read, count: usize, schedules: Option<&[u8]>) -> Res
             };
             let output = prover.commit(output_profile, &witness.dense[2])?;
             if index + 1 < count {
-                // Q10 activations are represented by centered residues in this field.
-                const MODULUS: u64 = u64::MAX - 58;
-                let next = witness.dense[2][..sizes[2]]
-                    .iter()
-                    .map(|value| {
-                        let value = value.to_canonical_u64();
-                        if value > MODULUS / 2 {
-                            -((MODULUS - value) as i64)
-                        } else {
-                            value as i64
-                        }
-                    })
-                    .collect();
+                let next = hidden_values(&witness.dense[2][..sizes[2]]);
                 previous = Some((
                     next,
                     GroupWitness {

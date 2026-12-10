@@ -357,6 +357,8 @@ pub struct Segment {
 #[derive(Default)]
 pub struct Witness {
     pub dense: Vec<Vec<F>>,
+    /// Integer extrema for gated SiLU, down projection, and the output residual.
+    pub mlp_ranges: Option<[(i64, i64); 3]>,
     digits: [selector::Digits; selector::BITS],
     exponent_addresses: Vec<u16>,
     silu_addresses: Vec<u16>,

@@ -18,6 +18,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("tokens", type=int, nargs="+")
     parser.add_argument("--layers", type=int, default=1, help="export this many consecutive layers from layer zero")
+    parser.add_argument("--activation-bits", type=int, choices=range(12, 25), default=24)
     args = parser.parse_args()
     config = json.loads((args.checkpoint / "config.json").read_text())
     if (config["model_type"] != "qwen3" or config["attention_bias"]
@@ -76,7 +77,7 @@ def main():
             stream.write(b"QWEN3S11")
             stream.write(struct.pack("<12q", tokens, config["hidden_size"], config["num_attention_heads"],
                                      config["num_key_value_heads"], head, config["intermediate_size"],
-                                     20, weight_bits, round(config["rms_norm_eps"] * 1024**2 * 4096),
+                                     args.activation_bits, weight_bits, round(config["rms_norm_eps"] * 1024**2 * 4096),
                                      shift, *qk_gain_bits))
             stream.write(cos.tobytes())
             stream.write(sin.tobytes())

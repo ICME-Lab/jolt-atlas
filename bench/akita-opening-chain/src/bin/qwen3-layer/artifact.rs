@@ -55,7 +55,7 @@ pub fn save(
             .create_new(true)
             .open(statement_path)?,
     );
-    statement.write_all(b"QW15PUBL")?;
+    statement.write_all(b"QW16PUBL")?;
     for dim in [
         layout.tokens as i64,
         layout.hidden as i64,
@@ -98,7 +98,7 @@ pub fn save(
             .create_new(true)
             .open(proof_path)?,
     );
-    out.write_all(b"QW15PROF")?;
+    out.write_all(b"QW16PROF")?;
     out.write_all(&u64::try_from(proof.reductions.len())?.to_le_bytes())?;
     out.write_all(&proof.reductions)?;
     out.write_all(&proof.opening)?;
@@ -160,7 +160,7 @@ pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
 
 fn parse_proof(bytes: &[u8]) -> Result<Proof> {
     let header = bytes.get(..16).ok_or("truncated Qwen3 proof header")?;
-    if &header[..8] != b"QW15PROF" {
+    if &header[..8] != b"QW16PROF" {
         return Err("invalid Qwen3 proof format".into());
     }
     let reductions = usize::try_from(u64::from_le_bytes(header[8..16].try_into()?))?;

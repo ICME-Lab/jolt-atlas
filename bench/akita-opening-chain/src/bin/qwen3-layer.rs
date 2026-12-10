@@ -38,12 +38,23 @@ fn main() -> Result<()> {
     let path = args
         .next()
         .ok_or("expected QWEN3_INPUT [--size | --plan]")?;
-    if path == "--chain" {
+    if path == "--chain" || path == "--trace-chain" {
         let layers = args.next().ok_or("missing chain layer count")?;
-        let layers = layers.to_str().ok_or("invalid chain layer count")?.parse()?;
+        let layers = layers
+            .to_str()
+            .ok_or("invalid chain layer count")?
+            .parse()?;
+        if path == "--trace-chain" {
+            if args.next().is_some() {
+                return Err("expected --trace-chain LAYERS".into());
+            }
+            return chain::trace(std::io::stdin().lock(), layers);
+        }
         let catalog = args.next().map(fs::read).transpose()?;
         if args.next().is_some() {
-            return Err("expected --chain LAYERS [CATALOG] with the checkpoint stream on stdin".into());
+            return Err(
+                "expected --chain LAYERS [CATALOG] with the checkpoint stream on stdin".into(),
+            );
         }
         return chain::run(std::io::stdin().lock(), layers, catalog.as_deref());
     }
@@ -73,7 +84,7 @@ fn main() -> Result<()> {
         }
         let bytes = fs::read(path)?;
         let statement = bytes
-            .strip_prefix(b"QW15PUBL")
+            .strip_prefix(b"QW16PUBL")
             .ok_or("invalid public statement format")?;
         artifact::verify(statement, &proof)?;
         println!("Qwen3 layer verified from public statement and proof");

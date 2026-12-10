@@ -96,6 +96,7 @@ pub(super) struct Builder<'a> {
     projection_outputs: Vec<OutputDigits>,
     equations: Vec<Equation>,
     projected_values: Vec<Vec<i32>>,
+    mlp_ranges: [(i64, i64); 3],
     silu: Option<silu::Gate>,
     silu_addresses: Vec<u16>,
     attention: Vec<attention::Head>,
@@ -133,6 +134,7 @@ impl<'a> Builder<'a> {
             projection_outputs: Vec::new(),
             equations: Vec::new(),
             projected_values: Vec::new(),
+            mlp_ranges: [(i64::MAX, i64::MIN); 3],
             silu: None,
             silu_addresses: Vec::new(),
             attention: Vec::new(),
@@ -243,23 +245,13 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    pub(super) fn affine(&mut self, role: usize, terms: &[(i128, Value)]) -> Result<Cell> {
-        let result = self.put(role, |b| terms.iter().map(|&(c, a)| c * b.read(a)).sum())?;
-        if self.emit {
-            self.constrain(terms.iter().map(|&(c, a)| (c, a, 1.into())).chain([(
-                -1,
-                result.into(),
-                1.into(),
-            )]))?;
-        }
-        Ok(result)
-    }
-
     /// Generate the lookup digits of a derived integer. Its affine or
     /// contraction relation authenticates their reconstruction.
     fn digits(&mut self, value: Option<i128>, bits: u32) -> Result<Vec<Cell>> {
         if bits >= 63 || value.is_some_and(|value| !(0..1i128 << bits).contains(&value)) {
-            return Err(format!("Qwen3 value {value:?} outside its {bits}-bit unsigned range").into());
+            return Err(
+                format!("Qwen3 value {value:?} outside its {bits}-bit unsigned range").into(),
+            );
         }
         self.selector_rows += bits.div_ceil(4) as usize;
         if !self.emit && self.witness.is_none() {
@@ -316,6 +308,7 @@ impl<'a> Builder<'a> {
         output: usize,
         shift: u32,
         activation_bits: u32,
+        residual: Option<(&[Cell], usize)>,
     ) -> Result<Vec<Cell>> {
         let tokens = activations.len() / input;
         let cells = tokens
@@ -326,6 +319,10 @@ impl<'a> Builder<'a> {
         let group = OutputDigits::group(self.projection_outputs.len());
         let encoding = OutputDigits::new(cells, activation_bits, self.digit_sizes, shift);
         let signed_offset = i128::from(encoding.offset());
+        let skip = residual.map(|(skip, _)| skip);
+        if skip.is_some_and(|skip| skip.len() != cells) {
+            return Err("projection residual has the wrong shape".into());
+        }
         let mut result = Vec::with_capacity(cells);
         let mut digit_columns = vec![Vec::new(); shift.div_ceil(4) as usize];
         let mut values = if self.witness.is_some() {
@@ -344,13 +341,25 @@ impl<'a> Builder<'a> {
                 });
                 let digits = self.digits(adjusted.map(|n| n.rem_euclid(divisor)), shift)?;
                 let quotient = adjusted.map(|n| n.div_euclid(divisor));
-                self.digits(quotient.map(|q| q + signed_offset), activation_bits)?;
-                if let Some(q) = quotient {
-                    values.push(i32::try_from(q)?);
-                }
-                let q = Cell {
-                    group,
-                    offset: result.len(),
+                let q = if let Some((skip, role)) = residual {
+                    let prior = skip[result.len()];
+                    let out = self.put(role, |b| quotient.unwrap() + b.read(prior.into()))?;
+                    self.signed(out, activation_bits)?;
+                    if let Some(down) = quotient {
+                        let hidden = self.read(out.into());
+                        self.record_mlp_range(1, down)?;
+                        self.record_mlp_range(2, hidden)?;
+                    }
+                    out
+                } else {
+                    self.digits(quotient.map(|q| q + signed_offset), activation_bits)?;
+                    if let Some(q) = quotient {
+                        values.push(i32::try_from(q)?);
+                    }
+                    Cell {
+                        group,
+                        offset: result.len(),
+                    }
                 };
                 for (column, digit) in digit_columns.iter_mut().zip(digits) {
                     column.push(digit);
@@ -358,8 +367,10 @@ impl<'a> Builder<'a> {
                 result.push(q);
             }
         }
-        self.projection_outputs.push(encoding);
-        self.projected_values.push(values);
+        if residual.is_none() {
+            self.projection_outputs.push(encoding);
+            self.projected_values.push(values);
+        }
         if self.emit {
             self.projections.push(Projection {
                 tokens,
@@ -369,10 +380,19 @@ impl<'a> Builder<'a> {
                 activations: matrix(activations),
                 weights: matrix(weights),
                 rounded: matrix(&result),
+                subtract: skip.map(matrix),
                 digits: digit_columns.iter().map(|digits| matrix(digits)).collect(),
             });
         }
         Ok(result)
+    }
+
+    fn record_mlp_range(&mut self, index: usize, value: i128) -> Result<()> {
+        let value = i64::try_from(value)?;
+        let (low, high) = &mut self.mlp_ranges[index];
+        *low = (*low).min(value);
+        *high = (*high).max(value);
+        Ok(())
     }
 
     fn digit_tensors(&mut self, len: usize, widths: &[u32], signed_mask: usize) -> Vec<usize> {
@@ -500,12 +520,17 @@ impl<'a> Builder<'a> {
     ) -> Result<Vec<Cell>> {
         let width = gains.len();
         let count = x.len() / width;
-        let rem_bits = (width - 1).checked_ilog2().map_or(0, |n| n + 1);
-        let slack_bits = if width.is_power_of_two() { 0 } else { rem_bits };
-        let width_i = width as i128;
+        let (factor, divisor) = super::norm_ratio(width);
+        let rem_bits = (divisor - 1).checked_ilog2().map_or(0, |n| n + 1);
+        let slack_bits = if divisor.is_power_of_two() {
+            0
+        } else {
+            rem_bits
+        };
+        let divisor_i = divisor as i128;
         let root_bits = bits + 6;
         let row_widths = [
-            62 - rem_bits,
+            super::norm_mean_bound(bits).ilog2() + 1,
             rem_bits,
             slack_bits,
             root_bits,
@@ -518,20 +543,20 @@ impl<'a> Builder<'a> {
         let mut input_cells = Sequence::default();
         for (i, row) in x.chunks_exact(width).enumerate() {
             let statistics = self.witness.as_ref().map(|_| {
-                let scaled = 4096
+                let scaled = i128::from(factor)
                     * row
                         .iter()
                         .map(|&cell| self.read(cell.into()).pow(2))
                         .sum::<i128>();
-                let mean = scaled.div_euclid(width_i);
-                let rem = scaled.rem_euclid(width_i);
+                let mean = scaled.div_euclid(divisor_i);
+                let rem = scaled.rem_euclid(divisor_i);
                 let radicand = mean + i128::from(epsilon);
                 let root = (radicand as u128).isqrt() as i128;
                 let low = radicand - root * root;
                 [
                     mean,
                     rem,
-                    width_i - 1 - rem,
+                    divisor_i - 1 - rem,
                     root,
                     low,
                     2 * root - low,
@@ -547,7 +572,7 @@ impl<'a> Builder<'a> {
             }
             if slack_bits != 0 {
                 self.constrain([
-                    (width_i - 1, 1.into(), 1.into()),
+                    (divisor_i - 1, 1.into(), 1.into()),
                     (-1, rem, 1.into()),
                     (-1, slack, 1.into()),
                 ])?;
@@ -587,12 +612,12 @@ impl<'a> Builder<'a> {
             ];
             let mut terms = vec![
                 Term {
-                    coefficient: 4096,
+                    coefficient: i64::from(factor),
                     left: 0,
                     right: 0,
                 },
                 Term {
-                    coefficient: -(width as i64),
+                    coefficient: -(i64::try_from(divisor)?),
                     left: 1,
                     right: 2,
                 },
@@ -834,12 +859,13 @@ impl<'a> Builder<'a> {
             bits,
             bits,
             Q.ilog2(),
-            bits,
+            super::GATED_BITS,
             if check_activation { bits } else { 0 },
         ];
         let first_group = self.projection_outputs.len();
         let group = |field| OutputDigits::group(first_group + field);
         let offset = 1i128 << (bits - 1);
+        let output_offset = 1i128 << (super::GATED_BITS - 1);
         for (i, &width) in widths
             .iter()
             .enumerate()
@@ -875,14 +901,16 @@ impl<'a> Builder<'a> {
                         lower,
                         upper,
                         product.rem_euclid(Q),
-                        product.div_euclid(Q) + offset,
+                        product.div_euclid(Q) + output_offset,
                         activation + offset,
                     ],
                 )
             });
             if let Some((address, values)) = witness {
                 self.silu_addresses.push(address);
-                quotients.push(i32::try_from(values[3] - offset)?);
+                let value = values[3] - output_offset;
+                self.record_mlp_range(0, value)?;
+                quotients.push(i32::try_from(value)?);
             }
             for (i, &width) in widths.iter().enumerate().filter(|&(_, &width)| width != 0) {
                 self.digits(witness.map(|(_, values)| values[i]), width)?;
@@ -1113,6 +1141,7 @@ impl<'a> Builder<'a> {
             });
         }
         let witness = self.witness.map(|groups| Witness {
+            mlp_ranges: Some(self.mlp_ranges),
             dense: groups
                 .into_iter()
                 .map(|values| values.into_iter().map(scalar).collect())

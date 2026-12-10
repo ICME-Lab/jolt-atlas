@@ -6,6 +6,18 @@ use circuit::{Builder, Cell};
 
 pub(super) const Q: i128 = 1024;
 pub(super) const SILU_LIMIT: i128 = 16 * Q;
+const MLP_BITS: u32 = 20;
+const GATED_BITS: u32 = 2 * MLP_BITS - Q.ilog2();
+
+fn norm_ratio(width: usize) -> (u32, usize) {
+    let gcd = 1 << width.trailing_zeros().min(12);
+    (4096 / gcd, width / gcd as usize)
+}
+
+fn norm_mean_bound(bits: u32) -> u128 {
+    4096 * (1_u128 << (2 * (bits - 1)))
+}
+
 const FIELD_MARGIN: u128 = (u64::MAX as u128 - 58) / 8;
 
 #[derive(Clone)]
@@ -83,7 +95,7 @@ impl Layout {
             || self.epsilon <= 0
             || self.epsilon as u128 >= FIELD_MARGIN
             || self.exponent_shift > 32
-            || !(12..=20).contains(&self.activation_bits)
+            || !(12..=24).contains(&self.activation_bits)
             || !(2..=24).contains(&self.weight_bits)
             || self
                 .qk_gain_bits
@@ -110,14 +122,26 @@ impl Layout {
             || self
                 .silu
                 .iter()
-                .any(|x| x.unsigned_abs() >= 1 << (self.activation_bits - 1))
+                .any(|x| x.unsigned_abs() >= 1 << (self.activation_bits.min(MLP_BITS) - 1))
         {
             return Err("invalid public Qwen3 tables".into());
         }
         let activation = 1_u128 << (self.activation_bits - 1);
         let weight = 1_u128 << (self.weight_bits - 1);
+        for width in [hidden, head_width] {
+            let (factor, divisor) = norm_ratio(width);
+            let mean = norm_mean_bound(self.activation_bits);
+            let lhs = activation * activation * factor as u128 * width as u128;
+            let rhs = (1_u128 << (mean.ilog2() + 1)) * divisor as u128
+                + (divisor as u128).next_power_of_two();
+            if lhs.max(rhs) >= FIELD_MARGIN {
+                return Err("Qwen3 RMSNorm exceeds the fp64 margin".into());
+            }
+        }
+        let gated = 1_u128 << (GATED_BITS - 1);
         for bound in [
-            activation * activation * 4096 * hidden.max(head_width) as u128,
+            // The down equation uses the difference of two bounded residuals.
+            gated * weight * intermediate as u128 + 2 * activation * Q as u128 + Q as u128,
             activation * activation * head_width as u128 * 4,
             activation
                 * weight
@@ -242,6 +266,19 @@ impl Layout {
             .ok_or_else(|| "missing Qwen3 witness".into())
     }
 
+    pub fn trace_registered(
+        &self,
+        roles: GroupRoles,
+        input: &[i64],
+        weights: &[i64],
+    ) -> Result<super::Witness> {
+        self.validate()?;
+        self.check_weight_values(weights)?;
+        self.build(roles, Some((input, weights)), None, true)?
+            .1
+            .ok_or_else(|| "missing Qwen3 witness".into())
+    }
+
     /// Get the public group capacities before registering the model weights.
     pub fn registered_sizes(&self, roles: GroupRoles) -> Result<Vec<usize>> {
         Ok(self.registered_layout(roles)?.0)
@@ -332,24 +369,41 @@ impl Layout {
         let branch = self.linear(&mut b, &attention, &matrices[3], query, self.hidden)?;
         let skip = b.add_internal(&x, &branch, self.activation_bits)?;
         let m = self.norm(&mut b, &skip, &gains[3])?;
-        let gate = self.linear(&mut b, &m, &matrices[4], self.hidden, self.intermediate)?;
-        let up = self.linear(&mut b, &m, &matrices[5], self.hidden, self.intermediate)?;
-        let activation_max = (1i128 << (self.activation_bits - 1)) - 1;
-        // Inside the LUT domain the table already satisfies the range. Above it,
-        // the endpoint is increased by at most the excess of the largest input.
+        let mlp_bits = self.activation_bits.min(MLP_BITS);
+        let gate = b.project(
+            &m,
+            &matrices[4],
+            self.hidden,
+            self.intermediate,
+            Q.ilog2(),
+            mlp_bits,
+            None,
+        )?;
+        let up = b.project(
+            &m,
+            &matrices[5],
+            self.hidden,
+            self.intermediate,
+            Q.ilog2(),
+            mlp_bits,
+            None,
+        )?;
+        let activation_max = (1i128 << (mlp_bits - 1)) - 1;
+        // Above the LUT domain the endpoint is increased by at most the excess.
         let last = i128::from(self.silu[self.silu.len() - 1]);
         let check_activation = last + (activation_max - SILU_LIMIT).max(0) > activation_max;
         let gated = b
-            .gated_silu(
-                &gate,
-                &up,
-                &self.silu,
-                self.activation_bits,
-                check_activation,
-            )
+            .gated_silu(&gate, &up, &self.silu, mlp_bits, check_activation)
             .map_err(|error| format!("gated SiLU: {error}"))?;
-        let down = self.linear(&mut b, &gated, &matrices[6], self.intermediate, self.hidden)?;
-        let output = self.residual(&mut b, &skip, &down, OUTPUT)?;
+        let output = b.project(
+            &gated,
+            &matrices[6],
+            self.intermediate,
+            self.hidden,
+            Q.ilog2(),
+            self.activation_bits,
+            Some((&skip, OUTPUT)),
+        )?;
         let output_indices = output.iter().map(|cell| cell.offset).collect();
         let (
             sizes,
@@ -367,7 +421,7 @@ impl Layout {
             source,
         ) = b.finish()?;
         let domain = format!(
-            "qwen3/q10/v3/{}/{}/{}/{}/{}/{}/{}/{:?}/{:?}",
+            "qwen3/q10/v4/{}/{}/{}/{}/{}/{}/{}/{:?}/{:?}",
             self.tokens,
             self.hidden,
             self.heads,
@@ -403,23 +457,6 @@ impl Layout {
         ))
     }
 
-    fn residual(
-        &self,
-        b: &mut Builder<'_>,
-        x: &[Cell],
-        y: &[Cell],
-        role: usize,
-    ) -> Result<Vec<Cell>> {
-        x.iter()
-            .zip(y)
-            .map(|(&x, &y)| {
-                let z = b.affine(role, &[(1, x.into()), (1, y.into())])?;
-                b.signed(z, self.activation_bits)?;
-                Ok(z)
-            })
-            .collect()
-    }
-
     fn linear(
         &self,
         b: &mut Builder<'_>,
@@ -428,7 +465,7 @@ impl Layout {
         input: usize,
         output: usize,
     ) -> Result<Vec<Cell>> {
-        b.project(x, w, input, output, Q.ilog2(), self.activation_bits)
+        b.project(x, w, input, output, Q.ilog2(), self.activation_bits, None)
     }
 
     fn norm(&self, b: &mut Builder<'_>, x: &[Cell], gain: &[Cell]) -> Result<Vec<Cell>> {

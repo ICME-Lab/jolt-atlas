@@ -1,0 +1,262 @@
+Qwen3-0.6B v16 on an Apple M3 Pro, Rust 1.99.1 release, four Rayon threads
+Checkpoint c1899de289a04d12100db370d81485cdf75e47ca; first three prompt tokens: 32 584 46933.
+All 28 transformer blocks, starting from supplied token embeddings and ending at the final block hidden state.
+Q10 arithmetic; signed 24-bit activation range, 20-bit gate/up ranges, 30-bit gated-product range.
+Retain both Q10 rounding sites in the MLP and check the down output via the residual difference.
+Three-token schedule independently re-derived with the same commitment domains and byte-identical catalog.
+
+Inference-only trace (extrema are scaled Q10 integers):
+layer=1 selector_rows=1230882 gated=(-1219, 3965) down=(-835, 3427) hidden=(-1730, 6149)
+layer=2 selector_rows=1230882 gated=(-6202, 5095) down=(-2524, 3796) hidden=(-3934, 9108)
+layer=3 selector_rows=1230882 gated=(-2984868, 3338299) down=(-154428, 6695568) hidden=(-152658, 6699312)
+layer=4 selector_rows=1230882 gated=(-3153, 9248) down=(-1017, 2294) hidden=(-152892, 6698532)
+layer=5 selector_rows=1230882 gated=(-3854, 5283) down=(-980, 2703) hidden=(-153213, 6698111)
+layer=6 selector_rows=1230882 gated=(-5653, 3971) down=(-1076, 2719) hidden=(-153862, 6698009)
+layer=7 selector_rows=1230882 gated=(-6482, 7015) down=(-1297, 2455) hidden=(-154550, 6696134)
+layer=8 selector_rows=1230882 gated=(-5599, 3654) down=(-1040, 6144) hidden=(-155447, 6694257)
+layer=9 selector_rows=1230786 gated=(-2325, 3594) down=(-1278, 5457) hidden=(-156442, 6690349)
+layer=10 selector_rows=1230786 gated=(-3939, 5143) down=(-1156, 4334) hidden=(-157553, 6684561)
+layer=11 selector_rows=1230882 gated=(-5902, 3624) down=(-1708, 8452) hidden=(-158121, 6682946)
+layer=12 selector_rows=1230786 gated=(-6813, 6390) down=(-1514, 7204) hidden=(-159019, 6679622)
+layer=13 selector_rows=1230786 gated=(-2233, 3351) down=(-1084, 5943) hidden=(-159497, 6677245)
+layer=14 selector_rows=1230786 gated=(-3946, 3955) down=(-1065, 5002) hidden=(-159842, 6674978)
+layer=15 selector_rows=1230786 gated=(-11680, 2692) down=(-1898, 2699) hidden=(-160568, 6670707)
+layer=16 selector_rows=1230786 gated=(-7747, 14142) down=(-2516, 9951) hidden=(-161045, 6669491)
+layer=17 selector_rows=1230786 gated=(-11573, 14115) down=(-5722, 10908) hidden=(-161208, 6667951)
+layer=18 selector_rows=1230882 gated=(-22185, 7532) down=(-3482, 10417) hidden=(-160489, 6669326)
+layer=19 selector_rows=1230786 gated=(-16244, 17173) down=(-3392, 10132) hidden=(-160260, 6673957)
+layer=20 selector_rows=1230786 gated=(-27808, 17059) down=(-5959, 11722) hidden=(-157984, 6684029)
+layer=21 selector_rows=1230786 gated=(-20430, 19568) down=(-6617, 22763) hidden=(-156300, 6690185)
+layer=22 selector_rows=1230786 gated=(-88320, 34239) down=(-11402, 38126) hidden=(-154575, 6698174)
+layer=23 selector_rows=1230786 gated=(-28660, 74396) down=(-11162, 37304) hidden=(-153594, 6702890)
+layer=24 selector_rows=1230786 gated=(-27689, 20005) down=(-9295, 29757) hidden=(-152499, 6709164)
+layer=25 selector_rows=1230786 gated=(-45250, 26687) down=(-8522, 38338) hidden=(-151950, 6714035)
+layer=26 selector_rows=1230786 gated=(-21972, 34470) down=(-9808, 41835) hidden=(-152411, 6715891)
+layer=27 selector_rows=1230786 gated=(-715821, 37734) down=(-226299, 135638) hidden=(-105062, 6473474)
+layer=28 selector_rows=1230786 gated=(-1532092, 653240) down=(-4990248, 198123) hidden=(-240500, 1487019)
+trace_complete layers=28 elapsed_s=15.545
+       16.06 real         9.66 user         2.88 sys
+           793329664  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+             1074151  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+               53899  voluntary context switches
+                 355  involuntary context switches
+        240779582430  instructions retired
+         46259180780  cycles elapsed
+           464636352  peak memory footprint
+
+End-to-end proof and public-program verification:
+setup start layers=28 max_vars=26 max_groups=5
+setup done elapsed_s=0.038
+layer=1 weights_ready elapsed_s=0.467 selector_rows=1230882
+layer=1 trace_ready elapsed_s=0.777
+layer=1 commitments_ready elapsed_s=1.317
+layer=1 folded elapsed_s=3.068
+layer=2 weights_ready elapsed_s=0.328 selector_rows=1230882
+layer=2 trace_ready elapsed_s=0.646
+layer=2 commitments_ready elapsed_s=1.195
+layer=2 folded elapsed_s=2.996
+layer=3 weights_ready elapsed_s=0.311 selector_rows=1230882
+layer=3 trace_ready elapsed_s=0.622
+layer=3 commitments_ready elapsed_s=1.161
+layer=3 folded elapsed_s=3.026
+layer=4 weights_ready elapsed_s=0.307 selector_rows=1230882
+layer=4 trace_ready elapsed_s=0.620
+layer=4 commitments_ready elapsed_s=1.157
+layer=4 folded elapsed_s=3.023
+layer=5 weights_ready elapsed_s=0.312 selector_rows=1230882
+layer=5 trace_ready elapsed_s=0.622
+layer=5 commitments_ready elapsed_s=1.157
+layer=5 folded elapsed_s=3.234
+layer=6 weights_ready elapsed_s=0.331 selector_rows=1230882
+layer=6 trace_ready elapsed_s=0.653
+layer=6 commitments_ready elapsed_s=1.206
+layer=6 folded elapsed_s=3.070
+layer=7 weights_ready elapsed_s=0.306 selector_rows=1230882
+layer=7 trace_ready elapsed_s=0.618
+layer=7 commitments_ready elapsed_s=1.151
+layer=7 folded elapsed_s=3.033
+layer=8 weights_ready elapsed_s=0.311 selector_rows=1230882
+layer=8 trace_ready elapsed_s=0.627
+layer=8 commitments_ready elapsed_s=1.168
+layer=8 folded elapsed_s=3.047
+layer=9 weights_ready elapsed_s=0.322 selector_rows=1230786
+layer=9 trace_ready elapsed_s=0.640
+layer=9 commitments_ready elapsed_s=1.175
+layer=9 folded elapsed_s=3.022
+layer=10 weights_ready elapsed_s=0.320 selector_rows=1230786
+layer=10 trace_ready elapsed_s=0.648
+layer=10 commitments_ready elapsed_s=1.204
+layer=10 folded elapsed_s=3.070
+layer=11 weights_ready elapsed_s=0.316 selector_rows=1230882
+layer=11 trace_ready elapsed_s=0.635
+layer=11 commitments_ready elapsed_s=1.168
+layer=11 folded elapsed_s=3.062
+layer=12 weights_ready elapsed_s=0.346 selector_rows=1230786
+layer=12 trace_ready elapsed_s=0.664
+layer=12 commitments_ready elapsed_s=1.202
+layer=12 folded elapsed_s=3.073
+layer=13 weights_ready elapsed_s=0.310 selector_rows=1230786
+layer=13 trace_ready elapsed_s=0.626
+layer=13 commitments_ready elapsed_s=1.171
+layer=13 folded elapsed_s=3.032
+layer=14 weights_ready elapsed_s=0.309 selector_rows=1230786
+layer=14 trace_ready elapsed_s=0.632
+layer=14 commitments_ready elapsed_s=1.185
+layer=14 folded elapsed_s=3.054
+layer=15 weights_ready elapsed_s=0.307 selector_rows=1230786
+layer=15 trace_ready elapsed_s=0.618
+layer=15 commitments_ready elapsed_s=1.150
+layer=15 folded elapsed_s=3.021
+layer=16 weights_ready elapsed_s=0.312 selector_rows=1230786
+layer=16 trace_ready elapsed_s=0.624
+layer=16 commitments_ready elapsed_s=1.160
+layer=16 folded elapsed_s=3.026
+layer=17 weights_ready elapsed_s=0.322 selector_rows=1230786
+layer=17 trace_ready elapsed_s=0.638
+layer=17 commitments_ready elapsed_s=1.177
+layer=17 folded elapsed_s=3.085
+layer=18 weights_ready elapsed_s=0.328 selector_rows=1230882
+layer=18 trace_ready elapsed_s=0.643
+layer=18 commitments_ready elapsed_s=1.181
+layer=18 folded elapsed_s=3.040
+layer=19 weights_ready elapsed_s=0.327 selector_rows=1230786
+layer=19 trace_ready elapsed_s=0.647
+layer=19 commitments_ready elapsed_s=1.193
+layer=19 folded elapsed_s=3.080
+layer=20 weights_ready elapsed_s=0.342 selector_rows=1230786
+layer=20 trace_ready elapsed_s=0.659
+layer=20 commitments_ready elapsed_s=1.193
+layer=20 folded elapsed_s=3.055
+layer=21 weights_ready elapsed_s=0.316 selector_rows=1230786
+layer=21 trace_ready elapsed_s=0.634
+layer=21 commitments_ready elapsed_s=1.176
+layer=21 folded elapsed_s=3.039
+layer=22 weights_ready elapsed_s=0.308 selector_rows=1230786
+layer=22 trace_ready elapsed_s=0.617
+layer=22 commitments_ready elapsed_s=1.152
+layer=22 folded elapsed_s=3.027
+layer=23 weights_ready elapsed_s=0.307 selector_rows=1230786
+layer=23 trace_ready elapsed_s=0.619
+layer=23 commitments_ready elapsed_s=1.153
+layer=23 folded elapsed_s=3.023
+layer=24 weights_ready elapsed_s=0.325 selector_rows=1230786
+layer=24 trace_ready elapsed_s=0.642
+layer=24 commitments_ready elapsed_s=1.180
+layer=24 folded elapsed_s=3.039
+layer=25 weights_ready elapsed_s=0.310 selector_rows=1230786
+layer=25 trace_ready elapsed_s=0.630
+layer=25 commitments_ready elapsed_s=1.173
+layer=25 folded elapsed_s=3.045
+layer=26 weights_ready elapsed_s=0.312 selector_rows=1230786
+layer=26 trace_ready elapsed_s=0.633
+layer=26 commitments_ready elapsed_s=1.166
+layer=26 folded elapsed_s=3.037
+layer=27 weights_ready elapsed_s=0.310 selector_rows=1230786
+layer=27 trace_ready elapsed_s=0.627
+layer=27 commitments_ready elapsed_s=1.163
+layer=27 folded elapsed_s=3.042
+layer=28 weights_ready elapsed_s=0.260 selector_rows=1230786
+layer=28 trace_ready elapsed_s=0.577
+layer=28 commitments_ready elapsed_s=1.109
+layer=28 closed elapsed_s=3.400
+layer=1 verify_start elapsed_s=0.000
+layer=2 verify_start elapsed_s=0.609
+layer=3 verify_start elapsed_s=1.205
+layer=4 verify_start elapsed_s=1.817
+layer=5 verify_start elapsed_s=2.417
+layer=6 verify_start elapsed_s=3.004
+layer=7 verify_start elapsed_s=3.593
+layer=8 verify_start elapsed_s=4.184
+layer=9 verify_start elapsed_s=4.774
+layer=10 verify_start elapsed_s=5.364
+layer=11 verify_start elapsed_s=5.964
+layer=12 verify_start elapsed_s=6.561
+layer=13 verify_start elapsed_s=7.154
+layer=14 verify_start elapsed_s=7.747
+layer=15 verify_start elapsed_s=8.366
+layer=16 verify_start elapsed_s=8.978
+layer=17 verify_start elapsed_s=9.568
+layer=18 verify_start elapsed_s=10.146
+layer=19 verify_start elapsed_s=10.725
+layer=20 verify_start elapsed_s=11.304
+layer=21 verify_start elapsed_s=11.885
+layer=22 verify_start elapsed_s=12.478
+layer=23 verify_start elapsed_s=13.067
+layer=24 verify_start elapsed_s=13.646
+layer=25 verify_start elapsed_s=14.227
+layer=26 verify_start elapsed_s=14.807
+layer=27 verify_start elapsed_s=15.388
+layer=28 verify_start elapsed_s=15.972
+verified layers=28 proof_bytes=2275616 opening_bytes=190912 verify_s=16.567 total_s=102.380
+      102.39 real       133.95 user        10.83 sys
+          3054223360  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+             6443222  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+               53911  voluntary context switches
+               99332  involuntary context switches
+       2945931697139  instructions retired
+        525435191027  cycles elapsed
+          1751293120  peak memory footprint
+
+1,024-token selector capacity by checkpoint Q/K gain-width combination:
+shape-13-14.bin
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 529029136 rows in 16 shards of 29 variables
+shape-13-15.bin
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 529029136 rows in 16 shards of 29 variables
+shape-13-16.bin
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 529029136 rows in 16 shards of 29 variables
+shape-13-17.bin
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 537425936 rows in 17 shards of 29 variables
+shape-14-14.bin
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 529029136 rows in 16 shards of 29 variables
+shape-14-15.bin
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 529029136 rows in 16 shards of 29 variables
+shape-14-16.bin
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 537425936 rows in 17 shards of 29 variables
+shape-14-17.bin
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 537425936 rows in 17 shards of 29 variables
+shape-15-16.bin
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 537425936 rows in 17 shards of 29 variables
+shape-15-18.bin
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 537425936 rows in 17 shards of 29 variables
+
+Two-layer proof with a fully padded additional selector shard:
+verified layers=2 proof_bytes=250901 opening_bytes=99541 verify_s=1.190 total_s=8.905
+          1713346880  peak memory footprint
+
+Validation of the new 1,024-token schedule and exact carry chain before reading the checkpoint:
+setup start layers=28 max_vars=29 max_groups=21
+setup done elapsed_s=0.383
+
+Release regression suites:
+test result: ok. 7 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.87s

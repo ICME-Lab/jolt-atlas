@@ -169,11 +169,24 @@ pub struct Projection {
     pub activations: Matrix,
     pub weights: Matrix,
     pub rounded: Matrix,
+    pub subtract: Option<Matrix>,
     /// Low-to-high radix-16 digits of the remainder.
     pub digits: Vec<Matrix>,
 }
 
 impl Projection {
+    fn result_terms(&self) -> impl Iterator<Item = (&Matrix, i64)> {
+        let scale = 1i64 << self.shift;
+        std::iter::once((&self.rounded, scale))
+            .chain(self.subtract.iter().map(move |matrix| (matrix, -scale)))
+            .chain(
+                self.digits
+                    .iter()
+                    .enumerate()
+                    .map(|(i, matrix)| (matrix, 1 << (4 * i))),
+            )
+    }
+
     pub(super) fn bind(
         &self,
         bytes: &mut Vec<u8>,
@@ -195,19 +208,17 @@ impl Projection {
             }
             append_word(bytes, value);
         }
-        let sizes = [
-            (self.tokens, self.input),
-            (self.output, self.input),
-            (self.tokens, self.output),
-        ];
-        let matrices = [&self.activations, &self.weights, &self.rounded]
-            .into_iter()
-            .chain(&self.digits);
-        let sizes = sizes.into_iter().chain(std::iter::repeat_n(
-            (self.tokens, self.output),
-            self.digits.len(),
-        ));
-        for (matrix, (rows, columns)) in matrices.zip(sizes) {
+        bytes.push(u8::from(self.subtract.is_some()));
+        let matrices = [
+            (&self.activations, (self.tokens, self.input)),
+            (&self.weights, (self.output, self.input)),
+        ]
+        .into_iter()
+        .chain(
+            self.result_terms()
+                .map(|(matrix, _)| (matrix, (self.tokens, self.output))),
+        );
+        for (matrix, (rows, columns)) in matrices {
             let limit = operand_len_with_outputs(matrix.group, spans, digit_sizes, outputs)?;
             append_word(bytes, matrix.group);
             match &matrix.offsets {
@@ -285,7 +296,7 @@ pub(super) fn reduce_batch<'a>(
         let outputs = output_weights
             .entry(projection.output)
             .or_insert_with(|| prefix(&output_point, projection.output));
-        for matrix in std::iter::once(&projection.rounded).chain(&projection.digits) {
+        for (matrix, _) in projection.result_terms() {
             let value = witness.map_or(E::zero(), |w| {
                 rows.iter()
                     .enumerate()
@@ -328,16 +339,8 @@ pub(super) fn reduce_batch<'a>(
                 * basis.outputs.iter().copied().fold(E::zero(), |a, b| a + b);
             claim -= mix * valid * ext(scalar(divisor / 2));
         }
-        for (digit, matrix) in std::iter::once(&projection.rounded)
-            .chain(&projection.digits)
-            .enumerate()
-        {
+        for (matrix, coefficient) in projection.result_terms() {
             let value = values.next().ok_or("missing projection result")?;
-            let coefficient = if digit == 0 {
-                divisor
-            } else {
-                1 << (4 * (digit - 1))
-            };
             claim += mix * value * ext(scalar(coefficient));
             forms.push((
                 matrix.group,

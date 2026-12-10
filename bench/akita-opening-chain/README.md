@@ -150,11 +150,13 @@ The independent verifier uses the expected public statement as its trust
 anchor. The statement pins the input, registered weights and output
 commitments and includes the approved Akita schedule. The proof file
 carries the proofs for that statement. Regenerate earlier statement and proof
-files for proof format v15. Input files retain format `QWEN3S11`. Use `--size` to count the commitments without running
+files for proof format v16. Input files retain format `QWEN3S11`. Use `--size` to count the commitments without running
 the schedule search.
 
-The export uses a signed 20-bit activation bound for this CPU configuration
-and derives the weight width from the quantized checkpoint. The real
+The export defaults to signed 24-bit activations with 10 fractional bits.
+It derives the weight width from the quantized checkpoint. The gate and up
+outputs have a separate 20-bit bound, and the down projection checks the
+rounded value through the difference of the two residuals. The real
 checkpoint runs and their proof sizes are in
 [the forward-layer log](results/qwen3-forward-layer.log). The additional
 two-layer test searches for compatible grouped schedules and is opt-in
@@ -162,7 +164,9 @@ with `-- --ignored --nocapture`.
 
 To run the 1,024-token CPU opening chain, build `qwen3-layer` once and
 stream the checkpoint layers into it. The token file contains space-separated
-token IDs.
+token IDs. The 1,024-token catalog uses 17 selector groups to cover
+all checkpoint layers. Its schedule is validated without running the
+full 1,024-token proof.
 
 ```sh
 cargo +1.99.1 build --release --bin qwen3-layer
@@ -171,13 +175,14 @@ python3 ../qwen3_segment_input.py "$QWEN3_CHECKPOINT" - --layers "$layers" $(cat
   RAYON_NUM_THREADS=4 RUST_MIN_STACK=33554432 target/release/qwen3-layer --chain "$layers"
 ```
 
-For a short two-layer run, use the first three token IDs and the
-three-token schedule catalog. This is the verified prefix of the 28-layer
-run. The third layer exceeded the current Q10 activation bound.
+For the three-token run across all 28 blocks, reuse the three-token
+catalog. The updated selector rows still fit its native one-hot group.
+Replace `--chain 28 …` with `--trace-chain 28` to inspect the integer
+ranges using the CPU checkpoint execution alone.
 
 ```sh
-python3 ../qwen3_segment_input.py "$QWEN3_CHECKPOINT" - --layers 2 32 584 46933 |
-  RAYON_NUM_THREADS=4 RUST_MIN_STACK=33554432 target/release/qwen3-layer --chain 2 results/qwen3-v15-schedule-3.akita
+python3 ../qwen3_segment_input.py "$QWEN3_CHECKPOINT" - --layers 28 32 584 46933 |
+  RAYON_NUM_THREADS=4 RUST_MIN_STACK=33554432 target/release/qwen3-layer --chain 28 results/qwen3-v15-schedule-3.akita
 ```
 
 The prover carries the hidden values and the same hidden commitment forward.

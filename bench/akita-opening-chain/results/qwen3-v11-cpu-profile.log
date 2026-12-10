@@ -1,0 +1,166 @@
+Current v11 Qwen3-0.6B layer-zero CPU phase profile
+Source: a74c70d30. Hardware: Apple M3 Pro (5 performance and 6 efficiency cores), 18 GiB unified memory; macOS 15.7.4. Release Rust 1.99.1, RAYON_NUM_THREADS=4, RUST_MIN_STACK=33554432, patched Akita pinned by the experiment README.
+Only current v11 was benchmarked. A temporary build added elapsed-time markers around existing operations without changing the proof path. Each size starts a fresh process and verifies the resulting proof. The 256-token run overlapped the 1,024-token planning probe during preparation and part of selector commitment. The 128-token run did not overlap another benchmark or planner.
+The input is a prefix of a single tokenized natural-language prompt. The 1,024-token ID file SHA-256 is 4f941ff087069880361c0e253d13ec57661468897d8b05eee9200fe112ec02f8. We used the local HF Qwen/Qwen3-0.6B checkpoint snapshot c1899de289a04d12100db370d81485cdf75e47ca.
+`commit_selectors` includes key gathering/import and commitment of the Shout/range selectors. `selector_checks` is the prover's algebraic reduction of the selector claims (with separate routing, lane and row timers). `opening` is Akita PCS opening following the algebraic sumchecks. `compile_and_pack` includes the layer public-program construction and padding/packing the dense buffers. `online_prover` used in the summary adds trace, compile_and_pack, both commits and prove_total, excluding setup, plan, weight registration and verification. time -l outputs RSS and physical footprint as distinct metrics.
+256-token compile sampled twice for one second: the main thread was in Layout::compile_registered -> Builder::finish. The first sample primarily showed free_tiny on intermediate forms; the second showed assembling operand vectors with Vec::from_iter. Sampled peak process footprint already 21.6G during compilation.
+
+1,024-token planning probe (no proof)
+Input, weights, trace and output field elements: [1048576, 15730944, 94625792, 1048576]
+Trace shards: 1, 134217728 elements per shard
+Native Shout selectors: 545173296 rows in 17 shards of 29 variables
+planner 1024 stopped externally 180.020s
+
+256-token full run
+Input, weights, trace and output field elements: [262144, 15730944, 22083584, 262144]
+Trace shards: 1, 33554432 elements per shard
+Native Shout selectors: 115416880 rows in 4 shards of 29 variables
+phase layout 0.342131708
+phase plan 2.148582125
+Grouped Akita schedule selected
+phase setup_and_input 0.079201459
+phase register_weights 0.123640042
+phase trace 11.770155625
+phase compile_and_pack 110.344227375
+phase commit_dense 0.156716750
+phase commit_selectors 23.312836958
+detail prove statement_bind 7.180903459
+detail prove arithmetic 11.082303792
+detail prove projections 0.176743292
+detail prove maximum 0.010166042
+detail prove exponent 0.096640834
+detail prove virtual_scores 0.107207167
+detail prove shout_read 0.458707875
+selector routing 0.249485750
+selector load_keys 0.015659417
+selector coefficients 0.845011916
+selector lane_rounds 13.784040084
+selector row_rounds 1.681051083
+selector load_keys 0.017515125
+selector coefficients 0.881085209
+selector lane_rounds 13.462028417
+selector row_rounds 1.590498291
+selector load_keys 0.017968833
+selector coefficients 0.612428084
+selector lane_rounds 13.532957250
+selector row_rounds 1.627161917
+selector load_keys 0.026281667
+selector coefficients 0.274263250
+selector lane_rounds 6.251942875
+selector row_rounds 1.655070666
+detail prove selector_checks 56.615946584
+detail prove dense_opening_reduction 2.538528083
+phase sumcheck 78.291626375
+phase opening 2.627038709
+phase prove_total 80.918750167
+detail verify statement_bind 7.253471250
+detail verify arithmetic 1.366593250
+detail verify projections 0.000193292
+detail verify maximum 0.000981542
+detail verify exponent 0.003341709
+detail verify virtual_scores 0.017895708
+detail verify shout_read 0.031544084
+detail verify selector_checks 2.429745667
+detail verify dense_opening_reduction 1.311592667
+phase verify 12.458154625
+phase end_to_end 241.654873167
+Qwen3 layer verified: reductions=3681600 opening=124412
+      242.16 real       208.91 user        64.27 sys
+          9891053568  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+            32560495  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   4  voluntary context switches
+              510436  involuntary context switches
+       4648317951794  instructions retired
+        998820375724  cycles elapsed
+         23143413568  peak memory footprint
+benchmark exit=0 rss_guard=False elapsed_s=242.4171
+
+Prompt recipe (paragraphs joined by blank lines, repeated in this order 20 times, no special tokens added by tokenizer)
+A public ledger records the order of transactions. A proof can establish that a calculation followed a fixed rule without revealing every intermediate value. The verifier checks the statement and uses the same public constants as the prover.
+
+In a transformer, each attention head compares a query with keys from the preceding positions. The highest score defines a reference point. Subtracting this value keeps the exponential weights in a convenient range before computing their weighted sum.
+
+A systems benchmark should distinguish initialization, data preparation and steady-state computation. A fast kernel can have little effect when the surrounding code spends most of its time allocating buffers or converting data. Measure peak memory as well as time.
+
+128-token full run
+Input, weights, trace and output field elements: [131072, 15730944, 10910720, 131072]
+Trace shards: 1, 33554432 elements per shard
+Native Shout selectors: 55723808 rows in 2 shards of 29 variables
+phase layout 0.213397375
+phase plan 2.112039667
+Grouped Akita schedule selected
+phase setup_and_input 0.049313875
+phase register_weights 0.115953125
+phase trace 5.770818625
+phase compile_and_pack 11.693484000
+phase commit_dense 0.100307583
+phase commit_selectors 11.551995666
+detail prove statement_bind 3.334283292
+detail prove arithmetic 5.508780750
+detail prove projections 0.097070750
+detail prove maximum 0.003712458
+detail prove exponent 0.023418584
+detail prove virtual_scores 0.038951083
+detail prove shout_read 0.182422084
+selector routing 0.120567500
+selector load_keys 0.016488250
+selector coefficients 0.807690042
+selector lane_rounds 13.572970250
+selector row_rounds 1.626784917
+selector load_keys 0.013600250
+selector coefficients 0.299833667
+selector lane_rounds 9.001870000
+selector row_rounds 1.569666458
+detail prove selector_checks 27.064256416
+detail prove dense_opening_reduction 2.030151250
+phase sumcheck 38.295519625
+phase opening 1.620841292
+phase prove_total 39.916436000
+detail verify statement_bind 3.245496834
+detail verify arithmetic 0.663159583
+detail verify projections 0.000182666
+detail verify maximum 0.000744292
+detail verify exponent 0.000630458
+detail verify virtual_scores 0.004790542
+detail verify shout_read 0.009781416
+detail verify selector_checks 1.127755375
+detail verify dense_opening_reduction 0.719222416
+phase verify 5.801643459
+phase end_to_end 77.325811792
+Qwen3 layer verified: reductions=2010560 opening=112889
+       77.42 real       103.35 user         4.48 sys
+          9799761920  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+             3022112  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   5  voluntary context switches
+               27524  involuntary context switches
+       2241040403805  instructions retired
+        399592493841  cycles elapsed
+         11650655040  peak memory footprint
+benchmark exit=0 rss_guard=False elapsed_s=77.4864
+sampled_rss_kib_after layout 321072
+sampled_rss_kib_after register_weights 1209200
+sampled_rss_kib_after trace 9404080
+sampled_rss_kib_after commit_dense 4597264
+sampled_rss_kib_after commit_selectors 9229664
+sampled_rss_kib_after sumcheck 7379648
+sampled_rss_kib_after prove_total 8205376

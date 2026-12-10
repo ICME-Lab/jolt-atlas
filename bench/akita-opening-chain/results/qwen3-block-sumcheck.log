@@ -1,0 +1,13 @@
+Qwen/Qwen3-0.6B checkpoint c1899de289a04d12100db370d81485cdf75e47ca
+Layer 0, Q10 witnesses, fp64 modulus 2^64 - 59, quadratic-extension sumcheck
+Five Python tests passed, including real-checkpoint 4/32-token prefix matching
+
+Tokens 151644 8948 198
+Full block reductions checked: arithmetic=340 shout=413 transcript_bytes=391536 terminal_oracle=direct_fixture_evaluation
+
+Tokens 151644 8948 198 2308
+Full block reductions checked: arithmetic=330 shout=399 transcript_bytes=381520 terminal_oracle=direct_fixture_evaluation
+
+These are correctness checks for the full-layer relation inventory. The proofs are
+separate sumcheck/Shout transcripts. The test oracle checks terminal evaluations
+against the generated fixture. No standalone Akita proof or timing was measured.

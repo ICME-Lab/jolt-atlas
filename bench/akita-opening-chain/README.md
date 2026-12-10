@@ -63,3 +63,22 @@ every boundary and carry handoff and admits the selected rows into one
 validated schedule catalog. It reports ideal bit-packed witness bytes,
 excluding commitment state, other live tensors and allocation overhead.
 See [the 28-layer search log](results/layer-planner-28.log).
+
+The `block-sumcheck` driver checks the arithmetic and Shout reductions of
+an entire Q10 Qwen3 transformer block. From the repository root, generate
+a fixture with the local Qwen3-0.6B checkpoint using Python with NumPy and
+MLX installed. The fixtures contain expanded test operands and can be
+large. The driver is for correctness checks.
+
+```sh
+python bench/qwen_block.py "$QWEN3_CHECKPOINT" 151644 8948 198 2308 --relations /tmp/qwen3-block.bin
+cargo +1.99.1 run --manifest-path bench/akita-opening-chain/Cargo.toml --release --bin block-sumcheck -- /tmp/qwen3-block.bin
+```
+
+The sumcheck verifier reads the public relation description and
+transcript, and derives terminal evaluation claims without reading the
+fixture. The test driver independently checks those claims by evaluating
+the fixture. Integrating real PCS commitments, sharing equivalent
+polynomials across relations, and validating integer no-wrap conditions
+are separate from this reduction check. Shout uses a single sparse
+selector over the address domain in this CPU driver.

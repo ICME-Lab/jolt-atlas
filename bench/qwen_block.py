@@ -8,6 +8,7 @@ Run with NumPy and MLX installed:
 import argparse
 from hashlib import sha256
 import json
+import struct
 from math import isqrt, sqrt
 from pathlib import Path
 
@@ -45,7 +46,8 @@ def matmul(left, right):
 
 
 class Witness:
-    def __init__(self):
+    def __init__(self, relations=None):
+        self.relations = relations
         self.columns = {}
         self.lookups = {}
 
@@ -60,18 +62,49 @@ class Witness:
             raise ValueError(f"invalid {name} lookup address")
         self.lookups[name] = len(table)
         self.put(name + ".address", address)
+        if self.relations is not None:
+            self.relations.lookup(name, address, table)
         return table[address]
+
+    def equation(self, name, *summands, summed=0):
+        if self.relations is not None:
+            coefficients = [c for c, *_ in summands]
+            terms = [(a, b[0] if b else np.int64(1)) for _, a, *b in summands]
+            self.relations.row(name, coefficients, terms, summed)
+
+    def dot(self, name, a, b):
+        out = matmul(a, b)
+        if self.relations is not None:
+            mask = (np.arange(a.shape[-1]) == 0).astype(np.int64)
+            self.equation(name, (1, a[..., :, None, :], b.T), (-1, out[..., None], mask), summed=1)
+        return out
+
+    def mul(self, name, a, b):
+        out = products(a, b)
+        self.equation(name, (1, a, b), (-1, out))
+        return out
 
     def bound(self, name, value, exclusive):
         if np.any(value < 0) or np.any(value >= exclusive):
             raise ValueError(f"invalid range witness for {name}")
         bits = max(1, (exclusive - 1).bit_length())
+        self.digits(name, value, bits)
+        if exclusive & (exclusive - 1):
+            slack = exclusive - 1 - value
+            self.digits(name + ".limit_slack", slack, bits)
+            self.equation(name + ".limit", (1, value), (1, slack), (1 - exclusive, np.int64(1)))
+            self.put(name + ".limit_slack", slack)
+        return self.put(name, value)
+
+    def digits(self, name, value, bits):
         # Four-bit digits are lookup addresses. The final digit can have a smaller range.
+        reads = []
         for j in range(0, bits, 4):
             width = min(4, bits - j)
-            self.lookup(f"{name}.digit{j // 4}", (value >> j) & ((1 << width) - 1),
-                        np.arange(1 << width, dtype=np.int64))
-        return self.put(name, value)
+            read = self.lookup(f"{name}.digit{j // 4}", (value >> j) & ((1 << width) - 1),
+                               np.arange(1 << width, dtype=np.int64))
+            reads.append((1 << j, read))
+        self.equation(name + ".reconstruct", (-1, value), *reads)
 
     def divide(self, name, numerator, denominator, *, denominator_bound=None):
         if np.any(denominator <= 0):
@@ -93,7 +126,15 @@ class Witness:
             raise ValueError(f"Q10 output exceeds signed 32 bits for {name}")
         self.bound(name + ".remainder", remainder, remainder_bound)
         if denominator_bound is not None:
-            self.bound(name + ".remainder_slack", modulus - 1 - remainder, remainder_bound)
+            slack = self.bound(name + ".remainder_slack", modulus - 1 - remainder, remainder_bound)
+            positive = self.bound(name + ".denominator_positive", denominator - 1, denominator_bound)
+            self.equation(name + ".positive", (1, positive), (-1, denominator), (1, np.int64(1)))
+            self.equation(name + ".slack", (1, slack), (1, remainder), (-2, denominator), (1, np.int64(1)))
+            self.equation(name + ".divide", (2, numerator), (1, denominator),
+                          (-2, denominator, output), (-1, remainder))
+        else:
+            self.equation(name + ".shift", (1, numerator), (Q // 2, np.int64(1)),
+                          (-Q, output), (-1, remainder))
         return self.put(name + ".output", output)
 
     def q10(self, name, numerator):
@@ -106,7 +147,11 @@ def normalize(w, name, source, gain, eps):
     squares = (source * source).sum(axis=-1, keepdims=True) * 4096
     mean, rem = np.divmod(squares, width)
     w.bound(name + ".mean_remainder", rem, width)
+    first = np.arange(width) == 0
+    w.equation(name + ".mean", (4096, source, source), (-width, mean, first),
+               (-1, rem, first), summed=1)
     radicand = w.put(name + ".radicand", mean + eps)
+    w.equation(name + ".epsilon", (1, radicand), (-1, mean), (-eps, np.int64(1)))
     root = w.put(name + ".root", np.fromiter(
         (isqrt(int(n)) for n in radicand.flat), dtype=np.int64,
         count=radicand.size).reshape(radicand.shape))
@@ -117,15 +162,21 @@ def normalize(w, name, source, gain, eps):
     square_slack_bound = 2 * root_bound + 1
     w.bound(name + ".sqrt_lower", lower, square_slack_bound)
     w.bound(name + ".sqrt_upper", upper, square_slack_bound)
-    normal = w.divide(name + ".division", products(source, np.array(Q * 64)), root,
+    w.equation(name + ".sqrt_lower", (1, radicand), (-1, root, root), (-1, lower))
+    w.equation(name + ".sqrt_upper", (2, root), (-1, lower), (-1, upper))
+    numerator = w.mul(name + ".scale", source, np.int64(Q * 64))
+    normal = w.divide(name + ".division", numerator, root,
                         denominator_bound=root_bound)
-    return w.q10(name + ".gain", products(normal, gain))
+    return w.q10(name + ".gain", w.mul(name + ".gain_product", normal, gain))
 
 
 def rotary(w, name, value, cos, sin):
     check_bound(2 * magnitude(value) * max(magnitude(cos), magnitude(sin)))
     left, right = np.split(value, 2, axis=-1)
     rotated = np.concatenate((left * cos - right * sin, right * cos + left * sin), axis=-1)
+    lo, hi = np.split(rotated, 2, axis=-1)
+    w.equation(name + ".left", (1, left, cos), (-1, right, sin), (-1, lo))
+    w.equation(name + ".right", (1, right, cos), (1, left, sin), (-1, hi))
     return w.q10(name, rotated)
 
 
@@ -134,10 +185,10 @@ def attention(w, q, k, v, exp, fraction):
     sharing = heads // k.shape[1]
     cells = np.tril_indices(tokens)
     upper = (1 << 24) * Q * Q
-    scores, maxima, winners, gaps, addresses, excesses, den, num = ([] for _ in range(8))
+    scores, maxima, winners, gaps, addresses, excesses, den, num, read_values = ([] for _ in range(9))
     for head in range(heads):
         group = head // sharing
-        score = matmul(q[:, head], k[:, group].T)
+        score = w.dot(f"attention.{head}.qk", q[:, head], k[:, group].T)
         masked = np.where(np.arange(tokens) <= np.arange(tokens)[:, None], score,
                           np.iinfo(np.int64).min)
         best = masked.argmax(axis=-1)
@@ -146,26 +197,46 @@ def attention(w, q, k, v, exp, fraction):
         gap = maximum[cells[0]] - score[cells]
         raw, rem = np.divmod(gap * fraction, upper)
         address = np.minimum(raw, len(exp) - 1)
+        prefix = f"attention.{head}"
+        selector = (best[:, None] == np.arange(tokens)).astype(np.int64)
+        w.equation(prefix + ".max_select", (1, selector, score),
+                   (-1, maximum[:, None], np.arange(tokens) == 0), summed=1)
+        w.equation(prefix + ".max_address", (1, selector, np.arange(tokens)),
+                   (-1, best[:, None], np.arange(tokens) == 0), summed=1)
+        w.equation(prefix + ".max_unit", (1, selector), (-1, np.arange(tokens) == 0), summed=1)
+        w.equation(prefix + ".max_bit", (1, selector, selector), (-1, selector))
+        w.equation(prefix + ".gap", (1, maximum[cells[0]]), (-1, score[cells]), (-1, gap))
+        w.equation(prefix + ".exp_scale", (fraction, gap), (-upper, raw), (-1, rem))
+        w.equation(prefix + ".exp_clip", (1, raw), (-1, address), (-1, raw - address))
+        w.equation(prefix + ".exp_endpoint", (1, len(exp) - 1 - address, raw - address))
         weights = np.zeros((tokens, tokens), dtype=np.int64)
         weights[cells] = exp[address]
+        w.equation(prefix + ".causal_zero", (1, weights,
+                   np.arange(tokens) > np.arange(tokens)[:, None]))
+        read_values.append(weights[cells])
         scores.append(score[cells])
         maxima.append(maximum)
         winners.append(best)
         gaps.append((gap, rem))
         addresses.append(address)
         excesses.append(raw - address)
-        den.append(weights.sum(axis=-1, keepdims=True))
-        num.append(matmul(weights, v[:, group]))
+        total = weights.sum(axis=-1, keepdims=True)
+        w.equation(prefix + ".denominator", (1, weights),
+                   (-1, total, np.arange(tokens) == 0), summed=1)
+        den.append(total)
+        num.append(w.dot(prefix + ".weighted_values", weights, v[:, group]))
     winner = np.stack(winners)
     w.put("attention.score", np.stack(scores))
     w.put("attention.max", np.stack(maxima))
     w.bound("attention.max_index", winner, tokens)
-    w.bound("attention.max_causal_slack", np.arange(tokens) - winner, tokens)
+    causal_slack = w.bound("attention.max_causal_slack", np.arange(tokens) - winner, tokens)
+    w.equation("attention.max_causal_address", (1, winner), (1, causal_slack), (-1, np.arange(tokens)))
     gap, remainder = (np.stack(column) for column in zip(*gaps))
     w.bound("attention.nonnegative_gap", gap, 1 << 63)
     w.bound("attention.exp_address_remainder", remainder, upper)
     address = np.stack(addresses)
-    w.lookup("attention.exp", address, exp)
+    exp_outputs = w.lookup("attention.exp", address, exp)
+    w.equation("attention.exp_lookup_tie", (1, exp_outputs), (-1, np.stack(read_values)))
     excess = np.stack(excesses)
     w.bound("attention.exp_clip_excess", excess, 1 << 31)
     if np.any((len(exp) - 1 - address) * (excess != 0)):
@@ -178,7 +249,9 @@ def attention(w, q, k, v, exp, fraction):
 
 def silu(w, gate, table):
     clipped = np.clip(gate, -SILU_LIMIT, SILU_LIMIT)
-    value = w.lookup("mlp.silu", clipped + SILU_LIMIT, table)
+    address = clipped + SILU_LIMIT
+    value = w.lookup("mlp.silu", address, table)
+    w.equation("mlp.silu_address", (1, address), (-1, clipped), (-SILU_LIMIT, np.int64(1)))
     lower = np.maximum(clipped - gate, 0)
     upper = np.maximum(gate - clipped, 0)
     w.bound("mlp.silu_lower_excess", lower, I32_RANGE)
@@ -186,15 +259,20 @@ def silu(w, gate, table):
     if np.any((clipped + SILU_LIMIT) * (lower != 0)) or np.any(
             (SILU_LIMIT - clipped) * (upper != 0)):
         raise ValueError("invalid SiLU clipping")
-    return w.put("mlp.silu.output", value + upper)
+    w.equation("mlp.silu.clip", (1, gate), (-1, clipped), (1, lower), (-1, upper))
+    w.equation("mlp.silu.lower_endpoint", (1, clipped + SILU_LIMIT, lower))
+    w.equation("mlp.silu.upper_endpoint", (1, SILU_LIMIT - clipped, upper))
+    output = value + upper
+    w.equation("mlp.silu.tail", (1, value), (1, upper), (-1, output))
+    return w.put("mlp.silu.output", output)
 
 
-def block(cfg, weights, source, positions):
+def block(cfg, weights, source, positions, relations=None):
     heads, groups, width = (cfg[k] for k in ("num_attention_heads", "num_key_value_heads", "head_dim"))
     if (heads % groups or width % 2 or np.any(positions < 0)
             or source.shape != (len(positions), cfg["hidden_size"]) or not len(positions)):
         raise ValueError("invalid head layout or positions")
-    w = Witness()
+    w = Witness(relations)
     w.put("hidden.input", source)
     eps = max(1, round(cfg["rms_norm_eps"] * Q * Q * 4096))
     frequency = cfg["rope_theta"] ** (-np.arange(0, width, 2) / width)
@@ -211,13 +289,14 @@ def block(cfg, weights, source, positions):
         return normalize(w, name, values, weights[name], eps)
 
     def linear(name, values):
-        return w.q10(name, matmul(values, weights[name].T))
+        return w.q10(name, w.dot(name + ".dot", values, weights[name].T))
 
     def residual(name, skip, branch):
         check_bound(magnitude(skip) + magnitude(branch))
         value = skip + branch
         if np.any(value < -I32_RANGE) or np.any(value >= I32_RANGE):
             raise ValueError(f"residual exceeds signed 32 bits for {name}")
+        w.equation(name + ".add", (1, skip), (1, branch), (-1, value))
         return w.put(name, value)
 
     y = norm("input_layernorm", source)
@@ -231,7 +310,7 @@ def block(cfg, weights, source, positions):
     skip = residual("attention.residual", source, linear("self_attn.o_proj", y))
     y = norm("post_attention_layernorm", skip)
     gate = silu(w, linear("mlp.gate_proj", y), silu_table)
-    gated = w.q10("mlp.gated", products(gate, linear("mlp.up_proj", y)))
+    gated = w.q10("mlp.gated", w.mul("mlp.gate_product", gate, linear("mlp.up_proj", y)))
     output = residual("hidden.output", skip, linear("mlp.down_proj", gated))
     return output, w, {"rope.cos": cos, "rope.sin": sin, "attention.exp": exp,
                        "mlp.silu": silu_table}
@@ -259,14 +338,61 @@ def load(checkpoint, layer, tokens):
     return cfg, weights, source
 
 
+class Relations:
+    """Write arithmetic and lookup inputs for the CPU reduction test driver."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.counts = [0, 0]
+        stream.write(b"QWENBLK1")
+
+    def finish(self):
+        self.stream.write(struct.pack("<BQQ", 0, *self.counts))
+
+    def header(self, kind, name):
+        self.counts[kind - 1] += 1
+        tag = name.encode()
+        self.stream.write(struct.pack("<BQ", kind, len(tag)))
+        self.stream.write(tag)
+
+    def row(self, name, coefficients, terms, summed=0):
+        # The final 'summed' axes are contracted before the zero check.
+        factors = np.broadcast_arrays(*(v for pair in terms for v in pair))
+        dims = factors[0].shape
+        domain = tuple(1 << (n - 1).bit_length() for n in dims)
+        self.header(1, name)
+        self.stream.write(struct.pack("<QQQ", int(np.prod(domain, dtype=np.int64)),
+                                      int(np.prod(domain[len(dims)-summed:], dtype=np.int64)),
+                                      len(coefficients)))
+        self.stream.write(struct.pack(f"<{len(coefficients)}q", *coefficients))
+        pad = tuple((0, n - m) for m, n in zip(dims, domain))
+        for values in factors:
+            if dims != domain:
+                values = np.pad(values, pad)
+            self.stream.write(values.astype("<i8", copy=False).tobytes())
+
+    def lookup(self, name, address, table):
+        self.header(2, name)
+        self.stream.write(struct.pack("<QQ", address.size, len(table)))
+        for data in (address, table):
+            self.stream.write(data.astype("<i8", copy=False).tobytes())
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("checkpoint", type=Path)
     p.add_argument("token", type=int, nargs="+")
     p.add_argument("--trace", type=Path, help="write block witnesses and model weights as a NumPy archive")
+    p.add_argument("--relations", type=Path, help="write sumcheck and Shout test inputs")
     args = p.parse_args()
     cfg, weights, source = load(args.checkpoint, 0, args.token)
-    output, witness, public = block(cfg, weights, source, np.arange(len(args.token)))
+    if args.relations:
+        with args.relations.open("wb") as stream:
+            relations = Relations(stream)
+            output, witness, public = block(cfg, weights, source, np.arange(len(args.token)), relations)
+            relations.finish()
+    else:
+        output, witness, public = block(cfg, weights, source, np.arange(len(args.token)))
     weights = {"weight." + name: value for name, value in weights.items()}
     if args.trace:
         np.savez(args.trace, **witness.columns, **weights,

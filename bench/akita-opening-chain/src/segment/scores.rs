@@ -321,6 +321,7 @@ mod tests {
             physical: &physical,
             digits: &digits,
             spans: &spans,
+            projection_outputs: &[],
             exponent_addresses: &[],
             causal_scores: &scores,
         };

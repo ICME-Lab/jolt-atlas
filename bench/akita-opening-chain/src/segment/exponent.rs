@@ -316,6 +316,7 @@ mod tests {
             exponent_addresses: &exponent_addresses,
             causal_scores: &physical[0][1..],
             spans: &spans,
+            projection_outputs: &[],
         };
         eprintln!(
             "exponent rows={pairs} metadata_bytes={metadata} fixture_s={:.3}",

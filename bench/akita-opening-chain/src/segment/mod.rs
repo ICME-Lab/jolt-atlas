@@ -23,6 +23,10 @@ use sumcheck::{equality, product_point, Column};
 type OpeningForm<'a> = (usize, &'a [Option<usize>], Basis, E);
 
 enum Basis {
+    OutputDigit {
+        source: Rc<Basis>,
+        column: projection::DigitColumn,
+    },
     Exponent {
         rows: Arc<Vec<exponent::Row>>,
         start: usize,
@@ -48,6 +52,7 @@ impl Basis {
                 weights, source, ..
             } => weights.len() * source.count(),
             Self::Packed { layout, .. } => layout.values.len(),
+            Self::OutputDigit { source, .. } => source.len(indices),
             _ => indices.len(),
         }
     }
@@ -70,6 +75,9 @@ impl Basis {
                 )
             }
             Self::Packed { layout, .. } => Some(layout.values.get(position) as usize),
+            Self::OutputDigit { source, column } => {
+                source.cell(indices, position).map(|row| column.cell(row))
+            }
             _ => indices[position],
         }
     }
@@ -85,6 +93,24 @@ impl Basis {
             return;
         }
         match self {
+            Self::OutputDigit { source, column } => {
+                source.visit_leaf(indices, range, mix, |row, weight| {
+                    visit(column.cell(row), weight)
+                });
+            }
+            _ => self.visit_leaf(indices, range, mix, visit),
+        }
+    }
+
+    fn visit_leaf(
+        &self,
+        indices: &[Option<usize>],
+        range: Range<usize>,
+        mix: E,
+        mut visit: impl FnMut(usize, E),
+    ) {
+        match self {
+            Self::OutputDigit { .. } => unreachable!("output digit forms have one mapping"),
             Self::Exponent {
                 weights, source, ..
             } => {
@@ -232,6 +258,7 @@ pub struct Segment {
     pub domain: Vec<u8>,
     pub equations: Vec<Equation>,
     pub projections: Vec<projection::Projection>,
+    pub projection_outputs: Vec<projection::OutputDigits>,
     pub lookups: Vec<shout::Lookup>,
     pub maxima: Vec<maximum::Selection>,
     pub exponent: Option<exponent::Relation>,
@@ -332,6 +359,7 @@ struct WitnessView<'a> {
     exponent_addresses: &'a [u16],
     causal_scores: &'a [F],
     spans: &'a [GroupSpan],
+    projection_outputs: &'a [projection::OutputDigits],
 }
 
 impl WitnessView<'_> {
@@ -341,6 +369,9 @@ impl WitnessView<'_> {
         }
         if group == scores::GROUP {
             return self.causal_scores[cell];
+        }
+        if let Some(output) = projection::OutputDigits::get(self.projection_outputs, group) {
+            return scalar(output.read(self.digits, cell));
         }
         let (physical, offset) = self.spans[group].locate(cell);
         self.physical[physical][offset]
@@ -357,6 +388,66 @@ fn operand_len(
     }
     let span = spans.get(group).ok_or("unknown operand commitment")?;
     Ok(span.len * span.shards)
+}
+
+fn operand_len_with_outputs(
+    group: usize,
+    spans: &[GroupSpan],
+    digit_sizes: &[usize; selector::BITS],
+    outputs: &[projection::OutputDigits],
+) -> Result<usize> {
+    if let Some(output) = projection::OutputDigits::get(outputs, group) {
+        return Ok(output.len);
+    }
+    operand_len(group, spans, digit_sizes)
+}
+
+fn reduce_projection_outputs<'a>(
+    forms: Vec<OpeningForm<'a>>,
+    outputs: &[projection::OutputDigits],
+    channel: &mut impl ProofChannel,
+    stage: u32,
+    witness: Option<WitnessView<'_>>,
+) -> Result<Vec<OpeningForm<'a>>> {
+    let mut reduced = Vec::new();
+    let mut round = 0;
+    for (group, indices, basis, value) in forms {
+        let Some(output) = projection::OutputDigits::get(outputs, group) else {
+            reduced.push((group, indices, basis, value));
+            continue;
+        };
+        let mut weight_sum = E::zero();
+        let mut digits = vec![E::zero(); output.columns.len()];
+        basis.visit(indices, 0..basis.len(indices), E::one(), |row, weight| {
+            weight_sum += weight;
+            if let Some(view) = witness {
+                for (&column, sum) in output.columns.iter().zip(&mut digits) {
+                    let digit = view.digits[column.width].get(column.cell(row));
+                    *sum += weight.mul_base(F::from_u64(u64::from(digit)));
+                }
+            }
+        });
+        exchange_extension_group::<F, E, _>(channel, site(stage, round), &mut digits)?;
+        round += 1;
+        let mut decoded = -weight_sum.mul_base(scalar(output.offset()));
+        let source = Rc::new(basis);
+        for (i, (&column, digit)) in output.columns.iter().zip(digits).enumerate() {
+            decoded += digit.mul_base(F::from_u64(1 << (selector::BITS * i)));
+            reduced.push((
+                selector::FIRST_DIGIT_GROUP + column.width,
+                indices,
+                Basis::OutputDigit {
+                    source: Rc::clone(&source),
+                    column,
+                },
+                digit,
+            ));
+        }
+        if decoded != value {
+            return Err("projection output does not match its signed digits".into());
+        }
+    }
+    Ok(reduced)
 }
 
 fn selector_keys(
@@ -457,6 +548,7 @@ impl Segment {
             append_word(&mut bytes, lookup.group);
             append_word(&mut bytes, lookup.output.len());
             bytes.push(u8::from(lookup.packed_address));
+            bytes.extend_from_slice(&lookup.address_offset.to_le_bytes());
             append_word(&mut bytes, lookup.table.len());
             for &value in &lookup.table {
                 bytes.extend_from_slice(&value.to_le_bytes());
@@ -465,9 +557,18 @@ impl Segment {
                 append_word(&mut bytes, cell.map_or(0, |i| i + 1));
             }
         }
+        append_word(&mut bytes, self.projection_outputs.len());
+        for output in &self.projection_outputs {
+            output.bind(&mut bytes, &self.digit_sizes)?;
+        }
         append_word(&mut bytes, self.projections.len());
         for projection in &self.projections {
-            projection.bind(&mut bytes, spans, &self.digit_sizes)?;
+            projection.bind(
+                &mut bytes,
+                spans,
+                &self.digit_sizes,
+                &self.projection_outputs,
+            )?;
         }
         append_word(&mut bytes, self.maxima.len());
         for maximum in &self.maxima {
@@ -513,7 +614,12 @@ impl Segment {
                     }
                     Operand::Committed { group, indices } if indices.len() == len => {
                         bytes.push(1);
-                        let limit = operand_len(*group, spans, &self.digit_sizes)?;
+                        let limit = operand_len_with_outputs(
+                            *group,
+                            spans,
+                            &self.digit_sizes,
+                            &self.projection_outputs,
+                        )?;
                         append_word(&mut bytes, *group);
                         for cell in indices {
                             match cell {
@@ -541,7 +647,14 @@ impl Segment {
                             append_word(&mut bytes, *group);
                         }
                         let limit = group
-                            .map(|group| operand_len(group, spans, &self.digit_sizes))
+                            .map(|group| {
+                                operand_len_with_outputs(
+                                    group,
+                                    spans,
+                                    &self.digit_sizes,
+                                    &self.projection_outputs,
+                                )
+                            })
                             .transpose()?;
                         layout.values.bind(&mut bytes, limit)?;
                     }
@@ -578,7 +691,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v12"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v13"),
             Some(witness),
         )
     }
@@ -586,7 +699,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v12", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v13", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -608,6 +721,7 @@ impl Segment {
             exponent_addresses: &witness.exponent_addresses,
             causal_scores: &witness.causal_scores,
             spans: &spans,
+            projection_outputs: &self.projection_outputs,
         });
         self.bind(channel, &spans)?;
         let mut openings = Vec::new();
@@ -769,6 +883,9 @@ impl Segment {
             selector_forms.extend(sparse);
             stage += 1;
         }
+        let openings =
+            reduce_projection_outputs(openings, &self.projection_outputs, channel, stage, view)?;
+        stage += 1;
         let (address_forms, openings): (Vec<_>, Vec<_>) = openings
             .into_iter()
             .partition(|form| form.0 == exponent::ADDRESS_GROUP);

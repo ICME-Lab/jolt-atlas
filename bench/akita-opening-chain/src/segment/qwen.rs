@@ -2,9 +2,10 @@
 mod circuit;
 
 use super::{shout::Lookup, Equation, Group, Result, Segment};
-use circuit::{Builder, Cell, Value};
+use circuit::{Builder, Cell};
 
 const Q: i128 = 1024;
+const SILU_LIMIT: i128 = 16 * Q;
 const FIELD_MARGIN: u128 = (u64::MAX as u128 - 58) / 8;
 
 #[derive(Clone)]
@@ -47,6 +48,7 @@ pub struct Program {
     digit_sizes: [usize; super::selector::BITS],
     equations: Vec<Equation>,
     projections: Vec<super::projection::Projection>,
+    projection_outputs: Vec<super::projection::OutputDigits>,
     lookups: Vec<Lookup>,
     maxima: Vec<super::maximum::Selection>,
     exponent: Option<super::exponent::Relation>,
@@ -331,20 +333,14 @@ impl Layout {
         let m = self.norm(&mut b, &skip, &gains[3])?;
         let gate = self.linear(&mut b, &m, &matrices[4], self.hidden, self.intermediate)?;
         let up = self.linear(&mut b, &m, &matrices[5], self.hidden, self.intermediate)?;
-        let limit = 16 * Q;
-        let min = Value::from(-limit);
-        let max = Value::from(limit);
+        let activation_max = (1i128 << (self.activation_bits - 1)) - 1;
+        // Inside the LUT domain the table already satisfies the range. Above it,
+        // the endpoint is increased by at most the excess of the largest input.
+        let last = i128::from(self.silu[self.silu.len() - 1]);
+        let check_activation = last + (activation_max - SILU_LIMIT).max(0) > activation_max;
         let mut gated = Vec::with_capacity(gate.len());
         for (x, u) in gate.into_iter().zip(up) {
-            let floor = b.max(x.into(), min, self.activation_bits)?;
-            let clipped = b.min(floor.into(), max, self.activation_bits)?;
-            let addr = b.affine(TRACE, &[(1, clipped.into()), (1, limit.into())])?;
-            let value = b.read_table(32, &self.silu, addr)?;
-            let upper = b.affine(TRACE, &[(1, floor.into()), (-1, clipped.into())])?;
-            let activation = b.affine(TRACE, &[(1, value.into()), (1, upper.into())])?;
-            b.signed(activation, self.activation_bits)?;
-            let product = b.mul(activation, u)?;
-            gated.push(b.fixed_div(product, Q, self.activation_bits)?);
+            gated.push(b.gated_silu(x, u, &self.silu, self.activation_bits, check_activation)?);
         }
         let down = self.linear(&mut b, &gated, &matrices[6], self.intermediate, self.hidden)?;
         let output = self.residual(&mut b, &skip, &down, OUTPUT)?;
@@ -355,6 +351,7 @@ impl Layout {
             digit_sizes,
             equations,
             projections,
+            projection_outputs,
             lookups,
             maxima,
             exponent,
@@ -381,6 +378,7 @@ impl Layout {
                 digit_sizes,
                 equations,
                 projections,
+                projection_outputs,
                 lookups,
                 maxima,
                 exponent,
@@ -656,6 +654,7 @@ impl Program {
             domain: self.domain,
             equations: self.equations,
             projections: self.projections,
+            projection_outputs: self.projection_outputs,
             lookups: self.lookups,
             maxima: self.maxima,
             exponent: self.exponent,

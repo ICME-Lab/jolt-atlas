@@ -10,6 +10,7 @@ pub struct Lookup {
     pub group: usize,
     pub output: Vec<Option<usize>>,
     pub address: Vec<Option<usize>>,
+    pub address_offset: i64,
     pub packed_address: bool,
 }
 
@@ -35,7 +36,9 @@ impl Lookup {
                     .ok_or("missing packed lookup key")?,
             )
         } else {
-            self.address[row].map_or(0, |i| source.get(self.group, i).to_limbs())
+            self.address[row].map_or(0, |i| {
+                (source.get(self.group, i) + scalar(self.address_offset)).to_limbs()
+            })
         };
         if value >= self.table.len() as u64 {
             return Err("Shout address outside the table".into());
@@ -48,6 +51,7 @@ impl Lookup {
         if rows == 0
             || rows.checked_next_power_of_two().is_none()
             || !(2..=65536).contains(&self.table.len())
+            || (self.packed_address && self.address_offset != 0)
             || self.address.len() != if self.packed_address { 0 } else { rows }
         {
             return Err("invalid Shout layout".into());
@@ -89,7 +93,19 @@ impl Lookup {
                     })
             })
         };
-        let identity = !self.packed_address
+        let address_offset = ext(scalar(self.address_offset));
+        let address_shift = if self.address_offset == 0 {
+            E::zero()
+        } else {
+            self.address
+                .iter()
+                .zip(&row_weights)
+                .filter_map(|(cell, &weight)| cell.map(|_| weight))
+                .sum::<E>()
+                * address_offset
+        };
+        let identity = self.address_offset == 0
+            && !self.packed_address
             && self.chunks() == 1
             && self.output == self.address
             && self.table.iter().enumerate().all(|(i, &v)| i as i64 == v);
@@ -152,7 +168,7 @@ impl Lookup {
                     .collect::<Result<Vec<_>>>()
             })
             .transpose()?;
-        let mut root = values[1] + gamma * values[0] + padding * table[0];
+        let mut root = values[1] + gamma * (values[0] + address_shift) + padding * table[0];
         let mut histogram = None;
         let mut sparse = Vec::new();
         if let Some(keys) = &keys {

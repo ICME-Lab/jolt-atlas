@@ -91,6 +91,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
     };
     let lookup = Lookup {
         packed_address: false,
+        address_offset: 0,
         table: vec![8, 1, 4],
         group: 0,
         output: [6, 8, 9].into_iter().cycle().take(17).map(Some).collect(),
@@ -111,6 +112,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
         boundary: None,
         partitions: Vec::new(),
         projections: Vec::new(),
+        projection_outputs: Vec::new(),
         maxima: Vec::new(),
         exponent: None,
         score_heads: Vec::new(),

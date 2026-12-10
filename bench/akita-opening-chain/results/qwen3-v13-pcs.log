@@ -1,0 +1,52 @@
+Qwen3-0.6B Q10 layer-zero v13 PCS witness reduction
+Apple M3 Pro, Rust 1.99.1 release, RAYON_NUM_THREADS=4. Same checkpoint inputs as the v12 profile. The 256- and 1,024-token sizing runs only read the public layout.
+Input, weights, trace and output field elements: [262144, 15730944, 15792128, 262144]
+Trace shards: 1, 33554432 elements per shard
+Native Shout selectors: 103620400 rows in 4 shards of 29 variables
+Input, weights, trace and output field elements: [1048576, 15730944, 69459968, 1048576]
+Trace shards: 1, 134217728 elements per shard
+Native Shout selectors: 497987376 rows in 15 shards of 29 variables
+
+Release validation
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 5.38s
+test result: ok. 7 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.89s
+Qwen3 layer verified: reductions=88400 opening=90320
+Qwen3 layer verified from public statement and proof
+Real checkpoint tokens 151644 8948 198: 3,072 output field elements compared byte-for-byte between v12 and v13.
+Matching SHA-256: 2b4fa85ebb53e93afa67de43d588768888db29a3a74e7083b9d1e6b766084003
+
+256-token full run. Single local sample; the instrumented CLI adds timings only. The online total sums trace, compile_and_pack, both commits, and prove_total.
+Input, weights, trace and output field elements: [262144, 15730944, 15792128, 262144]
+Trace shards: 1, 33554432 elements per shard
+Native Shout selectors: 103620400 rows in 4 shards of 29 variables
+phase layout 0.381289417
+phase plan 2.104022292
+Grouped Akita schedule selected
+phase setup_and_input 0.082110583
+phase register_weights 0.115682541
+phase trace 13.030158209
+phase compile_and_pack 7.010373083
+phase commit_dense 0.110129125
+phase commit_selectors 19.454357125
+phase prove_total 23.074249125
+Qwen3 layer verified: reductions=2958944 opening=124399
+       70.57 real       126.33 user         2.51 sys
+          4629020672  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+             1499950  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   5  voluntary context switches
+               37937  involuntary context switches
+       3270985240669  instructions retired
+        472372324804  cycles elapsed
+          5898631360  peak memory footprint
+online_prover_s 62.679266667

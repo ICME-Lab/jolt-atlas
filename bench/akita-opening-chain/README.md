@@ -155,7 +155,7 @@ The independent verifier uses the expected public statement as its trust
 anchor. The statement pins the input, registered weights, trace and output
 commitments and includes the approved Akita schedule. The proof file
 carries the proofs for that statement. Regenerate earlier statement and proof
-files for proof format v12. Input files retain format `QWEN3S11`. Use `--size` to count the commitments without running
+files for proof format v13. Input files retain format `QWEN3S11`. Use `--size` to count the commitments without running
 the schedule search. Use `--trace-shard-vars N` to cap
 each trace commitment to a shipped domain of at most `N` variables.
 

@@ -2,6 +2,119 @@
 use super::*;
 use sumcheck::Column;
 
+const OUTPUT_GROUP_BASE: usize = scores::GROUP - 1;
+
+#[derive(Clone, Copy)]
+pub(crate) struct DigitColumn {
+    pub(crate) width: usize,
+    pub(crate) start: usize,
+    pub(crate) stride: usize,
+}
+
+impl DigitColumn {
+    pub(crate) fn cell(self, row: usize) -> usize {
+        self.start + row * self.stride
+    }
+}
+
+/// Internal rounded outputs are signed integers encoded only in their Shout digits.
+pub struct OutputDigits {
+    pub(crate) len: usize,
+    pub(crate) bits: u32,
+    pub(crate) columns: Vec<DigitColumn>,
+}
+
+impl OutputDigits {
+    pub(crate) fn group(index: usize) -> usize {
+        OUTPUT_GROUP_BASE - index
+    }
+
+    pub(crate) fn get<T>(outputs: &[T], group: usize) -> Option<&T> {
+        outputs.get(OUTPUT_GROUP_BASE.checked_sub(group)?)
+    }
+
+    pub(crate) fn new(
+        len: usize,
+        bits: u32,
+        bases: [usize; selector::BITS],
+        remainder_bits: u32,
+    ) -> Self {
+        let widths = |bits| {
+            (0..bits)
+                .step_by(selector::BITS)
+                .map(move |shift| (bits - shift).min(selector::BITS as u32) as usize - 1)
+        };
+        let mut starts = bases;
+        let mut strides = [0; selector::BITS];
+        for width in widths(remainder_bits) {
+            starts[width] += 1;
+            strides[width] += 1;
+        }
+        for width in widths(bits) {
+            strides[width] += 1;
+        }
+        let columns = widths(bits)
+            .map(|width| {
+                let column = DigitColumn {
+                    width,
+                    start: starts[width],
+                    stride: strides[width],
+                };
+                starts[width] += 1;
+                column
+            })
+            .collect();
+        Self { len, bits, columns }
+    }
+
+    pub(super) fn read(&self, digits: &[selector::Digits; selector::BITS], row: usize) -> i64 {
+        let unsigned = self
+            .columns
+            .iter()
+            .enumerate()
+            .fold(0_i64, |value, (i, &column)| {
+                value
+                    | (i64::from(digits[column.width].get(column.cell(row)))
+                        << (selector::BITS * i))
+            });
+        unsigned - self.offset()
+    }
+
+    pub(crate) fn offset(&self) -> i64 {
+        1 << (self.bits - 1)
+    }
+
+    pub(crate) fn bind(
+        &self,
+        bytes: &mut Vec<u8>,
+        digit_sizes: &[usize; selector::BITS],
+    ) -> Result<()> {
+        if self.len == 0
+            || !(1..63).contains(&self.bits)
+            || self.columns.len() != self.bits.div_ceil(selector::BITS as u32) as usize
+        {
+            return Err("invalid projection output digit layout".into());
+        }
+        append_word(bytes, self.len);
+        append_word(bytes, self.bits as usize);
+        for (i, &column) in self.columns.iter().enumerate() {
+            let width = (self.bits - (i * selector::BITS) as u32).min(selector::BITS as u32);
+            if column.width + 1 != width as usize
+                || column.stride == 0
+                || (self.len - 1)
+                    .checked_mul(column.stride)
+                    .and_then(|offset| column.start.checked_add(offset))
+                    .is_none_or(|last| last >= digit_sizes[column.width])
+            {
+                return Err("projection output digit outside selector domain".into());
+            }
+            append_word(bytes, column.start);
+            append_word(bytes, column.stride);
+        }
+        Ok(())
+    }
+}
+
 pub struct Matrix {
     pub group: usize,
     pub indices: Vec<Option<usize>>,
@@ -45,6 +158,7 @@ impl Projection {
         bytes: &mut Vec<u8>,
         spans: &[GroupSpan],
         digit_sizes: &[usize; selector::BITS],
+        outputs: &[OutputDigits],
     ) -> Result<()> {
         if self.tokens == 0
             || self.input == 0
@@ -73,7 +187,7 @@ impl Projection {
             self.digits.len(),
         ));
         for (matrix, (rows, columns)) in matrices.zip(sizes) {
-            let limit = operand_len(matrix.group, spans, digit_sizes)?;
+            let limit = operand_len_with_outputs(matrix.group, spans, digit_sizes, outputs)?;
             append_word(bytes, matrix.group);
             match &matrix.offsets {
                 Some(offsets) => {

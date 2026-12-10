@@ -401,6 +401,7 @@ mod tests {
             exponent_addresses: &[],
             causal_scores: &physical[0],
             spans: &spans,
+            projection_outputs: &[],
         };
         let anchor = vec![ext(scalar(42)); vars];
         let weights = equality(&anchor);

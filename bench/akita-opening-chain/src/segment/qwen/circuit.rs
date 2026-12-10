@@ -8,13 +8,13 @@ use crate::segment::{
     exponent::{Relation, Row},
     layout::{Packed, Sequence},
     maximum::Selection,
-    projection::{Matrix, Projection},
+    projection::{Matrix, OutputDigits, Projection},
     scalar, scores, selector,
     shout::Lookup,
     Equation, Operand, Result, Term, Witness,
 };
 
-use super::{GroupRoles, TRACE};
+use super::{GroupRoles, Q, SILU_LIMIT, TRACE};
 
 #[derive(Clone, Copy)]
 pub(super) struct Cell {
@@ -82,6 +82,7 @@ type Finished = (
     [usize; selector::BITS],
     Vec<Equation>,
     Vec<Projection>,
+    Vec<OutputDigits>,
     Vec<Lookup>,
     Vec<Selection>,
     Option<Relation>,
@@ -91,6 +92,7 @@ type Finished = (
 
 struct Reads {
     table: Vec<i64>,
+    address_offset: i64,
     addresses: Vec<Cell>,
     outputs: Vec<Cell>,
 }
@@ -111,6 +113,8 @@ pub(super) struct Builder<'a> {
     small: HashMap<u64, Vec<Arithmetic>>,
     dots: DotRows,
     projections: Vec<Projection>,
+    projection_outputs: Vec<OutputDigits>,
+    projected_values: Vec<Vec<i32>>,
     reads: BTreeMap<usize, Reads>,
     maxima: Vec<Selection>,
     exponent: Vec<Row>,
@@ -142,6 +146,8 @@ impl<'a> Builder<'a> {
             small: HashMap::new(),
             dots: BTreeMap::new(),
             projections: Vec::new(),
+            projection_outputs: Vec::new(),
+            projected_values: Vec::new(),
             reads: BTreeMap::new(),
             maxima: Vec::new(),
             exponent: Vec::new(),
@@ -162,6 +168,11 @@ impl<'a> Builder<'a> {
             Value::Public(value) => value,
             Value::Private(cell) if cell.group == scores::GROUP => {
                 self.score_values[cell.offset] as i128
+            }
+            Value::Private(cell)
+                if let Some(values) = OutputDigits::get(&self.projected_values, cell.group) =>
+            {
+                i128::from(values[cell.offset])
             }
             Value::Private(cell) => self.witness.as_ref().unwrap()[cell.group][cell.offset] as i128,
         }
@@ -348,8 +359,16 @@ impl<'a> Builder<'a> {
             .ok_or("projection result overflow")?;
         let divisor = 1i128 << shift;
         let half = divisor / 2;
+        let group = OutputDigits::group(self.projection_outputs.len());
+        let encoding = OutputDigits::new(cells, activation_bits, self.digit_sizes, shift);
+        let signed_offset = i128::from(encoding.offset());
         let mut result = Vec::with_capacity(cells);
         let mut digit_columns = vec![Vec::new(); shift.div_ceil(4) as usize];
+        let mut values = if self.witness.is_some() {
+            Vec::with_capacity(cells)
+        } else {
+            Vec::new()
+        };
         for row in activations.chunks_exact(input) {
             for weight in weights.chunks_exact(input) {
                 let adjusted: Option<i128> = self.witness.as_ref().map(|_| {
@@ -359,15 +378,24 @@ impl<'a> Builder<'a> {
                         .map(|(&a, &b)| self.read(a.into()) * self.read(b.into()))
                         .sum::<i128>()
                 });
-                let q = self.put(TRACE, |_| adjusted.unwrap_or(0).div_euclid(divisor))?;
                 let digits = self.digits(adjusted.map(|n| n.rem_euclid(divisor)), shift)?;
-                self.signed(q, activation_bits)?;
+                let quotient = adjusted.map(|n| n.div_euclid(divisor));
+                self.digits(quotient.map(|q| q + signed_offset), activation_bits)?;
+                if let Some(q) = quotient {
+                    values.push(i32::try_from(q)?);
+                }
+                let q = Cell {
+                    group,
+                    offset: result.len(),
+                };
                 for (column, digit) in digit_columns.iter_mut().zip(digits) {
                     column.push(digit);
                 }
                 result.push(q);
             }
         }
+        self.projection_outputs.push(encoding);
+        self.projected_values.push(values);
         if self.emit {
             self.projections.push(Projection {
                 tokens,
@@ -496,7 +524,14 @@ impl<'a> Builder<'a> {
         });
     }
 
-    fn register(&mut self, kind: usize, table: &[i64], address: Cell, output: Cell) -> Result<()> {
+    fn register(
+        &mut self,
+        kind: usize,
+        table: &[i64],
+        address: Cell,
+        output: Cell,
+        offset: i64,
+    ) -> Result<()> {
         self.selector_rows += table
             .len()
             .next_power_of_two()
@@ -505,6 +540,7 @@ impl<'a> Builder<'a> {
         if self.emit {
             let reads = self.reads.entry(kind).or_insert_with(|| Reads {
                 table: table.to_vec(),
+                address_offset: offset,
                 addresses: vec![],
                 outputs: vec![],
             });
@@ -514,22 +550,80 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    pub(super) fn read_table(&mut self, kind: usize, table: &[i64], address: Cell) -> Result<Cell> {
-        if self.witness.is_some() && !(0..table.len() as i128).contains(&self.read(address.into()))
+    fn read_table(
+        &mut self,
+        kind: usize,
+        table: &[i64],
+        address: Cell,
+        offset: i64,
+    ) -> Result<Cell> {
+        if self.witness.is_some()
+            && !(0..table.len() as i128).contains(&(self.read(address.into()) + i128::from(offset)))
         {
             return Err("invalid Qwen3 lookup address".into());
         }
-        let output = self.put(TRACE, |b| table[b.read(address.into()) as usize] as i128)?;
-        self.register(kind, table, address, output)?;
+        let output = self.put(TRACE, |b| {
+            table[(b.read(address.into()) + i128::from(offset)) as usize] as i128
+        })?;
+        self.register(kind, table, address, output, offset)?;
         Ok(output)
+    }
+
+    pub(super) fn gated_silu(
+        &mut self,
+        x: Cell,
+        up: Cell,
+        table: &[i64],
+        bits: u32,
+        check_activation: bool,
+    ) -> Result<Cell> {
+        let floor = self.max(x.into(), (-SILU_LIMIT).into(), bits)?;
+        let clipped = self.min(floor.into(), SILU_LIMIT.into(), bits)?;
+        let value = self.read_table(32, table, clipped, SILU_LIMIT as i64)?;
+        if check_activation {
+            self.unsigned_form(
+                &[
+                    (1, value.into()),
+                    (1, floor.into()),
+                    (-1, clipped.into()),
+                    (1, (1i128 << (bits - 1)).into()),
+                ],
+                bits,
+            )?;
+        }
+        let scale = Q;
+        let product = self.witness.as_ref().map(|_| {
+            (self.read(value.into()) + self.read(floor.into()) - self.read(clipped.into()))
+                * self.read(up.into())
+        });
+        let adjusted = product.map(|product| product + scale / 2);
+        let q = self.put(TRACE, |_| adjusted.unwrap_or(0).div_euclid(scale))?;
+        let digits = self.digits(adjusted.map(|x| x.rem_euclid(scale)), scale.ilog2())?;
+        if self.emit {
+            self.constrain(
+                [
+                    (1, value.into(), up.into()),
+                    (1, floor.into(), up.into()),
+                    (-1, clipped.into(), up.into()),
+                    (-scale, q.into(), 1.into()),
+                    (scale / 2, 1.into(), 1.into()),
+                ]
+                .into_iter()
+                .chain(digits.into_iter().enumerate().map(|(digit, cell)| {
+                    (-(1i128 << (selector::BITS * digit)), cell.into(), 1.into())
+                })),
+            )?;
+        }
+        self.signed(q, bits)?;
+        Ok(q)
     }
 
     pub(super) fn max(&mut self, a: Value, b: Value, bits: u32) -> Result<Cell> {
         let m = self.put(TRACE, |v| v.read(a).max(v.read(b)))?;
         let da = self.affine(TRACE, &[(1, m.into()), (-1, a)])?;
         let db = self.affine(TRACE, &[(1, m.into()), (-1, b)])?;
-        self.unsigned(da, bits)?;
-        self.unsigned(db, bits)?;
+        // Their product is zero, so checking the sum checks the nonzero difference.
+        self.unsigned_form(&[(1, da.into()), (1, db.into())], bits)?;
         self.constrain([(1, da.into(), db.into())])?;
         Ok(m)
     }
@@ -637,6 +731,7 @@ impl<'a> Builder<'a> {
             let tail = |digits: &[Cell]| digits.last().map_or(0, |cell| cell.offset);
             let reads = self.exponent_reads.get_or_insert_with(|| Reads {
                 table: table.to_vec(),
+                address_offset: 0,
                 addresses: Vec::new(),
                 outputs: Vec::new(),
             });
@@ -852,6 +947,7 @@ impl<'a> Builder<'a> {
             .map(|reads| Lookup {
                 table: reads.table,
                 packed_address: false,
+                address_offset: reads.address_offset,
                 group: self.roles[TRACE],
                 address: reads
                     .addresses
@@ -869,6 +965,7 @@ impl<'a> Builder<'a> {
             lookups.push(Lookup {
                 table: reads.table,
                 packed_address: true,
+                address_offset: 0,
                 group: self.roles[TRACE],
                 address: Vec::new(),
                 output: reads
@@ -893,6 +990,7 @@ impl<'a> Builder<'a> {
             self.digit_sizes,
             equations,
             self.projections,
+            self.projection_outputs,
             lookups,
             self.maxima,
             self.exponent_layout

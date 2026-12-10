@@ -112,6 +112,7 @@ impl Prover {
             exponent_addresses: &witness.exponent_addresses,
             causal_scores: &witness.causal_scores,
             spans: &spans,
+            projection_outputs: &[],
         };
         let mut start = 0;
         let catalog =

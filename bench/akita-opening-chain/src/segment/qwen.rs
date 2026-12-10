@@ -1,7 +1,7 @@
 //! Public Q10 Qwen3 layer program. Compilation reads no private tensor values.
 mod circuit;
 
-use super::{shout::Lookup, Equation, Group, Result, Segment, F};
+use super::{Equation, F, Group, Result, Segment, shout::Lookup};
 use circuit::{Builder, Cell, Value};
 
 const Q: i128 = 1024;
@@ -436,44 +436,58 @@ impl Layout {
         // provable and the integer product is bounded independently of them.
         let saturated_gap = (last * address_divisor + scale - 1) / scale;
         let clip_bits = score_bits.max((saturated_gap as u128).ilog2() + 1);
-        let mut output = Vec::with_capacity(q.len());
-        for t in 0..self.tokens {
-            for h in 0..self.heads {
-                let kv = h / (self.heads / self.kv_heads);
-                let q_start = (t * self.heads + h) * d;
-                let kv_index = |s: usize| (s * self.kv_heads + kv) * d;
-                let mut scores = Vec::new();
-                for s in 0..=t {
-                    let k_start = kv_index(s);
-                    scores.push(b.dot(&q[q_start..q_start + d], &k[k_start..k_start + d])?);
-                }
-                let max = b.select_maximum(&scores)?;
-                let mut weights = Vec::new();
-                for score in scores {
+        let mut output = vec![None; q.len()];
+        let head = |cells: &[Cell], count: usize, h: usize| {
+            (0..self.tokens)
+                .flat_map(|t| {
+                    let start = (t * count + h) * d;
+                    cells[start..start + d].iter().copied()
+                })
+                .collect::<Vec<_>>()
+        };
+        for h in 0..self.heads {
+            let kv = h / (self.heads / self.kv_heads);
+            let query = head(q, self.heads, h);
+            let key = head(k, self.kv_heads, kv);
+            let values = head(v, self.kv_heads, kv);
+            let scores = b.causal_scores(&query, &key, d)?;
+            let mut weights = Vec::with_capacity(self.tokens);
+            let mut denominators = Vec::with_capacity(self.tokens);
+            for row in scores {
+                let max = b.select_maximum(&row)?;
+                let mut row_weights = Vec::with_capacity(row.len());
+                for score in row {
                     let gap = b.affine(TRACE, &[(1, max.into()), (-1, score.into())])?;
                     let clipped = b.truncate_gap(gap, saturated_gap, clip_bits)?;
                     let scaled = b.affine(TRACE, &[(scale, clipped.into())])?;
                     let addr = if scale <= address_divisor {
-                        // The saturated address is at most last. The lookup
-                        // itself supplies the quotient's nonnegative bound.
                         b.floor_for_lookup(scaled, address_divisor)?
                     } else {
                         let raw = b.floor(scaled, address_divisor)?;
                         b.min(raw.into(), last.into(), 32)?
                     };
-                    weights.push(b.read_table(33, &self.exp, addr)?);
+                    row_weights.push(b.read_table(33, &self.exp, addr)?);
                 }
-                let denom_terms: Vec<_> =
-                    weights.iter().map(|&weight| (1, weight.into())).collect();
-                let denom = b.affine(TRACE, &denom_terms)?;
-                for d in 0..d {
-                    let values: Vec<_> = (0..=t).map(|s| v[kv_index(s) + d]).collect();
-                    let n = b.dot(&weights, &values)?;
-                    output.push(b.round_div(n, denom, self.activation_bits)?);
+                let terms: Vec<_> = row_weights
+                    .iter()
+                    .map(|&weight| (1, weight.into()))
+                    .collect();
+                denominators.push(b.affine(TRACE, &terms)?);
+                weights.push(row_weights);
+            }
+            let numerators = b.weighted_values(&weights, &values, d)?;
+            for (t, (row, denominator)) in numerators.chunks_exact(d).zip(denominators).enumerate()
+            {
+                for (channel, &value) in row.iter().enumerate() {
+                    let index = (t * self.heads + h) * d + channel;
+                    output[index] = Some(b.round_div(value, denominator, self.activation_bits)?);
                 }
             }
         }
-        Ok(output)
+        output
+            .into_iter()
+            .map(|cell| cell.ok_or_else(|| "missing attention output".into()))
+            .collect()
     }
 }
 

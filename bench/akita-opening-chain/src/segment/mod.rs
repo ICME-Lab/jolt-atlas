@@ -8,12 +8,12 @@ mod sumcheck;
 
 use akita_config::proof_optimized::fp64::{ExtensionField as E, Field as F};
 use akita_transcript::{
-    exchange_extension_group, ext_challenge, ext_challenges, new_prover_channel,
-    new_verifier_channel, public_bytes, ProofChannel, ProtocolSiteId,
+    ProofChannel, ProtocolSiteId, exchange_extension_group, ext_challenge, ext_challenges,
+    new_prover_channel, new_verifier_channel, public_bytes,
 };
 use jolt_field::{One, Ring, Zero};
-use std::rc::Rc;
-use sumcheck::{equality, product_point, Column};
+use std::{collections::BTreeMap, rc::Rc};
+use sumcheck::{Column, equality, product_point};
 
 type OpeningForm<'a> = (usize, &'a [Option<usize>], Rc<[E]>, E);
 
@@ -22,11 +22,7 @@ type Group = akita_types::CommittedGroup<F>;
 
 pub fn scalar(n: i64) -> F {
     let value = F::from_u64(n.unsigned_abs());
-    if n < 0 {
-        -value
-    } else {
-        value
-    }
+    if n < 0 { -value } else { value }
 }
 fn ext(x: F) -> E {
     E::new(x, F::zero())
@@ -305,7 +301,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v3"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v4"),
             Some(witness),
         )
     }
@@ -313,7 +309,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v3", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v4", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -402,8 +398,15 @@ impl Segment {
         }
 
         let mut stage = 2 + u32::try_from(self.equations.len() + checks.len())?;
+        let mut batches = BTreeMap::<usize, Vec<_>>::new();
         for projection in &self.projections {
-            openings.extend(projection.reduce(channel, stage, view)?);
+            batches
+                .entry(projection.input.next_power_of_two())
+                .or_default()
+                .push(projection);
+        }
+        for projections in batches.values() {
+            openings.extend(projection::reduce_batch(projections, channel, stage, view)?);
             stage += 1;
         }
         for lookup in &self.lookups {
@@ -411,21 +414,37 @@ impl Segment {
             stage += 1;
         }
         let mix: E = ext_challenge(channel, site(stage, 0))?;
-        let mut coefficients: Option<Vec<_>> = witness.map(|_| {
-            self.groups
-                .iter()
-                .map(|group| vec![E::zero(); 1 << group.profile().group.num_vars()])
-                .collect()
-        });
         let mut expected = vec![E::zero(); spans.len()];
+        let mut shard_sums = vec![E::zero(); self.groups.len()];
+        let mut runs = vec![Vec::new(); self.groups.len()];
+        let mut powers = Vec::with_capacity(openings.len());
         let mut power = E::one();
-        for &(group, indices, ref basis, value) in &openings {
+        for (form, &(group, indices, ref basis, value)) in openings.iter().enumerate() {
             expected[group] += value * power;
-            if let Some(coefficients) = &mut coefficients {
-                for (&weight, cell) in basis.iter().zip(indices) {
-                    if let Some(i) = cell {
-                        let (shard, offset) = spans[group].locate(*i);
-                        coefficients[shard][offset] += weight * power;
+            powers.push(power);
+            if let Some(witness) = witness {
+                let span = &spans[group];
+                if span.shards == 1 {
+                    runs[span.start].push((form, 0..indices.len()));
+                } else {
+                    let mut current: Option<(usize, usize)> = None;
+                    let mut partial = E::zero();
+                    for (position, cell) in indices.iter().enumerate() {
+                        let Some(cell) = cell else { continue };
+                        let (shard, offset) = span.locate(*cell);
+                        if current.is_none_or(|(active, _)| active != shard) {
+                            if let Some((active, begin)) = current {
+                                runs[active].push((form, begin..position));
+                                shard_sums[active] += partial * power;
+                            }
+                            current = Some((shard, position));
+                            partial = E::zero();
+                        }
+                        partial += basis[position] * ext(witness[shard][offset]);
+                    }
+                    if let Some((shard, begin)) = current {
+                        runs[shard].push((form, begin..indices.len()));
+                        shard_sums[shard] += partial * power;
                     }
                 }
             }
@@ -438,17 +457,8 @@ impl Segment {
                 roots.push(expected[group]);
                 continue;
             }
-            let mut sums = vec![E::zero(); span.shards];
-            if let (Some(witness), Some(coefficients)) = (witness, &coefficients) {
-                for (shard, sum) in sums.iter_mut().enumerate() {
-                    let shard = span.start + shard;
-                    *sum = coefficients[shard]
-                        .iter()
-                        .zip(&witness[shard])
-                        .fold(E::zero(), |total, (&a, &b)| total + a * ext(b));
-                }
-            }
-            exchange_extension_group::<F, E, _>(channel, site(stage, group + 1), &mut sums)?;
+            let sums = &mut shard_sums[span.start..span.start + span.shards];
+            exchange_extension_group::<F, E, _>(channel, site(stage, group + 1), sums)?;
             if sums
                 .iter()
                 .copied()
@@ -457,24 +467,29 @@ impl Segment {
             {
                 return Err("shard evaluations do not add to the logical opening".into());
             }
-            roots.extend(sums);
+            roots.extend_from_slice(sums);
         }
 
         let mut claims = Vec::with_capacity(self.groups.len());
         let mut terminal_coefficients = Vec::new();
-        let mut prover_coefficients = coefficients.into_iter().flatten();
         for (group, committed) in self.groups.iter().enumerate() {
             let stage = stage + 1 + u32::try_from(group)?;
             let rounds = committed.profile().group.num_vars();
             let columns = witness.map(|witness| {
-                vec![
-                    Column::Base(&witness[group]),
-                    Column::Dense(
-                        prover_coefficients
-                            .next()
-                            .expect("one coefficient column per commitment"),
-                    ),
-                ]
+                // Materialize a coefficient column only when its sumcheck is ready.
+                let mut coefficients = vec![E::zero(); witness[group].len()];
+                for (form, range) in &runs[group] {
+                    let (logical, indices, basis, _) = &openings[*form];
+                    let power = powers[*form];
+                    for (&weight, cell) in basis[range.clone()].iter().zip(&indices[range.clone()])
+                    {
+                        if let Some(cell) = cell {
+                            let (_, offset) = spans[*logical].locate(*cell);
+                            coefficients[offset] += weight * power;
+                        }
+                    }
+                }
+                vec![Column::Base(&witness[group]), Column::Dense(coefficients)]
             });
             let (point, terminal) = channel.reduce(
                 stage,

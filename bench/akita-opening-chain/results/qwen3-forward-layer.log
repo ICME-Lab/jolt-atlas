@@ -69,3 +69,32 @@ Qwen3 two-layer proof: reductions=[29488, 29488] opening=105296
 test qwen3_layers_fold_with_the_same_hidden_commitment ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 203.45s
+
+Attention contractions and on-demand coefficient columns, real Qwen3-0.6B layer zero, token IDs 151644 8948 198
+Input, weights, trace and output field elements: [3072, 15730944, 10931520, 3072]
+Trace shards: 6, 2097152 elements per shard
+Release CPU runs on the same Mac with RAYON_NUM_THREADS=4. Timing covers the CLI prove/save call, including setup, commitments and in-process verification.
+Process peak RSS from /usr/bin/time -l; earlier and updated builds each ran three times while the forward test ran separately.
+v3: 9.37 s wall, 3267624960 bytes peak RSS, 113648 reduction bytes, 101794 opening bytes
+v3: 8.90 s wall, 3595091968 bytes peak RSS, 113648 reduction bytes, 101794 opening bytes
+v3: 8.57 s wall, 3277651968 bytes peak RSS, 113648 reduction bytes, 101794 opening bytes
+v3 median: 8.90 s wall, 3.053 GiB peak RSS
+v4: 9.05 s wall, 3266134016 bytes peak RSS, 115856 reduction bytes, 101805 opening bytes
+v4: 9.31 s wall, 3321348096 bytes peak RSS, 115856 reduction bytes, 101805 opening bytes
+v4: 9.32 s wall, 2881011712 bytes peak RSS, 115856 reduction bytes, 101805 opening bytes
+v4 median: 9.31 s wall, 3.042 GiB peak RSS
+v4 also verified in a separate process from the saved public statement and proof.
+The six dense trace coefficient columns have a combined capacity of 192 MiB. The new reduction builds them one at a time with a 32 MiB maximum for this trace-only allocation.
+The ordinary forward_segment tests passed: 3 passed, 1 ignored.
+
+Toy two-layer forward test with batched matrix contractions
+
+running 1 test
+Planning the first Qwen3 stage
+Planning the second Qwen3 stage
+Using both grouped Qwen3 schedules
+test qwen3_layers_fold_with_the_same_hidden_commitment has been running for over 60 seconds
+Qwen3 two-layer proof: reductions=[29328, 29328] opening=105308
+test qwen3_layers_fold_with_the_same_hidden_commitment ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 140.37s

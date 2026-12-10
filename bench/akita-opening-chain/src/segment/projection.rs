@@ -24,7 +24,7 @@ impl Projection {
         if self.tokens == 0
             || self.input == 0
             || self.output == 0
-            || !(1..=32).contains(&self.shift)
+            || self.shift > 32
             || self.digits.len() != self.shift.div_ceil(4) as usize
         {
             return Err("invalid projection layout".into());
@@ -63,107 +63,144 @@ impl Projection {
         }
         Ok(())
     }
+}
 
-    pub(super) fn reduce<'a>(
-        &'a self,
-        channel: &mut impl SegmentChannel,
-        stage: u32,
-        witness: Option<WitnessView<'_>>,
-    ) -> Result<Vec<OpeningForm<'a>>> {
-        let tokens: Vec<E> = ext_challenges(
-            channel,
-            site(stage, usize::MAX),
-            self.tokens.next_power_of_two().ilog2() as usize,
-        )?;
-        let outputs: Vec<E> = ext_challenges(
-            channel,
-            site(stage, usize::MAX - 1),
-            self.output.next_power_of_two().ilog2() as usize,
-        )?;
-        let token_basis = equality(&tokens);
-        let output_basis = equality(&outputs);
-        let token_basis = &token_basis[..self.tokens];
-        let output_basis = &output_basis[..self.output];
-        let result_basis = tensor_weights(token_basis, output_basis);
-        let result_matrices: Vec<_> = std::iter::once(&self.rounded).chain(&self.digits).collect();
-        let mut result_values: Vec<_> = result_matrices
+struct BlockWeights {
+    rows: Rc<[E]>,
+    outputs: Rc<[E]>,
+    result: Rc<[E]>,
+}
+
+pub(super) fn reduce_batch<'a>(
+    projections: &[&'a Projection],
+    channel: &mut impl SegmentChannel,
+    stage: u32,
+    witness: Option<WitnessView<'_>>,
+) -> Result<Vec<OpeningForm<'a>>> {
+    let inner_len = projections[0].input.next_power_of_two();
+    let max_vars = |axis: fn(&Projection) -> usize| {
+        projections
             .iter()
-            .map(|matrix| {
-                witness.map_or(E::zero(), |w| {
-                    matrix.indices.iter().zip(result_basis.iter()).fold(
-                        E::zero(),
-                        |sum, (&cell, &weight)| {
-                            sum + weight * ext(cell.map_or(F::zero(), |i| w.get(matrix.group, i)))
-                        },
-                    )
-                })
-            })
-            .collect();
-        exchange_extension_group::<F, E, _>(
-            channel,
-            site(stage, usize::MAX - 2),
-            &mut result_values,
-        )?;
-        let valid_rows = token_basis.iter().copied().fold(E::zero(), |a, b| a + b)
-            * output_basis.iter().copied().fold(E::zero(), |a, b| a + b);
-        let divisor = 1i64 << self.shift;
-        let mut claim =
-            result_values[0] * ext(scalar(divisor)) - valid_rows * ext(scalar(divisor / 2));
-        for (i, value) in result_values.iter().skip(1).enumerate() {
-            claim += *value * ext(scalar(1 << (4 * i)));
+            .map(|p| axis(p).next_power_of_two().ilog2() as usize)
+            .max()
+            .unwrap_or(0)
+    };
+    let token_point: Vec<E> =
+        ext_challenges(channel, site(stage, usize::MAX), max_vars(|p| p.tokens))?;
+    let output_point: Vec<E> =
+        ext_challenges(channel, site(stage, usize::MAX - 1), max_vars(|p| p.output))?;
+    let mut forms = Vec::new();
+    let mut block_weights = Vec::with_capacity(projections.len());
+    let mut result_values = Vec::new();
+    for projection in projections {
+        let prefix = |point: &[E], len: usize| -> Rc<[E]> {
+            let mut weights = equality(&point[..len.next_power_of_two().ilog2() as usize]);
+            weights.truncate(len);
+            weights.into()
+        };
+        let rows = prefix(&token_point, projection.tokens);
+        let outputs = prefix(&output_point, projection.output);
+        let result = tensor_weights(&rows, &outputs);
+        for matrix in std::iter::once(&projection.rounded).chain(&projection.digits) {
+            let value = witness.map_or(E::zero(), |w| {
+                matrix
+                    .indices
+                    .iter()
+                    .zip(result.iter())
+                    .fold(E::zero(), |sum, (&cell, &weight)| {
+                        sum + weight * ext(cell.map_or(F::zero(), |i| w.get(matrix.group, i)))
+                    })
+            });
+            result_values.push(value);
         }
-
-        // Q/K/V/O and MLP weight matrices do not depend on the token index.
-        // Activations do not depend on the output-channel index. Evaluate
-        // those two axes separately before proving the inner contraction.
-        let inner_len = self.input.next_power_of_two();
-        let columns = witness.map(|witness| {
-            [
-                (&self.activations, token_basis),
-                (&self.weights, output_basis),
-            ]
-            .into_iter()
-            .map(|(matrix, basis)| {
-                let mut column = vec![E::zero(); inner_len];
-                for (row, &weight) in matrix.indices.chunks_exact(self.input).zip(basis) {
-                    for (dst, &cell) in column.iter_mut().zip(row) {
-                        *dst +=
-                            weight * ext(cell.map_or(F::zero(), |i| witness.get(matrix.group, i)));
-                    }
-                }
-                Column::Dense(column)
-            })
-            .collect()
+        block_weights.push(BlockWeights {
+            rows,
+            outputs,
+            result,
         });
-        let (point, factors) = channel.reduce(
-            stage,
-            inner_len.ilog2() as usize,
-            &[],
-            claim,
-            &[(E::one(), 0, 1)],
-            2,
-            columns,
-        )?;
-
-        let mut forms = Vec::with_capacity(result_matrices.len() + 2);
-        for (matrix, value) in result_matrices.into_iter().zip(result_values) {
+    }
+    exchange_extension_group::<F, E, _>(channel, site(stage, usize::MAX - 2), &mut result_values)?;
+    let mix: E = ext_challenge(channel, site(stage, usize::MAX - 3))?;
+    let mut values = result_values.into_iter();
+    let mut claim = E::zero();
+    let mut terms = Vec::with_capacity(projections.len());
+    let mut power = E::one();
+    for (index, (projection, basis)) in projections.iter().zip(&block_weights).enumerate() {
+        let divisor = 1i64 << projection.shift;
+        let valid_rows = basis.rows.iter().copied().fold(E::zero(), |a, b| a + b)
+            * basis.outputs.iter().copied().fold(E::zero(), |a, b| a + b);
+        claim -= power * valid_rows * ext(scalar(divisor / 2));
+        for (digit, matrix) in std::iter::once(&projection.rounded)
+            .chain(&projection.digits)
+            .enumerate()
+        {
+            let value = values.next().ok_or("missing projection result")?;
+            let coefficient = if digit == 0 {
+                divisor
+            } else {
+                1 << (4 * (digit - 1))
+            };
+            claim += power * value * ext(scalar(coefficient));
             forms.push((
                 matrix.group,
                 matrix.indices.as_slice(),
-                Rc::clone(&result_basis),
+                Rc::clone(&basis.result),
                 value,
             ));
         }
-        let inner_basis = equality(&point);
-        for (matrix, basis, value) in [
-            (&self.activations, token_basis, factors[0]),
-            (&self.weights, output_basis, factors[1]),
+        terms.push((power, 2 * index, 2 * index + 1));
+        power *= mix;
+    }
+
+    // Each matrix pair factors along the two output axes. Only the
+    // contraction remains once the factors have been evaluated on those axes.
+    let columns = witness.map(|witness| {
+        projections
+            .iter()
+            .zip(&block_weights)
+            .flat_map(|(projection, basis)| {
+                [
+                    (&projection.activations, &basis.rows),
+                    (&projection.weights, &basis.outputs),
+                ]
+                .into_iter()
+                .map(move |(matrix, weights)| {
+                    let mut column = vec![E::zero(); inner_len];
+                    for (row, &weight) in matrix
+                        .indices
+                        .chunks_exact(projection.input)
+                        .zip(weights.iter())
+                    {
+                        for (dst, &cell) in column.iter_mut().zip(row) {
+                            *dst += weight
+                                * ext(cell.map_or(F::zero(), |i| witness.get(matrix.group, i)));
+                        }
+                    }
+                    Column::Dense(column)
+                })
+            })
+            .collect()
+    });
+    let (point, factors) = channel.reduce(
+        stage,
+        inner_len.ilog2() as usize,
+        &[],
+        claim,
+        &terms,
+        terms.len() * 2,
+        columns,
+    )?;
+    let inner_basis = equality(&point);
+    for (index, (projection, basis)) in projections.iter().zip(&block_weights).enumerate() {
+        for (matrix, weights, value) in [
+            (&projection.activations, &basis.rows, factors[2 * index]),
+            (&projection.weights, &basis.outputs, factors[2 * index + 1]),
         ] {
-            let weights = tensor_weights(basis, &inner_basis[..self.input]);
+            let weights = tensor_weights(weights, &inner_basis[..projection.input]);
             forms.push((matrix.group, matrix.indices.as_slice(), weights, value));
         }
-        Ok(forms)
     }
+    Ok(forms)
 }
 
 fn tensor_weights(rows: &[E], columns: &[E]) -> Rc<[E]> {

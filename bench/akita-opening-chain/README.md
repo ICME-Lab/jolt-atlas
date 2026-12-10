@@ -76,15 +76,20 @@ in the public program.
 Arithmetic reductions use fp64's quadratic extension, compressed
 sumcheck, and split equality. A projection evaluates activations at the
 sampled token point and weights at the sampled output-channel point.
-Its sumcheck runs over the contraction axis. The rounded result and the
-range-checked digits bind the same sumcheck claim. Fixed-divisor
+Products with the same padded contraction width share a compressed
+sumcheck. Causal attention scores are covered by disjoint rectangles and
+diagonal entries. The attention-weight and value matrices use a separate
+contraction with public zeroes at masked positions. Both reductions avoid
+expanding the same input values for each dot product. The rounded result
+and range-checked digits bind the corresponding contraction. Fixed-divisor
 remainders are reconstructed from the existing values and digits.
 Shout derives the virtual one-hot selector
 from committed address bits and uses sparse address rounds. The range
 digit identity tables reuse their bit and address equations. The trace
 may span several dense Akita commitments. An opening across a trace
 partition is split into claims for the physical shards, whose evaluations
-must sum to the logical opening. The verifier evaluates the opening
+must sum to the logical opening. The prover creates one shard’s dense
+opening coefficient column at a time. The verifier evaluates the opening
 coefficients at each terminal point using split equality weights. Segment
 sumcheck challenges carry no Pow. Native Akita uses its schedule's
 transcript policy.

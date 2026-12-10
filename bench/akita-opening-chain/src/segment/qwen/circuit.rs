@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use crate::segment::{
+    Equation, F, Operand, Result, Term,
     projection::{Matrix, Projection},
     scalar,
     shout::Lookup,
-    Equation, Operand, Result, Term, F,
 };
 
 use super::{GroupRoles, TRACE};
@@ -277,10 +277,6 @@ impl<'a> Builder<'a> {
             }
         }
         if self.emit {
-            let matrix = |cells: &[Cell]| Matrix {
-                group: cells[0].group,
-                indices: cells.iter().map(|cell| Some(cell.offset)).collect(),
-            };
             self.projections.push(Projection {
                 tokens,
                 input,
@@ -293,6 +289,141 @@ impl<'a> Builder<'a> {
             });
         }
         Ok(result)
+    }
+
+    pub(super) fn causal_scores(
+        &mut self,
+        query: &[Cell],
+        key: &[Cell],
+        width: usize,
+    ) -> Result<Vec<Vec<Cell>>> {
+        let tokens = query.len() / width;
+        let mut scores = Vec::with_capacity(tokens);
+        for (t, q) in query.chunks_exact(width).enumerate() {
+            let mut row = Vec::with_capacity(t + 1);
+            for k in key.chunks_exact(width).take(t + 1) {
+                row.push(self.put(TRACE, |b| {
+                    q.iter()
+                        .zip(k)
+                        .map(|(&x, &y)| b.read(x.into()) * b.read(y.into()))
+                        .sum()
+                })?);
+            }
+            scores.push(row);
+        }
+
+        if self.emit {
+            // The causal triangle is its diagonal plus the lower-left
+            // rectangles of the dyadic partition. Prove each rectangle as
+            // a separable product, batched with the other contractions.
+            for t in 0..tokens {
+                self.raw_projection(
+                    1,
+                    width,
+                    1,
+                    matrix(&query[t * width..(t + 1) * width]),
+                    matrix(&key[t * width..(t + 1) * width]),
+                    matrix(&scores[t][t..]),
+                );
+            }
+            let mut half = 1;
+            while half < tokens {
+                for start in (0..tokens).step_by(2 * half) {
+                    let midpoint = start + half;
+                    let end = (midpoint + half).min(tokens);
+                    if midpoint >= end {
+                        continue;
+                    }
+                    let indices = scores[midpoint..end]
+                        .iter()
+                        .flat_map(|row| row[start..midpoint].iter().map(|cell| Some(cell.offset)))
+                        .collect();
+                    self.raw_projection(
+                        end - midpoint,
+                        width,
+                        half,
+                        matrix(&query[midpoint * width..end * width]),
+                        matrix(&key[start * width..midpoint * width]),
+                        Matrix {
+                            group: self.roles[TRACE],
+                            indices,
+                        },
+                    );
+                }
+                half *= 2;
+            }
+        }
+        Ok(scores)
+    }
+
+    pub(super) fn weighted_values(
+        &mut self,
+        weights: &[Vec<Cell>],
+        values: &[Cell],
+        width: usize,
+    ) -> Result<Vec<Cell>> {
+        let tokens = weights.len();
+        let mut output = Vec::with_capacity(tokens * width);
+        for row in weights {
+            for channel in 0..width {
+                output.push(self.put(TRACE, |b| {
+                    row.iter()
+                        .enumerate()
+                        .map(|(key, &weight)| {
+                            b.read(weight.into()) * b.read(values[key * width + channel].into())
+                        })
+                        .sum()
+                })?);
+            }
+        }
+        if self.emit {
+            let mut left = Vec::with_capacity(tokens * tokens);
+            for row in weights {
+                left.extend(row.iter().map(|cell| Some(cell.offset)));
+                left.resize(left.len() + tokens - row.len(), None);
+            }
+            let right = (0..width)
+                .flat_map(|channel| {
+                    (0..tokens).map(move |token| Some(values[token * width + channel].offset))
+                })
+                .collect();
+            self.raw_projection(
+                tokens,
+                tokens,
+                width,
+                Matrix {
+                    group: self.roles[TRACE],
+                    indices: left,
+                },
+                Matrix {
+                    group: values[0].group,
+                    indices: right,
+                },
+                matrix(&output),
+            );
+        }
+        Ok(output)
+    }
+
+    fn raw_projection(
+        &mut self,
+        rows: usize,
+        inner: usize,
+        columns: usize,
+        activations: Matrix,
+        weights: Matrix,
+        result: Matrix,
+    ) {
+        self.projections.push(Projection {
+            tokens: rows,
+            input: inner,
+            output: columns,
+            shift: 0,
+            activations,
+            weights,
+            rounded: result,
+            digits: Vec::new(),
+        });
     }
 
     fn note_reads(&mut self, kind: usize, table: &[i64], count: usize) -> &mut Reads {
@@ -637,5 +768,12 @@ impl<'a> Builder<'a> {
                 .collect()
         });
         Ok((self.sizes, equations, self.projections, lookups, witness))
+    }
+}
+
+fn matrix(cells: &[Cell]) -> Matrix {
+    Matrix {
+        group: cells[0].group,
+        indices: cells.iter().map(|cell| Some(cell.offset)).collect(),
     }
 }

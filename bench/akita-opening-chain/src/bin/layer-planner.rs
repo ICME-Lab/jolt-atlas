@@ -8,7 +8,7 @@ use akita_params::{
     GroupCommitPhaseParams, PolynomialGroupLayout, ScheduleLookupKey,
 };
 use akita_planner::emit::{GroupedGenerationRequest, PrecommittedProducer};
-use akita_schedules::ResolvedScheduleRow;
+use akita_schedules::{ResolvedScheduleRow, ValidatedScheduleCatalog};
 use akita_types::opening_claims::validate_carried_root;
 type Cfg = RecursiveCommitmentConfig<fp64::Dense>;
 type Error = Box<dyn std::error::Error>;
@@ -143,27 +143,47 @@ fn main() -> Result<(), Error> {
     let mut groups = Vec::new();
     let weights: Vec<usize> = match case.as_str() {
         "states" | "exp" => vec![],
-        "weights" | "weights-exp" => vec![21, 20, 20, 21, mlp_vars, mlp_vars, mlp_vars],
+        "weights" | "weights-exp" | "weights-exp-rounding" => {
+            vec![21, 20, 20, 21, mlp_vars, mlp_vars, mlp_vars]
+        }
         "one-weight-exp" => vec![21],
+        "aligned-attention-exp" | "aligned-attention-exp-rounding" => {
+            vec![21, 21, 21, 21, mlp_vars, mlp_vars, mlp_vars]
+        }
+        "aligned-all-exp" => vec![mlp_vars; 7],
         _ => return Err("unknown case".into()),
     };
+    let mut dense_profiles = vec![(state_vars, base.profiles().final_group)];
     for (name, vars) in
         std::iter::once(("input", state_vars)).chain(weights.into_iter().map(|v| ("weight", v)))
     {
-        let row = if vars == state_vars {
-            base.clone()
+        let p = if let Some((_, profile)) = dense_profiles.iter().find(|(dim, _)| *dim == vars) {
+            *profile
         } else {
-            dense_row(&recursive, vars)?
+            let profile = dense_row(&recursive, vars)?.profiles().final_group;
+            dense_profiles.push((vars, profile));
+            profile
         };
-        let p = row.profiles().final_group;
         println!(
             "group {name} vars={vars} outer_basis={}",
             p.outer.digits.log_basis
         );
         groups.push(PrecommittedProducer::try_new(p, dense_contract)?);
     }
+    let exponent_vars = std::env::args()
+        .nth(7)
+        .map(|arg| arg.parse())
+        .transpose()?
+        .unwrap_or(28);
+    let mut lookups = Vec::new();
     if case.contains("exp") {
-        let key = ScheduleLookupKey::single(PolynomialGroupLayout::singleton(28));
+        lookups.push(("exp", exponent_vars));
+    }
+    if case.ends_with("-rounding") {
+        lookups.push(("rounding", 29));
+    }
+    for (name, vars) in lookups {
+        let key = ScheduleLookupKey::single(PolynomialGroupLayout::singleton(vars));
         let mut policy = policy_of::<fp64::OneHot>(CHUNKS);
         policy.opening_basis_range.1 = 3;
         let s = akita_planner::find_schedule(
@@ -176,25 +196,111 @@ fn main() -> Result<(), Error> {
         .schedule;
         let p = GroupCommitPhaseParams::try_from_params(key.final_group, &s.root.params)?;
         println!(
-            "group exp vars=28 reps=3 outer_basis={}",
+            "group {name} vars={vars} reps=3 outer_basis={}",
             p.outer.digits.log_basis
         );
         let one = PrecommittedProducer::try_new(p, onehot_contract)?;
         groups.extend([one; 3]);
     }
-    println!("planning A groups={}", groups.len() + 1);
-    let a = plan_grouped(&base, groups.clone(), 3)?;
-    println!("A live={}", a.schedule().root.output_witness_len);
-    let boundary_profile = a.profiles().final_group;
-    println!(
-        "A output matches initial input profile: {}",
-        boundary_profile == base.profiles().final_group
-    );
-    groups[0] = PrecommittedProducer::try_new(boundary_profile, dense_contract)?;
-    let extra = successor(a.schedule())?;
-    println!("planning B groups={}", groups.len() + extra.len() + 1);
-    let b = plan_grouped(&base, extra.into_iter().chain(groups).collect(), 3)?;
-    validate_carried_root(a.schedule(), b.schedule())?;
-    println!("B live={}", b.schedule().root.output_witness_len);
+    let layers: usize = std::env::args()
+        .nth(4)
+        .map(|arg| arg.parse())
+        .transpose()?
+        .unwrap_or(2);
+    let first_basis: u32 = std::env::args()
+        .nth(5)
+        .map(|arg| arg.parse())
+        .transpose()?
+        .unwrap_or(3);
+    let later_basis: u32 = std::env::args()
+        .nth(6)
+        .map(|arg| arg.parse())
+        .transpose()?
+        .unwrap_or(first_basis);
+    let mut rows: Vec<ResolvedScheduleRow> = Vec::new();
+    let mut cycle: Option<(usize, usize)> = None;
+    println!("layers={layers} first_basis_floor={first_basis} later_basis_floor={later_basis}");
+    for layer in 1..=layers {
+        let mut producers = if let Some(previous) = rows.last() {
+            groups[0] =
+                PrecommittedProducer::try_new(previous.profiles().final_group, dense_contract)?;
+            successor(previous.schedule())?
+        } else {
+            Vec::new()
+        };
+        let carry_groups = producers.len();
+        producers.extend_from_slice(&groups);
+        println!(
+            "planning layer={layer} groups={} carry_groups={carry_groups}",
+            producers.len() + 1
+        );
+        let row = match cycle {
+            Some((start, period)) => rows[start + (layer - 1 - start) % period].clone(),
+            None => plan_grouped(
+                &base,
+                producers,
+                if layer == 1 { first_basis } else { later_basis },
+            )?,
+        };
+        if let Some(previous) = rows.last() {
+            validate_carried_root(previous.schedule(), row.schedule())?;
+            if row.profiles().precommitteds[carry_groups] != previous.profiles().final_group {
+                return Err("boundary state profile mismatch".into());
+            }
+        }
+        let schedule = row.schedule();
+        let digits = schedule.root.output_witness_len;
+        let bits = schedule.root.params.witness_log_basis();
+        println!(
+            "layer={layer} carry_coeffs={digits} bits_per_digit={bits} ideal_packed_bytes={} suffix_folds={} setup_prefix={}",
+            (digits * bits as usize).div_ceil(8),
+            schedule.recursive_folds.len(),
+            schedule.recursive_folds.first().is_some_and(|fold| fold.params.setup_prefix().is_some()),
+        );
+        if cycle.is_none() {
+            if let Some(start) = rows
+                .iter()
+                .skip(1)
+                .position(|old| old.schedule() == schedule && old.profiles() == row.profiles())
+                .map(|i| i + 1)
+            {
+                let period = layer - 1 - start;
+                println!(
+                    "repeat layer={layer} earlier_layer={} period={period}",
+                    start + 1
+                );
+                cycle = Some((start, period));
+            }
+        }
+        rows.push(row);
+    }
+    let mut unique = Vec::new();
+    for row in &rows {
+        if !unique
+            .iter()
+            .any(|old: &&ResolvedScheduleRow| old.selection() == row.selection())
+        {
+            unique.push(row);
+        }
+    }
+    if !unique.is_empty() {
+        let mut max_vars = 0;
+        let mut max_polynomials = 0;
+        for row in &unique {
+            let layout = row.profiles().opening_layout()?;
+            max_vars = max_vars.max(layout.max_num_vars());
+            max_polynomials = max_polynomials.max(layout.num_total_polynomials());
+        }
+        let catalog = ValidatedScheduleCatalog::try_new(
+            Cfg::schedule_family_name(),
+            unique
+                .iter()
+                .map(|row| (row.profiles().clone(), row.schedule().clone())),
+            &policy_of::<Cfg>(CHUNKS),
+            Cfg::ring_challenge_config,
+        )?;
+        TrustedScheduleCatalog::<Cfg>::new(catalog, CHUNKS)?;
+        println!("catalog validated unique_rows={} max_vars={max_vars} max_polynomials={max_polynomials}", unique.len());
+    }
     Ok(())
 }

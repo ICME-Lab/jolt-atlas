@@ -1,0 +1,616 @@
+Akita revision b2a2506e0f3b4f86321106d253c4a8521c434e99
+Qwen3-0.6B illustrative 1,024-token layer. Schedule search only.
+Identical new source layouts on each layer. No witnesses or proofs produced.
+Ideal packed bytes refer to the digit witness only.
+Initial runs report the setup-prefix field as an integer without catalog
+admission. Catalog and aligned runs report the outgoing setup-prefix flag
+and attempt catalog admission when every requested handoff succeeds.
+
+--- weights-catalog ---
+layer-planner weights 20 23 28 3 3
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=9 carry_groups=0
+layer=1 carry_coeffs=40392704 bits_per_digit=3 ideal_packed_bytes=15147264 suffix_folds=5 setup_prefix=false
+planning layer=2 groups=10 carry_groups=1
+layer=2 carry_coeffs=48865280 bits_per_digit=3 ideal_packed_bytes=18324480 suffix_folds=5 setup_prefix=false
+planning layer=3 groups=10 carry_groups=1
+layer=3 carry_coeffs=50307072 bits_per_digit=3 ideal_packed_bytes=18865152 suffix_folds=5 setup_prefix=false
+planning layer=4 groups=10 carry_groups=1
+layer=4 carry_coeffs=50532352 bits_per_digit=3 ideal_packed_bytes=18949632 suffix_folds=5 setup_prefix=false
+planning layer=5 groups=10 carry_groups=1
+layer=5 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=6 groups=10 carry_groups=1
+layer=6 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=7 groups=10 carry_groups=1
+layer=7 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+repeat layer=7 earlier_layer=6 period=1
+planning layer=8 groups=10 carry_groups=1
+layer=8 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=9 groups=10 carry_groups=1
+layer=9 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=10 groups=10 carry_groups=1
+layer=10 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=11 groups=10 carry_groups=1
+layer=11 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=12 groups=10 carry_groups=1
+layer=12 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=13 groups=10 carry_groups=1
+layer=13 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=14 groups=10 carry_groups=1
+layer=14 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=15 groups=10 carry_groups=1
+layer=15 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=16 groups=10 carry_groups=1
+layer=16 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=17 groups=10 carry_groups=1
+layer=17 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=18 groups=10 carry_groups=1
+layer=18 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=19 groups=10 carry_groups=1
+layer=19 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=20 groups=10 carry_groups=1
+layer=20 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=21 groups=10 carry_groups=1
+layer=21 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=22 groups=10 carry_groups=1
+layer=22 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=23 groups=10 carry_groups=1
+layer=23 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=24 groups=10 carry_groups=1
+layer=24 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=25 groups=10 carry_groups=1
+layer=25 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=26 groups=10 carry_groups=1
+layer=26 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=27 groups=10 carry_groups=1
+layer=27 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+planning layer=28 groups=10 carry_groups=1
+layer=28 carry_coeffs=50577408 bits_per_digit=3 ideal_packed_bytes=18966528 suffix_folds=5 setup_prefix=false
+catalog validated unique_rows=6 max_vars=26 max_polynomials=10
+exit=0
+
+--- exp ---
+layer-planner exp 20 23 28 3 3
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=5 carry_groups=0
+layer=1 carry_coeffs=37135360 bits_per_digit=3 ideal_packed_bytes=13925760 suffix_folds=5 setup_prefix=0
+planning layer=2 groups=6 carry_groups=1
+layer=2 carry_coeffs=44654592 bits_per_digit=3 ideal_packed_bytes=16745472 suffix_folds=5 setup_prefix=0
+planning layer=3 groups=6 carry_groups=1
+layer=3 carry_coeffs=45961216 bits_per_digit=3 ideal_packed_bytes=17235456 suffix_folds=5 setup_prefix=0
+planning layer=4 groups=6 carry_groups=1
+layer=4 carry_coeffs=46186496 bits_per_digit=3 ideal_packed_bytes=17319936 suffix_folds=5 setup_prefix=0
+planning layer=5 groups=6 carry_groups=1
+layer=5 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=6 groups=6 carry_groups=1
+layer=6 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=7 groups=6 carry_groups=1
+layer=7 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+repeat layer=7 earlier_layer=6 period=1
+planning layer=8 groups=6 carry_groups=1
+layer=8 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=9 groups=6 carry_groups=1
+layer=9 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=10 groups=6 carry_groups=1
+layer=10 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=11 groups=6 carry_groups=1
+layer=11 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=12 groups=6 carry_groups=1
+layer=12 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=13 groups=6 carry_groups=1
+layer=13 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=14 groups=6 carry_groups=1
+layer=14 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=15 groups=6 carry_groups=1
+layer=15 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=16 groups=6 carry_groups=1
+layer=16 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=17 groups=6 carry_groups=1
+layer=17 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=18 groups=6 carry_groups=1
+layer=18 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=19 groups=6 carry_groups=1
+layer=19 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=20 groups=6 carry_groups=1
+layer=20 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=21 groups=6 carry_groups=1
+layer=21 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=22 groups=6 carry_groups=1
+layer=22 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=23 groups=6 carry_groups=1
+layer=23 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=24 groups=6 carry_groups=1
+layer=24 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=25 groups=6 carry_groups=1
+layer=25 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=26 groups=6 carry_groups=1
+layer=26 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=27 groups=6 carry_groups=1
+layer=27 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+planning layer=28 groups=6 carry_groups=1
+layer=28 carry_coeffs=46231552 bits_per_digit=3 ideal_packed_bytes=17336832 suffix_folds=5 setup_prefix=0
+exit=0
+
+--- one-weight-exp ---
+layer-planner one-weight-exp 20 23 28 3 3
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=6 carry_groups=0
+layer=1 carry_coeffs=40450048 bits_per_digit=3 ideal_packed_bytes=15168768 suffix_folds=5 setup_prefix=0
+planning layer=2 groups=7 carry_groups=1
+layer=2 carry_coeffs=48555008 bits_per_digit=3 ideal_packed_bytes=18208128 suffix_folds=5 setup_prefix=0
+planning layer=3 groups=7 carry_groups=1
+layer=3 carry_coeffs=49951744 bits_per_digit=3 ideal_packed_bytes=18731904 suffix_folds=5 setup_prefix=0
+planning layer=4 groups=7 carry_groups=1
+layer=4 carry_coeffs=50177024 bits_per_digit=3 ideal_packed_bytes=18816384 suffix_folds=5 setup_prefix=0
+planning layer=5 groups=7 carry_groups=1
+layer=5 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=6 groups=7 carry_groups=1
+layer=6 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=7 groups=7 carry_groups=1
+layer=7 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+repeat layer=7 earlier_layer=6 period=1
+planning layer=8 groups=7 carry_groups=1
+layer=8 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=9 groups=7 carry_groups=1
+layer=9 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=10 groups=7 carry_groups=1
+layer=10 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=11 groups=7 carry_groups=1
+layer=11 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=12 groups=7 carry_groups=1
+layer=12 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=13 groups=7 carry_groups=1
+layer=13 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=14 groups=7 carry_groups=1
+layer=14 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=15 groups=7 carry_groups=1
+layer=15 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=16 groups=7 carry_groups=1
+layer=16 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=17 groups=7 carry_groups=1
+layer=17 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=18 groups=7 carry_groups=1
+layer=18 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=19 groups=7 carry_groups=1
+layer=19 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=20 groups=7 carry_groups=1
+layer=20 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=21 groups=7 carry_groups=1
+layer=21 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=22 groups=7 carry_groups=1
+layer=22 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=23 groups=7 carry_groups=1
+layer=23 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=24 groups=7 carry_groups=1
+layer=24 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=25 groups=7 carry_groups=1
+layer=25 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=26 groups=7 carry_groups=1
+layer=26 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=27 groups=7 carry_groups=1
+layer=27 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+planning layer=28 groups=7 carry_groups=1
+layer=28 carry_coeffs=50222080 bits_per_digit=3 ideal_packed_bytes=18833280 suffix_folds=5 setup_prefix=0
+exit=0
+
+--- mixed-3 ---
+layer-planner weights-exp 20 23 28 3 3
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=12 carry_groups=0
+layer=1 carry_coeffs=72798208 bits_per_digit=3 ideal_packed_bytes=27299328 suffix_folds=5 setup_prefix=0
+planning layer=2 groups=13 carry_groups=1
+layer=2 carry_coeffs=86458368 bits_per_digit=3 ideal_packed_bytes=32421888 suffix_folds=5 setup_prefix=0
+planning layer=3 groups=13 carry_groups=1
+layer=3 carry_coeffs=88801280 bits_per_digit=3 ideal_packed_bytes=33300480 suffix_folds=5 setup_prefix=0
+planning layer=4 groups=13 carry_groups=1
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; the guided search was also infeasible: no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; trying full search
+Error: UnsupportedSchedule("no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched")
+exit=1
+
+--- mixed-3-4 ---
+layer-planner weights-exp 20 23 28 3 4
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=4
+planning layer=1 groups=12 carry_groups=0
+layer=1 carry_coeffs=72798208 bits_per_digit=3 ideal_packed_bytes=27299328 suffix_folds=5 setup_prefix=0
+planning layer=2 groups=13 carry_groups=1
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; the guided search was also infeasible: adapted schedule bases are outside the current planner policy; trying full search
+Error: UnsupportedSchedule("no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched")
+exit=1
+
+--- mixed-3-5 ---
+layer-planner weights-exp 20 23 28 3 5
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=5
+planning layer=1 groups=12 carry_groups=0
+layer=1 carry_coeffs=72798208 bits_per_digit=3 ideal_packed_bytes=27299328 suffix_folds=5 setup_prefix=0
+planning layer=2 groups=13 carry_groups=1
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; the guided search was also infeasible: adapted schedule bases are outside the current planner policy; trying full search
+Error: UnsupportedSchedule("no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched")
+exit=1
+
+--- mixed-4 ---
+layer-planner weights-exp 20 23 28 4 4
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+layers=28 first_basis_floor=4 later_basis_floor=4
+planning layer=1 groups=12 carry_groups=0
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=20; 4 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; the guided search was also infeasible: adapted schedule bases are outside the current planner policy; trying full search
+Error: UnsupportedSchedule("no multi-group schedule in the audited fold domain for num_vars=20; 4 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched")
+exit=1
+
+--- mixed-catalog ---
+layer-planner weights-exp 20 23 28 3 3
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=12 carry_groups=0
+layer=1 carry_coeffs=72798208 bits_per_digit=3 ideal_packed_bytes=27299328 suffix_folds=5 setup_prefix=false
+planning layer=2 groups=13 carry_groups=1
+layer=2 carry_coeffs=86458368 bits_per_digit=3 ideal_packed_bytes=32421888 suffix_folds=5 setup_prefix=false
+planning layer=3 groups=13 carry_groups=1
+layer=3 carry_coeffs=88801280 bits_per_digit=3 ideal_packed_bytes=33300480 suffix_folds=5 setup_prefix=false
+planning layer=4 groups=13 carry_groups=1
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; the guided search was also infeasible: no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; trying full search
+Error: UnsupportedSchedule("no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched")
+exit=1
+
+--- rounding-catalog ---
+layer-planner weights-exp-rounding 20 23 28 3 3
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+group rounding vars=29 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=15 carry_groups=0
+layer=1 carry_coeffs=119838720 bits_per_digit=3 ideal_packed_bytes=44939520 suffix_folds=5 setup_prefix=false
+planning layer=2 groups=16 carry_groups=1
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=20; 6 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; the guided search was also infeasible: no multi-group schedule in the audited fold domain for num_vars=20; 6 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; trying full search
+Error: UnsupportedSchedule("no multi-group schedule in the audited fold domain for num_vars=20; 6 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched")
+exit=1
+
+--- attn-aligned-20 ---
+layer-planner aligned-attention-exp 20 23 28 3 3
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=12 carry_groups=0
+layer=1 carry_coeffs=74717184 bits_per_digit=3 ideal_packed_bytes=28018944 suffix_folds=5 setup_prefix=false
+planning layer=2 groups=13 carry_groups=1
+layer=2 carry_coeffs=88735744 bits_per_digit=3 ideal_packed_bytes=33275904 suffix_folds=5 setup_prefix=false
+planning layer=3 groups=13 carry_groups=1
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; the guided search was also infeasible: no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; trying full search
+Error: UnsupportedSchedule("no multi-group schedule in the audited fold domain for num_vars=20; 5 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched")
+exit=1
+
+--- attn-aligned-21 ---
+layer-planner aligned-attention-exp 21 23 28 3 3
+group input vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=12 carry_groups=0
+layer=1 carry_coeffs=76634112 bits_per_digit=3 ideal_packed_bytes=28737792 suffix_folds=5 setup_prefix=false
+planning layer=2 groups=13 carry_groups=1
+layer=2 carry_coeffs=92246016 bits_per_digit=3 ideal_packed_bytes=34592256 suffix_folds=5 setup_prefix=false
+planning layer=3 groups=13 carry_groups=1
+layer=3 carry_coeffs=95262720 bits_per_digit=3 ideal_packed_bytes=35723520 suffix_folds=5 setup_prefix=false
+planning layer=4 groups=13 carry_groups=1
+layer=4 carry_coeffs=95844352 bits_per_digit=3 ideal_packed_bytes=35941632 suffix_folds=5 setup_prefix=false
+planning layer=5 groups=13 carry_groups=1
+layer=5 carry_coeffs=95971328 bits_per_digit=3 ideal_packed_bytes=35989248 suffix_folds=5 setup_prefix=false
+planning layer=6 groups=13 carry_groups=1
+layer=6 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=7 groups=13 carry_groups=1
+layer=7 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=8 groups=13 carry_groups=1
+layer=8 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+repeat layer=8 earlier_layer=7 period=1
+planning layer=9 groups=13 carry_groups=1
+layer=9 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=10 groups=13 carry_groups=1
+layer=10 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=11 groups=13 carry_groups=1
+layer=11 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=12 groups=13 carry_groups=1
+layer=12 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=13 groups=13 carry_groups=1
+layer=13 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=14 groups=13 carry_groups=1
+layer=14 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=15 groups=13 carry_groups=1
+layer=15 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=16 groups=13 carry_groups=1
+layer=16 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=17 groups=13 carry_groups=1
+layer=17 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=18 groups=13 carry_groups=1
+layer=18 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=19 groups=13 carry_groups=1
+layer=19 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=20 groups=13 carry_groups=1
+layer=20 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=21 groups=13 carry_groups=1
+layer=21 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=22 groups=13 carry_groups=1
+layer=22 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=23 groups=13 carry_groups=1
+layer=23 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=24 groups=13 carry_groups=1
+layer=24 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=25 groups=13 carry_groups=1
+layer=25 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=26 groups=13 carry_groups=1
+layer=26 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=27 groups=13 carry_groups=1
+layer=27 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+planning layer=28 groups=13 carry_groups=1
+layer=28 carry_coeffs=95997952 bits_per_digit=3 ideal_packed_bytes=35999232 suffix_folds=5 setup_prefix=false
+catalog validated unique_rows=7 max_vars=28 max_polynomials=13
+exit=0
+
+--- all-aligned-20 ---
+layer-planner aligned-all-exp 20 23 28 3 3
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=12 carry_groups=0
+layer=1 carry_coeffs=93900800 bits_per_digit=3 ideal_packed_bytes=35212800 suffix_folds=5 setup_prefix=false
+planning layer=2 groups=13 carry_groups=1
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=20; 4 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; the guided search was also infeasible: no multi-group schedule in the audited fold domain for num_vars=20; 4 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched; trying full search
+Error: UnsupportedSchedule("no multi-group schedule in the audited fold domain for num_vars=20; 4 distinct precommitted classes can exceed the 256-assignment root opening bound; larger domains retain the smallest next-witness assignments, so some root openings may not have been searched")
+exit=1
+
+--- all-aligned-23 ---
+layer-planner aligned-all-exp 23 23 28 3 3
+group input vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=12 carry_groups=0
+layer=1 carry_coeffs=105404416 bits_per_digit=3 ideal_packed_bytes=39526656 suffix_folds=5 setup_prefix=false
+planning layer=2 groups=13 carry_groups=1
+guided schedule: Unsupported proof schedule: no multi-group schedule in the audited fold domain for num_vars=23; the guided search was also infeasible: adapted schedule bases are outside the current planner policy; trying full search
+Error: UnsupportedSchedule("no multi-group schedule in the audited fold domain for num_vars=23")
+exit=1
+
+--- aligned-rounding ---
+layer-planner aligned-attention-exp-rounding 21 23 28 3 3 28
+group input vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+group rounding vars=29 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=15 carry_groups=0
+layer=1 carry_coeffs=123672576 bits_per_digit=3 ideal_packed_bytes=46377216 suffix_folds=5 setup_prefix=false
+planning layer=2 groups=16 carry_groups=1
+layer=2 carry_coeffs=146423808 bits_per_digit=3 ideal_packed_bytes=54908928 suffix_folds=5 setup_prefix=false
+planning layer=3 groups=16 carry_groups=1
+layer=3 carry_coeffs=152782848 bits_per_digit=3 ideal_packed_bytes=57293568 suffix_folds=5 setup_prefix=false
+planning layer=4 groups=16 carry_groups=1
+layer=4 carry_coeffs=153999360 bits_per_digit=3 ideal_packed_bytes=57749760 suffix_folds=5 setup_prefix=false
+planning layer=5 groups=16 carry_groups=1
+layer=5 carry_coeffs=154226688 bits_per_digit=3 ideal_packed_bytes=57835008 suffix_folds=5 setup_prefix=false
+planning layer=6 groups=16 carry_groups=1
+layer=6 carry_coeffs=154277888 bits_per_digit=3 ideal_packed_bytes=57854208 suffix_folds=5 setup_prefix=false
+planning layer=7 groups=16 carry_groups=1
+layer=7 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=8 groups=16 carry_groups=1
+layer=8 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=9 groups=16 carry_groups=1
+layer=9 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+repeat layer=9 earlier_layer=8 period=1
+planning layer=10 groups=16 carry_groups=1
+layer=10 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=11 groups=16 carry_groups=1
+layer=11 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=12 groups=16 carry_groups=1
+layer=12 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=13 groups=16 carry_groups=1
+layer=13 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=14 groups=16 carry_groups=1
+layer=14 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=15 groups=16 carry_groups=1
+layer=15 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=16 groups=16 carry_groups=1
+layer=16 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=17 groups=16 carry_groups=1
+layer=17 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=18 groups=16 carry_groups=1
+layer=18 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=19 groups=16 carry_groups=1
+layer=19 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=20 groups=16 carry_groups=1
+layer=20 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=21 groups=16 carry_groups=1
+layer=21 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=22 groups=16 carry_groups=1
+layer=22 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=23 groups=16 carry_groups=1
+layer=23 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=24 groups=16 carry_groups=1
+layer=24 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=25 groups=16 carry_groups=1
+layer=25 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=26 groups=16 carry_groups=1
+layer=26 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=27 groups=16 carry_groups=1
+layer=27 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+planning layer=28 groups=16 carry_groups=1
+layer=28 carry_coeffs=154302464 bits_per_digit=3 ideal_packed_bytes=57863424 suffix_folds=5 setup_prefix=false
+catalog validated unique_rows=8 max_vars=29 max_polynomials=16
+exit=0
+
+--- aligned-rounding-lookup ---
+layer-planner aligned-attention-exp-rounding 21 23 28 3 3 29
+group input vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=29 reps=3 outer_basis=3
+group rounding vars=29 reps=3 outer_basis=3
+layers=28 first_basis_floor=3 later_basis_floor=3
+planning layer=1 groups=15 carry_groups=0
+layer=1 carry_coeffs=138295296 bits_per_digit=3 ideal_packed_bytes=51860736 suffix_folds=5 setup_prefix=false
+planning layer=2 groups=16 carry_groups=1
+layer=2 carry_coeffs=165832704 bits_per_digit=3 ideal_packed_bytes=62187264 suffix_folds=5 setup_prefix=false
+planning layer=3 groups=16 carry_groups=1
+layer=3 carry_coeffs=171155456 bits_per_digit=3 ideal_packed_bytes=64183296 suffix_folds=5 setup_prefix=false
+planning layer=4 groups=16 carry_groups=1
+layer=4 carry_coeffs=172169216 bits_per_digit=3 ideal_packed_bytes=64563456 suffix_folds=5 setup_prefix=false
+planning layer=5 groups=16 carry_groups=1
+layer=5 carry_coeffs=172371968 bits_per_digit=3 ideal_packed_bytes=64639488 suffix_folds=5 setup_prefix=false
+planning layer=6 groups=16 carry_groups=1
+layer=6 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=7 groups=16 carry_groups=1
+layer=7 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=8 groups=16 carry_groups=1
+layer=8 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+repeat layer=8 earlier_layer=7 period=1
+planning layer=9 groups=16 carry_groups=1
+layer=9 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=10 groups=16 carry_groups=1
+layer=10 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=11 groups=16 carry_groups=1
+layer=11 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=12 groups=16 carry_groups=1
+layer=12 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=13 groups=16 carry_groups=1
+layer=13 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=14 groups=16 carry_groups=1
+layer=14 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=15 groups=16 carry_groups=1
+layer=15 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=16 groups=16 carry_groups=1
+layer=16 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=17 groups=16 carry_groups=1
+layer=17 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=18 groups=16 carry_groups=1
+layer=18 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=19 groups=16 carry_groups=1
+layer=19 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=20 groups=16 carry_groups=1
+layer=20 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=21 groups=16 carry_groups=1
+layer=21 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=22 groups=16 carry_groups=1
+layer=22 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=23 groups=16 carry_groups=1
+layer=23 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=24 groups=16 carry_groups=1
+layer=24 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=25 groups=16 carry_groups=1
+layer=25 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=26 groups=16 carry_groups=1
+layer=26 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=27 groups=16 carry_groups=1
+layer=27 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+planning layer=28 groups=16 carry_groups=1
+layer=28 carry_coeffs=172423168 bits_per_digit=3 ideal_packed_bytes=64658688 suffix_folds=5 setup_prefix=false
+catalog validated unique_rows=7 max_vars=29 max_polynomials=16
+exit=0

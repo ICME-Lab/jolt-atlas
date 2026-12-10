@@ -43,3 +43,23 @@ cargo +1.99.1 run --release --bin layer-planner -- one-weight-exp
 
 See [the shape search log](results/layer-planner.log) for the cases and
 search cutoffs.
+
+To screen a 28-layer chain, specify the state and MLP dimensions and
+the layer count. The aligned-attention cases pad all four attention
+projection matrices to 21 variables. The rounding case adds three
+K=16 digit groups of 29 variables for an illustrative pooled shift-range
+lookup. This is a candidate witness layout, independent of the existing
+model proof specification.
+
+```sh
+cargo +1.99.1 run --release --bin layer-planner -- aligned-attention-exp 21 23 28
+cargo +1.99.1 run --release --bin layer-planner -- aligned-attention-exp-rounding 21 23 28
+```
+
+The optional arguments after the layer count are the opening-basis floors
+for the first and later layers and the exponent group dimension. A repeating
+row must match the full schedule and commitment profiles. The probe checks
+every boundary and carry handoff and admits the selected rows into one
+validated schedule catalog. It reports ideal bit-packed witness bytes,
+excluding commitment state, other live tensors and allocation overhead.
+See [the 28-layer search log](results/layer-planner-28.log).

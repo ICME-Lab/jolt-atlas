@@ -174,3 +174,27 @@ repository; the baseline driver above does not reproduce those workloads.
 The public CLI supports the same prove/verify API with explicit token IDs
 and a checked position range; see the
 [crate README](model-specific-proving/README.md) for invocation and indexing.
+
+## CUDA Akita fp64 dense capacity
+
+One NVIDIA B300 opened the largest singleton input in the pinned fp64 dense
+catalog, 8 GiB (2^30 field elements). Doubling the input from 4 GiB increased
+opening time by 48% and peak VRAM by 67%. Commit took 2.26× as long, leaving
+combined PCS throughput at 12.1 GiB/s at both sizes.
+
+| Input | Commit | Opening | PCS throughput | Peak VRAM |
+| --- | ---: | ---: | ---: | ---: |
+| 4 GiB | 219.85 ms | 110.47 ms | 12.11 GiB/s | 7.52 GiB |
+| 8 GiB | 497.37 ms | 163.54 ms | 12.10 GiB/s | 12.53 GiB |
+
+Commit and Opening are CUDA-event medians from three warm replays following
+one warm-up. Peak VRAM is the highest device-memory sample across the two
+operations. PCS throughput uses the input size divided by the sum of the
+reported times. The input generator and evaluation point match the previous
+4 GiB GPU benchmark. Both proofs passed the pinned CPU verifier with
+per-round sumcheck Pow removed.
+
+The separate mixed dense and one-hot carry test stopped in Stage 2 of its
+first fold, before a carry could be checked. The figures above cover
+standalone dense openings. See the [measurement log](bench/akita-opening-chain/results/cuda-b300-dense-capacity.log)
+and [reproduction instructions](cuda/qwen/README.md#pcs-benchmark-and-cpu-verification).

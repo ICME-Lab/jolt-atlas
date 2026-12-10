@@ -69,3 +69,44 @@ and direct setup evaluation across carry edges. The caller supplies the
 admitted carry order, bound instance descriptor and packed witnesses. The
 device path for the complete chain still needs a proof replay against the
 CPU chain verifier.
+
+### PCS benchmark and CPU verification
+
+Build the CUDA benchmark with `make -C cuda/qwen akita-bench CUDA_ARCH=sm_103`.
+Use the Akita fixture tools with the same round-Pow policy as the CUDA
+build. In a dedicated copy of the generated `reference/upstream`, apply
+the [opening-chain patch](../../bench/akita-opening-chain/akita-opening-chain.patch)
+and point the benchmark crate's `akita` path at that copy.
+
+The `cuda-chain-fixture` binary takes a schedule catalog, case directory,
+stage count, variable limit, and `export` or `verify`. Build it with
+`--features akita-pcs/cuda-sumcheck-no-pow`. The tool selects this
+transcript policy for both export and verification. Export prints the admitted
+catalog row index for each stage. Use the layout exporter to write those
+rows as `layout-0`, `layout-1`, and so on in the case directory. For the
+standalone dense benchmark, use the pinned `fp64_dense.aks` catalog,
+one stage, and 29 or 30 variables. Pass 0 to select the largest singleton
+in that catalog. Export its layouts with the
+`--matched-dense` flag.
+
+Run `akita-bench CASE_DIR 3` for one warm-up and three measured samples.
+It times Commit and Opening with CUDA events and samples total device
+memory. The fixture verifier reads only the public commitment payloads
+and the produced proof. For standalone dense cases, the input generator
+reuses the prior benchmark's SplitMix indicator table in dense form.
+The multi-stage case uses synthetic dense values and native one-hot indices
+with a schedule from the Qwen catalog.
+
+Build the Linux executable on a Mac before renting the GPU. Run
+`make -C cuda/qwen prepare-akita` locally and then build with the x86-64
+CUDA development image. An NVIDIA GPU is only needed to run the result.
+
+```sh
+docker run --rm --platform linux/amd64 -v "$PWD/cuda/qwen:/qwen" \
+  nvidia/cuda:13.3.0-devel-ubuntu24.04 bash -lc '
+    cd /qwen
+    make -j6 -C build/akita-grouped CUDA_ARCH=sm_103 build/sm_103/libakita_cuda.a
+    nvcc -O3 -std=c++17 -arch=sm_103 -Ibuild/akita-grouped akita-bench.cu \
+      build/akita-grouped/build/sm_103/libakita_cuda.a -o build/akita-bench-b300
+  '
+```

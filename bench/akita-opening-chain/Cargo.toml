@@ -16,6 +16,8 @@ akita-schedules = { path = "akita/crates/akita-schedules" }
 akita-types = { path = "akita/crates/akita-types" }
 akita-verifier = { path = "akita/crates/akita-verifier" }
 akita-transcript = { path = "akita/crates/akita-transcript", features = ["prover"] }
+spongefish = { version = "=0.8.0", default-features = false }
+jolt-transcript = { git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699" }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 jolt-field = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false, features = ["asm", "solinas"] }

@@ -348,25 +348,31 @@
 +        return Err("expected CHECKOUT OUTPUT VARIABLES [onehot|matched-dense] or CATALOG OUTPUT ROW grouped".into());
 --- a/opening_graph.cu
 +++ b/opening_graph.cu
-@@ -123 +123 @@
+@@ -123 +123,7 @@
 -        if (status == cudaSuccess) status = cudaGraphAddNode(&material_node, graph, &gate_node, nullptr, 1, &branch);
-+        if (status == cudaSuccess) status = cudaGraphAddNode_v2(&material_node, graph, &gate_node, nullptr, 1, &branch);
-@@ -194 +194 @@
++        if (status == cudaSuccess) {
++#if CUDART_VERSION >= 13000
++            status = cudaGraphAddNode(&material_node, graph, &gate_node, nullptr, 1, &branch);
++#else
++            status = cudaGraphAddNode(&material_node, graph, &gate_node, 1, &branch);
++#endif
++        }
+@@ -194 +200 @@
 -                                TerminalOpeningInput terminal, cudaStream_t preparation_stream, bool profile) {
 +                                TerminalOpeningInput terminal, cudaStream_t preparation_stream, bool profile, bool close) {
-@@ -197 +197 @@
+@@ -197 +203 @@
 -    if (!levels || !count) return cudaErrorInvalidValue;
 +    if (!levels || !count || (!close && count != 1)) return cudaErrorInvalidValue;
-@@ -208 +208 @@
+@@ -208 +214 @@
 -    if (status == cudaSuccess && profile) status = cudaMalloc(&plan->tail_timing, sizeof(OpeningTailTiming));
 +    if (status == cudaSuccess && profile && close) status = cudaMalloc(&plan->tail_timing, sizeof(OpeningTailTiming));
-@@ -214 +214 @@
+@@ -214 +220 @@
 -            const bool final = i + 1 == count;
 +            const bool final = close && i + 1 == count;
-@@ -227 +227 @@
+@@ -227 +233 @@
 -        if (status == cudaSuccess) {
 +        if (status == cudaSuccess && close) {
-@@ -280,0 +281,21 @@
+@@ -280,0 +287,21 @@
 +
 +cudaError_t prepare_opening_chain_wire(OpeningWirePlan** wire, const AkitaOpeningPlan* const* stages,
 +                                       unsigned count, cudaStream_t stream) {
@@ -388,7 +394,7 @@
 +        return cudaErrorMemoryAllocation;
 +    }
 +}
-@@ -307 +328 @@
+@@ -307 +334 @@
 -    if (!plan || !plan->timing || !levels || count != plan->levels.size()) return cudaErrorInvalidValue;
 +    if (!plan || !plan->timing || !plan->tail_timing || !levels || count != plan->levels.size()) return cudaErrorInvalidValue;
 --- a/opening_graph.cuh

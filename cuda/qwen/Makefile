@@ -44,3 +44,9 @@ $(GROUPED_STAMP): akita-grouped.patch Makefile
 
 grouped-akita: prepare-akita
 	$(MAKE) -C "$(GROUPED_AKITA)" CUDA_ARCH=$(CUDA_ARCH) NVCC="$(NVCC)" build/$(CUDA_ARCH)/libakita_cuda.a
+
+.PHONY: akita-bench
+akita-bench: grouped-akita
+	mkdir -p "$(OUT)"
+	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -I"$(GROUPED_AKITA)" akita-bench.cu \
+		"$(GROUPED_AKITA)/build/$(CUDA_ARCH)/libakita_cuda.a" -o "$(OUT)/akita-bench"

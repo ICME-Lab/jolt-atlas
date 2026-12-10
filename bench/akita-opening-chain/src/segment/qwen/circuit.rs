@@ -1,0 +1,460 @@
+use std::collections::BTreeMap;
+
+use crate::segment::{scalar, shout::Lookup, Equation, Operand, Result, Term, F};
+
+use super::{GroupRoles, TRACE};
+
+#[derive(Clone, Copy)]
+pub(super) struct Cell {
+    group: usize,
+    pub(super) offset: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Value {
+    Public(i128),
+    Private(Cell),
+}
+
+impl From<Cell> for Value {
+    fn from(value: Cell) -> Self {
+        Self::Private(value)
+    }
+}
+impl From<i128> for Value {
+    fn from(value: i128) -> Self {
+        Self::Public(value)
+    }
+}
+
+impl Value {
+    fn group(self) -> Option<usize> {
+        match self {
+            Self::Public(_) => None,
+            Self::Private(cell) => Some(cell.group),
+        }
+    }
+}
+
+const DIGITS: [i64; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
+type Form = (i128, Value, Value);
+type Kind = Vec<(i128, Option<usize>, Option<usize>)>;
+type DotRows = BTreeMap<(usize, usize, usize), Vec<(Vec<Cell>, Vec<Cell>, Cell)>>;
+type Finished = (Vec<usize>, Vec<Equation>, Vec<Lookup>, Option<Vec<Vec<F>>>);
+
+struct Reads {
+    table: Vec<i64>,
+    addresses: Vec<Cell>,
+    outputs: Vec<Cell>,
+    selectors: Vec<Vec<Option<usize>>>,
+}
+
+pub(super) struct Builder<'a> {
+    roles: GroupRoles,
+    emit: bool,
+    sizes: Vec<usize>,
+    small: BTreeMap<Kind, Vec<Vec<Form>>>,
+    dots: DotRows,
+    reads: BTreeMap<usize, Reads>,
+    source: Option<(&'a [i64], &'a [i64])>,
+    witness: Option<Vec<Vec<i64>>>,
+    consumed: [usize; 2],
+}
+
+impl<'a> Builder<'a> {
+    pub(super) fn new(
+        roles: GroupRoles,
+        source: Option<(&'a [i64], &'a [i64])>,
+        emit: bool,
+    ) -> Self {
+        let groups = roles.iter().copied().max().unwrap() + 1;
+        Self {
+            roles,
+            emit,
+            sizes: vec![0; groups],
+            small: BTreeMap::new(),
+            dots: BTreeMap::new(),
+            reads: BTreeMap::new(),
+            source,
+            witness: source.map(|_| vec![Vec::new(); groups]),
+            consumed: [0; 2],
+        }
+    }
+
+    fn read(&self, value: Value) -> i128 {
+        match value {
+            Value::Public(value) => value,
+            Value::Private(cell) => self.witness.as_ref().unwrap()[cell.group][cell.offset] as i128,
+        }
+    }
+
+    fn put(&mut self, role: usize, value: impl FnOnce(&Self) -> i128) -> Result<Cell> {
+        let group = self.roles[role];
+        let offset = self.sizes[group];
+        self.sizes[group] += 1;
+        if self.witness.is_some() {
+            let value = i64::try_from(value(self))?;
+            self.witness.as_mut().unwrap()[group].push(value);
+        }
+        Ok(Cell { group, offset })
+    }
+
+    pub(super) fn input(&mut self, role: usize, len: usize) -> Result<Vec<Cell>> {
+        let start = self.consumed[role];
+        self.consumed[role] += len;
+        if let Some((input, weights)) = self.source {
+            let source = [input, weights][role];
+            if self.consumed[role] > source.len() {
+                return Err("Qwen3 tensor data are truncated".into());
+            }
+        }
+        (start..start + len)
+            .map(|i| {
+                self.put(role, |b| {
+                    let (input, weights) = b.source.unwrap();
+                    [input, weights][role][i] as i128
+                })
+            })
+            .collect()
+    }
+
+    fn constrain(&mut self, forms: Vec<Form>) {
+        if !self.emit {
+            return;
+        }
+        let key = forms
+            .iter()
+            .map(|&(scale, a, b)| (scale, a.group(), b.group()))
+            .collect();
+        self.small.entry(key).or_default().push(forms);
+    }
+
+    pub(super) fn affine(&mut self, role: usize, terms: &[(i128, Value)]) -> Result<Cell> {
+        let result = self.put(role, |b| terms.iter().map(|&(c, a)| c * b.read(a)).sum())?;
+        let mut forms: Vec<_> = terms.iter().map(|&(c, a)| (c, a, 1.into())).collect();
+        forms.push((-1, result.into(), 1.into()));
+        self.constrain(forms);
+        Ok(result)
+    }
+
+    pub(super) fn mul(&mut self, a: Cell, b: Cell) -> Result<Cell> {
+        let result = self.put(TRACE, |v| v.read(a.into()) * v.read(b.into()))?;
+        self.constrain(vec![(1, a.into(), b.into()), (-1, result.into(), 1.into())]);
+        Ok(result)
+    }
+
+    pub(super) fn dot(&mut self, a: &[Cell], b: &[Cell]) -> Result<Cell> {
+        let result = self.put(TRACE, |v| {
+            a.iter()
+                .zip(b)
+                .map(|(&a, &b)| v.read(a.into()) * v.read(b.into()))
+                .sum()
+        })?;
+        if self.emit {
+            self.dots
+                .entry((a.len(), a[0].group, b[0].group))
+                .or_default()
+                .push((a.to_vec(), b.to_vec(), result));
+        }
+        Ok(result)
+    }
+
+    pub(super) fn unsigned(&mut self, value: Cell, bits: u32) -> Result<()> {
+        if bits >= 63
+            || self.witness.is_some() && !(0..1i128 << bits).contains(&self.read(value.into()))
+        {
+            return Err(format!("Qwen3 value outside its {bits}-bit unsigned range").into());
+        }
+        let mut forms = vec![(-1, value.into(), 1.into())];
+        for shift in (0..bits).step_by(4) {
+            let width = (bits - shift).min(4);
+            let table = &DIGITS[..1usize << width];
+            let digit = self.put(TRACE, |b| {
+                b.read(value.into()) >> shift & ((1i128 << width) - 1)
+            })?;
+            self.register(width as usize, table, digit, digit)?;
+            forms.push((1 << shift, digit.into(), 1.into()));
+        }
+        self.constrain(forms);
+        Ok(())
+    }
+
+    pub(super) fn signed(&mut self, value: Cell, bits: u32) -> Result<()> {
+        let shifted = self.affine(
+            TRACE,
+            &[(1, value.into()), (1, (1i128 << (bits - 1)).into())],
+        )?;
+        self.unsigned(shifted, bits)
+    }
+
+    fn register(&mut self, kind: usize, table: &[i64], address: Cell, output: Cell) -> Result<()> {
+        let chunks = table.len().next_power_of_two().ilog2().div_ceil(4) as usize;
+        let mut cells = Vec::new();
+        for chunk in 0..chunks {
+            let mut indices = Vec::new();
+            for digit in 0..16 {
+                let selector = self.put(TRACE, |b| {
+                    i128::from((b.read(address.into()) >> (4 * chunk)) & 15 == digit)
+                })?;
+                if self.emit {
+                    indices.push(Some(selector.offset));
+                }
+            }
+            cells.push(indices);
+        }
+        let reads = self.reads.entry(kind).or_insert_with(|| Reads {
+            table: table.to_vec(),
+            addresses: vec![],
+            outputs: vec![],
+            selectors: vec![vec![]; chunks],
+        });
+        reads.addresses.push(address);
+        reads.outputs.push(output);
+        for (to, from) in reads.selectors.iter_mut().zip(cells) {
+            to.extend(from);
+        }
+        Ok(())
+    }
+
+    pub(super) fn read_table(&mut self, kind: usize, table: &[i64], address: Cell) -> Result<Cell> {
+        if self.witness.is_some() && !(0..table.len() as i128).contains(&self.read(address.into()))
+        {
+            return Err("invalid Qwen3 lookup address".into());
+        }
+        let output = self.put(TRACE, |b| table[b.read(address.into()) as usize] as i128)?;
+        self.register(kind, table, address, output)?;
+        Ok(output)
+    }
+
+    pub(super) fn max(&mut self, a: Value, b: Value, bits: u32) -> Result<Cell> {
+        let m = self.put(TRACE, |v| v.read(a).max(v.read(b)))?;
+        let da = self.affine(TRACE, &[(1, m.into()), (-1, a)])?;
+        let db = self.affine(TRACE, &[(1, m.into()), (-1, b)])?;
+        self.unsigned(da, bits)?;
+        self.unsigned(db, bits)?;
+        self.constrain(vec![(1, da.into(), db.into())]);
+        Ok(m)
+    }
+
+    pub(super) fn min(&mut self, a: Value, b: Value, bits: u32) -> Result<Cell> {
+        let max = self.max(a, b, bits)?;
+        self.affine(TRACE, &[(1, a), (1, b), (-1, max.into())])
+    }
+
+    pub(super) fn floor(&mut self, value: Cell, divisor: i128) -> Result<Cell> {
+        let q = self.put(TRACE, |b| b.read(value.into()).div_euclid(divisor))?;
+        let r = self.affine(TRACE, &[(1, value.into()), (-divisor, q.into())])?;
+        let bits = (divisor - 1)
+            .unsigned_abs()
+            .checked_ilog2()
+            .map_or(0, |n| n + 1);
+        self.unsigned(r, bits)?;
+        if divisor != 1 << bits {
+            let slack = self.affine(TRACE, &[(1, (divisor - 1).into()), (-1, r.into())])?;
+            self.unsigned(slack, bits)?;
+        }
+        self.unsigned(q, 62 - bits)?;
+        Ok(q)
+    }
+
+    pub(super) fn fixed_div(&mut self, value: Cell, divisor: i128, bits: u32) -> Result<Cell> {
+        let q = self.put(TRACE, |b| {
+            (b.read(value.into()) + divisor / 2).div_euclid(divisor)
+        })?;
+        let r = self.affine(
+            TRACE,
+            &[
+                (1, value.into()),
+                (-divisor, q.into()),
+                (1, (divisor / 2).into()),
+            ],
+        )?;
+        self.unsigned(r, divisor.ilog2())?;
+        self.signed(q, bits)?;
+        Ok(q)
+    }
+
+    pub(super) fn round_div(&mut self, n: Cell, d: Cell, bits: u32) -> Result<Cell> {
+        if self.witness.is_some() && self.read(d.into()) <= 0 {
+            return Err("nonpositive Qwen3 divisor".into());
+        }
+        let q = self.put(TRACE, |b| {
+            let divisor = b.read(d.into());
+            (2 * b.read(n.into()) + divisor).div_euclid(2 * divisor)
+        })?;
+        let remainder = self.put(TRACE, |b| {
+            let divisor = b.read(d.into());
+            (2 * b.read(n.into()) + divisor).rem_euclid(2 * divisor)
+        })?;
+        self.constrain(vec![
+            (2, n.into(), 1.into()),
+            (1, d.into(), 1.into()),
+            (-2, d.into(), q.into()),
+            (-1, remainder.into(), 1.into()),
+        ]);
+        let slack = self.affine(
+            TRACE,
+            &[(2, d.into()), (-1, remainder.into()), (-1, 1.into())],
+        )?;
+        let positive = self.affine(TRACE, &[(1, d.into()), (-1, 1.into())])?;
+        self.unsigned(remainder, 40)?;
+        self.unsigned(slack, 40)?;
+        self.unsigned(positive, 39)?;
+        self.signed(q, bits)?;
+        Ok(q)
+    }
+
+    pub(super) fn sqrt(&mut self, n: Cell, bits: u32) -> Result<Cell> {
+        if self.witness.is_some() && self.read(n.into()) < 0 {
+            return Err("negative radicand".into());
+        }
+        let root = self.put(TRACE, |b| (b.read(n.into()) as u128).isqrt() as i128)?;
+        let sq = self.mul(root, root)?;
+        let lo = self.affine(TRACE, &[(1, n.into()), (-1, sq.into())])?;
+        let hi = self.affine(TRACE, &[(2, root.into()), (-1, lo.into())])?;
+        self.unsigned(root, bits)?;
+        self.unsigned(lo, bits + 1)?;
+        self.unsigned(hi, bits + 1)?;
+        Ok(root)
+    }
+
+    pub(super) fn finish(mut self) -> Result<Finished> {
+        if self
+            .source
+            .is_some_and(|(input, weights)| [input.len(), weights.len()] != self.consumed)
+        {
+            return Err("Qwen3 tensor data have extra elements".into());
+        }
+        for key in self.reads.keys().copied().collect::<Vec<_>>() {
+            let reads = &self.reads[&key];
+            let padding = reads.addresses.len().next_power_of_two() - reads.addresses.len();
+            if padding > 0 {
+                let table = reads.table.clone();
+                let address = self.put(TRACE, |_| 0)?;
+                let output = self.put(TRACE, |_| table[0] as i128)?;
+                // The validity relation requires one selector per padded row too.
+                for _ in 0..padding {
+                    self.register(key, &table, address, output)?;
+                }
+            }
+        }
+        let mut equations = Vec::new();
+        for (kind, rows) in self.small {
+            let padded = rows.len().next_power_of_two();
+            let mut operands = Vec::new();
+            let mut terms = Vec::new();
+            for (term, (coefficient, ga, gb)) in kind.into_iter().enumerate() {
+                for (side, group) in [ga, gb].into_iter().enumerate() {
+                    let read = |row: &[Form]| if side == 0 { row[term].1 } else { row[term].2 };
+                    let operand = if let Some(group) = group {
+                        let mut indices = rows
+                            .iter()
+                            .map(|row| match read(row) {
+                                Value::Private(cell) => Some(cell.offset),
+                                Value::Public(_) => unreachable!(),
+                            })
+                            .collect::<Vec<_>>();
+                        indices.resize(padded, None);
+                        Operand::Committed { group, indices }
+                    } else {
+                        let mut values = rows
+                            .iter()
+                            .map(|row| match read(row) {
+                                Value::Public(value) => i64::try_from(value),
+                                Value::Private(_) => unreachable!(),
+                            })
+                            .collect::<std::result::Result<Vec<_>, _>>()?;
+                        values.resize(padded, 0);
+                        Operand::Public(values)
+                    };
+                    operands.push(operand);
+                }
+                terms.push(Term {
+                    coefficient: i64::try_from(coefficient)?,
+                    left: 2 * term,
+                    right: 2 * term + 1,
+                });
+            }
+            equations.push(Equation {
+                inner_len: 1,
+                rows: padded,
+                operands,
+                terms,
+            });
+        }
+        for ((inner, ga, gb), rows) in self.dots {
+            let inner_len = inner.next_power_of_two();
+            let padded = rows.len().next_power_of_two();
+            let make = |right: bool| {
+                let mut indices = Vec::with_capacity(padded * inner_len);
+                for (a, b, _) in &rows {
+                    let values = if right { b } else { a };
+                    indices.extend(values.iter().map(|cell| Some(cell.offset)));
+                    indices.resize(indices.len() + inner_len - inner, None);
+                }
+                indices.resize(padded * inner_len, None);
+                Operand::Committed {
+                    group: if right { gb } else { ga },
+                    indices,
+                }
+            };
+            let mut values = vec![None; padded * inner_len];
+            for (i, (_, _, value)) in rows.iter().enumerate() {
+                values[i * inner_len] = Some(value.offset);
+            }
+            // The zero padding on the output column implicitly selects lane zero.
+            equations.push(Equation {
+                inner_len,
+                rows: padded,
+                operands: vec![
+                    make(false),
+                    make(true),
+                    Operand::Committed {
+                        group: self.roles[TRACE],
+                        indices: values,
+                    },
+                    Operand::Constant(1),
+                ],
+                terms: vec![
+                    Term {
+                        coefficient: 1,
+                        left: 0,
+                        right: 1,
+                    },
+                    Term {
+                        coefficient: -1,
+                        left: 2,
+                        right: 3,
+                    },
+                ],
+            });
+        }
+        let lookups = self
+            .reads
+            .into_values()
+            .map(|reads| Lookup {
+                table: reads.table,
+                group: self.roles[TRACE],
+                address: reads
+                    .addresses
+                    .into_iter()
+                    .map(|cell| Some(cell.offset))
+                    .collect(),
+                output: reads
+                    .outputs
+                    .into_iter()
+                    .map(|cell| Some(cell.offset))
+                    .collect(),
+                selectors: reads.selectors,
+            })
+            .collect();
+        let witness = self.witness.map(|groups| {
+            groups
+                .into_iter()
+                .map(|values| values.into_iter().map(scalar).collect())
+                .collect()
+        });
+        Ok((self.sizes, equations, lookups, witness))
+    }
+}

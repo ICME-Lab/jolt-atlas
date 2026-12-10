@@ -1,0 +1,14 @@
+Qwen/Qwen3-0.6B checkpoint c1899de289a04d12100db370d81485cdf75e47ca
+Layer zero, CPU, Q10, fp64 quadratic extension
+Akita b2a2506e0f3b4f86321106d253c4a8521c434e99 with the staged-opening patch
+The verifier receives the public program, registered commitments and proof.
+
+Token IDs 151644
+Input, weights, trace and output field elements: [1024, 15730944, 10018868, 1024]
+Grouped Akita schedule selected
+Qwen3 layer verified: reductions=52368 opening=96176
+
+Token IDs 151644 8948
+Input, weights, trace and output field elements: [2048, 15730944, 20041092, 2048]
+Grouped Akita schedule selected
+Qwen3 layer verified: reductions=78448 opening=96146

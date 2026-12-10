@@ -3,14 +3,13 @@ use akita_config::{
     RecursiveCommitmentConfig, TrustedScheduleCatalog,
 };
 use akita_cpu_backend::{CommitOutput, CpuBackend, DensePoly, GroupContext, OneHotPoly};
-use akita_params::sis::{CommittedSourceClass, CommittedSourceContract};
+use akita_fold_check::segment::schedule::{plan_grouped, successor};
 use akita_params::{
-    lagrange_weights, ChunkedWitnessCfg, CommittedGroupBatchProfile, DecompositionParams,
-    FoldSchedule, GroupCommitPhaseParams, OpeningScheduleSelection, PolynomialGroupLayout,
-    ScheduleLookupKey,
+    lagrange_weights, ChunkedWitnessCfg, FoldSchedule, GroupCommitPhaseParams,
+    OpeningScheduleSelection, PolynomialGroupLayout, ScheduleLookupKey,
 };
 use akita_pcs::AkitaCommitmentScheme;
-use akita_planner::emit::{GroupedGenerationRequest, PrecommittedProducer};
+use akita_planner::emit::PrecommittedProducer;
 use akita_prover::execution::{OpeningChainProver, OpeningFoldStage};
 use akita_prover::SetupPrefixProverRegistry;
 use akita_schedules::{ResolvedScheduleRow, ValidatedScheduleCatalog};
@@ -54,86 +53,6 @@ fn main() {
         .unwrap()
         .join()
         .unwrap();
-}
-
-fn successor(schedule: &FoldSchedule) -> Result<Vec<PrecommittedProducer>, Error> {
-    let params = &schedule
-        .recursive_folds
-        .first()
-        .ok_or("no outer successor")?
-        .params;
-    let mut producers = Vec::new();
-    if let Some(id) = params.setup_prefix().and_then(|group| group.slot_id()) {
-        let profile = id.commitment_profile;
-        let decomposition = DecompositionParams {
-            log_basis: profile.inner.digits.log_basis,
-            log_commit_bound: profile.inner.matrix.sis_modulus_profile().field_bits(),
-            log_open_bound: None,
-        };
-        producers.push(PrecommittedProducer::try_new(
-            profile,
-            CommittedSourceContract::try_new(
-                CommittedSourceClass::BalancedSignedDigit,
-                decomposition,
-            )?,
-        )?);
-    }
-    let len = schedule.root.output_witness_len;
-    let layout =
-        PolynomialGroupLayout::singleton(len.next_power_of_two().trailing_zeros() as usize);
-    let profile = GroupCommitPhaseParams::try_from_params(layout, params)?;
-    let mut decomposition = Cfg::decomposition();
-    decomposition.log_commit_bound = schedule.root.params.witness_log_basis();
-    decomposition.log_open_bound = Some(64);
-    producers.push(PrecommittedProducer::try_new(
-        profile,
-        CommittedSourceContract::try_new(CommittedSourceClass::BalancedSignedDigit, decomposition)?,
-    )?);
-    Ok(producers)
-}
-
-fn plan_grouped(
-    main: &ResolvedScheduleRow,
-    precommitted: Vec<PrecommittedProducer>,
-) -> Result<ResolvedScheduleRow, Error> {
-    let request = GroupedGenerationRequest::new(main.profiles().final_group.group, precommitted);
-    let key = request.key();
-    let default = policy_of::<Cfg>(CHUNKS);
-    let mut policy = default.clone();
-    for profile in &key.precommitteds {
-        policy.opening_basis_range.0 = policy
-            .opening_basis_range
-            .0
-            .max(profile.outer.digits.log_basis);
-    }
-    let contract = Cfg::committed_source_contract()?;
-    let schedule = akita_planner::find_adapted_schedule(
-        main,
-        &request,
-        contract,
-        &policy,
-        Cfg::ring_challenge_config,
-    )
-    .or_else(|error| {
-        eprintln!("guided schedule: {error}; trying full search");
-        akita_planner::find_schedule(
-            &key,
-            contract,
-            &request.source_contracts(),
-            &policy,
-            Cfg::ring_challenge_config,
-        )
-    })?
-    .schedule;
-    let profile = GroupCommitPhaseParams::try_from_params(key.final_group, &schedule.root.params)?;
-    Ok(ResolvedScheduleRow::try_new(
-        CommittedGroupBatchProfile {
-            final_group: profile,
-            precommitteds: key.precommitteds,
-        },
-        schedule,
-        &default,
-    )?)
 }
 
 fn point(nv: usize, salt: u64) -> Vec<E> {

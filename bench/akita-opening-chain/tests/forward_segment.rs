@@ -1,0 +1,315 @@
+use akita_config::test_support::workspace_schedule_catalog;
+use akita_fold_check::segment::{
+    akita::{self, Config, Prover},
+    scalar,
+    shout::Lookup,
+    Equation, Operand, Segment, Term,
+};
+use akita_params::{ChunkedWitnessCfg, PolynomialGroupLayout, ScheduleLookupKey};
+
+fn on_prover_stack(
+    test: fn() -> akita_fold_check::segment::Result<()>,
+) -> akita_fold_check::segment::Result<()> {
+    std::thread::Builder::new()
+        .stack_size(32 << 20)
+        .spawn(move || test().map_err(|error| error.to_string()))?
+        .join()
+        .map_err(|_| "proof test worker panicked")??;
+    Ok(())
+}
+
+#[test]
+fn projection_and_residual_share_a_committed_activation() -> akita_fold_check::segment::Result<()> {
+    on_prover_stack(projection_residual)
+}
+
+fn projection_residual() -> akita_fold_check::segment::Result<()> {
+    let catalog = workspace_schedule_catalog::<Config>(ChunkedWitnessCfg::default_non_chunked())?;
+    let key = ScheduleLookupKey::single(PolynomialGroupLayout::singleton(21));
+    let row = catalog.resolve_key(&key)?;
+    let profile = row.profiles().final_group.clone();
+    let selection = row.selection();
+    let prover = Prover::setup(catalog, 21, 1)?;
+    let verifier = prover.verifier()?;
+    // x = [2, -3], W = [3, 5], projection = -9, residual = -7.
+    let mut packed = vec![scalar(0); 1 << 21];
+    for (cell, n) in [2, -3, 3, 5, -9, -7].into_iter().enumerate() {
+        packed[cell] = scalar(n);
+    }
+    // Lookup table reads the squared value at address x[0] = 2.
+    packed[6] = scalar(4);
+    packed[7 + 2] = scalar(1);
+    let handle = prover.commit(&profile, &packed)?;
+    let cells = |indices| Operand::Committed { group: 0, indices };
+    let term = |coefficient, left, right| Term {
+        coefficient,
+        left,
+        right,
+    };
+    let statement = Segment {
+        domain: b"projection-residual".to_vec(),
+        groups: vec![handle.committed_group.clone()],
+        boundary: None,
+        lookups: vec![Lookup {
+            table: vec![0, 1, 4],
+            group: 0,
+            output: vec![Some(6)],
+            address: vec![Some(0)],
+            selectors: vec![(7..23).map(Some).collect()],
+        }],
+        equations: vec![
+            Equation {
+                inner_len: 2,
+                rows: 1,
+                operands: vec![
+                    cells(vec![Some(0), Some(1)]),
+                    cells(vec![Some(2), Some(3)]),
+                    cells(vec![Some(4), None]),
+                    Operand::Public(vec![1, 0]),
+                ],
+                terms: vec![term(1, 0, 1), term(-1, 2, 3)],
+            },
+            Equation {
+                inner_len: 1,
+                rows: 1,
+                operands: vec![
+                    cells(vec![Some(0)]),
+                    cells(vec![Some(4)]),
+                    cells(vec![Some(5)]),
+                    Operand::Public(vec![1]),
+                ],
+                terms: vec![term(1, 0, 3), term(1, 1, 3), term(-1, 2, 3)],
+            },
+        ],
+    };
+    let proof = prover.prove(&statement, selection, &[packed], &[handle])?;
+    // This entry point receives only the public commitment, program and proof.
+    drop(prover);
+    akita::verify(&verifier, &statement, selection, &proof)
+}
+
+#[test]
+fn full_qwen3_layer_verifies_from_a_public_program_and_proof(
+) -> akita_fold_check::segment::Result<()> {
+    on_prover_stack(qwen3_one_layer)
+}
+
+fn qwen3_one_layer() -> akita_fold_check::segment::Result<()> {
+    let (layout, input, weights) = qwen_example();
+    let roles = [0; 4];
+    let program = layout.compile(roles)?;
+    let vars = program.sizes()[0].next_power_of_two().ilog2().max(21) as usize;
+    let catalog = workspace_schedule_catalog::<Config>(ChunkedWitnessCfg::default_non_chunked())?;
+    let row = catalog.resolve_key(&ScheduleLookupKey::single(
+        PolynomialGroupLayout::singleton(vars),
+    ))?;
+    let profile = row.profiles().final_group.clone();
+    let selection = row.selection();
+    let prover = Prover::setup(catalog, vars, 1)?;
+    let verifier = prover.verifier()?;
+    let mut source = layout.execute(roles, &input, &weights)?;
+    // Independent integer calculation of the same Q10 layer.
+    let expected_output = [3596, -1018, -397, 3375].map(scalar);
+    let actual_output: Vec<_> = program
+        .output_indices()
+        .iter()
+        .map(|&i| source[0][i])
+        .collect();
+    assert_eq!(actual_output, expected_output);
+    source[0].resize(1 << vars, scalar(0));
+    let commitment = prover.commit(&profile, &source[0])?;
+    let statement = program.bind(vec![commitment.committed_group.clone()])?;
+    let proof = prover.prove(&statement, selection, &source, &[commitment])?;
+    drop(source);
+    drop(prover);
+    akita::verify(&verifier, &statement, selection, &proof)?;
+    eprintln!(
+        "Qwen3 constraints={} lookups={} reductions={} opening={}",
+        statement.equations.len(),
+        statement.lookups.len(),
+        proof.reductions.len(),
+        proof.opening.len()
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches for two grouped Akita schedules"]
+fn qwen3_layers_fold_with_the_same_hidden_commitment() -> akita_fold_check::segment::Result<()> {
+    on_prover_stack(qwen3_forward_pair)
+}
+
+fn qwen3_forward_pair() -> akita_fold_check::segment::Result<()> {
+    use akita_config::{policy_of, CommitmentConfig, TrustedScheduleCatalog};
+    use akita_fold_check::segment::{
+        akita::Stage,
+        schedule::{plan_grouped, successor},
+    };
+    use akita_planner::emit::PrecommittedProducer;
+    use akita_schedules::ValidatedScheduleCatalog;
+
+    let (layout, input, weights) = qwen_example();
+    let input_b = [3596, -1018, -397, 3375];
+    let roles = [0, 1, 2, 3];
+    let vars = 21;
+    let chunks = ChunkedWitnessCfg::default_non_chunked();
+    let builtin = workspace_schedule_catalog::<Config>(chunks)?;
+    let input_row = builtin.resolve_key(&ScheduleLookupKey::single(
+        PolynomialGroupLayout::singleton(vars),
+    ))?;
+    let base = input_row;
+    let profile = input_row.profiles().final_group.clone();
+    let advice = builtin
+        .rows()
+        .filter(|row| {
+            row.profiles().precommitteds.is_empty()
+                && row.profiles().final_group.group.num_polynomials() == 1
+                && row.profiles().final_group.group.num_vars() >= 24
+        })
+        .min_by_key(|row| row.profiles().final_group.group.num_vars())
+        .ok_or("no dense advice profile")?
+        .profiles()
+        .final_group
+        .clone();
+    let producer =
+        |params| PrecommittedProducer::try_new(params, Config::committed_source_contract()?);
+    eprintln!("Planning the first Qwen3 stage");
+    let first = plan_grouped(
+        base,
+        [profile.clone(), advice.clone(), advice.clone()]
+            .into_iter()
+            .map(producer)
+            .collect::<std::result::Result<Vec<_>, _>>()?,
+    )?;
+    let mut precommits = successor(first.schedule())?;
+    precommits.extend([
+        producer(first.profiles().final_group.clone())?,
+        producer(advice.clone())?,
+        producer(advice.clone())?,
+    ]);
+    eprintln!("Planning the second Qwen3 stage");
+    let second = plan_grouped(base, precommits)?;
+    eprintln!("Using both grouped Qwen3 schedules");
+    let catalog = TrustedScheduleCatalog::new(
+        ValidatedScheduleCatalog::try_new(
+            Config::schedule_family_name(),
+            [&first, &second]
+                .iter()
+                .map(|row| (row.profiles().clone(), row.schedule().clone())),
+            &policy_of::<Config>(chunks),
+            Config::ring_challenge_config,
+        )?,
+        chunks,
+    )?;
+    let first_layout = first.profiles().opening_layout()?;
+    let second_layout = second.profiles().opening_layout()?;
+    let prover = Prover::setup(
+        catalog,
+        first_layout
+            .max_num_vars()
+            .max(second_layout.max_num_vars()),
+        first_layout
+            .num_total_polynomials()
+            .max(second_layout.num_total_polynomials()),
+    )?;
+    let verifier = prover.verifier()?;
+    let (model, weight) = layout.register_weights(&prover, &advice, &weights)?;
+    let mut previous = None;
+    let selections = [first.selection(), second.selection()];
+    let (segments, proof) = prover.prove_forward(b"qwen3-test", &selections, |layer| {
+        let mut witness = layout.execute_registered(
+            roles,
+            &model,
+            if layer == 0 { &input } else { &input_b },
+            &weights,
+        )?;
+        let program = layout.compile_registered(roles, &model)?;
+        let (input_profile, output_profile) = if layer == 0 {
+            (&profile, &first.profiles().final_group)
+        } else {
+            (
+                &first.profiles().final_group,
+                &second.profiles().final_group,
+            )
+        };
+        for (data, profile) in
+            witness
+                .iter_mut()
+                .zip([input_profile, &advice, &advice, output_profile])
+        {
+            data.resize(1 << profile.group.num_vars(), scalar(0));
+        }
+        let input_handle = match previous.take() {
+            Some(handle) => handle,
+            None => prover.commit(&profile, &witness[0])?,
+        };
+        let auxiliary = prover.commit(&advice, &witness[2])?;
+        let output_handle = prover.commit(output_profile, &witness[3])?;
+        if layer == 0 {
+            assert_eq!(&witness[3][..input_b.len()], &input_b.map(scalar));
+            previous = Some(clone_handle(&output_handle));
+        }
+        let handles = vec![
+            input_handle,
+            clone_handle(&weight),
+            auxiliary,
+            output_handle,
+        ];
+        let segment = program.bind(
+            handles
+                .iter()
+                .map(|handle| handle.committed_group.clone())
+                .collect(),
+        )?;
+        Ok(Stage {
+            segment,
+            handles,
+            witness,
+        })
+    })?;
+    drop(prover);
+    akita::verify_forward(&verifier, b"qwen3-test", &selections, &segments, &proof)?;
+    eprintln!(
+        "Qwen3 two-layer proof: reductions={:?} opening={}",
+        proof.reductions.iter().map(Vec::len).collect::<Vec<_>>(),
+        proof.opening.len()
+    );
+    Ok(())
+}
+
+fn clone_handle(handle: &akita::GroupWitness) -> akita::GroupWitness {
+    akita::GroupWitness {
+        committed_group: handle.committed_group.clone(),
+        private_handle: handle.private_handle.clone(),
+    }
+}
+
+fn qwen_example() -> (akita_fold_check::segment::qwen::Layout, [i64; 4], Vec<i64>) {
+    use akita_fold_check::segment::qwen::Layout;
+    let layout = Layout {
+        tokens: 2,
+        hidden: 2,
+        heads: 1,
+        kv_heads: 1,
+        head_width: 2,
+        intermediate: 2,
+        activation_bits: 18,
+        weight_bits: 16,
+        epsilon: 1,
+        exponent_scale: 1 << 31,
+        cos: vec![1024, 0],
+        sin: vec![0, 1024],
+        exp: (0..4096)
+            .map(|i| (4096.0 * (-(i as f64) / 256.0).exp()).round() as i64)
+            .collect(),
+        silu: (-16384..=16384)
+            .map(|i| (f64::from(i) / (1.0 + (-f64::from(i) / 1024.0).exp())).round() as i64)
+            .collect(),
+    };
+    let input = [1024, -512, -256, 768];
+    let weights: Vec<_> = (0..7)
+        .flat_map(|_| [1024, 0, 0, 1024])
+        .chain([1024; 8])
+        .collect();
+    (layout, input, weights)
+}

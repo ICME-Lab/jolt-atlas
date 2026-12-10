@@ -1,0 +1,195 @@
+use akita_transcript::{exchange_extension_group, ext_challenge, ProofChannel, ProtocolSiteId};
+use jolt_field::{Field, One, Ring, Unreduced, Zero};
+
+type Acc = <E as Unreduced>::Product;
+
+use super::{site, Result, E, F};
+
+pub(super) fn equality(point: &[E]) -> Vec<E> {
+    let mut weights = vec![E::one()];
+    for &value in point.iter().rev() {
+        let len = weights.len();
+        weights.resize(len * 2, E::zero());
+        for i in (0..len).rev() {
+            let high = weights[i] * value;
+            weights[2 * i] = weights[i] - high;
+            weights[2 * i + 1] = high;
+        }
+    }
+    weights
+}
+
+pub(super) fn product_point(left: &[E], right: &[E]) -> E {
+    left.iter().zip(right).fold(E::one(), |value, (a, b)| {
+        value * ((*a * *b) + (E::one() - *a) * (E::one() - *b))
+    })
+}
+
+fn interpolate(values: &[E], point: E) -> E {
+    // The product and the equality-weighted product have degree two and three.
+    let inv2 = E::new(F::from_u64((1u64 << 63) - 29), F::zero());
+    let delta = values[1] - values[0];
+    let second = values[2] - values[1] - delta;
+    let mut result = values[0] + delta * point + second * inv2 * point * (point - E::one());
+    if values.len() == 4 {
+        let inv6 = E::new(F::from_u64(3_074_457_345_618_258_593), F::zero());
+        let third = values[3] - values[2] - (values[2] - values[1]) - second;
+        result += third * inv6 * point * (point - E::one()) * (point - E::one() - E::one());
+    }
+    result
+}
+
+fn round(
+    channel: &mut impl ProofChannel,
+    stage: u32,
+    index: usize,
+    coefficients: &mut [E],
+    claim: &mut E,
+) -> Result<E> {
+    let round_site: ProtocolSiteId = site(stage, index);
+    exchange_extension_group::<F, E, _>(channel, round_site, coefficients)?;
+    let r = ext_challenge(channel, round_site)?;
+    let mut values = [E::zero(); 4];
+    values[0] = coefficients[0];
+    values[1] = *claim - coefficients[0];
+    values[2..=coefficients.len()].copy_from_slice(&coefficients[1..]);
+    *claim = interpolate(&values[..=coefficients.len()], r);
+    Ok(r)
+}
+
+pub(super) fn verify(
+    channel: &mut impl ProofChannel,
+    stage: u32,
+    rounds: usize,
+    unweighted_rounds: usize,
+    mut claim: E,
+) -> Result<(Vec<E>, E)> {
+    let mut point = Vec::with_capacity(rounds);
+    for index in 0..rounds {
+        let degree = if index < unweighted_rounds { 2 } else { 3 };
+        let mut coefficients = [E::zero(); 3];
+        point.push(round(
+            channel,
+            stage,
+            index,
+            &mut coefficients[..degree],
+            &mut claim,
+        )?);
+    }
+    Ok((point, claim))
+}
+
+// Terms carry a public multiplier and indices of their two multilinears.
+// Factoring the equality out of the gate keeps its leading coefficient
+// separate from the gate's quadratic leading coefficient.
+pub(super) fn prove(
+    channel: &mut impl ProofChannel,
+    stage: u32,
+    mut columns: Vec<Vec<E>>,
+    terms: &[(E, usize, usize)],
+    mut equality_point: &[E],
+    mut unweighted_rounds: usize,
+    mut claim: E,
+) -> Result<(Vec<E>, Vec<E>)> {
+    let mut width = columns[0].len();
+    let mut equality_scale = E::one();
+    let mut point = Vec::with_capacity(width.ilog2() as usize);
+    while width > 1 {
+        let weighted = unweighted_rounds == 0 && !equality_point.is_empty();
+        let rest = if weighted {
+            &equality_point[1..]
+        } else {
+            equality_point
+        };
+        let (low, high) = rest.split_at(rest.len().div_ceil(2));
+        let inner = equality(low);
+        let outer = equality(high);
+        let retained_units = if weighted {
+            1
+        } else {
+            width / 2 / (inner.len() * outer.len())
+        };
+        let l1 = if weighted {
+            equality_scale * equality_point[0]
+        } else {
+            E::one()
+        };
+        let l0 = if weighted {
+            equality_scale - l1
+        } else {
+            E::one()
+        };
+        let slope = l1 - l0;
+        let inverse = l1.inverse();
+        let mut q0 = Acc::zero();
+        let mut leading = Acc::zero();
+        let mut at_one = Acc::zero();
+        for (hi, &high_weight) in outer.iter().enumerate() {
+            let mut outer_q0 = Acc::zero();
+            let mut outer_leading = Acc::zero();
+            let mut outer_one = Acc::zero();
+            for (lo, &low_weight) in inner.iter().enumerate() {
+                let mut pair_q0 = Acc::zero();
+                let mut pair_leading = Acc::zero();
+                let mut pair_one = Acc::zero();
+                let start = (hi * inner.len() + lo) * retained_units;
+                for row in start..start + retained_units {
+                    for &(coefficient, a, b) in terms {
+                        let a0 = columns[a][2 * row];
+                        let a1 = columns[a][2 * row + 1];
+                        let b0 = columns[b][2 * row];
+                        let b1 = columns[b][2 * row + 1];
+                        pair_q0 += (coefficient * a0).mul_unreduced(b0);
+                        pair_leading += (coefficient * (a1 - a0)).mul_unreduced(b1 - b0);
+                        if inverse.is_none() {
+                            pair_one += (coefficient * a1).mul_unreduced(b1);
+                        }
+                    }
+                }
+                outer_q0 += low_weight.mul_unreduced(E::reduce_product(pair_q0));
+                outer_leading += low_weight.mul_unreduced(E::reduce_product(pair_leading));
+                if inverse.is_none() {
+                    outer_one += low_weight.mul_unreduced(E::reduce_product(pair_one));
+                }
+            }
+            q0 += high_weight.mul_unreduced(E::reduce_product(outer_q0));
+            leading += high_weight.mul_unreduced(E::reduce_product(outer_leading));
+            if inverse.is_none() {
+                at_one += high_weight.mul_unreduced(E::reduce_product(outer_one));
+            }
+        }
+        let q0 = E::reduce_product(q0);
+        let twice_leading = E::reduce_product(leading) * (E::one() + E::one());
+        let q1 = inverse.map_or_else(|| E::reduce_product(at_one), |inv| (claim - l0 * q0) * inv);
+        let q2 = q1 + q1 - q0 + twice_leading;
+        let q3 = q2 + q1 - q0 + twice_leading + twice_leading;
+        let mut coefficients = [l0 * q0, (l1 + slope) * q2, (l1 + slope + slope) * q3];
+        let degree = if weighted { 3 } else { 2 };
+        let r = round(
+            channel,
+            stage,
+            point.len(),
+            &mut coefficients[..degree],
+            &mut claim,
+        )?;
+        if weighted {
+            let u = equality_point[0];
+            equality_scale *= u * r + (E::one() - u) * (E::one() - r);
+            equality_point = rest;
+        } else {
+            unweighted_rounds = unweighted_rounds.saturating_sub(1);
+        }
+        for column in &mut columns {
+            for i in 0..width / 2 {
+                let lo = column[2 * i];
+                column[i] = lo + (column[2 * i + 1] - lo) * r;
+            }
+            column.truncate(width / 2);
+        }
+        width /= 2;
+        point.push(r);
+    }
+    let mut terminal: Vec<_> = columns.iter().map(|column| column[0]).collect();
+    exchange_extension_group::<F, E, _>(channel, site(stage, point.len() + 1), &mut terminal)?;
+    Ok((point, terminal))
+}

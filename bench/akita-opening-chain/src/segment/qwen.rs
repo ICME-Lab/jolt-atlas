@@ -1,0 +1,527 @@
+//! Public Q10 Qwen3 layer program. Compilation reads no private tensor values.
+mod circuit;
+
+use super::{shout::Lookup, Equation, Group, Result, Segment, F};
+use circuit::{Builder, Cell, Value};
+
+const Q: i128 = 1024;
+const FIELD_MARGIN: u128 = (u64::MAX as u128 - 58) / 8;
+
+#[derive(Clone)]
+pub struct Layout {
+    pub tokens: usize,
+    pub hidden: usize,
+    pub heads: usize,
+    pub kv_heads: usize,
+    pub head_width: usize,
+    pub intermediate: usize,
+    /// Signed integer widths of the fixed-point operands (including the sign).
+    pub activation_bits: u32,
+    pub weight_bits: u32,
+    pub epsilon: i64,
+    pub exponent_scale: i64,
+    pub cos: Vec<i64>,
+    pub sin: Vec<i64>,
+    pub exp: Vec<i64>,
+    pub silu: Vec<i64>,
+}
+
+pub type GroupRoles = [usize; 4];
+const INPUT: usize = 0;
+const WEIGHTS: usize = 1;
+const TRACE: usize = 2;
+const OUTPUT: usize = 3;
+
+/// Model parameters whose integer range was checked at registration.
+pub struct RegisteredWeights {
+    commitment: Group,
+    shape: [usize; 4],
+    bits: u32,
+}
+
+pub struct Program {
+    sizes: Vec<usize>,
+    equations: Vec<Equation>,
+    lookups: Vec<Lookup>,
+    group_roles: GroupRoles,
+    boundary_cells: usize,
+    output_indices: Vec<usize>,
+    domain: Vec<u8>,
+    registered_weights: Option<Group>,
+}
+
+impl Layout {
+    fn validate(&self) -> Result<()> {
+        let Self {
+            tokens,
+            hidden,
+            heads,
+            kv_heads,
+            head_width,
+            intermediate,
+            ..
+        } = *self;
+        if tokens == 0
+            || hidden == 0
+            || kv_heads == 0
+            || heads == 0
+            || heads % kv_heads != 0
+            || head_width == 0
+            || head_width % 2 != 0
+            || intermediate == 0
+            || self.epsilon <= 0
+            || self.epsilon as u128 >= FIELD_MARGIN
+            || self.exponent_scale <= 0
+            || self.exponent_scale as u128 > FIELD_MARGIN
+            || !(12..=20).contains(&self.activation_bits)
+            || !(2..=24).contains(&self.weight_bits)
+        {
+            return Err("invalid Qwen3 layer layout".into());
+        }
+        let rotary = tokens
+            .checked_mul(head_width / 2)
+            .ok_or("rotary size overflow")?;
+        if self.cos.len() != rotary
+            || self.sin.len() != rotary
+            || self
+                .cos
+                .iter()
+                .chain(&self.sin)
+                .any(|x| x.unsigned_abs() > Q as u64)
+            || self.exp.len() < 2
+            || self.exp.len() > 1 << 16
+            || self.exp[0] == 0
+            || self.exp.iter().any(|&x| !(0..=4096).contains(&x))
+            || self.silu.len() != 32 * Q as usize + 1
+            || self
+                .silu
+                .iter()
+                .any(|x| x.unsigned_abs() >= 1 << (self.activation_bits - 1))
+        {
+            return Err("invalid public Qwen3 tables".into());
+        }
+        let activation = 1_u128 << (self.activation_bits - 1);
+        let weight = 1_u128 << (self.weight_bits - 1);
+        for bound in [
+            activation * activation * 4096 * hidden.max(head_width) as u128,
+            activation * activation * head_width as u128 * 4,
+            activation
+                * weight
+                * hidden.max(intermediate).max(
+                    heads
+                        .checked_mul(head_width)
+                        .ok_or("query width overflow")?,
+                ) as u128,
+            activation * 4096 * tokens as u128 * 4,
+        ] {
+            if bound >= FIELD_MARGIN {
+                return Err("Qwen3 integer arithmetic exceeds the fp64 margin".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// The weights are seven row-major projection matrices (Q, K, V, O,
+    /// gate, up, down), then the four RMS gains (input, Q, K, post-attention).
+    pub fn compile(&self, group_roles: GroupRoles) -> Result<Program> {
+        let (program, _) = self.build(group_roles, None, None, false)?;
+        Ok(program)
+    }
+
+    pub fn execute(
+        &self,
+        group_roles: GroupRoles,
+        input: &[i64],
+        weights: &[i64],
+    ) -> Result<Vec<Vec<F>>> {
+        let (_, source) = self.build(group_roles, Some((input, weights)), None, false)?;
+        source.ok_or_else(|| "missing Qwen3 witness".into())
+    }
+
+    fn weight_shape(&self) -> [usize; 4] {
+        [
+            self.hidden,
+            self.heads * self.head_width,
+            self.kv_heads * self.head_width,
+            self.intermediate,
+        ]
+    }
+
+    fn check_weight_values(&self, values: &[i64]) -> Result<()> {
+        let [hidden, q, kv, middle] = self.weight_shape();
+        let count = (2 * q + 2 * kv + 3 * middle) * hidden + 2 * (hidden + self.head_width);
+        let limit = 1_i64 << (self.weight_bits - 1);
+        if values.len() != count || values.iter().any(|x| !(-limit..limit).contains(x)) {
+            return Err("invalid Qwen3 weight count or signed range".into());
+        }
+        Ok(())
+    }
+
+    /// Check and commit the quantized weights once during model registration.
+    /// The verifier keeps this registration as part of the public model.
+    pub fn register_weights(
+        &self,
+        prover: &super::akita::Prover,
+        profile: &akita_params::GroupCommitPhaseParams,
+        weights: &[i64],
+    ) -> Result<(RegisteredWeights, super::akita::GroupWitness)> {
+        self.validate()?;
+        self.check_weight_values(weights)?;
+        let len = 1_usize
+            .checked_shl(profile.group.num_vars() as u32)
+            .ok_or("invalid weight profile")?;
+        if weights.len() > len {
+            return Err("weight profile is too small".into());
+        }
+        let mut packed: Vec<_> = weights.iter().map(|&value| super::scalar(value)).collect();
+        packed.resize(len, super::scalar(0));
+        let handle = prover.commit(profile, &packed)?;
+        let registration = RegisteredWeights {
+            commitment: handle.committed_group.clone(),
+            shape: self.weight_shape(),
+            bits: self.weight_bits,
+        };
+        Ok((registration, handle))
+    }
+
+    pub fn compile_registered(
+        &self,
+        roles: GroupRoles,
+        weights: &RegisteredWeights,
+    ) -> Result<Program> {
+        Ok(self.build(roles, None, Some(weights), false)?.0)
+    }
+
+    pub fn execute_registered(
+        &self,
+        roles: GroupRoles,
+        model: &RegisteredWeights,
+        input: &[i64],
+        weights: &[i64],
+    ) -> Result<Vec<Vec<F>>> {
+        self.build(roles, Some((input, weights)), Some(model), false)?
+            .1
+            .ok_or_else(|| "missing Qwen3 witness".into())
+    }
+
+    /// Get the public group capacities before registering the model weights.
+    pub fn registered_sizes(&self, roles: GroupRoles) -> Result<Vec<usize>> {
+        Ok(self.build(roles, None, None, true)?.0.sizes)
+    }
+
+    fn build(
+        &self,
+        roles: GroupRoles,
+        source: Option<(&[i64], &[i64])>,
+        registered: Option<&RegisteredWeights>,
+        sizing: bool,
+    ) -> Result<(Program, Option<Vec<Vec<F>>>)> {
+        self.validate()?;
+        if roles.iter().any(|&role| role >= roles.len())
+            || (0..=*roles.iter().max().unwrap()).any(|role| !roles.contains(&role))
+        {
+            return Err("invalid Qwen3 commitment group numbering".into());
+        }
+        let mut b = Builder::new(roles, source, !sizing && source.is_none());
+        let query = self.heads * self.head_width;
+        let kv = self.kv_heads * self.head_width;
+        let x = b.input(
+            INPUT,
+            self.tokens
+                .checked_mul(self.hidden)
+                .ok_or("input size overflow")?,
+        )?;
+        let mut matrices = Vec::new();
+        for (out, in_) in [
+            (query, self.hidden),
+            (kv, self.hidden),
+            (kv, self.hidden),
+            (self.hidden, query),
+            (self.intermediate, self.hidden),
+            (self.intermediate, self.hidden),
+            (self.hidden, self.intermediate),
+        ] {
+            matrices.push(b.input(WEIGHTS, out.checked_mul(in_).ok_or("weight size overflow")?)?);
+        }
+        let gains = [
+            b.input(WEIGHTS, self.hidden)?,
+            b.input(WEIGHTS, self.head_width)?,
+            b.input(WEIGHTS, self.head_width)?,
+            b.input(WEIGHTS, self.hidden)?,
+        ];
+        if let Some(registered) = registered {
+            if roles.iter().filter(|&&role| role == roles[WEIGHTS]).count() != 1
+                || registered.bits != self.weight_bits
+                || registered.shape != self.weight_shape()
+            {
+                return Err("registered model weights do not match the layer layout".into());
+            }
+            if let Some((_, weights)) = source {
+                self.check_weight_values(weights)?;
+            }
+        } else if !sizing {
+            for cell in matrices.iter().flatten().chain(gains.iter().flatten()) {
+                b.signed(*cell, self.weight_bits)?;
+            }
+        }
+        for &cell in &x {
+            b.signed(cell, self.activation_bits)?;
+        }
+
+        let u = self.norm(&mut b, &x, &gains[0])?;
+        let q = self.linear(&mut b, &u, &matrices[0], self.hidden, query)?;
+        let k = self.linear(&mut b, &u, &matrices[1], self.hidden, kv)?;
+        let v = self.linear(&mut b, &u, &matrices[2], self.hidden, kv)?;
+        let q = self.rotary(&mut b, &q, &gains[1], self.heads)?;
+        let k = self.rotary(&mut b, &k, &gains[2], self.kv_heads)?;
+        let attention = self.attention(&mut b, &q, &k, &v)?;
+        let branch = self.linear(&mut b, &attention, &matrices[3], query, self.hidden)?;
+        let skip = self.residual(&mut b, &x, &branch, TRACE)?;
+        let m = self.norm(&mut b, &skip, &gains[3])?;
+        let gate = self.linear(&mut b, &m, &matrices[4], self.hidden, self.intermediate)?;
+        let up = self.linear(&mut b, &m, &matrices[5], self.hidden, self.intermediate)?;
+        let limit = 16 * Q;
+        let min = Value::from(-limit);
+        let max = Value::from(limit);
+        let mut gated = Vec::with_capacity(gate.len());
+        for (x, u) in gate.into_iter().zip(up) {
+            let floor = b.max(x.into(), min, self.activation_bits)?;
+            let clipped = b.min(floor.into(), max, self.activation_bits)?;
+            let addr = b.affine(TRACE, &[(1, clipped.into()), (1, limit.into())])?;
+            let value = b.read_table(32, &self.silu, addr)?;
+            let upper = b.affine(TRACE, &[(1, floor.into()), (-1, clipped.into())])?;
+            let activation = b.affine(TRACE, &[(1, value.into()), (1, upper.into())])?;
+            b.signed(activation, self.activation_bits)?;
+            let product = b.mul(activation, u)?;
+            gated.push(b.fixed_div(product, Q, self.activation_bits)?);
+        }
+        let down = self.linear(&mut b, &gated, &matrices[6], self.intermediate, self.hidden)?;
+        let output = self.residual(&mut b, &skip, &down, OUTPUT)?;
+        let output_indices = output.iter().map(|cell| cell.offset).collect();
+        let (sizes, equations, lookups, source) = b.finish()?;
+        let domain = format!(
+            "qwen3/q10/v1/{}/{}/{}/{}/{}/{}/{}/{:?}",
+            self.tokens,
+            self.hidden,
+            self.heads,
+            self.kv_heads,
+            self.head_width,
+            self.intermediate,
+            self.exponent_scale,
+            roles,
+        )
+        .into_bytes();
+        Ok((
+            Program {
+                sizes,
+                equations,
+                lookups,
+                group_roles: roles,
+                boundary_cells: x.len(),
+                output_indices,
+                domain,
+                registered_weights: registered.map(|model| model.commitment.clone()),
+            },
+            source,
+        ))
+    }
+
+    fn residual(
+        &self,
+        b: &mut Builder<'_>,
+        x: &[Cell],
+        y: &[Cell],
+        role: usize,
+    ) -> Result<Vec<Cell>> {
+        x.iter()
+            .zip(y)
+            .map(|(&x, &y)| {
+                let z = b.affine(role, &[(1, x.into()), (1, y.into())])?;
+                b.signed(z, self.activation_bits)?;
+                Ok(z)
+            })
+            .collect()
+    }
+
+    fn linear(
+        &self,
+        b: &mut Builder<'_>,
+        x: &[Cell],
+        w: &[Cell],
+        input: usize,
+        output: usize,
+    ) -> Result<Vec<Cell>> {
+        let mut result = Vec::with_capacity(x.len() / input * output);
+        for row in x.chunks_exact(input) {
+            for weight in w.chunks_exact(input) {
+                let raw = b.dot(row, weight)?;
+                result.push(b.fixed_div(raw, Q, self.activation_bits)?);
+            }
+        }
+        Ok(result)
+    }
+
+    fn norm(&self, b: &mut Builder<'_>, x: &[Cell], gain: &[Cell]) -> Result<Vec<Cell>> {
+        let width = gain.len();
+        let mut result = Vec::with_capacity(x.len());
+        for row in x.chunks_exact(width) {
+            let square = b.dot(row, row)?;
+            let scaled = b.affine(TRACE, &[(4096, square.into())])?;
+            let mean = b.floor(scaled, width as i128)?;
+            let radicand = b.affine(
+                TRACE,
+                &[(1, mean.into()), (1, (self.epsilon as i128).into())],
+            )?;
+            let root = b.sqrt(radicand, self.activation_bits + 6)?;
+            for (&x, &gain) in row.iter().zip(gain) {
+                let n = b.affine(TRACE, &[(Q * 64, x.into())])?;
+                let normalized = b.round_div(n, root, self.activation_bits)?;
+                let raw = b.mul(normalized, gain)?;
+                result.push(b.fixed_div(raw, Q, self.activation_bits)?);
+            }
+        }
+        Ok(result)
+    }
+
+    fn rotary(
+        &self,
+        b: &mut Builder<'_>,
+        src: &[Cell],
+        gain: &[Cell],
+        heads: usize,
+    ) -> Result<Vec<Cell>> {
+        let norm = self.norm(b, src, gain)?;
+        let width = self.head_width;
+        let half = width / 2;
+        let mut result = Vec::with_capacity(norm.len());
+        for (i, row) in norm.chunks_exact(width).enumerate() {
+            let token = i / heads;
+            for d in 0..width {
+                let k = token * half + d % half;
+                let sin = self.sin[k] as i128 * if d < half { -1 } else { 1 };
+                let x = b.affine(
+                    TRACE,
+                    &[
+                        (self.cos[k] as i128, row[d].into()),
+                        (sin, row[(d + half) % width].into()),
+                    ],
+                )?;
+                result.push(b.fixed_div(x, Q, self.activation_bits)?);
+            }
+        }
+        Ok(result)
+    }
+
+    fn attention(
+        &self,
+        b: &mut Builder<'_>,
+        q: &[Cell],
+        k: &[Cell],
+        v: &[Cell],
+    ) -> Result<Vec<Cell>> {
+        let d = self.head_width;
+        let score_bits = 2 * self.activation_bits + d.next_power_of_two().ilog2();
+        let gap_bits = (FIELD_MARGIN / self.exponent_scale as u128).ilog2();
+        let mut output = Vec::with_capacity(q.len());
+        for t in 0..self.tokens {
+            for h in 0..self.heads {
+                let kv = h / (self.heads / self.kv_heads);
+                let q_start = (t * self.heads + h) * d;
+                let kv_index = |s: usize| (s * self.kv_heads + kv) * d;
+                let mut scores = Vec::new();
+                for s in 0..=t {
+                    let k_start = kv_index(s);
+                    scores.push(b.dot(&q[q_start..q_start + d], &k[k_start..k_start + d])?);
+                }
+                let mut max = scores[0];
+                for &score in &scores[1..] {
+                    max = b.max(max.into(), score.into(), score_bits)?;
+                }
+                let mut weights = Vec::new();
+                for score in scores {
+                    let gap = b.affine(TRACE, &[(1, max.into()), (-1, score.into())])?;
+                    b.unsigned(gap, gap_bits)?;
+                    let scaled = b.affine(TRACE, &[(self.exponent_scale as i128, gap.into())])?;
+                    let raw = b.floor(scaled, 1 << 44)?;
+                    // Constrain the quotient to the range implied by the scaled gap.
+                    b.unsigned(
+                        raw,
+                        (gap_bits + (self.exponent_scale as u64).ilog2() + 1).saturating_sub(44),
+                    )?;
+                    let addr = b.min(raw.into(), ((self.exp.len() - 1) as i128).into(), 32)?;
+                    weights.push(b.read_table(33, &self.exp, addr)?);
+                }
+                let denom_terms: Vec<_> =
+                    weights.iter().map(|&weight| (1, weight.into())).collect();
+                let denom = b.affine(TRACE, &denom_terms)?;
+                for d in 0..d {
+                    let values: Vec<_> = (0..=t).map(|s| v[kv_index(s) + d]).collect();
+                    let n = b.dot(&weights, &values)?;
+                    output.push(b.round_div(n, denom, self.activation_bits)?);
+                }
+            }
+        }
+        Ok(output)
+    }
+}
+
+impl Program {
+    pub fn sizes(&self) -> &[usize] {
+        &self.sizes
+    }
+
+    pub fn bind(self, groups: Vec<Group>) -> Result<Segment> {
+        if groups.len() != self.sizes.len()
+            || groups.iter().zip(&self.sizes).any(|(group, size)| {
+                1_usize
+                    .checked_shl(group.profile().group.num_vars() as u32)
+                    .is_none_or(|limit| limit < *size)
+            })
+        {
+            return Err("commitment domains do not cover this Qwen3 program".into());
+        }
+        if self
+            .registered_weights
+            .as_ref()
+            .is_some_and(|model| *model != groups[self.group_roles[WEIGHTS]])
+        {
+            return Err("segment weight commitment differs from the registered model".into());
+        }
+        let input = self.input_group();
+        let output = self.output_group();
+        let dedicated = self
+            .group_roles
+            .iter()
+            .filter(|&&group| group == input)
+            .count()
+            == 1
+            && self
+                .group_roles
+                .iter()
+                .filter(|&&group| group == output)
+                .count()
+                == 1;
+        Ok(Segment {
+            domain: self.domain,
+            equations: self.equations,
+            lookups: self.lookups,
+            groups,
+            boundary: dedicated.then_some(super::Boundary {
+                input,
+                output,
+                cells: self.boundary_cells,
+            }),
+        })
+    }
+
+    pub fn input_group(&self) -> usize {
+        self.group_roles[INPUT]
+    }
+    pub fn output_indices(&self) -> &[usize] {
+        &self.output_indices
+    }
+
+    pub fn output_group(&self) -> usize {
+        self.group_roles[OUTPUT]
+    }
+}

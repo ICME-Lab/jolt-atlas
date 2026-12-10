@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Export Q10 parameters and token embeddings for a Qwen3 layer-zero proof."""
+
+import argparse
+import json
+from math import sqrt
+from pathlib import Path
+import struct
+
+import numpy as np
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkpoint", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("tokens", type=int, nargs="+")
+    args = parser.parse_args()
+    config = json.loads((args.checkpoint / "config.json").read_text())
+    if (config["model_type"] != "qwen3" or config["attention_bias"]
+            or config.get("rope_scaling") or config.get("use_sliding_window")):
+        parser.error("expected a bias-free Qwen3 model with full attention")
+    weights_path = args.checkpoint / "model.safetensors"
+    with weights_path.open("rb") as stream:
+        header_len, = struct.unpack("<Q", stream.read(8))
+        header = json.loads(stream.read(header_len))
+    if any(i < 0 or i >= config["vocab_size"] for i in args.tokens):
+        parser.error("token ID outside the vocabulary")
+
+    def tensor(name):
+        entry = header[name]
+        if entry["dtype"] != "BF16":
+            raise ValueError(f"expected BF16 for {name}")
+        return np.memmap(weights_path, dtype="<u2", mode="r",
+                         offset=8 + header_len + entry["data_offsets"][0], shape=tuple(entry["shape"]))
+
+    def q10(bits):
+        values = (bits.astype(np.uint32) << 16).view(np.float32).astype(np.float64)
+        return np.floor(1024 * values + 0.5).astype("<i8")
+
+    tokens = len(args.tokens)
+    head = config["head_dim"]
+    theta = config["rope_theta"]
+    angle = np.arange(tokens)[:, None] * theta ** (-np.arange(0, head, 2) / head)
+    cos = np.floor(1024 * np.cos(angle) + 0.5).astype("<i8")
+    sin = np.floor(1024 * np.sin(angle) + 0.5).astype("<i8")
+    exp = np.floor(4096 * np.exp(-np.arange(4096) / 256) + 0.5).astype("<i8")
+    keys = np.arange(-16384, 16385)
+    silu = np.floor(keys / (1 + np.exp(-keys / 1024)) + 0.5).astype("<i8")
+    silu[0], silu[-1] = 0, 16384
+    tensor_names = [
+        "self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.o_proj",
+        "mlp.gate_proj", "mlp.up_proj", "mlp.down_proj", "input_layernorm",
+        "self_attn.q_norm", "self_attn.k_norm", "post_attention_layernorm",
+    ]
+    parameters = [q10(tensor(f"model.layers.0.{name}.weight")) for name in tensor_names]
+    magnitude = max(max(-int(a.min()) - 1, int(a.max())) for a in parameters)
+    weight_bits = max(2, magnitude.bit_length() + 1)
+    with args.output.open("wb") as stream:
+        stream.write(b"QWEN3Q10")
+        stream.write(struct.pack("<10q", tokens, config["hidden_size"], config["num_attention_heads"],
+                                 config["num_key_value_heads"], head, config["intermediate_size"],
+                                 20, weight_bits, round(config["rms_norm_eps"] * 1024**2 * 4096),
+                                 round((1 << 24) * 256 / sqrt(head))))
+        for values in (cos, sin, exp, silu, q10(tensor("model.embed_tokens.weight")[args.tokens])):
+            values.tofile(stream)
+        for values in parameters:
+            values.tofile(stream)
+
+
+if __name__ == "__main__":
+    main()

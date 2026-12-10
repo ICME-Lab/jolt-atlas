@@ -63,3 +63,49 @@ every boundary and carry handoff and admits the selected rows into one
 validated schedule catalog. It reports ideal bit-packed witness bytes,
 excluding commitment state, other live tensors and allocation overhead.
 See [the 28-layer search log](results/layer-planner-28.log).
+
+## Qwen3 forward layer
+
+The `segment` library builds a public program for a Q10 Qwen3 layer.
+`qwen::Layout::compile_registered` fixes the program from the architecture,
+the public rotary and lookup tables, and the registered model weight
+commitment. The private `execute_registered` path fills the canonical
+tensors. A committed tensor referenced by two relations has one identity
+in the public program.
+
+Arithmetic reductions use fp64's quadratic extension, compressed
+sumcheck, and split equality. Shout reads use four-bit one-hot chunks and
+sparse address rounds. The CPU path currently packs these chunks into
+dense Akita groups. Segment sumcheck challenges carry no Pow and native
+Akita uses its schedule's transcript policy.
+
+`segment::akita::verify` takes the public statement and a proof. For a
+forward chain, use `prove_forward` and `verify_forward` with the public
+schedule selections. Input and output have dedicated groups. The next
+layer reuses the preceding hidden output commitment, and Akita folds
+each stage into one closing opening. The verifier's program and model
+registration come from the verifier's configuration.
+
+With the pinned Akita checkout and patch described above, the CPU tests are:
+
+```sh
+cargo +1.99.1 test --test forward_segment -- --nocapture
+```
+
+For layer zero of a bias-free BF16 Qwen3 checkpoint, export the public
+layout and prover inputs, then check the grouped schedule or run the CPU
+proof. The weight commitment is registered from this checkpoint.
+The verification call takes only the registered statement and proof.
+
+```sh
+python3 ../qwen3_segment_input.py "$QWEN3_CHECKPOINT" /tmp/qwen3-layer-input.bin 151644 8948
+cargo +1.99.1 run --release --bin qwen3-layer -- /tmp/qwen3-layer-input.bin --plan
+cargo +1.99.1 run --release --bin qwen3-layer -- /tmp/qwen3-layer-input.bin
+```
+
+The export uses a signed 20-bit activation bound for this CPU configuration
+and derives the weight width from the quantized checkpoint. The real
+checkpoint runs and their proof sizes are in
+[the forward-layer log](results/qwen3-forward-layer.log). The additional
+two-layer test searches for compatible grouped schedules and is opt-in
+with `-- --ignored --nocapture`.

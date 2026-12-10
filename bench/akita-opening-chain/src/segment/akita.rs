@@ -1,0 +1,294 @@
+//! Adapter from verified segment evaluations to native Akita fold statements.
+use akita_config::{proof_optimized::fp64, RecursiveCommitmentConfig, TrustedScheduleCatalog};
+use akita_cpu_backend::{AkitaProverSetup, CommitOutput, CpuBackend, DensePoly, GroupContext};
+use akita_params::{GroupCommitPhaseParams, OpeningScheduleSelection};
+use akita_pcs::AkitaCommitmentScheme;
+use akita_prover::execution::{OpeningChainProver, OpeningFoldStage};
+use akita_transcript::new_prover_channel;
+use akita_types::{GroupBatchStatement, OpeningClaims, PolynomialGroupClaims};
+use akita_verifier::{AkitaVerifier, SetupPolicy};
+
+use super::{Evaluation, Result, Segment, E, F};
+
+pub type Config = RecursiveCommitmentConfig<fp64::Dense>;
+pub type GroupWitness = CommitOutput<F, E>;
+
+pub struct Proof {
+    pub reductions: Vec<u8>,
+    pub opening: Vec<u8>,
+}
+
+pub struct Prover {
+    scheme: AkitaCommitmentScheme<Config>,
+    setup: AkitaProverSetup<F>,
+    backend: CpuBackend<F, E>,
+}
+
+impl Prover {
+    pub fn setup(
+        catalog: TrustedScheduleCatalog<Config>,
+        vars: usize,
+        groups: usize,
+    ) -> Result<Self> {
+        let scheme = AkitaCommitmentScheme::new(catalog);
+        let setup = scheme.setup_prover(vars, groups)?;
+        let backend = CpuBackend::new(setup.expanded.clone())?;
+        Ok(Self {
+            scheme,
+            setup,
+            backend,
+        })
+    }
+
+    pub fn verifier(&self) -> Result<AkitaVerifier<Config>> {
+        Ok(self
+            .scheme
+            .verifier(self.scheme.setup_verifier(&self.setup)?)?)
+    }
+
+    pub fn commit(&self, profile: &GroupCommitPhaseParams, witness: &[F]) -> Result<GroupWitness> {
+        let polynomial = DensePoly::from_field_evals(profile.group.num_vars(), witness)?;
+        let source = self.backend.import_source(vec![polynomial])?;
+        Ok(self.backend.commit(
+            self.scheme.schedules(),
+            &source,
+            GroupContext::explicit(profile),
+        )?)
+    }
+
+    /// Standalone segment proving. A forward chain can instead take the same
+    /// evaluation claims into its staged prover and close them at the end.
+    pub fn prove(
+        &self,
+        segment: &Segment,
+        selected: OpeningScheduleSelection,
+        witness: &[Vec<F>],
+        handles: &[GroupWitness],
+    ) -> Result<Proof> {
+        check_handles(segment, handles)?;
+        let (reductions, evaluations) = segment.prove(witness)?;
+        let public = statement(segment, selected, evaluations)?;
+        let catalog = self.scheme.schedules();
+        let row = catalog.resolve_selection(selected)?;
+        let ids = akita_config::required_setup_prefix_slot_ids_for_schedule(
+            row.schedule(),
+            &row.profiles().opening_layout()?,
+        )?;
+        let prefixes = self
+            .backend
+            .import_setup_prefixes(&self.setup.prefix_slots, &ids)?;
+        let domain = opening_domain(&reductions);
+        let mut channel = new_prover_channel(&domain);
+        OpeningChainProver::<Config, _>::new(
+            self.setup.expanded.descriptor(),
+            catalog,
+            &prefixes,
+            &self.backend,
+            &mut channel,
+        )
+        .close(
+            OpeningFoldStage {
+                statement: public,
+                handles: handles
+                    .iter()
+                    .map(|source| source.private_handle.clone())
+                    .collect(),
+            },
+            None,
+        )?;
+        Ok(Proof {
+            reductions,
+            opening: channel.narg_string().to_vec(),
+        })
+    }
+}
+
+fn opening_domain(reductions: &[u8]) -> Vec<u8> {
+    [b"atlas/forward-segment/akita/v1".as_slice(), reductions].concat()
+}
+
+pub fn statement(
+    segment: &Segment,
+    selected: OpeningScheduleSelection,
+    evaluations: Vec<Evaluation>,
+) -> Result<GroupBatchStatement<'_, E, F>> {
+    if evaluations.len() != segment.groups.len() {
+        return Err("wrong number of Akita opening claims".into());
+    }
+    let groups = evaluations
+        .into_iter()
+        .zip(&segment.groups)
+        .map(|(evaluation, commitment)| {
+            PolynomialGroupClaims::new(evaluation.point, vec![evaluation.value], commitment)
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(GroupBatchStatement::new(
+        selected,
+        OpeningClaims::from_groups(groups)?,
+    )?)
+}
+
+pub fn verify(
+    verifier: &AkitaVerifier<Config>,
+    segment: &Segment,
+    selected: OpeningScheduleSelection,
+    proof: &Proof,
+) -> Result<()> {
+    let public = statement(segment, selected, segment.verify(&proof.reductions)?)?;
+    verifier
+        .opening_chain(
+            &proof.opening,
+            &opening_domain(&proof.reductions),
+            SetupPolicy::Check(None),
+        )
+        .close(public)?;
+    Ok(())
+}
+
+pub struct Stage {
+    pub segment: Segment,
+    pub witness: Vec<Vec<F>>,
+    pub handles: Vec<GroupWitness>,
+}
+
+pub struct ForwardProof {
+    pub reductions: Vec<Vec<u8>>,
+    pub opening: Vec<u8>,
+}
+
+impl Prover {
+    /// Ask the prover for the next segment after the previous Akita fold.
+    /// The schedule selections are public and fixed before the first fold.
+    pub fn prove_forward(
+        &self,
+        session: &[u8],
+        selections: &[OpeningScheduleSelection],
+        mut next: impl FnMut(usize) -> Result<Stage>,
+    ) -> Result<(Vec<Segment>, ForwardProof)> {
+        if selections.is_empty() {
+            return Err("empty forward proof".into());
+        }
+        let catalog = self.scheme.schedules();
+        let mut ids = Vec::new();
+        for &selection in selections {
+            let row = catalog.resolve_selection(selection)?;
+            ids.extend(akita_config::required_setup_prefix_slot_ids_for_schedule(
+                row.schedule(),
+                &row.profiles().opening_layout()?,
+            )?);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let prefixes = self
+            .backend
+            .import_setup_prefixes(&self.setup.prefix_slots, &ids)?;
+        let domain = forward_domain(session);
+        let mut channel = new_prover_channel(&domain);
+        let mut chain = OpeningChainProver::<Config, _>::new(
+            self.setup.expanded.descriptor(),
+            catalog,
+            &prefixes,
+            &self.backend,
+            &mut channel,
+        );
+        let mut segments = Vec::new();
+        let mut reductions = Vec::new();
+        for (i, &selection) in selections.iter().enumerate() {
+            let Stage {
+                segment,
+                witness,
+                handles,
+            } = next(i)?;
+            check_boundary(segments.last(), &segment)?;
+            check_handles(&segment, &handles)?;
+            let (reduction, evaluations) = segment.prove(&witness)?;
+            let stage = OpeningFoldStage {
+                statement: statement(&segment, selection, evaluations)?,
+                handles: handles
+                    .into_iter()
+                    .map(|source| source.private_handle)
+                    .collect(),
+            };
+            let Some(&next_selection) = selections.get(i + 1) else {
+                chain.close(stage, None)?;
+                reductions.push(reduction);
+                segments.push(segment);
+                return Ok((
+                    segments,
+                    ForwardProof {
+                        reductions,
+                        opening: channel.narg_string().to_vec(),
+                    },
+                ));
+            };
+            chain.fold(stage, next_selection)?;
+            reductions.push(reduction);
+            segments.push(segment);
+        }
+        Err("missing terminal segment".into())
+    }
+}
+
+pub fn verify_forward(
+    verifier: &AkitaVerifier<Config>,
+    session: &[u8],
+    selections: &[OpeningScheduleSelection],
+    segments: &[Segment],
+    proof: &ForwardProof,
+) -> Result<()> {
+    if segments.is_empty()
+        || segments.len() != selections.len()
+        || segments.len() != proof.reductions.len()
+    {
+        return Err("forward proof does not match the public segment count".into());
+    }
+    let domain = forward_domain(session);
+    let mut chain = verifier.opening_chain(&proof.opening, &domain, SetupPolicy::Check(None));
+    for (i, (segment, reduction)) in segments.iter().zip(&proof.reductions).enumerate() {
+        check_boundary(i.checked_sub(1).map(|j| &segments[j]), segment)?;
+        let public = statement(segment, selections[i], segment.verify(reduction)?)?;
+        let Some(&next_selection) = selections.get(i + 1) else {
+            chain.close(public)?;
+            return Ok(());
+        };
+        chain.fold(public, next_selection)?;
+    }
+    Err("missing terminal segment".into())
+}
+
+fn forward_domain(session: &[u8]) -> Vec<u8> {
+    [b"atlas/forward-segment/akita-chain/v1".as_slice(), session].concat()
+}
+
+fn check_boundary(previous: Option<&Segment>, current: &Segment) -> Result<()> {
+    let boundary = current.boundary.ok_or("missing forward boundary")?;
+    if boundary.input == boundary.output
+        || boundary.input >= current.groups.len()
+        || boundary.output >= current.groups.len()
+    {
+        return Err("invalid forward boundary".into());
+    }
+    if let Some(previous) = previous {
+        let prev = previous
+            .boundary
+            .ok_or("missing previous output commitment")?;
+        if boundary.cells != prev.cells
+            || current.groups[boundary.input] != previous.groups[prev.output]
+        {
+            return Err("the segment input differs from the preceding output commitment".into());
+        }
+    }
+    Ok(())
+}
+
+fn check_handles(segment: &Segment, handles: &[GroupWitness]) -> Result<()> {
+    if handles.len() != segment.groups.len()
+        || handles
+            .iter()
+            .zip(&segment.groups)
+            .any(|(handle, group)| handle.committed_group != *group)
+    {
+        return Err("private commitment handles differ from the segment statement".into());
+    }
+    Ok(())
+}

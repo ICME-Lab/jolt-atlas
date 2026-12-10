@@ -1,0 +1,3 @@
+url = "https://github.com/LayerZero-Labs/akita.git"
+revision = "b2a2506e0f3b4f86321106d253c4a8521c434e99"
+directory = "cuda/akita/reference/upstream"

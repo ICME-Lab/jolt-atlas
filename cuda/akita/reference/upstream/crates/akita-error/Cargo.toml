@@ -1,0 +1,15 @@
+[package]
+name = "akita-error"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+license = "Apache-2.0 OR MIT"
+description = "Protocol errors and checked integer arithmetic shared by Akita crates"
+repository = "https://github.com/LayerZero-Labs/akita"
+readme = "../../README.md"
+
+[dependencies]
+thiserror = "2.0"
+
+[lints]
+workspace = true

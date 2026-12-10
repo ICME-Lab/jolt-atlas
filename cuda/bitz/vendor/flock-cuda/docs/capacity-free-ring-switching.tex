@@ -1,0 +1,738 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1.2in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\newcommand{\F}{\mathbb{F}}
+\newcommand{\Ftwo}{\F_2}
+\newcommand{\eq}{\mathsf{eq}}
+\newcommand{\rowof}{\mathrm{row}}
+\newcommand{\colof}{\mathrm{col}}
+\newcommand{\fjag}{\hat f_{\mathrm{jag}}}
+\newcommand{\qpkd}{q_{\mathrm{pkd}}}
+\newcommand{\qbits}{q_{\mathrm{bits}}}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{remark}[theorem]{Remark}
+
+\title{Capacity-Free Ring Switching for Jagged\\ Polynomial Commitments}
+\author{DRAFT --- author list and references to be settled}
+\date{July 27, 2026 --- revised September 10, 2026\\
+{\small (protocol only; engineering measurements live in
+\texttt{docs/yukon-optimizations.tex})}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+When ring switching \cite{dp-ringswitch} is composed with a jagged
+(stacked-column) commitment \cite{jagged}, its weight and sumcheck live
+on the \emph{virtual} (capacity-padded) domain, so the prover pays one
+fold-map evaluation per virtual word --- proportional to provisioned
+capacity, not committed data. We merge the two reductions into one
+sumcheck over the dense domain, making this cost count-proportional.
+The verifier's resulting obligation --- a succinct evaluation of the
+jagged multilinear \emph{twisted} by the $\Ftwo$-linear fold map $\Phi$
+--- is discharged by writing $\Phi$ as a linearized polynomial
+$\sum_j c_j x^{2^j}$: since Frobenius commutes with the eq-product
+structure at Boolean points, the twisted evaluation equals a known
+combination of $128$ \emph{ordinary} jagged evaluations at
+Frobenius-powered points, delegated by a single batched sumcheck of the
+existing assist form with deterministic weights.
+\end{abstract}
+
+\section{Setting}\label{sec:setting}
+
+$\F = \F_{2^{128}}$; $\eq(\tau, x) = \prod_i (\tau_i x_i +
+(1{-}\tau_i)(1{-}x_i))$; hats denote multilinear extensions; $z^{2^j}$
+is the coordinate-wise Frobenius power of a point $z$.
+
+\paragraph{Ring switching.} A bit-level claim on an $\Ftwo$-valued
+witness $\qbits$, packed $128$ bits per $\F$-word into $\qpkd$, is
+reduced by ring switching to an inner-product claim over the
+$2^{\ell}$-word packed domain,
+\begin{equation}\label{eq:rs}
+  \textstyle\sum_{e \in \{0,1\}^{\ell}} \qpkd(e)\, b(e) = t,
+  \qquad
+  b(e) = \Phi\bigl(\eq(z, e)\bigr),
+\end{equation}
+where $z \in \F^{\ell}$ is the claim's
+word-level point and $\Phi : \F \to \F$ is an $\Ftwo$-linear map
+determined by the claim's in-word structure and fresh verifier
+randomness. We treat a single claim throughout;
+Remark~\ref{rem:multi} handles several. $\Phi$ does not commute with
+field multiplication, so $b$ factors as no eq tensor; the verifier can
+nevertheless evaluate $\hat b$ anywhere in polylogarithmic time.
+
+\paragraph{Jagged commitments.} A jagged layout over $2^{n}$ rows
+$\times$ $2^{k}$ columns assigns column $y$ a public height $h_y$, with
+prefix sums $T_y$; we assume $\sum_y h_y = 2^m$ (append a final
+zero-filled padding column otherwise --- no loss of generality, and it
+frees the exposition of tail cases). The commitment binds the dense
+stack $q \in \F^{2^m}$; $\colof(d)$ is the unique $y$ with
+$T_y \le d < T_{y+1}$ and $\rowof(d) = d - T_{\colof(d)}$. The witness $\qpkd$ of \eqref{eq:rs} is
+the embedding of $q$ into the virtual word domain
+($\ell = n + k$, $e = \rowof + 2^n\colof$), zero elsewhere.
+Accordingly we write the claim's point as
+$z = (z_{\mathrm r}, z_{\mathrm c})$ with $z_{\mathrm r} \in \F^{n}$
+and $z_{\mathrm c} \in \F^{k}$; since $\eq$ factors over any
+coordinate partition,
+$\eq(z, e) = \eq(z_{\mathrm r}, \rowof(d))\,
+\eq(z_{\mathrm c}, \colof(d))$ at the in-stack address $e$ of dense
+index $d$. The jagged
+multilinear
+\[
+  \fjag(z_{\mathrm r}, z_{\mathrm c}, \rho)
+  \;=\;
+  \sum_{d \in \{0,1\}^m}
+    \eq(\rho, d)\,
+    \eq(z_{\mathrm r}, \rowof(d))\,
+    \eq(z_{\mathrm c}, \colof(d))
+\]
+admits a succinct delegated evaluation (the \emph{assist}
+\cite{jagged}). Call a pair $(u, v)$ of $(m{+}1)$-bit integers a
+\emph{candidate boundary pair}; a width-$4$ read-once branching
+program, reading the $2(m{+}1)$ bits interleaved, computes on the true
+pairs each column's row sum ---
+$g(T_{y-1}, T_y) = \sum_{d \in \colof^{-1}(y)}
+\eq(\rho, d)\, \eq(z_{\mathrm r}, \rowof(d))$ --- and the transparent
+weight
+$U(u, v) = \sum_y \eq(z_{\mathrm c}, y)\, \eq(u, T_{y-1})\,
+\eq(v, T_y)$ indicates the true pairs, carrying the column factor.
+The assist is the $2(m{+}1)$-round degree-$2$ sumcheck for
+\begin{equation}\label{eq:assist}
+  \fjag(z_{\mathrm r}, z_{\mathrm c}, \rho)
+  \;=\;
+  \sum_{(u,v)} U(u, v)\, \hat g(u, v),
+\end{equation}
+the verifier evaluating $U$ and $\hat g$ at the final point itself;
+cost $O(\mathrm{cols}\cdot m)$.
+
+In the standard pipeline, \eqref{eq:rs} is discharged by a product
+sumcheck over the \emph{virtual} domain, and the resulting evaluation
+claim is transported to the dense commitment by a separate jagged
+argument. The virtual-domain sumcheck costs the prover
+$\Theta(2^{\ell})$ evaluations of $\Phi$ and the dense fold chain of
+$b$, independently of the committed size $2^m$ --- the object of this
+note is to remove
+that cost.
+
+\section{The merged reduction}\label{sec:merged}
+
+Three views of one dataset are in play: $\qbits$, the $\Ftwo$-valued
+witness the original claim speaks about; $\qpkd$, its $128$-per-word
+packing on the virtual word domain $\{0,1\}^{\ell}$ --- the witness of
+\eqref{eq:rs}, zero off the in-stack addresses; and $q \in \F^{2^m}$,
+the committed dense stack --- the same words as $\qpkd$ with the
+capacity padding cut away and the columns stacked, $\rowof(d)$ and
+$\colof(d)$ recovering word $d$'s place in the layout. The reduction
+below restates \eqref{eq:rs} entirely in the third.
+
+\begin{lemma}[restriction]\label{lem:restriction}
+Let $\qpkd$ be the embedding of $q$, with $z_{\mathrm r} \in \F^{n}$ and
+$z_{\mathrm c} \in \F^{k}$ the claim's row and column points. Define
+$W : \{0,1\}^m \to \F$ by
+\[
+  W[d] = \Phi\bigl(\eq(z_{\mathrm r}, \rowof(d))\cdot
+                   \eq(z_{\mathrm c}, \colof(d))\bigr).
+\]
+Then $\sum_{e} \qpkd(e)\, b(e) = \sum_{d} q[d]\, W[d]$.
+\end{lemma}
+
+\begin{proof}
+The map $d \mapsto e(d) := \rowof(d) + 2^n \colof(d)$ is a bijection
+from $\{0,1\}^m$ onto the in-stack addresses, with $\qpkd(e(d)) = q[d]$
+and $\qpkd = 0$ at every other address. Hence
+\[
+  \sum_{e} \qpkd(e)\, b(e)
+  \;=\; \sum_{d} q[d]\; b\bigl(e(d)\bigr)
+  \;=\; \sum_{d} q[d]\;
+        \Phi\bigl(\eq(z_{\mathrm r}, \rowof(d))\,
+                  \eq(z_{\mathrm c}, \colof(d))\bigr)
+  \;=\; \sum_{d} q[d]\, W[d],
+\]
+the middle step by the factorization
+$\eq(z, e(d)) = \eq(z_{\mathrm r}, \rowof(d))\,
+\eq(z_{\mathrm c}, \colof(d))$ of \S\ref{sec:setting}.
+\end{proof}
+
+The \emph{merged sumcheck} is the product sumcheck for
+$\sum_d q[d]\,W[d] = t$ over the dense cube: $m$ rounds, prover cost
+one $\Phi$-evaluation per \emph{dense} word (a count-proportional
+pass, fused with the first round message) plus standard folds. It is simultaneously ring switching's sumcheck and the
+dense/virtual transport: its output claim
+$c^* = \hat q(\rho)\,\widehat W(\rho)$ needs only an \emph{ordinary}
+eq-basis opening of the commitment for $\hat q(\rho)$ --- the
+special-purpose transport machinery retires --- and one new verifier
+obligation: $\widehat W(\rho)$, the MLE over dense coordinates of the
+\emph{$\Phi$-twisted} jagged weight. Untwisted, this is exactly the
+assist's object; twisted, the assist does not apply, because a sumcheck
+can only bind variables entering the summand $\F$-linearly and
+$\Phi(cx) \ne c\,\Phi(x)$.
+
+\section{The Frobenius decomposition}\label{sec:frobenius}
+
+Every $\Ftwo$-linear $L : \F \to \F$ is uniquely a linearized
+polynomial $L(x) = \sum_{j=0}^{127} c_j\, x^{2^j}$ \cite{ore,lidl}.
+
+\begin{lemma}\label{lem:transport}
+For Boolean $\beta$ and any $z \in \F$,
+$\eq(z, \beta)^{2^j} = \eq(z^{2^j}, \beta)$. Consequently, for every
+$j$,
+\[
+  \sum_{d \in \{0,1\}^m} \eq(\rho, d)\,
+  \bigl(\eq(z_{\mathrm r}, \rowof(d))\,\eq(z_{\mathrm c}, \colof(d))\bigr)^{2^j}
+  \;=\;
+  \fjag\bigl(z_{\mathrm r}^{2^j}, z_{\mathrm c}^{2^j}, \rho\bigr).
+\]
+\end{lemma}
+
+\begin{proof}
+$\eq(z,\beta) \in \{z, 1{+}z\}$ and $(1{+}z)^{2^j} = 1 + z^{2^j}$ in
+characteristic $2$. Frobenius is a field automorphism, so it
+distributes over the eq products, powering the $z$-coordinates and
+fixing the Boolean selectors; the outer combination with the
+\emph{unpowered} weights $\eq(\rho, d)$ is the definition of $\fjag$
+at the powered points.
+\end{proof}
+
+\begin{theorem}\label{thm:main}
+With $\Phi(x) = \sum_j c_j\, x^{2^j}$,
+\[
+  \widehat W(\rho)
+  \;=\;
+  \sum_{j=0}^{127} c_j\;
+  \fjag\bigl(z_{\mathrm r}^{2^j},\, z_{\mathrm c}^{2^j},\, \rho\bigr).
+\]
+\end{theorem}
+
+\begin{proof}
+Apply the linearized form per term of $\widehat W(\rho) = \sum_d
+\eq(\rho,d) W[d]$ and Lemma~\ref{lem:transport} per power.
+\end{proof}
+
+The twisted evaluation is thus a known $\F$-combination of $128$
+\emph{ordinary} assist statements, differing from the implemented ones
+only in their points. The obstruction never
+arises: $\Phi$ is decomposed into automorphisms that pass through the
+product structure, so no $\Phi$-interior variable is ever bound.
+
+\begin{remark}[coefficients]\label{rem:moore}
+The $c_j$ are deterministic transcript functions: evaluating $\Phi$
+on the bit basis gives a linear system whose Moore matrix
+$M[t][j] = e_t^{2^j}$ is universal and precomputed once; per proof,
+$128$ evaluations of $\Phi$ plus one $128^2$-multiply matvec. For the
+instantiated $\Phi$ even the matvec collapses: ring switching's fold
+map takes basis bit $t$ to $\gamma\,\eq(r'', t)$ --- $r'' \in \F^{7}$
+the in-word fold challenges, $\gamma$ the batching scalar --- so
+$c_j = \gamma \sum_t M^{-1}[j][t]\, \eq(r'', t) =
+\gamma\, \widehat{M^{-1}_j}(r'')$: the $j$-th coefficient is the MLE
+of the \emph{constant} inverse matrix's $j$-th row at $r''$. The
+native path keeps the matvec; the closed form (pinned in-tree against
+it) needs no per-proof solve and no dense bit-matrix table, which is
+what makes the coefficients tractable \emph{inside the recursion
+circuit} --- constant-lane folds at a wired transcript point.
+\end{remark}
+
+\begin{remark}[dual form: a multipoint view]\label{rem:dual}
+The twists can be moved off the claim points and onto $\rho$. Writing
+$a_d := \eq(z_{\mathrm r}, \rowof(d))\,\eq(z_{\mathrm c}, \colof(d))$,
+the $j$-th statement of Theorem~\ref{thm:main} is
+$\sum_d \eq(\rho, d)\, a_d^{2^j}$; pulling the $2^j$-th root through
+the sum (Frobenius is additive, and
+$\eq(\sigma, d)^{2^{-j}} = \eq(\sigma^{2^{-j}}, d)$ at Boolean $d$ ---
+Lemma~\ref{lem:transport} in the $\rho$-slot),
+\[
+  \fjag\bigl(z_{\mathrm r}^{2^j}, z_{\mathrm c}^{2^j}, \rho\bigr)
+  \;=\;
+  \fjag\bigl(z_{\mathrm r}, z_{\mathrm c}, \rho^{2^{-j}}\bigr)^{2^j},
+\]
+with $\rho^{2^{-j}}$ the coordinate-wise Frobenius inverse (iterated
+square roots --- cheap linear maps). In this form all $128$ statements
+evaluate the \emph{single untwisted} jagged multilinear at $128$
+derived points: a multipoint-evaluation problem for
+$\fjag(z_{\mathrm r}, z_{\mathrm c}, \cdot)$.
+No formulation collapses the family further: expanding the twisted
+factors over an $\Ftwo$-basis writes the $128$ statement values as the
+image, under the invertible Moore matrix, of $128$ independent
+bilinear contractions of the $\rho$-side data --- the batch width is
+information-inherent, and only the surrounding structure (points,
+coefficients, boundary combinatorics, verifier chains) can be shared.
+The significance of the move is deferred to \S\ref{sec:multipoint}: a
+twist sitting on $z$ twists the \emph{jagged} weight, which has no
+closed form; moved onto $\rho$ it twists only the \emph{eq} factor,
+which collapses (Lemma~\ref{lem:twisted-eq}) --- one closed form for
+the verifier, one $\Ftwo$-linear pass for the prover, and a single
+untwisted assist as the only jagged-shaped obligation left.
+\end{remark}
+
+\section{The batched assist}\label{sec:protocol}
+
+What remains after the merged sumcheck is a single verifier
+obligation: the value $\widehat W(\rho)$, needed to close the product
+check $c^* = \hat q(\rho)\,\widehat W(\rho)$ --- and twisted, so no
+assist can deliver it directly. Theorem~\ref{thm:main} converts it
+into material the assist \emph{can} handle: $128$ ordinary
+statements, the $j$-th claiming
+$\fjag(z_{\mathrm r}^{2^j}, z_{\mathrm c}^{2^j}, \rho)$ --- an
+instance of the identity \eqref{eq:assist} with weight $U_j$ and
+program value $\hat g_j$ built from the powered points in place of
+$(z_{\mathrm r}, z_{\mathrm c})$ --- of which the verifier needs only
+one fixed combination, with the known coefficients $c_j$.
+
+Discharged separately, that is $128$ assists. But the $128$
+identities sum over the \emph{same} domain, the $2(m{+}1)$ boundary
+bits, so they combine summand by summand: by Theorem~\ref{thm:main},
+\[
+  \sum_{(u,v)} H(u,v) \;=\; \widehat W(\rho)
+  \qquad\text{for}\qquad
+  H(u,v) = \sum_{j} c_{j}\; U_{j}(u,v)\; \hat g_{j}(u,v),
+\]
+and one $2(m{+}1)$-round sumcheck for this sum replaces all $128$:
+the prover sends $V$ (claimed $\widehat W(\rho)$) and both parties
+run the sumcheck for $\sum H = V$. Two observations:
+
+\begin{itemize}[nosep]
+\item \emph{Deterministic weights.} Only the combined scalar $V$ is
+  used downstream, so no batching randomness is needed: $H$ has degree
+  $\le 2$ per variable and plain sumcheck soundness on $H$ suffices.
+  Proof size is that of a single assist ($2(m{+}1)$ rounds),
+  independent of the batch width.
+\item \emph{Frobenius chains.} At the final point $\sigma$ the verifier
+  evaluates $H(\sigma)$ itself: the boundary factor is
+  $j$-independent and computed once, and
+  $\eq(z_{\mathrm c}^{2^j}, y) = \eq(z_{\mathrm c}, y)^{2^j}$ is one
+  squaring per column per $j$ --- the verifier stays column-linear at
+  a small constant ($\approx 6\times$ the untwisted assist path), plus
+  $128$ width-$4$ program evaluations of $O(m)$ each and the Moore
+  extraction of Remark~\ref{rem:moore}.
+\end{itemize}
+
+\paragraph{Protocol.} After ring switching (unchanged): (1) the merged
+sumcheck ($m$ rounds) ending at $\rho$ with running claim $c^*$;
+(2) the prover sends $V$; (3) the batched assist ($2(m{+}1)$ rounds)
+for $\sum H = V$; (4) the verifier checks
+$c^* = \hat q(\rho)\cdot V$, with $\hat q(\rho)$ discharged by the
+ordinary eq-basis opening.
+
+\paragraph{Cost: the boundary run tree.}\label{par:runtree}
+The prover streams the boundary program one pass per layer: at layer
+$\ell$ it folds the previous layer's two challenges into each column's
+running weight $we_y$ and accumulates the four bucketed sums
+$B[c\,{+}\,2d] = \sum_y we_y\, S_y[\ell{+}1]$, from which both round
+messages follow. Read per column this is $O(\mathrm{cols})$ per layer
+per statement --- $O(128\,K \cdot \mathrm{cols} \cdot m)$ overall, with
+stored suffix state of the same size.
+
+Both quantities the layer touches, however, are functions of the
+boundary pair's bits $\ge \ell$ alone: the transition tag
+$cd_\ell = (\mathrm{bit}_\ell T_{y-1}, \mathrm{bit}_\ell T_y)$, which
+selects the layer matrix, and the suffix vector
+$S[\ell] = M_\ell \cdots M_m e_S$. Both are therefore constant on the
+maximal runs of consecutive columns whose pair agrees above $\ell$; a
+run at layer $\ell{+}1$ is a union of runs at layer $\ell$, so the runs
+form a tree. The recursion then collapses in both directions: the
+suffix vectors \emph{descend} it, one node's vector coming from its
+parent's in $8$ multiplies, and the running weights \emph{ascend} it,
+$cd_\ell$ being constant on a node so its factor pulls out of the
+node's sum by distributivity --- one multiply per node where the
+per-column form spent one per column per layer. The layer's buckets
+need only the per-node partial sums, $4$ multiplies each.
+
+Cost becomes $O(128\,K \sum_\ell \mathrm{runs}(\ell))$. For the
+registry's shape ($k_t$ consecutive columns of height $n_t$) the pair
+advances by $n_t$ inside a run, so its bits above $\ell$ change only
+every $2^\ell/n_t$ columns and
+$\sum_\ell \mathrm{runs}(\ell) = O(\mathrm{cols} \cdot \log n_t + m)$
+against the per-column $\mathrm{cols}\cdot(m{+}2)$ --- a saving in both
+time and the suffix footprint. The verifier's $W(\sigma)$ walk collapses
+on the same tree, its per-layer quadrant product
+$\eq(c,\sigma_{\mathrm c})\eq(d,\sigma_{\mathrm d})$ being likewise
+run-constant: one multiply per node against $2(m{+}1)$ per column.
+Everything here is distributivity and associativity over $\F$, so the
+transcript is bit-identical to the per-column form; the
+single-statement assist --- \S\ref{sec:multipoint}'s anchor --- runs
+the same tree.
+
+\begin{theorem}[soundness, sketch]\label{thm:soundness}
+Against the committed $q$: if the ring-switching statement is false
+for the embedding of $q$, the verifier accepts with
+probability at most
+$(2m + 4(m{+}1))/|\F| + \varepsilon_{\mathrm{open}}$.
+\end{theorem}
+
+\begin{proof}[Proof sketch]
+By Lemma~\ref{lem:restriction} the merged statement equals the
+ring-switching statement for the embedding. If it is false, sumcheck
+soundness catches the merged rounds unless the final relation is false
+for the honest $\widehat W(\rho)$; the opening binds $\hat q(\rho)$,
+and the assist sumcheck binds $V$ to the honest $\widehat W(\rho)$ ---
+by Theorem~\ref{thm:main}, $H$'s true sum is $\widehat W(\rho)$, all
+of $c_{j}, U_{j}, \hat g_{j}$ being transcript-determined objects the
+verifier evaluates itself. Union-bound the two sumchecks.
+\end{proof}
+
+\begin{remark}[multiple claims]\label{rem:multi}
+$K$ ring-switched claims, each with its own point $z_i$ and fold map
+$\Phi_i$, batch additively with scalars absorbed into the $\Phi_i$ (a
+scalar multiple of an $\Ftwo$-linear map is again $\Ftwo$-linear):
+$b = \sum_i \Phi_i(\eq(z_i, \cdot))$, $t = \sum_i t_i$. Everything
+above extends coordinate-wise: $W$ and Theorem~\ref{thm:main} gain a
+sum over $i$, the assist's summand becomes
+$\sum_{i,j} c_{i,j}\, U_{i,j}\, \hat g_{i,j}$ --- still one sumcheck
+of the same length --- and the Moore extraction runs once per claim.
+Nor need a claim be ring-switched to join: a \emph{packed-direct}
+claim (an evaluation claim already on the packed word domain) enters
+with $\Phi_i$ the scalar map $x \mapsto \gamma_i x$ --- one statement,
+not $128$ --- with the mechanics in Remark~\ref{rem:grouping}. Our
+boolean instantiation has $K = 2$ (the two evaluation claims a PIOP
+leaves on the committed witness), hence $256$ statements in one
+sumcheck.
+\end{remark}
+
+\section{Scaling in the number of columns: a multipoint
+protocol}\label{sec:multipoint}
+
+The batched assist walks the boundary program once per statement:
+prover time $O(128\,K \sum_\ell \mathrm{runs}(\ell))$ by the run tree
+of \S\ref{par:runtree} --- $O(128\,K \cdot \mathrm{cols}\cdot\log n_t)$
+at the registry's shape --- and, for the round streaming, suffix state
+of the same size. At hundreds of columns this is a few milliseconds; a
+registry with tens of thousands of columns still pays hundreds of
+milliseconds and gigabytes, the tree saving a $m/\log n_t$ factor but
+not the column-linearity itself. The
+$128\times$ factor is \emph{not} inherent to the verifier's goal: by
+Remark~\ref{rem:dual} the statements are evaluations of the single
+untwisted $\fjag$, and only their $c$-combination $V$ is consumed. The
+missing piece is an asymmetry:
+
+\begin{lemma}\label{lem:twisted-eq}
+Fix $\rho$ and weights $\gamma_j \in \F$, and let
+$g : \{0,1\}^m \to \F$, $g_d = \sum_j \gamma_j\,
+\eq(\rho, d)^{2^{-j}}$. Then for every $x \in \F^m$,
+\[
+  \hat g(x)
+  \;=\;
+  \sum_j \gamma_j \prod_{i=1}^{m}
+  \Bigl(x_i\,\rho_i^{2^{-j}} + (1{-}x_i)\bigl(1{-}\rho_i^{2^{-j}}\bigr)\Bigr).
+\]
+\end{lemma}
+
+\begin{proof}
+$\eq(\rho,d)^{2^{-j}} = \eq(\rho^{2^{-j}}, d)$ at Boolean $d$
+(Lemma~\ref{lem:transport} in the $\rho$-slot, inverted), and
+$\sum_{d} \eq(x,d)\,\eq(y,d) = \prod_i (x_i y_i +
+(1{-}x_i)(1{-}y_i))$ coordinate-wise.
+\end{proof}
+
+The twisted \emph{jagged} weight has no such closed form --- that is
+the whole subject of this note --- but the twisted \emph{eq} vector
+collapses. This yields a protocol whose only per-column proof work is
+one untwisted assist. For clarity take $K = 1$ and all $c_j \ne 0$;
+write $a_d = \eq(z_{\mathrm r}, \rowof(d))\,\eq(z_{\mathrm c},
+\colof(d))$ for the untwisted weight vector.
+
+\begin{enumerate}[nosep]
+\item The prover sends $A_j := \fjag(z_{\mathrm r}, z_{\mathrm c},
+  \rho^{2^{-j}})$ for $j = 0, \dots, 127$. The verifier computes
+  $V = \sum_j c_j A_j^{2^j}$ (Remark~\ref{rem:dual}) and uses it as
+  $\widehat W(\rho)$ in the product check.
+\item The verifier sends $\gamma$; both parties form the claim
+  $\sum_d a_d\, g_d = \sum_j \gamma^j A_j$ with
+  $g_d = \sum_j \gamma^j \eq(\rho,d)^{2^{-j}}$. The map $x \mapsto
+  \sum_j \gamma^j x^{2^{-j}}$ is $\Ftwo$-linear, so the prover
+  materializes $g$ in one byte-table pass over the dense domain; $a$
+  is one further dense pass (no fold map at all).
+\item One ordinary $m$-round product sumcheck for this claim, ending
+  at $\rho''$ with running claim $\hat a(\rho'')\,\hat g(\rho'')$.
+\item The verifier evaluates $\hat g(\rho'')$ by
+  Lemma~\ref{lem:twisted-eq} ($O(128\,m)$ multiplies) and discharges
+  $\hat a(\rho'') = \fjag(z_{\mathrm r}, z_{\mathrm c}, \rho'')$ with
+  \emph{one} untwisted assist.
+\end{enumerate}
+
+Soundness composes from standard pieces: $\gamma$ arrives after the
+$A_j$, so a false value falsifies the $\gamma$-combination except with
+probability $127/|\F|$ (a nonzero polynomial in $\gamma$); the
+sumcheck then binds the combination to the honest $\hat a$, anchored
+by the assist at $\rho''$ --- $a$ itself is never committed, the
+assist playing the virtual-opening role. $K$ claims run in the same
+sumcheck: with value weights $\gamma^{128 i + j}$, the per-claim
+weight vectors coincide up to the scalar $\gamma^{128 i}$, so the
+combined summand is $(\sum_i \gamma^{128 i} a_{i,d})\cdot g_d$ ---
+still one product of two dense vectors --- and the anchor is one
+$K$-statement untwisted assist with deterministic weights
+$\gamma^{128 i}$ (sound as in \S\ref{sec:protocol}: only the combined
+scalar is consumed).
+
+\begin{remark}[the shipped grouping]\label{rem:grouping}
+The deployed claim set is mixed: alongside the $K$ ring-switched
+claims, element and circuit proofs leave \emph{packed-direct} claims,
+whose fold map is the $\F$-scalar $\Phi(x) = \gamma x$ ---
+$\Ftwo$-linear, so they enter the merged reduction of
+\S\ref{sec:merged} through the same weight builder (one sweep per
+group against its pre-combined column table), which cannot tell them
+apart. In this protocol their batch width
+collapses: $c_j = 0$ past index $0$, so a packed-direct claim costs a
+single \emph{untwisted} value, and claims sharing a row point merge by
+$\F$-homogeneity into one \emph{scalar group} costing one value in
+total (a gate-rich circuit union's ${\sim}300$ gather claims share one
+row point: one group). The sumcheck gains a second product ---
+$\sum_d \bigl[\bar a(d)\, g(d) + \bar b(d)\, \eq(\rho, d)\bigr]$, with
+$\bar b$ the $\gamma$-weighted sum of the group weights; a group's
+``$g$'' degenerates to $\eq(\rho, \cdot)$ because its only Frobenius
+index is $0$ --- still degree-$2$ rounds. The batching weights stay
+the consecutive powers ($\gamma^{128 i + j}$ for values,
+$\gamma^{128 K + k}$ for groups), so one univariate Schwartz--Zippel
+still pins everything, and the single anchor still suffices: the two
+closed-form endpoint factors ($\hat g(\rho'')$ and
+$\eq(\rho, \rho'')$) are baked into its coefficients, so the accept
+check remains a plain equality and no extra scalar travels.
+Element-only proofs ($K = 0$) skip the twisted machinery entirely.
+This two-product form is the shipped transport; the full protocol and
+its soundness composition are in the companion note \emph{The
+multipoint twisted evaluation}
+(\texttt{docs/multipoint-twisted-assist.tex}).
+\end{remark}
+
+Prover cost: two dense passes, one $m$-round sumcheck, one untwisted
+assist, plus \emph{computing} the $128 K$ values --- a pure
+computation with no protocol coupling, $O(128\,K \cdot \mathrm{cols}
+\cdot m)$ naively and open to per-column incremental evaluation along
+the boundary stride. The suffix-state footprint of the batched assist
+disappears entirely. At small column counts the batched assist of
+\S\ref{sec:protocol} remains cheaper (the dense passes dominate);
+the crossover is on the order of a thousand columns, past which this
+protocol's proof work is column-independent except for the single
+assist.
+
+For the value computation itself, runs of \emph{equal} heights ---
+the registry's actual shape --- do far better than the generic bound:
+the column value is the matrix product
+$e_I^{\!\top} M_0 \cdots M_m\, e_S$, splittable at layer
+$\ell \approx \log h + 2$ into a low row-vector --- a function of
+$T_y \bmod 2^\ell$ alone, so one table of $2^\ell$ row-vectors serves
+the whole run --- times a high suffix that changes rarely. That is
+$O(1)$ per column after an $O(h)$ table, a win whenever
+$k \gtrsim h/\log h$.
+
+\section{The prover's transport: block-first rounds from column
+statistics}\label{sec:blockfirst}
+
+Sections~\ref{sec:merged}--\ref{sec:protocol} price the
+\emph{verifier's} side of the merged reduction. On the prover's side
+the reduction as first implemented materializes $W$ over the dense cube
+and runs the $m$ product-sumcheck rounds on the pair $(q, W)$ --- a
+full-domain weight build (one fold-table application per word and
+claim) plus full-length rounds. Both are avoidable. The weight is a sum of
+\emph{rank-one} terms across a block/row split of the dense index, and
+the sumcheck may bind the block coordinates first: those rounds then
+need only $O(2^{k})$ \emph{block statistics} per term --- a Frobenius
+transform of a column bit-bank the lincheck already produces --- and
+the row rounds that follow run on a $2^{n+1}$-length pair. This is the
+``direct fold'' of a per-claim opening (fold the committed data by the
+claim's tensor, then open) recovered inside the batched protocol: the
+statistics \emph{are} the folded data, taken over lane blocks instead of
+over the whole cube, and the batching across claims survives because
+every claim contributes its own rank-one terms to one sumcheck.
+
+\paragraph{Predicate.} The rank-one split needs the column boundaries
+to respect the row cube: the transport below is used exactly when every
+\emph{used} column of the committed stack has height $2^{n}$, empty
+columns anywhere (in the code, \texttt{pcs::full\_height\_columns}).
+The stack holds the used columns back to back, so dense column $t$ is
+column $\mathrm{used}[t]$ and every row lines up with the row cube; the
+statistics, the packed-direct groups and the closed-form row weight
+index columns through $\mathrm{used}$. A full-height column
+\emph{prefix} (identity compaction, the union at full utilization) is
+the case $\mathrm{used} = 0..p{-}1$, on which the messages are the same
+field elements as before. Under partial utilization the jagged twist
+cuts rows and the materialized path stays, unless the union commits its
+used columns at full height (\texttt{UnionInstance::set\_full\_height\_commit},
+dummy rows committed as zeros), which leanXMSS does. The predicate is
+public data, so prover, verifier and the recursive verifier agree on
+which order was used.
+
+\emph{A transcript change for existing shapes.} The predicate first
+covered only a full-height prefix (\texttt{rectangular\_prefix\_columns}).
+Allowing gaps (commit \texttt{134a965}) moves every layout whose used
+columns are all full but not a prefix from the materialized path to
+block-first, and the merged sumcheck then binds the dense column
+coordinates first: a different transcript, so pinned verifiers and
+verifying keys for those layouts move. Examples are full-count mixed
+registries with a gap before the second table (BLAKE3 uses $92$ of its
+$128$ chunk-columns, SHA-256 $199$ of $256$): the fixtures \texttt{mix-merged-nu7-128-128}
+(\texttt{union\_element}) and \texttt{merged-nu10-1024-1024}
+(\texttt{union\_m6\_fixtures}) were re-pinned for it, and reverting the
+predicate alone restores the old pins. Layouts that are partial without
+the full-height commit, or already a prefix, keep their bytes; the
+tower's transcripts held byte-identical.
+The proof-bundle format version (\texttt{proof\_io::VERSION}) was not
+bumped for it.
+
+\paragraph{The split.} Write the dense index as
+$d = e\cdot 2^{n+1} + c_0\cdot 2^{n} + r$: a \emph{block} $e \in
+\{0,1\}^{k-1}$ of two adjacent lane columns (the column's bits
+$1..k{-}1$), the column's low bit $c_0$, and the row $r \in
+\{0,1\}^{n}$. Since $\eq(z_{\mathrm c}, c) = \eq(z_{\mathrm c,0},
+c_0)\,\eq(z_{\mathrm c,1..}, e)$, a ring-switch claim's weight
+(Lemma~\ref{lem:restriction}) is, by the linearized form of $\Phi$,
+\[
+  W[e, c_0, r]
+  \;=\;
+  \mathbb{1}[2e{+}c_0 < p]\,
+  \sum_{j=0}^{127} c_j\;
+  u(e)^{2^j}\; v_{c_0}(r)^{2^j},
+  \qquad
+  u(e) = \eq(z_{\mathrm c,1..}, e),\;\;
+  v_{c_0}(r) = \eq(z_{\mathrm c,0}, c_0)\,\eq(z_{\mathrm r}, r),
+\]
+a sum of $256$ terms (over $j$ and $c_0$), each a product of a
+function of $e$ and a function of $(c_0, r)$. The live-prefix mask is a
+function of $(e, c_0)$ alone and is absorbed into the $e$-side factor
+$A_{j,c_0}(e) := c_j\,u(e)^{2^j}\,\mathbb{1}[2e{+}c_0 < p]$. A
+packed-direct claim (a scalar weight $\mathrm{cols}[c]\,\eq(z_{\mathrm
+r}, r)$) is two such terms, one per $c_0$. The mask matters: the
+verifier's $\widehat W(\rho)$ is the multilinear extension of the
+weight that is \emph{zero} past the live area, and the product
+sumcheck's messages see the weight at dead columns through the cross
+terms of each fold pair even though $q$ vanishes there.
+
+\paragraph{Block statistics.} For a term with row factor $B(c_0, r)$
+the $k{-}1$ block rounds need only $S(e) := \sum_{c_0, r} q[e, c_0, r]\,
+B(c_0, r)$ --- $2^{k-1}$ field elements. Writing $q[c, r] = \sum_b
+\mathrm{bit}_b(q[c,r])\,\beta_b$ over the bit basis and using that
+Frobenius fixes $\Ftwo$ and is additive,
+\[
+  S_{j,c_0}(e)
+  \;=\;
+  \sum_r q[2e{+}c_0, r]\; v_{c_0}(r)^{2^j}
+  \;=\;
+  \Bigl(\eq(z_{\mathrm c,0}, c_0)\sum_{b} \beta_b^{\,2^{-j}}\;
+        T[2e{+}c_0][b]\Bigr)^{2^j},
+  \qquad
+  T[c][b] := \sum_r \eq(z_{\mathrm r}, r)\,\mathrm{bit}_b(q[c, r]).
+\]
+$T$ is the \emph{column bit-bank} at the claim's row point: $128$
+values per lane column, $2^{k+7}$ in all. For the AB claim it is
+exactly the lincheck's own partial fold (the vector from which the
+ring switch's $\hat s_v$ is read), so the AB statistics cost nothing
+beyond a $128 \times 128$ transform per block; the C claim's row point
+is the zerocheck's, and its bank is one more stripe fold with the
+lincheck's kernel, outside the open. Given
+$T$, the $256$ statistics vectors of a claim cost $2^{k-1}\cdot 128^2$
+multiplications plus Frobenius powers.
+
+\paragraph{Rounds.} Rounds $0..k{-}2$ bind the block coordinates
+(LSB-first within $e$): each message is $\sum_{\text{terms}} \sum_{e}
+A(e)\,S(e)$ restricted to the usual odd/cross sums, and each fold halves
+every $A$ and $S$ table --- $O(256 \cdot 2^{k-1})$ work per round, no
+pass over $q$. After them $q$ is folded once over the bound
+coordinates, $q'[c_0, r] = \sum_{e} \eq(r_{\mathrm{blk}}, e)\, q[e,
+c_0, r]$ (one read of $q$), and the row-side weight is written in
+closed form on $2^{n+1}$ entries: the block factor folds into the
+coefficients,
+$c'_{j,c_0} = c_j \sum_{e:\,2e+c_0<p} \eq(r_{\mathrm{blk}}, e)\,
+\eq(z_{\mathrm c,1..}^{\,2^j}, e)$, and $c_0$ bakes
+$\eq(z_{\mathrm c,0}, c_0)^{2^j}$ into a per-$c_0$ byte table, so that
+$W'[c_0, r] = \sum_{\text{claims}} \Psi'_{c_0}(\eq(z_{\mathrm r}, r))
++ \sum_{\text{groups}} \mathrm{cols}'[c_0]\,\eq(z_{\mathrm r}, r)$ with
+$\Psi'_{c_0}$ the $\Ftwo$-linear map of linearized coefficients
+$c'_{j,c_0}\,\eq(z_{\mathrm c,0}, c_0)^{2^j}$. The remaining $n{+}1$
+rounds are the ordinary ones on $(q', W')$. The final evaluations
+$\hat q(\rho)$ and $\widehat W(\rho)$ are order-independent, so the
+only change downstream is bookkeeping: the challenges arrive in round
+order $(r_{\mathrm{blk}}, r_{\mathrm{row}})$ and are rotated into
+coordinate order $\rho = (r_{\mathrm{row}}, r_{\mathrm{blk}})$ before
+the assist and the inner opening. The verifier's running-claim chain
+is order-free; it applies the same rotation under the same predicate,
+as does the recursive verifier's replay. Proof size and the verifier's
+work are unchanged.
+
+\paragraph{The full fusion, and why it stops.} The row rounds still
+fold $(q', W')$ at $2^{n+1}$ and the inner Ligerito opening of
+$\hat q(\rho)$ still runs on the committed data. The full fusion
+drops the merged sumcheck altogether and makes $W$ the opening's
+level-0 basis: its rank-one terms are exactly the statistics above,
+the opening's own block rounds bind the block coordinates, and the
+\emph{full-cube} weight becomes admissible (it defines the basis, and
+$q$ vanishes on dead columns), so the verifier's evaluation of
+$\widehat W$ at the opening's point is a plain product of twisted eq
+factors, count-independent, and the assist leaves the transcript.
+The obstruction is the recursive verifier: at the opening's
+extension-field point there is no prover-assisted batching of the
+$128$ twists, and the residual pairing does not twist for free either
+--- the residual witness's multilinear extension has base-field
+\emph{coefficients}, and Frobenius is only $\F_2$-linear, so it must
+be evaluated at all $128$ twisted points. The native build was
+declined on that row budget and parked. The partial-utilization case
+would need the rank-one split under the jagged twist, which the twist
+does not admit column by column; there the materialized weight stays.
+
+The transport's measured costs, and the experiments around it (the
+C-fold fusion, the parked full fusion), are recorded in the
+optimizations note (\texttt{docs/yukon-optimizations.tex},
+\S\emph{Block-first merged sumcheck from column statistics}).
+
+\section{Implementation}\label{sec:eval}
+
+The construction is implemented in the Flock proof system (batch-hash
+proving over $\F_{2^{128}}$, jagged integer-lane Ligerito commitment
+\cite{ligero,ligerito}) --- originally side by side with the standard
+pipeline, since retired: the merged reduction, opened through the
+two-product multipoint transport of Remark~\ref{rem:grouping}, is the
+only path in-tree. Theorem~\ref{thm:main}, the coefficient
+extraction, and the batched assist are each pinned by exact tests
+against brute-force oracles; the full pipeline round-trips with a
+tamper matrix on real mixed instances. The construction's defining
+measurement: at a $2^{30}$-bit virtual domain, the standard
+pipeline's ring-switching stage was linear in the virtual domain
+($12.3 / 23.0 / 44.7$\,ms at $100\%/50\%/25\%$ utilization) while the
+merged stages are tier-independent ($+14$\,ms versus $+41$\,ms of
+prove-time growth from the right-sized to the $4\times$ tier), with
+the standard pipeline's multi-hundred-MB weight transient eliminated
+and verifier overhead below $1$\,ms. All other measurements ---
+transport costs, pipeline standings, the experiments around both ---
+live in the optimizations note.
+
+\begin{remark}
+The technique needs only an $\Ftwo$-linear per-word fold map, an
+untwisted weight with a transparent-layer delegated evaluation, and
+cheap Frobenius; it should transfer to other small-field systems
+composing packing with shape-flexible commitments. Open for the full
+version: the complete soundness composition (transcript schedule,
+extractability of the underlying components) and a precise statement
+of the deterministic-weight batching boundary.
+\end{remark}
+
+\begin{thebibliography}{9}\small
+
+\bibitem{dp-ringswitch}
+B.~Diamond, J.~Posen.
+\emph{Polylogarithmic proofs for multilinears over binary towers}.
+ePrint 2024/504. [TODO: confirm.]
+
+\bibitem{jagged}
+[TODO: the jagged polynomial commitment / assist reference.]
+
+\bibitem{ligero}
+S.~Ames, C.~Hazay, Y.~Ishai, M.~Venkitasubramaniam.
+\emph{Ligero: lightweight sublinear arguments without a trusted setup}.
+CCS 2017.
+
+\bibitem{ligerito}
+A.~Novakovi\'c, G.~Angeris. \emph{Ligerito}. [TODO: confirm venue.]
+
+\bibitem{ore}
+O.~Ore. \emph{On a special class of polynomials}. Trans.\ AMS, 1933.
+
+\bibitem{lidl}
+R.~Lidl, H.~Niederreiter. \emph{Finite Fields}. CUP, 1997.
+
+\end{thebibliography}
+
+\end{document}

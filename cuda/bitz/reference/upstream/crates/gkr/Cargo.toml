@@ -1,0 +1,20 @@
+[package]
+name = "gkr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+bytemuck = { workspace = true }
+field = { workspace= true  }
+transcript = { workspace = true}
+common = { workspace = true }
+tracing = { workspace = true }
+num-traits = { workspace = true }
+rayon = { workspace = true }
+
+
+[dev-dependencies]
+poly = { workspace = true }
+proptest = "1.11.0"

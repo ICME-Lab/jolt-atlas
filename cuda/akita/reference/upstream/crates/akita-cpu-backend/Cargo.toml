@@ -1,0 +1,121 @@
+[package]
+name = "akita-cpu-backend"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+license = "Apache-2.0 OR MIT"
+description = "Owning CPU execution backend for the Akita polynomial commitment scheme"
+repository = "https://github.com/LayerZero-Labs/akita"
+readme = "../../README.md"
+
+[dependencies]
+akita-prover = { version = "0.1.0", path = "../akita-prover", default-features = false }
+akita-error = { version = "0.1.0", path = "../akita-error" }
+akita-algebra = { version = "0.1.0", path = "../akita-algebra" }
+akita-challenges = { version = "0.1.0", path = "../akita-challenges", default-features = false }
+akita-config = { version = "0.1.0", path = "../akita-config", default-features = false }
+jolt-field = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false, features = [
+  "asm",
+  "solinas",
+] }
+jolt-poly = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false }
+akita-serialization = { version = "0.1.0", path = "../akita-serialization" }
+akita-sumcheck = { version = "0.1.0", path = "../akita-sumcheck", default-features = false }
+akita-transcript = { version = "0.1.0", path = "../akita-transcript", default-features = false }
+akita-types = { version = "0.1.0", path = "../akita-types", default-features = false }
+akita-params = { version = "0.1.0", path = "../akita-params", default-features = false }
+rayon = { version = "1.10", optional = true }
+tracing = "0.1"
+
+[dev-dependencies]
+akita-params = { version = "0.1.0", path = "../akita-params", default-features = false, features = [
+  "test-support",
+] }
+criterion = { version = "0.8", features = ["html_reports"] }
+rand = "0.8"
+akita-config = { version = "0.1.0", path = "../akita-config", default-features = false, features = [
+  "test-support",
+] }
+akita-types = { version = "0.1.0", path = "../akita-types", default-features = false, features = [
+  "test-support",
+] }
+# Test-only: `relation_tests` checks prover relation witnesses against the
+# verifier's setup-contribution evaluators. Never a normal dependency; the
+# `parallel` feature below forwards to it only in test builds.
+akita-verifier = { version = "0.1.0", path = "../akita-verifier", default-features = false }
+
+[features]
+default = ["transcript-keccak"]
+transcript-blake2b = [
+  "akita-prover/transcript-blake2b",
+  "akita-challenges/transcript-blake2b",
+  "akita-config/transcript-blake2b",
+  "akita-sumcheck/transcript-blake2b",
+  "akita-transcript/transcript-blake2b",
+  "akita-types/transcript-blake2b",
+  "akita-params/transcript-blake2b",
+]
+transcript-keccak = [
+  "akita-prover/transcript-keccak",
+  "akita-challenges/transcript-keccak",
+  "akita-config/transcript-keccak",
+  "akita-sumcheck/transcript-keccak",
+  "akita-transcript/transcript-keccak",
+  "akita-types/transcript-keccak",
+  "akita-params/transcript-keccak",
+]
+logging-transcript = [
+  "akita-prover/logging-transcript",
+  "akita-challenges/logging-transcript",
+  "akita-transcript/logging-transcript",
+  "akita-types/logging-transcript",
+  "akita-params/logging-transcript",
+]
+response-model-diagnostics = ["akita-prover/response-model-diagnostics"]
+disk-persistence = []
+parallel = [
+  "jolt-poly/parallel",
+  "akita-prover/parallel",
+  "dep:rayon",
+  "akita-challenges/parallel",
+  "jolt-field/parallel",
+  "akita-sumcheck/parallel",
+  "akita-types/parallel",
+  "akita-params/parallel",
+  "akita-verifier/parallel",
+]
+
+[[bench]]
+name = "ntt_matvec"
+harness = false
+
+[[bench]]
+name = "coefficient_packing"
+harness = false
+
+[[bench]]
+name = "decompose_fold"
+harness = false
+
+[[bench]]
+name = "root_kernels"
+harness = false
+
+[[bench]]
+name = "quotient_kernels"
+harness = false
+
+[[bench]]
+name = "range_sumcheck_rounds"
+harness = false
+
+[[bench]]
+name = "sumcheck_driver"
+harness = false
+
+[[bench]]
+name = "sumcheck_driver_counts"
+harness = false
+
+[lints]
+workspace = true

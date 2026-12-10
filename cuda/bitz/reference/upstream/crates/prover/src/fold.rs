@@ -1,0 +1,72 @@
+//! The fold round: send the column folds, then take the challenge.
+
+use crate::BitZProver;
+use common::fold::column_fold_binding;
+use common::{
+    BitTable, BitzClaimField, Fold, FoldError, LinearClaim, SecurityLevel, column_images,
+    fold_columns, row_images,
+};
+use num_traits::ToBytes;
+use transcript::ProverState;
+
+/// A fold the prover cannot produce.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendError {
+    /// The witness is not shaped the way the configuration says it is.
+    ShapeMismatch,
+    /// The round's parts disagree about the shape.
+    Fold(FoldError),
+}
+
+impl<F: BitzClaimField> BitZProver<F> {
+    /// Runs the fold round.
+    ///
+    /// Only the folds `eta_j` are sent. Their images `g^{eta_j}` are what the
+    /// grand product consumes, but the verifier derives them for itself, so
+    /// transmitting both would be sending the same information twice: at
+    /// `k_2 = 2^21` that second copy is 32 MiB.
+    ///
+    /// The fixed-width folds travel in the auxiliary proof stream. The
+    /// transcript absorbs their ordered BLAKE3 binding before grinding or
+    /// sampling. The range check makes the map from folds to images injective.
+    #[tracing::instrument(name = "Fold columns", skip_all)]
+    pub fn send_fold(
+        &self,
+        claim: &LinearClaim<F>,
+        table: &BitTable<'_>,
+        transcript: &mut ProverState,
+        security: SecurityLevel,
+    ) -> Result<Fold<F::Integer>, SendError> {
+        // The weights are sized by the configured row count while the bits are
+        // read at the table's. Disagreement is a panic, a silently wrong fold, or
+        // a desynchronised transcript depending on which way it goes.
+        if table.shape() != self.params().shape() {
+            return Err(SendError::ShapeMismatch);
+        }
+        let shape = self.params().shape();
+
+        // Lifted once: the fold reads it per set bit across every column.
+        let exponents = claim.row_exponents();
+        let folds = fold_columns(table, &exponents);
+
+        for fold in &folds {
+            transcript.hint(&fold.to_le_bytes().as_ref());
+        }
+
+        transcript.public_message(&column_fold_binding(
+            shape.columns(),
+            folds.iter().map(ToBytes::to_le_bytes),
+        ));
+        let images = column_images(self.comb(), &folds);
+        let row_images = row_images(self.comb(), &exponents);
+        transcript.grind(
+            b"bitz/columns/v1",
+            security.grinding_bits(shape.log_columns()),
+        );
+        let zeta = (0..shape.log_columns())
+            .map(|_| transcript.verifier_message())
+            .collect();
+
+        Fold::new(shape, folds, images, row_images, zeta).map_err(SendError::Fold)
+    }
+}

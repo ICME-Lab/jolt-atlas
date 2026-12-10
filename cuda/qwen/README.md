@@ -3,56 +3,44 @@
 The design is in [Qwen3 CUDA prover](../../specs/qwen3-cuda-prover.md).
 This directory uses the CUDA Akita field, transcript and proof kernels from
 commit `a9bb9475acbe2c07cc0f63c68981f02d82608ee3`. The grouped build applies
-its patch to a generated copy in `build/akita-grouped`.
+the local patches to a generated checkout in `build/akita-grouped`.
 
-## Model trace and reduction components
+## CUDA layer components
 
-- `trace.cu` records a Qwen3 v16 block as a CUDA Graph. It computes the Q10
-  hidden state and places the range digits and lookup addresses directly in
-  the native one-hot index order. The seven projections use signed int8
-  planes, cuBLAS int32 GEMMs and exact int64 reconstruction. The graph keeps
-  causal scores in triangular layout and uses the caller's workspace when
-  supplied, so consecutive layer graphs can reuse it.
-- `projection-proof.cu` records the Q10 projection batch, evaluates
-  tensor axes with Boolean Lagrange weights and reduces the contraction.
-  `product.cu` records a product sumcheck using the split
-  equality and compressed round kernels, including device transcript,
-  challenges, folds and terminal values.
-- `lookup.cu` and `lookup-row.cu` reduce public lookup reads over the address
-  and row variables. `selector.cu` batches weighted forms for one native
-  selector shard and records its Hamming-weight, Booleanity and range checks.
-  These functions consume the incoming claims and device transcript from
-  their caller.
-- `pcs.cu` connects canonical hidden states, registered weights and native
-  selectors to the grouped Akita kernels. It supports earlier commitment
-  views for the previous hidden state or registered weights. The statement
-  binder inserts device-generated commitment digests into the CPU verifier's
-  canonical public frames before absorbing them.
+- `forward.cu` records a Q10 block forward pass. The projection weights are
+  packed once. Attention uses causal query tiles, exact limb GEMMs and v16
+  rounding. The caller supplies native selector destinations and live tensor
+  views. Scores can optionally stay resident for later reductions.
+- `product.cu` records compressed product rounds over fp64 Ext2, with split
+  equality weights, fold-and-reduce kernels, and a resident tail. It reads
+  compact base and integer sources directly.
+- `lookup.cu` reduces the public-table read over the address and row axes.
+  `selector.cu` aggregates the native 16-way lanes, proves the lane and row
+  relations, and hands the result to Akita. The row equality column is kept
+  factored. `attention-proof.cu` reduces a head's weighted-value contraction
+  from native exponent addresses and the V tensor. `scores.cu` reduces
+  separable causal-score claims with the canonical dyadic tile order.
+- `pcs.cu` prepares grouped Akita commitments with a shared NTT workspace.
+  Resident commitment images are retained for opening. `layer.cu` captures
+  the forward, commitment, and model proof steps in order and submits Akita's
+  graph on the same stream. The layer arena can be shared across forward,
+  commitment and model reductions, which execute in sequence.
 
-The components do not yet form an end-to-end CUDA model prover. A model
-driver still needs the specialized v16 reductions for causal maxima, QK
-scores, exponent gaps, attention contractions and gated SiLU, plus
-cross-operator claim routing and forward proof assembly. The
-selector and lookup device checks are prepared for execution on NVIDIA
-hardware.
+The CUDA layer API accepts prepared descriptors. The full v16 lowering,
+including native selector destination mapping, the remaining specialized
+relations, cross-operator claim routing, and model proof assembly is still open.
+The component tests do not exercise acceptance of a full model proof.
 
 ```sh
-make -C cuda/qwen prepare-akita
-make -C cuda/qwen all host-check device-check trace-check CUDA_ARCH=sm_103 \
-  AKITA_DIR="$PWD/cuda/qwen/build/akita-grouped"
-```
-
-Use the CPU Qwen fixture binary to create a trace oracle for the first
-block of an existing Qwen3 checkpoint stream.
-
-```sh
+make -C cuda/qwen all components-check CUDA_ARCH=sm_103
 qwen3-layer --cuda-trace-oracle /tmp/qwen-trace-oracle < /tmp/qwen-checkpoint-input
-cuda/qwen/build/sm_103/trace-check /tmp/qwen-trace-oracle
-cuda/qwen/build/sm_103/round-device-check
+cuda/qwen/build/sm_103/components-check /tmp/qwen-trace-oracle
 ```
 
-The optional `--layout` argument to `trace-check` compares the public
-selector sizes from the CPU fixture without launching CUDA kernels.
+The last command requires an NVIDIA GPU. With no oracle argument, it
+checks compressed product rounds, a padded lookup and a native selector
+shard. With an oracle it also checks the Qwen block's final hidden state
+against the CPU fixture.
 
 ## Grouped Akita opening
 
@@ -118,7 +106,8 @@ in that catalog. Export its layouts with the
 
 Run `akita-bench CASE_DIR 3` for one warm-up and three measured samples.
 It times Commit and Opening with CUDA events and samples total device
-memory. The fixture verifier reads only the public commitment payloads
+memory. It reports the shared commitment input and product workspace
+and releases that workspace before opening. The fixture verifier reads only the public commitment payloads
 and the produced proof. For standalone dense cases, the input generator
 reuses the prior benchmark's SplitMix indicator table in dense form.
 The multi-stage case uses synthetic dense values and native one-hot indices

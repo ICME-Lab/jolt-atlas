@@ -1,240 +1,415 @@
 #include "product.cuh"
-
-#include "duplex.cuh"
 #include "proof_wire.cuh"
 
 #include <algorithm>
-#include <array>
-#include <new>
-#include <vector>
 
 namespace qwen_cuda {
 namespace {
 
-constexpr unsigned threads = 128;
+constexpr unsigned threads = 128, blocks_max = 2048;
+constexpr unsigned tail_bytes = 24 * 1024;
 
-bool supported(ProductShape s) {
-    return s.variables <= 32 && s.unweighted <= s.variables &&
-           s.columns && s.columns <= 65535 && s.terms;
+struct Triple { Ext first, leading, last; };
+struct Round {
+    Ext claim, scale, left, right, reciprocal;
+};
+struct Scratch {
+    Triple* partial;
+    Round* round;
+    Ext *low, *high, *first, *second;
+};
+
+__device__ constexpr Ext one() { return {1, 0}; }
+
+bool supported(ProductInput in) {
+    if (!in.column_count || !in.term_count || in.variables > 30 ||
+        in.unweighted > in.variables) return false;
+    const uint64_t rows = uint64_t{1} << in.variables;
+    return uint64_t(in.column_count) <= SIZE_MAX / 3 / sizeof(Ext) / rows;
 }
 
 struct Arena {
-    uint8_t* data;
-    size_t used{};
+    uint8_t* base;
+    size_t size{};
 
-    template<class T>
-    T* take(size_t n) {
-        if (!n) return nullptr;
-        used = (used + alignof(T) - 1) & ~(size_t(alignof(T)) - 1);
-        auto* pointer = data ? reinterpret_cast<T*>(data + used) : nullptr;
-        used += n * sizeof(T);
-        return pointer;
+    template<class T> T* take(size_t count) {
+        size = (size + alignof(T) - 1) & ~(size_t(alignof(T)) - 1);
+        auto* ptr = base ? reinterpret_cast<T*>(base + size) : nullptr;
+        size += count * sizeof(T);
+        return ptr;
     }
 };
 
-struct Round {
-    RoundInput input;
-    RoundOutput output;
-    const Column* next;
-    const Ext* equality;
-    Ext* low;
-    Ext* high;
-    unsigned low_bits, high_bits;
-};
-
-struct Scratch {
-    RoundSums* sums;
-    Ext *low, *high, *edges, *scale;
-    RoundSamples* samples;
-    Ext *fields[2];
-};
-
-Scratch reserve(Arena& arena, ProductShape shape, size_t nonconstant) {
-    const unsigned eq = shape.variables - shape.unweighted;
-    const unsigned rest = eq && !shape.unweighted ? eq - 1 : eq;
-    const size_t low = size_t{1} << ((rest + 1) / 2);
-    const size_t high = size_t{1} << (rest / 2);
-    const unsigned rounds = shape.variables;
-    return {arena.take<RoundSums>(4096), arena.take<Ext>(low), arena.take<Ext>(high),
-        arena.take<Ext>(2), arena.take<Ext>(1), arena.take<RoundSamples>(1),
-        {arena.take<Ext>(rounds ? nonconstant << (rounds - 1) : 0),
-         arena.take<Ext>(rounds > 1 ? nonconstant << (rounds - 2) : 0)}};
+Scratch scratch(Arena& arena, ProductInput in) {
+    const size_t width = size_t{1} << in.variables;
+    const unsigned weight_bits = in.variables - in.unweighted;
+    return {arena.take<Triple>(blocks_max), arena.take<Round>(1),
+        arena.take<Ext>(size_t{1} << ((weight_bits + 1) / 2)),
+        arena.take<Ext>(size_t{1} << (weight_bits / 2)),
+        arena.take<Ext>((width / 2) * in.column_count),
+        arena.take<Ext>((width / 4) * in.column_count)};
 }
 
-size_t varying(ProductShape s, const Column* columns) {
-    return std::count_if(columns, columns + s.columns, [](Column c) { return c.varying(); });
+__device__ Ext row(ProductColumn c, size_t index) {
+    if (index >= c.live) return {};
+    if (c.indices) {
+        index = c.indices[index];
+        if (index == UINT32_MAX) return {};
+    }
+    index *= c.stride;
+    if (c.extension) return c.extension[index];
+    if (c.base) return {c.base[index], 0};
+    if (c.digit) return {c.digit[index], 0};
+    if (c.signed_word) return akita_cuda::signed_digit(c.signed_word[index]);
+    if (c.score) {
+        const int64_t value = c.score[index];
+        const uint64_t bits = uint64_t(value);
+        return {value < 0 ? akita_cuda::sub(0, uint64_t{0} - bits) : bits, 0};
+    }
+    return c.constant;
 }
 
-__device__ Ext eq_on_bits(const Ext* point, unsigned bits, size_t j) {
-    Ext weight = one;
-    for (unsigned i = 0; i < bits; ++i, j >>= 1)
-        weight = weight * ((j & 1) ? point[i] : one - point[i]);
-    return weight;
+__device__ Ext eq(const Ext* anchor, unsigned bits, size_t i) {
+    Ext out = one();
+    for (unsigned j = 0; j < bits; ++j, i >>= 1)
+        out = out * (i & 1 ? anchor[j] : one() - anchor[j]);
+    return out;
 }
 
-__global__ void round_weights(Round round, Ext* edges, Ext* scale, Ext* claim, const Ext* initial,
-                              const Ext* last, const Ext* bound) {
-    const size_t i = size_t(blockIdx.x) * threads + threadIdx.x;
+__device__ Ext inverse(Ext z) {
+    using namespace akita_cuda;
+    const uint64_t b2 = square(Ext{z.c1, 0}).c0;
+    uint64_t base = sub(square(Ext{z.c0, 0}).c0, add(b2, b2)), v = 1;
+    for (uint64_t n = modulus - 2; n; n >>= 1) {
+        if (n & 1) v = reduce(wide(v, base));
+        base = reduce(wide(base, base));
+    }
+    return {reduce(wide(v, z.c0)), sub(0, reduce(wide(v, z.c1)))};
+}
+
+__device__ bool zero(Ext x) { return !(x.c0 | x.c1); }
+
+__global__ void init(ProductInput in, Scratch s) {
+    *s.round = {*in.claim, one(), one(), one(), one()};
+}
+
+__global__ void make_weights(ProductInput in, Scratch s, unsigned round, unsigned bits, bool weighted) {
+    const size_t i = blockIdx.x * size_t(blockDim.x) + threadIdx.x;
+    const unsigned consumed = round < in.unweighted ? 0 : round - in.unweighted;
+    const unsigned low = (bits + 1) / 2;
+    const Ext* anchor = in.anchor;
+    if (consumed || weighted) anchor += consumed + unsigned(weighted);
+    if (i < (size_t{1} << low)) s.low[i] = eq(anchor, low, i);
+    if (i < (size_t{1} << (bits - low))) s.high[i] = eq(low ? anchor + low : anchor, bits - low, i);
     if (!i) {
-        if (initial) {
-            *scale = one;
-            *claim = *initial;
-        } else if (bound) {
-            const Ext b = *bound, r = *last;
-            *scale = *scale * (r * b + (one - r) * (one - b));
-        }
-        const Ext right = round.output.cubic ? *scale * *round.equality : one;
-        edges[0] = round.output.cubic ? *scale - right : one;
-        edges[1] = right;
+        const Ext a = weighted ? in.anchor[consumed] : one();
+        const Ext right = weighted ? s.round->scale * a : one();
+        s.round->right = right;
+        s.round->left = weighted ? s.round->scale - right : one();
+        s.round->reciprocal = !weighted ? one() : zero(right) ? Ext{} : inverse(right);
     }
-    const auto* eq = round.equality;
-    if (round.output.cubic) ++eq;
-    if (i < round.input.low_count) round.low[i] = eq_on_bits(eq, round.low_bits, i);
-    if (i < round.input.high_count)
-        round.high[i] = eq_on_bits(round.low_bits ? eq + round.low_bits : eq, round.high_bits, i);
 }
 
-__global__ void fold_columns(const Column* current, const Column* next, const Ext* r, size_t n) {
-    const Column from = current[blockIdx.y];
-    const auto* dst = next[blockIdx.y].extension;
-    if (!dst) return;
-    for (size_t i = size_t(blockIdx.x) * threads + threadIdx.x; i < n; i += size_t(gridDim.x) * threads)
-        const_cast<Ext*>(dst)[i] = akita_cuda::fold(from.at(2 * i), from.at(2 * i + 1), *r);
+struct Products {
+    akita_cuda::DotProduct a, b;
+    __device__ void add(Ext x, Ext y) {
+        a.accumulate(x.c0, y.c0);
+        a.accumulate(akita_cuda::add(x.c1, x.c1), y.c1);
+        b.accumulate(x.c0, y.c1);
+        b.accumulate(x.c1, y.c0);
+    }
+    __device__ Ext value() const { return {a.value(), b.value()}; }
+};
+
+__device__ Triple plus(Triple a, Triple b) {
+    return {a.first + b.first, a.leading + b.leading, a.last + b.last};
 }
 
-__global__ void terminal(const Column* columns, unsigned count, ProductOutput out,
-                         uint8_t* encoded, akita_cuda::Duplex* transcript) {
-    akita_cuda::DuplexWarp state(*transcript);
-    const unsigned lane = threadIdx.x;
-    for (unsigned begin = 0; begin < count; begin += 16) {
-        const unsigned take = min(16u, count - begin);
-        uint64_t word = 0;
-        if (lane < 2 * take) {
-            const unsigned i = begin + lane / 2;
-            const Ext value = columns[i].at(0);
-            if (!(lane & 1)) {
-                out.terminal[i] = value;
-                if (out.bind_terminal) akita_cuda::encode_extension(encoded + size_t(i) * 16, value);
+__device__ Ext warp(Ext value) {
+    for (unsigned step = 16; step; step >>= 1)
+        value = value + Ext{__shfl_xor_sync(0xffffffff, value.c0, step),
+                            __shfl_xor_sync(0xffffffff, value.c1, step)};
+    return value;
+}
+
+__device__ Triple warp(Triple a) { return {warp(a.first), warp(a.leading), warp(a.last)}; }
+
+__device__ Triple block(Triple a) {
+    __shared__ Triple partials[threads / 32];
+    const unsigned lane = threadIdx.x & 31;
+    a = warp(a);
+    if (!lane) partials[threadIdx.x / 32] = a;
+    __syncthreads();
+    return warp(lane < threads / 32 ? partials[lane] : Triple{});
+}
+
+struct Pair { Ext a, b; };
+
+__device__ Pair load(ProductInput in, const Ext* previous, unsigned column, size_t pair,
+                     size_t pairs, unsigned round, Ext r) {
+    using akita_cuda::fold;
+    if (!round) {
+        const auto source = in.columns[column];
+        return {row(source, 2 * pair), row(source, 2 * pair + 1)};
+    }
+    if (previous) {
+        const Ext* src = previous + size_t(column) * pairs * 4 + 4 * pair;
+        return {fold(src[0], src[1], r), fold(src[2], src[3], r)};
+    }
+    const auto source = in.columns[column];
+    return {fold(row(source, 4 * pair), row(source, 4 * pair + 1), r),
+            fold(row(source, 4 * pair + 2), row(source, 4 * pair + 3), r)};
+}
+
+__global__ void partials(ProductInput in, ProductOutput out, Scratch s, const Ext* previous,
+                         Ext* current, unsigned round, unsigned low_bits, unsigned retained_bits,
+                         size_t pairs) {
+    const Ext r = round ? out.point[round - 1] : Ext{};
+    const bool exceptional = zero(s.round->right);
+    Triple sum{};
+    // Reduce each high-weight band's low-weight sums before multiplying by
+    // the high component. Compact bands are handled by the same CTA.
+    const size_t low_span = size_t{1} << (low_bits + retained_bits);
+    const size_t band_count = pairs / low_span;
+    const size_t tiles = (low_span + threads - 1) / threads;
+    for (size_t tile = blockIdx.x; tile < band_count * tiles; tile += gridDim.x) {
+        const size_t high = tile / tiles, within = (tile % tiles) * threads + threadIdx.x;
+        Triple local{};
+        if (within < low_span) {
+            const size_t pair = high * low_span + within;
+            Products first{}, leading{}, last{};
+            Pair two[2]{};
+            const bool short_product = in.column_count == 2;
+            if (short_product) {
+                two[0] = load(in, previous, 0, pair, pairs, round, r);
+                two[1] = load(in, previous, 1, pair, pairs, round, r);
             }
-            word = lane & 1 ? value.c1 : value.c0;
+            for (unsigned j = 0; j < in.term_count; ++j) {
+                const ProductTerm term = in.terms[j];
+                if (term.left >= in.column_count || term.right >= in.column_count) {
+                    atomicAnd(out.valid, 0u);
+                    continue;
+                }
+                const Pair a = short_product ? (term.left ? two[1] : two[0]) :
+                    load(in, previous, term.left, pair, pairs, round, r);
+                const Pair b = short_product ? (term.right ? two[1] : two[0]) :
+                    load(in, previous, term.right, pair, pairs, round, r);
+                const Ext c = term.coefficient ? *term.coefficient : one();
+                first.add(term.coefficient ? c * a.a : a.a, b.a);
+                leading.add(term.coefficient ? c * (a.b - a.a) : a.b - a.a, b.b - b.a);
+                if (exceptional) last.add(term.coefficient ? c * a.b : a.b, b.b);
+            }
+            if (current) {
+                for (unsigned col = 0; col < in.column_count; ++col) {
+                    const Pair value = short_product ? (col ? two[1] : two[0]) :
+                        load(in, previous, col, pair, pairs, round, r);
+                    auto* dest = current + size_t(col) * pairs * 2 + pair * 2;
+                    dest[0] = value.a;
+                    dest[1] = value.b;
+                }
+            }
+            const Ext lo = s.low[within >> retained_bits];
+            local = {lo * first.value(), lo * leading.value(), lo * last.value()};
         }
-        if (out.bind_terminal) state.absorb_words(word, 2 * take);
+        const Triple band = block(local);
+        if (!threadIdx.x) {
+            const Ext hi = s.high[high];
+            sum = plus(sum, {hi * band.first, hi * band.leading, hi * band.last});
+        }
+        __syncthreads();
     }
-    state.store(*transcript);
+    if (!threadIdx.x) s.partial[blockIdx.x] = sum;
 }
 
-__global__ void copy_claim(Ext* out, const Ext* in) { *out = *in; }
+__device__ void absorb(akita_cuda::DuplexWarp& channel, const Ext* values, unsigned count, uint8_t* proof) {
+    const unsigned lane = threadIdx.x & 31;
+    const Ext v = lane / 2 < count ? values[lane / 2] : Ext{};
+    channel.absorb_words(lane & 1 ? v.c1 : v.c0, 2 * count);
+    if (lane < count) akita_cuda::encode_extension(proof + 16 * lane, values[lane]);
+}
+
+__device__ size_t proof_offset(ProductInput in, unsigned round) {
+    return size_t(round) * 48 - size_t(min(round, in.unweighted)) * 16;
+}
+
+__device__ Ext bind(ProductInput in, ProductOutput out, Scratch s, akita_cuda::DuplexWarp& channel,
+                    unsigned round, Triple q, Round state) {
+    const bool weighted = round >= in.unweighted;
+    const Ext q1 = zero(state.right) ? q.last : (state.claim - state.left * q.first) * state.reciprocal;
+    const Ext twice = q.leading + q.leading;
+    const Ext q2 = q1 + q1 - q.first + twice;
+    const Ext q3 = q2 + q1 - q.first + twice + twice;
+    const Ext slope = state.right - state.left;
+    const Ext g[3]{state.left * q.first, (state.right + slope) * q2,
+                   (state.right + slope + slope) * q3};
+    absorb(channel, g, weighted ? 3 : 2, out.proof + proof_offset(in, round));
+    Ext r{};
+    const bool valid = channel.challenge(r);
+    if (!(threadIdx.x & 31)) {
+        constexpr Ext inv2{(uint64_t{1} << 63) - 29, 0}, inv6{3074457345618258593, 0};
+        const Ext g1 = state.claim - g[0];
+        const Ext first = g1 - g[0], second = g[1] - g1 - first;
+        const Ext third = weighted ? g[2] - g[1] - (g[1] - g1) - second : Ext{};
+        s.round->claim = g[0] + r * (first + (r - one()) *
+            (inv2 * second + (r - Ext{2, 0}) * inv6 * third));
+        if (weighted) s.round->scale = akita_cuda::fold(state.left, state.right, r);
+        out.point[round] = r;
+        if (!valid) atomicAnd(out.valid, 0u);
+    }
+    return r;
+}
+
+__global__ void message(ProductInput in, ProductOutput out, Scratch s, unsigned round, unsigned blocks) {
+    Triple sum{};
+    for (unsigned i = threadIdx.x; i < blocks; i += 32) sum = plus(sum, s.partial[i]);
+    akita_cuda::DuplexWarp channel(*in.transcript);
+    bind(in, out, s, channel, round, warp(sum), *s.round);
+    channel.store(*in.transcript);
+}
+
+__device__ void send_terminal(ProductInput in, ProductOutput out, const Ext* values) {
+    const unsigned lane = threadIdx.x;
+    akita_cuda::DuplexWarp channel(*in.transcript);
+    for (unsigned begin = 0; begin < in.column_count; begin += 16) {
+        const auto count = min(in.column_count - begin, 16u);
+        const Ext value = lane / 2 < count ? values[begin + lane / 2] : Ext{};
+        channel.absorb_words(lane & 1 ? value.c1 : value.c0, 2 * count);
+        if (lane < count) akita_cuda::encode_extension(
+            out.proof + proof_offset(in, in.variables) + size_t(begin + lane) * 16, values[begin + lane]);
+    }
+    channel.store(*in.transcript);
+}
+
+__global__ void finish(ProductInput in, ProductOutput out, Scratch s, const Ext* previous) {
+    for (unsigned c = threadIdx.x; c < in.column_count; c += 32) {
+        if (in.variables == 0) out.terminal[c] = row(in.columns[c], 0);
+        else {
+            const Pair x = previous ? Pair{previous[2 * c], previous[2 * c + 1]} :
+                                       Pair{row(in.columns[c], 0), row(in.columns[c], 1)};
+            out.terminal[c] = akita_cuda::fold(x.a, x.b, out.point[in.variables - 1]);
+        }
+    }
+    __syncwarp();
+    if (!threadIdx.x && out.final_claim) *out.final_claim = s.round->claim;
+    if (!out.omit_terminal) send_terminal(in, out, out.terminal);
+}
+
+__global__ void resident(ProductInput in, ProductOutput out, Scratch s, unsigned first, const Ext* previous) {
+    extern __shared__ Ext shared[];
+    __shared__ Round state;
+    __shared__ Ext next;
+    const unsigned thread = threadIdx.x;
+    const size_t width = size_t{1} << (in.variables - first), total = width * in.column_count;
+    const Ext challenge = first ? out.point[first - 1] : Ext{};
+    for (size_t at = thread; at < total; at += threads) {
+        const unsigned col = at / width;
+        const size_t i = at % width;
+        const auto source = in.columns[col];
+        if (!first) shared[at] = row(source, i);
+        else if (previous) shared[at] = akita_cuda::fold(previous[2 * at], previous[2 * at + 1], challenge);
+        else shared[at] = akita_cuda::fold(row(source, 2 * i), row(source, 2 * i + 1), challenge);
+    }
+    __syncthreads();
+    unsigned side = 0;
+    for (unsigned round = first; round < in.variables; ++round) {
+        const unsigned bits = in.variables - round;
+        const size_t pairs = size_t{1} << (bits - 1);
+        const bool weighted = round >= in.unweighted;
+        const unsigned consumed = weighted ? round - in.unweighted : 0;
+        const unsigned retained = weighted ? 0 : in.unweighted - round - 1;
+        const unsigned weights = bits - 1 - retained;
+        if (!thread) {
+            state = *s.round;
+            state.right = weighted ? state.scale * in.anchor[consumed] : one();
+            state.left = weighted ? state.scale - state.right : one();
+            state.reciprocal = !weighted ? one() : zero(state.right) ? Ext{} : inverse(state.right);
+        }
+        __syncthreads();
+        const Ext* anchor = in.anchor;
+        if (weighted) anchor += consumed + 1;
+        Ext* src = shared + side * total;
+        Ext* dst = shared + (side ^ 1) * total;
+        Triple sum{};
+        for (size_t i = thread; i < pairs; i += threads) {
+            Products first_sum{}, leading{}, last{};
+            for (unsigned j = 0; j < in.term_count; ++j) {
+                const auto term = in.terms[j];
+                if (term.left >= in.column_count || term.right >= in.column_count) {
+                    atomicAnd(out.valid, 0u);
+                    continue;
+                }
+                const Ext* a = src + size_t(term.left) * width + 2 * i;
+                const Ext* b = src + size_t(term.right) * width + 2 * i;
+                const Ext coeff = term.coefficient ? *term.coefficient : one();
+                first_sum.add(term.coefficient ? coeff * a[0] : a[0], b[0]);
+                leading.add(term.coefficient ? coeff * (a[1] - a[0]) : a[1] - a[0], b[1] - b[0]);
+                if (zero(state.right)) last.add(term.coefficient ? coeff * a[1] : a[1], b[1]);
+            }
+            const Ext weight = eq(anchor, weights, i >> retained);
+            sum = plus(sum, {weight * first_sum.value(), weight * leading.value(), weight * last.value()});
+        }
+        const Triple reduced = block(sum);
+        if (thread < 32) {
+            akita_cuda::DuplexWarp channel(*in.transcript);
+            const Ext r = bind(in, out, s, channel, round, reduced, state);
+            if (!thread) next = r;
+            channel.store(*in.transcript);
+        }
+        __syncthreads();
+        for (size_t at = thread; at < pairs * in.column_count; at += threads) {
+            const size_t col = at / pairs, i = at % pairs;
+            dst[col * width + i] = akita_cuda::fold(src[col * width + 2 * i], src[col * width + 2 * i + 1], next);
+        }
+        __syncthreads();
+        side ^= 1;
+    }
+    for (unsigned c = thread; c < in.column_count; c += threads)
+        out.terminal[c] = shared[side * total + size_t(c) * width];
+    __syncthreads();
+    if (!thread && out.final_claim) *out.final_claim = s.round->claim;
+    if (thread < 32 && !out.omit_terminal) send_terminal(in, out, out.terminal);
+}
 
 } // namespace
 
-struct ProductPlan {
-    std::vector<Round> rounds;
-    ProductShape shape;
-    ProductInput input;
-    ProductOutput output;
-    Scratch scratch;
-    Column* descriptors{};
-    const Column* terminal_columns{};
-    uint8_t* terminal_frame{};
-
-    ~ProductPlan() { if (descriptors) cudaFree(descriptors); }
-};
-
-size_t product_workspace_bytes(ProductShape shape, const Column* columns) {
-    if (!supported(shape) || !columns) return 0;
-    Arena arena{};
-    reserve(arena, shape, varying(shape, columns));
-    return arena.used;
+size_t product_workspace_bytes(ProductInput in) {
+    if (!supported(in)) return 0;
+    Arena arena{nullptr};
+    scratch(arena, in);
+    return arena.size;
 }
 
-size_t product_proof_bytes(ProductShape shape) {
-    return supported(shape) ? 16ull * (3 * shape.variables - shape.unweighted + shape.columns) : 0;
-}
-
-cudaError_t prepare_product(ProductPlan** out, ProductShape shape, ProductInput input,
-                            ProductOutput output, void* workspace, size_t workspace_bytes) {
-    if (!out) return cudaErrorInvalidValue;
-    *out = nullptr;
-    if (!supported(shape) || !input.columns || !input.terms || !input.claim || !input.transcript ||
-        ((shape.variables > shape.unweighted) && !input.equality) ||
-        !output.proof || (shape.variables && !output.point) || !output.terminal || !output.claim ||
-        !output.valid || !workspace || uintptr_t(workspace) % alignof(Ext) ||
-        workspace_bytes < product_workspace_bytes(shape, input.columns)) return cudaErrorInvalidValue;
-
-    auto* plan = new (std::nothrow) ProductPlan;
-    if (!plan) return cudaErrorMemoryAllocation;
-    cudaError_t status = cudaSuccess;
-    try {
-        plan->shape = shape;
-        plan->input = input;
-        plan->output = output;
-        Arena arena{static_cast<uint8_t*>(workspace)};
-        plan->scratch = reserve(arena, shape, varying(shape, input.columns));
-        auto& tmp = plan->scratch;
-        const size_t n = shape.columns, r = shape.variables;
-        std::vector<Column> descriptors(n * (r + 1));
-        std::copy_n(input.columns, n, descriptors.begin());
-        status = cudaMalloc(&plan->descriptors, descriptors.size() * sizeof(Column));
-        if (status == cudaSuccess) {
-            auto* encoded = output.proof;
-            for (unsigned i = 0; i < r; ++i) {
-                const bool weighted = i >= shape.unweighted;
-                const unsigned eq_index = weighted ? i - shape.unweighted : 0;
-                const unsigned remaining = r - shape.unweighted - eq_index - unsigned(weighted);
-                const unsigned low_bits = (remaining + 1) / 2, high_bits = remaining / 2;
-                const size_t next_size = size_t{1} << (r - i - 1);
-                const size_t low_count = size_t{1} << low_bits, high_count = size_t{1} << high_bits;
-                const auto* current = plan->descriptors + i * n;
-                const auto* next = current + n;
-                size_t slot = 0;
-                for (size_t j = 0; j < n; ++j) {
-                    const auto c = descriptors[i * n + j];
-                    descriptors[(i + 1) * n + j] = (c.varying()) ?
-                        Column{nullptr, tmp.fields[i & 1] + slot++ * next_size, {}} : c;
-                }
-                plan->rounds.push_back({
-                    {current, input.terms, tmp.low, tmp.high, tmp.edges, tmp.edges + 1, output.claim,
-                     low_count, high_count, next_size / (low_count * high_count), shape.terms},
-                    {tmp.samples, input.transcript, encoded, output.point + i, output.claim, output.valid, weighted},
-                    next, input.equality ? input.equality + eq_index : nullptr,
-                    tmp.low, tmp.high, low_bits, high_bits});
-                encoded += weighted ? 48 : 32;
-            }
-            plan->terminal_columns = plan->descriptors + r * n;
-            plan->terminal_frame = encoded;
-            status = cudaMemcpy(plan->descriptors, descriptors.data(), descriptors.size() * sizeof(Column),
-                                cudaMemcpyHostToDevice);
+cudaError_t record_product(ProductInput in, ProductOutput out, void* memory, size_t bytes, cudaStream_t stream) {
+    const auto need = product_workspace_bytes(in);
+    if (!need || !memory || bytes < need || uintptr_t(memory) % alignof(Ext) || !in.columns || !in.terms ||
+        !in.claim || (in.variables != in.unweighted && !in.anchor) || !in.transcript ||
+        !out.proof || (in.variables && !out.point) || !out.terminal || !out.valid) return cudaErrorInvalidValue;
+    Arena arena{static_cast<uint8_t*>(memory)};
+    const auto s = scratch(arena, in);
+    init<<<1, 1, 0, stream>>>(in, s);
+    Ext* previous = nullptr;
+    for (unsigned i = 0; i < in.variables; ++i) {
+        const size_t resident_bytes = (size_t{1} << (in.variables - i)) * in.column_count * 2 * sizeof(Ext);
+        if (resident_bytes <= tail_bytes) {
+            resident<<<1, threads, resident_bytes, stream>>>(in, out, s, i, previous);
+            return cudaPeekAtLastError();
         }
-    } catch (const std::bad_alloc&) {
-        status = cudaErrorMemoryAllocation;
+        const bool weighted = i >= in.unweighted;
+        const unsigned retained = weighted ? 0 : in.unweighted - i - 1;
+        const unsigned weight_bits = in.variables - i - 1 - retained;
+        const unsigned low = (weight_bits + 1) / 2;
+        const size_t pairs = size_t{1} << (in.variables - i - 1);
+        const size_t low_span = size_t{1} << (low + retained);
+        const size_t tiles = (pairs / low_span) * ((low_span + threads - 1) / threads);
+        const unsigned blocks = unsigned(std::min<size_t>(tiles, blocks_max));
+        make_weights<<<((1u << low) + threads - 1) / threads, threads, 0, stream>>>(in, s, i, weight_bits, weighted);
+        Ext* current = i == 0 ? nullptr : i & 1 ? s.first : s.second;
+        partials<<<blocks, threads, 0, stream>>>(in, out, s, previous, current, i, low, retained, pairs);
+        message<<<1, 32, 0, stream>>>(in, out, s, i, blocks);
+        previous = current;
     }
-    if (status == cudaSuccess) *out = plan;
-    else delete plan;
-    return status;
-}
-
-cudaError_t record_product(const ProductPlan* plan, cudaStream_t stream) {
-    if (!plan) return cudaErrorInvalidValue;
-    const auto& p = *plan;
-    if (p.rounds.empty()) copy_claim<<<1, 1, 0, stream>>>(p.output.claim, p.input.claim);
-    for (unsigned i = 0; i < p.rounds.size(); ++i) {
-        const auto& round = p.rounds[i];
-        const size_t pairs = size_t{1} << (p.shape.variables - 1 - i);
-        const unsigned grid = unsigned((round.input.low_count + threads - 1) / threads);
-        round_weights<<<grid, threads, 0, stream>>>(round, p.scratch.edges, p.scratch.scale,
-            p.output.claim, i ? nullptr : p.input.claim, i ? p.output.point + i - 1 : nullptr,
-            i > p.shape.unweighted ? round.equality - 1 : nullptr);
-        const auto status = record_round(round.input, p.scratch.sums, round.output, stream);
-        if (status != cudaSuccess) return status;
-        const unsigned fold_grid = unsigned(std::min<size_t>((pairs + threads - 1) / threads, 4096));
-        fold_columns<<<dim3(fold_grid, p.shape.columns), threads, 0, stream>>>(round.input.columns,
-            round.next, round.output.challenge, pairs);
-    }
-    terminal<<<1, 32, 0, stream>>>(p.terminal_columns, p.shape.columns, p.output,
-                                   p.terminal_frame, p.input.transcript);
+    finish<<<1, 32, 0, stream>>>(in, out, s, previous);
     return cudaPeekAtLastError();
 }
-
-void free_product(ProductPlan* plan) { delete plan; }
 
 } // namespace qwen_cuda

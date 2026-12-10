@@ -1,0 +1,83 @@
+--- a/commitment.cuh
++++ b/commitment.cuh
+@@ -81,0 +82,7 @@
++struct CommitmentWorkspace {
++    uint32_t* inputs{};
++    size_t input_words{};
++    uint32_t* products{};
++    size_t product_words{};
++};
++CommitmentWorkspace commitment_workspace(const CommitmentPlan* plan);
+@@ -87 +94 @@
+-                               cudaStream_t stream);
++                               cudaStream_t stream, bool shared_workspace = false);
+@@ -92 +99,2 @@
+-                              cudaStream_t stream, const CommitmentEvents* events = nullptr);
++                              cudaStream_t stream, const CommitmentEvents* events = nullptr,
++                              CommitmentWorkspace workspace = {});
+--- a/commitment.cu
++++ b/commitment.cu
+@@ -590,0 +591 @@
++    size_t input_words{}, product_words{};
+@@ -690 +691 @@
+-static cudaError_t prepare(CommitmentPlan& p, const CommitmentSchedule& s, cudaStream_t stream) {
++static cudaError_t prepare(CommitmentPlan& p, const CommitmentSchedule& s, cudaStream_t stream, bool shared) {
+@@ -745,0 +747,3 @@
++    p.input_words = input_words;
++    p.product_words = output_words;
++    if (shared) return cudaSuccess;
+@@ -751 +755 @@
+-cudaError_t prepare_commitment(CommitmentPlan** result, const CommitmentSchedule& s, cudaStream_t stream) {
++cudaError_t prepare_commitment(CommitmentPlan** result, const CommitmentSchedule& s, cudaStream_t stream, bool shared) {
+@@ -787 +791 @@
+-        status = prepare(*p, s, stream);
++        status = prepare(*p, s, stream, shared);
+@@ -798,0 +803,5 @@
++CommitmentWorkspace commitment_workspace(const CommitmentPlan* p) {
++    return p ? CommitmentWorkspace{p->inputs, p->input_words, p->products, p->product_words} :
++               CommitmentWorkspace{};
++}
++
+@@ -800 +809 @@
+-                              cudaStream_t stream, const CommitmentEvents* events) {
++                              cudaStream_t stream, const CommitmentEvents* events, CommitmentWorkspace workspace) {
+@@ -803,0 +813,4 @@
++        return cudaErrorInvalidValue;
++    if (!workspace.inputs && !workspace.products) workspace = commitment_workspace(p);
++    if (!workspace.inputs || !workspace.products ||
++        workspace.input_words < p->input_words || workspace.product_words < p->product_words)
+@@ -816,3 +829,3 @@
+-        if (p->onehot_k) recorded = multiply_onehot(a, InnerLoader<SourceKind::OneHot>{source}, count, p->inputs,
+-            p->products, output, stream);
+-        else if (!p->digit_bits) recorded = multiply<true>(a, InnerLoader<SourceKind::Dense>{source}, count, p->inputs, p->products,
++        if (p->onehot_k) recorded = multiply_onehot(a, InnerLoader<SourceKind::OneHot>{source}, count, workspace.inputs,
++            workspace.products, output, stream);
++        else if (!p->digit_bits) recorded = multiply<true>(a, InnerLoader<SourceKind::Dense>{source}, count, workspace.inputs, workspace.products,
+@@ -820 +833 @@
+-        else if (p->tensor) recorded = multiply<true>(a, InnerLoader<SourceKind::Tensor>{source}, count, p->inputs, p->products,
++        else if (p->tensor) recorded = multiply<true>(a, InnerLoader<SourceKind::Tensor>{source}, count, workspace.inputs, workspace.products,
+@@ -822 +835 @@
+-        else recorded = multiply<true>(a, InnerLoader<SourceKind::Packed>{source}, count, p->inputs, p->products,
++        else recorded = multiply<true>(a, InnerLoader<SourceKind::Packed>{source}, count, workspace.inputs, workspace.products,
+@@ -846 +859 @@
+-        status = multiply<true>(b, source, count, p->inputs, p->products, image, stream);
++        status = multiply<true>(b, source, count, workspace.inputs, workspace.products, image, stream);
+@@ -848 +861 @@
+-            status = multiply<false>(p->outer_cyclic, source, count, p->inputs, p->products,
++            status = multiply<false>(p->outer_cyclic, source, count, workspace.inputs, workspace.products,
+@@ -859 +872 @@
+-    status = record_compression(p->maps, p->outer_image, p->inputs, p->products, stream);
++    status = record_compression(p->maps, p->outer_image, workspace.inputs, workspace.products, stream);
+--- a/dense_opening.cuh
++++ b/dense_opening.cuh
+@@ -66 +66 @@
+-                                     size_t setup_fields, cudaStream_t stream);
++                                     size_t setup_fields, cudaStream_t stream, bool shared_workspace = false);
+--- a/dense_opening.cu
++++ b/dense_opening.cu
+@@ -428 +428 @@
+-                                     size_t setup_fields, cudaStream_t stream) {
++                                     size_t setup_fields, cudaStream_t stream, bool shared_workspace) {
+@@ -446 +446 @@
+-        return prepare_commitment(out, schedule, stream);
++        return prepare_commitment(out, schedule, stream, shared_workspace);

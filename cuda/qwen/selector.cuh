@@ -1,46 +1,40 @@
 #pragma once
 
-#include "shout.cuh"
-
-namespace akita_cuda { struct Duplex; }
+#include <cuda_runtime.h>
+#include "duplex.cuh"
 
 namespace qwen_cuda {
 
-struct SelectorPart {
+using akita_cuda::Ext;
+
+// A partition of the live rows. All weights are device views. The two
+// optional numeric weights correspond to digit and address claims.
+struct SelectorInterval {
     size_t begin, end;
-    const Ext* weights;
-    const Ext* lanes;
+    const Ext *digit, *address, *form_weight;
+    const Ext* form_lanes; // 16 values when form_weight is present
+    unsigned width;       // 1..3 checks digit range; 4 means full lane
 };
 
 struct SelectorInput {
     const uint8_t* keys;
-    const Ext* anchor; // lane coordinates first
-    const Ext *gamma, *beta, *range_tag;
-    const Ext *digit_weights, *address_weights;
-    // Host array of parts. The row weights and lane tables are device views.
-    const SelectorPart* parts;
-    unsigned part_count;
-    size_t live, address_begin, address_count;
-    size_t digit_end[4];
+    const SelectorInterval* intervals; // ordered, device
+    unsigned interval_count;
+    size_t live;
     unsigned row_variables;
+    const Ext* anchor; // first four coordinates belong to the lane
+    const Ext *gamma, *beta, *range_tag;
     akita_cuda::Duplex* transcript;
 };
 
 struct SelectorOutput {
-    uint8_t* proof;
-    Ext* point;
-    Ext* value;
-    Ext* root;
-    Ext* hamming;
+    uint8_t* proof; // 48 * (row_variables + 4) + 32 bytes
+    Ext *point, *value, *root, *hamming;
     unsigned* valid;
 };
 
-struct SelectorPlan;
 size_t selector_workspace_bytes(SelectorInput input);
-size_t selector_proof_bytes(unsigned row_variables);
-cudaError_t prepare_selector(SelectorPlan** out, SelectorInput input, SelectorOutput output,
-                            void* workspace, size_t bytes);
-cudaError_t record_selector(const SelectorPlan* plan, cudaStream_t stream);
-void free_selector(SelectorPlan* plan);
+cudaError_t record_selector(SelectorInput input, SelectorOutput output, void* workspace,
+                            size_t bytes, cudaStream_t stream);
 
 } // namespace qwen_cuda

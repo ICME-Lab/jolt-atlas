@@ -94,7 +94,7 @@ struct Source {
             check(cudaGetLastError(), "initialize dense data");
         }
         CommitmentPlan* raw{};
-        check(prepare_group_commitment(&raw, layout, i, onehot ? 16 : 0, matrix, fields, stream), "prepare root commitment");
+        check(prepare_group_commitment(&raw, layout, i, onehot ? 16 : 0, matrix, fields, stream, true), "prepare root commitment");
         plan.reset(raw);
         root = {data.pointer, commitment_view(raw), claim.pointer, claim.pointer + variables,
             digest.pointer, unsigned(prefix.size()), false, logical};
@@ -178,16 +178,30 @@ int main(int argc, char** argv) try {
             else dense_bytes += source->logical * 8;
             sources.push_back(std::move(source));
         }
-        cudaGraph_t graph{};
-        cudaGraphExec_t commit{};
-        check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), "capture commit");
-        for (const auto& source : sources)
-            check(record_commitment(source->plan.get(), source->data.pointer, source->logical, stream), "record commitment");
-        check(cudaStreamEndCapture(stream, &graph), "finish commit capture");
-        check(cudaGraphInstantiate(&commit, graph, 0), "instantiate commit");
-        const float commit_ms = median(stream, repeats, [&] { check(cudaGraphLaunch(commit, stream), "commit"); });
-        cudaGraphExecDestroy(commit);
-        cudaGraphDestroy(graph);
+        CommitmentWorkspace work{};
+        for (const auto& source : sources) {
+            const auto size = commitment_workspace(source->plan.get());
+            work.input_words = std::max(work.input_words, size.input_words);
+            work.product_words = std::max(work.product_words, size.product_words);
+        }
+        const size_t scratch_bytes = (work.input_words + work.product_words) * sizeof(uint32_t);
+        float commit_ms{};
+        {
+            Buffer<uint32_t> inputs(work.input_words), products(work.product_words);
+            work.inputs = inputs.pointer;
+            work.products = products.pointer;
+            cudaGraph_t graph{};
+            cudaGraphExec_t commit{};
+            check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), "capture commit");
+            for (const auto& source : sources)
+                check(record_commitment(source->plan.get(), source->data.pointer, source->logical,
+                                        stream, nullptr, work), "record commitment");
+            check(cudaStreamEndCapture(stream, &graph), "finish commit capture");
+            check(cudaGraphInstantiate(&commit, graph, 0), "instantiate commit");
+            commit_ms = median(stream, repeats, [&] { check(cudaGraphLaunch(commit, stream), "commit"); });
+            cudaGraphExecDestroy(commit);
+            cudaGraphDestroy(graph);
+        }
 
         OpeningInput request{};
         request.shared_matrix = matrix.pointer;
@@ -229,6 +243,7 @@ int main(int argc, char** argv) try {
         }
         std::cout << "stage=" << i << " groups=" << root.groups.size() << " dense_bytes=" << dense_bytes
                   << " onehot_index_bytes=" << onehot_bytes << " commit_ms=" << commit_ms << " opening_ms=" << opening_ms
+                  << " commitment_scratch_bytes=" << scratch_bytes
                   << " carry_input_bytes=" << (carry ? (prior.live * prior.group.commitment.input_digit_bits + 7) / 8 : 0)
                   << " sampled_peak_vram_bytes=" << peak.bytes.load() << " proof_bytes=" << output.size << std::endl;
         carry.reset(take_opening_carry(raw));

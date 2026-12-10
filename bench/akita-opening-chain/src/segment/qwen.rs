@@ -339,13 +339,15 @@ impl Layout {
         // the endpoint is increased by at most the excess of the largest input.
         let last = i128::from(self.silu[self.silu.len() - 1]);
         let check_activation = last + (activation_max - SILU_LIMIT).max(0) > activation_max;
-        let gated = b.gated_silu(
-            &gate,
-            &up,
-            &self.silu,
-            self.activation_bits,
-            check_activation,
-        )?;
+        let gated = b
+            .gated_silu(
+                &gate,
+                &up,
+                &self.silu,
+                self.activation_bits,
+                check_activation,
+            )
+            .map_err(|error| format!("gated SiLU: {error}"))?;
         let down = self.linear(&mut b, &gated, &matrices[6], self.intermediate, self.hidden)?;
         let output = self.residual(&mut b, &skip, &down, OUTPUT)?;
         let output_indices = output.iter().map(|cell| cell.offset).collect();

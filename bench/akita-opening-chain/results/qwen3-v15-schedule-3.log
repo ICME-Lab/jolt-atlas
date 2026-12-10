@@ -1,0 +1,95 @@
+method=adapted layer_count=28 state_vars=21 weight_vars=25 selector_vars=25 selectors=1 onehot_cap=3 grouped_cap=6
+selector_ready elapsed=2.004 inner_basis=3 outer_basis=3
+planning layer=1 precommitted=3 carry_groups=0 elapsed=2.004
+estimate layer=1 payload_bytes=92641 setup_elements=10452992
+selected layer=1 elapsed=2.014 carry_coeffs=30009344 bits_per_digit=3 ideal_packed_bytes=11253504 suffix_folds=5 setup_prefix=false
+catalog_validated layer=1 unique_rows=1
+planning layer=2 precommitted=4 carry_groups=1 elapsed=2.015
+estimate layer=2 payload_bytes=92641 setup_elements=2116608
+selected layer=2 elapsed=2.020 carry_coeffs=32387072 bits_per_digit=3 ideal_packed_bytes=12145152 suffix_folds=5 setup_prefix=false
+catalog_validated layer=2 unique_rows=2
+planning layer=3 precommitted=4 carry_groups=1 elapsed=2.020
+estimate layer=3 payload_bytes=98508 setup_elements=3874816
+selected layer=3 elapsed=2.022 carry_coeffs=34840576 bits_per_digit=3 ideal_packed_bytes=13065216 suffix_folds=5 setup_prefix=false
+catalog_validated layer=3 unique_rows=3
+planning layer=4 precommitted=4 carry_groups=1 elapsed=2.023
+estimate layer=4 payload_bytes=98508 setup_elements=4077568
+selected layer=4 elapsed=2.024 carry_coeffs=35448832 bits_per_digit=3 ideal_packed_bytes=13293312 suffix_folds=5 setup_prefix=false
+catalog_validated layer=4 unique_rows=4
+planning layer=5 precommitted=4 carry_groups=1 elapsed=2.025
+estimate layer=5 payload_bytes=98508 setup_elements=4133888
+selected layer=5 elapsed=2.027 carry_coeffs=35616768 bits_per_digit=3 ideal_packed_bytes=13356288 suffix_folds=5 setup_prefix=false
+catalog_validated layer=5 unique_rows=5
+planning layer=6 precommitted=4 carry_groups=1 elapsed=2.028
+estimate layer=6 payload_bytes=98508 setup_elements=4145152
+selected layer=6 elapsed=2.030 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=6 unique_rows=6
+planning layer=7 precommitted=4 carry_groups=1 elapsed=2.031
+estimate layer=7 payload_bytes=98508 setup_elements=4145152
+selected layer=7 elapsed=2.033 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=7 unique_rows=7
+planning layer=8 precommitted=4 carry_groups=1 elapsed=2.035
+estimate layer=8 payload_bytes=98508 setup_elements=4145152
+selected layer=8 elapsed=2.036 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+repeat layer=8 earlier_layer=7 period=1
+catalog_validated layer=8 unique_rows=7
+planning layer=9 precommitted=4 carry_groups=1 elapsed=2.038
+selected layer=9 elapsed=2.038 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=9 unique_rows=7
+planning layer=10 precommitted=4 carry_groups=1 elapsed=2.040
+selected layer=10 elapsed=2.040 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=10 unique_rows=7
+planning layer=11 precommitted=4 carry_groups=1 elapsed=2.041
+selected layer=11 elapsed=2.041 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=11 unique_rows=7
+planning layer=12 precommitted=4 carry_groups=1 elapsed=2.043
+selected layer=12 elapsed=2.043 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=12 unique_rows=7
+planning layer=13 precommitted=4 carry_groups=1 elapsed=2.045
+selected layer=13 elapsed=2.045 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=13 unique_rows=7
+planning layer=14 precommitted=4 carry_groups=1 elapsed=2.047
+selected layer=14 elapsed=2.047 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=14 unique_rows=7
+planning layer=15 precommitted=4 carry_groups=1 elapsed=2.048
+selected layer=15 elapsed=2.048 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=15 unique_rows=7
+planning layer=16 precommitted=4 carry_groups=1 elapsed=2.050
+selected layer=16 elapsed=2.050 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=16 unique_rows=7
+planning layer=17 precommitted=4 carry_groups=1 elapsed=2.052
+selected layer=17 elapsed=2.052 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=17 unique_rows=7
+planning layer=18 precommitted=4 carry_groups=1 elapsed=2.054
+selected layer=18 elapsed=2.054 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=18 unique_rows=7
+planning layer=19 precommitted=4 carry_groups=1 elapsed=2.055
+selected layer=19 elapsed=2.055 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=19 unique_rows=7
+planning layer=20 precommitted=4 carry_groups=1 elapsed=2.057
+selected layer=20 elapsed=2.057 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=20 unique_rows=7
+planning layer=21 precommitted=4 carry_groups=1 elapsed=2.059
+selected layer=21 elapsed=2.059 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=21 unique_rows=7
+planning layer=22 precommitted=4 carry_groups=1 elapsed=2.061
+selected layer=22 elapsed=2.061 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=22 unique_rows=7
+planning layer=23 precommitted=4 carry_groups=1 elapsed=2.062
+selected layer=23 elapsed=2.062 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=23 unique_rows=7
+planning layer=24 precommitted=4 carry_groups=1 elapsed=2.064
+selected layer=24 elapsed=2.064 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=24 unique_rows=7
+planning layer=25 precommitted=4 carry_groups=1 elapsed=2.066
+selected layer=25 elapsed=2.066 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=25 unique_rows=7
+planning layer=26 precommitted=4 carry_groups=1 elapsed=2.068
+selected layer=26 elapsed=2.068 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=26 unique_rows=7
+planning layer=27 precommitted=4 carry_groups=1 elapsed=2.069
+selected layer=27 elapsed=2.069 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=27 unique_rows=7
+planning layer=28 precommitted=4 carry_groups=1 elapsed=2.071
+selected layer=28 elapsed=2.071 carry_coeffs=35651584 bits_per_digit=3 ideal_packed_bytes=13369344 suffix_folds=5 setup_prefix=false
+catalog_validated layer=28 unique_rows=7

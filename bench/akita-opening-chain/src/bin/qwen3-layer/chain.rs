@@ -14,22 +14,28 @@ use akita_types::opening_claims::validate_carried_root;
 use super::{artifact, words};
 
 const CATALOG: &[u8] = include_bytes!("../../../results/qwen3-v15-schedule-1024.akita");
-const SESSION: &[u8] = b"qwen3-0.6b/q10/1024/cpu-chain/v1";
+const SESSION: &[u8] = b"qwen3-0.6b/q10/cpu-chain/v1";
 const ROLES: [usize; 3] = [0, 1, 2];
 
-pub fn run(mut reader: impl Read, count: usize) -> Result<()> {
+pub fn run(mut reader: impl Read, count: usize, schedules: Option<&[u8]>) -> Result<()> {
     if !(1..=28).contains(&count) {
         return Err("expected between 1 and 28 checkpoint layers".into());
     }
     let total = Instant::now();
     let chunks = ChunkedWitnessCfg::default_non_chunked();
-    let catalog = TrustedScheduleCatalog::<Config>::from_artifact_bytes(CATALOG, chunks)?;
+    let catalog = TrustedScheduleCatalog::<Config>::from_artifact_bytes(
+        schedules.unwrap_or(CATALOG),
+        chunks,
+    )?;
     let first = catalog
         .rows()
-        .find(|row| row.profiles().precommitteds.len() == 17)
+        .min_by_key(|row| row.profiles().precommitteds.len())
         .ok_or("missing first Qwen3 schedule")?;
     let sources = &first.profiles().precommitteds;
-    let selector_profiles = &sources[2..];
+    let selector_profiles = sources
+        .get(2..)
+        .filter(|profiles| !profiles.is_empty())
+        .ok_or("missing first Qwen3 schedule sources")?;
     let mut rows = vec![first];
     while rows.len() < count {
         let previous = *rows.last().unwrap();
@@ -91,8 +97,8 @@ pub fn run(mut reader: impl Read, count: usize) -> Result<()> {
                 return Err("invalid Qwen3 checkpoint stream".into());
             }
             let layout = artifact::layout(&mut reader)?;
-            if layout.tokens != 1024 {
-                return Err("this schedule catalog was selected for 1,024 tokens".into());
+            if schedules.is_none() && layout.tokens != 1024 {
+                return Err("the built-in schedule catalog was selected for 1,024 tokens".into());
             }
             let (sizes, selector_rows) = layout.registered_layout(ROLES)?;
             let rows_per_selector = (1usize << selector_profiles[0].group.num_vars()) / LANES;

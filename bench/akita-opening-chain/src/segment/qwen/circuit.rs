@@ -259,7 +259,7 @@ impl<'a> Builder<'a> {
     /// contraction relation authenticates their reconstruction.
     fn digits(&mut self, value: Option<i128>, bits: u32) -> Result<Vec<Cell>> {
         if bits >= 63 || value.is_some_and(|value| !(0..1i128 << bits).contains(&value)) {
-            return Err(format!("Qwen3 value outside its {bits}-bit unsigned range").into());
+            return Err(format!("Qwen3 value {value:?} outside its {bits}-bit unsigned range").into());
         }
         self.selector_rows += bits.div_ceil(4) as usize;
         if !self.emit && self.witness.is_none() {

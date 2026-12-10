@@ -1,0 +1,33 @@
+--- a/bench/akita-opening-chain/src/segment/qwen.rs
++++ b/bench/akita-opening-chain/src/segment/qwen.rs
+@@ -118,3 +118,5 @@
+         let weight = 1_u128 << (self.weight_bits - 1);
++        let gated = 1_u128 << (2 * self.activation_bits - Q.ilog2() - 1);
+         for bound in [
++            gated * weight * intermediate as u128,
+             activation * activation * 4096 * hidden.max(head_width) as u128,
+--- a/bench/akita-opening-chain/src/segment/qwen/circuit.rs
++++ b/bench/akita-opening-chain/src/segment/qwen/circuit.rs
+@@ -832,2 +832,3 @@
+         let len = gate.len();
++        let output_bits = 2 * bits - Q.ilog2();
+         let widths = [
+@@ -836,3 +837,3 @@
+             Q.ilog2(),
+-            bits,
++            output_bits,
+             if check_activation { bits } else { 0 },
+@@ -842,2 +843,3 @@
+         let offset = 1i128 << (bits - 1);
++        let output_offset = 1i128 << (output_bits - 1);
+         for (i, &width) in widths
+@@ -877,3 +879,3 @@
+                         product.rem_euclid(Q),
+-                        product.div_euclid(Q) + offset,
++                        product.div_euclid(Q) + output_offset,
+                         activation + offset,
+@@ -884,3 +886,3 @@
+                 self.silu_addresses.push(address);
+-                quotients.push(i32::try_from(values[3] - offset)?);
++                quotients.push(i32::try_from(values[3] - output_offset)?);
+             }

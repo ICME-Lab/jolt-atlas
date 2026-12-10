@@ -171,6 +171,15 @@ python3 ../qwen3_segment_input.py "$QWEN3_CHECKPOINT" - --layers "$layers" $(cat
   RAYON_NUM_THREADS=4 RUST_MIN_STACK=33554432 target/release/qwen3-layer --chain "$layers"
 ```
 
+For a short two-layer run, use the first three token IDs and the
+three-token schedule catalog. This is the verified prefix of the 28-layer
+run. The third layer exceeded the current Q10 activation bound.
+
+```sh
+python3 ../qwen3_segment_input.py "$QWEN3_CHECKPOINT" - --layers 2 32 584 46933 |
+  RAYON_NUM_THREADS=4 RUST_MIN_STACK=33554432 target/release/qwen3-layer --chain 2 results/qwen3-v15-schedule-3.akita
+```
+
 The prover carries the hidden values and the same hidden commitment forward.
 It folds each layer's PCS claims into the Akita carry and closes once.
 The verifier reconstructs each layer from its public layout and commitments.

@@ -41,10 +41,11 @@ fn main() -> Result<()> {
     if path == "--chain" {
         let layers = args.next().ok_or("missing chain layer count")?;
         let layers = layers.to_str().ok_or("invalid chain layer count")?.parse()?;
+        let catalog = args.next().map(fs::read).transpose()?;
         if args.next().is_some() {
-            return Err("expected --chain LAYERS with the checkpoint stream on stdin".into());
+            return Err("expected --chain LAYERS [CATALOG] with the checkpoint stream on stdin".into());
         }
-        return chain::run(std::io::stdin().lock(), layers);
+        return chain::run(std::io::stdin().lock(), layers, catalog.as_deref());
     }
     let mut plan_only = false;
     let mut size_only = false;

@@ -1,0 +1,145 @@
+Qwen3-0.6B layerwise CPU proof using Akita fp64 Q10
+Apple M3 Pro, Rust 1.99.1 release, RAYON_NUM_THREADS=4
+Checkpoint Qwen/Qwen3-0.6B c1899de289a04d12100db370d81485cdf75e47ca.
+Scope: transformer blocks between supplied token embeddings and the final block hidden state.
+
+1,024 tokens, 28-layer job stopped after the user asked for a smaller run.
+Only the first fold completed. Peak footprint measures the partial run.
+setup start layers=28 max_vars=29 max_groups=19
+setup done elapsed_s=0.238
+layer=1 weights_ready elapsed_s=0.932 selector_rows=498548752
+layer=1 trace_ready elapsed_s=63.267
+layer=1 commitments_ready elapsed_s=161.310
+layer=1 folded elapsed_s=232.108
+layer=2 weights_ready elapsed_s=0.938 selector_rows=498548752
+layer=2 trace_ready elapsed_s=63.109
+time: command terminated abnormally
+      345.31 real       718.59 user         7.83 sys
+          6689079296  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+             4269338  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                4010  voluntary context switches
+              147082  involuntary context switches
+      19597428942530  instructions retired
+       2655051889002  cycles elapsed
+          7867812416  peak memory footprint
+
+Three tokens (32, 584, 46933), planned 28-layer job under the existing 20-bit bound:
+setup start layers=28 max_vars=26 max_groups=5
+setup done elapsed_s=0.053
+layer=1 weights_ready elapsed_s=0.354 selector_rows=1116984
+layer=1 trace_ready elapsed_s=0.666
+layer=1 commitments_ready elapsed_s=1.207
+layer=1 folded elapsed_s=2.965
+layer=2 weights_ready elapsed_s=0.314 selector_rows=1116984
+layer=2 trace_ready elapsed_s=0.620
+layer=2 commitments_ready elapsed_s=1.148
+layer=2 folded elapsed_s=2.902
+layer=3 weights_ready elapsed_s=0.316 selector_rows=1116984
+Error: "gated SiLU: Qwen3 value Some(-246989) outside its 20-bit unsigned range"
+        7.01 real         8.29 user         0.78 sys
+          2691907584  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              523726  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                5777  voluntary context switches
+                7222  involuntary context switches
+        186880552608  instructions retired
+         33219870900  cycles elapsed
+          1783338624  peak memory footprint
+
+Three tokens (151644, 8948, 198), prior single-layer fixture, cross-check:
+layer=1 folded elapsed_s=5.716
+layer=2 folded elapsed_s=5.305
+Error: "Qwen3 value outside its 20-bit unsigned range"
+
+First two layers at three tokens (32, 584, 46933), independently closed and verified:
+setup start layers=2 max_vars=25 max_groups=5
+setup done elapsed_s=0.060
+layer=1 weights_ready elapsed_s=0.861 selector_rows=1116984
+layer=1 trace_ready elapsed_s=1.288
+layer=1 commitments_ready elapsed_s=2.076
+layer=1 folded elapsed_s=5.299
+layer=2 weights_ready elapsed_s=0.356 selector_rows=1116984
+layer=2 trace_ready elapsed_s=0.764
+layer=2 commitments_ready elapsed_s=1.615
+layer=2 closed elapsed_s=4.296
+layer=1 verify_start elapsed_s=0.000
+layer=2 verify_start elapsed_s=0.589
+verified layers=2 proof_bytes=239268 opening_bytes=93764 verify_s=1.181 total_s=10.840
+       10.85 real        12.93 user         1.25 sys
+          2670608384  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              562491  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                3683  voluntary context switches
+               25257  involuntary context switches
+        215218738468  instructions retired
+         46092639467  cycles elapsed
+          1969395904  peak memory footprint
+
+Diagnostic only: widen the gated SiLU product output to 30 signed bits, preserving Q10 and all other widths.
+
+The experimental patch also checks the wider input bound for the down projection. The run labels failures by operation.
+
+Signed values at the two stops: gated output -771277; down projection output +661452.
+setup start layers=28 max_vars=26 max_groups=5
+setup done elapsed_s=0.059
+layer=1 weights_ready elapsed_s=0.345 selector_rows=1144632
+layer=1 trace_ready elapsed_s=0.648
+layer=1 commitments_ready elapsed_s=1.185
+layer=1 folded elapsed_s=2.927
+layer=2 weights_ready elapsed_s=0.337 selector_rows=1144632
+layer=2 trace_ready elapsed_s=0.635
+layer=2 commitments_ready elapsed_s=1.160
+layer=2 folded elapsed_s=2.934
+layer=3 weights_ready elapsed_s=0.345 selector_rows=1144632
+Error: "MLP down projection: Qwen3 value Some(1185740) outside its 20-bit unsigned range"
+        7.59 real         8.32 user         0.73 sys
+          2929459200  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              530121  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                5780  voluntary context switches
+                6833  involuntary context switches
+        187921536451  instructions retired
+         33132592775  cycles elapsed
+          1855953792  peak memory footprint
+
+Pipeline status:
+1,024 tokens: export=1 prover=143
+3 tokens, 28-layer existing bounds: export=1 prover=1
+3 tokens, wider-gated diagnostic: export=1 prover=1

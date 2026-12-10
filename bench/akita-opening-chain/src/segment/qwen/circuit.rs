@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use crate::segment::{
-    Equation, F, Operand, Result, Term,
     projection::{Matrix, Projection},
     scalar,
     shout::Lookup,
+    Equation, Operand, Result, Term, F,
 };
 
 use super::{GroupRoles, TRACE};
@@ -347,6 +347,7 @@ impl<'a> Builder<'a> {
                         Matrix {
                             group: self.roles[TRACE],
                             indices,
+                            offsets: None,
                         },
                     );
                 }
@@ -377,10 +378,12 @@ impl<'a> Builder<'a> {
             }
         }
         if self.emit {
-            let mut left = Vec::with_capacity(tokens * tokens);
+            let mut offsets = Vec::with_capacity(tokens + 1);
+            let mut left = Vec::with_capacity(weights.iter().map(Vec::len).sum());
+            offsets.push(0);
             for row in weights {
                 left.extend(row.iter().map(|cell| Some(cell.offset)));
-                left.resize(left.len() + tokens - row.len(), None);
+                offsets.push(left.len());
             }
             let right = (0..width)
                 .flat_map(|channel| {
@@ -394,10 +397,12 @@ impl<'a> Builder<'a> {
                 Matrix {
                     group: self.roles[TRACE],
                     indices: left,
+                    offsets: Some(offsets.into()),
                 },
                 Matrix {
                     group: values[0].group,
                     indices: right,
+                    offsets: None,
                 },
                 matrix(&output),
             );
@@ -775,5 +780,6 @@ fn matrix(cells: &[Cell]) -> Matrix {
     Matrix {
         group: cells[0].group,
         indices: cells.iter().map(|cell| Some(cell.offset)).collect(),
+        offsets: None,
     }
 }

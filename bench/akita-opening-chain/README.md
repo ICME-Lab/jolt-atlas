@@ -78,9 +78,10 @@ sumcheck, and split equality. A projection evaluates activations at the
 sampled token point and weights at the sampled output-channel point.
 Products with the same padded contraction width share a compressed
 sumcheck. Causal attention scores are covered by disjoint rectangles and
-diagonal entries. The attention-weight and value matrices use a separate
-contraction with public zeroes at masked positions. Both reductions avoid
-expanding the same input values for each dot product. The rounded result
+diagonal entries. The weighted-value contraction stores only the causal
+prefix of each attention-weight row. Both reductions
+avoid expanding the same input values for each dot product. The opening
+forms keep the weights for the two axes separate. The rounded result
 and range-checked digits bind the corresponding contraction. Fixed-divisor
 remainders are reconstructed from the existing values and digits.
 Shout derives the virtual one-hot selector
@@ -88,8 +89,11 @@ from committed address bits and uses sparse address rounds. The range
 digit identity tables reuse their bit and address equations. The trace
 may span several dense Akita commitments. An opening across a trace
 partition is split into claims for the physical shards, whose evaluations
-must sum to the logical opening. The prover creates one shard’s dense
-opening coefficient column at a time. The verifier evaluates the opening
+must sum to the logical opening. The prover creates one shard's dense
+opening coefficient column at a time, derives that shard's evaluation
+from the column, and sends the evaluation before its sumcheck. The
+projection and opening batches use multilinear weights sampled after the
+claims they combine. The verifier evaluates the opening
 coefficients at each terminal point using split equality weights. Segment
 sumcheck challenges carry no Pow. Native Akita uses its schedule's
 transcript policy.
@@ -123,7 +127,7 @@ The independent verifier uses the expected public statement as its trust
 anchor. The statement pins the input, registered weights, trace and output
 commitments and includes the approved Akita schedule. The proof file
 carries the proofs for that statement. Regenerate earlier statement and proof
-files for the projection format. Use `--trace-shard-vars N` to cap
+files for format v5. Use `--trace-shard-vars N` to cap
 each trace commitment to a shipped domain of at most `N` variables.
 
 The export uses a signed 20-bit activation bound for this CPU configuration

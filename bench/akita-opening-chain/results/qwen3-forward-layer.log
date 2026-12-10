@@ -98,3 +98,17 @@ Qwen3 two-layer proof: reductions=[29328, 29328] opening=105308
 test qwen3_layers_fold_with_the_same_hidden_commitment ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 140.37s
+
+Multilinear batching, factored weights and shard-local claims (v5), real Qwen3-0.6B layer zero, token IDs 151644 8948 198
+Release CPU CLI with RAYON_NUM_THREADS=4. This is a single correctness run.
+Input, weights, trace and output field elements: [3072, 15730944, 10931520, 3072]
+Trace shards: 6, 2097152 elements per shard
+Grouped Akita schedule selected
+Qwen3 layer verified: reductions=115856 opening=101782
+        9.02 real         9.65 user         0.88 sys
+          3835133952  maximum resident set size
+Qwen3 layer verified from public statement and proof
+The ordinary forward_segment tests passed: 3 passed, 1 ignored.
+A concurrent debug run of all four tests hit a Rayon worker stack overflow during native Akita CRT reconstruction in mat_vec_mul_digits_i8_block_parallel_chunked.
+The opt-in two-layer test passed when run separately with default settings (133.17 s) and with RUST_MIN_STACK=33554432 and RAYON_NUM_THREADS=4 (146.24 s).
+Qwen3 two-layer proof: reductions=[29328, 29328] opening=105279

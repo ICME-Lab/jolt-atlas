@@ -1,5 +1,6 @@
 //! Shout over a virtual one-hot selector factored by its committed address bits.
 use super::*;
+use akita_transcript::ext_challenge;
 use jolt_field::Field;
 
 /// A table read whose one-hot selector is the product of binary selectors.
@@ -12,8 +13,6 @@ pub struct Lookup {
     /// One column per address bit, in increasing bit order.
     pub address_bits: Vec<Vec<Option<usize>>>,
 }
-
-type Form<'a> = (usize, &'a [Option<usize>], Rc<[E]>, E);
 
 impl Lookup {
     fn bits(&self) -> usize {
@@ -87,7 +86,7 @@ impl Lookup {
         channel: &mut impl ProofChannel,
         stage: u32,
         witness: Option<WitnessView<'_>>,
-    ) -> Result<Vec<Form<'a>>> {
+    ) -> Result<Vec<OpeningForm<'a>>> {
         // A full identity table merely returns its address. The bit and address
         // equations already prove the read when both refer to the same cells.
         if self.output == self.address
@@ -229,11 +228,16 @@ impl Lookup {
         let mut forms = vec![(
             self.group,
             self.output.as_slice(),
-            row_weights.into(),
+            Basis::Dense(row_weights.into()),
             output[0],
         )];
         for (plane, value) in self.address_bits.iter().zip(values) {
-            forms.push((self.group, plane.as_slice(), Rc::clone(&basis), value));
+            forms.push((
+                self.group,
+                plane.as_slice(),
+                Basis::Dense(Rc::clone(&basis)),
+                value,
+            ));
         }
         Ok(forms)
     }

@@ -19,6 +19,7 @@ type Config = RecursiveCommitmentConfig<akita_config::proof_optimized::fp64::Den
 const CHUNKS: ChunkedWitnessCfg = ChunkedWitnessCfg::default_non_chunked();
 const LINK_DOMAIN: &[u8] = b"atlas/qwen3/shared-attention-qa/v1";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Layout {
     pub tokens: usize,
     pub heads: usize,
@@ -53,50 +54,144 @@ impl Layout {
     }
 
     pub fn size(&self) -> usize {
-        2 * self.tokens * self.width * (self.heads + self.groups)
+        self.offset(Trace::Denominator) + self.tokens * self.heads
     }
 
-    fn offsets(&self) -> [usize; 4] {
+    fn causal(&self) -> usize {
+        self.tokens * (self.tokens + 1) / 2
+    }
+
+    fn offset(&self, trace: Trace) -> usize {
         let q = self.tokens * self.heads * self.width;
         let kv = self.tokens * self.groups * self.width;
-        [0, q, q + kv, q + 2 * kv]
+        let score = self.heads * self.tokens * self.tokens;
+        let rows = self.heads * self.tokens;
+        let cells = self.heads * self.causal();
+        let qa = 3 * (q + kv);
+        match trace {
+            Trace::Q => 0,
+            Trace::K => q,
+            Trace::V => q + kv,
+            Trace::O => q + 2 * kv,
+            Trace::NormQ => 2 * (q + kv),
+            Trace::NormK => 3 * q + 2 * kv,
+            Trace::Score => qa,
+            Trace::Selector => qa + score,
+            Trace::Max => qa + 2 * score,
+            Trace::Winner => qa + 2 * score + rows,
+            Trace::CausalSlack => qa + 2 * score + 2 * rows,
+            Trace::Gap => qa + 2 * score + 3 * rows,
+            Trace::Rem => qa + 2 * score + 3 * rows + cells,
+            Trace::Raw => qa + 2 * score + 3 * rows + 2 * cells,
+            Trace::Address => qa + 2 * score + 3 * rows + 3 * cells,
+            Trace::Excess => qa + 2 * score + 3 * rows + 4 * cells,
+            Trace::Weight => qa + 2 * score + 3 * rows + 5 * cells,
+            Trace::Denominator => qa + 3 * score + 3 * rows + 5 * cells,
+        }
     }
 
     fn alias(&self, relation: &str, column: usize) -> Option<View> {
-        let [q, k, v, o] = self.offsets();
+        let flat = |trace, heads| View::Flat(self.offset(trace), self.tokens * heads * self.width);
+        let head_rows = |trace| View::HeadRows(trace);
+        let causal_grid = |trace| View::CausalGrid {
+            trace,
+            compact: false,
+        };
+        let denom = View::Denominator;
         match (relation, column) {
-            ("rope.q.shift", 4) => Some(View::Flat(q, self.tokens * self.heads * self.width)),
-            ("rope.k.shift", 4) => Some(View::Flat(k, self.tokens * self.groups * self.width)),
-            ("self_attn.v_proj.shift", 4) => {
-                Some(View::Flat(v, self.tokens * self.groups * self.width))
-            }
-            ("attention.rounded_division.divide", 5) => {
-                Some(View::Flat(o, self.tokens * self.heads * self.width))
-            }
+            ("rope.q.shift", 4) => Some(flat(Trace::Q, self.heads)),
+            ("rope.k.shift", 4) => Some(flat(Trace::K, self.groups)),
+            ("self_attn.q_norm.gain.shift", 4) => Some(flat(Trace::NormQ, self.heads)),
+            ("self_attn.k_norm.gain.shift", 4) => Some(flat(Trace::NormK, self.groups)),
+            ("rope.q.source_chain", 0) => Some(flat(Trace::NormQ, self.heads)),
+            ("rope.k.source_chain", 0) => Some(flat(Trace::NormK, self.groups)),
+            ("rope.q.source_chain", 2) => Some(View::Mate(
+                self.offset(Trace::NormQ),
+                self.tokens * self.heads * self.width,
+            )),
+            ("rope.k.source_chain", 2) => Some(View::Mate(
+                self.offset(Trace::NormK),
+                self.tokens * self.groups * self.width,
+            )),
+            ("self_attn.v_proj.shift", 4) => Some(flat(Trace::V, self.groups)),
+            ("attention.rounded_division.divide", 5) => Some(flat(Trace::O, self.heads)),
+            ("attention.rounded_division.divide", 2 | 4)
+            | ("attention.rounded_division.slack", 4) => Some(View::BroadcastDenominator),
+            ("attention.rounded_division.positive", 2) => Some(denom),
             ("self_attn.o_proj.source_chain", 0) => Some(View::OutputProjection),
+            ("attention.weighted_sum_chain", 0) => Some(View::WeightsInProduct),
             ("attention.weighted_sum_chain", 1) => Some(View::WeightedValues),
-            (relation, 0 | 1) => {
-                let head: usize = relation
-                    .strip_prefix("attention.")?
-                    .strip_suffix(".qk")?
-                    .parse()
-                    .ok()?;
+            ("attention.max_causal_address", 0) => Some(head_rows(Trace::Winner)),
+            ("attention.max_causal_address", 2) => Some(head_rows(Trace::CausalSlack)),
+            ("attention.max_index.reconstruct", 0) => Some(head_rows(Trace::Winner)),
+            ("attention.max_causal_slack.reconstruct", 0) => Some(head_rows(Trace::CausalSlack)),
+            ("attention.exp_lookup_tie", 0 | 2) => Some(causal_grid(Trace::Weight)),
+            ("attention.exp", 0) => Some(View::CausalGrid {
+                trace: Trace::Address,
+                compact: true,
+            }),
+            ("attention.exp", 1) => Some(View::CausalGrid {
+                trace: Trace::Weight,
+                compact: true,
+            }),
+            ("attention.nonnegative_gap.reconstruct" | "attention.nonnegative_gap.limit", 0) => {
+                Some(causal_grid(Trace::Gap))
+            }
+            ("attention.exp_address_remainder.reconstruct", 0) => Some(causal_grid(Trace::Rem)),
+            ("attention.exp_raw_address.reconstruct", 0) => Some(causal_grid(Trace::Raw)),
+            ("attention.exp_clip_excess.reconstruct", 0) => Some(causal_grid(Trace::Excess)),
+            _ => {
+                let (head, relation) = relation.strip_prefix("attention.")?.split_once('.')?;
+                let head = head.parse::<usize>().ok()?;
                 if head >= self.heads {
                     return None;
                 }
-                Some(View::Scores {
-                    head,
-                    key: column == 1,
-                })
+                let matrix = |trace| View::HeadMatrix { head, trace };
+                let row = |trace| View::BroadcastRow { head, trace };
+                let causal = |trace| View::HeadCausal { head, trace };
+                match (relation, column) {
+                    ("qk", 0 | 1) => Some(View::Scores {
+                        head,
+                        key: column == 1,
+                    }),
+                    ("qk", 2) => Some(View::ScoresResult { head }),
+                    ("max_select" | "max_address" | "max_unit" | "max_bit", 0)
+                    | ("max_bit", 1 | 2) => Some(matrix(Trace::Selector)),
+                    ("max_select", 1) => Some(matrix(Trace::Score)),
+                    ("max_select", 2) => Some(row(Trace::Max)),
+                    ("max_address", 2) => Some(row(Trace::Winner)),
+                    ("gap", 0) => Some(causal(Trace::Max)),
+                    ("gap", 2) => Some(causal(Trace::Score)),
+                    ("gap", 4) | ("exp_scale", 0) => Some(causal(Trace::Gap)),
+                    ("exp_scale", 2) | ("exp_clip", 0) => Some(causal(Trace::Raw)),
+                    ("exp_scale", 4) => Some(causal(Trace::Rem)),
+                    ("exp_clip", 2) => Some(causal(Trace::Address)),
+                    ("exp_clip", 4) | ("exp_endpoint", 1) => Some(causal(Trace::Excess)),
+                    ("exp_endpoint", 0) => Some(View::Endpoint { head }),
+                    ("causal_zero" | "denominator", 0) => Some(matrix(Trace::Weight)),
+                    ("denominator", 2) => Some(row(Trace::Denominator)),
+                    _ => None,
+                }
             }
-            _ => None,
         }
     }
 
     fn expected(&self, view: View) -> usize {
         let t = self.tokens.next_power_of_two();
         match view {
-            View::Flat(_, size) => size.next_power_of_two(),
+            View::Flat(_, size) | View::Mate(_, size) => size.next_power_of_two(),
+            View::ScoresResult { .. } => t * t * self.width,
+            View::HeadMatrix { .. } | View::BroadcastRow { .. } => t * t,
+            View::HeadRows(_) | View::Denominator => t * self.heads,
+            View::BroadcastDenominator => t * self.heads * self.width,
+            View::HeadCausal { .. } | View::Endpoint { .. } => self.causal().next_power_of_two(),
+            View::CausalGrid { compact: true, .. } => {
+                (self.heads * self.causal()).next_power_of_two()
+            }
+            View::CausalGrid { compact: false, .. } => {
+                self.heads * self.causal().next_power_of_two()
+            }
+            View::WeightsInProduct => t * self.heads * self.width * t,
             View::Scores { .. } => t * t * self.width,
             View::WeightedValues => t * self.heads * self.width * t,
             View::OutputProjection => t * self.hidden * self.heads * self.width,
@@ -104,11 +199,67 @@ impl Layout {
     }
 
     fn index(&self, view: View, i: usize) -> Option<usize> {
-        let [q, k, v, o] = self.offsets();
+        let [q, k, v, o] = [Trace::Q, Trace::K, Trace::V, Trace::O].map(|trace| self.offset(trace));
         let t = self.tokens.next_power_of_two();
         let sharing = self.heads / self.groups;
         match view {
             View::Flat(base, size) => (i < size).then_some(base + i),
+            View::Mate(base, size) => (i < size).then_some(base + (i ^ (self.width / 2))),
+            View::ScoresResult { head } => self.index(
+                View::HeadMatrix {
+                    head,
+                    trace: Trace::Score,
+                },
+                i / self.width,
+            ),
+            View::HeadMatrix { head, trace } => {
+                let query = i / t;
+                let key = i % t;
+                (query < self.tokens && key < self.tokens).then_some(
+                    self.offset(trace) + (head * self.tokens + query) * self.tokens + key,
+                )
+            }
+            View::BroadcastRow { head, trace } => {
+                let query = i / t;
+                if query >= self.tokens || i % t >= self.tokens {
+                    return None;
+                }
+                let row = if trace == Trace::Denominator {
+                    query * self.heads + head
+                } else {
+                    head * self.tokens + query
+                };
+                Some(self.offset(trace) + row)
+            }
+            View::HeadRows(trace) => {
+                (i % t < self.tokens).then_some(self.offset(trace) + i / t * self.tokens + i % t)
+            }
+            View::Denominator => {
+                (i / self.heads < self.tokens).then_some(self.offset(Trace::Denominator) + i)
+            }
+            View::BroadcastDenominator => self.index(View::Denominator, i / self.width),
+            View::HeadCausal { head, trace } => self.causal_index(trace, head, i),
+            View::Endpoint { head } => self.causal_index(Trace::Address, head, i),
+            View::CausalGrid { trace, compact } => {
+                let n = if compact {
+                    self.causal()
+                } else {
+                    self.causal().next_power_of_two()
+                };
+                self.causal_index(trace, i / n, i % n)
+            }
+            View::WeightsInProduct => {
+                let key = i % t;
+                let head = (i / (t * self.width)) % self.heads;
+                let query = i / (t * self.heads * self.width);
+                self.index(
+                    View::HeadMatrix {
+                        head,
+                        trace: Trace::Weight,
+                    },
+                    query * t + key,
+                )
+            }
             View::Scores { head, key } => {
                 let feature = i % self.width;
                 let query = i / (self.width * t);
@@ -138,11 +289,62 @@ impl Layout {
             }
         }
     }
+    fn causal_index(&self, trace: Trace, head: usize, i: usize) -> Option<usize> {
+        if head >= self.heads || i >= self.causal() {
+            return None;
+        }
+        let n = if matches!(trace, Trace::Weight | Trace::Score | Trace::Max) {
+            // Packed causal rows have lengths 1, 2, 3, ...
+            let q = ((8 * i + 1).isqrt() - 1) / 2;
+            let k = i - q * (q + 1) / 2;
+            if trace == Trace::Max {
+                head * self.tokens + q
+            } else {
+                (head * self.tokens + q) * self.tokens + k
+            }
+        } else {
+            head * self.causal() + i
+        };
+        Some(self.offset(trace) + n)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trace {
+    Q,
+    K,
+    V,
+    O,
+    NormQ,
+    NormK,
+    Score,
+    Selector,
+    Max,
+    Winner,
+    CausalSlack,
+    Gap,
+    Rem,
+    Raw,
+    Address,
+    Excess,
+    Weight,
+    Denominator,
 }
 
 #[derive(Clone, Copy)]
 enum View {
     Flat(usize, usize),
+    Mate(usize, usize),
+    ScoresResult { head: usize },
+    HeadMatrix { head: usize, trace: Trace },
+    BroadcastRow { head: usize, trace: Trace },
+    HeadRows(Trace),
+    Denominator,
+    BroadcastDenominator,
+    HeadCausal { head: usize, trace: Trace },
+    Endpoint { head: usize },
+    CausalGrid { trace: Trace, compact: bool },
+    WeightsInProduct,
     Scores { head: usize, key: bool },
     WeightedValues,
     OutputProjection,
@@ -159,9 +361,40 @@ pub(super) struct Links {
     pub binding: [u8; 32],
     claims: Vec<Claim>,
     seen: BTreeSet<(String, usize)>,
+    rotary: [Vec<E>; 2],
 }
 
 impl Links {
+    pub fn public_value(&self, relation: &str, column: usize, point: &[E]) -> Option<E> {
+        let heads = match relation {
+            "rope.q.source_chain" => self.layout.heads,
+            "rope.k.source_chain" => self.layout.groups,
+            _ => return None,
+        };
+        let trig = match column {
+            1 => 0,
+            3 => 1,
+            _ => return None,
+        };
+        let width = self.layout.width;
+        let bits = width.ilog2() as usize;
+        let channel = weights(&point[..bits]);
+        let token = weights(&point[bits + heads.ilog2() as usize..]);
+        let mut sum = E::zero();
+        for (r, &w) in token.iter().take(self.layout.tokens).enumerate() {
+            for c in 0..width / 2 {
+                let second = channel[c + width / 2];
+                let factor = if trig == 0 {
+                    second + channel[c]
+                } else {
+                    second - channel[c]
+                };
+                sum += w * factor * self.rotary[trig][r * (width / 2) + c];
+            }
+        }
+        Some(sum)
+    }
+
     pub fn bind(&self, relation: &str, column: usize) -> Option<[u8; 32]> {
         self.layout.alias(relation, column).map(|_| self.binding)
     }
@@ -198,9 +431,45 @@ impl Links {
         let mut power = E::one();
         for claim in &self.claims {
             sum += claim.value * power;
-            for (i, w) in weights(&claim.point).into_iter().enumerate() {
-                if let Some(source) = self.layout.index(claim.view, i) {
-                    coeffs[source] += w * power;
+            let reduced;
+            let point = if matches!(claim.view, View::OutputProjection) {
+                let input_bits = (self.layout.heads * self.layout.width).ilog2() as usize;
+                let output_bits = self.layout.hidden.ilog2() as usize;
+                reduced = [
+                    claim.point[..input_bits].to_vec(),
+                    claim.point[input_bits + output_bits..].to_vec(),
+                ]
+                .concat();
+                &reduced
+            } else {
+                &claim.point
+            };
+            for (i, w) in weights(point).into_iter().enumerate() {
+                let source = if matches!(claim.view, View::OutputProjection) {
+                    let stride = self.layout.heads * self.layout.width;
+                    self.layout.index(
+                        claim.view,
+                        i / stride * (self.layout.hidden * stride) + i % stride,
+                    )
+                } else {
+                    self.layout.index(claim.view, i)
+                };
+                if let Some(source) = source {
+                    if matches!(claim.view, View::Endpoint { .. }) {
+                        sum -= w * power * lift(4095);
+                        coeffs[source] -= w * power;
+                    } else {
+                        coeffs[source] += w * power;
+                    }
+                } else if matches!(
+                    claim.view,
+                    View::CausalGrid {
+                        trace: Trace::Weight,
+                        compact: true
+                    }
+                ) {
+                    // Shout pads with address zero, so an exponent lookup's padded read is LUT[0].
+                    sum -= w * power * lift(4096);
                 }
             }
             power *= mix;
@@ -212,6 +481,7 @@ impl Links {
 pub(super) fn prove(
     layout: Layout,
     mut source: Vec<F>,
+    rotary: [Vec<E>; 2],
     run: impl FnOnce(&mut Links) -> Result<()>,
 ) -> Result<()> {
     if source.len() != layout.size() {
@@ -282,9 +552,10 @@ pub(super) fn prove(
         binding,
         claims: vec![],
         seen: BTreeSet::new(),
+        rotary,
     };
     run(&mut links)?;
-    if links.claims.len() != 2 * links.layout.heads + 6 {
+    if links.claims.len() < 2 * links.layout.heads + 6 {
         return Err(format!("incomplete shared attention claims: {}", links.claims.len()).into());
     }
 
@@ -357,7 +628,7 @@ pub(super) fn prove(
         )
         .close(statement)?;
     println!(
-        "Verified shared Q/K/V/O Akita opening: {} terminal claims batched into one",
+        "Verified shared attention and RoPE Akita opening: {} terminal claims batched into one",
         links.claims.len()
     );
     Ok(())

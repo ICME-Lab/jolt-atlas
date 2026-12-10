@@ -71,8 +71,9 @@ MLX installed. The fixtures contain expanded test operands and can be
 large. The driver is for correctness checks.
 
 ```sh
+python bench/qwen_block.py "$QWEN3_CHECKPOINT" 151644 8948 198 2308 --statement /tmp/qwen3-public.bin
 python bench/qwen_block.py "$QWEN3_CHECKPOINT" 151644 8948 198 2308 --relations /tmp/qwen3-block.bin
-cargo +1.99.1 run --manifest-path bench/akita-opening-chain/Cargo.toml --release --bin block-sumcheck -- /tmp/qwen3-block.bin
+cargo +1.99.1 run --manifest-path bench/akita-opening-chain/Cargo.toml --release --bin block-sumcheck -- /tmp/qwen3-block.bin /tmp/qwen3-public.bin
 ```
 
 The sumcheck verifier reads the public relation description and
@@ -90,3 +91,11 @@ commitment. It also passes the terminal point and value directly between
 the linked arithmetic sumchecks, including the rounded attention quotient
 and its weighted-value contraction. Other terminal claims in this driver
 are still checked by the direct fixture oracle.
+
+Generate the public statement independently from the verifier's model
+configuration and token count. The statement contains relation descriptions,
+coefficients, lookup tables, and public rotary coefficients. The expanded
+witness fixture must match its schema. The shared commitment also binds
+the attention scores, softmax addresses and weights, denominator, and the
+operands at the RoPE boundary. Shout selector authentication and terminal
+claims outside this shared commitment still use the test oracle.

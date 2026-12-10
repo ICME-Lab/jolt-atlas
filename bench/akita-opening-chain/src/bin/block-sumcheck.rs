@@ -444,6 +444,10 @@ impl Arithmetic {
                 {
                     return Err("duplicate arithmetic handoff".into());
                 }
+            } else if let Some(public) = links.public_value(&self.name, i, &point) {
+                if value != public {
+                    return Err("RoPE coefficient differs from the public table".into());
+                }
             } else if !links.accept(&self.name, i, &point, value)? && value != evaluate(column, &eq)
             {
                 return Err("arithmetic opening claim differs from test oracle".into());
@@ -560,7 +564,7 @@ impl ShoutStatement<'_> {
 }
 
 impl Shout {
-    fn check(&self) -> Result<usize> {
+    fn check(&self, links: &mut attention::Links) -> Result<usize> {
         let statement = ShoutStatement {
             name: &self.name,
             rows: self.addresses.len(),
@@ -573,8 +577,12 @@ impl Shout {
         // Sparse selector encoding, address column, and output column stand-ins for PCS bindings.
         let bindings = [
             digest(&address_values),
-            digest(&address_values),
-            digest(&outputs),
+            links
+                .bind(&self.name, 0)
+                .unwrap_or_else(|| digest(&address_values)),
+            links
+                .bind(&self.name, 1)
+                .unwrap_or_else(|| digest(&outputs)),
         ];
         let mut prover = new_prover_channel(SHOUT_DOMAIN);
         let c = statement.bind(&mut prover, &bindings)?;
@@ -670,8 +678,9 @@ impl Shout {
                 sum + weight * chi_addr[self.addresses.get(i).copied().unwrap_or(0)]
             });
         if ra != selector
-            || addr != evaluate(&address_values, &chi_cell)
-            || out != evaluate(&outputs, &chi_cell)
+            || (!links.accept(&self.name, 0, cell, addr)?
+                && addr != evaluate(&address_values, &chi_cell))
+            || (!links.accept(&self.name, 1, cell, out)? && out != evaluate(&outputs, &chi_cell))
         {
             return Err("Shout opening claim differs from test oracle".into());
         }
@@ -702,17 +711,34 @@ fn read_column(reader: &mut impl Read, len: usize) -> Result<Vec<E>> {
 }
 
 fn main() -> Result<()> {
-    let path = std::env::args_os()
-        .nth(1)
-        .ok_or("supply the full Qwen block relations fixture")?;
-    let path = std::path::PathBuf::from(path);
+    let mut paths = std::env::args_os().skip(1);
+    let path = std::path::PathBuf::from(paths.next().ok_or("supply a Qwen block witness fixture")?);
+    let public_path = paths
+        .next()
+        .ok_or("supply the separate verifier-owned public statement")?;
+    if paths.next().is_some() {
+        return Err("expected WITNESS_FIXTURE PUBLIC_STATEMENT".into());
+    }
     let mut reader = BufReader::new(File::open(&path)?);
+    let mut public = BufReader::new(File::open(public_path)?);
     let mut header = [0; 8];
     reader.read_exact(&mut header)?;
-    if &header != b"QWENBLK2" {
+    if &header != b"QWENBLK3" {
         return Err("invalid linked block fixture".into());
     }
-    let layout = attention::Layout::read(&mut reader)?;
+    public.read_exact(&mut header)?;
+    if &header != b"QWENPUB1" {
+        return Err("invalid public block statement".into());
+    }
+    let layout = attention::Layout::read(&mut public)?;
+    if attention::Layout::read(&mut reader)? != layout {
+        return Err("fixture layout differs from the public statement".into());
+    }
+    let trig_size = layout.tokens * (layout.width / 2);
+    let rotary = [
+        read_column(&mut public, trig_size)?,
+        read_column(&mut public, trig_size)?,
+    ];
     let mut qa = BufReader::new(File::open(path.with_extension("qa"))?);
     let source = read_values(&mut qa, layout.size())?
         .into_iter()
@@ -721,39 +747,67 @@ fn main() -> Result<()> {
     if qa.read(&mut [0])? != 0 {
         return Err("extra shared attention witness data".into());
     }
-    attention::prove(layout, source, |links| check_block(&mut reader, links))
+    attention::prove(layout, source, rotary, |links| {
+        check_block(&mut reader, &mut public, links)
+    })
 }
 
-fn check_block(reader: &mut impl Read, links: &mut attention::Links) -> Result<()> {
+fn read_relation(reader: &mut impl Read) -> Result<(u8, String, usize, usize)> {
+    let mut kind = [0];
+    reader.read_exact(&mut kind)?;
+    if kind[0] == 0 {
+        return Ok((
+            0,
+            String::new(),
+            usize::try_from(read_word(reader)?)?,
+            usize::try_from(read_word(reader)?)?,
+        ));
+    }
+    let mut name = vec![0; usize::try_from(read_word(reader)?)?];
+    reader.read_exact(&mut name)?;
+    Ok((
+        kind[0],
+        String::from_utf8(name)?,
+        usize::try_from(read_word(reader)?)?,
+        usize::try_from(read_word(reader)?)?,
+    ))
+}
+
+fn check_block(
+    reader: &mut impl Read,
+    public: &mut impl Read,
+    links: &mut attention::Links,
+) -> Result<()> {
     let mut handoff = None;
     let mut passed_handoffs = 0;
     let (mut arithmetic, mut lookups, mut bytes) = (0, 0, 0);
-    let mut kind = [0];
     loop {
-        reader.read_exact(&mut kind)?;
-        if kind[0] == 0 {
-            if read_word(reader)? != arithmetic as u64
-                || read_word(reader)? != lookups as u64
+        let (kind, name, len, aux) = read_relation(public)?;
+        if (kind, name.clone(), len, aux) != read_relation(reader)? {
+            return Err(format!("unexpected relation in witness: expected {name}").into());
+        }
+        if kind == 0 {
+            if len != arithmetic
+                || aux != lookups
                 || arithmetic == 0
                 || lookups == 0
-                || reader.read(&mut kind)? != 0
+                || reader.read(&mut [0])? != 0
+                || public.read(&mut [0])? != 0
             {
-                return Err("invalid relation fixture footer".into());
+                return Err("invalid relation footer".into());
             }
             break;
         }
-        let mut name = vec![0; usize::try_from(read_word(reader)?)?];
-        reader.read_exact(&mut name)?;
-        let name = String::from_utf8(name)?;
-        let len = usize::try_from(read_word(reader)?)?;
-        let aux = usize::try_from(read_word(reader)?)?;
-        let result = match kind[0] {
+        let result = match kind {
             1 if len.is_power_of_two() && aux.is_power_of_two() && aux <= len => {
-                let terms = usize::try_from(read_word(reader)?)?;
-                if terms == 0 {
-                    return Err("missing arithmetic terms".into());
+                let terms = usize::try_from(read_word(public)?)?;
+                if terms == 0 || read_word(reader)? != terms as u64 {
+                    return Err("unexpected arithmetic term count".into());
                 }
-                let coefficients = read_column(reader, terms)?;
+                let coefficients = read_column(public, terms)?;
+                if read_column(reader, terms)? != coefficients {
+                    return Err("witness coefficients differ from the public statement".into());
+                }
                 let columns = (0..terms * 2)
                     .map(|_| read_column(reader, len))
                     .collect::<Result<_>>()?;
@@ -781,14 +835,17 @@ fn check_block(reader: &mut impl Read, links: &mut attention::Links) -> Result<(
                 if addresses.iter().any(|&i| i >= aux) {
                     return Err(format!("out of range address in {name}").into());
                 }
-                let table = read_column(reader, aux)?;
+                let table = read_column(public, aux)?;
+                if read_column(reader, aux)? != table {
+                    return Err("witness LUT differs from the public statement".into());
+                }
                 lookups += 1;
                 Shout {
                     name: name.clone(),
                     addresses,
                     table,
                 }
-                .check()
+                .check(links)
             }
             _ => return Err(format!("invalid relation {name}").into()),
         };

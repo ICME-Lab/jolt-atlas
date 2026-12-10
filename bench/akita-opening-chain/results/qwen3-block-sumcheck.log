@@ -33,3 +33,14 @@ terminal claims batched into one verified Akita opening, 313 arithmetic and
 399 Shout reductions.
 Five Python witness tests passed. Terminal claims outside the shared Q/K/V/O
 binding and the direct handoffs are still checked in the fixture oracle.
+
+Verifier-owned manifest and shared attention follow-up
+3 and 4 tokens, real Qwen3-0.6B layer 0. The manifest was generated from
+shape, public tables and dummy operands before the witness execution.
+Both runs pass the Akita verifier with 15 direct handoffs and 446 shared
+attention/RoPE terminal claims batched into one opening.
+3 tokens: 28,752 live shared coefficients, 342 arithmetic and 612 Shout
+reductions. 4 tokens: 38,688 live shared coefficients, 332 arithmetic and
+598 Shout reductions. The model's original output digests are unchanged.
+Five Python witness tests passed. Selector openings and terminal claims
+outside of the shared bindings use the fixture oracle in this driver.

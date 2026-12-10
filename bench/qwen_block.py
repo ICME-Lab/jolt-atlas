@@ -190,8 +190,11 @@ def attention(w, q, k, v, exp, fraction):
     sharing = heads // k.shape[1]
     cells = np.tril_indices(tokens)
     upper = (1 << 24) * Q * Q
-    scores, maxima, winners, gaps, addresses, excesses, den, num, read_values, heads_weights = (
-        [] for _ in range(10))
+    scale_limit = 1 << 62
+    gap_limit = (scale_limit - 1) // fraction + 1
+    raw_limit = scale_limit // upper
+    scores, full_scores, maxima, winners, selectors, gaps, addresses, excesses, den, num, read_values, heads_weights = (
+        [] for _ in range(12))
     for head in range(heads):
         group = head // sharing
         score = w.dot(f"attention.{head}.qk", q[:, head], k[:, group].T)
@@ -199,6 +202,7 @@ def attention(w, q, k, v, exp, fraction):
                           np.iinfo(np.int64).min)
         best = masked.argmax(axis=-1)
         maximum = score[np.arange(tokens), best]
+        w.bound(f"attention.{head}.score_range", score + (1 << 46), 1 << 47)
         check_bound(2 * magnitude(score) * fraction)
         gap = maximum[cells[0]] - score[cells]
         raw, rem = np.divmod(gap * fraction, upper)
@@ -220,6 +224,8 @@ def attention(w, q, k, v, exp, fraction):
         w.equation(prefix + ".causal_zero", (1, weights,
                    np.arange(tokens) > np.arange(tokens)[:, None]))
         read_values.append(weights[cells])
+        full_scores.append(score)
+        selectors.append(selector)
         scores.append(score[cells])
         maxima.append(maximum)
         winners.append(best)
@@ -235,11 +241,16 @@ def attention(w, q, k, v, exp, fraction):
     winner = np.stack(winners)
     w.put("attention.score", np.stack(scores))
     w.put("attention.max", np.stack(maxima))
+    w.put("attention.full_scores", np.stack(full_scores))
+    w.put("attention.selector", np.stack(selectors))
+    w.put("attention.weights", np.stack(heads_weights))
     w.bound("attention.max_index", winner, tokens)
     causal_slack = w.bound("attention.max_causal_slack", np.arange(tokens) - winner, tokens)
     w.equation("attention.max_causal_address", (1, winner), (1, causal_slack), (-1, np.arange(tokens)))
     gap, remainder = (np.stack(column) for column in zip(*gaps))
-    w.bound("attention.nonnegative_gap", gap, 1 << 63)
+    w.bound("attention.nonnegative_gap", gap, gap_limit)
+    address_unclipped, _ = np.divmod(gap * fraction, upper)
+    w.bound("attention.exp_raw_address", address_unclipped, raw_limit)
     w.bound("attention.exp_address_remainder", remainder, upper)
     address = np.stack(addresses)
     exp_outputs = w.lookup("attention.exp", address, exp)
@@ -281,6 +292,37 @@ def silu(w, gate, table):
     return w.put("mlp.silu.output", output)
 
 
+def rotary_tables(cfg, positions):
+    width = cfg["head_dim"]
+    frequency = cfg["rope_theta"] ** (-np.arange(0, width, 2) / width)
+    angles = positions[:, None, None] * frequency
+    return quantize(np.cos(angles), Q), quantize(np.sin(angles), Q)
+
+
+def shape_of(cfg, tokens):
+    return (tokens, cfg["num_attention_heads"], cfg["num_key_value_heads"],
+            cfg["head_dim"], cfg["hidden_size"])
+
+
+def statement_weights(cfg):
+    _, heads, groups, width, hidden = shape_of(cfg, 1)
+    inner = cfg["intermediate_size"]
+    shapes = {
+        "self_attn.q_proj": (heads * width, hidden),
+        "self_attn.k_proj": (groups * width, hidden),
+        "self_attn.v_proj": (groups * width, hidden),
+        "self_attn.o_proj": (hidden, heads * width),
+        "self_attn.q_norm": (width,),
+        "self_attn.k_norm": (width,),
+        "input_layernorm": (hidden,),
+        "post_attention_layernorm": (hidden,),
+        "mlp.gate_proj": (inner, hidden),
+        "mlp.up_proj": (inner, hidden),
+        "mlp.down_proj": (hidden, inner),
+    }
+    return {name: np.zeros(shape, dtype=np.int64) for name, shape in shapes.items()}
+
+
 def block(cfg, weights, source, positions, relations=None):
     heads, groups, width = (cfg[k] for k in ("num_attention_heads", "num_key_value_heads", "head_dim"))
     if (heads % groups or width % 2 or np.any(positions < 0)
@@ -289,10 +331,7 @@ def block(cfg, weights, source, positions, relations=None):
     w = Witness(relations)
     w.put("hidden.input", source)
     eps = max(1, round(cfg["rms_norm_eps"] * Q * Q * 4096))
-    frequency = cfg["rope_theta"] ** (-np.arange(0, width, 2) / width)
-    angles = positions[:, None, None] * frequency
-    cos = quantize(np.cos(angles), Q)
-    sin = quantize(np.sin(angles), Q)
+    cos, sin = rotary_tables(cfg, positions)
     exp = quantize(np.exp(-np.arange(EXP_LIMIT) / EXP_STEP), 1 << 12)
     keys = np.arange(-SILU_LIMIT, SILU_LIMIT + 1) / Q
     silu_table = quantize(keys / (1 + np.exp(-keys)), Q)
@@ -358,11 +397,15 @@ def load(checkpoint, layer, tokens):
 class Relations:
     """Write arithmetic and lookup inputs for the CPU reduction test driver."""
 
-    def __init__(self, stream, shape):
+    def __init__(self, stream, shape, rotary=None):
         self.stream = stream
         self.counts = [0, 0]
-        stream.write(b"QWENBLK2")
+        self.statement_only = rotary is not None
+        stream.write(b"QWENPUB1" if self.statement_only else b"QWENBLK3")
         stream.write(struct.pack("<QQQQQ", *shape))
+        if self.statement_only:
+            for column in rotary:
+                stream.write(column.astype("<i8", copy=False).tobytes())
 
     def finish(self):
         self.stream.write(struct.pack("<BQQ", 0, *self.counts))
@@ -383,6 +426,8 @@ class Relations:
                                       int(np.prod(domain[len(dims)-summed:], dtype=np.int64)),
                                       len(coefficients)))
         self.stream.write(struct.pack(f"<{len(coefficients)}q", *coefficients))
+        if self.statement_only:
+            return
         pad = tuple((0, n - m) for m, n in zip(dims, domain))
         for values in factors:
             if dims != domain:
@@ -392,8 +437,9 @@ class Relations:
     def lookup(self, name, address, table):
         self.header(2, name)
         self.stream.write(struct.pack("<QQ", address.size, len(table)))
-        for data in (address, table):
-            self.stream.write(data.astype("<i8", copy=False).tobytes())
+        if not self.statement_only:
+            self.stream.write(address.astype("<i8", copy=False).tobytes())
+        self.stream.write(table.astype("<i8", copy=False).tobytes())
 
 
 def main():
@@ -402,18 +448,38 @@ def main():
     p.add_argument("token", type=int, nargs="+")
     p.add_argument("--trace", type=Path, help="write block witnesses and model weights as a NumPy archive")
     p.add_argument("--relations", type=Path, help="write sumcheck and Shout test inputs")
+    p.add_argument("--statement", type=Path, help="generate the verifier-owned public relation manifest")
     args = p.parse_args()
+    outputs = [path.resolve() for path in (args.statement, args.relations, args.trace) if path]
+    if args.relations:
+        outputs.append(args.relations.with_suffix(".qa").resolve())
+    if len(set(outputs)) != len(outputs):
+        p.error("statement, fixture, shared attention sidecar, and trace paths must differ")
+    if args.statement:
+        cfg = json.loads((args.checkpoint / "config.json").read_text())
+        positions = np.arange(len(args.token))
+        with args.statement.open("wb") as stream:
+            plan = Relations(stream, shape_of(cfg, len(positions)), rotary_tables(cfg, positions))
+            block(cfg, statement_weights(cfg),
+                  np.zeros((len(positions), cfg["hidden_size"]), dtype=np.int64), positions, plan)
+            plan.finish()
+        if not args.relations and not args.trace:
+            return
     cfg, weights, source = load(args.checkpoint, 0, args.token)
     if args.relations:
         with args.relations.open("wb") as stream:
-            shape = (len(args.token), cfg["num_attention_heads"], cfg["num_key_value_heads"],
-                     cfg["head_dim"], cfg["hidden_size"])
-            relations = Relations(stream, shape)
+            relations = Relations(stream, shape_of(cfg, len(args.token)))
             output, witness, public = block(cfg, weights, source, np.arange(len(args.token)), relations)
             relations.finish()
         with args.relations.with_suffix(".qa").open("wb") as stream:
             for name in ("rope.q.output", "rope.k.output", "self_attn.v_proj.output",
-                         "attention.rounded_division.output"):
+                         "attention.rounded_division.output", "self_attn.q_norm.gain.output",
+                         "self_attn.k_norm.gain.output", "attention.full_scores",
+                         "attention.selector", "attention.max", "attention.max_index",
+                         "attention.max_causal_slack", "attention.nonnegative_gap",
+                         "attention.exp_address_remainder", "attention.exp_raw_address",
+                         "attention.exp.address", "attention.exp_clip_excess",
+                         "attention.weights", "attention.denominator"):
                 stream.write(witness.columns[name].astype("<i8", copy=False).tobytes())
     else:
         output, witness, public = block(cfg, weights, source, np.arange(len(args.token)))

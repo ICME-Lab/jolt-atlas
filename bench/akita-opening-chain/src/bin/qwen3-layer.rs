@@ -1,6 +1,7 @@
 use std::{
-    fs::File,
+    fs::{self, File},
     io::{BufReader, Read},
+    path::{Path, PathBuf},
 };
 
 use akita_config::{
@@ -8,7 +9,6 @@ use akita_config::{
 };
 use akita_fold_check::segment::{
     akita::{self, Config, Prover},
-    qwen::Layout,
     scalar,
     schedule::plan_grouped,
     Result,
@@ -16,6 +16,9 @@ use akita_fold_check::segment::{
 use akita_params::ChunkedWitnessCfg;
 use akita_planner::emit::PrecommittedProducer;
 use akita_schedules::ValidatedScheduleCatalog;
+
+#[path = "qwen3-layer/artifact.rs"]
+mod artifact;
 
 fn words(reader: &mut impl Read, len: usize) -> Result<Vec<i64>> {
     let mut bytes = vec![0; len.checked_mul(8).ok_or("model input size overflow")?];
@@ -29,38 +32,60 @@ fn words(reader: &mut impl Read, len: usize) -> Result<Vec<i64>> {
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let path = args.next().ok_or("expected QWEN3_INPUT [--plan]")?;
-    let plan_only = match args.next() {
-        None => false,
-        Some(arg) if arg == "--plan" && args.next().is_none() => true,
-        _ => return Err("expected QWEN3_INPUT [--plan]".into()),
-    };
+    let mut plan_only = false;
+    let mut save = None;
+    let mut verify = None;
+    let mut max_trace_vars = None;
+    while let Some(arg) = args.next() {
+        if arg == "--plan" && !plan_only {
+            plan_only = true;
+        } else if arg == "--trace-shard-vars" && max_trace_vars.is_none() {
+            max_trace_vars = Some(
+                args.next()
+                    .ok_or("missing trace shard width")?
+                    .to_str()
+                    .ok_or("invalid trace shard width")?
+                    .parse::<usize>()?,
+            );
+        } else if arg == "--save" && save.is_none() {
+            save = Some((
+                PathBuf::from(args.next().ok_or("missing public statement output")?),
+                PathBuf::from(args.next().ok_or("missing proof output")?),
+            ));
+        } else if arg == "--verify" && verify.is_none() {
+            verify = Some(PathBuf::from(args.next().ok_or("missing proof input")?));
+        } else {
+            return Err("expected INPUT [--plan] [--trace-shard-vars N] [--save STATEMENT PROOF] or STATEMENT --verify PROOF".into());
+        }
+    }
+    if let Some(proof) = verify {
+        if plan_only || max_trace_vars.is_some() || save.is_some() {
+            return Err("--verify takes a trusted statement and proof only".into());
+        }
+        let bytes = fs::read(path)?;
+        let statement = bytes
+            .strip_prefix(b"QWN3PUB2")
+            .ok_or("invalid public statement format")?;
+        artifact::verify(statement, &proof)?;
+        println!("Qwen3 layer verified from public statement and proof");
+        return Ok(());
+    }
+    if let Some((statement, proof)) = &save {
+        if plan_only
+            || statement == proof
+            || statement == Path::new(&path)
+            || proof == Path::new(&path)
+        {
+            return Err("use distinct output paths and omit --plan with --save".into());
+        }
+    }
     let mut reader = BufReader::new(File::open(path)?);
     let mut header = [0; 8];
     reader.read_exact(&mut header)?;
     if &header != b"QWEN3Q10" {
         return Err("invalid Qwen3 input format".into());
     }
-    let dims = words(&mut reader, 10)?;
-    let dim = |i: usize| usize::try_from(dims[i]);
-    let rotary = dim(0)?
-        .checked_mul(dim(4)? / 2)
-        .ok_or("rotary data size overflow")?;
-    let layout = Layout {
-        tokens: dim(0)?,
-        hidden: dim(1)?,
-        heads: dim(2)?,
-        kv_heads: dim(3)?,
-        head_width: dim(4)?,
-        intermediate: dim(5)?,
-        activation_bits: dims[6].try_into()?,
-        weight_bits: dims[7].try_into()?,
-        epsilon: dims[8],
-        exponent_scale: dims[9],
-        cos: words(&mut reader, rotary)?,
-        sin: words(&mut reader, rotary)?,
-        exp: words(&mut reader, 4096)?,
-        silu: words(&mut reader, 32769)?,
-    };
+    let layout = artifact::layout(&mut reader)?;
     let roles = [0, 1, 2, 3];
     let sizes = layout.registered_sizes(roles)?;
     println!("Input, weights, trace and output field elements: {sizes:?}");
@@ -78,11 +103,36 @@ fn main() -> Result<()> {
             .min_by_key(|row| row.profiles().final_group.group.num_vars())
             .ok_or("no shipped dense profile covers the Qwen3 group")
     };
-    let profiles = sizes
-        .iter()
-        .take(3)
-        .map(|&size| choose(size).map(|row| row.profiles().final_group.clone()))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let trace_limit = builtin
+        .rows()
+        .filter(|row| {
+            row.profiles().precommitteds.is_empty()
+                && row.profiles().final_group.group.num_polynomials() == 1
+                && max_trace_vars
+                    .is_none_or(|limit| row.profiles().final_group.group.num_vars() <= limit)
+        })
+        .map(|row| row.profiles().final_group.group.num_vars())
+        .max()
+        .ok_or("no shipped profile for the trace shard cap")?;
+    let max_shard = 1_usize
+        .checked_shl(trace_limit as u32)
+        .ok_or("trace shard overflow")?;
+    let trace_profile = choose(sizes[2].min(max_shard))?
+        .profiles()
+        .final_group
+        .clone();
+    let trace_shard_len = 1 << trace_profile.group.num_vars();
+    let trace_shards = sizes[2].div_ceil(trace_shard_len);
+    let partitions = vec![1, 1, trace_shards, 1];
+    let mut profiles = vec![
+        choose(sizes[0])?.profiles().final_group.clone(),
+        choose(sizes[1])?.profiles().final_group.clone(),
+    ];
+    profiles.extend(std::iter::repeat_n(trace_profile, trace_shards));
+    println!(
+        "Trace shards: {trace_shards}, {} elements per shard",
+        trace_shard_len
+    );
     let contract = Config::committed_source_contract()?;
     let row = plan_grouped(
         choose(sizes[3])?,
@@ -111,6 +161,11 @@ fn main() -> Result<()> {
         )?,
         chunks,
     )?;
+    let saved_catalog = if save.is_some() {
+        Some(catalog.to_artifact_bytes()?)
+    } else {
+        None
+    };
     let opening_layout = row.profiles().opening_layout()?;
     let prover = Prover::setup(
         catalog,
@@ -119,33 +174,51 @@ fn main() -> Result<()> {
     )?;
     let verifier = prover.verifier()?;
     let (registered, weight) = layout.register_weights(&prover, &profiles[1], &weights)?;
-    let mut witness = layout.execute_registered(roles, &registered, &input, &weights)?;
+    let mut logical = layout
+        .execute_registered(roles, &registered, &input, &weights)?
+        .into_iter();
     let program = layout.compile_registered(roles, &registered)?;
-    let profiles = [
-        &profiles[0],
-        &profiles[1],
-        &profiles[2],
-        &row.profiles().final_group,
-    ];
-    for (source, profile) in witness.iter_mut().zip(profiles) {
+    let input = logical.next().ok_or("missing input witness")?;
+    let weights = logical.next().ok_or("missing weights witness")?;
+    let trace = logical.next().ok_or("missing trace witness")?;
+    let output = logical.next().ok_or("missing output witness")?;
+    let mut witness = Vec::new();
+    witness.push(input);
+    witness.push(weights);
+    let mut trace = trace.into_iter();
+    for _ in 0..trace_shards {
+        witness.push(trace.by_ref().take(trace_shard_len).collect());
+    }
+    witness.push(output);
+    profiles.push(row.profiles().final_group.clone());
+    for (source, profile) in witness.iter_mut().zip(&profiles) {
         source.resize(1 << profile.group.num_vars(), scalar(0));
     }
-    let committed = [
-        prover.commit(profiles[0], &witness[0])?,
-        weight,
-        prover.commit(profiles[2], &witness[2])?,
-        prover.commit(profiles[3], &witness[3])?,
-    ];
-    let statement = program.bind(
+    let mut committed = vec![prover.commit(&profiles[0], &witness[0])?, weight];
+    for (group, source) in profiles[2..].iter().zip(&witness[2..]) {
+        committed.push(prover.commit(group, source)?);
+    }
+    let statement = program.bind_sharded(
         committed
             .iter()
             .map(|group| group.committed_group.clone())
             .collect(),
+        partitions,
     )?;
     let proof = prover.prove(&statement, row.selection(), &witness, &committed)?;
     drop(witness);
     drop(prover);
     akita::verify(&verifier, &statement, row.selection(), &proof)?;
+    if let Some(((statement_path, proof_path), catalog)) = save.zip(saved_catalog) {
+        artifact::save(
+            &statement_path,
+            &proof_path,
+            &layout,
+            &statement,
+            &catalog,
+            &proof,
+        )?;
+    }
     println!(
         "Qwen3 layer verified: reductions={} opening={}",
         proof.reductions.len(),

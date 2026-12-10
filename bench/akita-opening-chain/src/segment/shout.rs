@@ -1,23 +1,23 @@
-//! Shout over committed four-bit selector chunks.
+//! Shout over a virtual one-hot selector factored by its committed address bits.
 use super::*;
 use jolt_field::Field;
 
-/// A table read with one 16-way selector chunk for each four address bits.
+/// A table read whose one-hot selector is the product of binary selectors.
 /// The program uses the same output indices in the consuming relations.
 pub struct Lookup {
     pub table: Vec<i64>,
     pub group: usize,
     pub output: Vec<Option<usize>>,
     pub address: Vec<Option<usize>>,
-    /// Each chunk is indexed by cell, then by digit.
-    pub selectors: Vec<Vec<Option<usize>>>,
+    /// One column per address bit, in increasing bit order.
+    pub address_bits: Vec<Vec<Option<usize>>>,
 }
 
 type Form<'a> = (usize, &'a [Option<usize>], Rc<[E]>, E);
 
 impl Lookup {
     fn bits(&self) -> usize {
-        self.table.len().next_power_of_two().ilog2().div_ceil(4) as usize * 4
+        self.table.len().next_power_of_two().ilog2() as usize
     }
 
     pub(super) fn checks(&self) -> Vec<Equation> {
@@ -34,46 +34,23 @@ impl Lookup {
         let mut equations = Vec::new();
         let mut address_operands = Vec::new();
         let mut address_terms = Vec::new();
-        let first: Vec<_> = (0..rows * 16).map(|i| i64::from(i % 16 == 0)).collect();
-        for (chunk, indices) in self.selectors.iter().enumerate() {
+        for (bit, indices) in self.address_bits.iter().enumerate() {
             equations.push(Equation {
                 inner_len: 1,
-                rows: rows * 16,
-                operands: vec![committed(indices), Operand::Public(vec![1; rows * 16])],
-                terms: vec![term(1, 0, 0), term(-1, 0, 1)],
-            });
-            equations.push(Equation {
-                inner_len: 16,
                 rows,
-                operands: vec![
-                    committed(indices),
-                    Operand::Public(vec![1; rows * 16]),
-                    Operand::Public(first.clone()),
-                ],
-                terms: vec![term(1, 0, 1), term(-1, 2, 1)],
+                operands: vec![committed(indices), Operand::Constant(1)],
+                terms: vec![term(1, 0, 0), term(-1, 0, 1)],
             });
             let operand = address_operands.len();
             address_operands.push(committed(indices));
-            address_operands.push(Operand::Public(
-                (0..rows * 16).map(|i| (i % 16) as i64).collect(),
-            ));
-            address_terms.push(term(1i64 << (4 * chunk), operand, operand + 1));
+            address_terms.push(term(1i64 << bit, operand, self.bits() + 1));
         }
         let operand = address_operands.len();
-        let address_at_zero = (0..rows * 16)
-            .map(|i| {
-                if i % 16 == 0 {
-                    self.address[i / 16]
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        address_operands.push(committed(&address_at_zero));
-        address_operands.push(Operand::Public(first));
+        address_operands.push(committed(&self.address));
+        address_operands.push(Operand::Constant(1));
         address_terms.push(term(-1, operand, operand + 1));
         equations.push(Equation {
-            inner_len: 16,
+            inner_len: 1,
             rows,
             operands: address_operands,
             terms: address_terms,
@@ -87,11 +64,8 @@ impl Lookup {
             || self.table.len() < 2
             || self.bits() > 32
             || self.address.len() != rows
-            || self.selectors.len() * 4 != self.bits()
-            || self
-                .selectors
-                .iter()
-                .any(|chunk| Some(chunk.len()) != rows.checked_mul(16))
+            || self.address_bits.len() != self.bits()
+            || self.address_bits.iter().any(|plane| plane.len() != rows)
         {
             return Err("invalid Shout layout".into());
         }
@@ -99,7 +73,7 @@ impl Lookup {
             .output
             .iter()
             .chain(&self.address)
-            .chain(self.selectors.iter().flatten())
+            .chain(self.address_bits.iter().flatten())
             .flatten()
             .any(|&i| i >= len)
         {
@@ -112,38 +86,45 @@ impl Lookup {
         &'a self,
         channel: &mut impl ProofChannel,
         stage: u32,
-        witness: Option<&[Vec<F>]>,
+        witness: Option<WitnessView<'_>>,
     ) -> Result<Vec<Form<'a>>> {
+        // A full identity table merely returns its address. The bit and address
+        // equations already prove the read when both refer to the same cells.
+        if self.output == self.address
+            && self.table.len().is_power_of_two()
+            && self
+                .table
+                .iter()
+                .enumerate()
+                .all(|(i, &value)| value == i as i64)
+        {
+            return Ok(Vec::new());
+        }
         let rows = self.output.len();
         let row_vars = rows.ilog2() as usize;
         let anchor: Vec<E> = ext_challenges(channel, site(stage, 0), row_vars)?;
         let row_weights = equality(&anchor);
-        let eval_row = |source: &[F], cells: &[Option<usize>]| {
+        let eval_row = |source: WitnessView<'_>, cells: &[Option<usize>]| {
             cells
                 .iter()
                 .zip(&row_weights)
                 .fold(E::zero(), |sum, (cell, weight)| {
-                    sum + *weight * cell.map_or(E::zero(), |i| ext(source[i]))
+                    sum + *weight * cell.map_or(E::zero(), |i| ext(source.get(self.group, i)))
                 })
         };
-        let mut output = [witness.map_or(E::zero(), |source| {
-            eval_row(&source[self.group], &self.output)
-        })];
+        let mut output = [witness.map_or(E::zero(), |source| eval_row(source, &self.output))];
         exchange_extension_group::<F, E, _>(channel, site(stage, 1), &mut output)?;
         let mix: E = ext_challenge(channel, site(stage, 2))?;
         let mut table: Vec<_> = (0..1usize << self.bits())
             .map(|i| self.table.get(i).map_or(mix, |&value| ext(scalar(value))))
             .collect();
         let mut choices = if let Some(source) = witness {
-            let source = &source[self.group];
             let mut choices = vec![0; rows];
-            for (j, chunk) in self.selectors.iter().enumerate() {
-                for (row, entries) in chunk.chunks_exact(16).enumerate() {
-                    let digit = entries
-                        .iter()
-                        .position(|cell| cell.is_some_and(|i| source[i] == F::one()))
-                        .ok_or("missing Shout selector")?;
-                    choices[row] |= digit << (4 * j);
+            for (bit, plane) in self.address_bits.iter().enumerate() {
+                for (choice, cell) in choices.iter_mut().zip(plane) {
+                    if cell.is_some_and(|i| source.get(self.group, i) == F::one()) {
+                        *choice |= 1 << bit;
+                    }
                 }
             }
             choices
@@ -179,27 +160,19 @@ impl Lookup {
             fold(&mut table, r);
             addr.push(r);
         }
-        let digit_weights: Vec<_> = addr.chunks_exact(4).map(equality).collect();
+        let binary_selector = |r: E, bit: E| (E::one() - r) + (r + r - E::one()) * bit;
         let mut columns: Vec<Vec<E>> = witness.map_or_else(Vec::new, |source| {
-            self.selectors
+            self.address_bits
                 .iter()
-                .zip(&digit_weights)
-                .map(|(chunk, weights)| {
-                    chunk
-                        .chunks_exact(16)
-                        .map(|row| {
-                            row.iter()
-                                .zip(weights)
-                                .fold(E::zero(), |sum, (cell, weight)| {
-                                    sum + *weight
-                                        * cell.map_or(E::zero(), |i| ext(source[self.group][i]))
-                                })
-                        })
+                .map(|plane| {
+                    plane
+                        .iter()
+                        .map(|cell| cell.map_or(E::zero(), |i| ext(source.get(self.group, i))))
                         .collect()
                 })
                 .collect()
         });
-        let degree = self.selectors.len() + 1;
+        let degree = self.address_bits.len() + 1;
         let mut point = Vec::new();
         let mut eq_scale = E::one();
         for j in 0..row_vars {
@@ -210,9 +183,15 @@ impl Lookup {
                     let t = ext(scalar(t as i64));
                     let eq = eq_scale * ((E::one() - anchor[j]) * (E::one() - t) + anchor[j] * t);
                     for (i, &w) in tail.iter().enumerate() {
-                        let product = columns.iter().fold(table[0], |acc, column| {
-                            acc * (column[2 * i] + (column[2 * i + 1] - column[2 * i]) * t)
-                        });
+                        let product =
+                            columns
+                                .iter()
+                                .zip(&addr)
+                                .fold(table[0], |acc, (column, &r)| {
+                                    let bit =
+                                        column[2 * i] + (column[2 * i + 1] - column[2 * i]) * t;
+                                    acc * binary_selector(r, bit)
+                                });
                         *sample += w * product;
                     }
                     *sample *= eq;
@@ -228,7 +207,7 @@ impl Lookup {
         let mut values = if witness.is_some() {
             columns.iter().map(|column| column[0]).collect()
         } else {
-            vec![E::zero(); self.selectors.len()]
+            vec![E::zero(); self.address_bits.len()]
         };
         exchange_extension_group::<F, E, _>(
             channel,
@@ -238,24 +217,23 @@ impl Lookup {
         if root
             != values
                 .iter()
-                .fold(eq_scale * table[0], |acc, value| acc * *value)
+                .zip(&addr)
+                .fold(eq_scale * table[0], |acc, (&bit, &r)| {
+                    acc * binary_selector(r, bit)
+                })
         {
             return Err("Shout read terminal identity failed".into());
         }
 
-        let basis = equality(&point);
+        let basis: Rc<[E]> = equality(&point).into();
         let mut forms = vec![(
             self.group,
             self.output.as_slice(),
             row_weights.into(),
             output[0],
         )];
-        for ((chunk, digits), value) in self.selectors.iter().zip(digit_weights).zip(values) {
-            let tensor_basis: Vec<_> = basis
-                .iter()
-                .flat_map(|row| digits.iter().map(move |digit| *row * *digit))
-                .collect();
-            forms.push((self.group, chunk, tensor_basis.into(), value));
+        for (plane, value) in self.address_bits.iter().zip(values) {
+            forms.push((self.group, plane.as_slice(), Rc::clone(&basis), value));
         }
         Ok(forms)
     }

@@ -1,0 +1,161 @@
+use std::{
+    fs::{self, OpenOptions},
+    io::{BufWriter, Read, Write},
+    path::Path,
+};
+
+use akita_config::TrustedScheduleCatalog;
+use akita_fold_check::segment::{
+    akita::{self, Config, Proof, Prover},
+    qwen::Layout,
+    Result, Segment,
+};
+use akita_params::ChunkedWitnessCfg;
+use akita_serialization::{AkitaDeserialize, AkitaSerialize};
+use akita_types::CommittedGroup;
+
+use super::words;
+
+pub fn layout(reader: &mut impl Read) -> Result<Layout> {
+    let dims = words(reader, 10)?;
+    let dim = |i: usize| usize::try_from(dims[i]);
+    let rotary = dim(0)?
+        .checked_mul(dim(4)? / 2)
+        .ok_or("rotary data size overflow")?;
+    Ok(Layout {
+        tokens: dim(0)?,
+        hidden: dim(1)?,
+        heads: dim(2)?,
+        kv_heads: dim(3)?,
+        head_width: dim(4)?,
+        intermediate: dim(5)?,
+        activation_bits: dims[6].try_into()?,
+        weight_bits: dims[7].try_into()?,
+        epsilon: dims[8],
+        exponent_scale: dims[9],
+        cos: words(reader, rotary)?,
+        sin: words(reader, rotary)?,
+        exp: words(reader, 4096)?,
+        silu: words(reader, 32769)?,
+    })
+}
+
+pub fn save(
+    statement_path: &Path,
+    proof_path: &Path,
+    layout: &Layout,
+    segment: &Segment,
+    artifact: &[u8],
+    proof: &Proof,
+) -> Result<()> {
+    let mut statement = BufWriter::new(
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(statement_path)?,
+    );
+    statement.write_all(b"QWN3PUB2")?;
+    for dim in [
+        layout.tokens as i64,
+        layout.hidden as i64,
+        layout.heads as i64,
+        layout.kv_heads as i64,
+        layout.head_width as i64,
+        layout.intermediate as i64,
+        i64::from(layout.activation_bits),
+        i64::from(layout.weight_bits),
+        layout.epsilon,
+        layout.exponent_scale,
+    ]
+    .into_iter()
+    .chain(
+        layout
+            .cos
+            .iter()
+            .chain(&layout.sin)
+            .chain(&layout.exp)
+            .chain(&layout.silu)
+            .copied(),
+    ) {
+        statement.write_all(&dim.to_le_bytes())?;
+    }
+    for &count in &segment.partitions {
+        statement.write_all(&(count as u64).to_le_bytes())?;
+    }
+    for group in &segment.groups {
+        group.serialize_compressed(&mut statement)?;
+    }
+    statement.write_all(artifact)?;
+    statement.flush()?;
+
+    let mut out = BufWriter::new(
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(proof_path)?,
+    );
+    out.write_all(b"QWN3PRF2")?;
+    out.write_all(&u64::try_from(proof.reductions.len())?.to_le_bytes())?;
+    out.write_all(&proof.reductions)?;
+    out.write_all(&proof.opening)?;
+    out.flush()?;
+    Ok(())
+}
+
+pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
+    let layout = layout(&mut statement)?;
+    let partitions: Vec<_> = words(&mut statement, 4)?
+        .into_iter()
+        .map(usize::try_from)
+        .collect::<std::result::Result<_, _>>()?;
+    let [1, 1, trace, 1] = partitions.as_slice() else {
+        return Err("invalid public statement partitions".into());
+    };
+    let count = trace.checked_add(3).ok_or("group count overflow")?;
+    if *trace == 0 || count > statement.len() {
+        return Err("invalid public statement group count".into());
+    }
+    let commitments: Vec<CommittedGroup<_>> = (0..count)
+        .map(|_| CommittedGroup::deserialize_compressed(&mut statement, &()))
+        .collect::<std::result::Result<_, _>>()?;
+    let catalog = TrustedScheduleCatalog::<Config>::from_artifact_bytes(
+        statement,
+        ChunkedWitnessCfg::default_non_chunked(),
+    )?;
+    let mut rows = catalog.rows();
+    let row = rows.next().ok_or("missing proof schedule")?;
+    if rows.next().is_some() {
+        return Err("expected a single proof schedule".into());
+    }
+    let selection = row.selection();
+    let capacity = row.profiles().opening_layout()?;
+    drop(rows);
+    let verifier = Prover::setup(
+        catalog,
+        capacity.max_num_vars(),
+        capacity.num_total_polynomials(),
+    )?
+    .verifier()?;
+    let weight = layout.trusted_registration(commitments[1].clone())?;
+    let segment = layout
+        .compile_registered([0, 1, 2, 3], &weight)?
+        .bind_sharded(commitments, partitions)?;
+    let bytes = fs::read(proof_path)?;
+    let proof = parse_proof(&bytes)?;
+    akita::verify(&verifier, &segment, selection, &proof)
+}
+
+fn parse_proof(bytes: &[u8]) -> Result<Proof> {
+    let header = bytes.get(..16).ok_or("truncated Qwen3 proof header")?;
+    if &header[..8] != b"QWN3PRF2" {
+        return Err("invalid Qwen3 proof format".into());
+    }
+    let reductions = usize::try_from(u64::from_le_bytes(header[8..16].try_into()?))?;
+    let (reductions, opening) = bytes[16..]
+        .split_at_checked(reductions)
+        .ok_or("truncated Qwen3 reductions")?;
+    Ok(Proof {
+        reductions: reductions.to_vec(),
+        opening: opening.to_vec(),
+    })
+}

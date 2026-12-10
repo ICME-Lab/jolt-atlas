@@ -38,7 +38,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
     }
     // Lookup table reads the squared value at address x[0] = 2.
     packed[6] = scalar(4);
-    packed[7 + 2] = scalar(1);
+    packed[8] = scalar(1);
     let handle = prover.commit(&profile, &packed)?;
     let cells = |indices| Operand::Committed { group: 0, indices };
     let term = |coefficient, left, right| Term {
@@ -50,12 +50,13 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
         domain: b"projection-residual".to_vec(),
         groups: vec![handle.committed_group.clone()],
         boundary: None,
+        partitions: Vec::new(),
         lookups: vec![Lookup {
             table: vec![0, 1, 4],
             group: 0,
             output: vec![Some(6)],
             address: vec![Some(0)],
-            selectors: vec![(7..23).map(Some).collect()],
+            address_bits: vec![vec![Some(7)], vec![Some(8)]],
         }],
         equations: vec![
             Equation {
@@ -94,8 +95,26 @@ fn full_qwen3_layer_verifies_from_a_public_program_and_proof(
     on_prover_stack(qwen3_one_layer)
 }
 
+#[test]
+fn qwen3_proves_attention_after_the_exponent_address_saturates(
+) -> akita_fold_check::segment::Result<()> {
+    // This public scale gives an attention gap of 3,560,186, past the old
+    // 12-bit pre-clipping cap. The second query gives zero weight to the first key.
+    on_prover_stack(|| qwen3_layer_case(Some(1 << 49), [3596, -1018, -634, 3603]))
+}
+
 fn qwen3_one_layer() -> akita_fold_check::segment::Result<()> {
-    let (layout, input, weights) = qwen_example();
+    qwen3_layer_case(None, [3596, -1018, -397, 3375])
+}
+
+fn qwen3_layer_case(
+    scale: Option<i64>,
+    expected: [i64; 4],
+) -> akita_fold_check::segment::Result<()> {
+    let (mut layout, input, weights) = qwen_example();
+    if let Some(scale) = scale {
+        layout.exponent_scale = scale;
+    }
     let roles = [0; 4];
     let program = layout.compile(roles)?;
     let vars = program.sizes()[0].next_power_of_two().ilog2().max(21) as usize;
@@ -109,7 +128,7 @@ fn qwen3_one_layer() -> akita_fold_check::segment::Result<()> {
     let verifier = prover.verifier()?;
     let mut source = layout.execute(roles, &input, &weights)?;
     // Independent integer calculation of the same Q10 layer.
-    let expected_output = [3596, -1018, -397, 3375].map(scalar);
+    let expected_output = expected.map(scalar);
     let actual_output: Vec<_> = program
         .output_indices()
         .iter()

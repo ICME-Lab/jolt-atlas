@@ -45,9 +45,10 @@ type Finished = (Vec<usize>, Vec<Equation>, Vec<Lookup>, Option<Vec<Vec<F>>>);
 
 struct Reads {
     table: Vec<i64>,
+    rows: usize,
     addresses: Vec<Cell>,
     outputs: Vec<Cell>,
-    selectors: Vec<Vec<Option<usize>>>,
+    address_bits: Vec<Vec<Option<usize>>>,
 }
 
 pub(super) struct Builder<'a> {
@@ -132,9 +133,11 @@ impl<'a> Builder<'a> {
 
     pub(super) fn affine(&mut self, role: usize, terms: &[(i128, Value)]) -> Result<Cell> {
         let result = self.put(role, |b| terms.iter().map(|&(c, a)| c * b.read(a)).sum())?;
-        let mut forms: Vec<_> = terms.iter().map(|&(c, a)| (c, a, 1.into())).collect();
-        forms.push((-1, result.into(), 1.into()));
-        self.constrain(forms);
+        if self.emit {
+            let mut forms: Vec<_> = terms.iter().map(|&(c, a)| (c, a, 1.into())).collect();
+            forms.push((-1, result.into(), 1.into()));
+            self.constrain(forms);
+        }
         Ok(result)
     }
 
@@ -166,6 +169,18 @@ impl<'a> Builder<'a> {
         {
             return Err(format!("Qwen3 value outside its {bits}-bit unsigned range").into());
         }
+        if !self.emit && self.witness.is_none() {
+            let full = (bits / 4) as usize;
+            let last = (bits % 4) as usize;
+            for (width, rows) in [(4, full), (last, usize::from(last != 0))] {
+                if rows != 0 {
+                    let table = &DIGITS[..1 << width];
+                    self.note_reads(width, table, rows);
+                    self.sizes[self.roles[TRACE]] += rows * (width + 1);
+                }
+            }
+            return Ok(());
+        }
         let mut forms = vec![(-1, value.into(), 1.into())];
         for shift in (0..bits).step_by(4) {
             let width = (bits - shift).min(4);
@@ -188,31 +203,41 @@ impl<'a> Builder<'a> {
         self.unsigned(shifted, bits)
     }
 
-    fn register(&mut self, kind: usize, table: &[i64], address: Cell, output: Cell) -> Result<()> {
-        let chunks = table.len().next_power_of_two().ilog2().div_ceil(4) as usize;
-        let mut cells = Vec::new();
-        for chunk in 0..chunks {
-            let mut indices = Vec::new();
-            for digit in 0..16 {
-                let selector = self.put(TRACE, |b| {
-                    i128::from((b.read(address.into()) >> (4 * chunk)) & 15 == digit)
-                })?;
-                if self.emit {
-                    indices.push(Some(selector.offset));
-                }
-            }
-            cells.push(indices);
-        }
+    fn note_reads(&mut self, kind: usize, table: &[i64], count: usize) -> &mut Reads {
+        let width = table.len().next_power_of_two().ilog2() as usize;
         let reads = self.reads.entry(kind).or_insert_with(|| Reads {
             table: table.to_vec(),
+            rows: 0,
             addresses: vec![],
             outputs: vec![],
-            selectors: vec![vec![]; chunks],
+            address_bits: vec![vec![]; width],
         });
-        reads.addresses.push(address);
-        reads.outputs.push(output);
-        for (to, from) in reads.selectors.iter_mut().zip(cells) {
-            to.extend(from);
+        reads.rows += count;
+        reads
+    }
+
+    fn register(&mut self, kind: usize, table: &[i64], address: Cell, output: Cell) -> Result<()> {
+        let width = table.len().next_power_of_two().ilog2() as usize;
+        if !self.emit && self.witness.is_none() {
+            self.note_reads(kind, table, 1);
+            self.sizes[self.roles[TRACE]] += width;
+            return Ok(());
+        }
+        let mut cells = Vec::with_capacity(width);
+        for bit in 0..width {
+            let flag = self.put(TRACE, |b| (b.read(address.into()) >> bit) & 1)?;
+            if self.emit {
+                cells.push(Some(flag.offset));
+            }
+        }
+        let emit = self.emit;
+        let reads = self.note_reads(kind, table, 1);
+        if emit {
+            reads.addresses.push(address);
+            reads.outputs.push(output);
+            for (to, cell) in reads.address_bits.iter_mut().zip(cells) {
+                to.push(cell);
+            }
         }
         Ok(())
     }
@@ -242,7 +267,63 @@ impl<'a> Builder<'a> {
         self.affine(TRACE, &[(1, a), (1, b), (-1, max.into())])
     }
 
+    // The caller establishes that every score is at most this selected one.
+    pub(super) fn select_maximum(&mut self, values: &[Cell]) -> Result<Cell> {
+        if values.len() == 1 {
+            return Ok(values[0]);
+        }
+        let selected = self.witness.as_ref().map(|_| {
+            values
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, cell)| self.read((**cell).into()))
+                .unwrap()
+                .0
+        });
+        let mut flags = Vec::with_capacity(values.len());
+        for i in 0..values.len() {
+            let flag = self.put(TRACE, |_| i128::from(selected == Some(i)))?;
+            self.constrain(vec![
+                (1, flag.into(), flag.into()),
+                (-1, flag.into(), 1.into()),
+            ]);
+            flags.push(flag);
+        }
+        if self.emit {
+            let mut terms: Vec<_> = flags
+                .iter()
+                .map(|&flag| (1, flag.into(), 1.into()))
+                .collect();
+            terms.push((-1, 1.into(), 1.into()));
+            self.constrain(terms);
+        }
+        self.dot(&flags, values)
+    }
+
+    pub(super) fn truncate_gap(&mut self, gap: Cell, cap: i128, gap_bits: u32) -> Result<Cell> {
+        let clipped = self.put(TRACE, |b| b.read(gap.into()).min(cap))?;
+        let slack = self.affine(TRACE, &[(1, cap.into()), (-1, clipped.into())])?;
+        let excess = self.affine(TRACE, &[(1, gap.into()), (-1, clipped.into())])?;
+        let cap_bits = cap.unsigned_abs().ilog2() + 1;
+        self.unsigned(clipped, cap_bits)?;
+        self.unsigned(slack, cap_bits)?;
+        self.unsigned(excess, gap_bits)?;
+        self.constrain(vec![(1, excess.into(), slack.into())]);
+        Ok(clipped)
+    }
+
     pub(super) fn floor(&mut self, value: Cell, divisor: i128) -> Result<Cell> {
+        let (q, bits) = self.floor_remainder(value, divisor)?;
+        self.unsigned(q, 62 - bits)?;
+        Ok(q)
+    }
+
+    /// The caller must constrain this quotient as the address of a bounded LUT.
+    pub(super) fn floor_for_lookup(&mut self, value: Cell, divisor: i128) -> Result<Cell> {
+        Ok(self.floor_remainder(value, divisor)?.0)
+    }
+
+    fn floor_remainder(&mut self, value: Cell, divisor: i128) -> Result<(Cell, u32)> {
         let q = self.put(TRACE, |b| b.read(value.into()).div_euclid(divisor))?;
         let r = self.affine(TRACE, &[(1, value.into()), (-divisor, q.into())])?;
         let bits = (divisor - 1)
@@ -254,8 +335,7 @@ impl<'a> Builder<'a> {
             let slack = self.affine(TRACE, &[(1, (divisor - 1).into()), (-1, r.into())])?;
             self.unsigned(slack, bits)?;
         }
-        self.unsigned(q, 62 - bits)?;
-        Ok(q)
+        Ok((q, bits))
     }
 
     pub(super) fn fixed_div(&mut self, value: Cell, divisor: i128, bits: u32) -> Result<Cell> {
@@ -328,12 +408,17 @@ impl<'a> Builder<'a> {
         }
         for key in self.reads.keys().copied().collect::<Vec<_>>() {
             let reads = &self.reads[&key];
-            let padding = reads.addresses.len().next_power_of_two() - reads.addresses.len();
+            let padding = reads.rows.next_power_of_two() - reads.rows;
             if padding > 0 {
                 let table = reads.table.clone();
                 let address = self.put(TRACE, |_| 0)?;
                 let output = self.put(TRACE, |_| table[0] as i128)?;
-                // The validity relation requires one selector per padded row too.
+                // Padded rows use address zero and the first table entry.
+                if !self.emit && self.witness.is_none() {
+                    self.sizes[self.roles[TRACE]] +=
+                        padding * table.len().next_power_of_two().ilog2() as usize;
+                    continue;
+                }
                 for _ in 0..padding {
                     self.register(key, &table, address, output)?;
                 }
@@ -446,7 +531,7 @@ impl<'a> Builder<'a> {
                     .into_iter()
                     .map(|cell| Some(cell.offset))
                     .collect(),
-                selectors: reads.selectors,
+                address_bits: reads.address_bits,
             })
             .collect();
         let witness = self.witness.map(|groups| {

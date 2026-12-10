@@ -74,10 +74,13 @@ tensors. A committed tensor referenced by two relations has one identity
 in the public program.
 
 Arithmetic reductions use fp64's quadratic extension, compressed
-sumcheck, and split equality. Shout reads use four-bit one-hot chunks and
-sparse address rounds. The CPU path currently packs these chunks into
-dense Akita groups. Segment sumcheck challenges carry no Pow and native
-Akita uses its schedule's transcript policy.
+sumcheck, and split equality. Shout derives the virtual one-hot selector
+from committed address bits and uses sparse address rounds. The range
+digit identity tables reuse their bit and address equations. The trace
+may span several dense Akita commitments. An opening across a trace
+partition is split into claims for the physical shards, whose evaluations
+must sum to the logical opening. Segment sumcheck challenges carry no Pow.
+Native Akita uses its schedule's transcript policy.
 
 `segment::akita::verify` takes the public statement and a proof. For a
 forward chain, use `prove_forward` and `verify_forward` with the public
@@ -100,8 +103,15 @@ The verification call takes only the registered statement and proof.
 ```sh
 python3 ../qwen3_segment_input.py "$QWEN3_CHECKPOINT" /tmp/qwen3-layer-input.bin 151644 8948
 cargo +1.99.1 run --release --bin qwen3-layer -- /tmp/qwen3-layer-input.bin --plan
-cargo +1.99.1 run --release --bin qwen3-layer -- /tmp/qwen3-layer-input.bin
+cargo +1.99.1 run --release --bin qwen3-layer -- /tmp/qwen3-layer-input.bin --save /tmp/qwen3-layer.statement /tmp/qwen3-layer.proof
+cargo +1.99.1 run --release --bin qwen3-layer -- /tmp/qwen3-layer.statement --verify /tmp/qwen3-layer.proof
 ```
+
+The independent verifier uses the expected public statement as its trust
+anchor. The statement pins the input, registered weights, trace and output
+commitments and includes the approved Akita schedule. The proof file
+carries the proofs for that statement. Use `--trace-shard-vars N` to cap
+each trace commitment to a shipped domain of at most `N` variables.
 
 The export uses a signed 20-bit activation bound for this CPU configuration
 and derives the weight width from the quantized checkpoint. The real

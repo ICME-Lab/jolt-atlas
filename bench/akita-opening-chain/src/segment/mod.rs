@@ -68,7 +68,8 @@ pub struct Equation {
 pub struct Boundary {
     pub input: usize,
     pub output: usize,
-    pub cells: usize,
+    pub tokens: usize,
+    pub hidden: usize,
 }
 
 /// All relations and layouts come from the verifier's public program.
@@ -77,6 +78,9 @@ pub struct Segment {
     pub equations: Vec<Equation>,
     pub lookups: Vec<shout::Lookup>,
     pub groups: Vec<Group>,
+    /// Physical commitments per logical operand group, in operand-group order.
+    /// An empty list means one commitment for each group.
+    pub partitions: Vec<usize>,
     pub boundary: Option<Boundary>,
 }
 
@@ -90,8 +94,78 @@ fn append_word(data: &mut Vec<u8>, value: usize) {
     data.extend_from_slice(&(value as u64).to_le_bytes());
 }
 
+#[derive(Clone, Copy)]
+struct GroupSpan {
+    start: usize,
+    len: usize,
+    shards: usize,
+}
+
+impl GroupSpan {
+    fn covers(self, size: usize) -> bool {
+        self.len
+            .checked_mul(self.shards)
+            .is_some_and(|capacity| size <= capacity)
+    }
+
+    fn locate(self, cell: usize) -> (usize, usize) {
+        (self.start + cell / self.len, cell % self.len)
+    }
+}
+
+fn group_spans(groups: &[Group], partitions: &[usize]) -> Result<Vec<GroupSpan>> {
+    let counts = if partitions.is_empty() {
+        vec![1; groups.len()]
+    } else {
+        partitions.to_vec()
+    };
+    let mut start = 0usize;
+    let mut spans = Vec::with_capacity(counts.len());
+    for shards in counts {
+        let end = start
+            .checked_add(shards)
+            .ok_or("partition count overflow")?;
+        let slice = groups.get(start..end).ok_or("missing group shards")?;
+        let first = slice.first().ok_or("empty group partition")?;
+        let layout = first.profile().group;
+        if layout.num_polynomials() != 1
+            || slice.iter().any(|group| group.profile().group != layout)
+        {
+            return Err("group shards must use the same singleton domain".into());
+        }
+        let len = 1_usize
+            .checked_shl(layout.num_vars() as u32)
+            .ok_or("unsupported shard domain")?;
+        len.checked_mul(shards).ok_or("partition domain overflow")?;
+        spans.push(GroupSpan { start, len, shards });
+        start = end;
+    }
+    if start != groups.len() {
+        return Err("unused group shards".into());
+    }
+    Ok(spans)
+}
+
+#[derive(Clone, Copy)]
+struct WitnessView<'a> {
+    physical: &'a [Vec<F>],
+    spans: &'a [GroupSpan],
+}
+
+impl WitnessView<'_> {
+    fn get(self, group: usize, cell: usize) -> F {
+        let (physical, offset) = self.spans[group].locate(cell);
+        self.physical[physical][offset]
+    }
+}
+
 impl Segment {
-    fn bind(&self, channel: &mut impl ProofChannel, checks: &[Equation]) -> Result<()> {
+    fn bind(
+        &self,
+        channel: &mut impl ProofChannel,
+        checks: &[Equation],
+        spans: &[GroupSpan],
+    ) -> Result<()> {
         if self.equations.is_empty() || self.groups.is_empty() {
             return Err("empty segment statement".into());
         }
@@ -101,20 +175,23 @@ impl Segment {
         if let Some(Boundary {
             input,
             output,
-            cells,
+            tokens,
+            hidden,
         }) = self.boundary
         {
             if input == output
                 || input >= self.groups.len()
                 || output >= self.groups.len()
-                || cells == 0
+                || tokens == 0
+                || hidden == 0
             {
                 return Err("invalid segment boundary commitments".into());
             }
             bytes.push(1);
             append_word(&mut bytes, input);
             append_word(&mut bytes, output);
-            append_word(&mut bytes, cells);
+            append_word(&mut bytes, tokens);
+            append_word(&mut bytes, hidden);
         } else {
             bytes.push(0);
         }
@@ -126,13 +203,14 @@ impl Segment {
             }
             bytes.extend_from_slice(group.digest().as_bytes());
         }
+        append_word(&mut bytes, spans.len());
+        for span in spans {
+            append_word(&mut bytes, span.shards);
+        }
         append_word(&mut bytes, self.lookups.len());
         for lookup in &self.lookups {
-            let group = self
-                .groups
-                .get(lookup.group)
-                .ok_or("unknown Shout commitment")?;
-            lookup.validate(1 << group.profile().group.num_vars())?;
+            let span = spans.get(lookup.group).ok_or("unknown Shout commitment")?;
+            lookup.validate(span.len * span.shards)?;
             append_word(&mut bytes, lookup.group);
             append_word(&mut bytes, lookup.output.len());
             append_word(&mut bytes, lookup.table.len());
@@ -143,7 +221,7 @@ impl Segment {
                 .output
                 .iter()
                 .chain(&lookup.address)
-                .chain(lookup.selectors.iter().flatten())
+                .chain(lookup.address_bits.iter().flatten())
             {
                 append_word(&mut bytes, cell.map_or(0, |i| i + 1));
             }
@@ -180,22 +258,13 @@ impl Segment {
                     }
                     Operand::Committed { group, indices } if indices.len() == len => {
                         bytes.push(1);
-                        let group_layout = self
-                            .groups
-                            .get(*group)
-                            .ok_or("unknown operand commitment")?
-                            .profile()
-                            .group;
-                        if group_layout.num_polynomials() != 1 {
-                            return Err("segment requires singleton packed commitments".into());
-                        }
+                        let span = *spans.get(*group).ok_or("unknown operand commitment")?;
                         append_word(&mut bytes, *group);
-                        let limit = 1_usize
-                            .checked_shl(group_layout.num_vars() as u32)
-                            .ok_or("invalid group size")?;
                         for cell in indices {
                             match cell {
-                                Some(i) if *i < limit => append_word(&mut bytes, *i + 1),
+                                Some(i) if *i < span.len * span.shards => {
+                                    append_word(&mut bytes, *i + 1)
+                                }
                                 Some(_) => return Err("operand outside committed domain".into()),
                                 None => append_word(&mut bytes, 0),
                             }
@@ -228,7 +297,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v1"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v2"),
             Some(witness),
         )
     }
@@ -236,7 +305,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v1", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v2", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -247,22 +316,21 @@ impl Segment {
         channel: &mut C,
         witness: Option<&[Vec<F>]>,
     ) -> Result<(Vec<u8>, Vec<Evaluation>)> {
+        let spans = group_spans(&self.groups, &self.partitions)?;
         for lookup in &self.lookups {
-            let group = self
-                .groups
-                .get(lookup.group)
-                .ok_or("unknown Shout commitment")?;
-            let limit = 1_usize
-                .checked_shl(u32::try_from(group.profile().group.num_vars())?)
-                .ok_or("invalid Shout commitment size")?;
-            lookup.validate(limit)?;
+            let span = spans.get(lookup.group).ok_or("unknown Shout commitment")?;
+            lookup.validate(span.len * span.shards)?;
         }
+        let view = witness.map(|physical| WitnessView {
+            physical,
+            spans: &spans,
+        });
         let checks: Vec<_> = self
             .lookups
             .iter()
             .flat_map(shout::Lookup::checks)
             .collect();
-        self.bind(channel, &checks)?;
+        self.bind(channel, &checks, &spans)?;
         let mut openings = Vec::new();
         for (id, equation) in self.equations.iter().chain(&checks).enumerate() {
             let stage = 2 + u32::try_from(id)?;
@@ -274,7 +342,7 @@ impl Segment {
                 .iter()
                 .map(|term| (ext(scalar(term.coefficient)), term.left, term.right))
                 .collect();
-            let columns = witness.map(|witness| {
+            let columns = view.map(|witness| {
                 equation
                     .operands
                     .iter()
@@ -285,7 +353,7 @@ impl Segment {
                         Operand::Public(values) => values.iter().map(|&x| ext(scalar(x))).collect(),
                         Operand::Committed { group, indices } => indices
                             .iter()
-                            .map(|cell| cell.map_or(E::zero(), |i| ext(witness[*group][i])))
+                            .map(|cell| cell.map_or(E::zero(), |i| ext(witness.get(*group, i))))
                             .collect(),
                     })
                     .collect()
@@ -325,7 +393,7 @@ impl Segment {
 
         let mut stage = 2 + u32::try_from(self.equations.len() + checks.len())?;
         for lookup in &self.lookups {
-            openings.extend(lookup.run(channel, stage, witness)?);
+            openings.extend(lookup.run(channel, stage, view)?);
             stage += 1;
         }
         let mix: E = ext_challenge(channel, site(stage, 0))?;
@@ -334,16 +402,45 @@ impl Segment {
             .iter()
             .map(|group| vec![E::zero(); 1 << group.profile().group.num_vars()])
             .collect();
-        let mut expected = vec![E::zero(); self.groups.len()];
+        let mut expected = vec![E::zero(); spans.len()];
         let mut power = E::one();
         for (group, indices, basis, value) in openings {
             expected[group] += value * power;
             for (&weight, cell) in basis.iter().zip(indices) {
                 if let Some(i) = cell {
-                    coefficients[group][*i] += weight * power;
+                    let (shard, offset) = spans[group].locate(*i);
+                    coefficients[shard][offset] += weight * power;
                 }
             }
             power *= mix;
+        }
+
+        let mut roots = Vec::with_capacity(self.groups.len());
+        for (group, span) in spans.iter().enumerate() {
+            if span.shards == 1 {
+                roots.push(expected[group]);
+                continue;
+            }
+            let mut sums = vec![E::zero(); span.shards];
+            if let Some(witness) = witness {
+                for (shard, sum) in sums.iter_mut().enumerate() {
+                    let shard = span.start + shard;
+                    *sum = coefficients[shard]
+                        .iter()
+                        .zip(&witness[shard])
+                        .fold(E::zero(), |total, (&a, &b)| total + a * ext(b));
+                }
+            }
+            exchange_extension_group::<F, E, _>(channel, site(stage, group + 1), &mut sums)?;
+            if sums
+                .iter()
+                .copied()
+                .fold(E::zero(), |total, value| total + value)
+                != expected[group]
+            {
+                return Err("shard evaluations do not add to the logical opening".into());
+            }
+            roots.extend(sums);
         }
 
         let mut claims = Vec::with_capacity(self.groups.len());
@@ -360,7 +457,7 @@ impl Segment {
                 stage,
                 rounds,
                 &[],
-                expected[group],
+                roots[group],
                 &[(E::one(), 0, 1)],
                 2,
                 columns,

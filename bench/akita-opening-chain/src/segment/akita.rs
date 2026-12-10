@@ -272,10 +272,13 @@ fn check_boundary(previous: Option<&Segment>, current: &Segment) -> Result<()> {
         let prev = previous
             .boundary
             .ok_or("missing previous output commitment")?;
-        if boundary.cells != prev.cells
+        if boundary.tokens != prev.tokens
+            || boundary.hidden != prev.hidden
             || current.groups[boundary.input] != previous.groups[prev.output]
         {
-            return Err("the segment input differs from the preceding output commitment".into());
+            return Err(
+                "the segment input shape or commitment differs from the preceding output".into(),
+            );
         }
     }
     Ok(())

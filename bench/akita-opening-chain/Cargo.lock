@@ -79,6 +79,7 @@ dependencies = [
  "akita-planner",
  "akita-prover",
  "akita-schedules",
+ "akita-serialization",
  "akita-transcript",
  "akita-types",
  "akita-verifier",

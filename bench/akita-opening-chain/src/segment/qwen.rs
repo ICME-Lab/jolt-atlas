@@ -35,7 +35,7 @@ const OUTPUT: usize = 3;
 /// Model parameters whose integer range was checked at registration.
 pub struct RegisteredWeights {
     commitment: Group,
-    shape: [usize; 4],
+    shape: [usize; 5],
     bits: u32,
 }
 
@@ -44,7 +44,7 @@ pub struct Program {
     equations: Vec<Equation>,
     lookups: Vec<Lookup>,
     group_roles: GroupRoles,
-    boundary_cells: usize,
+    hidden_shape: [usize; 2],
     output_indices: Vec<usize>,
     domain: Vec<u8>,
     registered_weights: Option<Group>,
@@ -138,18 +138,19 @@ impl Layout {
         source.ok_or_else(|| "missing Qwen3 witness".into())
     }
 
-    fn weight_shape(&self) -> [usize; 4] {
+    fn weight_shape(&self) -> [usize; 5] {
         [
             self.hidden,
             self.heads * self.head_width,
             self.kv_heads * self.head_width,
             self.intermediate,
+            self.head_width,
         ]
     }
 
     fn check_weight_values(&self, values: &[i64]) -> Result<()> {
-        let [hidden, q, kv, middle] = self.weight_shape();
-        let count = (2 * q + 2 * kv + 3 * middle) * hidden + 2 * (hidden + self.head_width);
+        let [hidden, q, kv, middle, head_width] = self.weight_shape();
+        let count = (2 * q + 2 * kv + 3 * middle) * hidden + 2 * (hidden + head_width);
         let limit = 1_i64 << (self.weight_bits - 1);
         if values.len() != count || values.iter().any(|x| !(-limit..limit).contains(x)) {
             return Err("invalid Qwen3 weight count or signed range".into());
@@ -182,6 +183,17 @@ impl Layout {
             bits: self.weight_bits,
         };
         Ok((registration, handle))
+    }
+
+    /// Read a previously registered model commitment from the verifier's
+    /// trusted statement. Model registration certified the signed weight bound.
+    pub fn trusted_registration(&self, commitment: Group) -> Result<RegisteredWeights> {
+        self.validate()?;
+        Ok(RegisteredWeights {
+            commitment,
+            shape: self.weight_shape(),
+            bits: self.weight_bits,
+        })
     }
 
     pub fn compile_registered(
@@ -317,7 +329,7 @@ impl Layout {
                 equations,
                 lookups,
                 group_roles: roles,
-                boundary_cells: x.len(),
+                hidden_shape: [self.tokens, self.hidden],
                 output_indices,
                 domain,
                 registered_weights: registered.map(|model| model.commitment.clone()),
@@ -421,7 +433,14 @@ impl Layout {
     ) -> Result<Vec<Cell>> {
         let d = self.head_width;
         let score_bits = 2 * self.activation_bits + d.next_power_of_two().ilog2();
-        let gap_bits = (FIELD_MARGIN / self.exponent_scale as u128).ilog2();
+        let address_divisor = 1i128 << 44;
+        let last = self.exp.len() as i128 - 1;
+        let scale = self.exponent_scale as i128;
+        // Addresses at or above the last table entry give the same read. Clip
+        // the gap before multiplying so larger valid score differences remain
+        // provable and the integer product is bounded independently of them.
+        let saturated_gap = (last * address_divisor + scale - 1) / scale;
+        let clip_bits = score_bits.max((saturated_gap as u128).ilog2() + 1);
         let mut output = Vec::with_capacity(q.len());
         for t in 0..self.tokens {
             for h in 0..self.heads {
@@ -433,22 +452,20 @@ impl Layout {
                     let k_start = kv_index(s);
                     scores.push(b.dot(&q[q_start..q_start + d], &k[k_start..k_start + d])?);
                 }
-                let mut max = scores[0];
-                for &score in &scores[1..] {
-                    max = b.max(max.into(), score.into(), score_bits)?;
-                }
+                let max = b.select_maximum(&scores)?;
                 let mut weights = Vec::new();
                 for score in scores {
                     let gap = b.affine(TRACE, &[(1, max.into()), (-1, score.into())])?;
-                    b.unsigned(gap, gap_bits)?;
-                    let scaled = b.affine(TRACE, &[(self.exponent_scale as i128, gap.into())])?;
-                    let raw = b.floor(scaled, 1 << 44)?;
-                    // Constrain the quotient to the range implied by the scaled gap.
-                    b.unsigned(
-                        raw,
-                        (gap_bits + (self.exponent_scale as u64).ilog2() + 1).saturating_sub(44),
-                    )?;
-                    let addr = b.min(raw.into(), ((self.exp.len() - 1) as i128).into(), 32)?;
+                    let clipped = b.truncate_gap(gap, saturated_gap, clip_bits)?;
+                    let scaled = b.affine(TRACE, &[(scale, clipped.into())])?;
+                    let addr = if scale <= address_divisor {
+                        // The saturated address is at most last. The lookup
+                        // itself supplies the quotient's nonnegative bound.
+                        b.floor_for_lookup(scaled, address_divisor)?
+                    } else {
+                        let raw = b.floor(scaled, address_divisor)?;
+                        b.min(raw.into(), last.into(), 32)?
+                    };
                     weights.push(b.read_table(33, &self.exp, addr)?);
                 }
                 let denom_terms: Vec<_> =
@@ -471,19 +488,40 @@ impl Program {
     }
 
     pub fn bind(self, groups: Vec<Group>) -> Result<Segment> {
-        if groups.len() != self.sizes.len()
-            || groups.iter().zip(&self.sizes).any(|(group, size)| {
-                1_usize
-                    .checked_shl(group.profile().group.num_vars() as u32)
-                    .is_none_or(|limit| limit < *size)
-            })
+        self.bind_sharded(groups, Vec::new())
+    }
+
+    /// Bind consecutive trace shards without changing logical tensor indices.
+    pub fn bind_sharded(self, groups: Vec<Group>, partitions: Vec<usize>) -> Result<Segment> {
+        let spans = super::group_spans(&groups, &partitions)?;
+        if spans.len() != self.sizes.len()
+            || spans
+                .iter()
+                .zip(&self.sizes)
+                .any(|(span, &size)| !span.covers(size))
         {
             return Err("commitment domains do not cover this Qwen3 program".into());
         }
+        let trace = self.group_roles[TRACE];
+        if spans
+            .iter()
+            .enumerate()
+            .any(|(role, span)| role != trace && span.shards != 1)
+            || (spans[trace].shards != 1
+                && self
+                    .group_roles
+                    .iter()
+                    .filter(|&&group| group == trace)
+                    .count()
+                    != 1)
+        {
+            return Err("only a dedicated trace group can be sharded".into());
+        }
+        let weight = spans[self.group_roles[WEIGHTS]].start;
         if self
             .registered_weights
             .as_ref()
-            .is_some_and(|model| *model != groups[self.group_roles[WEIGHTS]])
+            .is_some_and(|model| *model != groups[weight])
         {
             return Err("segment weight commitment differs from the registered model".into());
         }
@@ -506,10 +544,12 @@ impl Program {
             equations: self.equations,
             lookups: self.lookups,
             groups,
+            partitions,
             boundary: dedicated.then_some(super::Boundary {
-                input,
-                output,
-                cells: self.boundary_cells,
+                input: spans[input].start,
+                output: spans[output].start,
+                tokens: self.hidden_shape[0],
+                hidden: self.hidden_shape[1],
             }),
         })
     }

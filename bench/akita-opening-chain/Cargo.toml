@@ -10,6 +10,7 @@ akita-params = { path = "akita/crates/akita-params" }
 akita-pcs = { path = "akita/crates/akita-pcs" }
 akita-planner = { path = "akita/crates/akita-planner" }
 akita-prover = { path = "akita/crates/akita-prover" }
+akita-serialization = { path = "akita/crates/akita-serialization" }
 akita-schedules = { path = "akita/crates/akita-schedules" }
 akita-types = { path = "akita/crates/akita-types" }
 akita-verifier = { path = "akita/crates/akita-verifier" }

@@ -50,3 +50,22 @@ Review follow-up, 1,024-token planning only
 Input, weights, trace and output field elements: [1048576, 15730944, 5803413482, 1048576]
 Trace shards: 11, 536870912 elements per shard
 Stopped the local grouped schedule search after about four minutes. No selected row was returned.
+
+Projection and fixed-rounding reduction, real checkpoint, token IDs 151644 8948
+Input, weights, trace and output field elements: [2048, 15730944, 5784814, 2048]
+Trace shards: 3, 2097152 elements per shard
+Grouped Akita schedule selected
+Qwen3 layer verified: reductions=89024 opening=90332
+Qwen3 layer verified from public statement and proof
+
+Toy two-layer forward test with projection reduction
+
+running 1 test
+Planning the first Qwen3 stage
+Planning the second Qwen3 stage
+Using both grouped Qwen3 schedules
+test qwen3_layers_fold_with_the_same_hidden_commitment has been running for over 60 seconds
+Qwen3 two-layer proof: reductions=[29488, 29488] opening=105296
+test qwen3_layers_fold_with_the_same_hidden_commitment ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 203.45s

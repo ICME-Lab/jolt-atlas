@@ -1,5 +1,6 @@
 //! Segment statements share tensor identities between arithmetic and lookup constraints.
 pub mod akita;
+pub mod projection;
 pub mod qwen;
 pub mod schedule;
 pub mod shout;
@@ -12,7 +13,9 @@ use akita_transcript::{
 };
 use jolt_field::{One, Ring, Zero};
 use std::rc::Rc;
-use sumcheck::{equality, product_point};
+use sumcheck::{equality, product_point, Column};
+
+type OpeningForm<'a> = (usize, &'a [Option<usize>], Rc<[E]>, E);
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Group = akita_types::CommittedGroup<F>;
@@ -76,6 +79,7 @@ pub struct Boundary {
 pub struct Segment {
     pub domain: Vec<u8>,
     pub equations: Vec<Equation>,
+    pub projections: Vec<projection::Projection>,
     pub lookups: Vec<shout::Lookup>,
     pub groups: Vec<Group>,
     /// Physical commitments per logical operand group, in operand-group order.
@@ -226,6 +230,10 @@ impl Segment {
                 append_word(&mut bytes, cell.map_or(0, |i| i + 1));
             }
         }
+        append_word(&mut bytes, self.projections.len());
+        for projection in &self.projections {
+            projection.bind(&mut bytes, spans)?;
+        }
         append_word(&mut bytes, self.equations.len() + checks.len());
         public_bytes(channel, site(1, 0), &bytes)?;
         for (i, equation) in self.equations.iter().chain(checks).enumerate() {
@@ -297,7 +305,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v2"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v3"),
             Some(witness),
         )
     }
@@ -305,7 +313,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v2", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v3", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -347,14 +355,16 @@ impl Segment {
                     .operands
                     .iter()
                     .map(|operand| match operand {
-                        Operand::Constant(value) => {
-                            vec![ext(scalar(*value)); equation.rows * equation.inner_len]
+                        Operand::Constant(value) => Column::Constant(ext(scalar(*value))),
+                        Operand::Public(values) => {
+                            Column::Dense(values.iter().map(|&x| ext(scalar(x))).collect())
                         }
-                        Operand::Public(values) => values.iter().map(|&x| ext(scalar(x))).collect(),
-                        Operand::Committed { group, indices } => indices
-                            .iter()
-                            .map(|cell| cell.map_or(E::zero(), |i| ext(witness.get(*group, i))))
-                            .collect(),
+                        Operand::Committed { group, indices } => Column::Dense(
+                            indices
+                                .iter()
+                                .map(|cell| cell.map_or(E::zero(), |i| ext(witness.get(*group, i))))
+                                .collect(),
+                        ),
                     })
                     .collect()
             });
@@ -392,24 +402,31 @@ impl Segment {
         }
 
         let mut stage = 2 + u32::try_from(self.equations.len() + checks.len())?;
+        for projection in &self.projections {
+            openings.extend(projection.reduce(channel, stage, view)?);
+            stage += 1;
+        }
         for lookup in &self.lookups {
             openings.extend(lookup.run(channel, stage, view)?);
             stage += 1;
         }
         let mix: E = ext_challenge(channel, site(stage, 0))?;
-        let mut coefficients: Vec<_> = self
-            .groups
-            .iter()
-            .map(|group| vec![E::zero(); 1 << group.profile().group.num_vars()])
-            .collect();
+        let mut coefficients: Option<Vec<_>> = witness.map(|_| {
+            self.groups
+                .iter()
+                .map(|group| vec![E::zero(); 1 << group.profile().group.num_vars()])
+                .collect()
+        });
         let mut expected = vec![E::zero(); spans.len()];
         let mut power = E::one();
-        for (group, indices, basis, value) in openings {
+        for &(group, indices, ref basis, value) in &openings {
             expected[group] += value * power;
-            for (&weight, cell) in basis.iter().zip(indices) {
-                if let Some(i) = cell {
-                    let (shard, offset) = spans[group].locate(*i);
-                    coefficients[shard][offset] += weight * power;
+            if let Some(coefficients) = &mut coefficients {
+                for (&weight, cell) in basis.iter().zip(indices) {
+                    if let Some(i) = cell {
+                        let (shard, offset) = spans[group].locate(*i);
+                        coefficients[shard][offset] += weight * power;
+                    }
                 }
             }
             power *= mix;
@@ -422,7 +439,7 @@ impl Segment {
                 continue;
             }
             let mut sums = vec![E::zero(); span.shards];
-            if let Some(witness) = witness {
+            if let (Some(witness), Some(coefficients)) = (witness, &coefficients) {
                 for (shard, sum) in sums.iter_mut().enumerate() {
                     let shard = span.start + shard;
                     *sum = coefficients[shard]
@@ -444,13 +461,19 @@ impl Segment {
         }
 
         let mut claims = Vec::with_capacity(self.groups.len());
-        for (group, coeff) in coefficients.into_iter().enumerate() {
+        let mut terminal_coefficients = Vec::new();
+        let mut prover_coefficients = coefficients.into_iter().flatten();
+        for (group, committed) in self.groups.iter().enumerate() {
             let stage = stage + 1 + u32::try_from(group)?;
-            let rounds = coeff.len().ilog2() as usize;
+            let rounds = committed.profile().group.num_vars();
             let columns = witness.map(|witness| {
                 vec![
-                    witness[group].iter().copied().map(ext).collect(),
-                    coeff.clone(),
+                    Column::Base(&witness[group]),
+                    Column::Dense(
+                        prover_coefficients
+                            .next()
+                            .expect("one coefficient column per commitment"),
+                    ),
                 ]
             });
             let (point, terminal) = channel.reduce(
@@ -462,20 +485,40 @@ impl Segment {
                 2,
                 columns,
             )?;
-            let basis = equality(&point);
-            if witness.is_none() {
-                let value = coeff
-                    .into_iter()
-                    .zip(basis)
-                    .fold(E::zero(), |sum, (a, b)| sum + a * b);
-                if value != terminal[1] {
-                    return Err("linear form does not match its evaluation".into());
-                }
-            }
+            terminal_coefficients.push(terminal[1]);
             claims.push(Evaluation {
                 point,
                 value: terminal[0],
             });
+        }
+
+        if witness.is_none() {
+            // The verifier only needs the coefficient polynomial at each
+            // terminal point. Evaluate the same forms with split equality
+            // weights instead of expanding one coefficient vector per shard.
+            let split: Vec<_> = claims
+                .iter()
+                .map(|claim| {
+                    let (low, high) = claim.point.split_at(claim.point.len().div_ceil(2));
+                    (equality(low), equality(high))
+                })
+                .collect();
+            let mut values = vec![E::zero(); self.groups.len()];
+            let mut power = E::one();
+            for (group, indices, basis, _) in openings {
+                for (&weight, cell) in basis.iter().zip(indices) {
+                    if let Some(i) = cell {
+                        let (shard, offset) = spans[group].locate(*i);
+                        let (low, high) = &split[shard];
+                        let chi = low[offset & (low.len() - 1)] * high[offset >> low.len().ilog2()];
+                        values[shard] += weight * power * chi;
+                    }
+                }
+                power *= mix;
+            }
+            if values != terminal_coefficients {
+                return Err("linear form does not match its evaluation".into());
+            }
         }
         Ok((channel.proof(), claims))
     }
@@ -490,7 +533,7 @@ trait SegmentChannel: ProofChannel + Sized {
         claim: E,
         terms: &[(E, usize, usize)],
         count: usize,
-        columns: Option<Vec<Vec<E>>>,
+        columns: Option<Vec<Column<'_>>>,
     ) -> Result<(Vec<E>, Vec<E>)>;
     fn proof(&self) -> Vec<u8> {
         Vec::new()
@@ -506,7 +549,7 @@ impl SegmentChannel for akita_transcript::ProverChannel {
         claim: E,
         terms: &[(E, usize, usize)],
         _count: usize,
-        columns: Option<Vec<Vec<E>>>,
+        columns: Option<Vec<Column<'_>>>,
     ) -> Result<(Vec<E>, Vec<E>)> {
         sumcheck::prove(
             self,
@@ -532,7 +575,7 @@ impl SegmentChannel for akita_transcript::VerifierChannel<'_> {
         claim: E,
         terms: &[(E, usize, usize)],
         count: usize,
-        _columns: Option<Vec<Vec<E>>>,
+        _columns: Option<Vec<Column<'_>>>,
     ) -> Result<(Vec<E>, Vec<E>)> {
         let (point, reduced) =
             sumcheck::verify(self, stage, anchor.len() + inner_vars, inner_vars, claim)?;

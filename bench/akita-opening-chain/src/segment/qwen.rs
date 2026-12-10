@@ -42,6 +42,7 @@ pub struct RegisteredWeights {
 pub struct Program {
     sizes: Vec<usize>,
     equations: Vec<Equation>,
+    projections: Vec<super::projection::Projection>,
     lookups: Vec<Lookup>,
     group_roles: GroupRoles,
     hidden_shape: [usize; 2],
@@ -310,7 +311,7 @@ impl Layout {
         let down = self.linear(&mut b, &gated, &matrices[6], self.intermediate, self.hidden)?;
         let output = self.residual(&mut b, &skip, &down, OUTPUT)?;
         let output_indices = output.iter().map(|cell| cell.offset).collect();
-        let (sizes, equations, lookups, source) = b.finish()?;
+        let (sizes, equations, projections, lookups, source) = b.finish()?;
         let domain = format!(
             "qwen3/q10/v1/{}/{}/{}/{}/{}/{}/{}/{:?}",
             self.tokens,
@@ -327,6 +328,7 @@ impl Layout {
             Program {
                 sizes,
                 equations,
+                projections,
                 lookups,
                 group_roles: roles,
                 hidden_shape: [self.tokens, self.hidden],
@@ -363,14 +365,7 @@ impl Layout {
         input: usize,
         output: usize,
     ) -> Result<Vec<Cell>> {
-        let mut result = Vec::with_capacity(x.len() / input * output);
-        for row in x.chunks_exact(input) {
-            for weight in w.chunks_exact(input) {
-                let raw = b.dot(row, weight)?;
-                result.push(b.fixed_div(raw, Q, self.activation_bits)?);
-            }
-        }
-        Ok(result)
+        b.project(x, w, input, output, Q.ilog2(), self.activation_bits)
     }
 
     fn norm(&self, b: &mut Builder<'_>, x: &[Cell], gain: &[Cell]) -> Result<Vec<Cell>> {
@@ -542,6 +537,7 @@ impl Program {
         Ok(Segment {
             domain: self.domain,
             equations: self.equations,
+            projections: self.projections,
             lookups: self.lookups,
             groups,
             partitions,

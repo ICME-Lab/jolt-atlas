@@ -74,13 +74,20 @@ tensors. A committed tensor referenced by two relations has one identity
 in the public program.
 
 Arithmetic reductions use fp64's quadratic extension, compressed
-sumcheck, and split equality. Shout derives the virtual one-hot selector
+sumcheck, and split equality. A projection evaluates activations at the
+sampled token point and weights at the sampled output-channel point.
+Its sumcheck runs over the contraction axis. The rounded result and the
+range-checked digits bind the same sumcheck claim. Fixed-divisor
+remainders are reconstructed from the existing values and digits.
+Shout derives the virtual one-hot selector
 from committed address bits and uses sparse address rounds. The range
 digit identity tables reuse their bit and address equations. The trace
 may span several dense Akita commitments. An opening across a trace
 partition is split into claims for the physical shards, whose evaluations
-must sum to the logical opening. Segment sumcheck challenges carry no Pow.
-Native Akita uses its schedule's transcript policy.
+must sum to the logical opening. The verifier evaluates the opening
+coefficients at each terminal point using split equality weights. Segment
+sumcheck challenges carry no Pow. Native Akita uses its schedule's
+transcript policy.
 
 `segment::akita::verify` takes the public statement and a proof. For a
 forward chain, use `prove_forward` and `verify_forward` with the public
@@ -110,7 +117,8 @@ cargo +1.99.1 run --release --bin qwen3-layer -- /tmp/qwen3-layer.statement --ve
 The independent verifier uses the expected public statement as its trust
 anchor. The statement pins the input, registered weights, trace and output
 commitments and includes the approved Akita schedule. The proof file
-carries the proofs for that statement. Use `--trace-shard-vars N` to cap
+carries the proofs for that statement. Regenerate earlier statement and proof
+files for the projection format. Use `--trace-shard-vars N` to cap
 each trace commitment to a shipped domain of at most `N` variables.
 
 The export uses a signed 20-bit activation bound for this CPU configuration

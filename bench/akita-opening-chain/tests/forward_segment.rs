@@ -51,6 +51,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
         groups: vec![handle.committed_group.clone()],
         boundary: None,
         partitions: Vec::new(),
+        projections: Vec::new(),
         lookups: vec![Lookup {
             table: vec![0, 1, 4],
             group: 0,

@@ -1,6 +1,11 @@
 use std::collections::BTreeMap;
 
-use crate::segment::{scalar, shout::Lookup, Equation, Operand, Result, Term, F};
+use crate::segment::{
+    projection::{Matrix, Projection},
+    scalar,
+    shout::Lookup,
+    Equation, Operand, Result, Term, F,
+};
 
 use super::{GroupRoles, TRACE};
 
@@ -41,7 +46,13 @@ const DIGITS: [i64; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 type Form = (i128, Value, Value);
 type Kind = Vec<(i128, Option<usize>, Option<usize>)>;
 type DotRows = BTreeMap<(usize, usize, usize), Vec<(Vec<Cell>, Vec<Cell>, Cell)>>;
-type Finished = (Vec<usize>, Vec<Equation>, Vec<Lookup>, Option<Vec<Vec<F>>>);
+type Finished = (
+    Vec<usize>,
+    Vec<Equation>,
+    Vec<Projection>,
+    Vec<Lookup>,
+    Option<Vec<Vec<F>>>,
+);
 
 struct Reads {
     table: Vec<i64>,
@@ -57,6 +68,7 @@ pub(super) struct Builder<'a> {
     sizes: Vec<usize>,
     small: BTreeMap<Kind, Vec<Vec<Form>>>,
     dots: DotRows,
+    projections: Vec<Projection>,
     reads: BTreeMap<usize, Reads>,
     source: Option<(&'a [i64], &'a [i64])>,
     witness: Option<Vec<Vec<i64>>>,
@@ -76,6 +88,7 @@ impl<'a> Builder<'a> {
             sizes: vec![0; groups],
             small: BTreeMap::new(),
             dots: BTreeMap::new(),
+            projections: Vec::new(),
             reads: BTreeMap::new(),
             source,
             witness: source.map(|_| vec![Vec::new(); groups]),
@@ -163,10 +176,10 @@ impl<'a> Builder<'a> {
         Ok(result)
     }
 
-    pub(super) fn unsigned(&mut self, value: Cell, bits: u32) -> Result<()> {
-        if bits >= 63
-            || self.witness.is_some() && !(0..1i128 << bits).contains(&self.read(value.into()))
-        {
+    /// Generate the lookup digits of a derived integer. Its affine or
+    /// contraction relation authenticates their reconstruction.
+    fn digits(&mut self, value: Option<i128>, bits: u32) -> Result<Vec<Cell>> {
+        if bits >= 63 || value.is_some_and(|value| !(0..1i128 << bits).contains(&value)) {
             return Err(format!("Qwen3 value outside its {bits}-bit unsigned range").into());
         }
         if !self.emit && self.witness.is_none() {
@@ -179,28 +192,107 @@ impl<'a> Builder<'a> {
                     self.sizes[self.roles[TRACE]] += rows * (width + 1);
                 }
             }
-            return Ok(());
+            return Ok(Vec::new());
         }
-        let mut forms = vec![(-1, value.into(), 1.into())];
+        let mut digits = Vec::new();
         for shift in (0..bits).step_by(4) {
             let width = (bits - shift).min(4);
             let table = &DIGITS[..1usize << width];
-            let digit = self.put(TRACE, |b| {
-                b.read(value.into()) >> shift & ((1i128 << width) - 1)
+            let digit = self.put(TRACE, |_| {
+                value.unwrap_or(0) >> shift & ((1i128 << width) - 1)
             })?;
             self.register(width as usize, table, digit, digit)?;
-            forms.push((1 << shift, digit.into(), 1.into()));
+            if self.emit {
+                digits.push(digit);
+            }
         }
-        self.constrain(forms);
+        Ok(digits)
+    }
+
+    fn unsigned_form(&mut self, terms: &[(i128, Value)], bits: u32) -> Result<()> {
+        let value = self.witness.as_ref().map(|_| {
+            terms
+                .iter()
+                .map(|&(coeff, value)| coeff * self.read(value))
+                .sum()
+        });
+        let digits = self.digits(value, bits)?;
+        if self.emit {
+            let mut forms: Vec<_> = terms
+                .iter()
+                .map(|&(coeff, value)| (-coeff, value, 1.into()))
+                .collect();
+            for (digit, shift) in digits.into_iter().zip((0..bits).step_by(4)) {
+                forms.push((1 << shift, digit.into(), 1.into()));
+            }
+            self.constrain(forms);
+        }
         Ok(())
     }
 
+    pub(super) fn unsigned(&mut self, value: Cell, bits: u32) -> Result<()> {
+        self.unsigned_form(&[(1, value.into())], bits)
+    }
+
     pub(super) fn signed(&mut self, value: Cell, bits: u32) -> Result<()> {
-        let shifted = self.affine(
-            TRACE,
+        self.unsigned_form(
             &[(1, value.into()), (1, (1i128 << (bits - 1)).into())],
-        )?;
-        self.unsigned(shifted, bits)
+            bits,
+        )
+    }
+
+    pub(super) fn project(
+        &mut self,
+        activations: &[Cell],
+        weights: &[Cell],
+        input: usize,
+        output: usize,
+        shift: u32,
+        activation_bits: u32,
+    ) -> Result<Vec<Cell>> {
+        let tokens = activations.len() / input;
+        let cells = tokens
+            .checked_mul(output)
+            .ok_or("projection result overflow")?;
+        let divisor = 1i128 << shift;
+        let half = divisor / 2;
+        let mut result = Vec::with_capacity(cells);
+        let mut digit_columns = vec![Vec::new(); shift.div_ceil(4) as usize];
+        for row in activations.chunks_exact(input) {
+            for weight in weights.chunks_exact(input) {
+                let adjusted: Option<i128> = self.witness.as_ref().map(|_| {
+                    half + row
+                        .iter()
+                        .zip(weight)
+                        .map(|(&a, &b)| self.read(a.into()) * self.read(b.into()))
+                        .sum::<i128>()
+                });
+                let q = self.put(TRACE, |_| adjusted.unwrap_or(0).div_euclid(divisor))?;
+                let digits = self.digits(adjusted.map(|n| n.rem_euclid(divisor)), shift)?;
+                self.signed(q, activation_bits)?;
+                for (column, digit) in digit_columns.iter_mut().zip(digits) {
+                    column.push(digit);
+                }
+                result.push(q);
+            }
+        }
+        if self.emit {
+            let matrix = |cells: &[Cell]| Matrix {
+                group: cells[0].group,
+                indices: cells.iter().map(|cell| Some(cell.offset)).collect(),
+            };
+            self.projections.push(Projection {
+                tokens,
+                input,
+                output,
+                shift,
+                activations: matrix(activations),
+                weights: matrix(weights),
+                rounded: matrix(&result),
+                digits: digit_columns.iter().map(|digits| matrix(digits)).collect(),
+            });
+        }
+        Ok(result)
     }
 
     fn note_reads(&mut self, kind: usize, table: &[i64], count: usize) -> &mut Reads {
@@ -325,15 +417,20 @@ impl<'a> Builder<'a> {
 
     fn floor_remainder(&mut self, value: Cell, divisor: i128) -> Result<(Cell, u32)> {
         let q = self.put(TRACE, |b| b.read(value.into()).div_euclid(divisor))?;
-        let r = self.affine(TRACE, &[(1, value.into()), (-divisor, q.into())])?;
         let bits = (divisor - 1)
             .unsigned_abs()
             .checked_ilog2()
             .map_or(0, |n| n + 1);
-        self.unsigned(r, bits)?;
+        self.unsigned_form(&[(1, value.into()), (-divisor, q.into())], bits)?;
         if divisor != 1 << bits {
-            let slack = self.affine(TRACE, &[(1, (divisor - 1).into()), (-1, r.into())])?;
-            self.unsigned(slack, bits)?;
+            self.unsigned_form(
+                &[
+                    (1, (divisor - 1).into()),
+                    (-1, value.into()),
+                    (divisor, q.into()),
+                ],
+                bits,
+            )?;
         }
         Ok((q, bits))
     }
@@ -342,15 +439,14 @@ impl<'a> Builder<'a> {
         let q = self.put(TRACE, |b| {
             (b.read(value.into()) + divisor / 2).div_euclid(divisor)
         })?;
-        let r = self.affine(
-            TRACE,
+        self.unsigned_form(
             &[
                 (1, value.into()),
                 (-divisor, q.into()),
                 (1, (divisor / 2).into()),
             ],
+            divisor.ilog2(),
         )?;
-        self.unsigned(r, divisor.ilog2())?;
         self.signed(q, bits)?;
         Ok(q)
     }
@@ -540,6 +636,6 @@ impl<'a> Builder<'a> {
                 .map(|values| values.into_iter().map(scalar).collect())
                 .collect()
         });
-        Ok((self.sizes, equations, lookups, witness))
+        Ok((self.sizes, equations, self.projections, lookups, witness))
     }
 }

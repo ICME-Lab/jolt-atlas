@@ -3,7 +3,7 @@ use jolt_field::{Field, One, Ring, Unreduced, Zero};
 
 type Acc = <E as Unreduced>::Product;
 
-use super::{site, Result, E, F};
+use super::{ext, site, Result, E, F};
 
 pub(super) fn equality(point: &[E]) -> Vec<E> {
     let mut weights = vec![E::one()];
@@ -79,19 +79,59 @@ pub(super) fn verify(
     Ok((point, claim))
 }
 
+pub(super) enum Column<'a> {
+    Dense(Vec<E>),
+    Base(&'a [F]),
+    Constant(E),
+}
+
+impl Column<'_> {
+    fn at(&self, i: usize) -> E {
+        match self {
+            Self::Dense(values) => values[i],
+            Self::Base(values) => ext(values[i]),
+            Self::Constant(value) => *value,
+        }
+    }
+
+    fn bind(&mut self, r: E) {
+        match self {
+            Self::Constant(_) => {}
+            Self::Base(values) => {
+                *self = Self::Dense(
+                    values
+                        .chunks_exact(2)
+                        .map(|pair| {
+                            let lo = ext(pair[0]);
+                            lo + (ext(pair[1]) - lo) * r
+                        })
+                        .collect(),
+                );
+            }
+            Self::Dense(values) => {
+                for i in 0..values.len() / 2 {
+                    let lo = values[2 * i];
+                    values[i] = lo + (values[2 * i + 1] - lo) * r;
+                }
+                values.truncate(values.len() / 2);
+            }
+        }
+    }
+}
+
 // Terms carry a public multiplier and indices of their two multilinears.
 // Factoring the equality out of the gate keeps its leading coefficient
 // separate from the gate's quadratic leading coefficient.
 pub(super) fn prove(
     channel: &mut impl ProofChannel,
     stage: u32,
-    mut columns: Vec<Vec<E>>,
+    mut columns: Vec<Column<'_>>,
     terms: &[(E, usize, usize)],
     mut equality_point: &[E],
     mut unweighted_rounds: usize,
     mut claim: E,
 ) -> Result<(Vec<E>, Vec<E>)> {
-    let mut width = columns[0].len();
+    let mut width = 1_usize << (equality_point.len() + unweighted_rounds);
     let mut equality_scale = E::one();
     let mut point = Vec::with_capacity(width.ilog2() as usize);
     while width > 1 {
@@ -135,10 +175,10 @@ pub(super) fn prove(
                 let start = (hi * inner.len() + lo) * retained_units;
                 for row in start..start + retained_units {
                     for &(coefficient, a, b) in terms {
-                        let a0 = columns[a][2 * row];
-                        let a1 = columns[a][2 * row + 1];
-                        let b0 = columns[b][2 * row];
-                        let b1 = columns[b][2 * row + 1];
+                        let a0 = columns[a].at(2 * row);
+                        let a1 = columns[a].at(2 * row + 1);
+                        let b0 = columns[b].at(2 * row);
+                        let b1 = columns[b].at(2 * row + 1);
                         pair_q0 += (coefficient * a0).mul_unreduced(b0);
                         pair_leading += (coefficient * (a1 - a0)).mul_unreduced(b1 - b0);
                         if inverse.is_none() {
@@ -180,16 +220,12 @@ pub(super) fn prove(
             unweighted_rounds = unweighted_rounds.saturating_sub(1);
         }
         for column in &mut columns {
-            for i in 0..width / 2 {
-                let lo = column[2 * i];
-                column[i] = lo + (column[2 * i + 1] - lo) * r;
-            }
-            column.truncate(width / 2);
+            column.bind(r);
         }
         width /= 2;
         point.push(r);
     }
-    let mut terminal: Vec<_> = columns.iter().map(|column| column[0]).collect();
+    let mut terminal: Vec<_> = columns.iter().map(|column| column.at(0)).collect();
     exchange_extension_group::<F, E, _>(channel, site(stage, point.len() + 1), &mut terminal)?;
     Ok((point, terminal))
 }

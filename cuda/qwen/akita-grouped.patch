@@ -1,0 +1,524 @@
+--- a/coefficient_packing.cu
++++ b/coefficient_packing.cu
+@@ -64 +64 @@
+-        const unsigned live = unsigned(min(size_t(input.positions), live_positions - first));
++        const unsigned live = first < live_positions ? unsigned(min(size_t(input.positions), live_positions - first)) : 0;
+@@ -117 +117 @@
+-        const unsigned live = unsigned(min(size_t(input.positions), live_positions - first));
++        const unsigned live = first < live_positions ? unsigned(min(size_t(input.positions), live_positions - first)) : 0;
+@@ -155 +155 @@
+-            const unsigned live = unsigned(min(size_t(input.positions), live_positions - first));
++            const unsigned live = first < live_positions ? unsigned(min(size_t(input.positions), live_positions - first)) : 0;
+@@ -286 +286 @@
+-    if ((input.live - 1) / span + 1 != input.blocks || span / input.subring > SIZE_MAX / sizeof(Ext))
++    if ((input.live - 1) / span + 1 > input.blocks || span / input.subring > SIZE_MAX / sizeof(Ext))
+--- a/dense_opening.cu
++++ b/dense_opening.cu
+@@ -64,0 +65,13 @@
++struct ResidentOpening {
++    OpeningCarry state;
++    CommitmentPlan* commitment{};
++    uint8_t* packed{};
++    Stage2Records* records{};
++
++    ~ResidentOpening() {
++        free_commitment(commitment);
++        cudaFree(packed);
++        cudaFree(records);
++    }
++};
++
+@@ -69,0 +83,2 @@
++    std::unique_ptr<ResidentOpening> carry;
++    std::vector<PackedClaim> root_claims;
+@@ -96 +111,3 @@
+-    for (size_t i = 0; i < layout.levels.size(); ++i) {
++    const bool grouped = input.groups || input.carry;
++    const size_t levels = input.carry_only ? 2 : layout.levels.size();
++    for (size_t i = 0; i < levels; ++i) {
+@@ -103,2 +120,3 @@
+-            l.groups.empty() || l.groups.size() > 2 || (l.groups.size() > 1 && !l.quotient_planes) ||
+-            (i == 0 && (l.groups.size() != 1 || !l.quotient_planes)))
++            l.groups.empty() || (i && l.groups.size() > 2) || (l.groups.size() > 1 && !l.quotient_planes) ||
++            (!i && (!l.quotient_planes || l.groups.size() != (grouped ?
++                size_t(input.group_count) + bool(input.carry) : 1))))
+@@ -119 +137,5 @@
+-            if (!g.source_length || !g.source_variables || g.source_variables > (!i && layout.onehot_k ? 35u : 32u) || !g.e_bits ||
++            const bool is_carry = !i && input.carry && !j;
++            const auto* root = !i && grouped ? (is_carry ? &input.carry->group :
++                input.groups + j - unsigned(bool(input.carry))) : nullptr;
++            const unsigned onehot_k = root ? root->commitment.onehot_k : (!i ? layout.onehot_k : 0);
++            if (!g.source_length || !g.source_variables || g.source_variables > (onehot_k ? 35u : 32u) || !g.e_bits ||
+@@ -125 +147 @@
+-            if (!final_group && (!i || layout.levels[i-1].setup_slot.empty() || g.source_length > input.setup_fields ||
++            if ((i || !grouped) && !final_group && (!i || layout.levels[i-1].setup_slot.empty() || g.source_length > input.setup_fields ||
+@@ -129 +151 @@
+-            if (final_group && (g.source_variables != (i ? layout.levels[i-1].variables : layout.variables) ||
++            if ((i || !grouped) && final_group && (g.source_variables != (i ? layout.levels[i-1].variables : layout.variables) ||
+@@ -138 +160,9 @@
+-                f.material[j].commitment = input.root_commitment;
++                if (root && (!root->source || !root->point || !root->value || !root->digest_prefix ||
++                    !root->digest_prefix_bytes || !root->commitment.public_payload ||
++                    !root->commitment.public_coefficients || g.source_tensor ||
++                    (is_carry ? !root->commitment.input_digit_bits ||
++                        input.carry->live > g.source_length || input.carry->variables != g.source_variables
++                        : root->commitment.input_digit_bits != 0) ||
++                    (root->live && root->live > g.source_length)))
++                    return cudaErrorInvalidValue;
++                f.material[j].commitment = root ? root->commitment : input.root_commitment;
+@@ -155,0 +186 @@
++    if (input.carry_only) return cudaSuccess;
+@@ -216 +247 @@
+-    if (!d.coefficients || (groups > 1 && d.rows != 1)) return cudaErrorInvalidValue;
++    if (!d.coefficients) return cudaErrorInvalidValue;
+@@ -233,0 +265,10 @@
++        if (!index && (input.groups || input.carry)) {
++            PackedClaim* claims{};
++            status = allocate(plan, claims, groups);
++            if (status == cudaSuccess) status = allocate(plan, source.binding.root_digests, size_t(groups) * 4);
++            if (status != cudaSuccess) return status;
++            plan.root_claims.resize(groups);
++            source.binding.ordered_claims = claims;
++            source.binding.previous = input.previous ? input.previous : input.carry ? input.carry->transcript : nullptr;
++            source.binding.predecessor_success = input.carry ? input.carry->success : nullptr;
++        }
+@@ -249,0 +291,11 @@
++    std::vector<unsigned> e_order(groups);
++    for (unsigned i = 0; i < groups; ++i) e_order[i] = i;
++    std::sort(e_order.begin(), e_order.end(), [&](unsigned a, unsigned b) {
++        return level.groups[a].e.offset < level.groups[b].e.offset;
++    });
++    std::vector<size_t> d_offsets(groups);
++    size_t columns = 0;
++    for (auto i : e_order) {
++        d_offsets[i] = columns;
++        columns += level.groups[i].e.length / d.degree;
++    }
+@@ -254,2 +306,5 @@
+-        const bool witness = index && i + 1 == groups;
+-        const unsigned onehot_k = !index ? layout.onehot_k : 0;
++        const bool is_carry = !index && input.carry && !i;
++        const auto* root = source.binding.ordered_claims ? (is_carry ? &input.carry->group :
++            input.groups + i - unsigned(bool(input.carry))) : nullptr;
++        const bool witness = is_carry || (index && i + 1 == groups);
++        const unsigned onehot_k = root ? root->commitment.onehot_k : (!index ? layout.onehot_k : 0);
+@@ -258,3 +313,2 @@
+-        const void* polynomial = witness ? static_cast<const void*>(before.next_witness)
+-                                         : table;
+-        const auto* point = !index ? input.root_point : witness ? before.second->point :
++        const void* polynomial = root ? root->source : witness ? before.next_witness : table;
++        const auto* point = root ? root->point : !index ? input.root_point : witness ? before.second->point :
+@@ -262 +316 @@
+-        const auto* value = !index ? input.root_value : witness ? &before.second->witness_evaluation :
++        const auto* value = root ? root->value : !index ? input.root_value : witness ? &before.second->witness_evaluation :
+@@ -264 +318,3 @@
+-        const unsigned digits = witness ? layout.levels[index-1].digit_bits : 0;
++        const unsigned digits = root ? root->commitment.input_digit_bits :
++            witness ? layout.levels[index-1].digit_bits : 0;
++        const size_t live = is_carry ? input.carry->live : root && root->live ? root->live : g.source_length;
+@@ -269,3 +325 @@
+-        size_t column = 0;
+-        for (const auto& other : level.groups)
+-            if (other.e.offset < g.e.offset) column += other.e.length / d.degree;
++        const size_t column = d_offsets[i];
+@@ -282 +336 @@
+-        f.responses[i] = {{polynomial, g.source_length, nullptr, nullptr, 0, g.blocks, g.positions, g.d_a,
++        f.responses[i] = {{polynomial, live, nullptr, nullptr, 0, g.blocks, g.positions, g.d_a,
+@@ -293,2 +347,3 @@
+-            const PackingInput packing{polynomial, point, g.source_length, g.source_variables,
+-                g.d_a, g.stream.degree, g.positions, g.blocks, digits, !index && input.monomial, ok, onehot_k};
++            const PackingInput packing{polynomial, point, live, g.source_variables,
++                g.d_a, g.stream.degree, g.positions, g.blocks, digits, root ? root->monomial : !index && input.monomial,
++                is_carry ? input.carry->success : ok, onehot_k};
+@@ -304 +359 @@
+-            f.lifted[i] = {p.a, p.b, p.d, challenges, p.packing, p.compression.data()};
++            f.lifted[i] = {p.a, p.b, p.d, challenges, p.packing, p.compression.data(), d.columns};
+@@ -307,4 +362,10 @@
+-            source.binding.points[i] = point;
+-            source.binding.values[i] = value;
+-            source.binding.variables[i] = g.source_variables;
+-            source.binding.success[i] = p.packed_success;
++            if (root) {
++                plan.root_claims[i] = {point, value, p.packed_success, g.source_variables,
++                    root->digest_prefix, root->digest_prefix_bytes, root->commitment.public_payload,
++                    root->commitment.public_coefficients};
++            } else {
++                source.binding.points[i] = point;
++                source.binding.values[i] = value;
++                source.binding.variables[i] = g.source_variables;
++                source.binding.success[i] = p.packed_success;
++            }
+@@ -341,0 +403,5 @@
++    if (source.binding.ordered_claims) {
++        status = cudaMemcpyAsync(const_cast<PackedClaim*>(source.binding.ordered_claims), plan.root_claims.data(),
++            plan.root_claims.size() * sizeof(PackedClaim), cudaMemcpyHostToDevice, stream);
++        if (status != cudaSuccess) return status;
++    }
+@@ -355,0 +422,7 @@
++    if (layout.levels.empty() || layout.levels.front().groups.size() != 1) return cudaErrorInvalidValue;
++    return prepare_group_commitment(out, layout, 0, layout.onehot_k, shared_matrix, setup_fields, stream);
++}
++
++cudaError_t prepare_group_commitment(CommitmentPlan** out, const OpeningLayout& layout,
++                                     unsigned group, unsigned onehot_k, const uint64_t* shared_matrix,
++                                     size_t setup_fields, cudaStream_t stream) {
+@@ -359 +432 @@
+-        layout.levels.front().groups.size() != 1) return cudaErrorInvalidValue;
++        group >= layout.levels.front().groups.size()) return cudaErrorInvalidValue;
+@@ -361 +434 @@
+-    const auto& g = level.groups.front();
++    const auto& g = level.groups[group];
+@@ -366 +439 @@
+-        auto status = compression_matrices(level, input, false, 0, maps, matrices);
++        auto status = compression_matrices(level, input, false, group, maps, matrices);
+@@ -372 +445 @@
+-            false, 0, level.quotient_planes != 0, layout.onehot_k};
++            false, 0, level.quotient_planes != 0, onehot_k};
+@@ -383,2 +456,10 @@
+-    if (!stream || layout.levels.empty() || !layout.variables || layout.variables > (layout.onehot_k ? 35u : 32u) ||
+-        !input.shared_matrix || !input.root_point || !input.root_value ||
++    const bool grouped = input.groups || input.carry;
++    if (!stream || layout.levels.empty() || !input.shared_matrix || !input.preamble || !input.preamble_words ||
++        bool(input.groups) != bool(input.group_count) ||
++        (input.carry && (!input.carry->success || !input.carry->transcript || !input.carry->live)) ||
++        (input.carry_only && (!grouped || layout.levels.size() < 2 ||
++            !layout.levels.front().setup_slot.empty() || layout.levels[1].groups.size() != 1 ||
++            layout.levels[1].groups.front().source_tensor || !input.successor_digest_prefix ||
++            !input.successor_digest_prefix_bytes)) ||
++        (!grouped && (!layout.variables || layout.variables > (layout.onehot_k ? 35u : 32u) ||
++        !input.root_point || !input.root_value ||
+@@ -389 +470 @@
+-        (layout.onehot_k && !input.digest_prefix))
++        (layout.onehot_k && !input.digest_prefix))))
+@@ -396,2 +477,2 @@
+-        plan->folds.resize(layout.levels.size());
+-        std::vector<ScheduledOpeningLevel> sources(layout.levels.size());
++        plan->folds.resize(input.carry_only ? 2 : layout.levels.size());
++        std::vector<ScheduledOpeningLevel> sources(input.carry_only ? 1 : layout.levels.size());
+@@ -412 +493 @@
+-            const bool last = i + 1 == sources.size();
++            const bool last = !input.carry_only && i + 1 == sources.size();
+@@ -425 +506,17 @@
+-                4 * unsigned(sms), stream, input.profile);
++                4 * unsigned(sms), stream, input.profile, !input.carry_only);
++        if (status == cudaSuccess && input.carry_only) {
++            const auto& root = layout.levels.front();
++            const auto& output = sources.front().execution.output;
++            auto*& successor = plan->folds[1].groups.back().commitment;
++            plan->carry = std::make_unique<ResidentOpening>();
++            plan->carry->state = {{output.next_witness, commitment_view(successor),
++                output.second->point, &output.second->witness_evaluation, input.successor_digest_prefix,
++                input.successor_digest_prefix_bytes, false, root.witness_digits},
++                &output.second->transcript, &output.second->success, root.witness_digits, root.variables};
++            plan->carry->commitment = successor;
++            successor = nullptr;
++            plan->carry->packed = output.next_witness;
++            plan->carry->records = output.second;
++            for (auto*& buffer : plan->buffers)
++                if (buffer == output.next_witness || buffer == output.second) buffer = nullptr;
++        }
+@@ -431,0 +529,12 @@
++
++OpeningCarry opening_carry(const OpeningPlan* plan) {
++    return plan && plan->carry ? plan->carry->state : OpeningCarry{};
++}
++
++ResidentOpening* take_opening_carry(OpeningPlan* plan) {
++    return plan ? plan->carry.release() : nullptr;
++}
++
++OpeningCarry opening_carry(const ResidentOpening& resident) { return resident.state; }
++
++void free_opening_carry(ResidentOpening* resident) { delete resident; }
+--- a/dense_opening.cuh
++++ b/dense_opening.cuh
+@@ -11,0 +12,19 @@
++struct OpeningRootGroup {
++    const void* source; // fp64 values, byte indices, or a packed witness as specified by commitment
++    CommitmentView commitment;
++    const Ext* point;
++    const Ext* value;
++    const uint8_t* digest_prefix; // device; canonical digest tag and group profile
++    unsigned digest_prefix_bytes;
++    bool monomial{};
++    size_t live{}; // actual source entries before logical zero padding
++};
++
++struct OpeningCarry {
++    OpeningRootGroup group;
++    const Duplex* transcript;
++    const unsigned* success;
++    size_t live;
++    unsigned variables;
++};
++
+@@ -28,0 +48,8 @@
++    const OpeningRootGroup* groups{}; // host descriptors in transcript order
++    unsigned group_count{};
++    const Duplex* previous{};        // device statement context; defaults to the carry checkpoint
++    const OpeningCarry* carry{};     // prepended to groups; its producer must outlive this plan
++    bool carry_only{};               // the preamble must contain the canonical /carried-root descriptor
++    const uint8_t* successor_digest_prefix{}; // device metadata for the next root
++    unsigned successor_digest_prefix_bytes{};
++
+@@ -36,0 +64,10 @@
++cudaError_t prepare_group_commitment(CommitmentPlan** plan, const OpeningLayout& layout,
++                                     unsigned group, unsigned onehot_k, const uint64_t* shared_matrix,
++                                     size_t setup_fields, cudaStream_t stream);
++OpeningCarry opening_carry(const OpeningPlan* plan);
++// Transfer only the resident state after the last replay has completed. The
++// graph and its proof buffers can then be discarded while this state survives.
++struct ResidentOpening;
++ResidentOpening* take_opening_carry(OpeningPlan* plan);
++OpeningCarry opening_carry(const ResidentOpening& resident);
++void free_opening_carry(ResidentOpening* resident);
+--- a/export-commitment.py
++++ b/export-commitment.py
+@@ -24,0 +25,2 @@
++    parser.add_argument("--grouped-catalog", type=Path, help="export a grouped row from this schedule catalog")
++    parser.add_argument("--grouped-row", type=int, default=0)
+@@ -35,0 +38,2 @@
++    if args.grouped_catalog and (not layout or args.onehot or args.matched_dense or args.grouped_row < 0):
++        parser.error("use --grouped-catalog with --write-opening-layout and a nonnegative row")
+@@ -73,0 +78,2 @@
++        if args.grouped_catalog:
++            arguments = [str(args.grouped_catalog.resolve()), str(layout.resolve()), str(args.grouped_row), "grouped"]
+@@ -83 +89,2 @@
+-            "--target-dir", str((args.target_dir or root / "target").resolve()), "--", str(root), *arguments,
++            "--target-dir", str((args.target_dir or root / "target").resolve()), "--",
++            *([] if args.grouped_catalog else [str(root)]), *arguments,
+--- a/fold_response.cu
++++ b/fold_response.cu
+@@ -273 +272,0 @@
+-        || (input.live_coefficients - 1) / ring_size + 1 != input.blocks
+--- a/lifted_relation.cu
++++ b/lifted_relation.cu
+@@ -18,0 +19 @@
++    unsigned stride{};
+@@ -97 +98 @@
+-            const auto* polynomial = m.coefficients + (size_t(r) * m.columns + col) * m.degree;
++            const auto* polynomial = m.coefficients + (size_t(r) * (c.stride ? c.stride : m.columns) + col) * m.degree;
+@@ -341 +342 @@
+-                {m.a, a, 1}, {m.b, b, unsigned(g.slices.size())}, {m.d, d, 1}, m.challenges,
++                {m.a, a, 1}, {m.b, b, unsigned(g.slices.size())}, {m.d, d, 1, nullptr, m.d_stride}, m.challenges,
+--- a/lifted_relation.cuh
++++ b/lifted_relation.cuh
+@@ -16,0 +17 @@
++    unsigned d_stride{}; // full D width for a group column window
+--- a/opening-layout.rs
++++ b/opening-layout.rs
+@@ -42 +42,13 @@
+-    let grinding = derive_transcript_grinding_plan::<Config>(schedule, &root, None)?;
++    export_layout::<Config>(path, &root, schedule, if onehot { 4 } else { 3 })
++}
++
++fn export_layout<
++    Config: akita_config::CommitmentConfig<Field = fp64::Field, ExtField = fp64::ExtensionField>,
++>(
++    path: &Path,
++    root: &OpeningClaimsLayout,
++    schedule: &akita_params::FoldSchedule,
++    version: u32,
++) -> Result<()> {
++    let variables = root.max_num_vars();
++    let grinding = derive_transcript_grinding_plan::<Config>(schedule, root, None)?;
+@@ -56 +68 @@
+-        if onehot { 4 } else { 3 },
++        version,
+@@ -60 +72 @@
+-    if onehot {
++    if version == 4 {
+@@ -227 +239 @@
+-            let logical_len = if final_group {
++            let logical_len = if (level != 0 || version != 5) && final_group {
+@@ -394,0 +407,11 @@
++    if args.len() == 4 && mode == Some("grouped") {
++        type Config = RecursiveCommitmentConfig<fp64::Dense>;
++        let catalog = akita_config::TrustedScheduleCatalog::<Config>::from_artifact_bytes(
++            &fs::read(&args[0])?, ChunkedWitnessCfg::default_non_chunked(),
++        )?;
++        let index = args[2].to_str().ok_or("invalid row index")?.parse()?;
++        let row = catalog.rows().nth(index).ok_or("schedule row index out of range")?;
++        return export_layout::<Config>(
++            Path::new(&args[1]), &row.profiles().opening_layout()?, row.schedule(), 5,
++        );
++    }
+@@ -396 +419 @@
+-        return Err("expected CHECKOUT OUTPUT VARIABLES [onehot|matched-dense]".into());
++        return Err("expected CHECKOUT OUTPUT VARIABLES [onehot|matched-dense] or CATALOG OUTPUT ROW grouped".into());
+--- a/opening_graph.cu
++++ b/opening_graph.cu
+@@ -123 +123 @@
+-        if (status == cudaSuccess) status = cudaGraphAddNode(&material_node, graph, &gate_node, nullptr, 1, &branch);
++        if (status == cudaSuccess) status = cudaGraphAddNode_v2(&material_node, graph, &gate_node, nullptr, 1, &branch);
+@@ -194 +194 @@
+-                                TerminalOpeningInput terminal, cudaStream_t preparation_stream, bool profile) {
++                                TerminalOpeningInput terminal, cudaStream_t preparation_stream, bool profile, bool close) {
+@@ -197 +197 @@
+-    if (!levels || !count) return cudaErrorInvalidValue;
++    if (!levels || !count || (!close && count != 1)) return cudaErrorInvalidValue;
+@@ -208 +208 @@
+-    if (status == cudaSuccess && profile) status = cudaMalloc(&plan->tail_timing, sizeof(OpeningTailTiming));
++    if (status == cudaSuccess && profile && close) status = cudaMalloc(&plan->tail_timing, sizeof(OpeningTailTiming));
+@@ -214 +214 @@
+-            const bool final = i + 1 == count;
++            const bool final = close && i + 1 == count;
+@@ -227 +227 @@
+-        if (status == cudaSuccess) {
++        if (status == cudaSuccess && close) {
+@@ -280,0 +281,21 @@
++
++cudaError_t prepare_opening_chain_wire(OpeningWirePlan** wire, const AkitaOpeningPlan* const* stages,
++                                       unsigned count, cudaStream_t stream) {
++    if (!wire) return cudaErrorInvalidValue;
++    *wire = nullptr;
++    if (!stages || !count || count > INT32_MAX) return cudaErrorInvalidValue;
++    try {
++        std::vector<OpeningFragment> fragments;
++        fragments.reserve(count);
++        for (unsigned i = 0; i < count; ++i) {
++            const auto* stage = stages[i];
++            if (!stage || bool(stage->terminal) != (i + 1 == count)) return cudaErrorInvalidValue;
++            const auto* records = opening_records(stage);
++            fragments.push_back({opening_bytes(stage), opening_capacity(stage), nullptr, &records->size,
++                &records->success});
++        }
++        return prepare_opening_wire(wire, fragments.data(), count, stream);
++    } catch (const std::bad_alloc&) {
++        return cudaErrorMemoryAllocation;
++    }
++}
+@@ -307 +328 @@
+-    if (!plan || !plan->timing || !levels || count != plan->levels.size()) return cudaErrorInvalidValue;
++    if (!plan || !plan->timing || !plan->tail_timing || !levels || count != plan->levels.size()) return cudaErrorInvalidValue;
+--- a/opening_graph.cuh
++++ b/opening_graph.cuh
+@@ -33 +33,2 @@
+-                                TerminalOpeningInput terminal, cudaStream_t preparation_stream, bool profile = false);
++                                TerminalOpeningInput terminal, cudaStream_t preparation_stream, bool profile = false,
++                                bool close = true);
+@@ -37,0 +39,4 @@
++// Assemble ordered stage outputs into the ordinary Akita proof byte stream.
++// Each stage plan must stay live through assembly.
++cudaError_t prepare_opening_chain_wire(OpeningWirePlan** wire, const AkitaOpeningPlan* const* stages,
++                                       unsigned count, cudaStream_t stream);
+--- a/opening_layout.cu
++++ b/opening_layout.cu
+@@ -211 +211 @@
+-        version != "AKOPENINGLAYOUT4") ||
++        version != "AKOPENINGLAYOUT4" && version != "AKOPENINGLAYOUT5") ||
+@@ -220 +220 @@
+-            if (!level(file, parsed.levels[i], i, with_sources, !i && parsed.onehot_k ? 35 : 32)) return false;
++            if (!level(file, parsed.levels[i], i, with_sources, !i && (parsed.onehot_k || version == "AKOPENINGLAYOUT5") ? 35 : 32)) return false;
+@@ -434,0 +435,8 @@
++__global__ void digest_root_groups(PackingBinding binding) {
++    if (binding.predecessor_success && !*binding.predecessor_success) return;
++    const auto claim = binding.ordered_claims[blockIdx.x];
++    const auto digest = commitment_digest_lane(claim.digest_prefix, claim.digest_prefix_bytes,
++        claim.payload, claim.payload_fields);
++    if (threadIdx.x < 4) binding.root_digests[4 * blockIdx.x + threadIdx.x] = digest;
++}
++
+@@ -437,7 +445,15 @@
+-    if (ok) for (unsigned i = 0; i < b.groups; ++i) {
+-        if (!*b.success[i]) {
+-            ok = false;
+-            break;
+-        }
+-        const auto actual = b.openings[i], claim = *b.values[i];
+-        ok &= actual.c0 == claim.c0 && actual.c1 == claim.c1;
++    if (b.ordered_claims) {
++        const unsigned lane = threadIdx.x;
++        for (unsigned i = lane; ok && i < b.groups; i += 32) {
++            const auto group = b.ordered_claims[i];
++            const auto actual = b.openings[i], expected = *group.value;
++            ok = *group.success && actual.c0 == expected.c0 && actual.c1 == expected.c1;
++        }
++        ok = __all_sync(0xffffffff, ok);
++    } else if (ok) {
++        for (unsigned i = 0; i < b.groups; ++i) {
++            if (!*b.success[i]) { ok = false; break; }
++            const auto actual = b.openings[i], expected = *b.values[i];
++            ok = actual.c0 == expected.c0 && actual.c1 == expected.c1;
++            if (!ok) break;
++        }
+@@ -458,2 +474,14 @@
+-    for (unsigned i = 0; i < b.groups; ++i)
+-        absorb_extensions(state, b.points[i], b.variables[i]);
++    if (b.ordered_claims) {
++        for (unsigned first = 0; first < 4 * b.groups; first += 32) {
++            const unsigned count = min(4 * b.groups - first, 32u);
++            const auto word = threadIdx.x < count ? b.root_digests[first + threadIdx.x] : 0;
++            state.absorb_words(word, count);
++        }
++        for (unsigned i = 0; i < b.groups; ++i) {
++            const auto group = b.ordered_claims[i];
++            absorb_extensions(state, group.point, group.variables);
++        }
++    } else {
++        for (unsigned i = 0; i < b.groups; ++i)
++            absorb_extensions(state, b.points[i], b.variables[i]);
++    }
+@@ -494 +522,5 @@
+-    if (source.packing) {
++    if (checkpoint && source.binding.ordered_claims) {
++        digest_root_groups<<<source.binding.groups, 32, 0, stream>>>(source.binding);
++        status = cudaGetLastError();
++    }
++    if (source.packing && status == cudaSuccess) {
+@@ -511 +543 @@
+-    } else {
++    } else if (status == cudaSuccess) {
+@@ -543 +575 @@
+-                                   unsigned grind_blocks, cudaStream_t stream, bool profile) {
++                                   unsigned grind_blocks, cudaStream_t stream, bool profile, bool close) {
+@@ -546 +578,2 @@
+-    if (!sources || !count || count != layout.levels.size() || !grind_blocks)
++    if (!sources || !count || !grind_blocks ||
++        (close ? count != layout.levels.size() : count != 1 || layout.levels.size() < 2))
+@@ -565 +598 @@
+-        if (i + 1 == count) {
++        if (close && i + 1 == count) {
+@@ -584,3 +617 @@
+-                if (!level.quotient_planes || b.groups > 2 || b.groups != level.groups.size() ||
+-                    !b.openings || (i ? !b.previous || b.preamble : b.previous || !b.preamble || !b.preamble_words) ||
+-                    (b.digest_prefix && (i || !b.digest_prefix_bytes || !b.root_payload || !b.root_payload_fields)))
++                if (!level.quotient_planes || b.groups != level.groups.size() || !b.openings)
+@@ -588,2 +619,2 @@
+-                for (unsigned g = 0; g < b.groups; ++g)
+-                    if (!b.points[g] || !b.values[g] || !b.success[g] || !b.variables[g] || b.variables[g] > (!i && layout.onehot_k ? 35u : 32u))
++                if (b.ordered_claims) {
++                    if (i || !b.preamble || !b.preamble_words || !b.root_digests || b.groups > UINT32_MAX / 4)
+@@ -590,0 +622,8 @@
++                } else {
++                    if (b.groups > 2 || (i ? !b.previous || b.preamble : b.previous || !b.preamble || !b.preamble_words) ||
++                        (b.digest_prefix && (i || !b.digest_prefix_bytes || !b.root_payload || !b.root_payload_fields)))
++                        return cudaErrorInvalidValue;
++                    for (unsigned g = 0; g < b.groups; ++g)
++                        if (!b.points[g] || !b.values[g] || !b.success[g] || !b.variables[g] || b.variables[g] > (!i && layout.onehot_k ? 35u : 32u))
++                            return cudaErrorInvalidValue;
++                }
+@@ -621 +660 @@
+-    const auto status = build_opening_graph(&plan->graph, levels.data(), count, terminal, stream, profile);
++    const auto status = build_opening_graph(&plan->graph, levels.data(), count, terminal, stream, profile, close);
+--- a/opening_layout.cuh
++++ b/opening_layout.cuh
+@@ -100,0 +101,11 @@
++struct PackedClaim {
++    const Ext* point;
++    const Ext* value;
++    const unsigned* success;
++    unsigned variables;
++    const uint8_t* digest_prefix;
++    unsigned digest_prefix_bytes;
++    const uint64_t* payload;
++    size_t payload_fields;
++};
++
+@@ -114,0 +126,2 @@
++    const PackedClaim* ordered_claims{}; // device, for a heterogeneous root
++    uint64_t* root_digests{};            // four words per group, device scratch
+@@ -132 +145,2 @@
+-                                   unsigned grind_blocks, cudaStream_t stream, bool profile = false);
++                                   unsigned grind_blocks, cudaStream_t stream, bool profile = false,
++                                   bool close = true);

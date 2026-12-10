@@ -27,3 +27,20 @@ device-check: $(OUT)/round-device-check
 
 $(OUT)/round-device-check: round-device-check.cu $(OUT)/round.o $(OUT)/shout.o
 	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -I$(AKITA_DIR) $^ -o $@
+
+# Build the same native Akita backend as wip, with the grouped Qwen inlet.
+AKITA_REV := a9bb9475acbe2c07cc0f63c68981f02d82608ee3
+GROUPED_AKITA := $(CURDIR)/build/akita-grouped
+GROUPED_STAMP := $(GROUPED_AKITA)/.ready
+
+.PHONY: prepare-akita grouped-akita
+prepare-akita: $(GROUPED_STAMP)
+
+$(GROUPED_STAMP): akita-grouped.patch Makefile
+	mkdir -p "$(GROUPED_AKITA)"
+	/bin/bash -o pipefail -c 'git -C ../.. archive $(AKITA_REV):cuda/akita | tar -x -C "$(GROUPED_AKITA)"'
+	cd "$(GROUPED_AKITA)" && patch -f -p1 < "$(CURDIR)/akita-grouped.patch"
+	touch "$@"
+
+grouped-akita: prepare-akita
+	$(MAKE) -C "$(GROUPED_AKITA)" CUDA_ARCH=$(CUDA_ARCH) NVCC="$(NVCC)" build/$(CUDA_ARCH)/libakita_cuda.a

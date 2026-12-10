@@ -186,3 +186,26 @@ Qwen3 two-layer proof: reductions=[15520, 15520] opening=105338
 test qwen3_layers_fold_with_the_same_hidden_commitment ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 9.90s
+
+256-token selector commitment subphase profile
+Same checkpoint, release build, Mac and four Rayon threads as above. Temporary timers around the four shard commits; ran through selector commitment only. Shards 0–2 have 33,554,432 live rows each; shard 3 has 14,753,584. Every shard has capacity for 33,554,432 rows.
+Native Shout selectors: 115416880 rows in 4 shards of 29 variables
+commit_detail 0 keys_and_padding 0.030990542
+commit_detail 0 validate_poly 0.027634417
+commit_detail 0 import 0.000001125
+commit_detail 0 akita_commit 5.893378709
+commit_detail 1 keys_and_padding 0.032355417
+commit_detail 1 validate_poly 0.027874333
+commit_detail 1 import 0.000001458
+commit_detail 1 akita_commit 5.803496500
+commit_detail 2 keys_and_padding 0.029964750
+commit_detail 2 validate_poly 0.027422167
+commit_detail 2 import 0.000002375
+commit_detail 2 akita_commit 5.791407958
+commit_detail 3 keys_and_padding 0.028235083
+commit_detail 3 validate_poly 0.031826708
+commit_detail 3 import 0.000001875
+commit_detail 3 akita_commit 5.571663917
+phase commit_selectors 23.298786250
+Totals: keys and padding 0.121545792 s; OneHotPoly validation 0.114757625 s; source import 0.000006833 s; backend commit 23.059947084 s (98.97% of wall-clock phase).
+Four one-second macOS sample snapshots at 10 ms intervals during the first two commits all found bucketed_sweep_tile as the dominant active worker leaf (325, 357, 353, and 357 hits). This function includes the bucket traversal and the inlined shifted-ring coefficient accumulation. Sampling does not time separate inner and outer commitment stages or establish the hardware limit.

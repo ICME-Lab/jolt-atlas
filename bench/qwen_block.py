@@ -401,7 +401,7 @@ class Relations:
         self.stream = stream
         self.counts = [0, 0]
         self.statement_only = rotary is not None
-        stream.write(b"QWENPUB1" if self.statement_only else b"QWENBLK3")
+        stream.write(b"QWENPUB2" if self.statement_only else b"QWENBLK4")
         stream.write(struct.pack("<QQQQQ", *shape))
         if self.statement_only:
             for column in rotary:
@@ -436,7 +436,8 @@ class Relations:
 
     def lookup(self, name, address, table):
         self.header(2, name)
-        self.stream.write(struct.pack("<QQ", address.size, len(table)))
+        shape = (1,) * (4 - address.ndim) + address.shape
+        self.stream.write(struct.pack("<QQ4Q", address.size, len(table), *shape))
         if not self.statement_only:
             self.stream.write(address.astype("<i8", copy=False).tobytes())
         self.stream.write(table.astype("<i8", copy=False).tobytes())

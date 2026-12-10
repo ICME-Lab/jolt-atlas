@@ -10,11 +10,13 @@ use rayon::prelude::*;
 use std::{
     error::Error,
     fs::File,
-    io::{BufReader, Read},
+    io::{BufReader, Read, Seek},
 };
 
 #[path = "block-sumcheck/attention.rs"]
 mod attention;
+#[path = "block-sumcheck/selector.rs"]
+mod selector;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const ARITH_DOMAIN: &[u8] = b"atlas/qwen3/block-arithmetic/fp64-ext2/v1";
@@ -574,16 +576,7 @@ impl Shout {
         indices.resize(indices.len().next_power_of_two(), 0);
         let address_values: Vec<_> = indices.iter().map(|&i| lift(i as i64)).collect();
         let outputs: Vec<_> = indices.iter().map(|&i| self.table[i]).collect();
-        // Sparse selector encoding, address column, and output column stand-ins for PCS bindings.
-        let bindings = [
-            digest(&address_values),
-            links
-                .bind(&self.name, 0)
-                .unwrap_or_else(|| digest(&address_values)),
-            links
-                .bind(&self.name, 1)
-                .unwrap_or_else(|| digest(&outputs)),
-        ];
+        let bindings = [links.binding; 3];
         let mut prover = new_prover_channel(SHOUT_DOMAIN);
         let c = statement.bind(&mut prover, &bindings)?;
         let eq_x = weights(&c.cell);
@@ -596,6 +589,7 @@ impl Shout {
         let target_sum = evaluate(&target, &eq_x);
         let mut zero = E::one();
         let mut address_eq = SplitEquality::new(&c.address, E::one());
+        let indices_for_opening = indices.clone();
         let mut amplitudes = vec![E::one(); indices.len()];
         let mut claim = E::zero();
         for round in 0..c.address.len() {
@@ -669,22 +663,12 @@ impl Shout {
         let claims = statement.verify(&bindings, proof)?;
         let [ra, addr, out] = claims.values;
         let (address, cell) = claims.point.split_at(claims.address_vars);
-        let chi_addr = weights(address);
-        let chi_cell = weights(cell);
-        let selector = chi_cell
-            .iter()
-            .enumerate()
-            .fold(E::zero(), |sum, (i, &weight)| {
-                sum + weight * chi_addr[self.addresses.get(i).copied().unwrap_or(0)]
-            });
-        if ra != selector
-            || (!links.accept(&self.name, 0, cell, addr)?
-                && addr != evaluate(&address_values, &chi_cell))
-            || (!links.accept(&self.name, 1, cell, out)? && out != evaluate(&outputs, &chi_cell))
-        {
-            return Err("Shout opening claim differs from test oracle".into());
+        if !links.accept(&self.name, 0, cell, addr)? || !links.accept(&self.name, 1, cell, out)? {
+            return Err("missing Shout address or output commitment".into());
         }
-        Ok(proof.len())
+        let selector_bytes =
+            selector::prove(&self.name, &indices_for_opening, address, cell, ra, links)?;
+        Ok(proof.len() + selector_bytes)
     }
 }
 
@@ -723,11 +707,11 @@ fn main() -> Result<()> {
     let mut public = BufReader::new(File::open(public_path)?);
     let mut header = [0; 8];
     reader.read_exact(&mut header)?;
-    if &header != b"QWENBLK3" {
+    if &header != b"QWENBLK4" {
         return Err("invalid linked block fixture".into());
     }
     public.read_exact(&mut header)?;
-    if &header != b"QWENPUB1" {
+    if &header != b"QWENPUB2" {
         return Err("invalid public block statement".into());
     }
     let layout = attention::Layout::read(&mut public)?;
@@ -740,14 +724,19 @@ fn main() -> Result<()> {
         read_column(&mut public, trig_size)?,
     ];
     let mut qa = BufReader::new(File::open(path.with_extension("qa"))?);
-    let source = read_values(&mut qa, layout.size())?
+    let mut source = read_values(&mut qa, layout.size())?
         .into_iter()
         .map(|v| lift(v as i64).c0())
-        .collect();
+        .collect::<Vec<_>>();
     if qa.read(&mut [0])? != 0 {
         return Err("extra shared attention witness data".into());
     }
-    attention::prove(layout, source, rotary, |links| {
+    let reader_pos = reader.stream_position()?;
+    let public_pos = public.stream_position()?;
+    let trace = read_auxiliary_trace(layout, &mut reader, &mut public, &mut source)?;
+    reader.seek(std::io::SeekFrom::Start(reader_pos))?;
+    public.seek(std::io::SeekFrom::Start(public_pos))?;
+    attention::prove(layout, source, rotary, trace, |links| {
         check_block(&mut reader, &mut public, links)
     })
 }
@@ -771,6 +760,117 @@ fn read_relation(reader: &mut impl Read) -> Result<(u8, String, usize, usize)> {
         usize::try_from(read_word(reader)?)?,
         usize::try_from(read_word(reader)?)?,
     ))
+}
+
+fn read_lookup_shape(
+    witness: &mut impl Read,
+    public: &mut impl Read,
+    len: usize,
+) -> Result<[usize; 4]> {
+    let mut shape = [0; 4];
+    let mut size = 1_usize;
+    for axis in &mut shape {
+        *axis = usize::try_from(read_word(public)?)?;
+        if *axis == 0 || read_word(witness)? != *axis as u64 {
+            return Err("lookup shape differs from the public statement".into());
+        }
+        size = size.checked_mul(*axis).ok_or("lookup shape overflow")?;
+    }
+    if size != len {
+        return Err("lookup shape does not match cell count".into());
+    }
+    Ok(shape)
+}
+
+// Derive committed trace offsets from the public inventory before drawing challenges.
+fn read_auxiliary_trace(
+    layout: attention::Layout,
+    witness: &mut (impl Read + Seek),
+    public: &mut (impl Read + Seek),
+    source: &mut Vec<F>,
+) -> Result<attention::AuxiliaryTrace> {
+    let mut trace = attention::AuxiliaryTrace::default();
+    loop {
+        let (kind, name, len, aux) = read_relation(public)?;
+        let (witness_kind, witness_name, witness_len, witness_aux) = read_relation(witness)?;
+        if (kind, &name, len, aux) != (witness_kind, &witness_name, witness_len, witness_aux) {
+            return Err(format!("unexpected relation in witness: expected {name}").into());
+        }
+        match kind {
+            0 => return Ok(trace),
+            1 => {
+                let terms = read_word(public)?;
+                if read_word(witness)? != terms {
+                    return Err("unexpected arithmetic term count".into());
+                }
+                let bytes =
+                    i64::try_from(terms.checked_mul(8).ok_or("coefficient bytes overflow")?)?;
+                public.seek_relative(bytes)?;
+                witness.seek_relative(bytes)?;
+                let mut column_count = terms.checked_mul(2).ok_or("column count overflow")?;
+                if let Some(range) = name.strip_suffix(".reconstruct") {
+                    if !layout.has_alias(&name, 0) {
+                        if column_count == 0
+                            || trace
+                                .ranges
+                                .insert(range.to_owned(), (source.len(), len))
+                                .is_some()
+                        {
+                            return Err(format!("invalid range reconstruction: {name}").into());
+                        }
+                        source.extend(
+                            read_values(witness, len)?
+                                .into_iter()
+                                .map(|v| lift(v as i64).c0()),
+                        );
+                        column_count -= 1;
+                    }
+                }
+                let bytes = column_count
+                    .checked_mul(len as u64)
+                    .and_then(|n| n.checked_mul(8))
+                    .ok_or("column bytes overflow")?;
+                witness.seek_relative(i64::try_from(bytes)?)?;
+            }
+            2 if len > 0 && aux > 0 => {
+                let shape = read_lookup_shape(witness, public, len)?;
+                let table = read_column(public, aux)?;
+                let indices = read_values(witness, len)?;
+                if indices.iter().any(|&i| i >= aux as u64) {
+                    return Err(format!("out of range address in {name}").into());
+                }
+                witness.seek_relative(i64::try_from(aux * 8)?)?;
+                let rows = len.next_power_of_two();
+                let bits = aux.next_power_of_two().ilog2() as usize;
+                let offset = source.len();
+                if trace
+                    .lookups
+                    .insert(
+                        name.clone(),
+                        attention::LookupTrace {
+                            offset,
+                            rows,
+                            bits,
+                            shape,
+                        },
+                    )
+                    .is_some()
+                {
+                    return Err(format!("duplicate lookup {name}").into());
+                }
+                for column in 0..(bits + 2) {
+                    for &index in indices.iter().chain(std::iter::repeat(&0)).take(rows) {
+                        source.push(match column {
+                            0 => F::from_u64(index),
+                            1 => table[index as usize].c0(),
+                            _ => F::from_u64((index >> (column - 2)) & 1),
+                        });
+                    }
+                }
+            }
+            _ => return Err(format!("invalid relation {name}").into()),
+        }
+    }
 }
 
 fn check_block(
@@ -827,6 +927,7 @@ fn check_block(
                 result
             }
             2 if len != 0 && aux != 0 => {
+                read_lookup_shape(reader, public, len)?;
                 let raw = read_values(reader, len)?;
                 let addresses = raw
                     .into_iter()
@@ -855,7 +956,7 @@ fn check_block(
         return Err("missing or unused attention sumcheck handoff".into());
     }
     println!("Verified {passed_handoffs} direct sumcheck handoffs, including attention division to weighted sum");
-    println!("Full block reductions checked: arithmetic={arithmetic} shout={lookups}               transcript_bytes={bytes} terminal_oracle=direct_fixture_evaluation");
+    println!("Full block reductions checked: arithmetic={arithmetic} shout={lookups}               transcript_bytes={bytes} arithmetic_terminal_oracle=unlinked_columns lookup_terminal_oracle=none");
     Ok(())
 }
 

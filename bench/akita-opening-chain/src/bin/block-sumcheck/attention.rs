@@ -13,7 +13,7 @@ use akita_prover::execution::{OpeningChainProver, OpeningFoldStage};
 use akita_schedules::ValidatedScheduleCatalog;
 use akita_types::{GroupBatchStatement, OpeningClaims, PolynomialGroupClaims};
 use akita_verifier::SetupPolicy;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Config = RecursiveCommitmentConfig<akita_config::proof_optimized::fp64::Dense>;
 const CHUNKS: ChunkedWitnessCfg = ChunkedWitnessCfg::default_non_chunked();
@@ -88,6 +88,10 @@ impl Layout {
             Trace::Weight => qa + 2 * score + 3 * rows + 5 * cells,
             Trace::Denominator => qa + 3 * score + 3 * rows + 5 * cells,
         }
+    }
+
+    pub fn has_alias(&self, relation: &str, column: usize) -> bool {
+        self.alias(relation, column).is_some()
     }
 
     fn alias(&self, relation: &str, column: usize) -> Option<View> {
@@ -180,6 +184,9 @@ impl Layout {
         let t = self.tokens.next_power_of_two();
         match view {
             View::Flat(_, size) | View::Mate(_, size) => size.next_power_of_two(),
+            View::LookupView { shape, .. } => {
+                shape.into_iter().map(usize::next_power_of_two).product()
+            }
             View::ScoresResult { .. } => t * t * self.width,
             View::HeadMatrix { .. } | View::BroadcastRow { .. } => t * t,
             View::HeadRows(_) | View::Denominator => t * self.heads,
@@ -204,6 +211,22 @@ impl Layout {
         let sharing = self.heads / self.groups;
         match view {
             View::Flat(base, size) => (i < size).then_some(base + i),
+            View::LookupView { base, shape } => {
+                let mut padded = i;
+                let mut compact = 0;
+                let mut stride = 1;
+                for dim in shape.into_iter().rev() {
+                    let width = dim.next_power_of_two();
+                    let coord = padded % width;
+                    if coord >= dim {
+                        return None;
+                    }
+                    compact += coord * stride;
+                    stride *= dim;
+                    padded /= width;
+                }
+                Some(base + compact)
+            }
             View::Mate(base, size) => (i < size).then_some(base + (i ^ (self.width / 2))),
             View::ScoresResult { head } => self.index(
                 View::HeadMatrix {
@@ -334,6 +357,7 @@ enum Trace {
 #[derive(Clone, Copy)]
 enum View {
     Flat(usize, usize),
+    LookupView { base: usize, shape: [usize; 4] },
     Mate(usize, usize),
     ScoresResult { head: usize },
     HeadMatrix { head: usize, trace: Trace },
@@ -350,6 +374,20 @@ enum View {
     OutputProjection,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct LookupTrace {
+    pub offset: usize,
+    pub rows: usize,
+    pub bits: usize,
+    pub shape: [usize; 4],
+}
+
+#[derive(Default)]
+pub(super) struct AuxiliaryTrace {
+    pub lookups: BTreeMap<String, LookupTrace>,
+    pub ranges: BTreeMap<String, (usize, usize)>,
+}
+
 struct Claim {
     view: View,
     point: Vec<E>,
@@ -362,6 +400,7 @@ pub(super) struct Links {
     claims: Vec<Claim>,
     seen: BTreeSet<(String, usize)>,
     rotary: [Vec<E>; 2],
+    trace: AuxiliaryTrace,
 }
 
 impl Links {
@@ -395,12 +434,64 @@ impl Links {
         Some(sum)
     }
 
+    fn view(&self, relation: &str, column: usize) -> Option<View> {
+        self.layout
+            .alias(relation, column)
+            .or_else(|| {
+                let trace = self.trace.lookups.get(relation)?;
+                (column < 2 + trace.bits)
+                    .then_some(View::Flat(trace.offset + column * trace.rows, trace.rows))
+            })
+            .or_else(|| self.lookup_operand(relation, column))
+            .or_else(|| self.range_operand(relation, column))
+    }
+
+    fn lookup_operand(&self, relation: &str, column: usize) -> Option<View> {
+        let (name, output) = match (relation, column) {
+            ("mlp.silu_address", 0) => ("mlp.silu".to_owned(), 0),
+            ("mlp.silu.tail", 0) => ("mlp.silu".to_owned(), 1),
+            (name, column) if column >= 2 && column % 2 == 0 => {
+                let name = name.strip_suffix(".reconstruct")?;
+                (format!("{name}.digit{}", column / 2 - 1), 1)
+            }
+            _ => return None,
+        };
+        let trace = self.trace.lookups.get(&name)?;
+        Some(View::LookupView {
+            base: trace.offset + output * trace.rows,
+            shape: trace.shape,
+        })
+    }
+
+    fn range_operand(&self, relation: &str, column: usize) -> Option<View> {
+        let (prefix, role) = relation.rsplit_once('.')?;
+        let name = match (role, column) {
+            ("reconstruct" | "limit", 0) => prefix.to_owned(),
+            ("limit", 2) => format!("{prefix}.limit_slack"),
+            ("shift" | "divide", 6) | ("slack", 2) => format!("{prefix}.remainder"),
+            ("slack", 0) => format!("{prefix}.remainder_slack"),
+            ("positive", 0) => format!("{prefix}.denominator_positive"),
+            ("sqrt_lower" | "sqrt_upper", 4) => relation.to_owned(),
+            ("sqrt_upper", 2) => format!("{prefix}.sqrt_lower"),
+            ("clip", 4) if prefix == "mlp.silu" => "mlp.silu_lower_excess".to_owned(),
+            ("clip", 6) if prefix == "mlp.silu" => "mlp.silu_upper_excess".to_owned(),
+            ("lower_endpoint", 1) if prefix == "mlp.silu" => "mlp.silu_lower_excess".to_owned(),
+            ("upper_endpoint", 1) if prefix == "mlp.silu" => "mlp.silu_upper_excess".to_owned(),
+            _ => return None,
+        };
+        let reconstruct = format!("{name}.reconstruct");
+        self.layout.alias(&reconstruct, 0).or_else(|| {
+            let &(base, size) = self.trace.ranges.get(&name)?;
+            Some(View::Flat(base, size))
+        })
+    }
+
     pub fn bind(&self, relation: &str, column: usize) -> Option<[u8; 32]> {
-        self.layout.alias(relation, column).map(|_| self.binding)
+        self.view(relation, column).map(|_| self.binding)
     }
 
     pub fn accept(&mut self, relation: &str, column: usize, point: &[E], value: E) -> Result<bool> {
-        let Some(view) = self.layout.alias(relation, column) else {
+        let Some(view) = self.view(relation, column) else {
             return Ok(false);
         };
         if self.layout.expected(view) != 1 << point.len() {
@@ -482,9 +573,10 @@ pub(super) fn prove(
     layout: Layout,
     mut source: Vec<F>,
     rotary: [Vec<E>; 2],
+    trace: AuxiliaryTrace,
     run: impl FnOnce(&mut Links) -> Result<()>,
 ) -> Result<()> {
-    if source.len() != layout.size() {
+    if source.len() < layout.size() {
         return Err("wrong qa witness length".into());
     }
     let min_vars = source.len().next_power_of_two().ilog2() as usize;
@@ -514,7 +606,10 @@ pub(super) fn prove(
         )?
         .schedule
     };
-    println!("Shared attention domain: live={} vars={vars}", source.len());
+    println!(
+        "Shared block trace domain: live={} vars={vars}",
+        source.len()
+    );
     let profile = GroupCommitPhaseParams::try_from_params(key.final_group, &schedule.root.params)?;
     let validated = ValidatedScheduleCatalog::try_new(
         Config::schedule_family_name(),
@@ -553,6 +648,7 @@ pub(super) fn prove(
         claims: vec![],
         seen: BTreeSet::new(),
         rotary,
+        trace,
     };
     run(&mut links)?;
     if links.claims.len() < 2 * links.layout.heads + 6 {
@@ -628,7 +724,7 @@ pub(super) fn prove(
         )
         .close(statement)?;
     println!(
-        "Verified shared attention and RoPE Akita opening: {} terminal claims batched into one",
+        "Verified shared block trace Akita opening: {} terminal claims batched into one",
         links.claims.len()
     );
     Ok(())

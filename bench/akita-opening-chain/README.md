@@ -76,26 +76,23 @@ python bench/qwen_block.py "$QWEN3_CHECKPOINT" 151644 8948 198 2308 --relations 
 cargo +1.99.1 run --manifest-path bench/akita-opening-chain/Cargo.toml --release --bin block-sumcheck -- /tmp/qwen3-block.bin /tmp/qwen3-public.bin
 ```
 
-The sumcheck verifier reads the public relation description and
-transcript, and derives terminal evaluation claims without reading the
-fixture. The test driver independently checks those claims by evaluating
-the fixture. Integrating real PCS commitments, sharing equivalent
-polynomials across relations, and validating integer no-wrap conditions
-are separate from this reduction check. Shout uses a single sparse
-selector over the address domain in this CPU driver.
+Generate the public statement from the verifier's model configuration and
+token count. It fixes the relation inventory, shapes, arithmetic
+coefficients, lookup tables, and public rotary coefficients. Regenerate
+fixtures and statements together when the format changes.
 
-The linked fixture writes a companion `qwen3-block.qa` file. The driver
-commits the shared Q/K/V/O tensor once with Akita and checks the linear
-claims from both the producing and consuming relations against that
-commitment. It also passes the terminal point and value directly between
-the linked arithmetic sumchecks, including the rounded attention quotient
-and its weighted-value contraction. Other terminal claims in this driver
-are still checked by the direct fixture oracle.
+The CPU driver checks each reduction transcript against this statement.
+The shared Akita opening authenticates the attention and RoPE trace,
+Shout lookups, and range witnesses. For each Shout selector, a sumcheck
+reduces its terminal evaluation to evaluations of committed address-bit
+columns. The verifier checks the resulting evaluations through Akita,
+along with the address and output claims. Arithmetic reconstructions
+refer to the same committed digit outputs. Supported range consumers
+refer to the same bounded values as the reconstructions.
 
-Generate the public statement independently from the verifier's model
-configuration and token count. The statement contains relation descriptions,
-coefficients, lookup tables, and public rotary coefficients. The expanded
-witness fixture must match its schema. The shared commitment also binds
-the attention scores, softmax addresses and weights, denominator, and the
-operands at the RoPE boundary. Shout selector authentication and terminal
-claims outside this shared commitment still use the test oracle.
+The driver passes evaluation claims directly at selected arithmetic
+boundaries, including the rounded attention quotient and its
+weighted-value contraction. Arithmetic operands without a public
+evaluation, a shared trace view, or a handoff still use the expanded
+fixture for terminal checks. The driver therefore covers these reduction
+and PCS bindings while a standalone whole-layer verifier remains open.

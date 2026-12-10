@@ -44,3 +44,21 @@ reductions. 4 tokens: 38,688 live shared coefficients, 332 arithmetic and
 598 Shout reductions. The model's original output digests are unchanged.
 Five Python witness tests passed. Selector openings and terminal claims
 outside of the shared bindings use the fixture oracle in this driver.
+
+Shout terminal authentication and arithmetic range bindings
+Reused the real Qwen3-0.6B layer-zero witnesses for three and four tokens.
+Regenerated the public statements with lookup tensor shapes and added
+those shapes to the existing witnesses. Both runs used the native Akita
+verifier and the 23-variable CPU schedule. Shout selector, address and
+output terminal claims go through the shared opening. The reconstructed
+range digits and the supported arithmetic range consumers refer to the
+same committed trace. Unlinked arithmetic operands still use the fixture.
+
+Shared block trace domain: live=6998120 vars=23
+Verified 15 direct sumcheck handoffs, including attention division to weighted sum
+Full block reductions checked: arithmetic=342 shout=612               transcript_bytes=814960 arithmetic_terminal_oracle=unlinked_columns lookup_terminal_oracle=none
+Verified shared block trace Akita opening: 4779 terminal claims batched into one
+Shared block trace domain: live=6646008 vars=23
+Verified 15 direct sumcheck handoffs, including attention division to weighted sum
+Full block reductions checked: arithmetic=332 shout=598               transcript_bytes=797904 arithmetic_terminal_oracle=unlinked_columns lookup_terminal_oracle=none
+Verified shared block trace Akita opening: 4674 terminal claims batched into one

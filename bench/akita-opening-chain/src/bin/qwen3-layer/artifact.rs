@@ -54,7 +54,7 @@ pub fn save(
             .create_new(true)
             .open(statement_path)?,
     );
-    statement.write_all(b"QWN3PUB6")?;
+    statement.write_all(b"QWN3PUB7")?;
     for dim in [
         layout.tokens as i64,
         layout.hidden as i64,
@@ -82,7 +82,8 @@ pub fn save(
     for &count in &segment.partitions {
         statement.write_all(&(count as u64).to_le_bytes())?;
     }
-    for group in &segment.groups {
+    statement.write_all(&(segment.selectors.len() as u64).to_le_bytes())?;
+    for group in segment.groups.iter().chain(&segment.selectors) {
         group.serialize_compressed(&mut statement)?;
     }
     statement.write_all(artifact)?;
@@ -94,7 +95,7 @@ pub fn save(
             .create_new(true)
             .open(proof_path)?,
     );
-    out.write_all(b"QWN3PRF6")?;
+    out.write_all(b"QWN3PRF7")?;
     out.write_all(&u64::try_from(proof.reductions.len())?.to_le_bytes())?;
     out.write_all(&proof.reductions)?;
     out.write_all(&proof.opening)?;
@@ -112,12 +113,22 @@ pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
         return Err("invalid public statement partitions".into());
     };
     let count = trace.checked_add(3).ok_or("group count overflow")?;
-    if *trace == 0 || count > statement.len() {
+    let [selectors]: [i64; 1] = words(&mut statement, 1)?
+        .try_into()
+        .map_err(|_| "missing selector count")?;
+    let selectors = usize::try_from(selectors)?;
+    if *trace == 0
+        || selectors == 0
+        || count
+            .checked_add(selectors)
+            .is_none_or(|n| n > statement.len())
+    {
         return Err("invalid public statement group count".into());
     }
-    let commitments: Vec<CommittedGroup<_>> = (0..count)
+    let mut commitments: Vec<CommittedGroup<_>> = (0..count + selectors)
         .map(|_| CommittedGroup::deserialize_compressed(&mut statement, &()))
         .collect::<std::result::Result<_, _>>()?;
+    let selectors = commitments.split_off(count);
     let catalog = TrustedScheduleCatalog::<Config>::from_artifact_bytes(
         statement,
         ChunkedWitnessCfg::default_non_chunked(),
@@ -139,7 +150,7 @@ pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
     let weight = layout.trusted_registration(commitments[1].clone())?;
     let segment = layout
         .compile_registered([0, 1, 2, 3], &weight)?
-        .bind_sharded(commitments, partitions)?;
+        .bind_sharded(commitments, partitions, selectors)?;
     let bytes = fs::read(proof_path)?;
     let proof = parse_proof(&bytes)?;
     akita::verify(&verifier, &segment, selection, &proof)
@@ -147,7 +158,7 @@ pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
 
 fn parse_proof(bytes: &[u8]) -> Result<Proof> {
     let header = bytes.get(..16).ok_or("truncated Qwen3 proof header")?;
-    if &header[..8] != b"QWN3PRF6" {
+    if &header[..8] != b"QWN3PRF7" {
         return Err("invalid Qwen3 proof format".into());
     }
     let reductions = usize::try_from(u64::from_le_bytes(header[8..16].try_into()?))?;

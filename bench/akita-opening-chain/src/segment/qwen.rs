@@ -41,6 +41,7 @@ pub struct RegisteredWeights {
 
 pub struct Program {
     sizes: Vec<usize>,
+    selector_rows: usize,
     equations: Vec<Equation>,
     projections: Vec<super::projection::Projection>,
     lookups: Vec<Lookup>,
@@ -219,7 +220,12 @@ impl Layout {
 
     /// Get the public group capacities before registering the model weights.
     pub fn registered_sizes(&self, roles: GroupRoles) -> Result<Vec<usize>> {
-        Ok(self.build(roles, None, None, true)?.0.sizes)
+        Ok(self.registered_layout(roles)?.0)
+    }
+
+    pub fn registered_layout(&self, roles: GroupRoles) -> Result<(Vec<usize>, usize)> {
+        let (program, _) = self.build(roles, None, None, true)?;
+        Ok((program.sizes, program.selector_rows))
     }
 
     fn build(
@@ -311,7 +317,7 @@ impl Layout {
         let down = self.linear(&mut b, &gated, &matrices[6], self.intermediate, self.hidden)?;
         let output = self.residual(&mut b, &skip, &down, OUTPUT)?;
         let output_indices = output.iter().map(|cell| cell.offset).collect();
-        let (sizes, equations, projections, lookups, source) = b.finish()?;
+        let (sizes, selector_rows, equations, projections, lookups, source) = b.finish()?;
         let domain = format!(
             "qwen3/q10/v1/{}/{}/{}/{}/{}/{}/{}/{:?}",
             self.tokens,
@@ -327,6 +333,7 @@ impl Layout {
         Ok((
             Program {
                 sizes,
+                selector_rows,
                 equations,
                 projections,
                 lookups,
@@ -501,12 +508,31 @@ impl Program {
         &self.sizes
     }
 
-    pub fn bind(self, groups: Vec<Group>) -> Result<Segment> {
-        self.bind_sharded(groups, Vec::new())
+    pub fn commit_selectors(
+        &self,
+        prover: &super::akita::Prover,
+        witness: &[Vec<F>],
+        partitions: &[usize],
+        profiles: &[akita_params::GroupCommitPhaseParams],
+    ) -> Result<Vec<super::akita::GroupWitness>> {
+        prover.commit_selectors(&self.lookups, witness, partitions, profiles)
+    }
+
+    pub fn selector_rows(&self) -> usize {
+        self.selector_rows
+    }
+
+    pub fn bind(self, groups: Vec<Group>, selectors: Vec<Group>) -> Result<Segment> {
+        self.bind_sharded(groups, Vec::new(), selectors)
     }
 
     /// Bind consecutive trace shards without changing logical tensor indices.
-    pub fn bind_sharded(self, groups: Vec<Group>, partitions: Vec<usize>) -> Result<Segment> {
+    pub fn bind_sharded(
+        self,
+        groups: Vec<Group>,
+        partitions: Vec<usize>,
+        selectors: Vec<Group>,
+    ) -> Result<Segment> {
         let spans = super::group_spans(&groups, &partitions)?;
         if spans.len() != self.sizes.len()
             || spans
@@ -559,6 +585,7 @@ impl Program {
             projections: self.projections,
             lookups: self.lookups,
             groups,
+            selectors,
             partitions,
             boundary: dedicated.then_some(super::Boundary {
                 input: spans[input].start,

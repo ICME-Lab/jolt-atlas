@@ -48,6 +48,7 @@ type Kind = Vec<(i128, Option<usize>, Option<usize>)>;
 type DotRows = BTreeMap<(usize, usize, usize), Vec<(Vec<Cell>, Vec<Cell>, Cell)>>;
 type Finished = (
     Vec<usize>,
+    usize,
     Vec<Equation>,
     Vec<Projection>,
     Vec<Lookup>,
@@ -58,7 +59,6 @@ struct Reads {
     table: Vec<i64>,
     addresses: Vec<Cell>,
     outputs: Vec<Cell>,
-    address_bits: Vec<Vec<Option<usize>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -71,6 +71,7 @@ pub(super) struct Builder<'a> {
     roles: GroupRoles,
     emit: bool,
     sizes: Vec<usize>,
+    selector_rows: usize,
     small: BTreeMap<Kind, Vec<Vec<Form>>>,
     dots: DotRows,
     projections: Vec<Projection>,
@@ -91,6 +92,7 @@ impl<'a> Builder<'a> {
             roles,
             emit,
             sizes: vec![0; groups],
+            selector_rows: 0,
             small: BTreeMap::new(),
             dots: BTreeMap::new(),
             projections: Vec::new(),
@@ -188,13 +190,9 @@ impl<'a> Builder<'a> {
             return Err(format!("Qwen3 value outside its {bits}-bit unsigned range").into());
         }
         if !self.emit && self.witness.is_none() {
-            let full = (bits / 4) as usize;
-            let last = (bits % 4) as usize;
-            for (width, rows) in [(4, full), (last, usize::from(last != 0))] {
-                if rows != 0 {
-                    self.sizes[self.roles[TRACE]] += rows * (width + 1);
-                }
-            }
+            let digits = bits.div_ceil(4) as usize;
+            self.sizes[self.roles[TRACE]] += digits;
+            self.selector_rows += digits;
             return Ok(Vec::new());
         }
         let mut digits = Vec::new();
@@ -434,36 +432,20 @@ impl<'a> Builder<'a> {
         });
     }
 
-    fn reads(&mut self, kind: usize, table: &[i64]) -> &mut Reads {
-        let width = table.len().next_power_of_two().ilog2() as usize;
-        self.reads.entry(kind).or_insert_with(|| Reads {
-            table: table.to_vec(),
-            addresses: vec![],
-            outputs: vec![],
-            address_bits: vec![vec![]; width],
-        })
-    }
-
     fn register(&mut self, kind: usize, table: &[i64], address: Cell, output: Cell) -> Result<()> {
-        let width = table.len().next_power_of_two().ilog2() as usize;
-        if !self.emit && self.witness.is_none() {
-            self.sizes[self.roles[TRACE]] += width;
-            return Ok(());
-        }
-        let mut cells = Vec::with_capacity(width);
-        for bit in 0..width {
-            let flag = self.put(TRACE, |b| (b.read(address.into()) >> bit) & 1)?;
-            if self.emit {
-                cells.push(Some(flag.offset));
-            }
-        }
+        self.selector_rows += table
+            .len()
+            .next_power_of_two()
+            .ilog2()
+            .div_ceil(crate::segment::selector::BITS as u32) as usize;
         if self.emit {
-            let reads = self.reads(kind, table);
+            let reads = self.reads.entry(kind).or_insert_with(|| Reads {
+                table: table.to_vec(),
+                addresses: vec![],
+                outputs: vec![],
+            });
             reads.addresses.push(address);
             reads.outputs.push(output);
-            for (to, cell) in reads.address_bits.iter_mut().zip(cells) {
-                to.push(cell);
-            }
         }
         Ok(())
     }
@@ -774,7 +756,6 @@ impl<'a> Builder<'a> {
                     .into_iter()
                     .map(|cell| Some(cell.offset))
                     .collect(),
-                address_bits: reads.address_bits,
             })
             .collect();
         let witness = self.witness.map(|groups| {
@@ -783,7 +764,14 @@ impl<'a> Builder<'a> {
                 .map(|values| values.into_iter().map(scalar).collect())
                 .collect()
         });
-        Ok((self.sizes, equations, self.projections, lookups, witness))
+        Ok((
+            self.sizes,
+            self.selector_rows,
+            equations,
+            self.projections,
+            lookups,
+            witness,
+        ))
     }
 }
 

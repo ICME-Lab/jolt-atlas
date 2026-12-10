@@ -137,3 +137,23 @@ Qwen3 layer verified from public statement and proof
 Single correctness run; earlier and final v6 builds produced byte-identical statements and proofs on this case.
 The standard three tests passed. The lookup test exercised a nonzero first table entry with implicit padding and the histogram path.
 The isolated two-layer test passed with RUST_MIN_STACK=33554432 and RAYON_NUM_THREADS=4. Reductions: [27536, 27536] bytes. Opening: 105317 bytes.
+
+v7 native K=16 Shout, Qwen3-0.6B layer zero, 1,024-token sizing
+Input, weights, trace and output field elements: [1048576, 15730944, 895766272, 1048576]
+Trace shards: 2, 536870912 elements per shard
+Native Shout selectors: 771739424 rows in 23 shards of 29 variables
+Unpadded dense trace payload: 6.67 GiB, plus native selector index storage and all proof workspace.
+
+v7 real Qwen3-0.6B layer zero, token IDs 151644 8948 198, release CPU CLI with RAYON_NUM_THREADS=4
+Input, weights, trace and output field elements: [3072, 15730944, 1474072, 3072]
+Trace shards: 1, 2097152 elements per shard
+Native Shout selectors: 1257768 rows in 1 shards of 25 variables
+Grouped Akita schedule selected
+Qwen3 layer verified: reductions=79712 opening=90352
+        8.84 real         9.73 user         1.01 sys
+          1907359744  maximum resident set size
+          2085116608  peak memory footprint
+Qwen3 layer verified from public statement and proof
+The standard three integration tests and two selector applicability tests passed.
+A separate full-size planning attempt stopped after 55 seconds without selecting the grouped schedule. No 1,024-token proof was executed.
+The isolated two-layer v7 fold passed with RUST_MIN_STACK=33554432 and RAYON_NUM_THREADS=4. Reductions: [18416, 18416] bytes. Opening: 105296 bytes.

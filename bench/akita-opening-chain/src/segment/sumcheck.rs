@@ -39,7 +39,7 @@ fn interpolate(values: &[E], point: E) -> E {
     result
 }
 
-fn round(
+pub(super) fn round(
     channel: &mut impl ProofChannel,
     stage: u32,
     index: usize,

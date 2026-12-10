@@ -3,6 +3,7 @@ pub mod akita;
 pub mod projection;
 pub mod qwen;
 pub mod schedule;
+pub mod selector;
 pub mod shout;
 mod sumcheck;
 
@@ -163,6 +164,7 @@ pub struct Segment {
     pub projections: Vec<projection::Projection>,
     pub lookups: Vec<shout::Lookup>,
     pub groups: Vec<Group>,
+    pub selectors: Vec<Group>,
     /// Physical commitments per logical operand group, in operand-group order.
     /// An empty list means one commitment for each group.
     pub partitions: Vec<usize>,
@@ -244,13 +246,29 @@ impl WitnessView<'_> {
     }
 }
 
+fn selector_keys(
+    lookups: &[shout::Lookup],
+    witness: WitnessView<'_>,
+    range: Range<usize>,
+) -> Result<Vec<u8>> {
+    let mut keys = Vec::with_capacity(range.len());
+    let mut start = 0;
+    for lookup in lookups {
+        let live = lookup.address.len();
+        for chunk in 0..lookup.chunks() {
+            let end = start + live;
+            for index in range.start.max(start)..range.end.min(end) {
+                let key = lookup.key(witness, index - start)?;
+                keys.push(((key >> (chunk * selector::BITS)) & (selector::LANES as u32 - 1)) as u8);
+            }
+            start = end;
+        }
+    }
+    Ok(keys)
+}
+
 impl Segment {
-    fn bind(
-        &self,
-        channel: &mut impl ProofChannel,
-        checks: &[Equation],
-        spans: &[GroupSpan],
-    ) -> Result<()> {
+    fn bind(&self, channel: &mut impl ProofChannel, spans: &[GroupSpan]) -> Result<()> {
         if self.equations.is_empty() || self.groups.is_empty() {
             return Err("empty segment statement".into());
         }
@@ -292,6 +310,16 @@ impl Segment {
         for span in spans {
             append_word(&mut bytes, span.shards);
         }
+        append_word(&mut bytes, self.selectors.len());
+        for group in &self.selectors {
+            if group.profile().group.num_polynomials() != 1
+                || !(selector::BITS..usize::BITS as usize)
+                    .contains(&group.profile().group.num_vars())
+            {
+                return Err("invalid Shout selector commitment domain".into());
+            }
+            bytes.extend_from_slice(group.digest().as_bytes());
+        }
         append_word(&mut bytes, self.lookups.len());
         for lookup in &self.lookups {
             let span = spans.get(lookup.group).ok_or("unknown Shout commitment")?;
@@ -302,12 +330,7 @@ impl Segment {
             for &value in &lookup.table {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
-            for cell in lookup
-                .output
-                .iter()
-                .chain(&lookup.address)
-                .chain(lookup.address_bits.iter().flatten())
-            {
+            for cell in lookup.output.iter().chain(&lookup.address) {
                 append_word(&mut bytes, cell.map_or(0, |i| i + 1));
             }
         }
@@ -315,9 +338,9 @@ impl Segment {
         for projection in &self.projections {
             projection.bind(&mut bytes, spans)?;
         }
-        append_word(&mut bytes, self.equations.len() + checks.len());
+        append_word(&mut bytes, self.equations.len());
         public_bytes(channel, site(1, 0), &bytes)?;
-        for (i, equation) in self.equations.iter().chain(checks).enumerate() {
+        for (i, equation) in self.equations.iter().enumerate() {
             bytes.clear();
             let len = equation
                 .rows
@@ -386,7 +409,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v6"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v7"),
             Some(witness),
         )
     }
@@ -394,7 +417,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v6", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v7", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -414,14 +437,9 @@ impl Segment {
             physical,
             spans: &spans,
         });
-        let checks: Vec<_> = self
-            .lookups
-            .iter()
-            .flat_map(shout::Lookup::checks)
-            .collect();
-        self.bind(channel, &checks, &spans)?;
+        self.bind(channel, &spans)?;
         let mut openings = Vec::new();
-        for (id, equation) in self.equations.iter().chain(&checks).enumerate() {
+        for (id, equation) in self.equations.iter().enumerate() {
             let stage = 2 + u32::try_from(id)?;
             let row_vars = equation.rows.ilog2() as usize;
             let inner_vars = equation.inner_len.ilog2() as usize;
@@ -485,7 +503,7 @@ impl Segment {
             }
         }
 
-        let mut stage = 2 + u32::try_from(self.equations.len() + checks.len())?;
+        let mut stage = 2 + u32::try_from(self.equations.len())?;
         let mut batches = BTreeMap::<usize, Vec<_>>::new();
         for projection in &self.projections {
             batches
@@ -497,10 +515,21 @@ impl Segment {
             openings.extend(projection::reduce_batch(projections, channel, stage, view)?);
             stage += 1;
         }
+        let mut selector_forms = Vec::new();
         for lookup in &self.lookups {
-            openings.extend(lookup.run(channel, stage, view)?);
+            let (dense, sparse) = lookup.run(channel, stage, view)?;
+            openings.extend(dense);
+            selector_forms.extend(sparse);
             stage += 1;
         }
+        let selector_claims = selector::prove(
+            channel,
+            stage,
+            &selector_forms,
+            &self.selectors,
+            view.map(|source| move |range| selector_keys(&self.lookups, source, range)),
+        )?;
+        stage += 1 + u32::try_from(self.selectors.len())?;
         let mixing = batch_weights(channel, stage, 0, openings.len())?;
         let mut expected = vec![E::zero(); spans.len()];
         let mut runs = vec![Vec::new(); self.groups.len()];
@@ -603,6 +632,7 @@ impl Segment {
                 return Err("linear form does not match its evaluation".into());
             }
         }
+        claims.extend(selector_claims);
         Ok((channel.proof(), claims))
     }
 }

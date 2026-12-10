@@ -87,13 +87,16 @@ remainders are reconstructed from the existing values and digits.
 Rounded divisions use a public bound on the divisor to size the
 remainder and the slack. Their digits constrain the expressions directly.
 Divisor positivity is checked once for each row.
-Shout derives the virtual one-hot selector from committed address bits.
-The prover builds an address histogram when the reads fill the address
-domain in number, and uses sparse row indices for shorter read lists.
-The first row round reads those indices directly. Lookup padding denotes
-public reads of address zero and adds no committed cells. The range digit
-identity tables reuse their bit and address equations. The Akita source
-for the live lookup cells is dense. The trace
+Shout commits to native K=16 one-hot chunks in separate Akita groups.
+An address has up to four chunks. The read/RAF sumcheck uses address
+histograms or sparse row indices, with a row sumcheck for the product of
+chunk indicators at the sampled address point. Range digit identity
+tables reduce directly to weighted selector openings. A fused selector
+sumcheck checks Booleanity and Hamming weight while reducing the chunk
+claims to one Akita opening per physical shard. Lane rounds read only
+the sparse indices, and row rounds start after folding the lanes.
+Padding denotes a public read of address zero and does not allocate a
+live selector. The dense trace
 may span several dense Akita commitments. An opening across a trace
 partition is split into claims for the physical shards, whose evaluations
 must sum to the logical opening. The prover creates one shard's dense
@@ -134,7 +137,7 @@ The independent verifier uses the expected public statement as its trust
 anchor. The statement pins the input, registered weights, trace and output
 commitments and includes the approved Akita schedule. The proof file
 carries the proofs for that statement. Regenerate earlier statement and proof
-files for format v6. Use `--trace-shard-vars N` to cap
+files for format v7. Use `--trace-shard-vars N` to cap
 each trace commitment to a shipped domain of at most `N` variables.
 
 The export uses a signed 20-bit activation bound for this CPU configuration

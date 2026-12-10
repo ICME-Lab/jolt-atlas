@@ -12,6 +12,20 @@ use super::akita::Config;
 
 const CHUNKS: ChunkedWitnessCfg = ChunkedWitnessCfg::default_non_chunked();
 
+pub fn selector_profile(vars: usize) -> Result<PrecommittedProducer, Box<dyn std::error::Error>> {
+    use akita_config::proof_optimized::fp64::OneHot;
+
+    let key = akita_params::ScheduleLookupKey::single(PolynomialGroupLayout::singleton(vars));
+    let contract = OneHot::committed_source_contract()?;
+    let mut policy = policy_of::<OneHot>(CHUNKS);
+    policy.opening_basis_range.1 = 3;
+    let schedule =
+        akita_planner::find_schedule(&key, contract, &[], &policy, OneHot::ring_challenge_config)?
+            .schedule;
+    let profile = GroupCommitPhaseParams::try_from_params(key.final_group, &schedule.root.params)?;
+    Ok(PrecommittedProducer::try_new(profile, contract)?)
+}
+
 pub fn successor(
     schedule: &FoldSchedule,
 ) -> Result<Vec<PrecommittedProducer>, Box<dyn std::error::Error>> {

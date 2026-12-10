@@ -1,7 +1,12 @@
 //! Adapter from verified segment evaluations to native Akita fold statements.
-use akita_config::{proof_optimized::fp64, RecursiveCommitmentConfig, TrustedScheduleCatalog};
-use akita_cpu_backend::{AkitaProverSetup, CommitOutput, CpuBackend, DensePoly, GroupContext};
-use akita_params::{GroupCommitPhaseParams, OpeningScheduleSelection};
+use akita_config::{
+    proof_optimized::fp64, test_support::workspace_schedule_catalog, RecursiveCommitmentConfig,
+    TrustedScheduleCatalog,
+};
+use akita_cpu_backend::{
+    AkitaProverSetup, CommitOutput, CpuBackend, DensePoly, GroupContext, OneHotPoly,
+};
+use akita_params::{ChunkedWitnessCfg, GroupCommitPhaseParams, OpeningScheduleSelection};
 use akita_pcs::AkitaCommitmentScheme;
 use akita_prover::execution::{OpeningChainProver, OpeningFoldStage};
 use akita_transcript::new_prover_channel;
@@ -56,6 +61,86 @@ impl Prover {
         )?)
     }
 
+    pub fn commit_selectors(
+        &self,
+        lookups: &[super::shout::Lookup],
+        witness: &[Vec<F>],
+        partitions: &[usize],
+        profiles: &[GroupCommitPhaseParams],
+    ) -> Result<Vec<GroupWitness>> {
+        if profiles.is_empty() {
+            return if lookups.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Err("missing selector profiles".into())
+            };
+        }
+        let counts = if partitions.is_empty() {
+            vec![1; witness.len()]
+        } else {
+            partitions.to_vec()
+        };
+        let mut next = 0;
+        let mut spans = Vec::new();
+        for shards in counts {
+            let first = witness.get(next).ok_or("missing selector input witness")?;
+            let end = next + shards;
+            let source = witness
+                .get(next..end)
+                .ok_or("missing selector input shard")?;
+            if shards == 0 || first.is_empty() || source.iter().any(|row| row.len() != first.len())
+            {
+                return Err("inconsistent selector input shards".into());
+            }
+            spans.push(super::GroupSpan {
+                start: next,
+                len: first.len(),
+                shards,
+            });
+            next = end;
+        }
+        if next != witness.len() {
+            return Err("unused selector input shards".into());
+        }
+        let view = super::WitnessView {
+            physical: witness,
+            spans: &spans,
+        };
+        let mut start = 0;
+        let catalog =
+            workspace_schedule_catalog::<fp64::OneHot>(ChunkedWitnessCfg::default_non_chunked())?;
+        let mut committed = Vec::new();
+        for profile in profiles {
+            let vars = profile
+                .group
+                .num_vars()
+                .checked_sub(super::selector::BITS)
+                .ok_or("invalid selector commitment profile")?;
+            let rows = 1usize
+                .checked_shl(vars as u32)
+                .ok_or("selector domain overflow")?;
+            let mut choices: Vec<_> = super::selector_keys(lookups, view, start..start + rows)?
+                .into_iter()
+                .map(Some)
+                .collect();
+            choices.resize(rows, None);
+            let source = self.backend.import_source(vec![OneHotPoly::<F, u8>::new(
+                super::selector::LANES,
+                choices,
+            )?])?;
+            committed.push(self.backend.commit(
+                &catalog,
+                &source,
+                GroupContext::explicit(profile),
+            )?);
+            start += rows;
+        }
+        if start < lookups.iter().map(super::shout::Lookup::size).sum() {
+            return Err("selector commitments do not cover the lookups".into());
+        }
+        Ok(committed)
+    }
+
     /// Standalone segment proving. A forward chain can instead take the same
     /// evaluation claims into its staged prover and close them at the end.
     pub fn prove(
@@ -89,9 +174,8 @@ impl Prover {
         .close(
             OpeningFoldStage {
                 statement: public,
-                handles: handles
-                    .iter()
-                    .map(|source| source.private_handle.clone())
+                handles: opening_order(segment)
+                    .map(|i| handles[i].private_handle.clone())
                     .collect(),
             },
             None,
@@ -112,14 +196,15 @@ pub fn statement(
     selected: OpeningScheduleSelection,
     evaluations: Vec<Evaluation>,
 ) -> Result<GroupBatchStatement<'_, E, F>> {
-    if evaluations.len() != segment.groups.len() {
+    let commitments: Vec<_> = segment.groups.iter().chain(&segment.selectors).collect();
+    if evaluations.len() != commitments.len() {
         return Err("wrong number of Akita opening claims".into());
     }
-    let groups = evaluations
-        .into_iter()
-        .zip(&segment.groups)
-        .map(|(evaluation, commitment)| {
-            PolynomialGroupClaims::new(evaluation.point, vec![evaluation.value], commitment)
+    let mut evaluations: Vec<_> = evaluations.into_iter().map(Some).collect();
+    let groups = opening_order(segment)
+        .map(|index| {
+            let evaluation = evaluations[index].take().expect("unique group");
+            PolynomialGroupClaims::new(evaluation.point, vec![evaluation.value], commitments[index])
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(GroupBatchStatement::new(
@@ -204,9 +289,8 @@ impl Prover {
             let (reduction, evaluations) = segment.prove(&witness)?;
             let stage = OpeningFoldStage {
                 statement: statement(&segment, selection, evaluations)?,
-                handles: handles
-                    .into_iter()
-                    .map(|source| source.private_handle)
+                handles: opening_order(&segment)
+                    .map(|i| handles[i].private_handle.clone())
                     .collect(),
             };
             let Some(&next_selection) = selections.get(i + 1) else {
@@ -284,11 +368,19 @@ fn check_boundary(previous: Option<&Segment>, current: &Segment) -> Result<()> {
     Ok(())
 }
 
+fn opening_order(segment: &Segment) -> impl Iterator<Item = usize> {
+    let dense = segment.groups.len();
+    let final_group = dense - 1;
+    (0..final_group)
+        .chain(dense..dense + segment.selectors.len())
+        .chain([final_group])
+}
+
 fn check_handles(segment: &Segment, handles: &[GroupWitness]) -> Result<()> {
-    if handles.len() != segment.groups.len()
+    if handles.len() != segment.groups.len() + segment.selectors.len()
         || handles
             .iter()
-            .zip(&segment.groups)
+            .zip(segment.groups.iter().chain(&segment.selectors))
             .any(|(handle, group)| handle.committed_group != *group)
     {
         return Err("private commitment handles differ from the segment statement".into());

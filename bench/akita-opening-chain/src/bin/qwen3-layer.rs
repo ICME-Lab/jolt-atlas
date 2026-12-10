@@ -10,7 +10,8 @@ use akita_config::{
 use akita_fold_check::segment::{
     akita::{self, Config, Prover},
     scalar,
-    schedule::plan_grouped,
+    schedule::{plan_grouped, selector_profile},
+    selector::BITS,
     Result,
 };
 use akita_params::ChunkedWitnessCfg;
@@ -64,7 +65,7 @@ fn main() -> Result<()> {
         }
         let bytes = fs::read(path)?;
         let statement = bytes
-            .strip_prefix(b"QWN3PUB6")
+            .strip_prefix(b"QWN3PUB7")
             .ok_or("invalid public statement format")?;
         artifact::verify(statement, &proof)?;
         println!("Qwen3 layer verified from public statement and proof");
@@ -87,7 +88,7 @@ fn main() -> Result<()> {
     }
     let layout = artifact::layout(&mut reader)?;
     let roles = [0, 1, 2, 3];
-    let sizes = layout.registered_sizes(roles)?;
+    let (sizes, selector_rows) = layout.registered_layout(roles)?;
     println!("Input, weights, trace and output field elements: {sizes:?}");
     let chunks = ChunkedWitnessCfg::default_non_chunked();
     let builtin = workspace_schedule_catalog::<Config>(chunks)?;
@@ -133,6 +134,11 @@ fn main() -> Result<()> {
         "Trace shards: {trace_shards}, {} elements per shard",
         trace_shard_len
     );
+    let vars = (selector_rows.next_power_of_two().ilog2() as usize + BITS).clamp(20, 29);
+    let selector_shards = selector_rows.div_ceil(1 << (vars - BITS));
+    println!("Native Shout selectors: {selector_rows} rows in {selector_shards} shards of {vars} variables");
+    let selector = selector_profile(vars)?;
+    let selector_profiles = vec![selector.descriptor(); selector_shards];
     let contract = Config::committed_source_contract()?;
     let row = plan_grouped(
         choose(sizes[3])?,
@@ -140,6 +146,7 @@ fn main() -> Result<()> {
             .iter()
             .cloned()
             .map(|profile| PrecommittedProducer::try_new(profile, contract))
+            .chain(std::iter::repeat_n(Ok(selector), selector_shards))
             .collect::<std::result::Result<Vec<_>, _>>()?,
     )?;
     println!("Grouped Akita schedule selected");
@@ -198,13 +205,19 @@ fn main() -> Result<()> {
     for (group, source) in profiles[2..].iter().zip(&witness[2..]) {
         committed.push(prover.commit(group, source)?);
     }
+    let selectors = program.commit_selectors(&prover, &witness, &partitions, &selector_profiles)?;
     let statement = program.bind_sharded(
         committed
             .iter()
             .map(|group| group.committed_group.clone())
             .collect(),
         partitions,
+        selectors
+            .iter()
+            .map(|group| group.committed_group.clone())
+            .collect(),
     )?;
+    committed.extend(selectors);
     let proof = prover.prove(&statement, row.selection(), &witness, &committed)?;
     drop(witness);
     drop(prover);

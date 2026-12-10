@@ -2,6 +2,7 @@
 use super::*;
 use akita_transcript::ext_challenge;
 use jolt_field::Unreduced;
+use rayon::prelude::*;
 
 pub const LANES: usize = 16;
 pub const BITS: usize = 4;
@@ -171,7 +172,7 @@ fn fold(values: &mut Vec<E>, r: E) {
     values.truncate(values.len() / 2);
 }
 
-fn prefix_weight(count: usize, point: &[E]) -> E {
+pub(super) fn prefix_weight(count: usize, point: &[E]) -> E {
     if count == 1 << point.len() {
         return E::one();
     }
@@ -191,6 +192,138 @@ fn prefix_weight(count: usize, point: &[E]) -> E {
 
 // As in compressed sumcheck, recover the linear coefficient from the
 // running claim. Accumulate the constant and leading terms before reducing.
+type LaneSums = [E; LANES];
+
+fn lane_sums(keys: &[u8], weights: &[E]) -> LaneSums {
+    let sum = |keys: &[u8], weights: &[E]| {
+        let mut result = [E::zero(); LANES];
+        for (&key, &weight) in keys.iter().zip(weights) {
+            result[key as usize] += weight;
+        }
+        result
+    };
+    let size = keys.len().min(weights.len());
+    let chunk = 1 << 16;
+    if size <= chunk {
+        return sum(keys, weights);
+    }
+    keys[..size]
+        .par_chunks(chunk)
+        .zip(weights[..size].par_chunks(chunk))
+        .map(|(keys, weights)| sum(keys, weights))
+        .reduce(
+            || [E::zero(); LANES],
+            |mut left, right| {
+                for (left, right) in left.iter_mut().zip(right) {
+                    *left += right;
+                }
+                left
+            },
+        )
+}
+
+struct LaneBuckets {
+    eq: LaneSums,
+    numeric: LaneSums,
+    invalid: [LaneSums; BITS],
+    parts: Vec<LaneSums>,
+}
+
+impl LaneBuckets {
+    fn new(
+        keys: &[u8],
+        row_eq: &[E],
+        digits: &[E],
+        address_start: usize,
+        address: &[E],
+        parts: &[Part<'_>],
+        intervals: &[Range<usize>; BITS],
+    ) -> Self {
+        let mut numeric = lane_sums(keys, digits);
+        if !address.is_empty() {
+            for (sum, part) in numeric
+                .iter_mut()
+                .zip(lane_sums(&keys[address_start..], address))
+            {
+                *sum += part;
+            }
+        }
+        let invalid = std::array::from_fn(|width| {
+            let range = intervals[width].clone();
+            lane_sums(&keys[range.clone()], &row_eq[range])
+        });
+        let mut eq = lane_sums(&keys[digits.len()..], &row_eq[digits.len()..keys.len()]);
+        for width in &invalid {
+            for (sum, &weight) in eq.iter_mut().zip(width) {
+                *sum += weight;
+            }
+        }
+        let mut start = digits.len();
+        let parts = parts
+            .iter()
+            .map(|part| {
+                let end = start + part.rows.len();
+                let values = lane_sums(&keys[start..end], part.rows);
+                start = end;
+                values
+            })
+            .collect();
+        Self {
+            eq,
+            numeric,
+            invalid,
+            parts,
+        }
+    }
+
+    fn root(&self, digits: &[E], parts: &[Part<'_>], hamming: E) -> E {
+        (0..LANES).fold(hamming, |root, key| {
+            self.parts.iter().zip(parts).fold(
+                root + self.numeric[key] * digits[key],
+                |sum, (weights, part)| sum + weights[key] * part.lanes[key],
+            )
+        })
+    }
+
+    fn samples(
+        &self,
+        bit: usize,
+        mass: &LaneSums,
+        lane_eq: &[E],
+        digit_lane: &[E],
+        invalid: &[Vec<E>; BITS],
+        parts: &[Part<'_>],
+        gamma: E,
+        beta: E,
+    ) -> [E; 3] {
+        let mut samples = [E::zero(); 3];
+        for (key, &mass) in mass.iter().enumerate() {
+            let lane = key >> bit;
+            let pair = lane & !1;
+            let linear = |index| {
+                let mut total = gamma * self.eq[key] + self.numeric[key] * digit_lane[index];
+                for (part, coefficients) in parts.iter().zip(&self.parts) {
+                    total += coefficients[key] * part.lanes[index];
+                }
+                for (lanes, coefficients) in invalid.iter().zip(&self.invalid).take(BITS - 1) {
+                    total += coefficients[key] * lanes[index];
+                }
+                total
+            };
+            let lo = linear(pair);
+            let slope = linear(pair + 1) - lo;
+            let booleanity = beta * self.eq[key];
+            for (sample, t) in samples.iter_mut().zip([0, 2, 3]) {
+                let t = ext(scalar(t));
+                let value = mass * if lane & 1 == 0 { E::one() - t } else { t };
+                let eq = lane_eq[pair] + (lane_eq[pair + 1] - lane_eq[pair]) * t;
+                *sample += value * (lo + slope * t + booleanity * eq * (value - E::one()));
+            }
+        }
+        samples
+    }
+}
+
 fn row_samples(s: &[E], l: &[E], eq: &[E], weight: E, claim: E) -> [E; 3] {
     type Acc = <E as Unreduced>::Product;
     let mut constant = Acc::zero();
@@ -382,23 +515,23 @@ pub(super) fn prove(
             });
         }
         let address_start = address_offset.saturating_sub(range.start);
-        let address_weight = |row: usize| address_weights.get(row.wrapping_sub(address_start));
         let mut root = E::zero();
-        if let Some(keys) = &keys {
+        let prover_lanes = keys.as_ref().map(|keys| {
             coefficients.resize(digit_live, E::zero());
             weighted_digits(&mut |row, weight| coefficients[row] += weight);
-            root = keys
-                .iter()
-                .zip(linear_rows(&parts, size, &coefficients, &digit_lane))
-                .fold(hamming, |sum, (&key, (weight, lane))| {
-                    sum + weight * lane.get(key as usize).copied().unwrap_or_else(E::zero)
-                });
-            if !address_weights.is_empty() {
-                for (&key, &weight) in keys[address_start..].iter().zip(&address_weights) {
-                    root += weight * digit_lane[key as usize];
-                }
-            }
-        }
+            let row_eq = equality(row_anchor);
+            let buckets = LaneBuckets::new(
+                keys,
+                &row_eq,
+                &coefficients,
+                address_start,
+                &address_weights,
+                &parts,
+                &intervals,
+            );
+            root = buckets.root(&digit_lane, &parts, hamming);
+            (row_eq, buckets)
+        });
         exchange_extension_group::<F, E, _>(
             channel,
             site(stage, usize::MAX - 3),
@@ -407,51 +540,22 @@ pub(super) fn prove(
         recorded += root - hamming;
         let mut point = Vec::with_capacity(vars);
 
-        if let Some(keys) = &keys {
-            let mut row_eq = equality(row_anchor);
+        if let (Some(keys), Some((mut row_eq, buckets))) = (&keys, prover_lanes) {
             let mut lane_eq = equality(lane_anchor);
             let mut mass = [E::one(); LANES];
-            // At any lane prefix, exactly one live lane per row can
-            // contribute. Fold table-sized lane weights and keep row indices.
+            // Each key has the same folded selector value and lane factors for
+            // every row. Only the sums of their public weights enter the rounds.
             for bit in 0..BITS {
-                let mut samples = [E::zero(); 3];
-                for (row, ((&key, (weight, lanes)), &row_weight)) in keys
-                    .iter()
-                    .zip(linear_rows(&parts, size, &coefficients, &digit_lane))
-                    .zip(&row_eq)
-                    .enumerate()
-                {
-                    let key = key as usize;
-                    let lane = key >> bit;
-                    let pair = lane & !1;
-                    let (mut lo, mut hi) = if lanes.is_empty() {
-                        (gamma * row_weight, gamma * row_weight)
-                    } else {
-                        (
-                            weight * lanes[pair] + gamma * row_weight,
-                            weight * lanes[pair + 1] + gamma * row_weight,
-                        )
-                    };
-                    if let Some(&weight) = address_weight(row) {
-                        lo += weight * digit_lane[pair];
-                        hi += weight * digit_lane[pair + 1];
-                    }
-                    if let Some(width) = intervals[..BITS - 1]
-                        .iter()
-                        .position(|part| part.contains(&row))
-                    {
-                        lo += row_weight * invalid[width][pair];
-                        hi += row_weight * invalid[width][pair + 1];
-                    }
-                    let booleanity = beta * row_weight;
-                    for (sample, t) in samples.iter_mut().zip([0, 2, 3]) {
-                        let t = ext(scalar(t));
-                        let value = mass[key] * if lane & 1 == 0 { E::one() - t } else { t };
-                        let linear = lo + (hi - lo) * t;
-                        let eq = lane_eq[pair] + (lane_eq[pair + 1] - lane_eq[pair]) * t;
-                        *sample += value * (linear + booleanity * eq * (value - E::one()));
-                    }
-                }
+                let mut samples = buckets.samples(
+                    bit,
+                    &mass,
+                    &lane_eq,
+                    &digit_lane,
+                    &invalid,
+                    &parts,
+                    gamma,
+                    beta,
+                );
                 let r = sumcheck::round(channel, stage, bit, &mut samples, &mut root)?;
                 for (key, mass) in mass.iter_mut().enumerate() {
                     *mass *= if key >> bit & 1 == 0 { E::one() - r } else { r };
@@ -588,6 +692,92 @@ mod tests {
         let end = parts(&forms, &mixing, 8..12, 0);
         let weights: Vec<_> = rows(&end, 4).map(|(row, _)| row).collect();
         assert_eq!(weights, [9, 0, 0, 0].map(weight));
+    }
+
+    #[test]
+    fn lane_histograms_match_direct_round_samples() {
+        let e = |a, b| E::new(scalar(a), scalar(b));
+        let keys = [0, 1, 1, 0, 2, 3, 0, 5, 7, 5, 11, 13];
+        let eq: Vec<_> = (0..keys.len()).map(|i| e(i as i64 + 1, -2)).collect();
+        let digits: Vec<_> = (0..7).map(|i| e(i - 4, 3)).collect();
+        let invalid_rows = [0..4, 4..7, 7..7, 7..7];
+        let address = [e(9, 7), e(10, -1), e(0, 6)];
+        let mut parts = vec![
+            Part {
+                rows: &eq[7..9],
+                lanes: (0..LANES).map(|i| e(1, i as i64)).collect(),
+            },
+            Part {
+                rows: &eq[9..12],
+                lanes: (0..LANES).map(|i| e(i as i64, 3)).collect(),
+            },
+        ];
+        let mut lanes = (0..LANES)
+            .map(|i| ext(scalar(i as i64)))
+            .collect::<Vec<_>>();
+        let mut invalid: [Vec<E>; BITS] = std::array::from_fn(|width| {
+            (0..LANES)
+                .map(|i| {
+                    if i >= 1 << (width + 1) {
+                        e(2, 5)
+                    } else {
+                        E::zero()
+                    }
+                })
+                .collect()
+        });
+        let mut lane_eq = equality(&[e(12, 3); BITS]);
+        let gamma = e(5, 7);
+        let beta = e(4, 11);
+        let buckets = LaneBuckets::new(&keys, &eq, &digits, 8, &address, &parts, &invalid_rows);
+        let mut mass = [E::one(); LANES];
+        for bit in 0..BITS {
+            let mut direct = [E::zero(); 3];
+            for (row, (&key, (weight, table))) in keys
+                .iter()
+                .zip(linear_rows(&parts, keys.len(), &digits, &lanes))
+                .enumerate()
+            {
+                let key = key as usize;
+                let lane = key >> bit;
+                let pair = lane & !1;
+                let linear = |i| {
+                    let mut v = gamma * eq[row] + weight * table[i];
+                    if (8..11).contains(&row) {
+                        v += address[row - 8] * lanes[i];
+                    }
+                    for (width, interval) in invalid_rows.iter().enumerate() {
+                        if interval.contains(&row) {
+                            v += eq[row] * invalid[width][i];
+                        }
+                    }
+                    v
+                };
+                for (value, t) in direct.iter_mut().zip([0, 2, 3]) {
+                    let t = ext(scalar(t));
+                    let selected = mass[key] * if lane & 1 == 0 { E::one() - t } else { t };
+                    let a = linear(pair) * (E::one() - t) + linear(pair + 1) * t;
+                    let q = lane_eq[pair] * (E::one() - t) + lane_eq[pair + 1] * t;
+                    *value += selected * (a + beta * eq[row] * q * (selected - E::one()));
+                }
+            }
+            assert_eq!(
+                buckets.samples(bit, &mass, &lane_eq, &lanes, &invalid, &parts, gamma, beta),
+                direct
+            );
+            let r = e(11, 8);
+            for (key, value) in mass.iter_mut().enumerate() {
+                *value *= if key >> bit & 1 == 0 { E::one() - r } else { r };
+            }
+            for part in &mut parts {
+                fold(&mut part.lanes, r);
+            }
+            for table in &mut invalid {
+                fold(table, r);
+            }
+            fold(&mut lanes, r);
+            fold(&mut lane_eq, r);
+        }
     }
 
     #[test]

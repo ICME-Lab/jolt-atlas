@@ -84,6 +84,7 @@ dependencies = [
  "akita-types",
  "akita-verifier",
  "jolt-field",
+ "rayon",
  "tracing",
  "tracing-subscriber",
 ]

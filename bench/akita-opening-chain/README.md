@@ -74,7 +74,10 @@ tensors. A committed tensor referenced by two relations has one identity
 in the public program.
 
 Arithmetic reductions use fp64's quadratic extension, compressed
-sumcheck, and split equality. A projection evaluates activations at the
+sumcheck, and split equality. The public arithmetic program stores operands
+as blocks of constant or strided indices and values, with an explicit block
+only where the layout varies. Padding is implicit, and repeated operands
+within a relation share one sumcheck column. A projection evaluates activations at the
 sampled token point and weights at the sampled output-channel point.
 Products with the same padded contraction width share a compressed
 sumcheck. Causal attention scores are covered by disjoint rectangles and
@@ -107,8 +110,9 @@ packed lane indices. Arithmetic and projection sumchecks reduce digit
 evaluations to the same selector commitments using the lane weights
 0 through 15. The fused selector sumcheck combines repeated claims for a
 digit and checks Booleanity, Hamming weight and the allowed lanes for
-each digit width. It emits one Akita opening per physical shard. Lane
-rounds read sparse indices, and row rounds start after folding the lanes.
+each digit width. It emits one Akita opening per physical shard. The prover aggregates weights by the selected lane before the lane rounds.
+The lane-round messages use those aggregates. The row rounds then use the
+folded lane weights and the original sparse indices.
 Padding denotes a public read of address zero and does not allocate a
 live selector. The dense trace
 may span several dense Akita commitments. An opening across a trace
@@ -151,7 +155,7 @@ The independent verifier uses the expected public statement as its trust
 anchor. The statement pins the input, registered weights, trace and output
 commitments and includes the approved Akita schedule. The proof file
 carries the proofs for that statement. Regenerate earlier statement and proof
-files and re-export input files for format v11. Use `--size` to count the commitments without running
+files for proof format v12. Input files retain format `QWEN3S11`. Use `--size` to count the commitments without running
 the schedule search. Use `--trace-shard-vars N` to cap
 each trace commitment to a shipped domain of at most `N` variables.
 

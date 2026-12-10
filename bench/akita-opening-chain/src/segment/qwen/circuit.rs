@@ -1,7 +1,12 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
 
 use crate::segment::{
     exponent::{Relation, Row},
+    layout::{Packed, Sequence},
     maximum::Selection,
     projection::{Matrix, Projection},
     scalar, scores, selector,
@@ -45,7 +50,32 @@ impl Value {
 
 type Form = (i128, Value, Value);
 type Kind = Vec<(i128, Option<usize>, Option<usize>)>;
-type DotRows = BTreeMap<(usize, usize, usize), Vec<(Vec<Cell>, Vec<Cell>, Cell)>>;
+
+#[derive(Default)]
+struct DotColumns {
+    left: Sequence,
+    right: Sequence,
+    result: Sequence,
+}
+
+struct Arithmetic {
+    kind: Kind,
+    operands: Vec<Sequence>,
+}
+
+type DotRows = BTreeMap<(usize, usize, usize), DotColumns>;
+
+fn packed(group: Option<usize>, values: Sequence, live: usize, stride: usize) -> Operand {
+    Operand::Packed {
+        group,
+        layout: Arc::new(Packed {
+            values,
+            live,
+            stride,
+        }),
+    }
+}
+
 type Finished = (
     Vec<usize>,
     usize,
@@ -78,7 +108,7 @@ pub(super) struct Builder<'a> {
     selector_rows: usize,
     digit_sizes: [usize; selector::BITS],
     digit_keys: [selector::Digits; selector::BITS],
-    small: BTreeMap<Kind, Vec<Vec<Form>>>,
+    small: HashMap<u64, Vec<Arithmetic>>,
     dots: DotRows,
     projections: Vec<Projection>,
     reads: BTreeMap<usize, Reads>,
@@ -109,7 +139,7 @@ impl<'a> Builder<'a> {
             selector_rows: 0,
             digit_sizes: [0; selector::BITS],
             digit_keys: Default::default(),
-            small: BTreeMap::new(),
+            small: HashMap::new(),
             dots: BTreeMap::new(),
             projections: Vec::new(),
             reads: BTreeMap::new(),
@@ -167,30 +197,61 @@ impl<'a> Builder<'a> {
             .collect()
     }
 
-    fn constrain(&mut self, forms: Vec<Form>) {
+    fn constrain(&mut self, forms: impl IntoIterator<Item = Form> + Clone) -> Result<()> {
         if !self.emit {
-            return;
+            return Ok(());
         }
-        let key = forms
-            .iter()
-            .map(|&(scale, a, b)| (scale, a.group(), b.group()))
-            .collect();
-        self.small.entry(key).or_default().push(forms);
+        let shape = || {
+            forms
+                .clone()
+                .into_iter()
+                .map(|(scale, a, b)| (scale, a.group(), b.group()))
+        };
+        let mut hash = DefaultHasher::new();
+        for term in shape() {
+            term.hash(&mut hash);
+        }
+        let batches = self.small.entry(hash.finish()).or_default();
+        let batch = match batches
+            .iter_mut()
+            .find(|batch| batch.kind.iter().copied().eq(shape()))
+        {
+            Some(batch) => batch,
+            None => {
+                let kind: Kind = shape().collect();
+                let operands = (0..kind.len() * 2).map(|_| Sequence::default()).collect();
+                batches.push(Arithmetic { kind, operands });
+                batches.last_mut().unwrap()
+            }
+        };
+        for (column, value) in batch
+            .operands
+            .iter_mut()
+            .zip(forms.into_iter().flat_map(|(_, a, b)| [a, b]))
+        {
+            column.push(match value {
+                Value::Private(cell) => i64::try_from(cell.offset)?,
+                Value::Public(value) => i64::try_from(value)?,
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn affine(&mut self, role: usize, terms: &[(i128, Value)]) -> Result<Cell> {
         let result = self.put(role, |b| terms.iter().map(|&(c, a)| c * b.read(a)).sum())?;
         if self.emit {
-            let mut forms: Vec<_> = terms.iter().map(|&(c, a)| (c, a, 1.into())).collect();
-            forms.push((-1, result.into(), 1.into()));
-            self.constrain(forms);
+            self.constrain(terms.iter().map(|&(c, a)| (c, a, 1.into())).chain([(
+                -1,
+                result.into(),
+                1.into(),
+            )]))?;
         }
         Ok(result)
     }
 
     pub(super) fn mul(&mut self, a: Cell, b: Cell) -> Result<Cell> {
         let result = self.put(TRACE, |v| v.read(a.into()) * v.read(b.into()))?;
-        self.constrain(vec![(1, a.into(), b.into()), (-1, result.into(), 1.into())]);
+        self.constrain([(1, a.into(), b.into()), (-1, result.into(), 1.into())])?;
         Ok(result)
     }
 
@@ -202,10 +263,15 @@ impl<'a> Builder<'a> {
                 .sum()
         })?;
         if self.emit {
-            self.dots
+            let columns = self
+                .dots
                 .entry((a.len(), a[0].group, b[0].group))
-                .or_default()
-                .push((a.to_vec(), b.to_vec(), result));
+                .or_default();
+            for (&left, &right) in a.iter().zip(b) {
+                columns.left.push(i64::try_from(left.offset)?);
+                columns.right.push(i64::try_from(right.offset)?);
+            }
+            columns.result.push(i64::try_from(result.offset)?);
         }
         Ok(result)
     }
@@ -247,14 +313,11 @@ impl<'a> Builder<'a> {
         });
         let digits = self.digits(value, bits)?;
         if self.emit {
-            let mut forms: Vec<_> = terms
+            let columns = digits
                 .iter()
-                .map(|&(coeff, value)| (-coeff, value, 1.into()))
-                .collect();
-            for (digit, shift) in digits.into_iter().zip((0..bits).step_by(4)) {
-                forms.push((1 << shift, digit.into(), 1.into()));
-            }
-            self.constrain(forms);
+                .zip((0..bits).step_by(4))
+                .map(|(&digit, shift)| (1 << shift, digit.into(), 1.into()));
+            self.constrain(terms.iter().map(|&(c, v)| (-c, v, 1.into())).chain(columns))?;
         }
         Ok(())
     }
@@ -467,7 +530,7 @@ impl<'a> Builder<'a> {
         let db = self.affine(TRACE, &[(1, m.into()), (-1, b)])?;
         self.unsigned(da, bits)?;
         self.unsigned(db, bits)?;
-        self.constrain(vec![(1, da.into(), db.into())]);
+        self.constrain([(1, da.into(), db.into())])?;
         Ok(m)
     }
 
@@ -677,20 +740,24 @@ impl<'a> Builder<'a> {
         if self.emit {
             // Range-check the two expressions through their digits. Neither
             // the remainder nor the slack needs an additional committed cell.
-            let mut quotient = vec![
+            let quotient = [
                 (2, n.into(), 1.into()),
                 (1, d.into(), 1.into()),
                 (-2, d.into(), q.into()),
             ];
-            let mut bound = vec![(2, d.into(), 1.into()), (-1, 1.into(), 1.into())];
-            for (i, (low, high)) in low.into_iter().zip(high).enumerate() {
-                let radix = 1i128 << (4 * i);
-                quotient.push((-radix, low.into(), 1.into()));
-                bound.push((-radix, low.into(), 1.into()));
-                bound.push((-radix, high.into(), 1.into()));
-            }
-            self.constrain(quotient);
-            self.constrain(bound);
+            let bound = [(2, d.into(), 1.into()), (-1, 1.into(), 1.into())];
+            let range = |digits| {
+                (0..).zip(digits).map(|(i, &digit): (usize, &Cell)| {
+                    (-(1i128 << (4 * i)), digit.into(), 1.into())
+                })
+            };
+            self.constrain(quotient.into_iter().chain(range(low.iter())))?;
+            self.constrain(
+                bound
+                    .into_iter()
+                    .chain(range(low.iter()))
+                    .chain(range(high.iter())),
+            )?;
         }
         self.signed(q, bits)?;
         Ok(q)
@@ -718,80 +785,51 @@ impl<'a> Builder<'a> {
             return Err("Qwen3 tensor data have extra elements".into());
         }
         let mut equations = Vec::new();
-        for (kind, rows) in self.small {
-            let padded = rows.len().next_power_of_two();
-            let mut operands = Vec::new();
-            let mut terms = Vec::new();
-            for (term, (coefficient, ga, gb)) in kind.into_iter().enumerate() {
-                for (side, group) in [ga, gb].into_iter().enumerate() {
-                    let read = |row: &[Form]| if side == 0 { row[term].1 } else { row[term].2 };
-                    let operand = if let Some(group) = group {
-                        let mut indices = rows
-                            .iter()
-                            .map(|row| match read(row) {
-                                Value::Private(cell) => Some(cell.offset),
-                                Value::Public(_) => unreachable!(),
-                            })
-                            .collect::<Vec<_>>();
-                        indices.resize(padded, None);
-                        Operand::Committed { group, indices }
-                    } else {
-                        let mut values = rows
-                            .iter()
-                            .map(|row| match read(row) {
-                                Value::Public(value) => i64::try_from(value),
-                                Value::Private(_) => unreachable!(),
-                            })
-                            .collect::<std::result::Result<Vec<_>, _>>()?;
-                        values.resize(padded, 0);
-                        Operand::Public(values)
-                    };
-                    operands.push(operand);
+        let mut batches: Vec<_> = self.small.into_values().flatten().collect();
+        batches.sort_unstable_by(|a, b| a.kind.cmp(&b.kind));
+        for Arithmetic { kind, operands } in batches {
+            let rows = operands[0].len().next_power_of_two();
+            let mut unique: Vec<Operand> = Vec::new();
+            let columns = kind.iter().flat_map(|&(_, a, b)| [a, b]);
+            let indexes: Vec<_> = columns.zip(operands).map(|(group, values)| {
+                if let Some(i) = unique.iter().position(|operand| {
+                    matches!(operand, Operand::Packed { group: g, layout } if *g == group && layout.values == values)
+                }) {
+                    i
+                } else {
+                    unique.push(packed(group, values, 1, 1));
+                    unique.len() - 1
                 }
-                terms.push(Term {
-                    coefficient: i64::try_from(coefficient)?,
-                    left: 2 * term,
-                    right: 2 * term + 1,
-                });
-            }
+            }).collect();
+            let operands = unique;
+            let terms = kind
+                .into_iter()
+                .enumerate()
+                .map(|(i, (coefficient, _, _))| {
+                    Ok(Term {
+                        coefficient: i64::try_from(coefficient)?,
+                        left: indexes[2 * i],
+                        right: indexes[2 * i + 1],
+                    })
+                })
+                .collect::<Result<_>>()?;
             equations.push(Equation {
                 inner_len: 1,
-                rows: padded,
+                rows,
                 operands,
                 terms,
             });
         }
-        for ((inner, ga, gb), rows) in self.dots {
+        for ((inner, ga, gb), columns) in self.dots {
+            let rows = columns.result.len().next_power_of_two();
             let inner_len = inner.next_power_of_two();
-            let padded = rows.len().next_power_of_two();
-            let make = |right: bool| {
-                let mut indices = Vec::with_capacity(padded * inner_len);
-                for (a, b, _) in &rows {
-                    let values = if right { b } else { a };
-                    indices.extend(values.iter().map(|cell| Some(cell.offset)));
-                    indices.resize(indices.len() + inner_len - inner, None);
-                }
-                indices.resize(padded * inner_len, None);
-                Operand::Committed {
-                    group: if right { gb } else { ga },
-                    indices,
-                }
-            };
-            let mut values = vec![None; padded * inner_len];
-            for (i, (_, _, value)) in rows.iter().enumerate() {
-                values[i * inner_len] = Some(value.offset);
-            }
-            // The zero padding on the output column implicitly selects lane zero.
             equations.push(Equation {
                 inner_len,
-                rows: padded,
+                rows,
                 operands: vec![
-                    make(false),
-                    make(true),
-                    Operand::Committed {
-                        group: self.roles[TRACE],
-                        indices: values,
-                    },
+                    packed(Some(ga), columns.left, inner, inner_len),
+                    packed(Some(gb), columns.right, inner, inner_len),
+                    packed(Some(self.roles[TRACE]), columns.result, 1, inner_len),
                     Operand::Constant(1),
                 ],
                 terms: vec![

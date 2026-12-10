@@ -1,0 +1,188 @@
+Qwen3-0.6B v12 compact arithmetic and selector histogram CPU profile
+Same layer-zero Q10 checkpoint and token prefixes as qwen3-v11-cpu-profile.log; Apple M3 Pro (5 P cores and 6 E cores), 18 GiB, macOS 15.7.4, Rust 1.99.1 release, RAYON_NUM_THREADS=4, RUST_MIN_STACK=33554432. The timed build adds only phase markers. Each case runs once in a fresh process through proof generation and verification. The selector lane_histograms timer includes gathering the weighted key buckets; lane_rounds covers evaluating the round polynomials from those buckets. The lane_rounds timer in the v11 profile includes generating the row equality values and the direct per-row round scans, so compare selector_checks for the complete phase. The timing driver sampled RSS approximately twice per second and logged the most recent completed top-level phase at each sample. These are CPU measurements.
+
+128 tokens
+Input, weights, trace and output field elements: [131072, 15730944, 10910720, 131072]
+Trace shards: 1, 33554432 elements per shard
+Native Shout selectors: 55723808 rows in 2 shards of 29 variables
+phase layout 0.191899000
+phase plan 2.106666417
+Grouped Akita schedule selected
+phase setup_and_input 0.050595250
+phase register_weights 0.125224291
+phase trace 5.708740375
+phase compile_and_pack 4.221646875
+phase commit_dense 0.100188833
+phase commit_selectors 11.549048125
+detail prove statement_bind 0.742511208
+detail prove arithmetic 4.392388583
+detail prove projections 0.086445542
+detail prove maximum 0.003610042
+detail prove exponent 0.024013375
+detail prove virtual_scores 0.039961792
+detail prove shout_read 0.182226792
+selector routing 0.114406708
+selector load_keys 0.015888875
+selector route_addresses 0.000004334
+selector coefficients 0.898098917
+selector lane_histograms 0.022845291
+selector lane_rounds 0.000022292
+selector row_rounds 1.648193917
+selector load_keys 0.013757541
+selector route_addresses 0.001975750
+selector coefficients 0.379975959
+selector lane_histograms 0.017919625
+selector lane_rounds 0.000024667
+selector row_rounds 1.570076166
+detail prove selector_checks 4.720556416
+detail prove dense_opening_reduction 2.327590250
+phase sumcheck 12.532086750
+phase opening 1.618645917
+phase prove_total 14.150834417
+detail verify statement_bind 0.740959625
+detail verify arithmetic 0.214610417
+detail verify projections 0.000163708
+detail verify maximum 0.000711333
+detail verify exponent 0.000592667
+detail verify virtual_scores 0.004885916
+detail verify shout_read 0.009876500
+detail verify selector_checks 1.140138458
+detail verify dense_opening_reduction 0.699175958
+phase verify 2.839798250
+phase end_to_end 41.045012458
+Qwen3 layer verified: reductions=1735744 opening=112900
+       41.49 real        70.61 user         1.38 sys
+          5217927168  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              897839  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   9  voluntary context switches
+               17499  involuntary context switches
+       1789567423263  instructions retired
+        263741674336  cycles elapsed
+          4778488256  peak memory footprint
+benchmark exit=0 rss_guard=False elapsed_s=41.8980
+sampled_rss_kib_after before_layout 226544
+sampled_rss_kib_after layout 331072
+sampled_rss_kib_after register_weights 1321440
+sampled_rss_kib_after trace 2034656
+sampled_rss_kib_after commit_dense 2865312
+sampled_rss_kib_after commit_selectors 4988752
+sampled_rss_kib_after sumcheck 3251056
+sampled_rss_kib_after prove_total 2715872
+
+256 tokens
+Input, weights, trace and output field elements: [262144, 15730944, 22083584, 262144]
+Trace shards: 1, 33554432 elements per shard
+Native Shout selectors: 115416880 rows in 4 shards of 29 variables
+phase layout 0.284604250
+phase plan 2.098493417
+Grouped Akita schedule selected
+phase setup_and_input 0.082342250
+phase register_weights 0.123875000
+phase trace 11.401823708
+phase compile_and_pack 8.380620250
+phase commit_dense 0.134108417
+phase commit_selectors 23.171059375
+detail prove statement_bind 1.337889000
+detail prove arithmetic 8.606827125
+detail prove projections 0.126166667
+detail prove maximum 0.009297208
+detail prove exponent 0.096638625
+detail prove virtual_scores 0.108360834
+detail prove shout_read 0.456480250
+selector routing 0.253426541
+selector load_keys 0.015939959
+selector route_addresses 0.000006917
+selector coefficients 1.020045375
+selector lane_histograms 0.046374500
+selector lane_rounds 0.000029958
+selector row_rounds 1.840850792
+selector load_keys 0.017609292
+selector route_addresses 0.000008875
+selector coefficients 0.937241333
+selector lane_histograms 0.023208667
+selector lane_rounds 0.000020208
+selector row_rounds 1.573694458
+selector load_keys 0.016840208
+selector route_addresses 0.000010667
+selector coefficients 0.636567708
+selector lane_histograms 0.023728292
+selector lane_rounds 0.000020375
+selector row_rounds 1.585745292
+selector load_keys 0.015125375
+selector route_addresses 0.008478708
+selector coefficients 0.279134333
+selector lane_histograms 0.013395833
+selector lane_rounds 0.000030166
+selector row_rounds 1.588148667
+detail prove selector_checks 9.979783875
+detail prove dense_opening_reduction 2.493545625
+phase sumcheck 23.237005708
+phase opening 2.597025792
+phase prove_total 25.834185083
+detail verify statement_bind 1.312715875
+detail verify arithmetic 0.427999667
+detail verify projections 0.000186333
+detail verify maximum 0.000935416
+detail verify exponent 0.002579667
+detail verify virtual_scores 0.018095459
+detail verify shout_read 0.029060333
+detail verify selector_checks 2.412622917
+detail verify dense_opening_reduction 1.273576542
+phase verify 5.518834042
+phase end_to_end 77.030346583
+Qwen3 layer verified: reductions=2953312 opening=124474
+       77.14 real       137.59 user         2.61 sys
+          5038653440  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+             1707877  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   9  voluntary context switches
+               34887  involuntary context switches
+       3532779864671  instructions retired
+        512582808592  cycles elapsed
+          6540623168  peak memory footprint
+benchmark exit=0 rss_guard=False elapsed_s=77.1616
+sampled_rss_kib_after layout 371792
+sampled_rss_kib_after setup_and_input 1232080
+sampled_rss_kib_after register_weights 1369792
+sampled_rss_kib_after trace 2832768
+sampled_rss_kib_after commit_dense 3688640
+sampled_rss_kib_after commit_selectors 4898656
+sampled_rss_kib_after sumcheck 4461600
+sampled_rss_kib_after prove_total 3507216
+sampled_rss_kib_after end_to_end 0
+
+Small checkpoint and two-layer validation (before eliminating the redundant equality-weight scan)
+Input, weights, trace and output field elements: [3072, 15730944, 252720, 3072]
+Trace shards: 1, 2097152 elements per shard
+Native Shout selectors: 1255224 rows in 1 shards of 25 variables
+Grouped Akita schedule selected
+Qwen3 layer verified: reductions=83872 opening=90326
+Qwen3 layer verified from public statement and proof
+
+running 1 test
+Planning the first Qwen3 stage
+Planning the second Qwen3 stage
+Using both grouped Qwen3 schedules
+Qwen3 two-layer proof: reductions=[15520, 15520] opening=105338
+test qwen3_layers_fold_with_the_same_hidden_commitment ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 9.90s

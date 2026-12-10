@@ -1,6 +1,7 @@
 //! Segment statements share tensor identities between arithmetic and lookup constraints.
 pub mod akita;
 pub mod exponent;
+pub mod layout;
 pub mod maximum;
 pub mod projection;
 pub mod qwen;
@@ -29,6 +30,10 @@ enum Basis {
         source: exponent::Source,
     },
     Dense(Rc<[E]>),
+    Packed {
+        layout: Arc<layout::Packed>,
+        weights: Rc<[E]>,
+    },
     Matrix {
         rows: Rc<[E]>,
         columns: Rc<[E]>,
@@ -42,6 +47,7 @@ impl Basis {
             Self::Exponent {
                 weights, source, ..
             } => weights.len() * source.count(),
+            Self::Packed { layout, .. } => layout.values.len(),
             _ => indices.len(),
         }
     }
@@ -63,6 +69,7 @@ impl Basis {
                     },
                 )
             }
+            Self::Packed { layout, .. } => Some(layout.values.get(position) as usize),
             _ => indices[position],
         }
     }
@@ -87,6 +94,14 @@ impl Basis {
                     visit(
                         cell,
                         mix * weights[position / count] * source.factor(position % count),
+                    );
+                }
+            }
+            Self::Packed { layout, weights } => {
+                for cell in range {
+                    visit(
+                        layout.values.get(cell) as usize,
+                        mix * weights[layout.position(cell)],
                     );
                 }
             }
@@ -178,6 +193,10 @@ fn site(stage: u32, index: usize) -> ProtocolSiteId {
 pub enum Operand {
     Public(Vec<i64>),
     Constant(i64),
+    Packed {
+        group: Option<usize>,
+        layout: Arc<layout::Packed>,
+    },
     Committed {
         group: usize,
         indices: Vec<Option<usize>>,
@@ -504,6 +523,28 @@ impl Segment {
                             }
                         }
                     }
+                    Operand::Packed { group, layout } => {
+                        let live = layout.values.len();
+                        if layout.live == 0
+                            || layout.stride != equation.inner_len
+                            || layout.live > layout.stride
+                            || live == 0
+                            || live % layout.live != 0
+                            || live / layout.live > equation.rows
+                        {
+                            return Err("invalid compact arithmetic operand shape".into());
+                        }
+                        bytes.push(3);
+                        append_word(&mut bytes, layout.live);
+                        bytes.push(u8::from(group.is_some()));
+                        if let Some(group) = group {
+                            append_word(&mut bytes, *group);
+                        }
+                        let limit = group
+                            .map(|group| operand_len(group, spans, &self.digit_sizes))
+                            .transpose()?;
+                        layout.values.bind(&mut bytes, limit)?;
+                    }
                     _ => return Err("operand has the wrong domain".into()),
                 }
             }
@@ -537,7 +578,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v11"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v12"),
             Some(witness),
         )
     }
@@ -545,7 +586,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v11", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v12", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -586,6 +627,19 @@ impl Segment {
                     .iter()
                     .map(|operand| match operand {
                         Operand::Constant(value) => Column::Constant(ext(scalar(*value))),
+                        Operand::Packed {
+                            group: None,
+                            layout,
+                        } if layout.live == layout.stride && layout.values.uniform().is_some() => {
+                            Column::Prefix {
+                                live: layout.values.len(),
+                                value: ext(scalar(layout.values.uniform().unwrap())),
+                                tail: E::zero(),
+                            }
+                        }
+                        Operand::Packed { group, layout } => {
+                            Column::Packed(layout, *group, witness)
+                        }
                         Operand::Public(values) => {
                             Column::Dense(values.iter().map(|&x| ext(scalar(x))).collect())
                         }
@@ -630,6 +684,43 @@ impl Segment {
                             .fold(E::zero(), |acc, (&v, &w)| acc + ext(scalar(v)) * w);
                         if witness.is_none() && expected != value {
                             return Err("public operand does not match its evaluation".into());
+                        }
+                    }
+                    Operand::Packed {
+                        group: Some(group),
+                        layout,
+                    } => openings.push((
+                        *group,
+                        &[][..],
+                        Basis::Packed {
+                            layout: Arc::clone(layout),
+                            weights: Rc::clone(&basis),
+                        },
+                        value,
+                    )),
+                    Operand::Packed {
+                        group: None,
+                        layout,
+                    } => {
+                        if witness.is_none() {
+                            let expected = if let Some(value) = layout
+                                .values
+                                .uniform()
+                                .filter(|_| layout.live == layout.stride)
+                            {
+                                ext(scalar(value))
+                                    * selector::prefix_weight(layout.values.len(), &point)
+                            } else {
+                                (0..layout.values.len()).fold(E::zero(), |acc, cell| {
+                                    acc + ext(scalar(layout.values.get(cell)))
+                                        * basis[layout.position(cell)]
+                                })
+                            };
+                            if expected != value {
+                                return Err(
+                                    "compact public operand does not match its evaluation".into()
+                                );
+                            }
                         }
                     }
                     Operand::Committed { group, indices } => openings.push((

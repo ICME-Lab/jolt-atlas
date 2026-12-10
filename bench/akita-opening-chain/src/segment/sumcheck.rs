@@ -83,6 +83,16 @@ pub(super) enum Column<'a> {
     Dense(Vec<E>),
     Base(&'a [F]),
     Generated(&'a dyn Fn(usize) -> E),
+    Packed(
+        &'a super::layout::Packed,
+        Option<usize>,
+        super::WitnessView<'a>,
+    ),
+    Prefix {
+        live: usize,
+        value: E,
+        tail: E,
+    },
     Digits(&'a [Option<usize>], &'a super::selector::Digits),
     Constant(E),
 }
@@ -93,6 +103,21 @@ impl Column<'_> {
             Self::Dense(values) => values[i],
             Self::Base(values) => ext(values[i]),
             Self::Generated(value) => value(i),
+            Self::Packed(layout, group, witness) => layout.value_at(i).map_or(E::zero(), |value| {
+                ext(group.map_or_else(
+                    || super::scalar(value),
+                    |group| witness.get(group, value as usize),
+                ))
+            }),
+            Self::Prefix { live, value, tail } => {
+                if i < *live {
+                    *value
+                } else if i == *live {
+                    *tail
+                } else {
+                    E::zero()
+                }
+            }
             Self::Constant(value) => *value,
             Self::Digits(indices, values) => {
                 indices[i].map_or(E::zero(), |i| ext(F::from_u64(u64::from(values.get(i)))))
@@ -103,6 +128,14 @@ impl Column<'_> {
     fn bind(&mut self, r: E, width: usize) {
         match self {
             Self::Constant(_) => {}
+            Self::Prefix { live, value, tail } => {
+                *tail = if *live & 1 == 0 {
+                    *tail * (E::one() - r)
+                } else {
+                    *value + (*tail - *value) * r
+                };
+                *live /= 2;
+            }
             Self::Base(values) => {
                 *self = Self::Dense(
                     values
@@ -114,7 +147,7 @@ impl Column<'_> {
                         .collect(),
                 );
             }
-            Self::Digits(..) | Self::Generated(_) => {
+            Self::Digits(..) | Self::Generated(_) | Self::Packed(..) => {
                 *self = Self::Dense(
                     (0..width / 2)
                         .map(|i| {

@@ -56,10 +56,15 @@ type Finished = (
 
 struct Reads {
     table: Vec<i64>,
-    rows: usize,
     addresses: Vec<Cell>,
     outputs: Vec<Cell>,
     address_bits: Vec<Vec<Option<usize>>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PositiveDivisor {
+    cell: Cell,
+    remainder_bits: u32,
 }
 
 pub(super) struct Builder<'a> {
@@ -187,8 +192,6 @@ impl<'a> Builder<'a> {
             let last = (bits % 4) as usize;
             for (width, rows) in [(4, full), (last, usize::from(last != 0))] {
                 if rows != 0 {
-                    let table = &DIGITS[..1 << width];
-                    self.note_reads(width, table, rows);
                     self.sizes[self.roles[TRACE]] += rows * (width + 1);
                 }
             }
@@ -431,23 +434,19 @@ impl<'a> Builder<'a> {
         });
     }
 
-    fn note_reads(&mut self, kind: usize, table: &[i64], count: usize) -> &mut Reads {
+    fn reads(&mut self, kind: usize, table: &[i64]) -> &mut Reads {
         let width = table.len().next_power_of_two().ilog2() as usize;
-        let reads = self.reads.entry(kind).or_insert_with(|| Reads {
+        self.reads.entry(kind).or_insert_with(|| Reads {
             table: table.to_vec(),
-            rows: 0,
             addresses: vec![],
             outputs: vec![],
             address_bits: vec![vec![]; width],
-        });
-        reads.rows += count;
-        reads
+        })
     }
 
     fn register(&mut self, kind: usize, table: &[i64], address: Cell, output: Cell) -> Result<()> {
         let width = table.len().next_power_of_two().ilog2() as usize;
         if !self.emit && self.witness.is_none() {
-            self.note_reads(kind, table, 1);
             self.sizes[self.roles[TRACE]] += width;
             return Ok(());
         }
@@ -458,9 +457,8 @@ impl<'a> Builder<'a> {
                 cells.push(Some(flag.offset));
             }
         }
-        let emit = self.emit;
-        let reads = self.note_reads(kind, table, 1);
-        if emit {
+        if self.emit {
+            let reads = self.reads(kind, table);
             reads.addresses.push(address);
             reads.outputs.push(output);
             for (to, cell) in reads.address_bits.iter_mut().zip(cells) {
@@ -587,32 +585,63 @@ impl<'a> Builder<'a> {
         Ok(q)
     }
 
-    pub(super) fn round_div(&mut self, n: Cell, d: Cell, bits: u32) -> Result<Cell> {
-        if self.witness.is_some() && self.read(d.into()) <= 0 {
+    /// The caller derives the upper bound from the constraints on the divisor.
+    pub(super) fn positive_divisor(
+        &mut self,
+        cell: Cell,
+        maximum: u128,
+    ) -> Result<PositiveDivisor> {
+        let twice = maximum
+            .checked_mul(2)
+            .ok_or("Qwen3 divisor bound overflow")?;
+        if twice == 0 || twice >= 1 << 62 {
+            return Err("Qwen3 divisor range exceeds the field margin".into());
+        }
+        self.unsigned_form(&[(1, cell.into()), (-1, 1.into())], maximum.ilog2() + 1)?;
+        Ok(PositiveDivisor {
+            cell,
+            remainder_bits: (twice - 1).ilog2() + 1,
+        })
+    }
+
+    pub(super) fn round_div(
+        &mut self,
+        n: Cell,
+        divisor: PositiveDivisor,
+        bits: u32,
+    ) -> Result<Cell> {
+        let d = divisor.cell;
+        let value = self.witness.as_ref().map(|_| self.read(d.into()));
+        if value.is_some_and(|value| value <= 0) {
             return Err("nonpositive Qwen3 divisor".into());
         }
         let q = self.put(TRACE, |b| {
             let divisor = b.read(d.into());
             (2 * b.read(n.into()) + divisor).div_euclid(2 * divisor)
         })?;
-        let remainder = self.put(TRACE, |b| {
-            let divisor = b.read(d.into());
-            (2 * b.read(n.into()) + divisor).rem_euclid(2 * divisor)
-        })?;
-        self.constrain(vec![
-            (2, n.into(), 1.into()),
-            (1, d.into(), 1.into()),
-            (-2, d.into(), q.into()),
-            (-1, remainder.into(), 1.into()),
-        ]);
-        let slack = self.affine(
-            TRACE,
-            &[(2, d.into()), (-1, remainder.into()), (-1, 1.into())],
-        )?;
-        let positive = self.affine(TRACE, &[(1, d.into()), (-1, 1.into())])?;
-        self.unsigned(remainder, 40)?;
-        self.unsigned(slack, 40)?;
-        self.unsigned(positive, 39)?;
+        let remainder = value.map(|d| (2 * self.read(n.into()) + d).rem_euclid(2 * d));
+        let slack = remainder.zip(value).map(|(r, d)| 2 * d - 1 - r);
+        let width = divisor.remainder_bits;
+        let low = self.digits(remainder, width)?;
+        let high = self.digits(slack, width)?;
+        if self.emit {
+            // Range-check the two expressions through their digits. Neither
+            // the remainder nor the slack needs an additional committed cell.
+            let mut quotient = vec![
+                (2, n.into(), 1.into()),
+                (1, d.into(), 1.into()),
+                (-2, d.into(), q.into()),
+            ];
+            let mut bound = vec![(2, d.into(), 1.into()), (-1, 1.into(), 1.into())];
+            for (i, (low, high)) in low.into_iter().zip(high).enumerate() {
+                let radix = 1i128 << (4 * i);
+                quotient.push((-radix, low.into(), 1.into()));
+                bound.push((-radix, low.into(), 1.into()));
+                bound.push((-radix, high.into(), 1.into()));
+            }
+            self.constrain(quotient);
+            self.constrain(bound);
+        }
         self.signed(q, bits)?;
         Ok(q)
     }
@@ -631,30 +660,12 @@ impl<'a> Builder<'a> {
         Ok(root)
     }
 
-    pub(super) fn finish(mut self) -> Result<Finished> {
+    pub(super) fn finish(self) -> Result<Finished> {
         if self
             .source
             .is_some_and(|(input, weights)| [input.len(), weights.len()] != self.consumed)
         {
             return Err("Qwen3 tensor data have extra elements".into());
-        }
-        for key in self.reads.keys().copied().collect::<Vec<_>>() {
-            let reads = &self.reads[&key];
-            let padding = reads.rows.next_power_of_two() - reads.rows;
-            if padding > 0 {
-                let table = reads.table.clone();
-                let address = self.put(TRACE, |_| 0)?;
-                let output = self.put(TRACE, |_| table[0] as i128)?;
-                // Padded rows use address zero and the first table entry.
-                if !self.emit && self.witness.is_none() {
-                    self.sizes[self.roles[TRACE]] +=
-                        padding * table.len().next_power_of_two().ilog2() as usize;
-                    continue;
-                }
-                for _ in 0..padding {
-                    self.register(key, &table, address, output)?;
-                }
-            }
         }
         let mut equations = Vec::new();
         for (kind, rows) in self.small {

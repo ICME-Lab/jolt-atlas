@@ -20,10 +20,14 @@ impl Lookup {
     }
 
     pub(super) fn checks(&self) -> Vec<Equation> {
-        let rows = self.output.len();
-        let committed = |indices: &[Option<usize>]| Operand::Committed {
-            group: self.group,
-            indices: indices.to_vec(),
+        let rows = self.output.len().next_power_of_two();
+        let committed = |indices: &[Option<usize>]| {
+            let mut indices = indices.to_vec();
+            indices.resize(rows, None);
+            Operand::Committed {
+                group: self.group,
+                indices,
+            }
         };
         let term = |coefficient, left, right| Term {
             coefficient,
@@ -59,7 +63,8 @@ impl Lookup {
 
     pub(super) fn validate(&self, len: usize) -> Result<()> {
         let rows = self.output.len();
-        if !rows.is_power_of_two()
+        if rows == 0
+            || rows.checked_next_power_of_two().is_none()
             || self.table.len() < 2
             || self.bits() > 32
             || self.address.len() != rows
@@ -99,7 +104,8 @@ impl Lookup {
         {
             return Ok(Vec::new());
         }
-        let rows = self.output.len();
+        let live = self.output.len();
+        let rows = live.next_power_of_two();
         let row_vars = rows.ilog2() as usize;
         let anchor: Vec<E> = ext_challenges(channel, site(stage, 0), row_vars)?;
         let row_weights = equality(&anchor);
@@ -117,60 +123,92 @@ impl Lookup {
         let mut table: Vec<_> = (0..1usize << self.bits())
             .map(|i| self.table.get(i).map_or(mix, |&value| ext(scalar(value))))
             .collect();
-        let mut choices = if let Some(source) = witness {
-            let mut choices = vec![0; rows];
-            for (bit, plane) in self.address_bits.iter().enumerate() {
-                for (choice, cell) in choices.iter_mut().zip(plane) {
-                    if cell.is_some_and(|i| source.get(self.group, i) == F::one()) {
-                        *choice |= 1 << bit;
-                    }
+        let keys = witness
+            .map(|source| {
+                self.address
+                    .iter()
+                    .map(|cell| {
+                        let value = cell.map_or(0, |i| source.get(self.group, i).to_limbs());
+                        if value >= table.len() as u64 {
+                            return Err("Shout address outside its padded domain".into());
+                        }
+                        Ok(value as u32)
+                    })
+                    .collect::<Result<Vec<_>>>()
+            })
+            .transpose()?;
+
+        // Padding denotes public reads of table[0]. Its weight belongs in
+        // the lookup claim, while the output opening contains the live rows.
+        let padding = row_weights[live..]
+            .iter()
+            .copied()
+            .fold(E::zero(), |a, b| a + b);
+        let mut root = output[0] + padding * table[0];
+        let mut histogram = None;
+        let mut sparse = Vec::new();
+        if let Some(keys) = &keys {
+            if keys.len() >= table.len() {
+                // Atlas ReadRaf: group the equality weights by address once,
+                // then fold this table-sized vector alongside the LUT.
+                let mut bins = vec![E::zero(); table.len()];
+                bins[0] = padding;
+                for (&key, &weight) in keys.iter().zip(&row_weights) {
+                    bins[key as usize] += weight;
+                }
+                histogram = Some(bins);
+            } else {
+                sparse.extend(keys.iter().copied().zip(row_weights.iter().copied()));
+                if live < rows {
+                    sparse.push((0, padding));
                 }
             }
-            choices
-        } else {
-            Vec::new()
-        };
-        let mut root = output[0];
+        }
+
         let mut addr = Vec::new();
-        let mut scales = row_weights.clone();
         for round in 0..self.bits() {
-            let mut samples = vec![E::zero(); 2];
-            if witness.is_some() {
-                for (&choice, &scale) in choices.iter().zip(&scales) {
-                    let lo = table[choice & !1];
-                    let hi = table[choice | 1];
-                    let digit = choice & 1;
-                    if digit == 0 {
-                        samples[0] += scale * lo;
-                    }
-                    let selector2 = if digit == 0 {
-                        -E::one()
+            let mut samples = [E::zero(); 2];
+            if let Some(bins) = &histogram {
+                for (weights, values) in bins.chunks_exact(2).zip(table.chunks_exact(2)) {
+                    samples[0] += weights[0] * values[0];
+                    samples[1] += (weights[1] + weights[1] - weights[0])
+                        * (values[1] + values[1] - values[0]);
+                }
+            } else {
+                for &(choice, weight) in &sparse {
+                    let lo = table[(choice & !1) as usize];
+                    let hi = table[(choice | 1) as usize];
+                    let at_two = weight + weight;
+                    if choice & 1 == 0 {
+                        samples[0] += weight * lo;
+                        samples[1] -= weight * (hi + hi - lo);
                     } else {
-                        E::one() + E::one()
-                    };
-                    samples[1] += scale * selector2 * (hi + hi - lo);
+                        samples[1] += at_two * (hi + hi - lo);
+                    }
                 }
             }
             let r = sample_round(channel, stage, 3 + round, &mut samples, &mut root)?;
-            for (index, scale) in choices.iter_mut().zip(&mut scales) {
-                *scale *= if *index & 1 == 0 { E::one() - r } else { r };
-                *index >>= 1;
+            if let Some(bins) = &mut histogram {
+                fold(bins, r);
+            } else {
+                for (key, weight) in &mut sparse {
+                    *weight *= if *key & 1 == 0 { E::one() - r } else { r };
+                    *key >>= 1;
+                }
             }
             fold(&mut table, r);
             addr.push(r);
         }
         let binary_selector = |r: E, bit: E| (E::one() - r) + (r + r - E::one()) * bit;
-        let mut columns: Vec<Vec<E>> = witness.map_or_else(Vec::new, |source| {
-            self.address_bits
-                .iter()
-                .map(|plane| {
-                    plane
-                        .iter()
-                        .map(|cell| cell.map_or(E::zero(), |i| ext(source.get(self.group, i))))
-                        .collect()
-                })
-                .collect()
-        });
+        // Keep one address per row through the first row round. Only its
+        // folded bit evaluations need extension-field storage.
+        let mut columns: Option<Vec<Vec<E>>> = None;
+        let key_at = |row| {
+            keys.as_ref()
+                .and_then(|keys| keys.get(row))
+                .copied()
+                .unwrap_or(0)
+        };
         let degree = self.address_bits.len() + 1;
         let mut point = Vec::new();
         let mut eq_scale = E::one();
@@ -181,33 +219,72 @@ impl Lookup {
                 for (sample, t) in samples.iter_mut().zip(std::iter::once(0).chain(2..=degree)) {
                     let t = ext(scalar(t as i64));
                     let eq = eq_scale * ((E::one() - anchor[j]) * (E::one() - t) + anchor[j] * t);
-                    for (i, &w) in tail.iter().enumerate() {
-                        let product =
-                            columns
-                                .iter()
-                                .zip(&addr)
-                                .fold(table[0], |acc, (column, &r)| {
-                                    let bit =
-                                        column[2 * i] + (column[2 * i + 1] - column[2 * i]) * t;
-                                    acc * binary_selector(r, bit)
+                    if let Some(columns) = &columns {
+                        for (i, &w) in tail.iter().enumerate() {
+                            let product =
+                                columns
+                                    .iter()
+                                    .zip(&addr)
+                                    .fold(table[0], |acc, (column, &r)| {
+                                        let bit =
+                                            column[2 * i] + (column[2 * i + 1] - column[2 * i]) * t;
+                                        acc * binary_selector(r, bit)
+                                    });
+                            *sample += w * product;
+                        }
+                    } else {
+                        let factors: Vec<_> = addr
+                            .iter()
+                            .map(|&r| {
+                                [E::zero(), t, E::one() - t, E::one()]
+                                    .map(|bit| binary_selector(r, bit))
+                            })
+                            .collect();
+                        for (i, &w) in tail.iter().enumerate() {
+                            let (lo, hi) = (key_at(2 * i), key_at(2 * i + 1));
+                            let product =
+                                factors.iter().enumerate().fold(table[0], |acc, (bit, f)| {
+                                    let pair = (((lo >> bit) & 1) << 1) | ((hi >> bit) & 1);
+                                    acc * f[pair as usize]
                                 });
-                        *sample += w * product;
+                            *sample += w * product;
+                        }
                     }
                     *sample *= eq;
                 }
             }
             let r = sample_round(channel, stage, 3 + self.bits() + j, &mut samples, &mut root)?;
-            for column in &mut columns {
-                fold(column, r);
+            if let Some(columns) = &mut columns {
+                for column in columns {
+                    fold(column, r);
+                }
+            } else if witness.is_some() {
+                let bits = [E::zero(), r, E::one() - r, E::one()];
+                columns = Some(
+                    (0..self.bits())
+                        .map(|bit| {
+                            (0..rows / 2)
+                                .map(|row| {
+                                    let lo = (key_at(2 * row) >> bit) & 1;
+                                    let hi = (key_at(2 * row + 1) >> bit) & 1;
+                                    bits[((lo << 1) | hi) as usize]
+                                })
+                                .collect()
+                        })
+                        .collect(),
+                );
             }
             eq_scale *= anchor[j] * r + (E::one() - anchor[j]) * (E::one() - r);
             point.push(r);
         }
-        let mut values = if witness.is_some() {
-            columns.iter().map(|column| column[0]).collect()
-        } else {
-            vec![E::zero(); self.address_bits.len()]
-        };
+        let mut values: Vec<E> = columns.map_or_else(
+            || {
+                (0..self.bits())
+                    .map(|bit| ext(scalar(((key_at(0) >> bit) & 1) as i64)))
+                    .collect()
+            },
+            |columns| columns.iter().map(|column| column[0]).collect(),
+        );
         exchange_extension_group::<F, E, _>(
             channel,
             site(stage, 3 + self.bits() + row_vars),

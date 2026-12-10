@@ -1,7 +1,7 @@
 //! Public Q10 Qwen3 layer program. Compilation reads no private tensor values.
 mod circuit;
 
-use super::{Equation, F, Group, Result, Segment, shout::Lookup};
+use super::{shout::Lookup, Equation, Group, Result, Segment, F};
 use circuit::{Builder, Cell, Value};
 
 const Q: i128 = 1024;
@@ -379,10 +379,12 @@ impl Layout {
                 TRACE,
                 &[(1, mean.into()), (1, (self.epsilon as i128).into())],
             )?;
-            let root = b.sqrt(radicand, self.activation_bits + 6)?;
+            let root_bits = self.activation_bits + 6;
+            let root = b.sqrt(radicand, root_bits)?;
+            let divisor = b.positive_divisor(root, (1u128 << root_bits) - 1)?;
             for (&x, &gain) in row.iter().zip(gain) {
                 let n = b.affine(TRACE, &[(Q * 64, x.into())])?;
-                let normalized = b.round_div(n, root, self.activation_bits)?;
+                let normalized = b.round_div(n, divisor, self.activation_bits)?;
                 let raw = b.mul(normalized, gain)?;
                 result.push(b.fixed_div(raw, Q, self.activation_bits)?);
             }
@@ -436,6 +438,7 @@ impl Layout {
         // provable and the integer product is bounded independently of them.
         let saturated_gap = (last * address_divisor + scale - 1) / scale;
         let clip_bits = score_bits.max((saturated_gap as u128).ilog2() + 1);
+        let max_weight = *self.exp.iter().max().ok_or("empty exponent table")? as u128;
         let mut output = vec![None; q.len()];
         let head = |cells: &[Cell], count: usize, h: usize| {
             (0..self.tokens)
@@ -472,7 +475,9 @@ impl Layout {
                     .iter()
                     .map(|&weight| (1, weight.into()))
                     .collect();
-                denominators.push(b.affine(TRACE, &terms)?);
+                let denominator = b.affine(TRACE, &terms)?;
+                denominators
+                    .push(b.positive_divisor(denominator, row_weights.len() as u128 * max_weight)?);
                 weights.push(row_weights);
             }
             let numerators = b.weighted_values(&weights, &values, d)?;

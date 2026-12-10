@@ -386,7 +386,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v5"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v6"),
             Some(witness),
         )
     }
@@ -394,7 +394,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v5", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v6", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)

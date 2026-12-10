@@ -118,3 +118,22 @@ Input, weights, trace and output field elements: [1048576, 15730944, 5720541162,
 Trace shards: 11, 536870912 elements per shard
 The CLI was stopped after sizing and reporting the shards. The check did not select a grouped schedule or produce a proof.
 The trace elements alone correspond to 42.62 GiB of unpadded fp64 data, excluding program indices, padded cells, proof workspace and commitment storage.
+
+v6 sizing check, Qwen3-0.6B layer zero at 1,024 tokens
+Input, weights, trace and output field elements: [1048576, 15730944, 3909205952, 1048576]
+Trace shards: 8, 536870912 elements per shard
+Stopped after size and shard reporting, before schedule selection and proving.
+Unpadded fp64 trace payload: 29.13 GiB, compared with 42.62 GiB in v5.
+Shape-derived attribution: 1,170,370,570 eliminated padding cells, 439,523,328 fewer normalization division cells and 201,441,312 fewer attention division cells.
+
+v6 real Qwen3-0.6B layer zero, token IDs 151644 8948 198, release CPU CLI with RAYON_NUM_THREADS=4
+Input, weights, trace and output field elements: [3072, 15730944, 6307704, 3072]
+Trace shards: 4, 2097152 elements per shard
+Grouped Akita schedule selected
+Qwen3 layer verified: reductions=114208 opening=96131
+        6.39 real         7.31 user         0.76 sys
+          3310944256  maximum resident set size
+Qwen3 layer verified from public statement and proof
+Single correctness run; earlier and final v6 builds produced byte-identical statements and proofs on this case.
+The standard three tests passed. The lookup test exercised a nonzero first table entry with implicit padding and the histogram path.
+The isolated two-layer test passed with RUST_MIN_STACK=33554432 and RAYON_NUM_THREADS=4. Reductions: [27536, 27536] bytes. Opening: 105317 bytes.

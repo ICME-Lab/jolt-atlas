@@ -36,9 +36,11 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
     for (cell, n) in [2, -3, 3, 5, -9, -7].into_iter().enumerate() {
         packed[cell] = scalar(n);
     }
-    // Lookup table reads the squared value at address x[0] = 2.
+    // Five reads over four address slots exercise the histogram and public
+    // padding. The padding value is nonzero because table[0] = 8.
     packed[6] = scalar(4);
     packed[8] = scalar(1);
+    packed[9] = scalar(8);
     let handle = prover.commit(&profile, &packed)?;
     let cells = |indices| Operand::Committed { group: 0, indices };
     let term = |coefficient, left, right| Term {
@@ -53,11 +55,14 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
         partitions: Vec::new(),
         projections: Vec::new(),
         lookups: vec![Lookup {
-            table: vec![0, 1, 4],
+            table: vec![8, 1, 4],
             group: 0,
-            output: vec![Some(6)],
-            address: vec![Some(0)],
-            address_bits: vec![vec![Some(7)], vec![Some(8)]],
+            output: vec![Some(6), Some(8), Some(9), Some(8), Some(6)],
+            address: vec![Some(0), Some(8), Some(7), Some(8), Some(0)],
+            address_bits: vec![
+                vec![Some(7), Some(8), Some(7), Some(8), Some(7)],
+                vec![Some(8), Some(7), Some(7), Some(7), Some(8)],
+            ],
         }],
         equations: vec![
             Equation {

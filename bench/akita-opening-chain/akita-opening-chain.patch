@@ -74,20 +74,25 @@ diff --git a/crates/akita-cpu-backend/src/opaque/recursive/commit.rs b/crates/ak
 diff --git a/crates/akita-params/src/transcript_grinding.rs b/crates/akita-params/src/transcript_grinding.rs
 --- a/crates/akita-params/src/transcript_grinding.rs
 +++ b/crates/akita-params/src/transcript_grinding.rs
-@@ -869,6 +869,18 @@
-         })
-     }
- 
+@@ -883,3 +883,23 @@
 +    /// Keep the level-zero grinding runs of a root that will be carried.
 +    pub fn root_only(&self) -> Result<Self, AkitaError> {
-+        Self::new(
-+            self.runs
-+                .iter()
-+                .copied()
-+                .take_while(|run| run.site().level() == 0)
-+                .collect(),
-+            self.challenge_order,
-+        )
++        let mut plan = self.clone();
++        let root_run_count = plan
++            .runs
++            .iter()
++            .take_while(|run| run.site().level() == 0)
++            .count();
++        plan.runs.truncate(root_run_count);
++        let mut accumulator = GrindingPlanAccumulator::new(plan.challenge_order);
++        for &run in &plan.runs {
++            accumulator.count_repeated(run, 1)?;
++        }
++        let cost = accumulator.cost();
++        plan.total_nonce_bits = cost.total_nonce_bits;
++        plan.nonce_max_bytes = cost.nonce_max_bytes;
++        plan.expanded_query_count = cost.expanded_query_count;
++        Ok(plan)
 +    }
 +
      /// Compact ordered runs in this validated plan.

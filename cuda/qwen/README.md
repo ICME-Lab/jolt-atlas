@@ -66,9 +66,9 @@ sets up device-side assembly of the ordered stage proof bytes.
 
 This path targets the Qwen catalogs with one evaluation per commitment group
 and direct setup evaluation across carry edges. The caller supplies the
-admitted carry order, bound instance descriptor and packed witnesses. The
-device path for the complete chain still needs a proof replay against the
-CPU chain verifier.
+admitted carry order, bound instance descriptor and packed witnesses. A
+three-stage B300 run with dense and one-hot sources passed the CPU chain
+verifier under the same sumcheck-round Pow policy.
 
 ### PCS benchmark and CPU verification
 
@@ -79,7 +79,7 @@ the [opening-chain patch](../../bench/akita-opening-chain/akita-opening-chain.pa
 and point the benchmark crate's `akita` path at that copy.
 
 The `cuda-chain-fixture` binary takes a schedule catalog, case directory,
-stage count, variable limit, and `export` or `verify`. Build it with
+stage count, variable limit, and `export`, `verify`, or `reference`. Build it with
 `--features akita-pcs/cuda-sumcheck-no-pow`. The tool selects this
 transcript policy for both export and verification. Export prints the admitted
 catalog row index for each stage. Use the layout exporter to write those
@@ -95,7 +95,11 @@ memory. The fixture verifier reads only the public commitment payloads
 and the produced proof. For standalone dense cases, the input generator
 reuses the prior benchmark's SplitMix indicator table in dense form.
 The multi-stage case uses synthetic dense values and native one-hot indices
-with a schedule from the Qwen catalog.
+with a schedule from the Qwen catalog. It selects the source format from
+the Qwen group order. `reference` produces and verifies the same grouped
+fixture on the CPU. To reproduce the three-stage case, use
+`results/qwen3-v16-schedule-sweep/schedule-1.akita` in the benchmark crate
+with a stage count of 3 and a variable limit of 32.
 
 Build the Linux executable on a Mac before renting the GPU. Run
 `make -C cuda/qwen prepare-akita` locally and then build with the x86-64

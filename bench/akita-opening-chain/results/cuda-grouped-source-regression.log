@@ -1,0 +1,22 @@
+GPU: NVIDIA B300. CUDA executable built on macOS. One diagnostic replay, not a performance benchmark.
+Catalog: qwen3-v16-schedule-sweep/schedule-1.akita. Selected rows: 0, 4, 2.
+Original fixture: roots for source groups 0, 1 and 3 individually passed Stage 2; group 2 alone failed.
+CPU reproduced the original fixture error: committed source exceeds the scheduled coefficient bound.
+Group 2 was a one-hot selector with one base-8 digit. The old generator emitted dense coefficients 4 and 5.
+Corrected fixture: native one-hot selector, all eight Stage 2 claimed and directly evaluated relation sums match.
+fold=0 payload=1 search=1 binding=1 stage1=1 stage2=1
+stage=0 groups=4 dense_bytes=301989888 onehot_index_bytes=524288 commit_ms=19.2387 opening_ms=22.1213 carry_input_bytes=0 sampled_peak_vram_bytes=3040542720 proof_bytes=3353
+fold=0 payload=1 search=1 binding=1 stage1=1 stage2=1
+stage=1 groups=5 dense_bytes=301989888 onehot_index_bytes=524288 commit_ms=20.6738 opening_ms=28.7982 carry_input_bytes=9293568 sampled_peak_vram_bytes=3529179136 proof_bytes=3354
+fold=0 payload=1 search=1 binding=1 stage1=1 stage2=1
+fold=1 payload=1 search=1 binding=1 stage1=1 stage2=1
+fold=2 payload=1 search=1 binding=1 stage1=1 stage2=1
+fold=3 payload=1 search=1 binding=1 stage1=1 stage2=1
+fold=4 payload=1 search=1 binding=1 stage1=1 stage2=1
+fold=5 payload=1 search=1 binding=1 stage1=1 stage2=1
+stage=2 groups=5 dense_bytes=301989888 onehot_index_bytes=524288 commit_ms=20.6892 opening_ms=77.027 carry_input_bytes=10904832 sampled_peak_vram_bytes=4376428544 proof_bytes=82401
+GPU proof: 89108 bytes, SHA-256 e5e19ef271f5511dfdf50249d833ad1ed435d272e25c601dd3395f89d5375678
+GPU payload: 3168 bytes, SHA-256 720bdad3e30bb8aabe82dfb9ccddbf704151309d5302ff18150d2ee8953ca189
+Runpod confirmed the B300 was stopped after collection.
+CPU verification after fixing level-zero grinding-plan slicing: PASS, 3 stages, 89,108 proof bytes.
+Independently generated CPU proof and public commitment payload match the B300 output byte for byte.

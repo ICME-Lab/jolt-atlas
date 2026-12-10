@@ -194,7 +194,7 @@ reported times. The input generator and evaluation point match the previous
 4 GiB GPU benchmark. Both proofs passed the pinned CPU verifier with
 per-round sumcheck Pow removed.
 
-The separate mixed dense and one-hot carry test stopped in Stage 2 of its
-first fold, before a carry could be checked. The figures above cover
-standalone dense openings. See the [measurement log](bench/akita-opening-chain/results/cuda-b300-dense-capacity.log)
+The standalone results are recorded in the [measurement log](bench/akita-opening-chain/results/cuda-b300-dense-capacity.log).
+A separate three-stage CUDA run with mixed dense and one-hot inputs
+passed the CPU chain verifier. See the [grouped verification log](bench/akita-opening-chain/results/cuda-grouped-source-regression.log)
 and [reproduction instructions](cuda/qwen/README.md#pcs-benchmark-and-cpu-verification).

@@ -1,0 +1,131 @@
+Akita revision b2a2506e0f3b4f86321106d253c4a8521c434e99
+Qwen3-0.6B illustrative 1,024-token layer. Schedule search and carry compatibility only.
+The optional leading positional argument after CASE is the state dimension (default 20).
+The second optional argument is the MLP weight dimension (default 22).
+A live and B live report the planned recursive witness length in coefficients.
+
+Default state and MLP dimensions
+--- states (35-second timeout) ---
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+planning A groups=2
+A live=5335040
+planning B groups=3
+
+--- weights (35-second timeout) ---
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+no trusted dense singleton row for vars=22; trying planner
+
+--- exp (exit 0) ---
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+planning A groups=5
+A live=37135360
+planning B groups=6
+B live=44654592
+
+--- one-weight-exp (exit 0) ---
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+planning A groups=6
+A live=40450048
+planning B groups=7
+B live=48555008
+
+--- weights-exp (35-second timeout) ---
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+no trusted dense singleton row for vars=22; trying planner
+
+State dimension padded to 21
+--- states (25-second timeout) ---
+group input vars=21 outer_basis=3
+planning A groups=2
+
+--- exp (exit 0) ---
+group input vars=21 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+planning A groups=5
+A live=39052288
+planning B groups=6
+B live=47380480
+
+--- weights-exp (25-second timeout) ---
+group input vars=21 outer_basis=3
+group weight vars=21 outer_basis=3
+no trusted dense singleton row for vars=20; trying planner
+group weight vars=20 outer_basis=3
+no trusted dense singleton row for vars=20; trying planner
+
+MLP weight dimension padded to 23
+--- weights (exit 0) ---
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+planning A groups=9
+A live=40392704
+planning B groups=10
+B live=48865280
+
+--- weights-exp (exit 0) ---
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+planning A groups=12
+A live=72798208
+planning B groups=13
+B live=86458368
+
+Explicitly use the A output commitment profile for the B input
+--- one-weight-exp, MLP=22 (exit 0) ---
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+planning A groups=6
+A live=40450048
+A output matches initial input profile: true
+planning B groups=7
+B live=48555008
+
+--- weights-exp, MLP=23 (exit 0) ---
+no trusted dense singleton row for vars=20; trying planner
+group input vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=20 outer_basis=3
+group weight vars=21 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group weight vars=23 outer_basis=3
+group exp vars=28 reps=3 outer_basis=3
+planning A groups=12
+A live=72798208
+A output matches initial input profile: true
+planning B groups=13
+B live=86458368

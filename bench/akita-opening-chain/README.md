@@ -31,3 +31,15 @@ shapes for which the planner found no compatible grouped schedule.
 The archived patch includes the CPU chain and its timing instrumentation.
 Its application to the pinned source was checked separately from the
 earlier proof runs.
+
+`layer-planner` screens a subset of the Qwen3-0.6B opening groups without
+constructing witnesses or proofs. Run it with one of `states`, `weights`,
+`exp`, `one-weight-exp`, or `weights-exp`. Optional positional arguments
+override the state and MLP weight dimensions.
+
+```sh
+cargo +1.99.1 run --release --bin layer-planner -- one-weight-exp
+```
+
+See [the shape search log](results/layer-planner.log) for the cases and
+search cutoffs.

@@ -1,0 +1,208 @@
+Qwen3-0.6B v15, 1,024 tokens, shape-only Akita fp64 accumulation planning
+Atlas: 39ecc828fb348fa124611b091dab79db6e67259f
+Akita: b2a2506e0f3b4f86321106d253c4a8521c434e99 with the existing opening-chain patch
+Qwen checkpoint: Qwen/Qwen3-0.6B, c1899de289a04d12100db370d81485cdf75e47ca
+Shape inputs: the model export header and per-layer checkpoint Q/K RMSNorm gains quantized as floor(1024*x + 0.5).
+Each planned layer uses one output hidden group (final group), one input hidden group, one combined registered weight group, and 15 K=16 selector groups.
+Input/output hidden and registered weights are padded to 21 and 25 variables respectively. Each selector is padded to 29 variables (25 row bits and 4 address bits).
+Selector profile uses the native fp64 OneHot source contract and planner opening-basis cap 3, as in the Qwen layer CLI.
+Layer indices below are zero-based; planner output uses one-based layers.
+Only schedule compatibility was tested. No full-size witness was allocated or proof generated.
+
+Checkpoint layer indices and signed Q/K gain bit widths:
+0 15 18
+1 14 17
+2 13 17
+3 14 16
+4 14 17
+5 14 17
+6 14 16
+7 14 16
+8 14 15
+9 14 15
+10 15 16
+11 13 14
+12 13 16
+13 14 14
+14 14 15
+15 13 16
+16 13 15
+17 15 16
+18 13 14
+19 14 15
+20 14 15
+21 13 15
+22 14 14
+23 13 15
+24 13 15
+25 13 14
+26 13 14
+27 14 15
+
+Distinct Q/K gain width combinations and model layout output:
+Q bits=13, K bits=14
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 490151952 rows in 15 shards of 29 variables
+Q bits=13, K bits=15
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 490151952 rows in 15 shards of 29 variables
+Q bits=13, K bits=16
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 490151952 rows in 15 shards of 29 variables
+Q bits=13, K bits=17
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 498548752 rows in 15 shards of 29 variables
+Q bits=14, K bits=14
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 490151952 rows in 15 shards of 29 variables
+Q bits=14, K bits=15
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 490151952 rows in 15 shards of 29 variables
+Q bits=14, K bits=16
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 498548752 rows in 15 shards of 29 variables
+Q bits=14, K bits=17
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 498548752 rows in 15 shards of 29 variables
+Q bits=15, K bits=16
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 498548752 rows in 15 shards of 29 variables
+Q bits=15, K bits=18
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 498548752 rows in 15 shards of 29 variables
+
+Selected search and validation:
+The first fold was obtained with upstream find_schedule and direct evaluation
+of the public setup matrix. The search used two adaptive levels, suffix
+dimension 64, adaptive A dimensions 64/128/256/512/1024/2048, B dimensions
+64/128, D dimension 64, inner basis cap 10, and opening basis cap 4.
+The opening basis floor was raised only as required by the source profiles.
+
+The later layers used the preceding row as the planner's adaptation guide.
+A temporary diagnostic wrapper passed the grouped row's root main group and
+fold skeleton to Akita's existing guided planner. Each lookup key and all
+lengths were recomputed using the previous carry and current layer groups.
+The wrapper did not change schedule admission, protocol arithmetic, or the
+verifier. Every row was admitted under the normal Config policy. Every
+handoff passed Akita's validate_carried_root and matched the previous
+output hidden commitment profile. After a complete schedule and its source
+profiles repeated, subsequent layers reused that row, checking their exact
+precommitted profiles and the carry edge at each step. The final catalog was
+serialized and reopened with TrustedScheduleCatalog.
+
+Packed bytes mean ceil(valid witness digits * bits per digit / 8). They
+exclude padding, materialization and temporary buffers. Payload estimates
+refer to closing an individual schedule, not to the 28-layer proof.
+
+Unguided direct search, seed row:
+main_commit_ring=1024x128 state_vars=21 inner_basis=8 state_suffix_dims=[1024, 128, 128, 64, 64] policy_dims=RingDimensionSchedule { num_search_levels: 2, suffix_dimensions: [64, 128], potential_a_dimensions: [64, 128, 256, 512, 1024, 2048], potential_b_dimensions: [64, 128, 256], potential_d_dimensions: [64, 128, 256] }
+method=full-direct-narrow-fixed layer_count=28 state_vars=21 weight_vars=25 selector_vars=29 selectors=15 onehot_cap=3 grouped_cap=4
+selector_ready elapsed=2.258 inner_basis=3 outer_basis=3
+planning layer=1 precommitted=17 carry_groups=0 elapsed=2.258
+estimate layer=1 payload_bytes=83653 setup_elements=67043328
+selected layer=1 elapsed=54.855 carry_coeffs=257421312 bits_per_digit=3 ideal_packed_bytes=96532992 suffix_folds=6 setup_prefix=false
+catalog_validated layer=1 unique_rows=1
+
+Guided direct search, all 28 layers:
+main_commit_ring=1024x128 state_vars=21 inner_basis=8 state_suffix_dims=[1024, 128, 128, 64, 64] policy_dims=RingDimensionSchedule { num_search_levels: 2, suffix_dimensions: [64, 128], potential_a_dimensions: [64, 128, 256, 512, 1024, 2048], potential_b_dimensions: [64, 128, 256], potential_d_dimensions: [64, 128, 256] }
+method=guided-direct-narrow-fixed layer_count=28 state_vars=21 weight_vars=25 selector_vars=29 selectors=15 onehot_cap=3 grouped_cap=4
+selector_ready elapsed=2.745 inner_basis=3 outer_basis=3
+planning layer=1 precommitted=17 carry_groups=0 elapsed=2.747
+selected layer=1 elapsed=2.747 carry_coeffs=257421312 bits_per_digit=3 ideal_packed_bytes=96532992 suffix_folds=6 setup_prefix=false
+catalog_validated layer=1 unique_rows=1
+planning layer=2 precommitted=18 carry_groups=1 elapsed=2.748
+estimate layer=2 payload_bytes=83769 setup_elements=69121536
+selected layer=2 elapsed=2.766 carry_coeffs=268898304 bits_per_digit=3 ideal_packed_bytes=100836864 suffix_folds=6 setup_prefix=false
+catalog_validated layer=2 unique_rows=2
+planning layer=3 precommitted=18 carry_groups=1 elapsed=2.768
+estimate layer=3 payload_bytes=83769 setup_elements=69214464
+selected layer=3 elapsed=2.785 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=3 unique_rows=3
+planning layer=4 precommitted=18 carry_groups=1 elapsed=2.787
+estimate layer=4 payload_bytes=83769 setup_elements=69214464
+selected layer=4 elapsed=2.803 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=4 unique_rows=4
+planning layer=5 precommitted=18 carry_groups=1 elapsed=2.806
+estimate layer=5 payload_bytes=83769 setup_elements=69214464
+selected layer=5 elapsed=2.826 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+repeat layer=5 earlier_layer=4 period=1
+catalog_validated layer=5 unique_rows=4
+planning layer=6 precommitted=18 carry_groups=1 elapsed=2.828
+selected layer=6 elapsed=2.828 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=6 unique_rows=4
+planning layer=7 precommitted=18 carry_groups=1 elapsed=2.830
+selected layer=7 elapsed=2.830 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=7 unique_rows=4
+planning layer=8 precommitted=18 carry_groups=1 elapsed=2.833
+selected layer=8 elapsed=2.833 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=8 unique_rows=4
+planning layer=9 precommitted=18 carry_groups=1 elapsed=2.835
+selected layer=9 elapsed=2.835 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=9 unique_rows=4
+planning layer=10 precommitted=18 carry_groups=1 elapsed=2.837
+selected layer=10 elapsed=2.837 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=10 unique_rows=4
+planning layer=11 precommitted=18 carry_groups=1 elapsed=2.842
+selected layer=11 elapsed=2.842 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=11 unique_rows=4
+planning layer=12 precommitted=18 carry_groups=1 elapsed=2.845
+selected layer=12 elapsed=2.845 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=12 unique_rows=4
+planning layer=13 precommitted=18 carry_groups=1 elapsed=2.847
+selected layer=13 elapsed=2.847 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=13 unique_rows=4
+planning layer=14 precommitted=18 carry_groups=1 elapsed=2.852
+selected layer=14 elapsed=2.852 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=14 unique_rows=4
+planning layer=15 precommitted=18 carry_groups=1 elapsed=2.855
+selected layer=15 elapsed=2.855 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=15 unique_rows=4
+planning layer=16 precommitted=18 carry_groups=1 elapsed=2.857
+selected layer=16 elapsed=2.857 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=16 unique_rows=4
+planning layer=17 precommitted=18 carry_groups=1 elapsed=2.862
+selected layer=17 elapsed=2.862 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=17 unique_rows=4
+planning layer=18 precommitted=18 carry_groups=1 elapsed=2.866
+selected layer=18 elapsed=2.866 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=18 unique_rows=4
+planning layer=19 precommitted=18 carry_groups=1 elapsed=2.868
+selected layer=19 elapsed=2.868 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=19 unique_rows=4
+planning layer=20 precommitted=18 carry_groups=1 elapsed=2.871
+selected layer=20 elapsed=2.871 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=20 unique_rows=4
+planning layer=21 precommitted=18 carry_groups=1 elapsed=2.875
+selected layer=21 elapsed=2.876 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=21 unique_rows=4
+planning layer=22 precommitted=18 carry_groups=1 elapsed=2.878
+selected layer=22 elapsed=2.878 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=22 unique_rows=4
+planning layer=23 precommitted=18 carry_groups=1 elapsed=2.881
+selected layer=23 elapsed=2.881 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=23 unique_rows=4
+planning layer=24 precommitted=18 carry_groups=1 elapsed=2.883
+selected layer=24 elapsed=2.883 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=24 unique_rows=4
+planning layer=25 precommitted=18 carry_groups=1 elapsed=2.885
+selected layer=25 elapsed=2.885 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=25 unique_rows=4
+planning layer=26 precommitted=18 carry_groups=1 elapsed=2.887
+selected layer=26 elapsed=2.887 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=26 unique_rows=4
+planning layer=27 precommitted=18 carry_groups=1 elapsed=2.890
+selected layer=27 elapsed=2.890 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=27 unique_rows=4
+planning layer=28 precommitted=18 carry_groups=1 elapsed=2.892
+selected layer=28 elapsed=2.892 carry_coeffs=269176832 bits_per_digit=3 ideal_packed_bytes=100941312 suffix_folds=6 setup_prefix=false
+catalog_validated layer=28 unique_rows=4
+
+Other search outcomes:
+The narrowed setup-prefix variant admitted a first layer but its unguided
+second-layer search returned UnsupportedSchedule with a warning about the
+256-assignment bound. Reusing its skeleton with the same restricted domain
+also failed. These search results do not rule out a setup-prefix chain.
+The broad default search was stopped after the direct guided chain validated.
+
+SHA-256 of the admitted four-row artifact:
+0f33856772fd22800b09a61c1445a40e5dc36eb4f6db2b1d564f24d1bdf04d4d  bench/akita-opening-chain/results/qwen3-v15-schedule-1024.akita

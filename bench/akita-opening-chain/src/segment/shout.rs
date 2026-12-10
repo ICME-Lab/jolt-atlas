@@ -36,19 +36,19 @@ impl Lookup {
     }
 
     pub(super) fn key(&self, source: WitnessView<'_>, row: usize) -> Result<u32> {
-        let value = if self.direct_rows != 0 {
-            u64::from(
-                *source
-                    .silu_addresses
-                    .get(row)
-                    .ok_or("missing SiLU lookup key")?,
-            )
-        } else if self.packed_address {
+        let value = if self.packed_address {
             u64::from(
                 *source
                     .exponent_addresses
                     .get(row)
                     .ok_or("missing packed lookup key")?,
+            )
+        } else if self.direct_rows != 0 {
+            u64::from(
+                *source
+                    .silu_addresses
+                    .get(row)
+                    .ok_or("missing SiLU lookup key")?,
             )
         } else {
             self.address[row].map_or(0, |i| source.get(self.group, i).to_limbs())
@@ -70,7 +70,7 @@ impl Lookup {
                 } else {
                     rows
                 }
-            || (self.direct_rows != 0 && (self.packed_address || !self.output.is_empty()))
+            || (self.direct_rows != 0 && !self.output.is_empty())
         {
             return Err("invalid Shout layout".into());
         }

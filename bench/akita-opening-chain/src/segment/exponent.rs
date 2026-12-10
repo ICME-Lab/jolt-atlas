@@ -110,6 +110,7 @@ impl Relation {
         channel: &mut impl ProofChannel,
         spans: &[GroupSpan],
         digit_sizes: &[usize; selector::BITS],
+        maxima_len: usize,
     ) -> Result<()> {
         if self.rows.is_empty() || self.shift > 32 || self.high_bits > 62 {
             return Err("invalid shifted exponent layout".into());
@@ -121,7 +122,11 @@ impl Relation {
             .map(|(source, _)| {
                 Ok((
                     source,
-                    operand_len(source.group(self.group), spans, digit_sizes)?,
+                    if source.group(self.group) == MAXIMUM_GROUP {
+                        maxima_len
+                    } else {
+                        operand_len(source.group(self.group), spans, digit_sizes)?
+                    },
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -318,6 +323,8 @@ mod tests {
             spans: &spans,
             projection_outputs: &[],
             silu_addresses: &[],
+            maxima: &[],
+            exponent_table: &[],
         };
         eprintln!(
             "exponent rows={pairs} metadata_bytes={metadata} fixture_s={:.3}",
@@ -325,14 +332,14 @@ mod tests {
         );
         let mut prover = new_prover_channel(b"qwen-exponent-profile");
         let start = Instant::now();
-        relation.bind(&mut prover, &spans, &digit_sizes)?;
+        relation.bind(&mut prover, &spans, &digit_sizes, 0)?;
         let binding = start.elapsed().as_secs_f64();
         let start = Instant::now();
         let opens = relation.run(&mut prover, &mut 1, Some(view))?;
         let proving = start.elapsed().as_secs_f64();
         let proof = prover.proof();
         let mut verifier = new_verifier_channel(b"qwen-exponent-profile", &proof);
-        relation.bind(&mut verifier, &spans, &digit_sizes)?;
+        relation.bind(&mut verifier, &spans, &digit_sizes, 0)?;
         let verified = relation.run(&mut verifier, &mut 1, None)?;
         verifier.check_eof()?;
         for ((_, _, _, left), (group, indices, basis, right)) in opens.iter().zip(verified) {

@@ -4,7 +4,7 @@ use super::*;
 pub(super) const GROUP: usize = exponent::ADDRESS_GROUP - 1;
 
 pub struct Head {
-    pub(super) group: usize,
+    pub(super) groups: [usize; 2],
     pub(super) start: usize,
     pub(super) width: usize,
     pub(super) query: Vec<Option<usize>>,
@@ -40,7 +40,12 @@ impl Head {
         self.start + triangle(self.tokens())
     }
 
-    pub(super) fn bind(&self, bytes: &mut Vec<u8>, spans: &[GroupSpan]) -> Result<()> {
+    pub(super) fn bind(
+        &self,
+        bytes: &mut Vec<u8>,
+        spans: &[GroupSpan],
+        outputs: &[projection::OutputDigits],
+    ) -> Result<()> {
         if self.width == 0
             || self.query.is_empty()
             || self.query.len() % self.width != 0
@@ -48,15 +53,19 @@ impl Head {
         {
             return Err("invalid virtual score head".into());
         }
-        let limit = operand_len(self.group, spans, &[0; selector::BITS])?;
-        for value in [self.group, self.start, self.width, self.query.len()] {
+        for value in [self.start, self.width, self.query.len()] {
             append_word(bytes, value);
         }
-        for cell in self.query.iter().chain(&self.key) {
-            let cell = cell
-                .filter(|&i| i < limit)
-                .ok_or("virtual score operand outside commitment")?;
-            append_word(bytes, cell);
+        for (&group, cells) in self.groups.iter().zip([&self.query, &self.key]) {
+            append_word(bytes, group);
+            let limit = operand_len_with_outputs(group, spans, &[0; selector::BITS], outputs)?;
+            for cell in cells {
+                append_word(
+                    bytes,
+                    cell.filter(|&i| i < limit)
+                        .ok_or("virtual score operand outside commitment")?,
+                );
+            }
         }
         Ok(())
     }
@@ -99,7 +108,7 @@ impl Head {
                                 for col in 0..self.width {
                                     values[tile * channels + col] +=
                                         weights[row].mul_base(source.get(
-                                            self.group,
+                                            self.groups[side],
                                             cells[row * self.width + col].unwrap(),
                                         ));
                                 }
@@ -125,10 +134,11 @@ impl Head {
         }
         Ok([(&self.query, query_weight), (&self.key, key_weight)]
             .into_iter()
+            .zip(self.groups)
             .zip(terminal)
-            .map(|((cells, rows), value)| {
+            .map(|(((cells, rows), group), value)| {
                 (
-                    self.group,
+                    group,
                     cells.as_slice(),
                     Basis::Matrix {
                         rows: rows.into(),
@@ -282,7 +292,7 @@ mod tests {
             }
         }
         let head = Head {
-            group: 0,
+            groups: [0; 2],
             start: 0,
             width,
             query: (0..start).map(Some).collect(),
@@ -323,6 +333,8 @@ mod tests {
             spans: &spans,
             projection_outputs: &[],
             silu_addresses: &[],
+            maxima: &[],
+            exponent_table: &[],
             exponent_addresses: &[],
             causal_scores: &scores,
         };

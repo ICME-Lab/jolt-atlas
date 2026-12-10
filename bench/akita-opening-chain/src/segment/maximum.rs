@@ -17,6 +17,7 @@ impl Selection {
         bytes: &mut Vec<u8>,
         spans: &[GroupSpan],
         digit_sizes: &[usize; selector::BITS],
+        maxima_len: usize,
     ) -> Result<()> {
         let live = self.maxima.len();
         let rows = live
@@ -36,7 +37,11 @@ impl Selection {
         {
             return Err("invalid causal maximum layout".into());
         }
-        let dense = operand_len(self.group, spans, digit_sizes)?;
+        let dense = if self.group == MAXIMUM_GROUP {
+            maxima_len
+        } else {
+            operand_len(self.group, spans, digit_sizes)?
+        };
         append_word(bytes, self.group);
         append_word(bytes, live);
         for cell in &self.scores {
@@ -45,7 +50,7 @@ impl Selection {
         for cell in &self.maxima {
             match cell {
                 Some(i) if *i < dense => append_word(bytes, *i),
-                _ => return Err("maximum score outside dense commitment".into()),
+                _ => return Err("maximum score outside tensor".into()),
             }
         }
         for bit in &self.bits {
@@ -182,29 +187,22 @@ impl Selection {
         Ok((point, terminal))
     }
 
-    pub(super) fn run<'a>(
+    fn run_at<'a>(
         &'a self,
         channel: &mut impl SegmentChannel,
         stage: u32,
         witness: Option<WitnessView<'_>>,
+        anchor: Vec<E>,
+        max: E,
     ) -> Result<Vec<OpeningForm<'a>>> {
         let live = self.maxima.len();
         let rows = live.next_power_of_two();
         let vars = self.bits.len();
-        let anchor: Vec<E> = ext_challenges(channel, site(stage, usize::MAX), vars)?;
         let anchor_weights = equality(&anchor);
         // A random tag on the valid scores also proves that the selected
         // position lies in the causal prefix, even if the maximum is zero.
         let tag: E = ext_challenge(channel, site(stage, usize::MAX - 1))?;
-        let mut max = [witness.map_or(E::zero(), |source| {
-            self.maxima
-                .iter()
-                .zip(&anchor_weights)
-                .map(|(cell, &w)| w * ext(source.get(self.group, cell.unwrap())))
-                .fold(E::zero(), |a, b| a + b)
-        })];
-        exchange_extension_group::<F, E, _>(channel, site(stage, usize::MAX - 2), &mut max)?;
-        let claim = max[0]
+        let claim = max
             + tag
                 * anchor_weights[..live]
                     .iter()
@@ -250,24 +248,16 @@ impl Selection {
                 Some(row * *prefix)
             })
             .fold(E::zero(), |a, b| a + b);
-        let mut openings = vec![
-            (
-                self.group,
-                self.maxima.as_slice(),
-                Basis::Dense(anchor_weights.into()),
-                max[0],
-            ),
-            (
-                scores::GROUP,
-                self.scores.as_slice(),
-                Basis::Matrix {
-                    rows: row_weights.into(),
-                    columns: columns.into(),
-                    offsets: Some(Arc::clone(&self.offsets)),
-                },
-                terminal[0] - tag * valid,
-            ),
-        ];
+        let mut openings = vec![(
+            scores::GROUP,
+            self.scores.as_slice(),
+            Basis::Matrix {
+                rows: row_weights.into(),
+                columns: columns.into(),
+                offsets: Some(Arc::clone(&self.offsets)),
+            },
+            terminal[0] - tag * valid,
+        )];
 
         // Authenticate the virtual selector using its multilinear factors on
         // the row axis. Each factor is an affine function of one winner bit.
@@ -360,6 +350,66 @@ impl Selection {
     }
 }
 
+pub(super) fn reduce<'a>(
+    selections: &'a [Selection],
+    forms: &[OpeningForm<'_>],
+    channel: &mut impl SegmentChannel,
+    stage: &mut u32,
+    witness: Option<WitnessView<'_>>,
+) -> Result<Vec<OpeningForm<'a>>> {
+    if selections.is_empty() {
+        return if forms.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Err("missing maximum selections".into())
+        };
+    }
+    let count = selections.iter().map(|head| head.maxima.len()).sum();
+    let mix = batch_weights(channel, *stage, usize::MAX, forms.len())?;
+    let expected = forms
+        .iter()
+        .zip(&mix)
+        .fold(E::zero(), |sum, (form, &m)| sum + form.3 * m);
+    let weights = virtual_claim::coefficients(count, forms, &mix)?;
+    let mut start = 0;
+    let mut sums = Vec::with_capacity(selections.len());
+    for head in selections {
+        let end = start + head.maxima.len();
+        if head.group != MAXIMUM_GROUP || head.maxima.iter().copied().ne((start..end).map(Some)) {
+            return Err("invalid virtual maximum ordering".into());
+        }
+        sums.push(witness.map_or(E::zero(), |source| {
+            (start..end).fold(E::zero(), |sum, i| {
+                sum + weights[i].mul_base(source.get(MAXIMUM_GROUP, i))
+            })
+        }));
+        start = end;
+    }
+    exchange_extension_group::<F, E, _>(channel, site(*stage, usize::MAX - 1), &mut sums)?;
+    if sums.iter().copied().fold(E::zero(), |a, b| a + b) != expected {
+        return Err("virtual maximum batching mismatch".into());
+    }
+    *stage += 1;
+    let mut result = Vec::new();
+    let mut start = 0;
+    for (head, value) in selections.iter().zip(sums) {
+        let end = start + head.maxima.len();
+        let (point, claim) = virtual_claim::at_point(
+            channel,
+            *stage,
+            MAXIMUM_GROUP,
+            start..end,
+            weights[start..end].to_vec(),
+            value,
+            witness,
+        )?;
+        result.extend(head.run_at(channel, *stage + 1, witness, point, claim)?);
+        *stage += 2;
+        start = end;
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,6 +453,8 @@ mod tests {
             spans: &spans,
             projection_outputs: &[],
             silu_addresses: &[],
+            maxima: &[],
+            exponent_table: &[],
         };
         let anchor = vec![ext(scalar(42)); vars];
         let weights = equality(&anchor);

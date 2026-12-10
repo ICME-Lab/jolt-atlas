@@ -55,7 +55,7 @@ pub fn save(
             .create_new(true)
             .open(statement_path)?,
     );
-    statement.write_all(b"QW14PUBL")?;
+    statement.write_all(b"QW15PUBL")?;
     for dim in [
         layout.tokens as i64,
         layout.hidden as i64,
@@ -98,7 +98,7 @@ pub fn save(
             .create_new(true)
             .open(proof_path)?,
     );
-    out.write_all(b"QW14PROF")?;
+    out.write_all(b"QW15PROF")?;
     out.write_all(&u64::try_from(proof.reductions.len())?.to_le_bytes())?;
     out.write_all(&proof.reductions)?;
     out.write_all(&proof.opening)?;
@@ -108,20 +108,19 @@ pub fn save(
 
 pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
     let layout = layout(&mut statement)?;
-    let partitions: Vec<_> = words(&mut statement, 4)?
+    let partitions: Vec<_> = words(&mut statement, 3)?
         .into_iter()
         .map(usize::try_from)
         .collect::<std::result::Result<_, _>>()?;
-    let [1, 1, trace, 1] = partitions.as_slice() else {
+    if partitions != [1, 1, 1] {
         return Err("invalid public statement partitions".into());
-    };
-    let count = trace.checked_add(3).ok_or("group count overflow")?;
+    }
+    let count = partitions.len();
     let [selectors]: [i64; 1] = words(&mut statement, 1)?
         .try_into()
         .map_err(|_| "missing selector count")?;
     let selectors = usize::try_from(selectors)?;
-    if *trace == 0
-        || selectors == 0
+    if selectors == 0
         || count
             .checked_add(selectors)
             .is_none_or(|n| n > statement.len())
@@ -152,7 +151,7 @@ pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
     .verifier()?;
     let weight = layout.trusted_registration(commitments[1].clone())?;
     let segment = layout
-        .compile_registered([0, 1, 2, 3], &weight)?
+        .compile_registered([0, 1, 2], &weight)?
         .bind_sharded(commitments, partitions, selectors)?;
     let bytes = fs::read(proof_path)?;
     let proof = parse_proof(&bytes)?;
@@ -161,7 +160,7 @@ pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
 
 fn parse_proof(bytes: &[u8]) -> Result<Proof> {
     let header = bytes.get(..16).ok_or("truncated Qwen3 proof header")?;
-    if &header[..8] != b"QW14PROF" {
+    if &header[..8] != b"QW15PROF" {
         return Err("invalid Qwen3 proof format".into());
     }
     let reductions = usize::try_from(u64::from_le_bytes(header[8..16].try_into()?))?;

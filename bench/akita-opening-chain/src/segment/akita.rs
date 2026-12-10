@@ -115,6 +115,8 @@ impl Prover {
             digits: &witness.digits,
             exponent_addresses: &witness.exponent_addresses,
             silu_addresses: &witness.silu_addresses,
+            maxima: &witness.maxima,
+            exponent_table: &[],
             causal_scores: &witness.causal_scores,
             spans: &spans,
             projection_outputs: &[],

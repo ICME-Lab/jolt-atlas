@@ -1,0 +1,53 @@
+Qwen3-0.6B layer-zero v15 boundary-only dense PCS
+Apple M3 Pro, Rust 1.99.1 release, RAYON_NUM_THREADS=4. Same checkpoint inputs and timing boundary as v14. The 1,024-token result is layout sizing only.
+Input, weights and output field elements: [262144, 15730944, 262144]
+Native Shout selectors: 104181776 rows in 4 shards of 29 variables
+Input, weights and output field elements: [1048576, 15730944, 1048576]
+Native Shout selectors: 498548752 rows in 15 shards of 29 variables
+
+Release validation
+test result: ok. 7 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.15s
+Qwen3 layer verified: reductions=72736 opening=90325
+Qwen3 layer verified from public statement and proof
+Real checkpoint tokens 151644 8948 198: all 3,072 output field elements matched v14 byte-for-byte.
+Matching SHA-256: 2b4fa85ebb53e93afa67de43d588768888db29a3a74e7083b9d1e6b766084003
+
+256-token full run. One sample. Online total sums trace, compile_and_pack, both commits, and prove_total.
+Input, weights and output field elements: [262144, 15730944, 262144]
+Native Shout selectors: 104181776 rows in 4 shards of 29 variables
+phase layout 0.214425792
+phase plan 2.117621000
+Grouped Akita schedule selected
+phase setup_and_input 0.080072083
+phase register_weights 0.115093792
+phase trace 15.039457000
+phase compile_and_pack 2.643581375
+phase commit_dense 0.016023500
+phase commit_selectors 19.775153208
+phase prove_total 17.774098000
+Qwen3 layer verified: reductions=138048 opening=118607
+       62.63 real       118.50 user         1.61 sys
+          4654727168  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              982637  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   4  voluntary context switches
+               26200  involuntary context switches
+       3074442668186  instructions retired
+        440566088633  cycles elapsed
+          3831670720  peak memory footprint
+online_prover_s 55.248313083
+
+Boundary layout integration, including the two-layer test with a 25-variable native selector profile:
+Qwen3 two-layer proof: reductions=[23728, 23728] opening=93748
+test qwen3_layers_fold_with_the_same_hidden_commitment ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.24s

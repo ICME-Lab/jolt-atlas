@@ -1,5 +1,6 @@
 //! Segment statements share tensor identities between arithmetic and lookup constraints.
 pub mod akita;
+pub mod attention;
 pub mod exponent;
 pub mod layout;
 pub mod maximum;
@@ -11,6 +12,7 @@ pub mod selector;
 pub mod shout;
 pub mod silu;
 mod sumcheck;
+mod virtual_claim;
 
 use akita_config::proof_optimized::fp64::{ExtensionField as E, Field as F};
 use akita_transcript::{
@@ -21,9 +23,22 @@ use jolt_field::{ExtField, One, Ring, Zero};
 use std::{collections::BTreeMap, ops::Range, rc::Rc, sync::Arc};
 use sumcheck::{equality, product_point, Column};
 
+const EXPONENT_VALUE_GROUP: usize = scores::GROUP - 1;
+const MAXIMUM_GROUP: usize = EXPONENT_VALUE_GROUP - 1;
+
 type OpeningForm<'a> = (usize, &'a [Option<usize>], Basis, E);
 
 enum Basis {
+    Rectangle {
+        start: usize,
+        rows: Rc<[E]>,
+        columns: Rc<[E]>,
+    },
+    Triangle {
+        start: usize,
+        rows: Rc<[E]>,
+        columns: Rc<[E]>,
+    },
     Contiguous {
         start: usize,
         live: usize,
@@ -60,6 +75,8 @@ impl Basis {
             Self::Packed { layout, .. } => layout.values.len(),
             Self::OutputDigit { source, .. } => source.len(indices),
             Self::Contiguous { live, .. } => *live,
+            Self::Rectangle { rows, columns, .. } => rows.len() * columns.len(),
+            Self::Triangle { rows, .. } => rows.len() * (rows.len() + 1) / 2,
             _ => indices.len(),
         }
     }
@@ -85,7 +102,9 @@ impl Basis {
             Self::OutputDigit { source, column } => {
                 source.cell(indices, position).map(|row| column.cell(row))
             }
-            Self::Contiguous { start, .. } => Some(start + position),
+            Self::Contiguous { start, .. }
+            | Self::Rectangle { start, .. }
+            | Self::Triangle { start, .. } => Some(start + position),
             _ => indices[position],
         }
     }
@@ -137,6 +156,53 @@ impl Basis {
                         layout.values.get(cell) as usize,
                         mix * weights[layout.position(cell)],
                     );
+                }
+            }
+            Self::Rectangle {
+                start,
+                rows,
+                columns,
+            } => {
+                let width = columns.len();
+                let mut row = range.start / width;
+                let mut col = range.start % width;
+                let mut weight = mix * rows[row];
+                for i in range {
+                    visit(start + i, weight * columns[col]);
+                    col += 1;
+                    if col == width && row + 1 < rows.len() {
+                        row += 1;
+                        weight = mix * rows[row];
+                        col = 0;
+                    }
+                }
+            }
+            Self::Triangle {
+                start,
+                rows,
+                columns,
+            } => {
+                // Locate the first row once, then walk each causal prefix in order.
+                let (mut lo, mut hi) = (0, rows.len());
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    if (mid + 1) * (mid + 2) / 2 <= range.start {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let mut row = lo;
+                let mut col = range.start - row * (row + 1) / 2;
+                let mut weight = mix * rows[row];
+                for i in range {
+                    visit(start + i, weight * columns[col]);
+                    col += 1;
+                    if col > row && row + 1 < rows.len() {
+                        row += 1;
+                        weight = mix * rows[row];
+                        col = 0;
+                    }
                 }
             }
             Self::Contiguous { start, weights, .. } => {
@@ -274,6 +340,7 @@ pub struct Segment {
     pub projection_outputs: Vec<projection::OutputDigits>,
     pub lookups: Vec<shout::Lookup>,
     pub silu: Option<silu::Gate>,
+    pub attention: Vec<attention::Head>,
     pub maxima: Vec<maximum::Selection>,
     pub exponent: Option<exponent::Relation>,
     pub score_heads: Vec<scores::Head>,
@@ -294,6 +361,7 @@ pub struct Witness {
     exponent_addresses: Vec<u16>,
     silu_addresses: Vec<u16>,
     causal_scores: Vec<F>,
+    maxima: Vec<F>,
 }
 
 impl From<Vec<Vec<F>>> for Witness {
@@ -374,6 +442,8 @@ struct WitnessView<'a> {
     exponent_addresses: &'a [u16],
     silu_addresses: &'a [u16],
     causal_scores: &'a [F],
+    maxima: &'a [F],
+    exponent_table: &'a [i64],
     spans: &'a [GroupSpan],
     projection_outputs: &'a [projection::OutputDigits],
 }
@@ -385,6 +455,12 @@ impl WitnessView<'_> {
         }
         if group == scores::GROUP {
             return self.causal_scores[cell];
+        }
+        if group == MAXIMUM_GROUP {
+            return self.maxima[cell];
+        }
+        if group == EXPONENT_VALUE_GROUP {
+            return scalar(self.exponent_table[self.exponent_addresses[cell] as usize]);
         }
         if let Some(output) = projection::OutputDigits::get(self.projection_outputs, group) {
             return scalar(output.read(self.digits, cell));
@@ -562,7 +638,7 @@ impl Segment {
             let span = spans.get(lookup.group).ok_or("unknown Shout commitment")?;
             lookup.validate(span.len * span.shards)?;
             append_word(&mut bytes, lookup.group);
-            append_word(&mut bytes, lookup.output.len());
+            append_word(&mut bytes, lookup.rows());
             bytes.push(u8::from(lookup.packed_address));
             append_word(&mut bytes, lookup.table.len());
             for &value in &lookup.table {
@@ -585,6 +661,15 @@ impl Segment {
                 &self.projection_outputs,
             )?;
         }
+        append_word(&mut bytes, self.attention.len());
+        let exponent_len = self
+            .lookups
+            .iter()
+            .find(|lookup| lookup.packed_address)
+            .map_or(0, shout::Lookup::rows);
+        for head in &self.attention {
+            head.bind(&mut bytes, spans, &self.projection_outputs, exponent_len)?;
+        }
         append_word(&mut bytes, self.projections.len());
         for projection in &self.projections {
             projection.bind(
@@ -594,19 +679,20 @@ impl Segment {
                 &self.projection_outputs,
             )?;
         }
+        let maxima_len = self.maxima.iter().map(|head| head.maxima.len()).sum();
         append_word(&mut bytes, self.maxima.len());
         for maximum in &self.maxima {
-            maximum.bind(&mut bytes, spans, &self.digit_sizes)?;
+            maximum.bind(&mut bytes, spans, &self.digit_sizes, maxima_len)?;
         }
         append_word(&mut bytes, self.equations.len());
         bytes.push(u8::from(self.exponent.is_some()));
         append_word(&mut bytes, self.score_heads.len());
         for head in &self.score_heads {
-            head.bind(&mut bytes, spans)?;
+            head.bind(&mut bytes, spans, &self.projection_outputs)?;
         }
         public_bytes(channel, site(1, 0), &bytes)?;
         if let Some(exponent) = &self.exponent {
-            exponent.bind(channel, spans, &self.digit_sizes)?;
+            exponent.bind(channel, spans, &self.digit_sizes, maxima_len)?;
         }
         for (i, equation) in self.equations.iter().enumerate() {
             bytes.clear();
@@ -715,7 +801,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v14"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v15"),
             Some(witness),
         )
     }
@@ -723,7 +809,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v14", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v15", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -745,6 +831,12 @@ impl Segment {
             exponent_addresses: &witness.exponent_addresses,
             silu_addresses: &witness.silu_addresses,
             causal_scores: &witness.causal_scores,
+            maxima: &witness.maxima,
+            exponent_table: self
+                .lookups
+                .iter()
+                .find(|lookup| lookup.packed_address)
+                .map_or(&[], |lookup| lookup.table.as_slice()),
             spans: &spans,
             projection_outputs: &self.projection_outputs,
         });
@@ -884,13 +976,20 @@ impl Segment {
             openings.extend(projection::reduce_batch(projections, channel, stage, view)?);
             stage += 1;
         }
-        for maximum in &self.maxima {
-            openings.extend(maximum.run(channel, stage, view)?);
-            stage += 1;
-        }
+
         if let Some(exponent) = &self.exponent {
             openings.extend(exponent.run(channel, &mut stage, view)?);
         }
+        let (max_forms, mut openings): (Vec<_>, Vec<_>) = openings
+            .into_iter()
+            .partition(|form| form.0 == MAXIMUM_GROUP);
+        openings.extend(maximum::reduce(
+            &self.maxima,
+            &max_forms,
+            channel,
+            &mut stage,
+            view,
+        )?);
         let (score_forms, mut openings): (Vec<_>, Vec<_>) = openings
             .into_iter()
             .partition(|form| form.0 == scores::GROUP);
@@ -901,9 +1000,36 @@ impl Segment {
             &mut stage,
             view,
         )?);
+        for head in &self.attention {
+            openings.extend(head.run(channel, stage, view)?);
+            stage += 3;
+        }
+        let (exponent_forms, mut openings): (Vec<_>, Vec<_>) = openings
+            .into_iter()
+            .partition(|form| form.0 == EXPONENT_VALUE_GROUP);
         let mut selector_forms = Vec::new();
         for lookup in &self.lookups {
-            let (dense, sparse) = lookup.run(channel, stage, view)?;
+            let (dense, sparse) = if lookup.packed_address && lookup.direct_rows != 0 {
+                let weights = batch_weights(channel, stage, usize::MAX, exponent_forms.len())?;
+                let expected = exponent_forms
+                    .iter()
+                    .zip(&weights)
+                    .fold(E::zero(), |sum, (form, &weight)| sum + form.3 * weight);
+                let (point, value) = virtual_claim::reduce(
+                    channel,
+                    stage + 1,
+                    EXPONENT_VALUE_GROUP,
+                    0..lookup.rows(),
+                    &exponent_forms,
+                    &weights,
+                    expected,
+                    view,
+                )?;
+                stage += 2;
+                lookup.run_at(channel, stage, view, point, Some([E::zero(), value]))?
+            } else {
+                lookup.run(channel, stage, view)?
+            };
             openings.extend(dense);
             selector_forms.extend(sparse);
             stage += 1;
@@ -934,7 +1060,7 @@ impl Segment {
                         .iter()
                         .map(shout::Lookup::size)
                         .sum::<usize>(),
-                rows: lookup.output.len(),
+                rows: lookup.rows(),
                 chunks: lookup.chunks(),
                 forms: &address_forms,
             });

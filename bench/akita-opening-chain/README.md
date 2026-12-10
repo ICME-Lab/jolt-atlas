@@ -114,17 +114,12 @@ each digit width. It emits one Akita opening per physical shard. The prover aggr
 The lane-round messages use those aggregates. The row rounds then use the
 folded lane weights and the original sparse indices.
 Padding denotes a public read of address zero and does not allocate a
-live selector. The dense trace
-may span several dense Akita commitments. An opening across a trace
-partition is split into claims for the physical shards, whose evaluations
-must sum to the logical opening. The prover creates one shard's dense
-opening coefficient column at a time, derives that shard's evaluation
-from the column, and sends the evaluation before its sumcheck. The
-projection and opening batches use multilinear weights sampled after the
-claims they combine. The verifier evaluates the opening
-coefficients at each terminal point using split equality weights. Segment
-sumcheck challenges carry no Pow. Native Akita uses its schedule's
-transcript policy.
+live selector. Qwen3 opens only its input, registered weights, output, and
+native Shout selectors. Internal integer claims are reduced through arithmetic
+and contractions or authenticated by existing Shout digits. Softmax uses the
+same exponential lookup for both attention sums. Projection and opening batches
+use multilinear weights sampled after the claims they combine. Segment sumcheck
+challenges carry no Pow. Native Akita uses its schedule's transcript policy.
 
 `segment::akita::verify` takes the public statement and a proof. For a
 forward chain, use `prove_forward` and `verify_forward` with the public
@@ -152,12 +147,11 @@ cargo +1.99.1 run --release --bin qwen3-layer -- /tmp/qwen3-layer.statement --ve
 ```
 
 The independent verifier uses the expected public statement as its trust
-anchor. The statement pins the input, registered weights, trace and output
+anchor. The statement pins the input, registered weights and output
 commitments and includes the approved Akita schedule. The proof file
 carries the proofs for that statement. Regenerate earlier statement and proof
-files for proof format v14. Input files retain format `QWEN3S11`. Use `--size` to count the commitments without running
-the schedule search. Use `--trace-shard-vars N` to cap
-each trace commitment to a shipped domain of at most `N` variables.
+files for proof format v15. Input files retain format `QWEN3S11`. Use `--size` to count the commitments without running
+the schedule search.
 
 The export uses a signed 20-bit activation bound for this CPU configuration
 and derives the weight width from the quantized checkpoint. The real

@@ -1,20 +1,21 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
 };
 
 use crate::segment::{
+    attention,
     exponent::{Relation, Row},
     layout::{Packed, Sequence},
     maximum::Selection,
     projection::{Matrix, OutputDigits, Projection},
     scalar, scores, selector,
     shout::Lookup,
-    silu, Equation, Operand, Result, Term, Witness,
+    silu, Equation, Operand, Result, Term, Witness, EXPONENT_VALUE_GROUP, MAXIMUM_GROUP,
 };
 
-use super::{GroupRoles, Q, SILU_LIMIT, TRACE};
+use super::{GroupRoles, Q, SILU_LIMIT};
 
 #[derive(Clone, Copy)]
 pub(super) struct Cell {
@@ -51,19 +52,10 @@ impl Value {
 type Form = (i128, Value, Value);
 type Kind = Vec<(i128, Option<usize>, Option<usize>)>;
 
-#[derive(Default)]
-struct DotColumns {
-    left: Sequence,
-    right: Sequence,
-    result: Sequence,
-}
-
 struct Arithmetic {
     kind: Kind,
     operands: Vec<Sequence>,
 }
-
-type DotRows = BTreeMap<(usize, usize, usize), DotColumns>;
 
 fn packed(group: Option<usize>, values: Sequence, live: usize, stride: usize) -> Operand {
     Operand::Packed {
@@ -85,22 +77,12 @@ type Finished = (
     Vec<OutputDigits>,
     Vec<Lookup>,
     Option<silu::Gate>,
+    Vec<attention::Head>,
     Vec<Selection>,
     Option<Relation>,
     Vec<scores::Head>,
     Option<Witness>,
 );
-
-struct Reads {
-    table: Vec<i64>,
-    outputs: Vec<Cell>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct PositiveDivisor {
-    cell: Cell,
-    remainder_bits: u32,
-}
 
 pub(super) struct Builder<'a> {
     roles: GroupRoles,
@@ -110,17 +92,20 @@ pub(super) struct Builder<'a> {
     digit_sizes: [usize; selector::BITS],
     digit_keys: [selector::Digits; selector::BITS],
     small: HashMap<u64, Vec<Arithmetic>>,
-    dots: DotRows,
     projections: Vec<Projection>,
     projection_outputs: Vec<OutputDigits>,
+    equations: Vec<Equation>,
     projected_values: Vec<Vec<i32>>,
     silu: Option<silu::Gate>,
     silu_addresses: Vec<u16>,
+    attention: Vec<attention::Head>,
+    maxima_values: Vec<i64>,
+    maxima_count: usize,
+    exponent_table: Vec<i64>,
     maxima: Vec<Selection>,
     exponent: Vec<Row>,
     exponent_layout: Option<(u32, u32, i64)>,
     exponent_addresses: Vec<u16>,
-    exponent_reads: Option<Reads>,
     score_heads: Vec<scores::Head>,
     score_count: usize,
     score_values: Vec<i64>,
@@ -144,17 +129,20 @@ impl<'a> Builder<'a> {
             digit_sizes: [0; selector::BITS],
             digit_keys: Default::default(),
             small: HashMap::new(),
-            dots: BTreeMap::new(),
             projections: Vec::new(),
             projection_outputs: Vec::new(),
+            equations: Vec::new(),
             projected_values: Vec::new(),
             silu: None,
             silu_addresses: Vec::new(),
+            attention: Vec::new(),
+            maxima_values: Vec::new(),
+            maxima_count: 0,
+            exponent_table: Vec::new(),
             maxima: Vec::new(),
             exponent: Vec::new(),
             exponent_layout: None,
             exponent_addresses: Vec::new(),
-            exponent_reads: None,
             score_heads: Vec::new(),
             score_count: 0,
             score_values: Vec::new(),
@@ -167,6 +155,12 @@ impl<'a> Builder<'a> {
     fn read(&self, value: Value) -> i128 {
         match value {
             Value::Public(value) => value,
+            Value::Private(cell) if cell.group == MAXIMUM_GROUP => {
+                self.maxima_values[cell.offset] as i128
+            }
+            Value::Private(cell) if cell.group == EXPONENT_VALUE_GROUP => {
+                self.exponent_table[self.exponent_addresses[cell.offset] as usize] as i128
+            }
             Value::Private(cell) if cell.group == scores::GROUP => {
                 self.score_values[cell.offset] as i128
             }
@@ -261,33 +255,6 @@ impl<'a> Builder<'a> {
         Ok(result)
     }
 
-    pub(super) fn mul(&mut self, a: Cell, b: Cell) -> Result<Cell> {
-        let result = self.put(TRACE, |v| v.read(a.into()) * v.read(b.into()))?;
-        self.constrain([(1, a.into(), b.into()), (-1, result.into(), 1.into())])?;
-        Ok(result)
-    }
-
-    pub(super) fn dot(&mut self, a: &[Cell], b: &[Cell]) -> Result<Cell> {
-        let result = self.put(TRACE, |v| {
-            a.iter()
-                .zip(b)
-                .map(|(&a, &b)| v.read(a.into()) * v.read(b.into()))
-                .sum()
-        })?;
-        if self.emit {
-            let columns = self
-                .dots
-                .entry((a.len(), a[0].group, b[0].group))
-                .or_default();
-            for (&left, &right) in a.iter().zip(b) {
-                columns.left.push(i64::try_from(left.offset)?);
-                columns.right.push(i64::try_from(right.offset)?);
-            }
-            columns.result.push(i64::try_from(result.offset)?);
-        }
-        Ok(result)
-    }
-
     /// Generate the lookup digits of a derived integer. Its affine or
     /// contraction relation authenticates their reconstruction.
     fn digits(&mut self, value: Option<i128>, bits: u32) -> Result<Vec<Cell>> {
@@ -332,10 +299,6 @@ impl<'a> Builder<'a> {
             self.constrain(terms.iter().map(|&(c, v)| (-c, v, 1.into())).chain(columns))?;
         }
         Ok(())
-    }
-
-    pub(super) fn unsigned(&mut self, value: Cell, bits: u32) -> Result<()> {
-        self.unsigned_form(&[(1, value.into())], bits)
     }
 
     pub(super) fn signed(&mut self, value: Cell, bits: u32) -> Result<()> {
@@ -412,6 +375,290 @@ impl<'a> Builder<'a> {
         Ok(result)
     }
 
+    fn digit_tensors(&mut self, len: usize, widths: &[u32], signed_mask: usize) -> Vec<usize> {
+        widths
+            .iter()
+            .enumerate()
+            .map(|(i, &bits)| {
+                if bits == 0 {
+                    return 0;
+                }
+                let group = OutputDigits::group(self.projection_outputs.len());
+                self.projection_outputs.push(OutputDigits::interleaved(
+                    len,
+                    self.digit_sizes,
+                    widths,
+                    i,
+                    signed_mask & (1 << i) != 0,
+                ));
+                self.projected_values.push(Vec::new());
+                group
+            })
+            .collect()
+    }
+
+    fn store_digits<const N: usize>(
+        &mut self,
+        groups: &[usize],
+        widths: [u32; N],
+        offset: usize,
+        values: Option<[i128; N]>,
+    ) -> Result<[Value; N]> {
+        let mut cells = [Value::Public(0); N];
+        for (i, bits) in widths.into_iter().enumerate() {
+            if bits == 0 {
+                continue;
+            }
+            let group = groups[i];
+            let encoding = OutputDigits::get(&self.projection_outputs, group).unwrap();
+            let shift = i128::from(encoding.offset());
+            self.digits(values.map(|v| v[i] + shift), bits)?;
+            cells[i] = Cell { group, offset }.into();
+        }
+        Ok(cells)
+    }
+
+    fn finish_digit_tensor(&mut self, group: usize, values: Vec<i32>, len: usize) -> Vec<Cell> {
+        let index = OutputDigits::group(0) - group;
+        self.projected_values[index] = values;
+        (0..len).map(|offset| Cell { group, offset }).collect()
+    }
+
+    pub(super) fn add_internal(&mut self, x: &[Cell], y: &[Cell], bits: u32) -> Result<Vec<Cell>> {
+        let len = x.len();
+        let groups = self.digit_tensors(len, &[bits], 1);
+        let mut values = Vec::new();
+        for (i, (&x, &y)) in x.iter().zip(y).enumerate() {
+            let value = self
+                .witness
+                .as_ref()
+                .map(|_| self.read(x.into()) + self.read(y.into()));
+            let [z] = self.store_digits(&groups, [bits], i, value.map(|v| [v]))?;
+            if let Some(value) = value {
+                values.push(i32::try_from(value)?);
+            }
+            self.constrain([
+                (1, x.into(), 1.into()),
+                (1, y.into(), 1.into()),
+                (-1, z, 1.into()),
+            ])?;
+        }
+        Ok(self.finish_digit_tensor(groups[0], values, len))
+    }
+
+    pub(super) fn rotary(
+        &mut self,
+        x: &[Cell],
+        heads: usize,
+        width: usize,
+        cos: &[i64],
+        sin: &[i64],
+        bits: u32,
+    ) -> Result<Vec<Cell>> {
+        let half = width / 2;
+        let len = x.len();
+        let widths = [Q.ilog2(), bits];
+        let groups = self.digit_tensors(len, &widths, 2);
+        let mut values = Vec::new();
+        for (i, row) in x.chunks_exact(width).enumerate() {
+            for d in 0..width {
+                let k = i / heads * half + d % half;
+                let (a, b) = (row[d], row[(d + half) % width]);
+                let c = i128::from(cos[k]);
+                let s = i128::from(sin[k]) * if d < half { -1 } else { 1 };
+                let adjusted = self
+                    .witness
+                    .as_ref()
+                    .map(|_| c * self.read(a.into()) + s * self.read(b.into()) + Q / 2);
+                let [rem, q] = self.store_digits(
+                    &groups,
+                    widths,
+                    i * width + d,
+                    adjusted.map(|v| [v.rem_euclid(Q), v.div_euclid(Q)]),
+                )?;
+                if let Some(value) = adjusted {
+                    values.push(i32::try_from(value.div_euclid(Q))?);
+                }
+                self.constrain([
+                    (1, c.into(), a.into()),
+                    (1, s.into(), b.into()),
+                    (Q / 2, 1.into(), 1.into()),
+                    (-Q, q, 1.into()),
+                    (-1, rem, 1.into()),
+                ])?;
+            }
+        }
+        Ok(self.finish_digit_tensor(groups[1], values, len))
+    }
+
+    pub(super) fn norm(
+        &mut self,
+        x: &[Cell],
+        gains: &[Cell],
+        epsilon: i64,
+        bits: u32,
+    ) -> Result<Vec<Cell>> {
+        let width = gains.len();
+        let count = x.len() / width;
+        let rem_bits = (width - 1).checked_ilog2().map_or(0, |n| n + 1);
+        let slack_bits = if width.is_power_of_two() { 0 } else { rem_bits };
+        let width_i = width as i128;
+        let root_bits = bits + 6;
+        let row_widths = [
+            62 - rem_bits,
+            rem_bits,
+            slack_bits,
+            root_bits,
+            root_bits + 1,
+            root_bits + 1,
+            root_bits,
+        ];
+        let row_groups = self.digit_tensors(count, &row_widths, 0);
+        let mut rows = Vec::with_capacity(count);
+        let mut input_cells = Sequence::default();
+        for (i, row) in x.chunks_exact(width).enumerate() {
+            let statistics = self.witness.as_ref().map(|_| {
+                let scaled = 4096
+                    * row
+                        .iter()
+                        .map(|&cell| self.read(cell.into()).pow(2))
+                        .sum::<i128>();
+                let mean = scaled.div_euclid(width_i);
+                let rem = scaled.rem_euclid(width_i);
+                let radicand = mean + i128::from(epsilon);
+                let root = (radicand as u128).isqrt() as i128;
+                let low = radicand - root * root;
+                [
+                    mean,
+                    rem,
+                    width_i - 1 - rem,
+                    root,
+                    low,
+                    2 * root - low,
+                    root - 1,
+                ]
+            });
+            let [mean, rem, slack, root, low, high, positive] =
+                self.store_digits(&row_groups, row_widths, i, statistics)?;
+            if self.emit {
+                for cell in row {
+                    input_cells.push(i64::try_from(cell.offset)?);
+                }
+            }
+            if slack_bits != 0 {
+                self.constrain([
+                    (width_i - 1, 1.into(), 1.into()),
+                    (-1, rem, 1.into()),
+                    (-1, slack, 1.into()),
+                ])?;
+            }
+            self.constrain([
+                (1, mean, 1.into()),
+                (i128::from(epsilon), 1.into(), 1.into()),
+                (-1, root, root),
+                (-1, low, 1.into()),
+            ])?;
+            self.constrain([
+                (2, root, 1.into()),
+                (-1, low, 1.into()),
+                (-1, high, 1.into()),
+            ])?;
+            self.constrain([
+                (1, root, 1.into()),
+                (-1, positive, 1.into()),
+                (-1, 1.into(), 1.into()),
+            ])?;
+            rows.push((root, statistics.map(|row| row[3])));
+        }
+
+        if self.emit {
+            let inner_len = width.next_power_of_two();
+            let indices = || {
+                let mut seq = Sequence::default();
+                for row in 0..count {
+                    seq.push(row as i64);
+                }
+                seq
+            };
+            let mut operands = vec![
+                packed(Some(x[0].group), input_cells, width, inner_len),
+                packed(Some(row_groups[0]), indices(), 1, inner_len),
+                Operand::Constant(1),
+            ];
+            let mut terms = vec![
+                Term {
+                    coefficient: 4096,
+                    left: 0,
+                    right: 0,
+                },
+                Term {
+                    coefficient: -(width as i64),
+                    left: 1,
+                    right: 2,
+                },
+            ];
+            if rem_bits != 0 {
+                operands.push(packed(Some(row_groups[1]), indices(), 1, inner_len));
+                terms.push(Term {
+                    coefficient: -1,
+                    left: 3,
+                    right: 2,
+                });
+            }
+            self.equations.push(Equation {
+                inner_len,
+                rows: count.next_power_of_two(),
+                operands,
+                terms,
+            });
+        }
+
+        let len = x.len();
+        let widths = [root_bits + 1, root_bits + 1, bits, Q.ilog2(), bits];
+        let groups = self.digit_tensors(len, &widths, (1 << 2) | (1 << 4));
+        let mut values = Vec::new();
+        for (i, (&x, &gain)) in x.iter().zip(gains.iter().cycle()).enumerate() {
+            let (d, divisor) = rows[i / width];
+            let witness = divisor.map(|d| {
+                let num = 2 * Q * 64 * self.read(x.into()) + d;
+                let q = num.div_euclid(2 * d);
+                let rem = num.rem_euclid(2 * d);
+                let product = q * self.read(gain.into()) + Q / 2;
+                [
+                    rem,
+                    2 * d - 1 - rem,
+                    q,
+                    product.rem_euclid(Q),
+                    product.div_euclid(Q),
+                ]
+            });
+            let [rem, slack, q, gain_rem, output] =
+                self.store_digits(&groups, widths, i, witness)?;
+            if let Some(value) = witness {
+                values.push(i32::try_from(value[4])?);
+            }
+            self.constrain([
+                (2 * Q * 64, x.into(), 1.into()),
+                (1, d, 1.into()),
+                (-2, d, q),
+                (-1, rem, 1.into()),
+            ])?;
+            self.constrain([
+                (2, d, 1.into()),
+                (-1, rem, 1.into()),
+                (-1, slack, 1.into()),
+                (-1, 1.into(), 1.into()),
+            ])?;
+            self.constrain([
+                (1, q, gain.into()),
+                (Q / 2, 1.into(), 1.into()),
+                (-Q, output, 1.into()),
+                (-1, gain_rem, 1.into()),
+            ])?;
+        }
+        Ok(self.finish_digit_tensor(groups[4], values, len))
+    }
+
     pub(super) fn causal_scores(
         &mut self,
         query: &[Cell],
@@ -421,7 +668,7 @@ impl<'a> Builder<'a> {
         let tokens = query.len() / width;
         if self.emit {
             self.score_heads.push(scores::Head {
-                group: self.roles[TRACE],
+                groups: [query[0].group, key[0].group],
                 start: self.score_count,
                 width,
                 query: query.iter().map(|cell| Some(cell.offset)).collect(),
@@ -451,78 +698,122 @@ impl<'a> Builder<'a> {
         Ok(scores)
     }
 
-    pub(super) fn weighted_values(
+    pub(super) fn attention(
         &mut self,
-        weights: &[Vec<Cell>],
-        values: &[Cell],
+        q: &[Cell],
+        k: &[Cell],
+        v: &[Cell],
+        tokens: usize,
+        heads: usize,
+        kv_heads: usize,
         width: usize,
+        table: &[i64],
+        shift: u32,
+        score_bits: u32,
+        bits: u32,
     ) -> Result<Vec<Cell>> {
-        let tokens = weights.len();
-        let mut output = Vec::with_capacity(tokens * width);
-        for row in weights {
-            for channel in 0..width {
-                output.push(self.put(TRACE, |b| {
-                    row.iter()
-                        .enumerate()
-                        .map(|(key, &weight)| {
-                            b.read(weight.into()) * b.read(values[key * width + channel].into())
-                        })
-                        .sum()
-                })?);
-            }
+        self.reserve_exponent(tokens, heads, table)?;
+        let max_weight = *table.iter().max().ok_or("empty exponent table")? as u128;
+        let maximum = tokens as u128 * max_weight;
+        let twice = 2 * maximum;
+        if twice == 0 || twice >= 1 << 62 {
+            return Err("attention denominator exceeds the field margin".into());
         }
-        if self.emit {
-            let mut offsets = Vec::with_capacity(tokens + 1);
-            let mut left = Vec::with_capacity(weights.iter().map(Vec::len).sum());
-            offsets.push(0);
-            for row in weights {
-                left.extend(row.iter().map(|cell| Some(cell.offset)));
-                offsets.push(left.len());
-            }
-            let right = (0..width)
-                .flat_map(|channel| {
-                    (0..tokens).map(move |token| Some(values[token * width + channel].offset))
+        let widths = [bits, (twice - 1).ilog2() + 1, (twice - 1).ilog2() + 1];
+        let len = tokens * heads * width;
+        let mut trace = Vec::new();
+        let head = |cells: &[Cell], count: usize, h: usize| {
+            (0..tokens)
+                .flat_map(|t| {
+                    let start = (t * count + h) * width;
+                    cells[start..start + width].iter().copied()
                 })
-                .collect();
-            self.raw_projection(
-                tokens,
-                tokens,
-                width,
-                Matrix {
-                    group: self.roles[TRACE],
-                    indices: left,
-                    offsets: Some(offsets.into()),
-                },
-                Matrix {
-                    group: values[0].group,
-                    indices: right,
-                    offsets: None,
-                },
-                matrix(&output),
-            );
+                .collect::<Vec<_>>()
+        };
+        for h in 0..heads {
+            let kv = h / (heads / kv_heads);
+            let query = head(q, heads, h);
+            let key = head(k, kv_heads, kv);
+            let values = head(v, kv_heads, kv);
+            let exponent_start = self.score_count;
+            let scores = self.causal_scores(&query, &key, width)?;
+            let maxima = self.select_maxima(&scores)?;
+            let d_width = maximum.ilog2() + 1;
+            let mut denominators = Vec::with_capacity(tokens);
+            for (row, max) in scores.into_iter().zip(maxima) {
+                let exponents = row
+                    .into_iter()
+                    .map(|score| self.exponent_weight(score, max, table, shift, score_bits))
+                    .collect::<Result<Vec<_>>>()?;
+                let denominator = self.witness.as_ref().map(|_| {
+                    exponents
+                        .iter()
+                        .map(|&value| self.read(value.into()))
+                        .sum::<i128>()
+                });
+                denominators.push(denominator);
+                if let Some(d) = denominator {
+                    if d <= 0 {
+                        return Err("nonpositive attention denominator".into());
+                    }
+                    for lane in 0..width {
+                        let num = 2 * exponents
+                            .iter()
+                            .enumerate()
+                            .map(|(j, &weight)| {
+                                self.read(weight.into())
+                                    * self.read(values[j * width + lane].into())
+                            })
+                            .sum::<i128>()
+                            + d;
+                        let remainder = num.rem_euclid(2 * d);
+                        trace.push([
+                            i64::try_from(num.div_euclid(2 * d))?,
+                            i64::try_from(remainder)?,
+                            i64::try_from(2 * d - 1 - remainder)?,
+                        ]);
+                    }
+                }
+            }
+            // Write this row-wise domain only after all exponent limbs of the head.
+            let denominator = self.digit_tensors(tokens, &[d_width], 0);
+            for (i, d) in denominators.into_iter().enumerate() {
+                self.store_digits(&denominator, [d_width], i, d.map(|d| [d - 1]))?;
+            }
+            if self.emit {
+                self.attention.push(attention::Head {
+                    tokens,
+                    width,
+                    exponent_start,
+                    value_group: values[0].group,
+                    values: values.iter().map(|cell| Some(cell.offset)).collect(),
+                    denominator: denominator[0],
+                    rounded: [0; 3],
+                    start: h * tokens * width,
+                });
+            }
         }
-        Ok(output)
-    }
-
-    fn raw_projection(
-        &mut self,
-        rows: usize,
-        inner: usize,
-        columns: usize,
-        activations: Matrix,
-        weights: Matrix,
-        result: Matrix,
-    ) {
-        self.projections.push(Projection {
-            tokens: rows,
-            input: inner,
-            output: columns,
-            shift: 0,
-            activations,
-            weights,
-            rounded: result,
-            digits: Vec::new(),
-        });
+        let groups = self.digit_tensors(len, &widths, 1);
+        let mut rounded = Vec::new();
+        for i in 0..len {
+            let value = trace.get(i).map(|v| v.map(i128::from));
+            self.store_digits(&groups, widths, i, value)?;
+            if let Some(v) = value {
+                rounded.push(i32::try_from(v[0])?);
+            }
+        }
+        for head in &mut self.attention {
+            head.rounded.copy_from_slice(&groups);
+        }
+        let output = self.finish_digit_tensor(groups[0], rounded, len);
+        let mut result = Vec::with_capacity(len);
+        for token in 0..tokens {
+            for h in 0..heads {
+                let start = (h * tokens + token) * width;
+                result.extend_from_slice(&output[start..start + width]);
+            }
+        }
+        Ok(result)
     }
 
     pub(super) fn gated_silu(
@@ -609,7 +900,7 @@ impl<'a> Builder<'a> {
             self.silu = Some(silu::Gate {
                 lookup: Lookup {
                     table: table.to_vec(),
-                    group: self.roles[TRACE],
+                    group: 0,
                     address: Vec::new(),
                     output: Vec::new(),
                     packed_address: false,
@@ -644,7 +935,15 @@ impl<'a> Builder<'a> {
                     .max_by_key(|&i| self.read(row[i].into()))
                     .unwrap()
             });
-            let max = self.put(TRACE, |b| b.read(row[winner].into()))?;
+            let max = Cell {
+                group: MAXIMUM_GROUP,
+                offset: self.maxima_count,
+            };
+            self.maxima_count += 1;
+            if self.witness.is_some() {
+                self.maxima_values
+                    .push(i64::try_from(self.read(row[winner].into()))?);
+            }
             maxima.push(max);
             for (shift, column) in bits
                 .iter_mut()
@@ -674,7 +973,7 @@ impl<'a> Builder<'a> {
                 offsets.push(offsets.last().unwrap() + row.len());
             }
             self.maxima.push(Selection {
-                group: self.roles[TRACE],
+                group: MAXIMUM_GROUP,
                 scores: scores
                     .iter()
                     .flatten()
@@ -688,7 +987,13 @@ impl<'a> Builder<'a> {
         Ok(maxima)
     }
 
-    pub(super) fn reserve_exponent(&mut self, tokens: usize, heads: usize) -> Result<()> {
+    pub(super) fn reserve_exponent(
+        &mut self,
+        tokens: usize,
+        heads: usize,
+        table: &[i64],
+    ) -> Result<()> {
+        self.exponent_table = table.to_vec();
         if self.emit {
             let pairs = tokens
                 .checked_add(1)
@@ -718,7 +1023,7 @@ impl<'a> Builder<'a> {
         if let Some(key) = key {
             self.exponent_addresses.push(key);
         }
-        let output = self.put(TRACE, |_| table[usize::from(key.unwrap())] as i128)?;
+
         self.selector_rows += table.len().next_power_of_two().ilog2().div_ceil(4) as usize;
         let low = self.digits(gap.map(|gap| gap.rem_euclid(1 << shift)), shift)?;
         let excess = self.digits(
@@ -730,12 +1035,6 @@ impl<'a> Builder<'a> {
             self.exponent_layout = Some((shift, high_bits, i64::try_from(last)?));
             let start = |digits: &[Cell]| digits.first().map_or(0, |cell| cell.offset);
             let tail = |digits: &[Cell]| digits.last().map_or(0, |cell| cell.offset);
-            let reads = self.exponent_reads.get_or_insert_with(|| Reads {
-                table: table.to_vec(),
-
-                outputs: Vec::new(),
-            });
-            reads.outputs.push(output);
             if score.group != scores::GROUP || score.offset != self.exponent.len() {
                 return Err("exponent order differs from the virtual scores".into());
             }
@@ -748,128 +1047,10 @@ impl<'a> Builder<'a> {
                 high_tail: tail(&excess),
             });
         }
-        Ok(output)
-    }
-
-    pub(super) fn floor(&mut self, value: Cell, divisor: i128) -> Result<Cell> {
-        let (q, bits) = self.floor_remainder(value, divisor)?;
-        self.unsigned(q, 62 - bits)?;
-        Ok(q)
-    }
-
-    fn floor_remainder(&mut self, value: Cell, divisor: i128) -> Result<(Cell, u32)> {
-        let q = self.put(TRACE, |b| b.read(value.into()).div_euclid(divisor))?;
-        let bits = (divisor - 1)
-            .unsigned_abs()
-            .checked_ilog2()
-            .map_or(0, |n| n + 1);
-        self.unsigned_form(&[(1, value.into()), (-divisor, q.into())], bits)?;
-        if divisor != 1 << bits {
-            self.unsigned_form(
-                &[
-                    (1, (divisor - 1).into()),
-                    (-1, value.into()),
-                    (divisor, q.into()),
-                ],
-                bits,
-            )?;
-        }
-        Ok((q, bits))
-    }
-
-    pub(super) fn fixed_div(&mut self, value: Cell, divisor: i128, bits: u32) -> Result<Cell> {
-        let q = self.put(TRACE, |b| {
-            (b.read(value.into()) + divisor / 2).div_euclid(divisor)
-        })?;
-        self.unsigned_form(
-            &[
-                (1, value.into()),
-                (-divisor, q.into()),
-                (1, (divisor / 2).into()),
-            ],
-            divisor.ilog2(),
-        )?;
-        self.signed(q, bits)?;
-        Ok(q)
-    }
-
-    /// The caller derives the upper bound from the constraints on the divisor.
-    pub(super) fn positive_divisor(
-        &mut self,
-        cell: Cell,
-        maximum: u128,
-    ) -> Result<PositiveDivisor> {
-        let twice = maximum
-            .checked_mul(2)
-            .ok_or("Qwen3 divisor bound overflow")?;
-        if twice == 0 || twice >= 1 << 62 {
-            return Err("Qwen3 divisor range exceeds the field margin".into());
-        }
-        self.unsigned_form(&[(1, cell.into()), (-1, 1.into())], maximum.ilog2() + 1)?;
-        Ok(PositiveDivisor {
-            cell,
-            remainder_bits: (twice - 1).ilog2() + 1,
+        Ok(Cell {
+            group: EXPONENT_VALUE_GROUP,
+            offset: score.offset,
         })
-    }
-
-    pub(super) fn round_div(
-        &mut self,
-        n: Cell,
-        divisor: PositiveDivisor,
-        bits: u32,
-    ) -> Result<Cell> {
-        let d = divisor.cell;
-        let value = self.witness.as_ref().map(|_| self.read(d.into()));
-        if value.is_some_and(|value| value <= 0) {
-            return Err("nonpositive Qwen3 divisor".into());
-        }
-        let q = self.put(TRACE, |b| {
-            let divisor = b.read(d.into());
-            (2 * b.read(n.into()) + divisor).div_euclid(2 * divisor)
-        })?;
-        let remainder = value.map(|d| (2 * self.read(n.into()) + d).rem_euclid(2 * d));
-        let slack = remainder.zip(value).map(|(r, d)| 2 * d - 1 - r);
-        let width = divisor.remainder_bits;
-        let low = self.digits(remainder, width)?;
-        let high = self.digits(slack, width)?;
-        if self.emit {
-            // Range-check the two expressions through their digits. Neither
-            // the remainder nor the slack needs an additional committed cell.
-            let quotient = [
-                (2, n.into(), 1.into()),
-                (1, d.into(), 1.into()),
-                (-2, d.into(), q.into()),
-            ];
-            let bound = [(2, d.into(), 1.into()), (-1, 1.into(), 1.into())];
-            let range = |digits| {
-                (0..).zip(digits).map(|(i, &digit): (usize, &Cell)| {
-                    (-(1i128 << (4 * i)), digit.into(), 1.into())
-                })
-            };
-            self.constrain(quotient.into_iter().chain(range(low.iter())))?;
-            self.constrain(
-                bound
-                    .into_iter()
-                    .chain(range(low.iter()))
-                    .chain(range(high.iter())),
-            )?;
-        }
-        self.signed(q, bits)?;
-        Ok(q)
-    }
-
-    pub(super) fn sqrt(&mut self, n: Cell, bits: u32) -> Result<Cell> {
-        if self.witness.is_some() && self.read(n.into()) < 0 {
-            return Err("negative radicand".into());
-        }
-        let root = self.put(TRACE, |b| (b.read(n.into()) as u128).isqrt() as i128)?;
-        let sq = self.mul(root, root)?;
-        let lo = self.affine(TRACE, &[(1, n.into()), (-1, sq.into())])?;
-        let hi = self.affine(TRACE, &[(2, root.into()), (-1, lo.into())])?;
-        self.unsigned(root, bits)?;
-        self.unsigned(lo, bits + 1)?;
-        self.unsigned(hi, bits + 1)?;
-        Ok(root)
     }
 
     pub(super) fn finish(self) -> Result<Finished> {
@@ -879,7 +1060,7 @@ impl<'a> Builder<'a> {
         {
             return Err("Qwen3 tensor data have extra elements".into());
         }
-        let mut equations = Vec::new();
+        let mut equations = self.equations;
         let mut batches: Vec<_> = self.small.into_values().flatten().collect();
         batches.sort_unstable_by(|a, b| a.kind.cmp(&b.kind));
         for Arithmetic { kind, operands } in batches {
@@ -915,45 +1096,15 @@ impl<'a> Builder<'a> {
                 terms,
             });
         }
-        for ((inner, ga, gb), columns) in self.dots {
-            let rows = columns.result.len().next_power_of_two();
-            let inner_len = inner.next_power_of_two();
-            equations.push(Equation {
-                inner_len,
-                rows,
-                operands: vec![
-                    packed(Some(ga), columns.left, inner, inner_len),
-                    packed(Some(gb), columns.right, inner, inner_len),
-                    packed(Some(self.roles[TRACE]), columns.result, 1, inner_len),
-                    Operand::Constant(1),
-                ],
-                terms: vec![
-                    Term {
-                        coefficient: 1,
-                        left: 0,
-                        right: 1,
-                    },
-                    Term {
-                        coefficient: -1,
-                        left: 2,
-                        right: 3,
-                    },
-                ],
-            });
-        }
         let mut lookups = Vec::new();
-        if let Some(reads) = self.exponent_reads {
+        if self.exponent_layout.is_some() {
             lookups.push(Lookup {
-                table: reads.table,
+                table: self.exponent_table,
                 packed_address: true,
-                direct_rows: 0,
-                group: self.roles[TRACE],
+                direct_rows: self.score_count,
+                group: 0,
                 address: Vec::new(),
-                output: reads
-                    .outputs
-                    .into_iter()
-                    .map(|cell| Some(cell.offset))
-                    .collect(),
+                output: Vec::new(),
             });
         }
         let witness = self.witness.map(|groups| Witness {
@@ -965,6 +1116,7 @@ impl<'a> Builder<'a> {
             exponent_addresses: self.exponent_addresses,
             silu_addresses: self.silu_addresses,
             causal_scores: self.score_values.into_iter().map(scalar).collect(),
+            maxima: self.maxima_values.into_iter().map(scalar).collect(),
         });
         Ok((
             self.sizes,
@@ -975,10 +1127,11 @@ impl<'a> Builder<'a> {
             self.projection_outputs,
             lookups,
             self.silu,
+            self.attention,
             self.maxima,
             self.exponent_layout
                 .map(|(shift, high_bits, sentinel)| Relation {
-                    group: self.roles[TRACE],
+                    group: MAXIMUM_GROUP,
                     shift,
                     high_bits,
                     sentinel,

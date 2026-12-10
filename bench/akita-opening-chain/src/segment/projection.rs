@@ -2,7 +2,7 @@
 use super::*;
 use sumcheck::Column;
 
-const OUTPUT_GROUP_BASE: usize = scores::GROUP - 1;
+const OUTPUT_GROUP_BASE: usize = MAXIMUM_GROUP - 1;
 
 #[derive(Clone, Copy)]
 pub(crate) struct DigitColumn {

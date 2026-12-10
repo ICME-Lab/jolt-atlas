@@ -28,11 +28,10 @@ pub struct Layout {
     pub silu: Vec<i64>,
 }
 
-pub type GroupRoles = [usize; 4];
+pub type GroupRoles = [usize; 3];
 const INPUT: usize = 0;
 const WEIGHTS: usize = 1;
-const TRACE: usize = 2;
-const OUTPUT: usize = 3;
+const OUTPUT: usize = 2;
 
 /// Model parameters whose integer range was checked at registration.
 pub struct RegisteredWeights {
@@ -51,6 +50,7 @@ pub struct Program {
     projection_outputs: Vec<super::projection::OutputDigits>,
     lookups: Vec<Lookup>,
     silu: Option<super::silu::Gate>,
+    attention: Vec<super::attention::Head>,
     maxima: Vec<super::maximum::Selection>,
     exponent: Option<super::exponent::Relation>,
     score_heads: Vec<super::scores::Head>,
@@ -330,7 +330,7 @@ impl Layout {
         let k = self.rotary(&mut b, &k, &gains[2], self.kv_heads)?;
         let attention = self.attention(&mut b, &q, &k, &v)?;
         let branch = self.linear(&mut b, &attention, &matrices[3], query, self.hidden)?;
-        let skip = self.residual(&mut b, &x, &branch, TRACE)?;
+        let skip = b.add_internal(&x, &branch, self.activation_bits)?;
         let m = self.norm(&mut b, &skip, &gains[3])?;
         let gate = self.linear(&mut b, &m, &matrices[4], self.hidden, self.intermediate)?;
         let up = self.linear(&mut b, &m, &matrices[5], self.hidden, self.intermediate)?;
@@ -358,6 +358,7 @@ impl Layout {
             projection_outputs,
             lookups,
             silu,
+            attention,
             maxima,
             exponent,
             score_heads,
@@ -386,6 +387,7 @@ impl Layout {
                 projection_outputs,
                 lookups,
                 silu,
+                attention,
                 maxima,
                 exponent,
                 score_heads,
@@ -428,27 +430,7 @@ impl Layout {
     }
 
     fn norm(&self, b: &mut Builder<'_>, x: &[Cell], gain: &[Cell]) -> Result<Vec<Cell>> {
-        let width = gain.len();
-        let mut result = Vec::with_capacity(x.len());
-        for row in x.chunks_exact(width) {
-            let square = b.dot(row, row)?;
-            let scaled = b.affine(TRACE, &[(4096, square.into())])?;
-            let mean = b.floor(scaled, width as i128)?;
-            let radicand = b.affine(
-                TRACE,
-                &[(1, mean.into()), (1, (self.epsilon as i128).into())],
-            )?;
-            let root_bits = self.activation_bits + 6;
-            let root = b.sqrt(radicand, root_bits)?;
-            let divisor = b.positive_divisor(root, (1u128 << root_bits) - 1)?;
-            for (&x, &gain) in row.iter().zip(gain) {
-                let n = b.affine(TRACE, &[(Q * 64, x.into())])?;
-                let normalized = b.round_div(n, divisor, self.activation_bits)?;
-                let raw = b.mul(normalized, gain)?;
-                result.push(b.fixed_div(raw, Q, self.activation_bits)?);
-            }
-        }
-        Ok(result)
+        b.norm(x, gain, self.epsilon, self.activation_bits)
     }
 
     fn rotary(
@@ -459,25 +441,14 @@ impl Layout {
         heads: usize,
     ) -> Result<Vec<Cell>> {
         let norm = self.norm(b, src, gain)?;
-        let width = self.head_width;
-        let half = width / 2;
-        let mut result = Vec::with_capacity(norm.len());
-        for (i, row) in norm.chunks_exact(width).enumerate() {
-            let token = i / heads;
-            for d in 0..width {
-                let k = token * half + d % half;
-                let sin = self.sin[k] as i128 * if d < half { -1 } else { 1 };
-                let x = b.affine(
-                    TRACE,
-                    &[
-                        (self.cos[k] as i128, row[d].into()),
-                        (sin, row[(d + half) % width].into()),
-                    ],
-                )?;
-                result.push(b.fixed_div(x, Q, self.activation_bits)?);
-            }
-        }
-        Ok(result)
+        b.rotary(
+            &norm,
+            heads,
+            self.head_width,
+            &self.cos,
+            &self.sin,
+            self.activation_bits,
+        )
     }
 
     fn score_gap_bits(&self) -> u32 {
@@ -518,65 +489,22 @@ impl Layout {
         k: &[Cell],
         v: &[Cell],
     ) -> Result<Vec<Cell>> {
-        let d = self.head_width;
-        b.reserve_exponent(self.tokens, self.heads)?;
-        let score_bits = self.score_gap_bits();
-        // The zero sentinel represents every address beyond the useful table.
         let last_nonzero = self.exp.iter().rposition(|&weight| weight != 0).unwrap();
-        let mut exp = self.exp[..=last_nonzero].to_vec();
-        exp.push(0);
-        let max_weight = *self.exp.iter().max().ok_or("empty exponent table")? as u128;
-        let mut output = vec![None; q.len()];
-        let head = |cells: &[Cell], count: usize, h: usize| {
-            (0..self.tokens)
-                .flat_map(|t| {
-                    let start = (t * count + h) * d;
-                    cells[start..start + d].iter().copied()
-                })
-                .collect::<Vec<_>>()
-        };
-        for h in 0..self.heads {
-            let kv = h / (self.heads / self.kv_heads);
-            let query = head(q, self.heads, h);
-            let key = head(k, self.kv_heads, kv);
-            let values = head(v, self.kv_heads, kv);
-            let scores = b.causal_scores(&query, &key, d)?;
-            let mut weights = Vec::with_capacity(self.tokens);
-            let mut denominators = Vec::with_capacity(self.tokens);
-            let maxima = b.select_maxima(&scores)?;
-            for (row, max) in scores.into_iter().zip(maxima) {
-                let mut row_weights = Vec::with_capacity(row.len());
-                for score in row {
-                    row_weights.push(b.exponent_weight(
-                        score,
-                        max,
-                        &exp,
-                        self.exponent_shift,
-                        score_bits,
-                    )?);
-                }
-                let terms: Vec<_> = row_weights
-                    .iter()
-                    .map(|&weight| (1, weight.into()))
-                    .collect();
-                let denominator = b.affine(TRACE, &terms)?;
-                denominators
-                    .push(b.positive_divisor(denominator, row_weights.len() as u128 * max_weight)?);
-                weights.push(row_weights);
-            }
-            let numerators = b.weighted_values(&weights, &values, d)?;
-            for (t, (row, denominator)) in numerators.chunks_exact(d).zip(denominators).enumerate()
-            {
-                for (channel, &value) in row.iter().enumerate() {
-                    let index = (t * self.heads + h) * d + channel;
-                    output[index] = Some(b.round_div(value, denominator, self.activation_bits)?);
-                }
-            }
-        }
-        output
-            .into_iter()
-            .map(|cell| cell.ok_or_else(|| "missing attention output".into()))
-            .collect()
+        let mut table = self.exp[..=last_nonzero].to_vec();
+        table.push(0);
+        b.attention(
+            q,
+            k,
+            v,
+            self.tokens,
+            self.heads,
+            self.kv_heads,
+            self.head_width,
+            &table,
+            self.exponent_shift,
+            self.score_gap_bits(),
+            self.activation_bits,
+        )
     }
 }
 
@@ -609,7 +537,7 @@ impl Program {
         self.bind_sharded(groups, Vec::new(), selectors)
     }
 
-    /// Bind consecutive trace shards without changing logical tensor indices.
+    /// Bind the input, registered weights, output, and native selector commitments.
     pub fn bind_sharded(
         self,
         groups: Vec<Group>,
@@ -625,20 +553,11 @@ impl Program {
         {
             return Err("commitment domains do not cover this Qwen3 program".into());
         }
-        let trace = self.group_roles[TRACE];
-        if spans
-            .iter()
-            .enumerate()
-            .any(|(role, span)| role != trace && span.shards != 1)
-            || (spans[trace].shards != 1
-                && self
-                    .group_roles
-                    .iter()
-                    .filter(|&&group| group == trace)
-                    .count()
-                    != 1)
-        {
-            return Err("only a dedicated trace group can be sharded".into());
+        if spans.iter().any(|span| span.shards != 1) {
+            return Err(
+                "Qwen3 uses one commitment for each boundary tensor or registered weight group"
+                    .into(),
+            );
         }
         let weight = spans[self.group_roles[WEIGHTS]].start;
         if self
@@ -669,6 +588,7 @@ impl Program {
             projection_outputs: self.projection_outputs,
             lookups: self.lookups,
             silu: self.silu,
+            attention: self.attention,
             maxima: self.maxima,
             exponent: self.exponent,
             score_heads: self.score_heads,

@@ -119,6 +119,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
         projections: Vec::new(),
         projection_outputs: Vec::new(),
         silu: None,
+        attention: Vec::new(),
         maxima: Vec::new(),
         exponent: None,
         score_heads: Vec::new(),
@@ -190,7 +191,7 @@ fn qwen3_layer_case(
     if let Some(shift) = shift {
         layout.exponent_shift = shift;
     }
-    let roles = [0; 4];
+    let roles = [0; 3];
     let program = layout.compile(roles)?;
     let vars = program.sizes()[0].next_power_of_two().ilog2().max(21) as usize;
     let (prover, selection, profile, sparse) = mixed(vars)?;
@@ -242,7 +243,7 @@ fn qwen3_forward_pair() -> akita_fold_check::segment::Result<()> {
 
     let (layout, input, weights) = qwen_example();
     let input_b = [3596, -1018, -397, 3375];
-    let roles = [0, 1, 2, 3];
+    let roles = [0, 1, 2];
     let vars = 21;
     let chunks = ChunkedWitnessCfg::default_non_chunked();
     let builtin = workspace_schedule_catalog::<Config>(chunks)?;
@@ -265,12 +266,12 @@ fn qwen3_forward_pair() -> akita_fold_check::segment::Result<()> {
         .clone();
     let producer =
         |params| PrecommittedProducer::try_new(params, Config::committed_source_contract()?);
-    let selector = selector_profile(20)?;
+    let selector = selector_profile(25)?;
     let sparse = selector.descriptor();
     eprintln!("Planning the first Qwen3 stage");
     let first = plan_grouped(
         base,
-        [profile.clone(), advice.clone(), advice.clone()]
+        [profile.clone(), advice.clone()]
             .into_iter()
             .map(producer)
             .chain([Ok(selector.clone())])
@@ -279,7 +280,6 @@ fn qwen3_forward_pair() -> akita_fold_check::segment::Result<()> {
     let mut precommits = successor(first.schedule())?;
     precommits.extend([
         producer(first.profiles().final_group.clone())?,
-        producer(advice.clone())?,
         producer(advice.clone())?,
         selector,
     ]);
@@ -332,7 +332,7 @@ fn qwen3_forward_pair() -> akita_fold_check::segment::Result<()> {
             witness
                 .dense
                 .iter_mut()
-                .zip([input_profile, &advice, &advice, output_profile])
+                .zip([input_profile, &advice, output_profile])
         {
             data.resize(1 << profile.group.num_vars(), scalar(0));
         }
@@ -340,18 +340,12 @@ fn qwen3_forward_pair() -> akita_fold_check::segment::Result<()> {
             Some(handle) => handle,
             None => prover.commit(&profile, &witness.dense[0])?,
         };
-        let auxiliary = prover.commit(&advice, &witness.dense[2])?;
-        let output_handle = prover.commit(output_profile, &witness.dense[3])?;
+        let output_handle = prover.commit(output_profile, &witness.dense[2])?;
         if layer == 0 {
-            assert_eq!(&witness.dense[3][..input_b.len()], &input_b.map(scalar));
+            assert_eq!(&witness.dense[2][..input_b.len()], &input_b.map(scalar));
             previous = Some(clone_handle(&output_handle));
         }
-        let mut handles = vec![
-            input_handle,
-            clone_handle(&weight),
-            auxiliary,
-            output_handle,
-        ];
+        let mut handles = vec![input_handle, clone_handle(&weight), output_handle];
         let selectors =
             program.commit_selectors(&prover, &witness, &[], std::slice::from_ref(&sparse))?;
         let segment = program.bind(

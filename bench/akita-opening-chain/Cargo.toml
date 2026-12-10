@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2021"
 default-run = "akita-fold-check"
 [dependencies]
-rayon = "1.12"
 akita-config = { path = "akita/crates/akita-config", features = ["test-support"] }
 akita-cpu-backend = { path = "akita/crates/akita-cpu-backend" }
 akita-params = { path = "akita/crates/akita-params" }

@@ -63,36 +63,3 @@ every boundary and carry handoff and admits the selected rows into one
 validated schedule catalog. It reports ideal bit-packed witness bytes,
 excluding commitment state, other live tensors and allocation overhead.
 See [the 28-layer search log](results/layer-planner-28.log).
-
-The `block-sumcheck` driver checks the arithmetic and Shout reductions of
-an entire Q10 Qwen3 transformer block. From the repository root, generate
-a fixture with the local Qwen3-0.6B checkpoint using Python with NumPy and
-MLX installed. The fixtures contain expanded test operands and can be
-large. The driver is for correctness checks.
-
-```sh
-python bench/qwen_block.py "$QWEN3_CHECKPOINT" 151644 8948 198 2308 --statement /tmp/qwen3-public.bin
-python bench/qwen_block.py "$QWEN3_CHECKPOINT" 151644 8948 198 2308 --relations /tmp/qwen3-block.bin
-cargo +1.99.1 run --manifest-path bench/akita-opening-chain/Cargo.toml --release --bin block-sumcheck -- /tmp/qwen3-block.bin /tmp/qwen3-public.bin
-```
-
-Generate the public statement from the verifier's model configuration and
-token count. It fixes the relation inventory, shapes, arithmetic
-coefficients, lookup tables, and public rotary coefficients. Regenerate
-fixtures and statements together when the format changes.
-
-The CPU driver checks each reduction transcript against this statement.
-The shared Akita opening authenticates the attention and RoPE trace,
-Shout lookups, and range witnesses. For each Shout selector, a sumcheck
-reduces its terminal evaluation to evaluations of committed address-bit
-columns. The verifier checks the resulting evaluations through Akita,
-along with the address and output claims. Arithmetic reconstructions
-refer to the same committed digit outputs. Supported range consumers
-refer to the same bounded values as the reconstructions.
-
-The driver passes evaluation claims directly at selected arithmetic
-boundaries, including the rounded attention quotient and its
-weighted-value contraction. Arithmetic operands without a public
-evaluation, a shared trace view, or a handoff still use the expanded
-fixture for terminal checks. The driver therefore covers these reduction
-and PCS bindings while a standalone whole-layer verifier remains open.

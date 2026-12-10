@@ -177,9 +177,14 @@ impl Head {
         ];
         let stride = cols.next_power_of_two();
         let at = |row, col, group| ext(witness.unwrap().get(group, self.start + row * cols + col));
+        let denominators = witness.map(|view| {
+            (0..rows)
+                .map(|row| view.get(self.denominator, row))
+                .collect::<Vec<_>>()
+        });
         let d = |i| {
             if i / stride < rows && i % stride < cols {
-                ext(witness.unwrap().get(self.denominator, i / stride))
+                ext(denominators.as_ref().unwrap()[i / stride])
             } else {
                 E::zero()
             }

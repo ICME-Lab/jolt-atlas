@@ -1,0 +1,56 @@
+Qwen3-0.6B layer-zero v15 Attention and verification optimizations
+Apple M3 Pro, Rust 1.99.1 release, RAYON_NUM_THREADS=4. Same checkpoint inputs and timing boundary as the initial v15 run.
+
+Release validation
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.20s
+Qwen3 layer verified: reductions=72736 opening=90325
+Qwen3 layer verified from public statement and proof
+Real three-token proof bytes match v15.
+All 3,072 real-checkpoint output elements also matched v15 byte-for-byte. The saved v15 proof was accepted by the optimized verifier.
+
+256-token full run. Single local sample. Online total sums the trace, compile_and_pack, both commitments, and prove_total.
+Input, weights and output field elements: [262144, 15730944, 262144]
+Native Shout selectors: 104181776 rows in 4 shards of 29 variables
+phase layout 0.215779166
+phase plan 2.112836958
+Grouped Akita schedule selected
+phase setup_and_input 0.079169500
+phase register_weights 0.117877250
+phase trace 14.840335541
+phase compile_and_pack 2.568117083
+phase commit_dense 0.015757458
+phase commit_selectors 19.951614292
+phase prove_total 17.848810625
+Qwen3 layer verified: reductions=138048 opening=118607
+       62.57 real       118.58 user         1.60 sys
+          4616814592  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              993770  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  11  voluntary context switches
+               30231  involuntary context switches
+       3067420909270  instructions retired
+        440233289963  cycles elapsed
+          3900041536  peak memory footprint
+online_prover_s 55.224634999
+
+Independent verification of the same saved 256-token proof, once per version. Verification times include reading and loading the saved statement.
+before
+Qwen3 layer verified from public statement and proof
+        7.46 real         7.36 user         0.19 sys
+          1571995648  maximum resident set size
+          1249218816  peak memory footprint
+after
+Qwen3 layer verified from public statement and proof
+        7.53 real         7.47 user         0.19 sys
+          1543880704  maximum resident set size
+          1209602112  peak memory footprint

@@ -1019,7 +1019,7 @@ impl Segment {
                     channel,
                     stage + 1,
                     EXPONENT_VALUE_GROUP,
-                    0..lookup.rows(),
+                    lookup.rows(),
                     &exponent_forms,
                     &weights,
                     expected,

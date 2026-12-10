@@ -740,32 +740,37 @@ impl<'a> Builder<'a> {
             let maxima = self.select_maxima(&scores)?;
             let d_width = maximum.ilog2() + 1;
             let mut denominators = Vec::with_capacity(tokens);
+            let value_rows = self.witness.as_ref().map(|_| {
+                values
+                    .iter()
+                    .map(|&cell| self.read(cell.into()))
+                    .collect::<Vec<_>>()
+            });
+            let mut numerators = vec![0i128; width];
             for (row, max) in scores.into_iter().zip(maxima) {
-                let exponents = row
-                    .into_iter()
-                    .map(|score| self.exponent_weight(score, max, table, shift, score_bits))
-                    .collect::<Result<Vec<_>>>()?;
-                let denominator = self.witness.as_ref().map(|_| {
-                    exponents
-                        .iter()
-                        .map(|&value| self.read(value.into()))
-                        .sum::<i128>()
-                });
+                numerators.fill(0);
+                let mut denominator = 0i128;
+                for (j, score) in row.into_iter().enumerate() {
+                    let exponent = self.exponent_weight(score, max, table, shift, score_bits)?;
+                    if let Some(values) = &value_rows {
+                        let weight = self.read(exponent.into());
+                        denominator += weight;
+                        for (numerator, &value) in numerators
+                            .iter_mut()
+                            .zip(&values[j * width..(j + 1) * width])
+                        {
+                            *numerator += weight * value;
+                        }
+                    }
+                }
+                let denominator = self.witness.as_ref().map(|_| denominator);
                 denominators.push(denominator);
                 if let Some(d) = denominator {
                     if d <= 0 {
                         return Err("nonpositive attention denominator".into());
                     }
-                    for lane in 0..width {
-                        let num = 2 * exponents
-                            .iter()
-                            .enumerate()
-                            .map(|(j, &weight)| {
-                                self.read(weight.into())
-                                    * self.read(values[j * width + lane].into())
-                            })
-                            .sum::<i128>()
-                            + d;
+                    for &numerator in &numerators {
+                        let num = 2 * numerator + d;
                         let remainder = num.rem_euclid(2 * d);
                         trace.push([
                             i64::try_from(num.div_euclid(2 * d))?,

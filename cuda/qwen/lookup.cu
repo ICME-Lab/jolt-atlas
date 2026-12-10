@@ -139,6 +139,7 @@ __device__ Ext peers(Ext sum, unsigned mask) {
     return sum;
 }
 
+template<unsigned chunks>
 __global__ void histogram(LookupInput in, LookupOutput out, Memory m, unsigned count) {
     const size_t stripe = (blockIdx.x % histogram_stripes) * size_t(count);
     const unsigned lane = threadIdx.x % 32;
@@ -146,7 +147,7 @@ __global__ void histogram(LookupInput in, LookupOutput out, Memory m, unsigned c
         const size_t i = base + threadIdx.x;
         unsigned key = 0;
         bool valid = i < in.live;
-        if (valid) for (unsigned j = 0; j < in.chunks; ++j) {
+        if (valid) for (unsigned j = 0; j < chunks; ++j) {
             const unsigned x = in.digit[j][i];
             valid &= x < 16;
             key |= (x & 15) << (4 * j);
@@ -228,7 +229,8 @@ __device__ Pair pair(LookupInput in, LookupOutput out, unsigned c, const Ext* pr
             fold(source(in, out, c, 4 * i + 2), source(in, out, c, 4 * i + 3), challenge)};
 }
 
-__device__ Samples evaluate_pairs(Pair* pairs, unsigned chunks, Ext w) {
+template<unsigned chunks>
+__device__ Samples evaluate_pairs(const Pair* pairs, Ext w) {
     Samples s{};
     for (unsigned j = 0; j <= chunks; ++j) {
         const Ext x{j ? j + 1 : 0, 0};
@@ -239,21 +241,22 @@ __device__ Samples evaluate_pairs(Pair* pairs, unsigned chunks, Ext w) {
     return s;
 }
 
+template<unsigned chunks>
 __global__ void row_samples(LookupInput in, LookupOutput out, Memory m, const Ext* previous,
                             Ext* current, unsigned round, size_t pairs) {
-    const unsigned degree = in.chunks + 1;
+    const unsigned degree = chunks + 1;
     const Ext r = round ? out.row_point[round - 1] : Ext{};
     Samples sum{};
     for (size_t i = size_t(blockIdx.x) * threads + threadIdx.x; i < pairs; i += size_t(gridDim.x) * threads) {
-        Pair values[4];
-        for (unsigned c = 0; c < in.chunks; ++c) {
+        Pair values[chunks];
+        for (unsigned c = 0; c < chunks; ++c) {
             values[c] = pair(in, out, c, previous, round, pairs, i, r);
             if (current) {
                 current[size_t(c) * pairs * 2 + 2 * i] = values[c].l;
                 current[size_t(c) * pairs * 2 + 2 * i + 1] = values[c].r;
             }
         }
-        sum = add(sum, evaluate_pairs(values, in.chunks, weight(m, in.row_variables - round - 1, i)), degree);
+        sum = add(sum, evaluate_pairs<chunks>(values, weight(m, in.row_variables - round - 1, i)), degree);
     }
     const auto total = block_reduce(sum, degree);
     if (!threadIdx.x) m.partial[blockIdx.x] = total;
@@ -308,12 +311,13 @@ __global__ void row_message(LookupInput in, LookupOutput out, Memory m, unsigned
     channel.store(*in.transcript);
 }
 
+template<unsigned chunks>
 __global__ void tail(LookupInput in, LookupOutput out, Memory m, unsigned start, const Ext* previous) {
-    __shared__ Ext data[2][4][1u << tail_bits], next;
+    __shared__ Ext data[2][chunks][1u << tail_bits], next;
     const unsigned thread = threadIdx.x;
     const unsigned n = 1u << (in.row_variables - start);
     const Ext prior = start ? out.row_point[start - 1] : Ext{};
-    for (unsigned i = thread; i < in.chunks * n; i += threads) {
+    for (unsigned i = thread; i < chunks * n; i += threads) {
         const unsigned c = i / n, row = i % n;
         if (!start) data[0][c][row] = source(in, out, c, row);
         else if (previous) data[0][c][row] = fold(previous[2 * i], previous[2 * i + 1], prior);
@@ -326,18 +330,18 @@ __global__ void tail(LookupInput in, LookupOutput out, Memory m, unsigned start,
         const unsigned bits = in.row_variables - round - 1, pairs = 1u << bits;
         Samples acc{};
         for (unsigned i = thread; i < pairs; i += threads) {
-            Pair p[4];
-            for (unsigned c = 0; c < in.chunks; ++c)
+            Pair p[chunks];
+            for (unsigned c = 0; c < chunks; ++c)
                 p[c] = {data[side][c][2 * i], data[side][c][2 * i + 1]};
-            acc = add(acc, evaluate_pairs(p, in.chunks, eq(in.anchor + round + 1, bits, i)), in.chunks + 1);
+            acc = add(acc, evaluate_pairs<chunks>(p, eq(in.anchor + round + 1, bits, i)), chunks + 1);
         }
-        const Samples total = block_reduce(acc, in.chunks + 1);
+        const Samples total = block_reduce(acc, chunks + 1);
         if (thread < 32) {
             const Ext r = bind(in, out, m, channel, total, round);
             if (!thread) next = r;
         }
         __syncthreads();
-        for (unsigned i = thread; i < in.chunks * pairs; i += threads) {
+        for (unsigned i = thread; i < chunks * pairs; i += threads) {
             const unsigned c = i / pairs, j = i % pairs;
             data[side ^ 1][c][j] = fold(data[side][c][2 * j], data[side][c][2 * j + 1], next);
         }
@@ -345,23 +349,56 @@ __global__ void tail(LookupInput in, LookupOutput out, Memory m, unsigned start,
         side ^= 1;
     }
     if (thread < 32) {
-        Ext terminal[4];
-        for (unsigned c = 0; c < in.chunks; ++c) terminal[c] = data[side][c][0];
-        absorb(channel, terminal, in.chunks, row_proof(in, out, in.row_variables));
+        Ext terminal[chunks];
+        for (unsigned c = 0; c < chunks; ++c) terminal[c] = data[side][c][0];
+        absorb(channel, terminal, chunks, row_proof(in, out, in.row_variables));
         channel.store(*in.transcript);
-        if (thread < in.chunks) {
+        if (thread < chunks) {
             const Ext padding = one() - live_weight(out.row_point, in.row_variables, in.live);
             out.value[thread] = terminal[thread] - padding * out.lanes[thread * 16];
         }
         if (!thread) {
             Ext expected = *m.scale * m.address_final[1];
-            for (unsigned c = 0; c < in.chunks; ++c) expected = expected * terminal[c];
+            for (unsigned c = 0; c < chunks; ++c) expected = expected * terminal[c];
             if (expected.c0 != m.point_final->c0 || expected.c1 != m.point_final->c1) atomicAnd(out.valid, 0u);
         }
     }
 }
 
 unsigned grid(size_t count) { return unsigned(std::min<size_t>((count + threads - 1) / threads, max_blocks)); }
+
+template<unsigned chunks>
+cudaError_t record(LookupInput in, LookupOutput out, Memory m, cudaStream_t stream) {
+    const unsigned count = 1u << (4 * chunks);
+    const auto cleared = cudaMemsetAsync(m.stripes, 0, size_t(count) * histogram_stripes * sizeof(Ext), stream);
+    if (cleared != cudaSuccess) return cleared;
+    const auto weights = [&](unsigned skip) {
+        const unsigned low = (in.row_variables - skip + 1) / 2;
+        make_tables<<<((1u << low) + threads - 1) / threads, threads, 0, stream>>>(in, m, skip);
+    };
+    weights(0);
+    histogram<chunks><<<grid(in.live), threads, 0, stream>>>(in, out, m, count);
+    init<<<grid(count), threads, 0, stream>>>(in, m, count);
+    const auto address = address_job(in, m);
+    const auto result = record_product(address,
+        {out.proof, out.address_point, m.address_final, out.valid, m.point_final, true},
+        m.address_work, product_workspace_bytes(address), stream);
+    if (result != cudaSuccess) return result;
+    lane_weights<<<1, 64, 0, stream>>>(in, out);
+    const unsigned start = in.row_variables > tail_bits ? in.row_variables - tail_bits : 0;
+    const Ext* previous = nullptr;
+    for (unsigned round = 0; round < start; ++round) {
+        weights(round + 1);
+        const size_t pairs = size_t{1} << (in.row_variables - round - 1);
+        const unsigned blocks = grid(pairs);
+        Ext* current = !round ? nullptr : round & 1 ? m.first : m.second;
+        row_samples<chunks><<<blocks, threads, 0, stream>>>(in, out, m, previous, current, round, pairs);
+        row_message<<<1, 32, 0, stream>>>(in, out, m, round, blocks);
+        previous = current;
+    }
+    tail<chunks><<<1, threads, 0, stream>>>(in, out, m, start, previous);
+    return cudaPeekAtLastError();
+}
 
 } // namespace
 
@@ -385,35 +422,13 @@ cudaError_t record_lookup(LookupInput in, LookupOutput out, void* memory, size_t
     for (unsigned i = 0; i < in.chunks; ++i) if (!in.digit[i]) return cudaErrorInvalidValue;
     Arena arena{static_cast<uint8_t*>(memory)};
     const auto m = layout(arena, in);
-    const unsigned count = 1u << (4 * in.chunks);
-    const auto cleared = cudaMemsetAsync(m.stripes, 0, size_t(count) * histogram_stripes * sizeof(Ext), stream);
-    if (cleared != cudaSuccess) return cleared;
-    const auto weights = [&](unsigned skip) {
-        const unsigned low = (in.row_variables - skip + 1) / 2;
-        make_tables<<<((1u << low) + threads - 1) / threads, threads, 0, stream>>>(in, m, skip);
-    };
-    weights(0);
-    histogram<<<grid(in.live), threads, 0, stream>>>(in, out, m, count);
-    init<<<grid(count), threads, 0, stream>>>(in, m, count);
-    const auto address = address_job(in, m);
-    const auto result = record_product(address,
-        {out.proof, out.address_point, m.address_final, out.valid, m.point_final, true},
-        m.address_work, product_workspace_bytes(address), stream);
-    if (result != cudaSuccess) return result;
-    lane_weights<<<1, 64, 0, stream>>>(in, out);
-    const unsigned start = in.row_variables > tail_bits ? in.row_variables - tail_bits : 0;
-    const Ext* previous = nullptr;
-    for (unsigned round = 0; round < start; ++round) {
-        weights(round + 1);
-        const size_t pairs = size_t{1} << (in.row_variables - round - 1);
-        const unsigned blocks = grid(pairs);
-        Ext* current = !round ? nullptr : round & 1 ? m.first : m.second;
-        row_samples<<<blocks, threads, 0, stream>>>(in, out, m, previous, current, round, pairs);
-        row_message<<<1, 32, 0, stream>>>(in, out, m, round, blocks);
-        previous = current;
+    switch (in.chunks) {
+    case 1: return record<1>(in, out, m, stream);
+    case 2: return record<2>(in, out, m, stream);
+    case 3: return record<3>(in, out, m, stream);
+    case 4: return record<4>(in, out, m, stream);
+    default: return cudaErrorInvalidValue;
     }
-    tail<<<1, threads, 0, stream>>>(in, out, m, start, previous);
-    return cudaPeekAtLastError();
 }
 
 } // namespace qwen_cuda

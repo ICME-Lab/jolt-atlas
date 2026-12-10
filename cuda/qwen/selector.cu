@@ -340,17 +340,18 @@ __device__ Pair prior(SelectorInput in, Workspace w, const Pair* from, size_t i)
     return source(in, w, i, equality(in.anchor + 4, in.row_variables, i));
 }
 
+template<unsigned mode>
 __global__ void row_partials(SelectorInput in, SelectorOutput out, Workspace w, unsigned round,
                              const Pair* previous, Pair* current, size_t pairs) {
     const unsigned remaining = in.row_variables - round;
-    const Ext r = round ? out.point[round + 3] : zero();
+    const Ext r = mode ? out.point[round + 3] : zero();
     Accumulator sum{};
     for (size_t i = size_t(blockIdx.x) * threads + threadIdx.x; i < pairs;
          i += size_t(gridDim.x) * threads) {
         const Ext ea = row_equality(w, remaining, 2 * i), eb = row_equality(w, remaining, 2 * i + 1);
         Pair a, b;
-        if (round) {
-            if (previous) {
+        if constexpr (mode != 0) {
+            if constexpr (mode == 2) {
                 a = fold_pair(previous[4 * i], previous[4 * i + 1], r);
                 b = fold_pair(previous[4 * i + 2], previous[4 * i + 3], r);
             } else {
@@ -479,7 +480,9 @@ cudaError_t record_selector(SelectorInput in, SelectorOutput out, void* memory, 
         const size_t pairs = size_t{1} << (in.row_variables - round - 1);
         const unsigned blocks = grid(pairs);
         Pair* current = round & 1 ? w.large : w.small;
-        row_partials<<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, pairs);
+        if (!round) row_partials<0><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, pairs);
+        else if (round == 1) row_partials<1><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, pairs);
+        else row_partials<2><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, pairs);
         message<<<1, 32, 0, stream>>>(in, out, w, round, blocks);
         if (round) previous = current;
     }

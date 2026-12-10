@@ -157,3 +157,43 @@ Qwen3 layer verified from public statement and proof
 The standard three integration tests and two selector applicability tests passed.
 A separate full-size planning attempt stopped after 55 seconds without selecting the grouped schedule. No 1,024-token proof was executed.
 The isolated two-layer v7 fold passed with RUST_MIN_STACK=33554432 and RAYON_NUM_THREADS=4. Reductions: [18416, 18416] bytes. Opening: 105296 bytes.
+
+v7 trace inventory, Qwen3-0.6B layer zero at 1,024 tokens
+Independent shape arithmetic from the current Qwen builder and the archived sizing input. It reproduces both total dense cells and native selector rows from the CLI sizing log. No proof was rerun.
+tokens=1024 hidden=1024 query_heads=16 kv_heads=8 head_width=128 mlp_width=3072 activation_bits=20 exponent_scale=379625062 exponent_max=4096 cap=189766191 cap_bits=28 gap_bits=47 causal_pairs=8396800
+operation	non_digit_fields	range_digit_fields	digit_bits	non_digit_selector_rows	dense_MiB
+Softmax gap clip	33587200	218316800	864870400	0	1921.875000
+Softmax exponent address	16793600	92364800	369459200	0	832.812500
+MLP clamp	22020096	62914560	251658240	0	648.000000
+RMSNorm QK divide	6291456	59768832	232783872	0	504.000000
+MLP gate and up	6291456	50331648	188743680	0	432.000000
+RMSNorm hidden divide	4194304	39845888	155189248	0	336.000000
+Softmax weighted V and divide	4194304	35094528	134221824	0	299.750000
+QKV projections	4194304	33554432	125829120	0	288.000000
+RMSNorm QK gain	6291456	25165824	94371840	0	240.000000
+RoPE	6291456	25165824	94371840	0	240.000000
+MLP gating product and round	6291456	25165824	94371840	0	240.000000
+MLP activation arithmetic	6291456	15728640	62914560	0	168.000000
+RMSNorm hidden gain	4194304	16777216	62914560	0	160.000000
+Attention output projection	1048576	8388608	31457280	0	72.000000
+MLP down projection	1048576	8388608	31457280	0	72.000000
+Row maximum selection	8413152	0	0	0	64.187256
+QK scores	8396800	0	0	0	64.062500
+Softmax exponent value	8396800	0	0	25190400	64.062500
+Attention residual	1048576	5242880	20971520	0	48.000000
+MLP SiLU lookup	6291456	0	0	12582912	48.000000
+Input signed range	0	5242880	20971520	0	40.000000
+Output signed range	0	5242880	20971520	0	40.000000
+RMSNorm QK row stats	196608	1081344	4128768	0	9.750000
+Softmax denominator	16384	93984	344256	0	0.842041
+RMSNorm hidden row stats	16384	90112	344064	0	0.812500
+TOTAL	161800160	733966112	2862346432	37773312	6834.154297
+Digit capacity packed with exact logical widths: 341.2182846069336 MiB
+Non-digit capacity at full width: 1234.437255859375 MiB
+Packed dense total keeping other values at full width: 1.5387261137366295 GiB
+attention 3.171476364135742 GiB
+normalization 1.22125244140625 GiB
+mlp 1.5703125 GiB
+projections and rope 0.5859375 GiB
+residual and boundaries 0.125 GiB
+Historical BitZ comparison: the 28-layer plus Top-8 layout measured 8,440.89 MiB of variable-width slots and 8,448 MiB after group padding. The separate 28-layer proof run reported 4,318,510,784 bytes peak memory footprint and 13,261,651,968 bytes maximum RSS.

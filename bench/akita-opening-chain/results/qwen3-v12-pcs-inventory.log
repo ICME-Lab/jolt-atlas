@@ -1,0 +1,54 @@
+Qwen3-0.6B Q10 layer-zero v12 PCS inventory (032d33f3a)
+Counted live rows in the registered_layout sizing pass using the same checkpoint headers as the earlier CPU profile and 1,024-token sizing run. Instrumentation in a temporary copy counted digit calls per source and width, and address rows. No witness execution, PCS computation, or schedule search. The four dense lengths are input, registered weights, intermediate trace, and output.
+
+tokens 256 intermediate 3072 activation_bits 20
+layout ([262144, 15730944, 22083584, 262144], 115416880)
+variable division remainder and comparison slack: 24084480
+projection output range: 15728640
+SiLU clamp comparison differences: 15728640
+fixed division output range: 14417920
+projection remainder: 9437184
+variable division output range: 9175040
+fixed division remainder: 8650752
+SiLU activation range: 3932160
+exponent high excess: 3158016
+silu address rows: 3145728
+residual output range: 2621440
+exponent low remainder: 2105344
+exp address rows: 1579008
+input range: 1310720
+square root range and comparison slack: 139776
+RMSNorm floor quotient: 92672
+divisor positivity: 66848
+maximum index bits: 28688
+RMSNorm floor remainder: 13824
+total: 115416880
+
+tokens 1024 intermediate 3072 activation_bits 20
+layout ([1048576, 15730944, 94625792, 1048576], 545173296)
+variable division remainder and comparison slack: 98009088
+projection output range: 62914560
+SiLU clamp comparison differences: 62914560
+fixed division output range: 57671680
+exponent high excess: 50380800
+projection remainder: 37748736
+variable division output range: 36700160
+fixed division remainder: 34603008
+exponent low remainder: 33587200
+exp address rows: 25190400
+SiLU activation range: 15728640
+silu address rows: 12582912
+residual output range: 10485760
+input range: 5242880
+square root range and comparison slack: 559104
+RMSNorm floor quotient: 370688
+divisor positivity: 280352
+maximum index bits: 147472
+RMSNorm floor remainder: 55296
+total: 545173296
+
+1,024-token candidate sizing only, with existing K=16 and 29-variable full shards.
+Current: 545173296 live rows, 16 full shards and 8302384 tail rows (27-variable minimum tail); current code pads all 17 shards to 29 variables.
+SiLU clamp with one range proof per min/max: 513716016 live rows, 15 full shards and 10399536 tail rows (28-variable minimum tail).
+SiLU clamp plus reuse of the prior layer output range proof for the same committed hidden state: 508473136 live rows, 15 full shards and 5156656 tail rows (27-variable minimum tail). The first layer still checks its input.
+Removing the dense SiLU address alone leaves 91480064 live intermediate trace elements, still in a 27-variable domain. Candidate counts assume the same other PCS inputs and have no corresponding proof or schedule yet.

@@ -12,3 +12,15 @@ Token IDs 151644 8948
 Input, weights, trace and output field elements: [2048, 15730944, 20041092, 2048]
 Grouped Akita schedule selected
 Qwen3 layer verified: reductions=78448 opening=96146
+
+Synthetic Qwen3 two-layer forward proof with a shared boundary commitment
+
+running 1 test
+Planning the first Qwen3 stage
+Planning the second Qwen3 stage
+Using both grouped Qwen3 schedules
+test qwen3_layers_fold_with_the_same_hidden_commitment has been running for over 60 seconds
+Qwen3 two-layer proof: reductions=[28976, 28976] opening=105347
+test qwen3_layers_fold_with_the_same_hidden_commitment ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 169.65s

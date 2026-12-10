@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::segment::{
+    exponent::{Relation, Row},
     maximum::Selection,
     projection::{Matrix, Projection},
     scalar, selector,
@@ -53,6 +54,7 @@ type Finished = (
     Vec<Projection>,
     Vec<Lookup>,
     Vec<Selection>,
+    Option<Relation>,
     Option<Witness>,
 );
 
@@ -80,6 +82,8 @@ pub(super) struct Builder<'a> {
     projections: Vec<Projection>,
     reads: BTreeMap<usize, Reads>,
     maxima: Vec<Selection>,
+    exponent: Vec<Row>,
+    exponent_layout: Option<(u32, u32, i64)>,
     source: Option<(&'a [i64], &'a [i64])>,
     witness: Option<Vec<Vec<i64>>>,
     consumed: [usize; 2],
@@ -104,6 +108,8 @@ impl<'a> Builder<'a> {
             projections: Vec::new(),
             reads: BTreeMap::new(),
             maxima: Vec::new(),
+            exponent: Vec::new(),
+            exponent_layout: None,
             source,
             witness: source.map(|_| vec![Vec::new(); groups]),
             consumed: [0; 2],
@@ -540,6 +546,18 @@ impl<'a> Builder<'a> {
         Ok(maxima)
     }
 
+    pub(super) fn reserve_exponent(&mut self, tokens: usize, heads: usize) -> Result<()> {
+        if self.emit {
+            let pairs = tokens
+                .checked_add(1)
+                .and_then(|end| tokens.checked_mul(end))
+                .and_then(|pairs| (pairs / 2).checked_mul(heads))
+                .ok_or("exponent relation size overflow")?;
+            self.exponent.try_reserve_exact(pairs)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn exponent_weight(
         &mut self,
         score: Cell,
@@ -560,39 +578,19 @@ impl<'a> Builder<'a> {
             score_bits.saturating_sub(shift),
         )?;
         if self.emit {
-            let mut relation = vec![
-                (1, score.into(), 1.into()),
-                (-1, max.into(), 1.into()),
-                (1 << shift, address.into(), 1.into()),
-            ];
-            relation.extend(
-                low.into_iter()
-                    .enumerate()
-                    .map(|(i, digit)| (1 << (4 * i), digit.into(), 1.into())),
-            );
-            relation.extend(
-                excess
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &digit)| (1 << (shift as usize + 4 * i), digit.into(), 1.into())),
-            );
-            self.constrain(relation);
-            if !excess.is_empty() {
-                // The excess is zero unless the address is the zero sentinel.
-                self.constrain(
-                    excess
-                        .into_iter()
-                        .enumerate()
-                        .flat_map(|(i, digit)| {
-                            let scale = 1 << (4 * i);
-                            [
-                                (scale, digit.into(), address.into()),
-                                (-last * scale, digit.into(), 1.into()),
-                            ]
-                        })
-                        .collect(),
-                );
-            }
+            let high_bits = score_bits.saturating_sub(shift);
+            self.exponent_layout = Some((shift, high_bits, i64::try_from(last)?));
+            let start = |digits: &[Cell]| digits.first().map_or(0, |cell| cell.offset);
+            let tail = |digits: &[Cell]| digits.last().map_or(0, |cell| cell.offset);
+            self.exponent.push(Row {
+                score: score.offset,
+                max: max.offset,
+                address: address.offset,
+                low: start(&low),
+                low_tail: tail(&low),
+                high: start(&excess),
+                high_tail: tail(&excess),
+            });
         }
         self.read_table(33, table, address)
     }
@@ -845,6 +843,14 @@ impl<'a> Builder<'a> {
             self.projections,
             lookups,
             self.maxima,
+            self.exponent_layout
+                .map(|(shift, high_bits, sentinel)| Relation {
+                    group: self.roles[TRACE],
+                    shift,
+                    high_bits,
+                    sentinel,
+                    rows: std::sync::Arc::new(self.exponent),
+                }),
             witness,
         ))
     }

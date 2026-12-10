@@ -1,5 +1,6 @@
 //! Segment statements share tensor identities between arithmetic and lookup constraints.
 pub mod akita;
+pub mod exponent;
 pub mod maximum;
 pub mod projection;
 pub mod qwen;
@@ -20,6 +21,12 @@ use sumcheck::{equality, product_point, Column};
 type OpeningForm<'a> = (usize, &'a [Option<usize>], Basis, E);
 
 enum Basis {
+    Exponent {
+        rows: Arc<Vec<exponent::Row>>,
+        start: usize,
+        weights: Rc<[E]>,
+        source: exponent::Source,
+    },
     Dense(Rc<[E]>),
     Matrix {
         rows: Rc<[E]>,
@@ -29,6 +36,30 @@ enum Basis {
 }
 
 impl Basis {
+    fn len(&self, indices: &[Option<usize>]) -> usize {
+        match self {
+            Self::Exponent {
+                weights, source, ..
+            } => weights.len() * source.count(),
+            _ => indices.len(),
+        }
+    }
+
+    fn cell(&self, indices: &[Option<usize>], position: usize) -> Option<usize> {
+        match self {
+            Self::Exponent {
+                rows,
+                start,
+                source,
+                ..
+            } => {
+                let count = source.count();
+                Some(source.cell(rows[start + position / count], position % count))
+            }
+            _ => indices[position],
+        }
+    }
+
     fn visit(
         &self,
         indices: &[Option<usize>],
@@ -40,6 +71,18 @@ impl Basis {
             return;
         }
         match self {
+            Self::Exponent {
+                weights, source, ..
+            } => {
+                let count = source.count();
+                for position in range {
+                    let cell = self.cell(indices, position).unwrap();
+                    visit(
+                        cell,
+                        mix * weights[position / count] * source.factor(position % count),
+                    );
+                }
+            }
             Self::Dense(weights) => {
                 for (cell, &weight) in indices[range.clone()].iter().zip(&weights[range]) {
                     if let Some(cell) = cell {
@@ -165,6 +208,7 @@ pub struct Segment {
     pub projections: Vec<projection::Projection>,
     pub lookups: Vec<shout::Lookup>,
     pub maxima: Vec<maximum::Selection>,
+    pub exponent: Option<exponent::Relation>,
     pub groups: Vec<Group>,
     pub selectors: Vec<Group>,
     pub digit_sizes: [usize; selector::BITS],
@@ -386,7 +430,11 @@ impl Segment {
             maximum.bind(&mut bytes, spans, &self.digit_sizes)?;
         }
         append_word(&mut bytes, self.equations.len());
+        bytes.push(u8::from(self.exponent.is_some()));
         public_bytes(channel, site(1, 0), &bytes)?;
+        if let Some(exponent) = &self.exponent {
+            exponent.bind(channel, spans, &self.digit_sizes)?;
+        }
         for (i, equation) in self.equations.iter().enumerate() {
             bytes.clear();
             let len = equation
@@ -460,7 +508,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v9"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v10"),
             Some(witness),
         )
     }
@@ -468,7 +516,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v9", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v10", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -579,6 +627,9 @@ impl Segment {
             openings.extend(maximum.run(channel, stage, view)?);
             stage += 1;
         }
+        if let Some(exponent) = &self.exponent {
+            openings.extend(exponent.run(channel, &mut stage, view)?);
+        }
         let mut selector_forms = Vec::new();
         for lookup in &self.lookups {
             let (dense, sparse) = lookup.run(channel, stage, view)?;
@@ -602,16 +653,20 @@ impl Segment {
         let mixing = batch_weights(channel, stage, 0, openings.len())?;
         let mut expected = vec![E::zero(); spans.len()];
         let mut runs = vec![Vec::new(); self.groups.len()];
-        for (form, ((group, indices, _, value), &mix)) in openings.iter().zip(&mixing).enumerate() {
+        for (form, ((group, indices, basis, value), &mix)) in
+            openings.iter().zip(&mixing).enumerate()
+        {
             expected[*group] += *value * mix;
             if witness.is_some() {
                 let span = &spans[*group];
                 if span.shards == 1 {
-                    runs[span.start].push((form, 0..indices.len()));
+                    runs[span.start].push((form, 0..basis.len(indices)));
                 } else {
                     let mut current: Option<(usize, usize)> = None;
-                    for (position, cell) in indices.iter().enumerate() {
-                        let Some(cell) = cell else { continue };
+                    for position in 0..basis.len(indices) {
+                        let Some(cell) = basis.cell(indices, position) else {
+                            continue;
+                        };
                         let shard = span.start + cell / span.len;
                         if current.is_none_or(|(active, _)| active != shard) {
                             if let Some((active, begin)) = current {
@@ -621,7 +676,7 @@ impl Segment {
                         }
                     }
                     if let Some((shard, begin)) = current {
-                        runs[shard].push((form, begin..indices.len()));
+                        runs[shard].push((form, begin..basis.len(indices)));
                     }
                 }
             }
@@ -691,7 +746,7 @@ impl Segment {
                 .collect();
             let mut values = vec![E::zero(); self.groups.len()];
             for ((group, indices, basis, _), mix) in openings.into_iter().zip(mixing) {
-                basis.visit(indices, 0..indices.len(), mix, |cell, weight| {
+                basis.visit(indices, 0..basis.len(indices), mix, |cell, weight| {
                     let (shard, offset) = spans[group].locate(cell);
                     let (low, high) = &split[shard];
                     let chi = low[offset & (low.len() - 1)] * high[offset >> low.len().ilog2()];

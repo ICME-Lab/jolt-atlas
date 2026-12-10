@@ -47,6 +47,7 @@ pub struct Program {
     projections: Vec<super::projection::Projection>,
     lookups: Vec<Lookup>,
     maxima: Vec<super::maximum::Selection>,
+    exponent: Option<super::exponent::Relation>,
     group_roles: GroupRoles,
     hidden_shape: [usize; 2],
     output_indices: Vec<usize>,
@@ -318,8 +319,17 @@ impl Layout {
         let down = self.linear(&mut b, &gated, &matrices[6], self.intermediate, self.hidden)?;
         let output = self.residual(&mut b, &skip, &down, OUTPUT)?;
         let output_indices = output.iter().map(|cell| cell.offset).collect();
-        let (sizes, selector_rows, digit_sizes, equations, projections, lookups, maxima, source) =
-            b.finish()?;
+        let (
+            sizes,
+            selector_rows,
+            digit_sizes,
+            equations,
+            projections,
+            lookups,
+            maxima,
+            exponent,
+            source,
+        ) = b.finish()?;
         let domain = format!(
             "qwen3/q10/v2/{}/{}/{}/{}/{}/{}/{}/{:?}",
             self.tokens,
@@ -341,6 +351,7 @@ impl Layout {
                 projections,
                 lookups,
                 maxima,
+                exponent,
                 group_roles: roles,
                 hidden_shape: [self.tokens, self.hidden],
                 output_indices,
@@ -440,6 +451,7 @@ impl Layout {
         v: &[Cell],
     ) -> Result<Vec<Cell>> {
         let d = self.head_width;
+        b.reserve_exponent(self.tokens, self.heads)?;
         let score_bits = 2 * self.activation_bits + d.next_power_of_two().ilog2();
         // The zero sentinel represents every address beyond the useful table.
         let last_nonzero = self.exp.iter().rposition(|&weight| weight != 0).unwrap();
@@ -582,6 +594,7 @@ impl Program {
             projections: self.projections,
             lookups: self.lookups,
             maxima: self.maxima,
+            exponent: self.exponent,
             groups,
             selectors,
             digit_sizes: self.digit_sizes,

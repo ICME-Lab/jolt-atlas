@@ -82,7 +82,10 @@ diagonal entries. The attention exponent address uses a public shift of the scor
 last lookup address gives zero weight and accepts the nonnegative quotient
 excess. Both the low bits and the excess use native range digits. The maximum
 is tied to the score at a committed row-wise binary index, with public causal
-padding checked in the selection sumcheck. The weighted-value contraction stores only the causal
+padding checked in the selection sumcheck. The maximum reduction visits only
+valid sibling subtrees and keeps one folded score and selector per row. The
+shifted exponent relation opens weighted radix expressions from compact row
+indices and processes unpadded power-of-two blocks. The weighted-value contraction stores only the causal
 prefix of each attention-weight row. Both reductions
 avoid expanding the same input values for each dot product. The opening
 forms keep the weights for the two axes separate. The rounded result
@@ -143,7 +146,7 @@ The independent verifier uses the expected public statement as its trust
 anchor. The statement pins the input, registered weights, trace and output
 commitments and includes the approved Akita schedule. The proof file
 carries the proofs for that statement. Regenerate earlier statement and proof
-files for format v9. Use `--size` to count the commitments without running
+files for format v10. Use `--size` to count the commitments without running
 the schedule search. Use `--trace-shard-vars N` to cap
 each trace commitment to a shipped domain of at most `N` variables.
 
@@ -153,3 +156,8 @@ checkpoint runs and their proof sizes are in
 [the forward-layer log](results/qwen3-forward-layer.log). The additional
 two-layer test searches for compatible grouped schedules and is opt-in
 with `-- --ignored --nocapture`.
+
+Run `cargo +1.99.1 test --release --lib profile_ -- --ignored --nocapture --test-threads=1`
+to measure the shifted exponent reduction and compare the sparse winner
+sumcheck with the previous square-domain implementation. These CPU tests
+do not time Akita openings or full-layer proof generation.

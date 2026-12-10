@@ -111,6 +111,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
         partitions: Vec::new(),
         projections: Vec::new(),
         maxima: Vec::new(),
+        exponent: None,
         lookups: vec![lookup],
         equations: vec![
             Equation {

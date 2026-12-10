@@ -57,6 +57,128 @@ impl Selection {
         Ok(())
     }
 
+    fn reduce_scores(
+        &self,
+        channel: &mut impl SegmentChannel,
+        stage: u32,
+        anchor: &[E],
+        anchor_weights: &[E],
+        tag: E,
+        mut claim: E,
+        witness: Option<WitnessView<'_>>,
+        winners: Option<&[usize]>,
+    ) -> Result<(Vec<E>, [E; 2])> {
+        let vars = anchor.len();
+        let rows = 1 << vars;
+        let score = |row: usize, key: usize| {
+            ext(witness
+                .unwrap()
+                .get(self.group, self.scores[self.offsets[row] + key].unwrap()))
+                + tag
+        };
+        let mut scores = winners.map(|winners| {
+            winners
+                .iter()
+                .enumerate()
+                .map(|(row, &key)| {
+                    if row < self.maxima.len() && key <= row {
+                        score(row, key)
+                    } else {
+                        E::zero()
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut selectors = witness.map(|_| vec![E::one(); rows]);
+        let mut point = Vec::with_capacity(2 * vars);
+        let mut siblings = witness.map(|_| vec![E::zero(); rows]);
+        for bit in 0..vars {
+            let mut samples = [E::zero(); 2];
+            if let (Some(winners), Some(scores), Some(selectors), Some(siblings)) =
+                (winners, &scores, &selectors, &mut siblings)
+            {
+                let prefix = equality(&point);
+                for (row, &key) in winners.iter().enumerate() {
+                    let first = ((key >> bit) ^ 1) << bit;
+                    let count = if row < self.maxima.len() {
+                        (row + 1).saturating_sub(first).min(prefix.len())
+                    } else {
+                        0
+                    };
+                    // Only the sibling of the selected subtree is needed.
+                    // The causal suffix is public zero and never read.
+                    let sibling = prefix[..count]
+                        .iter()
+                        .enumerate()
+                        .fold(E::zero(), |acc, (k, &w)| acc + w * score(row, first + k));
+                    siblings[row] = sibling;
+                    let weight = anchor_weights[row] * selectors[row];
+                    let selected = scores[row];
+                    if (key >> bit) & 1 == 0 {
+                        samples[0] += weight * selected;
+                        samples[1] -= weight * (sibling + sibling - selected);
+                    } else {
+                        samples[1] += (weight + weight) * (selected + selected - sibling);
+                    }
+                }
+            }
+            let r = sumcheck::round(channel, stage, bit, &mut samples, &mut claim)?;
+            if let (Some(winners), Some(scores), Some(selectors), Some(siblings)) =
+                (winners, &mut scores, &mut selectors, &siblings)
+            {
+                for (row, &key) in winners.iter().enumerate() {
+                    let keep = if (key >> bit) & 1 == 0 {
+                        E::one() - r
+                    } else {
+                        r
+                    };
+                    scores[row] = keep * scores[row] + (E::one() - keep) * siblings[row];
+                    selectors[row] *= keep;
+                }
+            }
+            point.push(r);
+        }
+        let mut scale = E::one();
+        for (row, &target) in anchor.iter().enumerate() {
+            let mut samples = [E::zero(); 3];
+            if let (Some(scores), Some(selectors)) = (&scores, &selectors) {
+                let tail = equality(&anchor[row + 1..]);
+                for (sample, t) in samples.iter_mut().zip([0, 2, 3]) {
+                    let t = ext(scalar(t));
+                    for (i, &w) in tail.iter().enumerate() {
+                        let a = scores[2 * i];
+                        let b = selectors[2 * i];
+                        *sample += w
+                            * (a + (scores[2 * i + 1] - a) * t)
+                            * (b + (selectors[2 * i + 1] - b) * t);
+                    }
+                    *sample *= scale * product_point(&[target], &[t]);
+                }
+            }
+            let r = sumcheck::round(channel, stage, vars + row, &mut samples, &mut claim)?;
+            if let (Some(scores), Some(selectors)) = (&mut scores, &mut selectors) {
+                for values in [scores, selectors] {
+                    for i in 0..values.len() / 2 {
+                        let lo = values[2 * i];
+                        values[i] = lo + (values[2 * i + 1] - lo) * r;
+                    }
+                    values.truncate(values.len() / 2);
+                }
+            }
+            scale *= product_point(&[target], &[r]);
+            point.push(r);
+        }
+        let mut terminal = [
+            scores.map_or(E::zero(), |v| v[0]),
+            selectors.map_or(E::zero(), |v| v[0]),
+        ];
+        exchange_extension_group::<F, E, _>(channel, site(stage, point.len() + 1), &mut terminal)?;
+        if claim != scale * terminal[0] * terminal[1] {
+            return Err("maximum score sumcheck terminal identity failed".into());
+        }
+        Ok((point, terminal))
+    }
+
     pub(super) fn run<'a>(
         &'a self,
         channel: &mut impl SegmentChannel,
@@ -103,38 +225,15 @@ impl Selection {
                 })
                 .collect::<Vec<_>>()
         });
-        let score_at = |position: usize| {
-            let (row, key) = (position / rows, position % rows);
-            if row < live && key <= row {
-                ext(witness
-                    .unwrap()
-                    .get(self.group, self.scores[self.offsets[row] + key].unwrap()))
-                    + tag
-            } else {
-                E::zero()
-            }
-        };
-        let selected_at = |position: usize| {
-            let (row, key) = (position / rows, position % rows);
-            if winners.as_ref().unwrap()[row] == key {
-                E::one()
-            } else {
-                E::zero()
-            }
-        };
-        let (point, terminal) = channel.reduce(
+        let (point, terminal) = self.reduce_scores(
+            channel,
             stage,
-            vars,
             &anchor,
+            &anchor_weights,
+            tag,
             claim,
-            &[(E::one(), 0, 1)],
-            2,
-            witness.map(|_| {
-                vec![
-                    Column::Generated(&score_at),
-                    Column::Generated(&selected_at),
-                ]
-            }),
+            witness,
+            winners.as_deref(),
         )?;
         let (key_point, row_point) = point.split_at(vars);
         let row_weights = equality(row_point);
@@ -255,5 +354,100 @@ impl Selection {
             ));
         }
         Ok(openings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore = "compares the CPU winner sumcheck at 1,024 tokens"]
+    fn profile_causal_maximum() -> Result<()> {
+        let live = 1024;
+        let vars = 10;
+        let mut dense = Vec::new();
+        let mut offsets = vec![0];
+        let mut winners = Vec::new();
+        for row in 0..live {
+            let winner = (row * 17 / 7) % (row + 1);
+            winners.push(winner);
+            dense.extend((0..=row).map(|key| scalar(-((key as i64 - winner as i64).abs()))));
+            offsets.push(dense.len());
+        }
+        let selection = Selection {
+            group: 0,
+            scores: (0..dense.len()).map(Some).collect(),
+            offsets: offsets.clone().into(),
+            maxima: Vec::new(),
+            bits: Vec::new(),
+        };
+        let mut selection = selection;
+        selection.maxima.resize(live, None);
+        let physical = [dense];
+        let spans = [GroupSpan {
+            start: 0,
+            len: physical[0].len(),
+            shards: 1,
+        }];
+        let digits = Default::default();
+        let witness = WitnessView {
+            physical: &physical,
+            digits: &digits,
+            spans: &spans,
+        };
+        let anchor = vec![ext(scalar(42)); vars];
+        let weights = equality(&anchor);
+        let tag = ext(scalar(99));
+        let score = |position: usize| {
+            let (row, key) = (position / live, position % live);
+            if key <= row {
+                ext(physical[0][offsets[row] + key]) + tag
+            } else {
+                E::zero()
+            }
+        };
+        let selected = |position: usize| {
+            if winners[position / live] == position % live {
+                E::one()
+            } else {
+                E::zero()
+            }
+        };
+        let mut previous = new_prover_channel(b"causal-profile");
+        let start = Instant::now();
+        previous.reduce(
+            1,
+            vars,
+            &anchor,
+            tag,
+            &[(E::one(), 0, 1)],
+            2,
+            Some(vec![
+                Column::Generated(&score),
+                Column::Generated(&selected),
+            ]),
+        )?;
+        let baseline = start.elapsed().as_secs_f64();
+        let mut channel = new_prover_channel(b"causal-profile");
+        let start = Instant::now();
+        selection.reduce_scores(
+            &mut channel,
+            1,
+            &anchor,
+            &weights,
+            tag,
+            tag,
+            Some(witness),
+            Some(&winners),
+        )?;
+        let actual = start.elapsed().as_secs_f64();
+        assert_eq!(previous.proof(), channel.proof());
+        eprintln!(
+            "winner tokens={live} baseline_s={baseline:.6} sparse_s={actual:.6} speedup={:.2}",
+            baseline / actual
+        );
+        Ok(())
     }
 }

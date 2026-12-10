@@ -138,11 +138,13 @@ fn digit_runs(
     for i in 1..BITS {
         offsets[i] = offsets[i - 1] + sizes[i - 1];
     }
-    for (form, &(group, indices, _, _)) in forms.iter().enumerate() {
+    for (form, &(group, indices, ref basis, _)) in forms.iter().enumerate() {
         let offset = offsets[digit_width(group).expect("digit form")];
         let mut current: Option<(usize, usize)> = None;
-        for (position, cell) in indices.iter().enumerate() {
-            let Some(cell) = cell else { continue };
+        for position in 0..basis.len(indices) {
+            let Some(cell) = basis.cell(indices, position) else {
+                continue;
+            };
             let index = offset + cell;
             if current.is_some_and(|(shard, _)| {
                 index < boundaries[shard] && (shard == 0 || index >= boundaries[shard - 1])
@@ -155,7 +157,7 @@ fn digit_runs(
             current = Some((boundaries.partition_point(|&end| end <= index), position));
         }
         if let Some((shard, start)) = current {
-            runs[shard].push((form, offset, start..indices.len()));
+            runs[shard].push((form, offset, start..basis.len(indices)));
         }
     }
     runs

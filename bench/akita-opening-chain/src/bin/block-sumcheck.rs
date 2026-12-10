@@ -5,7 +5,8 @@ use akita_transcript::{
     exchange_extension_group, ext_challenge, ext_challenges, field_digest, new_prover_channel,
     new_verifier_channel, public_bytes, ProofChannel, ProtocolSiteId,
 };
-use jolt_field::{One, Ring, Zero};
+use jolt_field::{Field, Fold, One, Ring, Unreduced, Zero};
+use rayon::prelude::*;
 use std::{
     error::Error,
     fs::File,
@@ -59,10 +60,12 @@ fn weights(point: &[E]) -> Vec<E> {
 }
 
 fn evaluate(column: &[E], weights: &[E]) -> E {
-    column
-        .iter()
-        .zip(weights)
-        .fold(E::zero(), |acc, (&a, &b)| acc + a * b)
+    E::reduce_product(
+        column
+            .iter()
+            .zip(weights)
+            .fold(Acc::zero(), |acc, (&a, &b)| acc + a.mul_unreduced(b)),
+    )
 }
 
 fn cubic_at([v0, v1, v2, v3]: [E; 4], x: E) -> E {
@@ -108,40 +111,143 @@ fn verify_sumcheck(
     Ok((point, claim))
 }
 
-fn fold_column(values: &mut Vec<E>, r: E) {
+fn fold_column(values: &mut Vec<E>, context: &<E as Fold>::Ctx) {
     for i in 0..values.len() / 2 {
-        values[i] = values[2 * i] + r * (values[2 * i + 1] - values[2 * i]);
+        values[i] = E::fold_one(context, values[2 * i], values[2 * i + 1]);
     }
     values.truncate(values.len() / 2);
 }
 
-fn dense_rounds(
+type Acc = <E as Unreduced>::Product;
+
+/// The Atlas split-eq layout specialized to Akita's fp64 Ext2 and LSB-first
+/// tables. Inner and outer tables exclude the current coordinate.
+struct SplitEquality<'a> {
+    point: &'a [E],
+    inner: Vec<Vec<E>>,
+    outer: Vec<Vec<E>>,
+    scale: E,
+}
+
+impl<'a> SplitEquality<'a> {
+    fn new(point: &'a [E], scale: E) -> Self {
+        let (inner, outer) = point.split_at(point.len().div_ceil(2));
+        let suffixes = |half: &[E]| {
+            (0..=half.len())
+                .map(|len| weights(&half[half.len() - len..]))
+                .collect()
+        };
+        Self {
+            point,
+            inner: suffixes(inner),
+            outer: suffixes(outer),
+            scale,
+        }
+    }
+
+    fn tables(&self) -> (&[E], &[E]) {
+        let tail = self.point.len() - 1;
+        let outer = tail.min(self.outer.len() - 1);
+        (&self.inner[tail - outer], &self.outer[outer])
+    }
+
+    fn weight(&self, i: usize) -> E {
+        let (inner, outer) = self.tables();
+        outer[i >> inner.len().ilog2()] * inner[i & (inner.len() - 1)]
+    }
+
+    fn bind(&mut self, r: E) {
+        let at_one = self.scale * self.point[0];
+        self.scale = self.scale - at_one + (at_one + at_one - self.scale) * r;
+        self.point = &self.point[1..];
+    }
+
+    fn round(&self, q0: E, q2_coefficient: E, claim: E, q_at_one: impl FnOnce() -> E) -> [E; 4] {
+        let l1 = self.scale * self.point[0];
+        let l0 = self.scale - l1;
+        let g0 = l0 * q0;
+        if self.scale.is_zero() {
+            return [E::zero(); 4];
+        }
+        let q1 = l1
+            .inverse()
+            .map_or_else(q_at_one, |inverse| (claim - g0) * inverse);
+        let g1 = l1 * q1;
+        let step = l1 - l0;
+        let twice_leading = q2_coefficient + q2_coefficient;
+        let q_at_two = q1 + q1 - q0 + twice_leading;
+        let q_at_three = q_at_two + q1 - q0 + twice_leading + twice_leading;
+        [
+            g0,
+            g1,
+            (l1 + step) * q_at_two,
+            (l1 + step + step) * q_at_three,
+        ]
+    }
+
+    fn sum<const N: usize>(&self, row: impl Fn(usize) -> [E; N] + Sync) -> [E; N] {
+        let (inner, outer) = self.tables();
+        let group = |out: usize, &e_out: &E| {
+            let mut sum = [Acc::zero(); N];
+            for (row_in, &e_in) in inner.iter().enumerate() {
+                let values = row(out * inner.len() + row_in);
+                for (part, value) in sum.iter_mut().zip(values) {
+                    *part += e_in.mul_unreduced(value);
+                }
+            }
+            sum.map(|value| e_out.mul_unreduced(E::reduce_product(value)))
+        };
+        let merge = |mut left: [Acc; N], right: [Acc; N]| {
+            for (part, value) in left.iter_mut().zip(right) {
+                *part += value;
+            }
+            left
+        };
+        let sum = if inner.len() * outer.len() >= 1 << 11 {
+            outer
+                .par_iter()
+                .enumerate()
+                .map(|(i, e)| group(i, e))
+                .reduce(|| [Acc::zero(); N], merge)
+        } else {
+            outer
+                .iter()
+                .enumerate()
+                .map(|(i, e)| group(i, e))
+                .fold([Acc::zero(); N], merge)
+        };
+        sum.map(E::reduce_product)
+    }
+}
+
+fn gruen_rounds(
     columns: &mut [Vec<E>],
-    gate: impl Fn(&[E]) -> E,
+    gate: impl Fn(usize, &[Vec<E>], bool) -> E + Sync,
+    mut equality: SplitEquality<'_>,
     channel: &mut akita_transcript::ProverChannel,
     start: usize,
     claim: &mut E,
 ) -> Result<()> {
     let rounds = columns[0].len().ilog2() as usize;
-    let mut row = vec![E::zero(); columns.len()];
     for round in start..start + rounds {
-        let mut values = [E::zero(); 4];
-        for i in (0..columns[0].len()).step_by(2) {
-            for (t, value) in values.iter_mut().enumerate() {
-                for (j, column) in columns.iter().enumerate() {
-                    row[j] = match t {
-                        0 => column[i],
-                        1 => column[i + 1],
-                        _ => column[i] + lift(t as i64) * (column[i + 1] - column[i]),
-                    };
-                }
-                *value += gate(&row);
+        let [q0, q2] = equality.sum(|i| [gate(2 * i, columns, false), gate(2 * i, columns, true)]);
+        // The closure is needed only when the current equality coefficient at one vanishes.
+        // Its odd rows are q(1); ordinary rounds recover that endpoint from the previous claim.
+        let values = equality.round(q0, q2, *claim, || {
+            equality.sum(|i| [gate(2 * i + 1, columns, false)])[0]
+        });
+        let r = prove_round(channel, round, claim, values)?;
+        let context = E::precompute(r);
+        if columns[0].len() >= 1 << 11 {
+            columns
+                .par_iter_mut()
+                .for_each(|column| fold_column(column, &context));
+        } else {
+            for column in columns.iter_mut() {
+                fold_column(column, &context);
             }
         }
-        let r = prove_round(channel, round, claim, values)?;
-        for column in columns.iter_mut() {
-            fold_column(column, r);
-        }
+        equality.bind(r);
     }
     Ok(())
 }
@@ -216,16 +322,28 @@ impl Arithmetic {
         let bindings: Vec<_> = self.columns.iter().map(|column| digest(column)).collect();
         let mut prover = new_prover_channel(ARITH_DOMAIN);
         let eq_point = statement.bind(&mut prover, &bindings)?;
-        let eq = weights(&eq_point);
+        let half = E::new(F::from_u64(P.div_ceil(2)), F::zero());
+        let mut weighted_point = vec![half; self.reduction.ilog2() as usize];
+        weighted_point.extend_from_slice(&eq_point);
+        let equality = SplitEquality::new(&weighted_point, lift(self.reduction as i64));
         let mut source = self.columns.clone();
-        source.push(
-            eq.iter()
-                .flat_map(|&e| std::iter::repeat_n(e, self.reduction))
-                .collect(),
-        );
-        dense_rounds(
+        gruen_rounds(
             &mut source,
-            |row| row[row.len() - 1] * statement.gate(row),
+            |i, columns, leading| {
+                let at = |j: usize| {
+                    if leading {
+                        columns[j][i + 1] - columns[j][i]
+                    } else {
+                        columns[j][i]
+                    }
+                };
+                let mut sum = Acc::zero();
+                for (j, &coefficient) in statement.coefficients.iter().enumerate() {
+                    sum += (coefficient * at(2 * j)).mul_unreduced(at(2 * j + 1));
+                }
+                E::reduce_product(sum)
+            },
+            equality,
             &mut prover,
             0,
             &mut E::zero(),
@@ -305,20 +423,15 @@ impl ShoutStatement<'_> {
 
     // The read and address-recovery relations share the selector with its booleanity,
     // row normalization, and valid-index checks.
-    fn table_columns(&self, c: &LookupChallenges) -> [Vec<E>; 3] {
-        let size = self.table.len().next_power_of_two();
-        [
-            (0..size)
-                .map(|i| {
-                    self.table.get(i).copied().unwrap_or(E::zero())
-                        + c.mix[0] * lift(i as i64)
-                        + c.mix[1]
-                        + c.mix[2] * lift(i64::from(i >= self.table.len()))
-                })
-                .collect(),
-            weights(&c.address),
-            (0..size).map(|i| lift(i64::from(i == 0))).collect(),
-        ]
+    fn table_profile(&self, c: &LookupChallenges) -> Vec<E> {
+        (0..self.table.len().next_power_of_two())
+            .map(|i| {
+                self.table.get(i).copied().unwrap_or(E::zero())
+                    + c.mix[0] * lift(i as i64)
+                    + c.mix[1]
+                    + c.mix[2] * lift(i64::from(i >= self.table.len()))
+            })
+            .collect()
     }
 
     fn verify(&self, bindings: &[[u8; 32]; 3], proof: &[u8]) -> Result<ShoutOpenings> {
@@ -327,8 +440,11 @@ impl ShoutStatement<'_> {
         let (point, claim) = verify_sumcheck(c.cell.len() + c.address.len(), &mut verifier)?;
         let (address, cell) = point.split_at(c.address.len());
         let chi_addr = weights(address);
-        let tables = self.table_columns(&c);
-        let evaluated = std::array::from_fn(|j| evaluate(&tables[j], &chi_addr));
+        let evaluated = [
+            evaluate(&self.table_profile(&c), &chi_addr),
+            eq_at(address, &c.address),
+            chi_addr[0],
+        ];
         let mut values = [E::zero(); 3];
         exchange_extension_group::<F, E, _>(&mut verifier, site(3, 0), &mut values)?;
         let [ra, addr, out] = values;
@@ -377,50 +493,77 @@ impl Shout {
             .zip(&address_values)
             .map(|(&out, &addr)| out + c.mix[0] * addr + c.mix[1])
             .collect();
-        let mut tables = statement.table_columns(&c);
+        let mut table = statement.table_profile(&c);
+        let target_sum = evaluate(&target, &eq_x);
+        let mut zero = E::one();
+        let mut address_eq = SplitEquality::new(&c.address, E::one());
         let mut amplitudes = vec![E::one(); indices.len()];
         let mut claim = E::zero();
         for round in 0..c.address.len() {
-            let mut values = [E::zero(); 4];
-            for (i, &index) in indices.iter().enumerate() {
+            let mut read = [Acc::zero(); 3];
+            let mut boolean = [Acc::zero(); 2];
+            for (i, (&index, &amp)) in indices.iter().zip(&amplitudes).enumerate() {
                 let lo = index & !1;
-                let bit = index & 1;
-                for (t, value) in values.iter_mut().enumerate() {
-                    let t = lift(t as i64);
-                    let ra = amplitudes[i] * if bit == 0 { E::one() - t } else { t };
-                    let profile = tables[0][lo] + t * (tables[0][lo + 1] - tables[0][lo]);
-                    let eq_a = tables[1][lo] + t * (tables[1][lo + 1] - tables[1][lo]);
-                    let zero = tables[2][0] + t * (tables[2][1] - tables[2][0]);
-                    *value += eq_x[i]
-                        * (ra * profile - zero * target[i]
-                            + c.mix[3] * eq_a * ra * (ra - E::one()));
-                }
+                let a0 = if index & 1 == 0 { amp } else { E::zero() };
+                let delta = amp - a0 - a0;
+                let step = table[lo + 1] - table[lo];
+                let x = eq_x[i];
+                let weight = x * address_eq.weight(lo >> 1);
+                read[0] += (x * a0).mul_unreduced(table[lo]);
+                read[1] += x.mul_unreduced(a0 * step + delta * table[lo]);
+                read[2] += (x * delta).mul_unreduced(step);
+                boolean[0] += (weight * a0).mul_unreduced(a0 - E::one());
+                boolean[1] += (weight * delta).mul_unreduced(delta);
+            }
+            let [r0, r1, r2] = read.map(E::reduce_product);
+            let read_at = |t: E| r0 + t * (r1 + t * r2) - (E::one() - t) * zero * target_sum;
+            let [b0, b2] = boolean.map(|part| c.mix[3] * E::reduce_product(part));
+            let mut values = address_eq.round(
+                b0,
+                b2,
+                claim - read_at(E::zero()) - read_at(E::one()),
+                || {
+                    let mut sum = Acc::zero();
+                    for (i, (&index, &amp)) in indices.iter().zip(&amplitudes).enumerate() {
+                        if index & 1 != 0 {
+                            let weight = eq_x[i] * address_eq.weight(index >> 1);
+                            sum += (weight * amp).mul_unreduced(amp - E::one());
+                        }
+                    }
+                    c.mix[3] * E::reduce_product(sum)
+                },
+            );
+            for (t, value) in values.iter_mut().enumerate() {
+                *value += read_at(lift(t as i64));
             }
             let r = prove_round(&mut prover, round, &mut claim, values)?;
             for (amp, index) in amplitudes.iter_mut().zip(&mut indices) {
                 *amp *= if *index & 1 == 0 { E::one() - r } else { r };
                 *index >>= 1;
             }
-            for column in &mut tables {
-                fold_column(column, r);
-            }
+            address_eq.bind(r);
+            let context = E::precompute(r);
+            fold_column(&mut table, &context);
+            zero *= E::one() - r;
         }
-        let mut columns = [
-            amplitudes,
-            eq_x,
-            target,
-            address_values.clone(),
-            outputs.clone(),
-        ];
-        let folded = std::array::from_fn(|j| tables[j][0]);
-        dense_rounds(
+        let mut columns = [amplitudes, target, address_values.clone(), outputs.clone()];
+        let folded = [table[0], address_eq.scale, zero];
+        gruen_rounds(
             &mut columns,
-            |r| shout_gate(r[0], r[1], r[2], folded, c.mix[3]),
+            |i, cols, leading| {
+                if leading {
+                    let delta = cols[0][i + 1] - cols[0][i];
+                    c.mix[3] * folded[1] * delta * delta
+                } else {
+                    shout_gate(cols[0][i], E::one(), cols[1][i], folded, c.mix[3])
+                }
+            },
+            SplitEquality::new(&c.cell, E::one()),
             &mut prover,
             c.address.len(),
             &mut claim,
         )?;
-        let mut claims = [columns[0][0], columns[3][0], columns[4][0]];
+        let mut claims = [columns[0][0], columns[2][0], columns[3][0]];
         exchange_extension_group::<F, E, _>(&mut prover, site(3, 0), &mut claims)?;
 
         let proof = prover.narg_string();
@@ -540,4 +683,46 @@ fn main() -> Result<()> {
     }
     println!("Full block reductions checked: arithmetic={arithmetic} shout={lookups}               transcript_bytes={bytes} terminal_oracle=direct_fixture_evaluation");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_weights_match_full_lsb_first_table_after_each_bind() {
+        let point: Vec<_> = (1..=7)
+            .map(|i| E::new(F::from_u64(i), F::from_u64(i + 1)))
+            .collect();
+        let mut split = SplitEquality::new(&point, lift(3));
+        for round in 0..point.len() {
+            let tail = weights(&point[round + 1..]);
+            let [weighted] = split.sum(|i| [lift((i * i + 1) as i64)]);
+            let values: Vec<_> = (0..tail.len()).map(|i| lift((i * i + 1) as i64)).collect();
+            assert_eq!(weighted, evaluate(&values, &tail));
+            for (i, weight) in tail.iter().enumerate() {
+                assert_eq!(split.weight(i), *weight);
+            }
+            split.bind(lift((round + 2) as i64));
+        }
+    }
+
+    #[test]
+    fn gruen_round_recovers_the_missing_endpoint_and_handles_zero_linear_factor() {
+        let q = |t: E| lift(4) + lift(5) * t + lift(6) * t * t;
+        for at in [lift(0), lift(1), lift(7)] {
+            let point = [at];
+            let eq = SplitEquality::new(&point, lift(3));
+            let explicit = std::array::from_fn(|i| {
+                let t = lift(i as i64);
+                eq.scale * ((E::one() - at) * (E::one() - t) + at * t) * q(t)
+            });
+            assert_eq!(
+                eq.round(q(E::zero()), lift(6), explicit[0] + explicit[1], || q(
+                    E::one()
+                )),
+                explicit,
+            );
+        }
+    }
 }

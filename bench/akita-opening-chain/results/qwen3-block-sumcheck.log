@@ -11,3 +11,11 @@ Full block reductions checked: arithmetic=330 shout=399 transcript_bytes=381520 
 These are correctness checks for the full-layer relation inventory. The proofs are
 separate sumcheck/Shout transcripts. The test oracle checks terminal evaluations
 against the generated fixture. No standalone Akita proof or timing was measured.
+
+Gruen split-equality update
+Two Rust regression tests passed: LSB-first split weights after binding and
+cubic reconstruction including a zero equality factor.
+The three-token full-layer reduction passed with split equality.
+The four-token full-layer reduction passed and all 729 length-framed transcripts
+were byte-identical before and after the update.
+SHA-256 of the framed transcript: 3b4ccf6199b01f0a24fec531a50d3ea22426152d718c39edb3f02221dd157b81

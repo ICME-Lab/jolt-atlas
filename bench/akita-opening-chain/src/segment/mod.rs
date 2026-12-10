@@ -9,6 +9,7 @@ pub mod schedule;
 pub mod scores;
 pub mod selector;
 pub mod shout;
+pub mod silu;
 mod sumcheck;
 
 use akita_config::proof_optimized::fp64::{ExtensionField as E, Field as F};
@@ -23,6 +24,11 @@ use sumcheck::{equality, product_point, Column};
 type OpeningForm<'a> = (usize, &'a [Option<usize>], Basis, E);
 
 enum Basis {
+    Contiguous {
+        start: usize,
+        live: usize,
+        weights: Rc<[E]>,
+    },
     OutputDigit {
         source: Rc<Basis>,
         column: projection::DigitColumn,
@@ -53,6 +59,7 @@ impl Basis {
             } => weights.len() * source.count(),
             Self::Packed { layout, .. } => layout.values.len(),
             Self::OutputDigit { source, .. } => source.len(indices),
+            Self::Contiguous { live, .. } => *live,
             _ => indices.len(),
         }
     }
@@ -78,6 +85,7 @@ impl Basis {
             Self::OutputDigit { source, column } => {
                 source.cell(indices, position).map(|row| column.cell(row))
             }
+            Self::Contiguous { start, .. } => Some(start + position),
             _ => indices[position],
         }
     }
@@ -129,6 +137,11 @@ impl Basis {
                         layout.values.get(cell) as usize,
                         mix * weights[layout.position(cell)],
                     );
+                }
+            }
+            Self::Contiguous { start, weights, .. } => {
+                for row in range {
+                    visit(start + row, mix * weights[row]);
                 }
             }
             Self::Dense(weights) => {
@@ -260,6 +273,7 @@ pub struct Segment {
     pub projections: Vec<projection::Projection>,
     pub projection_outputs: Vec<projection::OutputDigits>,
     pub lookups: Vec<shout::Lookup>,
+    pub silu: Option<silu::Gate>,
     pub maxima: Vec<maximum::Selection>,
     pub exponent: Option<exponent::Relation>,
     pub score_heads: Vec<scores::Head>,
@@ -278,6 +292,7 @@ pub struct Witness {
     pub dense: Vec<Vec<F>>,
     digits: [selector::Digits; selector::BITS],
     exponent_addresses: Vec<u16>,
+    silu_addresses: Vec<u16>,
     causal_scores: Vec<F>,
 }
 
@@ -357,6 +372,7 @@ struct WitnessView<'a> {
     physical: &'a [Vec<F>],
     digits: &'a [selector::Digits; selector::BITS],
     exponent_addresses: &'a [u16],
+    silu_addresses: &'a [u16],
     causal_scores: &'a [F],
     spans: &'a [GroupSpan],
     projection_outputs: &'a [projection::OutputDigits],
@@ -450,8 +466,8 @@ fn reduce_projection_outputs<'a>(
     Ok(reduced)
 }
 
-fn selector_keys(
-    lookups: &[shout::Lookup],
+fn selector_keys<'a>(
+    lookups: impl Iterator<Item = &'a shout::Lookup>,
     witness: WitnessView<'_>,
     range: Range<usize>,
 ) -> Result<Vec<u8>> {
@@ -463,7 +479,7 @@ fn selector_keys(
         start = end;
     }
     for lookup in lookups {
-        let live = lookup.output.len();
+        let live = lookup.rows();
         for chunk in 0..lookup.chunks() {
             let end = start + live;
             for index in range.start.max(start)..range.end.min(end) {
@@ -548,7 +564,6 @@ impl Segment {
             append_word(&mut bytes, lookup.group);
             append_word(&mut bytes, lookup.output.len());
             bytes.push(u8::from(lookup.packed_address));
-            bytes.extend_from_slice(&lookup.address_offset.to_le_bytes());
             append_word(&mut bytes, lookup.table.len());
             for &value in &lookup.table {
                 bytes.extend_from_slice(&value.to_le_bytes());
@@ -560,6 +575,15 @@ impl Segment {
         append_word(&mut bytes, self.projection_outputs.len());
         for output in &self.projection_outputs {
             output.bind(&mut bytes, &self.digit_sizes)?;
+        }
+        bytes.push(u8::from(self.silu.is_some()));
+        if let Some(gate) = &self.silu {
+            gate.bind(
+                &mut bytes,
+                spans,
+                &self.digit_sizes,
+                &self.projection_outputs,
+            )?;
         }
         append_word(&mut bytes, self.projections.len());
         for projection in &self.projections {
@@ -691,7 +715,7 @@ impl Segment {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v13"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v14"),
             Some(witness),
         )
     }
@@ -699,7 +723,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v13", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v14", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -719,6 +743,7 @@ impl Segment {
             physical: &witness.dense,
             digits: &witness.digits,
             exponent_addresses: &witness.exponent_addresses,
+            silu_addresses: &witness.silu_addresses,
             causal_scores: &witness.causal_scores,
             spans: &spans,
             projection_outputs: &self.projection_outputs,
@@ -883,6 +908,12 @@ impl Segment {
             selector_forms.extend(sparse);
             stage += 1;
         }
+        if let Some(gate) = &self.silu {
+            let (claims, reads) = gate.run(channel, stage, view)?;
+            openings.extend(claims);
+            selector_forms.extend(reads);
+            stage += 2;
+        }
         let openings =
             reduce_projection_outputs(openings, &self.projection_outputs, channel, stage, view)?;
         stage += 1;
@@ -918,7 +949,17 @@ impl Segment {
             &selector_forms,
             address,
             &self.selectors,
-            view.map(|source| move |range| selector_keys(&self.lookups, source, range)),
+            view.map(|source| {
+                move |range| {
+                    selector_keys(
+                        self.lookups
+                            .iter()
+                            .chain(self.silu.iter().map(|gate| &gate.lookup)),
+                        source,
+                        range,
+                    )
+                }
+            }),
         )?;
         stage += 1 + u32::try_from(self.selectors.len())?;
         let mixing = batch_weights(channel, stage, 0, openings.len())?;

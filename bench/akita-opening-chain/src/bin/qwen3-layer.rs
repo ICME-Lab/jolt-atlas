@@ -70,7 +70,7 @@ fn main() -> Result<()> {
         }
         let bytes = fs::read(path)?;
         let statement = bytes
-            .strip_prefix(b"QW13PUBL")
+            .strip_prefix(b"QW14PUBL")
             .ok_or("invalid public statement format")?;
         artifact::verify(statement, &proof)?;
         println!("Qwen3 layer verified from public statement and proof");

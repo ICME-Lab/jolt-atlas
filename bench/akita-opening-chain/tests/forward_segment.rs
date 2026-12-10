@@ -91,7 +91,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
     };
     let lookup = Lookup {
         packed_address: false,
-        address_offset: 0,
+        direct_rows: 0,
         table: vec![8, 1, 4],
         group: 0,
         output: [6, 8, 9].into_iter().cycle().take(17).map(Some).collect(),
@@ -99,8 +99,13 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
     };
     let witness = vec![packed].into();
     let mut handles = vec![handle];
-    let selectors =
-        prover.commit_selectors(std::slice::from_ref(&lookup), &witness, &[], &[sparse])?;
+    let selectors = prover.commit_selectors(
+        std::slice::from_ref(&lookup),
+        None,
+        &witness,
+        &[],
+        &[sparse],
+    )?;
     let statement = Segment {
         domain: b"projection-residual".to_vec(),
         groups: vec![handles[0].committed_group.clone()],
@@ -113,6 +118,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
         partitions: Vec::new(),
         projections: Vec::new(),
         projection_outputs: Vec::new(),
+        silu: None,
         maxima: Vec::new(),
         exponent: None,
         score_heads: Vec::new(),
@@ -159,18 +165,28 @@ fn full_qwen3_layer_verifies_from_a_public_program_and_proof(
 fn qwen3_proves_attention_after_the_exponent_address_saturates(
 ) -> akita_fold_check::segment::Result<()> {
     // Without a right shift, the second query's first key is beyond the table.
-    on_prover_stack(|| qwen3_layer_case(Some(0), [3596, -1018, -634, 3603]))
+    on_prover_stack(|| qwen3_layer_case(Some(0), 1, [3596, -1018, -634, 3603]))
+}
+
+#[test]
+fn qwen3_proves_silu_with_both_clip_endpoints() -> akita_fold_check::segment::Result<()> {
+    // The scaled gate contains -19,440 and 42,210, beyond the Q10 LUT endpoints.
+    on_prover_stack(|| qwen3_layer_case(None, 30, [51451, -1160, -445, 59830]))
 }
 
 fn qwen3_one_layer() -> akita_fold_check::segment::Result<()> {
-    qwen3_layer_case(None, [3596, -1018, -397, 3375])
+    qwen3_layer_case(None, 1, [3596, -1018, -397, 3375])
 }
 
 fn qwen3_layer_case(
     shift: Option<u32>,
+    gate_scale: i64,
     expected: [i64; 4],
 ) -> akita_fold_check::segment::Result<()> {
-    let (mut layout, input, weights) = qwen_example();
+    let (mut layout, input, mut weights) = qwen_example();
+    for diagonal in [0, 3] {
+        weights[4 * 4 + diagonal] *= gate_scale;
+    }
     if let Some(shift) = shift {
         layout.exponent_shift = shift;
     }

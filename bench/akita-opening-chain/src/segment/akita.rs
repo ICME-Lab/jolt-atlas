@@ -64,12 +64,16 @@ impl Prover {
     pub fn commit_selectors(
         &self,
         lookups: &[super::shout::Lookup],
+        direct_lookup: Option<&super::shout::Lookup>,
         witness: &super::Witness,
         partitions: &[usize],
         profiles: &[GroupCommitPhaseParams],
     ) -> Result<Vec<GroupWitness>> {
         if profiles.is_empty() {
-            return if lookups.is_empty() && witness.digits.iter().all(|keys| keys.len() == 0) {
+            return if lookups.is_empty()
+                && direct_lookup.is_none()
+                && witness.digits.iter().all(|keys| keys.len() == 0)
+            {
                 Ok(Vec::new())
             } else {
                 Err("missing selector profiles".into())
@@ -110,6 +114,7 @@ impl Prover {
             physical: &witness.dense,
             digits: &witness.digits,
             exponent_addresses: &witness.exponent_addresses,
+            silu_addresses: &witness.silu_addresses,
             causal_scores: &witness.causal_scores,
             spans: &spans,
             projection_outputs: &[],
@@ -127,10 +132,14 @@ impl Prover {
             let rows = 1usize
                 .checked_shl(vars as u32)
                 .ok_or("selector domain overflow")?;
-            let mut choices: Vec<_> = super::selector_keys(lookups, view, start..start + rows)?
-                .into_iter()
-                .map(Some)
-                .collect();
+            let mut choices: Vec<_> = super::selector_keys(
+                lookups.iter().chain(direct_lookup),
+                view,
+                start..start + rows,
+            )?
+            .into_iter()
+            .map(Some)
+            .collect();
             choices.resize(rows, None);
             let source = self.backend.import_source(vec![OneHotPoly::<F, u8>::new(
                 super::selector::LANES,
@@ -146,6 +155,7 @@ impl Prover {
         if start
             < lookups
                 .iter()
+                .chain(direct_lookup)
                 .map(super::shout::Lookup::size)
                 .sum::<usize>()
                 + witness

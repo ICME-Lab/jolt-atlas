@@ -10,7 +10,7 @@ pub struct Lookup {
     pub group: usize,
     pub output: Vec<Option<usize>>,
     pub address: Vec<Option<usize>>,
-    pub address_offset: i64,
+    pub direct_rows: usize,
     pub packed_address: bool,
 }
 
@@ -23,12 +23,27 @@ impl Lookup {
             .div_ceil(selector::BITS as u32) as usize
     }
 
+    pub(super) fn rows(&self) -> usize {
+        if self.direct_rows == 0 {
+            self.output.len()
+        } else {
+            self.direct_rows
+        }
+    }
+
     pub(super) fn size(&self) -> usize {
-        self.chunks() * self.output.len()
+        self.chunks() * self.rows()
     }
 
     pub(super) fn key(&self, source: WitnessView<'_>, row: usize) -> Result<u32> {
-        let value = if self.packed_address {
+        let value = if self.direct_rows != 0 {
+            u64::from(
+                *source
+                    .silu_addresses
+                    .get(row)
+                    .ok_or("missing SiLU lookup key")?,
+            )
+        } else if self.packed_address {
             u64::from(
                 *source
                     .exponent_addresses
@@ -36,9 +51,7 @@ impl Lookup {
                     .ok_or("missing packed lookup key")?,
             )
         } else {
-            self.address[row].map_or(0, |i| {
-                (source.get(self.group, i) + scalar(self.address_offset)).to_limbs()
-            })
+            self.address[row].map_or(0, |i| source.get(self.group, i).to_limbs())
         };
         if value >= self.table.len() as u64 {
             return Err("Shout address outside the table".into());
@@ -47,12 +60,17 @@ impl Lookup {
     }
 
     pub(super) fn validate(&self, len: usize) -> Result<()> {
-        let rows = self.output.len();
+        let rows = self.rows();
         if rows == 0
             || rows.checked_next_power_of_two().is_none()
             || !(2..=65536).contains(&self.table.len())
-            || (self.packed_address && self.address_offset != 0)
-            || self.address.len() != if self.packed_address { 0 } else { rows }
+            || self.address.len()
+                != if self.packed_address || self.direct_rows != 0 {
+                    0
+                } else {
+                    rows
+                }
+            || (self.direct_rows != 0 && (self.packed_address || !self.output.is_empty()))
         {
             return Err("invalid Shout layout".into());
         }
@@ -74,10 +92,25 @@ impl Lookup {
         stage: u32,
         witness: Option<WitnessView<'_>>,
     ) -> Result<(Vec<OpeningForm<'a>>, Vec<selector::Form>)> {
-        let live = self.output.len();
+        let vars = self.rows().next_power_of_two().ilog2() as usize;
+        let anchor = ext_challenges(channel, site(stage, 0), vars)?;
+        self.run_at(channel, stage, witness, anchor, None)
+    }
+
+    pub(super) fn run_at<'a>(
+        &'a self,
+        channel: &mut impl ProofChannel,
+        stage: u32,
+        witness: Option<WitnessView<'_>>,
+        anchor: Vec<E>,
+        claim: Option<[E; 2]>,
+    ) -> Result<(Vec<OpeningForm<'a>>, Vec<selector::Form>)> {
+        let live = self.rows();
         let rows = live.next_power_of_two();
         let vars = rows.ilog2() as usize;
-        let anchor: Vec<E> = ext_challenges(channel, site(stage, 0), vars)?;
+        if claim.is_some() != (self.direct_rows != 0) || anchor.len() != vars {
+            return Err("invalid direct lookup claim".into());
+        }
         let mut row_weights = equality(&anchor);
         let padding = row_weights[live..]
             .iter()
@@ -93,27 +126,21 @@ impl Lookup {
                     })
             })
         };
-        let address_offset = ext(scalar(self.address_offset));
-        let address_shift = if self.address_offset == 0 {
-            E::zero()
-        } else {
-            self.address
-                .iter()
-                .zip(&row_weights)
-                .filter_map(|(cell, &weight)| cell.map(|_| weight))
-                .sum::<E>()
-                * address_offset
-        };
-        let identity = self.address_offset == 0
+        let identity = claim.is_none()
             && !self.packed_address
             && self.chunks() == 1
             && self.output == self.address
             && self.table.iter().enumerate().all(|(i, &v)| i as i64 == v);
-        let mut values = vec![eval(&self.address)];
-        if !identity {
-            values.push(eval(&self.output));
-        }
-        exchange_extension_group::<F, E, _>(channel, site(stage, 1), &mut values)?;
+        let values = if let Some(values) = claim {
+            values.to_vec()
+        } else {
+            let mut values = vec![eval(&self.address)];
+            if !identity {
+                values.push(eval(&self.output));
+            }
+            exchange_extension_group::<F, E, _>(channel, site(stage, 1), &mut values)?;
+            values
+        };
         let mut opens = Vec::with_capacity(values.len());
         if identity {
             let tag: E = ext_challenge(channel, site(stage, 2))?;
@@ -168,7 +195,7 @@ impl Lookup {
                     .collect::<Result<Vec<_>>>()
             })
             .transpose()?;
-        let mut root = values[1] + gamma * (values[0] + address_shift) + padding * table[0];
+        let mut root = values[1] + gamma * values[0] + padding * table[0];
         let mut histogram = None;
         let mut sparse = Vec::new();
         if let Some(keys) = &keys {
@@ -188,7 +215,7 @@ impl Lookup {
         }
         row_weights.truncate(live);
         let initial: Rc<[E]> = row_weights.into();
-        if !self.packed_address {
+        if claim.is_none() && !self.packed_address {
             opens.push((
                 self.group,
                 &self.address[..],
@@ -196,12 +223,14 @@ impl Lookup {
                 values[0],
             ));
         }
-        opens.push((
-            self.group,
-            &self.output[..],
-            Basis::Dense(initial),
-            values[1],
-        ));
+        if claim.is_none() {
+            opens.push((
+                self.group,
+                &self.output[..],
+                Basis::Dense(initial),
+                values[1],
+            ));
+        }
 
         let mut addr = Vec::new();
         for round in 0..chunks * selector::BITS {

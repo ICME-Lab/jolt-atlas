@@ -402,6 +402,7 @@ mod tests {
             causal_scores: &physical[0],
             spans: &spans,
             projection_outputs: &[],
+            silu_addresses: &[],
         };
         let anchor = vec![ext(scalar(42)); vars];
         let weights = equality(&anchor);

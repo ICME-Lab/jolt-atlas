@@ -1,0 +1,54 @@
+Qwen3-0.6B Q10 layer-zero v14 direct SiLU-to-Shout
+Apple M3 Pro, Rust 1.99.1 release, RAYON_NUM_THREADS=4. Same checkpoint inputs and online timing boundary as v13. The 256- and 1,024-token sizing runs only read the public layout.
+Input, weights, trace and output field elements: [262144, 15730944, 8714240, 262144]
+Trace shards: 1, 33554432 elements per shard
+Native Shout selectors: 103620400 rows in 4 shards of 29 variables
+Input, weights, trace and output field elements: [1048576, 15730944, 41148416, 1048576]
+Trace shards: 1, 134217728 elements per shard
+Native Shout selectors: 497987376 rows in 15 shards of 29 variables
+
+Release validation
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 5.44s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.68s
+test result: ok. 7 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.89s
+test qwen3_proves_silu_with_both_clip_endpoints ... ok
+Qwen3 layer verified: reductions=84528 opening=90298
+Qwen3 layer verified from public statement and proof
+Real checkpoint tokens 151644 8948 198: all 3,072 output field elements matched v13 byte-for-byte (and v13 matched v12).
+Matching SHA-256: 2b4fa85ebb53e93afa67de43d588768888db29a3a74e7083b9d1e6b766084003
+
+256-token full run. Single local sample; the instrumented CLI adds timings only. The online total sums trace, compile_and_pack, both commits, and prove_total.
+Input, weights, trace and output field elements: [262144, 15730944, 8714240, 262144]
+Trace shards: 1, 33554432 elements per shard
+Native Shout selectors: 103620400 rows in 4 shards of 29 variables
+phase layout 0.213760500
+phase plan 2.117831041
+Grouped Akita schedule selected
+phase setup_and_input 0.105859625
+phase register_weights 0.127490500
+phase trace 13.379535083
+phase compile_and_pack 5.551275000
+phase commit_dense 0.096683459
+phase commit_selectors 19.400015042
+phase prove_total 21.009842917
+Qwen3 layer verified: reductions=2953584 opening=124460
+       66.66 real       122.61 user         2.18 sys
+          5738086400  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+             1301686  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   4  voluntary context switches
+               29839  involuntary context switches
+       3187514850744  instructions retired
+        457426193732  cycles elapsed
+          5180371776  peak memory footprint
+online_prover_s 59.437351501

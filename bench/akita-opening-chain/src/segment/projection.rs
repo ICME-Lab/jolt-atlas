@@ -21,6 +21,7 @@ impl DigitColumn {
 pub struct OutputDigits {
     pub(crate) len: usize,
     pub(crate) bits: u32,
+    signed: bool,
     pub(crate) columns: Vec<DigitColumn>,
 }
 
@@ -39,6 +40,17 @@ impl OutputDigits {
         bases: [usize; selector::BITS],
         remainder_bits: u32,
     ) -> Self {
+        Self::interleaved(len, bases, &[remainder_bits, bits], 1, true)
+    }
+
+    pub(crate) fn interleaved(
+        len: usize,
+        bases: [usize; selector::BITS],
+        widths_by_field: &[u32],
+        field: usize,
+        signed: bool,
+    ) -> Self {
+        let bits = widths_by_field[field];
         let widths = |bits| {
             (0..bits)
                 .step_by(selector::BITS)
@@ -46,12 +58,11 @@ impl OutputDigits {
         };
         let mut starts = bases;
         let mut strides = [0; selector::BITS];
-        for width in widths(remainder_bits) {
-            starts[width] += 1;
-            strides[width] += 1;
-        }
-        for width in widths(bits) {
-            strides[width] += 1;
+        for (i, &bits) in widths_by_field.iter().enumerate() {
+            for width in widths(bits) {
+                strides[width] += 1;
+                starts[width] += usize::from(i < field);
+            }
         }
         let columns = widths(bits)
             .map(|width| {
@@ -64,7 +75,12 @@ impl OutputDigits {
                 column
             })
             .collect();
-        Self { len, bits, columns }
+        Self {
+            len,
+            bits,
+            signed,
+            columns,
+        }
     }
 
     pub(super) fn read(&self, digits: &[selector::Digits; selector::BITS], row: usize) -> i64 {
@@ -81,7 +97,11 @@ impl OutputDigits {
     }
 
     pub(crate) fn offset(&self) -> i64 {
-        1 << (self.bits - 1)
+        if self.signed {
+            1 << (self.bits - 1)
+        } else {
+            0
+        }
     }
 
     pub(crate) fn bind(
@@ -97,6 +117,7 @@ impl OutputDigits {
         }
         append_word(bytes, self.len);
         append_word(bytes, self.bits as usize);
+        bytes.push(u8::from(self.signed));
         for (i, &column) in self.columns.iter().enumerate() {
             let width = (self.bits - (i * selector::BITS) as u32).min(selector::BITS as u32);
             if column.width + 1 != width as usize

@@ -322,6 +322,7 @@ mod tests {
             digits: &digits,
             spans: &spans,
             projection_outputs: &[],
+            silu_addresses: &[],
             exponent_addresses: &[],
             causal_scores: &scores,
         };

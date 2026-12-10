@@ -4,8 +4,8 @@ mod circuit;
 use super::{shout::Lookup, Equation, Group, Result, Segment};
 use circuit::{Builder, Cell};
 
-const Q: i128 = 1024;
-const SILU_LIMIT: i128 = 16 * Q;
+pub(super) const Q: i128 = 1024;
+pub(super) const SILU_LIMIT: i128 = 16 * Q;
 const FIELD_MARGIN: u128 = (u64::MAX as u128 - 58) / 8;
 
 #[derive(Clone)]
@@ -50,6 +50,7 @@ pub struct Program {
     projections: Vec<super::projection::Projection>,
     projection_outputs: Vec<super::projection::OutputDigits>,
     lookups: Vec<Lookup>,
+    silu: Option<super::silu::Gate>,
     maxima: Vec<super::maximum::Selection>,
     exponent: Option<super::exponent::Relation>,
     score_heads: Vec<super::scores::Head>,
@@ -338,10 +339,13 @@ impl Layout {
         // the endpoint is increased by at most the excess of the largest input.
         let last = i128::from(self.silu[self.silu.len() - 1]);
         let check_activation = last + (activation_max - SILU_LIMIT).max(0) > activation_max;
-        let mut gated = Vec::with_capacity(gate.len());
-        for (x, u) in gate.into_iter().zip(up) {
-            gated.push(b.gated_silu(x, u, &self.silu, self.activation_bits, check_activation)?);
-        }
+        let gated = b.gated_silu(
+            &gate,
+            &up,
+            &self.silu,
+            self.activation_bits,
+            check_activation,
+        )?;
         let down = self.linear(&mut b, &gated, &matrices[6], self.intermediate, self.hidden)?;
         let output = self.residual(&mut b, &skip, &down, OUTPUT)?;
         let output_indices = output.iter().map(|cell| cell.offset).collect();
@@ -353,6 +357,7 @@ impl Layout {
             projections,
             projection_outputs,
             lookups,
+            silu,
             maxima,
             exponent,
             score_heads,
@@ -380,6 +385,7 @@ impl Layout {
                 projections,
                 projection_outputs,
                 lookups,
+                silu,
                 maxima,
                 exponent,
                 score_heads,
@@ -586,7 +592,13 @@ impl Program {
         partitions: &[usize],
         profiles: &[akita_params::GroupCommitPhaseParams],
     ) -> Result<Vec<super::akita::GroupWitness>> {
-        prover.commit_selectors(&self.lookups, witness, partitions, profiles)
+        prover.commit_selectors(
+            &self.lookups,
+            self.silu.as_ref().map(|gate| &gate.lookup),
+            witness,
+            partitions,
+            profiles,
+        )
     }
 
     pub fn selector_rows(&self) -> usize {
@@ -656,6 +668,7 @@ impl Program {
             projections: self.projections,
             projection_outputs: self.projection_outputs,
             lookups: self.lookups,
+            silu: self.silu,
             maxima: self.maxima,
             exponent: self.exponent,
             score_heads: self.score_heads,

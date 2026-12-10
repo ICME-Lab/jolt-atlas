@@ -140,6 +140,11 @@ class Witness:
     def q10(self, name, numerator):
         return self.divide(name, numerator, np.array(Q))
 
+    def q10_chain(self, name, numerator, *summands, summed=0):
+        output = self.q10(name, numerator)
+        self.equation(name + ".source_chain", *summands, summed=summed)
+        return output
+
 
 def normalize(w, name, source, gain, eps):
     width = source.shape[-1]
@@ -167,17 +172,17 @@ def normalize(w, name, source, gain, eps):
     numerator = w.mul(name + ".scale", source, np.int64(Q * 64))
     normal = w.divide(name + ".division", numerator, root,
                         denominator_bound=root_bound)
-    return w.q10(name + ".gain", w.mul(name + ".gain_product", normal, gain))
+    return w.q10_chain(name + ".gain", products(normal, gain), (1, normal, gain))
 
 
 def rotary(w, name, value, cos, sin):
     check_bound(2 * magnitude(value) * max(magnitude(cos), magnitude(sin)))
     left, right = np.split(value, 2, axis=-1)
     rotated = np.concatenate((left * cos - right * sin, right * cos + left * sin), axis=-1)
-    lo, hi = np.split(rotated, 2, axis=-1)
-    w.equation(name + ".left", (1, left, cos), (-1, right, sin), (-1, lo))
-    w.equation(name + ".right", (1, right, cos), (1, left, sin), (-1, hi))
-    return w.q10(name, rotated)
+    return w.q10_chain(name, rotated,
+                       (1, value, np.concatenate((cos, cos), axis=-1)),
+                       (1, np.concatenate((right, left), axis=-1),
+                        np.concatenate((-sin, sin), axis=-1)))
 
 
 def attention(w, q, k, v, exp, fraction):
@@ -185,7 +190,8 @@ def attention(w, q, k, v, exp, fraction):
     sharing = heads // k.shape[1]
     cells = np.tril_indices(tokens)
     upper = (1 << 24) * Q * Q
-    scores, maxima, winners, gaps, addresses, excesses, den, num, read_values = ([] for _ in range(9))
+    scores, maxima, winners, gaps, addresses, excesses, den, num, read_values, heads_weights = (
+        [] for _ in range(10))
     for head in range(heads):
         group = head // sharing
         score = w.dot(f"attention.{head}.qk", q[:, head], k[:, group].T)
@@ -224,7 +230,8 @@ def attention(w, q, k, v, exp, fraction):
         w.equation(prefix + ".denominator", (1, weights),
                    (-1, total, np.arange(tokens) == 0), summed=1)
         den.append(total)
-        num.append(w.dot(prefix + ".weighted_values", weights, v[:, group]))
+        num.append(matmul(weights, v[:, group]))
+        heads_weights.append(weights)
     winner = np.stack(winners)
     w.put("attention.score", np.stack(scores))
     w.put("attention.max", np.stack(maxima))
@@ -243,8 +250,15 @@ def attention(w, q, k, v, exp, fraction):
         raise ValueError("invalid attention exponent clipping")
     denominator = w.put("attention.denominator", np.stack(den, axis=1))
     numerator = w.put("attention.numerator", np.stack(num, axis=1))
-    return w.divide("attention.rounded_division", numerator, denominator,
-                    denominator_bound=tokens * (1 << 12)).reshape(tokens, -1)
+    output = w.divide("attention.rounded_division", numerator, denominator,
+                      denominator_bound=tokens * (1 << 12))
+    if w.relations is not None:
+        # The quotient proof produces the evaluation at (token, head, channel).
+        # This contraction consumes that claim directly and sums over key positions.
+        reads = np.stack(heads_weights, axis=1)[:, :, None, :]
+        value = v[:, np.arange(heads) // sharing, :].transpose(1, 2, 0)
+        w.equation("attention.weighted_sum_chain", (1, reads, value), summed=1)
+    return output.reshape(tokens, -1)
 
 
 def silu(w, gate, table):
@@ -289,7 +303,9 @@ def block(cfg, weights, source, positions, relations=None):
         return normalize(w, name, values, weights[name], eps)
 
     def linear(name, values):
-        return w.q10(name, w.dot(name + ".dot", values, weights[name].T))
+        matrix = weights[name]
+        return w.q10_chain(name, matmul(values, matrix.T), (1, values[:, None, :], matrix),
+                           summed=1)
 
     def residual(name, skip, branch):
         check_bound(magnitude(skip) + magnitude(branch))
@@ -310,7 +326,8 @@ def block(cfg, weights, source, positions, relations=None):
     skip = residual("attention.residual", source, linear("self_attn.o_proj", y))
     y = norm("post_attention_layernorm", skip)
     gate = silu(w, linear("mlp.gate_proj", y), silu_table)
-    gated = w.q10("mlp.gated", w.mul("mlp.gate_product", gate, linear("mlp.up_proj", y)))
+    up = linear("mlp.up_proj", y)
+    gated = w.q10_chain("mlp.gated", products(gate, up), (1, gate, up))
     output = residual("hidden.output", skip, linear("mlp.down_proj", gated))
     return output, w, {"rope.cos": cos, "rope.sin": sin, "attention.exp": exp,
                        "mlp.silu": silu_table}
@@ -341,10 +358,11 @@ def load(checkpoint, layer, tokens):
 class Relations:
     """Write arithmetic and lookup inputs for the CPU reduction test driver."""
 
-    def __init__(self, stream):
+    def __init__(self, stream, shape):
         self.stream = stream
         self.counts = [0, 0]
-        stream.write(b"QWENBLK1")
+        stream.write(b"QWENBLK2")
+        stream.write(struct.pack("<QQQQQ", *shape))
 
     def finish(self):
         self.stream.write(struct.pack("<BQQ", 0, *self.counts))
@@ -388,9 +406,15 @@ def main():
     cfg, weights, source = load(args.checkpoint, 0, args.token)
     if args.relations:
         with args.relations.open("wb") as stream:
-            relations = Relations(stream)
+            shape = (len(args.token), cfg["num_attention_heads"], cfg["num_key_value_heads"],
+                     cfg["head_dim"], cfg["hidden_size"])
+            relations = Relations(stream, shape)
             output, witness, public = block(cfg, weights, source, np.arange(len(args.token)), relations)
             relations.finish()
+        with args.relations.with_suffix(".qa").open("wb") as stream:
+            for name in ("rope.q.output", "rope.k.output", "self_attn.v_proj.output",
+                         "attention.rounded_division.output"):
+                stream.write(witness.columns[name].astype("<i8", copy=False).tobytes())
     else:
         output, witness, public = block(cfg, weights, source, np.arange(len(args.token)))
     weights = {"weight." + name: value for name, value in weights.items()}

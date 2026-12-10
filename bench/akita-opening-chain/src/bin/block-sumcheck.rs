@@ -13,6 +13,9 @@ use std::{
     io::{BufReader, Read},
 };
 
+#[path = "block-sumcheck/attention.rs"]
+mod attention;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const ARITH_DOMAIN: &[u8] = b"atlas/qwen3/block-arithmetic/fp64-ext2/v1";
 const SHOUT_DOMAIN: &[u8] = b"atlas/qwen3/block-shout/fp64-ext2/v1";
@@ -96,8 +99,8 @@ fn prove_round(
 fn verify_sumcheck(
     rounds: usize,
     channel: &mut akita_transcript::VerifierChannel<'_>,
+    mut claim: E,
 ) -> Result<(Vec<E>, E)> {
-    let mut claim = E::zero();
     let mut point = Vec::with_capacity(rounds);
     for round in 0..rounds {
         let tag = site(2, round);
@@ -252,6 +255,37 @@ fn gruen_rounds(
     Ok(())
 }
 
+struct Handoff {
+    next: String,
+    point: Vec<E>,
+    value: E,
+}
+
+fn downstream(name: &str) -> Option<String> {
+    if name == "attention.rounded_division.divide" {
+        return Some("attention.weighted_sum_chain".to_owned());
+    }
+    let base = name.strip_suffix(".shift")?;
+    matches!(
+        base,
+        "self_attn.q_proj"
+            | "self_attn.k_proj"
+            | "self_attn.v_proj"
+            | "self_attn.o_proj"
+            | "mlp.gate_proj"
+            | "mlp.up_proj"
+            | "mlp.down_proj"
+            | "mlp.gated"
+            | "rope.q"
+            | "rope.k"
+            | "input_layernorm.gain"
+            | "post_attention_layernorm.gain"
+            | "self_attn.q_norm.gain"
+            | "self_attn.k_norm.gain"
+    )
+    .then(|| format!("{base}.source_chain"))
+}
+
 struct Arithmetic {
     name: String,
     reduction: usize,
@@ -267,7 +301,12 @@ struct ArithmeticStatement<'a> {
 }
 
 impl ArithmeticStatement<'_> {
-    fn bind<S: ProofChannel>(&self, channel: &mut S, bindings: &[[u8; 32]]) -> Result<Vec<E>> {
+    fn bind<S: ProofChannel>(
+        &self,
+        channel: &mut S,
+        bindings: &[[u8; 32]],
+        incoming: Option<&Handoff>,
+    ) -> Result<Vec<E>> {
         let mut descriptor = (self.name.len() as u64).to_le_bytes().to_vec();
         descriptor.extend_from_slice(self.name.as_bytes());
         descriptor.extend_from_slice(&(self.rows as u64).to_le_bytes());
@@ -277,11 +316,18 @@ impl ArithmeticStatement<'_> {
             descriptor.extend_from_slice(binding);
         }
         public_bytes(channel, site(0, 0), &descriptor)?;
-        Ok(ext_challenges(
-            channel,
-            site(1, 0),
-            (self.rows / self.reduction).ilog2() as usize,
-        )?)
+        let vars = (self.rows / self.reduction).ilog2() as usize;
+        if let Some(incoming) = incoming {
+            if incoming.point.len() != vars {
+                return Err("wrong point for sumcheck handoff".into());
+            }
+            let mut bound = incoming.point.clone();
+            bound.push(incoming.value);
+            public_bytes(channel, site(0, 1), &digest(&bound))?;
+            Ok(incoming.point.clone())
+        } else {
+            Ok(ext_challenges(channel, site(1, 0), vars)?)
+        }
     }
 
     fn gate(&self, row: &[E]) -> E {
@@ -293,10 +339,19 @@ impl ArithmeticStatement<'_> {
             })
     }
 
-    fn verify(&self, bindings: &[[u8; 32]], proof: &[u8]) -> Result<(Vec<E>, Vec<E>)> {
+    fn verify(
+        &self,
+        bindings: &[[u8; 32]],
+        proof: &[u8],
+        incoming: Option<&Handoff>,
+    ) -> Result<(Vec<E>, Vec<E>)> {
         let mut verifier = new_verifier_channel(ARITH_DOMAIN, proof);
-        let eq_point = self.bind(&mut verifier, bindings)?;
-        let (point, claim) = verify_sumcheck(self.rows.ilog2() as usize, &mut verifier)?;
+        let eq_point = self.bind(&mut verifier, bindings, incoming)?;
+        let (point, claim) = verify_sumcheck(
+            self.rows.ilog2() as usize,
+            &mut verifier,
+            incoming.map_or(E::zero(), |claim| claim.value),
+        )?;
         let mut received = vec![E::zero(); self.coefficients.len() * 2];
         exchange_extension_group::<F, E, _>(&mut verifier, site(3, 0), &mut received)?;
         if claim
@@ -312,16 +367,39 @@ impl ArithmeticStatement<'_> {
 impl Arithmetic {
     // This driver checks the relation proof and then authenticates the terminal claims using
     // the input fixture as a test oracle. A standalone prover supplies these claims to the PCS.
-    fn check(&self) -> Result<usize> {
+    fn check(&self, links: &mut attention::Links, handoff: &mut Option<Handoff>) -> Result<usize> {
+        let incoming = if self.name.ends_with(".source_chain")
+            || self.name == "attention.weighted_sum_chain"
+        {
+            let previous = handoff.take().ok_or("missing sumcheck handoff")?;
+            if previous.next != self.name {
+                return Err("sumcheck handoff names a different relation".into());
+            }
+            Some(previous)
+        } else {
+            None
+        };
+        let next = downstream(&self.name);
         let statement = ArithmeticStatement {
             name: &self.name,
             rows: self.columns[0].len(),
             reduction: self.reduction,
             coefficients: &self.coefficients,
         };
-        let bindings: Vec<_> = self.columns.iter().map(|column| digest(column)).collect();
+        let bindings: Vec<_> = self
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(i, column)| {
+                if i == 0 && next.is_some() {
+                    links.binding
+                } else {
+                    links.bind(&self.name, i).unwrap_or_else(|| digest(column))
+                }
+            })
+            .collect();
         let mut prover = new_prover_channel(ARITH_DOMAIN);
-        let eq_point = statement.bind(&mut prover, &bindings)?;
+        let eq_point = statement.bind(&mut prover, &bindings, incoming.as_ref())?;
         let half = E::new(F::from_u64(P.div_ceil(2)), F::zero());
         let mut weighted_point = vec![half; self.reduction.ilog2() as usize];
         weighted_point.extend_from_slice(&eq_point);
@@ -346,16 +424,28 @@ impl Arithmetic {
             equality,
             &mut prover,
             0,
-            &mut E::zero(),
+            &mut incoming.as_ref().map_or(E::zero(), |claim| claim.value),
         )?;
         let mut final_values: Vec<_> = source[..self.columns.len()].iter().map(|v| v[0]).collect();
         exchange_extension_group::<F, E, _>(&mut prover, site(3, 0), &mut final_values)?;
         drop(source);
         let proof = prover.narg_string();
-        let (point, received) = statement.verify(&bindings, proof)?;
+        let (point, received) = statement.verify(&bindings, proof, incoming.as_ref())?;
         let eq = weights(&point);
-        for (value, column) in received.iter().zip(&self.columns) {
-            if *value != evaluate(column, &eq) {
+        for (i, (&value, column)) in received.iter().zip(&self.columns).enumerate() {
+            if let Some(next) = next.as_ref().filter(|_| i == 0) {
+                if handoff
+                    .replace(Handoff {
+                        next: next.clone(),
+                        point: point.clone(),
+                        value,
+                    })
+                    .is_some()
+                {
+                    return Err("duplicate arithmetic handoff".into());
+                }
+            } else if !links.accept(&self.name, i, &point, value)? && value != evaluate(column, &eq)
+            {
                 return Err("arithmetic opening claim differs from test oracle".into());
             }
         }
@@ -437,7 +527,8 @@ impl ShoutStatement<'_> {
     fn verify(&self, bindings: &[[u8; 32]; 3], proof: &[u8]) -> Result<ShoutOpenings> {
         let mut verifier = new_verifier_channel(SHOUT_DOMAIN, proof);
         let c = self.bind(&mut verifier, bindings)?;
-        let (point, claim) = verify_sumcheck(c.cell.len() + c.address.len(), &mut verifier)?;
+        let (point, claim) =
+            verify_sumcheck(c.cell.len() + c.address.len(), &mut verifier, E::zero())?;
         let (address, cell) = point.split_at(c.address.len());
         let chi_addr = weights(address);
         let evaluated = [
@@ -614,19 +705,35 @@ fn main() -> Result<()> {
     let path = std::env::args_os()
         .nth(1)
         .ok_or("supply the full Qwen block relations fixture")?;
-    let mut reader = BufReader::new(File::open(path)?);
+    let path = std::path::PathBuf::from(path);
+    let mut reader = BufReader::new(File::open(&path)?);
     let mut header = [0; 8];
     reader.read_exact(&mut header)?;
-    if &header != b"QWENBLK1" {
-        return Err("invalid fixture".into());
+    if &header != b"QWENBLK2" {
+        return Err("invalid linked block fixture".into());
     }
+    let layout = attention::Layout::read(&mut reader)?;
+    let mut qa = BufReader::new(File::open(path.with_extension("qa"))?);
+    let source = read_values(&mut qa, layout.size())?
+        .into_iter()
+        .map(|v| lift(v as i64).c0())
+        .collect();
+    if qa.read(&mut [0])? != 0 {
+        return Err("extra shared attention witness data".into());
+    }
+    attention::prove(layout, source, |links| check_block(&mut reader, links))
+}
+
+fn check_block(reader: &mut impl Read, links: &mut attention::Links) -> Result<()> {
+    let mut handoff = None;
+    let mut passed_handoffs = 0;
     let (mut arithmetic, mut lookups, mut bytes) = (0, 0, 0);
     let mut kind = [0];
     loop {
         reader.read_exact(&mut kind)?;
         if kind[0] == 0 {
-            if read_word(&mut reader)? != arithmetic as u64
-                || read_word(&mut reader)? != lookups as u64
+            if read_word(reader)? != arithmetic as u64
+                || read_word(reader)? != lookups as u64
                 || arithmetic == 0
                 || lookups == 0
                 || reader.read(&mut kind)? != 0
@@ -635,20 +742,20 @@ fn main() -> Result<()> {
             }
             break;
         }
-        let mut name = vec![0; usize::try_from(read_word(&mut reader)?)?];
+        let mut name = vec![0; usize::try_from(read_word(reader)?)?];
         reader.read_exact(&mut name)?;
         let name = String::from_utf8(name)?;
-        let len = usize::try_from(read_word(&mut reader)?)?;
-        let aux = usize::try_from(read_word(&mut reader)?)?;
+        let len = usize::try_from(read_word(reader)?)?;
+        let aux = usize::try_from(read_word(reader)?)?;
         let result = match kind[0] {
             1 if len.is_power_of_two() && aux.is_power_of_two() && aux <= len => {
-                let terms = usize::try_from(read_word(&mut reader)?)?;
+                let terms = usize::try_from(read_word(reader)?)?;
                 if terms == 0 {
                     return Err("missing arithmetic terms".into());
                 }
-                let coefficients = read_column(&mut reader, terms)?;
+                let coefficients = read_column(reader, terms)?;
                 let columns = (0..terms * 2)
-                    .map(|_| read_column(&mut reader, len))
+                    .map(|_| read_column(reader, len))
                     .collect::<Result<_>>()?;
                 let r = Arithmetic {
                     name: name.clone(),
@@ -657,10 +764,16 @@ fn main() -> Result<()> {
                     columns,
                 };
                 arithmetic += 1;
-                r.check()
+                let result = r.check(links, &mut handoff);
+                if (name.ends_with(".source_chain") || name == "attention.weighted_sum_chain")
+                    && result.is_ok()
+                {
+                    passed_handoffs += 1;
+                }
+                result
             }
             2 if len != 0 && aux != 0 => {
-                let raw = read_values(&mut reader, len)?;
+                let raw = read_values(reader, len)?;
                 let addresses = raw
                     .into_iter()
                     .map(usize::try_from)
@@ -668,7 +781,7 @@ fn main() -> Result<()> {
                 if addresses.iter().any(|&i| i >= aux) {
                     return Err(format!("out of range address in {name}").into());
                 }
-                let table = read_column(&mut reader, aux)?;
+                let table = read_column(reader, aux)?;
                 lookups += 1;
                 Shout {
                     name: name.clone(),
@@ -681,6 +794,10 @@ fn main() -> Result<()> {
         };
         bytes += result.map_err(|error| format!("{name}: {error}"))?;
     }
+    if handoff.is_some() || passed_handoffs != 15 {
+        return Err("missing or unused attention sumcheck handoff".into());
+    }
+    println!("Verified {passed_handoffs} direct sumcheck handoffs, including attention division to weighted sum");
     println!("Full block reductions checked: arithmetic={arithmetic} shout={lookups}               transcript_bytes={bytes} terminal_oracle=direct_fixture_evaluation");
     Ok(())
 }

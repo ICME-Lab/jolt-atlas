@@ -19,3 +19,17 @@ The three-token full-layer reduction passed with split equality.
 The four-token full-layer reduction passed and all 729 length-framed transcripts
 were byte-identical before and after the update.
 SHA-256 of the framed transcript: 3b4ccf6199b01f0a24fec531a50d3ea22426152d718c39edb3f02221dd157b81
+
+FlashProve-style linked CPU reduction
+Qwen3-0.6B layer 0. Both real-checkpoint fixtures passed through the Akita verifier.
+The checked-in 21-variable schedule was used with zero padding. This is a test
+schedule, not a model input or proof requirement.
+3 tokens: 18,432 live Q/K/V/O coefficients, 15 direct handoffs, 38 shared
+terminal claims batched into one verified Akita opening, 323 arithmetic and
+413 Shout reductions. All 38 shared views matched the public layout in an
+independent array comparison.
+4 tokens: 24,576 live Q/K/V/O coefficients, 15 direct handoffs, 38 shared
+terminal claims batched into one verified Akita opening, 313 arithmetic and
+399 Shout reductions.
+Five Python witness tests passed. Terminal claims outside the shared Q/K/V/O
+binding and the direct handoffs are still checked in the fixture oracle.

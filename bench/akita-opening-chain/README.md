@@ -82,3 +82,11 @@ the fixture. Integrating real PCS commitments, sharing equivalent
 polynomials across relations, and validating integer no-wrap conditions
 are separate from this reduction check. Shout uses a single sparse
 selector over the address domain in this CPU driver.
+
+The linked fixture writes a companion `qwen3-block.qa` file. The driver
+commits the shared Q/K/V/O tensor once with Akita and checks the linear
+claims from both the producing and consuming relations against that
+commitment. It also passes the terminal point and value directly between
+the linked arithmetic sumchecks, including the rounded attention quotient
+and its weighted-value contraction. Other terminal claims in this driver
+are still checked by the direct fixture oracle.

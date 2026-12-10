@@ -1,7 +1,7 @@
 //! Public Q10 Qwen3 layer program. Compilation reads no private tensor values.
 mod circuit;
 
-use super::{shout::Lookup, Equation, Group, Result, Segment, F};
+use super::{shout::Lookup, Equation, Group, Result, Segment};
 use circuit::{Builder, Cell, Value};
 
 const Q: i128 = 1024;
@@ -42,6 +42,7 @@ pub struct RegisteredWeights {
 pub struct Program {
     sizes: Vec<usize>,
     selector_rows: usize,
+    digit_sizes: [usize; super::selector::BITS],
     equations: Vec<Equation>,
     projections: Vec<super::projection::Projection>,
     lookups: Vec<Lookup>,
@@ -135,7 +136,7 @@ impl Layout {
         group_roles: GroupRoles,
         input: &[i64],
         weights: &[i64],
-    ) -> Result<Vec<Vec<F>>> {
+    ) -> Result<super::Witness> {
         let (_, source) = self.build(group_roles, Some((input, weights)), None, false)?;
         source.ok_or_else(|| "missing Qwen3 witness".into())
     }
@@ -212,7 +213,7 @@ impl Layout {
         model: &RegisteredWeights,
         input: &[i64],
         weights: &[i64],
-    ) -> Result<Vec<Vec<F>>> {
+    ) -> Result<super::Witness> {
         self.build(roles, Some((input, weights)), Some(model), false)?
             .1
             .ok_or_else(|| "missing Qwen3 witness".into())
@@ -234,7 +235,7 @@ impl Layout {
         source: Option<(&[i64], &[i64])>,
         registered: Option<&RegisteredWeights>,
         sizing: bool,
-    ) -> Result<(Program, Option<Vec<Vec<F>>>)> {
+    ) -> Result<(Program, Option<super::Witness>)> {
         self.validate()?;
         if roles.iter().any(|&role| role >= roles.len())
             || (0..=*roles.iter().max().unwrap()).any(|role| !roles.contains(&role))
@@ -317,7 +318,8 @@ impl Layout {
         let down = self.linear(&mut b, &gated, &matrices[6], self.intermediate, self.hidden)?;
         let output = self.residual(&mut b, &skip, &down, OUTPUT)?;
         let output_indices = output.iter().map(|cell| cell.offset).collect();
-        let (sizes, selector_rows, equations, projections, lookups, source) = b.finish()?;
+        let (sizes, selector_rows, digit_sizes, equations, projections, lookups, source) =
+            b.finish()?;
         let domain = format!(
             "qwen3/q10/v1/{}/{}/{}/{}/{}/{}/{}/{:?}",
             self.tokens,
@@ -334,6 +336,7 @@ impl Layout {
             Program {
                 sizes,
                 selector_rows,
+                digit_sizes,
                 equations,
                 projections,
                 lookups,
@@ -511,7 +514,7 @@ impl Program {
     pub fn commit_selectors(
         &self,
         prover: &super::akita::Prover,
-        witness: &[Vec<F>],
+        witness: &super::Witness,
         partitions: &[usize],
         profiles: &[akita_params::GroupCommitPhaseParams],
     ) -> Result<Vec<super::akita::GroupWitness>> {
@@ -586,6 +589,7 @@ impl Program {
             lookups: self.lookups,
             groups,
             selectors,
+            digit_sizes: self.digit_sizes,
             partitions,
             boundary: dedicated.then_some(super::Boundary {
                 input: spans[input].start,

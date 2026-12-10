@@ -6,6 +6,37 @@ use jolt_field::Unreduced;
 pub const LANES: usize = 16;
 pub const BITS: usize = 4;
 
+pub(super) const FIRST_DIGIT_GROUP: usize = usize::MAX - (BITS - 1);
+
+pub(super) fn digit_width(group: usize) -> Option<usize> {
+    group.checked_sub(FIRST_DIGIT_GROUP)
+}
+
+#[derive(Default)]
+pub(super) struct Digits {
+    data: Vec<u8>,
+    len: usize,
+}
+
+impl Digits {
+    pub(super) fn push(&mut self, key: u8) {
+        if self.len % 2 == 0 {
+            self.data.push(key);
+        } else {
+            *self.data.last_mut().expect("low digit") |= key << 4;
+        }
+        self.len += 1;
+    }
+
+    pub(super) fn get(&self, index: usize) -> u8 {
+        (self.data[index / 2] >> (4 * (index % 2))) & 15
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.len
+    }
+}
+
 pub(super) struct Form {
     pub rows: Rc<[E]>,
     pub lanes: [E; LANES],
@@ -17,8 +48,12 @@ struct Part<'a> {
     lanes: Vec<E>,
 }
 
-fn parts<'a>(forms: &'a [Form], mixing: &[E], range: Range<usize>) -> Vec<Part<'a>> {
-    let mut start = 0;
+fn parts<'a>(
+    forms: &'a [Form],
+    mixing: &[E],
+    range: Range<usize>,
+    mut start: usize,
+) -> Vec<Part<'a>> {
     forms
         .iter()
         .zip(mixing)
@@ -46,6 +81,84 @@ fn rows<'a>(parts: &'a [Part<'a>], size: usize) -> impl Iterator<Item = (E, &'a 
                 .map(|&weight| (weight, part.lanes.as_slice()))
         })
         .chain(std::iter::repeat_n((E::zero(), &[][..]), size - used))
+}
+
+fn linear_rows<'a>(
+    parts: &'a [Part<'a>],
+    size: usize,
+    digits: &'a [E],
+    lanes: &'a [E],
+) -> impl Iterator<Item = (E, &'a [E])> {
+    digits
+        .iter()
+        .map(move |&weight| (weight, lanes))
+        .chain(rows(parts, size - digits.len()))
+}
+
+fn digit_intervals(sizes: &[usize; BITS], shard: &Range<usize>) -> [Range<usize>; BITS] {
+    let mut offset = 0;
+    std::array::from_fn(|i| {
+        let start = offset;
+        offset += sizes[i];
+        let lo = start.clamp(shard.start, shard.end) - shard.start;
+        let hi = offset.clamp(shard.start, shard.end) - shard.start;
+        lo..hi
+    })
+}
+
+fn prefix_product(count: usize, left: &[E], right: &[E]) -> E {
+    let mut total = E::one();
+    let mut prefix = E::zero();
+    for (bit, (&a, &b)) in left.iter().zip(right).enumerate() {
+        let zero = (E::one() - a) * (E::one() - b);
+        let one = a * b;
+        prefix = if count >> bit & 1 != 0 {
+            zero * total + one * prefix
+        } else {
+            zero * prefix
+        };
+        total *= zero + one;
+    }
+    if count == 1 << left.len() {
+        total
+    } else {
+        prefix
+    }
+}
+
+type Run = (usize, usize, Range<usize>);
+
+fn digit_runs(
+    forms: &[OpeningForm<'_>],
+    sizes: &[usize; BITS],
+    boundaries: &[usize],
+) -> Vec<Vec<Run>> {
+    let mut runs = vec![Vec::new(); boundaries.len()];
+    let mut offsets = [0; BITS];
+    for i in 1..BITS {
+        offsets[i] = offsets[i - 1] + sizes[i - 1];
+    }
+    for (form, &(group, indices, _, _)) in forms.iter().enumerate() {
+        let offset = offsets[digit_width(group).expect("digit form")];
+        let mut current: Option<(usize, usize)> = None;
+        for (position, cell) in indices.iter().enumerate() {
+            let Some(cell) = cell else { continue };
+            let index = offset + cell;
+            if current.is_some_and(|(shard, _)| {
+                index < boundaries[shard] && (shard == 0 || index >= boundaries[shard - 1])
+            }) {
+                continue;
+            }
+            if let Some((shard, start)) = current {
+                runs[shard].push((form, offset, start..position));
+            }
+            current = Some((boundaries.partition_point(|&end| end <= index), position));
+        }
+        if let Some((shard, start)) = current {
+            runs[shard].push((form, offset, start..indices.len()));
+        }
+    }
+    runs
 }
 
 fn fold(values: &mut Vec<E>, r: E) {
@@ -112,31 +225,59 @@ fn row_samples(s: &[E], l: &[E], eq: &[E], weight: E, claim: E) -> [E; 3] {
 pub(super) fn prove(
     channel: &mut impl ProofChannel,
     stage: u32,
+    digit_sizes: &[usize; BITS],
+    digits: &[OpeningForm<'_>],
     forms: &[Form],
     groups: &[Group],
     keys: Option<impl Fn(Range<usize>) -> Result<Vec<u8>>>,
 ) -> Result<Vec<Evaluation>> {
-    let weights = batch_weights(channel, stage, 0, forms.len())?;
-    let expected = forms
+    let weights = batch_weights(channel, stage, 0, digits.len() + forms.len())?;
+    let (mix_digits, mix_forms) = weights.split_at(digits.len());
+    let expected = digits
         .iter()
+        .map(|form| form.3)
+        .chain(forms.iter().map(|form| form.value))
         .zip(&weights)
-        .fold(E::zero(), |sum, (form, &weight)| sum + weight * form.value);
+        .fold(E::zero(), |sum, (value, &weight)| sum + weight * value);
+    let digit_total = digit_sizes.iter().sum::<usize>();
+    let live_total = digit_total + forms.iter().map(|form| form.rows.len()).sum::<usize>();
+    let mut capacity = 0usize;
+    let boundaries = groups
+        .iter()
+        .map(|group| {
+            let vars = group
+                .profile()
+                .group
+                .num_vars()
+                .checked_sub(BITS)
+                .ok_or("invalid Shout selector group")?;
+            let rows = 1usize
+                .checked_shl(vars as u32)
+                .ok_or("Shout selector group too large")?;
+            capacity = capacity
+                .checked_add(rows)
+                .ok_or("Shout selector capacity overflow")?;
+            Ok(capacity)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if capacity < live_total {
+        return Err("Shout commitments do not cover the selectors".into());
+    }
+    let runs = digit_runs(digits, digit_sizes, &boundaries);
     let mut recorded = E::zero();
     let mut start = 0;
     let mut claims = Vec::with_capacity(groups.len());
-    for (index, group) in groups.iter().enumerate() {
+    for (index, (&end, group)) in boundaries.iter().zip(groups).enumerate() {
         let stage = stage + 1 + u32::try_from(index)?;
         let vars = group.profile().group.num_vars();
-        let row_vars = vars
-            .checked_sub(BITS)
-            .ok_or("invalid Shout selector group")?;
-        let size = 1usize
-            .checked_shl(row_vars as u32)
-            .ok_or("Shout selector group too large")?;
-        let range = start..start + size;
-        let mut parts = parts(forms, &weights, range.clone());
-        let keys = keys.as_ref().map(|keys| keys(range)).transpose()?;
-        start += size;
+        let size = end - start;
+        let range = start..end;
+        let mut parts = parts(forms, mix_forms, range.clone(), digit_total);
+        let keys = keys.as_ref().map(|keys| keys(range.clone())).transpose()?;
+        let intervals = digit_intervals(digit_sizes, &range);
+        let digit_live = intervals.iter().map(Range::len).sum::<usize>();
+        let live = live_total.clamp(start, end) - start;
+        start = end;
 
         // One random row checks Hamming weight; an independent coefficient
         // batches Booleanity at a random lane and row with the Shout claims.
@@ -144,16 +285,41 @@ pub(super) fn prove(
         let gamma: E = ext_challenge(channel, site(stage, usize::MAX - 1))?;
         let beta: E = ext_challenge(channel, site(stage, usize::MAX - 2))?;
         let (lane_anchor, row_anchor) = anchor.split_at(BITS);
-        let live: usize = parts.iter().map(|part| part.rows.len()).sum();
+        let range_tag: E = ext_challenge(channel, site(stage, usize::MAX - 4))?;
         let hamming = gamma * prefix_weight(live, row_anchor);
 
-        let mut root = keys.as_ref().map_or(E::zero(), |keys| {
-            keys.iter()
-                .zip(rows(&parts, size))
+        let mut digit_lane: Vec<_> = (0..LANES).map(|k| ext(scalar(k as i64))).collect();
+        let mut invalid: [Vec<E>; BITS] = std::array::from_fn(|width| {
+            (0..LANES)
+                .map(|k| {
+                    if k >= 1 << (width + 1) {
+                        range_tag
+                    } else {
+                        E::zero()
+                    }
+                })
+                .collect()
+        });
+        let weighted_digits = |visit: &mut dyn FnMut(usize, E)| {
+            for (form, offset, run) in &runs[index] {
+                let (_, indices, basis, _) = &digits[*form];
+                basis.visit(indices, run.clone(), mix_digits[*form], |cell, weight| {
+                    visit(offset + cell - range.start, weight);
+                });
+            }
+        };
+        let mut coefficients = Vec::new();
+        let mut root = E::zero();
+        if let Some(keys) = &keys {
+            coefficients.resize(digit_live, E::zero());
+            weighted_digits(&mut |row, weight| coefficients[row] += weight);
+            root = keys
+                .iter()
+                .zip(linear_rows(&parts, size, &coefficients, &digit_lane))
                 .fold(hamming, |sum, (&key, (weight, lane))| {
                     sum + weight * lane.get(key as usize).copied().unwrap_or_else(E::zero)
-                })
-        });
+                });
+        }
         exchange_extension_group::<F, E, _>(
             channel,
             site(stage, usize::MAX - 3),
@@ -170,13 +336,16 @@ pub(super) fn prove(
             // contribute. Fold table-sized lane weights and keep row indices.
             for bit in 0..BITS {
                 let mut samples = [E::zero(); 3];
-                for ((&key, (weight, lanes)), &row_weight) in
-                    keys.iter().zip(rows(&parts, size)).zip(&row_eq)
+                for (row, ((&key, (weight, lanes)), &row_weight)) in keys
+                    .iter()
+                    .zip(linear_rows(&parts, size, &coefficients, &digit_lane))
+                    .zip(&row_eq)
+                    .enumerate()
                 {
                     let key = key as usize;
                     let lane = key >> bit;
                     let pair = lane & !1;
-                    let (lo, hi) = if lanes.is_empty() {
+                    let (mut lo, mut hi) = if lanes.is_empty() {
                         (gamma * row_weight, gamma * row_weight)
                     } else {
                         (
@@ -184,6 +353,13 @@ pub(super) fn prove(
                             weight * lanes[pair + 1] + gamma * row_weight,
                         )
                     };
+                    if let Some(width) = intervals[..BITS - 1]
+                        .iter()
+                        .position(|part| part.contains(&row))
+                    {
+                        lo += row_weight * invalid[width][pair];
+                        hi += row_weight * invalid[width][pair + 1];
+                    }
                     let booleanity = beta * row_weight;
                     for (sample, t) in samples.iter_mut().zip([0, 2, 3]) {
                         let t = ext(scalar(t));
@@ -201,17 +377,27 @@ pub(super) fn prove(
                     fold(&mut part.lanes, r);
                 }
                 fold(&mut lane_eq, r);
+                fold(&mut digit_lane, r);
+                for width in &mut invalid {
+                    fold(width, r);
+                }
                 point.push(r);
             }
             let mut selector = Vec::with_capacity(size);
             selector.extend(keys.iter().map(|&key| mass[key as usize]));
             selector.resize(size, E::zero());
-            let mut linear: Vec<_> = rows(&parts, size)
+            let mut linear: Vec<_> = linear_rows(&parts, size, &coefficients, &digit_lane)
                 .zip(&row_eq)
                 .map(|((weight, lane), &eq)| {
                     gamma * eq + weight * lane.first().copied().unwrap_or_else(E::zero)
                 })
                 .collect();
+            for (width, interval) in intervals.iter().enumerate().take(BITS - 1) {
+                for row in interval.clone() {
+                    linear[row] += row_eq[row] * invalid[width][0];
+                }
+            }
+            drop(coefficients);
             for round in BITS..vars {
                 let mut samples = row_samples(&selector, &linear, &row_eq, beta * lane_eq[0], root);
                 let r = sumcheck::round(channel, stage, round, &mut samples, &mut root)?;
@@ -240,7 +426,28 @@ pub(super) fn prove(
             let (low, high) = row.split_at(row.len().div_ceil(2));
             let (low, high) = (equality(low), equality(high));
             let mut linear = gamma * product_point(row, row_anchor);
-            let mut offset = 0;
+            let mut weighted_rows = E::zero();
+            weighted_digits(&mut |offset, weight| {
+                weighted_rows += weight * low[offset % low.len()] * high[offset / low.len()];
+            });
+            let digit_at = lane_eq
+                .iter()
+                .zip(digit_lane)
+                .fold(E::zero(), |sum, (&eq, lane)| sum + eq * lane);
+            linear += weighted_rows * digit_at;
+            for (width, interval) in intervals.iter().enumerate().take(BITS - 1) {
+                if interval.is_empty() {
+                    continue;
+                }
+                let invalid_at = lane_eq
+                    .iter()
+                    .zip(&invalid[width])
+                    .fold(E::zero(), |sum, (&eq, &tag)| sum + eq * tag);
+                linear += invalid_at
+                    * (prefix_product(interval.end, row, row_anchor)
+                        - prefix_product(interval.start, row, row_anchor));
+            }
+            let mut offset = digit_live;
             for part in parts {
                 let l = lane_eq
                     .iter()
@@ -260,7 +467,7 @@ pub(super) fn prove(
             claims.push(Evaluation { point, value });
         }
     }
-    if recorded != expected || forms.iter().map(|form| form.rows.len()).sum::<usize>() > start {
+    if recorded != expected {
         return Err("Shout shard claims do not match the lookup claims".into());
     }
     Ok(claims)
@@ -280,14 +487,63 @@ mod tests {
         };
         let forms = [form(1), form(4), form(7)];
         let mixing = [weight(2), weight(3), weight(4)];
-        let middle = parts(&forms, &mixing, 4..8);
+        let middle = parts(&forms, &mixing, 4..8, 0);
         let evaluated: Vec<_> = rows(&middle, 4)
             .map(|(row, lanes)| row * lanes[0])
             .collect();
         assert_eq!(evaluated, [15, 18, 28, 32].map(weight));
-        let end = parts(&forms, &mixing, 8..12);
+        let end = parts(&forms, &mixing, 8..12, 0);
         let weights: Vec<_> = rows(&end, 4).map(|(row, _)| row).collect();
         assert_eq!(weights, [9, 0, 0, 0].map(weight));
+    }
+
+    #[test]
+    fn shared_digit_routes_all_claims_across_shards() {
+        let basis = || Basis::Dense(vec![E::one(); 4].into());
+        let forms = [
+            (
+                FIRST_DIGIT_GROUP,
+                &[Some(0), Some(2), Some(0), None][..],
+                basis(),
+                E::zero(),
+            ),
+            (
+                FIRST_DIGIT_GROUP,
+                &[Some(2), Some(1), None, None][..],
+                basis(),
+                E::zero(),
+            ),
+        ];
+        let runs = digit_runs(&forms, &[3, 0, 0, 0], &[2, 4]);
+        assert_eq!(runs[0], [(0, 0, 0..1), (0, 0, 2..4), (1, 0, 1..4)]);
+        assert_eq!(runs[1], [(0, 0, 1..2), (1, 0, 0..1)]);
+    }
+
+    #[test]
+    fn digit_width_prefix_product_matches_explicit_weights() {
+        let a = [ext(scalar(2)), ext(scalar(3)), ext(scalar(4))];
+        let b = [ext(scalar(8)), ext(scalar(9)), ext(scalar(10))];
+        let weights = equality(&a)
+            .into_iter()
+            .zip(equality(&b))
+            .map(|(x, y)| x * y)
+            .collect::<Vec<_>>();
+        for count in 0..=weights.len() {
+            let expected = weights[..count]
+                .iter()
+                .copied()
+                .fold(E::zero(), |sum, w| sum + w);
+            assert_eq!(prefix_product(count, &a, &b), expected);
+        }
+        let mut packed = Digits::default();
+        let digits = [1, 15, 0, 10, 7];
+        for digit in digits {
+            packed.push(digit);
+        }
+        assert_eq!(
+            (0..packed.len()).map(|i| packed.get(i)).collect::<Vec<_>>(),
+            digits
+        );
     }
 
     #[test]

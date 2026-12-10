@@ -90,11 +90,13 @@ Divisor positivity is checked once for each row.
 Shout commits to native K=16 one-hot chunks in separate Akita groups.
 An address has up to four chunks. The read/RAF sumcheck uses address
 histograms or sparse row indices, with a row sumcheck for the product of
-chunk indicators at the sampled address point. Range digit identity
-tables reduce directly to weighted selector openings. A fused selector
-sumcheck checks Booleanity and Hamming weight while reducing the chunk
-claims to one Akita opening per physical shard. Lane rounds read only
-the sparse indices, and row rounds start after folding the lanes.
+chunk indicators at the sampled address point. Range digits are kept as
+packed lane indices. Arithmetic and projection sumchecks reduce digit
+evaluations to the same selector commitments using the lane weights
+0 through 15. The fused selector sumcheck combines repeated claims for a
+digit and checks Booleanity, Hamming weight and the allowed lanes for
+each digit width. It emits one Akita opening per physical shard. Lane
+rounds read sparse indices, and row rounds start after folding the lanes.
 Padding denotes a public read of address zero and does not allocate a
 live selector. The dense trace
 may span several dense Akita commitments. An opening across a trace
@@ -137,7 +139,7 @@ The independent verifier uses the expected public statement as its trust
 anchor. The statement pins the input, registered weights, trace and output
 commitments and includes the approved Akita schedule. The proof file
 carries the proofs for that statement. Regenerate earlier statement and proof
-files for format v7. Use `--trace-shard-vars N` to cap
+files for format v8. Use `--trace-shard-vars N` to cap
 each trace commitment to a shipped domain of at most `N` variables.
 
 The export uses a signed 20-bit activation bound for this CPU configuration

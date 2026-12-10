@@ -165,10 +165,27 @@ pub struct Segment {
     pub lookups: Vec<shout::Lookup>,
     pub groups: Vec<Group>,
     pub selectors: Vec<Group>,
+    pub digit_sizes: [usize; selector::BITS],
     /// Physical commitments per logical operand group, in operand-group order.
     /// An empty list means one commitment for each group.
     pub partitions: Vec<usize>,
     pub boundary: Option<Boundary>,
+}
+
+/// The dense tensors and the packed lane indices for range digits.
+#[derive(Default)]
+pub struct Witness {
+    pub dense: Vec<Vec<F>>,
+    digits: [selector::Digits; selector::BITS],
+}
+
+impl From<Vec<Vec<F>>> for Witness {
+    fn from(dense: Vec<Vec<F>>) -> Self {
+        Self {
+            dense,
+            ..Self::default()
+        }
+    }
 }
 
 /// One evaluation per commitment, ready for the Akita opening chain.
@@ -236,14 +253,30 @@ fn group_spans(groups: &[Group], partitions: &[usize]) -> Result<Vec<GroupSpan>>
 #[derive(Clone, Copy)]
 struct WitnessView<'a> {
     physical: &'a [Vec<F>],
+    digits: &'a [selector::Digits; selector::BITS],
     spans: &'a [GroupSpan],
 }
 
 impl WitnessView<'_> {
     fn get(self, group: usize, cell: usize) -> F {
+        if let Some(width) = selector::digit_width(group) {
+            return F::from_u64(u64::from(self.digits[width].get(cell)));
+        }
         let (physical, offset) = self.spans[group].locate(cell);
         self.physical[physical][offset]
     }
+}
+
+fn operand_len(
+    group: usize,
+    spans: &[GroupSpan],
+    digit_sizes: &[usize; selector::BITS],
+) -> Result<usize> {
+    if let Some(width) = selector::digit_width(group) {
+        return Ok(digit_sizes[width]);
+    }
+    let span = spans.get(group).ok_or("unknown operand commitment")?;
+    Ok(span.len * span.shards)
 }
 
 fn selector_keys(
@@ -253,6 +286,11 @@ fn selector_keys(
 ) -> Result<Vec<u8>> {
     let mut keys = Vec::with_capacity(range.len());
     let mut start = 0;
+    for digits in witness.digits {
+        let end = start + digits.len();
+        keys.extend((range.start.max(start)..range.end.min(end)).map(|i| digits.get(i - start)));
+        start = end;
+    }
     for lookup in lookups {
         let live = lookup.address.len();
         for chunk in 0..lookup.chunks() {
@@ -320,6 +358,9 @@ impl Segment {
             }
             bytes.extend_from_slice(group.digest().as_bytes());
         }
+        for count in self.digit_sizes {
+            append_word(&mut bytes, count);
+        }
         append_word(&mut bytes, self.lookups.len());
         for lookup in &self.lookups {
             let span = spans.get(lookup.group).ok_or("unknown Shout commitment")?;
@@ -336,7 +377,7 @@ impl Segment {
         }
         append_word(&mut bytes, self.projections.len());
         for projection in &self.projections {
-            projection.bind(&mut bytes, spans)?;
+            projection.bind(&mut bytes, spans, &self.digit_sizes)?;
         }
         append_word(&mut bytes, self.equations.len());
         public_bytes(channel, site(1, 0), &bytes)?;
@@ -370,13 +411,11 @@ impl Segment {
                     }
                     Operand::Committed { group, indices } if indices.len() == len => {
                         bytes.push(1);
-                        let span = *spans.get(*group).ok_or("unknown operand commitment")?;
+                        let limit = operand_len(*group, spans, &self.digit_sizes)?;
                         append_word(&mut bytes, *group);
                         for cell in indices {
                             match cell {
-                                Some(i) if *i < span.len * span.shards => {
-                                    append_word(&mut bytes, *i + 1)
-                                }
+                                Some(i) if *i < limit => append_word(&mut bytes, *i + 1),
                                 Some(_) => return Err("operand outside committed domain".into()),
                                 None => append_word(&mut bytes, 0),
                             }
@@ -400,16 +439,22 @@ impl Segment {
     }
 
     /// Produce only the algebraic reduction. The returned bytes contain no trace.
-    pub fn prove(&self, witness: &[Vec<F>]) -> Result<(Vec<u8>, Vec<Evaluation>)> {
-        if witness.len() != self.groups.len()
-            || witness.iter().zip(&self.groups).any(|(source, group)| {
-                Some(source.len()) != 1_usize.checked_shl(group.profile().group.num_vars() as u32)
-            })
+    pub fn prove(&self, witness: &Witness) -> Result<(Vec<u8>, Vec<Evaluation>)> {
+        if witness.dense.len() != self.groups.len()
+            || std::array::from_fn(|width| witness.digits[width].len()) != self.digit_sizes
+            || witness
+                .dense
+                .iter()
+                .zip(&self.groups)
+                .any(|(source, group)| {
+                    Some(source.len())
+                        != 1_usize.checked_shl(group.profile().group.num_vars() as u32)
+                })
         {
             return Err("witness dimensions differ from the statement".into());
         }
         self.run(
-            &mut new_prover_channel(b"atlas/forward-segment/fp64/v7"),
+            &mut new_prover_channel(b"atlas/forward-segment/fp64/v8"),
             Some(witness),
         )
     }
@@ -417,7 +462,7 @@ impl Segment {
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v7", proof);
+        let mut channel = new_verifier_channel(b"atlas/forward-segment/fp64/v8", proof);
         let (_, claims) = self.run(&mut channel, None)?;
         channel.check_eof()?;
         Ok(claims)
@@ -426,15 +471,16 @@ impl Segment {
     fn run<C: SegmentChannel>(
         &self,
         channel: &mut C,
-        witness: Option<&[Vec<F>]>,
+        witness: Option<&Witness>,
     ) -> Result<(Vec<u8>, Vec<Evaluation>)> {
         let spans = group_spans(&self.groups, &self.partitions)?;
         for lookup in &self.lookups {
             let span = spans.get(lookup.group).ok_or("unknown Shout commitment")?;
             lookup.validate(span.len * span.shards)?;
         }
-        let view = witness.map(|physical| WitnessView {
-            physical,
+        let view = witness.map(|witness| WitnessView {
+            physical: &witness.dense,
+            digits: &witness.digits,
             spans: &spans,
         });
         self.bind(channel, &spans)?;
@@ -457,6 +503,14 @@ impl Segment {
                         Operand::Constant(value) => Column::Constant(ext(scalar(*value))),
                         Operand::Public(values) => {
                             Column::Dense(values.iter().map(|&x| ext(scalar(x))).collect())
+                        }
+                        Operand::Committed { group, indices }
+                            if selector::digit_width(*group).is_some() =>
+                        {
+                            Column::Digits(
+                                indices,
+                                &witness.digits[selector::digit_width(*group).unwrap()],
+                            )
                         }
                         Operand::Committed { group, indices } => Column::Dense(
                             indices
@@ -522,9 +576,14 @@ impl Segment {
             selector_forms.extend(sparse);
             stage += 1;
         }
+        let (digit_forms, openings): (Vec<_>, Vec<_>) = openings
+            .into_iter()
+            .partition(|form| selector::digit_width(form.0).is_some());
         let selector_claims = selector::prove(
             channel,
             stage,
+            &self.digit_sizes,
+            &digit_forms,
             &selector_forms,
             &self.selectors,
             view.map(|source| move |range| selector_keys(&self.lookups, source, range)),
@@ -567,6 +626,7 @@ impl Segment {
                 let rounds = self.groups[group].profile().group.num_vars();
                 let mut root = expected[logical];
                 let columns = witness.map(|witness| {
+                    let witness = &witness.dense;
                     let mut coefficients = vec![E::zero(); span.len];
                     let offset = (group - span.start) * span.len;
                     for (form, range) in &runs[group] {

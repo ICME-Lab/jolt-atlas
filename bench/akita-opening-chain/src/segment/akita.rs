@@ -64,28 +64,32 @@ impl Prover {
     pub fn commit_selectors(
         &self,
         lookups: &[super::shout::Lookup],
-        witness: &[Vec<F>],
+        witness: &super::Witness,
         partitions: &[usize],
         profiles: &[GroupCommitPhaseParams],
     ) -> Result<Vec<GroupWitness>> {
         if profiles.is_empty() {
-            return if lookups.is_empty() {
+            return if lookups.is_empty() && witness.digits.iter().all(|keys| keys.len() == 0) {
                 Ok(Vec::new())
             } else {
                 Err("missing selector profiles".into())
             };
         }
         let counts = if partitions.is_empty() {
-            vec![1; witness.len()]
+            vec![1; witness.dense.len()]
         } else {
             partitions.to_vec()
         };
         let mut next = 0;
         let mut spans = Vec::new();
         for shards in counts {
-            let first = witness.get(next).ok_or("missing selector input witness")?;
+            let first = witness
+                .dense
+                .get(next)
+                .ok_or("missing selector input witness")?;
             let end = next + shards;
             let source = witness
+                .dense
                 .get(next..end)
                 .ok_or("missing selector input shard")?;
             if shards == 0 || first.is_empty() || source.iter().any(|row| row.len() != first.len())
@@ -99,11 +103,12 @@ impl Prover {
             });
             next = end;
         }
-        if next != witness.len() {
+        if next != witness.dense.len() {
             return Err("unused selector input shards".into());
         }
         let view = super::WitnessView {
-            physical: witness,
+            physical: &witness.dense,
+            digits: &witness.digits,
             spans: &spans,
         };
         let mut start = 0;
@@ -135,7 +140,17 @@ impl Prover {
             )?);
             start += rows;
         }
-        if start < lookups.iter().map(super::shout::Lookup::size).sum() {
+        if start
+            < lookups
+                .iter()
+                .map(super::shout::Lookup::size)
+                .sum::<usize>()
+                + witness
+                    .digits
+                    .iter()
+                    .map(super::selector::Digits::len)
+                    .sum::<usize>()
+        {
             return Err("selector commitments do not cover the lookups".into());
         }
         Ok(committed)
@@ -147,7 +162,7 @@ impl Prover {
         &self,
         segment: &Segment,
         selected: OpeningScheduleSelection,
-        witness: &[Vec<F>],
+        witness: &super::Witness,
         handles: &[GroupWitness],
     ) -> Result<Proof> {
         check_handles(segment, handles)?;
@@ -232,7 +247,7 @@ pub fn verify(
 
 pub struct Stage {
     pub segment: Segment,
-    pub witness: Vec<Vec<F>>,
+    pub witness: super::Witness,
     pub handles: Vec<GroupWitness>,
 }
 

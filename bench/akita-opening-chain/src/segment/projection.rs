@@ -40,7 +40,12 @@ pub struct Projection {
 }
 
 impl Projection {
-    pub(super) fn bind(&self, bytes: &mut Vec<u8>, spans: &[GroupSpan]) -> Result<()> {
+    pub(super) fn bind(
+        &self,
+        bytes: &mut Vec<u8>,
+        spans: &[GroupSpan],
+        digit_sizes: &[usize; selector::BITS],
+    ) -> Result<()> {
         if self.tokens == 0
             || self.input == 0
             || self.output == 0
@@ -68,7 +73,7 @@ impl Projection {
             self.digits.len(),
         ));
         for (matrix, (rows, columns)) in matrices.zip(sizes) {
-            let span = spans.get(matrix.group).ok_or("unknown projection group")?;
+            let limit = operand_len(matrix.group, spans, digit_sizes)?;
             append_word(bytes, matrix.group);
             match &matrix.offsets {
                 Some(offsets) => {
@@ -95,7 +100,7 @@ impl Projection {
             }
             for cell in &matrix.indices {
                 match cell {
-                    Some(i) if *i < span.len * span.shards => append_word(bytes, *i + 1),
+                    Some(i) if *i < limit => append_word(bytes, *i + 1),
                     Some(_) => return Err("projection index outside commitment".into()),
                     None => append_word(bytes, 0),
                 }

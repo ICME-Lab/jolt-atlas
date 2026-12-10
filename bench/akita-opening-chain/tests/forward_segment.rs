@@ -95,7 +95,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
         output: [6, 8, 9].into_iter().cycle().take(17).map(Some).collect(),
         address: [0, 8, 7].into_iter().cycle().take(17).map(Some).collect(),
     };
-    let witness = vec![packed];
+    let witness = vec![packed].into();
     let mut handles = vec![handle];
     let selectors =
         prover.commit_selectors(std::slice::from_ref(&lookup), &witness, &[], &[sparse])?;
@@ -106,6 +106,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
             .iter()
             .map(|h| h.committed_group.clone())
             .collect(),
+        digit_sizes: Default::default(),
         boundary: None,
         partitions: Vec::new(),
         projections: Vec::new(),
@@ -179,11 +180,11 @@ fn qwen3_layer_case(
     let actual_output: Vec<_> = program
         .output_indices()
         .iter()
-        .map(|&i| source[0][i])
+        .map(|&i| source.dense[0][i])
         .collect();
     assert_eq!(actual_output, expected_output);
-    source[0].resize(1 << vars, scalar(0));
-    let commitment = prover.commit(&profile, &source[0])?;
+    source.dense[0].resize(1 << vars, scalar(0));
+    let commitment = prover.commit(&profile, &source.dense[0])?;
     let selectors = program.commit_selectors(&prover, &source, &[], &[sparse])?;
     let statement = program.bind(
         vec![commitment.committed_group.clone()],
@@ -308,6 +309,7 @@ fn qwen3_forward_pair() -> akita_fold_check::segment::Result<()> {
         };
         for (data, profile) in
             witness
+                .dense
                 .iter_mut()
                 .zip([input_profile, &advice, &advice, output_profile])
         {
@@ -315,12 +317,12 @@ fn qwen3_forward_pair() -> akita_fold_check::segment::Result<()> {
         }
         let input_handle = match previous.take() {
             Some(handle) => handle,
-            None => prover.commit(&profile, &witness[0])?,
+            None => prover.commit(&profile, &witness.dense[0])?,
         };
-        let auxiliary = prover.commit(&advice, &witness[2])?;
-        let output_handle = prover.commit(output_profile, &witness[3])?;
+        let auxiliary = prover.commit(&advice, &witness.dense[2])?;
+        let output_handle = prover.commit(output_profile, &witness.dense[3])?;
         if layer == 0 {
-            assert_eq!(&witness[3][..input_b.len()], &input_b.map(scalar));
+            assert_eq!(&witness.dense[3][..input_b.len()], &input_b.map(scalar));
             previous = Some(clone_handle(&output_handle));
         }
         let mut handles = vec![

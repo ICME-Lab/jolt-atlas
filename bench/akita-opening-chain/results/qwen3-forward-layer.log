@@ -197,3 +197,23 @@ mlp 1.5703125 GiB
 projections and rope 0.5859375 GiB
 residual and boundaries 0.125 GiB
 Historical BitZ comparison: the 28-layer plus Top-8 layout measured 8,440.89 MiB of variable-width slots and 8,448 MiB after group padding. The separate 28-layer proof run reported 4,318,510,784 bytes peak memory footprint and 13,261,651,968 bytes maximum RSS.
+
+v8 selector-only range digits, Qwen3-0.6B layer zero, 1,024-token sizing
+Input, weights, trace and output field elements: [1048576, 15730944, 161800160, 1048576]
+Trace shards: 1, 536870912 elements per shard
+Native Shout selectors: 771739424 rows in 23 shards of 29 variables
+The sizing check stopped before schedule selection. Dense trace payload was 1.2055 GiB unpadded, down from 6.6740 GiB. The 733,966,112 range digits remain in the selector rows.
+
+v8 real Qwen3-0.6B layer zero, token IDs 151644 8948 198, release CPU CLI with RAYON_NUM_THREADS=4
+Input, weights, trace and output field elements: [3072, 15730944, 253456, 3072]
+Trace shards: 1, 2097152 elements per shard
+Native Shout selectors: 1257768 rows in 1 shards of 25 variables
+Grouped Akita schedule selected
+Qwen3 layer verified: reductions=84176 opening=90326
+        6.77 real         8.36 user         0.59 sys
+          2733326336  maximum resident set size
+          2066897856  peak memory footprint
+Qwen3 layer verified from public statement and proof
+The four selector unit tests and three standard integration tests passed.
+A separate 1,024-token planning attempt stopped after 55 seconds without selecting a grouped schedule. No full-size proof was run.
+The isolated two-layer v8 fold verified with RUST_MIN_STACK=33554432 and RAYON_NUM_THREADS=4. Reductions: [19056, 19056] bytes. Opening: 105319 bytes.

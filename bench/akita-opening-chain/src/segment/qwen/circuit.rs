@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use crate::segment::{
     projection::{Matrix, Projection},
-    scalar,
+    scalar, selector,
     shout::Lookup,
-    Equation, Operand, Result, Term, F,
+    Equation, Operand, Result, Term, Witness,
 };
 
 use super::{GroupRoles, TRACE};
@@ -41,18 +41,17 @@ impl Value {
     }
 }
 
-const DIGITS: [i64; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-
 type Form = (i128, Value, Value);
 type Kind = Vec<(i128, Option<usize>, Option<usize>)>;
 type DotRows = BTreeMap<(usize, usize, usize), Vec<(Vec<Cell>, Vec<Cell>, Cell)>>;
 type Finished = (
     Vec<usize>,
     usize,
+    [usize; selector::BITS],
     Vec<Equation>,
     Vec<Projection>,
     Vec<Lookup>,
-    Option<Vec<Vec<F>>>,
+    Option<Witness>,
 );
 
 struct Reads {
@@ -72,6 +71,8 @@ pub(super) struct Builder<'a> {
     emit: bool,
     sizes: Vec<usize>,
     selector_rows: usize,
+    digit_sizes: [usize; selector::BITS],
+    digit_keys: [selector::Digits; selector::BITS],
     small: BTreeMap<Kind, Vec<Vec<Form>>>,
     dots: DotRows,
     projections: Vec<Projection>,
@@ -93,6 +94,8 @@ impl<'a> Builder<'a> {
             emit,
             sizes: vec![0; groups],
             selector_rows: 0,
+            digit_sizes: [0; selector::BITS],
+            digit_keys: Default::default(),
             small: BTreeMap::new(),
             dots: BTreeMap::new(),
             projections: Vec::new(),
@@ -189,22 +192,23 @@ impl<'a> Builder<'a> {
         if bits >= 63 || value.is_some_and(|value| !(0..1i128 << bits).contains(&value)) {
             return Err(format!("Qwen3 value outside its {bits}-bit unsigned range").into());
         }
+        self.selector_rows += bits.div_ceil(4) as usize;
         if !self.emit && self.witness.is_none() {
-            let digits = bits.div_ceil(4) as usize;
-            self.sizes[self.roles[TRACE]] += digits;
-            self.selector_rows += digits;
             return Ok(Vec::new());
         }
         let mut digits = Vec::new();
         for shift in (0..bits).step_by(4) {
-            let width = (bits - shift).min(4);
-            let table = &DIGITS[..1usize << width];
-            let digit = self.put(TRACE, |_| {
-                value.unwrap_or(0) >> shift & ((1i128 << width) - 1)
-            })?;
-            self.register(width as usize, table, digit, digit)?;
+            let width = (bits - shift).min(4) as usize;
+            let offset = self.digit_sizes[width - 1];
+            self.digit_sizes[width - 1] += 1;
+            if let Some(value) = value {
+                self.digit_keys[width - 1].push(((value >> shift) & ((1 << width) - 1)) as u8);
+            }
             if self.emit {
-                digits.push(digit);
+                digits.push(Cell {
+                    group: selector::FIRST_DIGIT_GROUP + (width - 1),
+                    offset,
+                });
             }
         }
         Ok(digits)
@@ -758,15 +762,17 @@ impl<'a> Builder<'a> {
                     .collect(),
             })
             .collect();
-        let witness = self.witness.map(|groups| {
-            groups
+        let witness = self.witness.map(|groups| Witness {
+            dense: groups
                 .into_iter()
                 .map(|values| values.into_iter().map(scalar).collect())
-                .collect()
+                .collect(),
+            digits: self.digit_keys,
         });
         Ok((
             self.sizes,
             self.selector_rows,
+            self.digit_sizes,
             equations,
             self.projections,
             lookups,

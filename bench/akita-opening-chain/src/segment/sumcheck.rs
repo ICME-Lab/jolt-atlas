@@ -82,6 +82,7 @@ pub(super) fn verify(
 pub(super) enum Column<'a> {
     Dense(Vec<E>),
     Base(&'a [F]),
+    Digits(&'a [Option<usize>], &'a super::selector::Digits),
     Constant(E),
 }
 
@@ -91,6 +92,9 @@ impl Column<'_> {
             Self::Dense(values) => values[i],
             Self::Base(values) => ext(values[i]),
             Self::Constant(value) => *value,
+            Self::Digits(indices, values) => {
+                indices[i].map_or(E::zero(), |i| ext(F::from_u64(u64::from(values.get(i)))))
+            }
         }
     }
 
@@ -104,6 +108,16 @@ impl Column<'_> {
                         .map(|pair| {
                             let lo = ext(pair[0]);
                             lo + (ext(pair[1]) - lo) * r
+                        })
+                        .collect(),
+                );
+            }
+            Self::Digits(indices, _) => {
+                *self = Self::Dense(
+                    (0..indices.len() / 2)
+                        .map(|i| {
+                            let lo = self.at(2 * i);
+                            lo + (self.at(2 * i + 1) - lo) * r
                         })
                         .collect(),
                 );

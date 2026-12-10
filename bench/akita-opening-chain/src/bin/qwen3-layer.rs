@@ -65,7 +65,7 @@ fn main() -> Result<()> {
         }
         let bytes = fs::read(path)?;
         let statement = bytes
-            .strip_prefix(b"QWN3PUB7")
+            .strip_prefix(b"QWN3PUB8")
             .ok_or("invalid public statement format")?;
         artifact::verify(statement, &proof)?;
         println!("Qwen3 layer verified from public statement and proof");
@@ -181,28 +181,28 @@ fn main() -> Result<()> {
     )?;
     let verifier = prover.verifier()?;
     let (registered, weight) = layout.register_weights(&prover, &profiles[1], &weights)?;
-    let mut logical = layout
-        .execute_registered(roles, &registered, &input, &weights)?
-        .into_iter();
+    let mut witness = layout.execute_registered(roles, &registered, &input, &weights)?;
+    let mut logical = std::mem::take(&mut witness.dense).into_iter();
     let program = layout.compile_registered(roles, &registered)?;
     let input = logical.next().ok_or("missing input witness")?;
     let weights = logical.next().ok_or("missing weights witness")?;
     let trace = logical.next().ok_or("missing trace witness")?;
     let output = logical.next().ok_or("missing output witness")?;
-    let mut witness = Vec::new();
-    witness.push(input);
-    witness.push(weights);
+    witness.dense.push(input);
+    witness.dense.push(weights);
     let mut trace = trace.into_iter();
     for _ in 0..trace_shards {
-        witness.push(trace.by_ref().take(trace_shard_len).collect());
+        witness
+            .dense
+            .push(trace.by_ref().take(trace_shard_len).collect());
     }
-    witness.push(output);
+    witness.dense.push(output);
     profiles.push(row.profiles().final_group.clone());
-    for (source, profile) in witness.iter_mut().zip(&profiles) {
+    for (source, profile) in witness.dense.iter_mut().zip(&profiles) {
         source.resize(1 << profile.group.num_vars(), scalar(0));
     }
-    let mut committed = vec![prover.commit(&profiles[0], &witness[0])?, weight];
-    for (group, source) in profiles[2..].iter().zip(&witness[2..]) {
+    let mut committed = vec![prover.commit(&profiles[0], &witness.dense[0])?, weight];
+    for (group, source) in profiles[2..].iter().zip(&witness.dense[2..]) {
         committed.push(prover.commit(group, source)?);
     }
     let selectors = program.commit_selectors(&prover, &witness, &partitions, &selector_profiles)?;

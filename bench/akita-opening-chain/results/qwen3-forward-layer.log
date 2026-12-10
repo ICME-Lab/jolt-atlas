@@ -112,3 +112,9 @@ The ordinary forward_segment tests passed: 3 passed, 1 ignored.
 A concurrent debug run of all four tests hit a Rayon worker stack overflow during native Akita CRT reconstruction in mat_vec_mul_digits_i8_block_parallel_chunked.
 The opt-in two-layer test passed when run separately with default settings (133.17 s) and with RUST_MIN_STACK=33554432 and RAYON_NUM_THREADS=4 (146.24 s).
 Qwen3 two-layer proof: reductions=[29328, 29328] opening=105279
+
+v5 sizing check, Qwen3-0.6B layer zero at 1,024 tokens
+Input, weights, trace and output field elements: [1048576, 15730944, 5720541162, 1048576]
+Trace shards: 11, 536870912 elements per shard
+The CLI was stopped after sizing and reporting the shards. The check did not select a grouped schedule or produce a proof.
+The trace elements alone correspond to 42.62 GiB of unpadded fp64 data, excluding program indices, padded cells, proof workspace and commitment storage.

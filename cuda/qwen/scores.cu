@@ -91,7 +91,8 @@ bool supported(ScoreBatch in) {
         (!in.tiles || (in.tiles >= tile_count(in.tokens) && in.tiles <= 2 * tile_count(in.tokens)));
 }
 
-__global__ void basis(ScoreBatch in, Storage s, unsigned bits, size_t columns) {
+__global__ void basis(ScoreBatch in, Storage s, unsigned bits, unsigned tiles,
+                      size_t columns, unsigned* valid) {
     const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     const unsigned h = blockIdx.y;
     const auto head = in.heads[h];
@@ -101,6 +102,8 @@ __global__ void basis(ScoreBatch in, Storage s, unsigned bits, size_t columns) {
         s.k_basis[offset + i] = equality(head.key_point, bits, i);
     }
     if (!i) {
+        if (tile_count(in.tokens) + tile_count(excluded(head, in.tokens)) > tiles)
+            atomicAnd(valid, 0u);
         s.columns[2 * h] = {nullptr, s.q + h * columns, columns};
         s.columns[2 * h + 1] = {nullptr, s.k + h * columns, columns};
         s.term[h] = {in.mixing + h, 2 * h, 2 * h + 1};
@@ -206,7 +209,8 @@ cudaError_t record_score_batch(ScoreBatch in, ScoreBatchOutput out, void* memory
     Arena a{static_cast<uint8_t*>(memory)};
     const auto s = storage(in, a);
     const unsigned tiles = tile_count(in), columns = 1u << log_size(in.width);
-    basis<<<dim3((in.tokens + threads - 1) / threads, in.count), threads, 0, stream>>>(in, s, log_size(in.tokens), size_t(tiles) * columns);
+    basis<<<dim3((in.tokens + threads - 1) / threads, in.count), threads, 0, stream>>>(
+        in, s, log_size(in.tokens), tiles, size_t(tiles) * columns, out.valid);
     operands<<<dim3(tiles, in.count), threads, 0, stream>>>(in, s, columns);
     const auto product = contraction(in, s);
     const auto status = record_product(product, {out.proof, out.point, out.terminal, out.valid},

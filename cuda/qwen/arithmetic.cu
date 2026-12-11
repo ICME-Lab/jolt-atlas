@@ -1009,7 +1009,7 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
                 (status = owner->memory.allocate(evaluation, 9)) != cudaSuccess ||
                 (status = owner->memory.allocate(key, std::max(1u, row))) != cudaSuccess) return status;
             auto& w = head.weighted;
-            if (!chunks || chunks > 4) return cudaErrorInvalidValue;
+            if (chunks > (dims.quotient_lookup ? 5u : 4u)) return cudaErrorInvalidValue;
             for (unsigned i = 0; i < chunks; ++i)
                 w.exponent_digit[i] = src.selector_keys + digit_count + i * heads * pairs + start;
             w.exponent = model.exponent;
@@ -1021,6 +1021,7 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
             w.value_stride = dims.kv_heads * width;
             w.anchor = anchor;
             w.transcript = channel;
+            w.quotient_lookup = dims.quotient_lookup;
             head.contraction = {nullptr, key, evaluation, evaluation + 1, evaluation + 2, evaluation + 3, valid};
             std::vector<ProductColumn> witness(4);
             if (!derived_view(src, owner->device_digits, denominator, 0, tokens, witness[0])) return cudaErrorInvalidValue;

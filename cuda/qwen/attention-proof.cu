@@ -14,7 +14,7 @@ unsigned log_size(unsigned n) {
 
 bool supported(AttentionClaim in) {
     return in.tokens && in.tokens <= 65535 && in.width && in.width <= 1024 &&
-        in.value_stride >= in.width && in.chunks && in.chunks <= 4 &&
+        in.value_stride >= in.width && in.chunks && in.chunks <= (in.quotient_lookup ? 5u : 4u) &&
         in.entries > 1 && in.entries <= (1u << (4 * in.chunks));
 }
 
@@ -104,11 +104,11 @@ __global__ void exponents(AttentionClaim in, AttentionClaimOutput out, Scratch s
             valid &= digit < 16;
             address |= (digit & 15) << (4 * c);
         }
-        if (!valid || address >= in.entries) {
+        if (!valid || (address >= in.entries && !in.quotient_lookup)) {
             atomicAnd(out.valid, 0u);
             continue;
         }
-        const auto v = akita_cuda::signed_digit(in.exponent[address]).c0;
+        const auto v = akita_cuda::signed_digit(in.exponent[min(address, in.entries - 1)]).c0;
         const Ext w = s.row_weight[row];
         a.accumulate(w.c0, v);
         b.accumulate(w.c1, v);

@@ -15,6 +15,7 @@ use akita_fold_check::segment::{
     qwen::Layout,
     scalar,
     schedule::successor,
+    selector::BITS,
     Result, Segment,
 };
 use akita_params::{BasisMode, ChunkedWitnessCfg, GrindingSite, GroupCommitPhaseParams};
@@ -101,9 +102,27 @@ fn bind(
     let selectors = groups.split_off(2);
     groups.push(output);
     let model = layout.trusted_registration(groups[1].clone())?;
-    layout
-        .compile_cuda(&model, input_range)?
-        .bind_sharded(groups, vec![1; 3], selectors)
+    let program = layout.compile_cuda(&model, input_range)?;
+    let mut remaining = program.selector_rows();
+    for selector in &selectors {
+        if remaining == 0 {
+            return Err("CUDA schedule has an empty trailing Shout group".into());
+        }
+        let vars = selector
+            .profile()
+            .group
+            .num_vars()
+            .checked_sub(BITS)
+            .ok_or("CUDA Shout group is smaller than its 16-way domain")?;
+        let capacity = 1usize
+            .checked_shl(u32::try_from(vars)?)
+            .ok_or("CUDA Shout group capacity overflow")?;
+        remaining = remaining.saturating_sub(capacity);
+    }
+    if remaining != 0 {
+        return Err("CUDA schedule is too small for the Shout rows".into());
+    }
+    program.bind_sharded(groups, vec![1; 3], selectors)
 }
 
 pub(super) fn export(layout: &Layout, catalog: &[u8], index: usize, dir: &Path) -> Result<()> {

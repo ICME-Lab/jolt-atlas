@@ -4,12 +4,13 @@
 namespace qwen_cuda {
 
 struct AttentionClaim {
-    const uint8_t* exponent_digit[4]; // a single head, causal rank order
+    const uint8_t* exponent_digit[5]; // a single head, causal rank order
     const int32_t* exponent;
     const int32_t* value; // token-major, pointer starts at this head's KV channels
     unsigned entries, chunks, tokens, width, value_stride;
     const Ext* anchor; // channel coordinates, then token coordinates
     akita_cuda::Duplex* transcript;
+    bool quotient_lookup{};
 };
 
 struct AttentionClaimOutput {

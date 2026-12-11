@@ -50,6 +50,353 @@
     ]
   },
   "cuda_measurement": {
+    "device": "NVIDIA RTX 2000 Ada Generation, 595.112.07, 16380 MiB",
+    "tokens": 128,
+    "layers": 1,
+    "completed": true,
+    "method": "One warm-up, three interleaved samples and one separately instrumented sample per profile.",
+    "reuse": {
+      "samples": [
+        {
+          "rep": 0,
+          "gpu_ms": 625.566,
+          "elapsed_ms": 1319.3,
+          "peak_vram_bytes": 4927324160,
+          "stage_ms": {
+            "forward": 66.3273,
+            "commit": 96.6246,
+            "public_statement": 0.108096,
+            "arithmetic_sumcheck": 16.5978,
+            "projection_sumcheck": 2.50435,
+            "exponent_maximum_score": 24.1347,
+            "attention_division": 17.0638,
+            "exponent_lookup": 2.49395,
+            "silu_lookup": 8.75498,
+            "virtual_projections": 8.86416,
+            "digit_evaluations": 41.3142,
+            "shout": 154.208,
+            "dense_evaluations": 37.6371,
+            "opening_session": 0.000608,
+            "akita_opening": 147.779,
+            "proof_assembly": 0.001504
+          }
+        },
+        {
+          "rep": 1,
+          "gpu_ms": 606.385,
+          "elapsed_ms": 1202.25,
+          "peak_vram_bytes": 4927324160,
+          "stage_ms": {
+            "forward": 59.0711,
+            "commit": 89.4553,
+            "public_statement": 0.099648,
+            "arithmetic_sumcheck": 15.3724,
+            "projection_sumcheck": 2.32726,
+            "exponent_maximum_score": 22.2794,
+            "attention_division": 15.746,
+            "exponent_lookup": 2.30528,
+            "silu_lookup": 8.07046,
+            "virtual_projections": 8.40509,
+            "digit_evaluations": 41.9242,
+            "shout": 153.966,
+            "dense_evaluations": 37.856,
+            "opening_session": 0.00064,
+            "akita_opening": 148.396,
+            "proof_assembly": 0.001408
+          }
+        },
+        {
+          "rep": 2,
+          "gpu_ms": 605.309,
+          "elapsed_ms": 1191.59,
+          "peak_vram_bytes": 4927324160,
+          "stage_ms": {
+            "forward": 59.0758,
+            "commit": 89.4551,
+            "public_statement": 0.09968,
+            "arithmetic_sumcheck": 15.374,
+            "projection_sumcheck": 2.32778,
+            "exponent_maximum_score": 22.2545,
+            "attention_division": 15.7532,
+            "exponent_lookup": 2.30682,
+            "silu_lookup": 8.13933,
+            "virtual_projections": 8.2367,
+            "digit_evaluations": 41.4954,
+            "shout": 154.042,
+            "dense_evaluations": 37.8124,
+            "opening_session": 0.000608,
+            "akita_opening": 147.697,
+            "proof_assembly": 0.001568
+          }
+        },
+        {
+          "rep": 3,
+          "gpu_ms": 608.276,
+          "elapsed_ms": 1205.13,
+          "peak_vram_bytes": 4927324160,
+          "stage_ms": {
+            "forward": 59.06,
+            "commit": 89.4382,
+            "public_statement": 0.099808,
+            "arithmetic_sumcheck": 15.3819,
+            "projection_sumcheck": 2.32682,
+            "exponent_maximum_score": 22.2522,
+            "attention_division": 15.7523,
+            "exponent_lookup": 2.30592,
+            "silu_lookup": 8.13821,
+            "virtual_projections": 8.33446,
+            "digit_evaluations": 42.2929,
+            "shout": 154.057,
+            "dense_evaluations": 37.9196,
+            "opening_session": 0.000672,
+            "akita_opening": 149.734,
+            "proof_assembly": 0.001408
+          }
+        },
+        {
+          "rep": 4,
+          "gpu_ms": 610.4,
+          "elapsed_ms": 1303.11,
+          "peak_vram_bytes": 4927324160,
+          "stage_ms": {
+            "forward": 59.8802,
+            "commit": 89.4629,
+            "public_statement": 0.099712,
+            "arithmetic_sumcheck": 15.3789,
+            "projection_sumcheck": 2.32502,
+            "exponent_maximum_score": 22.4566,
+            "attention_division": 15.7559,
+            "exponent_lookup": 2.30605,
+            "silu_lookup": 8.11507,
+            "virtual_projections": 8.34118,
+            "digit_evaluations": 41.7125,
+            "shout": 154.195,
+            "dense_evaluations": 39.4354,
+            "opening_session": 0.00064,
+            "akita_opening": 149.703,
+            "proof_assembly": 0.001504,
+            "down_projection_forward": 1.94288
+          },
+          "shout_coefficient_ms": 122.658,
+          "shout_numeric_coefficient_ms": 122.456,
+          "shout_lookup_coefficient_ms": 0.202336,
+          "shout_other_ms": 122.808,
+          "commit_groups_ms": [
+            {
+              "group": 0,
+              "start": 0.00912,
+              "duration": 1.47443
+            },
+            {
+              "group": 2,
+              "start": 9.36982,
+              "duration": 139.972
+            },
+            {
+              "group": 3,
+              "start": 108.511,
+              "duration": 38.4977
+            }
+          ]
+        }
+      ],
+      "median": {
+        "gpu_ms": 606.385,
+        "elapsed_ms": 1202.25,
+        "peak_vram_bytes": 4927324160
+      },
+      "profiled_proof_verified": true,
+      "proof_artifact_sha256": {
+        "opening": "ec16f92faae315a5e424ece6f95539049eb3129d1e7689db4e71773cfeb60370",
+        "reductions": "0051b045a7e6d455c282680a39a882eef0e88c477d86aaa6ef918abcb5539c47",
+        "payload": "b3049cc68184949584d45a98b5da4bc8e277108067a7f12632e88854e5753304"
+      }
+    },
+    "mlp-q8": {
+      "samples": [
+        {
+          "rep": 0,
+          "gpu_ms": 604.023,
+          "elapsed_ms": 1228.06,
+          "peak_vram_bytes": 4916838400,
+          "stage_ms": {
+            "forward": 109.245,
+            "commit": 37.0306,
+            "public_statement": 0.099648,
+            "arithmetic_sumcheck": 15.365,
+            "projection_sumcheck": 2.2745,
+            "exponent_maximum_score": 22.2838,
+            "attention_division": 15.7345,
+            "exponent_lookup": 2.30701,
+            "silu_lookup": 7.97056,
+            "virtual_projections": 8.31453,
+            "digit_evaluations": 41.2072,
+            "shout": 154.125,
+            "dense_evaluations": 37.6154,
+            "opening_session": 0.00064,
+            "akita_opening": 149.184,
+            "proof_assembly": 0.001632
+          }
+        },
+        {
+          "rep": 1,
+          "gpu_ms": 605.271,
+          "elapsed_ms": 1180.57,
+          "peak_vram_bytes": 4916838400,
+          "stage_ms": {
+            "forward": 109.22,
+            "commit": 37.0359,
+            "public_statement": 0.099744,
+            "arithmetic_sumcheck": 15.3668,
+            "projection_sumcheck": 2.27334,
+            "exponent_maximum_score": 22.2757,
+            "attention_division": 15.7373,
+            "exponent_lookup": 2.30787,
+            "silu_lookup": 8.01187,
+            "virtual_projections": 8.01814,
+            "digit_evaluations": 41.6083,
+            "shout": 154.072,
+            "dense_evaluations": 38.5217,
+            "opening_session": 0.000608,
+            "akita_opening": 149.473,
+            "proof_assembly": 0.0016
+          }
+        },
+        {
+          "rep": 2,
+          "gpu_ms": 605.268,
+          "elapsed_ms": 1217.29,
+          "peak_vram_bytes": 4916838400,
+          "stage_ms": {
+            "forward": 109.25,
+            "commit": 37.032,
+            "public_statement": 0.099744,
+            "arithmetic_sumcheck": 15.3668,
+            "projection_sumcheck": 2.27606,
+            "exponent_maximum_score": 22.2845,
+            "attention_division": 15.7369,
+            "exponent_lookup": 2.30608,
+            "silu_lookup": 7.9977,
+            "virtual_projections": 8.15126,
+            "digit_evaluations": 41.7988,
+            "shout": 154.254,
+            "dense_evaluations": 37.8,
+            "opening_session": 0.000608,
+            "akita_opening": 149.659,
+            "proof_assembly": 0.001536
+          }
+        },
+        {
+          "rep": 3,
+          "gpu_ms": 604.866,
+          "elapsed_ms": 1219.39,
+          "peak_vram_bytes": 4916838400,
+          "stage_ms": {
+            "forward": 109.212,
+            "commit": 37.0323,
+            "public_statement": 0.099648,
+            "arithmetic_sumcheck": 15.3808,
+            "projection_sumcheck": 2.27254,
+            "exponent_maximum_score": 22.2749,
+            "attention_division": 15.7362,
+            "exponent_lookup": 2.30816,
+            "silu_lookup": 7.9112,
+            "virtual_projections": 8.35603,
+            "digit_evaluations": 42.2157,
+            "shout": 153.935,
+            "dense_evaluations": 37.7865,
+            "opening_session": 0.000608,
+            "akita_opening": 149.139,
+            "proof_assembly": 0.001632
+          }
+        },
+        {
+          "rep": 4,
+          "gpu_ms": 609.022,
+          "elapsed_ms": 1195.09,
+          "peak_vram_bytes": 4916838400,
+          "stage_ms": {
+            "forward": 109.774,
+            "commit": 37.2004,
+            "public_statement": 0.100192,
+            "arithmetic_sumcheck": 15.4285,
+            "projection_sumcheck": 2.28381,
+            "exponent_maximum_score": 22.645,
+            "attention_division": 15.8193,
+            "exponent_lookup": 2.31821,
+            "silu_lookup": 8.03309,
+            "virtual_projections": 8.17168,
+            "digit_evaluations": 41.9868,
+            "shout": 154.327,
+            "dense_evaluations": 39.0815,
+            "opening_session": 0.00064,
+            "akita_opening": 150.593,
+            "proof_assembly": 0.001632,
+            "down_projection_forward": 101.094
+          },
+          "shout_coefficient_ms": 123.054,
+          "shout_numeric_coefficient_ms": 122.851,
+          "shout_lookup_coefficient_ms": 0.202848,
+          "shout_other_ms": 123.205,
+          "commit_groups_ms": [
+            {
+              "group": 0,
+              "start": 0.009152,
+              "duration": 1.4744
+            },
+            {
+              "group": 2,
+              "start": 8.68016,
+              "duration": 138.294
+            },
+            {
+              "group": 3,
+              "start": 141.185,
+              "duration": 3.55536
+            }
+          ]
+        }
+      ],
+      "median": {
+        "gpu_ms": 605.268,
+        "elapsed_ms": 1217.29,
+        "peak_vram_bytes": 4916838400
+      },
+      "profiled_proof_verified": true,
+      "proof_artifact_sha256": {
+        "opening": "12170c49c82d6eb564a97dd1efeb16a32553667088ee8193194157775feb9922",
+        "reductions": "14cd96f75612a231c13fe609496ddd9964ea655c5be62d258496055989aa35a8",
+        "payload": "9fd22e0191dee91373d0e551a498561e12ea824596ff7f4166fc899098f60168"
+      }
+    },
+    "paired_gpu_ms_saved": [
+      1.1140000000000327,
+      0.04099999999993997,
+      3.409999999999968
+    ],
+    "profile_timing_scope": "The down-projection stamps bracket elapsed stream time while selector commitments can run concurrently. They do not measure isolated projection compute."
+  },
+  "paired_cuda_schedule": {
+    "catalog": "akita-opening-chain/results/qwen3-q8-128-single-shard.akita",
+    "sha256": "bdc0ce1888fb322abc8bf77566da10bdcbffa464340cf5065cf57d0a9a9d4666",
+    "tokens": 128,
+    "active_shout_groups": 1,
+    "group_capacity_rows": 33554432
+  },
+  "rejected_cuda_fixture": {
+    "gpu": "NVIDIA RTX 2000 Ada Generation",
+    "status": "Both profiles failed before proof generation while binding PCS sources because the two-group schedule has an empty trailing group."
+  },
+  "single_group_cuda_preflight": {
+    "device": "NVIDIA RTX 2000 Ada Generation",
+    "outcome": "Both profiles passed PCS source binding and Akita opening-plan preparation but failed while preparing nonlinear reductions.",
+    "reason": "The weighted-attention prover allowed at most four exponent digits; the compact quotient layout uses five.",
+    "vram_at_opening_plan_bytes": {
+      "reuse": 3264282624,
+      "mlp-q8": 3262185472
+    }
+  },
+  "previous_cuda_attempt": {
     "device": "NVIDIA A40",
     "tokens": 128,
     "completed": false,

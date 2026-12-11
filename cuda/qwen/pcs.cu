@@ -147,6 +147,11 @@ CommitmentWorkspace layer_commitment_workspace(const LayerPcs* plan) {
     return plan ? plan->scratch : CommitmentWorkspace{};
 }
 
+CommitmentWorkspace layer_commitment_workspace(const LayerPcs* plan, unsigned group) {
+    if (!plan || group >= plan->plans.size() || !plan->plans[group]) return {};
+    return commitment_workspace(plan->plans[group].get());
+}
+
 cudaError_t record_layer_commitment(const LayerPcs* plan, unsigned group,
                                    CommitmentWorkspace work, cudaStream_t stream) {
     if (!plan || group >= plan->groups.size()) return cudaErrorInvalidValue;

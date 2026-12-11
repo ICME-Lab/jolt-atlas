@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <new>
+#include <vector>
 
 namespace qwen_cuda {
 namespace {
@@ -27,17 +28,23 @@ __global__ void send(Send step) {
     channel.store(*step.transcript);
 }
 
-__global__ void opening_session(LayerProof proof) {
+__global__ void opening_session(LayerProof proof, size_t before, size_t after,
+                                bool first, bool last) {
     constexpr char domain[] = "atlas/forward-segment/akita/v1";
     constexpr size_t prefix = sizeof(domain) - 1;
     const unsigned lane = threadIdx.x;
     akita_cuda::DuplexWarp channel;
-    channel.absorb_words(lane < 4 ? proof.standalone_session_id[lane] : 0, 4);
     const size_t session_size = prefix + proof.reduction_bytes;
-    channel.absorb_words(!lane ? session_size : 0, 1);
-    const size_t words = (session_size + 7) / 8;
-    for (size_t i = 0; i < words; i += 32) {
-        const unsigned count = unsigned(min(size_t{32}, words - i));
+    if (first) {
+        channel.absorb_words(lane < 4 ? proof.standalone_session_id[lane] : 0, 4);
+        channel.absorb_words(!lane ? session_size : 0, 1);
+    } else {
+        channel = akita_cuda::DuplexWarp(*proof.opening_session);
+    }
+    const size_t begin = first ? 0 : (prefix + before) / 8;
+    const size_t end = (prefix + after + (last ? 7 : 0)) / 8;
+    for (size_t i = begin; i < end; i += 32) {
+        const unsigned count = unsigned(min(size_t{32}, end - i));
         uint64_t word = 0;
         if (lane < count) for (unsigned j = 0; j < 8; ++j) {
             const size_t at = (i + lane) * 8 + j;
@@ -111,6 +118,7 @@ size_t step_bytes(const Reduction<ProjectionDigitReduction, ProjectionDigitResul
 
 size_t step_bytes(Draw) { return 0; }
 size_t step_bytes(Send) { return 0; }
+size_t step_bytes(Mark) { return 0; }
 size_t step_bytes(const Reduction<ProductInput, ProductOutput>& r) { return product_workspace_bytes(r.input); }
 size_t step_bytes(const Reduction<LookupInput, LookupOutput>& r) { return lookup_workspace_bytes(r.input); }
 size_t step_bytes(const Reduction<SelectorInput, SelectorOutput>& r) { return selector_workspace_bytes(r.input); }
@@ -207,11 +215,118 @@ __global__ void mark_layer(uint64_t* out) {
     *out = now;
 }
 
-cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStream_t stream) {
+cudaError_t record(Mark step, void*, size_t, cudaStream_t stream) {
+    mark_layer<<<1, 1, 0, stream>>>(step.time);
+    return cudaPeekAtLastError();
+}
+
+struct CommitmentBranch {
+    cudaStream_t stream{};
+    cudaEvent_t done{};
+    akita_cuda::CommitmentWorkspace scratch{};
+};
+
+struct CommitmentBranches {
+    cudaEvent_t started{}, forward_done{};
+    std::vector<CommitmentBranch> work;
+    ~CommitmentBranches() {
+        for (const auto& branch : work) {
+            if (branch.done) cudaEventDestroy(branch.done);
+            if (branch.stream) cudaStreamDestroy(branch.stream);
+        }
+        if (forward_done) cudaEventDestroy(forward_done);
+        if (started) cudaEventDestroy(started);
+    }
+};
+
+size_t aligned_bytes(size_t bytes) {
+    return (bytes + 255) & ~size_t{255};
+}
+
+size_t independent_commitment_bytes(const LayerInput& in) {
+    size_t bytes = aligned_bytes(forward_workspace_bytes(in.shape));
+    for (unsigned i = 0; i < in.fresh_count; ++i) {
+        const auto scratch = layer_commitment_workspace(in.commitments, in.fresh_groups[i]);
+        bytes += input_bytes(scratch) + aligned_bytes(scratch.product_words * sizeof(uint32_t));
+    }
+    return bytes;
+}
+
+cudaError_t prepare_commitment_branches(const LayerInput& in, void* work, CommitmentBranches& branches) {
+    if (!in.fresh_count || in.commitment_work.inputs || in.commitment_work.products) return cudaSuccess;
+    try {
+        branches.work.resize(in.fresh_count);
+    } catch (const std::bad_alloc&) {
+        return cudaErrorMemoryAllocation;
+    }
+    auto status = cudaEventCreateWithFlags(&branches.started, cudaEventDisableTiming);
+    if (status == cudaSuccess) status = cudaEventCreateWithFlags(&branches.forward_done, cudaEventDisableTiming);
+    auto* cursor = static_cast<uint8_t*>(work) + aligned_bytes(forward_workspace_bytes(in.shape));
+    for (unsigned i = 0; status == cudaSuccess && i < in.fresh_count; ++i) {
+        auto& branch = branches.work[i];
+        branch.scratch = layer_commitment_workspace(in.commitments, in.fresh_groups[i]);
+        branch.scratch.inputs = reinterpret_cast<uint32_t*>(cursor);
+        cursor += input_bytes(branch.scratch);
+        branch.scratch.products = reinterpret_cast<uint32_t*>(cursor);
+        cursor += aligned_bytes(branch.scratch.product_words * sizeof(uint32_t));
+        status = cudaStreamCreateWithFlags(&branch.stream, cudaStreamNonBlocking);
+        if (status == cudaSuccess) status = cudaEventCreateWithFlags(&branch.done, cudaEventDisableTiming);
+    }
+    return status;
+}
+
+cudaError_t record_commit_branch(const LayerInput& in, unsigned i, const CommitmentBranch& branch,
+                                 cudaEvent_t ready) {
+    auto status = cudaStreamWaitEvent(branch.stream, ready);
+    if (status == cudaSuccess) {
+        if (in.timing.commits) mark_layer<<<1, 1, 0, branch.stream>>>(in.timing.commits + 2 * i);
+        status = record_layer_commitment(in.commitments, in.fresh_groups[i], branch.scratch, branch.stream);
+        if (in.timing.commits) mark_layer<<<1, 1, 0, branch.stream>>>(in.timing.commits + 2 * i + 1);
+    }
+    const auto end = cudaEventRecord(branch.done, branch.stream);
+    return status == cudaSuccess ? end : status;
+}
+
+struct HashBranch {
+    cudaStream_t stream{};
+    cudaEvent_t done{};
+    std::vector<cudaEvent_t> ready;
+    ~HashBranch() {
+        for (auto event : ready) if (event) cudaEventDestroy(event);
+        if (done) cudaEventDestroy(done);
+        if (stream) cudaStreamDestroy(stream);
+    }
+};
+
+cudaError_t prepare_hash_branch(const LayerInput& in, HashBranch& hash) {
+    if (!in.proof.opening_session || !in.timing.reduction_offsets) return cudaSuccess;
+    try {
+        hash.ready.resize(in.timing.count);
+    } catch (const std::bad_alloc&) {
+        return cudaErrorMemoryAllocation;
+    }
+    auto status = cudaStreamCreateWithFlags(&hash.stream, cudaStreamNonBlocking);
+    if (status == cudaSuccess) status = cudaEventCreateWithFlags(&hash.done, cudaEventDisableTiming);
+    for (auto& event : hash.ready)
+        if (status == cudaSuccess) status = cudaEventCreateWithFlags(&event, cudaEventDisableTiming);
+    return status;
+}
+
+cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStream_t stream,
+                         const CommitmentBranches& branches, const HashBranch& hash) {
     const auto* ends = in.timing.ends;
     auto* points = in.timing.device;
     if (points) mark_layer<<<1, 1, 0, stream>>>(points);
     reset<<<1, 1, 0, stream>>>(in.trace.valid);
+    auto status = cudaSuccess;
+    if (!branches.work.empty()) {
+        status = cudaEventRecord(branches.started, stream);
+        if (status != cudaSuccess) return status;
+        for (unsigned i = 0; status == cudaSuccess && i < in.fresh_count; ++i)
+            if (in.fresh_groups[i] == 0)
+                status = record_commit_branch(in, i, branches.work[i], branches.started);
+    }
+    if (status != cudaSuccess) return status;
     const auto forward = record_forward(in.blas, stream, in.shape, in.forward, in.trace, *in.digits, work, bytes);
     if (forward != CUBLAS_STATUS_SUCCESS) return cudaErrorUnknown;
     if (points) mark_layer<<<1, 1, 0, stream>>>(points + 1);
@@ -220,20 +335,28 @@ cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStr
                                            cudaMemcpyDeviceToDevice, stream);
         if (saved != cudaSuccess) return saved;
     }
-    auto commitment = in.commitment_work;
-    if (!commitment.inputs && !commitment.products) {
-        commitment = layer_commitment_workspace(in.commitments);
-        const size_t offset = input_bytes(commitment);
-        commitment.inputs = static_cast<uint32_t*>(work);
-        commitment.products = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(work) + offset);
-    }
-    for (unsigned i = 0; i < in.fresh_count; ++i) {
-        const auto status = record_layer_commitment(in.commitments, in.fresh_groups[i], commitment, stream);
+    if (!branches.work.empty()) {
+        status = cudaEventRecord(branches.forward_done, stream);
         if (status != cudaSuccess) return status;
+        for (unsigned i = 0; status == cudaSuccess && i < in.fresh_count; ++i)
+            if (in.fresh_groups[i] != 0)
+                status = record_commit_branch(in, i, branches.work[i], branches.forward_done);
+        if (status != cudaSuccess) return status;
+        for (const auto& branch : branches.work) {
+            status = cudaStreamWaitEvent(stream, branch.done);
+            if (status != cudaSuccess) return status;
+        }
+    } else {
+        for (unsigned i = 0; i < in.fresh_count; ++i) {
+            if (in.timing.commits) mark_layer<<<1, 1, 0, stream>>>(in.timing.commits + 2 * i);
+            status = record_layer_commitment(in.commitments, in.fresh_groups[i], in.commitment_work, stream);
+            if (status != cudaSuccess) return status;
+            if (in.timing.commits) mark_layer<<<1, 1, 0, stream>>>(in.timing.commits + 2 * i + 1);
+        }
     }
     if (points) mark_layer<<<1, 1, 0, stream>>>(points + 2);
     const auto statement = in.statement;
-    auto status = cudaMemcpyAsync(statement.transcript, statement.initial, sizeof(akita_cuda::Duplex),
+    status = cudaMemcpyAsync(statement.transcript, statement.initial, sizeof(akita_cuda::Duplex),
                                   cudaMemcpyDeviceToDevice, stream);
     if (status != cudaSuccess) return status;
     status = record_statement(statement.transcript, statement.words, statement.count,
@@ -249,10 +372,26 @@ cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStr
                                      cudaMemcpyDeviceToDevice, stream);
             if (status != cudaSuccess) return status;
         }
-        if (points && phase < in.timing.count && ends[phase] == i + 1)
-            mark_layer<<<1, 1, 0, stream>>>(points + 4 + phase++);
+        if (phase < in.timing.count && ends[phase] == i + 1) {
+            if (points) mark_layer<<<1, 1, 0, stream>>>(points + 4 + phase);
+            if (hash.stream) {
+                status = cudaEventRecord(hash.ready[phase], stream);
+                if (status == cudaSuccess) status = cudaStreamWaitEvent(hash.stream, hash.ready[phase]);
+                if (status != cudaSuccess) return status;
+                const auto* offsets = in.timing.reduction_offsets;
+                opening_session<<<1, 32, 0, hash.stream>>>(in.proof, phase ? offsets[phase - 1] : 0,
+                    offsets[phase], phase == 0, phase + 1 == in.timing.count);
+            }
+            ++phase;
+        }
     }
-    if (in.proof.opening_session) opening_session<<<1, 32, 0, stream>>>(in.proof);
+    if (hash.stream) {
+        status = cudaEventRecord(hash.done, hash.stream);
+        if (status == cudaSuccess) status = cudaStreamWaitEvent(stream, hash.done);
+        if (status != cudaSuccess) return status;
+    } else if (in.proof.opening_session) {
+        opening_session<<<1, 32, 0, stream>>>(in.proof, 0, in.proof.reduction_bytes, true, true);
+    }
     if (points) mark_layer<<<1, 1, 0, stream>>>(points + 4 + in.timing.count);
     return cudaPeekAtLastError();
 }
@@ -294,10 +433,9 @@ size_t layer_step_workspace_bytes(const LayerStep& step) {
 size_t layer_workspace_bytes(const LayerInput& in) {
     size_t peak = forward_workspace_bytes(in.shape);
     if (!peak || (in.step_count && !in.steps)) return 0;
-    if (in.fresh_count && !in.commitment_work.inputs && !in.commitment_work.products) {
-        const auto work = layer_commitment_workspace(in.commitments);
-        peak = std::max(peak, input_bytes(work) + work.product_words * sizeof(uint32_t));
-    }
+    if (in.fresh_count && !in.fresh_groups) return 0;
+    if (in.fresh_count && !in.commitment_work.inputs && !in.commitment_work.products)
+        peak = std::max(peak, independent_commitment_bytes(in));
     for (unsigned i = 0; i < in.step_count; ++i)
         peak = std::max(peak, layer_step_workspace_bytes(in.steps[i]));
     return peak;
@@ -318,6 +456,19 @@ cudaError_t prepare_layer(LayerPlan** result, const LayerInput& in, void* work, 
             last = in.timing.ends[i];
         }
     }
+    if (in.timing.reduction_offsets) {
+        if (!in.timing.count || !in.timing.ends ||
+            in.timing.ends[in.timing.count - 1] != in.step_count ||
+            in.timing.reduction_offsets[in.timing.count - 1] != in.proof.reduction_bytes)
+            return cudaErrorInvalidValue;
+        size_t previous = 0;
+        for (unsigned i = 0; i < in.timing.count; ++i) {
+            if (in.timing.reduction_offsets[i] < previous ||
+                in.timing.reduction_offsets[i] > in.proof.reduction_bytes)
+                return cudaErrorInvalidValue;
+            previous = in.timing.reduction_offsets[i];
+        }
+    }
     const auto* opening = akita_cuda::opening_graph(in.opening);
     if (!opening) return cudaErrorInvalidValue;
     const auto proof = in.proof;
@@ -327,9 +478,13 @@ cudaError_t prepare_layer(LayerPlan** result, const LayerInput& in, void* work, 
         return cudaErrorInvalidValue;
     if (cublasSetStream(in.blas, stream) != CUBLAS_STATUS_SUCCESS ||
         cublasSetPointerMode(in.blas, CUBLAS_POINTER_MODE_HOST) != CUBLAS_STATUS_SUCCESS) return cudaErrorUnknown;
-    auto status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
+    CommitmentBranches branches;
+    HashBranch hash;
+    auto status = prepare_commitment_branches(in, work, branches);
+    if (status == cudaSuccess) status = prepare_hash_branch(in, hash);
+    if (status == cudaSuccess) status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
     if (status != cudaSuccess) return status;
-    status = record_model(in, work, bytes, stream);
+    status = record_model(in, work, bytes, stream, branches, hash);
     cudaGraph_t capture{};
     const auto ended = cudaStreamEndCapture(stream, &capture);
     cudaGraphExec_t executable{};

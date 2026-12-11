@@ -51,6 +51,14 @@ struct ClaimForm {
     const Ext* source_mixing{}; // coefficient of a form within one authenticated digit claim
 };
 
+inline constexpr size_t claim_weight_tile_rows = 2048;
+
+struct ClaimWeightTiles {
+    const ClaimForm* forms{};
+    const unsigned* offsets{};
+    const unsigned* form_ids{};
+};
+
 struct ClaimWeights {
     const ClaimForm* forms;
     unsigned count;
@@ -59,6 +67,8 @@ struct ClaimWeights {
     size_t largest_form; // scheduling geometry, not a cryptographic bound
     unsigned* valid;
     bool overwrite{}; // contiguous, disjoint forms cover the entire destination
+    ClaimWeightTiles tiles{};
+    size_t score_head_pairs{}, score_head_pitch{}; // convert packed causal indices to head-major squares
 };
 
 cudaError_t record_claim_weights(ClaimWeights input, cudaStream_t stream);

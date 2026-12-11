@@ -65,6 +65,33 @@ __global__ void write_lookup_weights(ClaimWeights input) {
         input.coefficients[form.start + i] = scale * weight(form.axis[0], i + form.basis_offset);
 }
 
+__global__ void fill_weight_tiles(ClaimWeights in) {
+    const size_t tile = blockIdx.x;
+    const size_t start = tile * claim_weight_tile_rows;
+    const size_t end = min(start + claim_weight_tile_rows, in.extent);
+    const unsigned first = in.tiles.offsets[tile], last = in.tiles.offsets[tile + 1];
+    for (size_t cell = start + threadIdx.x; cell < end; cell += blockDim.x) {
+        Ext sum{};
+        for (unsigned j = first; j < last; ++j) {
+            const auto& form = in.tiles.forms[in.tiles.form_ids[j]];
+            const size_t origin = form.start + form.source_offset * form.stride;
+            if (cell < origin) continue;
+            const size_t delta = cell - origin;
+            const size_t i = delta / form.stride;
+            const unsigned limb = unsigned(delta % form.stride);
+            if (i >= form.count || limb >= max(1u, form.radix_limbs)) continue;
+            Ext value = form.mixing ? *form.mixing * form.constant : form.constant;
+            if (form.source_mixing) value = value * *form.source_mixing;
+            const size_t position = form.padded_inner
+                ? i / form.live_inner * form.padded_inner + i % form.live_inner : i + form.basis_offset;
+            for (unsigned axis = 0; axis < form.dimensions; ++axis)
+                value = value * weight(form.axis[axis], position);
+            sum = sum + (limb ? value * Ext{uint64_t{1} << (4 * limb), 0} : value);
+        }
+        in.coefficients[cell] = sum;
+    }
+}
+
 __global__ void gather(ClaimWeights input) {
     const ClaimForm form = input.forms[blockIdx.y];
     if (form.dimensions > 3 || form.count > input.largest_form) {
@@ -121,6 +148,13 @@ __global__ void gather(ClaimWeights input) {
                     cell += row * form.causal_pitch - row * (row + 1) / 2;
                 }
                 if (cell >= input.extent) continue;
+            }
+            if (input.score_head_pairs) {
+                const size_t head = cell / input.score_head_pairs;
+                const size_t local = cell - head * input.score_head_pairs;
+                const size_t row = causal_row(local), pitch = input.score_head_pitch;
+                if (head >= input.extent / (pitch * pitch)) continue;
+                cell = head * pitch * pitch + local + row * pitch - row * (row + 1) / 2;
             }
             if (cell >= input.extent) {
                 atomicAnd(input.valid, 0u);
@@ -357,7 +391,13 @@ cudaError_t record_claim_weights(ClaimWeights in, cudaStream_t stream) {
     if (in.count > 65535 || !in.coefficients || !in.extent || !in.valid ||
         in.extent > SIZE_MAX / sizeof(Ext) || (in.count && (!in.forms || !in.largest_form)))
         return cudaErrorInvalidValue;
-    if (!in.overwrite) {
+    if (in.tiles.offsets) {
+        const size_t blocks = 1 + (in.extent - 1) / claim_weight_tile_rows;
+        if (in.overwrite || blocks > INT32_MAX) return cudaErrorInvalidValue;
+        fill_weight_tiles<<<unsigned(blocks), threads, 0, stream>>>(in);
+        const auto status = cudaPeekAtLastError();
+        if (status != cudaSuccess || !in.count) return status;
+    } else if (!in.overwrite) {
         const auto clear = cudaMemsetAsync(in.coefficients, 0, in.extent * sizeof(Ext), stream);
         if (clear != cudaSuccess || !in.count) return clear;
     }

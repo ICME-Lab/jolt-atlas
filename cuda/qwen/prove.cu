@@ -327,19 +327,21 @@ int main(int argc, char** argv) try {
     uint8_t* proof = reductions;
     std::vector<LayerStep> steps;
     std::vector<unsigned> ends;
+    std::vector<size_t> reduction_offsets;
     std::vector<const char*> phases;
     const auto phase = [&](const char* name) {
         ends.push_back(unsigned(steps.size()));
+        reduction_offsets.push_back(size_t(proof - reductions));
         phases.push_back(name);
     };
     std::vector<ModelClaim> claims;
     std::vector<ShoutClaim> lookups;
     check(append_arithmetic(arithmetic.get(), proof, steps, claims), "record arithmetic plan");
-    phase("arithmetic_sumcheck");
     proof += arithmetic_proof_bytes(arithmetic.get());
+    phase("arithmetic_sumcheck");
     check(append_projections(arithmetic.get(), proof, steps, claims), "record projection plan");
-    phase("projection_sumcheck");
     proof += projection_proof_bytes(arithmetic.get());
+    phase("projection_sumcheck");
     check(append_shifted_scores(nonlinear.get(), proof, steps, claims), "record exponent, maximum and score plan");
     phase("exponent_maximum_score");
     check(append_attention(nonlinear.get(), proof, steps, claims), "record Attention plan");
@@ -354,7 +356,7 @@ int main(int argc, char** argv) try {
     const auto chunks = (bits(exp.size()) + 3) / 4;
     const size_t causal_rows = size_t(heads) * t * (t + 1) / 2;
     const auto shout_phase = phases.size();
-    auto* shout_stamps = std::getenv("QWEN_GPU_PROFILE_SHOUT") ? memory.allocate<uint64_t>(3 * (count - 3)) : nullptr;
+    auto* shout_stamps = std::getenv("QWEN_GPU_PROFILE_SHOUT") ? memory.allocate<uint64_t>(3 * (count - 3) + 2) : nullptr;
     check(append_shout(arithmetic.get(), operands, group_claims.data() + 2, variables.data() + 2,
                        unsigned(count - 3), causal_rows, chunks, lookups, proof, steps, claims, shout_stamps), "record Shout plan");
     phase("shout");
@@ -371,7 +373,8 @@ int main(int argc, char** argv) try {
     const LayerProof wire{memory.upload(session_id), opening_session, reductions, reduction_bytes, output, capacity, records};
     auto* checkpoints = std::getenv("QWEN_GPU_DIAGNOSTICS") ? memory.allocate<unsigned>(steps.size() + 1) : nullptr;
     auto* stamps = memory.allocate<uint64_t>(7 + phases.size());
-    const LayerTiming timings{stamps, ends.data(), unsigned(ends.size())};
+    auto* commit_stamps = std::getenv("QWEN_GPU_PROFILE_COMMIT") ? memory.allocate<uint64_t>(2 * fresh.size()) : nullptr;
+    const LayerTiming timings{stamps, ends.data(), unsigned(ends.size()), commit_stamps, reduction_offsets.data()};
     snapshot("model_reduction_plan");
     const LayerInput job{device.blas, shape, input, trace, &native.forward, pcs.get(), fresh.data(), unsigned(fresh.size()), {},
         statement, steps.data(), unsigned(steps.size()), opening.get(), wire, checkpoints, timings};
@@ -429,10 +432,20 @@ int main(int argc, char** argv) try {
         labels.insert(labels.end(), {"opening_session", "akita_opening", "proof_assembly"});
         for (size_t i = 0; i < labels.size(); ++i)
             std::cout << "stage_ms " << labels[i] << ' ' << double(stamps_host[i + 1] - stamps_host[i]) / 1e6 << '\n';
+        if (commit_stamps) {
+            std::vector<uint64_t> times(2 * fresh.size());
+            check(cudaMemcpy(times.data(), commit_stamps, times.size() * 8, cudaMemcpyDeviceToHost),
+                  "read commitment timings");
+            for (size_t i = 0; i < fresh.size(); ++i)
+                std::cout << "commit_group_ms " << fresh[i] << " start "
+                          << double(times[2 * i] - stamps_host[0]) / 1e6
+                          << " duration " << double(times[2 * i + 1] - times[2 * i]) / 1e6 << '\n';
+        }
         if (shout_stamps) {
-            std::vector<uint64_t> times(3 * (count - 3));
+            std::vector<uint64_t> times(3 * (count - 3) + 2);
             check(cudaMemcpy(times.data(), shout_stamps, times.size() * sizeof(uint64_t), cudaMemcpyDeviceToHost),
                   "read Shout timings");
+            std::cout << "shout_coefficient_ms " << double(times.back() - times[times.size() - 2]) / 1e6 << '\n';
             uint64_t measured = 0;
             for (size_t i = 0; i < times.size(); i += 3) {
                 std::cout << "shout_shard_ms " << i / 3 << " address_rounds " << double(times[i + 1] - times[i]) / 1e6

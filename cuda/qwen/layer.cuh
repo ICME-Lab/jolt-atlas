@@ -39,7 +39,9 @@ template<class Input, class Output> struct Reduction {
     Output output;
 };
 
-using LayerStep = std::variant<Draw, Send, Reduction<ProductInput, ProductOutput>,
+struct Mark { uint64_t* time; };
+
+using LayerStep = std::variant<Draw, Send, Mark, Reduction<ProductInput, ProductOutput>,
     Reduction<LookupInput, LookupOutput>, Reduction<SelectorInput, SelectorOutput>,
     Reduction<AttentionClaim, AttentionClaimOutput>, Reduction<ScoreBatch, ScoreBatchOutput>,
     Reduction<AttentionDivision, RelationResult>, Reduction<ExponentRelation, RelationResult>, Reduction<SiluRelation, SiluResult>,
@@ -72,6 +74,8 @@ struct LayerTiming {
     uint64_t* device; // start, forward, commit, binding, phase ends, session, PCS, wire
     const unsigned* ends; // host step counts, in increasing order
     unsigned count;
+    uint64_t* commits{}; // begin and end timestamps per fresh group
+    const size_t* reduction_offsets{}; // host, written prefix at each phase end
 };
 
 struct LayerInput {

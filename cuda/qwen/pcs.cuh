@@ -32,6 +32,7 @@ cudaError_t prepare_layer_pcs(LayerPcs** result, const akita_cuda::OpeningLayout
                              const uint64_t* matrix, size_t matrix_fields, cudaStream_t stream);
 void free_layer_pcs(LayerPcs* plan);
 akita_cuda::CommitmentWorkspace layer_commitment_workspace(const LayerPcs* plan);
+akita_cuda::CommitmentWorkspace layer_commitment_workspace(const LayerPcs* plan, unsigned group);
 cudaError_t record_layer_commitment(const LayerPcs* plan, unsigned group,
                                    akita_cuda::CommitmentWorkspace work, cudaStream_t stream);
 cudaError_t build_layer_opening(akita_cuda::OpeningPlan** result, const LayerPcs* plan,

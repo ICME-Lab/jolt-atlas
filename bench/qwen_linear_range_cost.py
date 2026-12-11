@@ -49,6 +49,9 @@ def main():
     # on the floored integer square root relative to the true RMS scale.
     tight_norm = ceil_root * (ceildiv(32 * q, 31) + reciprocal_error)
     bounds = []
+    qk_bounds = []
+    field_margin = ((1 << 64) - 59) // 8
+    epsilon = round(config["rms_norm_eps"] * q*q * 4096)
     for layer in range(config["num_hidden_layers"]):
         prefix = f"model.layers.{layer}."
         gain = weight(prefix + "input_layernorm")
@@ -66,6 +69,23 @@ def main():
         # of the corresponding V coordinate, including integer rounding.
         attention_limit = np.repeat(np.asarray(v_bound).reshape(kv_heads, width),
                                     heads // kv_heads, axis=0).reshape(-1)
+        for kind in ("q_proj", "k_proj"):
+            matrix = weight(prefix + "self_attn." + kind)
+            scaled = matrix * gain
+            assert int(np.abs(scaled).max())**2 * hidden < 1 << 63
+            squares = np.sum(scaled * scaled, axis=1).tolist()
+            l1 = np.abs(matrix).sum(axis=1).tolist()
+            roots = [r + (r*r != n) for n, r in zip(squares, map(math.isqrt, squares), strict=True)]
+            for fraction in (10, 12, 16, 20):
+                divisor = 1 << (20 - fraction)
+                bound = max((ceildiv(2 * tight_norm * a + q * b + divisor, 2 * q * divisor)
+                             for a, b in zip(roots, l1, strict=True)))
+                mean = 4096 * bound**2 + (epsilon << (2 * (fraction - 10)))
+                qk_bounds.append(dict(layer=layer + 1, operator=kind, fraction=fraction,
+                                      projection_shift=20-fraction, max_abs=bound,
+                                      inside_signed_24=bound < 1 << (bits - 1),
+                                      rms_radicand_bound=mean, within_field_margin=mean < field_margin))
+
         o = weight(prefix + "self_attn.o_proj")
         assert int(np.abs(o).max()) * int(attention_limit.max()) * o.shape[1] < 1 << 63
         dot_bound = int((np.abs(o) @ attention_limit).max())
@@ -106,9 +126,11 @@ def main():
         q8_post_attention_rmsnorm=intermediate * (digits(10) - digits(8))
                                   - hidden * (digits(26) - digits(24)),
         fuse_o_residual=hidden * digits(bits),
+        q12_qk_outputs=(heads + kv_heads) * width * (digits(10) - digits(8)),
     )
     args.output.write_text(json.dumps(dict(checkpoint=args.checkpoint.name, activation_bits=bits,
-                                           bounds=bounds, rows_removed_per_token=per_token), indent=2) + "\n")
+                                           bounds=bounds, qk_bounds=qk_bounds,
+                                           rows_removed_per_token=per_token), indent=2) + "\n")
 
 
 if __name__ == "__main__":

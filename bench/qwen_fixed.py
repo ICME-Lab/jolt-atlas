@@ -216,6 +216,24 @@ class FixedQwen:
             (lo * co[:, None] - hi * si[:, None], hi * co[:, None] + lo * si[:, None]), axis=-1
         ))
 
+    def attention_output(self, q, k, v, mask):
+        scores = dot(q, k, self.bits, multiplier=self.score_scale)
+        maximum = mx.max(mx.where(mask, scores, -(1 << 31)), axis=-1, keepdims=True)
+        gap = maximum.astype(mx.int64) - scores
+        key = mx.clip(gap, 0, self.exp.size - 1).astype(mx.int32)
+        weights = mx.where(mask, self.exp[key], 0)
+        den = mx.sum(weights.astype(mx.int64), axis=-1, keepdims=True)
+        num = dot(weights, v.transpose(0, 2, 1), wide=True)
+        return divide(num, den)
+
+    def gated_output(self, y, mlp):
+        gate = self.linear(y, mlp + "gate_proj")
+        key = mx.clip(gate, -16 * self.scale, 16 * self.scale) + 16 * self.scale
+        gate = mx.where(gate <= -16 * self.scale, 0,
+                        mx.where(gate >= 16 * self.scale, gate, self.silu[key]))
+        up = self.linear(y, mlp + "up_proj")
+        return self.shift(gate.astype(mx.int64) * up)
+
     def __call__(self, tokens, cache, logits_rows):
         rows = len(tokens)
         offset = cache[0].offset
@@ -231,23 +249,11 @@ class FixedQwen:
             q = self.rotary(self.norm(q, att + "q_norm"), offset).transpose(1, 0, 2)
             k = self.rotary(self.norm(k, att + "k_norm"), offset).transpose(1, 0, 2)
             k, v = cache[i].update_and_fetch(k[None], v.transpose(1, 0, 2)[None])
-            scores = dot(q, k[0], self.bits, multiplier=self.score_scale)
-            maximum = mx.max(mx.where(mask, scores, -(1 << 31)), axis=-1, keepdims=True)
-            gap = maximum.astype(mx.int64) - scores
-            key = mx.clip(gap, 0, self.exp.size - 1).astype(mx.int32)
-            weights = mx.where(mask, self.exp[key], 0)
-            den = mx.sum(weights.astype(mx.int64), axis=-1, keepdims=True)
-            num = dot(weights, v[0].transpose(0, 2, 1), wide=True)
-            y = divide(num, den).transpose(1, 0, 2).reshape(rows, -1)
+            y = self.attention_output(q, k[0], v[0], mask).transpose(1, 0, 2).reshape(rows, -1)
             x = x + self.linear(y, att + "o_proj")
             y = self.norm(x, layer + "post_attention_layernorm")
             mlp = layer + "mlp."
-            gate = self.linear(y, mlp + "gate_proj")
-            key = mx.clip(gate, -16 * self.scale, 16 * self.scale) + 16 * self.scale
-            gate = mx.where(gate <= -16 * self.scale, 0,
-                            mx.where(gate >= 16 * self.scale, gate, self.silu[key]))
-            up = self.linear(y, mlp + "up_proj")
-            x = x + self.linear(self.shift(gate.astype(mx.int64) * up), mlp + "down_proj")
+            x = x + self.linear(self.gated_output(y, mlp), mlp + "down_proj")
         if not logits_rows:
             mx.eval(x, *(array for kv in cache for array in (kv.keys, kv.values)))
             return None

@@ -41,7 +41,18 @@ __global__ void gather(ClaimWeights input) {
         return;
     }
     const Ext scale = form.mixing ? *form.mixing * form.constant : form.constant;
-    for (size_t i = size_t(blockIdx.x) * threads + threadIdx.x; i < form.count;
+    size_t begin = 0, end = form.count;
+    if (form.clipped && !form.cells && !form.sequence && !form.causal_pairs &&
+        !form.destination_width && !form.causal_pitch && form.stride) {
+        const size_t first = form.start + form.source_offset * form.stride;
+        const size_t limbs = max(1u, form.radix_limbs);
+        const size_t clip_end = form.clip_begin + input.extent;
+        if (first >= clip_end) return;
+        end = min(end, (clip_end - first - 1) / form.stride + 1);
+        if (form.clip_begin >= first + limbs)
+            begin = (form.clip_begin - first - limbs) / form.stride + 1;
+    }
+    for (size_t i = begin + size_t(blockIdx.x) * threads + threadIdx.x; i < end;
          i += size_t(gridDim.x) * threads) {
         const size_t logical = form.sequence ? sequence_value(form.sequence, i)
             : form.cells ? size_t(form.cells[i]) : i;
@@ -62,10 +73,8 @@ __global__ void gather(ClaimWeights input) {
                 pitch = plane.stride;
             } else native = h * form.head_rows + causal_row(native);
         }
-        const size_t position = form.padded_inner
-            ? i / form.live_inner * form.padded_inner + i % form.live_inner : i + form.basis_offset;
-        Ext value = scale;
-        for (unsigned j = 0; j < form.dimensions; ++j) value = value * weight(form.axis[j], position);
+        Ext value{};
+        bool evaluated = false;
         // The reconstructed radix column is one opening claim, even when it
         // contributes several consecutive low-nibble cells to Shout.
         for (unsigned limb = 0; limb < max(1u, form.radix_limbs); ++limb) {
@@ -84,6 +93,13 @@ __global__ void gather(ClaimWeights input) {
             if (cell >= input.extent) {
                 atomicAnd(input.valid, 0u);
                 continue;
+            }
+            if (!evaluated) {
+                const size_t position = form.padded_inner
+                    ? i / form.live_inner * form.padded_inner + i % form.live_inner : i + form.basis_offset;
+                value = scale;
+                for (unsigned j = 0; j < form.dimensions; ++j) value = value * weight(form.axis[j], position);
+                evaluated = true;
             }
             const Ext v = limb ? value * Ext{uint64_t{1} << (4 * limb), 0} : value;
             add(&input.coefficients[cell].c0, v.c0);

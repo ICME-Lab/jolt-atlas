@@ -189,11 +189,10 @@ void lookup_check(cudaStream_t stream) {
     }
 }
 
-void selector_check(cudaStream_t stream) {
-    constexpr unsigned bits = 10;
-    constexpr size_t live = 769, split = 311;
+void selector_case(cudaStream_t stream, unsigned bits, size_t live, size_t split, const char* label) {
     std::vector<uint8_t> key(live);
     std::vector<Ext> anchor(bits + 4, Ext{19, 7}), digit(split), form(live - split), values(16);
+    for (unsigned i = 0; i < anchor.size(); ++i) anchor[i] = {19 + i, 7 + 2 * i};
     const Ext gamma{3, 2}, beta{7, 4}, tag{9, 5};
     Ext expected{}, hamming{};
     for (unsigned lane = 0; lane < 16; ++lane) values[lane] = {lane * lane, 3};
@@ -219,7 +218,7 @@ void selector_check(cudaStream_t stream) {
     Device<Ext> point(bits + 4), value(size_t{1}), root(size_t{1}), h(size_t{1});
     const SelectorInput input{keys.data, intervals.data, 2, live, bits, z.data, g.data, b.data, t.data, transcript.data};
     Device<uint8_t> proof(size_t(32 + 48 * (bits + 4))), work(selector_workspace_bytes(input));
-    measure(stream, "shout_769", [&] { return record_selector(input, {proof.data, point.data, value.data, root.data, h.data, valid.data},
+    measure(stream, label, [&] { return record_selector(input, {proof.data, point.data, value.data, root.data, h.data, valid.data},
                           work.data, work.size, stream); });
     check(cudaStreamSynchronize(stream));
     require(valid.read()[0] == 1, "selector terminal identity failed");
@@ -229,6 +228,12 @@ void selector_check(cudaStream_t stream) {
     for (size_t i = 0; i < live; ++i)
         evaluation = evaluation + equality(r.data() + 4, bits, i) * equality(r.data(), 4, key[i]);
     require(same(evaluation, value.read()[0]), "incorrect selector opening evaluation");
+}
+
+void selector_check(cudaStream_t stream) {
+    selector_case(stream, 7, 69, 31, "shout_69");
+    selector_case(stream, 10, 769, 311, "shout_769");
+    selector_case(stream, 13, 4103, 1863, "shout_4103");
 }
 
 void claim_check(cudaStream_t stream) {

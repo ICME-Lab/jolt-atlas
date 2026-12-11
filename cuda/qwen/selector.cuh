@@ -25,6 +25,7 @@ struct SelectorInput {
     const Ext* anchor; // first four coordinates belong to the lane
     const Ext *gamma, *beta, *range_tag;
     akita_cuda::Duplex* transcript;
+    uint64_t* timing{}; // optional counters before the histogram, row rounds, and completion
 };
 
 struct SelectorOutput {

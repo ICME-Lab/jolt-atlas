@@ -62,8 +62,10 @@ output hidden states and the selector shards, and records the complete
 model reduction and Akita opening. The host reads the finished proof and
 public commitments. The verifier reconstructs the public statement from
 those commitments and the selected catalog. Use `QWEN_GPU_DIAGNOSTICS=1`
-to capture device validity at each model reduction boundary. The runner
-reports GPU timestamps by proof phase, device memory usage at allocation
+to capture device validity at each model reduction boundary.
+Set `QWEN_GPU_PROFILE_SHOUT=1` to time the address and row rounds for each
+Shout shard. The remaining Shout time includes coefficient routing,
+transcript draws, and the batch checks. The runner reports GPU timestamps by proof phase, device memory usage at allocation
 boundaries, and the sampled execution peak. The shared workspace is
 reported once, with its requirement for each phase. Set
 `QWEN_GPU_PROFILE_OPENING=1` for per-level Akita timestamps in addition

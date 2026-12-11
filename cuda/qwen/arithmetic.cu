@@ -1168,7 +1168,8 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
                          const akita_cuda::OpeningRootGroup* shards, const unsigned* variables,
                          unsigned shard_count, size_t address_rows, unsigned address_chunks,
                          const std::vector<ShoutClaim>& lookups, uint8_t*& proof,
-                         std::vector<LayerStep>& steps, std::vector<ModelClaim>& remaining) {
+                         std::vector<LayerStep>& steps, std::vector<ModelClaim>& remaining,
+                         uint64_t* timing) {
     if (!plan || !src.native || !src.selector_keys || !shards || !variables || !shard_count ||
         shard_count > 65535 || address_chunks > 4 || !proof) return cudaErrorInvalidValue;
     try {
@@ -1184,11 +1185,13 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
         }
         if (next != native.rows || address_rows * address_chunks > native.rows - digit_rows)
             return cudaErrorInvalidValue;
-        size_t largest_shard = 0, remaining_rows = native.rows;
+        size_t largest_shard = 0, largest_lookup = 0, remaining_rows = native.rows;
         for (unsigned s = 0; s < shard_count; ++s) {
             if (variables[s] < 5 || variables[s] > 32 || !remaining_rows) return cudaErrorInvalidValue;
             const size_t live = std::min(size_t{1} << (variables[s] - 4), remaining_rows);
             largest_shard = std::max(largest_shard, live);
+            const size_t end = native.rows - remaining_rows + live;
+            largest_lookup = std::max(largest_lookup, std::min(live, end - std::min(end, digit_rows)));
             remaining_rows -= live;
         }
         if (remaining_rows) return cudaErrorInvalidValue;
@@ -1214,19 +1217,17 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
             (status = plan->memory.allocate(point, log2(2 * host.size() - 1))) != cudaSuccess ||
             (status = plan->memory.allocate(expected, 1)) != cudaSuccess ||
             (status = plan->memory.allocate(numeric, largest_shard)) != cudaSuccess ||
-            (status = plan->memory.allocate(lookup_weights, largest_shard)) != cudaSuccess ||
+            (largest_lookup && (status = plan->memory.allocate(lookup_weights, largest_lookup)) != cudaSuccess) ||
             (status = plan->memory.allocate(roots, shard_count)) != cudaSuccess ||
             (status = plan->memory.allocate(hamming, shard_count)) != cudaSuccess) return status;
         steps.emplace_back(ClaimBatch{values, point, mixing, expected, unsigned(host.size()), channel, valid});
 
         std::vector<ClaimForm> number_forms;
-        size_t number_max = 0;
         const auto number = [&](ClaimForm form, size_t move, size_t id, Ext scale) {
             if (form.mixing) return false;
             form.constant = form.constant * scale;
             form.start += move;
             form.mixing = mixing + id;
-            number_max = std::max(number_max, form.count);
             number_forms.push_back(form);
             return true;
         };
@@ -1243,31 +1244,42 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
         for (unsigned s = 0; s < shard_count; ++s) {
             if (!shards[s].point || !shards[s].value) return cudaErrorInvalidValue;
             const size_t live = std::min(size_t{1} << (variables[s] - 4), native.rows - begin), end = begin + live;
-            for (auto& form : number_forms) {
+            size_t number_max = 0;
+            std::vector<ClaimForm> shard_forms;
+            for (auto form : number_forms) {
+                if (!form.cells && !form.sequence && !form.causal_pairs && !form.destination_width &&
+                    !form.causal_pitch && form.count) {
+                    const size_t first = form.start + form.source_offset * form.stride;
+                    const size_t last = first + (form.count - 1) * form.stride;
+                    if (first >= end || last + std::max(1u, form.radix_limbs) <= begin) continue;
+                }
                 form.clipped = true;
                 form.clip_begin = begin;
+                number_max = std::max(number_max, form.count);
+                shard_forms.push_back(form);
             }
             ClaimForm* gpu_numbers{};
-            if ((status = plan->memory.upload(gpu_numbers, number_forms)) != cudaSuccess) return status;
-            steps.emplace_back(ClaimWeights{gpu_numbers, unsigned(number_forms.size()), numeric, live, number_max, valid});
+            if ((status = plan->memory.upload(gpu_numbers, shard_forms)) != cudaSuccess) return status;
+            steps.emplace_back(ClaimWeights{gpu_numbers, unsigned(shard_forms.size()), numeric, live, number_max, valid});
             std::vector<SelectorInterval> intervals;
             for (unsigned k = 0; k < 4; ++k) {
                 const size_t lo = std::max(begin, offsets[k]), hi = std::min(end, offsets[k + 1]);
-                if (lo < hi) intervals.push_back({lo - begin, hi - begin, numeric + lo - begin, nullptr, nullptr, nullptr, k + 1});
+                if (lo < hi) intervals.push_back({lo - begin, hi - begin, numeric + (lo - begin), nullptr, nullptr, nullptr, k + 1});
             }
             std::vector<ClaimForm> lookup_forms;
             size_t lookup_max = 0;
+            const size_t lookup_begin = std::max(begin, digit_rows);
             for (size_t k = 0; k < lookups.size(); ++k) {
                 const auto lookup = lookups[k];
                 const size_t lo = std::max(begin, lookup.start), hi = std::min(end, lookup.start + lookup.rows);
                 if (lo >= hi) continue;
-                auto form = contiguous(lo - begin, hi - lo, lookup.row_point, log2(2 * lookup.rows - 1));
+                auto form = contiguous(lo - lookup_begin, hi - lo, lookup.row_point, log2(2 * lookup.rows - 1));
                 form.basis_offset = lo - lookup.start;
                 form.mixing = mixing + digits.size() + k;
                 lookup_max = std::max(lookup_max, form.count);
                 lookup_forms.push_back(form);
-                intervals.push_back({lo - begin, hi - begin, numeric + lo - begin, nullptr,
-                                     lookup_weights + lo - begin, lookup.lanes, 4});
+                intervals.push_back({lo - begin, hi - begin, numeric + (lo - begin), nullptr,
+                                     lookup_weights + (lo - lookup_begin), lookup.lanes, 4});
             }
             SelectorInterval* gpu_intervals{};
             ClaimForm* gpu_lookups{};
@@ -1279,12 +1291,12 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
                 (status = plan->memory.allocate(coins, 3)) != cudaSuccess) return status;
             if (lookup_max)
                 steps.emplace_back(ClaimWeights{gpu_lookups, unsigned(lookup_forms.size()), lookup_weights,
-                                                live, lookup_max, valid});
+                                                end - lookup_begin, lookup_max, valid});
             steps.emplace_back(Draw{channel, anchor, variables[s], valid});
             for (unsigned i = 0; i < 3; ++i) steps.emplace_back(Draw{channel, coins + i, 1, valid});
             steps.emplace_back(Reduction<SelectorInput, SelectorOutput>{
                 {src.selector_keys + begin, gpu_intervals, unsigned(intervals.size()), live, variables[s] - 4,
-                 anchor, coins, coins + 1, coins + 2, channel},
+                 anchor, coins, coins + 1, coins + 2, channel, timing ? timing + 3 * s : nullptr},
                 {proof, const_cast<Ext*>(shards[s].point), const_cast<Ext*>(shards[s].value), roots + s, hamming + s, valid}});
             proof += 48 * variables[s] + 32;
             begin = end;

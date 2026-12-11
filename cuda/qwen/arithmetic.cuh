@@ -64,7 +64,8 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& sources,
                          const akita_cuda::OpeningRootGroup* shards, const unsigned* variables,
                          unsigned shard_count, size_t address_rows, unsigned address_chunks,
                          const std::vector<ShoutClaim>& lookups, uint8_t*& proof,
-                         std::vector<LayerStep>& steps, std::vector<ModelClaim>& remaining);
+                         std::vector<LayerStep>& steps, std::vector<ModelClaim>& remaining,
+                         uint64_t* timing = nullptr);
 void free_arithmetic(ArithmeticPlan* plan);
 
 } // namespace qwen_cuda

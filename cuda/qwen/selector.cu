@@ -12,11 +12,13 @@ __device__ constexpr Ext one() { return {1, 0}; }
 
 constexpr unsigned threads = 128, lanes = 16, max_blocks = 2048;
 constexpr unsigned histogram_blocks = 256, tail_bits = 8;
+constexpr unsigned interval_rows = 4 * threads, max_band_pairs = 1024;
 
 struct Bin { Ext equality, numeric, form; };
 struct Pair { Ext selector, linear; };
 struct Samples { Ext g0, g2, g3; };
-struct Coefficients { Ext linear0, linear2, boolean0, boolean2, boolean3; };
+struct BooleanCoefficients { Ext constant, linear, quadratic; };
+struct Coefficients { Ext linear0, linear2; BooleanCoefficients boolean; };
 struct Products {
     akita_cuda::DotProduct c0, c1;
     __device__ void add(Ext a, Ext b) {
@@ -28,18 +30,15 @@ struct Products {
     __device__ Ext value() const { return {c0.value(), c1.value()}; }
 };
 struct Accumulator {
-    Products linear0, linear2, boolean0, boolean2, boolean3;
-    __device__ void add(Pair a, Pair b, Ext ea, Ext eb) {
-        const Ext s = b.selector - a.selector, eq = eb - ea, square = s * s;
-        linear0.add(a.selector, a.linear);
-        linear2.add(s, b.linear - a.linear);
-        boolean0.add(ea, a.selector * (a.selector - one()));
-        boolean2.add(ea, square);
-        boolean2.add(eq, s * (a.selector + a.selector - one()));
-        boolean3.add(eq, square);
+    Products constant, linear, quadratic;
+    __device__ void add(Ext a, Ext b, Ext eq) {
+        const Ext delta = b - a;
+        constant.add(eq, a * (a - one()));
+        linear.add(eq, delta * (a + a - one()));
+        quadratic.add(eq, delta * delta);
     }
-    __device__ Coefficients value() const {
-        return {linear0.value(), linear2.value(), boolean0.value(), boolean2.value(), boolean3.value()};
+    __device__ BooleanCoefficients value() const {
+        return {constant.value(), linear.value(), quadratic.value()};
     }
 };
 struct State { Ext claim, booleanity, prefix; };
@@ -48,6 +47,7 @@ struct Workspace {
     Bin *partials, *bins;
     Ext *low, *high, *mass, *form, *scale, *range;
     Pair *large, *small;
+    unsigned* interval_hint;
     Coefficients* sums;
     State* state;
 };
@@ -72,12 +72,12 @@ bool supported(SelectorInput in) {
 
 Workspace workspace(Arena& a, SelectorInput in) {
     const unsigned vars = in.row_variables;
-    const size_t span = size_t{1} << vars;
     return {a.take<Bin>(size_t(in.interval_count) * histogram_blocks * lanes),
         a.take<Bin>(size_t(in.interval_count) * lanes),
         a.take<Ext>(size_t{1} << ((vars + 1) / 2)), a.take<Ext>(size_t{1} << (vars / 2)),
         a.take<Ext>(lanes), a.take<Ext>(in.interval_count), a.take<Ext>(1), a.take<Ext>(4),
-        a.take<Pair>(span / 2), a.take<Pair>(span / 4), a.take<Coefficients>(max_blocks),
+        a.take<Pair>(2 * ((in.live + 3) / 4)), a.take<Pair>(2 * ((in.live + 7) / 8)),
+        a.take<unsigned>((in.live + interval_rows - 1) / interval_rows), a.take<Coefficients>(max_blocks),
         a.take<State>(1)};
 }
 
@@ -97,11 +97,9 @@ __device__ Ext uniform_sum(Ext value) {
     return value;
 }
 
-__global__ void tables(SelectorInput in, Workspace out, unsigned round) {
-    const unsigned remaining = in.row_variables - round;
+__global__ void tables(Workspace out, const Ext* anchor, unsigned remaining) {
     const unsigned low = (remaining + 1) / 2;
     const size_t index = blockIdx.x * size_t(blockDim.x) + threadIdx.x;
-    const Ext* anchor = in.anchor + 4 + round;
     if (index < (size_t{1} << low)) out.low[index] = equality(anchor, low, index);
     if (index < (size_t{1} << (remaining - low)))
         out.high[index] = equality(anchor + low, remaining - low, index);
@@ -284,23 +282,38 @@ __global__ void forms(SelectorInput in, SelectorOutput out, Workspace w) {
     }
 }
 
-__device__ Pair source(SelectorInput in, Workspace w, size_t i, Ext eq) {
-    if (i >= in.live) return {zero(), *in.gamma * eq};
+__device__ unsigned locate(SelectorInput in, size_t i) {
     unsigned low = 0, high = in.interval_count;
     while (low < high) {
         const unsigned mid = (low + high) / 2;
         if (i < in.intervals[mid].end) high = mid;
         else low = mid + 1;
     }
-    if (low == in.interval_count) return {zero(), zero()};
-    const auto range = in.intervals[low];
+    return low;
+}
+
+__global__ void interval_hints(SelectorInput in, Workspace w, size_t count) {
+    for (size_t tile = size_t(blockIdx.x) * threads + threadIdx.x; tile < count;
+         tile += size_t(gridDim.x) * threads) {
+        const size_t first = tile * interval_rows;
+        const unsigned interval = locate(in, first);
+        w.interval_hint[tile] = interval < in.interval_count &&
+            min(first + interval_rows, in.live) <= in.intervals[interval].end ? interval : in.interval_count;
+    }
+}
+
+__device__ Pair source(SelectorInput in, Workspace w, size_t i, Ext eq, unsigned hint) {
+    if (i >= in.live) return {zero(), *in.gamma * eq};
+    const unsigned index = hint == in.interval_count ? locate(in, i) : hint;
+    if (index == in.interval_count) return {zero(), zero()};
+    const auto range = in.intervals[index];
     if (i < range.begin || range.width < 1 || range.width > 4) return {zero(), zero()};
     const unsigned key = in.keys[i];
-    Ext linear = *in.gamma * eq + (range.width < 4 ? w.range[range.width] * eq : zero());
+    Ext linear = (*in.gamma + (range.width < 4 ? w.range[range.width] : zero())) * eq;
     const size_t offset = i - range.begin;
     if (range.digit) linear = linear + range.digit[offset] * *w.scale;
     if (range.address) linear = linear + range.address[offset] * *w.scale;
-    if (range.form_weight) linear = linear + range.form_weight[offset] * w.form[low];
+    if (range.form_weight) linear = linear + range.form_weight[offset] * w.form[index];
     return {key < lanes ? w.mass[key] : zero(), linear};
 }
 
@@ -308,14 +321,18 @@ __device__ Pair fold_pair(Pair a, Pair b, Ext r) {
     return {fold(a.selector, b.selector, r), fold(a.linear, b.linear, r)};
 }
 
+__device__ BooleanCoefficients warp_boolean(BooleanCoefficients a) {
+    return {uniform_sum(a.constant), uniform_sum(a.linear), uniform_sum(a.quadratic)};
+}
+
 __device__ Coefficients add_coefficients(Coefficients a, Coefficients b) {
-    return {a.linear0 + b.linear0, a.linear2 + b.linear2, a.boolean0 + b.boolean0,
-            a.boolean2 + b.boolean2, a.boolean3 + b.boolean3};
+    return {a.linear0 + b.linear0, a.linear2 + b.linear2,
+        {a.boolean.constant + b.boolean.constant, a.boolean.linear + b.boolean.linear,
+         a.boolean.quadratic + b.boolean.quadratic}};
 }
 
 __device__ Coefficients warp_coefficients(Coefficients a) {
-    return {uniform_sum(a.linear0), uniform_sum(a.linear2), uniform_sum(a.boolean0),
-            uniform_sum(a.boolean2), uniform_sum(a.boolean3)};
+    return {uniform_sum(a.linear0), uniform_sum(a.linear2), warp_boolean(a.boolean)};
 }
 
 __device__ Coefficients reduce(Coefficients a) {
@@ -327,48 +344,84 @@ __device__ Coefficients reduce(Coefficients a) {
     return warp_coefficients(lane < threads / 32 ? warp[lane] : Coefficients{});
 }
 
-__device__ Samples samples(Coefficients c, State state) {
-    const Ext beta = state.booleanity * state.prefix;
-    const Ext g0 = c.linear0 + beta * c.boolean0, g1 = state.claim - g0;
-    const Ext q = c.linear2 + beta * c.boolean2, v = beta * c.boolean3;
+__device__ Samples samples(Coefficients c, State state, Ext anchor) {
+    // Multiply the Booleanity quadratic by the current equality factor only
+    // after summing over the Boolean suffix. The lookup term is unweighted.
+    const Ext beta = state.booleanity * state.prefix, low = one() - anchor, slope = anchor - low;
+    const Ext g0 = c.linear0 + beta * low * c.boolean.constant, g1 = state.claim - g0;
+    const Ext q = c.linear2 + beta * (low * c.boolean.quadratic + slope * c.boolean.linear);
+    const Ext v = beta * slope * c.boolean.quadratic;
     return {g0, g1 + g1 - g0 + q + q + Ext{6, 0} * v,
             Ext{3, 0} * g1 - g0 - g0 + Ext{6, 0} * q + Ext{24, 0} * v};
 }
 
 __device__ Pair prior(SelectorInput in, Workspace w, const Pair* from, size_t i) {
     if (from) return from[i];
-    return source(in, w, i, equality(in.anchor + 4, in.row_variables, i));
+    return source(in, w, i, equality(in.anchor + 4, in.row_variables, i), in.interval_count);
 }
 
 template<unsigned mode>
 __global__ void row_partials(SelectorInput in, SelectorOutput out, Workspace w, unsigned round,
-                             const Pair* previous, Pair* current, size_t pairs) {
-    const unsigned remaining = in.row_variables - round;
+                             const Pair* previous, Pair* current, size_t active,
+                             size_t pairs, unsigned low_bits, size_t band_pairs) {
+    const size_t mask = (size_t{1} << low_bits) - 1;
+    const unsigned lane = threadIdx.x & 31;
     const Ext r = mode ? out.point[round + 3] : zero();
-    Accumulator sum{};
-    for (size_t i = size_t(blockIdx.x) * threads + threadIdx.x; i < pairs;
-         i += size_t(gridDim.x) * threads) {
-        const Ext ea = row_equality(w, remaining, 2 * i), eb = row_equality(w, remaining, 2 * i + 1);
-        Pair a, b;
-        if constexpr (mode != 0) {
+    const Ext anchor = in.anchor[round + 4], a0 = one() - anchor;
+    Ext row_weight[4];
+    if constexpr (mode == 1) {
+        const Ext bound = in.anchor[4], left = one() - bound;
+        row_weight[0] = a0 * left;
+        row_weight[1] = a0 * bound;
+        row_weight[2] = anchor * left;
+        row_weight[3] = anchor * bound;
+    }
+    Products linear0{}, linear2{};
+    BooleanCoefficients boolean{};
+    for (size_t band = blockIdx.x; band * band_pairs < pairs; band += gridDim.x) {
+        const size_t begin = band * band_pairs, end = min(begin + band_pairs, pairs);
+        const Ext high = w.high[begin >> low_bits];
+        Accumulator sum{};
+        for (size_t i = begin + threadIdx.x; i < end; i += threads) {
+            const Ext low = w.low[i & mask];
+            Pair a, b;
             if constexpr (mode == 2) {
                 a = fold_pair(previous[4 * i], previous[4 * i + 1], r);
-                b = fold_pair(previous[4 * i + 2], previous[4 * i + 3], r);
+                if (2 * i + 1 < active)
+                    b = fold_pair(previous[4 * i + 2], previous[4 * i + 3], r);
+                else
+                    b = {zero(), *in.gamma * w.state->prefix * low * high * anchor};
             } else {
-                const Ext a0 = in.anchor[4];
-                const Ext a1 = one() - a0;
-                a = fold_pair(source(in, w, 4 * i, ea * a1), source(in, w, 4 * i + 1, ea * a0), r);
-                b = fold_pair(source(in, w, 4 * i + 2, eb * a1), source(in, w, 4 * i + 3, eb * a0), r);
+                constexpr unsigned stride = mode == 0 ? 2 : 4;
+                const size_t row = stride * i;
+                const unsigned hint = row < in.live ? w.interval_hint[row / interval_rows] : in.interval_count;
+                const Ext eq = low * high;
+                if constexpr (mode == 0) {
+                    a = source(in, w, row, eq * a0, hint);
+                    b = source(in, w, row + 1, eq * anchor, hint);
+                } else {
+                    a = fold_pair(source(in, w, row, eq * row_weight[0], hint),
+                                  source(in, w, row + 1, eq * row_weight[1], hint), r);
+                    b = fold_pair(source(in, w, row + 2, eq * row_weight[2], hint),
+                                  source(in, w, row + 3, eq * row_weight[3], hint), r);
+                }
             }
-            current[2 * i] = a;
-            current[2 * i + 1] = b;
-        } else {
-            a = source(in, w, 2 * i, ea);
-            b = source(in, w, 2 * i + 1, eb);
+            if constexpr (mode != 0) {
+                current[2 * i] = a;
+                current[2 * i + 1] = b;
+            }
+            linear0.add(a.selector, a.linear);
+            linear2.add(b.selector - a.selector, b.linear - a.linear);
+            sum.add(a.selector, b.selector, low);
         }
-        sum.add(a, b, ea, eb);
+        const auto local = warp_boolean(sum.value());
+        if (!lane) {
+            boolean.constant = boolean.constant + local.constant * high;
+            boolean.linear = boolean.linear + local.linear * high;
+            boolean.quadratic = boolean.quadratic + local.quadratic * high;
+        }
     }
-    const Coefficients total = reduce(sum.value());
+    const auto total = reduce({linear0.value(), linear2.value(), boolean});
     if (!threadIdx.x) w.sums[blockIdx.x] = total;
 }
 
@@ -392,7 +445,7 @@ __device__ Ext round_message(SelectorInput in, SelectorOutput out, Workspace w,
 __global__ void message(SelectorInput in, SelectorOutput out, Workspace w, unsigned round, unsigned blocks) {
     Coefficients acc{};
     for (unsigned i = threadIdx.x; i < blocks; i += 32) acc = add_coefficients(acc, w.sums[i]);
-    const Samples total = samples(warp_coefficients(acc), *w.state);
+    const Samples total = samples(warp_coefficients(acc), *w.state, in.anchor[4 + round]);
     akita_cuda::DuplexWarp channel(*in.transcript);
     round_message(in, out, w, channel, round, total);
     channel.store(*in.transcript);
@@ -404,8 +457,12 @@ __global__ void tail(SelectorInput in, SelectorOutput out, Workspace w, unsigned
     const unsigned lane = threadIdx.x;
     unsigned count = 1u << (in.row_variables - first);
     const Ext r = first ? out.point[first + 3] : zero();
+    const size_t active = ((in.live - 1) >> first) + 1;
     for (unsigned i = lane; i < count; i += threads) {
-        if (first) work[0][i] = fold_pair(prior(in, w, previous, 2 * i), prior(in, w, previous, 2 * i + 1), r);
+        if (i >= active)
+            work[0][i] = {zero(), *in.gamma * w.state->prefix *
+                equality(in.anchor + 4 + first, in.row_variables - first, i)};
+        else if (first) work[0][i] = fold_pair(prior(in, w, previous, 2 * i), prior(in, w, previous, 2 * i + 1), r);
         else work[0][i] = prior(in, w, nullptr, i);
     }
     __syncthreads();
@@ -413,15 +470,18 @@ __global__ void tail(SelectorInput in, SelectorOutput out, Workspace w, unsigned
     unsigned side = 0;
     for (unsigned round = first; round < in.row_variables; ++round) {
         Accumulator sum{};
+        Products linear0{}, linear2{};
         const unsigned remaining = in.row_variables - round;
         const Ext* anchor = in.anchor + 4 + round;
         for (unsigned i = lane; i < count / 2; i += threads) {
             const auto a = work[side][2 * i], b = work[side][2 * i + 1];
-            sum.add(a, b, equality(anchor, remaining, 2 * i), equality(anchor, remaining, 2 * i + 1));
+            linear0.add(a.selector, a.linear);
+            linear2.add(b.selector - a.selector, b.linear - a.linear);
+            sum.add(a.selector, b.selector, equality(anchor + 1, remaining - 1, i));
         }
-        const Coefficients total = reduce(sum.value());
+        const auto total = reduce({linear0.value(), linear2.value(), sum.value()});
         if (lane < 32) {
-            const Ext next = round_message(in, out, w, channel, round, samples(total, *w.state));
+            const Ext next = round_message(in, out, w, channel, round, samples(total, *w.state, *anchor));
             if (!lane) challenge = next;
         }
         __syncthreads();
@@ -444,6 +504,12 @@ __global__ void tail(SelectorInput in, SelectorOutput out, Workspace w, unsigned
     }
 }
 
+__global__ void mark_selector(uint64_t* clock) {
+    uint64_t now;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(now));
+    *clock = now;
+}
+
 unsigned grid(size_t n) { return unsigned(std::min<size_t>((n + threads - 1) / threads, max_blocks)); }
 
 } // namespace
@@ -463,30 +529,41 @@ cudaError_t record_selector(SelectorInput in, SelectorOutput out, void* memory, 
         return cudaErrorInvalidValue;
     Arena a{static_cast<uint8_t*>(memory)};
     const auto w = workspace(a, in);
-    const auto make_tables = [&](unsigned round) {
-        const unsigned low = (in.row_variables - round + 1) / 2;
-        tables<<<((1u << low) + threads - 1) / threads, threads, 0, stream>>>(in, w, round);
+    const auto make_tables = [&](const Ext* anchor, unsigned bits) {
+        const unsigned low = (bits + 1) / 2;
+        tables<<<((1u << low) + threads - 1) / threads, threads, 0, stream>>>(w, anchor, bits);
     };
-    make_tables(0);
+    if (in.timing) mark_selector<<<1, 1, 0, stream>>>(in.timing);
+    make_tables(in.anchor + 4, in.row_variables);
+    const size_t hint_count = (in.live + interval_rows - 1) / interval_rows;
+    interval_hints<<<grid(hint_count), threads, 0, stream>>>(in, w, hint_count);
     validate_intervals<<<grid(in.interval_count), threads, 0, stream>>>(in, out);
     histogram<<<dim3(histogram_blocks, in.interval_count), threads, 0, stream>>>(in, out, w);
     merge<<<dim3(lanes, in.interval_count), 32, 0, stream>>>(w);
     lane_rounds<<<1, 32, 0, stream>>>(in, out, w);
     forms<<<grid(in.interval_count), threads, 0, stream>>>(in, out, w);
+    if (in.timing) mark_selector<<<1, 1, 0, stream>>>(in.timing + 1);
     const unsigned first = in.row_variables > tail_bits ? in.row_variables - tail_bits : 0;
     Pair* previous = nullptr;
     for (unsigned round = 0; round < first; ++round) {
-        if (round) make_tables(round);
-        const size_t pairs = size_t{1} << (in.row_variables - round - 1);
-        const unsigned blocks = grid(pairs);
+        const unsigned suffix = in.row_variables - round - 1;
+        make_tables(in.anchor + 5 + round, suffix);
+        const size_t active = ((in.live - 1) >> round) + 1, pairs = (active + 1) / 2;
+        const unsigned low_bits = (suffix + 1) / 2;
+        const size_t band_pairs = std::min(size_t{1} << low_bits, size_t{max_band_pairs});
+        const unsigned blocks = unsigned(std::min((pairs + band_pairs - 1) / band_pairs, size_t{max_blocks}));
         Pair* current = round & 1 ? w.large : w.small;
-        if (!round) row_partials<0><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, pairs);
-        else if (round == 1) row_partials<1><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, pairs);
-        else row_partials<2><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, pairs);
+        if (!round)
+            row_partials<0><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, active, pairs, low_bits, band_pairs);
+        else if (round == 1)
+            row_partials<1><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, active, pairs, low_bits, band_pairs);
+        else
+            row_partials<2><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, active, pairs, low_bits, band_pairs);
         message<<<1, 32, 0, stream>>>(in, out, w, round, blocks);
         if (round) previous = current;
     }
     tail<<<1, threads, 0, stream>>>(in, out, w, first, previous);
+    if (in.timing) mark_selector<<<1, 1, 0, stream>>>(in.timing + 2);
     return cudaPeekAtLastError();
 }
 

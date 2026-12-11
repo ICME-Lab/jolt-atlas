@@ -353,8 +353,10 @@ int main(int argc, char** argv) try {
     phase("digit_evaluations");
     const auto chunks = (bits(exp.size()) + 3) / 4;
     const size_t causal_rows = size_t(heads) * t * (t + 1) / 2;
+    const auto shout_phase = phases.size();
+    auto* shout_stamps = std::getenv("QWEN_GPU_PROFILE_SHOUT") ? memory.allocate<uint64_t>(3 * (count - 3)) : nullptr;
     check(append_shout(arithmetic.get(), operands, group_claims.data() + 2, variables.data() + 2,
-                       unsigned(count - 3), causal_rows, chunks, lookups, proof, steps, claims), "record Shout plan");
+                       unsigned(count - 3), causal_rows, chunks, lookups, proof, steps, claims, shout_stamps), "record Shout plan");
     phase("shout");
     const OpeningRootGroup dense[]{group_claims[0], group_claims[1], group_claims.back()};
     const unsigned dense_vars[]{variables[0], variables[1], variables.back()};
@@ -427,6 +429,19 @@ int main(int argc, char** argv) try {
         labels.insert(labels.end(), {"opening_session", "akita_opening", "proof_assembly"});
         for (size_t i = 0; i < labels.size(); ++i)
             std::cout << "stage_ms " << labels[i] << ' ' << double(stamps_host[i + 1] - stamps_host[i]) / 1e6 << '\n';
+        if (shout_stamps) {
+            std::vector<uint64_t> times(3 * (count - 3));
+            check(cudaMemcpy(times.data(), shout_stamps, times.size() * sizeof(uint64_t), cudaMemcpyDeviceToHost),
+                  "read Shout timings");
+            uint64_t measured = 0;
+            for (size_t i = 0; i < times.size(); i += 3) {
+                std::cout << "shout_shard_ms " << i / 3 << " address_rounds " << double(times[i + 1] - times[i]) / 1e6
+                          << " row_rounds " << double(times[i + 2] - times[i + 1]) / 1e6 << '\n';
+                measured += times[i + 2] - times[i];
+            }
+            const uint64_t total = stamps_host[shout_phase + 4] - stamps_host[shout_phase + 3];
+            std::cout << "shout_other_ms " << double(total - measured) / 1e6 << '\n';
+        }
         if (request.profile) {
             std::vector<akita_cuda::OpeningLevelTiming> levels(layout.levels.size());
             akita_cuda::OpeningTailTiming tail{};

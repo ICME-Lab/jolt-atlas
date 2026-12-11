@@ -1,0 +1,58 @@
+variant,operation,witness,bits,values,selector_rows
+compact,attention,signed output,24,262144,1572864
+compact,attention,division remainder,20,262144,1310720
+compact,attention,division remainder slack,20,262144,1310720
+compact,denominator,positive denominator,20,2048,10240
+compact,exponent,lookup address,11,132096,396288
+compact,gap,exponent index high part,24,132096,792576
+compact,gap,exponent index shift remainder,16,132096,528384
+compact,input,signed input,24,131072,786432
+compact,norm_entries,rescaling remainder,26,655360,4587520
+compact,norm_entries,signed output,24,655360,3932160
+compact,norm_rows,mean,59,3328,49920
+compact,norm_rows,positive root,30,3328,26624
+compact,norm_rows,reciprocal remainder,31,3328,26624
+compact,norm_rows,reciprocal remainder slack,31,3328,26624
+compact,norm_rows,root,30,3328,26624
+compact,norm_rows,root remainder,31,3328,26624
+compact,norm_rows,root remainder slack,31,3328,26624
+compact,norm_rows,reciprocal,26,3328,23296
+compact,projection,rescaling remainder,10,1572864,4718592
+compact,projection,signed output,24,786432,4718592
+compact,projection,signed output,20,786432,3932160
+compact,residual,signed output,24,131072,786432
+compact,rotary,signed output,24,393216,2359296
+compact,rotary,rescaling remainder,10,393216,1179648
+compact,silu,signed output,30,393216,3145728
+compact,silu,clipping overflow magnitude,19,393216,1966080
+compact,silu,lookup address,16,393216,1572864
+compact,silu,rescaling remainder,10,393216,1179648
+compact,winner,winner bit,1,12304,12304
+virtual,attention,signed output,24,262144,1572864
+virtual,attention,division remainder,20,262144,1310720
+virtual,attention,division remainder slack,20,262144,1310720
+virtual,denominator,positive denominator,20,2048,10240
+virtual,exponent,lookup address,11,132096,396288
+virtual,gap,exponent index high part,24,132096,792576
+virtual,gap,exponent index shift remainder,16,132096,528384
+virtual,input,signed input,24,131072,786432
+virtual,norm_entries,rescaling remainder,26,655360,4587520
+virtual,norm_entries,signed output,24,655360,3932160
+virtual,norm_rows,mean,59,3328,49920
+virtual,norm_rows,positive root,30,3328,26624
+virtual,norm_rows,reciprocal remainder,31,3328,26624
+virtual,norm_rows,reciprocal remainder slack,31,3328,26624
+virtual,norm_rows,root,30,3328,26624
+virtual,norm_rows,root remainder,31,3328,26624
+virtual,norm_rows,root remainder slack,31,3328,26624
+virtual,norm_rows,reciprocal,26,3328,23296
+virtual,projection,rescaling remainder,10,1572864,4718592
+virtual,projection,signed output,24,262144,1572864
+virtual,residual,signed output,24,131072,786432
+virtual,rotary,signed output,24,393216,2359296
+virtual,rotary,rescaling remainder,10,393216,1179648
+virtual,silu,signed output,30,393216,3145728
+virtual,silu,clipping overflow magnitude,19,393216,1966080
+virtual,silu,lookup address,16,393216,1572864
+virtual,silu,rescaling remainder,10,393216,1179648
+virtual,winner,winner bit,1,12304,12304

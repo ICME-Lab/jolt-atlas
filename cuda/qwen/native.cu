@@ -178,7 +178,8 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
         f.rotary[i] = {view(rope.values[0], keys), view(rope.values[1], keys)};
     }
     const auto& silu = kind(Kind::Silu)[0];
-    if (silu.values[3].bits != shape.gated_bits) return false;
+    if (silu.values[3].bits != shape.gated_bits ||
+        silu.values[2].bits != (shape.mlp_q8 ? 16u : shape.compact_nonlinear ? 4u : 10u)) return false;
     for (unsigned i = 0; i < 5; ++i) f.silu[i] = view(silu.values[i], keys);
     f.silu[5] = lookup(keys, digits + score_rows * exponent_chunks, silu_rows, silu_chunks);
 

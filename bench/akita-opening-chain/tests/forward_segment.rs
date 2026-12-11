@@ -421,6 +421,7 @@ fn qwen_example() -> (akita_fold_check::segment::qwen::Layout, [i64; 4], Vec<i64
         compact_nonlinear: false,
         reuse_exponent_quotient: false,
         gated_bits: 30,
+        mlp_q8: false,
         virtual_projections: false,
         tokens: 2,
         hidden: 2,

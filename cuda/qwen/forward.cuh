@@ -14,6 +14,7 @@ struct ForwardShape {
     uint64_t epsilon;
     bool compact_nonlinear{};
     unsigned gated_bits{30};
+    bool mlp_q8{};
 };
 
 struct ForwardInput {
@@ -31,6 +32,7 @@ struct ForwardTrace {
     uint16_t* attention_winner{};
     int32_t* raw_query{};
     int32_t* raw_key{};
+    uint64_t* down_projection_stamps{};
 };
 
 struct ForwardDigits {

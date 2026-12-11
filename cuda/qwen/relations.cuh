@@ -28,6 +28,7 @@ struct SiluRelation {
     const ProductColumn* witness; // gate, multiplier, magnitude, remainder, quotient, optional activation
     LookupInput lookup;
     bool check_activation;
+    unsigned product_shift{};
 };
 
 struct SiluResult {

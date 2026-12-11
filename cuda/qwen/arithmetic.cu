@@ -1082,7 +1082,7 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
         lookup.chunks = silu_chunks;
         lookup.row_variables = bits;
         lookup.transcript = channel;
-        plan->silu = {device, lookup, bool(activation)};
+        plan->silu = {device, lookup, bool(activation), shape.mlp_q8 ? 16u : 0u};
         plan->silu_out = {{nullptr, point, terminal, valid}, {nullptr, address, lookup_point, lanes, values, valid}};
         plan->silu_relation_bytes = 64 * bits + 16 * count;
         plan->silu_bytes = plan->silu_relation_bytes + lookup_proof_bytes(lookup);

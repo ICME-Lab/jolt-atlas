@@ -229,7 +229,8 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
                  Pipeline* pipeline = nullptr) {
     const bool has_carry = chain && index != 0;
     const auto magic = read<std::array<char, 8>>(checkpoint);
-    const bool reuse_quotient = magic == std::array<char, 8>{'Q','W','E','N','3','S','1','3'};
+    const bool mlp_q8 = magic == std::array<char, 8>{'Q','W','E','N','3','S','1','4'};
+    const bool reuse_quotient = mlp_q8 || magic == std::array<char, 8>{'Q','W','E','N','3','S','1','3'};
     const bool compact = reuse_quotient || magic == std::array<char, 8>{'Q','W','E','N','3','S','1','2'};
     require(compact || magic == std::array<char, 8>{'Q','W','E','N','3','S','1','1'},
             "invalid Qwen checkpoint stream");
@@ -258,7 +259,7 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     }) && !std::getenv("QWEN_GPU_TWO_LIMB_EXPONENT") ? 1 : 2;
     const auto silu = signed_words(checkpoint, compact ? 513 : 32769);
     const ForwardShape shape{{t, heads, kv, width, tile, activation, std::max(3u, activation / 8 + 1),
-        unsigned(sizes[9]), unsigned(exp.size()), exponent_limbs, reuse_quotient}, hidden, middle, weight, weight / 8 + 1, gq, gk, tile, uint64_t(sizes[8]), compact, unsigned(gated_bits)};
+        unsigned(sizes[9]), unsigned(exp.size()), exponent_limbs, reuse_quotient}, hidden, middle, weight, weight / 8 + 1, gq, gk, tile, uint64_t(sizes[8]), compact, unsigned(gated_bits), mlp_q8};
     const size_t weight_count = size_t(2 * heads * width + 2 * kv * width + 3 * middle) * hidden + 2 * (hidden + width);
     if (chain) {
         if (index == 0) {
@@ -520,6 +521,8 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
         chain ? nullptr : reduction_offsets.data()};
     snapshot("model_reduction_plan");
     const bool stage_commitments = std::getenv("QWEN_GPU_COMMIT_AFTER_FORWARD") == nullptr;
+    if (std::getenv("QWEN_GPU_PROFILE_DOWN"))
+        trace.down_projection_stamps = memory.allocate<uint64_t>(2);
     const LayerInput job{device.blas, shape, input, trace, &native.forward, pcs.get(), fresh.data(), unsigned(fresh.size()), {},
         statement, steps.data(), unsigned(steps.size()), opening.get(), wire, checkpoints, timings,
         keys, stage_commitments ? native.writes.data() : nullptr, stage_commitments ? native.writes.size() : 0};
@@ -586,6 +589,12 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
         labels.insert(labels.end(), {"opening_session", "akita_opening", "proof_assembly"});
         for (size_t i = 0; i < labels.size(); ++i)
             std::cout << "stage_ms " << labels[i] << ' ' << double(stamps_host[i + 1] - stamps_host[i]) / 1e6 << '\n';
+        if (trace.down_projection_stamps) {
+            std::array<uint64_t, 2> times{};
+            check(cudaMemcpy(times.data(), trace.down_projection_stamps, sizeof(times), cudaMemcpyDeviceToHost),
+                  "read down projection timings");
+            std::cout << "stage_ms down_projection_forward " << double(times[1] - times[0]) / 1e6 << '\n';
+        }
         if (commit_stamps) {
             std::vector<uint64_t> times(2 * fresh.size());
             check(cudaMemcpy(times.data(), commit_stamps, times.size() * 8, cudaMemcpyDeviceToHost),

@@ -617,7 +617,8 @@ void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path, c
     std::ifstream in(path, std::ios::binary);
     const auto tag = read<char>(in, 8);
     const std::string format(tag.begin(), tag.end());
-    const bool reuse_quotient = format == "QWCUTR03";
+    const bool mlp_q8 = format == "QWCUTR04";
+    const bool reuse_quotient = mlp_q8 || format == "QWCUTR03";
     const bool compact = reuse_quotient || format == "QWCUTR02";
     require(compact || format == "QWCUTR01", "unexpected Qwen oracle");
     const auto x = read<uint64_t>(in, 21);
@@ -626,7 +627,7 @@ void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path, c
     const unsigned tokens = d(0), hidden = d(1), heads = d(2), kv = d(3), width = d(4), intermediate = d(5);
     const unsigned tile = std::min(tokens, 32u);
     const ForwardShape s{{tokens, heads, kv, width, tile, d(6), std::max(3u, d(6) / 8 + 1), d(10), d(12), d(13) <= 127 ? 1u : 2u, reuse_quotient},
-                         hidden, intermediate, d(7), d(7) / 8 + 1, d(8), d(9), tile, x[14], compact, gated_bits};
+                         hidden, intermediate, d(7), d(7) / 8 + 1, d(8), d(9), tile, x[14], compact, gated_bits, mlp_q8};
     const size_t n = size_t(tokens) * hidden, q = size_t(tokens) * heads * width;
     const size_t k = size_t(tokens) * kv * width, m = size_t(tokens) * intermediate;
     Device<int32_t> initial(read<int32_t>(in, n));

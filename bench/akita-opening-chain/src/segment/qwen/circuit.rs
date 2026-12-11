@@ -1021,6 +1021,7 @@ impl<'a> Builder<'a> {
         table: &[i64],
         bits: u32,
         gated_bits: u32,
+        product_shift: u32,
         check_activation: bool,
     ) -> Result<Vec<Cell>> {
         let len = gate.len();
@@ -1029,13 +1030,14 @@ impl<'a> Builder<'a> {
         let widths = [
             bits - 1,
             0,
-            scale.ilog2(),
+            product_shift,
             gated_bits,
             if check_activation { bits } else { 0 },
         ];
         self.native_region(NativeKind::Silu, len, &widths, (1 << 3) | (1 << 4));
         let offset = 1i128 << (bits - 1);
         let output_offset = 1i128 << (gated_bits - 1);
+        let rounding_scale = 1i128 << product_shift;
         let groups = self.digit_tensors(len, &widths, (1 << 3) | (1 << 4));
         self.selector_rows += len * table.len().next_power_of_two().ilog2().div_ceil(4) as usize;
         let mut quotients = if self.witness.is_some() {
@@ -1051,14 +1053,14 @@ impl<'a> Builder<'a> {
                 let upper = (x - limit).max(0);
                 let address = (clipped + limit) as u16;
                 let activation = i128::from(table[address as usize]) + upper;
-                let product = activation * self.read(up.into()) + scale / 2;
+                let product = activation * self.read(up.into()) + rounding_scale / 2;
                 (
                     address,
                     [
                         lower + upper,
                         0,
-                        product.rem_euclid(scale),
-                        product.div_euclid(scale) + output_offset,
+                        product.rem_euclid(rounding_scale),
+                        product.div_euclid(rounding_scale) + output_offset,
                         activation + offset,
                     ],
                 )
@@ -1082,6 +1084,7 @@ impl<'a> Builder<'a> {
                 (cells[0].group, cells[0].offset)
             };
             self.silu = Some(silu::Gate {
+                product_shift,
                 lookup: Lookup {
                     table: table.to_vec(),
                     group: 0,

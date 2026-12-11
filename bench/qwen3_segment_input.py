@@ -23,14 +23,24 @@ def main():
     parser.add_argument("--separate-exponent-address", action="store_true",
                         help="keep the redundant address in the compact comparison profile")
     parser.add_argument("--gated-bounds", type=Path, help="layer bounds for compact Q14 norm and Q4 gate")
+    parser.add_argument("--mlp-q8", action="store_true",
+                        help="keep the exact up dot, round the gated product to Q8")
     args = parser.parse_args()
+    if args.mlp_q8 and (not args.compact_nonlinear or args.separate_exponent_address or not args.gated_bounds):
+        parser.error("--mlp-q8 requires compact quotient reuse and checkpoint gated bounds")
     if (args.gated_bounds or args.separate_exponent_address) and not args.compact_nonlinear:
         parser.error("--gated-bounds and --separate-exponent-address require --compact-nonlinear")
     gated_bits = {}
     if args.gated_bounds:
         for row in json.loads(args.gated_bounds.read_text()):
             if (row["norm"], row["gate"]) == (14, 4):
-                gated_bits[row["layer"] - 1] = row["signed_bits"]
+                bits = row["signed_bits"]
+                if args.mlp_q8:
+                    # Moving the up and gated rounds adds at most 8192 plus half
+                    # an up-projection rounding unit times the Q4 SiLU bound.
+                    wide = (row["bound"] << 14) + 8192 + (512 << 13)
+                    bits = ((wide + (1 << 15)) >> 16).bit_length() + 1
+                gated_bits[row["layer"] - 1] = bits
         if any(layer not in gated_bits for layer in range(args.layers)):
             parser.error("missing Q14 norm / Q4 gate bounds for requested layers")
     config = json.loads((args.checkpoint / "config.json").read_text())
@@ -91,6 +101,8 @@ def main():
     magic = b"QWEN3S11"
     if args.compact_nonlinear:
         magic = b"QWEN3S12" if args.separate_exponent_address else b"QWEN3S13"
+    if args.mlp_q8:
+        magic = b"QWEN3S14"
     sink = nullcontext(sys.stdout.buffer) if str(args.output) == "-" else args.output.open("wb")
     with sink as stream:
         for layer in range(args.layers):

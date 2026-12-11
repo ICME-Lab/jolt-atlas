@@ -117,21 +117,28 @@ __global__ void residual(const int32_t* a, const int32_t* b, int32_t* output,
 struct SiluDigits { Digits value[6]; };
 
 __global__ void gated(const int32_t* gate, const int32_t* up, const int32_t* table,
-                      int32_t* output, size_t size, unsigned shift, unsigned gated_bits,
+                      int32_t* output, size_t size, unsigned table_shift, unsigned product_shift, unsigned gated_bits,
                       SiluDigits digits, unsigned* valid) {
     for (size_t i = blockIdx.x * size_t(blockDim.x) + threadIdx.x; i < size;
          i += size_t(gridDim.x) * blockDim.x) {
-        const int32_t silu_scale = int32_t{1} << shift;
+        const int32_t silu_scale = int32_t{1} << table_shift;
+        const int64_t divisor = int64_t{1} << product_shift;
         const int32_t silu_limit = 16 * silu_scale;
         const int32_t x = gate[i], address = min(silu_limit, max(-silu_limit, x)) + silu_limit;
         const int32_t lower = max(0, -silu_limit - x), upper = max(0, x - silu_limit);
         const int64_t activation = int64_t(table[address]) + upper;
-        const int64_t numerator = activation * up[i] + silu_scale / 2;
-        const int32_t q = checked(numerator >> shift, gated_bits, valid);
-        const int64_t fields[]{lower + upper, 0, int64_t(uint64_t(numerator) & (silu_scale - 1)), q, activation, address};
+        const int64_t numerator = activation * up[i] + divisor / 2;
+        const int32_t q = checked(numerator >> product_shift, gated_bits, valid);
+        const int64_t fields[]{lower + upper, 0, int64_t(uint64_t(numerator) & (divisor - 1)), q, activation, address};
         for (unsigned j = 0; j < 6; ++j) emit(digits.value[j], i, uint64_t(fields[j]), valid);
         output[i] = q;
     }
+}
+
+__global__ void stamp_down_projection(uint64_t* stamp) {
+    uint64_t time;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(time));
+    *stamp = time;
 }
 
 bool supported(ForwardShape s) {
@@ -139,7 +146,8 @@ bool supported(ForwardShape s) {
         !s.intermediate || s.intermediate > 8192 || !s.epsilon || !s.projection_rows ||
         s.attention.width % 2 || s.q_gain_bits < 2 || s.k_gain_bits < 2 ||
         s.q_gain_bits > s.weight_bits || s.k_gain_bits > s.weight_bits ||
-        s.gated_bits < 2 || s.gated_bits > 30 || (!s.compact_nonlinear && s.gated_bits != 30)) return false;
+        s.gated_bits < 2 || s.gated_bits > 30 ||
+        (!s.compact_nonlinear && (s.gated_bits != 30 || s.mlp_q8))) return false;
     for (unsigned width : {s.hidden, s.attention.width}) {
         const uint64_t a = uint64_t{1} << (s.attention.activation_bits - 1);
         const unsigned factor = 4096 / std::gcd(width, 4096u);
@@ -159,11 +167,14 @@ ProjectionShape forward_projection_shape(ForwardShape s, unsigned projection) {
     const unsigned input_bits = projection == 6 ? s.gated_bits : a.activation_bits;
     const bool compact_gate = projection == 4 && s.compact_nonlinear;
     const unsigned output_bits = projection == 4 || projection == 5
-        ? std::min(a.activation_bits, mlp_bits) - (compact_gate ? 6 : 0) : a.activation_bits;
+        ? std::min(a.activation_bits, mlp_bits) - (compact_gate ? 6 : 0) +
+            (s.mlp_q8 && projection == 5 ? 10 : 0) : a.activation_bits;
     const unsigned input_limbs = projection == 6 && s.compact_nonlinear && input_bits == 24
         ? 3 : input_bits / 8 + 1;
+    const unsigned shift = compact_gate ? 16 : s.mlp_q8 && projection == 5 ? 0 :
+        s.mlp_q8 && projection == 6 ? 8 : 10;
     return {a.tokens, inputs[projection], outputs[projection], std::min(a.tokens, s.projection_rows),
-            input_bits, input_limbs, s.weight_bits, s.weight_limbs, output_bits, compact_gate ? 16u : 10u};
+            input_bits, input_limbs, s.weight_bits, s.weight_limbs, output_bits, shift};
 }
 
 size_t forward_workspace_bytes(ForwardShape s) {
@@ -246,9 +257,14 @@ cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream, Forwar
     SiluDigits silicon{};
     std::copy_n(d.silu, 6, silicon.value);
     gated<<<blocks(mlp), threads, 0, stream>>>(trace.gate, trace.up, in.silu, trace.gated, mlp,
-        s.compact_nonlinear ? 4 : 10, s.gated_bits, silicon, trace.valid);
+        s.compact_nonlinear ? 4 : 10, s.mlp_q8 ? 16 : s.compact_nonlinear ? 4 : 10,
+        s.gated_bits, silicon, trace.valid);
     if (!mark(mlp_silu)) return CUBLAS_STATUS_EXECUTION_FAILED;
+    if (trace.down_projection_stamps)
+        stamp_down_projection<<<1, 1, 0, stream>>>(trace.down_projection_stamps);
     status = project(6, trace.gated, trace.output, trace.residual, true);
+    if (status == CUBLAS_STATUS_SUCCESS && trace.down_projection_stamps)
+        stamp_down_projection<<<1, 1, 0, stream>>>(trace.down_projection_stamps + 1);
     if (status == CUBLAS_STATUS_SUCCESS && !mark(down_projection)) return CUBLAS_STATUS_EXECUTION_FAILED;
     return status;
 }

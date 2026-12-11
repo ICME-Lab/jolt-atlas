@@ -123,7 +123,7 @@ __global__ void silu_terms_kernel(SiluRelation in, Memory m) {
         address.entries = in.lookup.entries;
         m.digits[1] = address;
         *m.claim = {};
-        const int c = (in.lookup.entries - 1) / 2, d = 2 * c, scale = c / 16;
+        const int c = (in.lookup.entries - 1) / 2, d = 2 * c, scale = in.product_shift ? 1 << in.product_shift : c / 16;
         const int coefficients[silu_terms]{
             c, -c, -c*c, 1, -c, 1, -d, d, 1, -d*scale, -d, d*(scale/2), d, -d, -1};
         constexpr unsigned relations[silu_terms]{0,0,0,0,0,1,1,2,2,2,2,2,3,3,3};

@@ -38,6 +38,8 @@ pub struct Layout {
     pub compact_nonlinear: bool,
     pub reuse_exponent_quotient: bool,
     pub gated_bits: u32,
+    /// Keep the exact up dot and round the gated product to Q8.
+    pub mlp_q8: bool,
     pub qk_gain_bits: [u32; 2],
     pub epsilon: i64,
     pub exponent_shift: u32,
@@ -106,7 +108,7 @@ impl Layout {
             intermediate,
             ..
         } = *self;
-        if !(2..=GATED_BITS).contains(&self.gated_bits)
+        if (self.mlp_q8 && !self.reuse_exponent_quotient) || !(2..=GATED_BITS).contains(&self.gated_bits)
             || (!self.compact_nonlinear && (self.gated_bits != GATED_BITS || self.reuse_exponent_quotient))
             || (self.compact_nonlinear && self.epsilon < 65)
             || tokens == 0
@@ -239,7 +241,11 @@ impl Layout {
                 } else if i == 4 {
                     (1 << (self.gate_width() - 1), scale * scale * (Q / self.nonlinear_scale()) as u128)
                 } else {
-                    (1 << (self.activation_bits.min(MLP_BITS) - 1), scale * scale)
+                    if self.mlp_q8 {
+                        (1 << (self.activation_bits.min(MLP_BITS) + Q.ilog2() - 1), scale)
+                    } else {
+                        (1 << (self.activation_bits.min(MLP_BITS) - 1), scale * scale)
+                    }
                 };
                 for row in weights[offset..offset + size].chunks_exact(h) {
                     let mut squared = 0u128;
@@ -623,23 +629,25 @@ impl Layout {
             &matrices[5],
             self.hidden,
             self.intermediate,
-            Q.ilog2(),
-            mlp_bits,
+            if self.mlp_q8 { 0 } else { Q.ilog2() },
+            if self.mlp_q8 { mlp_bits + Q.ilog2() } else { mlp_bits },
             None,
         )?;
         let activation_max = (1i128 << (self.gate_width() - 1)) - 1;
         // Above the LUT domain the endpoint is increased by at most the excess.
         let last = i128::from(self.silu[self.silu.len() - 1]);
         let check_activation = last + (activation_max - 16 * self.nonlinear_scale()).max(0) > activation_max;
+        let product_shift = if self.mlp_q8 { 16 } else { self.nonlinear_scale().ilog2() };
         let gated = b
-            .gated_silu(&gate, &up, &self.silu, self.gate_width(), self.gated_bits, check_activation)
+            .gated_silu(&gate, &up, &self.silu, self.gate_width(), self.gated_bits, product_shift,
+                        check_activation)
             .map_err(|error| format!("gated SiLU: {error}"))?;
         let output = b.project(
             &gated,
             &matrices[6],
             self.intermediate,
             self.hidden,
-            Q.ilog2(),
+            if self.mlp_q8 { 8 } else { Q.ilog2() },
             self.activation_bits,
             Some((&skip, OUTPUT)),
         )?;
@@ -677,6 +685,9 @@ impl Layout {
             domain.extend_from_slice(
                 format!("/compact/{}/{}", self.gated_bits, self.reuse_exponent_quotient).as_bytes(),
             );
+        }
+        if self.mlp_q8 {
+            domain.extend_from_slice(b"/mlp-q8");
         }
         Ok((
             Program {

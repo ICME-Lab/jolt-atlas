@@ -246,8 +246,8 @@ bool supported(ProjectionShape s) {
         s.input && s.input <= 8192 && s.output && s.output <= 8192 &&
         s.input_bits >= 2 && s.input_bits <= 30 && s.weight_bits >= 2 && s.weight_bits <= 24 &&
         s.output_bits >= 2 && s.output_bits <= 30 && s.weight_limbs && s.weight_limbs <= 4 &&
-        s.input_limbs && s.input_limbs <= 4 && s.shift >= 1 && s.shift <= 16 &&
-        (uint64_t{1} << (s.input_bits + s.weight_bits - 2)) <= (INT64_MAX - (int64_t{1} << (s.shift - 1))) / s.input;
+        s.input_limbs && s.input_limbs <= 4 && s.shift <= 16 &&
+        (uint64_t{1} << (s.input_bits + s.weight_bits - 2)) <= (INT64_MAX - ((int64_t{1} << s.shift) / 2)) / s.input;
 }
 
 Buffers projection_buffers(Arena& a, ProjectionShape s) {

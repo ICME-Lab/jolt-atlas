@@ -26,9 +26,10 @@ pub(super) fn read_layout(
     let mut magic = [0; 8];
     reader.read_exact(&mut magic)?;
     match &magic {
-        b"QWEN3S11" => artifact::layout(reader, false, false),
-        b"QWEN3S12" => artifact::layout(reader, true, false),
-        b"QWEN3S13" => artifact::layout(reader, true, true),
+        b"QWEN3S11" => artifact::layout(reader, false, false, false),
+        b"QWEN3S12" => artifact::layout(reader, true, false, false),
+        b"QWEN3S13" => artifact::layout(reader, true, true, false),
+        b"QWEN3S14" => artifact::layout(reader, true, true, true),
         _ => Err("invalid Qwen3 checkpoint stream".into()),
     }
 }
@@ -67,7 +68,9 @@ pub fn cuda_trace_oracle(mut reader: impl Read, output: impl Write) -> Result<()
         return Err("CUDA trace fixture does not match the registered selector count".into());
     }
     let mut out = BufWriter::new(output);
-    out.write_all(if layout.reuse_exponent_quotient {
+    out.write_all(if layout.mlp_q8 {
+        b"QWCUTR04"
+    } else if layout.reuse_exponent_quotient {
         b"QWCUTR03"
     } else if layout.compact_nonlinear {
         b"QWCUTR02"

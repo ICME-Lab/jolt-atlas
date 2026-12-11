@@ -3,6 +3,7 @@ use super::*;
 use shout::Lookup;
 
 pub struct Gate {
+    pub(super) product_shift: u32,
     pub(super) lookup: Lookup,
     // Input, multiplier, overflow magnitude, rounding remainder, quotient.
     pub(super) sources: [(usize, usize); 5],
@@ -23,6 +24,10 @@ impl Gate {
             return Err("invalid SiLU lookup domain".into());
         }
         append_word(bytes, rows);
+        let normal_shift = ((self.lookup.table.len() - 1) / 32).ilog2();
+        if self.product_shift != normal_shift {
+            append_word(bytes, self.product_shift as usize);
+        }
         for &value in &self.lookup.table {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
@@ -63,7 +68,7 @@ impl Gate {
             3 + usize::from(self.activation.is_some()),
         )?;
         let c = ((self.lookup.table.len() - 1) / 2) as i64;
-        let scale = c / 16;
+        let scale = 1i64 << self.product_shift;
         let denominator = 2 * c;
         let mut terms = Vec::new();
         let mut term = |relation: usize, coefficient, a, b, third| {

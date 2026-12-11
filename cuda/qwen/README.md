@@ -128,6 +128,14 @@ same-proof comparison against two weight limbs.
 lengths, checks byte-for-byte output agreement, and reports GPU time and
 scratch bytes. Select a catalog row that covers all profiles in a paired run.
 
+For an isolated MLP comparison, add `--mlp-q8` to the compact export. It
+keeps the integer up dot, rounds the SiLU product to Q8, and uses an
+eight-bit shift after the down projection. This export requires the
+checkpoint-specific gated bounds file. Export its public proof case again
+against the same catalog row. Both profiles still use dense causal
+Attention. Set `QWEN_GPU_PROFILE_DOWN=1` on both runs to measure the down
+projection within the forward graph.
+
 Set `QWEN_GPU_PROFILE_SHOUT=1` to time the address and row rounds for each
 Shout shard. The first three row rounds evaluate from compact keys and
 small challenge-weighted tables. After the first two row challenges,

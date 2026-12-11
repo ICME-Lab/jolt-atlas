@@ -16,7 +16,7 @@ use akita_types::CommittedGroup;
 
 use super::words;
 
-pub fn layout(reader: &mut impl Read, compact_nonlinear: bool, reuse_exponent_quotient: bool) -> Result<Layout> {
+pub fn layout(reader: &mut impl Read, compact_nonlinear: bool, reuse_exponent_quotient: bool, mlp_q8: bool) -> Result<Layout> {
     let dims = words(reader, 12)?;
     let gated_bits = if compact_nonlinear { words(reader, 1)?[0].try_into()? } else { 30 };
     let dim = |i: usize| usize::try_from(dims[i]);
@@ -28,6 +28,7 @@ pub fn layout(reader: &mut impl Read, compact_nonlinear: bool, reuse_exponent_qu
         compact_nonlinear,
         reuse_exponent_quotient,
         gated_bits,
+        mlp_q8,
         tokens: dim(0)?,
         hidden: dim(1)?,
         heads: dim(2)?,
@@ -83,7 +84,9 @@ pub fn write_statement(
     segment: &Segment,
     artifact: &[u8],
 ) -> Result<()> {
-    statement.write_all(if layout.reuse_exponent_quotient {
+    statement.write_all(if layout.mlp_q8 {
+        b"QW19PUBL"
+    } else if layout.reuse_exponent_quotient {
         b"QW18PUBL"
     } else if layout.compact_nonlinear {
         b"QW17PUBL"
@@ -129,14 +132,16 @@ pub fn write_statement(
 }
 
 pub fn verify(bytes: &[u8], proof_path: &Path) -> Result<()> {
-    let (mut statement, compact, reuse) = if let Some(data) = bytes.strip_prefix(b"QW18PUBL") {
-        (data, true, true)
+    let (mut statement, compact, reuse, mlp_q8) = if let Some(data) = bytes.strip_prefix(b"QW19PUBL") {
+        (data, true, true, true)
+    } else if let Some(data) = bytes.strip_prefix(b"QW18PUBL") {
+        (data, true, true, false)
     } else if let Some(data) = bytes.strip_prefix(b"QW17PUBL") {
-        (data, true, false)
+        (data, true, false, false)
     } else {
-        (bytes.strip_prefix(b"QW16PUBL").ok_or("invalid public statement format")?, false, false)
+        (bytes.strip_prefix(b"QW16PUBL").ok_or("invalid public statement format")?, false, false, false)
     };
-    let layout = layout(&mut statement, compact, reuse)?;
+    let layout = layout(&mut statement, compact, reuse, mlp_q8)?;
     let partitions: Vec<_> = words(&mut statement, 3)?
         .into_iter()
         .map(usize::try_from)

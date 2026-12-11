@@ -1,0 +1,58 @@
+{
+  "model": "Qwen3-0.6B",
+  "scope": "First layer, registered virtual projections, full causal attention",
+  "baseline": "Compact Q10 with Softmax quotient reuse",
+  "candidate": "Exact Q20 up projection, gated product rounded to Q8, down output Q10",
+  "layout_checks": [
+    {
+      "tokens": 128,
+      "schedule": "akita-opening-chain/results/qwen3-v16-schedule-sweep/schedule-128.akita",
+      "schedule_sha256": "c7356c18d68d6408149aaaeb8cec45e0c26b53a6cfd4503d2f3e4612458f5dd9",
+      "selector_rows": {
+        "baseline": 29620496,
+        "candidate": 29096208
+      },
+      "selector_rows_removed": 524288
+    },
+    {
+      "tokens": 2048,
+      "schedule": "akita-opening-chain/results/qwen3-v16-schedule-sweep/schedule-2048.akita",
+      "schedule_sha256": "586331f2157a8b024b98342ec34e9ffc69ce8c4bb524f48bae59fb64eb1fb1ca",
+      "selector_rows": {
+        "baseline": 797052944,
+        "candidate": 788664336
+      },
+      "selector_rows_removed": 8388608
+    }
+  ],
+  "first_layer_down_input": {
+    "baseline_signed_bits": 21,
+    "candidate_signed_bits": 19,
+    "baseline_limbs": 3,
+    "candidate_limbs": 3
+  },
+  "down_input_limbs_by_layer": {
+    "3_to_3": 18,
+    "4_to_3": 7,
+    "4_to_4": 3
+  },
+  "cpu_proof_check": {
+    "tokens": 3,
+    "profile": "candidate",
+    "verified": true
+  },
+  "cuda_build": {
+    "architecture": "sm_86",
+    "host_build": "Linux x86-64 CUDA 13.3 container on Mac",
+    "targets": [
+      "qwen-prove",
+      "components-check"
+    ]
+  },
+  "cuda_measurement": {
+    "device": "NVIDIA A40",
+    "tokens": 128,
+    "completed": false,
+    "reason": "The SSH connection timed out before starting the benchmark. Both reusable A40 Pods then lacked free GPUs on restart."
+  }
+}

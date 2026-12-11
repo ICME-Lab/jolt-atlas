@@ -174,7 +174,7 @@ size_t forward_workspace_bytes(ForwardShape s) {
 }
 
 cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream, ForwardShape s, ForwardInput in,
-                              ForwardTrace trace, const ForwardDigits& d, void* memory, size_t bytes) {
+                              ForwardTrace trace, const ForwardDigits& d, void* memory, size_t bytes, const cudaEvent_t* boundaries) {
     const size_t need = forward_workspace_bytes(s);
     if (!need || bytes < need || !handle || !memory || uintptr_t(memory) % 256 ||
         !trace.valid || !in.hidden || !in.cosine || !in.sine || !in.exponent || !in.silu ||
@@ -199,12 +199,17 @@ cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream, Forwar
             {y, skip, d.projection[i].remainder, d.projection[i].quotient, trace.valid},
             work, bytes - temp_bytes, pack);
     };
+    const auto mark = [&](ForwardBoundary boundary) {
+        return !boundaries || cudaEventRecord(boundaries[boundary], stream) == cudaSuccess;
+    };
     input_digits<<<blocks(hidden), threads, 0, stream>>>(in.hidden, hidden, a.activation_bits, d.input, trace.valid);
     norm(0, in.hidden, trace.normal, a.tokens, s.hidden, s.weight_bits);
+    if (!mark(input_normalization)) return CUBLAS_STATUS_EXECUTION_FAILED;
     auto status = project(0, trace.normal, trace.query, nullptr, true);
     if (status == CUBLAS_STATUS_SUCCESS) status = project(1, trace.normal, trace.key, nullptr, false);
     if (status == CUBLAS_STATUS_SUCCESS) status = project(2, trace.normal, trace.value, nullptr, false);
     if (status != CUBLAS_STATUS_SUCCESS) return status;
+    if (!mark(qkv_projection)) return CUBLAS_STATUS_EXECUTION_FAILED;
     for (unsigned i = 0; i < 2; ++i) {
         const unsigned heads = i ? a.kv_heads : a.heads;
         const auto x = i ? trace.key : trace.query;
@@ -213,22 +218,29 @@ cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream, Forwar
         rotate<<<blocks(size), threads, 0, stream>>>(temp, x, in.sine, in.cosine, size, heads,
             a.width, a.activation_bits, d.rotary[i], trace.valid);
     }
+    if (!mark(qk_rotation)) return CUBLAS_STATUS_EXECUTION_FAILED;
     status = record_attention(handle, stream, a,
         {trace.query, trace.key, trace.value, in.exponent},
         {trace.attended, trace.attention_rows, trace.valid, trace.attention_scores,
          trace.attention_maximum, trace.attention_winner}, work, bytes - temp_bytes);
+    if (status == CUBLAS_STATUS_SUCCESS && !mark(attention_value)) return CUBLAS_STATUS_EXECUTION_FAILED;
     if (status == CUBLAS_STATUS_SUCCESS) status = project(3, trace.attended, trace.attention_output, nullptr, true);
     if (status != CUBLAS_STATUS_SUCCESS) return status;
     residual<<<blocks(hidden), threads, 0, stream>>>(in.hidden, trace.attention_output, trace.residual,
         hidden, a.activation_bits, d.residual, trace.valid);
     norm(3, trace.residual, trace.mlp_normal, a.tokens, s.hidden, s.weight_bits);
+    if (!mark(attention_residual)) return CUBLAS_STATUS_EXECUTION_FAILED;
     status = project(4, trace.mlp_normal, trace.gate, nullptr, true);
     if (status == CUBLAS_STATUS_SUCCESS) status = project(5, trace.mlp_normal, trace.up, nullptr, false);
     if (status != CUBLAS_STATUS_SUCCESS) return status;
+    if (!mark(mlp_gate_up)) return CUBLAS_STATUS_EXECUTION_FAILED;
     SiluDigits silicon{};
     std::copy_n(d.silu, 6, silicon.value);
     gated<<<blocks(mlp), threads, 0, stream>>>(trace.gate, trace.up, in.silu, trace.gated, mlp, silicon, trace.valid);
-    return project(6, trace.gated, trace.output, trace.residual, true);
+    if (!mark(mlp_silu)) return CUBLAS_STATUS_EXECUTION_FAILED;
+    status = project(6, trace.gated, trace.output, trace.residual, true);
+    if (status == CUBLAS_STATUS_SUCCESS && !mark(down_projection)) return CUBLAS_STATUS_EXECUTION_FAILED;
+    return status;
 }
 
 } // namespace qwen_cuda

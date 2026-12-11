@@ -4,6 +4,9 @@
 #include "maximum.cuh"
 
 #include <algorithm>
+#include <array>
+#include <iomanip>
+#include <string_view>
 #include <cstdlib>
 #include <fstream>
 #include <memory>
@@ -25,6 +28,27 @@ void check(cublasStatus_t status) {
 }
 void require(bool good, const char* message) {
     if (!good) throw std::runtime_error(message);
+}
+
+struct Event {
+    cudaEvent_t value{};
+    Event() { check(cudaEventCreate(&value)); }
+    ~Event() { cudaEventDestroy(value); }
+};
+
+float elapsed(cudaEvent_t first, cudaEvent_t last) {
+    float ms;
+    check(cudaEventElapsedTime(&ms, first, last));
+    return ms;
+}
+
+template<class F> void measure(cudaStream_t stream, const char* label, F run) {
+    Event begin, end;
+    check(cudaEventRecord(begin.value, stream));
+    check(run());
+    check(cudaEventRecord(end.value, stream));
+    check(cudaEventSynchronize(end.value));
+    std::cout << "gpu_ms " << label << ' ' << elapsed(begin.value, end.value) << std::endl;
 }
 
 template<class T> struct Device {
@@ -88,8 +112,8 @@ void product_check(cudaStream_t stream) {
     Device<ProductTerm> term(ProductTerm{nullptr, 0, 1});
     const ProductInput input{columns.data, term.data, 2, 1, bits, unweighted, z.data, root.data, transcript.data};
     Device<uint8_t> work(product_workspace_bytes(input)), proof(size_t(bits * 48 - unweighted * 16 + 32));
-    check(record_product(input, {proof.data, point.data, terminal.data, valid.data, final.data}, work.data, work.size,
-                         stream));
+    measure(stream, "product_2048", [&] { return record_product(input, {proof.data, point.data, terminal.data, valid.data, final.data}, work.data, work.size,
+                         stream); });
     check(cudaStreamSynchronize(stream));
     require(valid.read()[0] == 1, "product flagged invalid");
     const auto points = point.read();
@@ -150,8 +174,8 @@ void lookup_check(cudaStream_t stream) {
     const LookupInput input{{left.data, right.data}, public_table.data, z.data, q.data, g.data, t.data,
         live, entries, 2, bits, transcript.data};
     Device<uint8_t> proof(lookup_proof_bytes(input)), work(lookup_workspace_bytes(input));
-    check(record_lookup(input, {proof.data, address.data, point.data, lanes.data, values.data, valid.data},
-                        work.data, work.size, stream));
+    measure(stream, "lookup_523", [&] { return record_lookup(input, {proof.data, address.data, point.data, lanes.data, values.data, valid.data},
+                        work.data, work.size, stream); });
     check(cudaStreamSynchronize(stream));
     require(valid.read()[0] == 1, "lookup terminal identity failed");
     const auto actual = values.read(), row = point.read(), addr = address.read();
@@ -194,8 +218,8 @@ void selector_check(cudaStream_t stream) {
     Device<Ext> point(bits + 4), value(size_t{1}), root(size_t{1}), h(size_t{1});
     const SelectorInput input{keys.data, intervals.data, 2, live, bits, z.data, g.data, b.data, t.data, transcript.data};
     Device<uint8_t> proof(size_t(32 + 48 * (bits + 4))), work(selector_workspace_bytes(input));
-    check(record_selector(input, {proof.data, point.data, value.data, root.data, h.data, valid.data},
-                          work.data, work.size, stream));
+    measure(stream, "shout_769", [&] { return record_selector(input, {proof.data, point.data, value.data, root.data, h.data, valid.data},
+                          work.data, work.size, stream); });
     check(cudaStreamSynchronize(stream));
     require(valid.read()[0] == 1, "selector terminal identity failed");
     require(same(hamming, h.read()[0]) && same(hamming + expected, root.read()[0]), "incorrect selector root");
@@ -233,7 +257,7 @@ void claim_check(cudaStream_t stream) {
     Device<const Ext*> values(first.data);
     Device<Duplex> transcript(Duplex{{}, 0, 17});
     Device<unsigned> valid(1u);
-    check(record_claim_batch({values.data, nullptr, mix.data, combined.data, 1, transcript.data, valid.data}, stream));
+    measure(stream, "claim_batch_1", [&] { return record_claim_batch({values.data, nullptr, mix.data, combined.data, 1, transcript.data, valid.data}, stream); });
     ClaimForm form{};
     form.mixing = mix.data;
     form.constant = {1, 0};
@@ -245,7 +269,7 @@ void claim_check(cudaStream_t stream) {
     const ProjectionDigitReduction input{{forms.data, 1, coefficients.data, count, count, valid.data},
         digits.data, 2, combined.data, transcript.data};
     Device<uint8_t> proof(size_t{32}), work(projection_digits_workspace_bytes(input));
-    check(record_projection_digits(input, {proof.data, message.data}, work.data, work.size, stream));
+    measure(stream, "digit_claim_513", [&] { return record_projection_digits(input, {proof.data, message.data}, work.data, work.size, stream); });
     check(cudaStreamSynchronize(stream));
     require(valid.read()[0] == 1 && same(combined.read()[0], claim), "opening form combination is incorrect");
     auto encoded = proof.read();
@@ -273,8 +297,8 @@ void maximum_check(cudaStream_t stream) {
     Device<unsigned> valid(1u);
     const MaximumInput input{score_table.data, winner.data, z.data, root.data, tokens, transcript.data};
     Device<uint8_t> proof(maximum_proof_bytes(input)), work(maximum_workspace_bytes(input));
-    check(record_maximum(input, {proof.data, keys.data, rows.data, bit_point.data, score.data,
-        bit_value.data, valid.data}, work.data, work.size, stream));
+    measure(stream, "maximum_73", [&] { return record_maximum(input, {proof.data, keys.data, rows.data, bit_point.data, score.data,
+        bit_value.data, valid.data}, work.data, work.size, stream); });
     check(cudaStreamSynchronize(stream));
     require(valid.read()[0] == 1, "maximum terminal identity failed");
     const auto k = keys.read(), r = rows.read(), b = bit_point.read(), values = bit_value.read();
@@ -306,7 +330,7 @@ void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path) {
     const auto x = read<uint64_t>(in, 21);
     const auto d = [&](unsigned i) { return unsigned(x[i]); };
     const unsigned tokens = d(0), hidden = d(1), heads = d(2), kv = d(3), width = d(4), intermediate = d(5);
-    const unsigned tile = std::min(tokens, 2u);
+    const unsigned tile = std::min(tokens, 32u);
     const ForwardShape s{{tokens, heads, kv, width, tile, d(6), 3, d(10), d(12)},
                          hidden, intermediate, d(7), d(7) / 8 + 1, d(8), d(9), tile, x[14]};
     const size_t n = size_t(tokens) * hidden, q = size_t(tokens) * heads * width;
@@ -345,24 +369,90 @@ void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path) {
     Device<uint8_t> work(forward_workspace_bytes(s));
     ForwardTrace trace{norm.data, query.data, key.data, value.data, attended.data, projected.data, residual.data,
         mlp_norm.data, gate.data, up.data, gated.data, output.data, nullptr, rows.data, valid.data};
-    check(record_forward(blas, stream, s, input, trace, ForwardDigits{}, work.data, work.size));
+    constexpr unsigned samples = 21;
+    const char* labels[]{"input_norm", "qkv", "qk_norm_rope", "attention", "attention_projection_residual_norm",
+        "gate_up", "silu", "down"};
+    std::array<Event, forward_boundaries> events;
+    std::array<cudaEvent_t, forward_boundaries> boundaries;
+    for (unsigned i = 0; i < forward_boundaries; ++i) boundaries[i] = events[i].value;
+    Event start, end;
+    const auto record = [&](const cudaEvent_t* markers) {
+        return record_forward(blas, stream, s, input, trace, ForwardDigits{}, work.data, work.size, markers);
+    };
+    check(record(nullptr));
     check(cudaStreamSynchronize(stream));
     require(valid.read()[0] == 1, "forward flagged invalid");
     require(output.read() == expected, "full Qwen block output differs from the CPU oracle");
+    cudaGraph_t graph{};
+    cudaGraphExec_t executable{};
+    check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
+    const auto recorded = record(nullptr);
+    const auto ended = cudaStreamEndCapture(stream, &graph);
+    check(recorded);
+    check(ended);
+    check(cudaGraphInstantiate(&executable, graph, 0));
+    check(cudaGraphDestroy(graph));
+    check(cudaGraphUpload(executable, stream));
+    check(cudaGraphLaunch(executable, stream));
+    check(cudaStreamSynchronize(stream));
+    require(output.read() == expected, "CUDA graph output differs from the CPU oracle");
+    std::vector<float> total, resident, sections[forward_boundaries];
+    for (unsigned sample = 0; sample < samples; ++sample) {
+        check(cudaEventRecord(start.value, stream));
+        check(record(nullptr));
+        check(cudaEventRecord(end.value, stream));
+        check(cudaEventSynchronize(end.value));
+        total.push_back(elapsed(start.value, end.value));
+        check(cudaEventRecord(start.value, stream));
+        check(cudaGraphLaunch(executable, stream));
+        check(cudaEventRecord(end.value, stream));
+        check(cudaEventSynchronize(end.value));
+        resident.push_back(elapsed(start.value, end.value));
+        check(cudaEventRecord(start.value, stream));
+        check(record(boundaries.data()));
+        check(cudaEventSynchronize(boundaries.back()));
+        for (unsigned i = 0; i < forward_boundaries; ++i)
+            sections[i].push_back(elapsed(i ? boundaries[i - 1] : start.value, boundaries[i]));
+    }
+    check(cudaGraphExecDestroy(executable));
+    const auto median = [](auto& values) {
+        std::sort(values.begin(), values.end());
+        return values[values.size() / 2];
+    };
+    std::cout << "forward tokens=" << tokens << " hidden=" << hidden << " heads=" << heads
+              << " kv_heads=" << kv << " samples=" << samples << " query_tile=" << tile << '\n';
+    std::cout << "median_gpu_ms forward_direct " << median(total) << '\n';
+    std::cout << "median_gpu_ms forward_graph " << median(resident) << '\n';
+    for (unsigned i = 0; i < forward_boundaries; ++i)
+        std::cout << "median_gpu_ms " << labels[i] << ' ' << median(sections[i]) << '\n';
 }
 
 } // namespace
 
 int main(int argc, char** argv) try {
-    require(argc <= 2, "expected optional Qwen trace oracle path");
+    require(argc <= 3, "expected [Qwen trace oracle path] [component|forward]");
+    const bool run_forward = argc >= 2 && (argc == 2 || std::string_view(argv[2]) == "forward");
+    const bool run_components = argc <= 2 || std::string_view(argv[2]) == "component";
+    require(run_forward || run_components, "expected component or forward");
+    std::cout << std::fixed << std::setprecision(6);
     cudaStream_t stream;
     check(cudaStreamCreate(&stream));
-    product_check(stream);
-    lookup_check(stream);
-    selector_check(stream);
-    claim_check(stream);
-    maximum_check(stream);
-    if (argc == 2) {
+    bool passed = true;
+    if (run_components) {
+        using Check = void (*)(cudaStream_t);
+        const std::pair<const char*, Check> tests[]{{"product", product_check}, {"lookup", lookup_check},
+            {"shout", selector_check}, {"claims", claim_check}, {"maximum", maximum_check}};
+        for (const auto& [name, test] : tests) {
+            try {
+                test(stream);
+                std::cout << "check " << name << " pass" << std::endl;
+            } catch (const std::exception& error) {
+                passed = false;
+                std::cerr << "check " << name << " fail " << error.what() << std::endl;
+            }
+        }
+    }
+    if (run_forward) {
         cublasHandle_t handle;
         check(cublasCreate(&handle));
         check(cublasSetStream(handle, stream));
@@ -370,7 +460,8 @@ int main(int argc, char** argv) try {
         check(cublasDestroy(handle));
     }
     check(cudaStreamDestroy(stream));
-    std::cout << "CUDA component checks passed\n";
+    if (passed) std::cout << "CUDA checks passed\n";
+    return passed ? 0 : 1;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

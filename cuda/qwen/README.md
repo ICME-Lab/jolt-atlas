@@ -46,7 +46,13 @@ cuda/qwen/build/sm_103/components-check /tmp/qwen-trace-oracle
 
 The last command requires an NVIDIA GPU. With no oracle argument, it
 checks compressed product rounds, a padded lookup, a native selector
-shard, signed projection digits, and a sparse causal maximum reduction. With an oracle it also checks the Qwen block's final hidden state
+shard, signed projection digits, and a sparse causal maximum reduction.
+These component timings are single CUDA event intervals on synthetic inputs.
+To time only the forward pass, append `forward` to the command with the
+oracle. The harness checks the output against the CPU oracle and reports
+21-run medians for direct launch, graph replay, and separately timed direct
+execution sections. The forward numbers start after weight upload and
+packing. With an oracle it also checks the Qwen block's final hidden state
 against the CPU fixture.
 
 ## Grouped Akita opening

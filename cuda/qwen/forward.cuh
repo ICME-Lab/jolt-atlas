@@ -37,10 +37,15 @@ struct ForwardDigits {
     Digits silu[6]; // lower, upper, remainder, quotient, activation, address
 };
 
+enum ForwardBoundary {
+    input_normalization, qkv_projection, qk_rotation, attention_value,
+    attention_residual, mlp_gate_up, mlp_silu, down_projection, forward_boundaries
+};
+
 size_t forward_workspace_bytes(ForwardShape shape);
 ProjectionShape forward_projection_shape(ForwardShape shape, unsigned projection);
 cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream,
     ForwardShape shape, ForwardInput input, ForwardTrace trace, const ForwardDigits& digits,
-    void* workspace, size_t workspace_bytes);
+    void* workspace, size_t workspace_bytes, const cudaEvent_t* boundaries = nullptr);
 
 } // namespace qwen_cuda

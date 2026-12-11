@@ -196,6 +196,40 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
         }
         if (offset != winner.len) return false;
     }
+    if (keys) {
+        const auto writes = [&](Kind type, size_t first, size_t count, ForwardBoundary ready) {
+            for (size_t i = first; i < first + count; ++i) {
+                const auto& region = kind(type)[i];
+                if (!region.len) continue;
+                for (const auto& field : region.values)
+                    for (unsigned j = 0; j < (field.bits + 3) / 4; ++j) {
+                        const auto column = field.columns[j];
+                        target.writes.push_back({column.start, region.len, column.stride, ready});
+                    }
+            }
+        };
+        constexpr ForwardBoundary projection_ready[]{
+            qkv_projection, qkv_projection, qkv_projection, attention_residual,
+            mlp_gate_up, mlp_gate_up, down_projection
+        };
+        constexpr ForwardBoundary norm_ready[]{
+            input_normalization, qk_rotation, qk_rotation, attention_residual
+        };
+        writes(Kind::Input, 0, 1, input_normalization);
+        for (unsigned i = 0; i < 7; ++i) writes(Kind::Projection, i, 1, projection_ready[i]);
+        for (unsigned i = 0; i < 4; ++i) {
+            writes(Kind::NormRows, i, 1, norm_ready[i]);
+            writes(Kind::NormEntries, i, 1, norm_ready[i]);
+        }
+        writes(Kind::Rotary, 0, 2, qk_rotation);
+        writes(Kind::Residual, 0, 1, attention_residual);
+        for (const auto type : {Kind::Winner, Kind::Gap, Kind::Denominator})
+            writes(type, 0, heads, attention_value);
+        writes(Kind::Attention, 0, 1, attention_value);
+        writes(Kind::Silu, 0, 1, mlp_silu);
+        target.writes.push_back({digits, score_rows * exponent_chunks, 1, attention_value});
+        target.writes.push_back({digits + score_rows * exponent_chunks, silu_rows * silu_chunks, 1, mlp_silu});
+    }
     out = std::move(target);
     return true;
 }

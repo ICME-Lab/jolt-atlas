@@ -1,0 +1,87 @@
+--- a/commitment.cuh
++++ b/commitment.cuh
+@@ -100,0 +101,8 @@
++// One-hot forward pipelines can record disjoint inner ranges as their keys
++// become available. Finish only after all live inner blocks have been written.
++size_t commitment_onehot_rows_per_block(const CommitmentPlan* plan);
++cudaError_t record_commitment_inner(CommitmentPlan* plan, const void* device_source, size_t coefficients,
++                                    unsigned first_block, unsigned block_count, cudaStream_t stream,
++                                    CommitmentWorkspace workspace);
++cudaError_t finish_commitment(CommitmentPlan* plan, size_t coefficients, cudaStream_t stream,
++                              CommitmentWorkspace workspace);
+--- a/commitment.cu
++++ b/commitment.cu
+@@ -810,9 +810,25 @@
+-cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size_t coefficients,
+-                              cudaStream_t stream, const CommitmentEvents* events, CommitmentWorkspace workspace) {
+-    if (!p || !device_source || !coefficients || coefficients > size_t(p->blocks) * p->inner.shape.degree *
+-        (p->inner.shape.width / p->inner_digits.count) || (p->tensor && coefficients % 2) ||
+-        (p->onehot_k && coefficients % p->onehot_k))
+-        return cudaErrorInvalidValue;
+-    if (!workspace.inputs && !workspace.products) workspace = commitment_workspace(p);
+-    if (!workspace.inputs || !workspace.products ||
+-        workspace.input_words < p->input_words || workspace.product_words < p->product_words)
++static size_t commitment_positions_per_block(const CommitmentPlan& p) {
++    return size_t(p.inner.shape.degree) * (p.inner.shape.width / p.inner_digits.count);
++}
++
++size_t commitment_onehot_rows_per_block(const CommitmentPlan* p) {
++    if (!p || !p->onehot_k) return 0;
++    const size_t positions = commitment_positions_per_block(*p);
++    return positions % p->onehot_k ? 0 : positions / p->onehot_k;
++}
++
++static bool commitment_size(const CommitmentPlan* p, size_t coefficients) {
++    return p && coefficients && coefficients <= size_t(p->blocks) * commitment_positions_per_block(*p) &&
++        (!p->tensor || coefficients % 2 == 0) && (!p->onehot_k || coefficients % p->onehot_k == 0);
++}
++
++static bool commitment_scratch(const CommitmentPlan* p, CommitmentWorkspace& workspace) {
++    if (!workspace.inputs && !workspace.products) workspace = commitment_workspace(p);
++    return workspace.inputs && workspace.products && workspace.input_words >= p->input_words &&
++        workspace.product_words >= p->product_words;
++}
++
++cudaError_t record_commitment_inner(CommitmentPlan* p, const void* device_source, size_t coefficients,
++                                    unsigned first, unsigned count, cudaStream_t stream,
++                                    CommitmentWorkspace workspace) {
++    if (!commitment_size(p, coefficients) || !device_source || !count || !commitment_scratch(p, workspace))
+@@ -819,0 +836,4 @@
++    const size_t per_block = commitment_positions_per_block(*p);
++    const unsigned live_blocks = unsigned(1 + (coefficients - 1) / per_block);
++    if (first >= live_blocks || count > live_blocks - first) return cudaErrorInvalidValue;
++    const unsigned end = first + count;
+@@ -822,4 +842,2 @@
+-    const size_t per_block = size_t(a.shape.degree) * (a.shape.width / p->inner_digits.count);
+-    const unsigned live_blocks = unsigned(1 + (coefficients - 1) / per_block);
+-    for (unsigned start = 0; start < live_blocks;) {
+-        const unsigned count = std::min(a.batch_tile, live_blocks - start);
++    for (unsigned start = first; start < end;) {
++        const unsigned count = std::min(a.batch_tile, end - start);
+@@ -842,2 +860,10 @@
+-    auto status = cudaGetLastError();
+-    if (status != cudaSuccess) return status;
++    return cudaGetLastError();
++}
++
++static cudaError_t finish_commitment(CommitmentPlan* p, size_t coefficients, cudaStream_t stream,
++                                     CommitmentWorkspace workspace, const CommitmentEvents* events) {
++    if (!commitment_size(p, coefficients) || !commitment_scratch(p, workspace)) return cudaErrorInvalidValue;
++    const unsigned live_blocks = unsigned(1 + (coefficients - 1) / commitment_positions_per_block(*p));
++    const auto& a = p->inner;
++    const size_t a_stride = size_t(a.shape.degree) * p->inner_rows;
++    auto status = cudaSuccess;
+@@ -879,0 +906,13 @@
++cudaError_t finish_commitment(CommitmentPlan* p, size_t coefficients, cudaStream_t stream,
++                              CommitmentWorkspace workspace) {
++    return finish_commitment(p, coefficients, stream, workspace, nullptr);
++}
++
++cudaError_t record_commitment(CommitmentPlan* p, const void* device_source, size_t coefficients,
++                              cudaStream_t stream, const CommitmentEvents* events, CommitmentWorkspace workspace) {
++    if (!commitment_size(p, coefficients)) return cudaErrorInvalidValue;
++    const unsigned live = unsigned(1 + (coefficients - 1) / commitment_positions_per_block(*p));
++    const auto status = record_commitment_inner(p, device_source, coefficients, 0, live, stream, workspace);
++    return status == cudaSuccess ? finish_commitment(p, coefficients, stream, workspace, events) : status;
++}
++

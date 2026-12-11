@@ -42,6 +42,11 @@ enum ForwardBoundary {
     attention_residual, mlp_gate_up, mlp_silu, down_projection, forward_boundaries
 };
 
+struct SelectorWrite {
+    size_t first, count, stride;
+    ForwardBoundary ready;
+};
+
 size_t forward_workspace_bytes(ForwardShape shape);
 ProjectionShape forward_projection_shape(ForwardShape shape, unsigned projection);
 cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream,

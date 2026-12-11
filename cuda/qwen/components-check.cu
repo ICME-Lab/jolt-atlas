@@ -138,6 +138,20 @@ void byte_onehot_check(cudaStream_t stream) {
             check(cudaStreamSynchronize(stream));
             check(cudaMemcpy(payload.data(), view.public_payload, payload.size() * sizeof(uint64_t),
                              cudaMemcpyDeviceToHost));
+            if (width) {
+                const size_t rows_per_block = commitment_onehot_rows_per_block(plan.get());
+                require(rows_per_block * width == degree * positions, "wrong selector inner block extent");
+                const unsigned live_blocks = unsigned(1 + (keys.size() - 1) / rows_per_block);
+                // Produce the same inner blocks in reverse order, including the partial last block.
+                for (unsigned block = live_blocks; block; --block)
+                    check(record_commitment_inner(plan.get(), source, live, block - 1, 1, stream, {}));
+                check(finish_commitment(plan.get(), live, stream, {}));
+                std::vector<uint64_t> staged(payload.size());
+                check(cudaStreamSynchronize(stream));
+                check(cudaMemcpy(staged.data(), view.public_payload, staged.size() * sizeof(uint64_t),
+                                 cudaMemcpyDeviceToHost));
+                require(staged == payload, "staged one-hot commitment differs from canonical commitment");
+            }
 
             Device<uint64_t> partials(size_t(blocks) * 2 * subring);
             Device<Ext> opening(blocks);

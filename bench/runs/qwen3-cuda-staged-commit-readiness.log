@@ -1,0 +1,12 @@
+Qwen3-0.6B 128-token, five-layer activation-range-24 fixture.
+This is a host-side layout check. Columns in blocks_by_boundary are input normalization, QKV projections, QK rotation, attention value, attention residual, MLP gate/up, SiLU, and down projection.
+layer=1 selector=1 live_rows=33554432 rows_per_block=131072 blocks_by_boundary=[23, 36, 85, 43, 35, 26, 6, 2]
+layer=1 selector=2 live_rows=13376016 rows_per_block=131072 blocks_by_boundary=[0, 0, 0, 2, 0, 22, 70, 9]
+layer=2 selector=1 live_rows=33554432 rows_per_block=131072 blocks_by_boundary=[23, 36, 85, 43, 35, 26, 6, 2]
+layer=2 selector=2 live_rows=13376016 rows_per_block=131072 blocks_by_boundary=[0, 0, 0, 2, 0, 22, 70, 9]
+layer=3 selector=1 live_rows=33554432 rows_per_block=131072 blocks_by_boundary=[23, 36, 85, 43, 35, 26, 6, 2]
+layer=3 selector=2 live_rows=13376016 rows_per_block=131072 blocks_by_boundary=[0, 0, 0, 2, 0, 22, 70, 9]
+layer=4 selector=1 live_rows=33554432 rows_per_block=131072 blocks_by_boundary=[23, 36, 85, 43, 35, 26, 6, 2]
+layer=4 selector=2 live_rows=13376016 rows_per_block=131072 blocks_by_boundary=[0, 0, 0, 2, 0, 22, 70, 9]
+layer=5 selector=1 live_rows=33554432 rows_per_block=131072 blocks_by_boundary=[23, 36, 85, 43, 35, 26, 6, 2]
+layer=5 selector=2 live_rows=13376016 rows_per_block=131072 blocks_by_boundary=[0, 0, 0, 2, 0, 22, 70, 9]

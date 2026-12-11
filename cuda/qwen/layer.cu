@@ -220,20 +220,73 @@ cudaError_t record(Mark step, void*, size_t, cudaStream_t stream) {
     return cudaPeekAtLastError();
 }
 
+struct CommitmentRange {
+    ForwardBoundary ready;
+    unsigned first, count;
+};
+
 struct CommitmentBranch {
     cudaStream_t stream{};
     cudaEvent_t done{};
     akita_cuda::CommitmentWorkspace scratch{};
+    std::vector<CommitmentRange> ranges;
 };
+
+cudaError_t selector_ranges(const LayerInput& in, unsigned group, std::vector<CommitmentRange>& ranges) {
+    if (!in.selector_keys || !in.selector_writes || !in.selector_write_count) return cudaSuccess;
+    const auto input = layer_selector_commitment(in.commitments, group);
+    if (!input.rows) return cudaSuccess;
+    const size_t base = uintptr_t(input.keys) - uintptr_t(in.selector_keys);
+    const size_t span = input.rows_per_block, limit = base + input.rows;
+    const size_t count = 1 + (input.rows - 1) / span;
+    if (count > UINT32_MAX) return cudaErrorInvalidValue;
+
+    struct Block { size_t written{}; ForwardBoundary ready{input_normalization}; };
+    std::vector<Block> blocks(count);
+    for (size_t i = 0; i < in.selector_write_count; ++i) {
+        const auto write = in.selector_writes[i];
+        if (!write.stride || write.ready >= forward_boundaries) return cudaErrorInvalidValue;
+        if (!write.count || write.first >= limit) continue;
+        const size_t first = write.first >= base ? 0 : 1 + (base - write.first - 1) / write.stride;
+        const size_t end = std::min(write.count, 1 + (limit - write.first - 1) / write.stride);
+        for (size_t j = first; j < end;) {
+            const size_t row = write.first + j * write.stride;
+            const size_t id = (row - base) / span;
+            const size_t room = std::min(span - (row - base) % span, limit - row);
+            const size_t n = std::min(end - j, 1 + (room - 1) / write.stride);
+            blocks[id].written += n;
+            blocks[id].ready = std::max(blocks[id].ready, write.ready);
+            j += n;
+        }
+    }
+    for (size_t i = 0; i < count; ++i)
+        if (blocks[i].written != std::min(span, input.rows - i * span)) return cudaErrorInvalidValue;
+
+    // Group adjacent inner blocks by the last producer, retaining their native
+    // output offsets. The same commitment stream and scratch serve each range.
+    for (size_t first = 0; first < count;) {
+        size_t end = first + 1;
+        while (end < count && blocks[end].ready == blocks[first].ready) ++end;
+        ranges.push_back({blocks[first].ready, unsigned(first), unsigned(end - first)});
+        first = end;
+    }
+    std::stable_sort(ranges.begin(), ranges.end(),
+        [](const auto& a, const auto& b) { return a.ready < b.ready; });
+    if (ranges.front().ready == down_projection) ranges.clear();
+    return cudaSuccess;
+}
 
 struct CommitmentBranches {
     cudaEvent_t started{}, forward_done{};
+    cudaEvent_t ready[forward_boundaries]{};
+    bool staged{};
     std::vector<CommitmentBranch> work;
     ~CommitmentBranches() {
         for (const auto& branch : work) {
             if (branch.done) cudaEventDestroy(branch.done);
             if (branch.stream) cudaStreamDestroy(branch.stream);
         }
+        for (auto event : ready) if (event) cudaEventDestroy(event);
         if (forward_done) cudaEventDestroy(forward_done);
         if (started) cudaEventDestroy(started);
     }
@@ -256,11 +309,20 @@ cudaError_t prepare_commitment_branches(const LayerInput& in, void* work, Commit
     if (!in.fresh_count || in.commitment_work.inputs || in.commitment_work.products) return cudaSuccess;
     try {
         branches.work.resize(in.fresh_count);
+        for (unsigned i = 0; i < in.fresh_count; ++i) {
+            auto& ranges = branches.work[i].ranges;
+            const auto status = selector_ranges(in, in.fresh_groups[i], ranges);
+            if (status != cudaSuccess) return status;
+            branches.staged |= !ranges.empty();
+        }
     } catch (const std::bad_alloc&) {
         return cudaErrorMemoryAllocation;
     }
     auto status = cudaEventCreateWithFlags(&branches.started, cudaEventDisableTiming);
     if (status == cudaSuccess) status = cudaEventCreateWithFlags(&branches.forward_done, cudaEventDisableTiming);
+    if (branches.staged)
+        for (auto& event : branches.ready)
+            if (status == cudaSuccess) status = cudaEventCreateWithFlags(&event, cudaEventDisableTiming);
     auto* cursor = static_cast<uint8_t*>(work) + aligned_bytes(forward_workspace_bytes(in.shape));
     for (unsigned i = 0; status == cudaSuccess && i < in.fresh_count; ++i) {
         auto& branch = branches.work[i];
@@ -275,14 +337,30 @@ cudaError_t prepare_commitment_branches(const LayerInput& in, void* work, Commit
     return status;
 }
 
-cudaError_t record_commit_branch(const LayerInput& in, unsigned i, const CommitmentBranch& branch,
+cudaError_t record_commit_branch(const LayerInput& in, unsigned i, const CommitmentBranches& branches,
                                  cudaEvent_t ready) {
-    auto status = cudaStreamWaitEvent(branch.stream, ready);
-    if (status == cudaSuccess) {
-        if (in.timing.commits) mark_layer<<<1, 1, 0, branch.stream>>>(in.timing.commits + 2 * i);
-        status = record_layer_commitment(in.commitments, in.fresh_groups[i], branch.scratch, branch.stream);
-        if (in.timing.commits) mark_layer<<<1, 1, 0, branch.stream>>>(in.timing.commits + 2 * i + 1);
+    const auto& branch = branches.work[i];
+    const unsigned group = in.fresh_groups[i];
+    const bool staged = !branch.ranges.empty();
+    auto status = cudaStreamWaitEvent(branch.stream, staged ? branches.ready[branch.ranges.front().ready] : ready);
+    if (status == cudaSuccess && in.timing.commits)
+        mark_layer<<<1, 1, 0, branch.stream>>>(in.timing.commits + 2 * i);
+    if (status == cudaSuccess && staged) {
+        auto previous = branch.ranges.front().ready;
+        for (const auto& range : branch.ranges) {
+            if (range.ready != previous) status = cudaStreamWaitEvent(branch.stream, branches.ready[range.ready]);
+            if (status == cudaSuccess)
+                status = record_selector_inner(in.commitments, group, range.first, range.count, branch.scratch, branch.stream);
+            if (status != cudaSuccess) break;
+            previous = range.ready;
+        }
+        if (status == cudaSuccess)
+            status = finish_selector_commitment(in.commitments, group, branch.scratch, branch.stream);
+    } else if (status == cudaSuccess) {
+        status = record_layer_commitment(in.commitments, group, branch.scratch, branch.stream);
     }
+    if (status == cudaSuccess && in.timing.commits)
+        mark_layer<<<1, 1, 0, branch.stream>>>(in.timing.commits + 2 * i + 1);
     const auto end = cudaEventRecord(branch.done, branch.stream);
     return status == cudaSuccess ? end : status;
 }
@@ -324,10 +402,11 @@ cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStr
         if (status != cudaSuccess) return status;
         for (unsigned i = 0; status == cudaSuccess && i < in.fresh_count; ++i)
             if (in.fresh_groups[i] == 0)
-                status = record_commit_branch(in, i, branches.work[i], branches.started);
+                status = record_commit_branch(in, i, branches, branches.started);
     }
     if (status != cudaSuccess) return status;
-    const auto forward = record_forward(in.blas, stream, in.shape, in.forward, in.trace, *in.digits, work, bytes);
+    const auto forward = record_forward(in.blas, stream, in.shape, in.forward, in.trace, *in.digits,
+                                        work, bytes, branches.staged ? branches.ready : nullptr);
     if (forward != CUBLAS_STATUS_SUCCESS) return cudaErrorUnknown;
     if (points) mark_layer<<<1, 1, 0, stream>>>(points + 1);
     if (in.checkpoints) {
@@ -340,7 +419,7 @@ cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStr
         if (status != cudaSuccess) return status;
         for (unsigned i = 0; status == cudaSuccess && i < in.fresh_count; ++i)
             if (in.fresh_groups[i] != 0)
-                status = record_commit_branch(in, i, branches.work[i], branches.forward_done);
+                status = record_commit_branch(in, i, branches, branches.forward_done);
         if (status != cudaSuccess) return status;
         for (const auto& branch : branches.work) {
             status = cudaStreamWaitEvent(stream, branch.done);

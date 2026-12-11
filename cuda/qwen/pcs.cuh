@@ -36,6 +36,15 @@ akita_cuda::CommitmentWorkspace layer_commitment_workspace(const LayerPcs* plan)
 akita_cuda::CommitmentWorkspace layer_commitment_workspace(const LayerPcs* plan, unsigned group);
 cudaError_t record_layer_commitment(const LayerPcs* plan, unsigned group,
                                    akita_cuda::CommitmentWorkspace work, cudaStream_t stream);
+struct SelectorCommitment {
+    const uint8_t* keys;
+    size_t rows, rows_per_block;
+};
+SelectorCommitment layer_selector_commitment(const LayerPcs* plan, unsigned group);
+cudaError_t record_selector_inner(const LayerPcs* plan, unsigned group, unsigned first, unsigned count,
+                                  akita_cuda::CommitmentWorkspace work, cudaStream_t stream);
+cudaError_t finish_selector_commitment(const LayerPcs* plan, unsigned group,
+                                        akita_cuda::CommitmentWorkspace work, cudaStream_t stream);
 cudaError_t build_layer_opening(akita_cuda::OpeningPlan** result, const LayerPcs* plan,
                                 const akita_cuda::OpeningLayout& layout,
                                 akita_cuda::OpeningInput input, cudaStream_t stream);

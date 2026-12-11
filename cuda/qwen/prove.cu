@@ -428,7 +428,8 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
         chain ? nullptr : reduction_offsets.data()};
     snapshot("model_reduction_plan");
     const LayerInput job{device.blas, shape, input, trace, &native.forward, pcs.get(), fresh.data(), unsigned(fresh.size()), {},
-        statement, steps.data(), unsigned(steps.size()), opening.get(), wire, checkpoints, timings};
+        statement, steps.data(), unsigned(steps.size()), opening.get(), wire, checkpoints, timings,
+        keys, native.writes.data(), native.writes.size()};
     const size_t workspace_bytes = layer_workspace_bytes(job);
     require(workspace_bytes != 0, "invalid CUDA layer workspace");
     auto commit_scratch = layer_commitment_workspace(pcs.get(), weights_group);

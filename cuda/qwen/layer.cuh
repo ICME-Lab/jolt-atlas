@@ -95,6 +95,9 @@ struct LayerInput {
     LayerProof proof{}; // omit for staged folds and intermediate layer graphs
     unsigned* checkpoints{}; // optional step_count + 1 device words, starting after forward
     LayerTiming timing{};
+    const uint8_t* selector_keys{}; // base of the native selector column
+    const SelectorWrite* selector_writes{}; // host descriptors
+    size_t selector_write_count{};
 };
 
 struct LayerPlan;

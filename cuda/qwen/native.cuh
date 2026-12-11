@@ -16,6 +16,7 @@ struct NativeDigits {
     size_t derived_group{}, digit_group{};
     std::vector<Digits> derived;
     std::vector<size_t> derived_length;
+    std::vector<SelectorWrite> writes;
 };
 
 // Parse the host layout emitted by qwen3-layer --cuda-selector-layout.

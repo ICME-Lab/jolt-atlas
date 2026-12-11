@@ -173,6 +173,28 @@ cudaError_t record_layer_commitment(const LayerPcs* plan, unsigned group,
     return record_commitment(child, opening.source, opening.live, stream, nullptr, work);
 }
 
+SelectorCommitment layer_selector_commitment(const LayerPcs* plan, unsigned group) {
+    if (!plan || group >= plan->groups.size()) return {};
+    const auto& opening = plan->groups[group];
+    const size_t span = commitment_onehot_rows_per_block(plan->plans[group].get());
+    const auto k = opening.commitment.onehot_k;
+    if (!span || !k || opening.live % k) return {};
+    return {static_cast<const uint8_t*>(opening.source), opening.live / k, span};
+}
+
+cudaError_t record_selector_inner(const LayerPcs* plan, unsigned group, unsigned first, unsigned count,
+                                  CommitmentWorkspace work, cudaStream_t stream) {
+    if (!plan || group >= plan->groups.size()) return cudaErrorInvalidValue;
+    const auto& opening = plan->groups[group];
+    return record_commitment_inner(plan->plans[group].get(), opening.source, opening.live, first, count, stream, work);
+}
+
+cudaError_t finish_selector_commitment(const LayerPcs* plan, unsigned group,
+                                        CommitmentWorkspace work, cudaStream_t stream) {
+    if (!plan || group >= plan->groups.size()) return cudaErrorInvalidValue;
+    return finish_commitment(plan->plans[group].get(), plan->groups[group].live, stream, work);
+}
+
 cudaError_t build_layer_opening(OpeningPlan** result, const LayerPcs* plan,
                                 const OpeningLayout& layout, OpeningInput input, cudaStream_t stream) {
     if (!plan || input.groups || input.group_count || bool(input.carry) != plan->has_carry ||

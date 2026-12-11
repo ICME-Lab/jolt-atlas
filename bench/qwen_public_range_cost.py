@@ -76,7 +76,8 @@ def main():
     for tokens in (128, 1024, 2048, 4096):
         angle = np.arange(tokens)[:, None] * config["rope_theta"] ** (-np.arange(0, width, 2) / width)
         co, si = (np.floor(16 * fn(angle) + 0.5).astype(np.int64).ravel().tolist() for fn in (np.cos, np.sin))
-        for profile, q, k in (("compact", 0, 0), ("q6_k2", 6, 2)):
+        for q, k in ((0, 0), (4, 0), (6, 2), (4, 4), (8, 4), (8, 8)):
+            profile = "compact" if q == k == 0 else f"q{q}_k{k}"
             # The same coefficients rotate two coordinates and repeat across heads.
             rows = sum(2 * copies * sum(digits(4 + shift) - digits(reduced_shift(4 + shift, a, b))
                                        for a, b in zip(co, si, strict=True))

@@ -796,8 +796,28 @@
     },
     {
       "tokens": 128,
+      "profile": "q4_k0",
+      "remainder_digit_rows_removed": 189024
+    },
+    {
+      "tokens": 128,
       "profile": "q6_k2",
       "remainder_digit_rows_removed": 197376
+    },
+    {
+      "tokens": 128,
+      "profile": "q4_k4",
+      "remainder_digit_rows_removed": 189024
+    },
+    {
+      "tokens": 128,
+      "profile": "q8_k4",
+      "remainder_digit_rows_removed": 189024
+    },
+    {
+      "tokens": 128,
+      "profile": "q8_k8",
+      "remainder_digit_rows_removed": 189024
     },
     {
       "tokens": 1024,
@@ -806,8 +826,28 @@
     },
     {
       "tokens": 1024,
+      "profile": "q4_k0",
+      "remainder_digit_rows_removed": 1038384
+    },
+    {
+      "tokens": 1024,
       "profile": "q6_k2",
       "remainder_digit_rows_removed": 1122768
+    },
+    {
+      "tokens": 1024,
+      "profile": "q4_k4",
+      "remainder_digit_rows_removed": 1038384
+    },
+    {
+      "tokens": 1024,
+      "profile": "q8_k4",
+      "remainder_digit_rows_removed": 1038384
+    },
+    {
+      "tokens": 1024,
+      "profile": "q8_k8",
+      "remainder_digit_rows_removed": 1038384
     },
     {
       "tokens": 2048,
@@ -816,8 +856,28 @@
     },
     {
       "tokens": 2048,
+      "profile": "q4_k0",
+      "remainder_digit_rows_removed": 1775280
+    },
+    {
+      "tokens": 2048,
       "profile": "q6_k2",
       "remainder_digit_rows_removed": 1953264
+    },
+    {
+      "tokens": 2048,
+      "profile": "q4_k4",
+      "remainder_digit_rows_removed": 1775280
+    },
+    {
+      "tokens": 2048,
+      "profile": "q8_k4",
+      "remainder_digit_rows_removed": 1775280
+    },
+    {
+      "tokens": 2048,
+      "profile": "q8_k8",
+      "remainder_digit_rows_removed": 1775280
     },
     {
       "tokens": 4096,
@@ -826,8 +886,28 @@
     },
     {
       "tokens": 4096,
+      "profile": "q4_k0",
+      "remainder_digit_rows_removed": 2939952
+    },
+    {
+      "tokens": 4096,
       "profile": "q6_k2",
       "remainder_digit_rows_removed": 3323856
+    },
+    {
+      "tokens": 4096,
+      "profile": "q4_k4",
+      "remainder_digit_rows_removed": 2939952
+    },
+    {
+      "tokens": 4096,
+      "profile": "q8_k4",
+      "remainder_digit_rows_removed": 2939952
+    },
+    {
+      "tokens": 4096,
+      "profile": "q8_k8",
+      "remainder_digit_rows_removed": 2939952
     }
   ]
 }

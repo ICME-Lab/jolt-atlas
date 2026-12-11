@@ -11,7 +11,24 @@ struct BasisAxis {
     size_t divisor, period;
     const uint32_t* indices; // optional per-cell logical axis index
     unsigned triangular{}; // 1 selects the query row, 2 the key in that row
+    const Ext* cache{};    // canonical equality factors, split for large axes
 };
+
+struct ClaimBasis {
+    const Ext* point;
+    Ext* cache;
+    unsigned bits;
+};
+struct ClaimBases {
+    const ClaimBasis* tables;
+    unsigned count;
+};
+
+__host__ __device__ constexpr unsigned basis_low_bits(unsigned bits) {
+    return bits <= 10 ? bits : (bits + 1) / 2;
+}
+
+cudaError_t record_claim_bases(ClaimBases input, cudaStream_t stream);
 
 // One portion of a v16 opening basis. The device descriptor contains only
 // public geometry and pointers to device-generated field values.
@@ -40,6 +57,7 @@ struct ClaimWeights {
     size_t extent;
     size_t largest_form; // scheduling geometry, not a cryptographic bound
     unsigned* valid;
+    bool overwrite{}; // contiguous, disjoint forms cover the entire destination
 };
 
 cudaError_t record_claim_weights(ClaimWeights input, cudaStream_t stream);

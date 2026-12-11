@@ -20,6 +20,24 @@ __device__ void add(uint64_t* address, uint64_t value) {
     }
 }
 
+__device__ Ext equality(const Ext* point, unsigned bits, size_t index) {
+    Ext out{1, 0};
+    for (unsigned j = 0; j < bits; ++j)
+        out = out * (index >> j & 1 ? point[j] : Ext{1, 0} - point[j]);
+    return out;
+}
+
+__global__ void build_bases(ClaimBases in) {
+    const auto basis = in.tables[blockIdx.x];
+    const unsigned low = basis_low_bits(basis.bits), high = basis.bits - low;
+    const size_t first = size_t{1} << low;
+    const size_t count = first + (high ? size_t{1} << high : 0);
+    for (size_t i = threadIdx.x; i < count; i += blockDim.x) {
+        basis.cache[i] = i < first ? equality(basis.point, low, i)
+                                    : equality(basis.point + low, high, i - first);
+    }
+}
+
 __device__ Ext weight(BasisAxis a, size_t index) {
     size_t i = a.indices ? a.indices[index] : index / a.divisor % a.period;
     if (a.triangular) {
@@ -28,10 +46,23 @@ __device__ Ext weight(BasisAxis a, size_t index) {
     }
     if (i == UINT32_MAX) return {};
     if (a.weights) return a.weights[i];
-    Ext out{1, 0};
-    for (unsigned j = 0; j < a.bits; ++j)
-        out = out * (i >> j & 1 ? a.point[j] : Ext{1, 0} - a.point[j]);
-    return out;
+    if (a.cache) {
+        const unsigned low = basis_low_bits(a.bits), high = a.bits - low;
+        const size_t first = size_t{1} << low;
+        const Ext value = a.cache[i & (first - 1)];
+        return high ? value * a.cache[first + ((i >> low) & ((size_t{1} << high) - 1))] : value;
+    }
+    return equality(a.point, a.bits, i);
+}
+
+// The Shout lookup suffix is a partition of the output. Each form owns one
+// contiguous interval and initializes it directly, including zero weights.
+__global__ void write_lookup_weights(ClaimWeights input) {
+    const ClaimForm form = input.forms[blockIdx.y];
+    const Ext scale = *form.mixing * form.constant;
+    for (size_t i = size_t(blockIdx.x) * threads + threadIdx.x; i < form.count;
+         i += size_t(gridDim.x) * threads)
+        input.coefficients[form.start + i] = scale * weight(form.axis[0], i + form.basis_offset);
 }
 
 __global__ void gather(ClaimWeights input) {
@@ -281,14 +312,24 @@ unsigned live_variables(DenseOpening in) {
 
 } // namespace
 
+cudaError_t record_claim_bases(ClaimBases in, cudaStream_t stream) {
+    if (!in.tables || !in.count || in.count > 65535) return cudaErrorInvalidValue;
+    build_bases<<<in.count, threads, 0, stream>>>(in);
+    return cudaPeekAtLastError();
+}
+
 cudaError_t record_claim_weights(ClaimWeights in, cudaStream_t stream) {
     if (in.count > 65535 || !in.coefficients || !in.extent || !in.valid ||
         in.extent > SIZE_MAX / sizeof(Ext) || (in.count && (!in.forms || !in.largest_form)))
         return cudaErrorInvalidValue;
-    const auto clear = cudaMemsetAsync(in.coefficients, 0, in.extent * sizeof(Ext), stream);
-    if (clear != cudaSuccess || !in.count) return clear;
+    if (!in.overwrite) {
+        const auto clear = cudaMemsetAsync(in.coefficients, 0, in.extent * sizeof(Ext), stream);
+        if (clear != cudaSuccess || !in.count) return clear;
+    }
+    if (!in.count) return cudaErrorInvalidValue;
     const unsigned blocks = unsigned(std::min<size_t>((in.largest_form + threads - 1) / threads, max_blocks));
-    gather<<<dim3(blocks, in.count), threads, 0, stream>>>(in);
+    if (in.overwrite) write_lookup_weights<<<dim3(blocks, in.count), threads, 0, stream>>>(in);
+    else gather<<<dim3(blocks, in.count), threads, 0, stream>>>(in);
     return cudaPeekAtLastError();
 }
 

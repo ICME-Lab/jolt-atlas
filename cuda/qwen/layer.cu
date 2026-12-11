@@ -83,6 +83,7 @@ size_t step_bytes(const Reduction<SiluRelation, SiluResult>& r) {
     return silu_relation_workspace_bytes(r.input);
 }
 
+size_t step_bytes(ClaimBases) { return 0; }
 size_t step_bytes(ClaimWeights) { return 0; }
 size_t step_bytes(ClaimBatch) { return 0; }
 size_t step_bytes(ClaimTotal) { return 0; }
@@ -164,6 +165,10 @@ cudaError_t record(ClaimTotal total, void*, size_t, cudaStream_t stream) {
 cudaError_t record(ClaimBatch batch, void*, size_t, cudaStream_t stream) {
     return record_claim_batch(batch, stream);
 }
+cudaError_t record(ClaimBases bases, void*, size_t, cudaStream_t stream) {
+    return record_claim_bases(bases, stream);
+}
+
 cudaError_t record(ClaimWeights weights, void*, size_t, cudaStream_t stream) {
     return record_claim_weights(weights, stream);
 }

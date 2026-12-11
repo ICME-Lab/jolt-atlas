@@ -43,7 +43,7 @@ using LayerStep = std::variant<Draw, Send, Reduction<ProductInput, ProductOutput
     Reduction<LookupInput, LookupOutput>, Reduction<SelectorInput, SelectorOutput>,
     Reduction<AttentionClaim, AttentionClaimOutput>, Reduction<ScoreClaim, ScoreClaimOutput>,
     Reduction<AttentionDivision, RelationResult>, Reduction<ExponentRelation, RelationResult>, Reduction<SiluRelation, SiluResult>,
-    ClaimWeights, ClaimBatch, ClaimTotal, CheckClaimTotal, MaximumSums, Reduction<DenseOpening, DenseOpeningResult>, Reduction<ProjectionBatch, ProjectionBatchOutput>,
+    ClaimBases, ClaimWeights, ClaimBatch, ClaimTotal, CheckClaimTotal, MaximumSums, Reduction<DenseOpening, DenseOpeningResult>, Reduction<ProjectionBatch, ProjectionBatchOutput>,
     Reduction<MaximumInput, MaximumOutput>,
     Reduction<ProjectionDigitReduction, ProjectionDigitResult>>;
 

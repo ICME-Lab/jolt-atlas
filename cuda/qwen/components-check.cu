@@ -285,6 +285,43 @@ void claim_check(cudaStream_t stream) {
         "projection digits do not match the reference evaluation");
 }
 
+void cached_claim_check(cudaStream_t stream) {
+    constexpr unsigned small_bits = 3, large_bits = 15;
+    constexpr size_t count = 97, split = 31;
+    std::vector<Ext> point(large_bits);
+    for (unsigned i = 0; i < point.size(); ++i) point[i] = {i + 2, i + 9};
+    Device<Ext> z(point), mix(Ext{5, 8}), direct(std::vector<Ext>(count, Ext{9, 2})), reference(count);
+    Device<Ext> small(size_t{1} << small_bits);
+    Device<Ext> large((size_t{1} << basis_low_bits(large_bits)) + (size_t{1} << (large_bits - basis_low_bits(large_bits))));
+    Device<unsigned> valid(1u);
+    std::vector<ClaimForm> forms(2);
+    for (auto& form : forms) {
+        form.constant = {2, 3};
+        form.mixing = mix.data;
+        form.dimensions = 1;
+        form.stride = 1;
+    }
+    forms[0].axis[0] = {z.data, nullptr, small_bits, 1, size_t{1} << small_bits, nullptr};
+    forms[0].count = split;
+    forms[1].axis[0] = {z.data, nullptr, large_bits, 1, size_t{1} << large_bits, nullptr};
+    forms[1].start = split;
+    forms[1].count = count - split;
+    forms[1].basis_offset = 4091;
+    Device<ClaimForm> uncached(forms);
+    forms[0].axis[0].cache = small.data;
+    forms[1].axis[0].cache = large.data;
+    Device<ClaimForm> cached(forms);
+    Device<ClaimBasis> bases(std::vector<ClaimBasis>{{z.data, small.data, small_bits}, {z.data, large.data, large_bits}});
+    check(record_claim_bases({bases.data, 2}, stream));
+    check(record_claim_weights({cached.data, 2, direct.data, count, count - split, valid.data, true}, stream));
+    check(record_claim_weights({uncached.data, 2, reference.data, count, count - split, valid.data}, stream));
+    check(cudaStreamSynchronize(stream));
+    const auto actual = direct.read(), expected = reference.read();
+    require(valid.read()[0] == 1, "cached weights failed");
+    for (size_t i = 0; i < count; ++i)
+        require(same(actual[i], expected[i]), "cached direct weights differ from the general gather");
+}
+
 void maximum_check(cudaStream_t stream) {
     constexpr unsigned tokens = 73, bits = 7;
     std::vector<int64_t> scores(size_t(tokens) * (tokens + 1) / 2);
@@ -474,7 +511,7 @@ int main(int argc, char** argv) try {
     if (run_components) {
         using Check = void (*)(cudaStream_t);
         const std::pair<const char*, Check> tests[]{{"product", product_check}, {"lookup", lookup_check},
-            {"shout", selector_check}, {"claims", claim_check}, {"maximum", maximum_check}};
+            {"shout", selector_check}, {"claims", claim_check}, {"cached-claims", cached_claim_check}, {"maximum", maximum_check}};
         for (const auto& [name, test] : tests) {
             try {
                 test(stream);

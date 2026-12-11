@@ -80,11 +80,28 @@ bool supported(SelectorInput in) {
         in.interval_count <= 65535;
 }
 
+struct EqualityTables {
+    unsigned variables, count;
+    unsigned offsets[29];
+};
+
+EqualityTables equality_tables(unsigned variables) {
+    const unsigned rounds = variables > tail_bits ? variables - tail_bits : 0;
+    EqualityTables tables{variables, rounds + 1, {}};
+    for (unsigned i = 0; i < tables.count; ++i) {
+        const unsigned bits = variables - i, low = (bits + 1) / 2;
+        const unsigned size = (1u << low) + (1u << (bits - low));
+        // Align the start of each table to the block that builds its entries.
+        tables.offsets[i + 1] = tables.offsets[i] + (size + threads - 1) / threads * threads;
+    }
+    return tables;
+}
+
 Workspace workspace(Arena& a, SelectorInput in) {
-    const unsigned vars = in.row_variables;
+    const auto tables = equality_tables(in.row_variables);
     return {a.take<Bin>(size_t(in.interval_count) * histogram_blocks * lanes),
         a.take<Bin>(size_t(in.interval_count) * lanes),
-        a.take<Ext>(size_t{1} << ((vars + 1) / 2)), a.take<Ext>(size_t{1} << (vars / 2)),
+        a.take<Ext>(tables.offsets[tables.count]), nullptr,
         a.take<Ext>(lanes), a.take<Ext>(in.interval_count), a.take<Ext>(1), a.take<Ext>(4),
         a.take<Pair>(2 * ((in.live + 15) / 16)), a.take<Pair>(2 * ((in.live + 7) / 8)),
         a.take<Branch>(max_branches), a.take<Ext>(size_t(in.interval_count) * max_branches), a.take<Ext>(lanes),
@@ -108,12 +125,17 @@ __device__ Ext uniform_sum(Ext value) {
     return value;
 }
 
-__global__ void tables(Workspace out, const Ext* anchor, unsigned remaining) {
-    const unsigned low = (remaining + 1) / 2;
-    const size_t index = blockIdx.x * size_t(blockDim.x) + threadIdx.x;
-    if (index < (size_t{1} << low)) out.low[index] = equality(anchor, low, index);
-    if (index < (size_t{1} << (remaining - low)))
-        out.high[index] = equality(anchor + low, remaining - low, index);
+__global__ void build_equality_tables(Ext* output, const Ext* anchor, EqualityTables tables) {
+    const unsigned start = blockIdx.x * blockDim.x;
+    unsigned table = 0;
+    while (start >= tables.offsets[table + 1]) ++table;
+    const unsigned bits = tables.variables - table, low = (bits + 1) / 2;
+    const unsigned first = 1u << low;
+    const unsigned index = start + threadIdx.x - tables.offsets[table];
+    if (index < first)
+        output[start + threadIdx.x] = equality(anchor + table, low, index);
+    else if (index - first < (1u << (bits - low)))
+        output[start + threadIdx.x] = equality(anchor + table + low, bits - low, index - first);
 }
 
 __device__ Ext row_equality(Workspace w, unsigned remaining, size_t row) {
@@ -570,16 +592,17 @@ cudaError_t record_selector(SelectorInput in, SelectorOutput out, void* memory, 
         return cudaErrorInvalidValue;
     Arena a{static_cast<uint8_t*>(memory)};
     const auto w = workspace(a, in);
-    const auto make_tables = [&](const Ext* anchor, unsigned bits) {
-        const unsigned low = (bits + 1) / 2;
-        tables<<<((1u << low) + threads - 1) / threads, threads, 0, stream>>>(w, anchor, bits);
-    };
+    const auto tables = equality_tables(in.row_variables);
+    auto* const equalities = w.low;
+    auto histogram_work = w;
+    histogram_work.high = equalities + (size_t{1} << ((in.row_variables + 1) / 2));
     if (in.timing) mark_selector<<<1, 1, 0, stream>>>(in.timing);
-    make_tables(in.anchor + 4, in.row_variables);
+    build_equality_tables<<<tables.offsets[tables.count] / threads, threads, 0, stream>>>(
+        equalities, in.anchor + 4, tables);
     const size_t hint_count = (in.live + interval_rows - 1) / interval_rows;
     interval_hints<<<grid(hint_count), threads, 0, stream>>>(in, w, hint_count);
     validate_intervals<<<grid(in.interval_count), threads, 0, stream>>>(in, out);
-    histogram<<<dim3(histogram_blocks, in.interval_count), threads, 0, stream>>>(in, out, w);
+    histogram<<<dim3(histogram_blocks, in.interval_count), threads, 0, stream>>>(in, out, histogram_work);
     merge<<<dim3(lanes, in.interval_count), 32, 0, stream>>>(w);
     lane_rounds<<<1, 32, 0, stream>>>(in, out, w);
     forms<<<grid(in.interval_count), threads, 0, stream>>>(in, out, w);
@@ -593,21 +616,23 @@ cudaError_t record_selector(SelectorInput in, SelectorOutput out, void* memory, 
     Pair* previous = nullptr;
     for (unsigned round = 0; round < first; ++round) {
         const unsigned suffix = in.row_variables - round - 1;
-        make_tables(in.anchor + 5 + round, suffix);
         const size_t active = ((in.live - 1) >> round) + 1, pairs = (active + 1) / 2;
         const unsigned low_bits = (suffix + 1) / 2;
+        auto round_work = w;
+        round_work.low = equalities + tables.offsets[round + 1];
+        round_work.high = round_work.low + (size_t{1} << low_bits);
         const size_t band_pairs = std::min(size_t{1} << low_bits, size_t{max_band_pairs});
         const unsigned blocks = unsigned(std::min((pairs + band_pairs - 1) / band_pairs, size_t{max_blocks}));
         Pair* current = round & 1 ? w.large : w.small;
         if (round < compact_rounds) prepare_compact(round);
         if (!round)
-            row_partials<0><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, active, pairs, low_bits, band_pairs);
+            row_partials<0><<<blocks, threads, 0, stream>>>(in, out, round_work, round, previous, current, active, pairs, low_bits, band_pairs);
         else if (round == 1)
-            row_partials<1><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, active, pairs, low_bits, band_pairs);
+            row_partials<1><<<blocks, threads, 0, stream>>>(in, out, round_work, round, previous, current, active, pairs, low_bits, band_pairs);
         else if (round == 2)
-            row_partials<2><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, active, pairs, low_bits, band_pairs);
+            row_partials<2><<<blocks, threads, 0, stream>>>(in, out, round_work, round, previous, current, active, pairs, low_bits, band_pairs);
         else
-            row_partials<3><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, active, pairs, low_bits, band_pairs);
+            row_partials<3><<<blocks, threads, 0, stream>>>(in, out, round_work, round, previous, current, active, pairs, low_bits, band_pairs);
         message<<<1, 32, 0, stream>>>(in, out, w, round, blocks);
         if (round + 1 >= compact_rounds) previous = current;
     }

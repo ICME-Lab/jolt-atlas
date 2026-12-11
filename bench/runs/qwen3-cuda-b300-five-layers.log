@@ -1,0 +1,2167 @@
+Revision 8333a20fa. Qwen3-0.6B checkpoint, first five transformer blocks, 128 tokens, Q10, 24-bit activation bound. K=16 production selectors.
+One folded opening chain: the first four layers carry forward and the fifth closes it.
+All measured, warmup and profiled runs produced the same proof and public payload artifacts. The local CPU verifier accepted that artifact set against the checkpoint.
+NVIDIA B300 SXM6 PC, 595.112.07, 275040 MiB
+./case/0/layout
+./case/1/layout
+./case/2/layout
+./case/3/layout
+./case/4/layout
+COMPONENTS
+gpu_ms product_2048 1.527328
+check product pass
+gpu_ms lookup_523 1.437632
+check lookup pass
+gpu_ms shout_69 1.615776
+gpu_ms shout_449 0.687712
+gpu_ms shout_769 0.711808
+gpu_ms shout_1091 0.754400
+gpu_ms shout_4103 0.822048
+check shout pass
+check staged-commit pass
+gpu_ms claim_batch_1 0.453280
+gpu_ms digit_claim_513 0.230464
+check claims pass
+check cached-claims pass
+gpu_ms maximum_73 1.497792
+check byte-onehot fail one-hot byte packed claim mismatch
+check maximum pass
+component_checks_failed
+RUN after_forward 0 warmup
+layer=0
+vram baseline used_bytes=790298624 delta_bytes=0
+vram weights_and_trace used_bytes=972750848 delta_bytes=182452224
+vram pcs_input_and_setup used_bytes=1100677120 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1331363840 delta_bytes=230686720
+vram public_binding used_bytes=1331363840 delta_bytes=0
+vram akita_opening_plan used_bytes=3543859200 delta_bytes=2212495360
+vram model_reduction_plan used_bytes=4628086784 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=5701828608 delta_bytes=1073741824
+setup_ms weight_commit 7.38208
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=5724897280 delta_bytes=23068672
+vram completed used_bytes=5724897280 delta_bytes=0
+peak_vram_bytes=5724897280 baseline_bytes=790298624 peak_increment_bytes=4934598656
+stage_ms forward 17.1574
+stage_ms commit 39.8363
+stage_ms public_statement 0.1176
+stage_ms arithmetic_sumcheck 11.496
+stage_ms projection_sumcheck 3.99139
+stage_ms exponent_maximum_score 24.0595
+stage_ms attention_division 18.381
+stage_ms exponent_lookup 1.94154
+stage_ms silu_lookup 3.65155
+stage_ms digit_evaluations 20.9742
+stage_ms shout 42.0177
+stage_ms dense_evaluations 12.4414
+stage_ms opening_session 0.000896
+stage_ms akita_opening 38.7443
+stage_ms proof_assembly 0.001024
+tokens=128 gpu_ms=235.984 reduction_bytes=78464 proof_bytes=3466 shared_workspace_bytes=1072718080
+layer=1
+vram baseline used_bytes=1427832832 delta_bytes=0
+vram weights_and_trace used_bytes=1601896448 delta_bytes=174063616
+vram pcs_input_and_setup used_bytes=1729822720 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1943732224 delta_bytes=213909504
+vram public_binding used_bytes=1943732224 delta_bytes=0
+vram akita_opening_plan used_bytes=4357554176 delta_bytes=2413821952
+vram model_reduction_plan used_bytes=5441781760 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6247088128 delta_bytes=805306368
+setup_ms weight_commit 7.38723
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6247088128 delta_bytes=0
+vram completed used_bytes=6247088128 delta_bytes=0
+peak_vram_bytes=6247088128 baseline_bytes=1427832832 peak_increment_bytes=4819255296
+stage_ms forward 16.531
+stage_ms commit 39.824
+stage_ms public_statement 0.118688
+stage_ms arithmetic_sumcheck 11.4854
+stage_ms projection_sumcheck 3.96845
+stage_ms exponent_maximum_score 24.2039
+stage_ms attention_division 18.3394
+stage_ms exponent_lookup 1.92019
+stage_ms silu_lookup 3.63277
+stage_ms digit_evaluations 20.9367
+stage_ms shout 42.3551
+stage_ms dense_evaluations 11.8468
+stage_ms opening_session 0.000864
+stage_ms akita_opening 46.3732
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=242.807 reduction_bytes=78496 proof_bytes=3465 shared_workspace_bytes=803234048
+layer=2
+vram baseline used_bytes=1480261632 delta_bytes=0
+vram weights_and_trace used_bytes=1650130944 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1778057216 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1989869568 delta_bytes=211812352
+vram public_binding used_bytes=1989869568 delta_bytes=0
+vram akita_opening_plan used_bytes=4416274432 delta_bytes=2426404864
+vram model_reduction_plan used_bytes=5500502016 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6305808384 delta_bytes=805306368
+setup_ms weight_commit 7.36538
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6305808384 delta_bytes=0
+vram completed used_bytes=6305808384 delta_bytes=0
+peak_vram_bytes=6305808384 baseline_bytes=1480261632 peak_increment_bytes=4825546752
+stage_ms forward 16.5634
+stage_ms commit 39.8566
+stage_ms public_statement 0.119008
+stage_ms arithmetic_sumcheck 11.4885
+stage_ms projection_sumcheck 3.93824
+stage_ms exponent_maximum_score 24.2685
+stage_ms attention_division 18.348
+stage_ms exponent_lookup 1.93894
+stage_ms silu_lookup 3.63024
+stage_ms digit_evaluations 21.1133
+stage_ms shout 41.9667
+stage_ms dense_evaluations 11.2694
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.9721
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=241.646 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=3
+vram baseline used_bytes=1476067328 delta_bytes=0
+vram weights_and_trace used_bytes=1645936640 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1773862912 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=213909504
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=4416274432 delta_bytes=2428502016
+vram model_reduction_plan used_bytes=5500502016 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6305808384 delta_bytes=805306368
+setup_ms weight_commit 7.36
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6305808384 delta_bytes=0
+vram completed used_bytes=6305808384 delta_bytes=0
+peak_vram_bytes=6305808384 baseline_bytes=1476067328 peak_increment_bytes=4829741056
+stage_ms forward 16.5864
+stage_ms commit 39.818
+stage_ms public_statement 0.118272
+stage_ms arithmetic_sumcheck 11.5142
+stage_ms projection_sumcheck 3.95002
+stage_ms exponent_maximum_score 24.2457
+stage_ms attention_division 18.3335
+stage_ms exponent_lookup 1.9456
+stage_ms silu_lookup 3.62691
+stage_ms digit_evaluations 21.2132
+stage_ms shout 42.1446
+stage_ms dense_evaluations 11.1964
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.8822
+stage_ms proof_assembly 0.001088
+tokens=128 gpu_ms=241.658 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=4
+vram baseline used_bytes=1476067328 delta_bytes=0
+vram weights_and_trace used_bytes=1645936640 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1773862912 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=213909504
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=5580193792 delta_bytes=3592421376
+vram model_reduction_plan used_bytes=6666518528 delta_bytes=1086324736
+vram shared_cuda_arena used_bytes=7471824896 delta_bytes=805306368
+setup_ms weight_commit 7.37203
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=7478116352 delta_bytes=6291456
+vram completed used_bytes=7478116352 delta_bytes=0
+peak_vram_bytes=7478116352 baseline_bytes=1476067328 peak_increment_bytes=6002049024
+stage_ms forward 16.5798
+stage_ms commit 39.843
+stage_ms public_statement 0.117888
+stage_ms arithmetic_sumcheck 11.4847
+stage_ms projection_sumcheck 4.01459
+stage_ms exponent_maximum_score 24.1946
+stage_ms attention_division 18.3325
+stage_ms exponent_lookup 1.94189
+stage_ms silu_lookup 3.6353
+stage_ms digit_evaluations 20.7406
+stage_ms shout 41.3668
+stage_ms dense_evaluations 11.6357
+stage_ms opening_session 0.000736
+stage_ms akita_opening 100.005
+stage_ms proof_assembly 0.000896
+tokens=128 gpu_ms=294.188 reduction_bytes=78496 proof_bytes=80399 shared_workspace_bytes=803234048
+layers=5 selector_commit_start=after_forward accumulated_device_ms=1256.28 peak_vram_bytes=7478116352 elapsed_ms=3454.61
+RUN as_ready 0 warmup
+layer=0
+vram baseline used_bytes=790298624 delta_bytes=0
+vram weights_and_trace used_bytes=972750848 delta_bytes=182452224
+vram pcs_input_and_setup used_bytes=1100677120 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1331363840 delta_bytes=230686720
+vram public_binding used_bytes=1331363840 delta_bytes=0
+vram akita_opening_plan used_bytes=3543859200 delta_bytes=2212495360
+vram model_reduction_plan used_bytes=4628086784 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=5701828608 delta_bytes=1073741824
+setup_ms weight_commit 7.38579
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=5724897280 delta_bytes=23068672
+vram completed used_bytes=5724897280 delta_bytes=0
+peak_vram_bytes=5724897280 baseline_bytes=790298624 peak_increment_bytes=4934598656
+stage_ms forward 34.418
+stage_ms commit 22.5466
+stage_ms public_statement 0.118112
+stage_ms arithmetic_sumcheck 11.4887
+stage_ms projection_sumcheck 3.98592
+stage_ms exponent_maximum_score 24.0563
+stage_ms attention_division 18.3871
+stage_ms exponent_lookup 1.94154
+stage_ms silu_lookup 3.64496
+stage_ms digit_evaluations 20.6741
+stage_ms shout 41.9348
+stage_ms dense_evaluations 11.5502
+stage_ms opening_session 0.000864
+stage_ms akita_opening 38.783
+stage_ms proof_assembly 0.001024
+tokens=128 gpu_ms=234.504 reduction_bytes=78464 proof_bytes=3466 shared_workspace_bytes=1072718080
+layer=1
+vram baseline used_bytes=1427832832 delta_bytes=0
+vram weights_and_trace used_bytes=1601896448 delta_bytes=174063616
+vram pcs_input_and_setup used_bytes=1729822720 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1943732224 delta_bytes=213909504
+vram public_binding used_bytes=1943732224 delta_bytes=0
+vram akita_opening_plan used_bytes=4357554176 delta_bytes=2413821952
+vram model_reduction_plan used_bytes=5441781760 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6247088128 delta_bytes=805306368
+setup_ms weight_commit 7.36083
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6247088128 delta_bytes=0
+vram completed used_bytes=6247088128 delta_bytes=0
+peak_vram_bytes=6247088128 baseline_bytes=1427832832 peak_increment_bytes=4819255296
+stage_ms forward 33.8285
+stage_ms commit 22.5388
+stage_ms public_statement 0.1184
+stage_ms arithmetic_sumcheck 11.5042
+stage_ms projection_sumcheck 3.99027
+stage_ms exponent_maximum_score 24.1956
+stage_ms attention_division 18.3461
+stage_ms exponent_lookup 1.92134
+stage_ms silu_lookup 3.63741
+stage_ms digit_evaluations 20.9189
+stage_ms shout 42.5133
+stage_ms dense_evaluations 11.2701
+stage_ms opening_session 0.000864
+stage_ms akita_opening 46.3617
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=242.683 reduction_bytes=78496 proof_bytes=3465 shared_workspace_bytes=803234048
+layer=2
+vram baseline used_bytes=1480261632 delta_bytes=0
+vram weights_and_trace used_bytes=1650130944 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1778057216 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1989869568 delta_bytes=211812352
+vram public_binding used_bytes=1989869568 delta_bytes=0
+vram akita_opening_plan used_bytes=4416274432 delta_bytes=2426404864
+vram model_reduction_plan used_bytes=5500502016 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6305808384 delta_bytes=805306368
+setup_ms weight_commit 7.36432
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6305808384 delta_bytes=0
+vram completed used_bytes=6305808384 delta_bytes=0
+peak_vram_bytes=6305808384 baseline_bytes=1480261632 peak_increment_bytes=4825546752
+stage_ms forward 33.8278
+stage_ms commit 22.5448
+stage_ms public_statement 0.119104
+stage_ms arithmetic_sumcheck 11.494
+stage_ms projection_sumcheck 3.95069
+stage_ms exponent_maximum_score 24.2719
+stage_ms attention_division 18.3487
+stage_ms exponent_lookup 1.94138
+stage_ms silu_lookup 3.63514
+stage_ms digit_evaluations 21.3086
+stage_ms shout 42.0733
+stage_ms dense_evaluations 11.8121
+stage_ms opening_session 0.000928
+stage_ms akita_opening 46.8383
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=242.806 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=3
+vram baseline used_bytes=1476067328 delta_bytes=0
+vram weights_and_trace used_bytes=1645936640 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1773862912 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=213909504
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=4416274432 delta_bytes=2428502016
+vram model_reduction_plan used_bytes=5500502016 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6305808384 delta_bytes=805306368
+setup_ms weight_commit 7.38211
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6305808384 delta_bytes=0
+vram completed used_bytes=6305808384 delta_bytes=0
+peak_vram_bytes=6305808384 baseline_bytes=1476067328 peak_increment_bytes=4829741056
+stage_ms forward 33.7922
+stage_ms commit 22.5479
+stage_ms public_statement 0.11792
+stage_ms arithmetic_sumcheck 11.5121
+stage_ms projection_sumcheck 3.98941
+stage_ms exponent_maximum_score 24.2426
+stage_ms attention_division 18.3289
+stage_ms exponent_lookup 1.94458
+stage_ms silu_lookup 3.62627
+stage_ms digit_evaluations 20.9953
+stage_ms shout 42.047
+stage_ms dense_evaluations 11.6885
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.8749
+stage_ms proof_assembly 0.001088
+tokens=128 gpu_ms=243.003 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=4
+vram baseline used_bytes=1476067328 delta_bytes=0
+vram weights_and_trace used_bytes=1645936640 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1773862912 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=213909504
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=5580193792 delta_bytes=3592421376
+vram model_reduction_plan used_bytes=6666518528 delta_bytes=1086324736
+vram shared_cuda_arena used_bytes=7471824896 delta_bytes=805306368
+setup_ms weight_commit 7.37955
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=7478116352 delta_bytes=6291456
+vram completed used_bytes=7478116352 delta_bytes=0
+peak_vram_bytes=7478116352 baseline_bytes=1476067328 peak_increment_bytes=6002049024
+stage_ms forward 33.8242
+stage_ms commit 22.5571
+stage_ms public_statement 0.117568
+stage_ms arithmetic_sumcheck 11.4929
+stage_ms projection_sumcheck 3.96688
+stage_ms exponent_maximum_score 24.1925
+stage_ms attention_division 18.3296
+stage_ms exponent_lookup 1.94192
+stage_ms silu_lookup 3.63296
+stage_ms digit_evaluations 20.3595
+stage_ms shout 41.6033
+stage_ms dense_evaluations 11.4785
+stage_ms opening_session 0.000704
+stage_ms akita_opening 100.085
+stage_ms proof_assembly 0.000896
+tokens=128 gpu_ms=293.928 reduction_bytes=78496 proof_bytes=80399 shared_workspace_bytes=803234048
+layers=5 selector_commit_start=as_ready accumulated_device_ms=1256.92 peak_vram_bytes=7478116352 elapsed_ms=3199.33
+RUN after_forward 1 measured
+layer=0
+vram baseline used_bytes=790298624 delta_bytes=0
+vram weights_and_trace used_bytes=972750848 delta_bytes=182452224
+vram pcs_input_and_setup used_bytes=1100677120 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1331363840 delta_bytes=230686720
+vram public_binding used_bytes=1331363840 delta_bytes=0
+vram akita_opening_plan used_bytes=3543859200 delta_bytes=2212495360
+vram model_reduction_plan used_bytes=4628086784 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=5701828608 delta_bytes=1073741824
+setup_ms weight_commit 7.41344
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=5722800128 delta_bytes=20971520
+vram completed used_bytes=5722800128 delta_bytes=0
+peak_vram_bytes=5722800128 baseline_bytes=790298624 peak_increment_bytes=4932501504
+stage_ms forward 17.1547
+stage_ms commit 39.8476
+stage_ms public_statement 0.117632
+stage_ms arithmetic_sumcheck 11.4757
+stage_ms projection_sumcheck 4.06608
+stage_ms exponent_maximum_score 24.0016
+stage_ms attention_division 18.3125
+stage_ms exponent_lookup 1.93462
+stage_ms silu_lookup 3.64381
+stage_ms digit_evaluations 20.6432
+stage_ms shout 41.9409
+stage_ms dense_evaluations 11.7928
+stage_ms opening_session 0.000896
+stage_ms akita_opening 38.7345
+stage_ms proof_assembly 0.001088
+tokens=128 gpu_ms=234.686 reduction_bytes=78464 proof_bytes=3466 shared_workspace_bytes=1072718080
+layer=1
+vram baseline used_bytes=1425735680 delta_bytes=0
+vram weights_and_trace used_bytes=1599799296 delta_bytes=174063616
+vram pcs_input_and_setup used_bytes=1727725568 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1941635072 delta_bytes=213909504
+vram public_binding used_bytes=1941635072 delta_bytes=0
+vram akita_opening_plan used_bytes=4355457024 delta_bytes=2413821952
+vram model_reduction_plan used_bytes=5439684608 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6244990976 delta_bytes=805306368
+setup_ms weight_commit 7.36525
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6244990976 delta_bytes=0
+vram completed used_bytes=6244990976 delta_bytes=0
+peak_vram_bytes=6244990976 baseline_bytes=1425735680 peak_increment_bytes=4819255296
+stage_ms forward 16.5135
+stage_ms commit 39.8219
+stage_ms public_statement 0.118688
+stage_ms arithmetic_sumcheck 11.4536
+stage_ms projection_sumcheck 3.97149
+stage_ms exponent_maximum_score 24.0388
+stage_ms attention_division 18.2404
+stage_ms exponent_lookup 1.91312
+stage_ms silu_lookup 3.63194
+stage_ms digit_evaluations 21.0519
+stage_ms shout 42.5447
+stage_ms dense_evaluations 11.3537
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.4543
+stage_ms proof_assembly 0.001088
+tokens=128 gpu_ms=241.214 reduction_bytes=78496 proof_bytes=3465 shared_workspace_bytes=803234048
+layer=2
+vram baseline used_bytes=1478164480 delta_bytes=0
+vram weights_and_trace used_bytes=1648033792 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1775960064 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=211812352
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2426404864
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.3695
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1478164480 peak_increment_bytes=4825546752
+stage_ms forward 16.5364
+stage_ms commit 39.8059
+stage_ms public_statement 0.118848
+stage_ms arithmetic_sumcheck 11.4375
+stage_ms projection_sumcheck 3.92829
+stage_ms exponent_maximum_score 24.1174
+stage_ms attention_division 18.2485
+stage_ms exponent_lookup 1.93174
+stage_ms silu_lookup 3.6193
+stage_ms digit_evaluations 20.8672
+stage_ms shout 41.8712
+stage_ms dense_evaluations 11.4644
+stage_ms opening_session 0.000704
+stage_ms akita_opening 46.9671
+stage_ms proof_assembly 0.000864
+tokens=128 gpu_ms=241.131 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=3
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2428502016
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.35997
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1473970176 peak_increment_bytes=4829741056
+stage_ms forward 16.5468
+stage_ms commit 39.785
+stage_ms public_statement 0.118048
+stage_ms arithmetic_sumcheck 11.459
+stage_ms projection_sumcheck 3.96502
+stage_ms exponent_maximum_score 24.0845
+stage_ms attention_division 18.2188
+stage_ms exponent_lookup 1.93782
+stage_ms silu_lookup 3.61971
+stage_ms digit_evaluations 20.927
+stage_ms shout 42.0796
+stage_ms dense_evaluations 11.4364
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.8875
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=241.433 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=4
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=5578096640 delta_bytes=3592421376
+vram model_reduction_plan used_bytes=6664421376 delta_bytes=1086324736
+vram shared_cuda_arena used_bytes=7469727744 delta_bytes=805306368
+setup_ms weight_commit 7.35894
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=7476019200 delta_bytes=6291456
+vram completed used_bytes=7476019200 delta_bytes=0
+peak_vram_bytes=7476019200 baseline_bytes=1473970176 peak_increment_bytes=6002049024
+stage_ms forward 16.5584
+stage_ms commit 39.8374
+stage_ms public_statement 0.11792
+stage_ms arithmetic_sumcheck 11.4614
+stage_ms projection_sumcheck 3.96282
+stage_ms exponent_maximum_score 24.0528
+stage_ms attention_division 18.2196
+stage_ms exponent_lookup 1.9335
+stage_ms silu_lookup 3.6337
+stage_ms digit_evaluations 20.581
+stage_ms shout 42.3244
+stage_ms dense_evaluations 11.1994
+stage_ms opening_session 0.000704
+stage_ms akita_opening 100.017
+stage_ms proof_assembly 0.000864
+tokens=128 gpu_ms=294.691 reduction_bytes=78496 proof_bytes=80399 shared_workspace_bytes=803234048
+layers=5 selector_commit_start=after_forward accumulated_device_ms=1253.15 peak_vram_bytes=7476019200 elapsed_ms=3194.6
+RUN as_ready 1 measured
+layer=0
+vram baseline used_bytes=790298624 delta_bytes=0
+vram weights_and_trace used_bytes=972750848 delta_bytes=182452224
+vram pcs_input_and_setup used_bytes=1100677120 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1331363840 delta_bytes=230686720
+vram public_binding used_bytes=1331363840 delta_bytes=0
+vram akita_opening_plan used_bytes=3543859200 delta_bytes=2212495360
+vram model_reduction_plan used_bytes=4628086784 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=5701828608 delta_bytes=1073741824
+setup_ms weight_commit 7.41366
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=5722800128 delta_bytes=20971520
+vram completed used_bytes=5722800128 delta_bytes=0
+peak_vram_bytes=5722800128 baseline_bytes=790298624 peak_increment_bytes=4932501504
+stage_ms forward 34.4342
+stage_ms commit 22.5774
+stage_ms public_statement 0.117632
+stage_ms arithmetic_sumcheck 11.4683
+stage_ms projection_sumcheck 3.94474
+stage_ms exponent_maximum_score 23.9953
+stage_ms attention_division 18.3124
+stage_ms exponent_lookup 1.93478
+stage_ms silu_lookup 3.64954
+stage_ms digit_evaluations 20.6442
+stage_ms shout 42.0352
+stage_ms dense_evaluations 12.4828
+stage_ms opening_session 0.000928
+stage_ms akita_opening 38.775
+stage_ms proof_assembly 0.001088
+tokens=128 gpu_ms=235.353 reduction_bytes=78464 proof_bytes=3466 shared_workspace_bytes=1072718080
+layer=1
+vram baseline used_bytes=1425735680 delta_bytes=0
+vram weights_and_trace used_bytes=1599799296 delta_bytes=174063616
+vram pcs_input_and_setup used_bytes=1727725568 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1941635072 delta_bytes=213909504
+vram public_binding used_bytes=1941635072 delta_bytes=0
+vram akita_opening_plan used_bytes=4355457024 delta_bytes=2413821952
+vram model_reduction_plan used_bytes=5439684608 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6244990976 delta_bytes=805306368
+setup_ms weight_commit 7.36557
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6244990976 delta_bytes=0
+vram completed used_bytes=6244990976 delta_bytes=0
+peak_vram_bytes=6244990976 baseline_bytes=1425735680 peak_increment_bytes=4819255296
+stage_ms forward 33.7842
+stage_ms commit 22.5266
+stage_ms public_statement 0.118688
+stage_ms arithmetic_sumcheck 11.4433
+stage_ms projection_sumcheck 3.92672
+stage_ms exponent_maximum_score 24.0405
+stage_ms attention_division 18.2283
+stage_ms exponent_lookup 1.91094
+stage_ms silu_lookup 3.62707
+stage_ms digit_evaluations 20.985
+stage_ms shout 42.526
+stage_ms dense_evaluations 11.4251
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.3781
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=241.064 reduction_bytes=78496 proof_bytes=3465 shared_workspace_bytes=803234048
+layer=2
+vram baseline used_bytes=1478164480 delta_bytes=0
+vram weights_and_trace used_bytes=1648033792 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1775960064 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=211812352
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2426404864
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.3687
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1478164480 peak_increment_bytes=4825546752
+stage_ms forward 33.7864
+stage_ms commit 22.5244
+stage_ms public_statement 0.118976
+stage_ms arithmetic_sumcheck 11.4716
+stage_ms projection_sumcheck 3.97898
+stage_ms exponent_maximum_score 24.1108
+stage_ms attention_division 18.2474
+stage_ms exponent_lookup 1.9328
+stage_ms silu_lookup 3.62278
+stage_ms digit_evaluations 20.998
+stage_ms shout 42.2114
+stage_ms dense_evaluations 11.2524
+stage_ms opening_session 0.000704
+stage_ms akita_opening 46.9403
+stage_ms proof_assembly 0.001024
+tokens=128 gpu_ms=241.662 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=3
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2428502016
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.36074
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1473970176 peak_increment_bytes=4829741056
+stage_ms forward 33.8471
+stage_ms commit 22.704
+stage_ms public_statement 0.118176
+stage_ms arithmetic_sumcheck 11.4683
+stage_ms projection_sumcheck 4.0065
+stage_ms exponent_maximum_score 24.0831
+stage_ms attention_division 18.2163
+stage_ms exponent_lookup 1.93616
+stage_ms silu_lookup 3.62086
+stage_ms digit_evaluations 21.2388
+stage_ms shout 41.8675
+stage_ms dense_evaluations 11.0692
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.8488
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=241.257 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=4
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=5578096640 delta_bytes=3592421376
+vram model_reduction_plan used_bytes=6664421376 delta_bytes=1086324736
+vram shared_cuda_arena used_bytes=7469727744 delta_bytes=805306368
+setup_ms weight_commit 7.37427
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=7476019200 delta_bytes=6291456
+vram completed used_bytes=7476019200 delta_bytes=0
+peak_vram_bytes=7476019200 baseline_bytes=1473970176 peak_increment_bytes=6002049024
+stage_ms forward 33.8068
+stage_ms commit 22.5228
+stage_ms public_statement 0.117568
+stage_ms arithmetic_sumcheck 11.4622
+stage_ms projection_sumcheck 4.03834
+stage_ms exponent_maximum_score 24.0529
+stage_ms attention_division 18.2212
+stage_ms exponent_lookup 1.93155
+stage_ms silu_lookup 3.63661
+stage_ms digit_evaluations 20.4644
+stage_ms shout 42.1477
+stage_ms dense_evaluations 11.2239
+stage_ms opening_session 0.000704
+stage_ms akita_opening 100.106
+stage_ms proof_assembly 0.000864
+tokens=128 gpu_ms=294.335 reduction_bytes=78496 proof_bytes=80399 shared_workspace_bytes=803234048
+layers=5 selector_commit_start=as_ready accumulated_device_ms=1253.67 peak_vram_bytes=7476019200 elapsed_ms=3094.64
+RUN as_ready 2 measured
+layer=0
+vram baseline used_bytes=790298624 delta_bytes=0
+vram weights_and_trace used_bytes=972750848 delta_bytes=182452224
+vram pcs_input_and_setup used_bytes=1100677120 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1331363840 delta_bytes=230686720
+vram public_binding used_bytes=1331363840 delta_bytes=0
+vram akita_opening_plan used_bytes=3543859200 delta_bytes=2212495360
+vram model_reduction_plan used_bytes=4628086784 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=5701828608 delta_bytes=1073741824
+setup_ms weight_commit 7.42221
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=5722800128 delta_bytes=20971520
+vram completed used_bytes=5722800128 delta_bytes=0
+peak_vram_bytes=5722800128 baseline_bytes=790298624 peak_increment_bytes=4932501504
+stage_ms forward 34.4557
+stage_ms commit 22.5373
+stage_ms public_statement 0.1176
+stage_ms arithmetic_sumcheck 11.4546
+stage_ms projection_sumcheck 4.04771
+stage_ms exponent_maximum_score 23.9923
+stage_ms attention_division 18.3237
+stage_ms exponent_lookup 1.93427
+stage_ms silu_lookup 3.64109
+stage_ms digit_evaluations 20.4483
+stage_ms shout 41.7794
+stage_ms dense_evaluations 11.501
+stage_ms opening_session 0.000896
+stage_ms akita_opening 38.7477
+stage_ms proof_assembly 0.001088
+tokens=128 gpu_ms=234.191 reduction_bytes=78464 proof_bytes=3466 shared_workspace_bytes=1072718080
+layer=1
+vram baseline used_bytes=1425735680 delta_bytes=0
+vram weights_and_trace used_bytes=1599799296 delta_bytes=174063616
+vram pcs_input_and_setup used_bytes=1727725568 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1941635072 delta_bytes=213909504
+vram public_binding used_bytes=1941635072 delta_bytes=0
+vram akita_opening_plan used_bytes=4355457024 delta_bytes=2413821952
+vram model_reduction_plan used_bytes=5439684608 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6244990976 delta_bytes=805306368
+setup_ms weight_commit 7.36387
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6244990976 delta_bytes=0
+vram completed used_bytes=6244990976 delta_bytes=0
+peak_vram_bytes=6244990976 baseline_bytes=1425735680 peak_increment_bytes=4819255296
+stage_ms forward 33.7967
+stage_ms commit 22.5361
+stage_ms public_statement 0.119008
+stage_ms arithmetic_sumcheck 11.4762
+stage_ms projection_sumcheck 4.02762
+stage_ms exponent_maximum_score 24.0754
+stage_ms attention_division 18.2495
+stage_ms exponent_lookup 1.9136
+stage_ms silu_lookup 3.63117
+stage_ms digit_evaluations 21.2778
+stage_ms shout 42.5519
+stage_ms dense_evaluations 11.5149
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.3673
+stage_ms proof_assembly 0.001088
+tokens=128 gpu_ms=241.676 reduction_bytes=78496 proof_bytes=3465 shared_workspace_bytes=803234048
+layer=2
+vram baseline used_bytes=1478164480 delta_bytes=0
+vram weights_and_trace used_bytes=1648033792 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1775960064 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=211812352
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2426404864
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.38093
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1478164480 peak_increment_bytes=4825546752
+stage_ms forward 33.7822
+stage_ms commit 22.5045
+stage_ms public_statement 0.118848
+stage_ms arithmetic_sumcheck 11.4611
+stage_ms projection_sumcheck 4.01798
+stage_ms exponent_maximum_score 24.1124
+stage_ms attention_division 18.2624
+stage_ms exponent_lookup 1.93168
+stage_ms silu_lookup 3.63376
+stage_ms digit_evaluations 20.954
+stage_ms shout 41.9684
+stage_ms dense_evaluations 11.5313
+stage_ms opening_session 0.000704
+stage_ms akita_opening 46.9891
+stage_ms proof_assembly 0.000864
+tokens=128 gpu_ms=241.766 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=3
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2428502016
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.37546
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1473970176 peak_increment_bytes=4829741056
+stage_ms forward 33.7913
+stage_ms commit 22.5177
+stage_ms public_statement 0.118144
+stage_ms arithmetic_sumcheck 11.4789
+stage_ms projection_sumcheck 3.93562
+stage_ms exponent_maximum_score 24.1004
+stage_ms attention_division 18.2378
+stage_ms exponent_lookup 1.93824
+stage_ms silu_lookup 3.62995
+stage_ms digit_evaluations 20.8548
+stage_ms shout 42.1208
+stage_ms dense_evaluations 11.5187
+stage_ms opening_session 0.000864
+stage_ms akita_opening 46.8582
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=241.311 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=4
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=5578096640 delta_bytes=3592421376
+vram model_reduction_plan used_bytes=6664421376 delta_bytes=1086324736
+vram shared_cuda_arena used_bytes=7469727744 delta_bytes=805306368
+setup_ms weight_commit 7.3664
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=7476019200 delta_bytes=6291456
+vram completed used_bytes=7476019200 delta_bytes=0
+peak_vram_bytes=7476019200 baseline_bytes=1473970176 peak_increment_bytes=6002049024
+stage_ms forward 33.7958
+stage_ms commit 22.5212
+stage_ms public_statement 0.118016
+stage_ms arithmetic_sumcheck 11.4604
+stage_ms projection_sumcheck 3.94134
+stage_ms exponent_maximum_score 24.0533
+stage_ms attention_division 18.2202
+stage_ms exponent_lookup 1.9337
+stage_ms silu_lookup 3.63398
+stage_ms digit_evaluations 20.616
+stage_ms shout 42.287
+stage_ms dense_evaluations 10.9304
+stage_ms opening_session 0.000736
+stage_ms akita_opening 99.9755
+stage_ms proof_assembly 0.000864
+tokens=128 gpu_ms=294.07 reduction_bytes=78496 proof_bytes=80399 shared_workspace_bytes=803234048
+layers=5 selector_commit_start=as_ready accumulated_device_ms=1253.01 peak_vram_bytes=7476019200 elapsed_ms=3188.91
+RUN after_forward 2 measured
+layer=0
+vram baseline used_bytes=790298624 delta_bytes=0
+vram weights_and_trace used_bytes=972750848 delta_bytes=182452224
+vram pcs_input_and_setup used_bytes=1100677120 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1331363840 delta_bytes=230686720
+vram public_binding used_bytes=1331363840 delta_bytes=0
+vram akita_opening_plan used_bytes=3543859200 delta_bytes=2212495360
+vram model_reduction_plan used_bytes=4628086784 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=5701828608 delta_bytes=1073741824
+setup_ms weight_commit 7.38112
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=5722800128 delta_bytes=20971520
+vram completed used_bytes=5722800128 delta_bytes=0
+peak_vram_bytes=5722800128 baseline_bytes=790298624 peak_increment_bytes=4932501504
+stage_ms forward 17.1566
+stage_ms commit 39.8477
+stage_ms public_statement 0.117888
+stage_ms arithmetic_sumcheck 11.4417
+stage_ms projection_sumcheck 4.02541
+stage_ms exponent_maximum_score 23.9912
+stage_ms attention_division 18.3213
+stage_ms exponent_lookup 1.93405
+stage_ms silu_lookup 3.6399
+stage_ms digit_evaluations 20.5415
+stage_ms shout 41.8452
+stage_ms dense_evaluations 11.9257
+stage_ms opening_session 0.000928
+stage_ms akita_opening 38.7628
+stage_ms proof_assembly 0.001088
+tokens=128 gpu_ms=234.531 reduction_bytes=78464 proof_bytes=3466 shared_workspace_bytes=1072718080
+layer=1
+vram baseline used_bytes=1425735680 delta_bytes=0
+vram weights_and_trace used_bytes=1599799296 delta_bytes=174063616
+vram pcs_input_and_setup used_bytes=1727725568 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1941635072 delta_bytes=213909504
+vram public_binding used_bytes=1941635072 delta_bytes=0
+vram akita_opening_plan used_bytes=4355457024 delta_bytes=2413821952
+vram model_reduction_plan used_bytes=5439684608 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6244990976 delta_bytes=805306368
+setup_ms weight_commit 7.37558
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6244990976 delta_bytes=0
+vram completed used_bytes=6244990976 delta_bytes=0
+peak_vram_bytes=6244990976 baseline_bytes=1425735680 peak_increment_bytes=4819255296
+stage_ms forward 17.0068
+stage_ms commit 39.8356
+stage_ms public_statement 0.118432
+stage_ms arithmetic_sumcheck 11.4585
+stage_ms projection_sumcheck 3.97427
+stage_ms exponent_maximum_score 24.0696
+stage_ms attention_division 18.2323
+stage_ms exponent_lookup 1.9135
+stage_ms silu_lookup 3.62762
+stage_ms digit_evaluations 20.7515
+stage_ms shout 42.4445
+stage_ms dense_evaluations 11.4404
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.3573
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=241.349 reduction_bytes=78496 proof_bytes=3465 shared_workspace_bytes=803234048
+layer=2
+vram baseline used_bytes=1478164480 delta_bytes=0
+vram weights_and_trace used_bytes=1648033792 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1775960064 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=211812352
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2426404864
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.36938
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1478164480 peak_increment_bytes=4825546752
+stage_ms forward 16.5343
+stage_ms commit 39.7996
+stage_ms public_statement 0.11888
+stage_ms arithmetic_sumcheck 11.4696
+stage_ms projection_sumcheck 3.94778
+stage_ms exponent_maximum_score 24.1191
+stage_ms attention_division 18.2455
+stage_ms exponent_lookup 1.932
+stage_ms silu_lookup 3.62314
+stage_ms digit_evaluations 20.9802
+stage_ms shout 42.1846
+stage_ms dense_evaluations 11.3106
+stage_ms opening_session 0.000704
+stage_ms akita_opening 46.9505
+stage_ms proof_assembly 0.000864
+tokens=128 gpu_ms=241.433 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=3
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2428502016
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.36435
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1473970176 peak_increment_bytes=4829741056
+stage_ms forward 16.5499
+stage_ms commit 39.8074
+stage_ms public_statement 0.11808
+stage_ms arithmetic_sumcheck 11.458
+stage_ms projection_sumcheck 3.93334
+stage_ms exponent_maximum_score 24.0692
+stage_ms attention_division 18.2168
+stage_ms exponent_lookup 1.93718
+stage_ms silu_lookup 3.62771
+stage_ms digit_evaluations 20.8235
+stage_ms shout 41.962
+stage_ms dense_evaluations 11.4323
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.8566
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=241.188 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=4
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=5578096640 delta_bytes=3592421376
+vram model_reduction_plan used_bytes=6664421376 delta_bytes=1086324736
+vram shared_cuda_arena used_bytes=7469727744 delta_bytes=805306368
+setup_ms weight_commit 7.36525
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=7476019200 delta_bytes=6291456
+vram completed used_bytes=7476019200 delta_bytes=0
+peak_vram_bytes=7476019200 baseline_bytes=1473970176 peak_increment_bytes=6002049024
+stage_ms forward 16.5333
+stage_ms commit 39.81
+stage_ms public_statement 0.117984
+stage_ms arithmetic_sumcheck 11.4628
+stage_ms projection_sumcheck 3.96314
+stage_ms exponent_maximum_score 24.0527
+stage_ms attention_division 18.2213
+stage_ms exponent_lookup 1.93264
+stage_ms silu_lookup 3.63526
+stage_ms digit_evaluations 20.5818
+stage_ms shout 42.501
+stage_ms dense_evaluations 11.5368
+stage_ms opening_session 0.000704
+stage_ms akita_opening 100.007
+stage_ms proof_assembly 0.000864
+tokens=128 gpu_ms=295.18 reduction_bytes=78496 proof_bytes=80399 shared_workspace_bytes=803234048
+layers=5 selector_commit_start=after_forward accumulated_device_ms=1253.68 peak_vram_bytes=7476019200 elapsed_ms=3110.25
+RUN after_forward 3 measured
+layer=0
+vram baseline used_bytes=790298624 delta_bytes=0
+vram weights_and_trace used_bytes=972750848 delta_bytes=182452224
+vram pcs_input_and_setup used_bytes=1100677120 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1331363840 delta_bytes=230686720
+vram public_binding used_bytes=1331363840 delta_bytes=0
+vram akita_opening_plan used_bytes=3543859200 delta_bytes=2212495360
+vram model_reduction_plan used_bytes=4628086784 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=5701828608 delta_bytes=1073741824
+setup_ms weight_commit 7.38259
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=5722800128 delta_bytes=20971520
+vram completed used_bytes=5722800128 delta_bytes=0
+peak_vram_bytes=5722800128 baseline_bytes=790298624 peak_increment_bytes=4932501504
+stage_ms forward 17.1833
+stage_ms commit 39.8761
+stage_ms public_statement 0.11776
+stage_ms arithmetic_sumcheck 11.4537
+stage_ms projection_sumcheck 3.98573
+stage_ms exponent_maximum_score 24.0027
+stage_ms attention_division 18.3164
+stage_ms exponent_lookup 1.93715
+stage_ms silu_lookup 3.63776
+stage_ms digit_evaluations 20.3858
+stage_ms shout 42.0886
+stage_ms dense_evaluations 11.7983
+stage_ms opening_session 0.000896
+stage_ms akita_opening 38.745
+stage_ms proof_assembly 0.001248
+tokens=128 gpu_ms=234.671 reduction_bytes=78464 proof_bytes=3466 shared_workspace_bytes=1072718080
+layer=1
+vram baseline used_bytes=1425735680 delta_bytes=0
+vram weights_and_trace used_bytes=1599799296 delta_bytes=174063616
+vram pcs_input_and_setup used_bytes=1727725568 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1941635072 delta_bytes=213909504
+vram public_binding used_bytes=1941635072 delta_bytes=0
+vram akita_opening_plan used_bytes=4355457024 delta_bytes=2413821952
+vram model_reduction_plan used_bytes=5439684608 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6244990976 delta_bytes=805306368
+setup_ms weight_commit 7.37418
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6244990976 delta_bytes=0
+vram completed used_bytes=6244990976 delta_bytes=0
+peak_vram_bytes=6244990976 baseline_bytes=1425735680 peak_increment_bytes=4819255296
+stage_ms forward 16.5159
+stage_ms commit 39.7711
+stage_ms public_statement 0.118528
+stage_ms arithmetic_sumcheck 11.4647
+stage_ms projection_sumcheck 3.93789
+stage_ms exponent_maximum_score 24.0425
+stage_ms attention_division 18.2388
+stage_ms exponent_lookup 1.91453
+stage_ms silu_lookup 3.62509
+stage_ms digit_evaluations 20.9047
+stage_ms shout 42.7304
+stage_ms dense_evaluations 11.2583
+stage_ms opening_session 0.000928
+stage_ms akita_opening 46.3752
+stage_ms proof_assembly 0.001088
+tokens=128 gpu_ms=241.01 reduction_bytes=78496 proof_bytes=3465 shared_workspace_bytes=803234048
+layer=2
+vram baseline used_bytes=1478164480 delta_bytes=0
+vram weights_and_trace used_bytes=1648033792 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1775960064 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=211812352
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2426404864
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.36896
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1478164480 peak_increment_bytes=4825546752
+stage_ms forward 16.5385
+stage_ms commit 39.8356
+stage_ms public_statement 0.118624
+stage_ms arithmetic_sumcheck 11.4585
+stage_ms projection_sumcheck 3.98982
+stage_ms exponent_maximum_score 24.1172
+stage_ms attention_division 18.2616
+stage_ms exponent_lookup 1.93136
+stage_ms silu_lookup 3.62602
+stage_ms digit_evaluations 20.8866
+stage_ms shout 41.7652
+stage_ms dense_evaluations 11.3612
+stage_ms opening_session 0.000704
+stage_ms akita_opening 46.926
+stage_ms proof_assembly 0.000864
+tokens=128 gpu_ms=241.033 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=3
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2428502016
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.36301
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1473970176 peak_increment_bytes=4829741056
+stage_ms forward 16.5492
+stage_ms commit 39.7817
+stage_ms public_statement 0.118048
+stage_ms arithmetic_sumcheck 11.463
+stage_ms projection_sumcheck 3.95146
+stage_ms exponent_maximum_score 24.0799
+stage_ms attention_division 18.2334
+stage_ms exponent_lookup 1.9367
+stage_ms silu_lookup 3.62138
+stage_ms digit_evaluations 20.8604
+stage_ms shout 42.0097
+stage_ms dense_evaluations 11.6194
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.8706
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=241.455 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=4
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=5578096640 delta_bytes=3592421376
+vram model_reduction_plan used_bytes=6664421376 delta_bytes=1086324736
+vram shared_cuda_arena used_bytes=7469727744 delta_bytes=805306368
+setup_ms weight_commit 7.36426
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=7476019200 delta_bytes=6291456
+vram completed used_bytes=7476019200 delta_bytes=0
+peak_vram_bytes=7476019200 baseline_bytes=1473970176 peak_increment_bytes=6002049024
+stage_ms forward 16.5372
+stage_ms commit 39.825
+stage_ms public_statement 0.117696
+stage_ms arithmetic_sumcheck 11.4624
+stage_ms projection_sumcheck 3.93654
+stage_ms exponent_maximum_score 24.0513
+stage_ms attention_division 18.2374
+stage_ms exponent_lookup 1.93373
+stage_ms silu_lookup 3.64291
+stage_ms digit_evaluations 20.3168
+stage_ms shout 42.014
+stage_ms dense_evaluations 11.2392
+stage_ms opening_session 0.000704
+stage_ms akita_opening 100.02
+stage_ms proof_assembly 0.000864
+tokens=128 gpu_ms=294.153 reduction_bytes=78496 proof_bytes=80399 shared_workspace_bytes=803234048
+layers=5 selector_commit_start=after_forward accumulated_device_ms=1252.32 peak_vram_bytes=7476019200 elapsed_ms=2883.11
+RUN as_ready 3 measured
+layer=0
+vram baseline used_bytes=790298624 delta_bytes=0
+vram weights_and_trace used_bytes=972750848 delta_bytes=182452224
+vram pcs_input_and_setup used_bytes=1100677120 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1331363840 delta_bytes=230686720
+vram public_binding used_bytes=1331363840 delta_bytes=0
+vram akita_opening_plan used_bytes=3543859200 delta_bytes=2212495360
+vram model_reduction_plan used_bytes=4628086784 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=5701828608 delta_bytes=1073741824
+setup_ms weight_commit 7.39418
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=5722800128 delta_bytes=20971520
+vram completed used_bytes=5722800128 delta_bytes=0
+peak_vram_bytes=5722800128 baseline_bytes=790298624 peak_increment_bytes=4932501504
+stage_ms forward 34.4399
+stage_ms commit 22.5704
+stage_ms public_statement 0.117856
+stage_ms arithmetic_sumcheck 11.4782
+stage_ms projection_sumcheck 3.94198
+stage_ms exponent_maximum_score 23.9919
+stage_ms attention_division 18.3086
+stage_ms exponent_lookup 1.93517
+stage_ms silu_lookup 3.644
+stage_ms digit_evaluations 20.2506
+stage_ms shout 42.0671
+stage_ms dense_evaluations 11.5538
+stage_ms opening_session 0.000896
+stage_ms akita_opening 38.7431
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=234.047 reduction_bytes=78464 proof_bytes=3466 shared_workspace_bytes=1072718080
+layer=1
+vram baseline used_bytes=1425735680 delta_bytes=0
+vram weights_and_trace used_bytes=1599799296 delta_bytes=174063616
+vram pcs_input_and_setup used_bytes=1727725568 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1941635072 delta_bytes=213909504
+vram public_binding used_bytes=1941635072 delta_bytes=0
+vram akita_opening_plan used_bytes=4355457024 delta_bytes=2413821952
+vram model_reduction_plan used_bytes=5439684608 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6244990976 delta_bytes=805306368
+setup_ms weight_commit 7.36902
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6244990976 delta_bytes=0
+vram completed used_bytes=6244990976 delta_bytes=0
+peak_vram_bytes=6244990976 baseline_bytes=1425735680 peak_increment_bytes=4819255296
+stage_ms forward 33.7905
+stage_ms commit 22.5163
+stage_ms public_statement 0.118464
+stage_ms arithmetic_sumcheck 11.4586
+stage_ms projection_sumcheck 3.95133
+stage_ms exponent_maximum_score 24.0378
+stage_ms attention_division 18.2356
+stage_ms exponent_lookup 1.91437
+stage_ms silu_lookup 3.63018
+stage_ms digit_evaluations 20.9193
+stage_ms shout 42.4097
+stage_ms dense_evaluations 11.6319
+stage_ms opening_session 0.000928
+stage_ms akita_opening 46.351
+stage_ms proof_assembly 0.001088
+tokens=128 gpu_ms=241.1 reduction_bytes=78496 proof_bytes=3465 shared_workspace_bytes=803234048
+layer=2
+vram baseline used_bytes=1478164480 delta_bytes=0
+vram weights_and_trace used_bytes=1648033792 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1775960064 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=211812352
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2426404864
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.36858
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1478164480 peak_increment_bytes=4825546752
+stage_ms forward 33.7833
+stage_ms commit 22.517
+stage_ms public_statement 0.118592
+stage_ms arithmetic_sumcheck 11.4732
+stage_ms projection_sumcheck 4.13888
+stage_ms exponent_maximum_score 24.1148
+stage_ms attention_division 18.2499
+stage_ms exponent_lookup 1.93325
+stage_ms silu_lookup 3.62154
+stage_ms digit_evaluations 20.9084
+stage_ms shout 42.165
+stage_ms dense_evaluations 11.4112
+stage_ms opening_session 0.000704
+stage_ms akita_opening 46.8487
+stage_ms proof_assembly 0.000864
+tokens=128 gpu_ms=241.765 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=3
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2428502016
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.3609
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1473970176 peak_increment_bytes=4829741056
+stage_ms forward 33.7976
+stage_ms commit 22.6905
+stage_ms public_statement 0.117952
+stage_ms arithmetic_sumcheck 11.4718
+stage_ms projection_sumcheck 3.89546
+stage_ms exponent_maximum_score 24.0844
+stage_ms attention_division 18.2179
+stage_ms exponent_lookup 1.93635
+stage_ms silu_lookup 3.61955
+stage_ms digit_evaluations 21.0195
+stage_ms shout 41.9079
+stage_ms dense_evaluations 11.6049
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.8476
+stage_ms proof_assembly 0.001056
+tokens=128 gpu_ms=241.472 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=4
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=5578096640 delta_bytes=3592421376
+vram model_reduction_plan used_bytes=6664421376 delta_bytes=1086324736
+vram shared_cuda_arena used_bytes=7469727744 delta_bytes=805306368
+setup_ms weight_commit 7.36723
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=7476019200 delta_bytes=6291456
+vram completed used_bytes=7476019200 delta_bytes=0
+peak_vram_bytes=7476019200 baseline_bytes=1473970176 peak_increment_bytes=6002049024
+stage_ms forward 33.8025
+stage_ms commit 22.541
+stage_ms public_statement 0.117504
+stage_ms arithmetic_sumcheck 11.4605
+stage_ms projection_sumcheck 4.19702
+stage_ms exponent_maximum_score 24.0406
+stage_ms attention_division 18.2224
+stage_ms exponent_lookup 1.93242
+stage_ms silu_lookup 3.63354
+stage_ms digit_evaluations 20.5622
+stage_ms shout 42.1344
+stage_ms dense_evaluations 10.9634
+stage_ms opening_session 0.000704
+stage_ms akita_opening 99.9836
+stage_ms proof_assembly 0.000864
+tokens=128 gpu_ms=294.178 reduction_bytes=78496 proof_bytes=80399 shared_workspace_bytes=803234048
+layers=5 selector_commit_start=as_ready accumulated_device_ms=1252.56 peak_vram_bytes=7476019200 elapsed_ms=2911.78
+RUN after_forward 1 profile
+layer=0
+vram baseline used_bytes=790298624 delta_bytes=0
+vram weights_and_trace used_bytes=972750848 delta_bytes=182452224
+vram pcs_input_and_setup used_bytes=1100677120 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1331363840 delta_bytes=230686720
+vram public_binding used_bytes=1331363840 delta_bytes=0
+vram akita_opening_plan used_bytes=3543859200 delta_bytes=2212495360
+vram model_reduction_plan used_bytes=4628086784 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=5701828608 delta_bytes=1073741824
+setup_ms weight_commit 7.40768
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=5722800128 delta_bytes=20971520
+vram completed used_bytes=5722800128 delta_bytes=0
+peak_vram_bytes=5722800128 baseline_bytes=790298624 peak_increment_bytes=4932501504
+stage_ms forward 16.8867
+stage_ms commit 39.8305
+stage_ms public_statement 0.11776
+stage_ms arithmetic_sumcheck 11.4733
+stage_ms projection_sumcheck 3.98035
+stage_ms exponent_maximum_score 24.0063
+stage_ms attention_division 18.3274
+stage_ms exponent_lookup 1.93677
+stage_ms silu_lookup 3.6448
+stage_ms digit_evaluations 20.6855
+stage_ms shout 41.9174
+stage_ms dense_evaluations 11.5869
+stage_ms opening_session 0.000928
+stage_ms akita_opening 38.7833
+stage_ms proof_assembly 0.001088
+commit_group_ms 0 start 0.008256 duration 0.863936
+commit_group_ms 2 start 16.8876 duration 39.8283
+commit_group_ms 3 start 16.8883 duration 39.3447
+commit_group_ms 4 start 16.8887 duration 37.3626
+shout_coefficient_ms 28.5733
+shout_numeric_coefficient_ms 28.5318
+shout_lookup_coefficient_ms 0.041472
+shout_shard_ms 0 address_rounds 2.36739 row_rounds 6.08634
+shout_shard_ms 1 address_rounds 1.52758 row_rounds 3.12666
+shout_other_ms 28.8095
+akita_level_ns 0 1796967990412916448 1796967990415058912 1796967990423312896 1796967990423375360 1796967990431820480 1796967990436553536 1796967990439289888 1796967990439894240 1796967990440643712 1796967990440672352 1796967990444091328 1796967990451667744 0 1796967990451674848
+tokens=128 gpu_ms=234.341 reduction_bytes=78464 proof_bytes=3466 shared_workspace_bytes=1072718080
+layer=1
+vram baseline used_bytes=1425735680 delta_bytes=0
+vram weights_and_trace used_bytes=1599799296 delta_bytes=174063616
+vram pcs_input_and_setup used_bytes=1727725568 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1941635072 delta_bytes=213909504
+vram public_binding used_bytes=1941635072 delta_bytes=0
+vram akita_opening_plan used_bytes=4355457024 delta_bytes=2413821952
+vram model_reduction_plan used_bytes=5439684608 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6244990976 delta_bytes=805306368
+setup_ms weight_commit 7.39795
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6244990976 delta_bytes=0
+vram completed used_bytes=6244990976 delta_bytes=0
+peak_vram_bytes=6244990976 baseline_bytes=1425735680 peak_increment_bytes=4819255296
+stage_ms forward 16.5384
+stage_ms commit 39.7749
+stage_ms public_statement 0.118016
+stage_ms arithmetic_sumcheck 11.4541
+stage_ms projection_sumcheck 4.02086
+stage_ms exponent_maximum_score 24.0726
+stage_ms attention_division 18.2374
+stage_ms exponent_lookup 1.91094
+stage_ms silu_lookup 3.63245
+stage_ms digit_evaluations 21.1212
+stage_ms shout 42.3801
+stage_ms dense_evaluations 11.1201
+stage_ms opening_session 0.000864
+stage_ms akita_opening 46.4146
+stage_ms proof_assembly 0.001024
+commit_group_ms 2 start 16.5393 duration 39.7726
+commit_group_ms 3 start 16.5401 duration 39.3061
+commit_group_ms 4 start 16.5406 duration 37.3498
+shout_coefficient_ms 29.0265
+shout_numeric_coefficient_ms 28.9851
+shout_lookup_coefficient_ms 0.041376
+shout_shard_ms 0 address_rounds 2.35638 row_rounds 6.10726
+shout_shard_ms 1 address_rounds 1.52589 row_rounds 3.12531
+shout_other_ms 29.2652
+akita_level_ns 0 1796967990838998016 1796967990844644704 1796967990853170272 1796967990853250048 1796967990863094528 1796967990868718304 1796967990871833344 1796967990872385696 1796967990873229280 1796967990873257984 1796967990876723776 1796967990885385184 0 1796967990885392544
+tokens=128 gpu_ms=240.944 reduction_bytes=78496 proof_bytes=3465 shared_workspace_bytes=803234048
+layer=2
+vram baseline used_bytes=1478164480 delta_bytes=0
+vram weights_and_trace used_bytes=1648033792 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1775960064 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=211812352
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2426404864
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.36157
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1478164480 peak_increment_bytes=4825546752
+stage_ms forward 16.5321
+stage_ms commit 39.8491
+stage_ms public_statement 0.119008
+stage_ms arithmetic_sumcheck 11.4857
+stage_ms projection_sumcheck 4.08656
+stage_ms exponent_maximum_score 24.126
+stage_ms attention_division 18.256
+stage_ms exponent_lookup 1.93043
+stage_ms silu_lookup 3.62685
+stage_ms digit_evaluations 20.7823
+stage_ms shout 42.0875
+stage_ms dense_evaluations 11.3898
+stage_ms opening_session 0.000896
+stage_ms akita_opening 46.9228
+stage_ms proof_assembly 0.001056
+commit_group_ms 2 start 16.5331 duration 39.8467
+commit_group_ms 3 start 16.5336 duration 37.878
+commit_group_ms 4 start 16.5342 duration 37.7348
+shout_coefficient_ms 28.7127
+shout_numeric_coefficient_ms 28.6712
+shout_lookup_coefficient_ms 0.041504
+shout_shard_ms 0 address_rounds 2.3519 row_rounds 6.11885
+shout_shard_ms 1 address_rounds 1.52806 row_rounds 3.1344
+shout_other_ms 28.9542
+akita_level_ns 0 1796967991234706464 1796967991240358528 1796967991248960480 1796967991249057952 1796967991259044096 1796967991264680768 1796967991267800288 1796967991268367136 1796967991269209568 1796967991269238464 1796967991272891904 1796967991281600160 0 1796967991281607680
+tokens=128 gpu_ms=241.403 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=3
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2428502016
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.3633
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1473970176 peak_increment_bytes=4829741056
+stage_ms forward 16.5541
+stage_ms commit 39.8684
+stage_ms public_statement 0.118432
+stage_ms arithmetic_sumcheck 11.4727
+stage_ms projection_sumcheck 3.94867
+stage_ms exponent_maximum_score 24.0586
+stage_ms attention_division 18.2213
+stage_ms exponent_lookup 1.93587
+stage_ms silu_lookup 3.62998
+stage_ms digit_evaluations 20.969
+stage_ms shout 42.1616
+stage_ms dense_evaluations 11.4057
+stage_ms opening_session 0.000928
+stage_ms akita_opening 46.9331
+stage_ms proof_assembly 0.001088
+commit_group_ms 2 start 16.555 duration 39.866
+commit_group_ms 3 start 16.5555 duration 37.897
+commit_group_ms 4 start 16.5558 duration 37.7513
+shout_coefficient_ms 28.8144
+shout_numeric_coefficient_ms 28.773
+shout_lookup_coefficient_ms 0.041408
+shout_shard_ms 0 address_rounds 2.34803 row_rounds 6.10307
+shout_shard_ms 1 address_rounds 1.52256 row_rounds 3.13542
+shout_other_ms 29.0525
+akita_level_ns 0 1796967991633005568 1796967991638665280 1796967991647312800 1796967991647374240 1796967991657369984 1796967991663006112 1796967991666121760 1796967991666707072 1796967991667548384 1796967991667577152 1796967991671185664 1796967991679910144 0 1796967991679916128
+tokens=128 gpu_ms=241.75 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=4
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=5578096640 delta_bytes=3592421376
+vram model_reduction_plan used_bytes=6664421376 delta_bytes=1086324736
+vram shared_cuda_arena used_bytes=7469727744 delta_bytes=805306368
+setup_ms weight_commit 7.36832
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=7476019200 delta_bytes=6291456
+vram completed used_bytes=7476019200 delta_bytes=0
+peak_vram_bytes=7476019200 baseline_bytes=1473970176 peak_increment_bytes=6002049024
+stage_ms forward 16.5428
+stage_ms commit 39.8846
+stage_ms public_statement 0.118016
+stage_ms arithmetic_sumcheck 11.4402
+stage_ms projection_sumcheck 4.09264
+stage_ms exponent_maximum_score 24.0696
+stage_ms attention_division 18.2297
+stage_ms exponent_lookup 1.93501
+stage_ms silu_lookup 3.63475
+stage_ms digit_evaluations 20.5944
+stage_ms shout 42.2001
+stage_ms dense_evaluations 11.2008
+stage_ms opening_session 0.000736
+stage_ms akita_opening 100.197
+stage_ms proof_assembly 0.001152
+commit_group_ms 2 start 16.5436 duration 39.8828
+commit_group_ms 3 start 16.5443 duration 37.893
+commit_group_ms 4 start 16.5445 duration 37.7771
+shout_coefficient_ms 28.8281
+shout_numeric_coefficient_ms 28.787
+shout_lookup_coefficient_ms 0.041088
+shout_shard_ms 0 address_rounds 2.3449 row_rounds 6.13309
+shout_shard_ms 1 address_rounds 1.5263 row_rounds 3.13024
+shout_other_ms 29.0655
+akita_level_ns 0 1796967992056828960 1796967992062483488 1796967992071092800 1796967992071171680 1796967992081173184 1796967992086854048 1796967992089962464 1796967992090532000 1796967992091375616 1796967992091404352 1796967992095041888 1796967992103724160 0 1796967992103731104
+akita_level_ns 1 1796967992103731712 1796967992107249472 1796967992107748864 1796967992107789440 1796967992109443840 1796967992110361408 1796967992111541888 1796967992112110432 1796967992112260896 1796967992112286368 1796967992114319808 1796967992116776352 0 1796967992116783872
+akita_level_ns 2 1796967992116784480 1796967992119498528 1796967992119614944 1796967992119655776 1796967992120053376 1796967992120084640 1796967992120532224 1796967992121065472 1796967992121238784 1796967992121257824 1796967992122899776 1796967992124083168 0 1796967992124089088
+akita_level_ns 3 1796967992124089696 1796967992125196384 1796967992125301760 1796967992125342976 1796967992126826080 1796967992126850720 1796967992127128512 1796967992127675264 1796967992127782368 1796967992127805824 1796967992130631520 1796967992131652224 0 1796967992131657472
+akita_level_ns 4 1796967992131658368 1796967992132437952 1796967992132532576 1796967992132573472 1796967992133784032 1796967992133807392 1796967992134026944 1796967992134590144 1796967992134682240 1796967992134704768 1796967992136899296 1796967992137790016 0 1796967992137796032
+akita_level_ns 5 1796967992137796736 1796967992138521120 1796967992138607264 1796967992138646976 1796967992139521312 1796967992139547104 1796967992139691232 1796967992140327520 1796967992140414560 1796967992140440416 1796967992142362080 1796967992143252960 0 1796967992143258784
+akita_level_ns 6 1796967992143259968 1796967992143974976 1796967992144004672 1796967992144131648 1796967992144928704 1796967992144950752 1796967992144997632 1796967992149645920 1796967992149708256 1796967992149728832 1796967992151618176 1796967992152333632 0 1796967992152338880
+akita_tail_ns 1796967992152339904 1796967992153567232 1796967992154507936 1796967992156941504 1796967992157013056
+tokens=128 gpu_ms=294.446 reduction_bytes=78496 proof_bytes=80399 shared_workspace_bytes=803234048
+layers=5 selector_commit_start=after_forward accumulated_device_ms=1252.88 peak_vram_bytes=7476019200 elapsed_ms=2952.64
+RUN as_ready 1 profile
+layer=0
+vram baseline used_bytes=790298624 delta_bytes=0
+vram weights_and_trace used_bytes=972750848 delta_bytes=182452224
+vram pcs_input_and_setup used_bytes=1100677120 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1331363840 delta_bytes=230686720
+vram public_binding used_bytes=1331363840 delta_bytes=0
+vram akita_opening_plan used_bytes=3543859200 delta_bytes=2212495360
+vram model_reduction_plan used_bytes=4628086784 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=5701828608 delta_bytes=1073741824
+setup_ms weight_commit 7.39526
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=5722800128 delta_bytes=20971520
+vram completed used_bytes=5722800128 delta_bytes=0
+peak_vram_bytes=5722800128 baseline_bytes=790298624 peak_increment_bytes=4932501504
+stage_ms forward 34.1983
+stage_ms commit 22.607
+stage_ms public_statement 0.117632
+stage_ms arithmetic_sumcheck 11.4639
+stage_ms projection_sumcheck 3.98842
+stage_ms exponent_maximum_score 23.9898
+stage_ms attention_division 18.3365
+stage_ms exponent_lookup 1.93731
+stage_ms silu_lookup 3.64109
+stage_ms digit_evaluations 20.5423
+stage_ms shout 42.1937
+stage_ms dense_evaluations 12.6994
+stage_ms opening_session 0.000928
+stage_ms akita_opening 38.7803
+stage_ms proof_assembly 0.001184
+commit_group_ms 0 start 0.008224 duration 0.859168
+commit_group_ms 2 start 11.074 duration 44.2911
+commit_group_ms 3 start 42.5111 duration 14.293
+commit_group_ms 4 start 42.5112 duration 13.8115
+shout_coefficient_ms 28.802
+shout_numeric_coefficient_ms 28.7604
+shout_lookup_coefficient_ms 0.041536
+shout_shard_ms 0 address_rounds 2.36614 row_rounds 6.12435
+shout_shard_ms 1 address_rounds 1.52861 row_rounds 3.13587
+shout_other_ms 29.0387
+akita_level_ns 0 1796967993645368064 1796967993647505056 1796967993655755488 1796967993655817536 1796967993664261024 1796967993668998528 1796967993671736160 1796967993672340416 1796967993673090240 1796967993673118656 1796967993676549824 1796967993684118720 0 1796967993684125056
+tokens=128 gpu_ms=235.464 reduction_bytes=78464 proof_bytes=3466 shared_workspace_bytes=1072718080
+layer=1
+vram baseline used_bytes=1425735680 delta_bytes=0
+vram weights_and_trace used_bytes=1599799296 delta_bytes=174063616
+vram pcs_input_and_setup used_bytes=1727725568 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1941635072 delta_bytes=213909504
+vram public_binding used_bytes=1941635072 delta_bytes=0
+vram akita_opening_plan used_bytes=4355457024 delta_bytes=2413821952
+vram model_reduction_plan used_bytes=5439684608 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6244990976 delta_bytes=805306368
+setup_ms weight_commit 7.37286
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6244990976 delta_bytes=0
+vram completed used_bytes=6244990976 delta_bytes=0
+peak_vram_bytes=6244990976 baseline_bytes=1425735680 peak_increment_bytes=4819255296
+stage_ms forward 33.7865
+stage_ms commit 22.5572
+stage_ms public_statement 0.118176
+stage_ms arithmetic_sumcheck 11.4734
+stage_ms projection_sumcheck 3.94973
+stage_ms exponent_maximum_score 24.0666
+stage_ms attention_division 18.2361
+stage_ms exponent_lookup 1.91238
+stage_ms silu_lookup 3.63933
+stage_ms digit_evaluations 20.7129
+stage_ms shout 42.6196
+stage_ms dense_evaluations 12.6043
+stage_ms opening_session 0.000864
+stage_ms akita_opening 46.407
+stage_ms proof_assembly 0.001056
+commit_group_ms 2 start 10.6689 duration 44.2617
+commit_group_ms 3 start 42.0945 duration 14.2478
+commit_group_ms 4 start 42.0944 duration 13.8219
+shout_coefficient_ms 29.2431
+shout_numeric_coefficient_ms 29.2017
+shout_lookup_coefficient_ms 0.04144
+shout_shard_ms 0 address_rounds 2.35526 row_rounds 6.12266
+shout_shard_ms 1 address_rounds 1.52733 row_rounds 3.13232
+shout_other_ms 29.482
+akita_level_ns 0 1796967994035105824 1796967994040757184 1796967994049282784 1796967994049362464 1796967994059207424 1796967994064834336 1796967994067950016 1796967994068502432 1796967994069346400 1796967994069375552 1796967994072825664 1796967994081482944 0 1796967994081489024
+tokens=128 gpu_ms=242.204 reduction_bytes=78496 proof_bytes=3465 shared_workspace_bytes=803234048
+layer=2
+vram baseline used_bytes=1478164480 delta_bytes=0
+vram weights_and_trace used_bytes=1648033792 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1775960064 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1987772416 delta_bytes=211812352
+vram public_binding used_bytes=1987772416 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2426404864
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.36922
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1478164480 peak_increment_bytes=4825546752
+stage_ms forward 33.8039
+stage_ms commit 22.5495
+stage_ms public_statement 0.119168
+stage_ms arithmetic_sumcheck 11.4804
+stage_ms projection_sumcheck 3.99555
+stage_ms exponent_maximum_score 24.1281
+stage_ms attention_division 18.2508
+stage_ms exponent_lookup 1.93254
+stage_ms silu_lookup 3.63162
+stage_ms digit_evaluations 20.9091
+stage_ms shout 42.0929
+stage_ms dense_evaluations 11.4754
+stage_ms opening_session 0.000864
+stage_ms akita_opening 46.9852
+stage_ms proof_assembly 0.001056
+commit_group_ms 2 start 10.6882 duration 44.2481
+commit_group_ms 3 start 42.1131 duration 14.2388
+commit_group_ms 4 start 42.1132 duration 13.8135
+shout_coefficient_ms 28.7199
+shout_numeric_coefficient_ms 28.6785
+shout_lookup_coefficient_ms 0.041408
+shout_shard_ms 0 address_rounds 2.35488 row_rounds 6.11571
+shout_shard_ms 1 address_rounds 1.52806 row_rounds 3.13274
+shout_other_ms 28.9615
+akita_level_ns 0 1796967994436723648 1796967994442382464 1796967994450981600 1796967994451079360 1796967994461067680 1796967994466702720 1796967994469825536 1796967994470393664 1796967994471236960 1796967994471266240 1796967994474958560 1796967994483678016 0 1796967994483684352
+tokens=128 gpu_ms=241.982 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=3
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=4414177280 delta_bytes=2428502016
+vram model_reduction_plan used_bytes=5498404864 delta_bytes=1084227584
+vram shared_cuda_arena used_bytes=6303711232 delta_bytes=805306368
+setup_ms weight_commit 7.37171
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=6303711232 delta_bytes=0
+vram completed used_bytes=6303711232 delta_bytes=0
+peak_vram_bytes=6303711232 baseline_bytes=1473970176 peak_increment_bytes=4829741056
+stage_ms forward 33.8534
+stage_ms commit 22.535
+stage_ms public_statement 0.118464
+stage_ms arithmetic_sumcheck 11.4513
+stage_ms projection_sumcheck 4.01782
+stage_ms exponent_maximum_score 24.0538
+stage_ms attention_division 18.2254
+stage_ms exponent_lookup 1.93635
+stage_ms silu_lookup 3.62528
+stage_ms digit_evaluations 20.6143
+stage_ms shout 41.9908
+stage_ms dense_evaluations 11.6938
+stage_ms opening_session 0.000928
+stage_ms akita_opening 46.8954
+stage_ms proof_assembly 0.001088
+commit_group_ms 2 start 10.6791 duration 44.2908
+commit_group_ms 3 start 42.1598 duration 14.2271
+commit_group_ms 4 start 42.16 duration 13.8291
+shout_coefficient_ms 28.6604
+shout_numeric_coefficient_ms 28.6189
+shout_lookup_coefficient_ms 0.04144
+shout_shard_ms 0 address_rounds 2.35014 row_rounds 6.09462
+shout_shard_ms 1 address_rounds 1.52262 row_rounds 3.12499
+shout_other_ms 28.8984
+akita_level_ns 0 1796967994825934688 1796967994831590016 1796967994840230784 1796967994840292352 1796967994850283264 1796967994855918592 1796967994859034048 1796967994859619296 1796967994860463040 1796967994860491840 1796967994864085024 1796967994872797440 0 1796967994872804288
+tokens=128 gpu_ms=241.243 reduction_bytes=78496 proof_bytes=3466 shared_workspace_bytes=803234048
+layer=4
+vram baseline used_bytes=1473970176 delta_bytes=0
+vram weights_and_trace used_bytes=1643839488 delta_bytes=169869312
+vram pcs_input_and_setup used_bytes=1771765760 delta_bytes=127926272
+vram root_commitment_plans used_bytes=1985675264 delta_bytes=213909504
+vram public_binding used_bytes=1985675264 delta_bytes=0
+vram akita_opening_plan used_bytes=5578096640 delta_bytes=3592421376
+vram model_reduction_plan used_bytes=6664421376 delta_bytes=1086324736
+vram shared_cuda_arena used_bytes=7469727744 delta_bytes=805306368
+setup_ms weight_commit 7.36579
+scratch forward bytes=3203328
+scratch commit bytes=268959744
+scratch arithmetic_sumcheck bytes=92910416
+scratch projection_sumcheck bytes=16402208
+scratch exponent_maximum_score bytes=29463536
+scratch attention_division bytes=1087184
+scratch exponent_lookup bytes=10961296
+scratch silu_lookup bytes=63040448
+scratch digit_evaluations bytes=294912
+scratch shout bytes=404530432
+scratch dense_evaluations bytes=402751936
+vram captured_graphs used_bytes=7476019200 delta_bytes=6291456
+vram completed used_bytes=7476019200 delta_bytes=0
+peak_vram_bytes=7476019200 baseline_bytes=1473970176 peak_increment_bytes=6002049024
+stage_ms forward 33.8089
+stage_ms commit 22.5688
+stage_ms public_statement 0.118016
+stage_ms arithmetic_sumcheck 11.4564
+stage_ms projection_sumcheck 3.99597
+stage_ms exponent_maximum_score 24.0688
+stage_ms attention_division 18.2291
+stage_ms exponent_lookup 1.93379
+stage_ms silu_lookup 3.63443
+stage_ms digit_evaluations 20.6365
+stage_ms shout 42.1287
+stage_ms dense_evaluations 11.1288
+stage_ms opening_session 0.000736
+stage_ms akita_opening 100.243
+stage_ms proof_assembly 0.00096
+commit_group_ms 2 start 10.6744 duration 44.2762
+commit_group_ms 3 start 42.1241 duration 14.2526
+commit_group_ms 4 start 42.1243 duration 13.8705
+shout_coefficient_ms 28.7786
+shout_numeric_coefficient_ms 28.7373
+shout_lookup_coefficient_ms 0.041248
+shout_shard_ms 0 address_rounds 2.34496 row_rounds 6.11312
+shout_shard_ms 1 address_rounds 1.52403 row_rounds 3.13117
+shout_other_ms 29.0154
+akita_level_ns 0 1796967995239684064 1796967995245339456 1796967995253944896 1796967995254023936 1796967995264022944 1796967995269702080 1796967995272812288 1796967995273382016 1796967995274226656 1796967995274255488 1796967995277909120 1796967995286583040 0 1796967995286589184
+akita_level_ns 1 1796967995286589984 1796967995290116576 1796967995290615232 1796967995290656128 1796967995292314368 1796967995293229344 1796967995294410816 1796967995294978880 1796967995295128576 1796967995295153920 1796967995297204032 1796967995299662016 0 1796967995299668864
+akita_level_ns 2 1796967995299669568 1796967995302383264 1796967995302499776 1796967995302540160 1796967995302940096 1796967995302971296 1796967995303418432 1796967995303952160 1796967995304128960 1796967995304146976 1796967995305793856 1796967995306976608 0 1796967995306983168
+akita_level_ns 3 1796967995306983872 1796967995308089920 1796967995308194592 1796967995308235648 1796967995309717088 1796967995309740512 1796967995310016960 1796967995310563840 1796967995310670176 1796967995310693664 1796967995313527328 1796967995314546944 0 1796967995314552576
+akita_level_ns 4 1796967995314553280 1796967995315332384 1796967995315426880 1796967995315467680 1796967995316679264 1796967995316703680 1796967995316923232 1796967995317486304 1796967995317578432 1796967995317600832 1796967995319794560 1796967995320685792 0 1796967995320691136
+akita_level_ns 5 1796967995320691840 1796967995321416704 1796967995321504352 1796967995321544256 1796967995322418304 1796967995322444256 1796967995322588096 1796967995323224416 1796967995323311712 1796967995323335232 1796967995325255776 1796967995326145824 0 1796967995326151744
+akita_level_ns 6 1796967995326152672 1796967995326867328 1796967995326897728 1796967995327024608 1796967995327821440 1796967995327843808 1796967995327890368 1796967995332538720 1796967995332601312 1796967995332621632 1796967995334515584 1796967995335231360 0 1796967995335237056
+akita_tail_ns 1796967995335238112 1796967995336465824 1796967995337406912 1796967995339841472 1796967995339912896
+tokens=128 gpu_ms=294.547 reduction_bytes=78496 proof_bytes=80399 shared_workspace_bytes=803234048
+layers=5 selector_commit_start=as_ready accumulated_device_ms=1255.44 peak_vram_bytes=7476019200 elapsed_ms=2874.98
+pod_stopped
+elapsed 342.48

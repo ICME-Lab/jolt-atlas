@@ -4,12 +4,13 @@
 namespace qwen_cuda {
 
 struct LookupInput {
-    const uint8_t* digit[4]; // each device column is one native Shout lane
+    const uint8_t* digit[5]; // each device column is one native Shout lane
     const int32_t* table;
     const Ext *anchor, *claim, *gamma, *range_tag;
     size_t live;
     unsigned entries, chunks, row_variables;
     akita_cuda::Duplex* transcript;
+    bool quotient_lookup{};
 };
 
 struct LookupOutput {

@@ -12,15 +12,20 @@ pub struct Lookup {
     pub address: Vec<Option<usize>>,
     pub direct_rows: usize,
     pub packed_address: bool,
+    pub quotient_chunks: usize,
 }
 
 impl Lookup {
-    pub(super) fn chunks(&self) -> usize {
+    pub(super) fn table_chunks(&self) -> usize {
         self.table
             .len()
             .next_power_of_two()
             .ilog2()
             .div_ceil(selector::BITS as u32) as usize
+    }
+
+    pub(super) fn chunks(&self) -> usize {
+        self.table_chunks().max(self.quotient_chunks)
     }
 
     pub(super) fn rows(&self) -> usize {
@@ -53,7 +58,12 @@ impl Lookup {
         } else {
             self.address[row].map_or(0, |i| source.get(self.group, i).to_limbs())
         };
-        if value >= self.table.len() as u64 {
+        let limit = if self.quotient_chunks == 0 {
+            self.table.len() as u64
+        } else {
+            1u64 << (self.quotient_chunks * selector::BITS)
+        };
+        if value >= limit {
             return Err("Shout address outside the table".into());
         }
         Ok(value as u32)
@@ -64,6 +74,11 @@ impl Lookup {
         if rows == 0
             || rows.checked_next_power_of_two().is_none()
             || !(2..=65536).contains(&self.table.len())
+            || (self.quotient_chunks != 0
+                && (!self.packed_address
+                    || self.table.len() != 64
+                    || self.table.last() != Some(&0)
+                    || !(2..=5).contains(&self.quotient_chunks)))
             || self.address.len()
                 != if self.packed_address || self.direct_rows != 0 {
                     0
@@ -182,9 +197,12 @@ impl Lookup {
         };
         let tag: E = ext_challenge(channel, site(stage, 3))?;
         let chunks = self.chunks();
-        let mut table: Vec<_> = (0..selector::LANES.pow(chunks as u32))
+        let table_chunks = if self.quotient_chunks == 0 { self.table_chunks() } else { 2 };
+        let upper_shift = table_chunks * selector::BITS;
+        let mut table: Vec<_> = (0..selector::LANES.pow(table_chunks as u32))
             .map(|i| {
-                let encoded = self.table.get(i).map_or(tag, |&value| ext(scalar(value)));
+                let pad = if self.quotient_chunks == 0 { tag } else { E::zero() };
+                let encoded = self.table.get(i).map_or(pad, |&value| ext(scalar(value)));
                 encoded + gamma * ext(scalar(i as i64))
             })
             .collect();
@@ -199,11 +217,13 @@ impl Lookup {
         let mut histogram = None;
         let mut sparse = Vec::new();
         if let Some(keys) = &keys {
-            if keys.len() >= table.len() {
+            if keys.len() >= table.len() || self.quotient_chunks != 0 {
                 let mut bins = vec![E::zero(); table.len()];
                 bins[0] = padding;
                 for (&key, &weight) in keys.iter().zip(&row_weights) {
-                    bins[key as usize] += weight;
+                    if key >> upper_shift == 0 {
+                        bins[key as usize] += weight;
+                    }
                 }
                 histogram = Some(bins);
             } else {
@@ -233,7 +253,7 @@ impl Lookup {
         }
 
         let mut addr = Vec::new();
-        for round in 0..chunks * selector::BITS {
+        for round in 0..table_chunks * selector::BITS {
             let mut samples = [E::zero(); 2];
             if let Some(bins) = &histogram {
                 for (weights, values) in bins.chunks_exact(2).zip(table.chunks_exact(2)) {
@@ -268,10 +288,13 @@ impl Lookup {
 
         // Jolt's RA virtualization. Each column is one K=16 chunk
         // evaluated at its lane point, so the row check has degree d+1.
-        let lanes: Vec<[E; selector::LANES]> = addr
+        let mut lanes: Vec<[E; selector::LANES]> = addr
             .chunks_exact(selector::BITS)
             .map(|point| equality(point).try_into().expect("K=16 equality table"))
             .collect();
+        let mut zero_lane = [E::zero(); selector::LANES];
+        zero_lane[0] = E::one();
+        lanes.resize(chunks, zero_lane);
         let mut columns: Option<Vec<Vec<E>>> = None;
         let key_at = |row| {
             keys.as_ref()

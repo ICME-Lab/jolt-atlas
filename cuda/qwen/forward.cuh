@@ -12,6 +12,8 @@ struct ForwardShape {
     unsigned hidden, intermediate, weight_bits, weight_limbs;
     unsigned q_gain_bits, k_gain_bits, projection_rows;
     uint64_t epsilon;
+    bool compact_nonlinear{};
+    unsigned gated_bits{30};
 };
 
 struct ForwardInput {

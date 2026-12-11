@@ -416,7 +416,7 @@ pub struct Witness {
     /// Integer extrema for gated SiLU, down projection, and the output residual.
     pub mlp_ranges: Option<[(i64, i64); 3]>,
     digits: [selector::Digits; selector::BITS],
-    exponent_addresses: Vec<u16>,
+    exponent_addresses: Vec<u32>,
     silu_addresses: Vec<u16>,
     virtual_outputs: Vec<Vec<i32>>,
     causal_scores: Vec<F>,
@@ -427,23 +427,19 @@ impl Witness {
     /// Native Akita one-hot index order for the registered Qwen3 trace.
     pub fn qwen_selector_bytes(
         &self,
-        exponent_entries: usize,
+        exponent_chunks: usize,
+        silu_chunks: usize,
     ) -> ([usize; selector::BITS], Vec<u8>) {
         let mut bytes: Vec<_> = self
             .digits
             .iter()
             .flat_map(|bank| (0..bank.len()).map(|i| bank.get(i)))
             .collect();
-        // Lookup tables are laid out one nibble column at a time. The
-        // exponent table length is public and may end on an early sentinel.
-        let chunks = exponent_entries.next_power_of_two().ilog2().div_ceil(4);
-        for (keys, chunks) in [
-            (&self.exponent_addresses, chunks),
-            (&self.silu_addresses, 4),
-        ] {
-            for i in 0..chunks {
-                bytes.extend(keys.iter().map(|&key| ((key >> (4 * i)) & 15) as u8));
-            }
+        for i in 0..exponent_chunks {
+            bytes.extend(self.exponent_addresses.iter().map(|&key| ((key >> (4 * i)) & 15) as u8));
+        }
+        for i in 0..silu_chunks {
+            bytes.extend(self.silu_addresses.iter().map(|&key| ((key >> (4 * i)) & 15) as u8));
         }
         (self.digits.each_ref().map(|bank| bank.len()), bytes)
     }
@@ -524,7 +520,7 @@ fn group_spans(groups: &[Group], partitions: &[usize]) -> Result<Vec<GroupSpan>>
 struct WitnessView<'a> {
     physical: &'a [Vec<F>],
     digits: &'a [selector::Digits; selector::BITS],
-    exponent_addresses: &'a [u16],
+    exponent_addresses: &'a [u32],
     silu_addresses: &'a [u16],
     virtual_outputs: &'a [Vec<i32>],
     causal_scores: &'a [F],
@@ -546,7 +542,8 @@ impl WitnessView<'_> {
             return self.maxima[cell];
         }
         if group == EXPONENT_VALUE_GROUP {
-            return scalar(self.exponent_table[self.exponent_addresses[cell] as usize]);
+            let i = (self.exponent_addresses[cell] as usize).min(self.exponent_table.len() - 1);
+            return scalar(self.exponent_table[i]);
         }
         if let Some(output) = projection::OutputDigits::get(self.projection_outputs, group) {
             return if output.is_virtual() {

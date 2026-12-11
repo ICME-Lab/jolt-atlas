@@ -6,6 +6,7 @@ namespace qwen_cuda {
 struct ProjectionShape {
     unsigned rows, input, output, tile_rows;
     unsigned input_bits, input_limbs, weight_bits, weight_limbs, output_bits;
+    unsigned shift{10};
 };
 
 struct ProjectionOutput {

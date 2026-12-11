@@ -154,10 +154,7 @@ fn main() -> Result<()> {
             return Err("--verify takes a trusted statement and proof only".into());
         }
         let bytes = fs::read(path)?;
-        let statement = bytes
-            .strip_prefix(b"QW16PUBL")
-            .ok_or("invalid public statement format")?;
-        artifact::verify(statement, &proof)?;
+        artifact::verify(&bytes, &proof)?;
         println!("Qwen3 layer verified from public statement and proof");
         return Ok(());
     }
@@ -172,12 +169,7 @@ fn main() -> Result<()> {
         }
     }
     let mut reader = BufReader::new(File::open(path)?);
-    let mut header = [0; 8];
-    reader.read_exact(&mut header)?;
-    if &header != b"QWEN3S11" {
-        return Err("invalid Qwen3 input format".into());
-    }
-    let layout = artifact::layout(&mut reader)?;
+    let layout = chain::read_layout(&mut reader)?;
     let roles = [0, 1, 2];
     let (sizes, selector_rows) = layout.registered_layout(roles)?;
     println!("Input, weights and output field elements: {sizes:?}");

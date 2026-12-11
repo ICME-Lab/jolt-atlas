@@ -9,6 +9,8 @@ namespace qwen_cuda {
 struct AttentionShape {
     unsigned tokens, heads, kv_heads, width, tile_rows;
     unsigned activation_bits, limbs, exponent_shift, exponent_entries;
+    unsigned exponent_limbs{2};
+    bool quotient_lookup{};
 };
 
 // Each byte destination holds one native 16-way index per input element.

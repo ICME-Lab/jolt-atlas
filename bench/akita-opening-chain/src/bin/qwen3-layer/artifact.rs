@@ -16,14 +16,18 @@ use akita_types::CommittedGroup;
 
 use super::words;
 
-pub fn layout(reader: &mut impl Read) -> Result<Layout> {
+pub fn layout(reader: &mut impl Read, compact_nonlinear: bool, reuse_exponent_quotient: bool) -> Result<Layout> {
     let dims = words(reader, 12)?;
+    let gated_bits = if compact_nonlinear { words(reader, 1)?[0].try_into()? } else { 30 };
     let dim = |i: usize| usize::try_from(dims[i]);
     let rotary = dim(0)?
         .checked_mul(dim(4)? / 2)
         .ok_or("rotary data size overflow")?;
     Ok(Layout {
         virtual_projections: false,
+        compact_nonlinear,
+        reuse_exponent_quotient,
+        gated_bits,
         tokens: dim(0)?,
         hidden: dim(1)?,
         heads: dim(2)?,
@@ -38,7 +42,7 @@ pub fn layout(reader: &mut impl Read) -> Result<Layout> {
         cos: words(reader, rotary)?,
         sin: words(reader, rotary)?,
         exp: words(reader, 4096)?,
-        silu: words(reader, 32769)?,
+        silu: words(reader, if compact_nonlinear { 513 } else { 32769 })?,
     })
 }
 
@@ -79,7 +83,13 @@ pub fn write_statement(
     segment: &Segment,
     artifact: &[u8],
 ) -> Result<()> {
-    statement.write_all(b"QW16PUBL")?;
+    statement.write_all(if layout.reuse_exponent_quotient {
+        b"QW18PUBL"
+    } else if layout.compact_nonlinear {
+        b"QW17PUBL"
+    } else {
+        b"QW16PUBL"
+    })?;
     for dim in [
         layout.tokens as i64,
         layout.hidden as i64,
@@ -95,6 +105,7 @@ pub fn write_statement(
         i64::from(layout.qk_gain_bits[1]),
     ]
     .into_iter()
+    .chain(layout.compact_nonlinear.then_some(i64::from(layout.gated_bits)))
     .chain(
         layout
             .cos
@@ -117,8 +128,15 @@ pub fn write_statement(
     Ok(())
 }
 
-pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
-    let layout = layout(&mut statement)?;
+pub fn verify(bytes: &[u8], proof_path: &Path) -> Result<()> {
+    let (mut statement, compact, reuse) = if let Some(data) = bytes.strip_prefix(b"QW18PUBL") {
+        (data, true, true)
+    } else if let Some(data) = bytes.strip_prefix(b"QW17PUBL") {
+        (data, true, false)
+    } else {
+        (bytes.strip_prefix(b"QW16PUBL").ok_or("invalid public statement format")?, false, false)
+    };
+    let layout = layout(&mut statement, compact, reuse)?;
     let partitions: Vec<_> = words(&mut statement, 3)?
         .into_iter()
         .map(usize::try_from)

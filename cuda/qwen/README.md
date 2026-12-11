@@ -117,6 +117,17 @@ The layer uses a rounded reciprocal per RMSNorm row and a 16-bit
 shift per element. Regenerate selector and public program files with the
 matching Rust exporter. The selector file format is `QW16DIG3`.
 
+To benchmark the compact Qwen3 profile, export the input with
+`bench/qwen3_segment_input.py --compact-nonlinear --gated-bounds bench/runs/qwen3-gated-output-search-bounds.json`
+and regenerate the public export. This keeps Q10 model tensors and uses
+Q14 RMSNorm reciprocals, Q4 RoPE and gate values, and Q7 exponent weights
+capped at 127. Add `--separate-exponent-address` for a same-precision run
+without quotient reuse. Set `QWEN_GPU_TWO_LIMB_EXPONENT=1` for a
+same-proof comparison against two weight limbs.
+`components-check attention-weights` compares both CUDA paths at several
+lengths, checks byte-for-byte output agreement, and reports GPU time and
+scratch bytes. Select a catalog row that covers all profiles in a paired run.
+
 Set `QWEN_GPU_PROFILE_SHOUT=1` to time the address and row rounds for each
 Shout shard. The first three row rounds evaluate from compact keys and
 small challenge-weighted tables. After the first two row challenges,

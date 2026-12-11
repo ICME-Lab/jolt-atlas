@@ -977,12 +977,12 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
         if (!in.word(heads) || heads != dims.heads) return cudaErrorInvalidValue;
         const unsigned tokens = dims.tokens, width = dims.width;
         const unsigned row = log2(2 * tokens - 1), col = log2(2 * width - 1), vars = row + col;
-        const unsigned chunks = (log2(2 * dims.exponent_entries - 1) + 3) / 4;
+        const unsigned chunks = src.native->exponent_chunks;
         const size_t pairs = size_t(tokens) * (tokens + 1) / 2, cells = size_t(tokens) * width;
         const auto& n = *src.native;
         const size_t digit_count = n.banks[0] + n.banks[1] + n.banks[2] + n.banks[3];
         const size_t exp_value_group = n.derived_group + 2;
-        if (!chunks || chunks > 4) return cudaErrorInvalidValue;
+        if (!chunks || chunks > 5 || (dims.quotient_lookup && high_bits)) return cudaErrorInvalidValue;
         plan->digit_count = digit_count;
         plan->silu_start = digit_count + heads * pairs * chunks;
         auto& exp = plan->end_lookup;
@@ -991,6 +991,7 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
         exp.entries = dims.exponent_entries;
         exp.live = heads * pairs;
         exp.chunks = chunks;
+        exp.quotient_lookup = dims.quotient_lookup;
         exp.row_variables = log2(2 * exp.live - 1);
         exp.transcript = channel;
         auto init = prepare_shifted(*plan, unsigned(high_bits), model.exponent);
@@ -1051,8 +1052,9 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
         }
 
         uint64_t live, activation;
+        const unsigned silu_chunks = shape.compact_nonlinear ? 3 : 4;
         if (!in.word(live) || live != size_t(tokens) * shape.intermediate || !in.word(activation) ||
-            activation > 1 || plan->silu_start > n.rows || 4 * live != n.rows - plan->silu_start)
+            activation > 1 || plan->silu_start > n.rows || silu_chunks * live != n.rows - plan->silu_start)
             return cudaErrorInvalidValue;
         const unsigned bits = log2(2 * live - 1), count = 8 + unsigned(activation);
         std::vector<ProductColumn> witness(5 + activation);
@@ -1073,11 +1075,11 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
         ProductColumn* device{};
         if ((status = owner->memory.upload(device, witness)) != cudaSuccess) return status;
         LookupInput lookup{};
-        for (unsigned i = 0; i < 4; ++i) lookup.digit[i] = src.selector_keys + plan->silu_start + i * live;
+        for (unsigned i = 0; i < silu_chunks; ++i) lookup.digit[i] = src.selector_keys + plan->silu_start + i * live;
         lookup.table = model.silu;
         lookup.live = live;
-        lookup.entries = 32769;
-        lookup.chunks = 4;
+        lookup.entries = shape.compact_nonlinear ? 513 : 32769;
+        lookup.chunks = silu_chunks;
         lookup.row_variables = bits;
         lookup.transcript = channel;
         plan->silu = {device, lookup, bool(activation)};
@@ -1400,7 +1402,7 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
                          std::vector<LayerStep>& steps, std::vector<ModelClaim>& remaining,
                          uint64_t* timing) {
     if (!plan || !src.native || !src.selector_keys || !shards || !variables || !shard_count ||
-        shard_count > 65535 || address_chunks > 4 || !proof) return cudaErrorInvalidValue;
+        shard_count > 65535 || address_chunks > 5 || !proof) return cudaErrorInvalidValue;
     try {
         const auto& native = *src.native;
         size_t offsets[5]{};

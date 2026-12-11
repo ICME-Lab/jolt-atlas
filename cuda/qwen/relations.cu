@@ -123,9 +123,9 @@ __global__ void silu_terms_kernel(SiluRelation in, Memory m) {
         address.entries = in.lookup.entries;
         m.digits[1] = address;
         *m.claim = {};
-        constexpr int c = 16384, d = 2 * c;
-        constexpr int coefficients[silu_terms]{
-            c, -c, -c*c, 1, -c, 1, -d, d, 1, -d*1024, -d, d*512, d, -d, -1};
+        const int c = (in.lookup.entries - 1) / 2, d = 2 * c, scale = c / 16;
+        const int coefficients[silu_terms]{
+            c, -c, -c*c, 1, -c, 1, -d, d, 1, -d*scale, -d, d*(scale/2), d, -d, -1};
         constexpr unsigned relations[silu_terms]{0,0,0,0,0,1,1,2,2,2,2,2,3,3,3};
         constexpr unsigned left[silu_terms]{5,0,7,5,2,2,2,6,5,4,3,7,8,6,5};
         constexpr unsigned right[silu_terms]{7,7,7,2,7,5,5,1,2,7,7,7,7,7,2};

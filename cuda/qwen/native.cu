@@ -91,7 +91,7 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
     char magic[8];
     size_t count, tokens, heads, width, intermediate, exponent_entries, silu_entries;
     NativeDigits target{};
-    if (!reader.read(magic, sizeof magic) || std::memcmp(magic, "QW16DIG3", 8) ||
+    if (!reader.read(magic, sizeof magic) || std::memcmp(magic, shape.attention.quotient_lookup ? "QW17DIG3" : "QW16DIG3", 8) ||
         !word(reader, target.rows)) return false;
     std::array<size_t, 4> offsets{};
     size_t digits = 0;
@@ -106,9 +106,13 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
         !intermediate || intermediate > 8192 || tokens != shape.attention.tokens ||
         heads != shape.attention.heads || width != shape.attention.width || intermediate != shape.intermediate ||
         exponent_entries != shape.attention.exponent_entries || exponent_entries < 2 || exponent_entries > 65536 ||
-        silu_entries != 32769 || count != 21 + 3 * heads || (keys && capacity < target.rows)) return false;
+        silu_entries != (shape.compact_nonlinear ? 513 : 32769) || count != 21 + 3 * heads || (keys && capacity < target.rows)) return false;
     const size_t pairs = triangle(tokens), score_rows = heads * pairs, silu_rows = tokens * intermediate;
-    const unsigned exponent_chunks = (bits(exponent_entries) + 3) / 4, silu_chunks = (bits(silu_entries) + 3) / 4;
+    size_t chunk_count = (bits(exponent_entries) + 3) / 4;
+    if (shape.attention.quotient_lookup && (!word(reader, chunk_count) || chunk_count < 2 || chunk_count > 5))
+        return false;
+    const unsigned exponent_chunks = unsigned(chunk_count), silu_chunks = (bits(silu_entries) + 3) / 4;
+    target.exponent_chunks = exponent_chunks;
     if (score_rows * exponent_chunks + silu_rows * silu_chunks != target.rows - digits) return false;
 
     std::array<std::vector<Region>, kinds> regions;
@@ -163,17 +167,18 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
         const auto& norm = kind(Kind::NormRows)[i];
         const auto& entries = kind(Kind::NormEntries)[i];
         if (norm.len != row_counts[i] || entries.len != row_counts[i] * widths[i] ||
-            entries.values[0].bits != 26 || entries.values[1].bits || entries.values[2].bits ||
+            entries.values[0].bits != (shape.compact_nonlinear ? 24 : 26) || entries.values[1].bits || entries.values[2].bits ||
             entries.values[3].bits != shape.attention.activation_bits) return false;
         for (unsigned j = 0; j < 10; ++j) f.normal[i].rows[j] = view(norm.values[j], keys);
         for (unsigned j = 0; j < 4; ++j) f.normal[i].entries[j] = view(entries.values[j], keys);
     }
     for (unsigned i = 0; i < 2; ++i) {
         const auto& rope = kind(Kind::Rotary)[i];
-        if (rope.len != row_counts[i + 1] * width) return false;
+        if (rope.len != row_counts[i + 1] * width || rope.values[0].bits != (shape.compact_nonlinear ? 4 : 10)) return false;
         f.rotary[i] = {view(rope.values[0], keys), view(rope.values[1], keys)};
     }
     const auto& silu = kind(Kind::Silu)[0];
+    if (silu.values[3].bits != shape.gated_bits) return false;
     for (unsigned i = 0; i < 5; ++i) f.silu[i] = view(silu.values[i], keys);
     f.silu[5] = lookup(keys, digits + score_rows * exponent_chunks, silu_rows, silu_chunks);
 
@@ -183,7 +188,7 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
         const auto& winner = kind(Kind::Winner)[h];
         const auto& gap = kind(Kind::Gap)[h];
         const auto& denominator = kind(Kind::Denominator)[h];
-        if (winner.values[0].bits != 1 || gap.len != pairs || denominator.len != tokens) return false;
+        if (winner.values[0].bits != 1 || gap.len != pairs || (shape.attention.quotient_lookup && gap.values[1].bits) || denominator.len != tokens) return false;
         size_t offset = 0;
         for (size_t t = 0; t < tokens; ++t) {
             auto& row = target.attention[h * tokens + t];

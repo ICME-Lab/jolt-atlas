@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iomanip>
 #include <string_view>
 #include <cstdlib>
@@ -615,13 +616,17 @@ template<class T> std::vector<T> read(std::istream& in, size_t count) {
 void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path, const char* selector_layout) {
     std::ifstream in(path, std::ios::binary);
     const auto tag = read<char>(in, 8);
-    require(std::string(tag.begin(), tag.end()) == "QWCUTR01", "unexpected Qwen oracle");
+    const std::string format(tag.begin(), tag.end());
+    const bool reuse_quotient = format == "QWCUTR03";
+    const bool compact = reuse_quotient || format == "QWCUTR02";
+    require(compact || format == "QWCUTR01", "unexpected Qwen oracle");
     const auto x = read<uint64_t>(in, 21);
+    const unsigned gated_bits = compact ? unsigned(read<uint64_t>(in, 1)[0]) : 30;
     const auto d = [&](unsigned i) { return unsigned(x[i]); };
     const unsigned tokens = d(0), hidden = d(1), heads = d(2), kv = d(3), width = d(4), intermediate = d(5);
     const unsigned tile = std::min(tokens, 32u);
-    const ForwardShape s{{tokens, heads, kv, width, tile, d(6), 3, d(10), d(12)},
-                         hidden, intermediate, d(7), d(7) / 8 + 1, d(8), d(9), tile, x[14]};
+    const ForwardShape s{{tokens, heads, kv, width, tile, d(6), std::max(3u, d(6) / 8 + 1), d(10), d(12), d(13) <= 127 ? 1u : 2u, reuse_quotient},
+                         hidden, intermediate, d(7), d(7) / 8 + 1, d(8), d(9), tile, x[14], compact, gated_bits};
     const size_t n = size_t(tokens) * hidden, q = size_t(tokens) * heads * width;
     const size_t k = size_t(tokens) * kv * width, m = size_t(tokens) * intermediate;
     Device<int32_t> initial(read<int32_t>(in, n));
@@ -644,7 +649,7 @@ void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path, c
     input.gain[2] = key_gain.data;
     input.gain[3] = mlp_gain.data;
     Device<int32_t> cosine(read<int32_t>(in, tokens * width / 2)), sine(read<int32_t>(in, tokens * width / 2));
-    Device<int32_t> exponent(read<int32_t>(in, d(12))), silu(read<int32_t>(in, 32769));
+    Device<int32_t> exponent(read<int32_t>(in, d(12))), silu(read<int32_t>(in, compact ? 513 : 32769));
     input.cosine = cosine.data;
     input.sine = sine.data;
     input.exponent = exponent.data;
@@ -741,9 +746,73 @@ void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path, c
         std::cout << "median_gpu_ms " << labels[i] << ' ' << median(sections[i]) << '\n';
 }
 
+void attention_weights_check(cudaStream_t stream, cublasHandle_t blas, unsigned tokens) {
+    constexpr unsigned width = 128, heads = 16, kv = 8;
+    const unsigned tile = std::min(tokens, 32u);
+    std::vector<int32_t> q(size_t(tokens) * heads * width), k(size_t(tokens) * kv * width), v(k.size());
+    for (unsigned t = 0; t < tokens; ++t) {
+        for (unsigned h = 0; h < heads; ++h) q[(size_t(t) * heads + h) * width] = 1024;
+        for (unsigned h = 0; h < kv; ++h) k[(size_t(t) * kv + h) * width] = (t % 64) * 1024;
+    }
+    for (size_t i = 0; i < v.size(); ++i) v[i] = int32_t(i * 65539u % 8388593) - 4194296;
+    std::vector<int32_t> table(64);
+    for (unsigned i = 0; i < table.size(); ++i)
+        table[i] = std::min(127, int(std::round(128 * std::exp(-double(i) / std::sqrt(128.0)))));
+    require(table.back() == 0, "expected an exponent sentinel");
+    std::vector<AttentionRow> digits(size_t(tokens) * heads);
+    Device<int32_t> dev_q(q), dev_k(k), dev_v(v), exp(table), output(q.size());
+    Device<AttentionRow> rows(digits);
+    Device<unsigned> valid(1u);
+    const AttentionInput input{dev_q.data, dev_k.data, dev_v.data, exp.data};
+    const AttentionOutput result{output.data, rows.data, valid.data};
+    std::vector<int32_t> reference;
+    for (unsigned limbs : {2u, 1u}) {
+        AttentionShape shape{tokens, heads, kv, width, tile, 24, 4, 20, unsigned(table.size()), limbs};
+        Device<uint8_t> scratch(attention_workspace_bytes(shape));
+        cudaGraph_t graph{};
+        cudaGraphExec_t executable{};
+        check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
+        check(record_attention(blas, stream, shape, input, result, scratch.data, scratch.size));
+        check(cudaStreamEndCapture(stream, &graph));
+        check(cudaGraphInstantiate(&executable, graph, 0));
+        check(cudaGraphLaunch(executable, stream));
+        check(cudaStreamSynchronize(stream));
+        std::vector<float> times;
+        for (unsigned repeat = 0; repeat < 5; ++repeat) {
+            Event begin, end;
+            check(cudaEventRecord(begin.value, stream));
+            check(cudaGraphLaunch(executable, stream));
+            check(cudaEventRecord(end.value, stream));
+            check(cudaEventSynchronize(end.value));
+            times.push_back(elapsed(begin.value, end.value));
+        }
+        check(cudaGraphExecDestroy(executable));
+        check(cudaGraphDestroy(graph));
+        require(valid.read()[0] == 1, "invalid attention witness");
+        auto actual = output.read();
+        if (limbs == 2) reference = std::move(actual);
+        else require(actual == reference, "one-byte and two-byte attention outputs differed");
+        std::sort(times.begin(), times.end());
+        std::cout << "attention_weights " << tokens << ' ' << limbs << ' ' << times[2] << ' '
+                  << scratch.size << '\n';
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) try {
+    if (argc == 2 && std::string_view(argv[1]) == "attention-weights") {
+        cudaStream_t stream{};
+        cublasHandle_t blas{};
+        check(cudaStreamCreate(&stream));
+        check(cublasCreate(&blas));
+        check(cublasSetStream(blas, stream));
+        std::cout << "tokens weight_limbs median_ms workspace_bytes\n";
+        for (unsigned tokens : {65u, 1024u, 2048u, 4096u}) attention_weights_check(stream, blas, tokens);
+        check(cublasDestroy(blas));
+        check(cudaStreamDestroy(stream));
+        return 0;
+    }
     require(argc <= 4, "expected [Qwen trace oracle path] [component|forward] [selector layout]");
     const bool run_forward = argc >= 2 && (argc == 2 || std::string_view(argv[2]) == "forward");
     const bool run_components = argc <= 2 || std::string_view(argv[2]) == "component";

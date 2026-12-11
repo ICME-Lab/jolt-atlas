@@ -15,7 +15,7 @@ use crate::segment::{
     silu, Equation, Operand, Result, Term, Witness, EXPONENT_VALUE_GROUP, MAXIMUM_GROUP,
 };
 
-use super::{GroupRoles, Q, SILU_LIMIT};
+use super::{GroupRoles, Q};
 
 #[derive(Clone, Copy)]
 pub(super) struct Cell {
@@ -131,7 +131,8 @@ pub(super) struct Builder<'a> {
     maxima: Vec<Selection>,
     exponent: Vec<Row>,
     exponent_layout: Option<(u32, u32, i64)>,
-    exponent_addresses: Vec<u16>,
+    exponent_addresses: Vec<u32>,
+    quotient_chunks: usize,
     score_heads: Vec<scores::Head>,
     score_count: usize,
     score_values: Vec<i64>,
@@ -174,6 +175,7 @@ impl<'a> Builder<'a> {
             exponent: Vec::new(),
             exponent_layout: None,
             exponent_addresses: Vec::new(),
+            quotient_chunks: 0,
             score_heads: Vec::new(),
             score_count: 0,
             score_values: Vec::new(),
@@ -218,7 +220,7 @@ impl<'a> Builder<'a> {
                 self.maxima_values[cell.offset] as i128
             }
             Value::Private(cell) if cell.group == EXPONENT_VALUE_GROUP => {
-                self.exponent_table[self.exponent_addresses[cell.offset] as usize] as i128
+                i128::from(self.exponent_table[(self.exponent_addresses[cell.offset] as usize).min(self.exponent_table.len() - 1)])
             }
             Value::Private(cell) if cell.group == scores::GROUP => {
                 self.score_values[cell.offset] as i128
@@ -547,10 +549,11 @@ impl<'a> Builder<'a> {
         cos: &[i64],
         sin: &[i64],
         bits: u32,
+        scale: i128,
     ) -> Result<Vec<Cell>> {
         let half = width / 2;
         let len = x.len();
-        let widths = [Q.ilog2(), bits];
+        let widths = [scale.ilog2(), bits];
         self.native_region(NativeKind::Rotary, len, &widths, 2);
         let groups = self.digit_tensors(len, &widths, 2);
         let mut values = Vec::new();
@@ -563,21 +566,21 @@ impl<'a> Builder<'a> {
                 let adjusted = self
                     .witness
                     .as_ref()
-                    .map(|_| c * self.read(a.into()) + s * self.read(b.into()) + Q / 2);
+                    .map(|_| c * self.read(a.into()) + s * self.read(b.into()) + scale / 2);
                 let [rem, q] = self.store_digits(
                     &groups,
                     widths,
                     i * width + d,
-                    adjusted.map(|v| [v.rem_euclid(Q), v.div_euclid(Q)]),
+                    adjusted.map(|v| [v.rem_euclid(scale), v.div_euclid(scale)]),
                 )?;
                 if let Some(value) = adjusted {
-                    values.push(i32::try_from(value.div_euclid(Q))?);
+                    values.push(i32::try_from(value.div_euclid(scale))?);
                 }
                 self.constrain([
                     (1, c.into(), a.into()),
                     (1, s.into(), b.into()),
-                    (Q / 2, 1.into(), 1.into()),
-                    (-Q, q, 1.into()),
+                    (scale / 2, 1.into(), 1.into()),
+                    (-scale, q, 1.into()),
                     (-1, rem, 1.into()),
                 ])?;
             }
@@ -591,6 +594,7 @@ impl<'a> Builder<'a> {
         gains: &[Cell],
         epsilon: i64,
         bits: u32,
+        scale: i128,
     ) -> Result<Vec<Cell>> {
         let width = gains.len();
         let count = x.len() / width;
@@ -603,8 +607,8 @@ impl<'a> Builder<'a> {
         };
         let divisor_i = divisor as i128;
         let root_bits = bits + 6;
-        let reciprocal_bits = super::norm_reciprocal_bits(epsilon);
-        let (numerator, scale) = (super::NORM_NUMERATOR, super::NORM_SCALE);
+        let reciprocal_bits = super::norm_reciprocal_bits(epsilon, scale);
+        let numerator = 64 * Q * scale;
         let row_widths = [
             super::norm_mean_bound(bits).ilog2() + 1,
             rem_bits,
@@ -884,7 +888,9 @@ impl<'a> Builder<'a> {
         shift: u32,
         score_bits: u32,
         bits: u32,
+        quotient_chunks: usize,
     ) -> Result<Vec<Cell>> {
+        self.quotient_chunks = quotient_chunks;
         self.reserve_exponent(tokens, heads, table)?;
         let max_weight = *table.iter().max().ok_or("empty exponent table")? as u128;
         let maximum = tokens as u128 * max_weight;
@@ -920,7 +926,7 @@ impl<'a> Builder<'a> {
             self.native_region(
                 NativeKind::Gap,
                 tokens * (tokens + 1) / 2,
-                &[shift, score_bits.saturating_sub(shift)],
+                &[shift, if quotient_chunks == 0 { score_bits.saturating_sub(shift) } else { 0 }],
                 0,
             );
             let d_width = maximum.ilog2() + 1;
@@ -1014,19 +1020,22 @@ impl<'a> Builder<'a> {
         up: &[Cell],
         table: &[i64],
         bits: u32,
+        gated_bits: u32,
         check_activation: bool,
     ) -> Result<Vec<Cell>> {
         let len = gate.len();
+        let scale = ((table.len() - 1) / 32) as i128;
+        let limit = 16 * scale;
         let widths = [
             bits - 1,
             0,
-            Q.ilog2(),
-            super::GATED_BITS,
+            scale.ilog2(),
+            gated_bits,
             if check_activation { bits } else { 0 },
         ];
         self.native_region(NativeKind::Silu, len, &widths, (1 << 3) | (1 << 4));
         let offset = 1i128 << (bits - 1);
-        let output_offset = 1i128 << (super::GATED_BITS - 1);
+        let output_offset = 1i128 << (gated_bits - 1);
         let groups = self.digit_tensors(len, &widths, (1 << 3) | (1 << 4));
         self.selector_rows += len * table.len().next_power_of_two().ilog2().div_ceil(4) as usize;
         let mut quotients = if self.witness.is_some() {
@@ -1037,19 +1046,19 @@ impl<'a> Builder<'a> {
         for (&x, &up) in gate.iter().zip(up) {
             let witness = self.witness.as_ref().map(|_| {
                 let x = self.read(x.into());
-                let clipped = x.clamp(-SILU_LIMIT, SILU_LIMIT);
-                let lower = (-SILU_LIMIT - x).max(0);
-                let upper = (x - SILU_LIMIT).max(0);
-                let address = (clipped + SILU_LIMIT) as u16;
+                let clipped = x.clamp(-limit, limit);
+                let lower = (-limit - x).max(0);
+                let upper = (x - limit).max(0);
+                let address = (clipped + limit) as u16;
                 let activation = i128::from(table[address as usize]) + upper;
-                let product = activation * self.read(up.into()) + Q / 2;
+                let product = activation * self.read(up.into()) + scale / 2;
                 (
                     address,
                     [
                         lower + upper,
                         0,
-                        product.rem_euclid(Q),
-                        product.div_euclid(Q) + output_offset,
+                        product.rem_euclid(scale),
+                        product.div_euclid(scale) + output_offset,
                         activation + offset,
                     ],
                 )
@@ -1079,6 +1088,7 @@ impl<'a> Builder<'a> {
                     address: Vec::new(),
                     output: Vec::new(),
                     packed_address: false,
+                    quotient_chunks: 0,
                     direct_rows: len,
                 },
                 sources: [
@@ -1187,20 +1197,27 @@ impl<'a> Builder<'a> {
             .witness
             .as_ref()
             .map(|_| self.read(max.into()) - self.read(score.into()));
-        let address = gap.map(|gap| (gap >> shift).min(last));
-        let key = address.map(u16::try_from).transpose()?;
+        let quotient = gap.map(|gap| gap >> shift);
+        let packed_quotient = self.quotient_chunks != 0;
+        let address = quotient.map(|value| if packed_quotient { value } else { value.min(last) });
+        let key = address.map(u32::try_from).transpose()?;
         if let Some(key) = key {
+            if packed_quotient && u64::from(key) >= 1u64 << (4 * self.quotient_chunks) {
+                return Err("exponent quotient outside its digit range".into());
+            }
             self.exponent_addresses.push(key);
         }
-
-        self.selector_rows += table.len().next_power_of_two().ilog2().div_ceil(4) as usize;
+        self.selector_rows += if packed_quotient {
+            self.quotient_chunks
+        } else {
+            table.len().next_power_of_two().ilog2().div_ceil(4) as usize
+        };
         let low = self.digits(gap.map(|gap| gap.rem_euclid(1 << shift)), shift)?;
-        let excess = self.digits(
-            gap.map(|gap| ((gap >> shift) - last).max(0)),
-            score_bits.saturating_sub(shift),
-        )?;
+        let high_bits = if packed_quotient { 0 } else { score_bits.saturating_sub(shift) };
+        let excess = if packed_quotient { Vec::new() } else {
+            self.digits(quotient.map(|value| (value - last).max(0)), high_bits)?
+        };
         if self.emit {
-            let high_bits = score_bits.saturating_sub(shift);
             self.exponent_layout = Some((shift, high_bits, i64::try_from(last)?));
             let start = |digits: &[Cell]| digits.first().map_or(0, |cell| cell.offset);
             let tail = |digits: &[Cell]| digits.last().map_or(0, |cell| cell.offset);
@@ -1271,6 +1288,7 @@ impl<'a> Builder<'a> {
             lookups.push(Lookup {
                 table: self.exponent_table,
                 packed_address: true,
+                quotient_chunks: self.quotient_chunks,
                 direct_rows: self.score_count,
                 group: 0,
                 address: Vec::new(),

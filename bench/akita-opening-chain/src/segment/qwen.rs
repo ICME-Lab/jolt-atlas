@@ -5,16 +5,12 @@ use super::{shout::Lookup, Equation, Group, Result, Segment};
 use circuit::{Builder, Cell, NativeKind, NativeRegion};
 
 pub(super) const Q: i128 = 1024;
-pub(super) const SILU_LIMIT: i128 = 16 * Q;
 const MLP_BITS: u32 = 20;
 const GATED_BITS: u32 = 2 * MLP_BITS - Q.ilog2();
-const NORM_SHIFT: u32 = 16;
-const NORM_SCALE: i128 = 1 << NORM_SHIFT;
-const NORM_NUMERATOR: i128 = 64 * Q * NORM_SCALE;
 
-fn norm_reciprocal_bits(epsilon: i64) -> u32 {
+fn norm_reciprocal_bits(epsilon: i64, scale: i128) -> u32 {
     let root = (epsilon as u64).isqrt() as i128;
-    ((NORM_NUMERATOR + root / 2) / root).ilog2() + 1
+    ((64 * Q * scale + root / 2) / root).ilog2() + 1
 }
 
 fn norm_ratio(width: usize) -> (u32, usize) {
@@ -39,6 +35,9 @@ pub struct Layout {
     /// Signed integer widths of the fixed-point operands (including the sign).
     pub activation_bits: u32,
     pub weight_bits: u32,
+    pub compact_nonlinear: bool,
+    pub reuse_exponent_quotient: bool,
+    pub gated_bits: u32,
     pub qk_gain_bits: [u32; 2],
     pub epsilon: i64,
     pub exponent_shift: u32,
@@ -85,6 +84,18 @@ pub struct Program {
 }
 
 impl Layout {
+    fn nonlinear_scale(&self) -> i128 {
+        if self.compact_nonlinear { 16 } else { Q }
+    }
+
+    fn norm_scale(&self) -> i128 {
+        1 << if self.compact_nonlinear { 14 } else { 16 }
+    }
+
+    fn gate_width(&self) -> u32 {
+        self.activation_bits.min(MLP_BITS) - (Q / self.nonlinear_scale()).ilog2()
+    }
+
     fn validate(&self) -> Result<()> {
         let Self {
             tokens,
@@ -95,7 +106,10 @@ impl Layout {
             intermediate,
             ..
         } = *self;
-        if tokens == 0
+        if !(2..=GATED_BITS).contains(&self.gated_bits)
+            || (!self.compact_nonlinear && (self.gated_bits != GATED_BITS || self.reuse_exponent_quotient))
+            || (self.compact_nonlinear && self.epsilon < 65)
+            || tokens == 0
             || hidden == 0
             || kv_heads == 0
             || heads == 0
@@ -124,26 +138,26 @@ impl Layout {
                 .cos
                 .iter()
                 .chain(&self.sin)
-                .any(|x| x.unsigned_abs() > Q as u64)
+                .any(|x| x.unsigned_abs() > self.nonlinear_scale() as u64)
             || self.exp.len() < 2
             || self.exp.len() >= 1 << 16
             || self.exp[0] == 0
             || self.exp.iter().any(|&x| !(0..=4096).contains(&x))
-            || self.silu.len() != 32 * Q as usize + 1
+            || self.silu.len() != 32 * self.nonlinear_scale() as usize + 1
             || self
                 .silu
                 .iter()
-                .any(|x| x.unsigned_abs() >= 1 << (self.activation_bits.min(MLP_BITS) - 1))
+                .any(|x| x.unsigned_abs() >= 1 << (self.gate_width() - 1))
         {
             return Err("invalid public Qwen3 tables".into());
         }
         let activation = 1_u128 << (self.activation_bits - 1);
         let weight = 1_u128 << (self.weight_bits - 1);
         let root_limit = 1_u128 << (self.activation_bits + 6);
-        let reciprocal_limit = 1_u128 << norm_reciprocal_bits(self.epsilon);
-        if (2 * root_limit * reciprocal_limit + 4 * root_limit + 2 * NORM_NUMERATOR as u128)
+        let reciprocal_limit = 1_u128 << norm_reciprocal_bits(self.epsilon, self.norm_scale());
+        if (2 * root_limit * reciprocal_limit + 4 * root_limit + 2 * (64 * Q * self.norm_scale()) as u128)
             >= FIELD_MARGIN
-            || activation * reciprocal_limit + activation * NORM_SCALE as u128 >= FIELD_MARGIN
+            || activation * reciprocal_limit + activation * self.norm_scale() as u128 >= FIELD_MARGIN
         {
             return Err("Qwen3 RMSNorm reciprocal exceeds the fp64 margin".into());
         }
@@ -167,12 +181,12 @@ impl Layout {
             .into_iter()
             .fold(self.weight_bits, u32::max);
         let gain = 1u128 << (gain_bits - 1);
-        let unrounded = 2 * ceil_root * Q as u128 * NORM_SCALE as u128 + activation;
-        let divisor = (Q * NORM_SCALE) as u128;
+        let unrounded = 2 * ceil_root * Q as u128 * self.norm_scale() as u128 + activation;
+        let divisor = (Q * self.norm_scale()) as u128;
         if unrounded * gain + (activation + 2) * divisor >= FIELD_MARGIN {
             return Err("Qwen3 fused RMSNorm exceeds the fp64 margin".into());
         }
-        let gated = 1_u128 << (GATED_BITS - 1);
+        let gated = 1_u128 << (self.gated_bits - 1);
         for bound in [
             // The down equation uses the difference of two bounded residuals.
             gated * weight * intermediate as u128 + 2 * activation * Q as u128 + Q as u128,
@@ -214,16 +228,18 @@ impl Layout {
         // |x|/root <= sqrt(width)/32 from the checked RMS statistics.
         let scale = Q as u128;
         let activation = 1u128 << (self.activation_bits - 1);
-        let norm = ceil_sqrt(h as u128) * (2 * scale + activation.div_ceil(2 * NORM_SCALE as u128));
+        let norm = ceil_sqrt(h as u128) * (2 * scale + activation.div_ceil(2 * self.norm_scale() as u128));
         let mut offset = 0;
         for (i, size) in matrices.into_iter().enumerate() {
             if matches!(i, 0 | 1 | 2 | 4 | 5) {
                 let start = if i < 3 { gain_start } else { post };
                 let gains = &weights[start..start + h];
-                let limit = if i < 3 {
-                    activation
+                let (limit, divisor) = if i < 3 {
+                    (activation, scale * scale)
+                } else if i == 4 {
+                    (1 << (self.gate_width() - 1), scale * scale * (Q / self.nonlinear_scale()) as u128)
                 } else {
-                    1 << (self.activation_bits.min(MLP_BITS) - 1)
+                    (1 << (self.activation_bits.min(MLP_BITS) - 1), scale * scale)
                 };
                 for row in weights[offset..offset + size].chunks_exact(h) {
                     let mut squared = 0u128;
@@ -236,8 +252,8 @@ impl Layout {
                             .ok_or("projection norm overflow")?;
                         l1 += weight;
                     }
-                    let bound = (2 * norm * ceil_sqrt(squared) + scale * l1 + scale * scale)
-                        .div_ceil(2 * scale * scale);
+                    let bound = (2 * norm * ceil_sqrt(squared) + scale * l1 + divisor)
+                        .div_ceil(2 * divisor);
                     if bound >= limit {
                         return Err(
                             format!("projection {i} cannot omit the signed output range").into(),
@@ -468,7 +484,10 @@ impl Layout {
                 words(out, &[0, 0])
             }
         };
-        out.write_all(b"QW16DIG3")?;
+        out.write_all(if self.reuse_exponent_quotient { b"QW17DIG3" } else { b"QW16DIG3" })?;
+        if self.reuse_exponent_quotient {
+            header.push(self.exponent_selector_chunks());
+        }
         words(&mut out, &header)?;
         for region in &program.native {
             words(
@@ -595,8 +614,8 @@ impl Layout {
             &matrices[4],
             self.hidden,
             self.intermediate,
-            Q.ilog2(),
-            mlp_bits,
+            2 * Q.ilog2() - self.nonlinear_scale().ilog2(),
+            self.gate_width(),
             None,
         )?;
         let up = b.project(
@@ -608,12 +627,12 @@ impl Layout {
             mlp_bits,
             None,
         )?;
-        let activation_max = (1i128 << (mlp_bits - 1)) - 1;
+        let activation_max = (1i128 << (self.gate_width() - 1)) - 1;
         // Above the LUT domain the endpoint is increased by at most the excess.
         let last = i128::from(self.silu[self.silu.len() - 1]);
-        let check_activation = last + (activation_max - SILU_LIMIT).max(0) > activation_max;
+        let check_activation = last + (activation_max - 16 * self.nonlinear_scale()).max(0) > activation_max;
         let gated = b
-            .gated_silu(&gate, &up, &self.silu, mlp_bits, check_activation)
+            .gated_silu(&gate, &up, &self.silu, self.gate_width(), self.gated_bits, check_activation)
             .map_err(|error| format!("gated SiLU: {error}"))?;
         let output = b.project(
             &gated,
@@ -641,7 +660,7 @@ impl Layout {
             source,
             native,
         ) = b.finish()?;
-        let domain = format!(
+        let mut domain = format!(
             "qwen3/q10/v5/{}/{}/{}/{}/{}/{}/{}/{:?}/{:?}",
             self.tokens,
             self.hidden,
@@ -654,6 +673,11 @@ impl Layout {
             roles,
         )
         .into_bytes();
+        if self.compact_nonlinear {
+            domain.extend_from_slice(
+                format!("/compact/{}/{}", self.gated_bits, self.reuse_exponent_quotient).as_bytes(),
+            );
+        }
         Ok((
             Program {
                 sizes,
@@ -691,7 +715,7 @@ impl Layout {
     }
 
     fn norm(&self, b: &mut Builder<'_>, x: &[Cell], gain: &[Cell]) -> Result<Vec<Cell>> {
-        b.norm(x, gain, self.epsilon, self.activation_bits)
+        b.norm(x, gain, self.epsilon, self.activation_bits, self.norm_scale())
     }
 
     fn rotary(
@@ -709,6 +733,7 @@ impl Layout {
             &self.cos,
             &self.sin,
             self.activation_bits,
+            self.nonlinear_scale(),
         )
     }
 
@@ -720,6 +745,11 @@ impl Layout {
             (Q as u128 * 32).div_ceil(31) + 1
         } else {
             2 * Q as u128 + 1
+        };
+        let normalized = normalized + if self.compact_nonlinear {
+            (1u128 << (self.activation_bits - 1)).div_ceil(2 * self.norm_scale() as u128)
+        } else {
+            0
         };
         let rotary_squared = self
             .cos
@@ -735,7 +765,7 @@ impl Layout {
         let [q, k] = self.qk_gain_bits.map(|bits| {
             let gain = 1u128 << (bits - 1);
             let norm = (normalized * gain).div_ceil(Q as u128) + 1;
-            (norm * rotary).div_ceil(Q as u128) + 1
+            (norm * rotary).div_ceil(self.nonlinear_scale() as u128) + 1
         });
         let norm_bound = 2 * self.head_width as u128 * q * k;
         let signed_bound =
@@ -743,13 +773,21 @@ impl Layout {
         norm_bound.min(signed_bound).max(1).ilog2() + 1
     }
 
+    pub fn exponent_selector_chunks(&self) -> usize {
+        if self.reuse_exponent_quotient {
+            usize::max(2, self.score_gap_bits().saturating_sub(self.exponent_shift).div_ceil(4) as usize)
+        } else {
+            self.exponent_table().len().next_power_of_two().ilog2().div_ceil(4) as usize
+        }
+    }
+
     /// Public parameters and table used by the CUDA trace fixture.
     pub fn cuda_trace_layout(&self) -> Result<(Vec<i64>, u32, bool)> {
         self.validate()?;
-        let bits = self.activation_bits.min(MLP_BITS);
+        let bits = self.gate_width();
         let max = (1i128 << (bits - 1)) - 1;
         let silu_check =
-            i128::from(self.silu[self.silu.len() - 1]) + (max - SILU_LIMIT).max(0) > max;
+            i128::from(self.silu[self.silu.len() - 1]) + (max - 16 * self.nonlinear_scale()).max(0) > max;
         Ok((self.exponent_table(), self.score_gap_bits(), silu_check))
     }
 
@@ -768,6 +806,10 @@ impl Layout {
         v: &[Cell],
     ) -> Result<Vec<Cell>> {
         let table = self.exponent_table();
+        let chunks = if self.reuse_exponent_quotient { self.exponent_selector_chunks() } else { 0 };
+        if chunks > 5 || (chunks != 0 && table.len() != 64) {
+            return Err("unsupported compact exponent quotient layout".into());
+        }
         b.attention(
             q,
             k,
@@ -780,6 +822,7 @@ impl Layout {
             self.exponent_shift,
             self.score_gap_bits(),
             self.activation_bits,
+            chunks,
         )
     }
 }

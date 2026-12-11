@@ -35,7 +35,8 @@ bool supported(AttentionShape s) {
         s.tile_rows && s.tile_rows <= s.tokens && s.tile_rows <= 1024 &&
         s.activation_bits >= 12 && s.activation_bits <= 24 &&
         (s.limbs == 3 || s.limbs == 4) && s.exponent_shift <= 32 &&
-        s.exponent_entries > 1 && s.exponent_entries <= 65536;
+        s.exponent_entries > 1 && s.exponent_entries <= 65536 &&
+        (s.exponent_limbs == 1 || s.exponent_limbs == 2);
 }
 
 Buffers buffers(Arena& a, AttentionShape s) {
@@ -44,7 +45,7 @@ Buffers buffers(Arena& a, AttentionShape s) {
     const size_t v = size_t(s.kv_heads) * pitch(s.width) * pitch(s.tokens);
     const size_t tile = size_t(s.tile_rows) * std::max(pitch(s.tokens), pitch(s.width));
     return {a.take<int8_t>(q * s.limbs), a.take<int8_t>(k * s.limbs),
-            a.take<int8_t>(v * s.limbs), a.take<int8_t>(2 * size_t(s.tile_rows) * pitch(s.tokens)),
+            a.take<int8_t>(v * s.limbs), a.take<int8_t>(s.exponent_limbs * size_t(s.tile_rows) * pitch(s.tokens)),
             a.take<int32_t>(tile), a.take<int64_t>(tile), a.take<int64_t>(s.tile_rows)};
 }
 
@@ -153,6 +154,7 @@ __global__ void exponent(AttentionShape s, AttentionInput in, AttentionOutput ou
     }
     if (lane < 16 && dest.winner[lane]) *dest.winner[lane] = (hi.key >> lane) & 1;
     int64_t sum = 0;
+    const unsigned limit = s.exponent_limbs == 1 ? 127 : exp_limit;
     const uint64_t mask = (uint64_t{1} << s.exponent_shift) - 1;
     for (unsigned key = lane; key < columns; key += threads) {
         int32_t weight = 0;
@@ -161,18 +163,20 @@ __global__ void exponent(AttentionShape s, AttentionInput in, AttentionOutput ou
             const uint64_t high = gap >> s.exponent_shift;
             const uint64_t address = min(high, uint64_t(s.exponent_entries - 1));
             weight = in.exponent[address];
-            if (weight < 0 || unsigned(weight) > exp_limit) {
+            if (weight < 0 || unsigned(weight) > limit) {
                 atomicAnd(out.valid, 0u);
                 weight = 0;
             }
             sum += weight;
             emit(dest.gap_low, key, gap & mask, out.valid);
-            if (!dest.gap_excess.bits && high != address) atomicAnd(out.valid, 0u);
-            emit(dest.gap_excess, key, high - address, out.valid);
-            emit(dest.address, key, address, out.valid);
+            if (!s.quotient_lookup) {
+                if (!dest.gap_excess.bits && high != address) atomicAnd(out.valid, 0u);
+                emit(dest.gap_excess, key, high - address, out.valid);
+            }
+            emit(dest.address, key, s.quotient_lookup ? high : address, out.valid);
         }
         b.weights[start + key] = split_digit(weight);
-        b.weights[plane + start + key] = split_digit(weight);
+        if (s.exponent_limbs == 2) b.weights[plane + start + key] = split_digit(weight);
     }
     for (unsigned offset = 16; offset; offset /= 2) sum += __shfl_down_sync(0xffffffffu, sum, offset);
     if (!(lane % 32)) totals[lane / 32] = sum;
@@ -242,8 +246,8 @@ bool supported(ProjectionShape s) {
         s.input && s.input <= 8192 && s.output && s.output <= 8192 &&
         s.input_bits >= 2 && s.input_bits <= 30 && s.weight_bits >= 2 && s.weight_bits <= 24 &&
         s.output_bits >= 2 && s.output_bits <= 30 && s.weight_limbs && s.weight_limbs <= 4 &&
-        s.input_limbs && s.input_limbs <= 4 &&
-        (uint64_t{1} << (s.input_bits + s.weight_bits - 2)) <= (INT64_MAX - 512) / s.input;
+        s.input_limbs && s.input_limbs <= 4 && s.shift >= 1 && s.shift <= 16 &&
+        (uint64_t{1} << (s.input_bits + s.weight_bits - 2)) <= (INT64_MAX - (int64_t{1} << (s.shift - 1))) / s.input;
 }
 
 Buffers projection_buffers(Arena& a, ProjectionShape s) {
@@ -259,13 +263,14 @@ __global__ void project_output(ProjectionShape s, ProjectionOutput out, const in
     for (size_t i = blockIdx.x * size_t(blockDim.x) + threadIdx.x; i < n;
          i += size_t(gridDim.x) * blockDim.x) {
         const size_t pos = size_t(first) * s.output + i;
-        const int64_t a = integer[i / s.output * stride + i % s.output] + 512;
-        const int64_t quotient = a >> 10;
+        const int64_t scale = int64_t{1} << s.shift;
+        const int64_t a = integer[i / s.output * stride + i % s.output] + scale / 2;
+        const int64_t quotient = a >> s.shift;
         const int64_t value = quotient + (out.residual ? out.residual[pos] : 0);
         const int64_t limit = int64_t{1} << (s.output_bits - 1);
         if (value < -limit || value >= limit) atomicAnd(out.valid, 0u);
         out.values[pos] = value >= -limit && value < limit ? static_cast<int32_t>(value) : 0;
-        emit(out.remainder, pos, uint64_t(a) & 1023, out.valid);
+        emit(out.remainder, pos, uint64_t(a) & (scale - 1), out.valid);
         emit(out.quotient, pos, uint64_t(value), out.valid);
     }
 }
@@ -309,7 +314,7 @@ cublasStatus_t record_attention(cublasHandle_t handle, cudaStream_t stream, Atte
             if (result != CUBLAS_STATUS_SUCCESS) return result;
             exponent<<<rows, threads, 0, stream>>>(s, input, output, b, head, first, rows, columns);
             result = dot(handle, stream, b.v + size_t(kv) * width * tokens, b.weights,
-                tokens, columns, v_plane, size_t(rows) * columns, s.limbs, 2,
+                tokens, columns, v_plane, size_t(rows) * columns, s.limbs, s.exponent_limbs,
                 width, rows, columns, b);
             if (result != CUBLAS_STATUS_SUCCESS) return result;
             divide<<<blocks(size_t(rows) * s.width), threads, 0, stream>>>(s, output, b, head, first, rows, width);

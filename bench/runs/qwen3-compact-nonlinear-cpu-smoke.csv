@@ -1,0 +1,4 @@
+tokens,profile,cpu_prove_wall_s,cpu_peak_footprint_bytes,reduction_bytes,opening_bytes,proof_verified
+128,baseline,49.62,3727713216,80336,107578,true
+128,compact,30.91,3517588416,78896,107573,true
+128,reuse,34.45,3507627200,79776,107547,true

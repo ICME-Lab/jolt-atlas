@@ -142,12 +142,6 @@ struct Peak {
     }
 };
 
-unsigned bits(size_t n) {
-    unsigned result = 0;
-    for (size_t i = n - 1; i; i >>= 1) ++result;
-    return result;
-}
-
 } // namespace
 
 using Commitment = std::unique_ptr<akita_cuda::CommitmentPlan, decltype(&akita_cuda::free_commitment)>;
@@ -234,9 +228,14 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
                  Device& device, Chain* chain, unsigned index, bool carry_only, int argc = 0, char** argv = nullptr,
                  Pipeline* pipeline = nullptr) {
     const bool has_carry = chain && index != 0;
-    require(read<std::array<char, 8>>(checkpoint) == std::array<char, 8>{'Q','W','E','N','3','S','1','1'},
+    const auto magic = read<std::array<char, 8>>(checkpoint);
+    const bool reuse_quotient = magic == std::array<char, 8>{'Q','W','E','N','3','S','1','3'};
+    const bool compact = reuse_quotient || magic == std::array<char, 8>{'Q','W','E','N','3','S','1','2'};
+    require(compact || magic == std::array<char, 8>{'Q','W','E','N','3','S','1','1'},
             "invalid Qwen checkpoint stream");
     const auto sizes = read<int64_t>(checkpoint, 12);
+    const int64_t gated_bits = compact ? read<int64_t>(checkpoint) : 30;
+    require(gated_bits >= 2 && gated_bits <= 30, "unsupported gated output width");
     const auto dim = [&](unsigned i, unsigned limit) {
         require(sizes[i] > 0 && uint64_t(sizes[i]) <= limit, "unsupported Qwen shape");
         return unsigned(sizes[i]);
@@ -254,9 +253,12 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     while (!exp.empty() && !exp.back()) exp.pop_back();
     require(!exp.empty(), "empty Qwen exponent table");
     exp.push_back(0);
-    const auto silu = signed_words(checkpoint, 32769);
+    const unsigned exponent_limbs = std::all_of(exp.begin(), exp.end(), [](int32_t value) {
+        return value >= 0 && value <= 127;
+    }) && !std::getenv("QWEN_GPU_TWO_LIMB_EXPONENT") ? 1 : 2;
+    const auto silu = signed_words(checkpoint, compact ? 513 : 32769);
     const ForwardShape shape{{t, heads, kv, width, tile, activation, std::max(3u, activation / 8 + 1),
-        unsigned(sizes[9]), unsigned(exp.size())}, hidden, middle, weight, weight / 8 + 1, gq, gk, tile, uint64_t(sizes[8])};
+        unsigned(sizes[9]), unsigned(exp.size()), exponent_limbs, reuse_quotient}, hidden, middle, weight, weight / 8 + 1, gq, gk, tile, uint64_t(sizes[8]), compact, unsigned(gated_bits)};
     const size_t weight_count = size_t(2 * heads * width + 2 * kv * width + 3 * middle) * hidden + 2 * (hidden + width);
     if (chain) {
         if (index == 0) {
@@ -490,7 +492,7 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     require(size_t(proof - reductions) == initial_bytes, "incorrect model reduction byte count");
     check(append_output_digits(arithmetic.get(), operands, proof, steps, claims), "route internal digits to Shout");
     phase("digit_evaluations");
-    const auto chunks = (bits(exp.size()) + 3) / 4;
+    const auto chunks = native.exponent_chunks;
     const size_t causal_rows = size_t(heads) * t * (t + 1) / 2;
     const auto shout_phase = phases.size();
     auto* shout_stamps = std::getenv("QWEN_GPU_PROFILE_SHOUT") ? memory.allocate<uint64_t>(3 * (count - 3) + 3) : nullptr;

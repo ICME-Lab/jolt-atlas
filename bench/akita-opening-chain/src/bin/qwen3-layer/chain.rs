@@ -25,10 +25,12 @@ pub(super) fn read_layout(
 ) -> Result<akita_fold_check::segment::qwen::Layout> {
     let mut magic = [0; 8];
     reader.read_exact(&mut magic)?;
-    if &magic != b"QWEN3S11" {
-        return Err("invalid Qwen3 checkpoint stream".into());
+    match &magic {
+        b"QWEN3S11" => artifact::layout(reader, false, false),
+        b"QWEN3S12" => artifact::layout(reader, true, false),
+        b"QWEN3S13" => artifact::layout(reader, true, true),
+        _ => Err("invalid Qwen3 checkpoint stream".into()),
     }
-    artifact::layout(reader)
 }
 
 fn hidden_values(values: &[akita_config::proof_optimized::fp64::Field]) -> Vec<i64> {
@@ -57,12 +59,21 @@ pub fn cuda_trace_oracle(mut reader: impl Read, output: impl Write) -> Result<()
     let weights = words(&mut reader, sizes[1])?;
     let witness = layout.trace_registered(ROLES, &input, &weights)?;
     let (exponent, gap_bits, silu_check) = layout.cuda_trace_layout()?;
-    let (banks, keys) = witness.qwen_selector_bytes(exponent.len());
+    let (banks, keys) = witness.qwen_selector_bytes(
+        layout.exponent_selector_chunks(),
+        layout.silu.len().next_power_of_two().ilog2().div_ceil(4) as usize,
+    );
     if keys.len() != selector_rows {
         return Err("CUDA trace fixture does not match the registered selector count".into());
     }
     let mut out = BufWriter::new(output);
-    out.write_all(b"QWCUTR01")?;
+    out.write_all(if layout.reuse_exponent_quotient {
+        b"QWCUTR03"
+    } else if layout.compact_nonlinear {
+        b"QWCUTR02"
+    } else {
+        b"QWCUTR01"
+    })?;
     for value in [
         layout.tokens,
         layout.hidden,
@@ -84,6 +95,7 @@ pub fn cuda_trace_oracle(mut reader: impl Read, output: impl Write) -> Result<()
     ]
     .into_iter()
     .chain(banks)
+    .chain(layout.compact_nonlinear.then_some(layout.gated_bits as usize))
     {
         out.write_all(&u64::try_from(value)?.to_le_bytes())?;
     }

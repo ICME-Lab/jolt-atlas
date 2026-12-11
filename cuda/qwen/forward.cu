@@ -8,11 +8,7 @@ namespace qwen_cuda {
 namespace {
 constexpr unsigned threads = 128;
 constexpr unsigned scale = 1024;
-constexpr unsigned norm_shift = 16;
-constexpr int64_t norm_scale = int64_t{1} << norm_shift;
-constexpr int64_t norm_numerator = 64 * scale * norm_scale;
-constexpr unsigned mlp_bits = 20, gated_bits = 30;
-constexpr int32_t silu_limit = 16384;
+constexpr unsigned mlp_bits = 20;
 
 unsigned blocks(size_t n) { return unsigned(std::min<size_t>((n + threads - 1) / threads, 65535)); }
 
@@ -41,7 +37,7 @@ __device__ uint64_t integer_sqrt(uint64_t n) {
 __global__ void normalize(const int32_t* input, const int32_t* gain, int32_t* output,
                           unsigned width, unsigned bits, unsigned gain_bits,
                           uint64_t epsilon, unsigned factor, unsigned denominator,
-                          NormDigits digits, unsigned* valid) {
+                          unsigned norm_shift, NormDigits digits, unsigned* valid) {
     __shared__ uint64_t totals[threads / 32];
     __shared__ int64_t reciprocal;
     const unsigned row = blockIdx.x, lane = threadIdx.x & 31, warp = threadIdx.x / 32;
@@ -64,7 +60,7 @@ __global__ void normalize(const int32_t* input, const int32_t* gain, int32_t* ou
         uint64_t root = integer_sqrt(radicand);
         if (!root) { atomicAnd(valid, 0u); root = 1; }
         const uint64_t low = radicand - root * root;
-        const uint64_t divisor = 2 * root, rounded = 2 * norm_numerator + root;
+        const uint64_t divisor = 2 * root, rounded = (uint64_t{128} * scale << norm_shift) + root;
         const uint64_t multiplier = rounded / divisor, remainder = rounded - multiplier * divisor;
         reciprocal = int64_t(multiplier);
         const uint64_t values[]{mean, rest, denominator - 1 - rest, root, low, 2 * root - low,
@@ -75,7 +71,7 @@ __global__ void normalize(const int32_t* input, const int32_t* gain, int32_t* ou
     for (unsigned col = threadIdx.x; col < width; col += threads) {
         const size_t i = begin + col;
         const int64_t x = checked(input[i], bits, valid);
-        constexpr int64_t divisor = norm_scale * scale;
+        const int64_t divisor = int64_t{1} << (norm_shift + 10);
         const int64_t adjusted = x * reciprocal * checked(gain[col], gain_bits, valid) + divisor / 2;
         const int32_t value = checked(adjusted >> (norm_shift + 10), bits, valid);
         emit(digits.entries[0], i, uint64_t(adjusted) & (divisor - 1), valid);
@@ -85,7 +81,7 @@ __global__ void normalize(const int32_t* input, const int32_t* gain, int32_t* ou
 }
 
 __global__ void rotate(const int32_t* input, int32_t* output, const int32_t* sine, const int32_t* cosine,
-                       size_t count, unsigned heads, unsigned width, unsigned bits,
+                       size_t count, unsigned heads, unsigned width, unsigned bits, unsigned shift,
                        RotaryDigits digits, unsigned* valid) {
     const unsigned half = width / 2;
     for (size_t i = blockIdx.x * size_t(blockDim.x) + threadIdx.x; i < count;
@@ -94,15 +90,16 @@ __global__ void rotate(const int32_t* input, int32_t* output, const int32_t* sin
         const size_t pair = i / width * width + (d + half) % width;
         const size_t angle = i / width / heads * half + d % half;
         const int64_t c = cosine[angle], s = sine[angle];
-        if (c < -1024 || c > 1024 || s < -1024 || s > 1024) {
+        const int64_t rotation_scale = int64_t{1} << shift;
+        if (c < -rotation_scale || c > rotation_scale || s < -rotation_scale || s > rotation_scale) {
             atomicAnd(valid, 0u);
             output[i] = 0;
             continue;
         }
-        const int64_t a = input[i] * c + input[pair] * (d < half ? -s : s) + scale / 2;
-        const int32_t q = checked(a >> 10, bits, valid);
+        const int64_t a = input[i] * c + input[pair] * (d < half ? -s : s) + rotation_scale / 2;
+        const int32_t q = checked(a >> shift, bits, valid);
         output[i] = q;
-        emit(digits.remainder, i, uint64_t(a) & 1023, valid);
+        emit(digits.remainder, i, uint64_t(a) & (rotation_scale - 1), valid);
         emit(digits.quotient, i, uint64_t(q), valid);
     }
 }
@@ -120,15 +117,18 @@ __global__ void residual(const int32_t* a, const int32_t* b, int32_t* output,
 struct SiluDigits { Digits value[6]; };
 
 __global__ void gated(const int32_t* gate, const int32_t* up, const int32_t* table,
-                      int32_t* output, size_t size, SiluDigits digits, unsigned* valid) {
+                      int32_t* output, size_t size, unsigned shift, unsigned gated_bits,
+                      SiluDigits digits, unsigned* valid) {
     for (size_t i = blockIdx.x * size_t(blockDim.x) + threadIdx.x; i < size;
          i += size_t(gridDim.x) * blockDim.x) {
+        const int32_t silu_scale = int32_t{1} << shift;
+        const int32_t silu_limit = 16 * silu_scale;
         const int32_t x = gate[i], address = min(silu_limit, max(-silu_limit, x)) + silu_limit;
         const int32_t lower = max(0, -silu_limit - x), upper = max(0, x - silu_limit);
         const int64_t activation = int64_t(table[address]) + upper;
-        const int64_t numerator = activation * up[i] + scale / 2;
-        const int32_t q = checked(numerator >> 10, gated_bits, valid);
-        const int64_t fields[]{lower + upper, 0, int64_t(uint64_t(numerator) & 1023), q, activation, address};
+        const int64_t numerator = activation * up[i] + silu_scale / 2;
+        const int32_t q = checked(numerator >> shift, gated_bits, valid);
+        const int64_t fields[]{lower + upper, 0, int64_t(uint64_t(numerator) & (silu_scale - 1)), q, activation, address};
         for (unsigned j = 0; j < 6; ++j) emit(digits.value[j], i, uint64_t(fields[j]), valid);
         output[i] = q;
     }
@@ -138,7 +138,8 @@ bool supported(ForwardShape s) {
     if (!attention_workspace_bytes(s.attention) || !s.hidden || s.hidden > 8192 ||
         !s.intermediate || s.intermediate > 8192 || !s.epsilon || !s.projection_rows ||
         s.attention.width % 2 || s.q_gain_bits < 2 || s.k_gain_bits < 2 ||
-        s.q_gain_bits > s.weight_bits || s.k_gain_bits > s.weight_bits) return false;
+        s.q_gain_bits > s.weight_bits || s.k_gain_bits > s.weight_bits ||
+        s.gated_bits < 2 || s.gated_bits > 30 || (!s.compact_nonlinear && s.gated_bits != 30)) return false;
     for (unsigned width : {s.hidden, s.attention.width}) {
         const uint64_t a = uint64_t{1} << (s.attention.activation_bits - 1);
         const unsigned factor = 4096 / std::gcd(width, 4096u);
@@ -155,11 +156,14 @@ ProjectionShape forward_projection_shape(ForwardShape s, unsigned projection) {
     const unsigned query = a.heads * a.width, key = a.kv_heads * a.width;
     const unsigned inputs[]{s.hidden, s.hidden, s.hidden, query, s.hidden, s.hidden, s.intermediate};
     const unsigned outputs[]{query, key, key, s.hidden, s.intermediate, s.intermediate, s.hidden};
-    const unsigned input_bits = projection == 6 ? gated_bits : a.activation_bits;
+    const unsigned input_bits = projection == 6 ? s.gated_bits : a.activation_bits;
+    const bool compact_gate = projection == 4 && s.compact_nonlinear;
     const unsigned output_bits = projection == 4 || projection == 5
-        ? std::min(a.activation_bits, mlp_bits) : a.activation_bits;
+        ? std::min(a.activation_bits, mlp_bits) - (compact_gate ? 6 : 0) : a.activation_bits;
+    const unsigned input_limbs = projection == 6 && s.compact_nonlinear && input_bits == 24
+        ? 3 : input_bits / 8 + 1;
     return {a.tokens, inputs[projection], outputs[projection], std::min(a.tokens, s.projection_rows),
-            input_bits, input_bits / 8 + 1, s.weight_bits, s.weight_limbs, output_bits};
+            input_bits, input_limbs, s.weight_bits, s.weight_limbs, output_bits, compact_gate ? 16u : 10u};
 }
 
 size_t forward_workspace_bytes(ForwardShape s) {
@@ -193,7 +197,7 @@ cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream, Forwar
                           unsigned gain_bits) {
         const unsigned common = std::gcd(width, 4096u);
         normalize<<<rows, threads, 0, stream>>>(x, in.gain[i], y, width, a.activation_bits, gain_bits,
-            s.epsilon, 4096 / common, width / common, d.normal[i], trace.valid);
+            s.epsilon, 4096 / common, width / common, s.compact_nonlinear ? 14 : 16, d.normal[i], trace.valid);
     };
     const auto project = [&](unsigned i, const int32_t* x, int32_t* y, const int32_t* skip, bool pack) {
         return record_projection(handle, stream, forward_projection_shape(s, i), x, in.weight[i],
@@ -221,7 +225,7 @@ cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream, Forwar
         norm(i + 1, i ? raw_key : raw_query, temp, a.tokens * heads, a.width,
              i ? s.k_gain_bits : s.q_gain_bits);
         rotate<<<blocks(size), threads, 0, stream>>>(temp, x, in.sine, in.cosine, size, heads,
-            a.width, a.activation_bits, d.rotary[i], trace.valid);
+            a.width, a.activation_bits, s.compact_nonlinear ? 4 : 10, d.rotary[i], trace.valid);
     }
     if (!mark(qk_rotation)) return CUBLAS_STATUS_EXECUTION_FAILED;
     status = record_attention(handle, stream, a,
@@ -241,7 +245,8 @@ cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream, Forwar
     if (!mark(mlp_gate_up)) return CUBLAS_STATUS_EXECUTION_FAILED;
     SiluDigits silicon{};
     std::copy_n(d.silu, 6, silicon.value);
-    gated<<<blocks(mlp), threads, 0, stream>>>(trace.gate, trace.up, in.silu, trace.gated, mlp, silicon, trace.valid);
+    gated<<<blocks(mlp), threads, 0, stream>>>(trace.gate, trace.up, in.silu, trace.gated, mlp,
+        s.compact_nonlinear ? 4 : 10, s.gated_bits, silicon, trace.valid);
     if (!mark(mlp_silu)) return CUBLAS_STATUS_EXECUTION_FAILED;
     status = project(6, trace.gated, trace.output, trace.residual, true);
     if (status == CUBLAS_STATUS_SUCCESS && !mark(down_projection)) return CUBLAS_STATUS_EXECUTION_FAILED;

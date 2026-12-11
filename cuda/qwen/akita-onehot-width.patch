@@ -201,7 +201,7 @@ diff --git a/opening-layout.rs b/opening-layout.rs
  }
  
 -fn export_layout<
-+pub(super) fn export_layout<
++pub(crate) fn export_layout<
      Config: akita_config::CommitmentConfig<Field = fp64::Field, ExtField = fp64::ExtensionField>,
  >(
      path: &Path,

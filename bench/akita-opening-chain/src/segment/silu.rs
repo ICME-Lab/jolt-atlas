@@ -1,6 +1,5 @@
 //! Direct handoff from the Q10 SiLU gate to its public-table Shout proof.
 use super::*;
-use qwen::{Q, SILU_LIMIT};
 use shout::Lookup;
 
 pub struct Gate {
@@ -20,7 +19,7 @@ impl Gate {
     ) -> Result<()> {
         self.lookup.validate(0)?;
         let rows = self.lookup.direct_rows;
-        if rows == 0 || self.lookup.table.len() != 2 * SILU_LIMIT as usize + 1 {
+        if rows == 0 || !matches!(self.lookup.table.len(), 513 | 32769) {
             return Err("invalid SiLU lookup domain".into());
         }
         append_word(bytes, rows);
@@ -63,7 +62,8 @@ impl Gate {
             site(stage, usize::MAX - 1),
             3 + usize::from(self.activation.is_some()),
         )?;
-        let c = SILU_LIMIT as i64;
+        let c = ((self.lookup.table.len() - 1) / 2) as i64;
+        let scale = c / 16;
         let denominator = 2 * c;
         let mut terms = Vec::new();
         let mut term = |relation: usize, coefficient, a, b, third| {
@@ -81,9 +81,9 @@ impl Gate {
         // exactly the upper overflow after that scaling.
         term(2, denominator, TABLE_VALUE, MULTIPLIER, None);
         term(2, 1, ADDRESS, MAGNITUDE, Some(MULTIPLIER));
-        term(2, -denominator * Q as i64, QUOTIENT, ACTIVE, None);
+        term(2, -denominator * scale, QUOTIENT, ACTIVE, None);
         term(2, -denominator, REMAINDER, ACTIVE, None);
-        term(2, denominator * (Q / 2) as i64, ACTIVE, ACTIVE, None);
+        term(2, denominator * (scale / 2), ACTIVE, ACTIVE, None);
         if self.activation.is_some() {
             term(3, denominator, ACTIVATION, ACTIVE, None);
             term(3, -denominator, TABLE_VALUE, ACTIVE, None);

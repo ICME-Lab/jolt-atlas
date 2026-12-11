@@ -283,7 +283,7 @@ mod tests {
             };
             let low = i as i64 & 0xffff;
             dense.push(scalar(-((address + high) * (1 << shift) + low)));
-            exponent_addresses.push(address as u16);
+            exponent_addresses.push(address as u32);
             let low_start = digits[3].len();
             for lane in 0..4 {
                 digits[3].push(((low >> (4 * lane)) & 15) as u8);

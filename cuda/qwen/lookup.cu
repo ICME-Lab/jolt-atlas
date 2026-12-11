@@ -10,7 +10,7 @@ using akita_cuda::fold;
 constexpr unsigned threads = 128, max_blocks = 4096, tail_bits = 8;
 constexpr unsigned histogram_stripes = 16;
 
-struct Samples { Ext v[5]; };
+struct Samples { Ext v[6]; };
 
 struct Memory {
     Ext *stripes, *bins, *table, *first, *second, *low, *high;
@@ -33,22 +33,31 @@ struct Arena {
     }
 };
 
+__host__ __device__ unsigned address_chunks(LookupInput in) {
+    return in.quotient_lookup ? 2 : in.chunks;
+}
+
 bool supported(LookupInput in) {
-    return in.chunks && in.chunks <= 4 && in.row_variables <= 30 &&
-        in.entries >= 2 && in.entries <= (1u << (4 * in.chunks)) &&
-        (in.chunks == 1 || in.entries > (1u << (4 * (in.chunks - 1)))) &&
+    const bool table = in.quotient_lookup
+        ? in.chunks >= 2 && in.chunks <= 5 && in.entries == 64 && !in.gamma
+        : in.chunks && in.chunks <= 4 && in.entries >= 2 && in.entries <= (1u << (4 * in.chunks)) &&
+          (in.chunks == 1 || in.entries > (1u << (4 * (in.chunks - 1))));
+    return table && in.row_variables <= 30 &&
         in.live && in.live <= (size_t{1} << in.row_variables) &&
         (!in.row_variables || in.live > (size_t{1} << (in.row_variables - 1)));
 }
 
 ProductInput address_job(LookupInput in, Memory m) {
-    const unsigned bits = in.chunks * 4;
+    const unsigned bits = address_chunks(in) * 4;
     return {m.columns, m.term, 2, 1, bits, bits, nullptr, m.root, in.transcript};
 }
 
+__host__ __device__ size_t live_pairs(LookupInput in, unsigned round) {
+    return 1 + ((in.live - 1) >> (round + 1));
+}
+
 Memory layout(Arena& a, LookupInput in) {
-    const size_t count = size_t{1} << in.row_variables;
-    const size_t entries = size_t{1} << (4 * in.chunks);
+    const size_t entries = size_t{1} << (4 * address_chunks(in));
     Memory m{};
     m.stripes = a.take<Ext>(entries * histogram_stripes);
     m.bins = a.take<Ext>(entries);
@@ -68,8 +77,8 @@ Memory layout(Arena& a, LookupInput in) {
     m.address_work = a.take<uint8_t>(product_workspace_bytes(address_job(in, m)));
     const size_t end = a.bytes;
     a.bytes = checkpoint;
-    m.first = a.take<Ext>(in.row_variables > tail_bits + 1 ? count / 2 * in.chunks : 0);
-    m.second = a.take<Ext>(in.row_variables > tail_bits + 2 ? count / 4 * in.chunks : 0);
+    m.first = a.take<Ext>(in.row_variables > tail_bits + 1 ? 2 * live_pairs(in, 1) * in.chunks : 0);
+    m.second = a.take<Ext>(in.row_variables > tail_bits + 2 ? 2 * live_pairs(in, 2) * in.chunks : 0);
     a.bytes = std::max(a.bytes, end);
     return m;
 }
@@ -152,8 +161,9 @@ __global__ void histogram(LookupInput in, LookupOutput out, Memory m, unsigned c
             valid &= x < 16;
             key |= (x & 15) << (4 * j);
         }
-        valid &= key < in.entries;
+        if (!in.quotient_lookup) valid &= key < in.entries;
         if (!valid && i < in.live) atomicAnd(out.valid, 0u);
+        valid &= key < count;
         const unsigned mask = __match_any_sync(0xffffffff, valid ? key : count);
         if (valid) {
             const Ext sum = peers(weight(m, in.row_variables, i), mask);
@@ -169,7 +179,8 @@ __global__ void histogram(LookupInput in, LookupOutput out, Memory m, unsigned c
 __global__ void init(LookupInput in, Memory m, unsigned count) {
     const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= count) return;
-    Ext value = i < in.entries ? akita_cuda::signed_digit(in.table[i]) : *in.range_tag;
+    Ext value = i < in.entries ? akita_cuda::signed_digit(in.table[i]) :
+        in.quotient_lookup ? Ext{} : *in.range_tag;
     if (in.gamma) value = value + *in.gamma * Ext{i, 0};
     m.table[i] = value;
     Ext bin{};
@@ -189,7 +200,10 @@ __global__ void init(LookupInput in, Memory m, unsigned count) {
 
 __global__ void lane_weights(LookupInput in, LookupOutput out) {
     const unsigned i = threadIdx.x;
-    if (i < 16 * in.chunks) out.lanes[i] = eq(out.address_point + (i / 16) * 4, 4, i % 16);
+    if (i < 16 * in.chunks) {
+        out.lanes[i] = i / 16 < address_chunks(in)
+            ? eq(out.address_point + (i / 16) * 4, 4, i % 16) : Ext{uint64_t(i % 16 == 0), 0};
+    }
 }
 
 __device__ Ext source(LookupInput in, LookupOutput out, unsigned chunk, size_t row) {
@@ -219,11 +233,13 @@ __device__ Samples block_reduce(Samples a, unsigned degree) {
 struct Pair { Ext l, r; };
 
 __device__ Pair pair(LookupInput in, LookupOutput out, unsigned c, const Ext* previous,
-                     unsigned round, size_t pairs, size_t i, Ext challenge) {
+                     unsigned round, size_t i, Ext challenge) {
     if (!round) return {source(in, out, c, 2 * i), source(in, out, c, 2 * i + 1)};
     if (previous) {
-        const auto* p = previous + size_t(c) * pairs * 4 + 4 * i;
-        return {fold(p[0], p[1], challenge), fold(p[2], p[3], challenge)};
+        const size_t stride = 2 * live_pairs(in, round - 1);
+        const auto* p = previous + size_t(c) * stride + 4 * i;
+        return {fold(p[0], p[1], challenge),
+                4 * i + 2 < stride ? fold(p[2], p[3], challenge) : out.lanes[c * 16]};
     }
     return {fold(source(in, out, c, 4 * i), source(in, out, c, 4 * i + 1), challenge),
             fold(source(in, out, c, 4 * i + 2), source(in, out, c, 4 * i + 3), challenge)};
@@ -250,7 +266,7 @@ __global__ void row_samples(LookupInput in, LookupOutput out, Memory m, const Ex
     for (size_t i = size_t(blockIdx.x) * threads + threadIdx.x; i < pairs; i += size_t(gridDim.x) * threads) {
         Pair values[chunks];
         for (unsigned c = 0; c < chunks; ++c) {
-            values[c] = pair(in, out, c, previous, round, pairs, i, r);
+            values[c] = pair(in, out, c, previous, round, i, r);
             if (current) {
                 current[size_t(c) * pairs * 2 + 2 * i] = values[c].l;
                 current[size_t(c) * pairs * 2 + 2 * i + 1] = values[c].r;
@@ -270,7 +286,7 @@ __device__ void absorb(akita_cuda::DuplexWarp& channel, const Ext* values, unsig
 }
 
 __device__ uint8_t* row_proof(LookupInput in, LookupOutput out, unsigned round) {
-    return out.proof + size_t(in.chunks) * 4 * 32 + size_t(round) * (in.chunks + 1) * 16;
+    return out.proof + size_t(address_chunks(in)) * 4 * 32 + size_t(round) * (in.chunks + 1) * 16;
 }
 
 __device__ Ext bind(LookupInput in, LookupOutput out, Memory m, akita_cuda::DuplexWarp& channel,
@@ -285,8 +301,8 @@ __device__ Ext bind(LookupInput in, LookupOutput out, Memory m, akita_cuda::Dupl
     const bool valid = channel.challenge(r);
     if (!(threadIdx.x % 32)) {
         const uint64_t inv[]{1, 1, 9223372036854775779ULL, 3074457345618258593ULL,
-                             14603672391686728316ULL, 10299432107821166286ULL};
-        Ext differences[6]{sum.v[0], *m.point_final - sum.v[0]};
+                             14603672391686728316ULL, 10299432107821166286ULL, 1716572017970194381ULL};
+        Ext differences[7]{sum.v[0], *m.point_final - sum.v[0]};
         for (unsigned i = 1; i < degree; ++i) differences[i + 1] = sum.v[i];
         Ext coefficient = one(), claim = differences[0];
         for (unsigned i = 1; i <= degree; ++i) {
@@ -306,6 +322,14 @@ __device__ Ext bind(LookupInput in, LookupOutput out, Memory m, akita_cuda::Dupl
 __global__ void row_message(LookupInput in, LookupOutput out, Memory m, unsigned round, unsigned count) {
     Samples acc{};
     for (unsigned i = threadIdx.x; i < count; i += 32) acc = add(acc, m.partial[i], in.chunks + 1);
+    if (!threadIdx.x) {
+        // The omitted suffix has key zero at every fold. Its row-equality
+        // weights sum to one minus the active pair prefix's weight.
+        const unsigned remaining = in.row_variables - round - 1;
+        Ext padding = one() - live_weight(in.anchor + round + 1, remaining, live_pairs(in, round));
+        for (unsigned c = 0; c < in.chunks; ++c) padding = padding * out.lanes[c * 16];
+        for (unsigned i = 0; i <= in.chunks; ++i) acc.v[i] = acc.v[i] + padding;
+    }
     akita_cuda::DuplexWarp channel(*in.transcript);
     bind(in, out, m, channel, warp(acc, in.chunks + 1), round);
     channel.store(*in.transcript);
@@ -320,7 +344,12 @@ __global__ void tail(LookupInput in, LookupOutput out, Memory m, unsigned start,
     for (unsigned i = thread; i < chunks * n; i += threads) {
         const unsigned c = i / n, row = i % n;
         if (!start) data[0][c][row] = source(in, out, c, row);
-        else if (previous) data[0][c][row] = fold(previous[2 * i], previous[2 * i + 1], prior);
+        else if (previous) {
+            const size_t stride = 2 * live_pairs(in, start - 1);
+            const auto* column = previous + c * stride;
+            data[0][c][row] = 2 * row < stride
+                ? fold(column[2 * row], column[2 * row + 1], prior) : out.lanes[c * 16];
+        }
         else data[0][c][row] = fold(source(in, out, c, 2 * row), source(in, out, c, 2 * row + 1), prior);
     }
     __syncthreads();
@@ -369,7 +398,7 @@ unsigned grid(size_t count) { return unsigned(std::min<size_t>((count + threads 
 
 template<unsigned chunks>
 cudaError_t record(LookupInput in, LookupOutput out, Memory m, cudaStream_t stream) {
-    const unsigned count = 1u << (4 * chunks);
+    const unsigned count = 1u << (4 * address_chunks(in));
     const auto cleared = cudaMemsetAsync(m.stripes, 0, size_t(count) * histogram_stripes * sizeof(Ext), stream);
     if (cleared != cudaSuccess) return cleared;
     const auto weights = [&](unsigned skip) {
@@ -384,12 +413,12 @@ cudaError_t record(LookupInput in, LookupOutput out, Memory m, cudaStream_t stre
         {out.proof, out.address_point, m.address_final, out.valid, m.point_final, true},
         m.address_work, product_workspace_bytes(address), stream);
     if (result != cudaSuccess) return result;
-    lane_weights<<<1, 64, 0, stream>>>(in, out);
+    lane_weights<<<1, 96, 0, stream>>>(in, out);
     const unsigned start = in.row_variables > tail_bits ? in.row_variables - tail_bits : 0;
     const Ext* previous = nullptr;
     for (unsigned round = 0; round < start; ++round) {
         weights(round + 1);
-        const size_t pairs = size_t{1} << (in.row_variables - round - 1);
+        const size_t pairs = live_pairs(in, round);
         const unsigned blocks = grid(pairs);
         Ext* current = !round ? nullptr : round & 1 ? m.first : m.second;
         row_samples<chunks><<<blocks, threads, 0, stream>>>(in, out, m, previous, current, round, pairs);
@@ -410,7 +439,7 @@ size_t lookup_workspace_bytes(LookupInput in) {
 }
 
 size_t lookup_proof_bytes(LookupInput in) {
-    return supported(in) ? size_t(in.chunks) * 128 + size_t(in.row_variables) * (in.chunks + 1) * 16 + 16 * in.chunks : 0;
+    return supported(in) ? size_t(address_chunks(in)) * 128 + size_t(in.row_variables) * (in.chunks + 1) * 16 + 16 * in.chunks : 0;
 }
 
 cudaError_t record_lookup(LookupInput in, LookupOutput out, void* memory, size_t bytes, cudaStream_t stream) {
@@ -427,6 +456,7 @@ cudaError_t record_lookup(LookupInput in, LookupOutput out, void* memory, size_t
     case 2: return record<2>(in, out, m, stream);
     case 3: return record<3>(in, out, m, stream);
     case 4: return record<4>(in, out, m, stream);
+    case 5: return record<5>(in, out, m, stream);
     default: return cudaErrorInvalidValue;
     }
 }

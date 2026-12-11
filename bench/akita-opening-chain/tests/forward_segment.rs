@@ -92,6 +92,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
     };
     let lookup = Lookup {
         packed_address: false,
+        quotient_chunks: 0,
         direct_rows: 0,
         table: vec![8, 1, 4],
         group: 0,
@@ -417,6 +418,9 @@ fn clone_handle(handle: &akita::GroupWitness) -> akita::GroupWitness {
 fn qwen_example() -> (akita_fold_check::segment::qwen::Layout, [i64; 4], Vec<i64>) {
     use akita_fold_check::segment::qwen::Layout;
     let layout = Layout {
+        compact_nonlinear: false,
+        reuse_exponent_quotient: false,
+        gated_bits: 30,
         virtual_projections: false,
         tokens: 2,
         hidden: 2,

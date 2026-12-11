@@ -13,6 +13,7 @@ struct NativeDigits {
     std::vector<AttentionRow> attention;
     std::array<size_t, 4> banks{};
     size_t rows{};
+    unsigned exponent_chunks{};
     size_t derived_group{}, digit_group{};
     std::vector<Digits> derived;
     std::vector<unsigned> derived_source;

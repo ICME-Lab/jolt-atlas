@@ -254,7 +254,13 @@ __global__ void check_digits(ProjectionDigitReduction in, ProjectionDigitResult 
 }
 
 bool supported(DenseOpening in) {
-    return in.variables <= 30 && in.weights.extent && in.weights.extent <= (size_t{1} << in.variables);
+    return in.variables <= 30 && in.weights.extent && in.weights.extent <= (size_t{1} << in.variables)
+        && in.source.live <= (size_t{1} << in.variables);
+}
+
+unsigned live_variables(DenseOpening in) {
+    const auto extent = std::max(in.weights.extent, in.source.live);
+    return extent == 1 ? 0 : 64 - __builtin_clzll(extent - 1);
 }
 
 } // namespace
@@ -304,7 +310,7 @@ size_t dense_opening_workspace_bytes(DenseOpening in) {
     if (!supported(in)) return 0;
     size_t offset;
     const auto s = scratch(nullptr, offset);
-    return offset + std::max(product_workspace_bytes(product(in, s)),
+    return offset + std::max(product_workspace_bytes(product(in, s), live_variables(in)),
                              in.publish_shard ? max_blocks * sizeof(Ext) : size_t{0});
 }
 
@@ -313,7 +319,7 @@ cudaError_t record_dense_opening(DenseOpening in, DenseOpeningResult out, void* 
     const size_t need = dense_opening_workspace_bytes(in);
     if (!need || !workspace || bytes < need || uintptr_t(workspace) % alignof(Ext) ||
         (!in.claim && !in.publish_shard) || !in.transcript || !out.proof || !out.terminal ||
-        (in.variables && !out.point) || in.source.live > (size_t{1} << in.variables)) return cudaErrorInvalidValue;
+        (in.variables && !out.point)) return cudaErrorInvalidValue;
     size_t offset;
     const auto s = scratch(workspace, offset);
     auto status = in.weights_ready ? cudaSuccess : record_claim_weights(in.weights, stream);
@@ -332,7 +338,7 @@ cudaError_t record_dense_opening(DenseOpening in, DenseOpeningResult out, void* 
         if (status != cudaSuccess) return status;
     }
     status = record_product(product(in, s), {out.proof + 16 * unsigned(in.publish_shard), out.point, out.terminal,
-        in.weights.valid}, s.product, bytes - offset, stream);
+        in.weights.valid}, s.product, bytes - offset, stream, live_variables(in));
     if (status == cudaSuccess && out.evaluation)
         status = cudaMemcpyAsync(out.evaluation, out.terminal + unsigned(in.virtual_source), sizeof(Ext),
                                 cudaMemcpyDeviceToDevice, stream);

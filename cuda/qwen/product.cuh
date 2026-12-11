@@ -57,7 +57,11 @@ struct ProductOutput {
 };
 
 size_t product_workspace_bytes(ProductInput input);
+// The caller guarantees zero operands beyond 2^active_variables.
+size_t product_workspace_bytes(ProductInput input, unsigned active_variables);
 cudaError_t record_product(ProductInput input, ProductOutput output, void* workspace,
                            size_t bytes, cudaStream_t stream);
+cudaError_t record_product(ProductInput input, ProductOutput output, void* workspace,
+                           size_t bytes, cudaStream_t stream, unsigned active_variables);
 
 } // namespace qwen_cuda

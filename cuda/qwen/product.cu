@@ -41,8 +41,8 @@ struct Arena {
     }
 };
 
-Scratch scratch(Arena& arena, ProductInput in) {
-    const size_t width = size_t{1} << in.variables;
+Scratch scratch(Arena& arena, ProductInput in, unsigned active_variables) {
+    const size_t width = size_t{1} << active_variables;
     const unsigned weight_bits = in.variables - in.unweighted;
     return {arena.take<Triple>(blocks_max), arena.take<Round>(1),
         arena.take<Ext>(size_t{1} << ((weight_bits + 1) / 2)),
@@ -277,12 +277,12 @@ __global__ void finish(ProductInput in, ProductOutput out, Scratch s, const Ext*
     if (!out.omit_terminal) send_terminal(in, out, out.terminal);
 }
 
-__global__ void resident(ProductInput in, ProductOutput out, Scratch s, unsigned first, const Ext* previous) {
+__global__ void resident(ProductInput in, ProductOutput out, Scratch s, unsigned first, unsigned active_variables, const Ext* previous) {
     extern __shared__ Ext shared[];
     __shared__ Round state;
     __shared__ Ext next;
     const unsigned thread = threadIdx.x;
-    const size_t width = size_t{1} << (in.variables - first), total = width * in.column_count;
+    const size_t width = size_t{1} << (active_variables - first), total = width * in.column_count;
     const Ext challenge = first ? out.point[first - 1] : Ext{};
     for (size_t at = thread; at < total; at += threads) {
         const unsigned col = at / width;
@@ -295,8 +295,10 @@ __global__ void resident(ProductInput in, ProductOutput out, Scratch s, unsigned
     __syncthreads();
     unsigned side = 0;
     for (unsigned round = first; round < in.variables; ++round) {
+        // Beyond the stored coordinates, the high half is identically zero.
+        const bool padded_round = round >= active_variables;
+        const size_t pairs = padded_round ? 1 : size_t{1} << (active_variables - round - 1);
         const unsigned bits = in.variables - round;
-        const size_t pairs = size_t{1} << (bits - 1);
         const bool weighted = round >= in.unweighted;
         const unsigned consumed = weighted ? round - in.unweighted : 0;
         const unsigned retained = weighted ? 0 : in.unweighted - round - 1;
@@ -324,9 +326,11 @@ __global__ void resident(ProductInput in, ProductOutput out, Scratch s, unsigned
                 const Ext* a = src + size_t(term.left) * width + 2 * i;
                 const Ext* b = src + size_t(term.right) * width + 2 * i;
                 const Ext coeff = term.coefficient ? *term.coefficient : one();
+                const Ext a1 = padded_round ? Ext{} : a[1];
+                const Ext b1 = padded_round ? Ext{} : b[1];
                 first_sum.add(term.coefficient ? coeff * a[0] : a[0], b[0]);
-                leading.add(term.coefficient ? coeff * (a[1] - a[0]) : a[1] - a[0], b[1] - b[0]);
-                if (zero(state.right)) last.add(term.coefficient ? coeff * a[1] : a[1], b[1]);
+                leading.add(term.coefficient ? coeff * (a1 - a[0]) : a1 - a[0], b1 - b[0]);
+                if (zero(state.right)) last.add(term.coefficient ? coeff * a1 : a1, b1);
             }
             const Ext weight = eq(anchor, weights, i >> retained);
             sum = plus(sum, {weight * first_sum.value(), weight * leading.value(), weight * last.value()});
@@ -341,7 +345,8 @@ __global__ void resident(ProductInput in, ProductOutput out, Scratch s, unsigned
         __syncthreads();
         for (size_t at = thread; at < pairs * in.column_count; at += threads) {
             const size_t col = at / pairs, i = at % pairs;
-            dst[col * width + i] = akita_cuda::fold(src[col * width + 2 * i], src[col * width + 2 * i + 1], next);
+            const auto* pair = src + col * width + 2 * i;
+            dst[col * width + i] = akita_cuda::fold(pair[0], padded_round ? Ext{} : pair[1], next);
         }
         __syncthreads();
         side ^= 1;
@@ -356,32 +361,42 @@ __global__ void resident(ProductInput in, ProductOutput out, Scratch s, unsigned
 } // namespace
 
 size_t product_workspace_bytes(ProductInput in) {
-    if (!supported(in)) return 0;
+    return product_workspace_bytes(in, in.variables);
+}
+
+size_t product_workspace_bytes(ProductInput in, unsigned active_variables) {
+    if (!supported(in) || active_variables > in.variables ||
+        (active_variables != in.variables && in.unweighted != in.variables)) return 0;
     Arena arena{nullptr};
-    scratch(arena, in);
+    scratch(arena, in, active_variables);
     return arena.size;
 }
 
 cudaError_t record_product(ProductInput in, ProductOutput out, void* memory, size_t bytes, cudaStream_t stream) {
-    const auto need = product_workspace_bytes(in);
+    return record_product(in, out, memory, bytes, stream, in.variables);
+}
+
+cudaError_t record_product(ProductInput in, ProductOutput out, void* memory, size_t bytes,
+                           cudaStream_t stream, unsigned active_variables) {
+    const auto need = product_workspace_bytes(in, active_variables);
     if (!need || !memory || bytes < need || uintptr_t(memory) % alignof(Ext) || !in.columns || !in.terms ||
         !in.claim || (in.variables != in.unweighted && !in.anchor) || !in.transcript ||
         !out.proof || (in.variables && !out.point) || !out.terminal || !out.valid) return cudaErrorInvalidValue;
     Arena arena{static_cast<uint8_t*>(memory)};
-    const auto s = scratch(arena, in);
+    const auto s = scratch(arena, in, active_variables);
     init<<<1, 1, 0, stream>>>(in, s);
     Ext* previous = nullptr;
     for (unsigned i = 0; i < in.variables; ++i) {
-        const size_t resident_bytes = (size_t{1} << (in.variables - i)) * in.column_count * 2 * sizeof(Ext);
+        const size_t resident_bytes = (size_t{1} << (active_variables - i)) * in.column_count * 2 * sizeof(Ext);
         if (resident_bytes <= tail_bytes) {
-            resident<<<1, threads, resident_bytes, stream>>>(in, out, s, i, previous);
+            resident<<<1, threads, resident_bytes, stream>>>(in, out, s, i, active_variables, previous);
             return cudaPeekAtLastError();
         }
         const bool weighted = i >= in.unweighted;
-        const unsigned retained = weighted ? 0 : in.unweighted - i - 1;
-        const unsigned weight_bits = in.variables - i - 1 - retained;
+        const unsigned retained = weighted ? 0 : std::min(in.unweighted, active_variables) - i - 1;
+        const unsigned weight_bits = active_variables - i - 1 - retained;
         const unsigned low = (weight_bits + 1) / 2;
-        const size_t pairs = size_t{1} << (in.variables - i - 1);
+        const size_t pairs = size_t{1} << (active_variables - i - 1);
         const size_t low_span = size_t{1} << (low + retained);
         const size_t tiles = (pairs / low_span) * ((low_span + threads - 1) / threads);
         const unsigned blocks = unsigned(std::min<size_t>(tiles, blocks_max));

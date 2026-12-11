@@ -64,8 +64,16 @@ those commitments and the selected catalog. Use `QWEN_GPU_DIAGNOSTICS=1`
 to capture device validity at each model reduction boundary. The runner
 reports GPU timestamps by proof phase, device memory usage at allocation
 boundaries, and the sampled execution peak. The shared workspace is
-reported once, with its requirement for each phase. See the
-[v16 B300 proof measurement](../../bench/runs/qwen3-cuda-b300-proof.csv).
+reported once, with its requirement for each phase. Set
+`QWEN_GPU_PROFILE_OPENING=1` for per-level Akita timestamps in addition
+to the end-to-end phase timings. Use the default run for latency comparisons.
+Dense claim reduction sizes its fold buffers to the live operands and keeps
+the full commitment domain and transcript round count. See the
+[v16 B300 baseline](../../bench/runs/qwen3-cuda-b300-proof.csv) and the
+[QW17 B300 comparison](../../bench/runs/qwen3-cuda-b300-live-proof.csv).
+The QW17 comparison uses three interleaved runs per variant and one
+additional Akita-profiled run. Use row 2 of the 128-token schedule sweep
+catalog for the 128-token layer-zero fixture.
 
 Standalone proofs use the QW17PROF format. During public export, SHA3-256
 hashes the canonical public program frames with commitment slots zeroed.

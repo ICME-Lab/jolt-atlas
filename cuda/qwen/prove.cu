@@ -293,6 +293,7 @@ int main(int argc, char** argv) try {
     const auto preamble = read_all<uint64_t>(dir + "/opening-preamble");
     akita_cuda::OpeningInput request{};
     request.previous = opening_session;
+    request.profile = std::getenv("QWEN_GPU_PROFILE_OPENING") != nullptr;
     request.preamble = preamble.data();
     request.preamble_words = unsigned(preamble.size());
     snapshot("public_binding");
@@ -405,6 +406,22 @@ int main(int argc, char** argv) try {
     labels.insert(labels.end(), {"opening_session", "akita_opening", "proof_assembly"});
     for (size_t i = 0; i < labels.size(); ++i)
         std::cout << "stage_ms " << labels[i] << ' ' << double(stamps_host[i + 1] - stamps_host[i]) / 1e6 << '\n';
+    if (request.profile) {
+        std::vector<akita_cuda::OpeningLevelTiming> levels(layout.levels.size());
+        akita_cuda::OpeningTailTiming tail{};
+        check(akita_cuda::read_opening_timing(akita_cuda::opening_graph(opening.get()),
+                                             levels.data(), levels.size(), tail), "read Akita opening timings");
+        for (size_t i = 0; i < levels.size(); ++i) {
+            const auto& t = levels[i];
+            std::cout << "akita_level_ns " << i << ' ' << t.begin << ' ' << t.preparation << ' '
+                      << t.commitment << ' ' << t.payload << ' ' << t.search << ' ' << t.fold.witness << ' '
+                      << t.fold.commitment << ' ' << t.fold.challenges << ' ' << t.fold.binding << ' '
+                      << t.fold.prefix.begin << ' ' << t.fold.prefix.first << ' ' << t.fold.prefix.second << ' '
+                      << t.fold.prefix.third << ' ' << t.end << '\n';
+        }
+        std::cout << "akita_tail_ns " << tail.begin << ' ' << tail.rows << ' ' << tail.search << ' '
+                  << tail.response << ' ' << tail.wire << '\n';
+    }
     std::cout << std::flush;
     float ms = 0;
     check(cudaEventElapsedTime(&ms, start.value, end.value), "read proof timer");

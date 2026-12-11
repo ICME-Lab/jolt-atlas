@@ -196,10 +196,20 @@ size_t input_bytes(akita_cuda::CommitmentWorkspace w) {
     return (w.input_words * sizeof(uint32_t) + 255) & ~size_t{255};
 }
 
+__global__ void mark_layer(uint64_t* out) {
+    uint64_t now;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(now));
+    *out = now;
+}
+
 cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStream_t stream) {
+    const auto* ends = in.timing.ends;
+    auto* points = in.timing.device;
+    if (points) mark_layer<<<1, 1, 0, stream>>>(points);
     reset<<<1, 1, 0, stream>>>(in.trace.valid);
     const auto forward = record_forward(in.blas, stream, in.shape, in.forward, in.trace, *in.digits, work, bytes);
     if (forward != CUBLAS_STATUS_SUCCESS) return cudaErrorUnknown;
+    if (points) mark_layer<<<1, 1, 0, stream>>>(points + 1);
     if (in.checkpoints) {
         const auto saved = cudaMemcpyAsync(in.checkpoints, in.trace.valid, sizeof(unsigned),
                                            cudaMemcpyDeviceToDevice, stream);
@@ -216,6 +226,7 @@ cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStr
         const auto status = record_layer_commitment(in.commitments, in.fresh_groups[i], commitment, stream);
         if (status != cudaSuccess) return status;
     }
+    if (points) mark_layer<<<1, 1, 0, stream>>>(points + 2);
     const auto statement = in.statement;
     auto status = cudaMemcpyAsync(statement.transcript, statement.initial, sizeof(akita_cuda::Duplex),
                                   cudaMemcpyDeviceToDevice, stream);
@@ -223,6 +234,8 @@ cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStr
     status = record_statement(statement.transcript, statement.words, statement.count,
                               statement.digests, statement.digest_count, stream);
     if (status != cudaSuccess) return status;
+    if (points) mark_layer<<<1, 1, 0, stream>>>(points + 3);
+    unsigned phase = 0;
     for (unsigned i = 0; i < in.step_count; ++i) {
         status = std::visit([&](const auto& step) { return record(step, work, bytes, stream); }, in.steps[i]);
         if (status != cudaSuccess) return status;
@@ -231,8 +244,11 @@ cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStr
                                      cudaMemcpyDeviceToDevice, stream);
             if (status != cudaSuccess) return status;
         }
+        if (points && phase < in.timing.count && ends[phase] == i + 1)
+            mark_layer<<<1, 1, 0, stream>>>(points + 4 + phase++);
     }
     if (in.proof.opening_session) opening_session<<<1, 32, 0, stream>>>(in.proof);
+    if (points) mark_layer<<<1, 1, 0, stream>>>(points + 4 + in.timing.count);
     return cudaPeekAtLastError();
 }
 
@@ -263,7 +279,12 @@ struct LayerPlan {
     const akita_cuda::AkitaOpeningPlan* opening;
     LayerProof proof;
     const unsigned* valid;
+    uint64_t* last;
 };
+
+size_t layer_step_workspace_bytes(const LayerStep& step) {
+    return std::visit([](const auto& value) { return step_bytes(value); }, step);
+}
 
 size_t layer_workspace_bytes(const LayerInput& in) {
     size_t peak = forward_workspace_bytes(in.shape);
@@ -273,7 +294,7 @@ size_t layer_workspace_bytes(const LayerInput& in) {
         peak = std::max(peak, input_bytes(work) + work.product_words * sizeof(uint32_t));
     }
     for (unsigned i = 0; i < in.step_count; ++i)
-        peak = std::max(peak, std::visit([](const auto& step) { return step_bytes(step); }, in.steps[i]));
+        peak = std::max(peak, layer_step_workspace_bytes(in.steps[i]));
     return peak;
 }
 
@@ -284,6 +305,14 @@ cudaError_t prepare_layer(LayerPlan** result, const LayerInput& in, void* work, 
     if (!need || !work || bytes < need || !in.blas || !in.digits || !in.opening || !in.trace.valid ||
         !in.statement.initial || !in.statement.transcript || in.statement.initial == in.statement.transcript ||
         !in.commitments || (in.fresh_count && !in.fresh_groups)) return cudaErrorInvalidValue;
+    if (in.timing.device) {
+        if (in.timing.count && !in.timing.ends) return cudaErrorInvalidValue;
+        unsigned last = 0;
+        for (unsigned i = 0; i < in.timing.count; ++i) {
+            if (in.timing.ends[i] <= last || in.timing.ends[i] > in.step_count) return cudaErrorInvalidValue;
+            last = in.timing.ends[i];
+        }
+    }
     const auto* opening = akita_cuda::opening_graph(in.opening);
     if (!opening) return cudaErrorInvalidValue;
     const auto proof = in.proof;
@@ -303,7 +332,8 @@ cudaError_t prepare_layer(LayerPlan** result, const LayerInput& in, void* work, 
     if (status == cudaSuccess) status = cudaGraphInstantiate(&executable, capture, 0);
     if (capture) cudaGraphDestroy(capture);
     if (status != cudaSuccess) return status;
-    auto* plan = new (std::nothrow) LayerPlan{executable, opening, proof, in.trace.valid};
+    auto* last = in.timing.device ? in.timing.device + 5 + in.timing.count : nullptr;
+    auto* plan = new (std::nothrow) LayerPlan{executable, opening, proof, in.trace.valid, last};
     if (!plan) {
         cudaGraphExecDestroy(executable);
         return cudaErrorMemoryAllocation;
@@ -317,9 +347,11 @@ cudaError_t launch_layer(const LayerPlan* layer, cudaStream_t stream) {
     auto status = cudaGraphLaunch(layer->model, stream);
     if (status == cudaSuccess) status = akita_cuda::launch_opening_graph(layer->opening, stream);
     if (status != cudaSuccess || !layer->proof.opening_session) return status;
+    if (layer->last) mark_layer<<<1, 1, 0, stream>>>(layer->last);
     const unsigned blocks = unsigned(std::min<size_t>((layer->proof.capacity - 1) / 128 + 1, 4096));
     assemble<<<blocks, 128, 0, stream>>>(layer->proof, akita_cuda::opening_bytes(layer->opening),
         akita_cuda::opening_records(layer->opening), layer->valid);
+    if (layer->last) mark_layer<<<1, 1, 0, stream>>>(layer->last + 1);
     return cudaPeekAtLastError();
 }
 

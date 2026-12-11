@@ -68,6 +68,12 @@ struct LayerProof {
     akita_cuda::OpeningWireRecords* records;
 };
 
+struct LayerTiming {
+    uint64_t* device; // start, forward, commit, binding, phase ends, session, PCS, wire
+    const unsigned* ends; // host step counts, in increasing order
+    unsigned count;
+};
+
 struct LayerInput {
     cublasHandle_t blas;
     ForwardShape shape;
@@ -84,6 +90,7 @@ struct LayerInput {
     const akita_cuda::OpeningPlan* opening;
     LayerProof proof{}; // omit for staged folds and intermediate layer graphs
     unsigned* checkpoints{}; // optional step_count + 1 device words, starting after forward
+    LayerTiming timing{};
 };
 
 struct LayerPlan;
@@ -92,6 +99,7 @@ struct LayerPlan;
 // require stream ordering. Read trace.valid and Akita's wire status before
 // accepting or exposing the assembled proof.
 size_t layer_workspace_bytes(const LayerInput& input);
+size_t layer_step_workspace_bytes(const LayerStep& step);
 cudaError_t prepare_layer(LayerPlan** result, const LayerInput& input, void* workspace,
                          size_t bytes, cudaStream_t stream);
 cudaError_t launch_layer(const LayerPlan* layer, cudaStream_t stream);

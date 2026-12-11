@@ -61,7 +61,11 @@ the three dense groups and the selector shards, and records the complete
 v16 reduction and Akita opening. The host reads the finished proof and
 public commitments. The verifier reconstructs the public statement from
 those commitments and the selected catalog. Use `QWEN_GPU_DIAGNOSTICS=1`
-to capture device validity at each model reduction boundary.
+to capture device validity at each model reduction boundary. The runner
+reports GPU timestamps by proof phase, device memory usage at allocation
+boundaries, and the sampled execution peak. The shared workspace is
+reported once, with its requirement for each phase. See the
+[B300 proof measurement](../../bench/runs/qwen3-cuda-b300-proof.csv).
 
 ## Component checks
 

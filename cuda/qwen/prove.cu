@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -10,6 +12,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -115,6 +118,30 @@ void save(const std::string& path, const void* device, size_t bytes) {
     require(bool(output.write(host.data(), host.size())), "write proof result");
 }
 
+size_t device_used() {
+    size_t available{}, total{};
+    check(cudaMemGetInfo(&available, &total), "read CUDA memory");
+    return total - available;
+}
+
+struct Peak {
+    std::atomic<bool> stopped{false};
+    std::atomic<size_t> bytes{};
+    std::thread sample{[&] {
+        while (!stopped.load()) {
+            size_t free{}, total{};
+            if (cudaMemGetInfo(&free, &total) == cudaSuccess)
+                bytes.store(std::max(bytes.load(), total - free));
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+    }};
+    ~Peak() { stop(); }
+    void stop() {
+        stopped.store(true);
+        if (sample.joinable()) sample.join();
+    }
+};
+
 unsigned bits(size_t n) {
     unsigned result = 0;
     for (size_t i = n - 1; i; i >>= 1) ++result;
@@ -153,6 +180,15 @@ int main(int argc, char** argv) try {
     const size_t weight_count = size_t(2 * heads * width + 2 * kv * width + 3 * middle) * hidden + 2 * (hidden + width);
     Device device;
     Memory memory;
+    const size_t baseline_memory = device_used();
+    size_t last_memory = baseline_memory;
+    const auto snapshot = [&](const char* tag) {
+        const size_t current = device_used();
+        std::cout << "vram " << tag << " used_bytes=" << current << " delta_bytes="
+                  << int64_t(current) - int64_t(last_memory) << std::endl;
+        last_memory = current;
+    };
+    snapshot("baseline");
     const auto stream = device.stream;
     auto* valid = memory.upload(std::vector<unsigned>{1});
     ForwardInput input{};
@@ -197,6 +233,7 @@ int main(int argc, char** argv) try {
         memory.allocate<int64_t>(size_t(heads) * t * (t + 1) / 2), rows, valid,
         memory.allocate<int64_t>(size_t(heads) * t), memory.allocate<uint16_t>(size_t(heads) * t)};
 
+    snapshot("weights_and_trace");
     akita_cuda::OpeningLayout layout{};
     auto layout_file = read_file(argv[3]);
     require(akita_cuda::read_opening_layout(layout_file, layout) && !layout.levels.empty(), "parse Akita CUDA layout");
@@ -226,10 +263,12 @@ int main(int argc, char** argv) try {
     check(bind_native_sources(group_sources, layout, sources, group_claims.data(), unsigned(count), false), "bind Qwen PCS sources");
     const auto host_matrix = read_all<uint64_t>(dir + "/matrix");
     auto* matrix = memory.upload(host_matrix);
+    snapshot("pcs_input_and_setup");
     LayerPcs* raw_pcs{};
     check(prepare_layer_pcs(&raw_pcs, layout, group_sources.data(), unsigned(count), false, matrix, host_matrix.size(), stream),
           "prepare Qwen commitments");
     std::unique_ptr<LayerPcs, decltype(&free_layer_pcs)> pcs(raw_pcs, free_layer_pcs);
+    snapshot("root_commitment_plans");
     const auto binding = read_all<uint64_t>(dir + "/binding");
     std::vector<StatementDigest> digests(count);
     for (size_t i = 0; i < count; ++i) {
@@ -252,10 +291,12 @@ int main(int argc, char** argv) try {
     request.previous = opening_session;
     request.preamble = preamble.data();
     request.preamble_words = unsigned(preamble.size());
+    snapshot("public_binding");
     akita_cuda::OpeningPlan* raw_opening{};
     check(build_layer_opening(&raw_opening, pcs.get(), layout, request, stream), "prepare Akita opening");
     std::unique_ptr<akita_cuda::OpeningPlan, decltype(&akita_cuda::free_opening)> opening(raw_opening, akita_cuda::free_opening);
 
+    snapshot("akita_opening_plan");
     ArithmeticPlan* raw_arithmetic{};
     auto arithmetic_file = read_file(dir + "/arithmetic");
     check(prepare_arithmetic(&raw_arithmetic, arithmetic_file, operands, channel, valid), "prepare arithmetic sumcheck");
@@ -276,25 +317,40 @@ int main(int argc, char** argv) try {
     auto* reductions = memory.allocate<uint8_t>(reduction_capacity);
     uint8_t* proof = reductions;
     std::vector<LayerStep> steps;
+    std::vector<unsigned> ends;
+    std::vector<const char*> phases;
+    const auto phase = [&](const char* name) {
+        ends.push_back(unsigned(steps.size()));
+        phases.push_back(name);
+    };
     std::vector<ModelClaim> claims;
     std::vector<ShoutClaim> lookups;
     check(append_arithmetic(arithmetic.get(), proof, steps, claims), "record arithmetic plan");
+    phase("arithmetic_sumcheck");
     proof += arithmetic_proof_bytes(arithmetic.get());
     check(append_projections(arithmetic.get(), proof, steps, claims), "record projection plan");
+    phase("projection_sumcheck");
     proof += projection_proof_bytes(arithmetic.get());
     check(append_shifted_scores(nonlinear.get(), proof, steps, claims), "record exponent, maximum and score plan");
+    phase("exponent_maximum_score");
     check(append_attention(nonlinear.get(), proof, steps, claims), "record Attention plan");
+    phase("attention_division");
     check(append_exponent_lookup(nonlinear.get(), proof, steps, claims, lookups), "record exponent lookup plan");
+    phase("exponent_lookup");
     check(append_silu(nonlinear.get(), proof, steps, claims, lookups), "record SiLU plan");
+    phase("silu_lookup");
     require(size_t(proof - reductions) == initial_bytes, "incorrect model reduction byte count");
     check(append_output_digits(arithmetic.get(), operands, proof, steps, claims), "route internal digits to Shout");
+    phase("digit_evaluations");
     const auto chunks = (bits(exp.size()) + 3) / 4;
     const size_t causal_rows = size_t(heads) * t * (t + 1) / 2;
     check(append_shout(arithmetic.get(), operands, group_claims.data() + 2, variables.data() + 2,
                        unsigned(count - 3), causal_rows, chunks, lookups, proof, steps, claims), "record Shout plan");
+    phase("shout");
     const OpeningRootGroup dense[]{group_claims[0], group_claims[1], group_claims.back()};
     const unsigned dense_vars[]{variables[0], variables[1], variables.back()};
     check(append_dense_openings(arithmetic.get(), sources, dense, dense_vars, proof, steps, claims), "record dense opening plan");
+    phase("dense_evaluations");
     const size_t reduction_bytes = proof - reductions;
     require(reduction_bytes <= reduction_capacity, "proof exceeds allocated space");
 
@@ -303,19 +359,49 @@ int main(int argc, char** argv) try {
     auto* records = memory.allocate<akita_cuda::OpeningWireRecords>(1);
     const LayerProof wire{memory.upload(session_id), opening_session, reductions, reduction_bytes, output, capacity, records};
     auto* checkpoints = std::getenv("QWEN_GPU_DIAGNOSTICS") ? memory.allocate<unsigned>(steps.size() + 1) : nullptr;
+    auto* stamps = memory.allocate<uint64_t>(7 + phases.size());
+    const LayerTiming timings{stamps, ends.data(), unsigned(ends.size())};
+    snapshot("model_reduction_plan");
     const LayerInput job{device.blas, shape, input, trace, &native.forward, pcs.get(), fresh.data(), unsigned(count), {},
-        statement, steps.data(), unsigned(steps.size()), opening.get(), wire, checkpoints};
+        statement, steps.data(), unsigned(steps.size()), opening.get(), wire, checkpoints, timings};
     const size_t workspace_bytes = layer_workspace_bytes(job);
     require(workspace_bytes != 0, "invalid CUDA layer workspace");
     auto* workspace = memory.allocate<uint8_t>(workspace_bytes);
+    snapshot("shared_cuda_arena");
+    const auto commit_scratch = layer_commitment_workspace(pcs.get());
+    std::cout << "scratch forward bytes=" << forward_workspace_bytes(shape) << '\n';
+    std::cout << "scratch commit bytes=" << (commit_scratch.input_words + commit_scratch.product_words) * 4 << '\n';
+    size_t previous = 0;
+    for (size_t i = 0; i < ends.size(); ++i) {
+        size_t peak = 0;
+        for (auto j = previous; j < ends[i]; ++j) peak = std::max(peak, layer_step_workspace_bytes(steps[j]));
+        std::cout << "scratch " << phases[i] << " bytes=" << peak << '\n';
+        previous = ends[i];
+    }
+    std::cout << std::flush;
     LayerPlan* raw{};
     check(prepare_layer(&raw, job, workspace, workspace_bytes, stream), "capture complete Qwen layer graph");
     std::unique_ptr<LayerPlan, decltype(&free_layer)> layer(raw, free_layer);
+    snapshot("captured_graphs");
+    Peak peak;
     Event start, end;
     check(cudaEventRecord(start.value, stream), "start proof timer");
     check(launch_layer(layer.get(), stream), "launch complete Qwen proof");
     check(cudaEventRecord(end.value, stream), "end proof timer");
     check(cudaEventSynchronize(end.value), "wait for CUDA proof");
+    peak.stop();
+    snapshot("completed");
+    const auto memory_peak = std::max(last_memory, peak.bytes.load());
+    std::cout << "peak_vram_bytes=" << memory_peak << " baseline_bytes=" << baseline_memory
+              << " peak_increment_bytes=" << memory_peak - baseline_memory << '\n';
+    std::vector<uint64_t> stamps_host(7 + phases.size());
+    check(cudaMemcpy(stamps_host.data(), stamps, stamps_host.size() * 8, cudaMemcpyDeviceToHost), "read layer timings");
+    std::vector<const char*> labels{"forward", "commit", "public_statement"};
+    labels.insert(labels.end(), phases.begin(), phases.end());
+    labels.insert(labels.end(), {"opening_session", "akita_opening", "proof_assembly"});
+    for (size_t i = 0; i < labels.size(); ++i)
+        std::cout << "stage_ms " << labels[i] << ' ' << double(stamps_host[i + 1] - stamps_host[i]) / 1e6 << '\n';
+    std::cout << std::flush;
     float ms = 0;
     check(cudaEventElapsedTime(&ms, start.value, end.value), "read proof timer");
 

@@ -6,6 +6,7 @@ pub struct Head {
     pub(super) tokens: usize,
     pub(super) width: usize,
     pub(super) exponent_start: usize,
+    pub(super) window: scores::Window,
     pub(super) value_group: usize,
     pub(super) values: Vec<Option<usize>>,
     pub(super) denominator: usize,
@@ -31,7 +32,7 @@ impl Head {
             || self.values.len() != len
             || self
                 .exponent_start
-                .checked_add(n * (n + 1) / 2)
+                .checked_add(self.window.pairs(n))
                 .is_none_or(|end| end > exponent_len)
         {
             return Err("invalid virtual attention shape".into());
@@ -92,7 +93,7 @@ impl Head {
             let mut r = vec![E::zero(); 1 << row_vars];
             let mut offset = self.exponent_start;
             for row in 0..rows {
-                for key in 0..=row {
+                for key in self.window.keys(row) {
                     l[key] += row_weights[row].mul_base(view.get(EXPONENT_VALUE_GROUP, offset));
                     offset += 1;
                 }
@@ -137,6 +138,7 @@ impl Head {
                     start: self.exponent_start,
                     rows: row_weights[..rows].into(),
                     columns: key_weights[..rows].into(),
+                    window: self.window,
                 },
                 factors[0],
             ),

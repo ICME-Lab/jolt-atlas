@@ -9,9 +9,11 @@ __device__ inline Ext column_value(ProductColumn c, size_t index) {
         const size_t column = index % c.pitch;
         if (column >= c.width) return {};
         const size_t row = index / c.pitch;
-        if (c.causal && column > row) return {};
-        index = c.causal ? row * (row + 1) / 2 + column
-                         : row * c.row_stride + (c.broadcast ? 0 : column);
+        if (c.causal) {
+            const auto rank = c.window.rank(unsigned(row), unsigned(column));
+            if (rank == unsigned(-1)) return {};
+            index = c.window.pairs(unsigned(row)) + rank;
+        } else index = row * c.row_stride + (c.broadcast ? 0 : column);
     }
     if (c.indices) {
         index = c.indices[index];
@@ -26,9 +28,10 @@ __device__ inline Ext column_value(ProductColumn c, size_t index) {
     }
     index = c.start + index * c.stride;
     if (c.causal_pairs) {
-        const size_t head = index / c.causal_pairs;
-        index %= c.causal_pairs;
-        if (c.head_rows) index = head * c.head_rows + causal_row(index);
+        const size_t head = c.windows ? window_head(c.windows, c.window_heads, index) : index / c.causal_pairs;
+        const auto window = c.windows ? c.windows[head] : AttentionWindow{0, head * c.causal_pairs};
+        index -= window.offset;
+        if (c.head_rows) index = head * c.head_rows + window_row(window, index);
         else c.packed += head;
     }
     if (c.extension) return c.extension[index];

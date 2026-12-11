@@ -11,6 +11,7 @@ struct AttentionClaim {
     const Ext* anchor; // channel coordinates, then token coordinates
     akita_cuda::Duplex* transcript;
     bool quotient_lookup{};
+    AttentionWindow window{};
 };
 
 struct AttentionClaimOutput {

@@ -25,9 +25,13 @@ def main():
     parser.add_argument("--gated-bounds", type=Path, help="layer bounds for compact Q14 norm and Q4 gate")
     parser.add_argument("--mlp-q8", action="store_true",
                         help="keep the exact up dot, round the gated product to Q8")
+    parser.add_argument("--attention-windows", type=Path,
+                        help="use the calibrated layer windows from the profile comparison JSON")
     args = parser.parse_args()
     if args.mlp_q8 and (not args.compact_nonlinear or args.separate_exponent_address or not args.gated_bounds):
         parser.error("--mlp-q8 requires compact quotient reuse and checkpoint gated bounds")
+    if args.attention_windows and (not args.compact_nonlinear or args.separate_exponent_address or args.mlp_q8):
+        parser.error("--attention-windows requires compact quotient reuse and the standard MLP")
     if (args.gated_bounds or args.separate_exponent_address) and not args.compact_nonlinear:
         parser.error("--gated-bounds and --separate-exponent-address require --compact-nonlinear")
     gated_bits = {}
@@ -44,6 +48,15 @@ def main():
         if any(layer not in gated_bits for layer in range(args.layers)):
             parser.error("missing Q14 norm / Q4 gate bounds for requested layers")
     config = json.loads((args.checkpoint / "config.json").read_text())
+    windows = None
+    if args.attention_windows:
+        profile = json.loads(args.attention_windows.read_text())
+        if profile["checkpoint"] != args.checkpoint.name:
+            parser.error("the attention windows were calibrated for a different checkpoint")
+        windows = profile["screen"]["mixed_windows"]["head_windows"]
+        if len(windows) < args.layers or any(len(row) != config["num_attention_heads"]
+                                             for row in windows[:args.layers]):
+            parser.error("missing attention windows for the requested checkpoint layers")
     if (config["model_type"] != "qwen3" or config["attention_bias"]
             or config.get("rope_scaling") or config.get("use_sliding_window")):
         parser.error("expected a bias-free Qwen3 model with full attention")
@@ -103,6 +116,8 @@ def main():
         magic = b"QWEN3S12" if args.separate_exponent_address else b"QWEN3S13"
     if args.mlp_q8:
         magic = b"QWEN3S14"
+    if windows is not None:
+        magic = b"QWEN3S15"
     sink = nullcontext(sys.stdout.buffer) if str(args.output) == "-" else args.output.open("wb")
     with sink as stream:
         for layer in range(args.layers):
@@ -116,6 +131,8 @@ def main():
                                      shift, *qk_gain_bits))
             if args.compact_nonlinear:
                 stream.write(struct.pack("<q", gated_bits.get(layer, 30)))
+            if windows is not None:
+                stream.write(struct.pack(f"<{len(windows[layer])}q", *windows[layer]))
             stream.write(cos.tobytes())
             stream.write(sin.tobytes())
             stream.write(exp.tobytes())

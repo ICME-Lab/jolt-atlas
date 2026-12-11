@@ -40,6 +40,8 @@ pub struct Layout {
     pub gated_bits: u32,
     /// Keep the exact up dot and round the gated product to Q8.
     pub mlp_q8: bool,
+    /// Per-query-head recent widths, with zero denoting full causal attention.
+    pub attention_windows: Vec<usize>,
     pub qk_gain_bits: [u32; 2],
     pub epsilon: i64,
     pub exponent_shift: u32,
@@ -116,6 +118,11 @@ impl Layout {
             || kv_heads == 0
             || heads == 0
             || heads % kv_heads != 0
+            || (!self.attention_windows.is_empty()
+                && (self.attention_windows.len() != heads
+                    || self.attention_windows.iter().any(|&width| width > 65535)
+                    || self.attention_windows.chunks_exact(heads / kv_heads)
+                        .any(|group| group.iter().any(|&width| width != group[0]))))
             || head_width == 0
             || head_width % 2 != 0
             || intermediate == 0
@@ -448,19 +455,20 @@ impl Layout {
         self.write_cuda_selector_layout_with_range(&mut out, None)
     }
 
+    fn native_layout(&self, input_range: Option<u32>) -> Result<Program> {
+        Ok(self.build([0, 1, 2], None, None, true, true, self.check_input_range(input_range)?)?.0)
+    }
+
+    pub fn cuda_selector_rows(&self, input_range: Option<u32>) -> Result<usize> {
+        Ok(self.native_layout(input_range)?.selector_rows())
+    }
+
     pub fn write_cuda_selector_layout_with_range(
         &self,
         mut out: impl std::io::Write,
         input_range: Option<u32>,
     ) -> Result<()> {
-        let (program, _) = self.build(
-            [0, 1, 2],
-            None,
-            None,
-            true,
-            true,
-            self.check_input_range(input_range)?,
-        )?;
+        let program = self.native_layout(input_range)?;
         let mut header = vec![program.selector_rows];
         header.extend(program.digit_sizes);
         header.extend([
@@ -689,6 +697,12 @@ impl Layout {
         if self.mlp_q8 {
             domain.extend_from_slice(b"/mlp-q8");
         }
+        if !self.attention_windows.is_empty() {
+            domain.extend_from_slice(b"/attention-windows");
+            for &window in &self.attention_windows {
+                domain.extend_from_slice(&(window as u16).to_le_bytes());
+            }
+        }
         Ok((
             Program {
                 sizes,
@@ -834,6 +848,7 @@ impl Layout {
             self.score_gap_bits(),
             self.activation_bits,
             chunks,
+            &self.attention_windows,
         )
     }
 }

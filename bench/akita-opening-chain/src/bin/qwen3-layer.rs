@@ -41,6 +41,15 @@ fn main() -> Result<()> {
     let path = args
         .next()
         .ok_or("expected QWEN3_INPUT [--size | --plan]")?;
+    if path == "--cuda-chain-inventory" {
+        let checkpoint = args.next().ok_or("missing checkpoint")?;
+        let count = args.next().ok_or("missing layer count")?
+            .into_string().map_err(|_| "invalid layer count")?.parse()?;
+        if args.next().is_some() {
+            return Err("unexpected argument".into());
+        }
+        return chain::cuda_inventory(BufReader::new(File::open(checkpoint)?), count);
+    }
     if path == "--cuda-chain-export" || path == "--cuda-chain-verify" {
         let catalog = PathBuf::from(args.next().ok_or("missing catalog")?);
         let checkpoint = PathBuf::from(args.next().ok_or("missing checkpoint")?);

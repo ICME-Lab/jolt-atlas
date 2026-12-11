@@ -82,8 +82,6 @@ Digits lookup(uint8_t* keys, size_t start, size_t rows, unsigned chunks) {
     return result;
 }
 
-size_t triangle(size_t row) { return row * (row + 1) / 2; }
-
 } // namespace
 
 bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys, size_t capacity,
@@ -107,7 +105,12 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
         heads != shape.attention.heads || width != shape.attention.width || intermediate != shape.intermediate ||
         exponent_entries != shape.attention.exponent_entries || exponent_entries < 2 || exponent_entries > 65536 ||
         silu_entries != (shape.compact_nonlinear ? 513 : 32769) || count != 21 + 3 * heads || (keys && capacity < target.rows)) return false;
-    const size_t pairs = triangle(tokens), score_rows = heads * pairs, silu_rows = tokens * intermediate;
+    for (unsigned h = 0; h < heads; ++h) {
+        const AttentionWindow window{shape.attention.windows ? shape.attention.windows[h] : 0, target.score_rows};
+        target.windows.push_back(window);
+        target.score_rows += window.pairs(unsigned(tokens));
+    }
+    const size_t score_rows = target.score_rows, silu_rows = tokens * intermediate;
     size_t chunk_count = (bits(exponent_entries) + 3) / 4;
     if (shape.attention.quotient_lookup && (!word(reader, chunk_count) || chunk_count < 2 || chunk_count > 5))
         return false;
@@ -189,18 +192,20 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
         const auto& winner = kind(Kind::Winner)[h];
         const auto& gap = kind(Kind::Gap)[h];
         const auto& denominator = kind(Kind::Denominator)[h];
-        if (winner.values[0].bits != 1 || gap.len != pairs || (shape.attention.quotient_lookup && gap.values[1].bits) || denominator.len != tokens) return false;
+        const auto window = target.windows[h];
+        if (winner.values[0].bits != 1 || gap.len != window.pairs(unsigned(tokens)) || (shape.attention.quotient_lookup && gap.values[1].bits) || denominator.len != tokens) return false;
         size_t offset = 0;
         for (size_t t = 0; t < tokens; ++t) {
             auto& row = target.attention[h * tokens + t];
-            const auto winner_bits = bits(t + 1);
+            const auto winner_bits = bits(window.live(unsigned(t)));
             if (winner_bits > winner.len - offset) return false;
             for (unsigned b = 0; keys && b < winner_bits; ++b)
                 row.winner[b] = view(winner.values[0], keys, offset + b).column[0];
             offset += winner_bits;
-            row.gap_low = view(gap.values[0], keys, triangle(t));
-            row.gap_excess = view(gap.values[1], keys, triangle(t));
-            row.address = lookup(keys, digits + h * pairs + triangle(t), score_rows, exponent_chunks);
+            const size_t first = window.pairs(unsigned(t));
+            row.gap_low = view(gap.values[0], keys, first);
+            row.gap_excess = view(gap.values[1], keys, first);
+            row.address = lookup(keys, digits + window.offset + first, score_rows, exponent_chunks);
             row.denominator = view(denominator.values[0], keys, t);
             const size_t start = (h * tokens + t) * width;
             row.quotient = view(a[0], keys, start);

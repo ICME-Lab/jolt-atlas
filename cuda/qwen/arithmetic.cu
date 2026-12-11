@@ -700,6 +700,7 @@ struct NonlinearPlan {
     ForwardTrace trace;
     LookupInput end_lookup;
     const ProductDigits* exponent_digits;
+    AttentionWindow* device_windows{};
     size_t shifted_bytes{}, exponent_lookup_bytes{}, digit_count{};
     SiluRelation silu;
     SiluResult silu_out;
@@ -820,22 +821,30 @@ cudaError_t route_shout_numbers(ArithmeticPlan* plan, const std::vector<ClaimFor
     return cudaSuccess;
 }
 
-unsigned score_variables(unsigned tokens, unsigned width) {
-    unsigned tiles = tokens;
-    for (unsigned half = 1; half < tokens; half *= 2)
-        tiles += tokens / (2 * half) + unsigned(tokens % (2 * half) > half);
-    return log2(2 * tiles - 1) + log2(2 * width - 1);
+unsigned score_tiles(AttentionShape dims) {
+    unsigned excluded = 0;
+    for (unsigned head = 0; dims.windows && head < dims.heads; ++head) {
+        const auto recent = dims.windows[head];
+        if (recent && dims.tokens > recent + AttentionWindow::sinks)
+            excluded = std::max(excluded, dims.tokens - recent - AttentionWindow::sinks);
+    }
+    return 2 * dims.tokens - 1 + (excluded ? 2 * excluded - 1 : 0);
+}
+
+unsigned score_variables(AttentionShape dims) {
+    return log2(2 * score_tiles(dims) - 1) + log2(2 * dims.width - 1);
 }
 
 cudaError_t prepare_shifted(NonlinearPlan& plan, unsigned high_bits, const int32_t* table) {
     const auto dims = plan.shape;
     const unsigned t = dims.tokens, h = dims.heads, shift = dims.exponent_shift;
-    const unsigned row = log2(2 * t - 1), vars = score_variables(t, dims.width);
-    const size_t pairs = size_t(t) * (t + 1) / 2, rows = h * pairs;
+    const unsigned row = log2(2 * t - 1), vars = score_variables(dims);
+    const size_t pairs = size_t(t) * (t + 1) / 2;
     auto& owner = *plan.owner;
     auto* channel = owner.equations.front().in.transcript;
     auto* valid = owner.equations.front().out.valid;
     const auto& n = *plan.sources.native;
+    const size_t rows = n.score_rows;
     const auto* keys = plan.sources.selector_keys;
     const size_t offsets[]{0, n.banks[0], n.banks[0] + n.banks[1], n.banks[0] + n.banks[1] + n.banks[2]};
     const size_t maximum_id = n.derived_group + 1, score_id = n.derived_group + 3;
@@ -881,6 +890,8 @@ cudaError_t prepare_shifted(NonlinearPlan& plan, unsigned high_bits, const int32
             Parts part{};
             part.column.packed = packed;
             part.column.causal_pairs = pairs;
+            part.column.windows = plan.device_windows;
+            part.column.window_heads = h;
             part.form.causal_pairs = pairs;
             part.form.radix_limbs = count;
             part.form.planes = device_planes;
@@ -897,6 +908,8 @@ cudaError_t prepare_shifted(NonlinearPlan& plan, unsigned high_bits, const int32
         columns[0].score = plan.trace.attention_maximum;
         columns[0].causal_pairs = pairs;
         columns[0].head_rows = t;
+        columns[0].windows = plan.device_windows;
+        columns[0].window_heads = h;
         columns[1].score = plan.trace.attention_scores;
         columns[2].packed = getter;
         for (size_t i = 0; i < limbs.size(); ++i) columns[i + 3] = limbs[i].column;
@@ -918,6 +931,8 @@ cudaError_t prepare_shifted(NonlinearPlan& plan, unsigned high_bits, const int32
         claim.source_offset = start;
         claim.causal_pairs = pairs;
         claim.head_rows = t;
+        claim.windows = plan.device_windows;
+        claim.window_heads = h;
         x.claims.push_back({maximum_id, claim, terminal});
         x.claims.push_back({score_id, contiguous(start, size, point, bits), terminal + 1});
         x.claims.push_back({n.digit_group - 1, contiguous(start, size, point, bits), terminal + 2});
@@ -926,6 +941,8 @@ cudaError_t prepare_shifted(NonlinearPlan& plan, unsigned high_bits, const int32
             auto route = contiguous(0, size, point, bits);
             route.source_offset = start;
             route.causal_pairs = pairs;
+            route.windows = plan.device_windows;
+            route.window_heads = h;
             route.planes = part.form.planes;
             route.radix_limbs = part.form.radix_limbs;
             x.claims.push_back({n.digit_group + part.bank, route, terminal + i + 3});
@@ -978,29 +995,35 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
         const unsigned tokens = dims.tokens, width = dims.width;
         const unsigned row = log2(2 * tokens - 1), col = log2(2 * width - 1), vars = row + col;
         const unsigned chunks = src.native->exponent_chunks;
-        const size_t pairs = size_t(tokens) * (tokens + 1) / 2, cells = size_t(tokens) * width;
+        const size_t cells = size_t(tokens) * width;
         const auto& n = *src.native;
         const size_t digit_count = n.banks[0] + n.banks[1] + n.banks[2] + n.banks[3];
         const size_t exp_value_group = n.derived_group + 2;
         if (!chunks || chunks > 5 || (dims.quotient_lookup && high_bits)) return cudaErrorInvalidValue;
         plan->digit_count = digit_count;
-        plan->silu_start = digit_count + heads * pairs * chunks;
+        plan->silu_start = digit_count + n.score_rows * chunks;
         auto& exp = plan->end_lookup;
-        for (unsigned c = 0; c < chunks; ++c) exp.digit[c] = src.selector_keys + digit_count + c * heads * pairs;
+        for (unsigned c = 0; c < chunks; ++c) exp.digit[c] = src.selector_keys + digit_count + c * n.score_rows;
         exp.table = model.exponent;
         exp.entries = dims.exponent_entries;
-        exp.live = heads * pairs;
+        exp.live = n.score_rows;
         exp.chunks = chunks;
         exp.quotient_lookup = dims.quotient_lookup;
         exp.row_variables = log2(2 * exp.live - 1);
         exp.transcript = channel;
+        if (dims.windows) {
+            const auto status = owner->memory.upload(plan->device_windows, n.windows);
+            if (status != cudaSuccess) return status;
+        }
         auto init = prepare_shifted(*plan, unsigned(high_bits), model.exponent);
         if (init != cudaSuccess) return init;
         for (size_t h = 0; h < heads; ++h) {
+            const auto window = n.windows[h];
+            const size_t pairs = window.pairs(tokens);
             uint64_t start, value_group, value_offset, denominator, output_offset, rounded[3];
             if (!in.word(start) || !in.word(value_group) || !in.word(value_offset) || !in.word(denominator) ||
                 !in.word(output_offset) || !in.word(rounded[0]) || !in.word(rounded[1]) || !in.word(rounded[2]) ||
-                start != h * pairs || output_offset != h * cells ||
+                start != window.offset || output_offset != h * cells ||
                 value_offset != h / (dims.heads / dims.kv_heads) * width) return cudaErrorInvalidValue;
             auto& head = plan->heads.emplace_back();
             Ext *anchor{}, *point{}, *evaluation{}, *key{};
@@ -1011,7 +1034,7 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
             auto& w = head.weighted;
             if (chunks > (dims.quotient_lookup ? 5u : 4u)) return cudaErrorInvalidValue;
             for (unsigned i = 0; i < chunks; ++i)
-                w.exponent_digit[i] = src.selector_keys + digit_count + i * heads * pairs + start;
+                w.exponent_digit[i] = src.selector_keys + digit_count + i * n.score_rows + start;
             w.exponent = model.exponent;
             w.value = trace.value + value_offset;
             w.entries = dims.exponent_entries;
@@ -1022,6 +1045,7 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
             w.anchor = anchor;
             w.transcript = channel;
             w.quotient_lookup = dims.quotient_lookup;
+            w.window = window;
             head.contraction = {nullptr, key, evaluation, evaluation + 1, evaluation + 2, evaluation + 3, valid};
             std::vector<ProductColumn> witness(4);
             if (!derived_view(src, owner->device_digits, denominator, 0, tokens, witness[0])) return cudaErrorInvalidValue;
@@ -1036,7 +1060,9 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
             auto exponent = contiguous(start, pairs, anchor + col, row);
             exponent.dimensions = 2;
             exponent.axis[0].triangular = 1;
-            exponent.axis[1] = {key, nullptr, row, 1, size_t{1} << row, nullptr, 2};
+            exponent.axis[1] = {key, nullptr, row, 1, size_t{1} << row, nullptr, 3};
+            exponent.axis[0].window = window;
+            exponent.axis[1].window = window;
             head.claims.push_back({exp_value_group, exponent, evaluation + 1});
             auto value = rectangle(value_offset, tokens, width, key, anchor);
             value.destination_width = width;
@@ -1204,7 +1230,7 @@ cudaError_t append_shifted_scores(NonlinearPlan* plan, uint8_t*& proof, std::vec
         auto* valid = owner->equations.front().out.valid;
         const auto& n = *plan->sources.native;
         const unsigned tokens = plan->shape.tokens, heads = plan->shape.heads, width = plan->shape.width;
-        const unsigned row = log2(2 * tokens - 1), score_bits = score_variables(tokens, width);
+        const unsigned row = log2(2 * tokens - 1), score_bits = score_variables(plan->shape);
         const size_t pairs = size_t(tokens) * (tokens + 1) / 2, square = size_t{1} << (2 * row);
         for (const auto& x : plan->exponent) {
             auto out = x.out;
@@ -1227,6 +1253,7 @@ cudaError_t append_shifted_scores(NonlinearPlan* plan, uint8_t*& proof, std::vec
         steps.emplace_back(Send{channel, maximum_sums, heads, proof});
         proof += 16 * heads;
         for (unsigned h = 0; h < heads; ++h) {
+            const auto window = n.windows[h];
             Ext *point{}, *terminal{}, *key{}, *query{}, *winner_point{}, *winner_bits{}, *score{};
             auto& m = owner->memory;
             if ((status = m.allocate(point, std::max(1u, row))) != cudaSuccess ||
@@ -1244,15 +1271,17 @@ cudaError_t append_shifted_scores(NonlinearPlan* plan, uint8_t*& proof, std::vec
                 {precomputed, source, row, maximum_sums + h, false, channel, true, true},
                 {proof, point, terminal}});
             proof += 32 * row + 32;
-            MaximumInput in{plan->trace.attention_scores + h * pairs, plan->trace.attention_winner + offset,
-                            point, terminal + 1, tokens, channel};
+            MaximumInput in{plan->trace.attention_scores + window.offset, plan->trace.attention_winner + offset,
+                            point, terminal + 1, tokens, channel, window};
             steps.emplace_back(Reduction<MaximumInput, MaximumOutput>{
                 in, {proof, key, query, winner_point, score, winner_bits, valid}});
             proof += maximum_proof_bytes(in);
-            auto causal = contiguous(h * pairs, pairs, query, row);
+            auto causal = contiguous(window.offset, window.pairs(tokens), query, row);
             causal.dimensions = 2;
             causal.axis[0].triangular = 1;
             causal.axis[1] = {key, nullptr, row, 1, size_t{1} << row, nullptr, 2};
+            causal.axis[0].window = window;
+            causal.axis[1].window = window;
             claims.push_back({n.derived_group + 3, causal, score});
             for (unsigned b = 0; b < row; ++b) {
                 auto form = contiguous(0, tokens, winner_point, row);
@@ -1294,24 +1323,28 @@ cudaError_t append_shifted_scores(NonlinearPlan* plan, uint8_t*& proof, std::vec
             return status;
         weights.score_head_pairs = pairs;
         weights.score_head_pitch = size_t{1} << row;
+        weights.windows = plan->device_windows;
+        weights.window_heads = heads;
         steps.emplace_back(weights);
         for (unsigned h = 0; h < heads; ++h) {
+            const auto window = n.windows[h];
             auto* coefficients = weight + square * h;
             Ext *qw{}, *kw{};
             if ((status = memory.allocate(qw, tokens)) != cudaSuccess ||
                 (status = memory.allocate(kw, tokens)) != cudaSuccess) return status;
             ProductColumn source{nullptr, nullptr, tokens * (size_t{1} << row)};
-            source.score = plan->trace.attention_scores + h * pairs;
+            source.score = plan->trace.attention_scores + window.offset;
             source.pitch = 1u << row;
             source.width = tokens;
             source.causal = true;
+            source.window = window;
             score_columns.push_back({nullptr, coefficients, square});
             score_columns.push_back(source);
             score_terms.push_back({nullptr, 2 * h, 2 * h + 1});
             const unsigned kv = h / (heads / plan->shape.kv_heads);
             const unsigned qstride = heads * width, kstride = plan->shape.kv_heads * width;
             score_heads.push_back({plan->trace.query + h * width, plan->trace.key + kv * width,
-                point + row, point, qw, kw});
+                point + row, point, qw, kw, AttentionWindow::sinks, window.recent});
             score_claims.push_back(terminal + 2 * h + 1);
             auto q = rectangle(h * width, tokens, width, nullptr, nullptr);
             q.destination_width = width;
@@ -1341,7 +1374,7 @@ cudaError_t append_shifted_scores(NonlinearPlan* plan, uint8_t*& proof, std::vec
         steps.emplace_back(ClaimBatch{device_score_claims, batch_point, score_mix, batch_total, heads, channel, valid});
         steps.emplace_back(Reduction<ScoreBatch, ScoreBatchOutput>{
             {device_heads, heads, tokens, width, heads * width, plan->shape.kv_heads * width,
-             batch_total, score_mix, channel},
+             batch_total, score_mix, channel, score_tiles(plan->shape)},
             {proof, score_point, score_terminal, cw, valid}});
         proof += 32 * score_bits + 32 * heads;
         return cudaSuccess;

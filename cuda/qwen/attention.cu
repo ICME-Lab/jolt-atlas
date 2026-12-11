@@ -115,20 +115,20 @@ __device__ Winner maximum(Winner a, Winner b) {
 }
 
 __global__ void exponent(AttentionShape s, AttentionInput in, AttentionOutput out, Buffers b,
-                         unsigned head, unsigned first, unsigned rows, unsigned columns) {
+                         AttentionWindow window, unsigned head, unsigned first, unsigned rows, unsigned columns) {
     __shared__ Winner maxima[threads / 32];
     __shared__ int64_t totals[threads / 32];
     const unsigned local = blockIdx.x, row = first + local, lane = threadIdx.x;
     const auto& dest = out.rows[size_t(head) * s.tokens + row];
     const int64_t* scores = b.accumulator + size_t(local) * columns;
     const size_t plane = size_t(rows) * columns, start = size_t(local) * columns;
-    const size_t triangular = size_t(row) * (row + 1) / 2;
-    const size_t head_pairs = size_t(s.tokens) * (s.tokens + 1) / 2;
+    const size_t score_start = window.offset + window.pairs(row);
     Winner hi{INT64_MIN, 0};
-    for (unsigned key = lane; key <= row; key += threads) {
-        hi = maximum(hi, {scores[key], key});
+    for (unsigned rank = lane; rank < window.live(row); rank += threads) {
+        const auto key = window.key(row, rank);
+        hi = maximum(hi, {scores[key], rank});
         if (out.retained_scores)
-            out.retained_scores[size_t(head) * head_pairs + triangular + key] = scores[key];
+            out.retained_scores[score_start + rank] = scores[key];
     }
     const auto warp_max = [](Winner v) {
         for (unsigned offset = 16; offset; offset /= 2) {
@@ -158,7 +158,8 @@ __global__ void exponent(AttentionShape s, AttentionInput in, AttentionOutput ou
     const uint64_t mask = (uint64_t{1} << s.exponent_shift) - 1;
     for (unsigned key = lane; key < columns; key += threads) {
         int32_t weight = 0;
-        if (key <= row) {
+        const unsigned rank = window.rank(row, key);
+        if (rank != unsigned(-1)) {
             const uint64_t gap = uint64_t(hi.score - scores[key]);
             const uint64_t high = gap >> s.exponent_shift;
             const uint64_t address = min(high, uint64_t(s.exponent_entries - 1));
@@ -168,12 +169,12 @@ __global__ void exponent(AttentionShape s, AttentionInput in, AttentionOutput ou
                 weight = 0;
             }
             sum += weight;
-            emit(dest.gap_low, key, gap & mask, out.valid);
+            emit(dest.gap_low, rank, gap & mask, out.valid);
             if (!s.quotient_lookup) {
                 if (!dest.gap_excess.bits && high != address) atomicAnd(out.valid, 0u);
-                emit(dest.gap_excess, key, high - address, out.valid);
+                emit(dest.gap_excess, rank, high - address, out.valid);
             }
-            emit(dest.address, key, s.quotient_lookup ? high : address, out.valid);
+            emit(dest.address, rank, s.quotient_lookup ? high : address, out.valid);
         }
         b.weights[start + key] = split_digit(weight);
         if (s.exponent_limbs == 2) b.weights[plane + start + key] = split_digit(weight);
@@ -303,7 +304,10 @@ cublasStatus_t record_attention(cublasHandle_t handle, cudaStream_t stream, Atte
         s.width, width, tokens, s.limbs, s.activation_bits, output.valid);
     pack_values<<<dim3(width / 32, tokens / 32, s.kv_heads), dim3(32, 8), 0, stream>>>(
         input.value, b.v, s.tokens, s.kv_heads, s.width, tokens, width, s.limbs, s.activation_bits, output.valid);
+    size_t offset = 0;
     for (unsigned head = 0; head < s.heads; ++head) {
+        const AttentionWindow window{s.windows ? s.windows[head] : 0, offset};
+        offset += window.pairs(s.tokens);
         const unsigned kv = head / (s.heads / s.kv_heads);
         for (unsigned first = 0; first < s.tokens; first += s.tile_rows) {
             const unsigned rows = std::min(s.tile_rows, s.tokens - first);
@@ -312,7 +316,7 @@ cublasStatus_t record_attention(cublasHandle_t handle, cudaStream_t stream, Atte
                 b.q + (size_t(head) * s.tokens + first) * width, width, width,
                 k_plane, q_plane, s.limbs, s.limbs, columns, rows, width, b);
             if (result != CUBLAS_STATUS_SUCCESS) return result;
-            exponent<<<rows, threads, 0, stream>>>(s, input, output, b, head, first, rows, columns);
+            exponent<<<rows, threads, 0, stream>>>(s, input, output, b, window, head, first, rows, columns);
             result = dot(handle, stream, b.v + size_t(kv) * width * tokens, b.weights,
                 tokens, columns, v_plane, size_t(rows) * columns, s.limbs, s.exponent_limbs,
                 width, rows, columns, b);

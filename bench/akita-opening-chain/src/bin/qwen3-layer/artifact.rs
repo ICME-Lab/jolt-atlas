@@ -16,10 +16,19 @@ use akita_types::CommittedGroup;
 
 use super::words;
 
-pub fn layout(reader: &mut impl Read, compact_nonlinear: bool, reuse_exponent_quotient: bool, mlp_q8: bool) -> Result<Layout> {
+pub fn layout(reader: &mut impl Read, compact_nonlinear: bool, reuse_exponent_quotient: bool, mlp_q8: bool, mixed: bool) -> Result<Layout> {
     let dims = words(reader, 12)?;
     let gated_bits = if compact_nonlinear { words(reader, 1)?[0].try_into()? } else { 30 };
     let dim = |i: usize| usize::try_from(dims[i]);
+    let heads = dim(2)?;
+    let attention_windows = if mixed {
+        if !(1..=256).contains(&heads) {
+            return Err("invalid mixed-window head count".into());
+        }
+        words(reader, heads)?.into_iter().map(usize::try_from).collect::<std::result::Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
     let rotary = dim(0)?
         .checked_mul(dim(4)? / 2)
         .ok_or("rotary data size overflow")?;
@@ -29,9 +38,10 @@ pub fn layout(reader: &mut impl Read, compact_nonlinear: bool, reuse_exponent_qu
         reuse_exponent_quotient,
         gated_bits,
         mlp_q8,
+        attention_windows,
         tokens: dim(0)?,
         hidden: dim(1)?,
-        heads: dim(2)?,
+        heads,
         kv_heads: dim(3)?,
         head_width: dim(4)?,
         intermediate: dim(5)?,
@@ -84,7 +94,9 @@ pub fn write_statement(
     segment: &Segment,
     artifact: &[u8],
 ) -> Result<()> {
-    statement.write_all(if layout.mlp_q8 {
+    statement.write_all(if !layout.attention_windows.is_empty() {
+        b"QW20PUBL"
+    } else if layout.mlp_q8 {
         b"QW19PUBL"
     } else if layout.reuse_exponent_quotient {
         b"QW18PUBL"
@@ -109,6 +121,7 @@ pub fn write_statement(
     ]
     .into_iter()
     .chain(layout.compact_nonlinear.then_some(i64::from(layout.gated_bits)))
+    .chain(layout.attention_windows.iter().map(|&width| width as i64))
     .chain(
         layout
             .cos
@@ -132,16 +145,18 @@ pub fn write_statement(
 }
 
 pub fn verify(bytes: &[u8], proof_path: &Path) -> Result<()> {
-    let (mut statement, compact, reuse, mlp_q8) = if let Some(data) = bytes.strip_prefix(b"QW19PUBL") {
-        (data, true, true, true)
+    let (mut statement, compact, reuse, mlp_q8, mixed) = if let Some(data) = bytes.strip_prefix(b"QW20PUBL") {
+        (data, true, true, false, true)
+    } else if let Some(data) = bytes.strip_prefix(b"QW19PUBL") {
+        (data, true, true, true, false)
     } else if let Some(data) = bytes.strip_prefix(b"QW18PUBL") {
-        (data, true, true, false)
+        (data, true, true, false, false)
     } else if let Some(data) = bytes.strip_prefix(b"QW17PUBL") {
-        (data, true, false, false)
+        (data, true, false, false, false)
     } else {
-        (bytes.strip_prefix(b"QW16PUBL").ok_or("invalid public statement format")?, false, false, false)
+        (bytes.strip_prefix(b"QW16PUBL").ok_or("invalid public statement format")?, false, false, false, false)
     };
-    let layout = layout(&mut statement, compact, reuse, mlp_q8)?;
+    let layout = layout(&mut statement, compact, reuse, mlp_q8, mixed)?;
     let partitions: Vec<_> = words(&mut statement, 3)?
         .into_iter()
         .map(usize::try_from)

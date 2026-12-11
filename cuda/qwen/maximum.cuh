@@ -9,6 +9,7 @@ struct MaximumInput {
     const Ext *anchor, *maximum; // already reduced to the anchor
     unsigned tokens;
     akita_cuda::Duplex* transcript;
+    AttentionWindow window{};
 };
 struct MaximumOutput {
     uint8_t* proof;

@@ -91,13 +91,14 @@ __global__ void gather(ClaimWeights input, unsigned* touched = nullptr) {
                 : logical / form.destination_width;
         size_t origin = form.start;
         if (form.causal_pairs) {
-            const size_t h = native / form.causal_pairs;
-            native %= form.causal_pairs;
+            const size_t h = form.windows ? window_head(form.windows, form.window_heads, native) : native / form.causal_pairs;
+            const auto window = form.windows ? form.windows[h] : AttentionWindow{0, h * form.causal_pairs};
+            native -= window.offset;
             if (form.planes) {
                 const auto plane = form.planes[h];
                 origin += plane.start;
                 pitch = plane.stride;
-            } else native = h * form.head_rows + causal_row(native);
+            } else native = h * form.head_rows + window_row(window, native);
         }
         Ext value{};
         bool evaluated = false;
@@ -117,11 +118,13 @@ __global__ void gather(ClaimWeights input, unsigned* touched = nullptr) {
                 if (cell >= input.extent) continue;
             }
             if (input.score_head_pairs) {
-                const size_t head = cell / input.score_head_pairs;
-                const size_t local = cell - head * input.score_head_pairs;
-                const size_t row = causal_row(local), pitch = input.score_head_pitch;
+                const size_t head = input.windows ? window_head(input.windows, input.window_heads, cell) : cell / input.score_head_pairs;
+                const auto window = input.windows ? input.windows[head] : AttentionWindow{0, head * input.score_head_pairs};
+                const size_t local = cell - window.offset;
+                const unsigned row = window_row(window, local);
+                const size_t pitch = input.score_head_pitch;
                 if (head >= input.extent / (pitch * pitch)) continue;
-                cell = head * pitch * pitch + local + row * pitch - row * (row + 1) / 2;
+                cell = head * pitch * pitch + row * pitch + window.key(row, unsigned(local - window.pairs(row)));
             }
             if (input.projection_width)
                 cell = cell / input.projection_width * input.projection_pitch + cell % input.projection_width;

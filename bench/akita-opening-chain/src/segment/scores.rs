@@ -28,7 +28,7 @@ impl Window {
             .saturating_sub(self.recent)
     }
 
-    fn pairs(self, tokens: usize) -> usize {
+    pub(super) fn pairs(self, tokens: usize) -> usize {
         triangle(tokens) - triangle(self.excluded(tokens))
     }
 
@@ -43,7 +43,7 @@ impl Window {
         [0..prefix, recent..end]
     }
 
-    fn keys(self, row: usize) -> impl Iterator<Item = usize> {
+    pub(super) fn keys(self, row: usize) -> impl Iterator<Item = usize> {
         self.ranges(row).into_iter().flatten()
     }
 
@@ -58,7 +58,7 @@ impl Window {
         }
     }
 
-    fn key(self, row: usize, rank: usize) -> usize {
+    pub(super) fn key(self, row: usize, rank: usize) -> usize {
         let [prefix, recent] = self.ranges(row);
         if rank < prefix.end {
             rank

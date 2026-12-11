@@ -181,6 +181,21 @@ fn qwen3_one_layer() -> akita_fold_check::segment::Result<()> {
     qwen3_layer_case(None, 1, [3596, -1018, -397, 3375])
 }
 
+#[test]
+fn windowed_qwen_layer_omits_keys_from_the_public_proof() -> akita_fold_check::segment::Result<()> {
+    on_prover_stack(|| {
+        let (mut layout, input, weights) = qwen_example();
+        layout.tokens = 36;
+        layout.cos = vec![1024; layout.tokens];
+        layout.sin = vec![0; layout.tokens];
+        let input: Vec<_> = input.into_iter().cycle().take(2 * layout.tokens).collect();
+        let full = layout.compile([0; 3])?.selector_rows();
+        layout.attention_windows = vec![1];
+        assert!(layout.compile([0; 3])?.selector_rows() < full);
+        prove_qwen_layer(&layout, &input, &weights, None)
+    })
+}
+
 fn qwen3_layer_case(
     shift: Option<u32>,
     gate_scale: i64,
@@ -197,20 +212,30 @@ fn qwen3_layer_case(
     if gate_scale > 1 {
         layout.certify_virtual_projections(&weights)?;
     }
+    prove_qwen_layer(&layout, &input, &weights, Some(expected))
+}
+
+fn prove_qwen_layer(
+    layout: &akita_fold_check::segment::qwen::Layout,
+    input: &[i64],
+    weights: &[i64],
+    expected: Option<[i64; 4]>,
+) -> akita_fold_check::segment::Result<()> {
     let roles = [0; 3];
     let program = layout.compile(roles)?;
     let vars = program.sizes()[0].next_power_of_two().ilog2().max(21) as usize;
     let (prover, selection, profile, sparse) = mixed(vars)?;
     let verifier = prover.verifier()?;
-    let mut source = layout.execute(roles, &input, &weights)?;
-    // Independent integer calculation of the same Q10 layer.
-    let expected_output = expected.map(scalar);
-    let actual_output: Vec<_> = program
-        .output_indices()
-        .iter()
-        .map(|&i| source.dense[0][i])
-        .collect();
-    assert_eq!(actual_output, expected_output);
+    let mut source = layout.execute(roles, input, weights)?;
+    if let Some(expected) = expected {
+        // Independent integer calculation of the same Q10 layer.
+        let actual_output: Vec<_> = program
+            .output_indices()
+            .iter()
+            .map(|&i| source.dense[0][i])
+            .collect();
+        assert_eq!(actual_output, expected.map(scalar));
+    }
     source.dense[0].resize(1 << vars, scalar(0));
     let commitment = prover.commit(&profile, &source.dense[0])?;
     let selectors = program.commit_selectors(&prover, &source, &[], &[sparse])?;
@@ -422,6 +447,7 @@ fn qwen_example() -> (akita_fold_check::segment::qwen::Layout, [i64; 4], Vec<i64
         reuse_exponent_quotient: false,
         gated_bits: 30,
         mlp_q8: false,
+        attention_windows: Vec::new(),
         virtual_projections: false,
         tokens: 2,
         hidden: 2,

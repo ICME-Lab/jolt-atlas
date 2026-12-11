@@ -74,8 +74,8 @@ __device__ Ext prefix(const Ext* point, unsigned bits, unsigned live) {
     return result;
 }
 
-__device__ Ext score(const int64_t* scores, unsigned row, unsigned key, Ext tag) {
-    const int64_t value = scores[size_t(row) * (row + 1) / 2 + key];
+__device__ Ext score(MaximumInput in, unsigned row, unsigned rank, Ext tag) {
+    const int64_t value = in.scores[in.window.pairs(row) + rank];
     const uint64_t raw = uint64_t(value);
     return tag + Ext{value < 0 ? akita_cuda::sub(0, uint64_t{0} - raw) : raw, 0};
 }
@@ -122,9 +122,9 @@ __global__ void init(MaximumInput in, MaximumOutput out, Scratch s, unsigned bit
     if (row >= (1u << bits)) return;
     const Ext tag = *s.tag;
     const unsigned winner = row < in.tokens ? in.winner[row] : 0;
-    if (row < in.tokens && winner > row) atomicAnd(out.valid, 0u);
+    if (row < in.tokens && winner >= in.window.live(row)) atomicAnd(out.valid, 0u);
     s.weights[row] = eq(in.anchor, bits, row);
-    s.scores[row] = row < in.tokens && winner <= row ? score(in.scores, row, winner, tag) : Ext{};
+    s.scores[row] = row < in.tokens && winner < in.window.live(row) ? score(in, row, winner, tag) : Ext{};
     s.mass[row] = {1, 0};
     if (!row) {
         s.prefix[0] = {1, 0};
@@ -149,11 +149,11 @@ __global__ void key_samples(MaximumInput in, Scratch s, unsigned bits, unsigned 
     const unsigned key = row < in.tokens ? in.winner[row] : 0;
     const unsigned first = ((key >> bits) ^ 1u) << bits;
     Ext sibling{};
-    if (row < in.tokens && first <= row) {
-        const unsigned span = min(1u << bits, row - first + 1);
+    if (row < in.tokens && first < in.window.live(row)) {
+        const unsigned span = min(1u << bits, in.window.live(row) - first);
         const Ext tag = *s.tag;
         for (unsigned i = lane; i < span; i += lanes)
-            sibling = sibling + s.prefix[i] * score(in.scores, row, first + i, tag);
+            sibling = sibling + s.prefix[i] * score(in, row, first + i, tag);
     }
     if constexpr (wide) sibling = warp(sibling);
     Pair value{};
@@ -294,7 +294,7 @@ __global__ void finish(MaximumInput in, MaximumOutput out, Scratch s, const Ext*
     channel.store(*in.transcript);
     Ext live{};
     for (unsigned i = threadIdx.x; i < in.tokens; i += 32)
-        live = live + prefix(out.key_point, bits, i + 1) * eq(out.row_point, bits, i);
+        live = live + prefix(out.key_point, bits, in.window.live(i)) * eq(out.row_point, bits, i);
     live = warp(live);
     if (!threadIdx.x) {
         Ext expected = *s.scale;

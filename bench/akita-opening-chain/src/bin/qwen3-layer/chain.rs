@@ -26,10 +26,11 @@ pub(super) fn read_layout(
     let mut magic = [0; 8];
     reader.read_exact(&mut magic)?;
     match &magic {
-        b"QWEN3S11" => artifact::layout(reader, false, false, false),
-        b"QWEN3S12" => artifact::layout(reader, true, false, false),
-        b"QWEN3S13" => artifact::layout(reader, true, true, false),
-        b"QWEN3S14" => artifact::layout(reader, true, true, true),
+        b"QWEN3S11" => artifact::layout(reader, false, false, false, false),
+        b"QWEN3S12" => artifact::layout(reader, true, false, false, false),
+        b"QWEN3S13" => artifact::layout(reader, true, true, false, false),
+        b"QWEN3S14" => artifact::layout(reader, true, true, true, false),
+        b"QWEN3S15" => artifact::layout(reader, true, true, false, true),
         _ => Err("invalid Qwen3 checkpoint stream".into()),
     }
 }
@@ -53,6 +54,35 @@ pub fn cuda_selector_layout(mut reader: impl Read, output: impl Write) -> Result
     read_layout(&mut reader)?.write_cuda_selector_layout(output)
 }
 
+pub fn cuda_inventory(mut reader: impl Read, count: usize) -> Result<()> {
+    if !(1..=5).contains(&count) {
+        return Err("expected one to five checkpoint layers".into());
+    }
+    let mut input_range = None;
+    for layer in 0..count {
+        let mut layout = read_layout(&mut reader)?;
+        let sizes = layout.registered_sizes(ROLES)?;
+        if layer == 0 {
+            let mut input = (&mut reader).take(u64::try_from(sizes[0].checked_mul(8).ok_or("input size overflow")?)?);
+            std::io::copy(&mut input, &mut std::io::sink())?;
+            if input.limit() != 0 {
+                return Err("truncated Qwen3 input".into());
+            }
+        }
+        let weights = words(&mut reader, sizes[1])?;
+        if std::env::var_os("QWEN_VIRTUAL_PROJECTIONS").is_some() {
+            layout.certify_virtual_projections(&weights)?;
+        }
+        let selectors = layout.cuda_selector_rows(input_range)?;
+        println!("layer={layer} tokens={} dense={sizes:?} selector_rows={selectors}", layout.tokens);
+        input_range = Some(layout.activation_bits);
+    }
+    if reader.read(&mut [0])? != 0 {
+        return Err("extra data after the final Qwen3 layer".into());
+    }
+    Ok(())
+}
+
 pub fn cuda_trace_oracle(mut reader: impl Read, output: impl Write) -> Result<()> {
     let layout = read_layout(&mut reader)?;
     let (sizes, selector_rows) = layout.registered_layout(ROLES)?;
@@ -68,7 +98,9 @@ pub fn cuda_trace_oracle(mut reader: impl Read, output: impl Write) -> Result<()
         return Err("CUDA trace fixture does not match the registered selector count".into());
     }
     let mut out = BufWriter::new(output);
-    out.write_all(if layout.mlp_q8 {
+    out.write_all(if !layout.attention_windows.is_empty() {
+        b"QWCUTR05"
+    } else if layout.mlp_q8 {
         b"QWCUTR04"
     } else if layout.reuse_exponent_quotient {
         b"QWCUTR03"
@@ -99,6 +131,7 @@ pub fn cuda_trace_oracle(mut reader: impl Read, output: impl Write) -> Result<()
     .into_iter()
     .chain(banks)
     .chain(layout.compact_nonlinear.then_some(layout.gated_bits as usize))
+    .chain(layout.attention_windows.iter().copied())
     {
         out.write_all(&u64::try_from(value)?.to_le_bytes())?;
     }

@@ -15,8 +15,9 @@ __device__ inline Ext claim_equality(const Ext* point, unsigned bits, size_t ind
 __device__ inline Ext claim_axis_weight(BasisAxis a, size_t index) {
     size_t i = a.indices ? a.indices[index] : index / a.divisor % a.period;
     if (a.triangular) {
-        const size_t row = causal_row(index);
-        i = a.triangular == 1 ? row : index - row * (row + 1) / 2;
+        const unsigned row = window_row(a.window, index);
+        const unsigned rank = unsigned(index - a.window.pairs(row));
+        i = a.triangular == 1 ? row : a.triangular == 2 ? rank : a.window.key(row, rank);
     }
     if (i == UINT32_MAX) return {};
     if (a.weights) return a.weights[i];

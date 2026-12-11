@@ -3,6 +3,7 @@
 #include <cublas_v2.h>
 #include <cstddef>
 #include <cstdint>
+#include "attention-window.cuh"
 
 namespace qwen_cuda {
 
@@ -11,6 +12,7 @@ struct AttentionShape {
     unsigned activation_bits, limbs, exponent_shift, exponent_entries;
     unsigned exponent_limbs{2};
     bool quotient_lookup{};
+    const unsigned* windows{}; // host list, one recent width per query head
 };
 
 // Each byte destination holds one native 16-way index per input element.

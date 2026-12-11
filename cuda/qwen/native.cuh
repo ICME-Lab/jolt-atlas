@@ -11,6 +11,8 @@ namespace qwen_cuda {
 struct NativeDigits {
     ForwardDigits forward;
     std::vector<AttentionRow> attention;
+    std::vector<AttentionWindow> windows;
+    size_t score_rows{};
     std::array<size_t, 4> banks{};
     size_t rows{};
     unsigned exponent_chunks{};

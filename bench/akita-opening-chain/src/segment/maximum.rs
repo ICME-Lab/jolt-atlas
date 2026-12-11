@@ -32,7 +32,7 @@ impl Selection {
                 .offsets
                 .windows(2)
                 .enumerate()
-                .any(|(i, pair)| pair[1].checked_sub(pair[0]) != Some(i + 1))
+                .any(|(i, pair)| pair[1].checked_sub(pair[0]).is_none_or(|len| len == 0 || len > i + 1))
             || self.bits.iter().any(|bit| bit.len() != live)
         {
             return Err("invalid causal maximum layout".into());
@@ -65,6 +65,10 @@ impl Selection {
         Ok(())
     }
 
+    fn row_len(&self, row: usize) -> usize {
+        self.offsets[row + 1] - self.offsets[row]
+    }
+
     fn reduce_scores(
         &self,
         channel: &mut impl SegmentChannel,
@@ -89,7 +93,7 @@ impl Selection {
                 .iter()
                 .enumerate()
                 .map(|(row, &key)| {
-                    if row < self.maxima.len() && key <= row {
+                    if row < self.maxima.len() && key < self.row_len(row) {
                         score(row, key)
                     } else {
                         E::zero()
@@ -109,7 +113,7 @@ impl Selection {
                 for (row, &key) in winners.iter().enumerate() {
                     let first = ((key >> bit) ^ 1) << bit;
                     let count = if row < self.maxima.len() {
-                        (row + 1).saturating_sub(first).min(prefix.len())
+                        self.row_len(row).saturating_sub(first).min(prefix.len())
                     } else {
                         0
                     };
@@ -239,15 +243,15 @@ impl Selection {
         let (key_point, row_point) = point.split_at(vars);
         let row_weights = equality(row_point);
         let columns = equality(key_point);
-        let valid = row_weights
-            .iter()
-            .zip(&columns)
-            .take(live)
-            .scan(E::zero(), |prefix, (&row, &key)| {
-                *prefix += key;
-                Some(row * *prefix)
-            })
-            .fold(E::zero(), |a, b| a + b);
+        let prefix: Vec<_> = std::iter::once(E::zero())
+            .chain(columns.iter().scan(E::zero(), |sum, &key| {
+                *sum += key;
+                Some(*sum)
+            }))
+            .collect();
+        let valid = row_weights[..live].iter().enumerate().fold(E::zero(), |sum, (row, &weight)| {
+            sum + weight * prefix[self.row_len(row)]
+        });
         let mut openings = vec![(
             scores::GROUP,
             self.scores.as_slice(),

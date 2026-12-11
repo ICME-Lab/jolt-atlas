@@ -10,8 +10,9 @@ struct BasisAxis {
     unsigned bits;
     size_t divisor, period;
     const uint32_t* indices; // optional per-cell logical axis index
-    unsigned triangular{}; // 1 selects the query row, 2 the key in that row
+    unsigned triangular{}; // 1 selects the row, 2 the packed key rank, 3 the physical key
     const Ext* cache{};    // canonical equality factors, split for large axes
+    AttentionWindow window{};
 };
 
 inline constexpr unsigned claim_threads = 128, claim_form_max_blocks = 2048;
@@ -65,6 +66,8 @@ struct ClaimForm {
     size_t destination_width{}, destination_pitch{}; // optional strided rows, pitch 0 broadcasts
     size_t live_inner{}, padded_inner{}; // equality coordinates in the padded equation domain
     const Ext* source_mixing{}; // coefficient of a form within one authenticated digit claim
+    const AttentionWindow* windows{};
+    unsigned window_heads{};
 };
 
 inline constexpr size_t claim_weight_tile_rows = 2048;
@@ -81,6 +84,8 @@ struct ClaimWeights {
     size_t score_head_pairs{}, score_head_pitch{}; // convert packed causal indices to head-major squares
     ClaimGrid grid{};
     unsigned projection_width{}, projection_pitch{};
+    const AttentionWindow* windows{};
+    unsigned window_heads{};
 };
 
 cudaError_t prepare_claim_tiles(ClaimWeights input, unsigned* touched, cudaStream_t stream);

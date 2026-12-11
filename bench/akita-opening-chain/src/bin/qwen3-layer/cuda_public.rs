@@ -348,11 +348,19 @@ pub(super) fn chain_case(
         }
     } else {
         fs::create_dir_all(dir)?;
-        let mut matrix = BufWriter::new(File::create(dir.join("matrix"))?);
-        for x in setup.expanded.shared_matrix().as_field_slice() {
-            matrix.write_all(&x.to_canonical_u64().to_le_bytes())?;
+        if std::env::var_os("QWEN_CUDA_MATRIX_SEED").is_some() {
+            let desc = setup.expanded.descriptor();
+            let mut seed = BufWriter::new(File::create(dir.join("matrix-seed"))?);
+            word(&mut seed, desc.num_field_elements)?;
+            seed.write_all(&desc.setup_seed.to_canonical_bytes())?;
+            seed.flush()?;
+        } else {
+            let mut matrix = BufWriter::new(File::create(dir.join("matrix"))?);
+            for x in setup.expanded.shared_matrix().as_field_slice() {
+                matrix.write_all(&x.to_canonical_u64().to_le_bytes())?;
+            }
+            matrix.flush()?;
         }
-        matrix.flush()?;
     }
     let verifier = verify
         .then(|| {

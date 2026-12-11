@@ -50,6 +50,7 @@ enum Basis {
         start: usize,
         rows: Rc<[E]>,
         columns: Rc<[E]>,
+        window: scores::Window,
     },
     Contiguous {
         start: usize,
@@ -95,7 +96,7 @@ impl Basis {
             }
             Self::Contiguous { live, .. } => *live,
             Self::Rectangle { rows, columns, .. } => rows.len() * columns.len(),
-            Self::Triangle { rows, .. } => rows.len() * (rows.len() + 1) / 2,
+            Self::Triangle { rows, window, .. } => window.pairs(rows.len()),
             _ => indices.len(),
         }
     }
@@ -236,27 +237,30 @@ impl Basis {
                 start,
                 rows,
                 columns,
+                window,
             } => {
                 // Locate the first row once, then walk each causal prefix in order.
                 let (mut lo, mut hi) = (0, rows.len());
                 while lo < hi {
                     let mid = lo + (hi - lo) / 2;
-                    if (mid + 1) * (mid + 2) / 2 <= range.start {
+                    if window.pairs(mid + 1) <= range.start {
                         lo = mid + 1;
                     } else {
                         hi = mid;
                     }
                 }
                 let mut row = lo;
-                let mut col = range.start - row * (row + 1) / 2;
+                let mut rank = range.start - window.pairs(row);
+                let mut end = window.pairs(row + 1);
                 let mut weight = mix * rows[row];
                 for i in range {
-                    visit(start + i, weight * columns[col]);
-                    col += 1;
-                    if col > row && row + 1 < rows.len() {
+                    visit(start + i, weight * columns[window.key(row, rank)]);
+                    rank += 1;
+                    if i + 1 == end && row + 1 < rows.len() {
                         row += 1;
+                        end = window.pairs(row + 1);
                         weight = mix * rows[row];
-                        col = 0;
+                        rank = 0;
                     }
                 }
             }

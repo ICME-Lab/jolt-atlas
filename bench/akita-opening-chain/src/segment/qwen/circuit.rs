@@ -841,6 +841,7 @@ impl<'a> Builder<'a> {
         query: &[Cell],
         key: &[Cell],
         width: usize,
+        window: scores::Window,
     ) -> Result<Vec<Vec<Cell>>> {
         let tokens = query.len() / width;
         if self.emit {
@@ -850,13 +851,14 @@ impl<'a> Builder<'a> {
                 width,
                 query: query.iter().map(|cell| Some(cell.offset)).collect(),
                 key: key.iter().map(|cell| Some(cell.offset)).collect(),
-                window: scores::Window::default(),
+                window,
             });
         }
         let mut scores = Vec::with_capacity(tokens);
         for (t, q) in query.chunks_exact(width).enumerate() {
-            let mut row = Vec::with_capacity(t + 1);
-            for k in key.chunks_exact(width).take(t + 1) {
+            let mut row = Vec::with_capacity(window.pairs(t + 1) - window.pairs(t));
+            for index in window.keys(t) {
+                let k = &key[index * width..(index + 1) * width];
                 row.push(Cell {
                     group: scores::GROUP,
                     offset: self.score_count,
@@ -890,9 +892,16 @@ impl<'a> Builder<'a> {
         score_bits: u32,
         bits: u32,
         quotient_chunks: usize,
+        recent: &[usize],
     ) -> Result<Vec<Cell>> {
         self.quotient_chunks = quotient_chunks;
-        self.reserve_exponent(tokens, heads, table)?;
+        let windows: Vec<_> = (0..heads)
+            .map(|h| scores::Window {
+                sinks: 32,
+                recent: recent.get(h).copied().unwrap_or(0),
+            })
+            .collect();
+        self.reserve_exponent(windows.iter().map(|window| window.pairs(tokens)).sum(), table)?;
         let max_weight = *table.iter().max().ok_or("empty exponent table")? as u128;
         let maximum = tokens as u128 * max_weight;
         let twice = 2 * maximum;
@@ -910,23 +919,23 @@ impl<'a> Builder<'a> {
                 })
                 .collect::<Vec<_>>()
         };
-        for h in 0..heads {
+        for (h, window) in windows.into_iter().enumerate() {
             let kv = h / (heads / kv_heads);
             let query = head(q, heads, h);
             let key = head(k, kv_heads, kv);
             let values = head(v, kv_heads, kv);
             let exponent_start = self.score_count;
-            let scores = self.causal_scores(&query, &key, width)?;
+            let scores = self.causal_scores(&query, &key, width, window)?;
             if self.native.is_some() {
-                let winners = (1..=tokens)
-                    .map(|row| row.next_power_of_two().ilog2() as usize)
+                let winners = scores.iter()
+                    .map(|row| row.len().next_power_of_two().ilog2() as usize)
                     .sum();
                 self.native_region(NativeKind::Winner, winners, &[1], 0);
             }
             let maxima = self.select_maxima(&scores)?;
             self.native_region(
                 NativeKind::Gap,
-                tokens * (tokens + 1) / 2,
+                window.pairs(tokens),
                 &[shift, if quotient_chunks == 0 { score_bits.saturating_sub(shift) } else { 0 }],
                 0,
             );
@@ -939,10 +948,10 @@ impl<'a> Builder<'a> {
                     .collect::<Vec<_>>()
             });
             let mut numerators = vec![0i128; width];
-            for (row, max) in scores.into_iter().zip(maxima) {
+            for (query_index, (row, max)) in scores.into_iter().zip(maxima).enumerate() {
                 numerators.fill(0);
                 let mut denominator = 0i128;
-                for (j, score) in row.into_iter().enumerate() {
+                for (j, score) in window.keys(query_index).zip(row) {
                     let exponent = self.exponent_weight(score, max, table, shift, score_bits)?;
                     if let Some(values) = &value_rows {
                         let weight = self.read(exponent.into());
@@ -983,6 +992,7 @@ impl<'a> Builder<'a> {
                     tokens,
                     width,
                     exponent_start,
+                    window,
                     value_group: values[0].group,
                     values: values.iter().map(|cell| Some(cell.offset)).collect(),
                     denominator: denominator[0],
@@ -1172,17 +1182,11 @@ impl<'a> Builder<'a> {
 
     pub(super) fn reserve_exponent(
         &mut self,
-        tokens: usize,
-        heads: usize,
+        pairs: usize,
         table: &[i64],
     ) -> Result<()> {
         self.exponent_table = table.to_vec();
         if self.emit {
-            let pairs = tokens
-                .checked_add(1)
-                .and_then(|end| tokens.checked_mul(end))
-                .and_then(|pairs| (pairs / 2).checked_mul(heads))
-                .ok_or("exponent relation size overflow")?;
             self.exponent.try_reserve_exact(pairs)?;
         }
         Ok(())

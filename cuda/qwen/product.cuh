@@ -2,6 +2,7 @@
 
 #include "selector.cuh"
 #include "sequence.cuh"
+#include "attention-window.cuh"
 
 namespace qwen_cuda {
 
@@ -33,6 +34,9 @@ struct ProductColumn {
     size_t start{};
     size_t causal_pairs{}; // select a head's packed digits or maximum
     unsigned head_rows{}; // nonzero for the maximum source
+    AttentionWindow window{};
+    const AttentionWindow* windows{};
+    unsigned window_heads{};
 };
 
 struct ProductTerm {

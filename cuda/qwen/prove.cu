@@ -230,7 +230,8 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     const bool has_carry = chain && index != 0;
     const auto magic = read<std::array<char, 8>>(checkpoint);
     const bool mlp_q8 = magic == std::array<char, 8>{'Q','W','E','N','3','S','1','4'};
-    const bool reuse_quotient = mlp_q8 || magic == std::array<char, 8>{'Q','W','E','N','3','S','1','3'};
+    const bool mixed_windows = magic == std::array<char, 8>{'Q','W','E','N','3','S','1','5'};
+    const bool reuse_quotient = mixed_windows || mlp_q8 || magic == std::array<char, 8>{'Q','W','E','N','3','S','1','3'};
     const bool compact = reuse_quotient || magic == std::array<char, 8>{'Q','W','E','N','3','S','1','2'};
     require(compact || magic == std::array<char, 8>{'Q','W','E','N','3','S','1','1'},
             "invalid Qwen checkpoint stream");
@@ -248,6 +249,15 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
         k = size_t(t) * kv * width, ff = size_t(t) * middle;
     require(width % 2 == 0 && heads % kv == 0 && sizes[8] > 0 && sizes[9] >= 0 && sizes[9] <= 32,
             "invalid Qwen attention metadata");
+    std::vector<unsigned> windows;
+    if (mixed_windows) {
+        for (auto value : read<int64_t>(checkpoint, heads)) {
+            require(value >= 0 && value <= 65535 &&
+                    (windows.size() % (heads / kv) == 0 || windows.back() == unsigned(value)),
+                    "invalid Qwen attention window");
+            windows.push_back(unsigned(value));
+        }
+    }
     const auto cos = signed_words(checkpoint, size_t(t) * width / 2);
     const auto sin = signed_words(checkpoint, size_t(t) * width / 2);
     auto exp = signed_words(checkpoint, 4096);
@@ -259,7 +269,7 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     }) && !std::getenv("QWEN_GPU_TWO_LIMB_EXPONENT") ? 1 : 2;
     const auto silu = signed_words(checkpoint, compact ? 513 : 32769);
     const ForwardShape shape{{t, heads, kv, width, tile, activation, std::max(3u, activation / 8 + 1),
-        unsigned(sizes[9]), unsigned(exp.size()), exponent_limbs, reuse_quotient}, hidden, middle, weight, weight / 8 + 1, gq, gk, tile, uint64_t(sizes[8]), compact, unsigned(gated_bits), mlp_q8};
+        unsigned(sizes[9]), unsigned(exp.size()), exponent_limbs, reuse_quotient, windows.empty() ? nullptr : windows.data()}, hidden, middle, weight, weight / 8 + 1, gq, gk, tile, uint64_t(sizes[8]), compact, unsigned(gated_bits), mlp_q8};
     const size_t weight_count = size_t(2 * heads * width + 2 * kv * width + 3 * middle) * hidden + 2 * (hidden + width);
     if (chain) {
         if (index == 0) {
@@ -349,7 +359,7 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
         memory.allocate<int32_t>(k), memory.allocate<int32_t>(q), memory.allocate<int32_t>(state),
         memory.allocate<int32_t>(state), memory.allocate<int32_t>(state), memory.allocate<int32_t>(ff),
         memory.allocate<int32_t>(ff), memory.allocate<int32_t>(ff), chain ? chain->boundary[output_slot] : memory.allocate<int32_t>(state),
-        memory.allocate<int64_t>(size_t(heads) * t * (t + 1) / 2), rows, valid,
+        memory.allocate<int64_t>(native.score_rows), rows, valid,
         memory.allocate<int64_t>(size_t(heads) * t), memory.allocate<uint16_t>(size_t(heads) * t)};
 
     snapshot("weights_and_trace");

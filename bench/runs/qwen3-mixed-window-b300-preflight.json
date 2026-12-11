@@ -24,7 +24,8 @@
         1024
       ],
       "kept_pairs": 90520704,
-      "omitted_pairs": 43729792
+      "omitted_pairs": 43729792,
+      "selector_rows": 1827933456
     },
     {
       "layer": 2,
@@ -47,7 +48,8 @@
         0
       ],
       "kept_pairs": 90520704,
-      "omitted_pairs": 43729792
+      "omitted_pairs": 43729792,
+      "selector_rows": 1802767632
     },
     {
       "layer": 3,
@@ -70,7 +72,8 @@
         0
       ],
       "kept_pairs": 90520704,
-      "omitted_pairs": 43729792
+      "omitted_pairs": 43729792,
+      "selector_rows": 1815350544
     },
     {
       "layer": 4,
@@ -93,7 +96,8 @@
         0
       ],
       "kept_pairs": 90520704,
-      "omitted_pairs": 43729792
+      "omitted_pairs": 43729792,
+      "selector_rows": 1802767632
     },
     {
       "layer": 5,
@@ -116,7 +120,8 @@
         1024
       ],
       "kept_pairs": 90520704,
-      "omitted_pairs": 43729792
+      "omitted_pairs": 43729792,
+      "selector_rows": 1802767632
     }
   ],
   "sink_tokens": 32,
@@ -134,12 +139,19 @@
   "checks": {
     "rust_score_reduction": "Mixed windows and full causal heads verified together in the isolated reduction.",
     "rust_existing_qwen_layer": "Four forward segment tests passed, one existing schedule search ignored.",
-    "sm103_score_kernel": "Compiled locally, GPU execution pending."
+    "sm103_score_kernel": "Compiled locally, GPU execution pending.",
+    "rust_full_windowed_layer": "Accepted by CPU verifier from public statement and proof",
+    "sm103_build": "Prover and components check linked on Mac",
+    "regenerated_public_matrix": "971 MiB matched the reference matrix byte for byte"
   },
-  "benchmark_blockers": [
-    "The checkpoint exporter and complete CUDA proof still use the full triangular attention layout.",
-    "Maximum selection, exponent lookup, weighted-value contraction, and selector claims need the same compact pair ordering.",
-    "The 4,096-token five-layer Akita schedule has not been generated for the completed mixed-window layout."
-  ],
-  "b300_pod_started": false
+  "benchmark_blockers": [],
+  "b300_pod_started": false,
+  "catalog": {
+    "path": "akita-opening-chain/results/qwen3-mixed-4096-five-layers.akita",
+    "sha256": "bc781644036ec067019809cc61520e3d90e050dcd3b0d5c52c8853be99834bb8",
+    "selector_groups": 14,
+    "variables_per_selector_group": 31,
+    "unique_rows": 4
+  },
+  "arithmetic_profile": "Existing compact Q10 prover arithmetic, calibrated mixed windows, standard MLP"
 }

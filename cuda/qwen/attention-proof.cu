@@ -96,7 +96,9 @@ __global__ void exponents(AttentionClaim in, AttentionClaimOutput out, Scratch s
     const unsigned first = max(key, blockIdx.y * query_rows);
     const unsigned last = min(in.tokens, (blockIdx.y + 1) * query_rows);
     for (unsigned row = first; row < last; ++row) {
-        const size_t offset = size_t(row) * (row + 1) / 2 + key;
+        const unsigned rank = in.window.rank(row, key);
+        if (rank == unsigned(-1)) continue;
+        const size_t offset = in.window.pairs(row) + rank;
         unsigned address = 0;
         bool valid = true;
         for (unsigned c = 0; c < in.chunks; ++c) {

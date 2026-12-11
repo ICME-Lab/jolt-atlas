@@ -39,6 +39,7 @@ struct ProductTerm {
     const Ext* coefficient; // null is one
     unsigned left, right;
     unsigned equation{};
+    unsigned third{UINT32_MAX};
 };
 
 struct ProductInput {
@@ -48,6 +49,7 @@ struct ProductInput {
     const Ext *anchor, *claim;
     akita_cuda::Duplex* transcript;
     const Ext* mixing{}; // optional independent coefficients for public equations
+    bool cubic{};
 };
 
 struct ProductOutput {

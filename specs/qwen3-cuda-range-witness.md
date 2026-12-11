@@ -1,0 +1,9 @@
+# Qwen3 CUDA range witness
+
+The Q10 Qwen3 layer carries the verified signed range of its output across its Akita hidden-state commitment. The next layer can omit a second decomposition when the immediately preceding output uses the same commitment and its verified signed range is contained in the next input range. Initial inputs and inputs with a tighter range still have their own decomposition.
+
+RMSNorm keeps the existing row statistics and reciprocal. It computes the final value with one rounded division of the product of the input, reciprocal and gain. The divisor is 2^26. The relation binds the three multiplicands and an unsigned 26-bit remainder along with the signed output. Its sumcheck uses degree four after multiplication by an equality factor. The remaining quadratic equations keep their existing prover and verifier paths. Because the rounding moved, old model reductions must be regenerated.
+
+The no-wrap bound uses the relation between the input and the row statistics. If the root is the integer square root of the scaled mean plus positive epsilon, then the magnitude of any entry divided by the root is bounded by the square root of the row width divided by 32. The bound on the rounded reciprocal, signed gain and output then gives a public upper bound on the entire integer equation. The layout checks this against the fp64 margin.
+
+Shout takes the same selector keys and weights. Public indexed contributions identify the tiles that need scatter and must be initialized before the histogram. For other tiles, the histogram calculates the regular coefficient and saves it for the later row rounds. The histogram output and sumcheck transcript use the same polynomial as the prefilled path. The component fixture exercises both tile types and compares the full proof bytes.

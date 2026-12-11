@@ -367,6 +367,7 @@ pub struct Term {
     pub coefficient: i64,
     pub left: usize,
     pub right: usize,
+    pub third: Option<usize>,
 }
 
 /// Each consecutive group of inner_len lanes is contracted before the row is
@@ -936,14 +937,23 @@ impl Segment {
                     _ => return Err("operand has the wrong domain".into()),
                 }
             }
-            append_word(&mut bytes, equation.terms.len());
+            let cubic = equation.terms.iter().any(|term| term.third.is_some());
+            append_word(&mut bytes, equation.terms.len() | ((cubic as usize) << 31));
             for term in &equation.terms {
-                if term.left >= equation.operands.len() || term.right >= equation.operands.len() {
+                if term.left >= equation.operands.len()
+                    || term.right >= equation.operands.len()
+                    || term
+                        .third
+                        .is_some_and(|third| third >= equation.operands.len())
+                {
                     return Err("invalid product operands".into());
                 }
                 bytes.extend_from_slice(&term.coefficient.to_le_bytes());
                 append_word(&mut bytes, term.left);
                 append_word(&mut bytes, term.right);
+                if cubic {
+                    append_word(&mut bytes, term.third.unwrap_or(equation.operands.len()));
+                }
             }
             emit(site(1, i + 1), &bytes)?;
         }
@@ -1181,10 +1191,14 @@ impl Segment {
         }
         let mut openings = Vec::new();
         let batches = if batched {
-            let mut batches = BTreeMap::<(usize, usize), Vec<_>>::new();
+            let mut batches = BTreeMap::<(usize, usize, bool), Vec<_>>::new();
             for equation in &self.equations {
                 batches
-                    .entry((equation.rows, equation.inner_len))
+                    .entry((
+                        equation.rows,
+                        equation.inner_len,
+                        equation.terms.iter().any(|term| term.third.is_some()),
+                    ))
                     .or_default()
                     .push(equation);
             }
@@ -1210,16 +1224,19 @@ impl Segment {
             };
             let mut operands = Vec::new();
             let mut terms = Vec::new();
+            let mut cubic = false;
             for (equation, mix) in batch.into_iter().zip(mixing) {
                 let offset = operands.len();
                 operands.extend(&equation.operands);
-                terms.extend(equation.terms.iter().map(|term| {
-                    (
+                for term in &equation.terms {
+                    cubic |= term.third.is_some();
+                    terms.push((
                         mix * ext(scalar(term.coefficient)),
                         offset + term.left,
                         offset + term.right,
-                    )
-                }));
+                        term.third.map(|third| offset + third),
+                    ));
+                }
             }
             let columns = view.map(|witness| {
                 operands
@@ -1260,15 +1277,23 @@ impl Segment {
                     })
                     .collect()
             });
-            let (point, terminal) = channel.reduce(
-                stage,
-                inner_vars,
-                &anchor,
-                E::zero(),
-                &terms,
-                operands.len(),
-                columns,
-            )?;
+            let (point, terminal) = if cubic {
+                channel.reduce_cubic(stage, inner_vars, &anchor, &terms, operands.len(), columns)?
+            } else {
+                let terms = terms
+                    .into_iter()
+                    .map(|(c, a, b, _)| (c, a, b))
+                    .collect::<Vec<_>>();
+                channel.reduce(
+                    stage,
+                    inner_vars,
+                    &anchor,
+                    E::zero(),
+                    &terms,
+                    operands.len(),
+                    columns,
+                )?
+            };
             let basis: Rc<[E]> = equality(&point).into();
             for (operand, value) in operands.into_iter().zip(terminal) {
                 match operand {
@@ -1573,6 +1598,16 @@ impl Segment {
 }
 
 trait SegmentChannel: ProofChannel + Sized {
+    fn reduce_cubic(
+        &mut self,
+        stage: u32,
+        inner_vars: usize,
+        anchor: &[E],
+        terms: &[sumcheck::CubicTerm],
+        count: usize,
+        columns: Option<Vec<Column<'_>>>,
+    ) -> Result<(Vec<E>, Vec<E>)>;
+
     fn reduce(
         &mut self,
         stage: u32,
@@ -1589,6 +1624,25 @@ trait SegmentChannel: ProofChannel + Sized {
 }
 
 impl SegmentChannel for akita_transcript::ProverChannel {
+    fn reduce_cubic(
+        &mut self,
+        stage: u32,
+        inner_vars: usize,
+        anchor: &[E],
+        terms: &[sumcheck::CubicTerm],
+        _count: usize,
+        columns: Option<Vec<Column<'_>>>,
+    ) -> Result<(Vec<E>, Vec<E>)> {
+        sumcheck::prove_cubic(
+            self,
+            stage,
+            columns.ok_or("missing prover columns")?,
+            terms,
+            anchor,
+            inner_vars,
+        )
+    }
+
     fn reduce(
         &mut self,
         stage: u32,
@@ -1615,6 +1669,34 @@ impl SegmentChannel for akita_transcript::ProverChannel {
 }
 
 impl SegmentChannel for akita_transcript::VerifierChannel<'_> {
+    fn reduce_cubic(
+        &mut self,
+        stage: u32,
+        inner_vars: usize,
+        anchor: &[E],
+        terms: &[sumcheck::CubicTerm],
+        count: usize,
+        _columns: Option<Vec<Column<'_>>>,
+    ) -> Result<(Vec<E>, Vec<E>)> {
+        let (point, reduced) = sumcheck::verify_degree(
+            self,
+            stage,
+            anchor.len() + inner_vars,
+            inner_vars,
+            E::zero(),
+            3,
+        )?;
+        let mut terminal = vec![E::zero(); count];
+        exchange_extension_group::<F, E, _>(self, site(stage, point.len() + 1), &mut terminal)?;
+        let value = terms.iter().fold(E::zero(), |sum, &(c, a, b, d)| {
+            sum + c * terminal[a] * terminal[b] * d.map_or(E::one(), |i| terminal[i])
+        });
+        if reduced != value * product_point(&point[inner_vars..], anchor) {
+            return Err("segment cubic sumcheck terminal identity failed".into());
+        }
+        Ok((point, terminal))
+    }
+
     fn reduce(
         &mut self,
         stage: u32,

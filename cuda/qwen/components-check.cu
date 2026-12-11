@@ -247,32 +247,35 @@ void byte_onehot_check(cudaStream_t stream) {
     }
 }
 
-void product_check(cudaStream_t stream) {
+void product_case(cudaStream_t stream, bool cubic) {
     constexpr unsigned bits = 11, unweighted = 2;
     const size_t rows = size_t{1} << bits;
-    std::vector<Ext> a(rows), b(rows);
+    std::vector<Ext> a(rows), b(rows), c(rows);
     std::vector<int64_t> score(rows);
     for (size_t i = 0; i < rows; ++i) {
         score[i] = (int64_t(i) - 1000) * (int64_t{1} << 34) + 7;
         a[i] = {score[i] < 0 ? akita_cuda::modulus - uint64_t(-score[i]) : uint64_t(score[i]), 0};
         b[i] = {i % 73, i % 11};
+        c[i] = {i % 29, i % 37};
     }
     std::vector<Ext> anchor(bits - unweighted, Ext{47, 31});
     anchor[0] = {};
     Ext claim{};
     for (size_t i = 0; i < rows; ++i)
-        claim = claim + equality(anchor.data(), anchor.size(), i >> unweighted) * a[i] * b[i];
+        claim = claim + equality(anchor.data(), anchor.size(), i >> unweighted) * a[i] * b[i] * (cubic ? c[i] : Ext{1, 0});
     Device<int64_t> left(score);
-    Device<Ext> right(b), z(anchor), root(claim), point(bits), terminal(size_t{2}), final(size_t{1});
+    const unsigned count = cubic ? 3 : 2;
+    Device<Ext> right(b), third(c), z(anchor), root(claim), point(bits), terminal{size_t(count)}, final(size_t{1});
     Device<Duplex> transcript(Duplex{{}, 0, 17});
     Device<unsigned> valid(1u);
     ProductColumn causal{nullptr, nullptr, rows};
     causal.score = left.data;
-    Device<ProductColumn> columns(std::vector<ProductColumn>{causal, {nullptr, right.data, rows}});
-    Device<ProductTerm> term(ProductTerm{nullptr, 0, 1});
-    const ProductInput input{columns.data, term.data, 2, 1, bits, unweighted, z.data, root.data, transcript.data};
-    Device<uint8_t> work(product_workspace_bytes(input)), proof(size_t(bits * 48 - unweighted * 16 + 32));
-    measure(stream, "product_2048", [&] { return record_product(input, {proof.data, point.data, terminal.data, valid.data, final.data}, work.data, work.size,
+    Device<ProductColumn> columns(std::vector<ProductColumn>{causal, {nullptr, right.data, rows}, {nullptr, third.data, rows}});
+    Device<ProductTerm> term(ProductTerm{nullptr, 0, 1, 0, cubic ? 2u : UINT32_MAX});
+    const ProductInput input{columns.data, term.data, count, 1, bits, unweighted, z.data, root.data, transcript.data, nullptr, cubic};
+    Device<uint8_t> work(product_workspace_bytes(input)),
+        proof(size_t(bits * (cubic ? 64 : 48) - unweighted * 16 + 16 * count));
+    measure(stream, cubic ? "product_cubic_2048" : "product_2048", [&] { return record_product(input, {proof.data, point.data, terminal.data, valid.data, final.data}, work.data, work.size,
                          stream); });
     check(cudaStreamSynchronize(stream));
     require(valid.read()[0] == 1, "product flagged invalid");
@@ -286,12 +289,13 @@ void product_check(cudaStream_t stream) {
         const Ext r = points[round];
         const unsigned retained = weighted ? 0 : unweighted - round - 1;
         const unsigned skip = consumed + unsigned(weighted);
-        for (unsigned k = 0; k < (weighted ? 3u : 2u); ++k) {
+        for (unsigned k = 0; k < (2u + unsigned(weighted) + unsigned(cubic)); ++k) {
             const Ext t{k ? k + 1 : 0, 0};
             Ext value{};
             for (size_t i = 0; i < a.size() / 2; ++i)
                 value = value + equality(anchor.data() + skip, anchor.size() - skip, i >> retained) *
-                    fold(a[2 * i], a[2 * i + 1], t) * fold(b[2 * i], b[2 * i + 1], t);
+                    fold(a[2 * i], a[2 * i + 1], t) * fold(b[2 * i], b[2 * i + 1], t) *
+                    (cubic ? fold(c[2 * i], c[2 * i + 1], t) : Ext{1, 0});
             if (weighted) value = value * prefix * fold(Ext{1, 0} - anchor[consumed], anchor[consumed], t);
             require(same(value, wire(encoded, offset)), "incorrect compressed product sample");
             offset += 16;
@@ -300,13 +304,21 @@ void product_check(cudaStream_t stream) {
         for (size_t i = 0; i < a.size() / 2; ++i) {
             a[i] = fold(a[2 * i], a[2 * i + 1], r);
             b[i] = fold(b[2 * i], b[2 * i + 1], r);
+            c[i] = fold(c[2 * i], c[2 * i + 1], r);
         }
         a.resize(a.size() / 2);
         b.resize(b.size() / 2);
+        c.resize(c.size() / 2);
     }
     require(same(a[0], wire(encoded, offset)) && same(b[0], wire(encoded, offset + 16)),
             "incorrect product terminal");
-    require(same(prefix * a[0] * b[0], final.read()[0]), "incorrect product final claim");
+    if (cubic) require(same(c[0], wire(encoded, offset + 32)), "incorrect cubic terminal");
+    require(same(prefix * a[0] * b[0] * (cubic ? c[0] : Ext{1, 0}), final.read()[0]), "incorrect product final claim");
+}
+
+void product_check(cudaStream_t stream) {
+    product_case(stream, false);
+    product_case(stream, true);
 }
 
 void lookup_check(cudaStream_t stream) {
@@ -348,7 +360,8 @@ void lookup_check(cudaStream_t stream) {
     }
 }
 
-void selector_case(cudaStream_t stream, unsigned bits, size_t live, size_t split, const char* label) {
+void selector_case(cudaStream_t stream, unsigned bits, size_t live, size_t split, const char* label,
+                   bool fuse = false) {
     std::vector<uint8_t> key(live);
     std::vector<Ext> anchor(bits + 4, Ext{19, 7}), digit(split), form(live - split), values(16);
     for (unsigned i = 0; i < anchor.size(); ++i) anchor[i] = {19 + i, 7 + 2 * i};
@@ -387,6 +400,53 @@ void selector_case(cudaStream_t stream, unsigned bits, size_t live, size_t split
     for (size_t i = 0; i < live; ++i)
         evaluation = evaluation + equality(r.data() + 4, bits, i) * equality(r.data(), 4, key[i]);
     require(same(evaluation, value.read()[0]), "incorrect selector opening evaluation");
+    if (!fuse) return;
+
+    const auto baseline = proof.read();
+    const auto tile_count = 1 + (live - 1) / claim_weight_tile_rows;
+    const auto active_tiles = 1 + (split - 1) / claim_weight_tile_rows;
+    std::vector<unsigned> offsets(tile_count + 1);
+    for (size_t i = 0; i <= tile_count; ++i) offsets[i] = std::min(i, active_tiles);
+    const Ext correction{3, 9};
+    digit[1] = digit[1] - correction;
+    Device<Ext> regular_values(digit), coefficients(live);
+    Device<unsigned> starts(offsets), ids{std::vector<unsigned>(active_tiles)}, touched(tile_count);
+    Device<uint32_t> destination(1u);
+    Device<ClaimBlock> block(ClaimBlock{0, 0});
+    ClaimForm regular{};
+    regular.constant = {1, 0};
+    regular.axis[0] = {nullptr, regular_values.data, 0, 1, split, nullptr};
+    regular.dimensions = 1;
+    regular.count = split;
+    regular.stride = 1;
+    Device<ClaimForm> normal(regular);
+    ClaimForm irregular{};
+    irregular.constant = correction;
+    irregular.count = 1;
+    irregular.stride = 1;
+    irregular.cells = destination.data;
+    Device<ClaimForm> indexed(irregular);
+    ClaimWeights weights_job{indexed.data, 1, coefficients.data, live, 1, valid.data};
+    weights_job.tiles = {normal.data, starts.data, ids.data};
+    weights_job.grid = {block.data, 1};
+    check(prepare_claim_tiles(weights_job, touched.data, stream));
+    weights_job.tiles.touched = touched.data;
+    check(record_claim_weights(weights_job, stream));
+    Device<SelectorInterval> fused_intervals(std::vector<SelectorInterval>{
+        {0, split, coefficients.data, nullptr, nullptr, nullptr, 2},
+        {split, live, coefficients.data + split, nullptr, form_weight.data, lane_values.data, 4}});
+    Device<Duplex> fresh(Duplex{{}, 0, 17});
+    auto fused = input;
+    fused.intervals = fused_intervals.data;
+    fused.transcript = fresh.data;
+    fused.numeric_tiles = weights_job.tiles;
+    fused.numeric = coefficients.data;
+    Device<uint8_t> fused_work(selector_workspace_bytes(fused));
+    check(record_selector(fused, {proof.data, point.data, value.data, root.data, h.data, valid.data},
+                          fused_work.data, fused_work.size, stream));
+    check(cudaStreamSynchronize(stream));
+    require(valid.read()[0] == 1 && baseline == proof.read(), "fused selector differs from prefilled coefficients");
+
 }
 
 void selector_check(cudaStream_t stream) {
@@ -394,7 +454,7 @@ void selector_check(cudaStream_t stream) {
     selector_case(stream, 9, 449, 303, "shout_449");
     selector_case(stream, 10, 769, 311, "shout_769");
     selector_case(stream, 11, 1091, 1021, "shout_1091");
-    selector_case(stream, 13, 4103, 1863, "shout_4103");
+    selector_case(stream, 13, 4103, 3001, "shout_4103", true);
 }
 
 void claim_check(cudaStream_t stream) {

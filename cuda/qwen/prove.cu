@@ -221,7 +221,7 @@ struct Chain {
     Memory memory;
     uint64_t* matrix{};
     size_t matrix_fields{}, state_size{};
-    unsigned tokens{}, hidden{};
+    unsigned tokens{}, hidden{}, activation_bits{};
     std::vector<int32_t*> boundary;
     std::vector<uint64_t*> boundary_fields;
     Commitment commitment{nullptr, akita_cuda::free_commitment};
@@ -327,10 +327,14 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     }
     require(next == weight_count, "incorrect Qwen weight geometry");
 
+    const bool check_input_range = !has_carry || chain->activation_bits > activation;
+    if (chain) chain->activation_bits = activation;
     NativeDigits native{};
     {
         auto file = read_file(dir + "/selectors");
         require(read_native_digits(file, shape, nullptr, 0, native), "parse native Qwen selector layout");
+        require(native.forward.input.bits == (check_input_range ? activation : 0),
+                "native Qwen input range differs from chain policy");
     }
     auto* keys = memory.allocate<uint8_t>(native.rows);
     {

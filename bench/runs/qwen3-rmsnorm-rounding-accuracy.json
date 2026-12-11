@@ -1,0 +1,363 @@
+{
+  "model": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "q": 10,
+  "comparison": "RMSNorm rounding only in fixed inference harness",
+  "cases": [
+    {
+      "case": "capital",
+      "double_round": {
+        "case": "capital",
+        "tokens": 24,
+        "decode_steps": 12,
+        "first": 785,
+        "teacher_top1": [
+          785
+        ],
+        "target": [
+          12095
+        ],
+        "target_nll": [
+          14.97872543334961
+        ],
+        "generated": [
+          785,
+          6722,
+          315,
+          9625,
+          374,
+          12095,
+          13,
+          151645,
+          198,
+          151643,
+          33975,
+          25,
+          3555
+        ],
+        "expected": "Paris",
+        "text": "The capital of France is Paris.",
+        "stop_at": 7,
+        "expected_found": true,
+        "fact_matches": {
+          "Paris": true
+        }
+      },
+      "single_round": {
+        "case": "capital",
+        "tokens": 24,
+        "decode_steps": 12,
+        "first": 785,
+        "teacher_top1": [
+          785
+        ],
+        "target": [
+          12095
+        ],
+        "target_nll": [
+          14.945795059204102
+        ],
+        "generated": [
+          785,
+          6722,
+          315,
+          9625,
+          374,
+          12095,
+          13,
+          151645,
+          198,
+          151643,
+          33975,
+          25,
+          3555
+        ],
+        "expected": "Paris",
+        "text": "The capital of France is Paris.",
+        "stop_at": 7,
+        "expected_found": true,
+        "fact_matches": {
+          "Paris": true
+        }
+      }
+    },
+    {
+      "case": "arithmetic",
+      "double_round": {
+        "case": "arithmetic",
+        "tokens": 27,
+        "decode_steps": 12,
+        "first": 16,
+        "teacher_top1": [
+          16,
+          16,
+          17
+        ],
+        "target": [
+          220,
+          19,
+          17
+        ],
+        "target_nll": [
+          13.438087463378906,
+          14.061864852905273,
+          0.0020294189453125
+        ],
+        "generated": [
+          16,
+          22,
+          5519,
+          220,
+          17,
+          20,
+          16819,
+          3070,
+          19,
+          17,
+          334,
+          13,
+          151645
+        ],
+        "expected": "42",
+        "text": "17 plus 25 equals **42**.",
+        "stop_at": 12,
+        "expected_found": true,
+        "fact_matches": {
+          "42": true
+        }
+      },
+      "single_round": {
+        "case": "arithmetic",
+        "tokens": 27,
+        "decode_steps": 12,
+        "first": 16,
+        "teacher_top1": [
+          16,
+          16,
+          17
+        ],
+        "target": [
+          220,
+          19,
+          17
+        ],
+        "target_nll": [
+          13.513967514038086,
+          13.944652557373047,
+          0.001850128173828125
+        ],
+        "generated": [
+          16,
+          22,
+          5519,
+          220,
+          17,
+          20,
+          16819,
+          3070,
+          19,
+          17,
+          334,
+          13,
+          151645
+        ],
+        "expected": "42",
+        "text": "17 plus 25 equals **42**.",
+        "stop_at": 12,
+        "expected_found": true,
+        "fact_matches": {
+          "42": true
+        }
+      }
+    },
+    {
+      "case": "translation",
+      "double_round": {
+        "case": "translation",
+        "tokens": 24,
+        "decode_steps": 12,
+        "first": 1,
+        "teacher_top1": [
+          1,
+          686,
+          11174,
+          16577,
+          13
+        ],
+        "target": [
+          1084,
+          686,
+          11174,
+          16577,
+          13
+        ],
+        "target_nll": [
+          20.02899169921875,
+          0.012430191040039062,
+          0.01683807373046875,
+          0.000400543212890625,
+          0.0009746551513671875
+        ],
+        "generated": [
+          1,
+          90173,
+          686,
+          11174,
+          1189,
+          151645,
+          198,
+          151643,
+          33975,
+          25,
+          37740,
+          311,
+          6364
+        ],
+        "expected": "It will rain tomorrow.",
+        "text": "\"Tomorrow will rain.\"",
+        "stop_at": 5,
+        "expected_found": false,
+        "fact_matches": {
+          "It will rain tomorrow.": false
+        }
+      },
+      "single_round": {
+        "case": "translation",
+        "tokens": 24,
+        "decode_steps": 12,
+        "first": 1,
+        "teacher_top1": [
+          1,
+          686,
+          11174,
+          16577,
+          13
+        ],
+        "target": [
+          1084,
+          686,
+          11174,
+          16577,
+          13
+        ],
+        "target_nll": [
+          19.985925674438477,
+          0.01251983642578125,
+          0.016841888427734375,
+          0.00041961669921875,
+          0.0009613037109375
+        ],
+        "generated": [
+          1,
+          90173,
+          686,
+          11174,
+          1189,
+          151645,
+          198,
+          151643,
+          33975,
+          25,
+          37740,
+          311,
+          6364
+        ],
+        "expected": "It will rain tomorrow.",
+        "text": "\"Tomorrow will rain.\"",
+        "stop_at": 5,
+        "expected_found": false,
+        "fact_matches": {
+          "It will rain tomorrow.": false
+        }
+      }
+    },
+    {
+      "case": "retrieval_1024",
+      "double_round": {
+        "case": "retrieval_1024",
+        "tokens": 1024,
+        "decode_steps": 12,
+        "first": 45951,
+        "teacher_top1": [
+          45951,
+          3145,
+          67492
+        ],
+        "target": [
+          45951,
+          3145,
+          67492
+        ],
+        "target_nll": [
+          0.2685260772705078,
+          0.01473236083984375,
+          0.0134429931640625
+        ],
+        "generated": [
+          45951,
+          3145,
+          67492,
+          624,
+          3798,
+          25,
+          362,
+          13,
+          7414,
+          11,
+          432,
+          572,
+          264
+        ],
+        "expected": "Cobalt Lantern",
+        "text": " Cobalt Lantern.\nOptions: A. Yes, it was a",
+        "stop_at": 13,
+        "expected_found": true,
+        "fact_matches": {
+          "Cobalt Lantern": true
+        }
+      },
+      "single_round": {
+        "case": "retrieval_1024",
+        "tokens": 1024,
+        "decode_steps": 12,
+        "first": 45951,
+        "teacher_top1": [
+          45951,
+          3145,
+          67492
+        ],
+        "target": [
+          45951,
+          3145,
+          67492
+        ],
+        "target_nll": [
+          0.2747516632080078,
+          0.014429092407226562,
+          0.013141632080078125
+        ],
+        "generated": [
+          45951,
+          3145,
+          67492,
+          624,
+          3798,
+          25,
+          362,
+          13,
+          7414,
+          11,
+          432,
+          374,
+          3204
+        ],
+        "expected": "Cobalt Lantern",
+        "text": " Cobalt Lantern.\nOptions: A. Yes, it is possible",
+        "stop_at": 13,
+        "expected_found": true,
+        "fact_matches": {
+          "Cobalt Lantern": true
+        }
+      }
+    }
+  ]
+}

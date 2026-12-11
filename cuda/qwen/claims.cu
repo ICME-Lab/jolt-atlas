@@ -1,6 +1,6 @@
 #include "claims.cuh"
 #include "layer.cuh"
-#include "operand.cuh"
+#include "claim-weight.cuh"
 
 #include <algorithm>
 
@@ -20,13 +20,6 @@ __device__ void add(uint64_t* address, uint64_t value) {
     }
 }
 
-__device__ Ext equality(const Ext* point, unsigned bits, size_t index) {
-    Ext out{1, 0};
-    for (unsigned j = 0; j < bits; ++j)
-        out = out * (index >> j & 1 ? point[j] : Ext{1, 0} - point[j]);
-    return out;
-}
-
 __global__ void build_bases(ClaimBases in) {
     const auto block = in.grid.blocks[blockIdx.x];
     const auto basis = in.tables[block.form];
@@ -35,26 +28,9 @@ __global__ void build_bases(ClaimBases in) {
     const size_t count = first + (high ? size_t{1} << high : 0);
     for (size_t i = size_t(block.part) * threads + threadIdx.x; i < count;
          i += size_t(claim_blocks(count)) * threads) {
-        basis.cache[i] = i < first ? equality(basis.point, low, i)
-                                    : equality(basis.point + low, high, i - first);
+        basis.cache[i] = i < first ? claim_equality(basis.point, low, i)
+                                    : claim_equality(basis.point + low, high, i - first);
     }
-}
-
-__device__ Ext weight(BasisAxis a, size_t index) {
-    size_t i = a.indices ? a.indices[index] : index / a.divisor % a.period;
-    if (a.triangular) {
-        const size_t row = causal_row(index);
-        i = a.triangular == 1 ? row : index - row * (row + 1) / 2;
-    }
-    if (i == UINT32_MAX) return {};
-    if (a.weights) return a.weights[i];
-    if (a.cache) {
-        const unsigned low = basis_low_bits(a.bits), high = a.bits - low;
-        const size_t first = size_t{1} << low;
-        const Ext value = a.cache[i & (first - 1)];
-        return high ? value * a.cache[first + ((i >> low) & ((size_t{1} << high) - 1))] : value;
-    }
-    return equality(a.point, a.bits, i);
 }
 
 // The Shout lookup suffix is a partition of the output. Each form owns one
@@ -65,45 +41,31 @@ __global__ void write_lookup_weights(ClaimWeights input) {
     const Ext scale = *form.mixing * form.constant;
     for (size_t i = size_t(block.part) * threads + threadIdx.x; i < form.count;
          i += size_t(claim_blocks(form.count)) * threads)
-        input.coefficients[form.start + i] = scale * weight(form.axis[0], i + form.basis_offset);
+        input.coefficients[form.start + i] = scale * claim_axis_weight(form.axis[0], i + form.basis_offset);
 }
 
 __global__ void fill_weight_tiles(ClaimWeights in) {
     const size_t tile = blockIdx.x;
     const size_t start = tile * claim_weight_tile_rows;
     const size_t end = min(start + claim_weight_tile_rows, in.extent);
-    const unsigned first = in.tiles.offsets[tile], last = in.tiles.offsets[tile + 1];
-    for (size_t cell = start + threadIdx.x; cell < end; cell += blockDim.x) {
-        Ext sum{};
-        for (unsigned j = first; j < last; ++j) {
-            const auto& form = in.tiles.forms[in.tiles.form_ids[j]];
-            const size_t origin = form.start + form.source_offset * form.stride;
-            if (cell < origin) continue;
-            const size_t delta = cell - origin;
-            const size_t i = delta / form.stride;
-            const unsigned limb = unsigned(delta % form.stride);
-            if (i >= form.count || limb >= max(1u, form.radix_limbs)) continue;
-            Ext value = form.mixing ? *form.mixing * form.constant : form.constant;
-            if (form.source_mixing) value = value * *form.source_mixing;
-            const size_t position = form.padded_inner
-                ? i / form.live_inner * form.padded_inner + i % form.live_inner : i + form.basis_offset;
-            for (unsigned axis = 0; axis < form.dimensions; ++axis)
-                value = value * weight(form.axis[axis], position);
-            sum = sum + (limb ? value * Ext{uint64_t{1} << (4 * limb), 0} : value);
-        }
-        in.coefficients[cell] = sum;
-    }
+    if (in.tiles.touched && !in.tiles.touched[tile]) return;
+    for (size_t cell = start + threadIdx.x; cell < end; cell += blockDim.x)
+        in.coefficients[cell] = claim_tile_weight(in.tiles, cell);
 }
 
-__global__ void gather(ClaimWeights input) {
+template<bool mark = false>
+__global__ void gather(ClaimWeights input, unsigned* touched = nullptr) {
     const auto block = input.grid.blocks ? input.grid.blocks[blockIdx.x] : ClaimBlock{blockIdx.y, blockIdx.x};
     const ClaimForm form = input.forms[block.form];
     if (form.dimensions > 3 || form.count > input.largest_form) {
         if (!threadIdx.x && !block.part) atomicAnd(input.valid, 0u);
         return;
     }
-    Ext scale = form.mixing ? *form.mixing * form.constant : form.constant;
-    if (form.source_mixing) scale = scale * *form.source_mixing;
+    Ext scale{};
+    if constexpr (!mark) {
+        scale = form.mixing ? *form.mixing * form.constant : form.constant;
+        if (form.source_mixing) scale = scale * *form.source_mixing;
+    }
     size_t begin = 0, end = form.count;
     if (form.clipped && !form.cells && !form.sequence && !form.causal_pairs &&
         !form.destination_width && !form.causal_pitch && form.stride) {
@@ -165,11 +127,17 @@ __global__ void gather(ClaimWeights input) {
                 atomicAnd(input.valid, 0u);
                 continue;
             }
+            if constexpr (mark) {
+                const unsigned tile = unsigned(cell / claim_weight_tile_rows);
+                const unsigned peers = __match_any_sync(__activemask(), tile);
+                if (unsigned(__ffs(peers) - 1) == (threadIdx.x & 31)) atomicExch(touched + tile, 1u);
+                continue;
+            }
             if (!evaluated) {
                 const size_t position = form.padded_inner
                     ? i / form.live_inner * form.padded_inner + i % form.live_inner : i + form.basis_offset;
                 value = scale;
-                for (unsigned j = 0; j < form.dimensions; ++j) value = value * weight(form.axis[j], position);
+                for (unsigned j = 0; j < form.dimensions; ++j) value = value * claim_axis_weight(form.axis[j], position);
                 evaluated = true;
             }
             const Ext v = limb ? value * Ext{uint64_t{1} << (4 * limb), 0} : value;
@@ -390,6 +358,18 @@ cudaError_t record_claim_bases(ClaimBases in, cudaStream_t stream) {
     if (!in.tables || !in.grid.blocks || !in.grid.count) return cudaErrorInvalidValue;
     build_bases<<<in.grid.count, threads, 0, stream>>>(in);
     return cudaPeekAtLastError();
+}
+
+cudaError_t prepare_claim_tiles(ClaimWeights in, unsigned* touched, cudaStream_t stream) {
+    if (!in.tiles.offsets || !touched || !in.extent || (in.count && !in.grid.count))
+        return cudaErrorInvalidValue;
+    const auto bytes = (1 + (in.extent - 1) / claim_weight_tile_rows) * sizeof(unsigned);
+    auto status = cudaMemsetAsync(touched, 0, bytes, stream);
+    if (status == cudaSuccess && in.count) {
+        gather<true><<<in.grid.count, threads, 0, stream>>>(in, touched);
+        status = cudaPeekAtLastError();
+    }
+    return status;
 }
 
 cudaError_t record_claim_weights(ClaimWeights in, cudaStream_t stream) {

@@ -7,6 +7,14 @@ namespace qwen_cuda {
 
 using akita_cuda::Ext;
 
+struct ClaimForm;
+struct ClaimWeightTiles {
+    const ClaimForm* forms{};
+    const unsigned* offsets{};
+    const unsigned* form_ids{};
+    const unsigned* touched{}; // tiles initialized before the histogram
+};
+
 // A partition of the live rows. All weights are device views. The two
 // optional numeric weights correspond to digit and address claims.
 struct SelectorInterval {
@@ -26,6 +34,9 @@ struct SelectorInput {
     const Ext *gamma, *beta, *range_tag;
     akita_cuda::Duplex* transcript;
     uint64_t* timing{}; // optional counters before the histogram, row rounds, and completion
+    ClaimWeightTiles numeric_tiles{};
+    Ext* numeric{};
+    size_t numeric_start{};
 };
 
 struct SelectorOutput {

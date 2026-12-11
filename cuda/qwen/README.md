@@ -58,7 +58,12 @@ the GPU. Per-layer `reductions`, `opening`, and `payload` files carry the
 proof and statement. The verifier reads public layout headers, verifies
 the compact reductions and recomputes the initial hidden state and every
 layer's weight commitment from the trusted checkpoint stream. It compares
-the consecutive hidden commitments and verifies the Akita chain.
+the consecutive hidden commitments and verifies the Akita chain. The following
+layer reuses the verified signed range of the carried hidden state when it
+fits the next input range. RMSNorm applies one rounding after both
+multiplications. Re-export model artifacts after updating the prover.
+The existing 128-token chain catalog still accepts the smaller selector
+layouts.
 
 Select `QWEN_GPU_PROFILE_OPENING=1` for fold timings on every layer.
 To compare selector scheduling, run the same five-layer case twice with

@@ -69,12 +69,6 @@ struct ClaimForm {
 
 inline constexpr size_t claim_weight_tile_rows = 2048;
 
-struct ClaimWeightTiles {
-    const ClaimForm* forms{};
-    const unsigned* offsets{};
-    const unsigned* form_ids{};
-};
-
 struct ClaimWeights {
     const ClaimForm* forms;
     unsigned count;
@@ -88,6 +82,7 @@ struct ClaimWeights {
     ClaimGrid grid{};
 };
 
+cudaError_t prepare_claim_tiles(ClaimWeights input, unsigned* touched, cudaStream_t stream);
 cudaError_t record_claim_weights(ClaimWeights input, cudaStream_t stream);
 
 // Batch v16 opening forms using the equality basis at the pooled challenge.

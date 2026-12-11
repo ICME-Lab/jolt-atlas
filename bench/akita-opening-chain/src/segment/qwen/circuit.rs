@@ -696,11 +696,13 @@ impl<'a> Builder<'a> {
                     coefficient: i64::from(factor),
                     left: 0,
                     right: 0,
+                    third: None,
                 },
                 Term {
                     coefficient: -(i64::try_from(divisor)?),
                     left: 1,
                     right: 2,
+                    third: None,
                 },
             ];
             if rem_bits != 0 {
@@ -709,6 +711,7 @@ impl<'a> Builder<'a> {
                     coefficient: -1,
                     left: 3,
                     right: 2,
+                    third: None,
                 });
             }
             self.equations.push(Equation {
@@ -720,40 +723,93 @@ impl<'a> Builder<'a> {
         }
 
         let len = x.len();
-        let widths = [super::NORM_SHIFT, bits, Q.ilog2(), bits];
-        let signed = (1 << 1) | (1 << 3);
+        let divisor = scale * Q;
+        let widths = [divisor.ilog2(), 0, 0, bits];
+        let signed = 1 << 3;
         self.native_region(NativeKind::NormEntries, len, &widths, signed);
         let groups = self.digit_tensors(len, &widths, signed);
         let mut values = Vec::new();
+        let mut operands: [Sequence; 5] = std::array::from_fn(|_| Sequence::default());
         for (i, (&x, &gain)) in x.iter().zip(gains.iter().cycle()).enumerate() {
             let (reciprocal, value) = rows[i / width];
             let witness = value.map(|value| {
-                let adjusted = self.read(x.into()) * value + scale / 2;
-                let q = adjusted.div_euclid(scale);
-                let product = q * self.read(gain.into()) + Q / 2;
+                let adjusted = self.read(x.into()) * value * self.read(gain.into()) + divisor / 2;
                 [
-                    adjusted.rem_euclid(scale),
-                    q,
-                    product.rem_euclid(Q),
-                    product.div_euclid(Q),
+                    adjusted.rem_euclid(divisor),
+                    0,
+                    0,
+                    adjusted.div_euclid(divisor),
                 ]
             });
-            let [rem, q, gain_rem, output] = self.store_digits(&groups, widths, i, witness)?;
+            let [rem, _, _, output] = self.store_digits(&groups, widths, i, witness)?;
             if let Some(value) = witness {
                 values.push(i32::try_from(value[3])?);
             }
-            self.constrain([
-                (1, x.into(), reciprocal),
-                (scale / 2, 1.into(), 1.into()),
-                (-scale, q, 1.into()),
-                (-1, rem, 1.into()),
-            ])?;
-            self.constrain([
-                (1, q, gain.into()),
-                (Q / 2, 1.into(), 1.into()),
-                (-Q, output, 1.into()),
-                (-1, gain_rem, 1.into()),
-            ])?;
+            if self.emit {
+                for (sequence, cell) in
+                    operands
+                        .iter_mut()
+                        .zip([x.into(), reciprocal, gain.into(), output, rem])
+                {
+                    let Value::Private(cell) = cell else {
+                        return Err("expected private RMSNorm operand".into());
+                    };
+                    sequence.push(i64::try_from(cell.offset)?);
+                }
+            }
+        }
+        if self.emit {
+            let pitch = len.next_power_of_two();
+            let private = [
+                x[0].group,
+                row_groups[7],
+                gains[0].group,
+                groups[3],
+                groups[0],
+            ];
+            let mut operands: Vec<_> = operands
+                .into_iter()
+                .zip(private)
+                .map(|(indices, group)| packed(Some(group), indices, 1, 1))
+                .collect();
+            // The rounding offset vanishes on the padded suffix.
+            let mut live = Sequence::default();
+            for _ in 0..len {
+                live.push(1);
+            }
+            operands.push(packed(None, live, 1, 1));
+            operands.push(Operand::Constant(1));
+            self.equations.push(Equation {
+                inner_len: 1,
+                rows: pitch,
+                operands,
+                terms: vec![
+                    Term {
+                        coefficient: 1,
+                        left: 0,
+                        right: 1,
+                        third: Some(2),
+                    },
+                    Term {
+                        coefficient: -(divisor as i64),
+                        left: 3,
+                        right: 6,
+                        third: None,
+                    },
+                    Term {
+                        coefficient: -1,
+                        left: 4,
+                        right: 6,
+                        third: None,
+                    },
+                    Term {
+                        coefficient: (divisor / 2) as i64,
+                        left: 5,
+                        right: 6,
+                        third: None,
+                    },
+                ],
+            });
         }
         Ok(self.finish_digit_tensor(groups[3], values, len))
     }
@@ -1208,6 +1264,7 @@ impl<'a> Builder<'a> {
                         coefficient: i64::try_from(coefficient)?,
                         left: indexes[2 * i],
                         right: indexes[2 * i + 1],
+                        third: None,
                     })
                 })
                 .collect::<Result<_>>()?;

@@ -25,16 +25,32 @@ pub(super) fn product_point(left: &[E], right: &[E]) -> E {
     })
 }
 
+const INV24: u64 = 14603672391686728316;
+
 fn interpolate(values: &[E], point: E) -> E {
     // The product and the equality-weighted product have degree two and three.
     let inv2 = E::new(F::from_u64((1u64 << 63) - 29), F::zero());
     let delta = values[1] - values[0];
     let second = values[2] - values[1] - delta;
     let mut result = values[0] + delta * point + second * inv2 * point * (point - E::one());
-    if values.len() == 4 {
+    if values.len() >= 4 {
         let inv6 = E::new(F::from_u64(3_074_457_345_618_258_593), F::zero());
         let third = values[3] - values[2] - (values[2] - values[1]) - second;
         result += third * inv6 * point * (point - E::one()) * (point - E::one() - E::one());
+        if values.len() == 5 {
+            let fourth = values[4]
+                - values[3]
+                - (values[3] - values[2])
+                - (values[3] - values[2] - (values[2] - values[1]))
+                - third;
+            let inv24 = ext(F::from_u64(INV24));
+            result += fourth
+                * inv24
+                * point
+                * (point - E::one())
+                * (point - ext(F::from_u64(2)))
+                * (point - ext(F::from_u64(3)));
+        }
     }
     result
 }
@@ -49,7 +65,7 @@ pub(super) fn round(
     let round_site: ProtocolSiteId = site(stage, index);
     exchange_extension_group::<F, E, _>(channel, round_site, coefficients)?;
     let r = ext_challenge(channel, round_site)?;
-    let mut values = [E::zero(); 4];
+    let mut values = [E::zero(); 5];
     values[0] = coefficients[0];
     values[1] = *claim - coefficients[0];
     values[2..=coefficients.len()].copy_from_slice(&coefficients[1..]);
@@ -62,12 +78,23 @@ pub(super) fn verify(
     stage: u32,
     rounds: usize,
     unweighted_rounds: usize,
+    claim: E,
+) -> Result<(Vec<E>, E)> {
+    verify_degree(channel, stage, rounds, unweighted_rounds, claim, 2)
+}
+
+pub(super) fn verify_degree(
+    channel: &mut impl ProofChannel,
+    stage: u32,
+    rounds: usize,
+    unweighted_rounds: usize,
     mut claim: E,
+    product_degree: usize,
 ) -> Result<(Vec<E>, E)> {
     let mut point = Vec::with_capacity(rounds);
     for index in 0..rounds {
-        let degree = if index < unweighted_rounds { 2 } else { 3 };
-        let mut coefficients = [E::zero(); 3];
+        let degree = product_degree + usize::from(index >= unweighted_rounds);
+        let mut coefficients = [E::zero(); 4];
         point.push(round(
             channel,
             stage,
@@ -275,6 +302,74 @@ pub(super) fn prove(
         point.push(r);
     }
     let mut terminal: Vec<_> = columns.iter().map(|column| column.at(0)).collect();
+    exchange_extension_group::<F, E, _>(channel, site(stage, point.len() + 1), &mut terminal)?;
+    Ok((point, terminal))
+}
+
+pub(super) type CubicTerm = (E, usize, usize, Option<usize>);
+
+pub(super) fn prove_cubic(
+    channel: &mut impl ProofChannel,
+    stage: u32,
+    mut columns: Vec<Column<'_>>,
+    terms: &[CubicTerm],
+    anchor: &[E],
+    unweighted: usize,
+) -> Result<(Vec<E>, Vec<E>)> {
+    let rounds = unweighted + anchor.len();
+    let mut point = Vec::with_capacity(rounds);
+    let mut claim = E::zero();
+    let mut prefix = E::one();
+    for index in 0..rounds {
+        let width = 1usize << (rounds - index);
+        let weighted = index >= unweighted;
+        let remaining = anchor.len().min(rounds - index - 1);
+        let rest = equality(&anchor[anchor.len() - remaining..]);
+        let retained = unweighted.saturating_sub(index + 1);
+        let at = [
+            E::zero(),
+            ext(F::from_u64(2)),
+            ext(F::from_u64(3)),
+            ext(F::from_u64(4)),
+        ];
+        let degree = 3 + usize::from(weighted);
+        let mut samples = [E::zero(); 4];
+        for row in 0..width / 2 {
+            for &(c, a, b, d) in terms {
+                let linear = |column: usize, z: E| {
+                    let lo = columns[column].at(2 * row);
+                    lo + (columns[column].at(2 * row + 1) - lo) * z
+                };
+                for j in 0..degree {
+                    let z = at[j];
+                    samples[j] += c
+                        * linear(a, z)
+                        * linear(b, z)
+                        * d.map_or(E::one(), |i| linear(i, z))
+                        * rest[row >> retained];
+                }
+            }
+        }
+        if weighted {
+            let a = anchor[index - unweighted];
+            for j in 0..degree {
+                samples[j] *= prefix * ((E::one() - a) + (a + a - E::one()) * at[j]);
+            }
+        }
+        let r = round(channel, stage, index, &mut samples[..degree], &mut claim)?;
+        if weighted {
+            let a = anchor[index - unweighted];
+            prefix *= (E::one() - a) + (a + a - E::one()) * r;
+        }
+        for column in &mut columns {
+            column.bind(r, width);
+        }
+        point.push(r);
+    }
+    let mut terminal = columns
+        .iter()
+        .map(|column| column.at(0))
+        .collect::<Vec<_>>();
     exchange_extension_group::<F, E, _>(channel, site(stage, point.len() + 1), &mut terminal)?;
     Ok((point, terminal))
 }

@@ -1,0 +1,8 @@
+Qwen3-0.6B checkpoint, first five layers, 128 tokens, CPU trace with one-rounding RMSNorm.
+This CPU trace entry point still exercises the standalone input range check on every layer. The CUDA export row counts are in qwen3-range-redesign.csv.
+layer=1 selector_rows=42998288 gated=(-8409, 4129) down=(-1711, 5825) hidden=(-3425, 8323)
+layer=2 selector_rows=42998288 gated=(-18698, 15037) down=(-8743, 3786) hidden=(-12409, 10042)
+layer=3 selector_rows=42998288 gated=(-3574792, 4309903) down=(-190612, 8336871) hidden=(-192084, 8335202)
+layer=4 selector_rows=42998288 gated=(-3487, 9131) down=(-1083, 3415) hidden=(-192320, 8334419)
+layer=5 selector_rows=42998288 gated=(-9028, 8079) down=(-1320, 3666) hidden=(-192639, 8333999)
+trace_complete layers=5 elapsed_s=38.064

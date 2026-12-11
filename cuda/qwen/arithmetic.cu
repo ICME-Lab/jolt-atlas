@@ -272,7 +272,7 @@ cudaError_t prepare_arithmetic(ArithmeticPlan** result, std::istream& input, Ari
             std::vector<Claim> claims;
             unsigned equations{};
         };
-        std::map<std::pair<size_t, size_t>, Batch> batches;
+        std::map<std::tuple<size_t, size_t, bool>, Batch> batches;
         for (size_t i = 0; i < count; ++i) {
             uint64_t frame, rows, pitch, columns;
             if (!frames.word(frame) || frame > SIZE_MAX) return cudaErrorInvalidValue;
@@ -280,34 +280,47 @@ cudaError_t prepare_arithmetic(ArithmeticPlan** result, std::istream& input, Ari
             if (!in.word(rows) || !in.word(pitch) || !in.word(columns) || !power_of_two(rows) ||
                 !power_of_two(pitch) || rows > (uint64_t{1} << 30) / pitch ||
                 !columns || columns > 128) return cudaErrorInvalidValue;
-            auto& batch = batches[{rows, pitch}];
-            const unsigned offset = unsigned(batch.columns.size());
-            batch.columns.resize(offset + columns);
+            Batch equation;
+            equation.columns.resize(columns);
             for (unsigned c = 0; c < columns; ++c) {
                 Claim claim{};
                 bool private_column = false;
                 status = prepare_column(plan->memory, in, rows, pitch, src, plan->device_digits,
-                    batch.columns[offset + c], claim, private_column);
+                    equation.columns[c], claim, private_column);
                 if (status != cudaSuccess) return status;
                 if (private_column) {
-                    claim.column = offset + c;
-                    batch.claims.push_back(claim);
+                    claim.column = c;
+                    equation.claims.push_back(claim);
                 }
             }
             uint64_t term_count;
-            if (!in.word(term_count) || !term_count || term_count > 256) return cudaErrorInvalidValue;
+            constexpr uint64_t cubic_flag = uint64_t{1} << 31;
+            if (!in.word(term_count)) return cudaErrorInvalidValue;
+            const bool cubic = term_count & cubic_flag;
+            term_count &= ~cubic_flag;
+            if (!term_count || term_count > 256) return cudaErrorInvalidValue;
+            auto& batch = batches[{rows, pitch, cubic}];
+            const unsigned offset = unsigned(batch.columns.size());
+            batch.columns.insert(batch.columns.end(), equation.columns.begin(), equation.columns.end());
+            for (auto claim : equation.claims) {
+                claim.column += offset;
+                batch.claims.push_back(claim);
+            }
             for (size_t t = 0; t < term_count; ++t) {
-                uint64_t c, l, r;
-                if (!in.word(c) || !in.word(l) || !in.word(r) || l >= columns || r >= columns)
+                uint64_t c, l, r, third = columns;
+                if (!in.word(c) || !in.word(l) || !in.word(r) || l >= columns || r >= columns ||
+                    (cubic && (!in.word(third) || third > columns)))
                     return cudaErrorInvalidValue;
                 batch.factors.push_back(from_signed(c));
-                batch.terms.push_back({nullptr, offset + unsigned(l), offset + unsigned(r), batch.equations});
+                batch.terms.push_back({nullptr, offset + unsigned(l), offset + unsigned(r), batch.equations,
+                                       third == columns ? UINT32_MAX : offset + unsigned(third)});
             }
             if (in.remaining) return cudaErrorInvalidValue;
             ++batch.equations;
         }
         for (auto& [shape, batch] : batches) {
-            const unsigned inner = log2(shape.second), outer = log2(shape.first), vars = inner + outer;
+            const auto [rows, pitch, cubic] = shape;
+            const unsigned inner = log2(pitch), outer = log2(rows), vars = inner + outer;
             auto& layout = batch.columns;
             auto& terms = batch.terms;
             const size_t columns = layout.size();
@@ -328,13 +341,13 @@ cudaError_t prepare_arithmetic(ArithmeticPlan** result, std::istream& input, Ari
             Ext* mixing{};
             if ((status = plan->memory.allocate(mixing, equation.mix_count)) != cudaSuccess) return status;
             equation.in = {device_columns, device_terms, unsigned(columns), unsigned(terms.size()), vars,
-                           inner, anchor, plan->zero, transcript, mixing};
+                           inner, anchor, plan->zero, transcript, mixing, cubic};
             equation.out = {nullptr, point, terminal, valid};
             for (auto& claim : equation.claims) {
                 claim.form.dimensions = 1;
                 claim.form.axis[0] = {point, nullptr, vars, 1, size_t{1} << vars, nullptr};
             }
-            equation.bytes = 32 * inner + 48 * outer + 16 * columns;
+            equation.bytes = 32 * inner + 48 * outer + 16 * (columns + (cubic ? vars : 0));
             plan->bytes += equation.bytes;
             plan->equations.push_back(std::move(equation));
         }
@@ -1409,6 +1422,15 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
         ClaimWeights numeric_work{};
         if ((status = route_shout_numbers(plan, number_forms, numeric, native.rows, numeric_work)) != cudaSuccess)
             return status;
+        if (numeric_work.tiles.offsets) {
+            unsigned* touched{};
+            const auto tile_count = 1 + (native.rows - 1) / claim_weight_tile_rows;
+            if ((status = plan->memory.allocate(touched, tile_count)) != cudaSuccess) return status;
+            status = prepare_claim_tiles(numeric_work, touched, cudaStreamPerThread);
+            if (status == cudaSuccess) status = cudaStreamSynchronize(cudaStreamPerThread);
+            if (status != cudaSuccess) return status;
+            numeric_work.tiles.touched = touched;
+        }
         steps.emplace_back(numeric_work);
 
         if (timing) steps.emplace_back(Mark{timing + 3 * shard_count + 1});
@@ -1454,7 +1476,8 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
             for (unsigned i = 0; i < 3; ++i) steps.emplace_back(Draw{channel, coins + i, 1, valid});
             steps.emplace_back(Reduction<SelectorInput, SelectorOutput>{
                 {src.selector_keys + begin, gpu_intervals, unsigned(intervals.size()), live, variables[s] - 4,
-                 anchor, coins, coins + 1, coins + 2, channel, timing ? timing + 3 * s : nullptr},
+                 anchor, coins, coins + 1, coins + 2, channel, timing ? timing + 3 * s : nullptr,
+                 numeric_work.tiles, numeric, begin},
                 {proof, const_cast<Ext*>(shards[s].point), const_cast<Ext*>(shards[s].value), roots + s, hamming + s, valid}});
             proof += 48 * variables[s] + 32;
             begin = end;

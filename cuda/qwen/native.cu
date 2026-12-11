@@ -157,7 +157,9 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
     for (unsigned i = 0; i < 4; ++i) {
         const auto& norm = kind(Kind::NormRows)[i];
         const auto& entries = kind(Kind::NormEntries)[i];
-        if (norm.len != row_counts[i] || entries.len != row_counts[i] * widths[i]) return false;
+        if (norm.len != row_counts[i] || entries.len != row_counts[i] * widths[i] ||
+            entries.values[0].bits != 26 || entries.values[1].bits || entries.values[2].bits ||
+            entries.values[3].bits != shape.attention.activation_bits) return false;
         for (unsigned j = 0; j < 10; ++j) f.normal[i].rows[j] = view(norm.values[j], keys);
         for (unsigned j = 0; j < 4; ++j) f.normal[i].entries[j] = view(entries.values[j], keys);
     }

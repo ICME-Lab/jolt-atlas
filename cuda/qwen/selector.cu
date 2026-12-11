@@ -1,6 +1,7 @@
 #include "selector.cuh"
 
 #include "proof_wire.cuh"
+#include "claim-weight.cuh"
 #include <algorithm>
 
 namespace qwen_cuda {
@@ -11,7 +12,7 @@ __device__ constexpr Ext zero() { return {}; }
 __device__ constexpr Ext one() { return {1, 0}; }
 
 constexpr unsigned threads = 128, lanes = 16, max_blocks = 2048;
-constexpr unsigned histogram_blocks = 256, tail_bits = 8;
+constexpr unsigned tail_bits = 8;
 constexpr unsigned compact_rounds = 3, max_branches = 1u << (compact_rounds - 1);
 constexpr unsigned interval_rows = 4 * threads, max_band_pairs = 1024;
 
@@ -97,9 +98,14 @@ EqualityTables equality_tables(unsigned variables) {
     return tables;
 }
 
+unsigned histogram_blocks(SelectorInput in) {
+    const unsigned limit = in.numeric_tiles.touched ? max_blocks : 256;
+    return unsigned(std::min<size_t>((in.live + threads - 1) / threads, limit));
+}
+
 Workspace workspace(Arena& a, SelectorInput in) {
     const auto tables = equality_tables(in.row_variables);
-    return {a.take<Bin>(size_t(in.interval_count) * histogram_blocks * lanes),
+    return {a.take<Bin>(size_t(in.interval_count) * histogram_blocks(in) * lanes),
         a.take<Bin>(size_t(in.interval_count) * lanes),
         a.take<Ext>(tables.offsets[tables.count]), nullptr,
         a.take<Ext>(lanes), a.take<Ext>(in.interval_count), a.take<Ext>(1), a.take<Ext>(4),
@@ -184,7 +190,14 @@ __global__ void histogram(SelectorInput in, SelectorOutput out, Workspace w) {
         if (at < size && key >= lanes) atomicAnd(out.valid, 0u);
         const unsigned peers = __match_any_sync(0xffffffff, min(key, lanes));
         if (key < lanes) {
-            Ext numeric = range.digit ? range.digit[at] : zero();
+            const auto cell = in.numeric_start + range.begin + at;
+            Ext numeric{};
+            if (in.numeric_tiles.touched && !in.numeric_tiles.touched[cell / claim_weight_tile_rows]) {
+                numeric = claim_tile_weight(in.numeric_tiles, cell);
+                in.numeric[cell] = numeric;
+            } else if (range.digit) {
+                numeric = range.digit[at];
+            }
             if (range.address) numeric = numeric + range.address[at];
             const Ext form = range.form_weight ? range.form_weight[at] : zero();
             const Bin sum = peer_sum({row_equality(w, in.row_variables, range.begin + at), numeric, form}, peers, lane);
@@ -202,15 +215,15 @@ __global__ void histogram(SelectorInput in, SelectorOutput out, Workspace w) {
             const Bin b = bins[i][lane];
             total = {total.equality + b.equality, total.numeric + b.numeric, total.form + b.form};
         }
-        w.partials[(size_t(blockIdx.y) * histogram_blocks + blockIdx.x) * lanes + lane] = total;
+        w.partials[(size_t(blockIdx.y) * gridDim.x + blockIdx.x) * lanes + lane] = total;
     }
 }
 
-__global__ void merge(Workspace w) {
+__global__ void merge(Workspace w, unsigned blocks) {
     const unsigned lane = threadIdx.x, key = blockIdx.x;
     Bin sum{};
-    for (unsigned j = lane; j < histogram_blocks; j += 32) {
-        const Bin x = w.partials[(size_t(blockIdx.y) * histogram_blocks + j) * lanes + key];
+    for (unsigned j = lane; j < blocks; j += 32) {
+        const Bin x = w.partials[(size_t(blockIdx.y) * blocks + j) * lanes + key];
         sum = {sum.equality + x.equality, sum.numeric + x.numeric, sum.form + x.form};
     }
     const Bin total{uniform_sum(sum.equality), uniform_sum(sum.numeric), uniform_sum(sum.form)};
@@ -588,7 +601,8 @@ cudaError_t record_selector(SelectorInput in, SelectorOutput out, void* memory, 
     const auto need = selector_workspace_bytes(in);
     if (!need || bytes < need || !memory || uintptr_t(memory) % alignof(Ext) ||
         !in.keys || !in.intervals || !in.anchor || !in.gamma || !in.beta || !in.range_tag ||
-        !in.transcript || !out.proof || !out.point || !out.value || !out.root || !out.hamming || !out.valid)
+        !in.transcript || !out.proof || !out.point || !out.value || !out.root || !out.hamming || !out.valid ||
+        (in.numeric_tiles.touched && (!in.numeric || !in.numeric_tiles.offsets || !in.numeric_tiles.forms)))
         return cudaErrorInvalidValue;
     Arena a{static_cast<uint8_t*>(memory)};
     const auto w = workspace(a, in);
@@ -602,8 +616,9 @@ cudaError_t record_selector(SelectorInput in, SelectorOutput out, void* memory, 
     const size_t hint_count = (in.live + interval_rows - 1) / interval_rows;
     interval_hints<<<grid(hint_count), threads, 0, stream>>>(in, w, hint_count);
     validate_intervals<<<grid(in.interval_count), threads, 0, stream>>>(in, out);
-    histogram<<<dim3(histogram_blocks, in.interval_count), threads, 0, stream>>>(in, out, histogram_work);
-    merge<<<dim3(lanes, in.interval_count), 32, 0, stream>>>(w);
+    const unsigned bins = histogram_blocks(in);
+    histogram<<<dim3(bins, in.interval_count), threads, 0, stream>>>(in, out, histogram_work);
+    merge<<<dim3(lanes, in.interval_count), 32, 0, stream>>>(w, bins);
     lane_rounds<<<1, 32, 0, stream>>>(in, out, w);
     forms<<<grid(in.interval_count), threads, 0, stream>>>(in, out, w);
     if (in.timing) mark_selector<<<1, 1, 0, stream>>>(in.timing + 1);

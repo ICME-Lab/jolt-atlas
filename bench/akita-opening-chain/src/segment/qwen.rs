@@ -155,6 +155,21 @@ impl Layout {
                 return Err("Qwen3 RMSNorm exceeds the fp64 margin".into());
             }
         }
+        // mean = floor(4096 * sum(x²) / width) and epsilon >= 1 imply
+        // |x| / root <= sqrt(width) / 32 for the positive integer root.
+        let width = hidden.max(head_width) as u128;
+        let ceil_root = width.isqrt();
+        let ceil_root = ceil_root + u128::from(ceil_root * ceil_root != width);
+        let gain_bits = self
+            .qk_gain_bits
+            .into_iter()
+            .fold(self.weight_bits, u32::max);
+        let gain = 1u128 << (gain_bits - 1);
+        let unrounded = 2 * ceil_root * Q as u128 * NORM_SCALE as u128 + activation;
+        let divisor = (Q * NORM_SCALE) as u128;
+        if unrounded * gain + (activation + 2) * divisor >= FIELD_MARGIN {
+            return Err("Qwen3 fused RMSNorm exceeds the fp64 margin".into());
+        }
         let gated = 1_u128 << (GATED_BITS - 1);
         for bound in [
             // The down equation uses the difference of two bounded residuals.
@@ -179,7 +194,7 @@ impl Layout {
     /// The weights are seven row-major projection matrices (Q, K, V, O,
     /// gate, up, down), then the four RMS gains (input, Q, K, post-attention).
     pub fn compile(&self, group_roles: GroupRoles) -> Result<Program> {
-        let (program, _) = self.build(group_roles, None, None, false, false)?;
+        let (program, _) = self.build(group_roles, None, None, false, false, true)?;
         Ok(program)
     }
 
@@ -189,7 +204,14 @@ impl Layout {
         input: &[i64],
         weights: &[i64],
     ) -> Result<super::Witness> {
-        let (_, source) = self.build(group_roles, Some((input, weights)), None, false, false)?;
+        let (_, source) = self.build(
+            group_roles,
+            Some((input, weights)),
+            None,
+            false,
+            false,
+            true,
+        )?;
         source.ok_or_else(|| "missing Qwen3 witness".into())
     }
 
@@ -268,7 +290,9 @@ impl Layout {
         roles: GroupRoles,
         weights: &RegisteredWeights,
     ) -> Result<Program> {
-        Ok(self.build(roles, None, Some(weights), false, false)?.0)
+        Ok(self
+            .build(roles, None, Some(weights), false, false, true)?
+            .0)
     }
 
     pub fn execute_registered(
@@ -278,9 +302,16 @@ impl Layout {
         input: &[i64],
         weights: &[i64],
     ) -> Result<super::Witness> {
-        self.build(roles, Some((input, weights)), Some(model), false, false)?
-            .1
-            .ok_or_else(|| "missing Qwen3 witness".into())
+        self.build(
+            roles,
+            Some((input, weights)),
+            Some(model),
+            false,
+            false,
+            true,
+        )?
+        .1
+        .ok_or_else(|| "missing Qwen3 witness".into())
     }
 
     pub fn trace_registered(
@@ -291,7 +322,7 @@ impl Layout {
     ) -> Result<super::Witness> {
         self.validate()?;
         self.check_weight_values(weights)?;
-        self.build(roles, Some((input, weights)), None, true, false)?
+        self.build(roles, Some((input, weights)), None, true, false, true)?
             .1
             .ok_or_else(|| "missing Qwen3 witness".into())
     }
@@ -302,14 +333,54 @@ impl Layout {
     }
 
     pub fn registered_layout(&self, roles: GroupRoles) -> Result<(Vec<usize>, usize)> {
-        let (program, _) = self.build(roles, None, None, true, false)?;
+        let (program, _) = self.build(roles, None, None, true, false, true)?;
         Ok((program.sizes, program.selector_rows))
+    }
+
+    /// The chain verifier supplies the width proved for the same incoming commitment.
+    pub fn compile_cuda(
+        &self,
+        weights: &RegisteredWeights,
+        input_range: Option<u32>,
+    ) -> Result<Program> {
+        Ok(self
+            .build(
+                [0, 1, 2],
+                None,
+                Some(weights),
+                false,
+                false,
+                self.check_input_range(input_range)?,
+            )?
+            .0)
+    }
+
+    fn check_input_range(&self, prior: Option<u32>) -> Result<bool> {
+        if prior == Some(0) {
+            return Err("invalid Qwen3 carried input range".into());
+        }
+        Ok(prior.is_none_or(|bits| bits > self.activation_bits))
     }
 
     /// Encode the exact native selector destinations from a public checkpoint
     /// header. This uses the same allocation order as the verifier's program.
     pub fn write_cuda_selector_layout(&self, mut out: impl std::io::Write) -> Result<()> {
-        let (program, _) = self.build([0, 1, 2], None, None, true, true)?;
+        self.write_cuda_selector_layout_with_range(&mut out, None)
+    }
+
+    pub fn write_cuda_selector_layout_with_range(
+        &self,
+        mut out: impl std::io::Write,
+        input_range: Option<u32>,
+    ) -> Result<()> {
+        let (program, _) = self.build(
+            [0, 1, 2],
+            None,
+            None,
+            true,
+            true,
+            self.check_input_range(input_range)?,
+        )?;
         let mut header = vec![program.selector_rows];
         header.extend(program.digit_sizes);
         header.extend([
@@ -372,6 +443,7 @@ impl Layout {
         registered: Option<&RegisteredWeights>,
         sizing: bool,
         native: bool,
+        check_input: bool,
     ) -> Result<(Program, Option<super::Witness>)> {
         self.validate()?;
         if roles.iter().any(|&role| role >= roles.len())
@@ -432,9 +504,16 @@ impl Layout {
                 }
             }
         }
-        b.native_region(NativeKind::Input, x.len(), &[self.activation_bits], 1);
-        for &cell in &x {
-            b.signed(cell, self.activation_bits)?;
+        b.native_region(
+            NativeKind::Input,
+            x.len(),
+            &[if check_input { self.activation_bits } else { 0 }],
+            1,
+        );
+        if check_input {
+            for &cell in &x {
+                b.signed(cell, self.activation_bits)?;
+            }
         }
 
         let u = self.norm(&mut b, &x, &gains[0])?;

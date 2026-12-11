@@ -89,7 +89,11 @@ fn commitment(
     )?)
 }
 
-fn bind(layout: &Layout, mut groups: Vec<CommittedGroup<F>>) -> Result<Segment> {
+fn bind(
+    layout: &Layout,
+    mut groups: Vec<CommittedGroup<F>>,
+    input_range: Option<u32>,
+) -> Result<Segment> {
     if groups.len() < 4 {
         return Err("expected input, weights, selectors and output commitments".into());
     }
@@ -98,7 +102,7 @@ fn bind(layout: &Layout, mut groups: Vec<CommittedGroup<F>>) -> Result<Segment> 
     groups.push(output);
     let model = layout.trusted_registration(groups[1].clone())?;
     layout
-        .compile_registered([0, 1, 2], &model)?
+        .compile_cuda(&model, input_range)?
         .bind_sharded(groups, vec![1; 3], selectors)
 }
 
@@ -128,7 +132,7 @@ pub(super) fn export(layout: &Layout, catalog: &[u8], index: usize, dir: &Path) 
         return Err("CUDA opening requires the sumcheck-round-no-Pow policy".into());
     }
 
-    export_model(layout, &groups, dir)?;
+    export_model(layout, &groups, dir, None)?;
     let id = spongefish::derive_session_id::<Shake128>(&akita_transcript::STANDALONE_SESSION_TAG);
     fs::write(dir.join("opening-session-id"), id.as_bytes())?;
     let preamble = [
@@ -146,8 +150,13 @@ pub(super) fn export(layout: &Layout, catalog: &[u8], index: usize, dir: &Path) 
     Ok(())
 }
 
-fn export_model(layout: &Layout, groups: &[CommittedGroup<F>], dir: &Path) -> Result<()> {
-    let segment = bind(layout, groups.to_vec())?;
+fn export_model(
+    layout: &Layout,
+    groups: &[CommittedGroup<F>],
+    dir: &Path,
+    input_range: Option<u32>,
+) -> Result<()> {
+    let segment = bind(layout, groups.to_vec(), input_range)?;
     fs::create_dir_all(dir)?;
     let mut binding = BufWriter::new(File::create(dir.join("binding"))?);
     let offsets = segment.write_cuda_binding(&mut binding)?;
@@ -157,7 +166,10 @@ fn export_model(layout: &Layout, groups: &[CommittedGroup<F>], dir: &Path) -> Re
     segment.write_cuda_nonlinear(BufWriter::new(File::create(dir.join("nonlinear"))?))?;
     let model_preamble = Segment::cuda_reduction_preamble();
     fs::write(dir.join("model-preamble"), model_preamble)?;
-    layout.write_cuda_selector_layout(BufWriter::new(File::create(dir.join("selectors"))?))?;
+    layout.write_cuda_selector_layout_with_range(
+        BufWriter::new(File::create(dir.join("selectors"))?),
+        input_range,
+    )?;
 
     let mut out = BufWriter::new(File::create(dir.join("commitments"))?);
     out.write_all(b"QW17COM1")?;
@@ -214,7 +226,7 @@ pub(super) fn statement(
     if !payload.is_empty() {
         return Err("extra bytes in GPU commitment payloads".into());
     }
-    let segment = bind(layout, groups)?;
+    let segment = bind(layout, groups, None)?;
     let mut out = BufWriter::new(File::create(output)?);
     super::artifact::write_statement(&mut out, layout, &segment, &catalog.to_artifact_bytes()?)?;
     out.flush()?;
@@ -307,7 +319,7 @@ pub(super) fn chain_case(
         .unwrap();
     let scheme = AkitaCommitmentScheme::new(catalog.clone());
     let setup = scheme.setup_prover(vars, groups)?;
-    let mut domain = b"atlas/forward-segment/akita-chain/v1qwen3/q10/cuda-chain/v1".to_vec();
+    let mut domain = b"atlas/forward-segment/akita-chain/v1qwen3/q10/cuda-chain/v2".to_vec();
     word(&mut domain, count)?;
     let mut checkpoint = BufReader::new(File::open(checkpoint_path)?);
     let mut opening = Vec::new();
@@ -338,6 +350,7 @@ pub(super) fn chain_case(
         .map(|v| v.opening_chain(&opening, &domain, SetupPolicy::Check(None)));
     let mut boundary = None;
     let mut dimensions = None;
+    let mut input_range = None;
     for (i, (&(index, row), shape)) in rows.iter().zip(&shapes).enumerate() {
         let layout = super::chain::read_layout(&mut checkpoint)?;
         if dimensions
@@ -399,7 +412,7 @@ pub(super) fn chain_case(
                 }
             }
             boundary = fresh.last().cloned();
-            let segment = bind(&layout, fresh)?;
+            let segment = bind(&layout, fresh, input_range)?;
             let evaluations = segment.verify_compact(&fs::read(stage.join("reductions"))?)?;
             let statement = akita::statement(&segment, row.selection(), evaluations)?;
             if i + 1 == count {
@@ -417,7 +430,7 @@ pub(super) fn chain_case(
             let fresh = profiles
                 .map(|p| commitment(*p, None))
                 .collect::<Result<Vec<_>>>()?;
-            export_model(&layout, &fresh, &stage)?;
+            export_model(&layout, &fresh, &stage, input_range)?;
             let (grinding, mut descriptor) = transcript_instance_descriptor::<F, Config>(
                 setup.expanded.descriptor(),
                 shape,
@@ -463,6 +476,7 @@ pub(super) fn chain_case(
             fs::write(stage.join("carry-prefix"), prefix)?;
             fs::write(stage.join("row"), index.to_string())?;
         }
+        input_range = Some(layout.activation_bits);
     }
     if checkpoint.stream_position()? != checkpoint.get_ref().metadata()?.len() {
         return Err("CUDA chain checkpoint length differs from the selected layer count".into());

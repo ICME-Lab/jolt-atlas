@@ -88,6 +88,7 @@ fn projection_residual() -> akita_fold_check::segment::Result<()> {
         coefficient,
         left,
         right,
+        third: None,
     };
     let lookup = Lookup {
         packed_address: false,

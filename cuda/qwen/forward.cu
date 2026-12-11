@@ -75,12 +75,11 @@ __global__ void normalize(const int32_t* input, const int32_t* gain, int32_t* ou
     for (unsigned col = threadIdx.x; col < width; col += threads) {
         const size_t i = begin + col;
         const int64_t x = checked(input[i], bits, valid);
-        const int64_t n = x * reciprocal + norm_scale / 2;
-        const int64_t q = n >> norm_shift, rem = uint64_t(n) & (norm_scale - 1);
-        const int64_t adjusted = q * checked(gain[col], gain_bits, valid) + scale / 2;
-        const int32_t value = checked(adjusted >> 10, bits, valid);
-        const int64_t fields[]{rem, q, int64_t(uint64_t(adjusted) & 1023), value};
-        for (unsigned j = 0; j < 4; ++j) emit(digits.entries[j], i, uint64_t(fields[j]), valid);
+        constexpr int64_t divisor = norm_scale * scale;
+        const int64_t adjusted = x * reciprocal * checked(gain[col], gain_bits, valid) + divisor / 2;
+        const int32_t value = checked(adjusted >> (norm_shift + 10), bits, valid);
+        emit(digits.entries[0], i, uint64_t(adjusted) & (divisor - 1), valid);
+        emit(digits.entries[3], i, uint64_t(value), valid);
         output[i] = value;
     }
 }
@@ -204,7 +203,8 @@ cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream, Forwar
     const auto mark = [&](ForwardBoundary boundary) {
         return !boundaries || cudaEventRecord(boundaries[boundary], stream) == cudaSuccess;
     };
-    input_digits<<<blocks(hidden), threads, 0, stream>>>(in.hidden, hidden, a.activation_bits, d.input, trace.valid);
+    if (d.input.bits)
+        input_digits<<<blocks(hidden), threads, 0, stream>>>(in.hidden, hidden, a.activation_bits, d.input, trace.valid);
     norm(0, in.hidden, trace.normal, a.tokens, s.hidden, s.weight_bits);
     if (!mark(input_normalization)) return CUBLAS_STATUS_EXECUTION_FAILED;
     auto status = project(0, trace.normal, trace.query, nullptr, true);

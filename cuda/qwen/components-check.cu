@@ -232,7 +232,9 @@ void selector_case(cudaStream_t stream, unsigned bits, size_t live, size_t split
 
 void selector_check(cudaStream_t stream) {
     selector_case(stream, 7, 69, 31, "shout_69");
+    selector_case(stream, 9, 449, 303, "shout_449");
     selector_case(stream, 10, 769, 311, "shout_769");
+    selector_case(stream, 11, 1091, 1021, "shout_1091");
     selector_case(stream, 13, 4103, 1863, "shout_4103");
 }
 

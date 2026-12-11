@@ -12,6 +12,7 @@ __device__ constexpr Ext one() { return {1, 0}; }
 
 constexpr unsigned threads = 128, lanes = 16, max_blocks = 2048;
 constexpr unsigned histogram_blocks = 256, tail_bits = 8;
+constexpr unsigned compact_rounds = 3, max_branches = 1u << (compact_rounds - 1);
 constexpr unsigned interval_rows = 4 * threads, max_band_pairs = 1024;
 
 struct Bin { Ext equality, numeric, form; };
@@ -31,11 +32,14 @@ struct Products {
 };
 struct Accumulator {
     Products constant, linear, quadratic;
-    __device__ void add(Ext a, Ext b, Ext eq) {
+    __device__ void add_with_constant(Ext a, Ext b, Ext eq, Ext initial) {
         const Ext delta = b - a;
-        constant.add(eq, a * (a - one()));
+        constant.add(eq, initial);
         linear.add(eq, delta * (a + a - one()));
         quadratic.add(eq, delta * delta);
+    }
+    __device__ void add(Ext a, Ext b, Ext eq) {
+        add_with_constant(a, b, eq, a * (a - one()));
     }
     __device__ BooleanCoefficients value() const {
         return {constant.value(), linear.value(), quadratic.value()};
@@ -43,10 +47,16 @@ struct Accumulator {
 };
 struct State { Ext claim, booleanity, prefix; };
 
+struct Branch {
+    Ext selector[lanes], numeric, range[4];
+};
+
 struct Workspace {
     Bin *partials, *bins;
     Ext *low, *high, *mass, *form, *scale, *range;
     Pair *large, *small;
+    Branch* branches;
+    Ext *weighted_forms, *initial_boolean;
     unsigned* interval_hint;
     Coefficients* sums;
     State* state;
@@ -76,7 +86,8 @@ Workspace workspace(Arena& a, SelectorInput in) {
         a.take<Bin>(size_t(in.interval_count) * lanes),
         a.take<Ext>(size_t{1} << ((vars + 1) / 2)), a.take<Ext>(size_t{1} << (vars / 2)),
         a.take<Ext>(lanes), a.take<Ext>(in.interval_count), a.take<Ext>(1), a.take<Ext>(4),
-        a.take<Pair>(2 * ((in.live + 3) / 4)), a.take<Pair>(2 * ((in.live + 7) / 8)),
+        a.take<Pair>(2 * ((in.live + 15) / 16)), a.take<Pair>(2 * ((in.live + 7) / 8)),
+        a.take<Branch>(max_branches), a.take<Ext>(size_t(in.interval_count) * max_branches), a.take<Ext>(lanes),
         a.take<unsigned>((in.live + interval_rows - 1) / interval_rows), a.take<Coefficients>(max_blocks),
         a.take<State>(1)};
 }
@@ -302,19 +313,58 @@ __global__ void interval_hints(SelectorInput in, Workspace w, size_t count) {
     }
 }
 
-__device__ Pair source(SelectorInput in, Workspace w, size_t i, Ext eq, unsigned hint) {
-    if (i >= in.live) return {zero(), *in.gamma * eq};
-    const unsigned index = hint == in.interval_count ? locate(in, i) : hint;
-    if (index == in.interval_count) return {zero(), zero()};
-    const auto range = in.intervals[index];
-    if (i < range.begin || range.width < 1 || range.width > 4) return {zero(), zero()};
-    const unsigned key = in.keys[i];
-    Ext linear = (*in.gamma + (range.width < 4 ? w.range[range.width] : zero())) * eq;
-    const size_t offset = i - range.begin;
-    if (range.digit) linear = linear + range.digit[offset] * *w.scale;
-    if (range.address) linear = linear + range.address[offset] * *w.scale;
-    if (range.form_weight) linear = linear + range.form_weight[offset] * w.form[index];
-    return {key < lanes ? w.mass[key] : zero(), linear};
+__global__ void compact_tables(SelectorInput in, SelectorOutput out, Workspace w, unsigned round) {
+    const unsigned branches = 1u << round;
+    for (size_t i = blockIdx.x * size_t(threads) + threadIdx.x;
+         i < max(size_t(branches * lanes), size_t(branches) * in.interval_count);
+         i += size_t(gridDim.x) * threads) {
+        const unsigned branch = i & (branches - 1);
+        const size_t item = i >> round;
+        const Ext binding = equality(out.point + 4, round, branch);
+        if (item < lanes) {
+            const Ext mass = w.mass[item];
+            w.branches[branch].selector[item] = binding * mass;
+            if (!round) w.initial_boolean[item] = mass * (mass - one());
+            if (!item) {
+                auto& values = w.branches[branch];
+                values.numeric = binding * *w.scale;
+                const Ext weight = binding * equality(in.anchor + 4, round, branch);
+                for (unsigned bits = 1; bits < 4; ++bits) values.range[bits] = weight * w.range[bits];
+            }
+        }
+        if (item < in.interval_count) w.weighted_forms[i] = binding * w.form[item];
+    }
+}
+
+template<unsigned bound>
+__device__ Pair compact_row(SelectorInput in, Workspace w, size_t row, Ext eq, Ext gamma, unsigned hint) {
+    Pair result{};
+    Ext range_weight = gamma;
+    const size_t first = row << bound;
+    #pragma unroll
+    for (unsigned branch = 0; branch < (1u << bound); ++branch) {
+        const size_t i = first + branch;
+        if (i >= in.live) break;
+        const unsigned index = hint == in.interval_count ? locate(in, i) : hint;
+        if (index == in.interval_count) continue;
+        const auto range = in.intervals[index];
+        if (i < range.begin || range.width < 1 || range.width > 4) continue;
+        const auto& weights = w.branches[branch];
+        const unsigned key = in.keys[i];
+        if (key < lanes) result.selector = result.selector + weights.selector[key];
+        if (range.width < 4) range_weight = range_weight + weights.range[range.width];
+        const size_t offset = i - range.begin;
+        Ext numeric{};
+        if (range.digit) numeric = range.digit[offset];
+        if (range.address) numeric = numeric + range.address[offset];
+        if (range.digit || range.address) result.linear = result.linear + numeric * weights.numeric;
+        if (range.form_weight) {
+            const Ext form = w.weighted_forms[(size_t(index) << bound) + branch];
+            result.linear = result.linear + range.form_weight[offset] * form;
+        }
+    }
+    result.linear = result.linear + range_weight * eq;
+    return result;
 }
 
 __device__ Pair fold_pair(Pair a, Pair b, Ext r) {
@@ -355,27 +405,15 @@ __device__ Samples samples(Coefficients c, State state, Ext anchor) {
             Ext{3, 0} * g1 - g0 - g0 + Ext{6, 0} * q + Ext{24, 0} * v};
 }
 
-__device__ Pair prior(SelectorInput in, Workspace w, const Pair* from, size_t i) {
-    if (from) return from[i];
-    return source(in, w, i, equality(in.anchor + 4, in.row_variables, i), in.interval_count);
-}
-
 template<unsigned mode>
 __global__ void row_partials(SelectorInput in, SelectorOutput out, Workspace w, unsigned round,
                              const Pair* previous, Pair* current, size_t active,
                              size_t pairs, unsigned low_bits, size_t band_pairs) {
     const size_t mask = (size_t{1} << low_bits) - 1;
     const unsigned lane = threadIdx.x & 31;
-    const Ext r = mode ? out.point[round + 3] : zero();
+    const Ext r = mode >= compact_rounds ? out.point[round + 3] : zero();
     const Ext anchor = in.anchor[round + 4], a0 = one() - anchor;
-    Ext row_weight[4];
-    if constexpr (mode == 1) {
-        const Ext bound = in.anchor[4], left = one() - bound;
-        row_weight[0] = a0 * left;
-        row_weight[1] = a0 * bound;
-        row_weight[2] = anchor * left;
-        row_weight[3] = anchor * bound;
-    }
+    const Ext gamma = *in.gamma * w.state->prefix;
     Products linear0{}, linear2{};
     BooleanCoefficients boolean{};
     for (size_t band = blockIdx.x; band * band_pairs < pairs; band += gridDim.x) {
@@ -385,34 +423,32 @@ __global__ void row_partials(SelectorInput in, SelectorOutput out, Workspace w, 
         for (size_t i = begin + threadIdx.x; i < end; i += threads) {
             const Ext low = w.low[i & mask];
             Pair a, b;
-            if constexpr (mode == 2) {
+            if constexpr (mode >= compact_rounds) {
                 a = fold_pair(previous[4 * i], previous[4 * i + 1], r);
                 if (2 * i + 1 < active)
                     b = fold_pair(previous[4 * i + 2], previous[4 * i + 3], r);
                 else
-                    b = {zero(), *in.gamma * w.state->prefix * low * high * anchor};
+                    b = {zero(), gamma * low * high * anchor};
             } else {
-                constexpr unsigned stride = mode == 0 ? 2 : 4;
-                const size_t row = stride * i;
-                const unsigned hint = row < in.live ? w.interval_hint[row / interval_rows] : in.interval_count;
+                const size_t row = (2 * i) << mode;
+                // Each source group is aligned and fits in one interval-hint tile.
+                const unsigned hint = w.interval_hint[row / interval_rows];
                 const Ext eq = low * high;
-                if constexpr (mode == 0) {
-                    a = source(in, w, row, eq * a0, hint);
-                    b = source(in, w, row + 1, eq * anchor, hint);
-                } else {
-                    a = fold_pair(source(in, w, row, eq * row_weight[0], hint),
-                                  source(in, w, row + 1, eq * row_weight[1], hint), r);
-                    b = fold_pair(source(in, w, row + 2, eq * row_weight[2], hint),
-                                  source(in, w, row + 3, eq * row_weight[3], hint), r);
-                }
+                a = compact_row<mode>(in, w, 2 * i, eq * a0, gamma, hint);
+                b = compact_row<mode>(in, w, 2 * i + 1, eq * anchor, gamma, hint);
             }
-            if constexpr (mode != 0) {
+            if constexpr (mode + 1 >= compact_rounds) {
                 current[2 * i] = a;
                 current[2 * i + 1] = b;
             }
             linear0.add(a.selector, a.linear);
             linear2.add(b.selector - a.selector, b.linear - a.linear);
-            sum.add(a.selector, b.selector, low);
+            if constexpr (mode == 0) {
+                const unsigned key = in.keys[2 * i];
+                sum.add_with_constant(a.selector, b.selector, low, key < lanes ? w.initial_boolean[key] : zero());
+            } else {
+                sum.add(a.selector, b.selector, low);
+            }
         }
         const auto local = warp_boolean(sum.value());
         if (!lane) {
@@ -457,13 +493,18 @@ __global__ void tail(SelectorInput in, SelectorOutput out, Workspace w, unsigned
     const unsigned lane = threadIdx.x;
     unsigned count = 1u << (in.row_variables - first);
     const Ext r = first ? out.point[first + 3] : zero();
+    const Ext gamma = *in.gamma * w.state->prefix;
     const size_t active = ((in.live - 1) >> first) + 1;
     for (unsigned i = lane; i < count; i += threads) {
-        if (i >= active)
-            work[0][i] = {zero(), *in.gamma * w.state->prefix *
-                equality(in.anchor + 4 + first, in.row_variables - first, i)};
-        else if (first) work[0][i] = fold_pair(prior(in, w, previous, 2 * i), prior(in, w, previous, 2 * i + 1), r);
-        else work[0][i] = prior(in, w, nullptr, i);
+        const Ext eq = equality(in.anchor + 4 + first, in.row_variables - first, i);
+        if (i >= active) work[0][i] = {zero(), gamma * eq};
+        else if (previous) work[0][i] = fold_pair(previous[2 * i], previous[2 * i + 1], r);
+        else {
+            const unsigned hint = w.interval_hint[(size_t(i) << first) / interval_rows];
+            if (!first) work[0][i] = compact_row<0>(in, w, i, eq, gamma, hint);
+            else if (first == 1) work[0][i] = compact_row<1>(in, w, i, eq, gamma, hint);
+            else work[0][i] = compact_row<2>(in, w, i, eq, gamma, hint);
+        }
     }
     __syncthreads();
     akita_cuda::DuplexWarp channel(*in.transcript);
@@ -544,6 +585,11 @@ cudaError_t record_selector(SelectorInput in, SelectorOutput out, void* memory, 
     forms<<<grid(in.interval_count), threads, 0, stream>>>(in, out, w);
     if (in.timing) mark_selector<<<1, 1, 0, stream>>>(in.timing + 1);
     const unsigned first = in.row_variables > tail_bits ? in.row_variables - tail_bits : 0;
+    const auto prepare_compact = [&](unsigned bound) {
+        const size_t items = size_t{1} << bound;
+        compact_tables<<<grid(items * std::max(size_t{lanes}, size_t(in.interval_count))), threads, 0, stream>>>(
+            in, out, w, bound);
+    };
     Pair* previous = nullptr;
     for (unsigned round = 0; round < first; ++round) {
         const unsigned suffix = in.row_variables - round - 1;
@@ -553,15 +599,19 @@ cudaError_t record_selector(SelectorInput in, SelectorOutput out, void* memory, 
         const size_t band_pairs = std::min(size_t{1} << low_bits, size_t{max_band_pairs});
         const unsigned blocks = unsigned(std::min((pairs + band_pairs - 1) / band_pairs, size_t{max_blocks}));
         Pair* current = round & 1 ? w.large : w.small;
+        if (round < compact_rounds) prepare_compact(round);
         if (!round)
             row_partials<0><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, active, pairs, low_bits, band_pairs);
         else if (round == 1)
             row_partials<1><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, active, pairs, low_bits, band_pairs);
-        else
+        else if (round == 2)
             row_partials<2><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, active, pairs, low_bits, band_pairs);
+        else
+            row_partials<3><<<blocks, threads, 0, stream>>>(in, out, w, round, previous, current, active, pairs, low_bits, band_pairs);
         message<<<1, 32, 0, stream>>>(in, out, w, round, blocks);
-        if (round) previous = current;
+        if (round + 1 >= compact_rounds) previous = current;
     }
+    if (!previous) prepare_compact(first);
     tail<<<1, threads, 0, stream>>>(in, out, w, first, previous);
     if (in.timing) mark_selector<<<1, 1, 0, stream>>>(in.timing + 2);
     return cudaPeekAtLastError();

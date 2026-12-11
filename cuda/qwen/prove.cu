@@ -5,7 +5,6 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -151,21 +150,89 @@ unsigned bits(size_t n) {
 
 } // namespace
 
+using Commitment = std::unique_ptr<akita_cuda::CommitmentPlan, decltype(&akita_cuda::free_commitment)>;
+using Carry = std::unique_ptr<akita_cuda::ResidentOpening, decltype(&akita_cuda::free_opening_carry)>;
+
+struct Submission {
+    const LayerPlan* layer;
+    Event model_start, model_end, opening_start, end;
+
+    explicit Submission(const LayerPlan* layer) : layer(layer) {}
+};
+
+struct Pipeline {
+    std::string base;
+    unsigned count;
+    cudaStream_t opening{};
+    std::vector<const Submission*> layers;
+    std::vector<Commitment> commitments;
+    std::vector<Carry> carries;
+    double device_ms{};
+    size_t peak_vram{};
+
+    Pipeline(std::string directory, unsigned count, bool overlap)
+        : base(std::move(directory)), count(count) {
+        if (overlap)
+            check(cudaStreamCreateWithFlags(&opening, cudaStreamNonBlocking), "create opening stream");
+    }
+
+    ~Pipeline() { if (opening) cudaStreamDestroy(opening); }
+
+    void run(cudaStream_t model) {
+        const auto fold = opening ? opening : model;
+        Peak peak;
+        try {
+            for (const auto* job : layers) {
+                check(cudaEventRecord(job->model_start.value, model), "start model");
+                check(launch_layer_model(job->layer, model), "launch model graph");
+                check(cudaEventRecord(job->model_end.value, model), "finish model");
+                if (opening)
+                    check(cudaStreamWaitEvent(fold, job->model_end.value), "wait for opening claims");
+                check(cudaEventRecord(job->opening_start.value, fold), "start opening");
+                check(launch_layer_opening(job->layer, fold), "launch opening graph");
+                check(cudaEventRecord(job->end.value, fold), "finish opening");
+            }
+            check(cudaEventSynchronize(layers.back()->end.value), "finish proof chain");
+        } catch (...) {
+            // The captured buffers belong to the callers on the stack.
+            cudaStreamSynchronize(model);
+            if (opening) cudaStreamSynchronize(opening);
+            throw;
+        }
+        peak.stop();
+        peak_vram = peak.bytes.load();
+        const auto origin = layers.front()->model_start.value;
+        const auto elapsed = [&](cudaEvent_t until) {
+            float ms{};
+            check(cudaEventElapsedTime(&ms, origin, until), "read pipeline timer");
+            return ms;
+        };
+        device_ms = elapsed(layers.back()->end.value);
+        for (size_t i = 0; i < layers.size(); ++i) {
+            const auto& job = *layers[i];
+            std::cout << "pipeline_layer " << i << " model " << elapsed(job.model_start.value) << ' '
+                      << elapsed(job.model_end.value) << " opening " << elapsed(job.opening_start.value)
+                      << ' ' << elapsed(job.end.value) << '\n';
+        }
+    }
+};
+
 struct Chain {
     Memory memory;
     uint64_t* matrix{};
     size_t matrix_fields{}, state_size{};
     unsigned tokens{}, hidden{};
-    int32_t* boundary[2]{};
-    uint64_t* boundary_fields[2]{};
-    std::unique_ptr<akita_cuda::CommitmentPlan, decltype(&akita_cuda::free_commitment)> commitment{nullptr, akita_cuda::free_commitment};
-    std::unique_ptr<akita_cuda::ResidentOpening, decltype(&akita_cuda::free_opening_carry)> carry{nullptr, akita_cuda::free_opening_carry};
+    std::vector<int32_t*> boundary;
+    std::vector<uint64_t*> boundary_fields;
+    Commitment commitment{nullptr, akita_cuda::free_commitment};
+    Carry carry{nullptr, akita_cuda::free_opening_carry};
     double gpu_ms{};
     size_t peak_vram{};
 };
 
 void prove_layer(std::istream& checkpoint, const std::string& dir, const std::string& layout_path,
-                 Device& device, Chain* chain, unsigned index, bool carry_only, int argc = 0, char** argv = nullptr) {
+                 Device& device, Chain* chain, unsigned index, bool carry_only, int argc = 0, char** argv = nullptr,
+                 Pipeline* pipeline = nullptr) {
     const bool has_carry = chain && index != 0;
     require(read<std::array<char, 8>>(checkpoint) == std::array<char, 8>{'Q','W','E','N','3','S','1','1'},
             "invalid Qwen checkpoint stream");
@@ -196,9 +263,10 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
             chain->state_size = state;
             chain->tokens = t;
             chain->hidden = hidden;
-            for (unsigned i = 0; i < 2; ++i) {
-                chain->boundary[i] = chain->memory.allocate<int32_t>(state);
-                chain->boundary_fields[i] = chain->memory.allocate<uint64_t>(state);
+            const unsigned count = pipeline ? pipeline->count + 1 : 2;
+            for (unsigned i = 0; i < count; ++i) {
+                chain->boundary.push_back(chain->memory.allocate<int32_t>(state));
+                chain->boundary_fields.push_back(chain->memory.allocate<uint64_t>(state));
             }
         } else {
             require(t == chain->tokens && hidden == chain->hidden && state == chain->state_size &&
@@ -218,7 +286,18 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     const auto stream = device.stream;
     auto* valid = memory.upload(std::vector<unsigned>{1});
     ForwardInput input{};
-    auto* hidden_input = chain ? chain->boundary[index % 2] : nullptr;
+    const unsigned input_slot = pipeline ? index : index % 2;
+    const unsigned output_slot = pipeline ? index + 1 : (index + 1) % 2;
+    // Keep the incoming commitment and carry alive while later plans are built.
+    if (has_carry && pipeline) {
+        pipeline->commitments.push_back(std::move(chain->commitment));
+        pipeline->carries.push_back(std::move(chain->carry));
+    }
+    const auto* input_commitment = has_carry
+        ? (pipeline ? pipeline->commitments.back().get() : chain->commitment.get()) : nullptr;
+    const auto* input_carry = has_carry
+        ? (pipeline ? pipeline->carries.back().get() : chain->carry.get()) : nullptr;
+    auto* hidden_input = chain ? chain->boundary[input_slot] : nullptr;
     if (!has_carry) {
         const auto host = signed_words(checkpoint, state);
         if (chain) check(cudaMemcpy(hidden_input, host.data(), state * sizeof(int32_t), cudaMemcpyHostToDevice),
@@ -262,7 +341,7 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     ForwardTrace trace{memory.allocate<int32_t>(state), memory.allocate<int32_t>(q), memory.allocate<int32_t>(k),
         memory.allocate<int32_t>(k), memory.allocate<int32_t>(q), memory.allocate<int32_t>(state),
         memory.allocate<int32_t>(state), memory.allocate<int32_t>(state), memory.allocate<int32_t>(ff),
-        memory.allocate<int32_t>(ff), memory.allocate<int32_t>(ff), chain ? chain->boundary[(index + 1) % 2] : memory.allocate<int32_t>(state),
+        memory.allocate<int32_t>(ff), memory.allocate<int32_t>(ff), chain ? chain->boundary[output_slot] : memory.allocate<int32_t>(state),
         memory.allocate<int64_t>(size_t(heads) * t * (t + 1) / 2), rows, valid,
         memory.allocate<int64_t>(size_t(heads) * t), memory.allocate<uint16_t>(size_t(heads) * t)};
 
@@ -294,11 +373,11 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     }
 
     const NativeSources sources{input.hidden, weights, trace.output,
-        chain ? chain->boundary_fields[index % 2] : memory.allocate<uint64_t>(state),
+        chain ? chain->boundary_fields[input_slot] : memory.allocate<uint64_t>(state),
         memory.allocate<uint64_t>(weight_count),
-        chain ? chain->boundary_fields[(index + 1) % 2] : memory.allocate<uint64_t>(state),
+        chain ? chain->boundary_fields[output_slot] : memory.allocate<uint64_t>(state),
         state, weight_count, keys, native.rows};
-    if (has_carry) group_claims[0].commitment = akita_cuda::commitment_view(chain->commitment.get());
+    if (has_carry) group_claims[0].commitment = akita_cuda::commitment_view(input_commitment);
     const ArithmeticSources operands{{input.hidden, weights, trace.output}, {state, weight_count, state}, keys, &native};
     std::vector<LayerGroup> group_sources;
     check(bind_native_sources(group_sources, layout, sources, group_claims.data(), unsigned(count), has_carry), "bind Qwen PCS sources");
@@ -335,7 +414,7 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     const auto preamble = read_all<uint64_t>(dir + "/opening-preamble");
     akita_cuda::OpeningInput request{};
     request.previous = opening_session;
-    const auto prior = has_carry ? akita_cuda::opening_carry(*chain->carry) : akita_cuda::OpeningCarry{};
+    const auto prior = has_carry ? akita_cuda::opening_carry(*input_carry) : akita_cuda::OpeningCarry{};
     request.carry = has_carry ? &prior : nullptr;
     request.carry_only = carry_only;
     if (carry_only) {
@@ -467,16 +546,24 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     check(prepare_layer(&raw, job, workspace, workspace_bytes, stream), "capture complete Qwen layer graph");
     std::unique_ptr<LayerPlan, decltype(&free_layer)> layer(raw, free_layer);
     snapshot("captured_graphs");
-    const auto prove = [&](const std::string& destination) {
-        Peak peak;
-        Event start, end;
-        check(cudaEventRecord(start.value, stream), "start proof timer");
-        check(launch_layer(layer.get(), stream), "launch complete Qwen proof");
-        check(cudaEventRecord(end.value, stream), "end proof timer");
-        check(cudaEventSynchronize(end.value), "wait for CUDA proof");
-        peak.stop();
+    const auto prove = [&](const std::string& destination, const Submission* submitted) {
+        float ms{};
+        size_t sampled_peak = pipeline ? pipeline->peak_vram : 0;
+        if (submitted) {
+            check(cudaEventElapsedTime(&ms, submitted->model_start.value, submitted->end.value), "read proof timer");
+        } else {
+            Peak peak;
+            Event start, end;
+            check(cudaEventRecord(start.value, stream), "start proof timer");
+            check(launch_layer(layer.get(), stream), "launch complete Qwen proof");
+            check(cudaEventRecord(end.value, stream), "end proof timer");
+            check(cudaEventSynchronize(end.value), "wait for CUDA proof");
+            check(cudaEventElapsedTime(&ms, start.value, end.value), "read proof timer");
+            peak.stop();
+            sampled_peak = peak.bytes.load();
+        }
         snapshot("completed");
-        const auto memory_peak = std::max(last_memory, peak.bytes.load());
+        const auto memory_peak = std::max(last_memory, sampled_peak);
         std::cout << "peak_vram_bytes=" << memory_peak << " baseline_bytes=" << baseline_memory
                   << " peak_increment_bytes=" << memory_peak - baseline_memory << '\n';
         std::vector<uint64_t> stamps_host(7 + phases.size());
@@ -530,8 +617,6 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
                           << tail.response << ' ' << tail.wire << '\n';
         }
         std::cout << std::flush;
-        float ms = 0;
-        check(cudaEventElapsedTime(&ms, start.value, end.value), "read proof timer");
 
         akita_cuda::OpeningWireRecords completed{};
         check(cudaMemcpy(&completed, records, sizeof completed, cudaMemcpyDeviceToHost), "read completed proof status");
@@ -578,19 +663,36 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
         std::cout << "tokens=" << t << " gpu_ms=" << ms << " reduction_bytes=" << reduction_bytes
                   << " proof_bytes=" << completed.size << " shared_workspace_bytes=" << workspace_bytes << '\n';
     };
-    prove(dir);
-    if (carry_only) {
+    const auto handoff = [&] {
         chain->carry.reset(akita_cuda::take_opening_carry(opening.get()));
         chain->commitment.reset(take_layer_commitment(pcs.get(), unsigned(count - 1)));
         require(chain->carry && chain->commitment, "missing next-layer CUDA state");
+    };
+    if (pipeline) {
+        Submission submission{layer.get()};
+        pipeline->layers.push_back(&submission);
+        if (carry_only) {
+            handoff();
+            const auto next = pipeline->base + "/" + std::to_string(index + 1);
+            prove_layer(checkpoint, next, next + "/layout", device, chain, index + 1,
+                        index + 2 < pipeline->count, 0, nullptr, pipeline);
+        } else {
+            pipeline->run(stream);
+        }
+        std::cout << "layer=" << index << '\n';
+        prove(dir, &submission);
+        pipeline->layers.pop_back();
+        return;
     }
+    prove(dir, nullptr);
+    if (carry_only) handoff();
     for (int i = 4; i < argc; i += 2) {
         auto file = read_file(argv[i]);
         const auto hidden = signed_words(file, state);
         require(file.peek() == std::istream::traits_type::eof(), "extra data after hidden input");
         check(cudaMemcpy(hidden_input, hidden.data(), hidden.size() * sizeof(int32_t), cudaMemcpyHostToDevice),
               "upload fresh hidden input");
-        prove(argv[i + 1]);
+        prove(argv[i + 1], nullptr);
     }
 }
 
@@ -606,15 +708,28 @@ int main(int argc, char** argv) try {
         const auto matrix = read_all<uint64_t>(base + "/matrix");
         chain.matrix = chain.memory.upload(matrix);
         chain.matrix_fields = matrix.size();
-        for (unsigned i = 0; i < count; ++i) {
-            const auto dir = base + "/" + std::to_string(i);
-            std::cout << "layer=" << i << std::endl;
-            prove_layer(checkpoint, dir, dir + "/layout", device, &chain, i, i + 1 < count);
+        const auto* schedule = std::getenv("QWEN_GPU_CHAIN_SCHEDULE");
+        double pipeline_ms{};
+        if (schedule) {
+            const std::string mode(schedule);
+            require(mode == "serial" || mode == "overlap", "invalid Qwen GPU chain schedule");
+            Pipeline pipeline(base, count, mode == "overlap");
+            const auto dir = base + "/0";
+            prove_layer(checkpoint, dir, dir + "/layout", device, &chain, 0, count > 1, 0, nullptr, &pipeline);
+            pipeline_ms = pipeline.device_ms;
+        } else {
+            for (unsigned i = 0; i < count; ++i) {
+                const auto dir = base + "/" + std::to_string(i);
+                std::cout << "layer=" << i << std::endl;
+                prove_layer(checkpoint, dir, dir + "/layout", device, &chain, i, i + 1 < count);
+            }
         }
         require(checkpoint.peek() == std::istream::traits_type::eof(), "extra data after final layer");
         std::cout << "layers=" << count
                   << " selector_commit_start=" << (std::getenv("QWEN_GPU_COMMIT_AFTER_FORWARD") ? "after_forward" : "as_ready")
+                  << " chain_schedule=" << (schedule ? schedule : "streaming_serial")
                   << " accumulated_device_ms=" << chain.gpu_ms
+                  << " critical_device_ms=" << (schedule ? pipeline_ms : chain.gpu_ms)
                   << " peak_vram_bytes=" << chain.peak_vram << " elapsed_ms=" << std::chrono::duration<double, std::milli>(
                       std::chrono::steady_clock::now() - begin).count() << '\n';
     } else {

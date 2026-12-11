@@ -582,10 +582,13 @@ cudaError_t prepare_layer(LayerPlan** result, const LayerInput& in, void* work, 
     return cudaSuccess;
 }
 
-cudaError_t launch_layer(const LayerPlan* layer, cudaStream_t stream) {
+cudaError_t launch_layer_model(const LayerPlan* layer, cudaStream_t stream) {
+    return layer ? cudaGraphLaunch(layer->model, stream) : cudaErrorInvalidValue;
+}
+
+cudaError_t launch_layer_opening(const LayerPlan* layer, cudaStream_t stream) {
     if (!layer) return cudaErrorInvalidValue;
-    auto status = cudaGraphLaunch(layer->model, stream);
-    if (status == cudaSuccess) status = akita_cuda::launch_opening_graph(layer->opening, stream);
+    const auto status = akita_cuda::launch_opening_graph(layer->opening, stream);
     if (status != cudaSuccess) return status;
     if (layer->last) mark_layer<<<1, 1, 0, stream>>>(layer->last);
     if (!layer->proof.opening_session) {
@@ -597,6 +600,11 @@ cudaError_t launch_layer(const LayerPlan* layer, cudaStream_t stream) {
         akita_cuda::opening_records(layer->opening), layer->valid);
     if (layer->last) mark_layer<<<1, 1, 0, stream>>>(layer->last + 1);
     return cudaPeekAtLastError();
+}
+
+cudaError_t launch_layer(const LayerPlan* layer, cudaStream_t stream) {
+    const auto status = launch_layer_model(layer, stream);
+    return status == cudaSuccess ? launch_layer_opening(layer, stream) : status;
 }
 
 void free_layer(LayerPlan* layer) {

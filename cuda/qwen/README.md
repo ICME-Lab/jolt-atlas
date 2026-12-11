@@ -65,9 +65,18 @@ To compare selector scheduling, run the same five-layer case twice with
 the same binary, once with `QWEN_GPU_COMMIT_AFTER_FORWARD=1` and once with
 that variable unset. Use the same checkpoint and schedule in both runs.
 
-The CLI prints the sum of per-layer device timings, peak VRAM and total wall time.
-Wall time includes layer planning, weight setup and output writes. Layers
-launch in order and release layer-local buffers after collecting each stage.
+The default chain runs each layer to completion before preparing the next.
+For an opening overlap comparison, run the same case with
+`QWEN_GPU_CHAIN_SCHEDULE=serial` and `QWEN_GPU_CHAIN_SCHEDULE=overlap`.
+Both modes prepare and retain all layer buffers before launching. The overlap
+mode uses separate CUDA streams for model proving and Akita opening. A layer
+can start model proving after the previous layer's model graph finishes.
+Its opening waits for its own model claims and the preceding fold.
+
+Compare `critical_device_ms` for the GPU chain and `elapsed_ms` for the full
+command, including planning, weight setup and output writes. For preplanned
+modes, `pipeline_layer` reports model and opening intervals relative to the
+start of the first model graph. The per-layer device intervals can overlap.
 
 ## Prove one layer
 

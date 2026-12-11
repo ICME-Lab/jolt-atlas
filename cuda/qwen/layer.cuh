@@ -109,6 +109,8 @@ size_t layer_workspace_bytes(const LayerInput& input);
 size_t layer_step_workspace_bytes(const LayerStep& step);
 cudaError_t prepare_layer(LayerPlan** result, const LayerInput& input, void* workspace,
                          size_t bytes, cudaStream_t stream);
+cudaError_t launch_layer_model(const LayerPlan* layer, cudaStream_t stream);
+cudaError_t launch_layer_opening(const LayerPlan* layer, cudaStream_t stream);
 cudaError_t launch_layer(const LayerPlan* layer, cudaStream_t stream);
 void free_layer(LayerPlan* layer);
 

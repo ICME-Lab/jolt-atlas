@@ -704,7 +704,7 @@ struct NonlinearPlan {
     SiluRelation silu;
     SiluResult silu_out;
     std::vector<ModelClaim> silu_claims;
-    size_t silu_start, attention_bytes, silu_bytes;
+    size_t silu_start, attention_bytes, silu_relation_bytes, silu_bytes;
 };
 
 namespace {
@@ -1082,7 +1082,8 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
         lookup.transcript = channel;
         plan->silu = {device, lookup, bool(activation)};
         plan->silu_out = {{nullptr, point, terminal, valid}, {nullptr, address, lookup_point, lanes, values, valid}};
-        plan->silu_bytes = 64 * bits + 16 * count + lookup_proof_bytes(lookup);
+        plan->silu_relation_bytes = 64 * bits + 16 * count;
+        plan->silu_bytes = plan->silu_relation_bytes + lookup_proof_bytes(lookup);
         *result = plan.release();
         return cudaSuccess;
     } catch (const std::bad_alloc&) {
@@ -1175,7 +1176,7 @@ cudaError_t append_silu(NonlinearPlan* plan, uint8_t*& proof, std::vector<LayerS
         auto out = plan->silu_out;
         const auto in = plan->silu;
         out.relation.proof = proof;
-        out.lookup.proof = proof + 48 * in.lookup.row_variables + 16 * (9 + unsigned(in.check_activation));
+        out.lookup.proof = proof + plan->silu_relation_bytes;
         proof += plan->silu_bytes;
         steps.emplace_back(Reduction<SiluRelation, SiluResult>{in, out});
         claims.insert(claims.end(), plan->silu_claims.begin(), plan->silu_claims.end());

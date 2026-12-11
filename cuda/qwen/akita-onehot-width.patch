@@ -193,3 +193,83 @@
              in, plan->count, plan->blocks_per_part, plan->partials, success, challenge_success);
      else if (plan->input.packed)
          launch_fold_blocks<true>(plan->input, plan->decomposition, plan->count,
+diff --git a/opening-layout.rs b/opening-layout.rs
+--- a/opening-layout.rs
++++ b/opening-layout.rs
+@@ -42,7 +42,7 @@
+     export_layout::<Config>(path, &root, schedule, if onehot { 4 } else { 3 })
+ }
+ 
+-fn export_layout<
++pub(super) fn export_layout<
+     Config: akita_config::CommitmentConfig<Field = fp64::Field, ExtField = fp64::ExtensionField>,
+ >(
+     path: &Path,
+@@ -70,7 +70,8 @@
+         1 + schedule.recursive_folds.len()
+     )?;
+     if version == 4 {
+-        writeln!(output, "onehot 16")?;
++        let k = akita_config::unit_onehot_source_chunk_size::<Config>()?;
++        writeln!(output, "onehot {k}")?;
+     }
+     let mut previous_rounds = variables;
+     for (level_index, fold) in levels.enumerate() {
+diff --git a/export-commitment.py b/export-commitment.py
+--- a/export-commitment.py
++++ b/export-commitment.py
+@@ -27,6 +27,9 @@
+     parser.add_argument("--onehot", action="store_true", help="use the upstream fp64 onehot schedule")
+     parser.add_argument("--matched-dense", action="store_true",
+                         help="use the direct dense schedule and the same indicator table as --onehot")
++    parser.add_argument("--range-width", type=int, choices=(4, 8),
++                        help="use a planned one-hot opening case for 16-bit values")
++    parser.add_argument("--log-values", type=int, default=14)
+     args = parser.parse_args()
+     if args.onehot and args.matched_dense:
+         parser.error("choose --onehot or --matched-dense")
+@@ -35,6 +38,8 @@
+     output = args.output.resolve()
+     opening = args.verify_opening or args.write_opening_reference or args.write_opening_case
+     layout = args.write_opening_layout
++    if args.range_width and (not opening or layout or args.onehot or args.matched_dense or args.grouped_catalog):
++        parser.error("--range-width requires one standalone opening action")
+     if args.grouped_catalog and (not layout or args.onehot or args.matched_dense or args.grouped_row < 0):
+         parser.error("use --grouped-catalog with --write-opening-layout and a nonnegative row")
+     if not (opening or layout):
+@@ -45,12 +50,17 @@
+         source = Path(__file__).with_name("opening-oracle.rs") if opening else Path(__file__).with_suffix(".rs")
+         if layout:
+             source = source.with_name("opening-layout.rs")
++        if args.range_width:
++            source = source.with_name("akita-range-width.rs")
++            shutil.copyfile(source.with_name("opening-layout.rs"), project / "src/layout.rs")
+         shutil.copyfile(source, project / "src/main.rs")
+         crates = ["akita-config", "akita-params", "akita-types", "akita-cpu-backend", "akita-pcs"]
+         if opening or layout:
+             crates.remove("akita-pcs")
+         if opening:
+             crates.extend(["akita-prover", "akita-verifier", "akita-serialization"])
++        if args.range_width:
++            crates.extend(["akita-challenges", "akita-error", "akita-planner"])
+         if layout:
+             crates.append("akita-serialization")
+         deps = "\n".join(f'{name} = {{ path = {json.dumps(str(root / "crates" / name))} }}' for name in crates)
+@@ -77,6 +87,8 @@
+             arguments = [str(layout.resolve()), str(args.variables)]
+         if args.grouped_catalog:
+             arguments = [str(args.grouped_catalog.resolve()), str(layout.resolve()), str(args.grouped_row), "grouped"]
++        if args.range_width:
++            arguments = [mode, str(opening.resolve()), str(args.log_values), str(args.range_width)]
+         if args.onehot or args.matched_dense:
+             if not (opening or layout):
+                 parser.error("select an opening fixture or layout action")
+@@ -87,7 +99,7 @@
+         subprocess.run([
+             *command, "--manifest-path", str(project / "Cargo.toml"),
+             "--target-dir", str((args.target_dir or root / "target").resolve()), "--",
+-            *([] if args.grouped_catalog else [str(root)]), *arguments,
++            *([] if args.grouped_catalog or args.range_width else [str(root)]), *arguments,
+         ], check=True)
+         if not (opening or layout):
+             for path in staged:

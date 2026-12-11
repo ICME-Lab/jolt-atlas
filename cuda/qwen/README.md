@@ -231,3 +231,19 @@ docker run --rm --platform linux/amd64 -v "$PWD/cuda/qwen:/qwen" \
       build/akita-grouped/build/sm_103/libakita_cuda.a -o build/akita-bench-b300
   '
 ```
+
+## Standalone Akita digit-width comparison
+
+The fixture encodes the same synthetic 16-bit values with either 4-bit or
+8-bit one-hot digits. Generate the case and its layout with the prepared
+Akita exporter.
+
+```sh
+python3 cuda/qwen/build/akita-grouped/export-commitment.py /tmp \
+  --range-width 4 --log-values 14 --write-opening-case /tmp/width4.case
+```
+
+Pass `/tmp/width4.layout` and `/tmp/width4.case` to
+`commitment-check --onehot-opening` followed by the output proof path.
+Run the exporter with the same width and value count and
+`--verify-opening <proof>` to verify the result.

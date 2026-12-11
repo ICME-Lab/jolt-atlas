@@ -80,6 +80,7 @@ struct ClaimWeights {
     ClaimWeightTiles tiles{};
     size_t score_head_pairs{}, score_head_pitch{}; // convert packed causal indices to head-major squares
     ClaimGrid grid{};
+    unsigned projection_width{}, projection_pitch{};
 };
 
 cudaError_t prepare_claim_tiles(ClaimWeights input, unsigned* touched, cudaStream_t stream);

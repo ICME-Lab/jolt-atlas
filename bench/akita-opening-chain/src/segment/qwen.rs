@@ -46,6 +46,8 @@ pub struct Layout {
     pub sin: Vec<i64>,
     pub exp: Vec<i64>,
     pub silu: Vec<i64>,
+    /// Enable only for a trusted statement with certified projection bounds.
+    pub virtual_projections: bool,
 }
 
 pub type GroupRoles = [usize; 3];
@@ -193,6 +195,62 @@ impl Layout {
 
     /// The weights are seven row-major projection matrices (Q, K, V, O,
     /// gate, up, down), then the four RMS gains (input, Q, K, post-attention).
+    /// Check the omitted signed output ranges against the checkpoint that
+    /// supplies the weight commitment. The caller must authenticate those weights.
+    pub fn certify_virtual_projections(&mut self, weights: &[i64]) -> Result<()> {
+        self.validate()?;
+        self.check_weight_values(weights)?;
+        let h = self.hidden;
+        let q = self.heads * self.head_width;
+        let kv = self.kv_heads * self.head_width;
+        let m = self.intermediate;
+        let matrices = [q * h, kv * h, kv * h, h * q, m * h, m * h, h * m];
+        let gain_start: usize = matrices.iter().sum();
+        let post = gain_start + h + 2 * self.head_width;
+        let ceil_sqrt = |x: u128| {
+            let root = x.isqrt();
+            root + u128::from(root * root != x)
+        };
+        // |x|/root <= sqrt(width)/32 from the checked RMS statistics.
+        let scale = Q as u128;
+        let activation = 1u128 << (self.activation_bits - 1);
+        let norm = ceil_sqrt(h as u128) * (2 * scale + activation.div_ceil(2 * NORM_SCALE as u128));
+        let mut offset = 0;
+        for (i, size) in matrices.into_iter().enumerate() {
+            if matches!(i, 0 | 1 | 2 | 4 | 5) {
+                let start = if i < 3 { gain_start } else { post };
+                let gains = &weights[start..start + h];
+                let limit = if i < 3 {
+                    activation
+                } else {
+                    1 << (self.activation_bits.min(MLP_BITS) - 1)
+                };
+                for row in weights[offset..offset + size].chunks_exact(h) {
+                    let mut squared = 0u128;
+                    let mut l1 = 0u128;
+                    for (&weight, &gain) in row.iter().zip(gains) {
+                        let weight = u128::from(weight.unsigned_abs());
+                        let scaled = weight * u128::from(gain.unsigned_abs());
+                        squared = squared
+                            .checked_add(scaled * scaled)
+                            .ok_or("projection norm overflow")?;
+                        l1 += weight;
+                    }
+                    let bound = (2 * norm * ceil_sqrt(squared) + scale * l1 + scale * scale)
+                        .div_ceil(2 * scale * scale);
+                    if bound >= limit {
+                        return Err(
+                            format!("projection {i} cannot omit the signed output range").into(),
+                        );
+                    }
+                }
+            }
+            offset += size;
+        }
+        self.virtual_projections = true;
+        Ok(())
+    }
+
     pub fn compile(&self, group_roles: GroupRoles) -> Result<Program> {
         let (program, _) = self.build(group_roles, None, None, false, false, true)?;
         Ok(program)
@@ -431,7 +489,11 @@ impl Layout {
         )?;
         for output in &program.projection_outputs {
             words(&mut out, &[output.len])?;
-            field(&mut out, Some(output))?;
+            if let Some(source) = output.source {
+                words(&mut out, &[0, source])?;
+            } else {
+                field(&mut out, Some(output))?;
+            }
         }
         Ok(())
     }
@@ -452,6 +514,7 @@ impl Layout {
             return Err("invalid Qwen3 commitment group numbering".into());
         }
         let mut b = Builder::new(roles, source, !sizing && source.is_none(), native);
+        b.virtual_projections = self.virtual_projections;
         let query = self.heads * self.head_width;
         let kv = self.kv_heads * self.head_width;
         let x = b.input(

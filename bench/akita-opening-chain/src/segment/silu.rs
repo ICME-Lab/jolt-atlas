@@ -5,8 +5,8 @@ use shout::Lookup;
 
 pub struct Gate {
     pub(super) lookup: Lookup,
-    // Input, multiplier, lower/upper excess, rounding remainder, quotient.
-    pub(super) sources: [(usize, usize); 6],
+    // Input, multiplier, overflow magnitude, rounding remainder, quotient.
+    pub(super) sources: [(usize, usize); 5],
     pub(super) activation: Option<(usize, usize)>,
 }
 
@@ -47,14 +47,13 @@ impl Gate {
     ) -> Result<(Vec<OpeningForm<'_>>, Vec<selector::Form>)> {
         const INPUT: usize = 0;
         const MULTIPLIER: usize = 1;
-        const LOWER: usize = 2;
-        const UPPER: usize = 3;
-        const REMAINDER: usize = 4;
-        const QUOTIENT: usize = 5;
-        const ADDRESS: usize = 6;
-        const TABLE_VALUE: usize = 7;
-        const ACTIVE: usize = 8;
-        const ACTIVATION: usize = 9;
+        const MAGNITUDE: usize = 2;
+        const REMAINDER: usize = 3;
+        const QUOTIENT: usize = 4;
+        const ADDRESS: usize = 5;
+        const TABLE_VALUE: usize = 6;
+        const ACTIVE: usize = 7;
+        const ACTIVATION: usize = 8;
 
         let live = self.lookup.rows();
         let vars = live.next_power_of_two().ilog2() as usize;
@@ -62,31 +61,33 @@ impl Gate {
         let mix: Vec<E> = ext_challenges(
             channel,
             site(stage, usize::MAX - 1),
-            4 + usize::from(self.activation.is_some()),
+            3 + usize::from(self.activation.is_some()),
         )?;
+        let c = SILU_LIMIT as i64;
+        let denominator = 2 * c;
         let mut terms = Vec::new();
-        let mut term = |relation, coefficient, a, b| {
-            terms.push((mix[relation] * ext(scalar(coefficient)), a, b));
+        let mut term = |relation: usize, coefficient, a, b, third| {
+            terms.push((mix[relation] * ext(scalar(coefficient)), a, b, third));
         };
-        // Address = clipped input + limit. Shout proves it is in [0, 2*limit].
-        // Nonnegative excess may be used only at its corresponding endpoint.
-        term(0, 1, ADDRESS, ACTIVE);
-        term(0, -1, INPUT, ACTIVE);
-        term(0, -1, LOWER, ACTIVE);
-        term(0, 1, UPPER, ACTIVE);
-        term(0, -SILU_LIMIT as i64, ACTIVE, ACTIVE);
-        term(1, 1, LOWER, ADDRESS);
-        term(2, (2 * SILU_LIMIT) as i64, UPPER, ACTIVE);
-        term(2, -1, UPPER, ADDRESS);
-        term(3, 1, TABLE_VALUE, MULTIPLIER);
-        term(3, 1, UPPER, MULTIPLIER);
-        term(3, -(Q as i64), QUOTIENT, ACTIVE);
-        term(3, -1, REMAINDER, ACTIVE);
-        term(3, (Q / 2) as i64, ACTIVE, ACTIVE);
+        // A positive overflow is possible only at an endpoint of the public table.
+        term(0, c, ADDRESS, ACTIVE, None);
+        term(0, -c, INPUT, ACTIVE, None);
+        term(0, -c * c, ACTIVE, ACTIVE, None);
+        term(0, 1, ADDRESS, MAGNITUDE, None);
+        term(0, -c, MAGNITUDE, ACTIVE, None);
+        term(1, 1, MAGNITUDE, ADDRESS, Some(ADDRESS));
+        term(1, -denominator, MAGNITUDE, ADDRESS, None);
+        // Scaling by 2*C avoids division; address*magnitude contributes
+        // exactly the upper overflow after that scaling.
+        term(2, denominator, TABLE_VALUE, MULTIPLIER, None);
+        term(2, 1, ADDRESS, MAGNITUDE, Some(MULTIPLIER));
+        term(2, -denominator * Q as i64, QUOTIENT, ACTIVE, None);
+        term(2, -denominator, REMAINDER, ACTIVE, None);
+        term(2, denominator * (Q / 2) as i64, ACTIVE, ACTIVE, None);
         if self.activation.is_some() {
-            term(4, 1, ACTIVATION, ACTIVE);
-            term(4, -1, TABLE_VALUE, ACTIVE);
-            term(4, -1, UPPER, ACTIVE);
+            term(3, denominator, ACTIVATION, ACTIVE, None);
+            term(3, -denominator, TABLE_VALUE, ACTIVE, None);
+            term(3, -1, ADDRESS, MAGNITUDE, None);
         }
 
         let key = |row| witness.unwrap().silu_addresses[row] as usize;
@@ -135,13 +136,12 @@ impl Gate {
             }
             columns
         });
-        let (point, values) = channel.reduce(
+        let (point, values) = channel.reduce_cubic(
             stage,
             0,
             &anchor,
-            E::zero(),
             &terms,
-            9 + usize::from(self.activation.is_some()),
+            8 + usize::from(self.activation.is_some()),
             columns,
         )?;
         if values[ACTIVE] != selector::prefix_weight(live, &point) {

@@ -42,10 +42,12 @@ unsigned bits(size_t n) {
 
 bool parse_field(std::istream& reader, Region& region, Field& field,
                  const std::array<size_t, 4>& banks, const std::array<size_t, 4>& offsets,
-                 std::array<size_t, 4>* allocated) {
+                 std::array<size_t, 4>* allocated, bool virtual_allowed = false) {
     size_t width, bias;
     if (!word(reader, width) || !word(reader, bias) || width > 62 ||
-        (bias && (!width || bias != uint64_t{1} << (width - 1)))) return false;
+        (bias && (width ? bias != uint64_t{1} << (width - 1) :
+                  !virtual_allowed || (bias != 1 && bias != 2 && bias != 3 && bias != 5 && bias != 6))))
+        return false;
     field.bits = unsigned(width);
     field.bias = bias;
     for (unsigned i = 0; i < (width + 3) / 4; ++i) {
@@ -127,7 +129,10 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
         Region descriptor{};
         Field field{};
         if (!word(reader, descriptor.len) || !descriptor.len ||
-            !parse_field(reader, descriptor, field, target.banks, offsets, nullptr) || !field.bits) return false;
+            !parse_field(reader, descriptor, field, target.banks, offsets, nullptr, true) ||
+            (!field.bits && !field.bias)) return false;
+        target.derived_source.push_back(field.bits ? 0 : unsigned(field.bias));
+        if (!field.bits) field.bias = 0;
         target.derived.push_back(view(field, keys));
         target.derived_length.push_back(descriptor.len);
     }
@@ -140,7 +145,7 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
         for (const auto& region : regions[i])
             if (region.values.size() != expected_fields[i]) return false;
     }
-    if (kind(Kind::Input)[0].len != tokens * shape.hidden ||
+    if (kind(Kind::Silu)[0].values[1].bits || kind(Kind::Input)[0].len != tokens * shape.hidden ||
         kind(Kind::Residual)[0].len != tokens * shape.hidden ||
         kind(Kind::Attention)[0].len != tokens * heads * width ||
         kind(Kind::Silu)[0].len != silu_rows) return false;

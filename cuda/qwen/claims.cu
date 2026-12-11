@@ -123,6 +123,8 @@ __global__ void gather(ClaimWeights input, unsigned* touched = nullptr) {
                 if (head >= input.extent / (pitch * pitch)) continue;
                 cell = head * pitch * pitch + local + row * pitch - row * (row + 1) / 2;
             }
+            if (input.projection_width)
+                cell = cell / input.projection_width * input.projection_pitch + cell % input.projection_width;
             if (cell >= input.extent) {
                 atomicAnd(input.valid, 0u);
                 continue;

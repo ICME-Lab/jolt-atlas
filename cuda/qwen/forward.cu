@@ -128,7 +128,7 @@ __global__ void gated(const int32_t* gate, const int32_t* up, const int32_t* tab
         const int64_t activation = int64_t(table[address]) + upper;
         const int64_t numerator = activation * up[i] + scale / 2;
         const int32_t q = checked(numerator >> 10, gated_bits, valid);
-        const int64_t fields[]{lower, upper, int64_t(uint64_t(numerator) & 1023), q, activation, address};
+        const int64_t fields[]{lower + upper, 0, int64_t(uint64_t(numerator) & 1023), q, activation, address};
         for (unsigned j = 0; j < 6; ++j) emit(digits.value[j], i, uint64_t(fields[j]), valid);
         output[i] = q;
     }
@@ -207,8 +207,10 @@ cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream, Forwar
         input_digits<<<blocks(hidden), threads, 0, stream>>>(in.hidden, hidden, a.activation_bits, d.input, trace.valid);
     norm(0, in.hidden, trace.normal, a.tokens, s.hidden, s.weight_bits);
     if (!mark(input_normalization)) return CUBLAS_STATUS_EXECUTION_FAILED;
-    auto status = project(0, trace.normal, trace.query, nullptr, true);
-    if (status == CUBLAS_STATUS_SUCCESS) status = project(1, trace.normal, trace.key, nullptr, false);
+    auto* raw_query = trace.raw_query ? trace.raw_query : trace.query;
+    auto* raw_key = trace.raw_key ? trace.raw_key : trace.key;
+    auto status = project(0, trace.normal, raw_query, nullptr, true);
+    if (status == CUBLAS_STATUS_SUCCESS) status = project(1, trace.normal, raw_key, nullptr, false);
     if (status == CUBLAS_STATUS_SUCCESS) status = project(2, trace.normal, trace.value, nullptr, false);
     if (status != CUBLAS_STATUS_SUCCESS) return status;
     if (!mark(qkv_projection)) return CUBLAS_STATUS_EXECUTION_FAILED;
@@ -216,7 +218,8 @@ cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream, Forwar
         const unsigned heads = i ? a.kv_heads : a.heads;
         const auto x = i ? trace.key : trace.query;
         const size_t size = size_t(a.tokens) * heads * a.width;
-        norm(i + 1, x, temp, a.tokens * heads, a.width, i ? s.k_gain_bits : s.q_gain_bits);
+        norm(i + 1, i ? raw_key : raw_query, temp, a.tokens * heads, a.width,
+             i ? s.k_gain_bits : s.q_gain_bits);
         rotate<<<blocks(size), threads, 0, stream>>>(temp, x, in.sine, in.cosine, size, heads,
             a.width, a.activation_bits, d.rotary[i], trace.valid);
     }

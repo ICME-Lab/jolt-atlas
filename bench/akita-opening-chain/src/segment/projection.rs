@@ -22,6 +22,7 @@ pub struct OutputDigits {
     pub(crate) len: usize,
     pub(crate) bits: u32,
     signed: bool,
+    pub(crate) source: Option<usize>,
     pub(crate) columns: Vec<DigitColumn>,
 }
 
@@ -79,8 +80,13 @@ impl OutputDigits {
             len,
             bits,
             signed,
+            source: None,
             columns,
         }
+    }
+
+    pub(super) fn is_virtual(&self) -> bool {
+        self.columns.is_empty()
     }
 
     pub(super) fn read(&self, digits: &[selector::Digits; selector::BITS], row: usize) -> i64 {
@@ -111,13 +117,14 @@ impl OutputDigits {
     ) -> Result<()> {
         if self.len == 0
             || !(1..63).contains(&self.bits)
-            || self.columns.len() != self.bits.div_ceil(selector::BITS as u32) as usize
+            || (!self.is_virtual()
+                && self.columns.len() != self.bits.div_ceil(selector::BITS as u32) as usize)
         {
             return Err("invalid projection output digit layout".into());
         }
         append_word(bytes, self.len);
         append_word(bytes, self.bits as usize);
-        bytes.push(u8::from(self.signed));
+        bytes.push(u8::from(self.signed) | (u8::from(self.is_virtual()) << 1));
         for (i, &column) in self.columns.iter().enumerate() {
             let width = (self.bits - (i * selector::BITS) as u32).min(selector::BITS as u32);
             if column.width + 1 != width as usize
@@ -295,11 +302,17 @@ struct BlockWeights {
     outputs: Rc<[E]>,
 }
 
+pub(super) struct Evaluation {
+    pub(super) point: Vec<E>,
+    pub(super) value: E,
+}
+
 pub(super) fn reduce_batch<'a>(
     projections: &[&'a Projection],
     channel: &mut impl SegmentChannel,
     stage: u32,
     witness: Option<WitnessView<'_>>,
+    evaluations: Option<&[Evaluation]>,
 ) -> Result<Vec<OpeningForm<'a>>> {
     let inner_len = projections[0].input.next_power_of_two();
     let max_vars = |axis: fn(&Projection) -> usize| {
@@ -309,10 +322,14 @@ pub(super) fn reduce_batch<'a>(
             .max()
             .unwrap_or(0)
     };
-    let token_point: Vec<E> =
-        ext_challenges(channel, site(stage, usize::MAX), max_vars(|p| p.tokens))?;
-    let output_point: Vec<E> =
-        ext_challenges(channel, site(stage, usize::MAX - 1), max_vars(|p| p.output))?;
+    let (token_point, output_point) = if evaluations.is_none() {
+        (
+            ext_challenges(channel, site(stage, usize::MAX), max_vars(|p| p.tokens))?,
+            ext_challenges(channel, site(stage, usize::MAX - 1), max_vars(|p| p.output))?,
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let mut forms = Vec::new();
     let mut block_weights = Vec::with_capacity(projections.len());
     let mut result_values = Vec::new();
@@ -323,38 +340,54 @@ pub(super) fn reduce_batch<'a>(
         weights.truncate(len);
         weights.into()
     };
-    for projection in projections {
-        let rows = token_weights
-            .entry(projection.tokens)
-            .or_insert_with(|| prefix(&token_point, projection.tokens));
-        let outputs = output_weights
-            .entry(projection.output)
-            .or_insert_with(|| prefix(&output_point, projection.output));
-        for (matrix, _) in projection.result_terms() {
-            let value = witness.map_or(E::zero(), |w| {
-                rows.iter()
-                    .enumerate()
-                    .fold(E::zero(), |sum, (row, &weight)| {
-                        let partial = matrix
-                            .row(row, projection.output)
-                            .iter()
-                            .zip(outputs.iter())
-                            .fold(E::zero(), |partial, (cell, &column)| {
-                                if let Some(i) = cell {
-                                    partial + column.mul_base(w.get(matrix.group, *i))
-                                } else {
-                                    partial
-                                }
-                            });
-                        sum + weight * partial
-                    })
-            });
+    for (index, projection) in projections.iter().enumerate() {
+        let (rows, outputs) = if let Some(evaluations) = evaluations {
+            let col_vars = projection.output.next_power_of_two().ilog2() as usize;
+            let (output, token) = evaluations[index].point.split_at(col_vars);
+            (
+                prefix(token, projection.tokens),
+                prefix(output, projection.output),
+            )
+        } else {
+            (
+                Rc::clone(
+                    token_weights
+                        .entry(projection.tokens)
+                        .or_insert_with(|| prefix(&token_point, projection.tokens)),
+                ),
+                Rc::clone(
+                    output_weights
+                        .entry(projection.output)
+                        .or_insert_with(|| prefix(&output_point, projection.output)),
+                ),
+            )
+        };
+        for (term, (matrix, _)) in projection.result_terms().enumerate() {
+            let value = if let Some(evaluations) = evaluations.filter(|_| term == 0) {
+                evaluations[index].value
+            } else {
+                witness.map_or(E::zero(), |w| {
+                    rows.iter()
+                        .enumerate()
+                        .fold(E::zero(), |sum, (row, &weight)| {
+                            let partial = matrix
+                                .row(row, projection.output)
+                                .iter()
+                                .zip(outputs.iter())
+                                .fold(E::zero(), |partial, (cell, &column)| {
+                                    if let Some(i) = cell {
+                                        partial + column.mul_base(w.get(matrix.group, *i))
+                                    } else {
+                                        partial
+                                    }
+                                });
+                            sum + weight * partial
+                        })
+                })
+            };
             result_values.push(value);
         }
-        block_weights.push(BlockWeights {
-            rows: Rc::clone(rows),
-            outputs: Rc::clone(outputs),
-        });
+        block_weights.push(BlockWeights { rows, outputs });
     }
     exchange_extension_group::<F, E, _>(channel, site(stage, usize::MAX - 2), &mut result_values)?;
     let mixing = batch_weights(channel, stage, usize::MAX - 3, projections.len())?;
@@ -373,15 +406,21 @@ pub(super) fn reduce_batch<'a>(
                 * basis.outputs.iter().copied().fold(E::zero(), |a, b| a + b);
             claim -= mix * valid * ext(scalar(divisor / 2));
         }
-        for (matrix, coefficient) in projection.result_terms() {
+        for (term, (matrix, coefficient)) in projection.result_terms().enumerate() {
             let value = values.next().ok_or("missing projection result")?;
             claim += mix * value * ext(scalar(coefficient));
-            forms.push((
-                matrix.group,
-                matrix.indices.as_slice(),
-                matrix.basis(&basis.rows, &basis.outputs),
-                value,
-            ));
+            if let Some(evaluations) = evaluations.filter(|_| term == 0) {
+                if value != evaluations[index].value {
+                    return Err("virtual quotient differs from its matrix product claim".into());
+                }
+            } else {
+                forms.push((
+                    matrix.group,
+                    matrix.indices.as_slice(),
+                    matrix.basis(&basis.rows, &basis.outputs),
+                    value,
+                ));
+            }
         }
         terms.push((mix, 2 * index, 2 * index + 1));
     }

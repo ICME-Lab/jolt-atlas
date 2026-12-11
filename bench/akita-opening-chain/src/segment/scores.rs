@@ -433,6 +433,7 @@ mod tests {
         }];
         let digits = Default::default();
         let witness = WitnessView {
+            virtual_outputs: &[],
             physical: &physical,
             digits: &digits,
             spans: &spans,

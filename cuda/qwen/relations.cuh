@@ -25,7 +25,7 @@ cudaError_t record_attention_division(AttentionDivision in, RelationResult out,
                                       void* workspace, size_t bytes, cudaStream_t stream);
 
 struct SiluRelation {
-    const ProductColumn* witness; // gate, multiplier, lower, upper, remainder, quotient, optional activation
+    const ProductColumn* witness; // gate, multiplier, magnitude, remainder, quotient, optional activation
     LookupInput lookup;
     bool check_activation;
 };

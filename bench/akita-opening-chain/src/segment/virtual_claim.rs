@@ -120,3 +120,92 @@ pub(super) fn reduce(
     }
     Ok((point, answer[1]))
 }
+
+/// Authenticate the combined consumer claims at one row/column point. Each
+/// dimension is padded on its own so the contraction remains separable.
+pub(super) fn reduce_projection(
+    channel: &mut impl SegmentChannel,
+    stage: u32,
+    job: &projection::Projection,
+    forms: &[OpeningForm<'_>],
+    mixing: &[E],
+    witness: Option<WitnessView<'_>>,
+) -> Result<projection::Evaluation> {
+    let pitch = job.output.next_power_of_two();
+    let size = pitch * job.tokens.next_power_of_two();
+    let checked_weights = || -> Result<Vec<E>> {
+        let mut weights = vec![E::zero(); size];
+        let mut valid = true;
+        for ((_, indices, basis, _), &mix) in forms.iter().zip(mixing) {
+            basis.visit(indices, 0..basis.len(indices), mix, |cell, w| {
+                if cell < job.tokens * job.output {
+                    weights[cell / job.output * pitch + cell % job.output] += w;
+                } else {
+                    valid = false;
+                }
+            });
+        }
+        if !valid {
+            return Err("virtual projection claim outside tensor".into());
+        }
+        Ok(weights)
+    };
+    let expected = forms
+        .iter()
+        .zip(mixing)
+        .fold(E::zero(), |acc, (form, mix)| acc + form.3 * *mix);
+    let value = |i: usize| {
+        let row = i / pitch;
+        let col = i % pitch;
+        if row < job.tokens && col < job.output {
+            ext(witness
+                .unwrap()
+                .get(job.rounded.group, row * job.output + col))
+        } else {
+            E::zero()
+        }
+    };
+    let columns = if witness.is_some() {
+        Some(vec![
+            Column::Dense(checked_weights()?),
+            Column::Generated(&value),
+        ])
+    } else {
+        None
+    };
+    let (point, terminal) = channel.reduce(
+        stage,
+        size.ilog2() as usize,
+        &[],
+        expected,
+        &[(E::one(), 0, 1)],
+        2,
+        columns,
+    )?;
+    if witness.is_none() {
+        let (col, row) = point.split_at(pitch.ilog2() as usize);
+        let (col, row) = (equality(col), equality(row));
+        let mut partial = vec![E::zero(); job.tokens];
+        let mut valid = true;
+        for ((_, indices, basis, _), &mix) in forms.iter().zip(mixing) {
+            basis.visit(indices, 0..basis.len(indices), mix, |cell, weight| {
+                if cell < job.tokens * job.output {
+                    partial[cell / job.output] += weight * col[cell % job.output];
+                } else {
+                    valid = false;
+                }
+            });
+        }
+        let value = partial
+            .into_iter()
+            .zip(row)
+            .fold(E::zero(), |sum, (v, w)| sum + v * w);
+        if !valid || value != terminal[0] {
+            return Err("virtual projection weights differ from their public evaluation".into());
+        }
+    }
+    Ok(projection::Evaluation {
+        point,
+        value: terminal[1],
+    })
+}

@@ -102,10 +102,18 @@ struct Projection {
     std::vector<ProjectionProofResult> results;
     std::vector<Claim> claims;
 };
+struct VirtualProjection {
+    size_t group;
+    unsigned rows, width;
+    const int32_t* source;
+    Ext *point, *evaluation;
+};
+
 struct ProjectionGroup {
     ProjectionBatch in;
     ProjectionBatchOutput out;
     std::vector<ModelClaim> claims;
+    std::vector<VirtualProjection> given;
     size_t bytes;
 };
 
@@ -142,7 +150,13 @@ bool resolve(ArithmeticSources src, size_t group, ProductColumn& column, size_t&
     if (group <= src.native->derived_group) {
         const size_t index = src.native->derived_group - group;
         if (index >= src.native->derived.size()) return false;
-        column.packed = derived + index;
+        const auto source = src.native->derived_source[index];
+        if (source) {
+            column.signed_word = src.projection[source - 1];
+            if (!column.signed_word) return false;
+        } else {
+            column.packed = derived + index;
+        }
         length = src.native->derived_length[index];
         return length;
     }
@@ -391,7 +405,7 @@ cudaError_t prepare_projections(ArithmeticPlan* plan, std::istream& input, Arith
         Reader reader{input};
         if (!reader.bytes(magic, sizeof magic) || std::memcmp(magic, "QW16PJ01", 8) || !reader.word(frames) ||
             !frames || frames > 128) return cudaErrorInvalidValue;
-        std::map<unsigned, std::vector<Projection>> batches;
+        std::map<std::pair<bool, unsigned>, std::vector<Projection>> batches;
         for (size_t j = 0; j < frames; ++j) {
             uint64_t bytes, tokens, inner, output, shift, count;
             if (!reader.word(bytes) || bytes > SIZE_MAX) return cudaErrorInvalidValue;
@@ -426,17 +440,32 @@ cudaError_t prepare_projections(ArithmeticPlan* plan, std::istream& input, Arith
                 p.claims.push_back(claim);
             }
             if (frame.remaining) return cudaErrorInvalidValue;
-            batches[log2(inner * 2 - 1)].push_back(std::move(p));
+            const size_t id = src.native->derived_group - p.claims.front().group;
+            const bool deferred = id < src.native->derived_source.size() && src.native->derived_source[id];
+            batches[{deferred, log2(inner * 2 - 1)}].push_back(std::move(p));
         }
         if (input.peek() != std::istream::traits_type::eof()) return cudaErrorInvalidValue;
 
-        for (auto& [inner, projections] : batches) {
+        for (auto& [key, projections] : batches) {
+            const auto [deferred, inner] = key;
             ProjectionGroup group{};
             std::vector<ProjectionProofJob> jobs;
             std::vector<ProjectionProofResult> results;
             unsigned max_tokens = 0, max_output = 0;
             for (auto& p : projections) {
                 auto job = p.job;
+                if (deferred) {
+                    const unsigned vars = log2(2 * job.tokens - 1) + log2(2 * job.width - 1);
+                    Ext *point{}, *value{};
+                    auto status = plan->memory.allocate(point, vars);
+                    if (status == cudaSuccess) status = plan->memory.allocate(value, 1);
+                    if (status != cudaSuccess) return status;
+                    group.given.push_back({p.claims.front().group, job.tokens, job.width,
+                                           p.results.front().values.signed_word, point, value});
+                    job.given_point = point;
+                    p.results.front().given = value;
+                    plan->projection_bytes += 32 * vars + 32;
+                }
                 job.first_result = unsigned(results.size());
                 job.result_count = unsigned(p.results.size());
                 for (auto r : p.results) {
@@ -461,7 +490,7 @@ cudaError_t prepare_projections(ArithmeticPlan* plan, std::istream& input, Arith
                 (status = plan->memory.allocate(out.result_values, results.size())) != cudaSuccess ||
                 (status = plan->memory.allocate(out.terminal_values, 2 * jobs.size())) != cudaSuccess) return status;
             group.in = {device_jobs, device_results, unsigned(jobs.size()), unsigned(results.size()),
-                        max_tokens, max_output, inner, channel};
+                        max_tokens, max_output, inner, channel, deferred};
             if (!projection_batch_workspace_bytes(group.in)) return cudaErrorInvalidValue;
             const auto claim = [&](Claim c, unsigned rows, unsigned cols, const Ext* r, const Ext* k, const Ext* value) {
                 c.form.dimensions = 2;
@@ -473,16 +502,19 @@ cudaError_t prepare_projections(ArithmeticPlan* plan, std::istream& input, Arith
             for (size_t i = 0; i < projections.size(); ++i) {
                 const auto& p = projections[i];
                 const auto& j = jobs[i];
-                for (size_t k = 0; k < p.claims.size(); ++k)
-                    claim(p.claims[k], j.tokens, j.width, out.token_point, out.output_point,
-                          out.result_values + j.first_result + k);
+                for (size_t k = deferred ? 1 : 0; k < p.claims.size(); ++k)
+                    claim(p.claims[k], j.tokens, j.width,
+                          deferred ? j.given_point + log2(2 * j.width - 1) : out.token_point,
+                          deferred ? j.given_point : out.output_point, out.result_values + j.first_result + k);
             }
             for (size_t i = 0; i < projections.size(); ++i) {
                 const auto& p = projections[i];
                 const auto& j = jobs[i];
-                claim(p.left, j.tokens, j.inner, out.token_point, out.inner_point, out.terminal_values + 2 * i);
+                claim(p.left, j.tokens, j.inner, deferred ? j.given_point + log2(2 * j.width - 1) : out.token_point,
+                      out.inner_point, out.terminal_values + 2 * i);
                 const unsigned bits = log2(2 * j.inner - 1);
-                claim(p.right, j.width, j.inner, out.output_point, out.inner_point, out.terminal_values + 2 * i + 1);
+                claim(p.right, j.width, j.inner, deferred ? j.given_point : out.output_point,
+                      out.inner_point, out.terminal_values + 2 * i + 1);
                 // The contraction's inner domain is shared across the batch.
                 for (size_t k = group.claims.size() - 2; k < group.claims.size(); ++k)
                     group.claims[k].form.axis[1].bits = std::max(inner, bits);
@@ -499,11 +531,12 @@ cudaError_t prepare_projections(ArithmeticPlan* plan, std::istream& input, Arith
 
 size_t projection_proof_bytes(const ArithmeticPlan* plan) { return plan ? plan->projection_bytes : 0; }
 
-cudaError_t append_projections(ArithmeticPlan* plan, uint8_t* proof, std::vector<LayerStep>& steps,
+cudaError_t append_projections(ArithmeticPlan* plan, uint8_t*& proof, std::vector<LayerStep>& steps,
                                std::vector<ModelClaim>& claims) {
     if (!plan || !proof) return cudaErrorInvalidValue;
     try {
         for (const auto& batch : plan->projections) {
+            if (!batch.given.empty()) continue;
             auto out = batch.out;
             out.proof = proof;
             proof += batch.bytes;
@@ -932,7 +965,7 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
         plan->sources = src;
         plan->shape = dims;
         plan->trace = trace;
-        if (!in.bytes(magic, sizeof magic) || std::memcmp(magic, "QW16NL02", 8) ||
+        if (!in.bytes(magic, sizeof magic) || std::memcmp(magic, "QW16NL03", 8) ||
             !in.word(high_bits) || high_bits > 62) return cudaErrorInvalidValue;
         for (unsigned h = 0; h < dims.heads; ++h) {
             uint64_t q, qo, k, ko;
@@ -1021,8 +1054,8 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
         if (!in.word(live) || live != size_t(tokens) * shape.intermediate || !in.word(activation) ||
             activation > 1 || plan->silu_start > n.rows || 4 * live != n.rows - plan->silu_start)
             return cudaErrorInvalidValue;
-        const unsigned bits = log2(2 * live - 1), count = 9 + unsigned(activation);
-        std::vector<ProductColumn> witness(6 + activation);
+        const unsigned bits = log2(2 * live - 1), count = 8 + unsigned(activation);
+        std::vector<ProductColumn> witness(5 + activation);
         Ext *point{}, *terminal{}, *address{}, *lookup_point{}, *lanes{}, *values{};
         auto status = owner->memory.allocate(point, std::max(1u, bits));
         if (status != cudaSuccess || (status = owner->memory.allocate(terminal, count)) != cudaSuccess ||
@@ -1034,7 +1067,7 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
             uint64_t g, start;
             if (!in.word(g) || !in.word(start) || !derived_view(src, owner->device_digits, g, start, live, witness[i]))
                 return cudaErrorInvalidValue;
-            plan->silu_claims.push_back({g, contiguous(start, live, point, bits), terminal + (i < 6 ? i : 9)});
+            plan->silu_claims.push_back({g, contiguous(start, live, point, bits), terminal + (i < 5 ? i : 8)});
         }
         if (input.peek() != std::istream::traits_type::eof()) return cudaErrorInvalidValue;
         ProductColumn* device{};
@@ -1049,8 +1082,58 @@ cudaError_t prepare_nonlinear(NonlinearPlan** result, ArithmeticPlan* owner, std
         lookup.transcript = channel;
         plan->silu = {device, lookup, bool(activation)};
         plan->silu_out = {{nullptr, point, terminal, valid}, {nullptr, address, lookup_point, lanes, values, valid}};
-        plan->silu_bytes = 48 * bits + 16 * count + lookup_proof_bytes(lookup);
+        plan->silu_bytes = 64 * bits + 16 * count + lookup_proof_bytes(lookup);
         *result = plan.release();
+        return cudaSuccess;
+    } catch (const std::bad_alloc&) {
+        return cudaErrorMemoryAllocation;
+    }
+}
+
+cudaError_t append_virtual_projections(ArithmeticPlan* plan, uint8_t*& proof,
+                                       std::vector<LayerStep>& steps, std::vector<ModelClaim>& claims) {
+    if (!plan || !proof) return cudaErrorInvalidValue;
+    try {
+        size_t capacity = 0;
+        for (const auto& batch : plan->projections)
+            for (const auto& job : batch.given)
+                capacity = std::max(capacity, size_t{1} << log2(2 * job.width - 1) << log2(2 * job.rows - 1));
+        if (!capacity) return cudaSuccess;
+        Ext* coefficients{};
+        auto status = plan->memory.allocate(coefficients, capacity);
+        auto* valid = plan->equations.front().out.valid;
+        for (const auto& batch : plan->projections) {
+            if (batch.given.empty()) continue;
+            for (const auto& job : batch.given) {
+                std::vector<ClaimForm> forms;
+                Ext *expected{}, *terminal{};
+                status = mix_forms(plan, job.group, claims, steps, forms, expected);
+                if (status != cudaSuccess || (status = plan->memory.allocate(terminal, 2)) != cudaSuccess)
+                    return status;
+                const unsigned col = log2(2 * job.width - 1), row = log2(2 * job.rows - 1);
+                const unsigned pitch = 1u << col;
+                ClaimWeights weights{};
+                status = prepare_claim_weights(plan->memory, forms, coefficients, size_t{1} << (col + row), valid, weights);
+                if (status != cudaSuccess) return status;
+                weights.projection_width = job.width;
+                weights.projection_pitch = pitch;
+                ProductColumn source{};
+                source.signed_word = job.source;
+                source.live = size_t(job.rows) * pitch;
+                source.width = job.width;
+                source.pitch = pitch;
+                source.row_stride = job.width;
+                steps.emplace_back(Reduction<DenseOpening, DenseOpeningResult>{
+                    {weights, source, col + row, expected, false, batch.in.transcript, true, false},
+                    {proof, job.point, terminal, nullptr, job.evaluation}});
+                proof += 32 * (col + row) + 32;
+            }
+            auto out = batch.out;
+            out.proof = proof;
+            steps.emplace_back(Reduction<ProjectionBatch, ProjectionBatchOutput>{batch.in, out});
+            proof += batch.bytes;
+            claims.insert(claims.end(), batch.claims.begin(), batch.claims.end());
+        }
         return cudaSuccess;
     } catch (const std::bad_alloc&) {
         return cudaErrorMemoryAllocation;

@@ -186,11 +186,15 @@ fn qwen3_layer_case(
     expected: [i64; 4],
 ) -> akita_fold_check::segment::Result<()> {
     let (mut layout, input, mut weights) = qwen_example();
+    // Exercise virtual claims together with the cubic SiLU endpoint relation.
     for diagonal in [0, 3] {
         weights[4 * 4 + diagonal] *= gate_scale;
     }
     if let Some(shift) = shift {
         layout.exponent_shift = shift;
+    }
+    if gate_scale > 1 {
+        layout.certify_virtual_projections(&weights)?;
     }
     let roles = [0; 3];
     let program = layout.compile(roles)?;
@@ -413,6 +417,7 @@ fn clone_handle(handle: &akita::GroupWitness) -> akita::GroupWitness {
 fn qwen_example() -> (akita_fold_check::segment::qwen::Layout, [i64; 4], Vec<i64>) {
     use akita_fold_check::segment::qwen::Layout;
     let layout = Layout {
+        virtual_projections: false,
         tokens: 2,
         hidden: 2,
         heads: 1,

@@ -23,6 +23,7 @@ pub fn layout(reader: &mut impl Read) -> Result<Layout> {
         .checked_mul(dim(4)? / 2)
         .ok_or("rotary data size overflow")?;
     Ok(Layout {
+        virtual_projections: false,
         tokens: dim(0)?,
         hidden: dim(1)?,
         heads: dim(2)?,

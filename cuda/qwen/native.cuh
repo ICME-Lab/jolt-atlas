@@ -15,6 +15,7 @@ struct NativeDigits {
     size_t rows{};
     size_t derived_group{}, digit_group{};
     std::vector<Digits> derived;
+    std::vector<unsigned> derived_source;
     std::vector<size_t> derived_length;
     std::vector<SelectorWrite> writes;
 };

@@ -96,8 +96,11 @@ __global__ void basis(ProjectionBatch in, ProjectionBatchOutput out, Scratch s) 
         if (!i) atomicAnd(out.valid, 0u);
         return;
     }
-    if (i < job.tokens) s.row[size_t(blockIdx.y) * in.max_tokens + i] = eq(out.token_point, device_bits(job.tokens), i);
-    if (i < job.width) s.column[size_t(blockIdx.y) * in.max_output + i] = eq(out.output_point, device_bits(job.width), i);
+    const unsigned columns = device_bits(job.width);
+    const auto* row = in.given_points ? job.given_point + columns : out.token_point;
+    const auto* column = in.given_points ? job.given_point : out.output_point;
+    if (i < job.tokens) s.row[size_t(blockIdx.y) * in.max_tokens + i] = eq(row, device_bits(job.tokens), i);
+    if (i < job.width) s.column[size_t(blockIdx.y) * in.max_output + i] = eq(column, columns, i);
 }
 
 __global__ void operands(ProjectionBatch in, Scratch s, unsigned tiles, unsigned inner) {
@@ -135,6 +138,7 @@ __global__ void combine_operands(ProjectionBatch in, Scratch s, unsigned tiles, 
 __global__ void result_parts(ProjectionBatch in, ProjectionBatchOutput out, Scratch s, unsigned tiles) {
     const unsigned term = blockIdx.y;
     const auto matrix = in.results[term];
+    if (matrix.given) return;
     Ext total{};
     if (matrix.job < in.count && admitted(in, in.jobs[matrix.job])) {
         const auto job = in.jobs[matrix.job];
@@ -154,6 +158,10 @@ __global__ void result_parts(ProjectionBatch in, ProjectionBatchOutput out, Scra
 __global__ void result_values(ProjectionBatch in, ProjectionBatchOutput out, Scratch s, unsigned tiles) {
     const unsigned term = threadIdx.x + blockIdx.x * blockDim.x;
     if (term >= in.result_count) return;
+    if (const auto* given = in.results[term].given) {
+        out.result_values[term] = *given;
+        return;
+    }
     Ext total{};
     for (unsigned i = 0; i < tiles; ++i) total = total + s.result_parts[size_t(term) * tiles + i];
     out.result_values[term] = total;
@@ -204,9 +212,12 @@ cudaError_t record_projection_batch(ProjectionBatch in, ProjectionBatchOutput ou
         !out.inner_point || !out.result_values || !out.terminal_values || !out.valid) return cudaErrorInvalidValue;
     Arena a{static_cast<uint8_t*>(workspace)};
     const auto s = scratch(a, in);
-    auto status = record_challenges({in.transcript, out.token_point, bits(in.max_tokens), out.valid}, stream);
-    if (status == cudaSuccess)
-        status = record_challenges({in.transcript, out.output_point, bits(in.max_output), out.valid}, stream);
+    auto status = cudaSuccess;
+    if (!in.given_points) {
+        status = record_challenges({in.transcript, out.token_point, bits(in.max_tokens), out.valid}, stream);
+        if (status == cudaSuccess)
+            status = record_challenges({in.transcript, out.output_point, bits(in.max_output), out.valid}, stream);
+    }
     if (status != cudaSuccess) return status;
     const unsigned axis = in.max_tokens > in.max_output ? in.max_tokens : in.max_output;
     const unsigned inner = 1u << in.inner_variables, tiles = axis_tiles(in);

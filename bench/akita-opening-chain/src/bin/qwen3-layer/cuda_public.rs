@@ -352,7 +352,7 @@ pub(super) fn chain_case(
     let mut dimensions = None;
     let mut input_range = None;
     for (i, (&(index, row), shape)) in rows.iter().zip(&shapes).enumerate() {
-        let layout = super::chain::read_layout(&mut checkpoint)?;
+        let mut layout = super::chain::read_layout(&mut checkpoint)?;
         if dimensions
             .replace((layout.tokens, layout.hidden))
             .is_some_and(|previous| previous != (layout.tokens, layout.hidden))
@@ -360,6 +360,16 @@ pub(super) fn chain_case(
             return Err("CUDA checkpoint layer boundary shape differs".into());
         }
         let (sizes, _) = layout.registered_layout([0, 1, 2])?;
+        if std::env::var_os("QWEN_VIRTUAL_PROJECTIONS").is_some() {
+            let start = checkpoint.stream_position()?;
+            if i == 0 {
+                checkpoint.seek_relative(i64::try_from(
+                    sizes[0].checked_mul(8).ok_or("input size overflow")?,
+                )?)?;
+            }
+            layout.certify_virtual_projections(&super::words(&mut checkpoint, sizes[1])?)?;
+            checkpoint.seek(std::io::SeekFrom::Start(start))?;
+        }
         let words = sizes[1]
             .checked_add(if i == 0 { sizes[0] } else { 0 })
             .and_then(|n| n.checked_mul(8))

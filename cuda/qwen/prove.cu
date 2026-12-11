@@ -382,7 +382,12 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
         chain ? chain->boundary_fields[output_slot] : memory.allocate<uint64_t>(state),
         state, weight_count, keys, native.rows};
     if (has_carry) group_claims[0].commitment = akita_cuda::commitment_view(input_commitment);
-    const ArithmeticSources operands{{input.hidden, weights, trace.output}, {state, weight_count, state}, keys, &native};
+    for (const auto source : native.derived_source) {
+        if (source == 1 && !trace.raw_query) trace.raw_query = memory.allocate<int32_t>(q);
+        if (source == 2 && !trace.raw_key) trace.raw_key = memory.allocate<int32_t>(k);
+    }
+    const ArithmeticSources operands{{input.hidden, weights, trace.output}, {state, weight_count, state}, keys, &native,
+        {trace.raw_query, trace.raw_key, trace.value, trace.attention_output, trace.gate, trace.up, trace.output}};
     std::vector<LayerGroup> group_sources;
     check(bind_native_sources(group_sources, layout, sources, group_claims.data(), unsigned(count), has_carry), "bind Qwen PCS sources");
     const auto host_matrix = chain ? std::vector<uint64_t>{} : read_all<uint64_t>(dir + "/matrix");
@@ -470,7 +475,6 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     proof += arithmetic_proof_bytes(arithmetic.get());
     phase("arithmetic_sumcheck");
     check(append_projections(arithmetic.get(), proof, steps, claims), "record projection plan");
-    proof += projection_proof_bytes(arithmetic.get());
     phase("projection_sumcheck");
     check(append_shifted_scores(nonlinear.get(), proof, steps, claims), "record exponent, maximum and score plan");
     phase("exponent_maximum_score");
@@ -480,6 +484,9 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     phase("exponent_lookup");
     check(append_silu(nonlinear.get(), proof, steps, claims, lookups), "record SiLU plan");
     phase("silu_lookup");
+    auto* virtual_begin = proof;
+    check(append_virtual_projections(arithmetic.get(), proof, steps, claims), "record virtual projection claims");
+    if (proof != virtual_begin) phase("virtual_projections");
     require(size_t(proof - reductions) == initial_bytes, "incorrect model reduction byte count");
     check(append_output_digits(arithmetic.get(), operands, proof, steps, claims), "route internal digits to Shout");
     phase("digit_evaluations");

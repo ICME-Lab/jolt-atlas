@@ -1,0 +1,12 @@
+configuration,layer,tokens,live_selector_rows
+baseline,1,128,42998288
+baseline,2,128,42211856
+baseline,3,128,42211856
+baseline,4,128,42211856
+baseline,5,128,42211856
+silu_magnitude,1,128,41032208
+silu_magnitude,2,128,40245776
+silu_magnitude,3,128,40245776
+silu_magnitude,4,128,40245776
+silu_magnitude,5,128,40245776
+silu_and_virtual_projections,1,128,33954320

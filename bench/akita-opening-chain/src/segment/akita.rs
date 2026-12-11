@@ -111,6 +111,7 @@ impl Prover {
             return Err("unused selector input shards".into());
         }
         let view = super::WitnessView {
+            virtual_outputs: &[],
             physical: &witness.dense,
             digits: &witness.digits,
             exponent_addresses: &witness.exponent_addresses,

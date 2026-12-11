@@ -27,6 +27,8 @@ struct ForwardTrace {
     unsigned* valid;
     int64_t* attention_maximum{};
     uint16_t* attention_winner{};
+    int32_t* raw_query{};
+    int32_t* raw_key{};
 };
 
 struct ForwardDigits {
@@ -34,7 +36,7 @@ struct ForwardDigits {
     NormDigits normal[4];
     ProjectionDigits projection[7];
     RotaryDigits rotary[2];
-    Digits silu[6]; // lower, upper, remainder, quotient, activation, address
+    Digits silu[6]; // magnitude, unused, remainder, quotient, activation, address
 };
 
 enum ForwardBoundary {

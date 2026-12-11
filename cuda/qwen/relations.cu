@@ -7,7 +7,7 @@ namespace qwen_cuda {
 namespace {
 
 constexpr unsigned division_terms = 6;
-constexpr unsigned silu_terms = 16;
+constexpr unsigned silu_terms = 15;
 
 unsigned log_size(unsigned n) {
     unsigned result = 0;
@@ -35,8 +35,9 @@ struct Memory {
     size_t scratch_bytes;
 };
 
-ProductInput product(Memory m, unsigned bits, unsigned count, unsigned terms, akita_cuda::Duplex* transcript) {
-    return {m.columns, m.terms, count, terms, bits, 0, m.anchor, m.claim, transcript};
+ProductInput product(Memory m, unsigned bits, unsigned count, unsigned terms, akita_cuda::Duplex* transcript,
+                     bool cubic = false) {
+    return {m.columns, m.terms, count, terms, bits, 0, m.anchor, m.claim, transcript, nullptr, cubic};
 }
 
 Memory layout(Arena& a, unsigned bits, unsigned columns, unsigned terms, unsigned mix, size_t other) {
@@ -48,9 +49,10 @@ Memory layout(Arena& a, unsigned bits, unsigned columns, unsigned terms, unsigne
     return m;
 }
 
-__device__ void term(Memory m, unsigned i, unsigned a, unsigned b, Ext coefficient) {
+__device__ void term(Memory m, unsigned i, unsigned a, unsigned b, Ext coefficient,
+                     unsigned third = UINT32_MAX) {
     m.coefficients[i] = coefficient;
-    m.terms[i] = {m.coefficients + i, a, b};
+    m.terms[i] = {m.coefficients + i, a, b, 0, third};
 }
 
 __global__ void division_terms_kernel(AttentionDivision in, Memory m, unsigned padded_width) {
@@ -100,13 +102,13 @@ __global__ void check_mask(RelationResult result, unsigned column, unsigned x, u
 
 __global__ void silu_terms_kernel(SiluRelation in, Memory m) {
     const unsigned t = threadIdx.x;
-    if (t < 10) {
+    if (t < 9) {
         ProductColumn column{};
         switch (t) {
-        case 6: column.packed = m.digits; break;
-        case 7: column.packed = m.digits + 1; break;
-        case 8: column.constant = {1, 0}; break;
-        case 9: if (in.check_activation) column = in.witness[6]; break;
+        case 5: column.packed = m.digits; break;
+        case 6: column.packed = m.digits + 1; break;
+        case 7: column.constant = {1, 0}; break;
+        case 8: if (in.check_activation) column = in.witness[5]; break;
         default: column = in.witness[t]; break;
         }
         column.live = in.lookup.live;
@@ -121,18 +123,20 @@ __global__ void silu_terms_kernel(SiluRelation in, Memory m) {
         address.entries = in.lookup.entries;
         m.digits[1] = address;
         *m.claim = {};
-        constexpr int coefficients[silu_terms]{1, -1, -1, 1, -16384, 1, 32768, -1,
-            1, 1, -1024, -1, 512, 1, -1, -1};
-        constexpr unsigned relations[silu_terms]{0,0,0,0,0,1,2,2,3,3,3,3,3,4,4,4};
-        constexpr unsigned left[silu_terms]{6,0,2,3,8,2,3,3,7,3,5,4,8,9,7,3};
-        constexpr unsigned right[silu_terms]{8,8,8,8,8,6,8,6,1,1,8,8,8,8,8,8};
-        for (unsigned i = 0; i < (in.check_activation ? silu_terms : 13); ++i)
-            term(m, i, left[i], right[i], m.mix[relations[i]] * akita_cuda::signed_digit(coefficients[i]));
+        constexpr int c = 16384, d = 2 * c;
+        constexpr int coefficients[silu_terms]{
+            c, -c, -c*c, 1, -c, 1, -d, d, 1, -d*1024, -d, d*512, d, -d, -1};
+        constexpr unsigned relations[silu_terms]{0,0,0,0,0,1,1,2,2,2,2,2,3,3,3};
+        constexpr unsigned left[silu_terms]{5,0,7,5,2,2,2,6,5,4,3,7,8,6,5};
+        constexpr unsigned right[silu_terms]{7,7,7,2,7,5,5,1,2,7,7,7,7,7,2};
+        for (unsigned i = 0; i < (in.check_activation ? silu_terms : 12); ++i)
+            term(m, i, left[i], right[i], m.mix[relations[i]] * akita_cuda::signed_digit(coefficients[i]),
+                 i == 5 ? 5 : i == 8 ? 1 : UINT32_MAX);
     }
 }
 
 __global__ void lookup_claim(const Ext* result, const Ext* gamma, Ext* claim) {
-    *claim = result[7] + *gamma * result[6];
+    *claim = result[6] + *gamma * result[5];
 }
 
 __host__ __device__ unsigned limb_groups(unsigned bits) {
@@ -211,7 +215,7 @@ size_t silu_relation_workspace_bytes(SiluRelation in) {
     const auto other = lookup_workspace_bytes(in.lookup);
     if (!other) return 0;
     Arena a{nullptr};
-    layout(a, in.lookup.row_variables, 10, silu_terms, 5, other);
+    layout(a, in.lookup.row_variables, 9, silu_terms, 4, other);
     return a.bytes;
 }
 
@@ -223,17 +227,17 @@ cudaError_t record_silu_relation(SiluRelation in, SiluResult out,
         out.lookup.valid != out.relation.valid) return cudaErrorInvalidValue;
     for (unsigned c = 0; c < in.lookup.chunks; ++c) if (!in.lookup.digit[c]) return cudaErrorInvalidValue;
     const auto transcript = in.lookup.transcript;
-    const unsigned bits = in.lookup.row_variables, count = 4 + unsigned(in.check_activation);
+    const unsigned bits = in.lookup.row_variables, count = 3 + unsigned(in.check_activation);
     Arena a{static_cast<uint8_t*>(workspace)};
-    const auto m = layout(a, bits, 10, silu_terms, 5, lookup_workspace_bytes(in.lookup));
+    const auto m = layout(a, bits, 9, silu_terms, 4, lookup_workspace_bytes(in.lookup));
     auto status = record_challenges({transcript, m.anchor, bits, out.relation.valid}, stream);
     if (status == cudaSuccess) status = record_challenges({transcript, m.mix, count, out.relation.valid}, stream);
     if (status != cudaSuccess) return status;
     silu_terms_kernel<<<1, 32, 0, stream>>>(in, m);
-    status = record_product(product(m, bits, 9 + unsigned(in.check_activation), in.check_activation ? 16 : 13, transcript),
+    status = record_product(product(m, bits, 8 + unsigned(in.check_activation), in.check_activation ? silu_terms : 12, transcript, true),
         {out.relation.proof, out.relation.point, out.relation.terminal, out.relation.valid}, m.scratch, m.scratch_bytes, stream);
     if (status != cudaSuccess) return status;
-    check_mask<<<1, 1, 0, stream>>>(out.relation, 8, in.lookup.live, 1, bits, 0);
+    check_mask<<<1, 1, 0, stream>>>(out.relation, 7, in.lookup.live, 1, bits, 0);
     status = record_challenges({transcript, m.mix, 1, out.relation.valid}, stream);
     if (status == cudaSuccess) status = record_challenges({transcript, m.mix + 1, 1, out.relation.valid}, stream);
     if (status != cudaSuccess) return status;

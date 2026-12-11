@@ -418,6 +418,7 @@ pub struct Witness {
     digits: [selector::Digits; selector::BITS],
     exponent_addresses: Vec<u16>,
     silu_addresses: Vec<u16>,
+    virtual_outputs: Vec<Vec<i32>>,
     causal_scores: Vec<F>,
     maxima: Vec<F>,
 }
@@ -525,6 +526,7 @@ struct WitnessView<'a> {
     digits: &'a [selector::Digits; selector::BITS],
     exponent_addresses: &'a [u16],
     silu_addresses: &'a [u16],
+    virtual_outputs: &'a [Vec<i32>],
     causal_scores: &'a [F],
     maxima: &'a [F],
     exponent_table: &'a [i64],
@@ -547,7 +549,13 @@ impl WitnessView<'_> {
             return scalar(self.exponent_table[self.exponent_addresses[cell] as usize]);
         }
         if let Some(output) = projection::OutputDigits::get(self.projection_outputs, group) {
-            return scalar(output.read(self.digits, cell));
+            return if output.is_virtual() {
+                scalar(i64::from(
+                    projection::OutputDigits::get(self.virtual_outputs, group).unwrap()[cell],
+                ))
+            } else {
+                scalar(output.read(self.digits, cell))
+            };
         }
         let (physical, offset) = self.spans[group].locate(cell);
         self.physical[physical][offset]
@@ -1040,7 +1048,7 @@ impl Segment {
     }
 
     pub fn write_cuda_nonlinear(&self, mut out: impl std::io::Write) -> Result<()> {
-        let mut bytes = b"QW16NL02".to_vec();
+        let mut bytes = b"QW16NL03".to_vec();
         let exponent = self
             .exponent
             .as_ref()
@@ -1169,6 +1177,7 @@ impl Segment {
             digits: &witness.digits,
             exponent_addresses: &witness.exponent_addresses,
             silu_addresses: &witness.silu_addresses,
+            virtual_outputs: &witness.virtual_outputs,
             causal_scores: &witness.causal_scores,
             maxima: &witness.maxima,
             exponent_table: self
@@ -1359,17 +1368,31 @@ impl Segment {
         }
 
         let mut batches = BTreeMap::<usize, Vec<_>>::new();
+        let mut deferred = BTreeMap::<usize, Vec<_>>::new();
         for projection in &self.projections {
-            batches
+            let virtual_output =
+                projection::OutputDigits::get(&self.projection_outputs, projection.rounded.group)
+                    .is_some_and(projection::OutputDigits::is_virtual);
+            let groups = if virtual_output {
+                &mut deferred
+            } else {
+                &mut batches
+            };
+            groups
                 .entry(projection.input.next_power_of_two())
                 .or_default()
                 .push(projection);
         }
         for projections in batches.values() {
-            openings.extend(projection::reduce_batch(projections, channel, stage, view)?);
+            openings.extend(projection::reduce_batch(
+                projections,
+                channel,
+                stage,
+                view,
+                None,
+            )?);
             stage += 1;
         }
-
         if let Some(exponent) = &self.exponent {
             openings.extend(exponent.run(channel, &mut stage, view)?);
         }
@@ -1433,6 +1456,36 @@ impl Segment {
             openings.extend(claims);
             selector_forms.extend(reads);
             stage += 2;
+        }
+        for projections in deferred.values() {
+            let mut evaluations = Vec::with_capacity(projections.len());
+            for job in projections {
+                let (wanted, rest): (Vec<_>, Vec<_>) = openings
+                    .into_iter()
+                    .partition(|form| form.0 == job.rounded.group);
+                if wanted.is_empty() {
+                    return Err("virtual projection has no consumer claims".into());
+                }
+                openings = rest;
+                let mixing = batch_weights(channel, stage, usize::MAX, wanted.len())?;
+                evaluations.push(virtual_claim::reduce_projection(
+                    channel,
+                    stage + 1,
+                    job,
+                    &wanted,
+                    &mixing,
+                    view,
+                )?);
+                stage += 2;
+            }
+            openings.extend(projection::reduce_batch(
+                projections,
+                channel,
+                stage,
+                view,
+                Some(&evaluations),
+            )?);
+            stage += 1;
         }
         let openings = if batched {
             batch_projection_outputs(openings, &self.projection_outputs, channel, stage, view)?

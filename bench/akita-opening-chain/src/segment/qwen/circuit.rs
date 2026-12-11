@@ -108,6 +108,8 @@ type Finished = (
 );
 
 pub(super) struct Builder<'a> {
+    pub(super) virtual_projections: bool,
+    projection_count: usize,
     roles: GroupRoles,
     emit: bool,
     sizes: Vec<usize>,
@@ -148,6 +150,8 @@ impl<'a> Builder<'a> {
     ) -> Self {
         let groups = roles.iter().copied().max().unwrap() + 1;
         Self {
+            virtual_projections: false,
+            projection_count: 0,
             roles,
             emit,
             sizes: vec![0; groups],
@@ -367,11 +371,23 @@ impl<'a> Builder<'a> {
         let cells = tokens
             .checked_mul(output)
             .ok_or("projection result overflow")?;
-        self.native_region(NativeKind::Projection, cells, &[shift, activation_bits], 2);
+        let virtual_output =
+            self.virtual_projections && matches!(self.projection_count, 0 | 1 | 2 | 4 | 5);
+        self.projection_count += 1;
+        self.native_region(
+            NativeKind::Projection,
+            cells,
+            &[shift, if virtual_output { 0 } else { activation_bits }],
+            2,
+        );
         let divisor = 1i128 << shift;
         let half = divisor / 2;
         let group = OutputDigits::group(self.projection_outputs.len());
-        let encoding = OutputDigits::new(cells, activation_bits, self.digit_sizes, shift);
+        let mut encoding = OutputDigits::new(cells, activation_bits, self.digit_sizes, shift);
+        if virtual_output {
+            encoding.columns.clear();
+            encoding.source = Some(self.projection_count);
+        }
         let signed_offset = i128::from(encoding.offset());
         let skip = residual.map(|(skip, _)| skip);
         if skip.is_some_and(|skip| skip.len() != cells) {
@@ -406,7 +422,9 @@ impl<'a> Builder<'a> {
                     }
                     out
                 } else {
-                    self.digits(quotient.map(|q| q + signed_offset), activation_bits)?;
+                    if !virtual_output {
+                        self.digits(quotient.map(|q| q + signed_offset), activation_bits)?;
+                    }
                     if let Some(q) = quotient {
                         values.push(i32::try_from(q)?);
                     }
@@ -1000,31 +1018,16 @@ impl<'a> Builder<'a> {
     ) -> Result<Vec<Cell>> {
         let len = gate.len();
         let widths = [
-            bits,
-            bits,
+            bits - 1,
+            0,
             Q.ilog2(),
             super::GATED_BITS,
             if check_activation { bits } else { 0 },
         ];
         self.native_region(NativeKind::Silu, len, &widths, (1 << 3) | (1 << 4));
-        let first_group = self.projection_outputs.len();
-        let group = |field| OutputDigits::group(first_group + field);
         let offset = 1i128 << (bits - 1);
         let output_offset = 1i128 << (super::GATED_BITS - 1);
-        for (i, &width) in widths
-            .iter()
-            .enumerate()
-            .take(if check_activation { 5 } else { 4 })
-        {
-            debug_assert!(width > 0);
-            self.projection_outputs.push(OutputDigits::interleaved(
-                len,
-                self.digit_sizes,
-                &widths,
-                i,
-                i >= 3,
-            ));
-        }
+        let groups = self.digit_tensors(len, &widths, (1 << 3) | (1 << 4));
         self.selector_rows += len * table.len().next_power_of_two().ilog2().div_ceil(4) as usize;
         let mut quotients = if self.witness.is_some() {
             Vec::with_capacity(len)
@@ -1043,8 +1046,8 @@ impl<'a> Builder<'a> {
                 (
                     address,
                     [
-                        lower,
-                        upper,
+                        lower + upper,
+                        0,
                         product.rem_euclid(Q),
                         product.div_euclid(Q) + output_offset,
                         activation + offset,
@@ -1061,13 +1064,7 @@ impl<'a> Builder<'a> {
                 self.digits(witness.map(|(_, values)| values[i]), width)?;
             }
         }
-        for i in 0..if check_activation { 5 } else { 4 } {
-            self.projected_values.push(if i == 3 {
-                std::mem::take(&mut quotients)
-            } else {
-                Vec::new()
-            });
-        }
+        let output = self.finish_digit_tensor(groups[3], quotients, len);
         if self.emit {
             let tensor = |cells: &[Cell]| {
                 debug_assert!(cells.iter().enumerate().all(|(i, cell)| {
@@ -1087,20 +1084,14 @@ impl<'a> Builder<'a> {
                 sources: [
                     tensor(gate),
                     tensor(up),
-                    (group(0), 0),
-                    (group(1), 0),
-                    (group(2), 0),
-                    (group(3), 0),
+                    (groups[0], 0),
+                    (groups[2], 0),
+                    (groups[3], 0),
                 ],
-                activation: check_activation.then(|| (group(4), 0)),
+                activation: check_activation.then(|| (groups[4], 0)),
             });
         }
-        Ok((0..len)
-            .map(|offset| Cell {
-                group: group(3),
-                offset,
-            })
-            .collect())
+        Ok(output)
     }
 
     pub(super) fn select_maxima(&mut self, scores: &[Vec<Cell>]) -> Result<Vec<Cell>> {
@@ -1295,6 +1286,18 @@ impl<'a> Builder<'a> {
             digits: self.digit_keys,
             exponent_addresses: self.exponent_addresses,
             silu_addresses: self.silu_addresses,
+            virtual_outputs: self
+                .projection_outputs
+                .iter()
+                .zip(self.projected_values)
+                .map(|(layout, values)| {
+                    if layout.is_virtual() {
+                        values
+                    } else {
+                        Vec::new()
+                    }
+                })
+                .collect(),
             causal_scores: self.score_values.into_iter().map(scalar).collect(),
             maxima: self.maxima_values.into_iter().map(scalar).collect(),
         });

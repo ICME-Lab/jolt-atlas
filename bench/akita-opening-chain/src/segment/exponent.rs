@@ -316,6 +316,7 @@ mod tests {
         }];
         let digit_sizes = std::array::from_fn(|i| digits[i].len());
         let view = WitnessView {
+            virtual_outputs: &[],
             physical: &physical,
             digits: &digits,
             exponent_addresses: &exponent_addresses,

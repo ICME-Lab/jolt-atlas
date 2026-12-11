@@ -7,17 +7,20 @@ struct ProjectionProofJob {
     ProductColumn activations, weights; // token × inner, output × inner
     unsigned tokens, width, inner, shift;
     unsigned first_result, result_count;
+    const Ext* given_point{};
 };
 struct ProjectionProofResult {
     ProductColumn values; // token × output, including only live cells
     int64_t coefficient;
     unsigned job;
+    const Ext* given{};
 };
 struct ProjectionBatch {
     const ProjectionProofJob* jobs;
     const ProjectionProofResult* results;
     unsigned count, result_count, max_tokens, max_output, inner_variables;
     akita_cuda::Duplex* transcript;
+    bool given_points{};
 };
 struct ProjectionBatchOutput {
     uint8_t* proof;

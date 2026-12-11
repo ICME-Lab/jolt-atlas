@@ -11,6 +11,7 @@ struct ArithmeticSources {
     size_t lengths[3];
     const uint8_t* selector_keys;
     const NativeDigits* native;
+    const int32_t* projection[7]{};
 };
 
 struct ModelClaim {
@@ -24,8 +25,10 @@ cudaError_t prepare_arithmetic(ArithmeticPlan** result, std::istream& input, Ari
                               akita_cuda::Duplex* transcript, unsigned* valid);
 cudaError_t prepare_projections(ArithmeticPlan* plan, std::istream& input, ArithmeticSources sources);
 size_t projection_proof_bytes(const ArithmeticPlan* plan);
-cudaError_t append_projections(ArithmeticPlan* plan, uint8_t* proof, std::vector<LayerStep>& steps,
+cudaError_t append_projections(ArithmeticPlan* plan, uint8_t*& proof, std::vector<LayerStep>& steps,
                                std::vector<ModelClaim>& claims);
+cudaError_t append_virtual_projections(ArithmeticPlan* plan, uint8_t*& proof,
+                                       std::vector<LayerStep>& steps, std::vector<ModelClaim>& claims);
 size_t arithmetic_proof_bytes(const ArithmeticPlan* plan);
 cudaError_t append_arithmetic(ArithmeticPlan* plan, uint8_t* proof, std::vector<LayerStep>& steps,
                               std::vector<ModelClaim>& claims);

@@ -1,0 +1,9 @@
+--- a/opening_graph.cu
++++ b/opening_graph.cu
+@@ -334 +334,2 @@
+-    if (!plan || !plan->timing || !plan->tail_timing || !levels || count != plan->levels.size()) return cudaErrorInvalidValue;
++    if (!plan || !plan->timing || !levels || count != plan->levels.size()) return cudaErrorInvalidValue;
++    tail = {};
+@@ -336 +337 @@
+-    return status == cudaSuccess
++    return status == cudaSuccess && plan->tail_timing

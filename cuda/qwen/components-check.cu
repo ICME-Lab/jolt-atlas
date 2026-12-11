@@ -92,6 +92,80 @@ Ext equality(const Ext* p, unsigned bits, size_t i) {
     return value;
 }
 
+void compare_staged_commitment(const akita_cuda::CommitmentSchedule& schedule, const void* source,
+                                size_t live, akita_cuda::CommitmentView reference, cudaStream_t stream) {
+    using namespace akita_cuda;
+    CommitmentPlan* raw{};
+    check(prepare_commitment(&raw, schedule, stream));
+    const std::unique_ptr<CommitmentPlan, decltype(&free_commitment)> plan(raw, free_commitment);
+    const auto staged = commitment_view(plan.get());
+    check(cudaMemsetAsync(const_cast<uint64_t*>(staged.inner), 0, staged.inner_coefficients * sizeof(uint64_t), stream));
+    const size_t rows_per_block = commitment_onehot_rows_per_block(plan.get());
+    require(rows_per_block * schedule.onehot_k == schedule.inner.degree * schedule.positions_per_block,
+            "wrong selector inner block extent");
+    const unsigned live_blocks = unsigned(1 + (live / schedule.onehot_k - 1) / rows_per_block);
+    for (unsigned block = live_blocks; block; --block)
+        check(record_commitment_inner(plan.get(), source, live, block - 1, 1, stream, {}));
+    check(finish_commitment(plan.get(), live, stream, {}));
+    check(cudaStreamSynchronize(stream));
+    const auto compare = [](const uint64_t* a, const uint64_t* b, size_t count, const char* message) {
+        if (!count) return;
+        std::vector<uint64_t> left(count), right(count);
+        check(cudaMemcpy(left.data(), a, count * sizeof(uint64_t), cudaMemcpyDeviceToHost));
+        check(cudaMemcpy(right.data(), b, count * sizeof(uint64_t), cudaMemcpyDeviceToHost));
+        require(left == right, message);
+    };
+    compare(staged.inner, reference.inner, reference.inner_coefficients, "staged inner image differs");
+    compare(staged.outer, reference.outer, reference.outer_coefficients, "staged outer image differs");
+    if (schedule.retain_outer_quotients)
+        compare(staged.outer_quotients, reference.outer_quotients, reference.outer_coefficients,
+                "staged outer quotient differs");
+    compare(staged.public_payload, reference.public_payload, reference.public_coefficients,
+            "staged public commitment differs");
+}
+
+void staged_onehot_check(cudaStream_t stream) {
+    using namespace akita_cuda;
+    constexpr unsigned lanes = 16, degree = 1024, positions = 8, blocks = 4;
+    constexpr unsigned outer_degree = 128, outer_digits = 22;
+    constexpr unsigned outer_columns = 2 * degree / outer_degree * outer_digits;
+    constexpr unsigned compression_columns = 2 * 64;
+    std::vector<uint8_t> keys(3 * degree * positions / lanes - 17);
+    for (size_t i = 0; i < keys.size(); ++i) keys[i] = uint8_t((i * 13 + i / 17) % lanes);
+    const Device<uint8_t> source(keys);
+    const auto matrix = [](size_t count) {
+        std::vector<uint64_t> values(count);
+        for (size_t i = 0; i < count; ++i) values[i] = 1 + i % 97;
+        return values;
+    };
+    const Device<uint64_t> inner(matrix(degree * positions));
+    const Device<uint64_t> outer(matrix(outer_degree * outer_columns));
+    const Device<uint64_t> compression(matrix(outer_degree * compression_columns));
+    const CommitmentSlice slices[]{{0, 2}, {2, blocks}};
+    const CommitmentCompression map{{outer_degree, 1, compression_columns, compression.data}, true};
+    CommitmentSchedule schedule{};
+    schedule.inner = {degree, 1, positions, inner.data};
+    schedule.blocks = blocks;
+    schedule.positions_per_block = positions;
+    schedule.inner_digits = {1, 3};
+    schedule.outer = {outer_degree, 1, outer_columns, outer.data};
+    schedule.outer_digits = {outer_digits, 3};
+    schedule.slices = slices;
+    schedule.slice_count = 2;
+    schedule.maps = &map;
+    schedule.map_count = 1;
+    schedule.retain_outer_quotients = true;
+    schedule.onehot_k = lanes;
+
+    CommitmentPlan* raw{};
+    check(prepare_commitment(&raw, schedule, stream));
+    const std::unique_ptr<CommitmentPlan, decltype(&free_commitment)> plan(raw, free_commitment);
+    const size_t live = keys.size() * lanes;
+    check(record_commitment(plan.get(), source.data, live, stream));
+    check(cudaStreamSynchronize(stream));
+    compare_staged_commitment(schedule, source.data, live, commitment_view(plan.get()), stream);
+}
+
 void byte_onehot_check(cudaStream_t stream) {
     using namespace akita_cuda;
     constexpr unsigned variables = 11, lanes = 256, positions = 2, subring = 64;
@@ -138,20 +212,7 @@ void byte_onehot_check(cudaStream_t stream) {
             check(cudaStreamSynchronize(stream));
             check(cudaMemcpy(payload.data(), view.public_payload, payload.size() * sizeof(uint64_t),
                              cudaMemcpyDeviceToHost));
-            if (width) {
-                const size_t rows_per_block = commitment_onehot_rows_per_block(plan.get());
-                require(rows_per_block * width == degree * positions, "wrong selector inner block extent");
-                const unsigned live_blocks = unsigned(1 + (keys.size() - 1) / rows_per_block);
-                // Produce the same inner blocks in reverse order, including the partial last block.
-                for (unsigned block = live_blocks; block; --block)
-                    check(record_commitment_inner(plan.get(), source, live, block - 1, 1, stream, {}));
-                check(finish_commitment(plan.get(), live, stream, {}));
-                std::vector<uint64_t> staged(payload.size());
-                check(cudaStreamSynchronize(stream));
-                check(cudaMemcpy(staged.data(), view.public_payload, staged.size() * sizeof(uint64_t),
-                                 cudaMemcpyDeviceToHost));
-                require(staged == payload, "staged one-hot commitment differs from canonical commitment");
-            }
+            if (width) compare_staged_commitment(schedule, source, live, view, stream);
 
             Device<uint64_t> partials(size_t(blocks) * 2 * subring);
             Device<Ext> opening(blocks);
@@ -634,7 +695,7 @@ int main(int argc, char** argv) try {
     if (run_components) {
         using Check = void (*)(cudaStream_t);
         const std::pair<const char*, Check> tests[]{{"product", product_check}, {"lookup", lookup_check},
-            {"shout", selector_check}, {"byte-onehot", byte_onehot_check}, {"claims", claim_check}, {"cached-claims", cached_claim_check}, {"maximum", maximum_check}};
+            {"shout", selector_check}, {"byte-onehot", byte_onehot_check}, {"staged-commit", staged_onehot_check}, {"claims", claim_check}, {"cached-claims", cached_claim_check}, {"maximum", maximum_check}};
         for (const auto& [name, test] : tests) {
             try {
                 test(stream);

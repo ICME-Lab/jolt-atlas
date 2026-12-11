@@ -179,7 +179,8 @@ SelectorCommitment layer_selector_commitment(const LayerPcs* plan, unsigned grou
     const size_t span = commitment_onehot_rows_per_block(plan->plans[group].get());
     const auto k = opening.commitment.onehot_k;
     if (!span || !k || opening.live % k) return {};
-    return {static_cast<const uint8_t*>(opening.source), opening.live / k, span};
+    return {static_cast<const uint8_t*>(opening.source), opening.live / k, span,
+            commitment_inner_batch_blocks(plan->plans[group].get())};
 }
 
 cudaError_t record_selector_inner(const LayerPcs* plan, unsigned group, unsigned first, unsigned count,

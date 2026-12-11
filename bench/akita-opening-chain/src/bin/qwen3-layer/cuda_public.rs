@@ -9,9 +9,11 @@ use akita_config::{
     policy_of, proof_optimized::fp64, transcript_instance_descriptor, CommitmentConfig,
     TrustedScheduleCatalog,
 };
+use akita_cpu_backend::{CpuBackend, DensePoly, GroupContext};
 use akita_fold_check::segment::{
     akita::{self, Config},
     qwen::Layout,
+    scalar,
     schedule::successor,
     Result, Segment,
 };
@@ -219,6 +221,36 @@ pub(super) fn statement(
     Ok(())
 }
 
+fn check_checkpoint_commitment(
+    backend: &CpuBackend<F, fp64::ExtensionField>,
+    catalog: &TrustedScheduleCatalog<Config>,
+    reader: &mut impl Read,
+    count: usize,
+    expected: &CommittedGroup<F>,
+    label: &str,
+) -> Result<()> {
+    let profile = expected.profile();
+    let vars = profile.group.num_vars();
+    let domain = 1_usize
+        .checked_shl(u32::try_from(vars)?)
+        .ok_or("checkpoint domain overflow")?;
+    if count > domain {
+        return Err("checkpoint exceeds its Akita domain".into());
+    }
+    let mut values: Vec<_> = super::words(reader, count)?
+        .into_iter()
+        .map(scalar)
+        .collect();
+    values.resize(domain, F::zero());
+    let polynomial = DensePoly::from_field_evals(vars, values)?;
+    let source = backend.import_source(vec![polynomial])?;
+    let actual = backend.commit(catalog, &source, GroupContext::explicit(profile))?;
+    if &actual.committed_group != expected {
+        return Err(format!("{label} commitment differs from the checkpoint").into());
+    }
+    Ok(())
+}
+
 pub(super) fn chain_case(
     catalog_path: &Path,
     checkpoint_path: &Path,
@@ -298,6 +330,9 @@ pub(super) fn chain_case(
                 .and_then(|s| scheme.verifier(s))
         })
         .transpose()?;
+    let backend = verify
+        .then(|| CpuBackend::new(setup.expanded.clone()))
+        .transpose()?;
     let mut chain = verifier
         .as_ref()
         .map(|v| v.opening_chain(&opening, &domain, SetupPolicy::Check(None)));
@@ -316,7 +351,9 @@ pub(super) fn chain_case(
             .checked_add(if i == 0 { sizes[0] } else { 0 })
             .and_then(|n| n.checked_mul(8))
             .ok_or("checkpoint layer size overflow")?;
-        checkpoint.seek_relative(i64::try_from(words)?)?;
+        if !verify {
+            checkpoint.seek_relative(i64::try_from(words)?)?;
+        }
         let stage = dir.join(i.to_string());
         let profiles = row
             .profiles()
@@ -333,6 +370,27 @@ pub(super) fn chain_case(
             if !rest.is_empty() {
                 return Err("extra bytes in CUDA layer commitment payload".into());
             }
+            let backend = backend
+                .as_ref()
+                .ok_or("missing checkpoint commitment backend")?;
+            if i == 0 {
+                check_checkpoint_commitment(
+                    backend,
+                    &catalog,
+                    &mut checkpoint,
+                    sizes[0],
+                    &fresh[0],
+                    "initial hidden state",
+                )?;
+            }
+            check_checkpoint_commitment(
+                backend,
+                &catalog,
+                &mut checkpoint,
+                sizes[1],
+                &fresh[1],
+                &format!("layer {} weight", i + 1),
+            )?;
             if let Some(prior) = &boundary {
                 if &fresh[0] != prior {
                     return Err(

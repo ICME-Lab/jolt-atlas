@@ -56,8 +56,14 @@ The first four layers each contribute one Akita fold. The fifth closes the
 chain. The next layer uses the previous output hidden state and commitment on
 the GPU. Per-layer `reductions`, `opening`, and `payload` files carry the
 proof and statement. The verifier reads public layout headers, verifies
-the compact reductions, checks consecutive hidden commitments and verifies
-the Akita chain against the public commitments in the payloads.
+the compact reductions and recomputes the initial hidden state and every
+layer's weight commitment from the trusted checkpoint stream. It compares
+the consecutive hidden commitments and verifies the Akita chain.
+
+Select `QWEN_GPU_PROFILE_OPENING=1` for fold timings on every layer.
+To compare selector scheduling, run the same five-layer case twice with
+the same binary, once with `QWEN_GPU_COMMIT_AFTER_FORWARD=1` and once with
+that variable unset. Use the same checkpoint and schedule in both runs.
 
 The CLI prints the sum of per-layer device timings, peak VRAM and total wall time.
 Wall time includes layer planning, weight setup and output writes. Layers

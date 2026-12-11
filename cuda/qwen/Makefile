@@ -45,13 +45,14 @@ AKITA_REV := a9bb9475acbe2c07cc0f63c68981f02d82608ee3
 .PHONY: prepare-akita grouped-akita
 prepare-akita: $(GROUPED_STAMP)
 
-$(GROUPED_STAMP): akita-grouped.patch akita-workspace.patch akita-onehot-width.patch akita-staged-commit.patch akita-range-width.rs Makefile
+$(GROUPED_STAMP): akita-grouped.patch akita-workspace.patch akita-onehot-width.patch akita-staged-commit.patch akita-carry-timing.patch akita-range-width.rs Makefile
 	mkdir -p "$(GROUPED_AKITA)"
 	/bin/bash -o pipefail -c 'git -C ../.. archive $(AKITA_REV):cuda/akita | tar -x -C "$(GROUPED_AKITA)"'
 	cd "$(GROUPED_AKITA)" && patch -f -p1 < "$(CURDIR)/akita-grouped.patch"
 	cd "$(GROUPED_AKITA)" && patch -f -p1 < "$(CURDIR)/akita-workspace.patch"
 	cd "$(GROUPED_AKITA)" && patch -f -p1 < "$(CURDIR)/akita-onehot-width.patch"
 	cd "$(GROUPED_AKITA)" && patch -f -p1 < "$(CURDIR)/akita-staged-commit.patch"
+	cd "$(GROUPED_AKITA)" && patch -f -p1 < "$(CURDIR)/akita-carry-timing.patch"
 	cp akita-range-width.rs "$(GROUPED_AKITA)/"
 	touch "$@"
 

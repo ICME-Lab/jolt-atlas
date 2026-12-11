@@ -236,6 +236,7 @@ cudaError_t selector_ranges(const LayerInput& in, unsigned group, std::vector<Co
     if (!in.selector_keys || !in.selector_writes || !in.selector_write_count) return cudaSuccess;
     const auto input = layer_selector_commitment(in.commitments, group);
     if (!input.rows) return cudaSuccess;
+    if (!input.batch_blocks) return cudaErrorInvalidValue;
     const size_t base = uintptr_t(input.keys) - uintptr_t(in.selector_keys);
     const size_t span = input.rows_per_block, limit = base + input.rows;
     const size_t count = 1 + (input.rows - 1) / span;
@@ -262,13 +263,13 @@ cudaError_t selector_ranges(const LayerInput& in, unsigned group, std::vector<Co
     for (size_t i = 0; i < count; ++i)
         if (blocks[i].written != std::min(span, input.rows - i * span)) return cudaErrorInvalidValue;
 
-    // Group adjacent inner blocks by the last producer, retaining their native
-    // output offsets. The same commitment stream and scratch serve each range.
-    for (size_t first = 0; first < count;) {
-        size_t end = first + 1;
-        while (end < count && blocks[end].ready == blocks[first].ready) ++end;
-        ranges.push_back({blocks[first].ready, unsigned(first), unsigned(end - first)});
-        first = end;
+    // Keep the native NTT batches and use the last writer for each batch.
+    // Reorder their launches without fragmenting them or changing output offsets.
+    for (size_t first = 0; first < count; first += input.batch_blocks) {
+        const size_t end = std::min(count, first + input.batch_blocks);
+        auto ready = blocks[first].ready;
+        for (size_t i = first + 1; i < end; ++i) ready = std::max(ready, blocks[i].ready);
+        ranges.push_back({ready, unsigned(first), unsigned(end - first)});
     }
     std::stable_sort(ranges.begin(), ranges.end(),
         [](const auto& a, const auto& b) { return a.ready < b.ready; });

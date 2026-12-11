@@ -344,7 +344,7 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
         request.successor_digest_prefix = chain->memory.upload(prefix);
         request.successor_digest_prefix_bytes = unsigned(prefix.size());
     }
-    request.profile = !carry_only && std::getenv("QWEN_GPU_PROFILE_OPENING") != nullptr;
+    request.profile = std::getenv("QWEN_GPU_PROFILE_OPENING") != nullptr;
     request.preamble = preamble.data();
     request.preamble_words = unsigned(preamble.size());
     snapshot("public_binding");
@@ -427,9 +427,10 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     const LayerTiming timings{stamps, ends.data(), unsigned(ends.size()), commit_stamps,
         chain ? nullptr : reduction_offsets.data()};
     snapshot("model_reduction_plan");
+    const bool stage_commitments = std::getenv("QWEN_GPU_COMMIT_AFTER_FORWARD") == nullptr;
     const LayerInput job{device.blas, shape, input, trace, &native.forward, pcs.get(), fresh.data(), unsigned(fresh.size()), {},
         statement, steps.data(), unsigned(steps.size()), opening.get(), wire, checkpoints, timings,
-        keys, native.writes.data(), native.writes.size()};
+        keys, stage_commitments ? native.writes.data() : nullptr, stage_commitments ? native.writes.size() : 0};
     const size_t workspace_bytes = layer_workspace_bytes(job);
     require(workspace_bytes != 0, "invalid CUDA layer workspace");
     auto commit_scratch = layer_commitment_workspace(pcs.get(), weights_group);
@@ -512,7 +513,7 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
             std::cout << "shout_other_ms " << double(total - measured) / 1e6 << '\n';
         }
         if (request.profile) {
-            std::vector<akita_cuda::OpeningLevelTiming> levels(layout.levels.size());
+            std::vector<akita_cuda::OpeningLevelTiming> levels(carry_only ? 1 : layout.levels.size());
             akita_cuda::OpeningTailTiming tail{};
             check(akita_cuda::read_opening_timing(akita_cuda::opening_graph(opening.get()),
                                                  levels.data(), levels.size(), tail), "read Akita opening timings");
@@ -524,8 +525,9 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
                           << t.fold.prefix.begin << ' ' << t.fold.prefix.first << ' ' << t.fold.prefix.second << ' '
                           << t.fold.prefix.third << ' ' << t.end << '\n';
             }
-            std::cout << "akita_tail_ns " << tail.begin << ' ' << tail.rows << ' ' << tail.search << ' '
-                      << tail.response << ' ' << tail.wire << '\n';
+            if (!carry_only)
+                std::cout << "akita_tail_ns " << tail.begin << ' ' << tail.rows << ' ' << tail.search << ' '
+                          << tail.response << ' ' << tail.wire << '\n';
         }
         std::cout << std::flush;
         float ms = 0;
@@ -610,7 +612,9 @@ int main(int argc, char** argv) try {
             prove_layer(checkpoint, dir, dir + "/layout", device, &chain, i, i + 1 < count);
         }
         require(checkpoint.peek() == std::istream::traits_type::eof(), "extra data after final layer");
-        std::cout << "layers=" << count << " accumulated_device_ms=" << chain.gpu_ms
+        std::cout << "layers=" << count
+                  << " selector_commit_start=" << (std::getenv("QWEN_GPU_COMMIT_AFTER_FORWARD") ? "after_forward" : "as_ready")
+                  << " accumulated_device_ms=" << chain.gpu_ms
                   << " peak_vram_bytes=" << chain.peak_vram << " elapsed_ms=" << std::chrono::duration<double, std::milli>(
                       std::chrono::steady_clock::now() - begin).count() << '\n';
     } else {

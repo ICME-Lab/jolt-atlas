@@ -39,6 +39,7 @@ cudaError_t record_layer_commitment(const LayerPcs* plan, unsigned group,
 struct SelectorCommitment {
     const uint8_t* keys;
     size_t rows, rows_per_block;
+    unsigned batch_blocks;
 };
 SelectorCommitment layer_selector_commitment(const LayerPcs* plan, unsigned group);
 cudaError_t record_selector_inner(const LayerPcs* plan, unsigned group, unsigned first, unsigned count,

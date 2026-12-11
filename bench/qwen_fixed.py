@@ -147,8 +147,9 @@ def reciprocal_norm(x, denominator, scale, shift):
 
 
 class FixedQwen:
-    def __init__(self, path, bits, capacity):
+    def __init__(self, path, bits, capacity, projection_bits=None):
         self.bits = bits
+        self.projection_bits = bits if projection_bits is None else projection_bits
         self.norm_shift = None
         self.scale = 1 << bits
         s = self.scale
@@ -164,7 +165,8 @@ class FixedQwen:
         self.weights = {}
         self.weight_bytes = 0
         for name, value in raw.items():
-            value = mx.floor(value.astype(mx.float32) * s + 0.5)
+            scale = (1 << self.projection_bits) if name.endswith("_proj.weight") else s
+            value = mx.floor(value.astype(mx.float32) * scale + 0.5)
             lo, hi = mx.min(value), mx.max(value)
             mx.eval(lo, hi)
             narrow = lo.item() >= -32768 and hi.item() <= 32767
@@ -193,7 +195,8 @@ class FixedQwen:
         return ((value + self.scale // 2) >> self.bits).astype(mx.int32)
 
     def linear(self, x, name):
-        return dot(x[None], self.weights[name + ".weight"][None], self.bits)[0]
+        shift = self.projection_bits if name.endswith("_proj") else self.bits
+        return dot(x[None], self.weights[name + ".weight"][None], shift)[0]
 
     def norm(self, x, name):
         wide = x.astype(mx.int64)

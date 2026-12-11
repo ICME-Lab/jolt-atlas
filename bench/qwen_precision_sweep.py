@@ -34,8 +34,8 @@ class Precision:
 
 
 class Model(FusedNormModel):
-    def __init__(self, checkpoint, capacity):
-        super().__init__(checkpoint, 10, capacity)
+    def __init__(self, checkpoint, capacity, tensor_bits=10, projection_bits=None):
+        super().__init__(checkpoint, tensor_bits, capacity, projection_bits)
         config = json.loads((checkpoint / "config.json").read_text())
         frequency = config["rope_theta"] ** (-np.arange(0, self.width, 2) / self.width)
         angles = np.arange(capacity)[:, None] * frequency
@@ -79,7 +79,8 @@ class Model(FusedNormModel):
 
     def gated_output(self, y, mlp):
         bits = self.precision.gate
-        gate = qwen.dot(y[None], self.weights[mlp + "gate_proj.weight"][None], 20 - bits)[0]
+        shift = self.bits + self.projection_bits - bits
+        gate = qwen.dot(y[None], self.weights[mlp + "gate_proj.weight"][None], shift)[0]
         limit = 16 << bits
         address = mx.clip(gate, -limit, limit) + limit
         activation = mx.where(gate <= -limit, 0, mx.where(gate >= limit, gate, self.gate_table[address]))

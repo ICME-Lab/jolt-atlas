@@ -1,0 +1,236 @@
+{
+  "checkpoint": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "activation_bits": 24,
+  "bounds": [
+    {
+      "layer": 1,
+      "max_v": 15828,
+      "independent_bound": 1144136,
+      "composed_bound": 72685,
+      "max_abs_o": 72685,
+      "below_existing_range": true
+    },
+    {
+      "layer": 2,
+      "max_v": 13624,
+      "independent_bound": 952272,
+      "composed_bound": 70930,
+      "max_abs_o": 70930,
+      "below_existing_range": true
+    },
+    {
+      "layer": 3,
+      "max_v": 21858,
+      "independent_bound": 1376666,
+      "composed_bound": 101466,
+      "max_abs_o": 101466,
+      "below_existing_range": true
+    },
+    {
+      "layer": 4,
+      "max_v": 57529,
+      "independent_bound": 3741972,
+      "composed_bound": 252128,
+      "max_abs_o": 252128,
+      "below_existing_range": true
+    },
+    {
+      "layer": 5,
+      "max_v": 45628,
+      "independent_bound": 3381723,
+      "composed_bound": 219321,
+      "max_abs_o": 219321,
+      "below_existing_range": true
+    },
+    {
+      "layer": 6,
+      "max_v": 59767,
+      "independent_bound": 3770879,
+      "composed_bound": 252000,
+      "max_abs_o": 252000,
+      "below_existing_range": true
+    },
+    {
+      "layer": 7,
+      "max_v": 57021,
+      "independent_bound": 3588137,
+      "composed_bound": 232982,
+      "max_abs_o": 232982,
+      "below_existing_range": true
+    },
+    {
+      "layer": 8,
+      "max_v": 82707,
+      "independent_bound": 4998682,
+      "composed_bound": 323731,
+      "max_abs_o": 323731,
+      "below_existing_range": true
+    },
+    {
+      "layer": 9,
+      "max_v": 87193,
+      "independent_bound": 6522690,
+      "composed_bound": 501631,
+      "max_abs_o": 501631,
+      "below_existing_range": true
+    },
+    {
+      "layer": 10,
+      "max_v": 130658,
+      "independent_bound": 7903691,
+      "composed_bound": 513951,
+      "max_abs_o": 513951,
+      "below_existing_range": true
+    },
+    {
+      "layer": 11,
+      "max_v": 107879,
+      "independent_bound": 6862776,
+      "composed_bound": 467629,
+      "max_abs_o": 467629,
+      "below_existing_range": true
+    },
+    {
+      "layer": 12,
+      "max_v": 141632,
+      "independent_bound": 8084985,
+      "composed_bound": 579325,
+      "max_abs_o": 579325,
+      "below_existing_range": true
+    },
+    {
+      "layer": 13,
+      "max_v": 166485,
+      "independent_bound": 10106924,
+      "composed_bound": 724413,
+      "max_abs_o": 724413,
+      "below_existing_range": true
+    },
+    {
+      "layer": 14,
+      "max_v": 182472,
+      "independent_bound": 10942915,
+      "composed_bound": 854363,
+      "max_abs_o": 854363,
+      "below_existing_range": true
+    },
+    {
+      "layer": 15,
+      "max_v": 182132,
+      "independent_bound": 11405328,
+      "composed_bound": 815771,
+      "max_abs_o": 815771,
+      "below_existing_range": true
+    },
+    {
+      "layer": 16,
+      "max_v": 269948,
+      "independent_bound": 14695439,
+      "composed_bound": 921111,
+      "max_abs_o": 921111,
+      "below_existing_range": true
+    },
+    {
+      "layer": 17,
+      "max_v": 229301,
+      "independent_bound": 12778024,
+      "composed_bound": 748476,
+      "max_abs_o": 748476,
+      "below_existing_range": true
+    },
+    {
+      "layer": 18,
+      "max_v": 357383,
+      "independent_bound": 17551153,
+      "composed_bound": 1001919,
+      "max_abs_o": 1001919,
+      "below_existing_range": true
+    },
+    {
+      "layer": 19,
+      "max_v": 311053,
+      "independent_bound": 16943956,
+      "composed_bound": 1011756,
+      "max_abs_o": 1011756,
+      "below_existing_range": true
+    },
+    {
+      "layer": 20,
+      "max_v": 397179,
+      "independent_bound": 20124797,
+      "composed_bound": 1222262,
+      "max_abs_o": 1222262,
+      "below_existing_range": true
+    },
+    {
+      "layer": 21,
+      "max_v": 452734,
+      "independent_bound": 25907458,
+      "composed_bound": 1615709,
+      "max_abs_o": 1615709,
+      "below_existing_range": true
+    },
+    {
+      "layer": 22,
+      "max_v": 826137,
+      "independent_bound": 37864318,
+      "composed_bound": 2206176,
+      "max_abs_o": 2206176,
+      "below_existing_range": true
+    },
+    {
+      "layer": 23,
+      "max_v": 655990,
+      "independent_bound": 42354282,
+      "composed_bound": 2518990,
+      "max_abs_o": 2518990,
+      "below_existing_range": true
+    },
+    {
+      "layer": 24,
+      "max_v": 741521,
+      "independent_bound": 48521366,
+      "composed_bound": 2828459,
+      "max_abs_o": 2828459,
+      "below_existing_range": true
+    },
+    {
+      "layer": 25,
+      "max_v": 1005384,
+      "independent_bound": 66330725,
+      "composed_bound": 3752146,
+      "max_abs_o": 3752146,
+      "below_existing_range": true
+    },
+    {
+      "layer": 26,
+      "max_v": 1618352,
+      "independent_bound": 89568871,
+      "composed_bound": 5328636,
+      "max_abs_o": 5328636,
+      "below_existing_range": true
+    },
+    {
+      "layer": 27,
+      "max_v": 1981316,
+      "independent_bound": 117759117,
+      "composed_bound": 8221447,
+      "max_abs_o": 8221447,
+      "below_existing_range": true
+    },
+    {
+      "layer": 28,
+      "max_v": 1329629,
+      "independent_bound": 81500119,
+      "composed_bound": 5221635,
+      "max_abs_o": 5221635,
+      "below_existing_range": true
+    }
+  ],
+  "rows_removed_per_token": {
+    "q8_projection_weights": 9216,
+    "q8_input_rmsnorm": 3072,
+    "q8_post_attention_rmsnorm": 2048,
+    "fuse_o_residual": 6144
+  }
+}

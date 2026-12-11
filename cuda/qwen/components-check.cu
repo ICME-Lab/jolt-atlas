@@ -15,6 +15,7 @@
 #include <memory>
 #include <iostream>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -61,6 +62,7 @@ template<class T> struct Device {
     explicit Device(const std::vector<T>& host) : Device(host.size()) {
         check(cudaMemcpy(data, host.data(), size * sizeof(T), cudaMemcpyHostToDevice));
     }
+    template<class U = T, std::enable_if_t<!std::is_same_v<U, size_t>, int> = 0>
     explicit Device(T host) : Device(std::vector<T>{host}) {}
     ~Device() { cudaFree(data); }
     Device(const Device&) = delete;

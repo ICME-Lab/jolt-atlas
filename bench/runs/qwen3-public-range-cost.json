@@ -1,0 +1,833 @@
+{
+  "checkpoint": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "activation_bits": 24,
+  "rms_remainder_bits": 24,
+  "rms": [
+    {
+      "layer": 1,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 56,
+      "signed_output_digit_rows_removed_per_token": 2046
+    },
+    {
+      "layer": 1,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 226,
+      "signed_output_digit_rows_removed_per_token": 2063
+    },
+    {
+      "layer": 1,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1568,
+      "signed_output_digit_rows_removed_per_token": 3920
+    },
+    {
+      "layer": 1,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 928,
+      "signed_output_digit_rows_removed_per_token": 1680
+    },
+    {
+      "layer": 2,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 69,
+      "signed_output_digit_rows_removed_per_token": 2064
+    },
+    {
+      "layer": 2,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 310,
+      "signed_output_digit_rows_removed_per_token": 1744
+    },
+    {
+      "layer": 2,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1120,
+      "signed_output_digit_rows_removed_per_token": 3952
+    },
+    {
+      "layer": 2,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 816,
+      "signed_output_digit_rows_removed_per_token": 1776
+    },
+    {
+      "layer": 3,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 70,
+      "signed_output_digit_rows_removed_per_token": 2051
+    },
+    {
+      "layer": 3,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 303,
+      "signed_output_digit_rows_removed_per_token": 1965
+    },
+    {
+      "layer": 3,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1056,
+      "signed_output_digit_rows_removed_per_token": 4144
+    },
+    {
+      "layer": 3,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 696,
+      "signed_output_digit_rows_removed_per_token": 1904
+    },
+    {
+      "layer": 4,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 215,
+      "signed_output_digit_rows_removed_per_token": 2030
+    },
+    {
+      "layer": 4,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 362,
+      "signed_output_digit_rows_removed_per_token": 1543
+    },
+    {
+      "layer": 4,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1360,
+      "signed_output_digit_rows_removed_per_token": 3904
+    },
+    {
+      "layer": 4,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 776,
+      "signed_output_digit_rows_removed_per_token": 2072
+    },
+    {
+      "layer": 5,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 207,
+      "signed_output_digit_rows_removed_per_token": 2035
+    },
+    {
+      "layer": 5,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 467,
+      "signed_output_digit_rows_removed_per_token": 1222
+    },
+    {
+      "layer": 5,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 768,
+      "signed_output_digit_rows_removed_per_token": 4128
+    },
+    {
+      "layer": 5,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 920,
+      "signed_output_digit_rows_removed_per_token": 1632
+    },
+    {
+      "layer": 6,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 221,
+      "signed_output_digit_rows_removed_per_token": 2016
+    },
+    {
+      "layer": 6,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 454,
+      "signed_output_digit_rows_removed_per_token": 1288
+    },
+    {
+      "layer": 6,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1152,
+      "signed_output_digit_rows_removed_per_token": 4032
+    },
+    {
+      "layer": 6,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 848,
+      "signed_output_digit_rows_removed_per_token": 1880
+    },
+    {
+      "layer": 7,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 242,
+      "signed_output_digit_rows_removed_per_token": 2018
+    },
+    {
+      "layer": 7,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 472,
+      "signed_output_digit_rows_removed_per_token": 1200
+    },
+    {
+      "layer": 7,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1312,
+      "signed_output_digit_rows_removed_per_token": 3952
+    },
+    {
+      "layer": 7,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 936,
+      "signed_output_digit_rows_removed_per_token": 1824
+    },
+    {
+      "layer": 8,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 273,
+      "signed_output_digit_rows_removed_per_token": 1937
+    },
+    {
+      "layer": 8,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 494,
+      "signed_output_digit_rows_removed_per_token": 1207
+    },
+    {
+      "layer": 8,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1136,
+      "signed_output_digit_rows_removed_per_token": 3936
+    },
+    {
+      "layer": 8,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 808,
+      "signed_output_digit_rows_removed_per_token": 2016
+    },
+    {
+      "layer": 9,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 319,
+      "signed_output_digit_rows_removed_per_token": 1763
+    },
+    {
+      "layer": 9,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 489,
+      "signed_output_digit_rows_removed_per_token": 1178
+    },
+    {
+      "layer": 9,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1056,
+      "signed_output_digit_rows_removed_per_token": 4192
+    },
+    {
+      "layer": 9,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 728,
+      "signed_output_digit_rows_removed_per_token": 2136
+    },
+    {
+      "layer": 10,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 498,
+      "signed_output_digit_rows_removed_per_token": 1215
+    },
+    {
+      "layer": 10,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 485,
+      "signed_output_digit_rows_removed_per_token": 1173
+    },
+    {
+      "layer": 10,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1152,
+      "signed_output_digit_rows_removed_per_token": 3904
+    },
+    {
+      "layer": 10,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 768,
+      "signed_output_digit_rows_removed_per_token": 2024
+    },
+    {
+      "layer": 11,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 460,
+      "signed_output_digit_rows_removed_per_token": 1269
+    },
+    {
+      "layer": 11,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 505,
+      "signed_output_digit_rows_removed_per_token": 1183
+    },
+    {
+      "layer": 11,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1184,
+      "signed_output_digit_rows_removed_per_token": 3920
+    },
+    {
+      "layer": 11,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 872,
+      "signed_output_digit_rows_removed_per_token": 2000
+    },
+    {
+      "layer": 12,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 566,
+      "signed_output_digit_rows_removed_per_token": 1109
+    },
+    {
+      "layer": 12,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 528,
+      "signed_output_digit_rows_removed_per_token": 1189
+    },
+    {
+      "layer": 12,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1456,
+      "signed_output_digit_rows_removed_per_token": 4080
+    },
+    {
+      "layer": 12,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 896,
+      "signed_output_digit_rows_removed_per_token": 1944
+    },
+    {
+      "layer": 13,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 631,
+      "signed_output_digit_rows_removed_per_token": 1146
+    },
+    {
+      "layer": 13,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 500,
+      "signed_output_digit_rows_removed_per_token": 1214
+    },
+    {
+      "layer": 13,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1232,
+      "signed_output_digit_rows_removed_per_token": 3968
+    },
+    {
+      "layer": 13,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 792,
+      "signed_output_digit_rows_removed_per_token": 2160
+    },
+    {
+      "layer": 14,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 706,
+      "signed_output_digit_rows_removed_per_token": 1132
+    },
+    {
+      "layer": 14,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 549,
+      "signed_output_digit_rows_removed_per_token": 1178
+    },
+    {
+      "layer": 14,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1344,
+      "signed_output_digit_rows_removed_per_token": 3952
+    },
+    {
+      "layer": 14,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 880,
+      "signed_output_digit_rows_removed_per_token": 2072
+    },
+    {
+      "layer": 15,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 773,
+      "signed_output_digit_rows_removed_per_token": 1125
+    },
+    {
+      "layer": 15,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 553,
+      "signed_output_digit_rows_removed_per_token": 1155
+    },
+    {
+      "layer": 15,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1296,
+      "signed_output_digit_rows_removed_per_token": 3904
+    },
+    {
+      "layer": 15,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 744,
+      "signed_output_digit_rows_removed_per_token": 2024
+    },
+    {
+      "layer": 16,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 873,
+      "signed_output_digit_rows_removed_per_token": 1110
+    },
+    {
+      "layer": 16,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 564,
+      "signed_output_digit_rows_removed_per_token": 1140
+    },
+    {
+      "layer": 16,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1088,
+      "signed_output_digit_rows_removed_per_token": 4176
+    },
+    {
+      "layer": 16,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 856,
+      "signed_output_digit_rows_removed_per_token": 1976
+    },
+    {
+      "layer": 17,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 885,
+      "signed_output_digit_rows_removed_per_token": 1099
+    },
+    {
+      "layer": 17,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 553,
+      "signed_output_digit_rows_removed_per_token": 1150
+    },
+    {
+      "layer": 17,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1280,
+      "signed_output_digit_rows_removed_per_token": 4064
+    },
+    {
+      "layer": 17,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 912,
+      "signed_output_digit_rows_removed_per_token": 1920
+    },
+    {
+      "layer": 18,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1088,
+      "signed_output_digit_rows_removed_per_token": 1098
+    },
+    {
+      "layer": 18,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 547,
+      "signed_output_digit_rows_removed_per_token": 1133
+    },
+    {
+      "layer": 18,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1232,
+      "signed_output_digit_rows_removed_per_token": 4048
+    },
+    {
+      "layer": 18,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 752,
+      "signed_output_digit_rows_removed_per_token": 1960
+    },
+    {
+      "layer": 19,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1068,
+      "signed_output_digit_rows_removed_per_token": 1050
+    },
+    {
+      "layer": 19,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 571,
+      "signed_output_digit_rows_removed_per_token": 1073
+    },
+    {
+      "layer": 19,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1120,
+      "signed_output_digit_rows_removed_per_token": 4176
+    },
+    {
+      "layer": 19,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 760,
+      "signed_output_digit_rows_removed_per_token": 1888
+    },
+    {
+      "layer": 20,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1121,
+      "signed_output_digit_rows_removed_per_token": 1023
+    },
+    {
+      "layer": 20,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 602,
+      "signed_output_digit_rows_removed_per_token": 1052
+    },
+    {
+      "layer": 20,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1312,
+      "signed_output_digit_rows_removed_per_token": 4112
+    },
+    {
+      "layer": 20,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 784,
+      "signed_output_digit_rows_removed_per_token": 1968
+    },
+    {
+      "layer": 21,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1146,
+      "signed_output_digit_rows_removed_per_token": 1019
+    },
+    {
+      "layer": 21,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 663,
+      "signed_output_digit_rows_removed_per_token": 1065
+    },
+    {
+      "layer": 21,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1216,
+      "signed_output_digit_rows_removed_per_token": 4192
+    },
+    {
+      "layer": 21,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 800,
+      "signed_output_digit_rows_removed_per_token": 2048
+    },
+    {
+      "layer": 22,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1179,
+      "signed_output_digit_rows_removed_per_token": 1008
+    },
+    {
+      "layer": 22,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 756,
+      "signed_output_digit_rows_removed_per_token": 1052
+    },
+    {
+      "layer": 22,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1280,
+      "signed_output_digit_rows_removed_per_token": 4336
+    },
+    {
+      "layer": 22,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 792,
+      "signed_output_digit_rows_removed_per_token": 2128
+    },
+    {
+      "layer": 23,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1175,
+      "signed_output_digit_rows_removed_per_token": 1000
+    },
+    {
+      "layer": 23,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 986,
+      "signed_output_digit_rows_removed_per_token": 1046
+    },
+    {
+      "layer": 23,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1120,
+      "signed_output_digit_rows_removed_per_token": 4400
+    },
+    {
+      "layer": 23,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 688,
+      "signed_output_digit_rows_removed_per_token": 2208
+    },
+    {
+      "layer": 24,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1194,
+      "signed_output_digit_rows_removed_per_token": 975
+    },
+    {
+      "layer": 24,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1034,
+      "signed_output_digit_rows_removed_per_token": 1041
+    },
+    {
+      "layer": 24,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1248,
+      "signed_output_digit_rows_removed_per_token": 4144
+    },
+    {
+      "layer": 24,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 888,
+      "signed_output_digit_rows_removed_per_token": 1944
+    },
+    {
+      "layer": 25,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1351,
+      "signed_output_digit_rows_removed_per_token": 856
+    },
+    {
+      "layer": 25,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1072,
+      "signed_output_digit_rows_removed_per_token": 1036
+    },
+    {
+      "layer": 25,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1088,
+      "signed_output_digit_rows_removed_per_token": 4128
+    },
+    {
+      "layer": 25,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 784,
+      "signed_output_digit_rows_removed_per_token": 1920
+    },
+    {
+      "layer": 26,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1353,
+      "signed_output_digit_rows_removed_per_token": 821
+    },
+    {
+      "layer": 26,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1038,
+      "signed_output_digit_rows_removed_per_token": 1033
+    },
+    {
+      "layer": 26,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1088,
+      "signed_output_digit_rows_removed_per_token": 4224
+    },
+    {
+      "layer": 26,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 824,
+      "signed_output_digit_rows_removed_per_token": 2088
+    },
+    {
+      "layer": 27,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1400,
+      "signed_output_digit_rows_removed_per_token": 801
+    },
+    {
+      "layer": 27,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1074,
+      "signed_output_digit_rows_removed_per_token": 1026
+    },
+    {
+      "layer": 27,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1248,
+      "signed_output_digit_rows_removed_per_token": 4512
+    },
+    {
+      "layer": 27,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 544,
+      "signed_output_digit_rows_removed_per_token": 2144
+    },
+    {
+      "layer": 28,
+      "operator": "input_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1339,
+      "signed_output_digit_rows_removed_per_token": 821
+    },
+    {
+      "layer": 28,
+      "operator": "post_attention_layernorm",
+      "copies": 1,
+      "remainder_digit_rows_removed_per_token": 1120,
+      "signed_output_digit_rows_removed_per_token": 1026
+    },
+    {
+      "layer": 28,
+      "operator": "self_attn.q_norm",
+      "copies": 16,
+      "remainder_digit_rows_removed_per_token": 1232,
+      "signed_output_digit_rows_removed_per_token": 4000
+    },
+    {
+      "layer": 28,
+      "operator": "self_attn.k_norm",
+      "copies": 8,
+      "remainder_digit_rows_removed_per_token": 616,
+      "signed_output_digit_rows_removed_per_token": 2008
+    }
+  ],
+  "rope": [
+    {
+      "tokens": 128,
+      "profile": "compact",
+      "remainder_digit_rows_removed": 189024
+    },
+    {
+      "tokens": 128,
+      "profile": "q6_k2",
+      "remainder_digit_rows_removed": 197376
+    },
+    {
+      "tokens": 1024,
+      "profile": "compact",
+      "remainder_digit_rows_removed": 1038384
+    },
+    {
+      "tokens": 1024,
+      "profile": "q6_k2",
+      "remainder_digit_rows_removed": 1122768
+    },
+    {
+      "tokens": 2048,
+      "profile": "compact",
+      "remainder_digit_rows_removed": 1775280
+    },
+    {
+      "tokens": 2048,
+      "profile": "q6_k2",
+      "remainder_digit_rows_removed": 1953264
+    },
+    {
+      "tokens": 4096,
+      "profile": "compact",
+      "remainder_digit_rows_removed": 2939952
+    },
+    {
+      "tokens": 4096,
+      "profile": "q6_k2",
+      "remainder_digit_rows_removed": 3323856
+    }
+  ]
+}

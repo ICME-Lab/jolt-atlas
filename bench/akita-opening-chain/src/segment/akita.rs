@@ -181,7 +181,7 @@ impl Prover {
         handles: &[GroupWitness],
     ) -> Result<Proof> {
         check_handles(segment, handles)?;
-        let (reductions, evaluations) = segment.prove(witness)?;
+        let (reductions, evaluations) = segment.prove_compact(witness)?;
         let public = statement(segment, selected, evaluations)?;
         let catalog = self.scheme.schedules();
         let row = catalog.resolve_selection(selected)?;
@@ -249,7 +249,29 @@ pub fn verify(
     selected: OpeningScheduleSelection,
     proof: &Proof,
 ) -> Result<()> {
-    let public = statement(segment, selected, segment.verify(&proof.reductions)?)?;
+    let evaluations = segment.verify_compact(&proof.reductions)?;
+    verify_opening(verifier, segment, selected, proof, evaluations)
+}
+
+/// Verify a saved standalone proof using the original word-by-word binding.
+pub fn verify_legacy(
+    verifier: &AkitaVerifier<Config>,
+    segment: &Segment,
+    selected: OpeningScheduleSelection,
+    proof: &Proof,
+) -> Result<()> {
+    let evaluations = segment.verify(&proof.reductions)?;
+    verify_opening(verifier, segment, selected, proof, evaluations)
+}
+
+fn verify_opening(
+    verifier: &AkitaVerifier<Config>,
+    segment: &Segment,
+    selected: OpeningScheduleSelection,
+    proof: &Proof,
+    evaluations: Vec<Evaluation>,
+) -> Result<()> {
+    let public = statement(segment, selected, evaluations)?;
     verifier
         .opening_chain(
             &proof.opening,

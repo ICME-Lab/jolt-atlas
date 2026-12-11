@@ -58,7 +58,7 @@ __global__ void assemble(LayerProof proof, const uint8_t* opening,
     const bool success = *valid && info.success && info.size <= proof.capacity - before;
     if (!blockIdx.x && !threadIdx.x) *proof.records = {success ? before + info.size : 0, unsigned(success)};
     if (!success) return;
-    constexpr char magic[] = "QW16PROF";
+    constexpr char magic[] = "QW17PROF";
     for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < before + info.size;
          i += size_t(gridDim.x) * blockDim.x) {
         if (i < 8) proof.bytes[i] = uint8_t(magic[i]);

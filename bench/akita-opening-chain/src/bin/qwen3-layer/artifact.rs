@@ -64,7 +64,7 @@ pub fn save(
             .create_new(true)
             .open(proof_path)?,
     );
-    out.write_all(b"QW16PROF")?;
+    out.write_all(b"QW17PROF")?;
     out.write_all(&u64::try_from(proof.reductions.len())?.to_le_bytes())?;
     out.write_all(&proof.reductions)?;
     out.write_all(&proof.opening)?;
@@ -164,21 +164,30 @@ pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
         .compile_registered([0, 1, 2], &weight)?
         .bind_sharded(commitments, partitions, selectors)?;
     let bytes = fs::read(proof_path)?;
-    let proof = parse_proof(&bytes)?;
-    akita::verify(&verifier, &segment, selection, &proof)
+    let (proof, compact) = parse_proof(&bytes)?;
+    if compact {
+        akita::verify(&verifier, &segment, selection, &proof)
+    } else {
+        akita::verify_legacy(&verifier, &segment, selection, &proof)
+    }
 }
 
-fn parse_proof(bytes: &[u8]) -> Result<Proof> {
+fn parse_proof(bytes: &[u8]) -> Result<(Proof, bool)> {
     let header = bytes.get(..16).ok_or("truncated Qwen3 proof header")?;
-    if &header[..8] != b"QW16PROF" {
-        return Err("invalid Qwen3 proof format".into());
-    }
+    let compact = match &header[..8] {
+        b"QW16PROF" => false,
+        b"QW17PROF" => true,
+        _ => return Err("invalid Qwen3 proof format".into()),
+    };
     let reductions = usize::try_from(u64::from_le_bytes(header[8..16].try_into()?))?;
     let (reductions, opening) = bytes[16..]
         .split_at_checked(reductions)
         .ok_or("truncated Qwen3 reductions")?;
-    Ok(Proof {
-        reductions: reductions.to_vec(),
-        opening: opening.to_vec(),
-    })
+    Ok((
+        Proof {
+            reductions: reductions.to_vec(),
+            opening: opening.to_vec(),
+        },
+        compact,
+    ))
 }

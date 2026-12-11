@@ -238,7 +238,7 @@ int main(int argc, char** argv) try {
     auto layout_file = read_file(argv[3]);
     require(akita_cuda::read_opening_layout(layout_file, layout) && !layout.levels.empty(), "parse Akita CUDA layout");
     auto commitments = read_file(dir + "/commitments");
-    require(read<std::array<char, 8>>(commitments) == std::array<char, 8>{'Q','W','1','6','C','O','M','1'},
+    require(read<std::array<char, 8>>(commitments) == std::array<char, 8>{'Q','W','1','7','C','O','M','1'},
             "invalid Qwen commitment metadata");
     const size_t count = read<uint64_t>(commitments);
     require(count >= 4 && count == layout.levels.front().groups.size() && count <= 65535, "wrong Akita group count");
@@ -270,9 +270,13 @@ int main(int argc, char** argv) try {
     std::unique_ptr<LayerPcs, decltype(&free_layer_pcs)> pcs(raw_pcs, free_layer_pcs);
     snapshot("root_commitment_plans");
     const auto binding = read_all<uint64_t>(dir + "/binding");
+    require(binding.size() == 6 + 4 * count && binding[4] == 3 && binding[5] == count - 3,
+            "invalid compact Qwen binding");
     std::vector<StatementDigest> digests(count);
     for (size_t i = 0; i < count; ++i) {
-        require(offsets[i] <= binding.size() * 8 && 32 <= binding.size() * 8 - offsets[i], "invalid statement digest slot");
+        // Akita opens the output last. The transcript places it before the selectors.
+        const size_t statement_index = i + 1 == count ? 2 : i >= 2 ? i + 1 : i;
+        require(offsets[i] == 48 + 32 * statement_index, "invalid statement digest slot");
         check(layer_statement_digest(pcs.get(), unsigned(i), offsets[i], &digests[i]), "bind model commitment digest");
         require(digests[i].field_count == payload_counts[i], "commitment layout and profile disagree");
     }

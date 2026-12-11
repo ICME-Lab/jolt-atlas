@@ -208,7 +208,7 @@ fn qwen3_layer_case(
     source.dense[0].resize(1 << vars, scalar(0));
     let commitment = prover.commit(&profile, &source.dense[0])?;
     let selectors = program.commit_selectors(&prover, &source, &[], &[sparse])?;
-    let statement = program.bind(
+    let mut statement = program.bind(
         vec![commitment.committed_group.clone()],
         selectors
             .iter()
@@ -217,7 +217,19 @@ fn qwen3_layer_case(
     )?;
     let mut frames = Vec::new();
     let offsets = statement.write_cuda_binding(&mut frames)?;
-    assert_eq!(frames.len() % 8, 0);
+    assert_eq!(frames.len(), 48 + 32 * offsets.len());
+    assert_eq!(
+        offsets,
+        (0..offsets.len())
+            .map(|index| 48 + 32 * index)
+            .collect::<Vec<_>>()
+    );
+    statement.domain.push(0);
+    let mut other_program = Vec::new();
+    statement.write_cuda_binding(&mut other_program)?;
+    statement.domain.pop();
+    assert_ne!(frames[..32], other_program[..32]);
+    assert_eq!(frames[32..], other_program[32..]);
     assert_eq!(
         offsets.len(),
         statement.groups.len() + statement.selectors.len()

@@ -20,10 +20,13 @@ use akita_transcript::{
     public_bytes, ProofChannel, ProtocolSiteId,
 };
 use jolt_field::{ExtField, One, Ring, Zero};
+use sha3::{Digest, Sha3_256};
 use std::{collections::BTreeMap, ops::Range, rc::Rc, sync::Arc};
 use sumcheck::{equality, product_point, Column};
 
 const REDUCTION_DOMAIN: &[u8] = b"atlas/forward-segment/fp64/v15";
+const COMPACT_REDUCTION_DOMAIN: &[u8] = b"atlas/forward-segment/fp64/compact-v1";
+const PUBLIC_PROGRAM_DOMAIN: &[u8] = b"atlas/forward-segment/public-program/v1";
 
 const EXPONENT_VALUE_GROUP: usize = scores::GROUP - 1;
 const MAXIMUM_GROUP: usize = EXPONENT_VALUE_GROUP - 1;
@@ -603,7 +606,7 @@ impl Segment {
         &self,
         spans: &[GroupSpan],
         mut emit: impl FnMut(ProtocolSiteId, &[u8]) -> Result<()>,
-        mut digest_offsets: Option<&mut Vec<usize>>,
+        include_commitments: bool,
     ) -> Result<()> {
         if self.equations.is_empty() || self.groups.is_empty() {
             return Err("empty segment statement".into());
@@ -640,10 +643,12 @@ impl Segment {
             if layout.num_polynomials() != 1 || layout.num_vars() >= usize::BITS as usize {
                 return Err("invalid packed segment commitment".into());
             }
-            if let Some(offsets) = digest_offsets.as_deref_mut() {
-                offsets.push(bytes.len());
-            }
-            bytes.extend_from_slice(group.digest().as_bytes());
+            let digest = if include_commitments {
+                group.digest().as_bytes()
+            } else {
+                &[0; 32]
+            };
+            bytes.extend_from_slice(digest);
         }
         append_word(&mut bytes, spans.len());
         for span in spans {
@@ -657,10 +662,12 @@ impl Segment {
             {
                 return Err("invalid Shout selector commitment domain".into());
             }
-            if let Some(offsets) = digest_offsets.as_deref_mut() {
-                offsets.push(bytes.len());
-            }
-            bytes.extend_from_slice(group.digest().as_bytes());
+            let digest = if include_commitments {
+                group.digest().as_bytes()
+            } else {
+                &[0; 32]
+            };
+            bytes.extend_from_slice(digest);
         }
         for count in self.digit_sizes {
             append_word(&mut bytes, count);
@@ -832,27 +839,44 @@ impl Segment {
         let id = spongefish::derive_session_id::<jolt_transcript::Shake128>(
             &akita_transcript::STANDALONE_SESSION_TAG,
         );
-        let domain = jolt_transcript::BytesMsg(REDUCTION_DOMAIN);
+        let domain = jolt_transcript::BytesMsg(COMPACT_REDUCTION_DOMAIN);
         let encoded = domain.encode();
         [&id.as_bytes()[..], encoded.as_ref()].concat()
     }
 
-    /// Stream the v16 public statement in the same order and with the same
-    /// word padding as the native verifier. The returned offsets identify
-    /// the dense and selector commitment digests in transmission order.
-    pub fn write_cuda_binding(&self, mut output: impl std::io::Write) -> Result<Vec<usize>> {
-        let spans = group_spans(&self.groups, &self.partitions)?;
-        let mut digest_offsets = Vec::new();
+    fn compact_binding(&self, spans: &[GroupSpan]) -> Result<(Vec<u8>, Vec<usize>)> {
+        let mut program = Sha3_256::new();
+        program.update(PUBLIC_PROGRAM_DOMAIN);
+        // Frame boundaries and sites remain part of the public description.
+        // Zero placeholders keep dynamic commitments out of the program hash.
         self.bind_frames(
-            &spans,
-            |_, bytes| {
-                output.write_all(bytes)?;
-                output.write_all(&[0; 7][..(8 - bytes.len() % 8) % 8])?;
+            spans,
+            |site, bytes| {
+                program.update(site.stage.to_le_bytes());
+                program.update(site.round.to_le_bytes());
+                program.update(u64::try_from(bytes.len())?.to_le_bytes());
+                program.update(bytes);
                 Ok(())
             },
-            Some(&mut digest_offsets),
+            false,
         )?;
-        Ok(digest_offsets)
+        let mut binding = program.finalize().to_vec();
+        append_word(&mut binding, self.groups.len());
+        append_word(&mut binding, self.selectors.len());
+        let mut offsets = Vec::with_capacity(self.groups.len() + self.selectors.len());
+        for group in self.groups.iter().chain(&self.selectors) {
+            offsets.push(binding.len());
+            binding.extend_from_slice(group.digest().as_bytes());
+        }
+        Ok((binding, offsets))
+    }
+
+    /// Export the compact transcript binding and its dynamic commitment slots.
+    pub fn write_cuda_binding(&self, mut output: impl std::io::Write) -> Result<Vec<usize>> {
+        let spans = group_spans(&self.groups, &self.partitions)?;
+        let (binding, offsets) = self.compact_binding(&spans)?;
+        output.write_all(&binding)?;
+        Ok(offsets)
     }
 
     /// Export the canonical equation frames for the CUDA product recorder.
@@ -869,7 +893,7 @@ impl Segment {
                 }
                 Ok(())
             },
-            None,
+            false,
         )?;
         out.flush()?;
         Ok(())
@@ -930,6 +954,18 @@ impl Segment {
 
     /// Produce only the algebraic reduction. The returned bytes contain no trace.
     pub fn prove(&self, witness: &Witness) -> Result<(Vec<u8>, Vec<Evaluation>)> {
+        self.prove_with_binding(witness, false)
+    }
+
+    pub(super) fn prove_compact(&self, witness: &Witness) -> Result<(Vec<u8>, Vec<Evaluation>)> {
+        self.prove_with_binding(witness, true)
+    }
+
+    fn prove_with_binding(
+        &self,
+        witness: &Witness,
+        compact: bool,
+    ) -> Result<(Vec<u8>, Vec<Evaluation>)> {
         if witness.dense.len() != self.groups.len()
             || std::array::from_fn(|width| witness.digits[width].len()) != self.digit_sizes
             || witness
@@ -943,14 +979,32 @@ impl Segment {
         {
             return Err("witness dimensions differ from the statement".into());
         }
-        self.run(&mut new_prover_channel(REDUCTION_DOMAIN), Some(witness))
+        let domain = if compact {
+            COMPACT_REDUCTION_DOMAIN
+        } else {
+            REDUCTION_DOMAIN
+        };
+        self.run(&mut new_prover_channel(domain), Some(witness), compact)
     }
 
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        let mut channel = new_verifier_channel(REDUCTION_DOMAIN, proof);
-        let (_, claims) = self.run(&mut channel, None)?;
+        self.verify_with_binding(proof, false)
+    }
+
+    pub(super) fn verify_compact(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
+        self.verify_with_binding(proof, true)
+    }
+
+    fn verify_with_binding(&self, proof: &[u8], compact: bool) -> Result<Vec<Evaluation>> {
+        let domain = if compact {
+            COMPACT_REDUCTION_DOMAIN
+        } else {
+            REDUCTION_DOMAIN
+        };
+        let mut channel = new_verifier_channel(domain, proof);
+        let (_, claims) = self.run(&mut channel, None, compact)?;
         channel.check_eof()?;
         Ok(claims)
     }
@@ -959,6 +1013,7 @@ impl Segment {
         &self,
         channel: &mut C,
         witness: Option<&Witness>,
+        compact: bool,
     ) -> Result<(Vec<u8>, Vec<Evaluation>)> {
         let spans = group_spans(&self.groups, &self.partitions)?;
         for lookup in &self.lookups {
@@ -980,11 +1035,16 @@ impl Segment {
             spans: &spans,
             projection_outputs: &self.projection_outputs,
         });
-        self.bind_frames(
-            &spans,
-            |site, bytes| Ok(public_bytes(channel, site, bytes)?),
-            None,
-        )?;
+        if compact {
+            let (binding, _) = self.compact_binding(&spans)?;
+            public_bytes(channel, site(0, 0), &binding)?;
+        } else {
+            self.bind_frames(
+                &spans,
+                |site, bytes| Ok(public_bytes(channel, site, bytes)?),
+                true,
+            )?;
+        }
         let mut openings = Vec::new();
         for (id, equation) in self.equations.iter().enumerate() {
             let stage = 2 + u32::try_from(id)?;

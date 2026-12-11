@@ -139,7 +139,7 @@ pub(super) fn export(layout: &Layout, catalog: &[u8], index: usize, dir: &Path) 
     layout.write_cuda_selector_layout(BufWriter::new(File::create(dir.join("selectors"))?))?;
 
     let mut out = BufWriter::new(File::create(dir.join("commitments"))?);
-    out.write_all(b"QW16COM1")?;
+    out.write_all(b"QW17COM1")?;
     word(&mut out, groups.len())?;
     for (i, group) in groups.iter().enumerate() {
         // Statement order places the output before the selectors. Akita

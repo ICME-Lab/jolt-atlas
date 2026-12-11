@@ -63,7 +63,7 @@ struct LayerProof {
     akita_cuda::Duplex* opening_session;
     const uint8_t* reductions; // device, ordered model proof bytes
     size_t reduction_bytes;
-    uint8_t* bytes; // device, QW16PROF
+    uint8_t* bytes; // device, QW17PROF
     size_t capacity;
     akita_cuda::OpeningWireRecords* records;
 };

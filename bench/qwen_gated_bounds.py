@@ -34,7 +34,9 @@ def main():
         header = json.loads(stream.read(n))
     h = cfg['hidden_size']
     q = 1024
-    assert round(cfg['rms_norm_eps'] * q * q * 4096) >= 65
+    epsilon = round(cfg['rms_norm_eps'] * q * q * 4096)
+    if epsilon < 31**2:
+        parser.error("the 32/31 RMSNorm error bound requires an integer root of at least 31")
     def weight(name):
         entry = header[name + '.weight']
         assert entry['dtype'] == 'BF16'

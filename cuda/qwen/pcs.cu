@@ -143,6 +143,10 @@ cudaError_t prepare_layer_pcs(LayerPcs** result, const OpeningLayout& layout,
 
 void free_layer_pcs(LayerPcs* plan) { delete plan; }
 
+CommitmentPlan* take_layer_commitment(LayerPcs* plan, unsigned group) {
+    return plan && group < plan->plans.size() ? plan->plans[group].release() : nullptr;
+}
+
 CommitmentWorkspace layer_commitment_workspace(const LayerPcs* plan) {
     return plan ? plan->scratch : CommitmentWorkspace{};
 }

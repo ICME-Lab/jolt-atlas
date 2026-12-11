@@ -41,6 +41,27 @@ fn main() -> Result<()> {
     let path = args
         .next()
         .ok_or("expected QWEN3_INPUT [--size | --plan]")?;
+    if path == "--cuda-chain-export" || path == "--cuda-chain-verify" {
+        let catalog = PathBuf::from(args.next().ok_or("missing catalog")?);
+        let checkpoint = PathBuf::from(args.next().ok_or("missing checkpoint")?);
+        let case = PathBuf::from(args.next().ok_or("missing CUDA case directory")?);
+        let count = args
+            .next()
+            .ok_or("missing layer count")?
+            .into_string()
+            .map_err(|_| "invalid layer count")?
+            .parse()?;
+        if args.next().is_some() {
+            return Err("unexpected argument".into());
+        }
+        return cuda_public::chain_case(
+            &catalog,
+            &checkpoint,
+            &case,
+            count,
+            path == "--cuda-chain-verify",
+        );
+    }
     if path == "--cuda-public" || path == "--cuda-statement" {
         let catalog = fs::read(args.next().ok_or("expected a schedule catalog")?)?;
         let row: usize = args

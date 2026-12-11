@@ -1,7 +1,7 @@
 //! Public setup and statement artifacts for one CUDA layer.
 use std::{
     fs::{self, File},
-    io::{BufWriter, Read, Write},
+    io::{BufReader, BufWriter, Read, Seek, Write},
     path::Path,
 };
 
@@ -9,12 +9,21 @@ use akita_config::{
     policy_of, proof_optimized::fp64, transcript_instance_descriptor, CommitmentConfig,
     TrustedScheduleCatalog,
 };
-use akita_fold_check::segment::{akita::Config, qwen::Layout, Result, Segment};
+use akita_fold_check::segment::{
+    akita::{self, Config},
+    qwen::Layout,
+    schedule::successor,
+    Result, Segment,
+};
 use akita_params::{BasisMode, ChunkedWitnessCfg, GrindingSite, GroupCommitPhaseParams};
 use akita_pcs::AkitaCommitmentScheme;
 use akita_schedules::ValidatedScheduleCatalog;
 use akita_serialization::{AkitaSerialize, Compress};
-use akita_types::{Commitment, CommittedGroup, RingVec};
+use akita_types::{
+    opening_claims::{validate_carried_root, CARRIED_ROOT_TAG},
+    Commitment, CommittedGroup, RingVec,
+};
+use akita_verifier::SetupPolicy;
 use jolt_field::{Ring, Zero};
 use jolt_transcript::{BytesMsg, Shake128};
 use spongefish::Encoding;
@@ -97,7 +106,6 @@ pub(super) fn export(layout: &Layout, catalog: &[u8], index: usize, dir: &Path) 
         .into_iter()
         .map(|p| commitment(p, None))
         .collect::<Result<Vec<_>>>()?;
-    let segment = bind(layout, groups.clone())?;
     let scheme = AkitaCommitmentScheme::new(catalog.clone());
     let row = catalog.rows().next().ok_or("missing CUDA schedule")?;
     let shape = row.profiles().opening_layout()?;
@@ -118,15 +126,7 @@ pub(super) fn export(layout: &Layout, catalog: &[u8], index: usize, dir: &Path) 
         return Err("CUDA opening requires the sumcheck-round-no-Pow policy".into());
     }
 
-    fs::create_dir_all(dir)?;
-    let mut binding = BufWriter::new(File::create(dir.join("binding"))?);
-    let offsets = segment.write_cuda_binding(&mut binding)?;
-    binding.flush()?;
-    segment.write_cuda_arithmetic(BufWriter::new(File::create(dir.join("arithmetic"))?))?;
-    segment.write_cuda_projections(BufWriter::new(File::create(dir.join("projections"))?))?;
-    segment.write_cuda_nonlinear(BufWriter::new(File::create(dir.join("nonlinear"))?))?;
-    let model_preamble = Segment::cuda_reduction_preamble();
-    fs::write(dir.join("model-preamble"), model_preamble)?;
+    export_model(layout, &groups, dir)?;
     let id = spongefish::derive_session_id::<Shake128>(&akita_transcript::STANDALONE_SESSION_TAG);
     fs::write(dir.join("opening-session-id"), id.as_bytes())?;
     let preamble = [
@@ -136,6 +136,25 @@ pub(super) fn export(layout: &Layout, catalog: &[u8], index: usize, dir: &Path) 
     .concat();
     fs::write(dir.join("opening-preamble"), preamble)?;
     fs::write(dir.join("catalog.akita"), catalog.to_artifact_bytes()?)?;
+    let mut matrix = BufWriter::new(File::create(dir.join("matrix"))?);
+    for x in setup.expanded.shared_matrix().as_field_slice() {
+        matrix.write_all(&x.to_canonical_u64().to_le_bytes())?;
+    }
+    matrix.flush()?;
+    Ok(())
+}
+
+fn export_model(layout: &Layout, groups: &[CommittedGroup<F>], dir: &Path) -> Result<()> {
+    let segment = bind(layout, groups.to_vec())?;
+    fs::create_dir_all(dir)?;
+    let mut binding = BufWriter::new(File::create(dir.join("binding"))?);
+    let offsets = segment.write_cuda_binding(&mut binding)?;
+    binding.flush()?;
+    segment.write_cuda_arithmetic(BufWriter::new(File::create(dir.join("arithmetic"))?))?;
+    segment.write_cuda_projections(BufWriter::new(File::create(dir.join("projections"))?))?;
+    segment.write_cuda_nonlinear(BufWriter::new(File::create(dir.join("nonlinear"))?))?;
+    let model_preamble = Segment::cuda_reduction_preamble();
+    fs::write(dir.join("model-preamble"), model_preamble)?;
     layout.write_cuda_selector_layout(BufWriter::new(File::create(dir.join("selectors"))?))?;
 
     let mut out = BufWriter::new(File::create(dir.join("commitments"))?);
@@ -164,11 +183,6 @@ pub(super) fn export(layout: &Layout, catalog: &[u8], index: usize, dir: &Path) 
         out.write_all(&prefix)?;
     }
     out.flush()?;
-    let mut matrix = BufWriter::new(File::create(dir.join("matrix"))?);
-    for x in setup.expanded.shared_matrix().as_field_slice() {
-        matrix.write_all(&x.to_canonical_u64().to_le_bytes())?;
-    }
-    matrix.flush()?;
     Ok(())
 }
 
@@ -202,5 +216,201 @@ pub(super) fn statement(
     let mut out = BufWriter::new(File::create(output)?);
     super::artifact::write_statement(&mut out, layout, &segment, &catalog.to_artifact_bytes()?)?;
     out.flush()?;
+    Ok(())
+}
+
+pub(super) fn chain_case(
+    catalog_path: &Path,
+    checkpoint_path: &Path,
+    dir: &Path,
+    count: usize,
+    verify: bool,
+) -> Result<()> {
+    if !(1..=5).contains(&count) {
+        return Err("expected one to five checkpoint layers".into());
+    }
+    let chunks = ChunkedWitnessCfg::default_non_chunked();
+    let catalog =
+        TrustedScheduleCatalog::<Config>::from_artifact_bytes(&fs::read(catalog_path)?, chunks)?;
+    let first = catalog
+        .rows()
+        .enumerate()
+        .min_by_key(|(_, row)| row.profiles().precommitteds.len())
+        .ok_or("empty CUDA schedule catalog")?;
+    let fresh = &first.1.profiles().precommitteds;
+    if fresh.len() < 3 {
+        return Err("missing Qwen input, weights or selectors".into());
+    }
+    let mut rows = vec![first];
+    while rows.len() < count {
+        let prior = rows.last().ok_or("missing first CUDA schedule")?.1;
+        let carry = successor(prior.schedule())?;
+        if carry.len() != 1 {
+            return Err("expected one Akita carry with direct setup evaluation".into());
+        }
+        let mut wanted = vec![carry[0].descriptor(), prior.profiles().final_group];
+        wanted.extend_from_slice(&fresh[1..]);
+        let mut matches = catalog
+            .rows()
+            .enumerate()
+            .filter(|(_, row)| row.profiles().precommitteds == wanted);
+        let next = matches
+            .next()
+            .ok_or("missing matching CUDA carry schedule")?;
+        if matches.next().is_some() {
+            return Err("ambiguous CUDA carry schedule".into());
+        }
+        validate_carried_root(prior.schedule(), next.1.schedule())?;
+        rows.push(next);
+    }
+    let shapes = rows
+        .iter()
+        .map(|(_, row)| row.profiles().opening_layout())
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let vars = shapes.iter().map(|x| x.max_num_vars()).max().unwrap();
+    let groups = shapes
+        .iter()
+        .map(|x| x.num_total_polynomials())
+        .max()
+        .unwrap();
+    let scheme = AkitaCommitmentScheme::new(catalog.clone());
+    let setup = scheme.setup_prover(vars, groups)?;
+    let mut domain = b"atlas/forward-segment/akita-chain/v1qwen3/q10/cuda-chain/v1".to_vec();
+    word(&mut domain, count)?;
+    let mut checkpoint = BufReader::new(File::open(checkpoint_path)?);
+    let mut opening = Vec::new();
+    if verify {
+        for i in 0..count {
+            opening.extend(fs::read(dir.join(i.to_string()).join("opening"))?);
+        }
+    } else {
+        fs::create_dir_all(dir)?;
+        let mut matrix = BufWriter::new(File::create(dir.join("matrix"))?);
+        for x in setup.expanded.shared_matrix().as_field_slice() {
+            matrix.write_all(&x.to_canonical_u64().to_le_bytes())?;
+        }
+        matrix.flush()?;
+    }
+    let verifier = verify
+        .then(|| {
+            scheme
+                .setup_verifier(&setup)
+                .and_then(|s| scheme.verifier(s))
+        })
+        .transpose()?;
+    let mut chain = verifier
+        .as_ref()
+        .map(|v| v.opening_chain(&opening, &domain, SetupPolicy::Check(None)));
+    let mut boundary = None;
+    let mut dimensions = None;
+    for (i, (&(index, row), shape)) in rows.iter().zip(&shapes).enumerate() {
+        let layout = super::chain::read_layout(&mut checkpoint)?;
+        if dimensions
+            .replace((layout.tokens, layout.hidden))
+            .is_some_and(|previous| previous != (layout.tokens, layout.hidden))
+        {
+            return Err("CUDA checkpoint layer boundary shape differs".into());
+        }
+        let (sizes, _) = layout.registered_layout([0, 1, 2])?;
+        let words = sizes[1]
+            .checked_add(if i == 0 { sizes[0] } else { 0 })
+            .and_then(|n| n.checked_mul(8))
+            .ok_or("checkpoint layer size overflow")?;
+        checkpoint.seek_relative(i64::try_from(words)?)?;
+        let stage = dir.join(i.to_string());
+        let profiles = row
+            .profiles()
+            .precommitteds
+            .iter()
+            .skip(usize::from(i > 0))
+            .chain([&row.profiles().final_group]);
+        if verify {
+            let payload = fs::read(stage.join("payload"))?;
+            let mut rest = payload.as_slice();
+            let fresh = profiles
+                .map(|p| commitment(*p, Some(&mut rest)))
+                .collect::<Result<Vec<_>>>()?;
+            if !rest.is_empty() {
+                return Err("extra bytes in CUDA layer commitment payload".into());
+            }
+            if let Some(prior) = &boundary {
+                if &fresh[0] != prior {
+                    return Err(
+                        "CUDA layer input differs from the preceding output commitment".into(),
+                    );
+                }
+            }
+            boundary = fresh.last().cloned();
+            let segment = bind(&layout, fresh)?;
+            let evaluations = segment.verify_compact(&fs::read(stage.join("reductions"))?)?;
+            let statement = akita::statement(&segment, row.selection(), evaluations)?;
+            if i + 1 == count {
+                chain
+                    .take()
+                    .ok_or("missing CUDA verifier")?
+                    .close(statement)?;
+            } else {
+                chain
+                    .as_mut()
+                    .ok_or("missing CUDA verifier")?
+                    .fold(statement, rows[i + 1].1.selection())?;
+            }
+        } else {
+            let fresh = profiles
+                .map(|p| commitment(*p, None))
+                .collect::<Result<Vec<_>>>()?;
+            export_model(&layout, &fresh, &stage)?;
+            let (grinding, mut descriptor) = transcript_instance_descriptor::<F, Config>(
+                setup.expanded.descriptor(),
+                shape,
+                row.selection(),
+                row.schedule(),
+                BasisMode::Lagrange,
+                None,
+            )?;
+            if grinding.runs().iter().any(|x| {
+                matches!(x.site(), GrindingSite::SumcheckRound { .. }) && x.grind_bits() != 0
+            }) {
+                return Err("CUDA opening requires the sumcheck-round-no-Pow policy".into());
+            }
+            let mut prefix = Vec::new();
+            if i + 1 < count {
+                descriptor.extend_from_slice(CARRIED_ROOT_TAG);
+                let group = commitment(successor(row.schedule())?[0].descriptor(), None)?;
+                prefix.extend_from_slice(&akita_transcript::COMMITMENT_DIGEST_TAG);
+                group.serialize_with_mode(&mut prefix, Compress::No)?;
+                prefix.truncate(
+                    prefix.len()
+                        - group
+                            .profile()
+                            .outer_compression_plan()?
+                            .terminal_coefficients()
+                            * 8,
+                );
+            }
+            let mut preamble = Vec::new();
+            if i == 0 {
+                let session = spongefish::derive_session_id::<Shake128>(
+                    &akita_transcript::STANDALONE_SESSION_TAG,
+                );
+                preamble.extend_from_slice(session.as_bytes());
+                preamble.extend_from_slice(BytesMsg(&domain).encode().as_ref());
+            }
+            preamble.extend_from_slice(&akita_transcript::PROTOCOL_TAG);
+            preamble.extend_from_slice(BytesMsg(descriptor.as_slice()).encode().as_ref());
+            if preamble.len() % 8 != 0 {
+                return Err("unaligned CUDA chain preamble".into());
+            }
+            fs::write(stage.join("opening-preamble"), preamble)?;
+            fs::write(stage.join("carry-prefix"), prefix)?;
+            fs::write(stage.join("row"), index.to_string())?;
+        }
+    }
+    if checkpoint.stream_position()? != checkpoint.get_ref().metadata()?.len() {
+        return Err("CUDA chain checkpoint length differs from the selected layer count".into());
+    }
+    if verify {
+        println!("verified CUDA Qwen proof for {count} layers");
+    }
     Ok(())
 }

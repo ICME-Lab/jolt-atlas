@@ -31,6 +31,7 @@ cudaError_t prepare_layer_pcs(LayerPcs** result, const akita_cuda::OpeningLayout
                              const LayerGroup* groups, unsigned count, bool has_carry,
                              const uint64_t* matrix, size_t matrix_fields, cudaStream_t stream);
 void free_layer_pcs(LayerPcs* plan);
+akita_cuda::CommitmentPlan* take_layer_commitment(LayerPcs* plan, unsigned group);
 akita_cuda::CommitmentWorkspace layer_commitment_workspace(const LayerPcs* plan);
 akita_cuda::CommitmentWorkspace layer_commitment_workspace(const LayerPcs* plan, unsigned group);
 cudaError_t record_layer_commitment(const LayerPcs* plan, unsigned group,

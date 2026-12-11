@@ -33,6 +33,36 @@ the local patches to a generated checkout in `build/akita-grouped`.
 - The standalone path in `layer.cu` initializes the Akita transcript from
   the model reduction bytes and assembles the proof envelope on the device.
 
+## Prove up to five linked layers
+
+Use a checkpoint stream exported by `bench/qwen3_segment_input.py --layers 5`
+and a matching multi-row Akita catalog. For 128 tokens, use
+`bench/akita-opening-chain/results/qwen3-v16-schedule-sweep/schedule-128.akita`.
+Build the CUDA prover and Rust tool with the same Akita policy as for one layer.
+
+```sh
+export AKITA_CUDA_OPENING=1
+qwen3-layer --cuda-chain-export "$CATALOG" "$CHECKPOINT_INPUT" "$CASE" 5
+for i in 0 1 2 3 4; do
+  python3 cuda/qwen/build/akita-grouped/export-commitment.py /tmp \
+    --grouped-catalog "$CATALOG" --grouped-row "$(cat "$CASE/$i/row")" \
+    --write-opening-layout "$CASE/$i/layout"
+done
+cuda/qwen/build/sm_103/qwen-prove --chain "$CHECKPOINT_INPUT" "$CASE" 5
+qwen3-layer --cuda-chain-verify "$CATALOG" "$CHECKPOINT_INPUT" "$CASE" 5
+```
+
+The first four layers each contribute one Akita fold. The fifth closes the
+chain. The next layer uses the previous output hidden state and commitment on
+the GPU. Per-layer `reductions`, `opening`, and `payload` files carry the
+proof and statement. The verifier reads public layout headers, verifies
+the compact reductions, checks consecutive hidden commitments and verifies
+the Akita chain against the public commitments in the payloads.
+
+The CLI prints the sum of per-layer device timings, peak VRAM and total wall time.
+Wall time includes layer planning, weight setup and output writes. Layers
+launch in order and release layer-local buffers after collecting each stage.
+
 ## Prove one layer
 
 Build the native prover and a Rust verifier with the CUDA Akita sumcheck

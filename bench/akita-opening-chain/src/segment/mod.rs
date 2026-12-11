@@ -1115,7 +1115,7 @@ impl Segment {
         self.verify_with_binding(proof, false, false)
     }
 
-    pub(super) fn verify_compact(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
+    pub fn verify_compact(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
         self.verify_with_binding(proof, true, true)
     }
 

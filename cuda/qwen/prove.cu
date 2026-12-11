@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -150,11 +151,22 @@ unsigned bits(size_t n) {
 
 } // namespace
 
-int main(int argc, char** argv) try {
-    require(argc >= 4 && (argc - 4) % 2 == 0,
-            "expected CHECKPOINT_INPUT CUDA_PUBLIC_DIR CUDA_AKITA_LAYOUT [HIDDEN_INPUT OUTPUT_DIR]...");
-    const std::string dir = argv[2];
-    auto checkpoint = read_file(argv[1]);
+struct Chain {
+    Memory memory;
+    uint64_t* matrix{};
+    size_t matrix_fields{}, state_size{};
+    unsigned tokens{}, hidden{};
+    int32_t* boundary[2]{};
+    uint64_t* boundary_fields[2]{};
+    std::unique_ptr<akita_cuda::CommitmentPlan, decltype(&akita_cuda::free_commitment)> commitment{nullptr, akita_cuda::free_commitment};
+    std::unique_ptr<akita_cuda::ResidentOpening, decltype(&akita_cuda::free_opening_carry)> carry{nullptr, akita_cuda::free_opening_carry};
+    double gpu_ms{};
+    size_t peak_vram{};
+};
+
+void prove_layer(std::istream& checkpoint, const std::string& dir, const std::string& layout_path,
+                 Device& device, Chain* chain, unsigned index, bool carry_only, int argc = 0, char** argv = nullptr) {
+    const bool has_carry = chain && index != 0;
     require(read<std::array<char, 8>>(checkpoint) == std::array<char, 8>{'Q','W','E','N','3','S','1','1'},
             "invalid Qwen checkpoint stream");
     const auto sizes = read<int64_t>(checkpoint, 12);
@@ -179,7 +191,20 @@ int main(int argc, char** argv) try {
     const ForwardShape shape{{t, heads, kv, width, tile, activation, std::max(3u, activation / 8 + 1),
         unsigned(sizes[9]), unsigned(exp.size())}, hidden, middle, weight, weight / 8 + 1, gq, gk, tile, uint64_t(sizes[8])};
     const size_t weight_count = size_t(2 * heads * width + 2 * kv * width + 3 * middle) * hidden + 2 * (hidden + width);
-    Device device;
+    if (chain) {
+        if (index == 0) {
+            chain->state_size = state;
+            chain->tokens = t;
+            chain->hidden = hidden;
+            for (unsigned i = 0; i < 2; ++i) {
+                chain->boundary[i] = chain->memory.allocate<int32_t>(state);
+                chain->boundary_fields[i] = chain->memory.allocate<uint64_t>(state);
+            }
+        } else {
+            require(t == chain->tokens && hidden == chain->hidden && state == chain->state_size &&
+                    chain->commitment && chain->carry, "incompatible Qwen layer boundary");
+        }
+    }
     Memory memory;
     const size_t baseline_memory = device_used();
     size_t last_memory = baseline_memory;
@@ -193,14 +218,20 @@ int main(int argc, char** argv) try {
     const auto stream = device.stream;
     auto* valid = memory.upload(std::vector<unsigned>{1});
     ForwardInput input{};
-    auto* hidden_input = memory.upload(signed_words(checkpoint, state));
+    auto* hidden_input = chain ? chain->boundary[index % 2] : nullptr;
+    if (!has_carry) {
+        const auto host = signed_words(checkpoint, state);
+        if (chain) check(cudaMemcpy(hidden_input, host.data(), state * sizeof(int32_t), cudaMemcpyHostToDevice),
+                         "upload first hidden state");
+        else hidden_input = memory.upload(host);
+    }
     input.hidden = hidden_input;
     input.cosine = memory.upload(cos);
     input.sine = memory.upload(sin);
     input.exponent = memory.upload(exp);
     input.silu = memory.upload(silu);
     auto* weights = memory.upload(signed_words(checkpoint, weight_count));
-    require(checkpoint.peek() == std::istream::traits_type::eof(), "extra data after first layer");
+    if (!chain) require(checkpoint.peek() == std::istream::traits_type::eof(), "extra data after first layer");
     size_t next = 0;
     for (unsigned i = 0; i < 7; ++i) {
         const auto projection = forward_projection_shape(shape, i);
@@ -231,45 +262,52 @@ int main(int argc, char** argv) try {
     ForwardTrace trace{memory.allocate<int32_t>(state), memory.allocate<int32_t>(q), memory.allocate<int32_t>(k),
         memory.allocate<int32_t>(k), memory.allocate<int32_t>(q), memory.allocate<int32_t>(state),
         memory.allocate<int32_t>(state), memory.allocate<int32_t>(state), memory.allocate<int32_t>(ff),
-        memory.allocate<int32_t>(ff), memory.allocate<int32_t>(ff), memory.allocate<int32_t>(state),
+        memory.allocate<int32_t>(ff), memory.allocate<int32_t>(ff), chain ? chain->boundary[(index + 1) % 2] : memory.allocate<int32_t>(state),
         memory.allocate<int64_t>(size_t(heads) * t * (t + 1) / 2), rows, valid,
         memory.allocate<int64_t>(size_t(heads) * t), memory.allocate<uint16_t>(size_t(heads) * t)};
 
     snapshot("weights_and_trace");
     akita_cuda::OpeningLayout layout{};
-    auto layout_file = read_file(argv[3]);
+    auto layout_file = read_file(layout_path);
     require(akita_cuda::read_opening_layout(layout_file, layout) && !layout.levels.empty(), "parse Akita CUDA layout");
     auto commitments = read_file(dir + "/commitments");
     require(read<std::array<char, 8>>(commitments) == std::array<char, 8>{'Q','W','1','7','C','O','M','1'},
             "invalid Qwen commitment metadata");
     const size_t count = read<uint64_t>(commitments);
-    require(count >= 4 && count == layout.levels.front().groups.size() && count <= 65535, "wrong Akita group count");
+    require(count >= 4 && count + unsigned(has_carry) == layout.levels.front().groups.size() &&
+            count <= 65535, "wrong Akita group count");
     std::vector<OpeningRootGroup> group_claims;
     std::vector<unsigned> variables, fresh(count);
     std::vector<size_t> offsets, payload_counts;
     constexpr unsigned weights_group = 1;
     std::iota(fresh.begin(), fresh.end(), 0u);
     fresh.erase(fresh.begin() + weights_group);
+    if (has_carry) fresh.erase(fresh.begin());
     for (size_t i = 0; i < count; ++i) {
         offsets.push_back(read<uint64_t>(commitments));
         payload_counts.push_back(read<uint64_t>(commitments));
         const auto prefix = read<uint8_t>(commitments, read<uint64_t>(commitments));
-        const auto vars = layout.levels.front().groups[i].source_variables;
+        const auto vars = layout.levels.front().groups[i + unsigned(has_carry)].source_variables;
         variables.push_back(vars);
         auto* point = memory.allocate<Ext>(vars + 1);
         group_claims.push_back({nullptr, {}, point, point + vars, memory.upload(prefix), unsigned(prefix.size())});
     }
 
-    const NativeSources sources{input.hidden, weights, trace.output, memory.allocate<uint64_t>(state),
-        memory.allocate<uint64_t>(weight_count), memory.allocate<uint64_t>(state), state, weight_count, keys, native.rows};
+    const NativeSources sources{input.hidden, weights, trace.output,
+        chain ? chain->boundary_fields[index % 2] : memory.allocate<uint64_t>(state),
+        memory.allocate<uint64_t>(weight_count),
+        chain ? chain->boundary_fields[(index + 1) % 2] : memory.allocate<uint64_t>(state),
+        state, weight_count, keys, native.rows};
+    if (has_carry) group_claims[0].commitment = akita_cuda::commitment_view(chain->commitment.get());
     const ArithmeticSources operands{{input.hidden, weights, trace.output}, {state, weight_count, state}, keys, &native};
     std::vector<LayerGroup> group_sources;
-    check(bind_native_sources(group_sources, layout, sources, group_claims.data(), unsigned(count), false), "bind Qwen PCS sources");
-    const auto host_matrix = read_all<uint64_t>(dir + "/matrix");
-    auto* matrix = memory.upload(host_matrix);
+    check(bind_native_sources(group_sources, layout, sources, group_claims.data(), unsigned(count), has_carry), "bind Qwen PCS sources");
+    const auto host_matrix = chain ? std::vector<uint64_t>{} : read_all<uint64_t>(dir + "/matrix");
+    auto* matrix = chain ? chain->matrix : memory.upload(host_matrix);
+    const size_t matrix_fields = chain ? chain->matrix_fields : host_matrix.size();
     snapshot("pcs_input_and_setup");
     LayerPcs* raw_pcs{};
-    check(prepare_layer_pcs(&raw_pcs, layout, group_sources.data(), unsigned(count), false, matrix, host_matrix.size(), stream),
+    check(prepare_layer_pcs(&raw_pcs, layout, group_sources.data(), unsigned(count), has_carry, matrix, matrix_fields, stream),
           "prepare Qwen commitments");
     std::unique_ptr<LayerPcs, decltype(&free_layer_pcs)> pcs(raw_pcs, free_layer_pcs);
     snapshot("root_commitment_plans");
@@ -291,13 +329,22 @@ int main(int argc, char** argv) try {
     check(record_statement(initial, memory.upload(public_words), public_words.size(), nullptr, 0, stream),
           "initialize model transcript");
     const LayerStatement statement{channel, initial, memory.upload(binding), binding.size(), memory.upload(digests), unsigned(count)};
-    const auto session_id = read_all<uint64_t>(dir + "/opening-session-id");
-    require(session_id.size() == 4, "invalid standalone Akita session id");
-    auto* opening_session = memory.allocate<akita_cuda::Duplex>(1);
+    const auto session_id = chain ? std::vector<uint64_t>{} : read_all<uint64_t>(dir + "/opening-session-id");
+    require(chain || session_id.size() == 4, "invalid standalone Akita session id");
+    auto* opening_session = chain ? nullptr : memory.allocate<akita_cuda::Duplex>(1);
     const auto preamble = read_all<uint64_t>(dir + "/opening-preamble");
     akita_cuda::OpeningInput request{};
     request.previous = opening_session;
-    request.profile = std::getenv("QWEN_GPU_PROFILE_OPENING") != nullptr;
+    const auto prior = has_carry ? akita_cuda::opening_carry(*chain->carry) : akita_cuda::OpeningCarry{};
+    request.carry = has_carry ? &prior : nullptr;
+    request.carry_only = carry_only;
+    if (carry_only) {
+        const auto prefix = read_all<uint8_t>(dir + "/carry-prefix");
+        require(!prefix.empty() && prefix.size() <= UINT32_MAX, "invalid carry commitment prefix");
+        request.successor_digest_prefix = chain->memory.upload(prefix);
+        request.successor_digest_prefix_bytes = unsigned(prefix.size());
+    }
+    request.profile = !carry_only && std::getenv("QWEN_GPU_PROFILE_OPENING") != nullptr;
     request.preamble = preamble.data();
     request.preamble_words = unsigned(preamble.size());
     snapshot("public_binding");
@@ -367,23 +414,28 @@ int main(int argc, char** argv) try {
     const size_t reduction_bytes = proof - reductions;
     require(reduction_bytes <= reduction_capacity, "proof exceeds allocated space");
 
-    const size_t capacity = 16 + reduction_bytes + akita_cuda::opening_capacity(akita_cuda::opening_graph(opening.get()));
+    const auto* opening_graph = akita_cuda::opening_graph(opening.get());
+    const size_t capacity = chain ? 0 : 16 + reduction_bytes + akita_cuda::opening_capacity(opening_graph);
     auto* output = memory.allocate<uint8_t>(capacity);
-    auto* records = memory.allocate<akita_cuda::OpeningWireRecords>(1);
-    const LayerProof wire{memory.upload(session_id), opening_session, reductions, reduction_bytes, output, capacity, records};
+    auto* wire_records = memory.allocate<akita_cuda::OpeningWireRecords>(chain ? 0 : 1);
+    const auto* records = chain ? akita_cuda::opening_records(opening_graph) : wire_records;
+    const LayerProof wire{memory.upload(session_id), opening_session, reductions, reduction_bytes, output, capacity,
+        wire_records};
     auto* checkpoints = std::getenv("QWEN_GPU_DIAGNOSTICS") ? memory.allocate<unsigned>(steps.size() + 1) : nullptr;
     auto* stamps = memory.allocate<uint64_t>(7 + phases.size());
     auto* commit_stamps = std::getenv("QWEN_GPU_PROFILE_COMMIT") ? memory.allocate<uint64_t>(2 * fresh.size()) : nullptr;
-    const LayerTiming timings{stamps, ends.data(), unsigned(ends.size()), commit_stamps, reduction_offsets.data()};
+    const LayerTiming timings{stamps, ends.data(), unsigned(ends.size()), commit_stamps,
+        chain ? nullptr : reduction_offsets.data()};
     snapshot("model_reduction_plan");
     const LayerInput job{device.blas, shape, input, trace, &native.forward, pcs.get(), fresh.data(), unsigned(fresh.size()), {},
         statement, steps.data(), unsigned(steps.size()), opening.get(), wire, checkpoints, timings};
     const size_t workspace_bytes = layer_workspace_bytes(job);
     require(workspace_bytes != 0, "invalid CUDA layer workspace");
-    auto* workspace = memory.allocate<uint8_t>(workspace_bytes);
-    snapshot("shared_cuda_arena");
-    auto commit_scratch = layer_commitment_workspace(pcs.get());
+    auto commit_scratch = layer_commitment_workspace(pcs.get(), weights_group);
     const size_t input_bytes = (commit_scratch.input_words * sizeof(uint32_t) + 255) & ~size_t{255};
+    const size_t weight_scratch = input_bytes + commit_scratch.product_words * sizeof(uint32_t);
+    auto* workspace = memory.allocate<uint8_t>(std::max(workspace_bytes, weight_scratch));
+    snapshot("shared_cuda_arena");
     commit_scratch.inputs = reinterpret_cast<uint32_t*>(workspace);
     commit_scratch.products = reinterpret_cast<uint32_t*>(workspace + input_bytes);
     Event setup_start, setup_end;
@@ -495,7 +547,7 @@ int main(int argc, char** argv) try {
                     std::cerr << "first failure: step=" << i << " kind=" << steps[i].index() << '\n';
                 }
             }
-            for (unsigned i = 0; i < layout.levels.size(); ++i) {
+            for (unsigned i = 0; i < (carry_only ? 1 : layout.levels.size()); ++i) {
                 akita_cuda::OpeningLevelStatus status{};
                 check(akita_cuda::read_opening_level_status(akita_cuda::opening_graph(opening.get()), i, status),
                       "read Akita opening status");
@@ -504,7 +556,13 @@ int main(int argc, char** argv) try {
             }
             throw std::runtime_error("CUDA layer proof did not complete");
         }
-        save(destination + "/proof", output, completed.size);
+        if (chain) {
+            require(model_valid != 0, "CUDA layer reduction failed");
+            save(destination + "/reductions", reductions, reduction_bytes);
+            save(destination + "/opening", akita_cuda::opening_bytes(opening_graph), completed.size);
+            chain->gpu_ms += ms;
+            chain->peak_vram = std::max(chain->peak_vram, memory_peak);
+        } else save(destination + "/proof", output, completed.size);
         std::ofstream payload(destination + "/payload", std::ios::binary);
         for (const auto& digest : digests) {
             std::vector<uint64_t> host(digest.field_count);
@@ -518,6 +576,11 @@ int main(int argc, char** argv) try {
                   << " proof_bytes=" << completed.size << " shared_workspace_bytes=" << workspace_bytes << '\n';
     };
     prove(dir);
+    if (carry_only) {
+        chain->carry.reset(akita_cuda::take_opening_carry(opening.get()));
+        chain->commitment.reset(take_layer_commitment(pcs.get(), unsigned(count - 1)));
+        require(chain->carry && chain->commitment, "missing next-layer CUDA state");
+    }
     for (int i = 4; i < argc; i += 2) {
         auto file = read_file(argv[i]);
         const auto hidden = signed_words(file, state);
@@ -525,6 +588,36 @@ int main(int argc, char** argv) try {
         check(cudaMemcpy(hidden_input, hidden.data(), hidden.size() * sizeof(int32_t), cudaMemcpyHostToDevice),
               "upload fresh hidden input");
         prove(argv[i + 1]);
+    }
+}
+
+int main(int argc, char** argv) try {
+    if (argc == 5 && std::string(argv[1]) == "--chain") {
+        const unsigned count = std::stoul(argv[4]);
+        require(count >= 1 && count <= 5, "expected one to five checkpoint layers");
+        const auto begin = std::chrono::steady_clock::now();
+        Device device;
+        Chain chain;
+        auto checkpoint = read_file(argv[2]);
+        const std::string base = argv[3];
+        const auto matrix = read_all<uint64_t>(base + "/matrix");
+        chain.matrix = chain.memory.upload(matrix);
+        chain.matrix_fields = matrix.size();
+        for (unsigned i = 0; i < count; ++i) {
+            const auto dir = base + "/" + std::to_string(i);
+            std::cout << "layer=" << i << std::endl;
+            prove_layer(checkpoint, dir, dir + "/layout", device, &chain, i, i + 1 < count);
+        }
+        require(checkpoint.peek() == std::istream::traits_type::eof(), "extra data after final layer");
+        std::cout << "layers=" << count << " accumulated_device_ms=" << chain.gpu_ms
+                  << " peak_vram_bytes=" << chain.peak_vram << " elapsed_ms=" << std::chrono::duration<double, std::milli>(
+                      std::chrono::steady_clock::now() - begin).count() << '\n';
+    } else {
+        require(argc >= 4 && (argc - 4) % 2 == 0,
+                "expected CHECKPOINT_INPUT CUDA_PUBLIC_DIR CUDA_AKITA_LAYOUT [HIDDEN_INPUT OUTPUT_DIR]...");
+        auto checkpoint = read_file(argv[1]);
+        Device device;
+        prove_layer(checkpoint, argv[2], argv[3], device, nullptr, 0, false, argc, argv);
     }
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

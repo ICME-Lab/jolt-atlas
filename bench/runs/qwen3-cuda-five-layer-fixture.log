@@ -1,0 +1,18 @@
+Qwen3-0.6B CUDA chain fixture preparation, not a CUDA timing
+checkpoint=c1899de289a04d12100db370d81485cdf75e47ca
+tokens=128 layers=5 fractional_bits=10 activation_bits=24
+token_ids=first 128 of repeating [151644, 8948, 198, 785, 397, 358]
+catalog=bench/akita-opening-chain/results/qwen3-v16-schedule-sweep/schedule-128.akita
+schedule_rows=2,1,0,3,3
+root_groups=5,6,6,6,6
+selector_rows_per_layer=46930448
+The same token input with a 20-bit activation bound stopped in layer 3:
+Qwen3 value Some(1350224) outside its 20-bit unsigned range
+
+CPU trace validation for the 24-bit range fixture:
+layer=1 selector_rows=46930448 gated=(-8397, 4129) down=(-1710, 5820) hidden=(-3423, 8318)
+layer=2 selector_rows=46930448 gated=(-18707, 15031) down=(-8737, 3786) hidden=(-12400, 10040)
+layer=3 selector_rows=46930448 gated=(-3574792, 4309579) down=(-190608, 8336575) hidden=(-192081, 8334901)
+layer=4 selector_rows=46930448 gated=(-3475, 9106) down=(-1078, 3406) hidden=(-192316, 8334117)
+layer=5 selector_rows=46930448 gated=(-9008, 8104) down=(-1314, 3670) hidden=(-192635, 8333695)
+trace_complete layers=5 elapsed_s=38.531

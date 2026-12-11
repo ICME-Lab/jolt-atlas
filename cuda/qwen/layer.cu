@@ -506,8 +506,12 @@ cudaError_t launch_layer(const LayerPlan* layer, cudaStream_t stream) {
     if (!layer) return cudaErrorInvalidValue;
     auto status = cudaGraphLaunch(layer->model, stream);
     if (status == cudaSuccess) status = akita_cuda::launch_opening_graph(layer->opening, stream);
-    if (status != cudaSuccess || !layer->proof.opening_session) return status;
+    if (status != cudaSuccess) return status;
     if (layer->last) mark_layer<<<1, 1, 0, stream>>>(layer->last);
+    if (!layer->proof.opening_session) {
+        if (layer->last) mark_layer<<<1, 1, 0, stream>>>(layer->last + 1);
+        return cudaPeekAtLastError();
+    }
     const unsigned blocks = unsigned(std::min<size_t>((layer->proof.capacity - 1) / 128 + 1, 4096));
     assemble<<<blocks, 128, 0, stream>>>(layer->proof, akita_cuda::opening_bytes(layer->opening),
         akita_cuda::opening_records(layer->opening), layer->valid);

@@ -1,0 +1,323 @@
+{
+  "model": "Qwen3-0.6B",
+  "tokens": 4096,
+  "arithmetic_profile": "Existing compact Q10 prover arithmetic, calibrated mixed windows, standard MLP",
+  "catalog": {
+    "path": "akita-opening-chain/results/qwen3-mixed-4096-five-layers.akita",
+    "sha256": "bc781644036ec067019809cc61520e3d90e050dcd3b0d5c52c8853be99834bb8",
+    "selector_groups": 14,
+    "variables_per_selector_group": 31,
+    "unique_rows": 4
+  },
+  "model_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "input_kind": "fixed synthetic token IDs with the published checkpoint weights",
+  "attempts": [
+    {
+      "stopped": true,
+      "prover_exit_status": 1,
+      "gpu": "NVIDIA B300 SXM6 PC, 595.112.07, 275040 MiB",
+      "layers": [
+        {
+          "layer": 1,
+          "selector_rows": 1827933456,
+          "stage_ms": {},
+          "vram_snapshots_bytes": {
+            "baseline": 1847263232,
+            "weights_and_trace": 4944756736,
+            "pcs_input_and_setup": 5123014656,
+            "root_commitment_plans": 7071268864,
+            "public_binding": 7071268864,
+            "akita_opening_plan": 25714950144
+          }
+        }
+      ],
+      "failure": "record Shout plan: invalid argument"
+    },
+    {
+      "stopped": true,
+      "prover_exit_status": 0,
+      "gpu": "NVIDIA B300 SXM6 PC, 595.112.07, 275040 MiB",
+      "totals": {
+        "layers": 5,
+        "selector_commit_start": "as_ready",
+        "chain_schedule": "streaming_serial",
+        "accumulated_device_ms": 23028.5,
+        "critical_device_ms": 23028.5,
+        "peak_vram_bytes": 80635166720,
+        "elapsed_ms": 33844
+      },
+      "layers": [
+        {
+          "layer": 1,
+          "selector_rows": 1827933456,
+          "stage_ms": {
+            "forward": 2085.76,
+            "commit": 52.143,
+            "public_statement": 0.15264,
+            "arithmetic_sumcheck": 63.226,
+            "projection_sumcheck": 3.08096,
+            "exponent_maximum_score": 342.944,
+            "attention_division": 37.2807,
+            "exponent_lookup": 129.969,
+            "silu_lookup": 61.4099,
+            "virtual_projections": 31.2154,
+            "digit_evaluations": 108.52,
+            "shout": 739.166,
+            "dense_evaluations": 315.921,
+            "opening_session": 0.0008,
+            "akita_opening": 544.829,
+            "proof_assembly": 0.001088
+          },
+          "vram_snapshots_bytes": {
+            "baseline": 1847263232,
+            "weights_and_trace": 4944756736,
+            "pcs_input_and_setup": 5123014656,
+            "root_commitment_plans": 7071268864,
+            "public_binding": 7071268864,
+            "akita_opening_plan": 25714950144,
+            "model_reduction_plan": 69941788672,
+            "shared_cuda_arena": 76386336768,
+            "captured_graphs": 76633800704,
+            "completed": 76633800704
+          },
+          "weight_commit_setup_ms": 7.40275,
+          "peak_vram_bytes": 76633800704,
+          "baseline_bytes": 1847263232,
+          "peak_increment_bytes": 74786537472,
+          "tokens": 4096,
+          "gpu_ms": 4516.69,
+          "reduction_bytes": 157200,
+          "proof_bytes": 3803,
+          "shared_workspace_bytes": 6442582128,
+          "model_reduction_plan_increment_bytes": 44226838528,
+          "shout_buffer_sizes_from_selector_layout_bytes": {
+            "numeric_weights": 29246935296,
+            "lookup_weights": 7845636096
+          }
+        },
+        {
+          "layer": 2,
+          "selector_rows": 1802767632,
+          "stage_ms": {
+            "forward": 2073.87,
+            "commit": 52.156,
+            "public_statement": 0.153568,
+            "arithmetic_sumcheck": 59.0998,
+            "projection_sumcheck": 3.10115,
+            "exponent_maximum_score": 449.534,
+            "attention_division": 37.4058,
+            "exponent_lookup": 149.504,
+            "silu_lookup": 52.9188,
+            "virtual_projections": 31.2697,
+            "digit_evaluations": 107.83,
+            "shout": 731.341,
+            "dense_evaluations": 248.296,
+            "opening_session": 0.000768,
+            "akita_opening": 565.461,
+            "proof_assembly": 0.000864
+          },
+          "vram_snapshots_bytes": {
+            "baseline": 3613065216,
+            "weights_and_trace": 6683295744,
+            "pcs_input_and_setup": 6861553664,
+            "root_commitment_plans": 8778350592,
+            "public_binding": 8778350592,
+            "akita_opening_plan": 27923251200,
+            "model_reduction_plan": 71743242240,
+            "shared_cuda_arena": 78187790336,
+            "captured_graphs": 78187790336,
+            "completed": 78187790336
+          },
+          "weight_commit_setup_ms": 7.41955,
+          "peak_vram_bytes": 78187790336,
+          "baseline_bytes": 3613065216,
+          "peak_increment_bytes": 74574725120,
+          "tokens": 4096,
+          "gpu_ms": 4563.19,
+          "reduction_bytes": 157056,
+          "proof_bytes": 3803,
+          "shared_workspace_bytes": 6442582128,
+          "model_reduction_plan_increment_bytes": 43819991040,
+          "shout_buffer_sizes_from_selector_layout_bytes": {
+            "numeric_weights": 28844282112,
+            "lookup_weights": 7845636096
+          }
+        },
+        {
+          "layer": 3,
+          "selector_rows": 1815350544,
+          "stage_ms": {
+            "forward": 2101.65,
+            "commit": 52.1266,
+            "public_statement": 0.15232,
+            "arithmetic_sumcheck": 59.0261,
+            "projection_sumcheck": 3.07069,
+            "exponent_maximum_score": 460.541,
+            "attention_division": 37.3424,
+            "exponent_lookup": 146.596,
+            "silu_lookup": 54.7792,
+            "virtual_projections": 31.288,
+            "digit_evaluations": 108.403,
+            "shout": 743.375,
+            "dense_evaluations": 332.955,
+            "opening_session": 0.00064,
+            "akita_opening": 572.623,
+            "proof_assembly": 0.000736
+          },
+          "vram_snapshots_bytes": {
+            "baseline": 3627745280,
+            "weights_and_trace": 6710558720,
+            "pcs_input_and_setup": 6888816640,
+            "root_commitment_plans": 8801419264,
+            "public_binding": 8801419264,
+            "akita_opening_plan": 27950514176,
+            "model_reduction_plan": 71973928960,
+            "shared_cuda_arena": 78418477056,
+            "captured_graphs": 78418477056,
+            "completed": 78418477056
+          },
+          "weight_commit_setup_ms": 7.42934,
+          "peak_vram_bytes": 78418477056,
+          "baseline_bytes": 3627745280,
+          "peak_increment_bytes": 74790731776,
+          "tokens": 4096,
+          "gpu_ms": 4704.49,
+          "reduction_bytes": 157072,
+          "proof_bytes": 3802,
+          "shared_workspace_bytes": 6442582128,
+          "model_reduction_plan_increment_bytes": 44023414784,
+          "shout_buffer_sizes_from_selector_layout_bytes": {
+            "numeric_weights": 29045608704,
+            "lookup_weights": 7845636096
+          }
+        },
+        {
+          "layer": 4,
+          "selector_rows": 1802767632,
+          "stage_ms": {
+            "forward": 2094.3,
+            "commit": 52.1862,
+            "public_statement": 0.156288,
+            "arithmetic_sumcheck": 59.2214,
+            "projection_sumcheck": 3.10234,
+            "exponent_maximum_score": 450.089,
+            "attention_division": 37.7315,
+            "exponent_lookup": 151.112,
+            "silu_lookup": 57.3906,
+            "virtual_projections": 31.3477,
+            "digit_evaluations": 108.936,
+            "shout": 730.342,
+            "dense_evaluations": 313.868,
+            "opening_session": 0.001248,
+            "akita_opening": 568.362,
+            "proof_assembly": 0.00144
+          },
+          "vram_snapshots_bytes": {
+            "baseline": 3634036736,
+            "weights_and_trace": 6704267264,
+            "pcs_input_and_setup": 6882525184,
+            "root_commitment_plans": 8788836352,
+            "public_binding": 8788836352,
+            "akita_opening_plan": 27940028416,
+            "model_reduction_plan": 71757922304,
+            "shared_cuda_arena": 78202470400,
+            "captured_graphs": 78202470400,
+            "completed": 78202470400
+          },
+          "weight_commit_setup_ms": 7.44611,
+          "peak_vram_bytes": 78202470400,
+          "baseline_bytes": 3634036736,
+          "peak_increment_bytes": 74568433664,
+          "tokens": 4096,
+          "gpu_ms": 4658.71,
+          "reduction_bytes": 157056,
+          "proof_bytes": 3802,
+          "shared_workspace_bytes": 6442582128,
+          "model_reduction_plan_increment_bytes": 43817893888,
+          "shout_buffer_sizes_from_selector_layout_bytes": {
+            "numeric_weights": 28844282112,
+            "lookup_weights": 7845636096
+          }
+        },
+        {
+          "layer": 5,
+          "selector_rows": 1802767632,
+          "stage_ms": {
+            "forward": 2081.89,
+            "commit": 52.1252,
+            "public_statement": 0.153024,
+            "arithmetic_sumcheck": 59.0048,
+            "projection_sumcheck": 3.10928,
+            "exponent_maximum_score": 330.631,
+            "attention_division": 37.3449,
+            "exponent_lookup": 144.804,
+            "silu_lookup": 57.9947,
+            "virtual_projections": 31.2637,
+            "digit_evaluations": 107.755,
+            "shout": 731.986,
+            "dense_evaluations": 298.512,
+            "opening_session": 0.0008,
+            "akita_opening": 647.958,
+            "proof_assembly": 0.000896
+          },
+          "vram_snapshots_bytes": {
+            "baseline": 3631939584,
+            "weights_and_trace": 6702170112,
+            "pcs_input_and_setup": 6880428032,
+            "root_commitment_plans": 8788836352,
+            "public_binding": 8788836352,
+            "akita_opening_plan": 30353850368,
+            "model_reduction_plan": 74182230016,
+            "shared_cuda_arena": 80626778112,
+            "captured_graphs": 80635166720,
+            "completed": 80635166720
+          },
+          "weight_commit_setup_ms": 7.43302,
+          "peak_vram_bytes": 80635166720,
+          "baseline_bytes": 3631939584,
+          "peak_increment_bytes": 77003227136,
+          "tokens": 4096,
+          "gpu_ms": 4585.44,
+          "reduction_bytes": 157056,
+          "proof_bytes": 85738,
+          "shared_workspace_bytes": 6442582128,
+          "model_reduction_plan_increment_bytes": 43828379648,
+          "shout_buffer_sizes_from_selector_layout_bytes": {
+            "numeric_weights": 28844282112,
+            "lookup_weights": 7845636096
+          }
+        }
+      ],
+      "phase_totals_ms": {
+        "forward": 10437.47,
+        "commit": 260.737,
+        "public_statement": 0.76784,
+        "arithmetic_sumcheck": 299.5781,
+        "projection_sumcheck": 15.46442,
+        "exponent_maximum_score": 2033.739,
+        "attention_division": 187.1053,
+        "exponent_lookup": 721.985,
+        "silu_lookup": 284.4932,
+        "virtual_projections": 156.3845,
+        "digit_evaluations": 541.444,
+        "shout": 3676.21,
+        "dense_evaluations": 1509.552,
+        "opening_session": 0.004256,
+        "akita_opening": 2899.233,
+        "proof_assembly": 0.005024
+      },
+      "cpu_verifier_timing": "AKITA_CUDA_OPENING=1 QWEN_VIRTUAL_PROJECTIONS=1  --cuda-chain-verify    5 >    538.32s user 53.14s system 96% cpu 10:13.07 total",
+      "cpu_verifier_exit_status": 0,
+      "cpu_verifier_result": "verified CUDA Qwen proof for 5 layers"
+    }
+  ],
+  "input_sha256": {
+    "checkpoint": "982836c7a5648d28e87797ad398788e260c54071d1008b3910c9a61839abfed1",
+    "matrix": "d0a40d0c8159cf42de7a56012f867e89ffccc97f5c47c08ce6080d8ba9ff6bac"
+  },
+  "timing_scope": {
+    "accumulated_device_ms": "Sum of CUDA layer proving events including forward computations, witness commitments, reductions, and Akita opening",
+    "elapsed_ms": "Process wall time, including file reads, weight commitments, graph setup, proving and writing the proof",
+    "peak_vram_bytes": "Peak device memory in use measured by the process, including CUDA context"
+  }
+}

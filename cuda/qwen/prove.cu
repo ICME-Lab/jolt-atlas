@@ -503,12 +503,11 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     require(size_t(proof - reductions) == initial_bytes, "incorrect model reduction byte count");
     check(append_output_digits(arithmetic.get(), operands, proof, steps, claims), "route internal digits to Shout");
     phase("digit_evaluations");
-    const auto chunks = native.exponent_chunks;
-    const size_t causal_rows = size_t(heads) * t * (t + 1) / 2;
     const auto shout_phase = phases.size();
     auto* shout_stamps = std::getenv("QWEN_GPU_PROFILE_SHOUT") ? memory.allocate<uint64_t>(3 * (count - 3) + 3) : nullptr;
     check(append_shout(arithmetic.get(), operands, group_claims.data() + 2, variables.data() + 2,
-                       unsigned(count - 3), causal_rows, chunks, lookups, proof, steps, claims, shout_stamps), "record Shout plan");
+                       unsigned(count - 3), native.score_rows, native.exponent_chunks, lookups,
+                       proof, steps, claims, shout_stamps), "record Shout plan");
     phase("shout");
     const OpeningRootGroup dense[]{group_claims[0], group_claims[1], group_claims.back()};
     const unsigned dense_vars[]{variables[0], variables[1], variables.back()};

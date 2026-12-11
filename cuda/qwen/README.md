@@ -31,7 +31,7 @@ the local patches to a generated checkout in `build/akita-grouped`.
   relation and SiLU. `claims.cu` batches evaluations, routes their weights,
   and reduces signed projection outputs to their digit evaluations.
 - The standalone path in `layer.cu` initializes the Akita transcript from
-  the model reduction bytes and assembles the v16 proof envelope on the device.
+  the model reduction bytes and assembles the proof envelope on the device.
 
 ## Prove one layer
 
@@ -84,12 +84,13 @@ The QW17 comparison uses three interleaved runs per variant and one
 additional Akita-profiled run. Use row 2 of the 128-token schedule sweep
 catalog for the 128-token layer-zero fixture.
 
-Standalone proofs use the QW17PROF format. During public export, SHA3-256
+Standalone proofs use the QW18PROF format. The verifier also accepts saved
+QW17PROF and QW16PROF proofs. Regenerate CUDA public exports for QW18PROF
+because the batched reductions use a new transcript domain. During public export, SHA3-256
 hashes the canonical public program frames with commitment slots zeroed.
 The GPU transcript absorbs that digest and the ordered commitment digests.
 The Rust verifier recomputes the program digest from the public statement.
-The three-token fixture absorbs 176 bytes instead of 122.20 MiB. The
-verifier also accepts legacy QW16PROF artifacts under their original transcript.
+The three-token fixture absorbs 176 bytes instead of 122.20 MiB.
 
 ## Reusing the model setup
 

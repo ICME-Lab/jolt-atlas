@@ -253,6 +253,17 @@ pub fn verify(
     verify_opening(verifier, segment, selected, proof, evaluations)
 }
 
+/// Verify a saved compact proof from before layer-local batching.
+pub fn verify_unbatched_compact(
+    verifier: &AkitaVerifier<Config>,
+    segment: &Segment,
+    selected: OpeningScheduleSelection,
+    proof: &Proof,
+) -> Result<()> {
+    let evaluations = segment.verify_unbatched_compact(&proof.reductions)?;
+    verify_opening(verifier, segment, selected, proof, evaluations)
+}
+
 /// Verify a saved standalone proof using the original word-by-word binding.
 pub fn verify_legacy(
     verifier: &AkitaVerifier<Config>,

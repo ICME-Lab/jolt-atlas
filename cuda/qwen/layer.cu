@@ -58,7 +58,7 @@ __global__ void assemble(LayerProof proof, const uint8_t* opening,
     const bool success = *valid && info.success && info.size <= proof.capacity - before;
     if (!blockIdx.x && !threadIdx.x) *proof.records = {success ? before + info.size : 0, unsigned(success)};
     if (!success) return;
-    constexpr char magic[] = "QW17PROF";
+    constexpr char magic[] = "QW18PROF";
     for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < before + info.size;
          i += size_t(gridDim.x) * blockDim.x) {
         if (i < 8) proof.bytes[i] = uint8_t(magic[i]);
@@ -74,7 +74,7 @@ size_t step_bytes(const Reduction<AttentionClaim, AttentionClaimOutput>& r) {
     return attention_claim_workspace_bytes(r.input);
 }
 
-size_t step_bytes(const Reduction<ScoreClaim, ScoreClaimOutput>& r) { return score_claim_workspace_bytes(r.input); }
+size_t step_bytes(const Reduction<ScoreBatch, ScoreBatchOutput>& r) { return score_batch_workspace_bytes(r.input); }
 
 size_t step_bytes(const Reduction<AttentionDivision, RelationResult>& r) {
     return attention_division_workspace_bytes(r.input);
@@ -140,9 +140,9 @@ cudaError_t record(const Reduction<AttentionClaim, AttentionClaimOutput>& r, voi
     return record_attention_claim(r.input, r.output, work, bytes, stream);
 }
 
-cudaError_t record(const Reduction<ScoreClaim, ScoreClaimOutput>& r, void* work, size_t bytes,
+cudaError_t record(const Reduction<ScoreBatch, ScoreBatchOutput>& r, void* work, size_t bytes,
                    cudaStream_t stream) {
-    return record_score_claim(r.input, r.output, work, bytes, stream);
+    return record_score_batch(r.input, r.output, work, bytes, stream);
 }
 
 cudaError_t record(const Reduction<AttentionDivision, RelationResult>& r, void* work, size_t bytes,

@@ -38,6 +38,7 @@ struct ProductColumn {
 struct ProductTerm {
     const Ext* coefficient; // null is one
     unsigned left, right;
+    unsigned equation{};
 };
 
 struct ProductInput {
@@ -46,6 +47,7 @@ struct ProductInput {
     unsigned column_count, term_count, variables, unweighted;
     const Ext *anchor, *claim;
     akita_cuda::Duplex* transcript;
+    const Ext* mixing{}; // optional independent coefficients for public equations
 };
 
 struct ProductOutput {

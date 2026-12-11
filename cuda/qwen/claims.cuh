@@ -48,6 +48,7 @@ struct ClaimForm {
     const DigitPlane* planes{};
     size_t destination_width{}, destination_pitch{}; // optional strided rows, pitch 0 broadcasts
     size_t live_inner{}, padded_inner{}; // equality coordinates in the padded equation domain
+    const Ext* source_mixing{}; // coefficient of a form within one authenticated digit claim
 };
 
 struct ClaimWeights {

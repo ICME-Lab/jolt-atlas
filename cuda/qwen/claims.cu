@@ -71,7 +71,8 @@ __global__ void gather(ClaimWeights input) {
         if (!threadIdx.x && !blockIdx.x) atomicAnd(input.valid, 0u);
         return;
     }
-    const Ext scale = form.mixing ? *form.mixing * form.constant : form.constant;
+    Ext scale = form.mixing ? *form.mixing * form.constant : form.constant;
+    if (form.source_mixing) scale = scale * *form.source_mixing;
     size_t begin = 0, end = form.count;
     if (form.clipped && !form.cells && !form.sequence && !form.causal_pairs &&
         !form.destination_width && !form.causal_pitch && form.stride) {
@@ -282,6 +283,40 @@ __global__ void digit_partials(ProjectionDigitReduction in, Ext* out) {
     if (!threadIdx.x) out[d * gridDim.x + blockIdx.x] = total;
 }
 
+template <unsigned Count>
+__global__ void digit_partials_fused(ProjectionDigitReduction in, Ext* out) {
+    __shared__ Ext sums[Count + 1][threads / 32];
+    const auto& digits = *in.digits;
+    const unsigned lane = threadIdx.x % 32;
+    Ext result[Count + 1]{};
+    unsigned strides[Count];
+    #pragma unroll
+    for (unsigned d = 0; d < Count; ++d) strides[d] = digits.stride[d] ? digits.stride[d] : 1;
+    for (size_t i = size_t(blockIdx.x) * threads + threadIdx.x; i < in.weights.extent;
+         i += size_t(gridDim.x) * threads) {
+        const Ext weight = in.weights.coefficients[i];
+        result[Count] = result[Count] + weight;
+        if (weight.c0 || weight.c1) {
+            #pragma unroll
+            for (unsigned d = 0; d < Count; ++d)
+                result[d] = result[d] + weight * Ext{digits.digit[d][i * strides[d]], 0};
+        }
+    }
+    #pragma unroll
+    for (unsigned d = 0; d <= Count; ++d) {
+        const Ext sum = warp_sum(result[d]);
+        if (!lane) sums[d][threadIdx.x / 32] = sum;
+    }
+    __syncthreads();
+    if (threadIdx.x < 32) {
+        #pragma unroll
+        for (unsigned d = 0; d <= Count; ++d) {
+            const Ext total = warp_sum(lane < threads / 32 ? sums[d][lane] : Ext{});
+            if (!lane) out[d * gridDim.x + blockIdx.x] = total;
+        }
+    }
+}
+
 __global__ void collect_digits(ProjectionDigitReduction in, ProjectionDigitResult out, Ext* parts, unsigned blocks) {
     const unsigned d = blockIdx.x;
     Ext value{};
@@ -416,7 +451,15 @@ cudaError_t record_projection_digits(ProjectionDigitReduction in, ProjectionDigi
     if (status != cudaSuccess) return status;
     const unsigned blocks = digit_blocks(in);
     auto* parts = static_cast<Ext*>(workspace);
-    digit_partials<<<dim3(blocks, in.count + 1), threads, 0, stream>>>(in, parts);
+    switch (in.count) {
+        case 1: digit_partials_fused<1><<<blocks, threads, 0, stream>>>(in, parts); break;
+        case 2: digit_partials_fused<2><<<blocks, threads, 0, stream>>>(in, parts); break;
+        case 3: digit_partials_fused<3><<<blocks, threads, 0, stream>>>(in, parts); break;
+        case 4: digit_partials_fused<4><<<blocks, threads, 0, stream>>>(in, parts); break;
+        case 5: digit_partials_fused<5><<<blocks, threads, 0, stream>>>(in, parts); break;
+        case 6: digit_partials_fused<6><<<blocks, threads, 0, stream>>>(in, parts); break;
+        default: digit_partials<<<dim3(blocks, in.count + 1), threads, 0, stream>>>(in, parts); break;
+    }
     collect_digits<<<in.count + 1, 32, 0, stream>>>(in, out, parts, blocks);
     check_digits<<<1, 1, 0, stream>>>(in, out, parts + in.count * blocks);
     return record_field_message({in.transcript, out.evaluations, in.count, out.proof}, stream);

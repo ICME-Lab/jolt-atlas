@@ -25,13 +25,20 @@ use std::{collections::BTreeMap, ops::Range, rc::Rc, sync::Arc};
 use sumcheck::{equality, product_point, Column};
 
 const REDUCTION_DOMAIN: &[u8] = b"atlas/forward-segment/fp64/v15";
-const COMPACT_REDUCTION_DOMAIN: &[u8] = b"atlas/forward-segment/fp64/compact-v1";
+const COMPACT_REDUCTION_DOMAIN: &[u8] = b"atlas/forward-segment/fp64/compact-v2";
+const OLD_COMPACT_REDUCTION_DOMAIN: &[u8] = b"atlas/forward-segment/fp64/compact-v1";
 const PUBLIC_PROGRAM_DOMAIN: &[u8] = b"atlas/forward-segment/public-program/v1";
 
 const EXPONENT_VALUE_GROUP: usize = scores::GROUP - 1;
 const MAXIMUM_GROUP: usize = EXPONENT_VALUE_GROUP - 1;
 
 type OpeningForm<'a> = (usize, &'a [Option<usize>], Basis, E);
+
+struct MixedDigitSource {
+    basis: Basis,
+    indices: Box<[Option<usize>]>,
+    mixing: E,
+}
 
 enum Basis {
     Rectangle {
@@ -51,6 +58,10 @@ enum Basis {
     },
     OutputDigit {
         source: Rc<Basis>,
+        column: projection::DigitColumn,
+    },
+    MixedOutputDigit {
+        sources: Rc<[MixedDigitSource]>,
         column: projection::DigitColumn,
     },
     Exponent {
@@ -79,6 +90,9 @@ impl Basis {
             } => weights.len() * source.count(),
             Self::Packed { layout, .. } => layout.values.len(),
             Self::OutputDigit { source, .. } => source.len(indices),
+            Self::MixedOutputDigit { sources, .. } => {
+                sources.iter().map(|s| s.basis.len(&s.indices)).sum()
+            }
             Self::Contiguous { live, .. } => *live,
             Self::Rectangle { rows, columns, .. } => rows.len() * columns.len(),
             Self::Triangle { rows, .. } => rows.len() * (rows.len() + 1) / 2,
@@ -107,6 +121,20 @@ impl Basis {
             Self::OutputDigit { source, column } => {
                 source.cell(indices, position).map(|row| column.cell(row))
             }
+            Self::MixedOutputDigit { sources, column } => {
+                let mut local = position;
+                for source in sources.iter() {
+                    let length = source.basis.len(&source.indices);
+                    if local < length {
+                        return source
+                            .basis
+                            .cell(&source.indices, local)
+                            .map(|row| column.cell(row));
+                    }
+                    local -= length;
+                }
+                None
+            }
             Self::Contiguous { start, .. }
             | Self::Rectangle { start, .. }
             | Self::Triangle { start, .. } => Some(start + position),
@@ -130,6 +158,26 @@ impl Basis {
                     visit(column.cell(row), weight)
                 });
             }
+            Self::MixedOutputDigit { sources, column } => {
+                let mut offset = 0;
+                for source in sources.iter() {
+                    let end = offset + source.basis.len(&source.indices);
+                    let lo = range.start.max(offset);
+                    let hi = range.end.min(end);
+                    if lo < hi {
+                        source.basis.visit_leaf(
+                            &source.indices,
+                            lo - offset..hi - offset,
+                            mix * source.mixing,
+                            |row, weight| visit(column.cell(row), weight),
+                        );
+                    }
+                    offset = end;
+                    if offset >= range.end {
+                        break;
+                    }
+                }
+            }
             _ => self.visit_leaf(indices, range, mix, visit),
         }
     }
@@ -142,7 +190,9 @@ impl Basis {
         mut visit: impl FnMut(usize, E),
     ) {
         match self {
-            Self::OutputDigit { .. } => unreachable!("output digit forms have one mapping"),
+            Self::OutputDigit { .. } | Self::MixedOutputDigit { .. } => {
+                unreachable!("output digit forms are handled by visit")
+            }
             Self::Exponent {
                 weights, source, ..
             } => {
@@ -575,6 +625,73 @@ fn reduce_projection_outputs<'a>(
     Ok(reduced)
 }
 
+fn batch_projection_outputs<'a>(
+    forms: Vec<OpeningForm<'a>>,
+    outputs: &[projection::OutputDigits],
+    channel: &mut impl ProofChannel,
+    stage: u32,
+    witness: Option<WitnessView<'_>>,
+) -> Result<Vec<OpeningForm<'a>>> {
+    let mut reduced: Vec<OpeningForm<'a>> = Vec::new();
+    let mut batches = BTreeMap::<usize, Vec<_>>::new();
+    for (group, indices, basis, value) in forms {
+        if projection::OutputDigits::get(outputs, group).is_some() {
+            batches
+                .entry(group)
+                .or_default()
+                .push((indices, basis, value));
+        } else {
+            reduced.push((group, indices, basis, value));
+        }
+    }
+    for (batch, (group, forms)) in batches.into_iter().enumerate() {
+        let output = projection::OutputDigits::get(outputs, group).ok_or("missing digit layout")?;
+        let mixing = batch_weights(channel, stage, 2 * batch, forms.len())?;
+        let mut expected = E::zero();
+        let mut mass = E::zero();
+        let mut digits = vec![E::zero(); output.columns.len()];
+        let sources: Rc<[_]> = forms
+            .into_iter()
+            .zip(mixing)
+            .map(|((indices, basis, value), mixing)| {
+                expected += mixing * value;
+                basis.visit(indices, 0..basis.len(indices), mixing, |row, weight| {
+                    mass += weight;
+                    if let Some(view) = witness {
+                        for (&column, sum) in output.columns.iter().zip(&mut digits) {
+                            let digit = view.digits[column.width].get(column.cell(row));
+                            *sum += weight.mul_base(F::from_u64(u64::from(digit)));
+                        }
+                    }
+                });
+                MixedDigitSource {
+                    basis,
+                    indices: indices.into(),
+                    mixing,
+                }
+            })
+            .collect();
+        exchange_extension_group::<F, E, _>(channel, site(stage, 2 * batch + 1), &mut digits)?;
+        let mut decoded = -mass.mul_base(scalar(output.offset()));
+        for (i, (&column, digit)) in output.columns.iter().zip(digits).enumerate() {
+            decoded += digit.mul_base(F::from_u64(1 << (selector::BITS * i)));
+            reduced.push((
+                selector::FIRST_DIGIT_GROUP + column.width,
+                &[][..],
+                Basis::MixedOutputDigit {
+                    sources: Rc::clone(&sources),
+                    column,
+                },
+                digit,
+            ));
+        }
+        if decoded != expected {
+            return Err("batched projection output does not match its signed digits".into());
+        }
+    }
+    Ok(reduced)
+}
+
 fn selector_keys<'a>(
     lookups: impl Iterator<Item = &'a shout::Lookup>,
     witness: WitnessView<'_>,
@@ -984,27 +1101,43 @@ impl Segment {
         } else {
             REDUCTION_DOMAIN
         };
-        self.run(&mut new_prover_channel(domain), Some(witness), compact)
+        self.run(
+            &mut new_prover_channel(domain),
+            Some(witness),
+            compact,
+            compact,
+        )
     }
 
     /// Verify all local constraints and produce Akita evaluation claims.
     /// A caller must verify these claims against the same public commitments.
     pub fn verify(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        self.verify_with_binding(proof, false)
+        self.verify_with_binding(proof, false, false)
     }
 
     pub(super) fn verify_compact(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
-        self.verify_with_binding(proof, true)
+        self.verify_with_binding(proof, true, true)
     }
 
-    fn verify_with_binding(&self, proof: &[u8], compact: bool) -> Result<Vec<Evaluation>> {
-        let domain = if compact {
+    pub(super) fn verify_unbatched_compact(&self, proof: &[u8]) -> Result<Vec<Evaluation>> {
+        self.verify_with_binding(proof, true, false)
+    }
+
+    fn verify_with_binding(
+        &self,
+        proof: &[u8],
+        compact: bool,
+        batched: bool,
+    ) -> Result<Vec<Evaluation>> {
+        let domain = if batched {
             COMPACT_REDUCTION_DOMAIN
+        } else if compact {
+            OLD_COMPACT_REDUCTION_DOMAIN
         } else {
             REDUCTION_DOMAIN
         };
         let mut channel = new_verifier_channel(domain, proof);
-        let (_, claims) = self.run(&mut channel, None, compact)?;
+        let (_, claims) = self.run(&mut channel, None, compact, batched)?;
         channel.check_eof()?;
         Ok(claims)
     }
@@ -1014,6 +1147,7 @@ impl Segment {
         channel: &mut C,
         witness: Option<&Witness>,
         compact: bool,
+        batched: bool,
     ) -> Result<(Vec<u8>, Vec<Evaluation>)> {
         let spans = group_spans(&self.groups, &self.partitions)?;
         for lookup in &self.lookups {
@@ -1046,20 +1180,51 @@ impl Segment {
             )?;
         }
         let mut openings = Vec::new();
-        for (id, equation) in self.equations.iter().enumerate() {
-            let stage = 2 + u32::try_from(id)?;
-            let row_vars = equation.rows.ilog2() as usize;
-            let inner_vars = equation.inner_len.ilog2() as usize;
-            let anchor: Vec<E> = ext_challenges(channel, site(stage, u32::MAX as usize), row_vars)?;
-            let terms: Vec<_> = equation
-                .terms
+        let batches = if batched {
+            let mut batches = BTreeMap::<(usize, usize), Vec<_>>::new();
+            for equation in &self.equations {
+                batches
+                    .entry((equation.rows, equation.inner_len))
+                    .or_default()
+                    .push(equation);
+            }
+            batches.into_values().collect::<Vec<_>>()
+        } else {
+            self.equations
                 .iter()
-                .map(|term| (ext(scalar(term.coefficient)), term.left, term.right))
-                .collect();
+                .map(|equation| vec![equation])
+                .collect()
+        };
+        let mut stage = 2 + u32::try_from(batches.len())?;
+        for (id, batch) in batches.into_iter().enumerate() {
+            let stage = 2 + u32::try_from(id)?;
+            let row_vars = batch[0].rows.ilog2() as usize;
+            let inner_vars = batch[0].inner_len.ilog2() as usize;
+            let anchor: Vec<E> = ext_challenges(channel, site(stage, u32::MAX as usize), row_vars)?;
+            // The public equations and their committed inputs were bound above.
+            // An independent coefficient prevents cancellation between equations.
+            let mixing = if batch.len() > 1 {
+                ext_challenges(channel, site(stage, u32::MAX as usize - 1), batch.len())?
+            } else {
+                vec![E::one()]
+            };
+            let mut operands = Vec::new();
+            let mut terms = Vec::new();
+            for (equation, mix) in batch.into_iter().zip(mixing) {
+                let offset = operands.len();
+                operands.extend(&equation.operands);
+                terms.extend(equation.terms.iter().map(|term| {
+                    (
+                        mix * ext(scalar(term.coefficient)),
+                        offset + term.left,
+                        offset + term.right,
+                    )
+                }));
+            }
             let columns = view.map(|witness| {
-                equation
-                    .operands
+                operands
                     .iter()
+                    .copied()
                     .map(|operand| match operand {
                         Operand::Constant(value) => Column::Constant(ext(scalar(*value))),
                         Operand::Packed {
@@ -1101,11 +1266,11 @@ impl Segment {
                 &anchor,
                 E::zero(),
                 &terms,
-                equation.operands.len(),
+                operands.len(),
                 columns,
             )?;
             let basis: Rc<[E]> = equality(&point).into();
-            for (operand, value) in equation.operands.iter().zip(terminal) {
+            for (operand, value) in operands.into_iter().zip(terminal) {
                 match operand {
                     Operand::Constant(public) => {
                         if witness.is_none() && value != ext(scalar(*public)) {
@@ -1168,7 +1333,6 @@ impl Segment {
             }
         }
 
-        let mut stage = 2 + u32::try_from(self.equations.len())?;
         let mut batches = BTreeMap::<usize, Vec<_>>::new();
         for projection in &self.projections {
             batches
@@ -1203,6 +1367,7 @@ impl Segment {
             channel,
             &mut stage,
             view,
+            batched,
         )?);
         for head in &self.attention {
             openings.extend(head.run(channel, stage, view)?);
@@ -1244,8 +1409,11 @@ impl Segment {
             selector_forms.extend(reads);
             stage += 2;
         }
-        let openings =
-            reduce_projection_outputs(openings, &self.projection_outputs, channel, stage, view)?;
+        let openings = if batched {
+            batch_projection_outputs(openings, &self.projection_outputs, channel, stage, view)?
+        } else {
+            reduce_projection_outputs(openings, &self.projection_outputs, channel, stage, view)?
+        };
         stage += 1;
         let (address_forms, openings): (Vec<_>, Vec<_>) = openings
             .into_iter()

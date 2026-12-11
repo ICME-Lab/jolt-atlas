@@ -17,7 +17,7 @@ struct Round {
 struct Scratch {
     Triple* partial;
     Round* round;
-    Ext *low, *high, *first, *second;
+    Ext *low, *high, *first, *second, *mixed;
 };
 
 __device__ constexpr Ext one() { return {1, 0}; }
@@ -48,9 +48,18 @@ Scratch scratch(Arena& arena, ProductInput in, unsigned active_variables) {
         arena.take<Ext>(size_t{1} << ((weight_bits + 1) / 2)),
         arena.take<Ext>(size_t{1} << (weight_bits / 2)),
         arena.take<Ext>((width / 2) * in.column_count),
-        arena.take<Ext>((width / 4) * in.column_count)};
+        arena.take<Ext>((width / 4) * in.column_count),
+        in.mixing ? arena.take<Ext>(in.term_count) : nullptr};
 }
 
+
+__global__ void mix_terms(ProductInput in, Ext* mixed) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < in.term_count) {
+        const auto term = in.terms[i];
+        mixed[i] = in.mixing[term.equation] * (term.coefficient ? *term.coefficient : one());
+    }
+}
 
 __device__ Ext eq(const Ext* anchor, unsigned bits, size_t i) {
     Ext out = one();
@@ -177,10 +186,11 @@ __global__ void partials(ProductInput in, ProductOutput out, Scratch s, const Ex
                     load(in, previous, term.left, pair, pairs, round, r);
                 const Pair b = short_product ? (term.right ? two[1] : two[0]) :
                     load(in, previous, term.right, pair, pairs, round, r);
-                const Ext c = term.coefficient ? *term.coefficient : one();
-                first.add(term.coefficient ? c * a.a : a.a, b.a);
-                leading.add(term.coefficient ? c * (a.b - a.a) : a.b - a.a, b.b - b.a);
-                if (exceptional) last.add(term.coefficient ? c * a.b : a.b, b.b);
+                const auto* factor = s.mixed ? s.mixed + j : term.coefficient;
+                const Ext c = factor ? *factor : one();
+                first.add(factor ? c * a.a : a.a, b.a);
+                leading.add(factor ? c * (a.b - a.a) : a.b - a.a, b.b - b.a);
+                if (exceptional) last.add(factor ? c * a.b : a.b, b.b);
             }
             if (current) {
                 for (unsigned col = 0; col < in.column_count; ++col) {
@@ -325,12 +335,13 @@ __global__ void resident(ProductInput in, ProductOutput out, Scratch s, unsigned
                 }
                 const Ext* a = src + size_t(term.left) * width + 2 * i;
                 const Ext* b = src + size_t(term.right) * width + 2 * i;
-                const Ext coeff = term.coefficient ? *term.coefficient : one();
+                const auto* factor = s.mixed ? s.mixed + j : term.coefficient;
+                const Ext coeff = factor ? *factor : one();
                 const Ext a1 = padded_round ? Ext{} : a[1];
                 const Ext b1 = padded_round ? Ext{} : b[1];
-                first_sum.add(term.coefficient ? coeff * a[0] : a[0], b[0]);
-                leading.add(term.coefficient ? coeff * (a1 - a[0]) : a1 - a[0], b1 - b[0]);
-                if (zero(state.right)) last.add(term.coefficient ? coeff * a1 : a1, b1);
+                first_sum.add(factor ? coeff * a[0] : a[0], b[0]);
+                leading.add(factor ? coeff * (a1 - a[0]) : a1 - a[0], b1 - b[0]);
+                if (zero(state.right)) last.add(factor ? coeff * a1 : a1, b1);
             }
             const Ext weight = eq(anchor, weights, i >> retained);
             sum = plus(sum, {weight * first_sum.value(), weight * leading.value(), weight * last.value()});
@@ -384,6 +395,7 @@ cudaError_t record_product(ProductInput in, ProductOutput out, void* memory, siz
         !out.proof || (in.variables && !out.point) || !out.terminal || !out.valid) return cudaErrorInvalidValue;
     Arena arena{static_cast<uint8_t*>(memory)};
     const auto s = scratch(arena, in, active_variables);
+    if (in.mixing) mix_terms<<<(in.term_count + threads - 1) / threads, threads, 0, stream>>>(in, s.mixed);
     init<<<1, 1, 0, stream>>>(in, s);
     Ext* previous = nullptr;
     for (unsigned i = 0; i < in.variables; ++i) {

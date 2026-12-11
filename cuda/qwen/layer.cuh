@@ -41,7 +41,7 @@ template<class Input, class Output> struct Reduction {
 
 using LayerStep = std::variant<Draw, Send, Reduction<ProductInput, ProductOutput>,
     Reduction<LookupInput, LookupOutput>, Reduction<SelectorInput, SelectorOutput>,
-    Reduction<AttentionClaim, AttentionClaimOutput>, Reduction<ScoreClaim, ScoreClaimOutput>,
+    Reduction<AttentionClaim, AttentionClaimOutput>, Reduction<ScoreBatch, ScoreBatchOutput>,
     Reduction<AttentionDivision, RelationResult>, Reduction<ExponentRelation, RelationResult>, Reduction<SiluRelation, SiluResult>,
     ClaimBases, ClaimWeights, ClaimBatch, ClaimTotal, CheckClaimTotal, MaximumSums, Reduction<DenseOpening, DenseOpeningResult>, Reduction<ProjectionBatch, ProjectionBatchOutput>,
     Reduction<MaximumInput, MaximumOutput>,
@@ -63,7 +63,7 @@ struct LayerProof {
     akita_cuda::Duplex* opening_session;
     const uint8_t* reductions; // device, ordered model proof bytes
     size_t reduction_bytes;
-    uint8_t* bytes; // device, QW17PROF
+    uint8_t* bytes; // device, QW18PROF
     size_t capacity;
     akita_cuda::OpeningWireRecords* records;
 };

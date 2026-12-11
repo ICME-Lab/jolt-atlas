@@ -61,6 +61,7 @@ struct Equation {
     ProductOutput out;
     std::vector<Claim> claims;
     size_t bytes;
+    unsigned mix_count{};
 };
 
 struct Projection {
@@ -232,6 +233,14 @@ cudaError_t prepare_arithmetic(ArithmeticPlan** result, std::istream& input, Ari
         }
         status = plan->memory.upload(plan->device_digits, digits);
         if (status != cudaSuccess) return status;
+        struct Batch {
+            std::vector<ProductColumn> columns;
+            std::vector<ProductTerm> terms;
+            std::vector<Ext> factors;
+            std::vector<Claim> claims;
+            unsigned equations{};
+        };
+        std::map<std::pair<size_t, size_t>, Batch> batches;
         for (size_t i = 0; i < count; ++i) {
             uint64_t frame, rows, pitch, columns;
             if (!frames.word(frame) || frame > SIZE_MAX) return cudaErrorInvalidValue;
@@ -239,45 +248,55 @@ cudaError_t prepare_arithmetic(ArithmeticPlan** result, std::istream& input, Ari
             if (!in.word(rows) || !in.word(pitch) || !in.word(columns) || !power_of_two(rows) ||
                 !power_of_two(pitch) || rows > (uint64_t{1} << 30) / pitch ||
                 !columns || columns > 128) return cudaErrorInvalidValue;
-            const unsigned inner = log2(pitch), outer = log2(rows), vars = inner + outer;
-            std::vector<ProductColumn> layout(columns);
-            Equation equation{};
+            auto& batch = batches[{rows, pitch}];
+            const unsigned offset = unsigned(batch.columns.size());
+            batch.columns.resize(offset + columns);
             for (unsigned c = 0; c < columns; ++c) {
                 Claim claim{};
                 bool private_column = false;
-                status = prepare_column(plan->memory, in, rows, pitch, src, plan->device_digits, layout[c], claim, private_column);
+                status = prepare_column(plan->memory, in, rows, pitch, src, plan->device_digits,
+                    batch.columns[offset + c], claim, private_column);
                 if (status != cudaSuccess) return status;
                 if (private_column) {
-                    claim.column = c;
-                    equation.claims.push_back(claim);
+                    claim.column = offset + c;
+                    batch.claims.push_back(claim);
                 }
             }
             uint64_t term_count;
             if (!in.word(term_count) || !term_count || term_count > 256) return cudaErrorInvalidValue;
-            std::vector<ProductTerm> terms(term_count);
-            std::vector<Ext> factors(term_count);
             for (size_t t = 0; t < term_count; ++t) {
                 uint64_t c, l, r;
                 if (!in.word(c) || !in.word(l) || !in.word(r) || l >= columns || r >= columns)
                     return cudaErrorInvalidValue;
-                factors[t] = from_signed(c);
-                terms[t].left = unsigned(l);
-                terms[t].right = unsigned(r);
+                batch.factors.push_back(from_signed(c));
+                batch.terms.push_back({nullptr, offset + unsigned(l), offset + unsigned(r), batch.equations});
             }
             if (in.remaining) return cudaErrorInvalidValue;
+            ++batch.equations;
+        }
+        for (auto& [shape, batch] : batches) {
+            const unsigned inner = log2(shape.second), outer = log2(shape.first), vars = inner + outer;
+            auto& layout = batch.columns;
+            auto& terms = batch.terms;
+            const size_t columns = layout.size();
+            Equation equation{};
+            equation.claims = std::move(batch.claims);
             Ext *coefficients{}, *point{}, *anchor{}, *terminal{};
             ProductColumn* device_columns{};
             ProductTerm* device_terms{};
-            status = plan->memory.upload(coefficients, factors);
+            status = plan->memory.upload(coefficients, batch.factors);
             if (status != cudaSuccess) return status;
-            for (size_t t = 0; t < term_count; ++t) terms[t].coefficient = coefficients + t;
+            for (size_t t = 0; t < terms.size(); ++t) terms[t].coefficient = coefficients + t;
             if ((status = plan->memory.upload(device_terms, terms)) != cudaSuccess ||
                 (status = plan->memory.upload(device_columns, layout)) != cudaSuccess ||
                 (status = plan->memory.allocate(point, vars)) != cudaSuccess ||
                 (status = plan->memory.allocate(anchor, outer)) != cudaSuccess ||
                 (status = plan->memory.allocate(terminal, columns)) != cudaSuccess) return status;
-            equation.in = {device_columns, device_terms, unsigned(columns), unsigned(term_count), vars,
-                           inner, anchor, plan->zero, transcript};
+            equation.mix_count = batch.equations > 1 ? batch.equations : 0;
+            Ext* mixing{};
+            if ((status = plan->memory.allocate(mixing, equation.mix_count)) != cudaSuccess) return status;
+            equation.in = {device_columns, device_terms, unsigned(columns), unsigned(terms.size()), vars,
+                           inner, anchor, plan->zero, transcript, mixing};
             equation.out = {nullptr, point, terminal, valid};
             for (auto& claim : equation.claims) {
                 claim.form.dimensions = 1;
@@ -308,6 +327,7 @@ cudaError_t append_arithmetic(ArithmeticPlan* plan, uint8_t* proof, std::vector<
             const auto in = equation.in;
             const unsigned weighted = in.variables - in.unweighted;
             steps.emplace_back(Draw{in.transcript, const_cast<Ext*>(in.anchor), weighted, out.valid});
+            if (equation.mix_count) steps.emplace_back(Draw{in.transcript, const_cast<Ext*>(in.mixing), equation.mix_count, out.valid});
             steps.emplace_back(Reduction<ProductInput, ProductOutput>{in, out});
             for (const auto& claim : equation.claims)
                 claims.push_back({claim.group, claim.form, out.terminal + claim.column});
@@ -459,42 +479,62 @@ cudaError_t append_output_digits(ArithmeticPlan* plan, const ArithmeticSources& 
         auto* channel = plan->equations.front().in.transcript;
         auto* valid = plan->equations.front().out.valid;
         size_t extent = 0;
+        std::map<size_t, std::vector<ModelClaim>> batches;
+        std::vector<ModelClaim> reduced;
         for (const auto c : claims) {
-            const size_t i = n.derived_group - c.group;
-            if (i < n.derived.size()) extent = std::max(extent, n.derived_length[i]);
+            const size_t id = n.derived_group - c.group;
+            if (id >= n.derived.size()) reduced.push_back(c);
+            else {
+                extent = std::max(extent, n.derived_length[id]);
+                batches[c.group].push_back(c);
+            }
         }
         Ext* coefficients{};
         auto status = plan->memory.allocate(coefficients, extent);
         if (status != cudaSuccess) return status;
-        std::vector<ModelClaim> reduced;
-        for (const auto c : claims) {
-            const size_t id = n.derived_group - c.group;
-            if (id >= n.derived.size()) {
-                reduced.push_back(c);
-                continue;
-            }
+        for (auto& [group, batch] : batches) {
+            const size_t id = n.derived_group - group;
             const auto& digits = n.derived[id];
             const size_t len = n.derived_length[id];
             const unsigned count = (digits.bits + 3) / 4;
-            ClaimForm* form{};
-            Ext* values{};
-            if ((status = plan->memory.upload(form, std::vector<ClaimForm>{c.form})) != cudaSuccess ||
+            const unsigned size = unsigned(batch.size());
+            std::vector<const Ext*> inputs;
+            std::vector<ClaimForm> forms;
+            size_t largest = 0;
+            Ext *mixing{}, *point{}, *expected{}, *values{};
+            const Ext** device_inputs{};
+            ClaimForm* device_forms{};
+            if ((status = plan->memory.allocate(mixing, size)) != cudaSuccess ||
+                (status = plan->memory.allocate(point, log2(2 * size - 1))) != cudaSuccess ||
+                (status = plan->memory.allocate(expected, 1)) != cudaSuccess ||
                 (status = plan->memory.allocate(values, count)) != cudaSuccess) return status;
-            const ClaimWeights weights{form, 1, coefficients, len, c.form.count, valid};
+            for (unsigned i = 0; i < size; ++i) {
+                auto form = batch[i].form;
+                if (form.mixing || form.source_mixing || form.cells) return cudaErrorInvalidValue;
+                inputs.push_back(batch[i].value);
+                form.mixing = mixing + i;
+                largest = std::max(largest, form.count);
+                forms.push_back(form);
+            }
+            if ((status = plan->memory.upload(device_inputs, inputs)) != cudaSuccess ||
+                (status = plan->memory.upload(device_forms, forms)) != cudaSuccess) return status;
+            steps.emplace_back(ClaimBatch{device_inputs, point, mixing, expected, size, channel, valid});
+            const ClaimWeights weights{device_forms, size, coefficients, len, largest, valid};
             steps.emplace_back(Reduction<ProjectionDigitReduction, ProjectionDigitResult>{
-                {weights, plan->device_digits + id, count, c.value, channel}, {proof, values}});
+                {weights, plan->device_digits + id, count, expected, channel}, {proof, values}});
             proof += 16 * count;
-            size_t offsets[4]{0, n.banks[0], n.banks[0] + n.banks[1], n.banks[0] + n.banks[1] + n.banks[2]};
-            // Select and reuse the projection's basis at the corresponding
-            // arithmetic digit cells. No dense projection tensor is created.
+
+            const size_t offsets[4]{0, n.banks[0], n.banks[0] + n.banks[1], n.banks[0] + n.banks[1] + n.banks[2]};
             for (unsigned d = 0; d < count; ++d) {
                 const unsigned bank = std::min(4u, digits.bits - 4 * d) - 1;
-                auto route = c.form;
-                if (route.cells) return cudaErrorInvalidValue;
                 const size_t start = uintptr_t(digits.column[d]) - uintptr_t(src.selector_keys) - offsets[bank];
-                route.start = start + route.start * digits.stride[d];
-                route.stride *= digits.stride[d];
-                reduced.push_back({n.digit_group + bank, route, values + d});
+                for (auto route : forms) {
+                    route.start = start + route.start * digits.stride[d];
+                    route.stride *= digits.stride[d];
+                    route.source_mixing = route.mixing;
+                    route.mixing = nullptr;
+                    reduced.push_back({n.digit_group + bank, route, values + d});
+                }
             }
         }
         claims = std::move(reduced);
@@ -781,7 +821,7 @@ cudaError_t prepare_shifted(NonlinearPlan& plan, unsigned high_bits, const int32
 
     const MaximumInput m{plan.trace.attention_scores, plan.trace.attention_winner, nullptr, nullptr, t, channel};
     plan.shifted_bytes += h * (16 + 32 * row + 32 + maximum_proof_bytes(m));
-    plan.shifted_bytes += h * (16 + 64 * row + 32 + 32 * vars + 32);
+    plan.shifted_bytes += 64 * row + 32 * vars + 64 * h;
     plan.exponent_lookup_bytes = 32 * plan.end_lookup.row_variables + 32 + lookup_proof_bytes(plan.end_lookup);
     return cudaSuccess;
 }
@@ -1063,10 +1103,24 @@ cudaError_t append_shifted_scores(NonlinearPlan* plan, uint8_t*& proof, std::vec
         }
 
         forms.clear();
-        Ext *score_expected{}, *weight{}, *head_claims{};
+        Ext *score_expected{}, *weight{};
         status = mix_forms(owner, n.derived_group + 3, claims, steps, forms, score_expected);
-        if (status != cudaSuccess || (status = owner->memory.allocate(weight, square)) != cudaSuccess ||
-            (status = owner->memory.allocate(head_claims, heads)) != cudaSuccess) return status;
+        if (status != cudaSuccess ||
+            (status = owner->memory.allocate(weight, square * heads)) != cudaSuccess) return status;
+        std::vector<ScoreHead> score_heads;
+        std::vector<const Ext*> score_claims;
+        std::vector<ProductColumn> score_columns;
+        std::vector<ProductTerm> score_terms;
+        Ext *point{}, *terminal{}, *score_point{}, *score_terminal{}, *cw{}, *score_mix{}, *batch_point{}, *batch_total{};
+        auto& memory = owner->memory;
+        if ((status = memory.allocate(point, std::max(1u, 2 * row))) != cudaSuccess ||
+            (status = memory.allocate(terminal, 2 * heads)) != cudaSuccess ||
+            (status = memory.allocate(score_point, std::max(1u, score_bits))) != cudaSuccess ||
+            (status = memory.allocate(score_terminal, 2 * heads)) != cudaSuccess ||
+            (status = memory.allocate(cw, width)) != cudaSuccess ||
+            (status = memory.allocate(score_mix, heads)) != cudaSuccess ||
+            (status = memory.allocate(batch_point, log2(2 * heads - 1))) != cudaSuccess ||
+            (status = memory.allocate(batch_total, 1)) != cudaSuccess) return status;
         for (unsigned h = 0; h < heads; ++h) {
             for (auto& form : forms) {
                 form.clipped = true;
@@ -1074,31 +1128,25 @@ cudaError_t append_shifted_scores(NonlinearPlan* plan, uint8_t*& proof, std::vec
                 form.causal_pitch = size_t{1} << row;
                 form.causal_span = pairs;
             }
-            if ((status = route(owner, forms, weight, square, nullptr, weights)) != cudaSuccess) return status;
-            Ext *point{}, *terminal{}, *score_point{}, *score_terminal{}, *qw{}, *kw{}, *cw{};
-            auto& m = owner->memory;
-            if ((status = m.allocate(point, std::max(1u, 2 * row))) != cudaSuccess ||
-                (status = m.allocate(terminal, 2)) != cudaSuccess ||
-                (status = m.allocate(score_point, std::max(1u, score_bits))) != cudaSuccess ||
-                (status = m.allocate(score_terminal, 2)) != cudaSuccess ||
-                (status = m.allocate(qw, tokens)) != cudaSuccess || (status = m.allocate(kw, tokens)) != cudaSuccess ||
-                (status = m.allocate(cw, width)) != cudaSuccess) return status;
+            auto* coefficients = weight + square * h;
+            if ((status = route(owner, forms, coefficients, square, nullptr, weights)) != cudaSuccess) return status;
+            steps.emplace_back(weights);
+            Ext *qw{}, *kw{};
+            if ((status = memory.allocate(qw, tokens)) != cudaSuccess ||
+                (status = memory.allocate(kw, tokens)) != cudaSuccess) return status;
             ProductColumn source{nullptr, nullptr, tokens * (size_t{1} << row)};
             source.score = plan->trace.attention_scores + h * pairs;
             source.pitch = 1u << row;
             source.width = tokens;
             source.causal = true;
-            steps.emplace_back(Reduction<DenseOpening, DenseOpeningResult>{
-                {weights, source, 2 * row, nullptr, true, channel, true},
-                {proof, point, terminal, head_claims + h}});
-            proof += 16 + 64 * row + 32;
+            score_columns.push_back({nullptr, coefficients, square});
+            score_columns.push_back(source);
+            score_terms.push_back({nullptr, 2 * h, 2 * h + 1});
             const unsigned kv = h / (heads / plan->shape.kv_heads);
             const unsigned qstride = heads * width, kstride = plan->shape.kv_heads * width;
-            steps.emplace_back(Reduction<ScoreClaim, ScoreClaimOutput>{
-                {plan->trace.query + h * width, plan->trace.key + kv * width, point + row, point,
-                 terminal + 1, tokens, width, qstride, kstride, channel},
-                {proof, score_point, score_terminal, cw, qw, kw, valid}});
-            proof += 32 * score_bits + 32;
+            score_heads.push_back({plan->trace.query + h * width, plan->trace.key + kv * width,
+                point + row, point, qw, kw});
+            score_claims.push_back(terminal + 2 * h + 1);
             auto q = rectangle(h * width, tokens, width, nullptr, nullptr);
             q.destination_width = width;
             q.destination_pitch = qstride;
@@ -1108,10 +1156,28 @@ cudaError_t append_shifted_scores(NonlinearPlan* plan, uint8_t*& proof, std::vec
             k.start = kv * width;
             k.destination_pitch = kstride;
             k.axis[0].weights = kw;
-            claims.push_back({plan->score_groups[h].first, q, score_terminal});
-            claims.push_back({plan->score_groups[h].second, k, score_terminal + 1});
+            claims.push_back({plan->score_groups[h].first, q, score_terminal + 2 * h});
+            claims.push_back({plan->score_groups[h].second, k, score_terminal + 2 * h + 1});
         }
-        steps.emplace_back(CheckClaimTotal{head_claims, nullptr, score_expected, heads, valid});
+        ProductColumn* device_score_columns{};
+        ProductTerm* device_score_terms{};
+        if ((status = memory.upload(device_score_columns, score_columns)) != cudaSuccess ||
+            (status = memory.upload(device_score_terms, score_terms)) != cudaSuccess) return status;
+        steps.emplace_back(Reduction<ProductInput, ProductOutput>{
+            {device_score_columns, device_score_terms, 2 * heads, heads, 2 * row, 2 * row,
+             nullptr, score_expected, channel},
+            {proof, point, terminal, valid}});
+        proof += 64 * row + 32 * heads;
+        ScoreHead* device_heads{};
+        const Ext** device_score_claims{};
+        if ((status = memory.upload(device_heads, score_heads)) != cudaSuccess ||
+            (status = memory.upload(device_score_claims, score_claims)) != cudaSuccess) return status;
+        steps.emplace_back(ClaimBatch{device_score_claims, batch_point, score_mix, batch_total, heads, channel, valid});
+        steps.emplace_back(Reduction<ScoreBatch, ScoreBatchOutput>{
+            {device_heads, heads, tokens, width, heads * width, plan->shape.kv_heads * width,
+             batch_total, score_mix, channel},
+            {proof, score_point, score_terminal, cw, valid}});
+        proof += 32 * score_bits + 32 * heads;
         return cudaSuccess;
     } catch (const std::bad_alloc&) {
         return cudaErrorMemoryAllocation;
@@ -1205,7 +1271,16 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
             else return cudaErrorInvalidValue;
         }
         std::vector<const Ext*> host;
-        for (const auto c : digits) host.push_back(c.value);
+        std::vector<size_t> digit_ids;
+        const Ext* current = nullptr;
+        for (const auto c : digits) {
+            // Forms for a batched output digit occur consecutively and share
+            // its single authenticated evaluation.
+            if (!c.form.source_mixing || c.value != current) host.push_back(c.value);
+            current = c.form.source_mixing ? c.value : nullptr;
+            digit_ids.push_back(host.size() - 1);
+        }
+        const size_t digit_claims = host.size();
         for (const auto c : lookups) host.push_back(c.value);
         for (const auto c : addresses) host.push_back(c.value);
         if (host.empty() || host.size() > 65535) return cudaErrorInvalidValue;
@@ -1256,11 +1331,11 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
             return true;
         };
         for (size_t i = 0; i < digits.size(); ++i)
-            if (!number(digits[i].form, offsets[digits[i].group - native.digit_group], i, {1, 0}))
+            if (!number(digits[i].form, offsets[digits[i].group - native.digit_group], digit_ids[i], {1, 0}))
                 return cudaErrorInvalidValue;
         for (size_t i = 0; i < addresses.size(); ++i)
             for (unsigned j = 0; j < address_chunks; ++j)
-                if (!number(addresses[i].form, digit_rows + address_rows * j, i + digits.size() + lookups.size(),
+                if (!number(addresses[i].form, digit_rows + address_rows * j, i + digit_claims + lookups.size(),
                             {uint64_t{1} << (4 * j), 0})) return cudaErrorInvalidValue;
         if (!addresses.empty() && !address_chunks) return cudaErrorInvalidValue;
 
@@ -1305,7 +1380,7 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
                 lookup_end = hi;
                 auto form = contiguous(lo - lookup_begin, hi - lo, lookup.row_point, log2(2 * lookup.rows - 1));
                 form.basis_offset = lo - lookup.start;
-                form.mixing = mixing + digits.size() + k;
+                form.mixing = mixing + digit_claims + k;
                 if ((status = cache_axes(form)) != cudaSuccess) return status;
                 lookup_max = std::max(lookup_max, form.count);
                 lookup_forms.push_back(form);

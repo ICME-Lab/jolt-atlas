@@ -64,7 +64,7 @@ pub fn save(
             .create_new(true)
             .open(proof_path)?,
     );
-    out.write_all(b"QW17PROF")?;
+    out.write_all(b"QW18PROF")?;
     out.write_all(&u64::try_from(proof.reductions.len())?.to_le_bytes())?;
     out.write_all(&proof.reductions)?;
     out.write_all(&proof.opening)?;
@@ -164,19 +164,28 @@ pub fn verify(mut statement: &[u8], proof_path: &Path) -> Result<()> {
         .compile_registered([0, 1, 2], &weight)?
         .bind_sharded(commitments, partitions, selectors)?;
     let bytes = fs::read(proof_path)?;
-    let (proof, compact) = parse_proof(&bytes)?;
-    if compact {
-        akita::verify(&verifier, &segment, selection, &proof)
-    } else {
-        akita::verify_legacy(&verifier, &segment, selection, &proof)
+    let (proof, version) = parse_proof(&bytes)?;
+    match version {
+        ProofVersion::Legacy => akita::verify_legacy(&verifier, &segment, selection, &proof),
+        ProofVersion::UnbatchedCompact => {
+            akita::verify_unbatched_compact(&verifier, &segment, selection, &proof)
+        }
+        ProofVersion::Batched => akita::verify(&verifier, &segment, selection, &proof),
     }
 }
 
-fn parse_proof(bytes: &[u8]) -> Result<(Proof, bool)> {
+enum ProofVersion {
+    Legacy,
+    UnbatchedCompact,
+    Batched,
+}
+
+fn parse_proof(bytes: &[u8]) -> Result<(Proof, ProofVersion)> {
     let header = bytes.get(..16).ok_or("truncated Qwen3 proof header")?;
-    let compact = match &header[..8] {
-        b"QW16PROF" => false,
-        b"QW17PROF" => true,
+    let version = match &header[..8] {
+        b"QW16PROF" => ProofVersion::Legacy,
+        b"QW17PROF" => ProofVersion::UnbatchedCompact,
+        b"QW18PROF" => ProofVersion::Batched,
         _ => return Err("invalid Qwen3 proof format".into()),
     };
     let reductions = usize::try_from(u64::from_le_bytes(header[8..16].try_into()?))?;
@@ -188,6 +197,6 @@ fn parse_proof(bytes: &[u8]) -> Result<(Proof, bool)> {
             reductions: reductions.to_vec(),
             opening: opening.to_vec(),
         },
-        compact,
+        version,
     ))
 }

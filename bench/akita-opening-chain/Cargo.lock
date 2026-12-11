@@ -72,8 +72,10 @@ dependencies = [
 name = "akita-fold-check"
 version = "0.1.0"
 dependencies = [
+ "akita-challenges",
  "akita-config",
  "akita-cpu-backend",
+ "akita-error",
  "akita-params",
  "akita-pcs",
  "akita-planner",

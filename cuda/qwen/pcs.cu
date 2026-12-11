@@ -114,7 +114,7 @@ cudaError_t prepare_layer_pcs(LayerPcs** result, const OpeningLayout& layout,
             const auto length = layout.levels[0].groups[index].source_length;
             if (!opening.source || !opening.point || !opening.value || !opening.digest_prefix ||
                 !opening.digest_prefix_bytes || opening.live > length ||
-                (source.onehot_lanes && (source.onehot_lanes != 16 ||
+                (source.onehot_lanes && ((source.onehot_lanes != 16 && source.onehot_lanes != 256) ||
                     (opening.live ? opening.live : length) % source.onehot_lanes)) ||
                 (opening.commitment.public_payload && opening.commitment.onehot_k != source.onehot_lanes) ||
                 (source.signed_source && (source.onehot_lanes || opening.monomial)))

@@ -3,7 +3,7 @@
 
 namespace qwen_cuda {
 
-struct NormDigits { Digits rows[7], entries[5]; };
+struct NormDigits { Digits rows[10], entries[4]; };
 struct RotaryDigits { Digits remainder, quotient; };
 struct ProjectionDigits { Digits remainder, quotient; };
 

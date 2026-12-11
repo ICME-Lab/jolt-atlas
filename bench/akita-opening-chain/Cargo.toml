@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 default-run = "akita-fold-check"
 [dependencies]
+akita-challenges = { path = "akita/crates/akita-challenges" }
+akita-error = { path = "akita/crates/akita-error" }
 rayon = "1"
 sha3 = "0.12"
 akita-config = { path = "akita/crates/akita-config", features = ["test-support"] }

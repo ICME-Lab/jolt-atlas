@@ -585,6 +585,8 @@ impl<'a> Builder<'a> {
         };
         let divisor_i = divisor as i128;
         let root_bits = bits + 6;
+        let reciprocal_bits = super::norm_reciprocal_bits(epsilon);
+        let (numerator, scale) = (super::NORM_NUMERATOR, super::NORM_SCALE);
         let row_widths = [
             super::norm_mean_bound(bits).ilog2() + 1,
             rem_bits,
@@ -593,6 +595,9 @@ impl<'a> Builder<'a> {
             root_bits + 1,
             root_bits + 1,
             root_bits,
+            reciprocal_bits,
+            root_bits + 1,
+            root_bits + 1,
         ];
         self.native_region(NativeKind::NormRows, count, &row_widths, 0);
         let row_groups = self.digit_tensors(count, &row_widths, 0);
@@ -610,6 +615,10 @@ impl<'a> Builder<'a> {
                 let radicand = mean + i128::from(epsilon);
                 let root = (radicand as u128).isqrt() as i128;
                 let low = radicand - root * root;
+                let divisor = 2 * root;
+                let rounded = 2 * numerator + root;
+                let reciprocal = rounded / divisor;
+                let remainder = rounded % divisor;
                 [
                     mean,
                     rem,
@@ -618,9 +627,12 @@ impl<'a> Builder<'a> {
                     low,
                     2 * root - low,
                     root - 1,
+                    reciprocal,
+                    remainder,
+                    divisor - 1 - remainder,
                 ]
             });
-            let [mean, rem, slack, root, low, high, positive] =
+            let [mean, rem, slack, root, low, high, positive, reciprocal, remainder, limit] =
                 self.store_digits(&row_groups, row_widths, i, statistics)?;
             if self.emit {
                 for cell in row {
@@ -650,7 +662,19 @@ impl<'a> Builder<'a> {
                 (-1, positive, 1.into()),
                 (-1, 1.into(), 1.into()),
             ])?;
-            rows.push((root, statistics.map(|row| row[3])));
+            self.constrain([
+                (2 * numerator, 1.into(), 1.into()),
+                (1, root, 1.into()),
+                (-2, root, reciprocal),
+                (-1, remainder, 1.into()),
+            ])?;
+            self.constrain([
+                (2, root, 1.into()),
+                (-1, remainder, 1.into()),
+                (-1, limit, 1.into()),
+                (-1, 1.into(), 1.into()),
+            ])?;
+            rows.push((reciprocal, statistics.map(|row| row[7])));
         }
 
         if self.emit {
@@ -696,41 +720,33 @@ impl<'a> Builder<'a> {
         }
 
         let len = x.len();
-        let widths = [root_bits + 1, root_bits + 1, bits, Q.ilog2(), bits];
-        self.native_region(NativeKind::NormEntries, len, &widths, (1 << 2) | (1 << 4));
-        let groups = self.digit_tensors(len, &widths, (1 << 2) | (1 << 4));
+        let widths = [super::NORM_SHIFT, bits, Q.ilog2(), bits];
+        let signed = (1 << 1) | (1 << 3);
+        self.native_region(NativeKind::NormEntries, len, &widths, signed);
+        let groups = self.digit_tensors(len, &widths, signed);
         let mut values = Vec::new();
         for (i, (&x, &gain)) in x.iter().zip(gains.iter().cycle()).enumerate() {
-            let (d, divisor) = rows[i / width];
-            let witness = divisor.map(|d| {
-                let num = 2 * Q * 64 * self.read(x.into()) + d;
-                let q = num.div_euclid(2 * d);
-                let rem = num.rem_euclid(2 * d);
+            let (reciprocal, value) = rows[i / width];
+            let witness = value.map(|value| {
+                let adjusted = self.read(x.into()) * value + scale / 2;
+                let q = adjusted.div_euclid(scale);
                 let product = q * self.read(gain.into()) + Q / 2;
                 [
-                    rem,
-                    2 * d - 1 - rem,
+                    adjusted.rem_euclid(scale),
                     q,
                     product.rem_euclid(Q),
                     product.div_euclid(Q),
                 ]
             });
-            let [rem, slack, q, gain_rem, output] =
-                self.store_digits(&groups, widths, i, witness)?;
+            let [rem, q, gain_rem, output] = self.store_digits(&groups, widths, i, witness)?;
             if let Some(value) = witness {
-                values.push(i32::try_from(value[4])?);
+                values.push(i32::try_from(value[3])?);
             }
             self.constrain([
-                (2 * Q * 64, x.into(), 1.into()),
-                (1, d, 1.into()),
-                (-2, d, q),
+                (1, x.into(), reciprocal),
+                (scale / 2, 1.into(), 1.into()),
+                (-scale, q, 1.into()),
                 (-1, rem, 1.into()),
-            ])?;
-            self.constrain([
-                (2, d, 1.into()),
-                (-1, rem, 1.into()),
-                (-1, slack, 1.into()),
-                (-1, 1.into(), 1.into()),
             ])?;
             self.constrain([
                 (1, q, gain.into()),
@@ -739,7 +755,7 @@ impl<'a> Builder<'a> {
                 (-1, gain_rem, 1.into()),
             ])?;
         }
-        Ok(self.finish_digit_tensor(groups[4], values, len))
+        Ok(self.finish_digit_tensor(groups[3], values, len))
     }
 
     pub(super) fn causal_scores(

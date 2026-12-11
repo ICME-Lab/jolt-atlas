@@ -8,14 +8,13 @@ namespace qwen_cuda {
 namespace {
 constexpr unsigned threads = 128;
 constexpr unsigned scale = 1024;
+constexpr unsigned norm_shift = 16;
+constexpr int64_t norm_scale = int64_t{1} << norm_shift;
+constexpr int64_t norm_numerator = 64 * scale * norm_scale;
 constexpr unsigned mlp_bits = 20, gated_bits = 30;
 constexpr int32_t silu_limit = 16384;
 
 unsigned blocks(size_t n) { return unsigned(std::min<size_t>((n + threads - 1) / threads, 65535)); }
-
-__device__ int64_t divide_floor(int64_t value, int64_t divisor) {
-    return value / divisor - (value % divisor < 0);
-}
 
 __device__ int32_t checked(int64_t value, unsigned bits, unsigned* valid) {
     const int64_t limit = int64_t{1} << (bits - 1);
@@ -44,7 +43,7 @@ __global__ void normalize(const int32_t* input, const int32_t* gain, int32_t* ou
                           uint64_t epsilon, unsigned factor, unsigned denominator,
                           NormDigits digits, unsigned* valid) {
     __shared__ uint64_t totals[threads / 32];
-    __shared__ uint64_t root;
+    __shared__ int64_t reciprocal;
     const unsigned row = blockIdx.x, lane = threadIdx.x & 31, warp = threadIdx.x / 32;
     const size_t begin = size_t(row) * width;
     uint64_t sum = 0;
@@ -62,23 +61,26 @@ __global__ void normalize(const int32_t* input, const int32_t* gain, int32_t* ou
         const uint64_t scaled = sum * factor;
         const uint64_t mean = scaled / denominator, rest = scaled % denominator;
         const uint64_t radicand = mean + epsilon;
-        root = integer_sqrt(radicand);
+        uint64_t root = integer_sqrt(radicand);
         if (!root) { atomicAnd(valid, 0u); root = 1; }
         const uint64_t low = radicand - root * root;
-        const uint64_t values[]{mean, rest, denominator - 1 - rest, root, low, 2 * root - low, root - 1};
-        for (unsigned i = 0; i < 7; ++i) emit(digits.rows[i], row, values[i], valid);
+        const uint64_t divisor = 2 * root, rounded = 2 * norm_numerator + root;
+        const uint64_t multiplier = rounded / divisor, remainder = rounded - multiplier * divisor;
+        reciprocal = int64_t(multiplier);
+        const uint64_t values[]{mean, rest, denominator - 1 - rest, root, low, 2 * root - low,
+                                root - 1, multiplier, remainder, divisor - 1 - remainder};
+        for (unsigned i = 0; i < 10; ++i) emit(digits.rows[i], row, values[i], valid);
     }
     __syncthreads();
-    const int64_t divisor = 2 * root;
     for (unsigned col = threadIdx.x; col < width; col += threads) {
         const size_t i = begin + col;
         const int64_t x = checked(input[i], bits, valid);
-        const int64_t n = 128 * scale * x + int64_t(root);
-        const int64_t q = divide_floor(n, divisor), rem = n - q * divisor;
+        const int64_t n = x * reciprocal + norm_scale / 2;
+        const int64_t q = n >> norm_shift, rem = uint64_t(n) & (norm_scale - 1);
         const int64_t adjusted = q * checked(gain[col], gain_bits, valid) + scale / 2;
         const int32_t value = checked(adjusted >> 10, bits, valid);
-        const int64_t fields[]{rem, divisor - 1 - rem, q, int64_t(uint64_t(adjusted) & 1023), value};
-        for (unsigned j = 0; j < 5; ++j) emit(digits.entries[j], i, uint64_t(fields[j]), valid);
+        const int64_t fields[]{rem, q, int64_t(uint64_t(adjusted) & 1023), value};
+        for (unsigned j = 0; j < 4; ++j) emit(digits.entries[j], i, uint64_t(fields[j]), valid);
         output[i] = value;
     }
 }

@@ -8,6 +8,14 @@ pub(super) const Q: i128 = 1024;
 pub(super) const SILU_LIMIT: i128 = 16 * Q;
 const MLP_BITS: u32 = 20;
 const GATED_BITS: u32 = 2 * MLP_BITS - Q.ilog2();
+const NORM_SHIFT: u32 = 16;
+const NORM_SCALE: i128 = 1 << NORM_SHIFT;
+const NORM_NUMERATOR: i128 = 64 * Q * NORM_SCALE;
+
+fn norm_reciprocal_bits(epsilon: i64) -> u32 {
+    let root = (epsilon as u64).isqrt() as i128;
+    ((NORM_NUMERATOR + root / 2) / root).ilog2() + 1
+}
 
 fn norm_ratio(width: usize) -> (u32, usize) {
     let gcd = 1 << width.trailing_zeros().min(12);
@@ -129,6 +137,14 @@ impl Layout {
         }
         let activation = 1_u128 << (self.activation_bits - 1);
         let weight = 1_u128 << (self.weight_bits - 1);
+        let root_limit = 1_u128 << (self.activation_bits + 6);
+        let reciprocal_limit = 1_u128 << norm_reciprocal_bits(self.epsilon);
+        if (2 * root_limit * reciprocal_limit + 4 * root_limit + 2 * NORM_NUMERATOR as u128)
+            >= FIELD_MARGIN
+            || activation * reciprocal_limit + activation * NORM_SCALE as u128 >= FIELD_MARGIN
+        {
+            return Err("Qwen3 RMSNorm reciprocal exceeds the fp64 margin".into());
+        }
         for width in [hidden, head_width] {
             let (factor, divisor) = norm_ratio(width);
             let mean = norm_mean_bound(self.activation_bits);
@@ -323,7 +339,7 @@ impl Layout {
                 words(out, &[0, 0])
             }
         };
-        out.write_all(b"QW16DIG2")?;
+        out.write_all(b"QW16DIG3")?;
         words(&mut out, &header)?;
         for region in &program.native {
             words(
@@ -484,7 +500,7 @@ impl Layout {
             native,
         ) = b.finish()?;
         let domain = format!(
-            "qwen3/q10/v4/{}/{}/{}/{}/{}/{}/{}/{:?}/{:?}",
+            "qwen3/q10/v5/{}/{}/{}/{}/{}/{}/{}/{:?}/{:?}",
             self.tokens,
             self.hidden,
             self.heads,

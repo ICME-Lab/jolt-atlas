@@ -1,4 +1,6 @@
 #include "claims.cuh"
+#include "coefficient_packing.cuh"
+#include "commitment.cuh"
 #include "forward.cuh"
 #include "lookup.cuh"
 #include "maximum.cuh"
@@ -86,6 +88,86 @@ Ext equality(const Ext* p, unsigned bits, size_t i) {
     for (unsigned j = 0; j < bits; ++j, i >>= 1)
         value = value * (i & 1 ? p[j] : Ext{1, 0} - p[j]);
     return value;
+}
+
+void byte_onehot_check(cudaStream_t stream) {
+    using namespace akita_cuda;
+    constexpr unsigned variables = 11, lanes = 256, positions = 2, subring = 64;
+    constexpr size_t domain = size_t{1} << variables, live = domain - lanes;
+    const std::vector<uint8_t> keys{255, 128, 0, 127, 254, 1, 42};
+    std::vector<uint64_t> dense(live);
+    for (size_t i = 0; i < keys.size(); ++i) dense[i * lanes + keys[i]] = 1;
+    Device<uint8_t> sparse_source(keys);
+    Device<uint64_t> dense_source(dense);
+    Device<Ext> point(std::vector<Ext>(variables, Ext{47, 31}));
+    for (const unsigned degree : {128u, 1024u}) {
+        const unsigned blocks = domain / (degree * positions);
+        std::vector<uint64_t> coefficients(degree * positions);
+        for (size_t i = 0; i < coefficients.size(); ++i) coefficients[i] = 1 + i % 97;
+        Device<uint64_t> matrix(coefficients);
+        std::vector<uint32_t> offsets(blocks + 1);
+        std::vector<FoldTerm> terms;
+        for (unsigned i = 0; i < blocks; ++i) {
+            offsets[i] = unsigned(terms.size());
+            terms.push_back({uint16_t(i + 1), 1});
+            terms.push_back({uint16_t(degree - 1 - i), -2});
+        }
+        offsets.back() = unsigned(terms.size());
+        Device<uint32_t> term_offsets(offsets);
+        Device<FoldTerm> challenges(terms);
+
+        std::vector<uint64_t> commitment, packing;
+        std::vector<Ext> packed_claims;
+        std::vector<int64_t> response;
+        for (const unsigned width : {0u, lanes}) {
+            const void* source = width ? static_cast<const void*>(sparse_source.data) : dense_source.data;
+            CommitmentSchedule schedule{};
+            schedule.inner = {degree, 1, positions, matrix.data};
+            schedule.blocks = blocks;
+            schedule.positions_per_block = positions;
+            schedule.inner_digits = {1, 3};
+            schedule.onehot_k = width;
+            CommitmentPlan* raw{};
+            check(prepare_commitment(&raw, schedule, stream));
+            const std::unique_ptr<CommitmentPlan, decltype(&free_commitment)> plan(raw, free_commitment);
+            check(record_commitment(plan.get(), source, live, stream));
+            const auto view = commitment_view(plan.get());
+            std::vector<uint64_t> payload(view.public_coefficients);
+            check(cudaStreamSynchronize(stream));
+            check(cudaMemcpy(payload.data(), view.public_payload, payload.size() * sizeof(uint64_t),
+                             cudaMemcpyDeviceToHost));
+
+            Device<uint64_t> partials(size_t(blocks) * 2 * subring);
+            Device<Ext> opening(blocks);
+            Device<unsigned> packed_ok(0u), folded_ok(0u);
+            PackingPlan* packing_raw{};
+            check(prepare_packing(&packing_raw, {source, point.data, live, variables, degree, subring,
+                    positions, blocks, 0, false, nullptr, width}, partials.data, opening.data, packed_ok.data));
+            const std::unique_ptr<PackingPlan, decltype(&free_packing)> packed(packing_raw, free_packing);
+            check(record_packing(packed.get(), stream));
+            FoldResponsePlan* fold_raw{};
+            check(prepare_fold_response(&fold_raw, {source, live, term_offsets.data, challenges.data,
+                    unsigned(terms.size()), blocks, positions, degree, 1, 3, false, false, 0, width}));
+            const std::unique_ptr<FoldResponsePlan, decltype(&free_fold_response)> folded(fold_raw, free_fold_response);
+            Device<int64_t> output(fold_response_coefficients(folded.get()));
+            check(record_fold_response(folded.get(), output.data, folded_ok.data, stream));
+            check(cudaStreamSynchronize(stream));
+            require(packed_ok.read()[0] && folded_ok.read()[0], "one-hot kernel rejected the input");
+            if (width) {
+                require(commitment == payload, "one-hot byte commitment mismatch");
+                require(packing == partials.read(), "one-hot byte packing mismatch");
+                const auto claims = opening.read();
+                require(std::equal(claims.begin(), claims.end(), packed_claims.begin(), same),
+                        "one-hot byte packed claim mismatch");
+                require(response == output.read(), "one-hot byte response mismatch");
+            } else {
+                commitment = std::move(payload);
+                packing = partials.read();
+                packed_claims = opening.read();
+                response = output.read();
+            }
+        }
+    }
 }
 
 void product_check(cudaStream_t stream) {
@@ -511,7 +593,7 @@ int main(int argc, char** argv) try {
     if (run_components) {
         using Check = void (*)(cudaStream_t);
         const std::pair<const char*, Check> tests[]{{"product", product_check}, {"lookup", lookup_check},
-            {"shout", selector_check}, {"claims", claim_check}, {"cached-claims", cached_claim_check}, {"maximum", maximum_check}};
+            {"shout", selector_check}, {"byte-onehot", byte_onehot_check}, {"claims", claim_check}, {"cached-claims", cached_claim_check}, {"maximum", maximum_check}};
         for (const auto& [name, test] : tests) {
             try {
                 test(stream);

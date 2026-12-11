@@ -1,0 +1,195 @@
+--- a/commitment.cu
++++ b/commitment.cu
+@@ -85,6 +85,7 @@
+     unsigned first_block;
+     unsigned planes;
+     CommitDecomposition decomposition;
++    unsigned onehot_k;
+ };
+ 
+ template <SourceKind Kind>
+@@ -92,7 +93,8 @@
+     __device__ uint32_t load(size_t polynomial, unsigned k, Transform t, CommitPrime p) const {
+         if constexpr (Kind == SourceKind::OneHot) {
+             const size_t i = (size_t(first_block) * t.width + polynomial) * t.degree + k;
+-            return i < live_digits && digits[i / 16] == i % 16;
++            if (onehot_k == 16) return i < live_digits && digits[i / 16] == i % 16;
++            return i < live_digits && digits[i / 256] == i % 256;
+         } else {
+             const size_t block = first_block + polynomial / t.width;
+             const unsigned column = polynomial % t.width;
+@@ -759,8 +761,8 @@
+         || s.inner.columns != size_t(s.positions_per_block) * s.inner_digits.count
+         || size_t(s.blocks) * s.inner.rows * s.inner.degree > SIZE_MAX / sizeof(uint64_t)
+         || s.recursive_digit_bits > 8
+-        || (s.onehot_k && (s.onehot_k != 16 || s.inner_digits.count != 1
+-            || s.recursive_digit_bits || s.inner.degree % s.onehot_k || s.split_inner_matrix))
++        || (s.onehot_k && ((s.onehot_k != 16 && s.onehot_k != 256) || s.inner_digits.count != 1
++            || s.recursive_digit_bits || s.split_inner_matrix))
+         || (s.tensor_pack_ext2 && (!s.recursive_digit_bits || s.inner.degree % 4)))
+         return cudaErrorInvalidValue;
+     if (s.slice_count) {
+@@ -823,7 +825,7 @@
+         const unsigned count = std::min(a.batch_tile, live_blocks - start);
+         const InnerSource source{static_cast<const uint64_t*>(device_source),
+                                  static_cast<const uint8_t*>(device_source), coefficients,
+-                                 p->digit_bits, 0, start, p->inner_digits.count, p->inner_decomposition};
++                                 p->digit_bits, 0, start, p->inner_digits.count, p->inner_decomposition, p->onehot_k};
+         auto* output = p->inner_image + size_t(start) * a_stride;
+         cudaError_t recorded;
+         if (p->onehot_k) recorded = multiply_onehot(a, InnerLoader<SourceKind::OneHot>{source}, count, workspace.inputs,
+--- a/commitment.cuh
++++ b/commitment.cuh
+@@ -47,7 +47,7 @@
+     bool split_inner_matrix{};
+     size_t inner_scratch_bytes{}; // zero selects the default budget
+     bool retain_outer_quotients{}; // quotient-lift relation material
+-    unsigned onehot_k{}; // one byte index per block; 0xff is empty
++    unsigned onehot_k{}; // byte per one-hot row; 0xff is empty for K=16, valid for K=256
+ };
+ 
+ struct CommitmentStageView {
+--- a/opening_layout.cu
++++ b/opening_layout.cu
+@@ -212,7 +212,7 @@
+         !(file >> parsed.variables >> count) || !count) return false;
+     const bool with_sources = version != "AKOPENINGLAYOUT2";
+     if (version == "AKOPENINGLAYOUT4" &&
+-        (!tag(file, "onehot") || !(file >> parsed.onehot_k) || parsed.onehot_k != 16))
++        (!tag(file, "onehot") || !(file >> parsed.onehot_k) || (parsed.onehot_k != 16 && parsed.onehot_k != 256)))
+         return false;
+     try {
+         parsed.levels.resize(count);
+--- a/coefficient_packing.cu
++++ b/coefficient_packing.cu
+@@ -51,7 +51,7 @@
+     return {};
+ }
+ 
+-template<bool packed, bool onehot = false>
++template<bool packed, unsigned OneHot = 0>
+ __global__ void produce(PackingInput input, const Ext* weights, const Ext* tail, const Ext* blocks,
+                          uint64_t* partials, Ext* opening) {
+     if (input.prior_success && !*input.prior_success) return;
+@@ -68,13 +68,13 @@
+             Ext sparse{};
+             for (unsigned p = 0; p < live; ++p) {
+                 const size_t start = (first + p) * input.degree + c * stride;
+-                if constexpr (onehot) {
++                if constexpr (OneHot) {
+                     const size_t end = min(start + stride, input.live);
+                     const auto* indices = static_cast<const uint8_t*>(input.source);
+-                    for (size_t base = start & ~size_t{15}; base < end; base += 16) {
+-                        const unsigned index = indices[base / 16];
++                    for (size_t base = start & ~(size_t{OneHot} - 1); base < end; base += OneHot) {
++                        const unsigned index = indices[base / OneHot];
+                         const size_t selected = base + index;
+-                        if (index < 16 && selected >= start && selected < end)
++                        if (index < OneHot && selected >= start && selected < end)
+                             sparse = sparse + weights[p * stride + selected - start];
+                     }
+                 } else for (unsigned j = 0; j < stride; ++j) {
+@@ -87,7 +87,7 @@
+                     high.accumulate(value, w.c1);
+                 }
+             }
+-            const Ext value = onehot ? sparse : Ext{low.value(), high.value()};
++            const Ext value = OneHot ? sparse : Ext{low.value(), high.value()};
+             const size_t offset = 2 * block * input.subring + c;
+             partials[offset] = value.c0;
+             partials[offset + input.subring] = value.c1;
+@@ -280,7 +280,7 @@
+         || !input.subring || input.subring > input.degree || (input.subring & (input.subring - 1))
+         || !input.positions || (input.positions & (input.positions - 1)) || !input.blocks
+         || input.blocks > 32 * 65535 || input.digit_bits > 8
+-        || (input.onehot_k && (input.onehot_k != 16 || input.digit_bits || input.live % input.onehot_k)))
++        || (input.onehot_k && ((input.onehot_k != 16 && input.onehot_k != 256) || input.digit_bits || input.live % input.onehot_k)))
+         return cudaErrorInvalidValue;
+     const size_t span = size_t(input.positions) * input.degree;
+     if ((input.live - 1) / span + 1 > input.blocks || span / input.subring > SIZE_MAX / sizeof(Ext))
+@@ -316,13 +316,15 @@
+     axis_weights<<<(count + threads - 1) / threads, threads, 0, stream>>>(input, plan->axes, plan->weights, plan->tail, plan->blocks);
+     const auto blocks = std::min(65535u, input.blocks);
+     const unsigned stride = input.degree / input.subring;
+-    if (input.onehot_k && input.subring == 64 && stride == 16)
++    if (input.onehot_k == 16 && input.subring == 64 && stride == 16)
+         produce_onehot<64, 16><<<blocks, threads, 0, stream>>>(input, plan->weights,
+             plan->tail, plan->blocks, plan->partials, plan->partial_opening);
+-    else if (input.onehot_k && input.subring == 128 && stride == 8)
++    else if (input.onehot_k == 16 && input.subring == 128 && stride == 8)
+         produce_onehot<128, 8><<<blocks, threads, 0, stream>>>(input, plan->weights,
+             plan->tail, plan->blocks, plan->partials, plan->partial_opening);
+-    else if (input.onehot_k) produce<false, true><<<blocks, threads, 0, stream>>>(input, plan->weights,
++    else if (input.onehot_k == 256) produce<false, 256><<<blocks, threads, 0, stream>>>(
++        input, plan->weights, plan->tail, plan->blocks, plan->partials, plan->partial_opening);
++    else if (input.onehot_k == 16) produce<false, 16><<<blocks, threads, 0, stream>>>(input, plan->weights,
+         plan->tail, plan->blocks, plan->partials, plan->partial_opening);
+     else if (input.digit_bits) produce<true><<<blocks, threads, 0, stream>>>(input, plan->weights, plan->tail, plan->blocks,
+         plan->partials, plan->partial_opening);
+--- a/fold_response.cu
++++ b/fold_response.cu
+@@ -113,6 +113,7 @@
+     }
+ }
+ 
++template<unsigned Lanes>
+ __global__ void fold_onehot(FoldResponseInput input, size_t count, unsigned blocks_per_part,
+                             int64_t* partials, const unsigned* success, const unsigned* challenge_success) {
+     if (challenge_success && !*challenge_success) return;
+@@ -120,18 +121,20 @@
+     const auto* indices = static_cast<const uint8_t*>(input.source);
+     const size_t first = size_t(blockIdx.y) * blocks_per_part;
+     const size_t last = min(size_t(input.blocks), first + blocks_per_part);
+-    const unsigned rows = input.degree / 16;
++    const unsigned rows = max(1u, input.degree / Lanes);
+     const unsigned row = threadIdx.x % rows;
+     const unsigned block_stride = blockDim.x / rows;
+     for (size_t position = blockIdx.x; position < input.positions; position += gridDim.x) {
+         for (unsigned i = threadIdx.x; i < input.degree; i += blockDim.x) sums[i] = 0;
+         __syncthreads();
+         if (*success) for (size_t block = first + threadIdx.x / rows; block < last; block += block_stride) {
+-            const size_t base = (block * input.positions + position) * input.degree + row * 16;
++            const size_t begin = (block * input.positions + position) * input.degree;
++            const size_t base = (begin + row * Lanes) & ~(size_t{Lanes} - 1);
+             if (base >= input.live_coefficients) continue;
+-            const unsigned choice = indices[base / 16];
+-            if (choice >= 16) continue;
+-            const unsigned selected = row * 16 + choice;
++            const unsigned choice = indices[base / Lanes];
++            const size_t index = base + choice;
++            if (choice >= Lanes || index < begin || index - begin >= input.degree) continue;
++            const unsigned selected = unsigned(index - begin);
+             for (unsigned t = input.term_offsets[block]; t < input.term_offsets[block + 1]; ++t) {
+                 const auto term = input.terms[t];
+                 const unsigned shifted = selected + term.position;
+@@ -255,6 +258,7 @@
+ cudaError_t prepare_fold_response(FoldResponsePlan** result, FoldResponseInput input) {
+     if (!result) return cudaErrorInvalidValue;
+     *result = nullptr;
++    if (input.onehot_k == 256) input.onehot_shift = 0;
+     if (input.packed && !input.packed_bits) input.packed_bits = input.digit_bits;
+     if (!input.source || !input.term_offsets || (!input.terms && input.term_count) ||
+         !input.positions || !input.blocks || !input.live_coefficients ||
+@@ -262,7 +266,7 @@
+         !input.digit_bits || input.digit_bits > 16 ||
+         !input.digit_planes || (input.packed && input.packed_bits > 8) ||
+         (input.centered_single && (input.packed || input.digit_planes != 1)) ||
+-        (input.onehot_k && (input.onehot_k != 16 || input.packed || input.centered_single
++        (input.onehot_k && ((input.onehot_k != 16 && input.onehot_k != 256) || input.packed || input.centered_single
+             || input.digit_planes != 1 || input.live_coefficients % input.onehot_k
+             || input.term_count > INT32_MAX / 2)) ||
+         input.digit_planes > (64 + input.digit_bits - 1) / input.digit_bits + 1)
+@@ -307,8 +311,11 @@
+     else if (in.onehot_k && in.onehot_shift && !(in.onehot_shift % 8))
+         fold_onehot_aligned<8><<<onehot_grid, in.degree / 8, onehot_ring_tile * (in.degree / 16), stream>>>(
+             in, plan->count, plan->blocks_per_part, plan->partials, success, challenge_success);
+-    else if (in.onehot_k)
+-        fold_onehot<<<onehot_grid, threads, in.degree * sizeof(unsigned), stream>>>(
++    else if (in.onehot_k == 256)
++        fold_onehot<256><<<onehot_grid, threads, in.degree * sizeof(unsigned), stream>>>(
++            in, plan->count, plan->blocks_per_part, plan->partials, success, challenge_success);
++    else if (in.onehot_k == 16)
++        fold_onehot<16><<<onehot_grid, threads, in.degree * sizeof(unsigned), stream>>>(
+             in, plan->count, plan->blocks_per_part, plan->partials, success, challenge_success);
+     else if (plan->input.packed)
+         launch_fold_blocks<true>(plan->input, plan->decomposition, plan->count,

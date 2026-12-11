@@ -45,11 +45,12 @@ AKITA_REV := a9bb9475acbe2c07cc0f63c68981f02d82608ee3
 .PHONY: prepare-akita grouped-akita
 prepare-akita: $(GROUPED_STAMP)
 
-$(GROUPED_STAMP): akita-grouped.patch akita-workspace.patch Makefile
+$(GROUPED_STAMP): akita-grouped.patch akita-workspace.patch akita-onehot-width.patch Makefile
 	mkdir -p "$(GROUPED_AKITA)"
 	/bin/bash -o pipefail -c 'git -C ../.. archive $(AKITA_REV):cuda/akita | tar -x -C "$(GROUPED_AKITA)"'
 	cd "$(GROUPED_AKITA)" && patch -f -p1 < "$(CURDIR)/akita-grouped.patch"
 	cd "$(GROUPED_AKITA)" && patch -f -p1 < "$(CURDIR)/akita-workspace.patch"
+	cd "$(GROUPED_AKITA)" && patch -f -p1 < "$(CURDIR)/akita-onehot-width.patch"
 	touch "$@"
 
 grouped-akita: prepare-akita

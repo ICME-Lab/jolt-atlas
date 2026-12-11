@@ -8,7 +8,7 @@ namespace qwen_cuda {
 namespace {
 
 enum class Kind { Input, Projection, NormRows, NormEntries, Rotary, Residual, Winner, Gap, Denominator, Attention, Silu };
-constexpr size_t kinds = 11, fields = 7;
+constexpr size_t kinds = 11, fields = 10;
 
 struct Column {
     size_t start;
@@ -89,7 +89,7 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
     char magic[8];
     size_t count, tokens, heads, width, intermediate, exponent_entries, silu_entries;
     NativeDigits target{};
-    if (!reader.read(magic, sizeof magic) || std::memcmp(magic, "QW16DIG2", 8) ||
+    if (!reader.read(magic, sizeof magic) || std::memcmp(magic, "QW16DIG3", 8) ||
         !word(reader, target.rows)) return false;
     std::array<size_t, 4> offsets{};
     size_t digits = 0;
@@ -134,7 +134,7 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
     if (reader.peek() != std::istream::traits_type::eof()) return false;
     const auto kind = [&](Kind k) -> const std::vector<Region>& { return regions[size_t(k)]; };
     const size_t expected_counts[]{1, 7, 4, 4, 2, 1, heads, heads, heads, 1, 1};
-    const size_t expected_fields[]{1, 2, 7, 5, 2, 1, 1, 2, 1, 3, 5};
+    const size_t expected_fields[]{1, 2, 10, 4, 2, 1, 1, 2, 1, 3, 5};
     for (size_t i = 0; i < kinds; ++i) {
         if (regions[i].size() != expected_counts[i]) return false;
         for (const auto& region : regions[i])
@@ -158,8 +158,8 @@ bool read_native_digits(std::istream& reader, ForwardShape shape, uint8_t* keys,
         const auto& norm = kind(Kind::NormRows)[i];
         const auto& entries = kind(Kind::NormEntries)[i];
         if (norm.len != row_counts[i] || entries.len != row_counts[i] * widths[i]) return false;
-        for (unsigned j = 0; j < 7; ++j) f.normal[i].rows[j] = view(norm.values[j], keys);
-        for (unsigned j = 0; j < 5; ++j) f.normal[i].entries[j] = view(entries.values[j], keys);
+        for (unsigned j = 0; j < 10; ++j) f.normal[i].rows[j] = view(norm.values[j], keys);
+        for (unsigned j = 0; j < 4; ++j) f.normal[i].entries[j] = view(entries.values[j], keys);
     }
     for (unsigned i = 0; i < 2; ++i) {
         const auto& rope = kind(Kind::Rotary)[i];

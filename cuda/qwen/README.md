@@ -63,6 +63,10 @@ model reduction and Akita opening. The host reads the finished proof and
 public commitments. The verifier reconstructs the public statement from
 those commitments and the selected catalog. Use `QWEN_GPU_DIAGNOSTICS=1`
 to capture device validity at each model reduction boundary.
+The layer uses a rounded reciprocal per RMSNorm row and a 16-bit
+shift per element. Regenerate selector and public program files with the
+matching Rust exporter. The selector file format is `QW16DIG3`.
+
 Set `QWEN_GPU_PROFILE_SHOUT=1` to time the address and row rounds for each
 Shout shard. The first three row rounds evaluate from compact keys and
 small challenge-weighted tables. After the first two row challenges,
@@ -156,7 +160,13 @@ python3 cuda/qwen/build/akita-grouped/export-commitment.py /tmp \
 Prepare each committed source with the matching group of that layout. Each
 source supplies its device commitment view, point, evaluation, and canonical
 commitment digest prefix. Dense coefficients and native 16-way indices
-retain their respective GPU paths. The root absorbs the ordered commitment
+retain their respective GPU paths. The Akita source API also accepts
+256-way indices. Every byte in the live range is a valid index in that mode.
+Pass the logical coefficient count separately so padded rows remain zero.
+The Qwen Shout kernel still uses 16-way indices. The `byte-onehot`
+component check compares the 256-way CUDA commitment, packing, and fold
+response against the corresponding dense input, including index 255 and
+a chunk that spans two rings. The root absorbs the ordered commitment
 digests, points, and evaluations after the canonical instance preamble.
 
 For an intermediate stage, use the admitted carry schedule and set

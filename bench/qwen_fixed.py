@@ -141,9 +141,15 @@ def root(a):
     )[0]
 
 
+def reciprocal_norm(x, denominator, scale, shift):
+    reciprocal = (((scale * 64) << shift) + (denominator >> 1)) // denominator
+    return (x * reciprocal + (1 << (shift - 1))) >> shift
+
+
 class FixedQwen:
     def __init__(self, path, bits, capacity):
         self.bits = bits
+        self.norm_shift = None
         self.scale = 1 << bits
         s = self.scale
         cfg = json.loads((path / "config.json").read_text())
@@ -196,7 +202,11 @@ class FixedQwen:
         # Preserve 12 extra bits in the square before the integer square root.
         square = ((square // width) * 4096 + ((square % width) * 4096) // width
                   + self.eps)
-        normal = divide(wide * (self.scale * 64), root(square))
+        denominator = root(square)
+        if self.norm_shift is None:
+            normal = divide(wide * (self.scale * 64), denominator)
+        else:
+            normal = reciprocal_norm(wide, denominator, self.scale, self.norm_shift)
         return self.shift(normal.astype(mx.int64) * self.weights[name + ".weight"])
 
     def rotary(self, x, offset):
@@ -373,6 +383,15 @@ def check_kernels():
     num = mx.array([[-10, -8, 8, 10], [7, -7, -8, 8]], dtype=mx.int64)
     den = mx.array([[4], [5]], dtype=mx.int64)
     np.testing.assert_array_equal(np.array(divide(num, den)), [[-2, -2, 2, 3], [1, -1, -2, 2]])
+    for shift in (16, 20, 24):
+        inputs = np.array([[-524288, -17, 17, 524287], [-42, -1, 1, 42]], dtype=np.int64)
+        denominators = np.array([[65], [67891]], dtype=np.int64)
+        reciprocal = ((65536 << shift) + denominators // 2) // denominators
+        expected = (inputs * reciprocal + (1 << (shift - 1))) >> shift
+        np.testing.assert_array_equal(
+            np.array(reciprocal_norm(mx.array(inputs), mx.array(denominators), 1024, shift)),
+            expected,
+        )
     values = [1, 2, 4095, 4096, (1 << 52) - 1, 1 << 52]
     np.testing.assert_array_equal(np.array(root(mx.array(values, dtype=mx.int64))),
                                   [math.isqrt(v) for v in values])
@@ -386,6 +405,8 @@ def main():
     parser.add_argument("--decode", type=int, default=24)
     parser.add_argument("--long", type=int, nargs="*", default=[1024, 2048])
     parser.add_argument("--bits", type=int, nargs="+", choices=(10, 14), default=[10, 14])
+    parser.add_argument("--norm-reciprocal", type=int, nargs="+", choices=(16, 20, 24),
+                        default=[], metavar="SHIFT", help="also sweep row-level norm reciprocals")
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--extended", action="store_true", help="add a 4096-token briefing task")
     options = parser.parse_args()
@@ -445,7 +466,13 @@ def main():
     mx.clear_cache()
     for bits in options.bits:
         model = FixedQwen(options.model, bits, capacity)
-        measure(f"q{bits}", model, lambda: [KVCache() for _ in range(model.layers)], model.weight_bytes)
+        def cache_factory():
+            return [KVCache() for _ in range(model.layers)]
+
+        measure(f"q{bits}", model, cache_factory, model.weight_bytes)
+        for shift in options.norm_reciprocal:
+            model.norm_shift = shift
+            measure(f"q{bits}-norm{shift}", model, cache_factory, model.weight_bytes)
         del model
         gc.collect()
         mx.clear_cache()

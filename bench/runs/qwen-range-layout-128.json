@@ -1,0 +1,108 @@
+{
+  "tokens": 128,
+  "norm_rows": 3328,
+  "norm_entries": 655360,
+  "function_address_rows": 1969152,
+  "variants": {
+    "current": {
+      "nibbles": {
+        "rows": {
+          "4": 50372880
+        },
+        "total_rows": 50372880,
+        "padded_domain": 1073741824
+      },
+      "bytes": {
+        "rows": {
+          "4": 1969152,
+          "8": 28935952
+        },
+        "total_rows": 30905104,
+        "padded_domain": 8623489024
+      },
+      "mixed": {
+        "rows": {
+          "4": 11437328,
+          "8": 19467776
+        },
+        "total_rows": 30905104,
+        "padded_domain": 8858370048
+      }
+    },
+    "reciprocal_16": {
+      "nibbles": {
+        "rows": {
+          "4": 43889168
+        },
+        "total_rows": 43889168,
+        "padded_domain": 1073741824
+      },
+      "bytes": {
+        "rows": {
+          "4": 1969152,
+          "8": 25043728
+        },
+        "total_rows": 27012880,
+        "padded_domain": 8623489024
+      },
+      "mixed": {
+        "rows": {
+          "4": 10136592,
+          "8": 16876288
+        },
+        "total_rows": 27012880,
+        "padded_domain": 8858370048
+      }
+    },
+    "reciprocal_20": {
+      "nibbles": {
+        "rows": {
+          "4": 44547856
+        },
+        "total_rows": 44547856,
+        "padded_domain": 1073741824
+      },
+      "bytes": {
+        "rows": {
+          "4": 1969152,
+          "8": 25699088
+        },
+        "total_rows": 27668240,
+        "padded_domain": 8623489024
+      },
+      "mixed": {
+        "rows": {
+          "4": 10788624,
+          "8": 16879616
+        },
+        "total_rows": 27668240,
+        "padded_domain": 8858370048
+      }
+    },
+    "reciprocal_24": {
+      "nibbles": {
+        "rows": {
+          "4": 45206544
+        },
+        "total_rows": 45206544,
+        "padded_domain": 1073741824
+      },
+      "bytes": {
+        "rows": {
+          "4": 1969152,
+          "8": 25702416
+        },
+        "total_rows": 27671568,
+        "padded_domain": 8623489024
+      },
+      "mixed": {
+        "rows": {
+          "4": 10136592,
+          "8": 17534976
+        },
+        "total_rows": 27671568,
+        "padded_domain": 8858370048
+      }
+    }
+  }
+}

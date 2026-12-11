@@ -447,7 +447,7 @@ int main(int argc, char** argv) try {
                   "read Shout timings");
             std::cout << "shout_coefficient_ms " << double(times.back() - times[times.size() - 2]) / 1e6 << '\n';
             uint64_t measured = 0;
-            for (size_t i = 0; i < times.size(); i += 3) {
+            for (size_t i = 0; i < 3 * (count - 3); i += 3) {
                 std::cout << "shout_shard_ms " << i / 3 << " address_rounds " << double(times[i + 1] - times[i]) / 1e6
                           << " row_rounds " << double(times[i + 2] - times[i + 1]) / 1e6 << '\n';
                 measured += times[i + 2] - times[i];

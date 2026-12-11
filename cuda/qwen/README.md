@@ -56,8 +56,9 @@ qwen3-layer --cuda-statement "$CASE/catalog.akita" 0 "$CHECKPOINT_INPUT" \
 qwen3-layer "$CASE/statement" --verify "$CASE/proof"
 ```
 
-The CUDA program computes the layer, writes the native Shout keys, commits
-the three dense groups and the selector shards, and records the complete
+The CUDA program commits the weights once during model setup. Each proof
+computes the layer, writes the native Shout keys, commits the input and
+output hidden states and the selector shards, and records the complete
 model reduction and Akita opening. The host reads the finished proof and
 public commitments. The verifier reconstructs the public statement from
 those commitments and the selected catalog. Use `QWEN_GPU_DIAGNOSTICS=1`
@@ -81,6 +82,33 @@ The GPU transcript absorbs that digest and the ordered commitment digests.
 The Rust verifier recomputes the program digest from the public statement.
 The three-token fixture absorbs 176 bytes instead of 122.20 MiB. The
 verifier also accepts legacy QW16PROF artifacts under their original transcript.
+
+## Reusing the model setup
+
+Append one or more `HIDDEN_INPUT OUTPUT_DIR` pairs to `qwen-prove` to prove
+additional inputs with the same model and public case in one process:
+
+```sh
+mkdir -p "$OUTPUT_DIR"
+cuda/qwen/build/sm_103/qwen-prove "$CHECKPOINT_INPUT" "$CASE" "$CASE/layout" \
+  "$HIDDEN_INPUT" "$OUTPUT_DIR"
+qwen3-layer --cuda-statement "$CASE/catalog.akita" 0 "$CHECKPOINT_INPUT" \
+  "$OUTPUT_DIR/statement" "$OUTPUT_DIR/payload" "$REGISTERED_WEIGHTS"
+qwen3-layer "$OUTPUT_DIR/statement" --verify "$OUTPUT_DIR/proof"
+```
+
+`HIDDEN_INPUT` contains exactly one input hidden tensor as little-endian
+signed 64-bit integers in checkpoint order. The checkpoint supplies the
+first input. Every subsequent request uses the same tensor shape, weights,
+Akita profiles, and public program. The model's commitment and its opening
+material stay on the GPU. The GPU timing line `setup_ms weight_commit` is
+separate from each request's `gpu_ms`.
+
+The setup writes the weight commitment as `$CASE/model-weight.commitment`.
+Use a copy registered by trusted model setup as `REGISTERED_WEIGHTS` when
+creating the verifier statement. The verifier statement builder checks the
+request's weight commitment against that copy. Existing standalone artifacts
+and verification commands keep their original format.
 
 ## Component checks
 

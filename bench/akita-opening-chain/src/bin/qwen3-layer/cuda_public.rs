@@ -177,9 +177,20 @@ pub(super) fn statement(
     catalog: &[u8],
     index: usize,
     mut payload: &[u8],
+    registered_weights: Option<&[u8]>,
     output: &Path,
 ) -> Result<()> {
     let (catalog, profiles) = row(catalog, index)?;
+    if let Some(registered) = registered_weights {
+        let [input, weight, ..] = profiles.as_slice() else {
+            return Err("missing registered model group".into());
+        };
+        let offset = input.outer_compression_plan()?.terminal_coefficients() * 8;
+        let size = weight.outer_compression_plan()?.terminal_coefficients() * 8;
+        if payload.get(offset..offset + size) != Some(registered) {
+            return Err("weight commitment differs from the registered model".into());
+        }
+    }
     let groups = profiles
         .into_iter()
         .map(|p| commitment(p, Some(&mut payload)))

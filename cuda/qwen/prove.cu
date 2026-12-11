@@ -151,7 +151,8 @@ unsigned bits(size_t n) {
 } // namespace
 
 int main(int argc, char** argv) try {
-    require(argc == 4, "expected CHECKPOINT_INPUT CUDA_PUBLIC_DIR CUDA_AKITA_LAYOUT");
+    require(argc >= 4 && (argc - 4) % 2 == 0,
+            "expected CHECKPOINT_INPUT CUDA_PUBLIC_DIR CUDA_AKITA_LAYOUT [HIDDEN_INPUT OUTPUT_DIR]...");
     const std::string dir = argv[2];
     auto checkpoint = read_file(argv[1]);
     require(read<std::array<char, 8>>(checkpoint) == std::array<char, 8>{'Q','W','E','N','3','S','1','1'},
@@ -192,7 +193,8 @@ int main(int argc, char** argv) try {
     const auto stream = device.stream;
     auto* valid = memory.upload(std::vector<unsigned>{1});
     ForwardInput input{};
-    input.hidden = memory.upload(signed_words(checkpoint, state));
+    auto* hidden_input = memory.upload(signed_words(checkpoint, state));
+    input.hidden = hidden_input;
     input.cosine = memory.upload(cos);
     input.sine = memory.upload(sin);
     input.exponent = memory.upload(exp);
@@ -245,7 +247,9 @@ int main(int argc, char** argv) try {
     std::vector<OpeningRootGroup> group_claims;
     std::vector<unsigned> variables, fresh(count);
     std::vector<size_t> offsets, payload_counts;
+    constexpr unsigned weights_group = 1;
     std::iota(fresh.begin(), fresh.end(), 0u);
+    fresh.erase(fresh.begin() + weights_group);
     for (size_t i = 0; i < count; ++i) {
         offsets.push_back(read<uint64_t>(commitments));
         payload_counts.push_back(read<uint64_t>(commitments));
@@ -367,13 +371,29 @@ int main(int argc, char** argv) try {
     auto* stamps = memory.allocate<uint64_t>(7 + phases.size());
     const LayerTiming timings{stamps, ends.data(), unsigned(ends.size())};
     snapshot("model_reduction_plan");
-    const LayerInput job{device.blas, shape, input, trace, &native.forward, pcs.get(), fresh.data(), unsigned(count), {},
+    const LayerInput job{device.blas, shape, input, trace, &native.forward, pcs.get(), fresh.data(), unsigned(fresh.size()), {},
         statement, steps.data(), unsigned(steps.size()), opening.get(), wire, checkpoints, timings};
     const size_t workspace_bytes = layer_workspace_bytes(job);
     require(workspace_bytes != 0, "invalid CUDA layer workspace");
     auto* workspace = memory.allocate<uint8_t>(workspace_bytes);
     snapshot("shared_cuda_arena");
-    const auto commit_scratch = layer_commitment_workspace(pcs.get());
+    auto commit_scratch = layer_commitment_workspace(pcs.get());
+    const size_t input_bytes = (commit_scratch.input_words * sizeof(uint32_t) + 255) & ~size_t{255};
+    commit_scratch.inputs = reinterpret_cast<uint32_t*>(workspace);
+    commit_scratch.products = reinterpret_cast<uint32_t*>(workspace + input_bytes);
+    Event setup_start, setup_end;
+    check(cudaEventRecord(setup_start.value, stream), "start model weight commitment timer");
+    check(record_layer_commitment(pcs.get(), weights_group, commit_scratch, stream), "commit model weights");
+    check(cudaEventRecord(setup_end.value, stream), "end model weight commitment timer");
+    check(cudaEventSynchronize(setup_end.value), "finish model setup");
+    unsigned setup_valid{};
+    check(cudaMemcpy(&setup_valid, valid, sizeof setup_valid, cudaMemcpyDeviceToHost), "read model setup status");
+    require(setup_valid != 0, "invalid model weights");
+    float setup_ms{};
+    check(cudaEventElapsedTime(&setup_ms, setup_start.value, setup_end.value), "read model weight commitment timer");
+    std::cout << "setup_ms weight_commit " << setup_ms << '\n';
+    const auto& weight_digest = digests[weights_group];
+    save(dir + "/model-weight.commitment", weight_digest.fields, weight_digest.field_count * sizeof(uint64_t));
     std::cout << "scratch forward bytes=" << forward_workspace_bytes(shape) << '\n';
     std::cout << "scratch commit bytes=" << (commit_scratch.input_words + commit_scratch.product_words) * 4 << '\n';
     size_t previous = 0;
@@ -388,82 +408,93 @@ int main(int argc, char** argv) try {
     check(prepare_layer(&raw, job, workspace, workspace_bytes, stream), "capture complete Qwen layer graph");
     std::unique_ptr<LayerPlan, decltype(&free_layer)> layer(raw, free_layer);
     snapshot("captured_graphs");
-    Peak peak;
-    Event start, end;
-    check(cudaEventRecord(start.value, stream), "start proof timer");
-    check(launch_layer(layer.get(), stream), "launch complete Qwen proof");
-    check(cudaEventRecord(end.value, stream), "end proof timer");
-    check(cudaEventSynchronize(end.value), "wait for CUDA proof");
-    peak.stop();
-    snapshot("completed");
-    const auto memory_peak = std::max(last_memory, peak.bytes.load());
-    std::cout << "peak_vram_bytes=" << memory_peak << " baseline_bytes=" << baseline_memory
-              << " peak_increment_bytes=" << memory_peak - baseline_memory << '\n';
-    std::vector<uint64_t> stamps_host(7 + phases.size());
-    check(cudaMemcpy(stamps_host.data(), stamps, stamps_host.size() * 8, cudaMemcpyDeviceToHost), "read layer timings");
-    std::vector<const char*> labels{"forward", "commit", "public_statement"};
-    labels.insert(labels.end(), phases.begin(), phases.end());
-    labels.insert(labels.end(), {"opening_session", "akita_opening", "proof_assembly"});
-    for (size_t i = 0; i < labels.size(); ++i)
-        std::cout << "stage_ms " << labels[i] << ' ' << double(stamps_host[i + 1] - stamps_host[i]) / 1e6 << '\n';
-    if (request.profile) {
-        std::vector<akita_cuda::OpeningLevelTiming> levels(layout.levels.size());
-        akita_cuda::OpeningTailTiming tail{};
-        check(akita_cuda::read_opening_timing(akita_cuda::opening_graph(opening.get()),
-                                             levels.data(), levels.size(), tail), "read Akita opening timings");
-        for (size_t i = 0; i < levels.size(); ++i) {
-            const auto& t = levels[i];
-            std::cout << "akita_level_ns " << i << ' ' << t.begin << ' ' << t.preparation << ' '
-                      << t.commitment << ' ' << t.payload << ' ' << t.search << ' ' << t.fold.witness << ' '
-                      << t.fold.commitment << ' ' << t.fold.challenges << ' ' << t.fold.binding << ' '
-                      << t.fold.prefix.begin << ' ' << t.fold.prefix.first << ' ' << t.fold.prefix.second << ' '
-                      << t.fold.prefix.third << ' ' << t.end << '\n';
-        }
-        std::cout << "akita_tail_ns " << tail.begin << ' ' << tail.rows << ' ' << tail.search << ' '
-                  << tail.response << ' ' << tail.wire << '\n';
-    }
-    std::cout << std::flush;
-    float ms = 0;
-    check(cudaEventElapsedTime(&ms, start.value, end.value), "read proof timer");
-
-    akita_cuda::OpeningWireRecords completed{};
-    check(cudaMemcpy(&completed, records, sizeof completed, cudaMemcpyDeviceToHost), "read completed proof status");
-    unsigned model_valid{};
-    check(cudaMemcpy(&model_valid, valid, sizeof model_valid, cudaMemcpyDeviceToHost), "read model proof status");
-    if (!completed.success) {
-        std::cerr << "model_valid=" << model_valid << " elapsed_ms=" << ms << '\n';
-        if (checkpoints) {
-            std::vector<unsigned> history(steps.size() + 1);
-            check(cudaMemcpy(history.data(), checkpoints, history.size() * sizeof(unsigned), cudaMemcpyDeviceToHost),
-                  "read model diagnostic status");
-            const auto bad = std::find(history.begin(), history.end(), 0);
-            if (bad == history.begin()) std::cerr << "first failure: forward\n";
-            else if (bad != history.end()) {
-                const size_t i = size_t(bad - history.begin()) - 1;
-                std::cerr << "first failure: step=" << i << " kind=" << steps[i].index() << '\n';
+    const auto prove = [&](const std::string& destination) {
+        Peak peak;
+        Event start, end;
+        check(cudaEventRecord(start.value, stream), "start proof timer");
+        check(launch_layer(layer.get(), stream), "launch complete Qwen proof");
+        check(cudaEventRecord(end.value, stream), "end proof timer");
+        check(cudaEventSynchronize(end.value), "wait for CUDA proof");
+        peak.stop();
+        snapshot("completed");
+        const auto memory_peak = std::max(last_memory, peak.bytes.load());
+        std::cout << "peak_vram_bytes=" << memory_peak << " baseline_bytes=" << baseline_memory
+                  << " peak_increment_bytes=" << memory_peak - baseline_memory << '\n';
+        std::vector<uint64_t> stamps_host(7 + phases.size());
+        check(cudaMemcpy(stamps_host.data(), stamps, stamps_host.size() * 8, cudaMemcpyDeviceToHost), "read layer timings");
+        std::vector<const char*> labels{"forward", "commit", "public_statement"};
+        labels.insert(labels.end(), phases.begin(), phases.end());
+        labels.insert(labels.end(), {"opening_session", "akita_opening", "proof_assembly"});
+        for (size_t i = 0; i < labels.size(); ++i)
+            std::cout << "stage_ms " << labels[i] << ' ' << double(stamps_host[i + 1] - stamps_host[i]) / 1e6 << '\n';
+        if (request.profile) {
+            std::vector<akita_cuda::OpeningLevelTiming> levels(layout.levels.size());
+            akita_cuda::OpeningTailTiming tail{};
+            check(akita_cuda::read_opening_timing(akita_cuda::opening_graph(opening.get()),
+                                                 levels.data(), levels.size(), tail), "read Akita opening timings");
+            for (size_t i = 0; i < levels.size(); ++i) {
+                const auto& t = levels[i];
+                std::cout << "akita_level_ns " << i << ' ' << t.begin << ' ' << t.preparation << ' '
+                          << t.commitment << ' ' << t.payload << ' ' << t.search << ' ' << t.fold.witness << ' '
+                          << t.fold.commitment << ' ' << t.fold.challenges << ' ' << t.fold.binding << ' '
+                          << t.fold.prefix.begin << ' ' << t.fold.prefix.first << ' ' << t.fold.prefix.second << ' '
+                          << t.fold.prefix.third << ' ' << t.end << '\n';
             }
+            std::cout << "akita_tail_ns " << tail.begin << ' ' << tail.rows << ' ' << tail.search << ' '
+                      << tail.response << ' ' << tail.wire << '\n';
         }
-        for (unsigned i = 0; i < layout.levels.size(); ++i) {
-            akita_cuda::OpeningLevelStatus status{};
-            check(akita_cuda::read_opening_level_status(akita_cuda::opening_graph(opening.get()), i, status),
-                  "read Akita opening status");
-            std::cerr << "fold=" << i << " payload=" << status.payload << " search=" << status.fold_search
-                      << " binding=" << status.binding << " stage1=" << status.stage1 << " stage2=" << status.stage2 << '\n';
+        std::cout << std::flush;
+        float ms = 0;
+        check(cudaEventElapsedTime(&ms, start.value, end.value), "read proof timer");
+
+        akita_cuda::OpeningWireRecords completed{};
+        check(cudaMemcpy(&completed, records, sizeof completed, cudaMemcpyDeviceToHost), "read completed proof status");
+        unsigned model_valid{};
+        check(cudaMemcpy(&model_valid, valid, sizeof model_valid, cudaMemcpyDeviceToHost), "read model proof status");
+        if (!completed.success) {
+            std::cerr << "model_valid=" << model_valid << " elapsed_ms=" << ms << '\n';
+            if (checkpoints) {
+                std::vector<unsigned> history(steps.size() + 1);
+                check(cudaMemcpy(history.data(), checkpoints, history.size() * sizeof(unsigned), cudaMemcpyDeviceToHost),
+                      "read model diagnostic status");
+                const auto bad = std::find(history.begin(), history.end(), 0);
+                if (bad == history.begin()) std::cerr << "first failure: forward\n";
+                else if (bad != history.end()) {
+                    const size_t i = size_t(bad - history.begin()) - 1;
+                    std::cerr << "first failure: step=" << i << " kind=" << steps[i].index() << '\n';
+                }
+            }
+            for (unsigned i = 0; i < layout.levels.size(); ++i) {
+                akita_cuda::OpeningLevelStatus status{};
+                check(akita_cuda::read_opening_level_status(akita_cuda::opening_graph(opening.get()), i, status),
+                      "read Akita opening status");
+                std::cerr << "fold=" << i << " payload=" << status.payload << " search=" << status.fold_search
+                          << " binding=" << status.binding << " stage1=" << status.stage1 << " stage2=" << status.stage2 << '\n';
+            }
+            throw std::runtime_error("CUDA layer proof did not complete");
         }
-        throw std::runtime_error("CUDA layer proof did not complete");
+        save(destination + "/proof", output, completed.size);
+        std::ofstream payload(destination + "/payload", std::ios::binary);
+        for (const auto& digest : digests) {
+            std::vector<uint64_t> host(digest.field_count);
+            check(cudaMemcpy(host.data(), digest.fields, host.size() * sizeof(uint64_t), cudaMemcpyDeviceToHost),
+                  "read public commitment payload");
+            payload.write(reinterpret_cast<char*>(host.data()), host.size() * sizeof(uint64_t));
+        }
+        payload.flush();
+        require(bool(payload), "write public commitment payload");
+        std::cout << "tokens=" << t << " gpu_ms=" << ms << " reduction_bytes=" << reduction_bytes
+                  << " proof_bytes=" << completed.size << " shared_workspace_bytes=" << workspace_bytes << '\n';
+    };
+    prove(dir);
+    for (int i = 4; i < argc; i += 2) {
+        auto file = read_file(argv[i]);
+        const auto hidden = signed_words(file, state);
+        require(file.peek() == std::istream::traits_type::eof(), "extra data after hidden input");
+        check(cudaMemcpy(hidden_input, hidden.data(), hidden.size() * sizeof(int32_t), cudaMemcpyHostToDevice),
+              "upload fresh hidden input");
+        prove(argv[i + 1]);
     }
-    save(dir + "/proof", output, completed.size);
-    std::ofstream payload(dir + "/payload", std::ios::binary);
-    for (const auto& digest : digests) {
-        std::vector<uint64_t> host(digest.field_count);
-        check(cudaMemcpy(host.data(), digest.fields, host.size() * sizeof(uint64_t), cudaMemcpyDeviceToHost),
-              "read public commitment payload");
-        payload.write(reinterpret_cast<char*>(host.data()), host.size() * sizeof(uint64_t));
-    }
-    payload.flush();
-    require(bool(payload), "write public commitment payload");
-    std::cout << "tokens=" << t << " gpu_ms=" << ms << " reduction_bytes=" << reduction_bytes
-              << " proof_bytes=" << completed.size << " shared_workspace_bytes=" << workspace_bytes << '\n';
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

@@ -54,10 +54,18 @@ fn main() -> Result<()> {
         let output = PathBuf::from(args.next().ok_or("expected output path")?);
         if path == "--cuda-statement" {
             let payloads = fs::read(args.next().ok_or("expected GPU commitment payloads")?)?;
+            let registered_weights = args.next().map(fs::read).transpose()?;
             if args.next().is_some() {
                 return Err("unexpected argument".into());
             }
-            return cuda_public::statement(&layout, &catalog, row, &payloads, &output);
+            return cuda_public::statement(
+                &layout,
+                &catalog,
+                row,
+                &payloads,
+                registered_weights.as_deref(),
+                &output,
+            );
         }
         if args.next().is_some() {
             return Err("unexpected argument".into());

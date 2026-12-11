@@ -7,7 +7,7 @@ GROUPED_STAMP := $(GROUPED_AKITA)/.ready
 .PHONY: all
 all: $(OUT)/libqwen_cuda.a
 
-$(OUT)/libqwen_cuda.a: $(OUT)/attention.o $(OUT)/selector.o $(OUT)/product.o $(OUT)/pcs.o $(OUT)/forward.o $(OUT)/lookup.o $(OUT)/layer.o $(OUT)/attention-proof.o $(OUT)/scores.o
+$(OUT)/libqwen_cuda.a: $(OUT)/attention.o $(OUT)/selector.o $(OUT)/product.o $(OUT)/pcs.o $(OUT)/forward.o $(OUT)/lookup.o $(OUT)/layer.o $(OUT)/attention-proof.o $(OUT)/scores.o $(OUT)/relations.o $(OUT)/claims.o $(OUT)/projection-proof.o $(OUT)/maximum.o
 	ar rcs $@ $^
 
 $(OUT)/attention.o: attention.cu attention.cuh projection.cuh digits.cuh
@@ -19,16 +19,20 @@ $(OUT)/forward.o: forward.cu forward.cuh projection.cuh attention.cuh digits.cuh
 	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -c $< -o $@
 
 $(OUT)/selector.o: selector.cu selector.cuh $(GROUPED_STAMP)
-$(OUT)/product.o: product.cu product.cuh selector.cuh $(GROUPED_STAMP)
+$(OUT)/product.o: product.cu product.cuh operand.cuh selector.cuh $(GROUPED_STAMP)
 $(OUT)/pcs.o: pcs.cu pcs.cuh $(GROUPED_STAMP)
 $(OUT)/lookup.o: lookup.cu lookup.cuh product.cuh selector.cuh $(GROUPED_STAMP)
 $(OUT)/attention-proof.o: attention-proof.cu attention-proof.cuh product.cuh $(GROUPED_STAMP)
 $(OUT)/scores.o: scores.cu scores.cuh product.cuh $(GROUPED_STAMP)
-$(OUT)/layer.o: layer.cu layer.cuh forward.cuh lookup.cuh pcs.cuh attention-proof.cuh scores.cuh $(GROUPED_STAMP)
+$(OUT)/maximum.o: maximum.cu maximum.cuh layer.cuh $(GROUPED_STAMP)
+$(OUT)/projection-proof.o: projection-proof.cu projection-proof.cuh operand.cuh layer.cuh $(GROUPED_STAMP)
+$(OUT)/claims.o: claims.cu claims.cuh layer.cuh $(GROUPED_STAMP)
+$(OUT)/relations.o: relations.cu relations.cuh layer.cuh $(GROUPED_STAMP)
+$(OUT)/layer.o: layer.cu layer.cuh forward.cuh lookup.cuh pcs.cuh attention-proof.cuh scores.cuh relations.cuh claims.cuh projection-proof.cuh maximum.cuh $(GROUPED_STAMP)
 
-$(OUT)/selector.o $(OUT)/product.o $(OUT)/pcs.o $(OUT)/lookup.o $(OUT)/layer.o $(OUT)/attention-proof.o $(OUT)/scores.o:
+$(OUT)/selector.o $(OUT)/product.o $(OUT)/pcs.o $(OUT)/lookup.o $(OUT)/layer.o $(OUT)/attention-proof.o $(OUT)/scores.o $(OUT)/relations.o $(OUT)/claims.o $(OUT)/projection-proof.o $(OUT)/maximum.o:
 	mkdir -p "$(OUT)"
-	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -I"$(CURDIR)/build/akita-grouped" -c $< -o $@
+	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -MMD -MP -I"$(CURDIR)/build/akita-grouped" -c $< -o $@
 
 # Build the same native Akita backend as wip, with the grouped Qwen inlet.
 AKITA_REV := a9bb9475acbe2c07cc0f63c68981f02d82608ee3
@@ -56,5 +60,8 @@ akita-bench: grouped-akita
 .PHONY: components-check
 components-check: $(OUT)/components-check
 
-$(OUT)/components-check: components-check.cu $(OUT)/libqwen_cuda.a
-	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -I"$(GROUPED_AKITA)" $^ -lcublas -o $@
+$(OUT)/components-check: components-check.cu $(OUT)/libqwen_cuda.a grouped-akita
+	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -I"$(GROUPED_AKITA)" $< \
+		$(OUT)/libqwen_cuda.a "$(GROUPED_AKITA)/build/$(CUDA_ARCH)/libakita_cuda.a" -lcublas -o $@
+
+-include $(wildcard $(OUT)/*.d)

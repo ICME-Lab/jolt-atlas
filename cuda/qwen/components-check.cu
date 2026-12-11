@@ -1,7 +1,10 @@
+#include "claims.cuh"
 #include "forward.cuh"
 #include "lookup.cuh"
+#include "maximum.cuh"
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <iostream>
@@ -203,6 +206,93 @@ void selector_check(cudaStream_t stream) {
     require(same(evaluation, value.read()[0]), "incorrect selector opening evaluation");
 }
 
+void claim_check(cudaStream_t stream) {
+    constexpr size_t count = 513;
+    constexpr uint64_t bias = 128;
+    std::vector<uint8_t> lo(count), hi(count);
+    std::vector<Ext> weights(count);
+    Ext expected[2]{}, claim{};
+    for (size_t i = 0; i < count; ++i) {
+        const unsigned encoded = (i * 61 + 7) % 256;
+        lo[i] = encoded & 15;
+        hi[i] = encoded >> 4;
+        weights[i] = {i % 29, i % 47};
+        expected[0] = expected[0] + weights[i] * Ext{lo[i], 0};
+        expected[1] = expected[1] + weights[i] * Ext{hi[i], 0};
+        claim = claim + weights[i] * akita_cuda::signed_digit(int32_t(encoded) - int32_t(bias));
+    }
+    Device<uint8_t> low(lo), high(hi);
+    ProductDigits descriptor{};
+    descriptor.digit[0] = low.data;
+    descriptor.digit[1] = high.data;
+    descriptor.count = 2;
+    descriptor.bias = bias;
+    Device<ProductDigits> digits(descriptor);
+    Device<Ext> public_weights(weights), combined(size_t{1}), mix(size_t{1}), coefficients(count);
+    Device<Ext> message(size_t{2}), first(claim);
+    Device<const Ext*> values(first.data);
+    Device<Duplex> transcript(Duplex{{}, 0, 17});
+    Device<unsigned> valid(1u);
+    check(record_claim_batch({values.data, nullptr, mix.data, combined.data, 1, transcript.data, valid.data}, stream));
+    ClaimForm form{};
+    form.mixing = mix.data;
+    form.constant = {1, 0};
+    form.axis[0] = {nullptr, public_weights.data, 0, 1, count, nullptr};
+    form.dimensions = 1;
+    form.count = count;
+    form.stride = 1;
+    Device<ClaimForm> forms(form);
+    const ProjectionDigitReduction input{{forms.data, 1, coefficients.data, count, count, valid.data},
+        digits.data, 2, combined.data, transcript.data};
+    Device<uint8_t> proof(size_t{32}), work(projection_digits_workspace_bytes(input));
+    check(record_projection_digits(input, {proof.data, message.data}, work.data, work.size, stream));
+    check(cudaStreamSynchronize(stream));
+    require(valid.read()[0] == 1 && same(combined.read()[0], claim), "opening form combination is incorrect");
+    auto encoded = proof.read();
+    require(same(wire(encoded, 0), expected[0]) && same(wire(encoded, 16), expected[1]),
+        "projection digits do not match the reference evaluation");
+}
+
+void maximum_check(cudaStream_t stream) {
+    constexpr unsigned tokens = 73, bits = 7;
+    std::vector<int64_t> scores(size_t(tokens) * (tokens + 1) / 2);
+    std::vector<uint16_t> winners(tokens);
+    std::vector<Ext> anchor(bits);
+    for (unsigned i = 0; i < bits; ++i) anchor[i] = {3 + i, 6 + i};
+    Ext claim{};
+    for (unsigned row = 0; row < tokens; ++row) {
+        winners[row] = (row * 11 + 5) % (row + 1);
+        for (unsigned key = 0; key <= row; ++key)
+            scores[size_t(row) * (row + 1) / 2 + key] = 71 + row - std::abs(int(key) - winners[row]);
+        claim = claim + equality(anchor.data(), bits, row) * Ext{71 + row, 0};
+    }
+    Device<int64_t> score_table(scores);
+    Device<uint16_t> winner(winners);
+    Device<Ext> z(anchor), root(claim), keys(bits), rows(bits), bit_point(bits), bit_value(bits), score(size_t{1});
+    Device<Duplex> transcript(Duplex{{}, 0, 17});
+    Device<unsigned> valid(1u);
+    const MaximumInput input{score_table.data, winner.data, z.data, root.data, tokens, transcript.data};
+    Device<uint8_t> proof(maximum_proof_bytes(input)), work(maximum_workspace_bytes(input));
+    check(record_maximum(input, {proof.data, keys.data, rows.data, bit_point.data, score.data,
+        bit_value.data, valid.data}, work.data, work.size, stream));
+    check(cudaStreamSynchronize(stream));
+    require(valid.read()[0] == 1, "maximum terminal identity failed");
+    const auto k = keys.read(), r = rows.read(), b = bit_point.read(), values = bit_value.read();
+    Ext score_value{}, expected_bits[bits]{};
+    for (unsigned row = 0; row < tokens; ++row) {
+        const Ext row_weight = equality(r.data(), bits, row);
+        const Ext bit_weight = equality(b.data(), bits, row);
+        for (unsigned j = 0; j < bits; ++j)
+            if (winners[row] >> j & 1) expected_bits[j] = expected_bits[j] + bit_weight;
+        for (unsigned key = 0; key <= row; ++key)
+            score_value = score_value + row_weight * equality(k.data(), bits, key) *
+                Ext{uint64_t(scores[size_t(row) * (row + 1) / 2 + key]), 0};
+    }
+    require(same(score_value, score.read()[0]), "maximum produced an incorrect virtual score evaluation");
+    for (unsigned j = 0; j < bits; ++j)
+        require(same(expected_bits[j], values[j]), "maximum produced an incorrect winner bit evaluation");
+}
+
 template<class T> std::vector<T> read(std::istream& in, size_t count) {
     std::vector<T> bytes(count);
     require(bool(in.read(reinterpret_cast<char*>(bytes.data()), count * sizeof(T))), "truncated Qwen oracle");
@@ -270,6 +360,8 @@ int main(int argc, char** argv) try {
     product_check(stream);
     lookup_check(stream);
     selector_check(stream);
+    claim_check(stream);
+    maximum_check(stream);
     if (argc == 2) {
         cublasHandle_t handle;
         check(cublasCreate(&handle));

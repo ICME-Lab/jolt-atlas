@@ -40,6 +40,8 @@ struct AttentionOutput {
     const AttentionRow* rows; // device, [head][token]
     unsigned* valid; // initialized to one by the caller
     int64_t* retained_scores{}; // optional, [head][causal pair]
+    int64_t* retained_maximum{}; // optional, [head][token]
+    uint16_t* retained_winner{}; // optional, [head][token]
 };
 
 size_t attention_workspace_bytes(AttentionShape shape);

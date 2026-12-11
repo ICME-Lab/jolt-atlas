@@ -28,6 +28,11 @@ struct StatementDigest {
     unsigned prefix_bytes;
 };
 
+// Expose the public commitment payload for the canonical statement and
+// verifier artifact. Offset is from the beginning of the model binding.
+cudaError_t layer_statement_digest(const LayerPcs* plan, unsigned group, size_t offset,
+                                   StatementDigest* result);
+
 // Digest placements are device descriptors emitted by the v16 statement
 // encoder. The statement begins as the canonical word envelope with reserved
 // digest bytes and remains on device until its last reader.

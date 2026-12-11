@@ -115,6 +115,16 @@ cudaError_t build_layer_opening(OpeningPlan** result, const LayerPcs* plan,
     return build_opening(result, layout, input, stream);
 }
 
+cudaError_t layer_statement_digest(const LayerPcs* plan, unsigned group, size_t offset,
+                                   StatementDigest* result) {
+    if (!plan || group >= plan->groups.size() || !result) return cudaErrorInvalidValue;
+    const auto& opening = plan->groups[group];
+    const auto& commitment = opening.commitment;
+    *result = {opening.digest_prefix, commitment.public_payload, commitment.public_coefficients,
+        offset, opening.digest_prefix_bytes};
+    return cudaSuccess;
+}
+
 cudaError_t record_statement(Duplex* transcript, uint64_t* statement, size_t words,
                             const StatementDigest* placements, unsigned count, cudaStream_t stream) {
     if (!transcript || !statement || !words || (count && !placements)) return cudaErrorInvalidValue;

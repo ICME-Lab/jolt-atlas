@@ -27,6 +27,47 @@ __global__ void send(Send step) {
     channel.store(*step.transcript);
 }
 
+__global__ void opening_session(LayerProof proof) {
+    constexpr char domain[] = "atlas/forward-segment/akita/v1";
+    constexpr size_t prefix = sizeof(domain) - 1;
+    const unsigned lane = threadIdx.x;
+    akita_cuda::DuplexWarp channel;
+    channel.absorb_words(lane < 4 ? proof.standalone_session_id[lane] : 0, 4);
+    const size_t session_size = prefix + proof.reduction_bytes;
+    channel.absorb_words(!lane ? session_size : 0, 1);
+    const size_t words = (session_size + 7) / 8;
+    for (size_t i = 0; i < words; i += 32) {
+        const unsigned count = unsigned(min(size_t{32}, words - i));
+        uint64_t word = 0;
+        if (lane < count) for (unsigned j = 0; j < 8; ++j) {
+            const size_t at = (i + lane) * 8 + j;
+            if (at < session_size) {
+                const uint8_t byte = at < prefix ? uint8_t(domain[at]) : proof.reductions[at - prefix];
+                word |= uint64_t(byte) << (8 * j);
+            }
+        }
+        channel.absorb_words(word, count);
+    }
+    channel.store(*proof.opening_session);
+}
+
+__global__ void assemble(LayerProof proof, const uint8_t* opening,
+                         const akita_cuda::OpeningWireRecords* opening_records, const unsigned* valid) {
+    const auto info = *opening_records;
+    const size_t before = 16 + proof.reduction_bytes;
+    const bool success = *valid && info.success && info.size <= proof.capacity - before;
+    if (!blockIdx.x && !threadIdx.x) *proof.records = {success ? before + info.size : 0, unsigned(success)};
+    if (!success) return;
+    constexpr char magic[] = "QW16PROF";
+    for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < before + info.size;
+         i += size_t(gridDim.x) * blockDim.x) {
+        if (i < 8) proof.bytes[i] = uint8_t(magic[i]);
+        else if (i < 16) proof.bytes[i] = uint8_t(uint64_t(proof.reduction_bytes) >> (8 * (i - 8)));
+        else if (i < before) proof.bytes[i] = proof.reductions[i - 16];
+        else proof.bytes[i] = opening[i - before];
+    }
+}
+
 __global__ void reset(unsigned* valid) { *valid = 1; }
 
 size_t step_bytes(const Reduction<AttentionClaim, AttentionClaimOutput>& r) {
@@ -34,6 +75,35 @@ size_t step_bytes(const Reduction<AttentionClaim, AttentionClaimOutput>& r) {
 }
 
 size_t step_bytes(const Reduction<ScoreClaim, ScoreClaimOutput>& r) { return score_claim_workspace_bytes(r.input); }
+
+size_t step_bytes(const Reduction<AttentionDivision, RelationResult>& r) {
+    return attention_division_workspace_bytes(r.input);
+}
+size_t step_bytes(const Reduction<SiluRelation, SiluResult>& r) {
+    return silu_relation_workspace_bytes(r.input);
+}
+
+size_t step_bytes(ClaimWeights) { return 0; }
+size_t step_bytes(ClaimBatch) { return 0; }
+size_t step_bytes(const Reduction<DenseOpening, DenseOpeningResult>& r) {
+    return dense_opening_workspace_bytes(r.input);
+}
+
+size_t step_bytes(const Reduction<ExponentRelation, RelationResult>& r) {
+    return exponent_relation_workspace_bytes(r.input);
+}
+
+size_t step_bytes(const Reduction<ProjectionBatch, ProjectionBatchOutput>& r) {
+    return projection_batch_workspace_bytes(r.input);
+}
+
+size_t step_bytes(const Reduction<MaximumInput, MaximumOutput>& r) {
+    return maximum_workspace_bytes(r.input);
+}
+
+size_t step_bytes(const Reduction<ProjectionDigitReduction, ProjectionDigitResult>& r) {
+    return projection_digits_workspace_bytes(r.input);
+}
 
 size_t step_bytes(Draw) { return 0; }
 size_t step_bytes(Send) { return 0; }
@@ -46,9 +116,7 @@ cudaError_t record(Draw step, void*, size_t, cudaStream_t stream) {
 }
 
 cudaError_t record(Send step, void*, size_t, cudaStream_t stream) {
-    if (!step.transcript || !step.values || !step.proof || !step.count) return cudaErrorInvalidValue;
-    send<<<1, 32, 0, stream>>>(step);
-    return cudaPeekAtLastError();
+    return record_field_message(step, stream);
 }
 
 cudaError_t record(const Reduction<ProductInput, ProductOutput>& r, void* work, size_t bytes, cudaStream_t stream) {
@@ -71,6 +139,45 @@ cudaError_t record(const Reduction<AttentionClaim, AttentionClaimOutput>& r, voi
 cudaError_t record(const Reduction<ScoreClaim, ScoreClaimOutput>& r, void* work, size_t bytes,
                    cudaStream_t stream) {
     return record_score_claim(r.input, r.output, work, bytes, stream);
+}
+
+cudaError_t record(const Reduction<AttentionDivision, RelationResult>& r, void* work, size_t bytes,
+                   cudaStream_t stream) {
+    return record_attention_division(r.input, r.output, work, bytes, stream);
+}
+cudaError_t record(const Reduction<SiluRelation, SiluResult>& r, void* work, size_t bytes, cudaStream_t stream) {
+    return record_silu_relation(r.input, r.output, work, bytes, stream);
+}
+
+cudaError_t record(ClaimBatch batch, void*, size_t, cudaStream_t stream) {
+    return record_claim_batch(batch, stream);
+}
+cudaError_t record(ClaimWeights weights, void*, size_t, cudaStream_t stream) {
+    return record_claim_weights(weights, stream);
+}
+cudaError_t record(const Reduction<DenseOpening, DenseOpeningResult>& r, void* work, size_t bytes,
+                   cudaStream_t stream) {
+    return record_dense_opening(r.input, r.output, work, bytes, stream);
+}
+
+cudaError_t record(const Reduction<ExponentRelation, RelationResult>& r, void* work, size_t bytes,
+                   cudaStream_t stream) {
+    return record_exponent_relation(r.input, r.output, work, bytes, stream);
+}
+
+cudaError_t record(const Reduction<ProjectionBatch, ProjectionBatchOutput>& r, void* work, size_t bytes,
+                   cudaStream_t stream) {
+    return record_projection_batch(r.input, r.output, work, bytes, stream);
+}
+
+cudaError_t record(const Reduction<MaximumInput, MaximumOutput>& r, void* work, size_t bytes,
+                   cudaStream_t stream) {
+    return record_maximum(r.input, r.output, work, bytes, stream);
+}
+
+cudaError_t record(const Reduction<ProjectionDigitReduction, ProjectionDigitResult>& r, void* work, size_t bytes,
+                   cudaStream_t stream) {
+    return record_projection_digits(r.input, r.output, work, bytes, stream);
 }
 
 size_t input_bytes(akita_cuda::CommitmentWorkspace w) {
@@ -103,7 +210,8 @@ cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStr
         status = std::visit([&](const auto& step) { return record(step, work, bytes, stream); }, in.steps[i]);
         if (status != cudaSuccess) return status;
     }
-    return cudaSuccess;
+    if (in.proof.opening_session) opening_session<<<1, 32, 0, stream>>>(in.proof);
+    return cudaPeekAtLastError();
 }
 
 } // namespace
@@ -121,9 +229,18 @@ cudaError_t record_challenges(Draw step, cudaStream_t stream) {
 }
 
 
+cudaError_t record_field_message(Send step, cudaStream_t stream) {
+    if (!step.transcript || (step.count && (!step.values || !step.proof))) return cudaErrorInvalidValue;
+    if (!step.count) return cudaSuccess;
+    send<<<1, 32, 0, stream>>>(step);
+    return cudaPeekAtLastError();
+}
+
 struct LayerPlan {
     cudaGraphExec_t model;
     const akita_cuda::AkitaOpeningPlan* opening;
+    LayerProof proof;
+    const unsigned* valid;
 };
 
 size_t layer_workspace_bytes(const LayerInput& in) {
@@ -147,6 +264,11 @@ cudaError_t prepare_layer(LayerPlan** result, const LayerInput& in, void* work, 
         !in.commitments || (in.fresh_count && !in.fresh_groups)) return cudaErrorInvalidValue;
     const auto* opening = akita_cuda::opening_graph(in.opening);
     if (!opening) return cudaErrorInvalidValue;
+    const auto proof = in.proof;
+    if (proof.opening_session && (!proof.standalone_session_id || !proof.reductions ||
+        !proof.bytes || !proof.records || proof.capacity < 16 || proof.reduction_bytes > proof.capacity - 16 ||
+        akita_cuda::opening_capacity(opening) > proof.capacity - 16 - proof.reduction_bytes))
+        return cudaErrorInvalidValue;
     if (cublasSetStream(in.blas, stream) != CUBLAS_STATUS_SUCCESS ||
         cublasSetPointerMode(in.blas, CUBLAS_POINTER_MODE_HOST) != CUBLAS_STATUS_SUCCESS) return cudaErrorUnknown;
     auto status = cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal);
@@ -159,7 +281,7 @@ cudaError_t prepare_layer(LayerPlan** result, const LayerInput& in, void* work, 
     if (status == cudaSuccess) status = cudaGraphInstantiate(&executable, capture, 0);
     if (capture) cudaGraphDestroy(capture);
     if (status != cudaSuccess) return status;
-    auto* plan = new (std::nothrow) LayerPlan{executable, opening};
+    auto* plan = new (std::nothrow) LayerPlan{executable, opening, proof, in.trace.valid};
     if (!plan) {
         cudaGraphExecDestroy(executable);
         return cudaErrorMemoryAllocation;
@@ -170,8 +292,13 @@ cudaError_t prepare_layer(LayerPlan** result, const LayerInput& in, void* work, 
 
 cudaError_t launch_layer(const LayerPlan* layer, cudaStream_t stream) {
     if (!layer) return cudaErrorInvalidValue;
-    const auto status = cudaGraphLaunch(layer->model, stream);
-    return status == cudaSuccess ? akita_cuda::launch_opening_graph(layer->opening, stream) : status;
+    auto status = cudaGraphLaunch(layer->model, stream);
+    if (status == cudaSuccess) status = akita_cuda::launch_opening_graph(layer->opening, stream);
+    if (status != cudaSuccess || !layer->proof.opening_session) return status;
+    const unsigned blocks = unsigned(std::min<size_t>((layer->proof.capacity - 1) / 128 + 1, 4096));
+    assemble<<<blocks, 128, 0, stream>>>(layer->proof, akita_cuda::opening_bytes(layer->opening),
+        akita_cuda::opening_records(layer->opening), layer->valid);
+    return cudaPeekAtLastError();
 }
 
 void free_layer(LayerPlan* layer) {

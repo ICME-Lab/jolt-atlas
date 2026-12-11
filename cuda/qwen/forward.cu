@@ -215,7 +215,8 @@ cublasStatus_t record_forward(cublasHandle_t handle, cudaStream_t stream, Forwar
     }
     status = record_attention(handle, stream, a,
         {trace.query, trace.key, trace.value, in.exponent},
-        {trace.attended, trace.attention_rows, trace.valid, trace.attention_scores}, work, bytes - temp_bytes);
+        {trace.attended, trace.attention_rows, trace.valid, trace.attention_scores,
+         trace.attention_maximum, trace.attention_winner}, work, bytes - temp_bytes);
     if (status == CUBLAS_STATUS_SUCCESS) status = project(3, trace.attended, trace.attention_output, nullptr, true);
     if (status != CUBLAS_STATUS_SUCCESS) return status;
     residual<<<blocks(hidden), threads, 0, stream>>>(in.hidden, trace.attention_output, trace.residual,

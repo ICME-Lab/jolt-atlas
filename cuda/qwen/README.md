@@ -26,10 +26,17 @@ the local patches to a generated checkout in `build/akita-grouped`.
   graph on the same stream. The layer arena can be shared across forward,
   commitment and model reductions, which execute in sequence.
 
-The CUDA layer API accepts prepared descriptors. The full v16 lowering,
-including native selector destination mapping, the remaining specialized
-relations, cross-operator claim routing, and model proof assembly is still open.
-The component tests do not exercise acceptance of a full model proof.
+- `projection-proof.cu`, `maximum.cu` and `relations.cu` record the grouped
+  projections, sparse causal maximum, attention division, shifted exponent
+  relation and SiLU. `claims.cu` batches evaluations, routes their weights,
+  and reduces signed projection outputs to their digit evaluations.
+- The standalone path in `layer.cu` initializes the Akita transcript from
+  the model reduction bytes and assembles the v16 proof envelope on the device.
+
+The CUDA layer API accepts prepared descriptors. A full v16 layer still needs
+the mapping from the public statement to the ordered CUDA steps and their
+native witness destinations. A complete layer proof has yet to be checked by
+the Rust verifier.
 
 ```sh
 make -C cuda/qwen all components-check CUDA_ARCH=sm_103
@@ -38,8 +45,8 @@ cuda/qwen/build/sm_103/components-check /tmp/qwen-trace-oracle
 ```
 
 The last command requires an NVIDIA GPU. With no oracle argument, it
-checks compressed product rounds, a padded lookup and a native selector
-shard. With an oracle it also checks the Qwen block's final hidden state
+checks compressed product rounds, a padded lookup, a native selector
+shard, signed projection digits, and a sparse causal maximum reduction. With an oracle it also checks the Qwen block's final hidden state
 against the CPU fixture.
 
 ## Grouped Akita opening

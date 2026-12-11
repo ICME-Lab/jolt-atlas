@@ -2,8 +2,13 @@
 
 #include "attention-proof.cuh"
 #include "forward.cuh"
+#include "claims.cuh"
 #include "lookup.cuh"
+#include "maximum.cuh"
 #include "pcs.cuh"
+#include "opening_wire.cuh"
+#include "relations.cuh"
+#include "projection-proof.cuh"
 #include "scores.cuh"
 
 #include <variant>
@@ -27,6 +32,8 @@ struct Send {
     uint8_t* proof;
 };
 
+cudaError_t record_field_message(Send step, cudaStream_t stream);
+
 template<class Input, class Output> struct Reduction {
     Input input;
     Output output;
@@ -34,7 +41,11 @@ template<class Input, class Output> struct Reduction {
 
 using LayerStep = std::variant<Draw, Send, Reduction<ProductInput, ProductOutput>,
     Reduction<LookupInput, LookupOutput>, Reduction<SelectorInput, SelectorOutput>,
-    Reduction<AttentionClaim, AttentionClaimOutput>, Reduction<ScoreClaim, ScoreClaimOutput>>;
+    Reduction<AttentionClaim, AttentionClaimOutput>, Reduction<ScoreClaim, ScoreClaimOutput>,
+    Reduction<AttentionDivision, RelationResult>, Reduction<ExponentRelation, RelationResult>, Reduction<SiluRelation, SiluResult>,
+    ClaimWeights, ClaimBatch, Reduction<DenseOpening, DenseOpeningResult>, Reduction<ProjectionBatch, ProjectionBatchOutput>,
+    Reduction<MaximumInput, MaximumOutput>,
+    Reduction<ProjectionDigitReduction, ProjectionDigitResult>>;
 
 struct LayerStatement {
     akita_cuda::Duplex* transcript;
@@ -43,6 +54,18 @@ struct LayerStatement {
     size_t count;
     const StatementDigest* digests;
     unsigned digest_count;
+};
+
+// Standalone v16 wire output. The grouped OpeningInput.previous must point
+// to opening_session, and its public preamble begins at the Akita protocol tag.
+struct LayerProof {
+    const uint64_t* standalone_session_id; // four device words from Spongefish
+    akita_cuda::Duplex* opening_session;
+    const uint8_t* reductions; // device, ordered model proof bytes
+    size_t reduction_bytes;
+    uint8_t* bytes; // device, QW16PROF
+    size_t capacity;
+    akita_cuda::OpeningWireRecords* records;
 };
 
 struct LayerInput {
@@ -59,6 +82,7 @@ struct LayerInput {
     const LayerStep* steps; // host, v16 proof-message order
     unsigned step_count;
     const akita_cuda::OpeningPlan* opening;
+    LayerProof proof{}; // omit for staged folds and intermediate layer graphs
 };
 
 struct LayerPlan;

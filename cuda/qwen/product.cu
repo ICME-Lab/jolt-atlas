@@ -1,5 +1,6 @@
 #include "product.cuh"
 #include "proof_wire.cuh"
+#include "operand.cuh"
 
 #include <algorithm>
 
@@ -50,24 +51,6 @@ Scratch scratch(Arena& arena, ProductInput in) {
         arena.take<Ext>((width / 4) * in.column_count)};
 }
 
-__device__ Ext row(ProductColumn c, size_t index) {
-    if (index >= c.live) return {};
-    if (c.indices) {
-        index = c.indices[index];
-        if (index == UINT32_MAX) return {};
-    }
-    index *= c.stride;
-    if (c.extension) return c.extension[index];
-    if (c.base) return {c.base[index], 0};
-    if (c.digit) return {c.digit[index], 0};
-    if (c.signed_word) return akita_cuda::signed_digit(c.signed_word[index]);
-    if (c.score) {
-        const int64_t value = c.score[index];
-        const uint64_t bits = uint64_t(value);
-        return {value < 0 ? akita_cuda::sub(0, uint64_t{0} - bits) : bits, 0};
-    }
-    return c.constant;
-}
 
 __device__ Ext eq(const Ext* anchor, unsigned bits, size_t i) {
     Ext out = one();
@@ -150,15 +133,15 @@ __device__ Pair load(ProductInput in, const Ext* previous, unsigned column, size
     using akita_cuda::fold;
     if (!round) {
         const auto source = in.columns[column];
-        return {row(source, 2 * pair), row(source, 2 * pair + 1)};
+        return {column_value(source, 2 * pair), column_value(source, 2 * pair + 1)};
     }
     if (previous) {
         const Ext* src = previous + size_t(column) * pairs * 4 + 4 * pair;
         return {fold(src[0], src[1], r), fold(src[2], src[3], r)};
     }
     const auto source = in.columns[column];
-    return {fold(row(source, 4 * pair), row(source, 4 * pair + 1), r),
-            fold(row(source, 4 * pair + 2), row(source, 4 * pair + 3), r)};
+    return {fold(column_value(source, 4 * pair), column_value(source, 4 * pair + 1), r),
+            fold(column_value(source, 4 * pair + 2), column_value(source, 4 * pair + 3), r)};
 }
 
 __global__ void partials(ProductInput in, ProductOutput out, Scratch s, const Ext* previous,
@@ -282,10 +265,10 @@ __device__ void send_terminal(ProductInput in, ProductOutput out, const Ext* val
 
 __global__ void finish(ProductInput in, ProductOutput out, Scratch s, const Ext* previous) {
     for (unsigned c = threadIdx.x; c < in.column_count; c += 32) {
-        if (in.variables == 0) out.terminal[c] = row(in.columns[c], 0);
+        if (in.variables == 0) out.terminal[c] = column_value(in.columns[c], 0);
         else {
             const Pair x = previous ? Pair{previous[2 * c], previous[2 * c + 1]} :
-                                       Pair{row(in.columns[c], 0), row(in.columns[c], 1)};
+                                       Pair{column_value(in.columns[c], 0), column_value(in.columns[c], 1)};
             out.terminal[c] = akita_cuda::fold(x.a, x.b, out.point[in.variables - 1]);
         }
     }
@@ -305,9 +288,9 @@ __global__ void resident(ProductInput in, ProductOutput out, Scratch s, unsigned
         const unsigned col = at / width;
         const size_t i = at % width;
         const auto source = in.columns[col];
-        if (!first) shared[at] = row(source, i);
+        if (!first) shared[at] = column_value(source, i);
         else if (previous) shared[at] = akita_cuda::fold(previous[2 * at], previous[2 * at + 1], challenge);
-        else shared[at] = akita_cuda::fold(row(source, 2 * i), row(source, 2 * i + 1), challenge);
+        else shared[at] = akita_cuda::fold(column_value(source, 2 * i), column_value(source, 2 * i + 1), challenge);
     }
     __syncthreads();
     unsigned side = 0;

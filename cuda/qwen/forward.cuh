@@ -25,6 +25,8 @@ struct ForwardTrace {
     int64_t* attention_scores;
     const AttentionRow* attention_rows;
     unsigned* valid;
+    int64_t* attention_maximum{};
+    uint16_t* attention_winner{};
 };
 
 struct ForwardDigits {

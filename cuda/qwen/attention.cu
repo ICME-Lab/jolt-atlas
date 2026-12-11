@@ -146,6 +146,11 @@ __global__ void exponent(AttentionShape s, AttentionInput in, AttentionOutput ou
     }
     __syncthreads();
     hi = maxima[0];
+    if (!lane) {
+        const size_t slot = size_t(head) * s.tokens + row;
+        if (out.retained_maximum) out.retained_maximum[slot] = hi.score;
+        if (out.retained_winner) out.retained_winner[slot] = hi.key;
+    }
     if (lane < 16 && dest.winner[lane]) *dest.winner[lane] = (hi.key >> lane) & 1;
     int64_t sum = 0;
     const uint64_t mask = (uint64_t{1} << s.exponent_shift) - 1;

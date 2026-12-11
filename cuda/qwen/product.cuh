@@ -4,6 +4,15 @@
 
 namespace qwen_cuda {
 
+struct ProductDigits {
+    const uint8_t* digit[16];
+    unsigned stride[16]; // zero denotes unit stride
+    unsigned count;
+    uint64_t bias;
+    unsigned entries;
+    const int32_t* table; // optional public LUT, indexed by the decoded unsigned key
+};
+
 struct ProductColumn {
     const uint64_t* base;
     const Ext* extension;
@@ -14,6 +23,10 @@ struct ProductColumn {
     const uint32_t* indices{}; // UINT32_MAX selects zero
     size_t stride{1};
     Ext constant{}; // used when no source pointer is present
+    const ProductDigits* packed{};
+    unsigned width{}, pitch{}, row_stride{}; // optional rectangular view, row_stride=0 broadcasts columns
+    bool broadcast{};
+    bool causal{}; // packed triangular rows, zero above the diagonal
 };
 
 struct ProductTerm {

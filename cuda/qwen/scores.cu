@@ -17,10 +17,17 @@ __host__ __device__ unsigned level_tiles(unsigned n, unsigned half) {
     return n / (2 * half) + unsigned(n % (2 * half) > half);
 }
 
-unsigned tile_count(unsigned n) {
-    unsigned count = n;
-    for (unsigned half = 1; half < n; half *= 2) count += level_tiles(n, half);
-    return count;
+__host__ __device__ unsigned tile_count(unsigned n) {
+    return n ? 2 * n - 1 : 0;
+}
+
+unsigned tile_count(ScoreBatch in) {
+    return in.tiles ? in.tiles : tile_count(in.tokens);
+}
+
+__device__ unsigned excluded(ScoreHead head, unsigned tokens) {
+    return head.recent && head.sinks < tokens && head.recent < tokens - head.sinks
+        ? tokens - head.sinks - head.recent : 0;
 }
 
 struct Tile { unsigned q_begin, q_end, k_begin, k_end; };
@@ -63,12 +70,12 @@ struct Arena {
 };
 
 ProductInput contraction(ScoreBatch in, Storage s) {
-    const unsigned bits = log_size(in.width) + log_size(tile_count(in.tokens));
+    const unsigned bits = log_size(in.width) + log_size(tile_count(in));
     return {s.columns, s.term, 2 * in.count, in.count, bits, bits, nullptr, in.claim, in.transcript};
 }
 
 Storage storage(ScoreBatch in, Arena& a) {
-    const unsigned tiles = tile_count(in.tokens), channels = 1u << log_size(in.width);
+    const unsigned tiles = tile_count(in), channels = 1u << log_size(in.width);
     const size_t n = size_t(tiles) * channels;
     Storage s{a.take<Ext>(size_t(in.count) * in.tokens), a.take<Ext>(size_t(in.count) * in.tokens),
         a.take<Ext>(in.count * n), a.take<Ext>(in.count * n),
@@ -80,7 +87,8 @@ Storage storage(ScoreBatch in, Arena& a) {
 
 bool supported(ScoreBatch in) {
     return in.count && in.count <= 65535 && in.tokens && in.tokens <= 65535 && in.width && in.width <= 1024 &&
-        in.query_stride >= in.width && in.key_stride >= in.width;
+        in.query_stride >= in.width && in.key_stride >= in.width &&
+        (!in.tiles || (in.tiles >= tile_count(in.tokens) && in.tiles <= 2 * tile_count(in.tokens)));
 }
 
 __global__ void basis(ScoreBatch in, Storage s, unsigned bits, size_t columns) {
@@ -113,14 +121,40 @@ __device__ Ext project(const int32_t* tensor, unsigned stride, unsigned begin, u
 
 __global__ void operands(ScoreBatch in, Storage s, unsigned channels) {
     const unsigned id = blockIdx.x, h = blockIdx.y;
-    const auto t = tile(in.tokens, id);
     const auto head = in.heads[h];
     const size_t base = (size_t(h) * gridDim.x + id) * channels;
     const size_t offset = size_t(h) * in.tokens;
-    for (unsigned c = threadIdx.x; c < channels; c += threads) {
-        s.q[base + c] = c < in.width ? project(head.query, in.query_stride, t.q_begin, t.q_end, c, s.q_basis + offset) : Ext{};
-        s.k[base + c] = c < in.width ? project(head.key, in.key_stride, t.k_begin, t.k_end, c, s.k_basis + offset) : Ext{};
+    const unsigned full = tile_count(in.tokens), omitted = excluded(head, in.tokens);
+    Tile t{};
+    const bool subtract = id >= full;
+    if (!subtract) {
+        t = tile(in.tokens, id);
+    } else if (id - full < tile_count(omitted)) {
+        t = tile(omitted, id - full);
+        t.q_begin += in.tokens - omitted;
+        t.q_end += in.tokens - omitted;
+        t.k_begin += head.sinks;
+        t.k_end += head.sinks;
     }
+    for (unsigned c = threadIdx.x; c < channels; c += threads) {
+        const auto q = c < in.width && t.q_end ? project(head.query, in.query_stride, t.q_begin, t.q_end, c, s.q_basis + offset) : Ext{};
+        const auto k = c < in.width && t.k_end ? project(head.key, in.key_stride, t.k_begin, t.k_end, c, s.k_basis + offset) : Ext{};
+        s.q[base + c] = subtract ? Ext{} - q : q;
+        s.k[base + c] = k;
+    }
+}
+
+__device__ Ext tile_weight(const Ext* point, unsigned bits, unsigned n, unsigned i,
+                           unsigned base, bool query) {
+    Ext result = equality(point, bits, base + i);
+    base += n;
+    for (unsigned half = 1; half < n; half *= 2) {
+        const unsigned interval = i / (2 * half);
+        if ((2 * interval + 1) * half < n && bool(i & half) == query)
+            result = result + equality(point, bits, base + interval);
+        base += level_tiles(n, half);
+    }
+    return result;
 }
 
 __global__ void terminal_basis(ScoreBatch in, ScoreBatchOutput out, Storage s,
@@ -132,6 +166,7 @@ __global__ void terminal_basis(ScoreBatch in, ScoreBatchOutput out, Storage s,
     if (!h && i < in.width) out.channel_weights[i] = equality(out.point, channel_bits, i);
     if (i >= in.tokens) return;
     const Ext* point = out.point + channel_bits;
+    const unsigned full = tile_count(in.tokens), omitted = excluded(head, in.tokens);
     const Ext diagonal = equality(point, tile_bits, i);
     Ext q = diagonal, k = diagonal;
     unsigned base = in.tokens;
@@ -144,6 +179,10 @@ __global__ void terminal_basis(ScoreBatch in, ScoreBatchOutput out, Storage s,
         }
         base += level_tiles(in.tokens, half);
     }
+    if (omitted && i >= in.tokens - omitted)
+        q = q - tile_weight(point, tile_bits, omitted, i - (in.tokens - omitted), full, true);
+    if (omitted && i >= head.sinks && i - head.sinks < omitted)
+        k = k + tile_weight(point, tile_bits, omitted, i - head.sinks, full, false);
     head.query_weights[i] = s.q_basis[offset + i] * q;
     head.key_weights[i] = s.k_basis[offset + i] * k;
 }
@@ -166,7 +205,7 @@ cudaError_t record_score_batch(ScoreBatch in, ScoreBatchOutput out, void* memory
         return cudaErrorInvalidValue;
     Arena a{static_cast<uint8_t*>(memory)};
     const auto s = storage(in, a);
-    const unsigned tiles = tile_count(in.tokens), columns = 1u << log_size(in.width);
+    const unsigned tiles = tile_count(in), columns = 1u << log_size(in.width);
     basis<<<dim3((in.tokens + threads - 1) / threads, in.count), threads, 0, stream>>>(in, s, log_size(in.tokens), size_t(tiles) * columns);
     operands<<<dim3(tiles, in.count), threads, 0, stream>>>(in, s, columns);
     const auto product = contraction(in, s);

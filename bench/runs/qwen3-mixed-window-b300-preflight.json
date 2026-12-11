@@ -1,0 +1,145 @@
+{
+  "model": "Qwen3-0.6B",
+  "target_gpu": "NVIDIA B300",
+  "tokens": 4096,
+  "layers": [
+    {
+      "layer": 1,
+      "head_windows": [
+        0,
+        0,
+        512,
+        512,
+        1024,
+        1024,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        512,
+        512,
+        1024,
+        1024
+      ],
+      "kept_pairs": 90520704,
+      "omitted_pairs": 43729792
+    },
+    {
+      "layer": 2,
+      "head_windows": [
+        1024,
+        1024,
+        512,
+        512,
+        0,
+        0,
+        512,
+        512,
+        1024,
+        1024,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kept_pairs": 90520704,
+      "omitted_pairs": 43729792
+    },
+    {
+      "layer": 3,
+      "head_windows": [
+        512,
+        512,
+        0,
+        0,
+        1024,
+        1024,
+        0,
+        0,
+        1024,
+        1024,
+        0,
+        0,
+        512,
+        512,
+        0,
+        0
+      ],
+      "kept_pairs": 90520704,
+      "omitted_pairs": 43729792
+    },
+    {
+      "layer": 4,
+      "head_windows": [
+        0,
+        0,
+        512,
+        512,
+        512,
+        512,
+        1024,
+        1024,
+        1024,
+        1024,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "kept_pairs": 90520704,
+      "omitted_pairs": 43729792
+    },
+    {
+      "layer": 5,
+      "head_windows": [
+        512,
+        512,
+        0,
+        0,
+        512,
+        512,
+        1024,
+        1024,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1024,
+        1024
+      ],
+      "kept_pairs": 90520704,
+      "omitted_pairs": 43729792
+    }
+  ],
+  "sink_tokens": 32,
+  "reference": "qwen3-profile-tradeoffs.json",
+  "kept_pairs_per_head": {
+    "0": 8390656,
+    "512": 2080528,
+    "1024": 3768336
+  },
+  "causal_pairs_per_layer": 134250496,
+  "omitted_pairs_first_five_layers": 218648960,
+  "projected_first_layer_shout_rows_removed_by_windows": 349838336,
+  "projected_first_layer_shout_rows_removed_by_combined_profile": 734239736,
+  "cuda_benchmark_completed": false,
+  "checks": {
+    "rust_score_reduction": "Mixed windows and full causal heads verified together in the isolated reduction.",
+    "rust_existing_qwen_layer": "Four forward segment tests passed, one existing schedule search ignored.",
+    "sm103_score_kernel": "Compiled locally, GPU execution pending."
+  },
+  "benchmark_blockers": [
+    "The checkpoint exporter and complete CUDA proof still use the full triangular attention layout.",
+    "Maximum selection, exponent lookup, weighted-value contraction, and selector claims need the same compact pair ordering.",
+    "The 4,096-token five-layer Akita schedule has not been generated for the completed mixed-window layout."
+  ],
+  "b300_pod_started": false
+}

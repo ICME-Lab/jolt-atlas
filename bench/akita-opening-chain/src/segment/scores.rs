@@ -9,6 +9,63 @@ pub struct Head {
     pub(super) width: usize,
     pub(super) query: Vec<Option<usize>>,
     pub(super) key: Vec<Option<usize>>,
+    pub(super) window: Window,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Window {
+    pub(super) sinks: usize,
+    pub(super) recent: usize,
+}
+
+impl Window {
+    fn excluded(self, tokens: usize) -> usize {
+        if self.recent == 0 {
+            return 0;
+        }
+        tokens
+            .saturating_sub(self.sinks)
+            .saturating_sub(self.recent)
+    }
+
+    fn pairs(self, tokens: usize) -> usize {
+        triangle(tokens) - triangle(self.excluded(tokens))
+    }
+
+    fn ranges(self, row: usize) -> [Range<usize>; 2] {
+        let end = row + 1;
+        let prefix = if self.recent == 0 {
+            end
+        } else {
+            end.min(self.sinks)
+        };
+        let recent = end.saturating_sub(self.recent).max(prefix);
+        [0..prefix, recent..end]
+    }
+
+    fn keys(self, row: usize) -> impl Iterator<Item = usize> {
+        self.ranges(row).into_iter().flatten()
+    }
+
+    fn rank(self, row: usize, key: usize) -> Option<usize> {
+        let [prefix, recent] = self.ranges(row);
+        if prefix.contains(&key) {
+            Some(key)
+        } else {
+            recent
+                .contains(&key)
+                .then(|| key - recent.start + prefix.end)
+        }
+    }
+
+    fn key(self, row: usize, rank: usize) -> usize {
+        let [prefix, recent] = self.ranges(row);
+        if rank < prefix.end {
+            rank
+        } else {
+            recent.start + rank - prefix.end
+        }
+    }
 }
 
 fn tiles(n: usize) -> Vec<(Range<usize>, Range<usize>)> {
@@ -37,7 +94,29 @@ impl Head {
     }
 
     fn end(&self) -> usize {
-        self.start + triangle(self.tokens())
+        self.start + self.window.pairs(self.tokens())
+    }
+
+    fn signed_tiles(&self) -> impl Iterator<Item = (Range<usize>, Range<usize>, bool)> {
+        let excluded = self.window.excluded(self.tokens());
+        let query = self.window.sinks + self.window.recent;
+        let key = self.window.sinks;
+        tiles(self.tokens())
+            .into_iter()
+            .map(|(q, k)| (q, k, false))
+            .chain(tiles(excluded).into_iter().map(move |(q, k)| {
+                (
+                    query + q.start..query + q.end,
+                    key + k.start..key + k.end,
+                    true,
+                )
+            }))
+    }
+
+    fn tile_slots(&self) -> usize {
+        let excluded = self.window.excluded(self.tokens());
+        let tile_count = |n: usize| (2 * n).saturating_sub(1);
+        (tile_count(self.tokens()) + tile_count(excluded)).next_power_of_two()
     }
 
     pub(super) fn bind(
@@ -67,24 +146,38 @@ impl Head {
                 );
             }
         }
+        if self.window.recent != 0 {
+            append_word(bytes, self.window.sinks);
+            append_word(bytes, self.window.recent);
+        }
         Ok(())
     }
 
-    fn columns(&self, source: WitnessView<'_>, rows: &[E], keys: &[E]) -> Vec<Column<'static>> {
-        let tiles = tiles(self.tokens());
+    fn columns(
+        &self,
+        source: WitnessView<'_>,
+        rows: &[E],
+        keys: &[E],
+        tile_slots: usize,
+    ) -> Vec<Column<'static>> {
         let channels = self.width.next_power_of_two();
-        let tile_count = tiles.len().next_power_of_two();
+        let tiles: Vec<_> = self.signed_tiles().collect();
         [&self.query, &self.key]
             .into_iter()
             .zip([rows, keys])
             .enumerate()
             .map(|(side, (cells, weights))| {
-                let mut values = vec![E::zero(); tile_count * channels];
-                for (tile, (left, right)) in tiles.iter().enumerate() {
-                    let span = if side == 0 { left } else { right };
-                    for row in span.clone() {
+                let mut values = vec![E::zero(); tile_slots * channels];
+                for (tile, (left, right, subtract)) in tiles.iter().enumerate() {
+                    let span = if side == 0 { left.clone() } else { right.clone() };
+                    for row in span {
+                        let weight = if side == 0 && *subtract {
+                            -weights[row]
+                        } else {
+                            weights[row]
+                        };
                         for col in 0..self.width {
-                            values[tile * channels + col] += weights[row].mul_base(
+                            values[tile * channels + col] += weight.mul_base(
                                 source
                                     .get(self.groups[side], cells[row * self.width + col].unwrap()),
                             );
@@ -104,15 +197,15 @@ impl Head {
         keys: &[E],
     ) -> Vec<OpeningForm<'_>> {
         let channel_vars = self.width.next_power_of_two().ilog2() as usize;
-        let tiles = tiles(self.tokens());
         let (channel_point, tile_point) = point.split_at(channel_vars);
         let channel_weights: Rc<[E]> = equality(channel_point)[..self.width].into();
         let tile_weights = equality(tile_point);
         let mut query_weight = vec![E::zero(); self.tokens()];
         let mut key_weight = vec![E::zero(); self.tokens()];
-        for ((left, right), &weight) in tiles.into_iter().zip(&tile_weights) {
+        for ((left, right, subtract), &weight) in self.signed_tiles().zip(&tile_weights) {
+            let query_mix = if subtract { -weight } else { weight };
             for row in left {
-                query_weight[row] += weight * rows[row];
+                query_weight[row] += query_mix * rows[row];
             }
             for key in right {
                 key_weight[key] += weight * keys[key];
@@ -194,6 +287,11 @@ pub(super) fn reduce<'a>(
         }
         let n = shape.0.next_power_of_two();
         let vars = n.ilog2() as usize;
+        let tile_slots = heads
+            .iter()
+            .map(Head::tile_slots)
+            .max()
+            .ok_or("missing score heads")?;
         let terms: Vec<_> = (0..heads.len())
             .map(|i| (E::one(), 2 * i, 2 * i + 1))
             .collect();
@@ -208,9 +306,9 @@ pub(super) fn reduce<'a>(
                     });
                     let mut values = vec![E::zero(); n * n];
                     for row in 0..head.tokens() {
-                        for key in 0..=row {
-                            values[row * n + key] =
-                                ext(view.get(GROUP, head.start + triangle(row) + key));
+                        let offset = head.start + head.window.pairs(row);
+                        for (rank, key) in head.window.keys(row).enumerate() {
+                            values[row * n + key] = ext(view.get(GROUP, offset + rank));
                         }
                     }
                     [Column::Dense(weights), Column::Dense(values)]
@@ -235,8 +333,7 @@ pub(super) fn reduce<'a>(
             claims.push(terminal[1]);
         }
 
-        let variables =
-            shape.1.next_power_of_two().ilog2() + tiles(shape.0).len().next_power_of_two().ilog2();
+        let variables = shape.1.next_power_of_two().ilog2() + tile_slots.ilog2();
         let mixing = batch_weights(channel, *stage, 0, heads.len())?;
         let claim = claims
             .into_iter()
@@ -250,7 +347,7 @@ pub(super) fn reduce<'a>(
         let columns = witness.map(|view| {
             heads
                 .iter()
-                .flat_map(|head| head.columns(view, &rows, &keys))
+                .flat_map(|head| head.columns(view, &rows, &keys, tile_slots))
                 .collect()
         });
         let (point, terminal) = channel.reduce(
@@ -273,13 +370,14 @@ pub(super) fn reduce<'a>(
             let vars = n.ilog2() as usize;
             let score = |position: usize| {
                 let (row, key) = (position / n, position % n);
-                if row < head.tokens() && key <= row {
-                    ext(witness
-                        .unwrap()
-                        .get(GROUP, head.start + triangle(row) + key))
-                } else {
-                    E::zero()
-                }
+                (row < head.tokens())
+                    .then(|| head.window.rank(row, key))
+                    .flatten()
+                    .map_or_else(E::zero, |rank| {
+                        ext(witness
+                            .unwrap()
+                            .get(GROUP, head.start + head.window.pairs(row) + rank))
+                    })
             };
             let (columns, mut claim) = if witness.is_some() {
                 let mut weights = vec![E::zero(); n * n];
@@ -316,8 +414,8 @@ pub(super) fn reduce<'a>(
             let rows = equality(&point[vars..]);
             check_score_coefficient(head, run, forms, &mix, &rows, &keys, terminal[0])?;
             *stage += 1;
-            let variables = head.width.next_power_of_two().ilog2()
-                + tiles(head.tokens()).len().next_power_of_two().ilog2();
+            let tile_slots = head.tile_slots();
+            let variables = head.width.next_power_of_two().ilog2() + tile_slots.ilog2();
             let (point, terminal) = channel.reduce(
                 *stage,
                 variables as usize,
@@ -325,7 +423,7 @@ pub(super) fn reduce<'a>(
                 terminal[1],
                 &[(E::one(), 0, 1)],
                 2,
-                witness.map(|view| head.columns(view, &rows, &keys)),
+                witness.map(|view| head.columns(view, &rows, &keys, tile_slots)),
             )?;
             openings.extend(head.openings(&point, &terminal, &rows, &keys));
             *stage += 1;
@@ -344,15 +442,18 @@ fn score_coefficients(
     mixing: &[E],
     mut visit: impl FnMut(usize, usize, E),
 ) {
-    let mut rows = Vec::with_capacity(head.end() - head.start);
-    for row in 0..head.tokens() {
-        rows.extend(std::iter::repeat_n(row, row + 1));
-    }
+    let offsets: Vec<_> = (0..=head.tokens())
+        .map(|row| head.window.pairs(row))
+        .collect();
     for (form, positions) in runs {
         let (_, indices, basis, _) = &forms[*form];
+        let mut row = 0;
         basis.visit(indices, positions.clone(), mixing[*form], |cell, weight| {
-            let row = rows[cell - head.start];
-            visit(row, cell - head.start - triangle(row), weight);
+            let offset = cell - head.start;
+            if offset < offsets[row] || offset >= offsets[row + 1] {
+                row = offsets.partition_point(|&first| first <= offset) - 1;
+            }
+            visit(row, head.window.key(row, offset - offsets[row]), weight);
         });
     }
 }
@@ -382,23 +483,46 @@ mod tests {
 
     #[test]
     fn batched_heads_share_contraction_rounds() -> Result<()> {
-        check_virtual_scores(3, 4, 2, true)
+        check_virtual_scores(3, 4, &[Window::default(); 2], true)
+    }
+
+    #[test]
+    fn mixed_windows_reduce_only_visible_scores() -> Result<()> {
+        let windows = [
+            Window::default(),
+            Window {
+                sinks: 2,
+                recent: 4,
+            },
+            Window {
+                sinks: 2,
+                recent: 2,
+            },
+        ];
+        check_virtual_scores(11, 4, &windows, false)?;
+        check_virtual_scores(11, 4, &windows, true)
     }
 
     #[test]
     #[ignore = "measures the virtual score reduction for a 1,024-token attention head"]
     fn profile_virtual_scores() -> Result<()> {
-        check_virtual_scores(1024, 128, 1, false)
+        check_virtual_scores(1024, 128, &[Window::default()], false)
     }
 
-    fn check_virtual_scores(n: usize, width: usize, count: usize, batched: bool) -> Result<()> {
+    fn check_virtual_scores(
+        n: usize,
+        width: usize,
+        windows: &[Window],
+        batched: bool,
+    ) -> Result<()> {
+        let count = windows.len();
         let dense: Vec<_> = (0..2 * count * n * width)
             .map(|i| scalar((i % 31) as i64 - 15))
             .collect();
         let extent = n * width;
         let mut scores = Vec::with_capacity(count * triangle(n));
         let mut heads = Vec::new();
-        for h in 0..count {
+        for (h, &window) in windows.iter().enumerate() {
             let query = h * 2 * extent;
             let key = query + extent;
             heads.push(Head {
@@ -407,9 +531,13 @@ mod tests {
                 width,
                 query: (query..key).map(Some).collect(),
                 key: (key..key + extent).map(Some).collect(),
+                window,
             });
             for row in 0..n {
                 for col in 0..=row {
+                    if window.recent != 0 && col >= window.sinks && row - col >= window.recent {
+                        continue;
+                    }
                     scores.push((0..width).fold(F::zero(), |sum, d| {
                         sum + dense[query + row * width + d] * dense[key + col * width + d]
                     }));

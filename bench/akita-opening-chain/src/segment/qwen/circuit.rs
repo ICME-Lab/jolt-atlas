@@ -850,6 +850,7 @@ impl<'a> Builder<'a> {
                 width,
                 query: query.iter().map(|cell| Some(cell.offset)).collect(),
                 key: key.iter().map(|cell| Some(cell.offset)).collect(),
+                window: scores::Window::default(),
             });
         }
         let mut scores = Vec::with_capacity(tokens);

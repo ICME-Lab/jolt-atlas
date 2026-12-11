@@ -8,6 +8,7 @@ struct ScoreHead {
     const int32_t *query, *key;
     const Ext *query_point, *key_point;
     Ext *query_weights, *key_weights;
+    unsigned sinks{}, recent{}; // zero recent width selects full causal attention
 };
 
 struct ScoreBatch {
@@ -15,6 +16,7 @@ struct ScoreBatch {
     unsigned count, tokens, width, query_stride, key_stride;
     const Ext *claim, *mixing;
     akita_cuda::Duplex* transcript;
+    unsigned tiles{}; // zero selects the ordinary causal tile count
 };
 
 struct ScoreBatchOutput {

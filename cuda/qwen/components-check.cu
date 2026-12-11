@@ -2,6 +2,7 @@
 #include "forward.cuh"
 #include "lookup.cuh"
 #include "maximum.cuh"
+#include "native.cuh"
 
 #include <algorithm>
 #include <array>
@@ -323,7 +324,7 @@ template<class T> std::vector<T> read(std::istream& in, size_t count) {
     return bytes;
 }
 
-void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path) {
+void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path, const char* selector_layout) {
     std::ifstream in(path, std::ios::binary);
     const auto tag = read<char>(in, 8);
     require(std::string(tag.begin(), tag.end()) == "QWCUTR01", "unexpected Qwen oracle");
@@ -361,9 +362,25 @@ void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path) {
     input.exponent = exponent.data;
     input.silu = silu.data;
     const auto expected = read<int32_t>(in, n);
-    std::vector<AttentionRow> destinations(size_t(tokens) * heads);
-    for (auto& row : destinations) row.gap_excess.bits = d(11) > d(10) ? d(11) - d(10) : 0;
-    Device<AttentionRow> rows(destinations);
+    NativeDigits native{};
+    std::unique_ptr<Device<uint8_t>> keys;
+    std::vector<uint8_t> expected_keys;
+    if (selector_layout) {
+        std::ifstream layout(selector_layout, std::ios::binary);
+        require(read_native_digits(layout, s, nullptr, 0, native), "invalid CUDA selector layout");
+        require(native.rows == x[16] && std::equal(native.banks.begin(), native.banks.end(), x.begin() + 17),
+                "native selector layout differs from the verifier oracle");
+        keys = std::make_unique<Device<uint8_t>>(native.rows);
+        check(cudaMemsetAsync(keys->data, 255, keys->size, stream));
+        layout.clear();
+        layout.seekg(0);
+        require(read_native_digits(layout, s, keys->data, keys->size, native), "invalid bound CUDA selector layout");
+        expected_keys = read<uint8_t>(in, native.rows);
+    } else {
+        native.attention.resize(size_t(tokens) * heads);
+        for (auto& row : native.attention) row.gap_excess.bits = d(11) > d(10) ? d(11) - d(10) : 0;
+    }
+    Device<AttentionRow> rows(native.attention);
     Device<int32_t> norm(n), query(q), key(k), value(k), attended(q), projected(n), residual(n),
         mlp_norm(n), gate(m), up(m), gated(m), output(n);
     Device<uint8_t> work(forward_workspace_bytes(s));
@@ -377,12 +394,21 @@ void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path) {
     for (unsigned i = 0; i < forward_boundaries; ++i) boundaries[i] = events[i].value;
     Event start, end;
     const auto record = [&](const cudaEvent_t* markers) {
-        return record_forward(blas, stream, s, input, trace, ForwardDigits{}, work.data, work.size, markers);
+        return record_forward(blas, stream, s, input, trace, native.forward, work.data, work.size, markers);
     };
     check(record(nullptr));
     check(cudaStreamSynchronize(stream));
     require(valid.read()[0] == 1, "forward flagged invalid");
     require(output.read() == expected, "full Qwen block output differs from the CPU oracle");
+    if (keys) {
+        const auto actual = keys->read();
+        const auto mismatch = std::mismatch(actual.begin(), actual.end(), expected_keys.begin());
+        if (mismatch.first != actual.end())
+            throw std::runtime_error("selector key differs from CPU oracle at row " +
+                std::to_string(mismatch.first - actual.begin()) + ": CUDA " + std::to_string(*mismatch.first) +
+                ", CPU " + std::to_string(*mismatch.second));
+        std::cout << "check native_selectors pass rows=" << native.rows << '\n';
+    }
     cudaGraph_t graph{};
     cudaGraphExec_t executable{};
     check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
@@ -430,7 +456,7 @@ void forward_check(cudaStream_t stream, cublasHandle_t blas, const char* path) {
 } // namespace
 
 int main(int argc, char** argv) try {
-    require(argc <= 3, "expected [Qwen trace oracle path] [component|forward]");
+    require(argc <= 4, "expected [Qwen trace oracle path] [component|forward] [selector layout]");
     const bool run_forward = argc >= 2 && (argc == 2 || std::string_view(argv[2]) == "forward");
     const bool run_components = argc <= 2 || std::string_view(argv[2]) == "component";
     require(run_forward || run_components, "expected component or forward");
@@ -456,7 +482,7 @@ int main(int argc, char** argv) try {
         cublasHandle_t handle;
         check(cublasCreate(&handle));
         check(cublasSetStream(handle, stream));
-        forward_check(stream, handle, argv[1]);
+        forward_check(stream, handle, argv[1], argc == 4 ? argv[3] : nullptr);
         check(cublasDestroy(handle));
     }
     check(cudaStreamDestroy(stream));

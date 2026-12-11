@@ -43,7 +43,7 @@ using LayerStep = std::variant<Draw, Send, Reduction<ProductInput, ProductOutput
     Reduction<LookupInput, LookupOutput>, Reduction<SelectorInput, SelectorOutput>,
     Reduction<AttentionClaim, AttentionClaimOutput>, Reduction<ScoreClaim, ScoreClaimOutput>,
     Reduction<AttentionDivision, RelationResult>, Reduction<ExponentRelation, RelationResult>, Reduction<SiluRelation, SiluResult>,
-    ClaimWeights, ClaimBatch, Reduction<DenseOpening, DenseOpeningResult>, Reduction<ProjectionBatch, ProjectionBatchOutput>,
+    ClaimWeights, ClaimBatch, ClaimTotal, CheckClaimTotal, MaximumSums, Reduction<DenseOpening, DenseOpeningResult>, Reduction<ProjectionBatch, ProjectionBatchOutput>,
     Reduction<MaximumInput, MaximumOutput>,
     Reduction<ProjectionDigitReduction, ProjectionDigitResult>>;
 
@@ -83,6 +83,7 @@ struct LayerInput {
     unsigned step_count;
     const akita_cuda::OpeningPlan* opening;
     LayerProof proof{}; // omit for staged folds and intermediate layer graphs
+    unsigned* checkpoints{}; // optional step_count + 1 device words, starting after forward
 };
 
 struct LayerPlan;

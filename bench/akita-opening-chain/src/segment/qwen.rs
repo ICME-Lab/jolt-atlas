@@ -2,7 +2,7 @@
 mod circuit;
 
 use super::{shout::Lookup, Equation, Group, Result, Segment};
-use circuit::{Builder, Cell};
+use circuit::{Builder, Cell, NativeKind, NativeRegion};
 
 pub(super) const Q: i128 = 1024;
 pub(super) const SILU_LIMIT: i128 = 16 * Q;
@@ -55,6 +55,7 @@ pub struct RegisteredWeights {
 
 pub struct Program {
     sizes: Vec<usize>,
+    native: Vec<NativeRegion>,
     selector_rows: usize,
     digit_sizes: [usize; super::selector::BITS],
     equations: Vec<Equation>,
@@ -162,7 +163,7 @@ impl Layout {
     /// The weights are seven row-major projection matrices (Q, K, V, O,
     /// gate, up, down), then the four RMS gains (input, Q, K, post-attention).
     pub fn compile(&self, group_roles: GroupRoles) -> Result<Program> {
-        let (program, _) = self.build(group_roles, None, None, false)?;
+        let (program, _) = self.build(group_roles, None, None, false, false)?;
         Ok(program)
     }
 
@@ -172,7 +173,7 @@ impl Layout {
         input: &[i64],
         weights: &[i64],
     ) -> Result<super::Witness> {
-        let (_, source) = self.build(group_roles, Some((input, weights)), None, false)?;
+        let (_, source) = self.build(group_roles, Some((input, weights)), None, false, false)?;
         source.ok_or_else(|| "missing Qwen3 witness".into())
     }
 
@@ -251,7 +252,7 @@ impl Layout {
         roles: GroupRoles,
         weights: &RegisteredWeights,
     ) -> Result<Program> {
-        Ok(self.build(roles, None, Some(weights), false)?.0)
+        Ok(self.build(roles, None, Some(weights), false, false)?.0)
     }
 
     pub fn execute_registered(
@@ -261,7 +262,7 @@ impl Layout {
         input: &[i64],
         weights: &[i64],
     ) -> Result<super::Witness> {
-        self.build(roles, Some((input, weights)), Some(model), false)?
+        self.build(roles, Some((input, weights)), Some(model), false, false)?
             .1
             .ok_or_else(|| "missing Qwen3 witness".into())
     }
@@ -274,7 +275,7 @@ impl Layout {
     ) -> Result<super::Witness> {
         self.validate()?;
         self.check_weight_values(weights)?;
-        self.build(roles, Some((input, weights)), None, true)?
+        self.build(roles, Some((input, weights)), None, true, false)?
             .1
             .ok_or_else(|| "missing Qwen3 witness".into())
     }
@@ -285,8 +286,67 @@ impl Layout {
     }
 
     pub fn registered_layout(&self, roles: GroupRoles) -> Result<(Vec<usize>, usize)> {
-        let (program, _) = self.build(roles, None, None, true)?;
+        let (program, _) = self.build(roles, None, None, true, false)?;
         Ok((program.sizes, program.selector_rows))
+    }
+
+    /// Encode the exact native selector destinations from a public checkpoint
+    /// header. This uses the same allocation order as the verifier's program.
+    pub fn write_cuda_selector_layout(&self, mut out: impl std::io::Write) -> Result<()> {
+        let (program, _) = self.build([0, 1, 2], None, None, true, true)?;
+        let mut header = vec![program.selector_rows];
+        header.extend(program.digit_sizes);
+        header.extend([
+            program.native.len(),
+            self.tokens,
+            self.heads,
+            self.head_width,
+            self.intermediate,
+            self.exponent_table().len(),
+            self.silu.len(),
+        ]);
+        let words = |out: &mut dyn std::io::Write, xs: &[usize]| -> Result<()> {
+            for &x in xs {
+                out.write_all(&u64::try_from(x)?.to_le_bytes())?;
+            }
+            Ok(())
+        };
+        let field = |out: &mut dyn std::io::Write,
+                     field: Option<&super::projection::OutputDigits>| {
+            if let Some(field) = field {
+                words(out, &[field.bits as usize, field.offset() as usize])?;
+                for column in &field.columns {
+                    words(out, &[column.width, column.start, column.stride])?;
+                }
+                Ok(())
+            } else {
+                words(out, &[0, 0])
+            }
+        };
+        out.write_all(b"QW16DIG2")?;
+        words(&mut out, &header)?;
+        for region in &program.native {
+            words(
+                &mut out,
+                &[region.kind as usize, region.len, region.fields.len()],
+            )?;
+            for value in &region.fields {
+                field(&mut out, value.as_ref())?;
+            }
+        }
+        words(
+            &mut out,
+            &[
+                program.projection_outputs.len(),
+                super::projection::OutputDigits::group(0),
+                super::selector::FIRST_DIGIT_GROUP,
+            ],
+        )?;
+        for output in &program.projection_outputs {
+            words(&mut out, &[output.len])?;
+            field(&mut out, Some(output))?;
+        }
+        Ok(())
     }
 
     fn build(
@@ -295,6 +355,7 @@ impl Layout {
         source: Option<(&[i64], &[i64])>,
         registered: Option<&RegisteredWeights>,
         sizing: bool,
+        native: bool,
     ) -> Result<(Program, Option<super::Witness>)> {
         self.validate()?;
         if roles.iter().any(|&role| role >= roles.len())
@@ -302,7 +363,7 @@ impl Layout {
         {
             return Err("invalid Qwen3 commitment group numbering".into());
         }
-        let mut b = Builder::new(roles, source, !sizing && source.is_none());
+        let mut b = Builder::new(roles, source, !sizing && source.is_none(), native);
         let query = self.heads * self.head_width;
         let kv = self.kv_heads * self.head_width;
         let x = b.input(
@@ -355,6 +416,7 @@ impl Layout {
                 }
             }
         }
+        b.native_region(NativeKind::Input, x.len(), &[self.activation_bits], 1);
         for &cell in &x {
             b.signed(cell, self.activation_bits)?;
         }
@@ -419,6 +481,7 @@ impl Layout {
             exponent,
             score_heads,
             source,
+            native,
         ) = b.finish()?;
         let domain = format!(
             "qwen3/q10/v4/{}/{}/{}/{}/{}/{}/{}/{:?}/{:?}",
@@ -436,6 +499,7 @@ impl Layout {
         Ok((
             Program {
                 sizes,
+                native,
                 selector_rows,
                 digit_sizes,
                 equations,

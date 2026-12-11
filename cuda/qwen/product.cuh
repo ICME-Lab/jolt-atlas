@@ -1,6 +1,7 @@
 #pragma once
 
 #include "selector.cuh"
+#include "sequence.cuh"
 
 namespace qwen_cuda {
 
@@ -27,6 +28,11 @@ struct ProductColumn {
     unsigned width{}, pitch{}, row_stride{}; // optional rectangular view, row_stride=0 broadcasts columns
     bool broadcast{};
     bool causal{}; // packed triangular rows, zero above the diagonal
+    const SequenceBlock* sequence{}; // compact public values or source cells
+    bool sequence_public{};
+    size_t start{};
+    size_t causal_pairs{}; // select a head's packed digits or maximum
+    unsigned head_rows{}; // nonzero for the maximum source
 };
 
 struct ProductTerm {

@@ -2,12 +2,29 @@
 
 #include "dense_opening.cuh"
 
+#include <vector>
+
 namespace qwen_cuda {
 
 struct LayerGroup {
     akita_cuda::OpeningRootGroup opening; // device data; descriptors supplied by host
     unsigned onehot_lanes; // zero for dense groups
+    const int32_t* signed_source{}; // optional native values to encode before committing
 };
+
+struct NativeSources {
+    const int32_t *input, *weights, *output;
+    uint64_t *input_fields, *weight_fields, *output_fields;
+    size_t state_count, weight_count;
+    const uint8_t* keys; // exact selector rows produced by read_native_digits
+    size_t key_count;
+};
+
+// Order the input, registered weights, selector shards, and output as required
+// by the Akita opening schedule. Claims provide the points and digest prefixes.
+cudaError_t bind_native_sources(std::vector<LayerGroup>& groups, const akita_cuda::OpeningLayout& layout,
+                                NativeSources source, const akita_cuda::OpeningRootGroup* claims,
+                                unsigned count, bool has_carry);
 
 struct LayerPcs;
 cudaError_t prepare_layer_pcs(LayerPcs** result, const akita_cuda::OpeningLayout& layout,

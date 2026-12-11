@@ -17,7 +17,20 @@ __device__ inline Ext column_value(ProductColumn c, size_t index) {
         index = c.indices[index];
         if (index == UINT32_MAX) return {};
     }
-    index *= c.stride;
+    if (c.sequence) {
+        const uint64_t value = sequence_value(c.sequence, index);
+        if (c.sequence_public)
+            return {value >> 63 ? akita_cuda::sub(0, uint64_t{0} - value) : value, 0};
+        if (value == UINT64_MAX) return {};
+        index = value;
+    }
+    index = c.start + index * c.stride;
+    if (c.causal_pairs) {
+        const size_t head = index / c.causal_pairs;
+        index %= c.causal_pairs;
+        if (c.head_rows) index = head * c.head_rows + causal_row(index);
+        else c.packed += head;
+    }
     if (c.extension) return c.extension[index];
     if (c.base) return {c.base[index], 0};
     if (c.digit) return {c.digit[index], 0};

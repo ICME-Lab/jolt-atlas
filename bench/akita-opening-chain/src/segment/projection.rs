@@ -187,6 +187,40 @@ impl Projection {
             )
     }
 
+    pub(super) fn write_cuda(&self, out: &mut Vec<u8>) -> Result<()> {
+        let result_count = 1 + usize::from(self.subtract.is_some()) + self.digits.len();
+        for n in [
+            self.tokens,
+            self.input,
+            self.output,
+            self.shift as usize,
+            result_count,
+        ] {
+            append_word(out, n);
+        }
+        let operand = |out: &mut Vec<u8>, matrix: &Matrix, width: usize| -> Result<()> {
+            if matrix.offsets.is_some() {
+                return Err("CUDA Qwen projections require rectangular matrices".into());
+            }
+            out.push(3);
+            append_word(out, width);
+            out.push(1);
+            append_word(out, matrix.group);
+            let mut sequence = layout::Sequence::default();
+            for index in &matrix.indices {
+                sequence.push(i64::try_from(index.ok_or("missing CUDA projection cell")?)?);
+            }
+            sequence.bind(out, None)
+        };
+        operand(out, &self.activations, self.input)?;
+        operand(out, &self.weights, self.input)?;
+        for (matrix, scale) in self.result_terms() {
+            out.extend_from_slice(&scale.to_le_bytes());
+            operand(out, matrix, self.output)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn bind(
         &self,
         bytes: &mut Vec<u8>,

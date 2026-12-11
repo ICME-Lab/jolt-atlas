@@ -68,6 +68,28 @@ fn packed(group: Option<usize>, values: Sequence, live: usize, stride: usize) ->
     }
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub(super) enum NativeKind {
+    Input,
+    Projection,
+    NormRows,
+    NormEntries,
+    Rotary,
+    Residual,
+    Winner,
+    Gap,
+    Denominator,
+    Attention,
+    Silu,
+}
+
+pub(super) struct NativeRegion {
+    pub kind: NativeKind,
+    pub len: usize,
+    pub fields: Vec<Option<OutputDigits>>,
+}
+
 type Finished = (
     Vec<usize>,
     usize,
@@ -82,6 +104,7 @@ type Finished = (
     Option<Relation>,
     Vec<scores::Head>,
     Option<Witness>,
+    Vec<NativeRegion>,
 );
 
 pub(super) struct Builder<'a> {
@@ -113,6 +136,7 @@ pub(super) struct Builder<'a> {
     source: Option<(&'a [i64], &'a [i64])>,
     witness: Option<Vec<Vec<i64>>>,
     consumed: [usize; 2],
+    native: Option<Vec<NativeRegion>>,
 }
 
 impl<'a> Builder<'a> {
@@ -120,6 +144,7 @@ impl<'a> Builder<'a> {
         roles: GroupRoles,
         source: Option<(&'a [i64], &'a [i64])>,
         emit: bool,
+        native: bool,
     ) -> Self {
         let groups = roles.iter().copied().max().unwrap() + 1;
         Self {
@@ -151,6 +176,34 @@ impl<'a> Builder<'a> {
             source,
             witness: source.map(|_| vec![Vec::new(); groups]),
             consumed: [0; 2],
+            native: native.then(Vec::new),
+        }
+    }
+
+    pub(super) fn native_region(
+        &mut self,
+        kind: NativeKind,
+        len: usize,
+        widths: &[u32],
+        signed: usize,
+    ) {
+        if let Some(regions) = &mut self.native {
+            let fields = widths
+                .iter()
+                .enumerate()
+                .map(|(i, &bits)| {
+                    (bits != 0).then(|| {
+                        OutputDigits::interleaved(
+                            len,
+                            self.digit_sizes,
+                            widths,
+                            i,
+                            signed >> i & 1 != 0,
+                        )
+                    })
+                })
+                .collect();
+            regions.push(NativeRegion { kind, len, fields });
         }
     }
 
@@ -254,7 +307,7 @@ impl<'a> Builder<'a> {
             );
         }
         self.selector_rows += bits.div_ceil(4) as usize;
-        if !self.emit && self.witness.is_none() {
+        if !self.emit && self.witness.is_none() && self.native.is_none() {
             return Ok(Vec::new());
         }
         let mut digits = Vec::new();
@@ -314,6 +367,7 @@ impl<'a> Builder<'a> {
         let cells = tokens
             .checked_mul(output)
             .ok_or("projection result overflow")?;
+        self.native_region(NativeKind::Projection, cells, &[shift, activation_bits], 2);
         let divisor = 1i128 << shift;
         let half = divisor / 2;
         let group = OutputDigits::group(self.projection_outputs.len());
@@ -446,6 +500,7 @@ impl<'a> Builder<'a> {
 
     pub(super) fn add_internal(&mut self, x: &[Cell], y: &[Cell], bits: u32) -> Result<Vec<Cell>> {
         let len = x.len();
+        self.native_region(NativeKind::Residual, len, &[bits], 1);
         let groups = self.digit_tensors(len, &[bits], 1);
         let mut values = Vec::new();
         for (i, (&x, &y)) in x.iter().zip(y).enumerate() {
@@ -478,6 +533,7 @@ impl<'a> Builder<'a> {
         let half = width / 2;
         let len = x.len();
         let widths = [Q.ilog2(), bits];
+        self.native_region(NativeKind::Rotary, len, &widths, 2);
         let groups = self.digit_tensors(len, &widths, 2);
         let mut values = Vec::new();
         for (i, row) in x.chunks_exact(width).enumerate() {
@@ -538,6 +594,7 @@ impl<'a> Builder<'a> {
             root_bits + 1,
             root_bits,
         ];
+        self.native_region(NativeKind::NormRows, count, &row_widths, 0);
         let row_groups = self.digit_tensors(count, &row_widths, 0);
         let mut rows = Vec::with_capacity(count);
         let mut input_cells = Sequence::default();
@@ -640,6 +697,7 @@ impl<'a> Builder<'a> {
 
         let len = x.len();
         let widths = [root_bits + 1, root_bits + 1, bits, Q.ilog2(), bits];
+        self.native_region(NativeKind::NormEntries, len, &widths, (1 << 2) | (1 << 4));
         let groups = self.digit_tensors(len, &widths, (1 << 2) | (1 << 4));
         let mut values = Vec::new();
         for (i, (&x, &gain)) in x.iter().zip(gains.iter().cycle()).enumerate() {
@@ -762,7 +820,19 @@ impl<'a> Builder<'a> {
             let values = head(v, kv_heads, kv);
             let exponent_start = self.score_count;
             let scores = self.causal_scores(&query, &key, width)?;
+            if self.native.is_some() {
+                let winners = (1..=tokens)
+                    .map(|row| row.next_power_of_two().ilog2() as usize)
+                    .sum();
+                self.native_region(NativeKind::Winner, winners, &[1], 0);
+            }
             let maxima = self.select_maxima(&scores)?;
+            self.native_region(
+                NativeKind::Gap,
+                tokens * (tokens + 1) / 2,
+                &[shift, score_bits.saturating_sub(shift)],
+                0,
+            );
             let d_width = maximum.ilog2() + 1;
             let mut denominators = Vec::with_capacity(tokens);
             let value_rows = self.witness.as_ref().map(|_| {
@@ -806,6 +876,7 @@ impl<'a> Builder<'a> {
                 }
             }
             // Write this row-wise domain only after all exponent limbs of the head.
+            self.native_region(NativeKind::Denominator, tokens, &[d_width], 0);
             let denominator = self.digit_tensors(tokens, &[d_width], 0);
             for (i, d) in denominators.into_iter().enumerate() {
                 self.store_digits(&denominator, [d_width], i, d.map(|d| [d - 1]))?;
@@ -823,6 +894,7 @@ impl<'a> Builder<'a> {
                 });
             }
         }
+        self.native_region(NativeKind::Attention, len, &widths, 1);
         let groups = self.digit_tensors(len, &widths, 1);
         let mut rounded = Vec::new();
         for i in 0..len {
@@ -862,6 +934,7 @@ impl<'a> Builder<'a> {
             super::GATED_BITS,
             if check_activation { bits } else { 0 },
         ];
+        self.native_region(NativeKind::Silu, len, &widths, (1 << 3) | (1 << 4));
         let first_group = self.projection_outputs.len();
         let group = |field| OutputDigits::group(first_group + field);
         let offset = 1i128 << (bits - 1);
@@ -1173,6 +1246,7 @@ impl<'a> Builder<'a> {
                 }),
             self.score_heads,
             witness,
+            self.native.unwrap_or_default(),
         ))
     }
 }

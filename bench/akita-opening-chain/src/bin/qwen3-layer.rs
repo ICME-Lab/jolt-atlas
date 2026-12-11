@@ -24,6 +24,9 @@ mod artifact;
 #[path = "qwen3-layer/chain.rs"]
 mod chain;
 
+#[path = "qwen3-layer/cuda_public.rs"]
+mod cuda_public;
+
 fn words(reader: &mut impl Read, len: usize) -> Result<Vec<i64>> {
     let mut bytes = vec![0; len.checked_mul(8).ok_or("model input size overflow")?];
     reader.read_exact(&mut bytes)?;
@@ -38,6 +41,38 @@ fn main() -> Result<()> {
     let path = args
         .next()
         .ok_or("expected QWEN3_INPUT [--size | --plan]")?;
+    if path == "--cuda-public" || path == "--cuda-statement" {
+        let catalog = fs::read(args.next().ok_or("expected a schedule catalog")?)?;
+        let row: usize = args
+            .next()
+            .ok_or("expected catalog row")?
+            .into_string()
+            .map_err(|_| "invalid catalog row")?
+            .parse()?;
+        let input = args.next().ok_or("expected checkpoint input path")?;
+        let layout = chain::read_layout(&mut BufReader::new(File::open(input)?))?;
+        let output = PathBuf::from(args.next().ok_or("expected output path")?);
+        if path == "--cuda-statement" {
+            let payloads = fs::read(args.next().ok_or("expected GPU commitment payloads")?)?;
+            if args.next().is_some() {
+                return Err("unexpected argument".into());
+            }
+            return cuda_public::statement(&layout, &catalog, row, &payloads, &output);
+        }
+        if args.next().is_some() {
+            return Err("unexpected argument".into());
+        }
+        return cuda_public::export(&layout, &catalog, row, &output);
+    }
+    if path == "--cuda-selector-layout" {
+        let output = args
+            .next()
+            .ok_or("expected --cuda-selector-layout OUTPUT")?;
+        if args.next().is_some() {
+            return Err("expected --cuda-selector-layout OUTPUT".into());
+        }
+        return chain::cuda_selector_layout(std::io::stdin().lock(), File::create(output)?);
+    }
     if path == "--cuda-trace-oracle" {
         let output = args.next().ok_or("expected --cuda-trace-oracle OUTPUT")?;
         if args.next().is_some() {

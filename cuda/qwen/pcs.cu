@@ -12,6 +12,12 @@ using namespace akita_cuda;
 
 using Plan = std::unique_ptr<CommitmentPlan, decltype(&free_commitment)>;
 
+__global__ void encode_signed(const int32_t* source, uint64_t* fields, size_t count) {
+    for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < count;
+         i += size_t(gridDim.x) * blockDim.x)
+        fields[i] = signed_digit(source[i]).c0;
+}
+
 __global__ void write_digests(uint8_t* bytes, const StatementDigest* placements) {
     const auto slot = placements[blockIdx.x];
     const uint64_t word = commitment_digest_lane(slot.prefix, slot.prefix_bytes, slot.fields, slot.field_count);
@@ -36,11 +42,55 @@ __global__ void absorb_statement(Duplex* transcript, const uint64_t* statement, 
 struct LayerPcs {
     std::vector<Plan> plans;
     std::vector<OpeningRootGroup> groups;
+    std::vector<const int32_t*> signed_sources;
     CommitmentWorkspace scratch{};
     const uint64_t* matrix{};
     size_t matrix_fields{};
     bool has_carry{};
 };
+
+cudaError_t bind_native_sources(std::vector<LayerGroup>& groups, const OpeningLayout& layout,
+                                NativeSources source, const OpeningRootGroup* claims,
+                                unsigned count, bool has_carry) {
+    if (!claims || count < 4 || layout.levels.empty() ||
+        layout.levels[0].groups.size() != size_t(count) + has_carry ||
+        !source.input || !source.weights || !source.output || !source.input_fields ||
+        !source.weight_fields || !source.output_fields || !source.keys ||
+        !source.state_count || !source.weight_count || !source.key_count)
+        return cudaErrorInvalidValue;
+    const auto& scheduled = layout.levels[0].groups;
+    try {
+        std::vector<LayerGroup> ordered;
+        ordered.reserve(count);
+        const auto dense = [&](unsigned i, uint64_t* fields, const int32_t* native, size_t live) {
+            auto group = claims[i];
+            group.source = fields;
+            group.live = live;
+            ordered.push_back({group, 0, native});
+            return live <= scheduled[i + unsigned(has_carry)].source_length;
+        };
+        if (!dense(0, source.input_fields, source.input, source.state_count) ||
+            !dense(1, source.weight_fields, source.weights, source.weight_count)) return cudaErrorInvalidValue;
+        size_t consumed = 0;
+        for (unsigned i = 2; i + 1 < count; ++i) {
+            const size_t length = scheduled[i + unsigned(has_carry)].source_length;
+            if (!length || length % 16 || consumed == source.key_count) return cudaErrorInvalidValue;
+            const size_t live = std::min(length / 16, source.key_count - consumed);
+            auto group = claims[i];
+            group.source = source.keys + consumed;
+            group.live = live * 16;
+            ordered.push_back({group, 16});
+            consumed += live;
+        }
+        if (consumed != source.key_count ||
+            !dense(count - 1, source.output_fields, source.output, source.state_count))
+            return cudaErrorInvalidValue;
+        groups = std::move(ordered);
+        return cudaSuccess;
+    } catch (const std::bad_alloc&) {
+        return cudaErrorMemoryAllocation;
+    }
+}
 
 cudaError_t prepare_layer_pcs(LayerPcs** result, const OpeningLayout& layout,
                              const LayerGroup* groups, unsigned count, bool has_carry,
@@ -56,6 +106,7 @@ cudaError_t prepare_layer_pcs(LayerPcs** result, const OpeningLayout& layout,
         plan->has_carry = has_carry;
         plan->plans.reserve(count);
         plan->groups.reserve(count);
+        plan->signed_sources.reserve(count);
         for (unsigned i = 0; i < count; ++i) {
             const auto& source = groups[i];
             auto opening = source.opening;
@@ -65,7 +116,8 @@ cudaError_t prepare_layer_pcs(LayerPcs** result, const OpeningLayout& layout,
                 !opening.digest_prefix_bytes || opening.live > length ||
                 (source.onehot_lanes && (source.onehot_lanes != 16 ||
                     (opening.live ? opening.live : length) % source.onehot_lanes)) ||
-                (opening.commitment.public_payload && opening.commitment.onehot_k != source.onehot_lanes))
+                (opening.commitment.public_payload && opening.commitment.onehot_k != source.onehot_lanes) ||
+                (source.signed_source && (source.onehot_lanes || opening.monomial)))
                 return cudaErrorInvalidValue;
             if (!opening.live) opening.live = length;
             CommitmentPlan* child = nullptr;
@@ -80,6 +132,7 @@ cudaError_t prepare_layer_pcs(LayerPcs** result, const OpeningLayout& layout,
             }
             plan->plans.emplace_back(child, &free_commitment);
             plan->groups.push_back(opening);
+            plan->signed_sources.push_back(source.signed_source);
         }
         *result = plan.release();
         return cudaSuccess;
@@ -98,8 +151,16 @@ cudaError_t record_layer_commitment(const LayerPcs* plan, unsigned group,
                                    CommitmentWorkspace work, cudaStream_t stream) {
     if (!plan || group >= plan->groups.size()) return cudaErrorInvalidValue;
     auto* child = plan->plans[group].get();
-    if (!child) return cudaSuccess;
     const auto& opening = plan->groups[group];
+    if (const auto* source = plan->signed_sources[group]) {
+        constexpr unsigned threads = 256;
+        const auto blocks = unsigned(std::min<size_t>((opening.live - 1) / threads + 1, 65535));
+        encode_signed<<<blocks, threads, 0, stream>>>(source,
+            const_cast<uint64_t*>(static_cast<const uint64_t*>(opening.source)), opening.live);
+        const auto status = cudaPeekAtLastError();
+        if (status != cudaSuccess) return status;
+    }
+    if (!child) return cudaSuccess;
     return record_commitment(child, opening.source, opening.live, stream, nullptr, work);
 }
 

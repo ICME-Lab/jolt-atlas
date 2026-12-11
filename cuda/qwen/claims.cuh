@@ -10,6 +10,7 @@ struct BasisAxis {
     unsigned bits;
     size_t divisor, period;
     const uint32_t* indices; // optional per-cell logical axis index
+    unsigned triangular{}; // 1 selects the query row, 2 the key in that row
 };
 
 // One portion of a v16 opening basis. The device descriptor contains only
@@ -21,6 +22,15 @@ struct ClaimForm {
     unsigned dimensions;
     size_t count, start, stride;
     const uint32_t* cells; // UINT32_MAX denotes a public zero
+    const SequenceBlock* sequence{}; // same source-cell map as the arithmetic operand
+    size_t basis_offset{}, clip_begin{};
+    bool clipped{};
+    size_t causal_pitch{}, causal_span{}; // place a clipped causal tensor in a padded square
+    size_t causal_pairs{}, source_offset{};
+    unsigned head_rows{}, radix_limbs{};
+    const DigitPlane* planes{};
+    size_t destination_width{}, destination_pitch{}; // optional strided rows, pitch 0 broadcasts
+    size_t live_inner{}, padded_inner{}; // equality coordinates in the padded equation domain
 };
 
 struct ClaimWeights {
@@ -47,6 +57,31 @@ struct ClaimBatch {
 
 cudaError_t record_claim_batch(ClaimBatch in, cudaStream_t stream);
 
+struct ClaimTotal {
+    const Ext* const* values;
+    const unsigned* indices; // choose a group from the full opening batch
+    const Ext* mixing;
+    Ext* value;
+    unsigned count;
+};
+
+cudaError_t record_claim_total(ClaimTotal input, cudaStream_t stream);
+
+struct CheckClaimTotal {
+    const Ext *left, *right, *expected; // compare sum(left - right) with expected
+    unsigned count;
+    unsigned* valid;
+};
+cudaError_t record_check_claim_total(CheckClaimTotal input, cudaStream_t stream);
+
+struct MaximumSums {
+    const Ext* weights;
+    const int64_t* values; // head-major
+    unsigned tokens, heads;
+    Ext* sums;
+};
+cudaError_t record_maximum_sums(MaximumSums input, cudaStream_t stream);
+
 // Terminal point and value go directly into an Akita group. If the logical
 // tensor is split, publish the per-shard claim before the compressed rounds.
 struct DenseOpening {
@@ -57,12 +92,14 @@ struct DenseOpening {
     bool publish_shard;
     akita_cuda::Duplex* transcript;
     bool virtual_source{}; // v16 emits coefficient before source for virtual tensors
+    bool weights_ready{};
 };
 
 struct DenseOpeningResult {
     uint8_t* proof;
     Ext *point, *terminal;
     Ext* shard_claim{}; // optional public claim for the logical shard total
+    Ext* evaluation{}; // optional native opening evaluation
 };
 
 size_t dense_opening_workspace_bytes(DenseOpening in);

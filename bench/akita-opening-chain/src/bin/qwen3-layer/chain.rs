@@ -20,7 +20,9 @@ const CATALOG: &[u8] = include_bytes!("../../../results/qwen3-v16-schedule-1024.
 const SESSION: &[u8] = b"qwen3-0.6b/q10/cpu-chain/v2";
 const ROLES: [usize; 3] = [0, 1, 2];
 
-fn read_layout(reader: &mut impl Read) -> Result<akita_fold_check::segment::qwen::Layout> {
+pub(super) fn read_layout(
+    reader: &mut impl Read,
+) -> Result<akita_fold_check::segment::qwen::Layout> {
     let mut magic = [0; 8];
     reader.read_exact(&mut magic)?;
     if &magic != b"QWEN3S11" {
@@ -42,6 +44,10 @@ fn hidden_values(values: &[akita_config::proof_optimized::fp64::Field]) -> Vec<i
             }
         })
         .collect()
+}
+
+pub fn cuda_selector_layout(mut reader: impl Read, output: impl Write) -> Result<()> {
+    read_layout(&mut reader)?.write_cuda_selector_layout(output)
 }
 
 pub fn cuda_trace_oracle(mut reader: impl Read, output: impl Write) -> Result<()> {

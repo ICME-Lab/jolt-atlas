@@ -7,7 +7,7 @@ GROUPED_STAMP := $(GROUPED_AKITA)/.ready
 .PHONY: all
 all: $(OUT)/libqwen_cuda.a
 
-$(OUT)/libqwen_cuda.a: $(OUT)/attention.o $(OUT)/selector.o $(OUT)/product.o $(OUT)/pcs.o $(OUT)/forward.o $(OUT)/lookup.o $(OUT)/layer.o $(OUT)/attention-proof.o $(OUT)/scores.o $(OUT)/relations.o $(OUT)/claims.o $(OUT)/projection-proof.o $(OUT)/maximum.o
+$(OUT)/libqwen_cuda.a: $(OUT)/attention.o $(OUT)/selector.o $(OUT)/product.o $(OUT)/pcs.o $(OUT)/forward.o $(OUT)/lookup.o $(OUT)/layer.o $(OUT)/attention-proof.o $(OUT)/scores.o $(OUT)/relations.o $(OUT)/claims.o $(OUT)/projection-proof.o $(OUT)/maximum.o $(OUT)/native.o $(OUT)/arithmetic.o
 	ar rcs $@ $^
 
 $(OUT)/attention.o: attention.cu attention.cuh projection.cuh digits.cuh
@@ -15,6 +15,10 @@ $(OUT)/attention.o: attention.cu attention.cuh projection.cuh digits.cuh
 	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -c $< -o $@
 
 $(OUT)/forward.o: forward.cu forward.cuh projection.cuh attention.cuh digits.cuh
+	mkdir -p "$(OUT)"
+	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -c $< -o $@
+
+$(OUT)/native.o: native.cu native.cuh forward.cuh
 	mkdir -p "$(OUT)"
 	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -c $< -o $@
 
@@ -28,9 +32,10 @@ $(OUT)/maximum.o: maximum.cu maximum.cuh layer.cuh $(GROUPED_STAMP)
 $(OUT)/projection-proof.o: projection-proof.cu projection-proof.cuh operand.cuh layer.cuh $(GROUPED_STAMP)
 $(OUT)/claims.o: claims.cu claims.cuh layer.cuh $(GROUPED_STAMP)
 $(OUT)/relations.o: relations.cu relations.cuh layer.cuh $(GROUPED_STAMP)
+$(OUT)/arithmetic.o: arithmetic.cu arithmetic.cuh layer.cuh native.cuh $(GROUPED_STAMP)
 $(OUT)/layer.o: layer.cu layer.cuh forward.cuh lookup.cuh pcs.cuh attention-proof.cuh scores.cuh relations.cuh claims.cuh projection-proof.cuh maximum.cuh $(GROUPED_STAMP)
 
-$(OUT)/selector.o $(OUT)/product.o $(OUT)/pcs.o $(OUT)/lookup.o $(OUT)/layer.o $(OUT)/attention-proof.o $(OUT)/scores.o $(OUT)/relations.o $(OUT)/claims.o $(OUT)/projection-proof.o $(OUT)/maximum.o:
+$(OUT)/selector.o $(OUT)/product.o $(OUT)/pcs.o $(OUT)/lookup.o $(OUT)/layer.o $(OUT)/attention-proof.o $(OUT)/scores.o $(OUT)/relations.o $(OUT)/claims.o $(OUT)/projection-proof.o $(OUT)/maximum.o $(OUT)/arithmetic.o:
 	mkdir -p "$(OUT)"
 	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -MMD -MP -I"$(CURDIR)/build/akita-grouped" -c $< -o $@
 
@@ -65,3 +70,10 @@ $(OUT)/components-check: components-check.cu $(OUT)/libqwen_cuda.a grouped-akita
 		$(OUT)/libqwen_cuda.a "$(GROUPED_AKITA)/build/$(CUDA_ARCH)/libakita_cuda.a" -lcublas -o $@
 
 -include $(wildcard $(OUT)/*.d)
+
+.PHONY: prove
+prove: $(OUT)/qwen-prove
+
+$(OUT)/qwen-prove: prove.cu $(OUT)/libqwen_cuda.a grouped-akita
+	$(NVCC) -O3 -std=c++17 -arch=$(CUDA_ARCH) -I"$(GROUPED_AKITA)" $< \
+		$(OUT)/libqwen_cuda.a "$(GROUPED_AKITA)/build/$(CUDA_ARCH)/libakita_cuda.a" -lcublas -o $@

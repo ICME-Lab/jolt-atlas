@@ -55,6 +55,29 @@ pub fn save(
             .create_new(true)
             .open(statement_path)?,
     );
+    write_statement(&mut statement, layout, segment, artifact)?;
+    statement.flush()?;
+
+    let mut out = BufWriter::new(
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(proof_path)?,
+    );
+    out.write_all(b"QW16PROF")?;
+    out.write_all(&u64::try_from(proof.reductions.len())?.to_le_bytes())?;
+    out.write_all(&proof.reductions)?;
+    out.write_all(&proof.opening)?;
+    out.flush()?;
+    Ok(())
+}
+
+pub fn write_statement(
+    mut statement: impl Write,
+    layout: &Layout,
+    segment: &Segment,
+    artifact: &[u8],
+) -> Result<()> {
     statement.write_all(b"QW16PUBL")?;
     for dim in [
         layout.tokens as i64,
@@ -90,19 +113,6 @@ pub fn save(
         group.serialize_compressed(&mut statement)?;
     }
     statement.write_all(artifact)?;
-    statement.flush()?;
-
-    let mut out = BufWriter::new(
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(proof_path)?,
-    );
-    out.write_all(b"QW16PROF")?;
-    out.write_all(&u64::try_from(proof.reductions.len())?.to_le_bytes())?;
-    out.write_all(&proof.reductions)?;
-    out.write_all(&proof.opening)?;
-    out.flush()?;
     Ok(())
 }
 

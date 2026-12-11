@@ -21,7 +21,11 @@ __device__ void add(uint64_t* address, uint64_t value) {
 }
 
 __device__ Ext weight(BasisAxis a, size_t index) {
-    const size_t i = a.indices ? a.indices[index] : index / a.divisor % a.period;
+    size_t i = a.indices ? a.indices[index] : index / a.divisor % a.period;
+    if (a.triangular) {
+        const size_t row = causal_row(index);
+        i = a.triangular == 1 ? row : index - row * (row + 1) / 2;
+    }
     if (i == UINT32_MAX) return {};
     if (a.weights) return a.weights[i];
     Ext out{1, 0};
@@ -39,16 +43,52 @@ __global__ void gather(ClaimWeights input) {
     const Ext scale = form.mixing ? *form.mixing * form.constant : form.constant;
     for (size_t i = size_t(blockIdx.x) * threads + threadIdx.x; i < form.count;
          i += size_t(gridDim.x) * threads) {
-        const size_t cell = form.cells ? form.cells[i] : form.start + i * form.stride;
-        if (form.cells && cell == UINT32_MAX) continue;
-        if (cell >= input.extent) {
-            atomicAnd(input.valid, 0u);
-            continue;
+        const size_t logical = form.sequence ? sequence_value(form.sequence, i)
+            : form.cells ? size_t(form.cells[i]) : i;
+        if ((form.sequence && logical == SIZE_MAX) || (form.cells && logical == UINT32_MAX)) continue;
+        size_t native = logical + form.source_offset;
+        size_t pitch = form.stride;
+        if (form.destination_width)
+            native = form.destination_pitch
+                ? logical / form.destination_width * form.destination_pitch + logical % form.destination_width
+                : logical / form.destination_width;
+        size_t origin = form.start;
+        if (form.causal_pairs) {
+            const size_t h = native / form.causal_pairs;
+            native %= form.causal_pairs;
+            if (form.planes) {
+                const auto plane = form.planes[h];
+                origin += plane.start;
+                pitch = plane.stride;
+            } else native = h * form.head_rows + causal_row(native);
         }
+        const size_t position = form.padded_inner
+            ? i / form.live_inner * form.padded_inner + i % form.live_inner : i + form.basis_offset;
         Ext value = scale;
-        for (unsigned j = 0; j < form.dimensions; ++j) value = value * weight(form.axis[j], i);
-        add(&input.coefficients[cell].c0, value.c0);
-        add(&input.coefficients[cell].c1, value.c1);
+        for (unsigned j = 0; j < form.dimensions; ++j) value = value * weight(form.axis[j], position);
+        // The reconstructed radix column is one opening claim, even when it
+        // contributes several consecutive low-nibble cells to Shout.
+        for (unsigned limb = 0; limb < max(1u, form.radix_limbs); ++limb) {
+            size_t cell = origin + native * (form.cells && !pitch ? 1 : pitch) + limb;
+            if (form.clipped) {
+                if (cell < form.clip_begin) continue;
+                cell -= form.clip_begin;
+                if (form.causal_pitch) {
+                    if (cell >= form.causal_span) continue;
+                    const size_t row = causal_row(cell);
+                    if (row >= form.causal_pitch) continue;
+                    cell += row * form.causal_pitch - row * (row + 1) / 2;
+                }
+                if (cell >= input.extent) continue;
+            }
+            if (cell >= input.extent) {
+                atomicAnd(input.valid, 0u);
+                continue;
+            }
+            const Ext v = limb ? value * Ext{uint64_t{1} << (4 * limb), 0} : value;
+            add(&input.coefficients[cell].c0, v.c0);
+            add(&input.coefficients[cell].c1, v.c1);
+        }
     }
 }
 
@@ -115,6 +155,47 @@ __global__ void shard(Parts in, Ext* out) {
 
 unsigned digit_blocks(ProjectionDigitReduction in) {
     return unsigned(std::min<size_t>((in.weights.extent - 1) / threads + 1, max_blocks));
+}
+
+__global__ void maximum_sums(MaximumSums in) {
+    __shared__ Ext sums[threads / 32];
+    const unsigned lane = threadIdx.x % 32;
+    const size_t base = size_t(blockIdx.x) * in.tokens;
+    Ext acc{};
+    for (unsigned i = threadIdx.x; i < in.tokens; i += threads) {
+        const auto x = in.values[base + i];
+        const uint64_t b = uint64_t(x);
+        acc = acc + in.weights[base + i] * Ext{x < 0 ? akita_cuda::sub(0, 0 - b) : b, 0};
+    }
+    acc = warp_sum(acc);
+    if (!lane) sums[threadIdx.x / 32] = acc;
+    __syncthreads();
+    acc = warp_sum(lane < threads / 32 ? sums[lane] : Ext{});
+    if (!threadIdx.x) in.sums[blockIdx.x] = acc;
+}
+
+__global__ void check_total(CheckClaimTotal in) {
+    Ext value{};
+    for (unsigned i = threadIdx.x; i < in.count; i += 32)
+        value = value + in.left[i] - (in.right ? in.right[i] : Ext{});
+    value = warp_sum(value);
+    if (!threadIdx.x && (value.c0 != in.expected->c0 || value.c1 != in.expected->c1))
+        atomicAnd(in.valid, 0u);
+}
+
+__global__ void total(ClaimTotal in) {
+    __shared__ Ext sums[threads / 32];
+    const unsigned lane = threadIdx.x % 32;
+    Ext acc{};
+    for (unsigned i = threadIdx.x; i < in.count; i += threads) {
+        const unsigned id = in.indices[i];
+        acc = acc + *in.values[id] * in.mixing[id];
+    }
+    acc = warp_sum(acc);
+    if (!lane) sums[threadIdx.x / 32] = acc;
+    __syncthreads();
+    acc = warp_sum(lane < threads / 32 ? sums[lane] : Ext{});
+    if (!threadIdx.x) *in.value = acc;
 }
 
 __global__ void batch(ClaimBatch in, unsigned bits) {
@@ -189,6 +270,24 @@ cudaError_t record_claim_weights(ClaimWeights in, cudaStream_t stream) {
     return cudaPeekAtLastError();
 }
 
+cudaError_t record_maximum_sums(MaximumSums in, cudaStream_t stream) {
+    if (!in.weights || !in.values || !in.sums || !in.tokens || !in.heads) return cudaErrorInvalidValue;
+    maximum_sums<<<in.heads, threads, 0, stream>>>(in);
+    return cudaPeekAtLastError();
+}
+
+cudaError_t record_check_claim_total(CheckClaimTotal in, cudaStream_t stream) {
+    if (!in.expected || !in.valid || (in.count && !in.left)) return cudaErrorInvalidValue;
+    check_total<<<1, 32, 0, stream>>>(in);
+    return cudaPeekAtLastError();
+}
+
+cudaError_t record_claim_total(ClaimTotal in, cudaStream_t stream) {
+    if (!in.value || (in.count && (!in.values || !in.indices || !in.mixing))) return cudaErrorInvalidValue;
+    total<<<1, threads, 0, stream>>>(in);
+    return cudaPeekAtLastError();
+}
+
 cudaError_t record_claim_batch(ClaimBatch in, cudaStream_t stream) {
     if (!in.combined || (in.count && (!in.mixing || !in.values))) return cudaErrorInvalidValue;
     unsigned bits = 0;
@@ -217,7 +316,7 @@ cudaError_t record_dense_opening(DenseOpening in, DenseOpeningResult out, void* 
         (in.variables && !out.point) || in.source.live > (size_t{1} << in.variables)) return cudaErrorInvalidValue;
     size_t offset;
     const auto s = scratch(workspace, offset);
-    auto status = record_claim_weights(in.weights, stream);
+    auto status = in.weights_ready ? cudaSuccess : record_claim_weights(in.weights, stream);
     if (status != cudaSuccess) return status;
     initialize<<<1, 1, 0, stream>>>(in, s);
     if (in.publish_shard) {
@@ -232,8 +331,12 @@ cudaError_t record_dense_opening(DenseOpening in, DenseOpeningResult out, void* 
         status = record_field_message({in.transcript, s.claim, 1, out.proof}, stream);
         if (status != cudaSuccess) return status;
     }
-    return record_product(product(in, s), {out.proof + 16 * unsigned(in.publish_shard), out.point, out.terminal,
+    status = record_product(product(in, s), {out.proof + 16 * unsigned(in.publish_shard), out.point, out.terminal,
         in.weights.valid}, s.product, bytes - offset, stream);
+    if (status == cudaSuccess && out.evaluation)
+        status = cudaMemcpyAsync(out.evaluation, out.terminal + unsigned(in.virtual_source), sizeof(Ext),
+                                cudaMemcpyDeviceToDevice, stream);
+    return status;
 }
 
 size_t projection_digits_workspace_bytes(ProjectionDigitReduction in) {

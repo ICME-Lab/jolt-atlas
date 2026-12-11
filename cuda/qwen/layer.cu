@@ -85,6 +85,9 @@ size_t step_bytes(const Reduction<SiluRelation, SiluResult>& r) {
 
 size_t step_bytes(ClaimWeights) { return 0; }
 size_t step_bytes(ClaimBatch) { return 0; }
+size_t step_bytes(ClaimTotal) { return 0; }
+size_t step_bytes(CheckClaimTotal) { return 0; }
+size_t step_bytes(MaximumSums) { return 0; }
 size_t step_bytes(const Reduction<DenseOpening, DenseOpeningResult>& r) {
     return dense_opening_workspace_bytes(r.input);
 }
@@ -149,6 +152,15 @@ cudaError_t record(const Reduction<SiluRelation, SiluResult>& r, void* work, siz
     return record_silu_relation(r.input, r.output, work, bytes, stream);
 }
 
+cudaError_t record(MaximumSums sums, void*, size_t, cudaStream_t stream) {
+    return record_maximum_sums(sums, stream);
+}
+cudaError_t record(CheckClaimTotal total, void*, size_t, cudaStream_t stream) {
+    return record_check_claim_total(total, stream);
+}
+cudaError_t record(ClaimTotal total, void*, size_t, cudaStream_t stream) {
+    return record_claim_total(total, stream);
+}
 cudaError_t record(ClaimBatch batch, void*, size_t, cudaStream_t stream) {
     return record_claim_batch(batch, stream);
 }
@@ -188,6 +200,11 @@ cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStr
     reset<<<1, 1, 0, stream>>>(in.trace.valid);
     const auto forward = record_forward(in.blas, stream, in.shape, in.forward, in.trace, *in.digits, work, bytes);
     if (forward != CUBLAS_STATUS_SUCCESS) return cudaErrorUnknown;
+    if (in.checkpoints) {
+        const auto saved = cudaMemcpyAsync(in.checkpoints, in.trace.valid, sizeof(unsigned),
+                                           cudaMemcpyDeviceToDevice, stream);
+        if (saved != cudaSuccess) return saved;
+    }
     auto commitment = in.commitment_work;
     if (!commitment.inputs && !commitment.products) {
         commitment = layer_commitment_workspace(in.commitments);
@@ -209,6 +226,11 @@ cudaError_t record_model(const LayerInput& in, void* work, size_t bytes, cudaStr
     for (unsigned i = 0; i < in.step_count; ++i) {
         status = std::visit([&](const auto& step) { return record(step, work, bytes, stream); }, in.steps[i]);
         if (status != cudaSuccess) return status;
+        if (in.checkpoints) {
+            status = cudaMemcpyAsync(in.checkpoints + i + 1, in.trace.valid, sizeof(unsigned),
+                                     cudaMemcpyDeviceToDevice, stream);
+            if (status != cudaSuccess) return status;
+        }
     }
     if (in.proof.opening_session) opening_session<<<1, 32, 0, stream>>>(in.proof);
     return cudaPeekAtLastError();

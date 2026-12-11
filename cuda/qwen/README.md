@@ -1,4 +1,4 @@
-# Native Qwen3 CUDA prover components
+# Native Qwen3 CUDA prover
 
 The design is in [Qwen3 CUDA prover](../../specs/qwen3-cuda-prover.md).
 This directory uses the CUDA Akita field, transcript and proof kernels from
@@ -33,10 +33,37 @@ the local patches to a generated checkout in `build/akita-grouped`.
 - The standalone path in `layer.cu` initializes the Akita transcript from
   the model reduction bytes and assembles the v16 proof envelope on the device.
 
-The CUDA layer API accepts prepared descriptors. A full v16 layer still needs
-the mapping from the public statement to the ordered CUDA steps and their
-native witness destinations. A complete layer proof has yet to be checked by
-the Rust verifier.
+## Prove one layer
+
+Build the native prover and a Rust verifier with the CUDA Akita sumcheck
+policy. The public exporter uses the checkpoint's public layout and a
+selected schedule. It does not generate a reference trace or a CPU proof.
+
+```sh
+make -C cuda/qwen prepare-akita
+make -C cuda/qwen prove CUDA_ARCH=sm_103
+
+# Run the Rust tool built with --features akita-pcs/cuda-sumcheck-no-pow.
+# For the three-token fixture, row 3 of qwen3-v15-schedule-3.akita is the root.
+export AKITA_CUDA_OPENING=1
+qwen3-layer --cuda-public "$CATALOG" "$ROW" "$CHECKPOINT_INPUT" "$CASE"
+python3 cuda/qwen/build/akita-grouped/export-commitment.py /tmp \
+  --grouped-catalog "$CASE/catalog.akita" --grouped-row 0 \
+  --write-opening-layout "$CASE/layout"
+cuda/qwen/build/sm_103/qwen-prove "$CHECKPOINT_INPUT" "$CASE" "$CASE/layout"
+qwen3-layer --cuda-statement "$CASE/catalog.akita" 0 "$CHECKPOINT_INPUT" \
+  "$CASE/statement" "$CASE/payload"
+qwen3-layer "$CASE/statement" --verify "$CASE/proof"
+```
+
+The CUDA program computes the layer, writes the native Shout keys, commits
+the three dense groups and the selector shards, and records the complete
+v16 reduction and Akita opening. The host reads the finished proof and
+public commitments. The verifier reconstructs the public statement from
+those commitments and the selected catalog. Use `QWEN_GPU_DIAGNOSTICS=1`
+to capture device validity at each model reduction boundary.
+
+## Component checks
 
 ```sh
 make -C cuda/qwen all components-check CUDA_ARCH=sm_103

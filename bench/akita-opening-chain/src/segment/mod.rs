@@ -855,6 +855,79 @@ impl Segment {
         Ok(digest_offsets)
     }
 
+    /// Export the canonical equation frames for the CUDA product recorder.
+    pub fn write_cuda_arithmetic(&self, mut out: impl std::io::Write) -> Result<()> {
+        let spans = group_spans(&self.groups, &self.partitions)?;
+        out.write_all(b"QW16AR01")?;
+        out.write_all(&u64::try_from(self.equations.len())?.to_le_bytes())?;
+        self.bind_frames(
+            &spans,
+            |site, bytes| {
+                if site.stage == 1 && site.round != 0 {
+                    out.write_all(&u64::try_from(bytes.len())?.to_le_bytes())?;
+                    out.write_all(bytes)?;
+                }
+                Ok(())
+            },
+            None,
+        )?;
+        out.flush()?;
+        Ok(())
+    }
+
+    pub fn write_cuda_projections(&self, mut out: impl std::io::Write) -> Result<()> {
+        out.write_all(b"QW16PJ01")?;
+        out.write_all(&u64::try_from(self.projections.len())?.to_le_bytes())?;
+        for projection in &self.projections {
+            let mut frame = Vec::new();
+            projection.write_cuda(&mut frame)?;
+            out.write_all(&u64::try_from(frame.len())?.to_le_bytes())?;
+            out.write_all(&frame)?;
+        }
+        out.flush()?;
+        Ok(())
+    }
+
+    pub fn write_cuda_nonlinear(&self, mut out: impl std::io::Write) -> Result<()> {
+        let mut bytes = b"QW16NL02".to_vec();
+        let exponent = self
+            .exponent
+            .as_ref()
+            .ok_or("missing CUDA exponent relation")?;
+        append_word(&mut bytes, exponent.high_bits as usize);
+        for head in &self.score_heads {
+            for (group, index) in head.groups.iter().zip([head.query[0], head.key[0]]) {
+                append_word(&mut bytes, *group);
+                append_word(&mut bytes, index.ok_or("missing score input cell")?);
+            }
+        }
+        append_word(&mut bytes, self.attention.len());
+        for head in &self.attention {
+            for n in [
+                head.exponent_start,
+                head.value_group,
+                head.values[0].ok_or("missing value cells")?,
+                head.denominator,
+                head.start,
+            ] {
+                append_word(&mut bytes, n);
+            }
+            for id in head.rounded {
+                append_word(&mut bytes, id);
+            }
+        }
+        let silu = self.silu.as_ref().ok_or("missing CUDA SiLU gate")?;
+        append_word(&mut bytes, silu.lookup.direct_rows);
+        append_word(&mut bytes, usize::from(silu.activation.is_some()));
+        for &(group, start) in silu.sources.iter().chain(silu.activation.iter()) {
+            append_word(&mut bytes, group);
+            append_word(&mut bytes, start);
+        }
+        out.write_all(&bytes)?;
+        out.flush()?;
+        Ok(())
+    }
+
     /// Produce only the algebraic reduction. The returned bytes contain no trace.
     pub fn prove(&self, witness: &Witness) -> Result<(Vec<u8>, Vec<Evaluation>)> {
         if witness.dense.len() != self.groups.len()

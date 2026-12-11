@@ -7,7 +7,7 @@
 namespace qwen_cuda {
 namespace {
 
-constexpr unsigned threads = 128, max_blocks = 2048;
+constexpr unsigned threads = claim_threads, max_blocks = claim_form_max_blocks;
 
 __device__ void add(uint64_t* address, uint64_t value) {
     if (!value) return;
@@ -28,11 +28,13 @@ __device__ Ext equality(const Ext* point, unsigned bits, size_t index) {
 }
 
 __global__ void build_bases(ClaimBases in) {
-    const auto basis = in.tables[blockIdx.x];
+    const auto block = in.grid.blocks[blockIdx.x];
+    const auto basis = in.tables[block.form];
     const unsigned low = basis_low_bits(basis.bits), high = basis.bits - low;
     const size_t first = size_t{1} << low;
     const size_t count = first + (high ? size_t{1} << high : 0);
-    for (size_t i = threadIdx.x; i < count; i += blockDim.x) {
+    for (size_t i = size_t(block.part) * threads + threadIdx.x; i < count;
+         i += size_t(claim_blocks(count)) * threads) {
         basis.cache[i] = i < first ? equality(basis.point, low, i)
                                     : equality(basis.point + low, high, i - first);
     }
@@ -58,10 +60,11 @@ __device__ Ext weight(BasisAxis a, size_t index) {
 // The Shout lookup suffix is a partition of the output. Each form owns one
 // contiguous interval and initializes it directly, including zero weights.
 __global__ void write_lookup_weights(ClaimWeights input) {
-    const ClaimForm form = input.forms[blockIdx.y];
+    const auto block = input.grid.blocks[blockIdx.x];
+    const ClaimForm form = input.forms[block.form];
     const Ext scale = *form.mixing * form.constant;
-    for (size_t i = size_t(blockIdx.x) * threads + threadIdx.x; i < form.count;
-         i += size_t(gridDim.x) * threads)
+    for (size_t i = size_t(block.part) * threads + threadIdx.x; i < form.count;
+         i += size_t(claim_blocks(form.count)) * threads)
         input.coefficients[form.start + i] = scale * weight(form.axis[0], i + form.basis_offset);
 }
 
@@ -93,9 +96,10 @@ __global__ void fill_weight_tiles(ClaimWeights in) {
 }
 
 __global__ void gather(ClaimWeights input) {
-    const ClaimForm form = input.forms[blockIdx.y];
+    const auto block = input.grid.blocks ? input.grid.blocks[blockIdx.x] : ClaimBlock{blockIdx.y, blockIdx.x};
+    const ClaimForm form = input.forms[block.form];
     if (form.dimensions > 3 || form.count > input.largest_form) {
-        if (!threadIdx.x && !blockIdx.x) atomicAnd(input.valid, 0u);
+        if (!threadIdx.x && !block.part) atomicAnd(input.valid, 0u);
         return;
     }
     Ext scale = form.mixing ? *form.mixing * form.constant : form.constant;
@@ -111,8 +115,9 @@ __global__ void gather(ClaimWeights input) {
         if (form.clip_begin >= first + limbs)
             begin = (form.clip_begin - first - limbs) / form.stride + 1;
     }
-    for (size_t i = begin + size_t(blockIdx.x) * threads + threadIdx.x; i < end;
-         i += size_t(gridDim.x) * threads) {
+    const unsigned blocks = input.grid.blocks ? claim_blocks(form.count) : gridDim.x;
+    for (size_t i = begin + size_t(block.part) * threads + threadIdx.x; i < end;
+         i += size_t(blocks) * threads) {
         const size_t logical = form.sequence ? sequence_value(form.sequence, i)
             : form.cells ? size_t(form.cells[i]) : i;
         if ((form.sequence && logical == SIZE_MAX) || (form.cells && logical == UINT32_MAX)) continue;
@@ -382,8 +387,8 @@ unsigned live_variables(DenseOpening in) {
 } // namespace
 
 cudaError_t record_claim_bases(ClaimBases in, cudaStream_t stream) {
-    if (!in.tables || !in.count || in.count > 65535) return cudaErrorInvalidValue;
-    build_bases<<<in.count, threads, 0, stream>>>(in);
+    if (!in.tables || !in.grid.blocks || !in.grid.count) return cudaErrorInvalidValue;
+    build_bases<<<in.grid.count, threads, 0, stream>>>(in);
     return cudaPeekAtLastError();
 }
 
@@ -402,9 +407,14 @@ cudaError_t record_claim_weights(ClaimWeights in, cudaStream_t stream) {
         if (clear != cudaSuccess || !in.count) return clear;
     }
     if (!in.count) return cudaErrorInvalidValue;
-    const unsigned blocks = unsigned(std::min<size_t>((in.largest_form + threads - 1) / threads, max_blocks));
-    if (in.overwrite) write_lookup_weights<<<dim3(blocks, in.count), threads, 0, stream>>>(in);
-    else gather<<<dim3(blocks, in.count), threads, 0, stream>>>(in);
+    if (in.grid.blocks) {
+        if (!in.grid.count) return cudaErrorInvalidValue;
+        if (in.overwrite) write_lookup_weights<<<in.grid.count, threads, 0, stream>>>(in);
+        else gather<<<in.grid.count, threads, 0, stream>>>(in);
+    } else {
+        if (in.overwrite) return cudaErrorInvalidValue;
+        gather<<<dim3(claim_blocks(in.largest_form), in.count), threads, 0, stream>>>(in);
+    }
     return cudaPeekAtLastError();
 }
 

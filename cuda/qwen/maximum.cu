@@ -127,6 +127,7 @@ __global__ void init(MaximumInput in, MaximumOutput out, Scratch s, unsigned bit
     s.scores[row] = row < in.tokens && winner <= row ? score(in.scores, row, winner, tag) : Ext{};
     s.mass[row] = {1, 0};
     if (!row) {
+        s.prefix[0] = {1, 0};
         *s.root = *in.maximum + tag * prefix(in.anchor, bits, in.tokens);
         s.product_columns[0] = {nullptr, s.scores, size_t{1} << bits};
         s.product_columns[1] = {nullptr, s.mass, size_t{1} << bits};
@@ -138,11 +139,6 @@ __global__ void init(MaximumInput in, MaximumOutput out, Scratch s, unsigned bit
         for (unsigned i = bits + 1; i; --i) s.inverse[i - 1] = s.inverse[i] * Ext{i, 0};
         *s.scale = {1, 0};
     }
-}
-
-__global__ void key_weights(MaximumOutput out, Scratch s, unsigned bits) {
-    const unsigned i = blockIdx.x * threads + threadIdx.x;
-    if (i < (1u << bits)) s.prefix[i] = eq(out.key_point, bits, i);
 }
 
 template<bool wide>
@@ -191,13 +187,16 @@ __global__ void key_message(MaximumInput in, MaximumOutput out, Scratch s, unsig
     channel.store(*in.transcript);
 }
 
-__global__ void bind_key(MaximumInput in, MaximumOutput out, Scratch s, unsigned round, unsigned count) {
+__global__ void bind_key(MaximumInput in, MaximumOutput out, Scratch s, unsigned round, unsigned count,
+                         unsigned next_prefix_count) {
     const unsigned row = blockIdx.x * threads + threadIdx.x;
     if (row >= count) return;
     const unsigned key = row < in.tokens ? in.winner[row] : 0;
     const Ext r = out.key_point[round], keep = key >> round & 1 ? r : Ext{1, 0} - r;
     s.scores[row] = akita_cuda::fold(s.siblings[row], s.scores[row], keep);
     s.mass[row] = s.mass[row] * keep;
+    // This kernel owns one row and the corresponding next-prefix entry.
+    if (row < next_prefix_count) s.prefix[row] = eq(out.key_point, round + 1, row);
 }
 
 __global__ void prepare_bits(MaximumInput in, MaximumOutput out, Scratch s, unsigned bits) {
@@ -341,12 +340,12 @@ cudaError_t record_maximum(MaximumInput in, MaximumOutput out, void* workspace,
     // Initialization writes one element per padded row.
     init<<<blocks, threads, 0, stream>>>(in, out, s, bits);
     for (unsigned round = 0; round < bits; ++round) {
-        key_weights<<<((1u << round) + threads - 1) / threads, threads, 0, stream>>>(out, s, round);
         const unsigned key_blocks = round < 5 ? blocks : (rows + threads / 32 - 1) / (threads / 32);
         if (round < 5) key_samples<false><<<key_blocks, threads, 0, stream>>>(in, s, round, rows);
         else key_samples<true><<<key_blocks, threads, 0, stream>>>(in, s, round, rows);
         key_message<<<1, 32, 0, stream>>>(in, out, s, round, key_blocks);
-        bind_key<<<blocks, threads, 0, stream>>>(in, out, s, round, rows);
+        const unsigned next_prefix_count = round + 1 < bits ? 1u << (round + 1) : 0;
+        bind_key<<<blocks, threads, 0, stream>>>(in, out, s, round, rows, next_prefix_count);
     }
     const auto p = product(in, s, bits);
     status = record_product(p, {out.proof + 32 * bits, out.row_point, s.terminal, out.valid, s.row_final},

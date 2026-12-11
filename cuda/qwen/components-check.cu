@@ -371,7 +371,7 @@ void claim_check(cudaStream_t stream) {
 
 void cached_claim_check(cudaStream_t stream) {
     constexpr unsigned small_bits = 3, large_bits = 15;
-    constexpr size_t count = 97, split = 31;
+    constexpr size_t count = 421, split = 31;
     std::vector<Ext> point(large_bits);
     for (unsigned i = 0; i < point.size(); ++i) point[i] = {i + 2, i + 9};
     Device<Ext> z(point), mix(Ext{5, 8}), direct(std::vector<Ext>(count, Ext{9, 2})), reference(count);
@@ -396,14 +396,39 @@ void cached_claim_check(cudaStream_t stream) {
     forms[1].axis[0].cache = large.data;
     Device<ClaimForm> cached(forms);
     Device<ClaimBasis> bases(std::vector<ClaimBasis>{{z.data, small.data, small_bits}, {z.data, large.data, large_bits}});
-    check(record_claim_bases({bases.data, 2}, stream));
-    check(record_claim_weights({cached.data, 2, direct.data, count, count - split, valid.data, true}, stream));
+    const auto block_list = [](size_t first, size_t second) {
+        std::vector<ClaimBlock> blocks;
+        for (unsigned part = 0; part < claim_blocks(first); ++part) blocks.push_back({0, part});
+        for (unsigned part = 0; part < claim_blocks(second); ++part) blocks.push_back({1, part});
+        return blocks;
+    };
+    Device<ClaimBlock> basis_blocks(block_list(small.size, large.size));
+    Device<ClaimBlock> weight_blocks(block_list(split, count - split));
+    check(record_claim_bases({bases.data, {basis_blocks.data, unsigned(basis_blocks.size)}}, stream));
+    ClaimWeights packed{cached.data, 2, direct.data, count, count - split, valid.data, true};
+    packed.grid = {weight_blocks.data, unsigned(weight_blocks.size)};
+    check(record_claim_weights(packed, stream));
     check(record_claim_weights({uncached.data, 2, reference.data, count, count - split, valid.data}, stream));
     check(cudaStreamSynchronize(stream));
     const auto actual = direct.read(), expected = reference.read();
     require(valid.read()[0] == 1, "cached weights failed");
     for (size_t i = 0; i < count; ++i)
         require(same(actual[i], expected[i]), "cached direct weights differ from the general gather");
+
+    // The second form overlaps the first and is clipped to the destination.
+    forms[1].start = 11;
+    forms[1].stride = 2;
+    forms[1].clipped = true;
+    Device<ClaimForm> overlap(forms);
+    packed.forms = overlap.data;
+    packed.overwrite = false;
+    check(record_claim_weights(packed, stream));
+    check(record_claim_weights({overlap.data, 2, reference.data, count, count - split, valid.data}, stream));
+    check(cudaStreamSynchronize(stream));
+    const auto overlapped = direct.read(), baseline = reference.read();
+    require(valid.read()[0] == 1, "packed scatter failed");
+    for (size_t i = 0; i < count; ++i)
+        require(same(overlapped[i], baseline[i]), "packed scatter differs from the rectangular launch");
 }
 
 void maximum_check(cudaStream_t stream) {

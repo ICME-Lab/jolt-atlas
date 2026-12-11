@@ -14,6 +14,22 @@ struct BasisAxis {
     const Ext* cache{};    // canonical equality factors, split for large axes
 };
 
+inline constexpr unsigned claim_threads = 128, claim_form_max_blocks = 2048;
+
+struct ClaimBlock {
+    unsigned form, part;
+};
+
+struct ClaimGrid {
+    const ClaimBlock* blocks{};
+    unsigned count{};
+};
+
+__host__ __device__ constexpr unsigned claim_blocks(size_t count) {
+    const size_t blocks = count ? 1 + (count - 1) / claim_threads : 0;
+    return blocks < claim_form_max_blocks ? unsigned(blocks) : claim_form_max_blocks;
+}
+
 struct ClaimBasis {
     const Ext* point;
     Ext* cache;
@@ -21,7 +37,7 @@ struct ClaimBasis {
 };
 struct ClaimBases {
     const ClaimBasis* tables;
-    unsigned count;
+    ClaimGrid grid;
 };
 
 __host__ __device__ constexpr unsigned basis_low_bits(unsigned bits) {
@@ -69,6 +85,7 @@ struct ClaimWeights {
     bool overwrite{}; // contiguous, disjoint forms cover the entire destination
     ClaimWeightTiles tiles{};
     size_t score_head_pairs{}, score_head_pitch{}; // convert packed causal indices to head-major squares
+    ClaimGrid grid{};
 };
 
 cudaError_t record_claim_weights(ClaimWeights input, cudaStream_t stream);

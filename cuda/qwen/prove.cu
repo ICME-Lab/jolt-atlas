@@ -356,7 +356,7 @@ int main(int argc, char** argv) try {
     const auto chunks = (bits(exp.size()) + 3) / 4;
     const size_t causal_rows = size_t(heads) * t * (t + 1) / 2;
     const auto shout_phase = phases.size();
-    auto* shout_stamps = std::getenv("QWEN_GPU_PROFILE_SHOUT") ? memory.allocate<uint64_t>(3 * (count - 3) + 2) : nullptr;
+    auto* shout_stamps = std::getenv("QWEN_GPU_PROFILE_SHOUT") ? memory.allocate<uint64_t>(3 * (count - 3) + 3) : nullptr;
     check(append_shout(arithmetic.get(), operands, group_claims.data() + 2, variables.data() + 2,
                        unsigned(count - 3), causal_rows, chunks, lookups, proof, steps, claims, shout_stamps), "record Shout plan");
     phase("shout");
@@ -442,12 +442,15 @@ int main(int argc, char** argv) try {
                           << " duration " << double(times[2 * i + 1] - times[2 * i]) / 1e6 << '\n';
         }
         if (shout_stamps) {
-            std::vector<uint64_t> times(3 * (count - 3) + 2);
+            std::vector<uint64_t> times(3 * (count - 3) + 3);
             check(cudaMemcpy(times.data(), shout_stamps, times.size() * sizeof(uint64_t), cudaMemcpyDeviceToHost),
                   "read Shout timings");
-            std::cout << "shout_coefficient_ms " << double(times.back() - times[times.size() - 2]) / 1e6 << '\n';
+            const size_t coefficient = 3 * (count - 3);
+            std::cout << "shout_coefficient_ms " << double(times[coefficient + 2] - times[coefficient]) / 1e6 << '\n'
+                      << "shout_numeric_coefficient_ms " << double(times[coefficient + 1] - times[coefficient]) / 1e6 << '\n'
+                      << "shout_lookup_coefficient_ms " << double(times[coefficient + 2] - times[coefficient + 1]) / 1e6 << '\n';
             uint64_t measured = 0;
-            for (size_t i = 0; i < 3 * (count - 3); i += 3) {
+            for (size_t i = 0; i < coefficient; i += 3) {
                 std::cout << "shout_shard_ms " << i / 3 << " address_rounds " << double(times[i + 1] - times[i]) / 1e6
                           << " row_rounds " << double(times[i + 2] - times[i + 1]) / 1e6 << '\n';
                 measured += times[i + 2] - times[i];

@@ -33,6 +33,38 @@ struct Storage {
     }
 };
 
+void append_claim_blocks(std::vector<ClaimBlock>& grid, unsigned form, size_t items) {
+    const unsigned count = claim_blocks(items);
+    for (unsigned part = 0; part < count; ++part) grid.push_back({form, part});
+}
+
+cudaError_t upload_claim_grid(Storage& memory, const std::vector<ClaimBlock>& blocks,
+                              ClaimGrid& grid) {
+    if (blocks.size() > INT32_MAX) return cudaErrorInvalidValue;
+    ClaimBlock* device{};
+    const auto status = memory.upload(device, blocks);
+    if (status == cudaSuccess) grid = {device, unsigned(blocks.size())};
+    return status;
+}
+
+cudaError_t prepare_claim_weights(Storage& memory, const std::vector<ClaimForm>& forms,
+                                  Ext* coefficients, size_t extent, unsigned* valid, ClaimWeights& out) {
+    if (forms.size() > 65535) return cudaErrorInvalidValue;
+    size_t maximum = 0;
+    std::vector<ClaimBlock> grid;
+    for (unsigned i = 0; i < forms.size(); ++i) {
+        const auto& form = forms[i];
+        if (form.dimensions > 3) return cudaErrorInvalidValue;
+        maximum = std::max(maximum, form.count);
+        append_claim_blocks(grid, i, form.count);
+    }
+    ClaimForm* device{};
+    const auto status = memory.upload(device, forms);
+    if (status != cudaSuccess) return status;
+    out = {device, unsigned(forms.size()), coefficients, extent, maximum, valid};
+    return upload_claim_grid(memory, grid, out.grid);
+}
+
 struct Reader {
     std::istream& in;
     size_t remaining{SIZE_MAX};
@@ -500,10 +532,8 @@ cudaError_t append_output_digits(ArithmeticPlan* plan, const ArithmeticSources& 
             const unsigned size = unsigned(batch.size());
             std::vector<const Ext*> inputs;
             std::vector<ClaimForm> forms;
-            size_t largest = 0;
             Ext *mixing{}, *point{}, *expected{}, *values{};
             const Ext** device_inputs{};
-            ClaimForm* device_forms{};
             if ((status = plan->memory.allocate(mixing, size)) != cudaSuccess ||
                 (status = plan->memory.allocate(point, log2(2 * size - 1))) != cudaSuccess ||
                 (status = plan->memory.allocate(expected, 1)) != cudaSuccess ||
@@ -513,13 +543,13 @@ cudaError_t append_output_digits(ArithmeticPlan* plan, const ArithmeticSources& 
                 if (form.mixing || form.source_mixing || form.cells) return cudaErrorInvalidValue;
                 inputs.push_back(batch[i].value);
                 form.mixing = mixing + i;
-                largest = std::max(largest, form.count);
                 forms.push_back(form);
             }
+            ClaimWeights weights{};
             if ((status = plan->memory.upload(device_inputs, inputs)) != cudaSuccess ||
-                (status = plan->memory.upload(device_forms, forms)) != cudaSuccess) return status;
+                (status = prepare_claim_weights(plan->memory, forms, coefficients, len, valid, weights)) != cudaSuccess)
+                return status;
             steps.emplace_back(ClaimBatch{device_inputs, point, mixing, expected, size, channel, valid});
-            const ClaimWeights weights{device_forms, size, coefficients, len, largest, valid};
             steps.emplace_back(Reduction<ProjectionDigitReduction, ProjectionDigitResult>{
                 {weights, plan->device_digits + id, count, expected, channel}, {proof, values}});
             proof += 16 * count;
@@ -577,22 +607,20 @@ cudaError_t append_dense_openings(ArithmeticPlan* plan, const NativeSources& src
                 return cudaErrorInvalidValue;
             std::vector<unsigned> ids;
             std::vector<ClaimForm> forms;
-            size_t largest = 0;
             for (unsigned i = 0; i < claims.size(); ++i) {
                 if (claims[i].group != g) continue;
                 auto form = claims[i].form;
                 if (form.mixing) return cudaErrorInvalidValue;
                 form.mixing = mixing + i;
-                largest = std::max(largest, form.count);
                 ids.push_back(i);
                 forms.push_back(form);
             }
-            ClaimForm* device_forms{};
             unsigned* device_ids{};
+            ClaimWeights weights{};
             if ((status = plan->memory.upload(device_ids, ids)) != cudaSuccess ||
-                (status = plan->memory.upload(device_forms, forms)) != cudaSuccess) return status;
+                (status = prepare_claim_weights(plan->memory, forms, coefficients, lengths[g], valid, weights)) != cudaSuccess)
+                return status;
             steps.emplace_back(ClaimTotal{values, device_ids, mixing, total, unsigned(ids.size())});
-            const ClaimWeights weights{device_forms, unsigned(forms.size()), coefficients, lengths[g], largest, valid};
             steps.emplace_back(Reduction<DenseOpening, DenseOpeningResult>{
                 {weights, {polynomials[g], nullptr, lengths[g]}, variables[g], total, false, channel},
                 {proof, const_cast<Ext*>(dense[g].point), terminal, nullptr, const_cast<Ext*>(dense[g].value)}});
@@ -693,16 +721,12 @@ cudaError_t mix_forms(ArithmeticPlan* owner, size_t group, std::vector<ModelClai
     return cudaSuccess;
 }
 
-cudaError_t route(ArithmeticPlan* plan, std::vector<ClaimForm>& forms, Ext* coefficients, size_t extent,
+cudaError_t route(ArithmeticPlan* plan, const std::vector<ClaimForm>& forms, Ext* coefficients, size_t extent,
                   std::vector<LayerStep>* steps, ClaimWeights& out) {
-    size_t maximum = 0;
-    for (const auto& c : forms) maximum = std::max(maximum, c.count);
-    ClaimForm* device{};
-    const auto status = plan->memory.upload(device, forms);
-    if (status != cudaSuccess) return status;
-    out = {device, unsigned(forms.size()), coefficients, extent, maximum, plan->equations.front().out.valid};
-    if (steps) steps->emplace_back(out);
-    return cudaSuccess;
+    const auto status = prepare_claim_weights(plan->memory, forms, coefficients, extent,
+                                              plan->equations.front().out.valid, out);
+    if (status == cudaSuccess && steps) steps->emplace_back(out);
+    return status;
 }
 
 cudaError_t route_shout_numbers(ArithmeticPlan* plan, const std::vector<ClaimForm>& forms,
@@ -1387,24 +1411,24 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
             return status;
         steps.emplace_back(numeric_work);
 
+        if (timing) steps.emplace_back(Mark{timing + 3 * shard_count + 1});
         std::vector<ClaimForm> lookup_forms;
-        size_t lookup_max = 0;
         for (size_t k = 0; k < lookups.size(); ++k) {
             const auto lookup = lookups[k];
             auto form = contiguous(lookup.start - digit_rows, lookup.rows, lookup.row_point,
                                    log2(2 * lookup.rows - 1));
             form.mixing = mixing + digit_claims + k;
             if ((status = cache_axes(form)) != cudaSuccess) return status;
-            lookup_max = std::max(lookup_max, form.count);
             lookup_forms.push_back(form);
         }
-        if (lookup_max) {
-            ClaimForm* gpu_lookups{};
-            if ((status = plan->memory.upload(gpu_lookups, lookup_forms)) != cudaSuccess) return status;
-            steps.emplace_back(ClaimWeights{gpu_lookups, unsigned(lookup_forms.size()), lookup_weights,
-                                            native.rows - digit_rows, lookup_max, valid, true});
+        if (!lookup_forms.empty()) {
+            ClaimWeights lookup_work{};
+            status = route(plan, lookup_forms, lookup_weights, native.rows - digit_rows, nullptr, lookup_work);
+            if (status != cudaSuccess) return status;
+            lookup_work.overwrite = true;
+            steps.emplace_back(lookup_work);
         }
-        if (timing) steps.emplace_back(Mark{timing + 3 * shard_count + 1});
+        if (timing) steps.emplace_back(Mark{timing + 3 * shard_count + 2});
         size_t begin = 0;
         for (unsigned s = 0; s < shard_count; ++s) {
             if (!shards[s].point || !shards[s].value) return cudaErrorInvalidValue;
@@ -1438,7 +1462,14 @@ cudaError_t append_shout(ArithmeticPlan* plan, const ArithmeticSources& src,
         if (!bases.empty()) {
             ClaimBasis* device{};
             if ((status = plan->memory.upload(device, bases)) != cudaSuccess) return status;
-            steps.emplace(steps.begin() + bases_step, ClaimBases{device, unsigned(bases.size())});
+            std::vector<ClaimBlock> blocks;
+            for (unsigned i = 0; i < bases.size(); ++i) {
+                const unsigned low = basis_low_bits(bases[i].bits), high = bases[i].bits - low;
+                append_claim_blocks(blocks, i, (size_t{1} << low) + (high ? size_t{1} << high : 0));
+            }
+            ClaimGrid grid;
+            if ((status = upload_claim_grid(plan->memory, blocks, grid)) != cudaSuccess) return status;
+            steps.emplace(steps.begin() + bases_step, ClaimBases{device, grid});
         }
         steps.emplace_back(CheckClaimTotal{roots, hamming, expected, shard_count, valid});
         remaining = std::move(dense);

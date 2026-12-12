@@ -1,97 +1,256 @@
-// c++ -std=c++17 -O3 -Icuda/qwen/build/akita-grouped bench/flashprove_akita_qa.cpp -o /tmp/qa && /tmp/qa
-// Algebra only. Synthetic packed qa and test challenges, no transcript or PCS proof.
+// Mac: ssl=/opt/homebrew/opt/openssl@3
+// c++ -std=c++17 -O3 -Icuda/qwen/build/akita-grouped -I$ssl/include bench/flashprove_akita_qa.cpp -L$ssl/lib -lcrypto -o /tmp/qa && /tmp/qa
+// Synthetic qa reduction only. The digest identifies the fixture, not an Akita proof.
 #include "fp64.cuh"
+#include <array>
 #include <cassert>
 #include <iostream>
+#include <openssl/evp.h>
+#include <optional>
 #include <random>
+#include <stdexcept>
 #include <vector>
 using namespace akita_cuda;
 using V = std::vector<Ext>;
-constexpr Ext one{1,0};
-bool same(Ext x, Ext y) {return x.c0==y.c0 && x.c1==y.c1;}
-Ext power(Ext a,uint64_t n){
-    Ext v=one;
-    for(;n;n>>=1,a=square(a)) if(n&1) v=v*a;
+constexpr Ext one{1, 0};
+bool same(Ext x, Ext y) { return x.c0 == y.c0 && x.c1 == y.c1; }
+Ext power(Ext a, uint64_t n) {
+    Ext v = one;
+    for (; n; n >>= 1, a = square(a))
+        if (n & 1)
+            v = v * a;
     return v;
 }
-Ext inv(Ext a){
-    Ext conj{a.c0,sub(0,a.c1)};
-    Ext v=conj*power(a*conj,modulus-2);
-    assert(same(a*v,one));
+Ext inv(Ext a) {
+    Ext conj{a.c0, sub(0, a.c1)};
+    Ext v = conj * power(a * conj, modulus - 2);
+    assert(same(a * v, one));
     return v;
 }
-V eq(const V& point){
+V eq(const V &point) {
     V t{one};
-    for(auto r:point){
-        int m=t.size(); t.resize(2*m);
-        for(int i=0;i<m;i++){t[i+m]=t[i]*r;t[i]=t[i]-t[i+m];}
+    for (auto r : point) {
+        int m = t.size();
+        t.resize(2 * m);
+        for (int i = 0; i < m; i++) {
+            t[i + m] = t[i] * r;
+            t[i] = t[i] - t[i + m];
+        }
     }
     return t;
 }
-Ext dot(const V& a,const V& b){
-    Ext v{};
-    for(size_t i=0;i<a.size();i++) v=v+a[i]*b[i];
-    return v;
+constexpr int rows = (65536 + 2) / 3, cols = 1536, chunk = 512;
+using Digest = std::array<unsigned char, 32>;
+struct Statement {
+    Digest fixture;
+    uint64_t segment;
+    Ext chi, target;
+    V L;
+};
+struct Round {
+    Ext g0, g2;
+};
+struct Proof {
+    std::array<Round, 9> rounds;
+    std::array<Ext, 3> values;
+};
+struct Opening {
+    V point;
+    std::array<Ext, 3> values;
+};
+
+// Test-only Fiat-Shamir transcript. Bind public data before the first message.
+struct Transcript {
+    std::vector<unsigned char> bytes;
+    void append(uint64_t a) {
+        for (int i = 0; i < 8; i++)
+            bytes.push_back(a >> (8 * i));
+    }
+    void append(Ext a) {
+        append(a.c0);
+        append(a.c1);
+    }
+    explicit Transcript(const Statement &s) {
+        for (auto c : "qa-column-v1")
+            bytes.push_back(c);
+        bytes.insert(bytes.end(), s.fixture.begin(), s.fixture.end());
+        append(s.segment);
+        append(s.chi);
+        append(s.target);
+        for (auto l : s.L)
+            append(l);
+    }
+    Ext next(Round g) {
+        append(g.g0);
+        append(g.g2);
+        Digest d{};
+        if (EVP_Digest(bytes.data(), bytes.size(), d.data(), nullptr, EVP_sha256(), nullptr) != 1)
+            throw std::runtime_error("digest failed");
+        auto field = [&](int start) {
+            uint64_t v = 0;
+            for (int i = start; i < start + 16; i++)
+                v = reduce(wide(v, 256)), v = add(v, d[i]);
+            return v;
+        };
+        return {field(0), field(16)};
+    }
+};
+struct RowPoint {
+    V point;
+    Ext scale = one;
+    explicit RowPoint(Ext chi) {
+        for (Ext a = power(chi, 128); point.size() < 15; a = square(a)) {
+            scale = scale * (one + a);
+            point.push_back(a * inv(one + a));
+        }
+    }
+};
+Proof prove(const Statement &s, const std::vector<uint64_t> &qa) {
+    RowPoint r(s.chi);
+    V rw = eq(r.point), P(cols), L = s.L;
+    for (int i = 0; i < rows; i++)
+        for (int j = 0; j < cols; j++)
+            P[j] = P[j] + rw[i] * Ext{qa[i * cols + j], 0};
+    Proof proof{};
+    Transcript tr(s);
+    int n = chunk;
+    for (auto &msg : proof.rounds) {
+        for (int b = 0; b < 3; b++)
+            for (int j = 0; j < n; j += 2) {
+                int k = b * chunk + j;
+                msg.g0 = msg.g0 + r.scale * P[k] * L[k];
+                msg.g2 = msg.g2 + r.scale * fold(P[k], P[k + 1], {2, 0}) * fold(L[k], L[k + 1], {2, 0});
+            }
+        Ext z = tr.next(msg);
+        n /= 2;
+        for (int b = 0; b < 3; b++)
+            for (int j = 0; j < n; j++) {
+                int k = b * chunk + 2 * j;
+                for (auto t : {&P, &L})
+                    (*t)[b * chunk + j] = fold((*t)[k], (*t)[k + 1], z);
+            }
+    }
+    for (int b = 0; b < 3; b++)
+        proof.values[b] = P[b * chunk];
+    return proof;
 }
-int main(){
-    constexpr int rows=(65536+2)/3, cols=1536, chunk=512;
+// Success only yields pending claims. They must still be authenticated by the PCS.
+std::optional<Opening> reduce_claim(const Statement &s, const Proof &proof) {
+    if (s.L.size() != cols)
+        return {};
+    RowPoint r(s.chi);
+    Transcript tr(s);
+    Ext target = s.target;
+    V cp;
+    for (auto msg : proof.rounds) {
+        Ext g1 = target - msg.g0, z = tr.next(msg);
+        cp.push_back(z);
+        target = msg.g0 + z * (g1 - msg.g0) + z * (z - one) * inv({2, 0}) * (msg.g2 - g1 - g1 + msg.g0);
+    }
+    V cw = eq(cp);
+    Ext final{};
+    for (int b = 0; b < 3; b++) {
+        Ext weight{};
+        for (int j = 0; j < chunk; j++)
+            weight = weight + cw[j] * s.L[b * chunk + j];
+        final = final + r.scale * weight * proof.values[b];
+    }
+    if (!same(final, target))
+        return {};
+    // Row bits first, then column bits, little-endian on each axis.
+    r.point.insert(r.point.end(), cp.begin(), cp.end());
+    return Opening{r.point, proof.values};
+}
+int main() {
     std::mt19937_64 gen(423);
-    auto challenge=[&](){return Ext{gen()%modulus,gen()%modulus};};
-    std::vector<uint64_t> qa(rows*cols);
-    for(auto& v:qa) v=gen()&((1ULL<<58)-1);
-    for(int j=0;j<cols;j++) qa[(rows-1)*cols+j]&=(1<<18)-1;
-    for(int segment=0;segment<2;segment++){
-        Ext chi=challenge(), x=power(chi,128), scale=one;
-        V rp;
-        for(Ext a=x;rp.size()<15;a=square(a)){
-            scale=scale*(one+a); rp.push_back(a*inv(one+a));
-        }
-        V rw=eq(rp), L(cols), P(cols);
-        for(auto& l:L) for(int u=0;u<128;u++) l=l*chi+signed_digit(int(gen()%3)-1);
-        Ext direct{},w=one;
-        for(int i=0;i<rows;i++,w=w*x){
-            assert(same(w,scale*rw[i]));
+    std::vector<uint64_t> qa(rows * cols);
+    for (auto &v : qa)
+        v = gen() & ((1ULL << 58) - 1);
+    for (int j = 0; j < cols; j++)
+        qa[(rows - 1) * cols + j] &= (1 << 18) - 1;
+    Digest digest{};
+    if (EVP_Digest(qa.data(), qa.size() * 8, digest.data(), nullptr, EVP_sha256(), nullptr) != 1)
+        return 1;
+    for (uint64_t segment = 0; segment < 2; segment++) {
+        Statement s{digest, segment, {gen() % modulus, gen() % modulus}, {}, V(cols)};
+        for (auto &l : s.L)
+            for (int u = 0; u < 128; u++)
+                l = l * s.chi + signed_digit(int(gen() % 3) - 1);
+        Ext x = power(s.chi, 128), w = one;
+        for (int i = 0; i < rows; i++, w = w * x) {
             Ext t{};
-            for(int j=0;j<cols;j++){
-                Ext v{qa[i*cols+j],0};
-                P[j]=P[j]+rw[i]*v;
-                t=t+L[j]*v;
-            }
-            direct=direct+w*t;
+            for (int j = 0; j < cols; j++)
+                t = t + s.L[j] * Ext{qa[i * cols + j], 0};
+            s.target = s.target + w * t;
         }
-        assert(same(direct,scale*dot(P,L)));
-        assert(!same(L[0]*L[3],L[1]*L[2]));
-        // Three simultaneous dot products. Sumcheck only the nine low column bits.
-        V cp;
-        Ext target=direct;
-        for(int n=chunk;n>1;n/=2){
-            Ext g[3]{};
-            for(int b=0;b<3;b++) for(int j=0;j<n;j+=2){
-                int k=b*chunk+j;
-                for(int u=0;u<3;u++){
-                    Ext z{uint64_t(u),0};
-                    g[u]=g[u]+scale*fold(P[k],P[k+1],z)*fold(L[k],L[k+1],z);
-                }
-            }
-            assert(same(target,g[0]+g[1]));
-            Ext z=challenge(); cp.push_back(z);
-            target=g[0]+z*(g[1]-g[0])+z*(z-one)*inv({2,0})*(g[2]-g[1]-g[1]+g[0]);
-            for(int b=0;b<3;b++) for(int j=0;j<n/2;j++){
-                int k=b*chunk+2*j;
-                for(auto t:{&P,&L}) (*t)[b*chunk+j]=fold((*t)[k],(*t)[k+1],z);
-            }
-        }
-        V cw=eq(cp);
-        Ext final{};
-        for(int b=0;b<3;b++){
+        auto proof = prove(s, qa);
+        auto claim = reduce_claim(s, proof);
+        assert(claim && claim->point.size() == 24);
+        // Independent dense evaluation oracle, logical zero padding to 2^15 rows.
+        V rw = eq(V(claim->point.begin(), claim->point.begin() + 15));
+        V cw = eq(V(claim->point.begin() + 15, claim->point.end()));
+        for (int b = 0; b < 3; b++) {
             Ext y{};
-            for(int i=0;i<rows;i++) for(int j=0;j<chunk;j++)
-                y=y+rw[i]*cw[j]*Ext{qa[i*cols+b*chunk+j],0};
-            assert(same(y,P[b*chunk]));
-            final=final+scale*L[b*chunk]*y;
+            for (int i = 0; i < rows; i++)
+                for (int j = 0; j < chunk; j++)
+                    y = y + rw[i] * cw[j] * Ext{qa[i * cols + b * chunk + j], 0};
+            assert(same(y, claim->values[b]));
         }
-        assert(same(final,target));
-        std::cout<<"case="<<segment<<" live="<<rows*cols<<" row_bits=15 column_rounds="<<cp.size()
-                 <<" final_values=3 direct="<<direct.c0<<","<<direct.c1<<" PASS\n";
+        int rejected = 0;
+        auto reject = [&](const Statement &in, const Proof &p) {
+            if (reduce_claim(in, p))
+                throw std::runtime_error("mutation passed");
+            rejected++;
+        };
+        for (int i = 0; i < 9; i++) {
+            auto p = proof;
+            p.rounds[i].g0 = p.rounds[i].g0 + one;
+            reject(s, p);
+            p = proof;
+            p.rounds[i].g2 = p.rounds[i].g2 + one;
+            reject(s, p);
+        }
+        for (int b = 0; b < 3; b++) {
+            auto p = proof;
+            p.values[b] = p.values[b] + one;
+            reject(s, p);
+        }
+        auto bad = s;
+        bad.target = bad.target + one;
+        reject(bad, proof);
+        bad = s;
+        bad.segment ^= 1;
+        reject(bad, proof);
+        bad = s;
+        bad.fixture[0] ^= 1;
+        reject(bad, proof);
+        bad = s;
+        bad.L[0] = bad.L[0] + one;
+        reject(bad, proof);
+        bad = s;
+        bad.chi = bad.chi + one;
+        reject(bad, proof);
+        // C: illustrative geometry, not a validated Akita schedule.
+        // i = inner + 256*position + 8192*slab, block=(column,slab).
+        Ext c{};
+        for (int slab = 0; slab < 3; slab++) {
+            V inner(256), pos(32), blocks(cols);
+            for (int l = 0; l < 256; l++)
+                inner[l] = power(x, l);
+            for (int p = 0; p < 32; p++)
+                pos[p] = power(x, 256 * p);
+            for (int j = 0; j < cols; j++)
+                blocks[j] = power(x, 8192 * slab) * s.L[j];
+            for (int k = 0; k < 8192 && slab * 8192 + k < rows; k++) {
+                Ext t{};
+                for (int j = 0; j < cols; j++)
+                    t = t + blocks[j] * Ext{qa[(slab * 8192 + k) * cols + j], 0};
+                c = c + inner[k % 256] * pos[k / 256] * t;
+            }
+        }
+        assert(same(c, s.target));
+        std::cout << "segment=" << segment << " live=" << rows * cols << " target=" << c.c0 << "," << c.c1
+                  << " B_rounds=9 pending_evaluations=3 oracle=PASS rejected=" << rejected
+                  << " C_factorization=PASS\n";
     }
 }

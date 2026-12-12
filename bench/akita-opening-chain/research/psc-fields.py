@@ -1,4 +1,4 @@
-"""Build two isolated host variants of the pinned FlashProve headers."""
+"""Build three isolated host variants of the pinned FlashProve headers."""
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -22,7 +22,7 @@ def edit(path, *pairs):
     path.write_text(s)
 
 
-def ext2(root):
+def akita_base(root):
     path = root / "field/field.h"
     s = path.read_text()
     # Reuse FlashProve's base operators, powering, encoding and rejection checks.
@@ -48,6 +48,62 @@ struct BaseField {
 """
         + s[s.index("constexpr u64 P = BaseField") :]
     )
+    return s
+
+
+def akita3(root):
+    import sympy as sp
+
+    p = 2**64 - 59
+    x = sp.Symbol("x")
+    f = sp.Poly(x**3 - x - 1, x, modulus=p)
+    assert f.is_irreducible
+    r = pow(2, pow(3, -1, p - 1), p)
+    assert pow(r, 3, p) == 2
+    print(f"p={p} cube_root_2={r} X^3-X-1 irreducible", flush=True)
+    path = root / "field/field.h"
+    s = akita_base(root).replace(", NR=2", "")
+    s = s[: s.index("constexpr u64 NR =")] + s[s.index("constexpr unsigned F_BITS") :]
+    s = (
+        s[: s.index("// (a b)_0")]
+        + r"""
+// Six products. X^3 = 1 + X and X^4 = X + X^2.
+BLK_HD inline E operator*(const E& x,const E& y){
+ const F a=x.c[0],b=x.c[1],c=x.c[2],d=y.c[0],e=y.c[1],f=y.c[2];
+ const F t0=a*d,t4=c*f,m=b*e;
+ const F t1=(a+b)*(d+e)-t0-m,t2=(a+c)*(d+f)-t0-t4+m,t3=(b+c)*(e+f)-m-t4;
+ return E::from(t0+t3,t1+t3+t4,t2+t4);
+}
+"""
+        + s[s.index("BLK_HD inline E operator*(const E &a, F b)") :]
+    )
+    s = (
+        s[: s.index("// With x = a + b X")]
+        + r"""
+BLK_HD inline E inv(const E& x){
+ const F a=x.c[0],b=x.c[1],c=x.c[2];
+ const F A=(a+c)*(a+c)-b*(b+c),B=c*c-a*b,C=b*b-c*(a+c);
+ const F n=inv(a*A+c*B+b*C);
+ return E::from(A*n,B*n,C*n);
+}
+"""
+        + s[s.index("// Bytes. F_from_bytes") :]
+    )
+    path.write_text(s)
+    edit(
+        root / "numbers/setting.h",
+        ('s.field_name = "2^64 - 2^32 + 1";', 's.field_name = "atlas-fp64-X3-X-1";'),
+        ("Big::two_to(64) - Big::two_to(32) + Big(1)", "Big::two_to(64) - Big(59)"),
+    )
+    edit(
+        root / "chain/public.h",
+        ("(u64)BLK_FIELD, (u64)BLK_HASH", "(u64)0x41544c33, (u64)BLK_HASH"),
+    )
+
+
+def ext2(root):
+    path = root / "field/field.h"
+    s = akita_base(root)
     s = (
         s.replace("X^3", "X^2")
         .replace("3 * BaseField::LOG2_P", "2 * BaseField::LOG2_P")
@@ -187,7 +243,10 @@ with tempfile.TemporaryDirectory() as tmp:
     roots = [fp / "blocks", Path(tmp) / "ext2"]
     shutil.copytree(roots[0], roots[1])
     ext2(roots[1])
-    # Both builds write only to temporary directories.
+    roots.append(Path(tmp) / "akita3")
+    shutil.copytree(roots[0], roots[2])
+    akita3(roots[2])
+    # All builds write only to temporary directories.
     roots[0] = Path(tmp) / "ext3"
     shutil.copytree(fp / "blocks", roots[0])
     with ThreadPoolExecutor(4) as pool:

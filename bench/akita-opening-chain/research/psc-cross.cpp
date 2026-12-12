@@ -227,6 +227,28 @@ static void field_checks() {
   assert(E_from_bytes(bytes, b) && a == b);
   word_to_bytes(P, bytes + E_BYTES - 8);
   assert(!E_from_bytes(bytes, b) && b == eZ());
+  if constexpr (E_DEGREE == 3 && P == 18446744073709551557ULL) {
+    TestRng g(992);
+    for (unsigned j = 0; j < 10000; j++) {
+      for (auto &v : a.c)
+        v = from_u64(g.word());
+      for (auto &v : b.c)
+        v = from_u64(g.word());
+      __uint128_t t[5] = {};
+      for (int i = 0; i < 3; i++)
+        for (int k = 0; k < 3; k++)
+          t[i + k] += (__uint128_t)a.c[i].v * b.c[k].v % P;
+      for (int i = 4; i >= 3; i--) {
+        t[i - 3] += t[i];
+        t[i - 2] += t[i];
+      }
+      auto c = a * b;
+      for (int i = 0; i < 3; i++)
+        assert(c.c[i].v == t[i] % P);
+      assert(a * inv(a) == eO());
+    }
+    puts("Akita Ext3 arithmetic checks=10000");
+  }
   if constexpr (E_DEGREE == 2) {
     TestRng g(992);
     for (unsigned j = 0; j < 10000; j++) {

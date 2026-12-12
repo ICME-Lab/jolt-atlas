@@ -1,0 +1,56 @@
+p=18446744073709551557 cube_root_2=10424191236436779544 X^3-X-1 irreducible
+ext3 psc_chain_test
+psc_chain_test: ok (proof of 536 bytes accepted; 1072 copies with one bit flipped, a shorter and a longer one refused)
+ext3 batt_test
+ok: 5 cases
+ext3 batt_shown_test
+ok: 5 cases
+ext3 psc-cross
+form=0 degree=2 scalars=15 bytes=360 rejected=16
+form=1 degree=2 scalars=15 bytes=360 rejected=16
+form=2 degree=3 scalars=22 bytes=528 rejected=23
+form=3 degree=4 scalars=29 bytes=696 rejected=30
+form=4 degree=4 scalars=29 bytes=696 rejected=30
+form=5 degree=4 scalars=29 bytes=696 rejected=30
+degree_E=3 k=10 median_ms=1.0170 checksum=1325581114577176768
+degree_E=3 k=14 median_ms=7.4793 checksum=11356659188813668555
+degree_E=3 k=16 median_ms=33.1866 checksum=12083216230265507649
+ext2 psc_chain_test
+work=0 expected rejection Cursor: the parameters are not admitted: round 1, PSC epsilon, tree: the error is above the target, work counted
+work=5 FIELD/REQUEST, target=128
+psc_chain_test: ok (proof of 464 bytes accepted; 928 copies with one bit flipped, a shorter and a longer one refused)
+target=120 work=0 (host chain tests only)
+psc_chain_test: ok (proof of 368 bytes accepted; 736 copies with one bit flipped, a shorter and a longer one refused)
+ext2 batt_test
+target=128 work=5 mutation counterexample (last nonce) case 1: ACCEPTED with byte 101 altered
+ok: 5 cases
+ext2 batt_shown_test
+ok: 5 cases
+ext2 psc-cross
+Ext2 arithmetic checks=10000
+form=0 degree=2 scalars=15 bytes=240 rejected=16
+form=1 degree=2 scalars=15 bytes=240 rejected=16
+form=2 degree=3 scalars=22 bytes=352 rejected=23
+form=3 degree=4 scalars=29 bytes=464 rejected=30
+form=4 degree=4 scalars=29 bytes=464 rejected=30
+form=5 degree=4 scalars=29 bytes=464 rejected=30
+degree_E=2 k=10 median_ms=0.3975 checksum=9647646116956794677
+degree_E=2 k=14 median_ms=6.0835 checksum=2562091145145787805
+degree_E=2 k=16 median_ms=26.5277 checksum=1736761856324814387
+akita3 psc_chain_test
+psc_chain_test: ok (proof of 536 bytes accepted; 1072 copies with one bit flipped, a shorter and a longer one refused)
+akita3 batt_test
+ok: 5 cases
+akita3 batt_shown_test
+ok: 5 cases
+akita3 psc-cross
+Akita Ext3 arithmetic checks=10000
+form=0 degree=2 scalars=15 bytes=360 rejected=16
+form=1 degree=2 scalars=15 bytes=360 rejected=16
+form=2 degree=3 scalars=22 bytes=528 rejected=23
+form=3 degree=4 scalars=29 bytes=696 rejected=30
+form=4 degree=4 scalars=29 bytes=696 rejected=30
+form=5 degree=4 scalars=29 bytes=696 rejected=30
+degree_E=3 k=10 median_ms=0.8796 checksum=15933053311573565736
+degree_E=3 k=14 median_ms=15.8652 checksum=785135673426493680
+degree_E=3 k=16 median_ms=72.7408 checksum=10087292149376513089

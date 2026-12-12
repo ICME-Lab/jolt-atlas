@@ -87,3 +87,35 @@ pt_gram.cuh assumes 24/40-byte packets and lazy_gl64.cuh uses Goldilocks
 reduction. The Reed–Solomon transform in transform_groups_gl64.cuh is
 outside the tested PSC path. Since v2(p² − 1) = 3, Ext2 lacks even a
 primitive order-16 root. Keep the Akita PCS boundary explicit.
+
+## Cubic control on Akita fp64
+
+The same runner now also requires SymPy and builds akita3. See the
+[three-way run](results/flashprove-akita3.log). For p = 2^64 − 59,
+gcd(3,p−1) = 1 so cubing permutes Fp. In particular 10424191236436779544
+cubed is 2 mod p. No choice of w makes X³ − w irreducible. SymPy verifies
+X³ − X − 1 is irreducible. The overlay uses six base products and
+reduces X³ to 1+X. It tests against schoolbook arithmetic and checks
+inverses for 10,000 pairs. The three-word sampler, byte layout, PSC and
+BATT tests carry over. The 128-bit per-round checks pass without work
+for these fixtures. The Q-only term above becomes about 2^−162.9.
+
+At 65,536 rows the medians were 33.1866 ms (Goldilocks), 26.5277 ms
+(Akita Ext2) and 72.7408 ms (Akita Ext3). The prototype reduces each
+base product individually. The benchmark excludes the production field
+paths in verifier/src/vf_common.h and prover/hiding/field.h that assume
+X³ = 2, and all CUDA execution. No full-model result follows.
+
+An Fp embedding from degree three into degree two would require 3 to
+divide 2. Instead, for a committed base vector w and a fixed cubic
+linear claim sum_i a_i w_i = t, expand each a_i and t on the cubic
+basis. This yields three base linear claims on the same w. After binding
+all claims, sample independent Ext2 weights for the second and third
+and add them to the first. For a fixed nonzero residual triple, the
+false acceptance probability is at most 1/p² under uniform draws.
+For cubic witness entries, expand multiplication as a 3 by 3 base
+matrix on committed coordinates. Both approaches require authenticated
+coordinate layouts, mask handling and a reduction of the resulting
+linear forms to supported Akita openings. In particular a projection of
+a cubic multilinear evaluation vector need not be a multilinear
+evaluation vector at any quadratic point. These steps remain untested.

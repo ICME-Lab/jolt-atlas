@@ -1,0 +1,13 @@
+base_entries=4 rounds=1 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=8 rounds=2 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=32 rounds=4 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=512 rounds=8 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=2048 rounds=10 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+arbitrary_coefficients=4 basis_cases=4 cubic_witness_cases=8 all_modes=ok
+arbitrary_coefficients=8 basis_cases=8 cubic_witness_cases=8 all_modes=ok
+arbitrary_coefficients=16 basis_cases=16 cubic_witness_cases=8 all_modes=ok
+arbitrary_coefficients=32 basis_cases=32 cubic_witness_cases=8 all_modes=ok
+arbitrary_coefficients=64 basis_cases=64 cubic_witness_cases=8 all_modes=ok
+arbitrary_coefficients=128 basis_cases=128 cubic_witness_cases=8 all_modes=ok
+row_bits=15 live=21846 prefix_checks=21 tensor=ok
+row_bits=14 live=10923 prefix_checks=21 tensor=ok

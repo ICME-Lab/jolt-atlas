@@ -1,5 +1,7 @@
 //! FlashProve TIE matrix term only. No smallness proof or hiding.
 //! Three column chunks, row index in the low bits. No implicit padded cells.
+#[path = "flashprove-qa/mixed.rs"]
+mod mixed;
 use akita_config::{policy_of, proof_optimized::fp64, CommitmentConfig, TrustedScheduleCatalog};
 use akita_cpu_backend::{CpuBackend, DensePoly, GroupContext};
 use akita_params::{
@@ -234,6 +236,40 @@ fn main() -> Result<()> {
     let group = output.committed_group;
     let mut bytes = vec![];
     group.serialize_with_mode(&mut bytes, Compress::No)?;
+    if std::env::args().nth(1).as_deref() == Some("--mixed") {
+        return mixed::run(
+            &bytes,
+            &data,
+            |point, values, session| {
+                let claims = OpeningClaims::from_groups(vec![PolynomialGroupClaims::new(
+                    point,
+                    values,
+                    group.clone(),
+                )?])?;
+                let opening = SelectedProverOpeningData::from_committed_claims::<Cfg>(
+                    claims,
+                    vec![output.private_handle.clone()],
+                    scheme.schedules(),
+                )?;
+                Ok(scheme
+                    .batched_prove(&setup, opening, &backend, session, BasisMode::Lagrange)?
+                    .to_vec())
+            },
+            |point, values, session, proof| {
+                let claims = OpeningClaims::from_groups(vec![PolynomialGroupClaims::new(
+                    point, values, &group,
+                )?])?;
+                verifier.batched_verify(
+                    proof,
+                    session,
+                    GroupBatchStatement::new(selection, claims)?,
+                    BasisMode::Lagrange,
+                    SetupPolicy::Check(None),
+                )?;
+                Ok(())
+            },
+        );
+    }
     for segment in 0..2 {
         let q = query(&bytes, segment)?;
         // Stand-in public target. The complete protocol combines it with the other masked terms.

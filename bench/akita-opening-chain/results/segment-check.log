@@ -1,0 +1,17 @@
+p=18446744073709551557 cube_root_2=10424191236436779544 X^3-X-1 irreducible
+psc_chain_test: ok (proof of 536 bytes accepted; 1072 copies with one bit flipped, a shorter and a longer one refused)
+Akita Ext3 arithmetic checks=10000
+form=0 degree=2 scalars=15 bytes=360 rejected=16
+form=1 degree=2 scalars=15 bytes=360 rejected=16
+form=2 degree=3 scalars=22 bytes=528 rejected=23
+form=3 degree=4 scalars=29 bytes=696 rejected=30
+form=4 degree=4 scalars=29 bytes=696 rejected=30
+form=5 degree=4 scalars=29 bytes=696 rejected=30
+random mask equations passed; dropping nonzero masks rejected
+form=0 degree=2 scalars=15 bytes=360 rejected=16
+form=1 degree=2 scalars=15 bytes=360 rejected=16
+form=2 degree=3 scalars=22 bytes=528 rejected=23
+form=3 degree=4 scalars=29 bytes=696 rejected=30
+form=4 degree=4 scalars=29 bytes=696 rejected=30
+form=5 degree=4 scalars=29 bytes=696 rejected=30
+Direct agrees with cubic residuals; zero masks passed; owner change, dropped term, target change, missing slot and unpaid claim rejected per form

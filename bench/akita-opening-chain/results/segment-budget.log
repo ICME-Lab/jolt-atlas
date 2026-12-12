@@ -1,0 +1,11 @@
+segments 25 max_index_bits_histogram [(28, 25)]
+Q_only 578705664 max_bits 28
+old_byte_mod_3 worst_subset_mass=171/256 bits_for_128=74.5149
+two_bit worst_subset_mass=1/2 bits_for_128=128
+batches=25 direct_units=1425 partial_bits=117.49816 fraction_of_120_budget=5.66406
+batches=5 direct_units=285 partial_bits=119.72388 fraction_of_120_budget=1.21094
+batches=4 direct_units=228 partial_bits=120.01701 fraction_of_120_budget=0.98828
+batches=3 direct_units=171 partial_bits=120.38529 fraction_of_120_budget=0.76563
+batches=2 direct_units=114 partial_bits=120.88106 fraction_of_120_budget=0.54297
+batches=1 direct_units=57 partial_bits=121.64245 fraction_of_120_budget=0.32031
+excluded: NCm, other model checks, PCS, Fiat-Shamir, masking and any further reductions

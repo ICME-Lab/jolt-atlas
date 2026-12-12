@@ -17,6 +17,8 @@ independently by Horner evaluation. The fixtures share one 471-byte
 commitment to three 128 by 512 tables. The two synthetic readers use
 different rows and columns. No model transcript or mask is consumed.
 
+The recorded timings below use the original v1 fixture. The [v2 check](segment-check.md) changes the synthetic ternary distribution and [reruns the same comparison](results/qa-trits.log).
+
 ## How the PCS connects
 
 Use the fields, Rows and Conj identities in the [research plan](flashprove-mixed-plan.md).

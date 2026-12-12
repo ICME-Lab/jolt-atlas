@@ -28,6 +28,7 @@ struct Ops {
   static Ex mul(Ex a, Ex b) { return a * b; }
   static bool eq(Ex a, Ex b) { return a == b; }
 };
+#ifndef SEGMENT_CHECK
 // Substitute a known assignment to every affine variable. In cp_verify
 // the resulting forms instead go to the segment commitment protocol.
 struct Aff {
@@ -47,6 +48,7 @@ struct HFork {
     slots.at(i) = v - b * masks.at(i);
   }
 };
+#endif
 enum class RoundName { PSC_EPSILON, PSC_Y, PSC_VALUES };
 struct Tr {
   V tape;
@@ -66,9 +68,17 @@ static V trRead(Tr &t, unsigned n) {
     v.push_back(trSum(t));
   return v;
 }
+#ifdef SEGMENT_CHECK
+static Ex product(const V &);
+[[noreturn]] static void refuse(const std::string &s) {
+  throw std::runtime_error(s);
+}
+#include "segment-check.h"
+#else
 [[noreturn]] static void refuse(const std::string &) { std::abort(); }
 #include "verifier/src/vf_sumcheck_psc.h"
 
+#endif
 using Form = psc::Form;
 static blk::TestRng rng(4378592);
 static V randoms(size_t n) {
@@ -107,6 +117,10 @@ static void cross(Form f, unsigned d) {
   const auto pad = psc::slots(f, n, d, d, d);
   assert(blk::psc_masks(claim, s) == pad);
   V masks = randoms(pad);
+#ifdef SEGMENT_CHECK
+  if (clearMode)
+    masks.assign(pad, eZ());
+#endif
   auto mask = blk::mask_row(masks);
   blk::MaskLedger pl(blk::SendAccess::make(0, 0, pad));
   blk::ToyProverChannel<Ex> ch(blk::listed_coins(coins));
@@ -159,6 +173,10 @@ static void cross(Form f, unsigned d) {
   assert(blk::same_output(expected, out) &&
          blk::failing_row(out, s, maps, mask).empty());
   auto check = [&](const V &msg, Ex target) {
+#ifdef SEGMENT_CHECK
+    return check_segment(msg, target, coins, z, eq, d, masks, tables,
+                         msg == buf && target == claim.target);
+#else
     Tr t{msg, coins.front(), coins.back()};
     slots.assign(pad, eZ());
     HFork fork{"", masks, V(pad)};
@@ -176,6 +194,7 @@ static void cross(Form f, unsigned d) {
             .x;
     return residual == eZ() &&
            std::equal(ends.begin(), ends.end(), slots.begin() + start);
+#endif
   };
   assert(check(buf, claim.target));
   assert(!check(buf, claim.target + eO()));
@@ -275,6 +294,17 @@ int main() {
   for (auto f :
        {Form::EQ2, Form::SUM2, Form::SUM3, Form::NODES, Form::EQ, Form::EQC})
     cross(f, f == Form::EQ2 || f == Form::SUM2 ? 2 : f == Form::SUM3 ? 3 : 4);
+#ifdef SEGMENT_CHECK
+  puts("random mask equations passed; dropping nonzero masks rejected");
+  clearMode = true;
+  for (auto f :
+       {Form::EQ2, Form::SUM2, Form::SUM3, Form::NODES, Form::EQ, Form::EQC})
+    cross(f, f == Form::EQ2 || f == Form::SUM2 ? 2 : f == Form::SUM3 ? 3 : 4);
+  puts("Direct agrees with cubic residuals; zero masks passed; owner change, "
+       "dropped term, target change, missing "
+       "slot and unpaid claim rejected per form");
+#else
   for (unsigned k : {10, 14, 16})
     bench(k);
+#endif
 }

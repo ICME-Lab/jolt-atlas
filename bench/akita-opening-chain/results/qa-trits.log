@@ -1,0 +1,12 @@
+row_bits=7 col_bits=9 polynomials=3 D=1024 P=16 blocks=4 live_rings=64
+C low_column_bits=7 remaining_column_bits=2
+mixed qa clear synthetic commitment_bytes=471 rows=128 cols=512 tables=3
+seg=0 mode=Rows rounds=15 points=1 reduction_bytes=624 pcs_bytes=66207 total=66831 query_ms=4.450 reduce_ms=9.209 replay_ms=0.046 open_ms=120.467 verify_ms=3.130 verified=true rejected=6
+seg=0 mode=Conj rounds=15 points=2 reduction_bytes=576 pcs_bytes=132412 total=132988 query_ms=4.450 reduce_ms=11.369 replay_ms=0.025 open_ms=231.509 verify_ms=5.727 verified=true rejected=6
+seg=0 mode=Direct rounds=16 points=1 reduction_bytes=560 pcs_bytes=66198 total=66758 query_ms=4.450 reduce_ms=9.464 replay_ms=0.027 open_ms=116.313 verify_ms=3.085 verified=true rejected=5
+seg=1 mode=Rows rounds=15 points=1 reduction_bytes=624 pcs_bytes=66263 total=66887 query_ms=4.539 reduce_ms=9.020 replay_ms=0.026 open_ms=117.704 verify_ms=2.915 verified=true rejected=6
+seg=1 mode=Conj rounds=15 points=2 reduction_bytes=576 pcs_bytes=132417 total=132993 query_ms=4.539 reduce_ms=11.367 replay_ms=0.025 open_ms=227.657 verify_ms=5.731 verified=true rejected=6
+seg=1 mode=Direct rounds=16 points=1 reduction_bytes=560 pcs_bytes=66204 total=66764 query_ms=4.539 reduce_ms=9.075 replay_ms=0.028 open_ms=112.234 verify_ms=2.880 verified=true rejected=5
+seg=2 mode=Rows rounds=15 points=1 reduction_bytes=624 pcs_bytes=66217 total=66841 query_ms=8.759 reduce_ms=12.285 replay_ms=0.037 open_ms=113.217 verify_ms=2.902 verified=true rejected=6
+seg=2 mode=Conj rounds=15 points=2 reduction_bytes=576 pcs_bytes=132411 total=132987 query_ms=8.759 reduce_ms=14.278 replay_ms=0.037 open_ms=225.728 verify_ms=5.743 verified=true rejected=6
+seg=2 mode=Direct rounds=16 points=1 reduction_bytes=560 pcs_bytes=66248 total=66808 query_ms=8.759 reduce_ms=12.331 replay_ms=0.036 open_ms=113.480 verify_ms=2.842 verified=true rejected=5

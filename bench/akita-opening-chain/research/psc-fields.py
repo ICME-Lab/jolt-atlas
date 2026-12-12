@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os, shutil, subprocess, sys, tempfile
 
-fp, cuda = [Path(x).resolve() for x in sys.argv[1:]]
+fp, cuda = [Path(x).resolve() for x in sys.argv[1:3]]
 here = Path(__file__).resolve().parent
 pin = "9e2bdd8ff5bf9c62f18263d7dac189b0400b260c"
 assert (
@@ -224,6 +224,7 @@ def build(item):
             "-std=c++20",
             "-O3",
             "-DBLK_FIELD=2",
+            *(["-DSEGMENT_CHECK"] if root.name == "boundary" else []),
             "-I",
             root,
             "-I",
@@ -238,6 +239,42 @@ def build(item):
     )
     return exe
 
+
+def boundary(root):
+    vf = fp / "verifier/src"
+    # toy_support and send.h have mutually exclusive SendAccess definitions.
+    req = (root / "iop/req_rows.h").read_text()
+    (root / "req-slice.h").write_text(
+        "namespace blk {\n"
+        + req[req.index("struct ReqTerm {") : req.index("// Builds a segment")]
+        + "}\n"
+    )
+    engine = (vf / "vf_subproof_engine.h").read_text()
+    engine = engine[engine.index("struct HRow {") : engine.index("/* A plan (such as")]
+    (root / "engine-slice.h").write_text(
+        engine.replace('#include "vf_transcript_calls.h"', "")
+    )
+    door = (vf / "vf_subproof_segment.h").read_text()
+    (root / "door-slice.h").write_text(
+        door[door.index("static blk::IndexWeights rowWeights(") :]
+    )
+    # Keep the chain, mask-slot counts, field and target checks. Use known zero masks.
+    edit(
+        root / "iop/tests/psc_chain_test.cpp",
+        ("row = random_Es(rng, masks);", "row.assign(masks,E::zero());"),
+        ("mask = random_Es(rng, fresh);", "mask(fresh,E::zero());"),
+    )
+    for test in ("psc_chain_test", "psc-cross"):
+        subprocess.run([build((root, test))], cwd=root, check=True)
+
+
+if sys.argv[3:] == ["--boundary"]:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "boundary"
+        shutil.copytree(fp / "blocks", root)
+        akita3(root)
+        boundary(root)
+    sys.exit()
 
 with tempfile.TemporaryDirectory() as tmp:
     roots = [fp / "blocks", Path(tmp) / "ext2"]

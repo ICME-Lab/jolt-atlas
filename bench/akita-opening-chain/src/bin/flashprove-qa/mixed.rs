@@ -49,16 +49,19 @@ struct Query3 {
 }
 fn query3(commit: &[u8], seg: u8) -> Query3 {
     let mut hash = Sha3_256::new();
-    hash.update(b"qa-mixed-v1/fp64/u3=u+1/b2=2");
+    hash.update(b"qa-mixed-v2/fp64/u3=u+1/b2=2");
     hash.update([ROW_BITS as u8, COL_BITS as u8, GROUP as u8, seg]);
     hash.update(commit);
     let mut theta = vec![];
     for j in 0..GROUP * K {
-        for k in 0..4u8 {
-            let mut h = hash.clone();
-            h.update((j as u64).to_le_bytes());
-            h.update([k]);
-            theta.extend(h.finalize().iter().map(|v| v % 3));
+        let mut h = hash.clone();
+        h.update((j as u64).to_le_bytes());
+        // FlashProve BitsDraw::trits, stored with offset one. Each byte
+        // yields four independent trits under uniform input, low bits first.
+        for &v in h.finalize().iter() {
+            for k in 0..4 {
+                theta.push([1u8, 2, 1, 0][((v >> (2 * k)) & 3) as usize]);
+            }
         }
     }
     hash.update(&theta);

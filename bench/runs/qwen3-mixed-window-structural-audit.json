@@ -1,0 +1,348 @@
+{
+  "source": "qwen3-mixed-window-b300.json",
+  "checkpoint_sha256": "982836c7a5648d28e87797ad398788e260c54071d1008b3910c9a61839abfed1",
+  "counts": "Per layer, code-derived calls for one graph replay, not kernel or timing measurements. MAC counts include limb products.",
+  "layers": [
+    {
+      "layer": 1,
+      "weight_bits": 18,
+      "gate_bits": 21,
+      "selector_rows": 1827933456,
+      "by_use": {
+        "input": 25165824,
+        "norm_rows": 7348224,
+        "norm_entries": 251658240,
+        "projection": 213909504,
+        "rotary": 88080384,
+        "winner": 692240,
+        "gap": 452603520,
+        "denominator": 327680,
+        "attention_division": 134217728,
+        "residual": 25165824,
+        "silu": 138412032,
+        "exp_lookup": 452603520,
+        "silu_lookup": 37748736
+      },
+      "projection_weights_min_max": {
+        "q": [
+          -604,
+          660
+        ],
+        "k": [
+          -444,
+          400
+        ],
+        "v": [
+          -152,
+          177
+        ],
+        "o": [
+          -432,
+          262
+        ],
+        "gate": [
+          -400,
+          322
+        ],
+        "up": [
+          -384,
+          354
+        ],
+        "down": [
+          -406,
+          428
+        ]
+      },
+      "public_arithmetic_projection_bytes": 606109704,
+      "visible_pairs": 90520704,
+      "gemm_pairs": 135266304,
+      "score_coefficient_slots": 268435456,
+      "attention_gemm_calls": 40960,
+      "projection_gemm_calls": 10368,
+      "attention_byte_macs": 346281738240,
+      "projection_byte_macs": 734439407616,
+      "native_attention_macs": 23173300224,
+      "native_projection_macs": 64424509440
+    },
+    {
+      "layer": 2,
+      "weight_bits": 17,
+      "gate_bits": 22,
+      "selector_rows": 1802767632,
+      "by_use": {
+        "input": 0,
+        "norm_rows": 7348224,
+        "norm_entries": 251658240,
+        "projection": 213909504,
+        "rotary": 88080384,
+        "winner": 692240,
+        "gap": 452603520,
+        "denominator": 327680,
+        "attention_division": 134217728,
+        "residual": 25165824,
+        "silu": 138412032,
+        "exp_lookup": 452603520,
+        "silu_lookup": 37748736
+      },
+      "projection_weights_min_max": {
+        "q": [
+          -478,
+          656
+        ],
+        "k": [
+          -366,
+          348
+        ],
+        "v": [
+          -167,
+          206
+        ],
+        "o": [
+          -294,
+          268
+        ],
+        "gate": [
+          -446,
+          286
+        ],
+        "up": [
+          -302,
+          296
+        ],
+        "down": [
+          -384,
+          258
+        ]
+      },
+      "public_arithmetic_projection_bytes": 603602502,
+      "visible_pairs": 90520704,
+      "gemm_pairs": 135266304,
+      "score_coefficient_slots": 268435456,
+      "attention_gemm_calls": 40960,
+      "projection_gemm_calls": 10368,
+      "attention_byte_macs": 346281738240,
+      "projection_byte_macs": 734439407616,
+      "native_attention_macs": 23173300224,
+      "native_projection_macs": 64424509440
+    },
+    {
+      "layer": 3,
+      "weight_bits": 17,
+      "gate_bits": 25,
+      "selector_rows": 1815350544,
+      "by_use": {
+        "input": 0,
+        "norm_rows": 7348224,
+        "norm_entries": 251658240,
+        "projection": 213909504,
+        "rotary": 88080384,
+        "winner": 692240,
+        "gap": 452603520,
+        "denominator": 327680,
+        "attention_division": 134217728,
+        "residual": 25165824,
+        "silu": 150994944,
+        "exp_lookup": 452603520,
+        "silu_lookup": 37748736
+      },
+      "projection_weights_min_max": {
+        "q": [
+          -528,
+          402
+        ],
+        "k": [
+          -264,
+          242
+        ],
+        "v": [
+          -174,
+          187
+        ],
+        "o": [
+          -282,
+          320
+        ],
+        "gate": [
+          -384,
+          416
+        ],
+        "up": [
+          -248,
+          544
+        ],
+        "down": [
+          -596,
+          596
+        ]
+      },
+      "public_arithmetic_projection_bytes": 603602502,
+      "visible_pairs": 90520704,
+      "gemm_pairs": 135266304,
+      "score_coefficient_slots": 268435456,
+      "attention_gemm_calls": 40960,
+      "projection_gemm_calls": 10752,
+      "attention_byte_macs": 346281738240,
+      "projection_byte_macs": 773094113280,
+      "native_attention_macs": 23173300224,
+      "native_projection_macs": 64424509440
+    },
+    {
+      "layer": 4,
+      "weight_bits": 16,
+      "gate_bits": 22,
+      "selector_rows": 1802767632,
+      "by_use": {
+        "input": 0,
+        "norm_rows": 7348224,
+        "norm_entries": 251658240,
+        "projection": 213909504,
+        "rotary": 88080384,
+        "winner": 692240,
+        "gap": 452603520,
+        "denominator": 327680,
+        "attention_division": 134217728,
+        "residual": 25165824,
+        "silu": 138412032,
+        "exp_lookup": 452603520,
+        "silu_lookup": 37748736
+      },
+      "projection_weights_min_max": {
+        "q": [
+          -422,
+          438
+        ],
+        "k": [
+          -564,
+          466
+        ],
+        "v": [
+          -394,
+          342
+        ],
+        "o": [
+          -296,
+          276
+        ],
+        "gate": [
+          -490,
+          400
+        ],
+        "up": [
+          -292,
+          306
+        ],
+        "down": [
+          -362,
+          402
+        ]
+      },
+      "public_arithmetic_projection_bytes": 603602502,
+      "visible_pairs": 90520704,
+      "gemm_pairs": 135266304,
+      "score_coefficient_slots": 268435456,
+      "attention_gemm_calls": 40960,
+      "projection_gemm_calls": 10368,
+      "attention_byte_macs": 346281738240,
+      "projection_byte_macs": 734439407616,
+      "native_attention_macs": 23173300224,
+      "native_projection_macs": 64424509440
+    },
+    {
+      "layer": 5,
+      "weight_bits": 17,
+      "gate_bits": 23,
+      "selector_rows": 1802767632,
+      "by_use": {
+        "input": 0,
+        "norm_rows": 7348224,
+        "norm_entries": 251658240,
+        "projection": 213909504,
+        "rotary": 88080384,
+        "winner": 692240,
+        "gap": 452603520,
+        "denominator": 327680,
+        "attention_division": 134217728,
+        "residual": 25165824,
+        "silu": 138412032,
+        "exp_lookup": 452603520,
+        "silu_lookup": 37748736
+      },
+      "projection_weights_min_max": {
+        "q": [
+          -556,
+          552
+        ],
+        "k": [
+          -322,
+          386
+        ],
+        "v": [
+          -209,
+          205
+        ],
+        "o": [
+          -344,
+          372
+        ],
+        "gate": [
+          -410,
+          426
+        ],
+        "up": [
+          -272,
+          266
+        ],
+        "down": [
+          -398,
+          358
+        ]
+      },
+      "public_arithmetic_projection_bytes": 603602502,
+      "visible_pairs": 90520704,
+      "gemm_pairs": 135266304,
+      "score_coefficient_slots": 268435456,
+      "attention_gemm_calls": 40960,
+      "projection_gemm_calls": 10368,
+      "attention_byte_macs": 346281738240,
+      "projection_byte_macs": 734439407616,
+      "native_attention_macs": 23173300224,
+      "native_projection_macs": 64424509440
+    }
+  ],
+  "totals": {
+    "selector_rows": 9051586896,
+    "visible_pairs": 452603520,
+    "gemm_pairs": 676331520,
+    "score_coefficient_slots": 1342177280,
+    "attention_gemm_calls": 204800,
+    "projection_gemm_calls": 52224,
+    "projection_byte_macs": 3710851743744,
+    "attention_byte_macs": 1731408691200,
+    "public_arithmetic_projection_bytes": 3020519712,
+    "by_use": {
+      "input": 25165824,
+      "norm_rows": 36741120,
+      "norm_entries": 1258291200,
+      "projection": 1069547520,
+      "rotary": 440401920,
+      "winner": 3461200,
+      "gap": 2263017600,
+      "denominator": 1638400,
+      "attention_division": 671088640,
+      "residual": 125829120,
+      "silu": 704643072,
+      "exp_lookup": 2263017600,
+      "silu_lookup": 188743680
+    }
+  },
+  "static_alternatives": {
+    "zero_weight_plane_gemm_calls": 17408,
+    "single_product_calls_same_tiles": 24960,
+    "max_abs_partial_sum_bounds": {
+      "qk": 9007199254740992,
+      "ev": 4363686772736,
+      "linear_conservative_actual_weights": 34016140984320
+    },
+    "gap_and_exponent_logup_queries": 905207040
+  }
+}

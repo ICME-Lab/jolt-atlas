@@ -5,6 +5,23 @@ cubic challenges K, then use Akita's quadratic field L for the PCS.
 F is fp64, K = F[u]/(u³−u−1), L = F[b]/(b²−2). Target about 120 bits
 for the composed argument. The field choices are candidates.
 
+## Current priorities
+
+Development uses clear proofs. The [qa comparison](flashprove-mixed-qa.md)
+verified three reductions on synthetic tables. Use Direct as the baseline.
+Next combine TIE and READ with U3 on a shared qa commitment. Compare the
+clear aggregate against an independent calculation and reject changes to
+the read index, U3 coordinates and owner commitment. Then add ZZ, BZ and
+shared weights before measuring complete segments and model inference.
+Keep statement binding, range checks and soundness accounting in this path.
+
+Privacy research proceeds independently. Track exposure of round messages,
+projected claims, opening values, folds and terminal witnesses. Compare
+FlashProve masks and Whiteout with Akita's opening requirements. The
+[Whiteout control](whiteout-ga.md) uses a different field configuration.
+A hiding design is not a prerequisite for clear development. Use public or
+synthetic fixtures and label all clear measurements accordingly.
+
 [Host controls](flashprove-ext2.md) cover PSC headers and a single clear
 multilinear evaluation in 40 examples. The [Akita tensor reduction](https://eprint.iacr.org/2026/1983)
 in §3.7 uses one extension on both sides. Neither result establishes the
@@ -15,7 +32,7 @@ before any reduction randomness. Test on clear synthetic data only.
 
 Trace the [final BAT-sigma](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-1-machinery.md#L502)
 from prover to verifier and extract a coefficient oracle for each committed
-base table. Include hidden slots, constants and masks. Expand K-valued
+base table. Keep constants and use clear slot values. Map masks separately for privacy research. Expand K-valued
 witnesses into three committed base coordinates using the multiplication
 matrix for u³=u+1. Authenticate the layout before coefficients are drawn.
 Preserve shared commitments across G and A and request sealing for weights.
@@ -76,9 +93,9 @@ tables may demand a linear scan. Record preprocessing versus online cost.
 | Order | Source | Decisive check |
 |---|---|---|
 | 1 | Packed qa in G then A | Preserve geometric row and column factors, padding, signed digits and the same owner commitment at both uses. |
-| 2 | U3 and masks | Test irregular READ coefficients and cubic witness coordinates. Account for every revealed partial and terminal value. |
+| 2 | U3 | Test irregular READ coefficients and cubic witness coordinates. Account for every revealed partial and terminal value. |
 | 3 | ZZ and BZ | Include TIE, READ, lookup and digit terms with their actual index maps. |
-| 4 | Shared weights | Preserve pending masked rows, table authentication and reuse across requests. Measure verifier cost for arbitrary row weights. |
+| 4 | Shared weights | Preserve pending clear rows, table authentication and reuse across requests. Measure verifier cost for arbitrary row weights. |
 
 A fast prover with a verifier that must scan the witness fails this gate.
 If generic weights are expensive, compare the existing row/column
@@ -91,7 +108,7 @@ that preserves both succinctness and the original statement.
   fold method, ring permutation, zero coordinates, padding and binding to
   the same base witness. Replace ordinary EOR only when its output type and
   schedule match. Test a wrong commitment, wrong layout and changed point.
-- Bind field polynomials, table owners, lengths, all masks and the full
+- Bind field polynomials, table owners, lengths and the full
   statement before batching. Inventory leakage before reusing hidden
   model data. A projection can reveal information even if the final sum
   is masked. Prove a hiding argument or explicitly restrict the claim.
@@ -111,7 +128,3 @@ that preserves both succinctness and the original statement.
   draws and opening count. Compare against Ext2 throughout on the same
   statement and security assumptions. The current cubic CPU prototype
   uses individual reductions and is not a GPU forecast.
-
-First deliverable: an authenticated qa claim with a verifier-computable
-coefficient, a measured opening count and an explicit error budget.
-The two reductions above remain proposals until tested.

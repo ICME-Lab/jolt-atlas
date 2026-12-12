@@ -1,0 +1,15 @@
+row_bits=7 col_bits=9 polynomials=3 D=1024 P=16 blocks=4 live_rings=64
+C low_column_bits=7 remaining_column_bits=2
+segment=0 commitment_bytes=471 reduction_bytes=336 opening_bytes=66209 verified=true rejected=5
+hybrid rounds=7 scalar_identity=true
+C polynomial=0 block_width=16384 first_nonzero_minor=Some(16512)
+C polynomial=1 block_width=16384 first_nonzero_minor=Some(16512)
+C polynomial=2 block_width=16384 first_nonzero_minor=Some(16512)
+segment=1 commitment_bytes=471 reduction_bytes=336 opening_bytes=66189 verified=true rejected=5
+hybrid rounds=7 scalar_identity=true
+C polynomial=0 block_width=16384 first_nonzero_minor=Some(16512)
+C polynomial=1 block_width=16384 first_nonzero_minor=Some(16512)
+C polynomial=2 block_width=16384 first_nonzero_minor=Some(16512)
+row_bits=15 col_bits=9 polynomials=3 D=2048 P=128 blocks=64 live_rings=8192
+C low_column_bits=3 remaining_column_bits=6
+full_shape_schedule_validated=true pcs_proof=false

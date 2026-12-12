@@ -2,6 +2,7 @@
 // c++ -std=c++17 -O3 -Icuda/qwen/build/akita-grouped -I$ssl/include bench/flashprove_akita_qa.cpp -L$ssl/lib -lcrypto -o /tmp/qa && /tmp/qa
 // Synthetic qa reduction only. The digest identifies the fixture, not an Akita proof.
 #include "fp64.cuh"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <iostream>
@@ -249,8 +250,53 @@ int main() {
             }
         }
         assert(same(c, s.target));
+        // Validated full geometry: 2048 * 128 = 8 padded columns per block.
+        // Check the rank across blocks before the first three column rounds.
+        constexpr int m = 8;
+        for (int b = 0; b < 3; ++b) {
+            V a(s.L.begin() + b * chunk, s.L.begin() + (b + 1) * chunk);
+            int rank = 0;
+            for (int j = 0; j < m; ++j) {
+                int pivot = rank;
+                while (pivot < chunk / m && same(a[pivot * m + j], Ext{}))
+                    ++pivot;
+                if (pivot == chunk / m)
+                    continue;
+                for (int k = j; k < m; ++k)
+                    std::swap(a[rank * m + k], a[pivot * m + k]);
+                Ext inverse = inv(a[rank * m + j]);
+                for (int h = rank + 1; h < chunk / m; ++h) {
+                    Ext factor = a[h * m + j] * inverse;
+                    for (int k = j; k < m; ++k)
+                        a[h * m + k] = a[h * m + k] - factor * a[rank * m + k];
+                }
+                ++rank;
+            }
+            assert(rank == m);
+        }
+        Transcript replay(s);
+        Ext partial = s.target;
+        V low;
+        for (int j = 0; j < 3; ++j) {
+            auto msg = proof.rounds[j];
+            Ext g1 = partial - msg.g0, z = replay.next(msg);
+            partial = msg.g0 + z * (g1 - msg.g0) +
+                      z * (z - one) * inv({2, 0}) * (msg.g2 - g1 - g1 + msg.g0);
+            low.push_back(z);
+        }
+        V e = eq(low), high(cols / m);
+        for (int j = 0; j < cols; ++j)
+            high[j / m] = high[j / m] + e[j % m] * s.L[j];
+        Ext hybrid{};
+        for (int i = rows - 1; i >= 0; --i) {
+            Ext t{};
+            for (int j = 0; j < cols; ++j)
+                t = t + high[j / m] * e[j % m] * Ext{qa[i * cols + j], 0};
+            hybrid = hybrid * x + t;
+        }
+        assert(same(hybrid, partial));
         std::cout << "segment=" << segment << " live=" << rows * cols << " target=" << c.c0 << "," << c.c1
                   << " B_rounds=9 pending_evaluations=3 oracle=PASS rejected=" << rejected
-                  << " C_factorization=PASS\n";
+                  << " illustrative_C=PASS full_ranks=8,8,8 hybrid_rounds=3 hybrid_scalar=PASS\n";
     }
 }

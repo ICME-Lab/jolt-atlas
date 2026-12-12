@@ -244,7 +244,7 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
     };
     const unsigned t = dim(0, 65535), hidden = dim(1, 8192), heads = dim(2, 256), kv = dim(3, 256),
         width = dim(4, 8192), middle = dim(5, 8192), activation = dim(6, 24), weight = dim(7, 30),
-        tile = std::min(32u, t), gq = dim(10, 30), gk = dim(11, 30);
+        gq = dim(10, 30), gk = dim(11, 30);
     const size_t state = size_t(t) * hidden, q = size_t(t) * heads * width,
         k = size_t(t) * kv * width, ff = size_t(t) * middle;
     require(width % 2 == 0 && heads % kv == 0 && sizes[8] > 0 && sizes[9] >= 0 && sizes[9] <= 32,
@@ -268,8 +268,18 @@ void prove_layer(std::istream& checkpoint, const std::string& dir, const std::st
         return value >= 0 && value <= 127;
     }) && !std::getenv("QWEN_GPU_TWO_LIMB_EXPONENT") ? 1 : 2;
     const auto silu = signed_words(checkpoint, compact ? 513 : 32769);
-    const ForwardShape shape{{t, heads, kv, width, tile, activation, std::max(3u, activation / 8 + 1),
-        unsigned(sizes[9]), unsigned(exp.size()), exponent_limbs, reuse_quotient, windows.empty() ? nullptr : windows.data()}, hidden, middle, weight, weight / 8 + 1, gq, gk, tile, uint64_t(sizes[8]), compact, unsigned(gated_bits), mlp_q8};
+    const auto tile_rows = [t](const char* name) {
+        const char* value = std::getenv(name);
+        char* end = nullptr;
+        const auto rows = value ? std::strtoul(value, &end, 10) : 32ul;
+        require(rows > 0 && rows <= 1024 && (!value || !*end), "invalid CUDA forward tile size");
+        return std::min(t, unsigned(rows));
+    };
+    // The pack kernels reject unrepresentable values before a proof can be accepted.
+    const auto qkv_limbs = std::getenv("QWEN_GPU_QKV3") ? 3u : std::max(3u, activation / 8 + 1);
+    const auto weight_limbs = std::getenv("QWEN_GPU_WEIGHT2") ? 2u : weight / 8 + 1;
+    const ForwardShape shape{{t, heads, kv, width, tile_rows("QWEN_GPU_ATTN_ROWS"), activation, qkv_limbs,
+        unsigned(sizes[9]), unsigned(exp.size()), exponent_limbs, reuse_quotient, windows.empty() ? nullptr : windows.data()}, hidden, middle, weight, weight_limbs, gq, gk, tile_rows("QWEN_GPU_PROJ_ROWS"), uint64_t(sizes[8]), compact, unsigned(gated_bits), mlp_q8};
     const size_t weight_count = size_t(2 * heads * width + 2 * kv * width + 3 * middle) * hidden + 2 * (hidden + width);
     if (chain) {
         if (index == 0) {

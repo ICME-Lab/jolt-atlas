@@ -1,0 +1,13 @@
+running 2 tests
+test whiteout::tests::atlas_ga::atlas_ga_masked ... early=false read=false route=Base field=fp128 tie_cells=16384 trace_polys=56 masked_round_scalars=32 masked_claims=56 auxiliary=3 narg=84742 packet_bytes=86198 verified=1 rejected=6
+early=false read=false route=Index field=fp128 tie_cells=16384 trace_polys=56 masked_round_scalars=18 masked_claims=56 auxiliary=3 narg=84756 packet_bytes=85988 verified=1 rejected=6
+early=false read=false route=Reduce field=fp128 tie_cells=16384 trace_polys=56 masked_round_scalars=22 masked_claims=56 auxiliary=3 narg=84731 packet_bytes=86027 verified=1 rejected=6
+early=true read=false route=Base field=fp128 tie_cells=16384 trace_polys=56 masked_round_scalars=32 masked_claims=57 auxiliary=3 narg=84873 packet_bytes=86345 verified=1 rejected=6
+early=true read=false route=Index field=fp128 tie_cells=16384 trace_polys=56 masked_round_scalars=18 masked_claims=57 auxiliary=3 narg=84876 packet_bytes=86124 verified=1 rejected=6
+early=true read=false route=Reduce field=fp128 tie_cells=16384 trace_polys=56 masked_round_scalars=22 masked_claims=57 auxiliary=3 narg=84866 packet_bytes=86178 verified=1 rejected=6
+qa_reads=74 G=65 A=9 U3_entries=9472 altered_u3_claim_rejected=true
+early=true read=true route=Base field=fp128 tie_cells=16384 trace_polys=56 masked_round_scalars=32 masked_claims=58 auxiliary=3 narg=84868 packet_bytes=86356 verified=1 rejected=6
+ok
+test whiteout::tests::whiteout_opening_verifies_and_rejects_a_flipped_response_byte ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 84 filtered out; finished in 32.89s

@@ -1,0 +1,89 @@
+# FlashProve PSC over the Akita field
+
+Run from this directory with Python 3 and clang++ (C++20).
+
+    python3 -u research/psc-fields.py ../../../FlashProve ../../../akita-cuda
+
+[Run output](results/flashprove-ext2.log) on Apple M3 Pro, Homebrew clang 19.1.7, -O3.
+FlashProve revision 9e2bdd8ff5bf9c62f18263d7dac189b0400b260c.
+Akita fp64.cuh SHA256 9d86af6fd2e5940d96dfbe534ba09cf572f25fc7f87e4bb88a3c583fdb46d24f.
+The runner copies blocks into temporary directories. BLK_FIELD=2 selects
+the upstream build branch. The experimental public configuration uses
+a distinct field tag. No production wire compatibility is claimed.
+
+## What carries over
+
+For p = 2^64 − 59, p mod 8 = 5, so 2 is a quadratic nonresidue.
+Use u² = 2, inverse (a − bu)/(a² − 2b²), two canonical little-endian
+words per element and independent rejection sampling per coordinate.
+The extension degree changes storage and challenge space. The degree of
+each round polynomial follows the summand and weights as before.
+
+[Host comparison](research/psc-cross.cpp) uses blocks/engine/sumcheck_cpu.h
+to supply rounds and blocks/iop/psc.h as the reference. For each field,
+the original prover/hiding/psc_device.cuh scalar path agrees element by
+element with that reference for EQ2, SUM2, SUM3, NODES, EQ and EQC
+(first equality point coordinate zero for EQC). Each has five variables.
+The original verifier/src/vf_sumcheck_psc.h checks the final affine
+relation with known masks and slot assignments. All six changed targets
+and 139 single-scalar increments fail the combined residual and end-value
+checks in each field. These fixed coins test algebra. Separate upstream
+chain tests exercise Fiat–Shamir. The overlay changes their random input
+arity and expected length formulas to account for nonces.
+
+| Two-table product | Goldilocks Ext3 ms | Akita Ext2 ms |
+|---|---:|---:|
+| 1,024 | 0.4928 | 0.3735 |
+| 16,384 | 7.4803 | 5.9895 |
+| 65,536 | 32.8850 | 26.7214 |
+
+Median of nine after one warmup, timing round, bind and a checksum
+evaluation over all rounds. Excludes setup, hashing, nonce search,
+masking, PCS and CUDA. Both prime and arithmetic implementation change.
+Full-field pseudorandom inputs differ across builds. No model was run.
+
+## Error accounting
+
+[Plan](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/blocks/numbers/plan.h#L385)
+checks each round including sampling error and work. Even 1/p² exceeds
+2^−128. At 120 bits without work a d/p² term alone allows integer d at
+most 255. The product tree and both BATT suites (five cases each) pass
+at 120. The tree has 21 elements plus 32 bytes, hence 536 → 368 bytes.
+The 736 low/high bit changes and both length changes are rejected.
+
+At 128 without work the first epsilon fails admission. With five bits
+of FIELD/REQUEST work the tree passes at 464 bytes including 12 nonces.
+BATT case 1 accepts a bit change at offset 101 of 104 inside its last
+eight-byte nonce. A second valid nonce can select another valid point
+for an honest claim. The runner retains this counterexample to universal
+byte rejection separately from the 120-bit tests. It does not establish
+acceptance of a false statement.
+
+## Remaining work for a 120-bit target
+
+The [segment counts](flashprove-bc.md) give a partial union bound
+578,705,664/p² ≈ 2^−98.9 for the Q contributions alone. This is an
+upper bound on one error contribution, not an attack or a measured
+security level. The original [chi powers](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-1-machinery.md#L502)
+also cover NCm. A lower target alone leaves that gap.
+
+Candidate for the final BAT-sigma only. Pad NCm to a multiple of 128
+before appending Q. If the total fits 128 × 512 × 512, index each
+equation by a unique triple and use a_i b_j c_k with three independent
+uniform vectors drawn after binding every residual. This costs 1,152
+extension draws per segment. It preserves a separate 128-wide factor.
+For any fixed nonzero residual vector the polynomial has distinct
+monomials and total degree three. Schwartz–Zippel gives at most 3/p²,
+or 75/p² ≈ 2^−121.77 across 25 segments under ideal draws. Check actual
+NCm and row contractions, hiding, transcript costs and the changed
+linear interface before adopting it. This budget excludes other rounds,
+PCS and Fiat–Shamir. Audit high-degree lookup shifts and batching too.
+
+The production path runs through prover/hiding/sumcheck_door.cuh and
+verifier/src/vf_sumcheck_attention.h or vf_subproof_engine.h. Keep
+pscRow symbolic through the Akita opening. Port vf_common.h arithmetic,
+the channel and packed kernels together. FK2 in pt_field.h still uses FK,
+pt_gram.cuh assumes 24/40-byte packets and lazy_gl64.cuh uses Goldilocks
+reduction. The Reed–Solomon transform in transform_groups_gl64.cuh is
+outside the tested PSC path. Since v2(p² − 1) = 3, Ext2 lacks even a
+primitive order-16 root. Keep the Akita PCS boundary explicit.

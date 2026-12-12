@@ -9,11 +9,19 @@ for the composed argument. The field choices are candidates.
 
 Development uses clear proofs. The [qa comparison](flashprove-mixed-qa.md)
 verified three reductions on synthetic tables. Use Direct as the baseline.
-Next combine TIE and READ with U3 on a shared qa commitment. Compare the
-clear aggregate against an independent calculation and reject changes to
-the read index, U3 coordinates and owner commitment. Then add ZZ, BZ and
-shared weights before measuring complete segments and model inference.
-Keep statement binding, range checks and soundness accounting in this path.
+Integrate the original FlashProve segment path first. The verifier's
+[doorH](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/verifier/src/vf_subproof_segment.h#L326)
+constructs a ReqEquation consumed by close(eq) in G, A and H. Start with
+one G segment. Keep the source claim generation and check the emitted
+equation against the original consumer before replacing it. Bind Akita
+commitments at the original commit points before dependent challenges.
+Adapt both field backends and the prover counterpart. Check that the
+unmasked variant accounts for every slot and constant. Preserve the
+batch count checks. Do not accept an equation supplied by the prover.
+Test the shared boundary on A and H, including reused commitments and
+the separate weight obligations. The matrix cases below are regression
+coverage and diagnostics. They do not require independent implementations
+of the model arguments.
 
 Performance research runs alongside clear development. Start with the
 [shared qa measurements](results/qa-mixed.log). Joint Direct spent

@@ -1,0 +1,83 @@
+FlashProve 9e2bdd8ff5bf9c62f18263d7dac189b0400b260c accepted-proof, Python 3.13, torch 2.8.0, CPU
+Akita b2a2506e0f3b4f86321106d253c4a8521c434e99 plus akita-opening-chain.patch, Rust 1.99.1
+layers=8 tokens=64 checked=[336, 473, 346, 199] products=141
+identical_tensors=191
+public_product_bytes=21241856 replay_products=141
+changed_first_q_product=0 logits_sha256=61b9bb729108f2518e881d70d102bbbf2b6cd3fbe6d9d7f7b47d51a9cfe7e78c
+G=0 call=R16a keys=524288 occupied=32755
+G=0 call=R16b keys=851968 occupied=63779
+G=0 call=R16c keys=460288 occupied=56993
+G=0 call=R8 keys=1166336 occupied=256
+G=0 call=FC keys=524800 occupied=2475
+G=0 call=FS keys=262272 occupied=788
+G=0 call=FL keys=262144 occupied=52818
+G=0 call=R16d keys=262144 occupied=1463
+G=1 call=R16a keys=524288 occupied=32758
+G=1 call=R16b keys=851968 occupied=63717
+G=1 call=R16c keys=460288 occupied=56996
+G=1 call=R8 keys=1166336 occupied=256
+G=1 call=FC keys=524800 occupied=2438
+G=1 call=FS keys=262272 occupied=795
+G=1 call=FL keys=262144 occupied=52871
+G=1 call=R16d keys=262144 occupied=1420
+A=0 call=KR keys=49152 occupied=11331
+A=0 call=KFD keys=49152 occupied=33
+A=0 call=R16 keys=263168 occupied=64015
+A=0 call=WH keys=131072 occupied=36
+A=1 call=KR keys=49152 occupied=11317
+A=1 call=KFD keys=49152 occupied=39
+A=1 call=R16 keys=263168 occupied=63972
+A=1 call=WH keys=131072 occupied=36
+identical_tensors=191
+public_product_bytes=21241856 replay_products=141
+changed_first_q_product=1 logits_sha256=61b9bb729108f2518e881d70d102bbbf2b6cd3fbe6d9d7f7b47d51a9cfe7e78c
+G=0 call=R16a keys=524288 occupied=32755
+G=0 call=R16b keys=851968 occupied=63779
+G=0 call=R16c keys=460288 occupied=56993
+G=0 call=R8 keys=1166336 occupied=256
+G=0 call=FC keys=524800 occupied=2475
+G=0 call=FS keys=262272 occupied=788
+G=0 call=FL keys=262144 occupied=52818
+G=0 call=R16d keys=262144 occupied=1463
+G=1 call=R16a keys=524288 occupied=32758
+G=1 call=R16b keys=851968 occupied=63717
+G=1 call=R16c keys=460288 occupied=56996
+G=1 call=R8 keys=1166336 occupied=256
+G=1 call=FC keys=524800 occupied=2438
+G=1 call=FS keys=262272 occupied=795
+G=1 call=FL keys=262144 occupied=52871
+G=1 call=R16d keys=262144 occupied=1420
+A=0 call=KR keys=49152 occupied=11331
+A=0 call=KFD keys=49152 occupied=33
+A=0 call=R16 keys=263168 occupied=64015
+A=0 call=WH keys=131072 occupied=36
+A=1 call=KR keys=49152 occupied=11317
+A=1 call=KFD keys=49152 occupied=39
+A=1 call=R16 keys=263168 occupied=63972
+A=1 call=WH keys=131072 occupied=36
+Second process (public products only)
+public_product_bytes=21241856 replay_products=141
+changed_first_q_product=0 logits_sha256=61b9bb729108f2518e881d70d102bbbf2b6cd3fbe6d9d7f7b47d51a9cfe7e78c
+public_product_bytes=21241856 replay_products=141
+changed_first_q_product=1 logits_sha256=61b9bb729108f2518e881d70d102bbbf2b6cd3fbe6d9d7f7b47d51a9cfe7e78c
+trace.bin identical=true
+changed.bin identical=true
+trace.bin.calls identical=true
+changed.bin.calls identical=true
+count_slots=1442304
+ga_calls=24 active_keys=9613568 count_transfers_rejected=24
+file=trace.bin products=141 cells=2655232 commitment_bytes=471 pcs_bytes=69302 pcs_ok=1 changed_opening_rejected=1 direct_ok=true
+inner_rounds=10 changed_coefficients_rejected=20
+count_slots=1442304
+ga_calls=24 active_keys=9613568 count_transfers_rejected=24
+file=changed.bin products=141 cells=2655232 commitment_bytes=471 pcs_bytes=69280 pcs_ok=1 changed_opening_rejected=1 direct_ok=false
+recommitted_bad_product_rejected=1
+Reduced --matrices --group regression
+reader=0 matrices=9 U3_entries=23552
+lookup_scalars=846 lookup_mutations_rejected=6 invalid_witness_residuals=3
+reader=0 grouped_bytes=106530 grouped_verified=true cancelling_pair_rejected=true
+reader=0 reads=184 rounds=16 openings=6 bytes=393200 verified=6 altered_values_rejected=6 altered_coefficients_rejected=32 scalar_fold_collision=true
+reader=1 matrices=5 U3_entries=10240
+lookup_scalars=846 lookup_mutations_rejected=6 invalid_witness_residuals=3
+reader=1 grouped_bytes=106496 grouped_verified=true cancelling_pair_rejected=true
+reader=1 reads=80 rounds=16 openings=6 bytes=393131 verified=6 altered_values_rejected=6 altered_coefficients_rejected=32 scalar_fold_collision=true

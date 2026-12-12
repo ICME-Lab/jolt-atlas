@@ -292,7 +292,12 @@ fn weights<const A: usize>(
     }
     (w, bias, col)
 }
+#[path = "flashprove-ga/replay.rs"]
+mod replay;
 fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--integer-replay") {
+        return replay::run(&std::env::args().nth(2).ok_or("missing replay directory")?);
+    }
     if std::env::args().any(|v| v == "--matrices") {
         run::<6>()
     } else if std::env::args().any(|v| v == "--lookup") {

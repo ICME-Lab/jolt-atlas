@@ -15,6 +15,29 @@ the read index, U3 coordinates and owner commitment. Then add ZZ, BZ and
 shared weights before measuring complete segments and model inference.
 Keep statement binding, range checks and soundness accounting in this path.
 
+Performance research runs alongside clear development. Start with the
+[shared qa measurements](results/qa-mixed.log). Joint Direct spent
+116.977 of 129.783 ms in opening, about 90.1% of reduction plus opening.
+Even eliminating reduction would give only 1.11x on that measured slice.
+This is a single small CPU run. Re-profile at each change of scale.
+
+| Question | Controlled comparison | Record |
+|---|---|---|
+| Can Akita amortize more openings? | Separate, joint Direct and compatible fold schedules on identical claims. First reuse qa and then add U3. | Commit, root, recursive and terminal time, authenticated evaluations, bytes and soundness cost. |
+| Can we eliminate whole passes? | Materialized coefficients versus tiled projection fused with the first sumcheck round, keeping challenges in order. | Table reads, peak memory, transfers and wall time for qa then af and as. |
+| Which cubic implementation wins? | Compare immediate and delayed reduction for the same cubic polynomial after deriving accumulator bounds. | Arithmetic parity, register use, occupancy and complete round time. |
+| Can verification scale with reuse? | Split fixed public preprocessing from reader-specific column generation and PCS verification. | Cold and warm verifier latency, cache size and invalidation when seeds change. |
+
+[Full shapes](flashprove-bc.md) put about 80% of distinct packed cells
+in af and as. [Existing A40 timings](flashprove-smallness.md) cover
+isolated kernels. Recheck projection and lookup together in a G/A pair
+before ranking GPU bottlenecks. For each candidate keep hardware,
+inputs, outputs, commitment ownership and security budget comparable.
+Report warmup, repetitions, median and spread. Separate setup, inference,
+proving and verification. Include host transfers and synchronization in
+end-to-end time. Reject changes that alter integer logits, exclude a
+claim or move online work into unreported preprocessing.
+
 Privacy research proceeds independently. Track exposure of round messages,
 projected claims, opening values, folds and terminal witnesses. Compare
 FlashProve masks and Whiteout with Akita's opening requirements. The

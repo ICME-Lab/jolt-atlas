@@ -309,6 +309,68 @@ int main() {
         };
         check_mix(high, chunk / m);
         check_mix(s.L, chunk);
+        // Keep the polynomial address until after the low-column projection.
+        // The fourth polynomial is public zero padding on both sides.
+        constexpr int H = chunk / m;
+        V values(4 * H), coefficients = high;
+        coefficients.resize(4 * H);
+        for (int i = rows - 1; i >= 0; --i)
+            for (int h = 0; h < 3 * H; h++) {
+                Ext v{};
+                for (int t = 0; t < m; ++t)
+                    v = v + e[t] * Ext{qa[i * cols + h * m + t], 0};
+                values[h] = values[h] * x + v;
+            }
+        Ext indexed{};
+        for (int i = 0; i < 4 * H; ++i)
+            indexed = indexed + values[i] * coefficients[i];
+        assert(same(indexed, partial));
+        // Reduce the two polynomial-index bits first. Check the resulting
+        // block vector against an independently formed equality projection.
+        auto tr = replay;
+        tr.append(uint64_t(0x43524544));
+        V index_point;
+        Ext running = partial;
+        for (int n : {4, 2}) {
+            Round msg{};
+            for (int b = 0; b < n; b += 2)
+                for (int h = 0; h < H; ++h) {
+                    int i = b * H + h;
+                    msg.g0 = msg.g0 + values[i] * coefficients[i];
+                    msg.g2 = msg.g2 + fold(values[i], values[i+H], {2,0}) *
+                                          fold(coefficients[i], coefficients[i+H], {2,0});
+                }
+            Ext r = tr.next(msg), g1 = running - msg.g0;
+            running = msg.g0 + r * (g1 - msg.g0) +
+                      r * (r - one) * inv({2,0}) * (msg.g2 - g1 - g1 + msg.g0);
+            index_point.push_back(r);
+            for (auto v : {&values, &coefficients})
+                for (int b = 0; b < n / 2; ++b)
+                    for (int h = 0; h < H; ++h) {
+                        int i = 2 * b * H + h;
+                        (*v)[b * H + h] = fold((*v)[i], (*v)[i+H], r);
+                    }
+        }
+        V mix = eq(index_point);
+        Ext reduced{};
+        for (int h = 0; h < H; ++h) {
+            Ext expected{};
+            for (int b = 0; b < 3; ++b)
+                expected = expected + mix[b] * high[b*H+h];
+            assert(same(expected, coefficients[h]));
+            assert(!same(expected, Ext{}));
+            reduced = reduced + expected * values[h];
+        }
+        assert(same(reduced, running));
+        // A cancelling perturbation survives the terminal scalar check.
+        // A proof must bind both projections to the initial commitments.
+        auto forged_values = values;
+        forged_values[0] = forged_values[0] + coefficients[1];
+        forged_values[1] = forged_values[1] - coefficients[0];
+        Ext forged_scalar{};
+        for (int h = 0; h < H; ++h)
+            forged_scalar = forged_scalar + coefficients[h] * forged_values[h];
+        assert(!same(forged_values[0], values[0]) && same(forged_scalar, running));
         Ext hybrid{};
         for (int i = rows - 1; i >= 0; --i) {
             Ext t{};
@@ -319,6 +381,6 @@ int main() {
         assert(same(hybrid, partial));
         std::cout << "segment=" << segment << " live=" << rows * cols << " target=" << c.c0 << "," << c.c1
                   << " B_rounds=9 pending_evaluations=3 oracle=PASS rejected=" << rejected
-                  << " illustrative_C=PASS full_ranks=8,8,8 hybrid_rounds=3 hybrid_scalar=PASS C3_rank=3 C0_rank=3 mix_collisions=64+512\n";
+                  << " illustrative_C=PASS full_ranks=8,8,8 hybrid_rounds=3 hybrid_scalar=PASS C3_rank=3 C0_rank=3 mix_collisions=64+512 C_Index=192 C_Reduce=64 extra_rounds=2 reduced_scalar=PASS cancelling_pair_preserves_scalar=true\n";
     }
 }

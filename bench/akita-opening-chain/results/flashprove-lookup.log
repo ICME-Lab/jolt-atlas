@@ -1,0 +1,16 @@
+lookup_scalars=811 lookup_mutations_rejected=6 invalid_witness_residuals=3
+reader=0 grouped_bytes=100973 grouped_verified=true cancelling_pair_rejected=true
+reader=0 reads=65 rounds=16 openings=5 bytes=327647 verified=5 altered_values_rejected=5 altered_coefficients_rejected=32 scalar_fold_collision=true
+lookup_scalars=811 lookup_mutations_rejected=6 invalid_witness_residuals=3
+reader=1 grouped_bytes=100905 grouped_verified=true cancelling_pair_rejected=true
+reader=1 reads=9 rounds=16 openings=5 bytes=327587 verified=5 altered_values_rejected=5 altered_coefficients_rejected=32 scalar_fold_collision=true
+NVIDIA A40
+key_leaves=32768 table_leaves=65536 roots=32 product_match=true
+rows=21846 cols=1536 projection_ms_median=0.5277 min=0.5220 max=0.5346 trials=9 checked=1536
+rows=21846 cols=5990 projection_ms_median=2.0219 min=2.0036 max=2.0273 trials=9 checked=5990
+rows=21846 cols=7200 projection_ms_median=2.4382 min=2.4336 max=2.4571 trials=9 checked=7200
+mz=499712 key_leaves=134217728 key_product_ms_single=11.3732 padded_product_match=true
+mz=221184 key_leaves=67108864 key_product_ms_single=5.7404 padded_product_match=true
+reader=0 columns=128 round_coefficients=32 terminal_values=5 match=true
+key_leaves=32768 table_leaves=65536 roots=32 product_match=true
+reader=1 columns=128 round_coefficients=32 terminal_values=5 match=true

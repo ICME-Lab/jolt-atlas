@@ -1,0 +1,13 @@
+reader=0 matrices=9 U3_entries=23552
+lookup_scalars=846 lookup_mutations_rejected=6 invalid_witness_residuals=3
+reader=0 grouped_bytes=106454 grouped_verified=true cancelling_pair_rejected=true
+reader=0 reads=184 rounds=16 openings=6 bytes=393420 verified=6 altered_values_rejected=6 altered_coefficients_rejected=32 scalar_fold_collision=true
+reader=1 matrices=5 U3_entries=10240
+lookup_scalars=846 lookup_mutations_rejected=6 invalid_witness_residuals=3
+reader=1 grouped_bytes=106475 grouped_verified=true cancelling_pair_rejected=true
+reader=1 reads=80 rounds=16 openings=6 bytes=393096 verified=6 altered_values_rejected=6 altered_coefficients_rejected=32 scalar_fold_collision=true
+NVIDIA A40
+key_leaves=65536 table_leaves=65536 roots=32 product_match=true
+reader=0 columns=1152 digits=65536 round_coefficients=32 terminal_values=6 match=true
+key_leaves=65536 table_leaves=65536 roots=32 product_match=true
+reader=1 columns=640 digits=65536 round_coefficients=32 terminal_values=6 match=true

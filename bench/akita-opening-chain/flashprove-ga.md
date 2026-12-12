@@ -1,5 +1,7 @@
 # Shared qa in G and A
 
+For the later masked lookup and grouped opening runs see [the smallness experiment](flashprove-smallness.md).
+
 [Mac reference](src/bin/flashprove-ga.rs) · [CUDA check](research/ga.cu) ·
 [output](results/flashprove-ga.log) · [fold test](results/flashprove-ga-fold.log)
 

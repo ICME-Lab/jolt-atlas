@@ -287,6 +287,28 @@ int main() {
         V e = eq(low), high(cols / m);
         for (int j = 0; j < cols; ++j)
             high[j / m] = high[j / m] + e[j % m] * s.L[j];
+        // The first three columns witness full row rank of the 3 by 64
+        // coefficient matrix after low-bit interpolation. Also check C0.
+        auto check_mix = [&](const V &v, int stride) {
+            auto a = [&](int b, int h) { return v[b * stride + h]; };
+            Ext det{};
+            for (int j = 0; j < 3; ++j) {
+                int k = (j + 1) % 3, l = (j + 2) % 3;
+                det = det + a(0, j) * (a(1, k) * a(2, l) - a(1, l) * a(2, k));
+            }
+            assert(!same(det, Ext{}));
+            // Perturb two partials in the kernel of the fixed mixture (1,r,r^2).
+            Ext r = low[0];
+            int changed = 0;
+            for (int h = 0; h < stride; ++h) {
+                Ext delta0 = r, delta1 = Ext{} - one;
+                assert(same(delta0 + r * delta1, Ext{}));
+                changed += !same(a(0, h) * delta0 + a(1, h) * delta1, Ext{});
+            }
+            assert(changed == stride);
+        };
+        check_mix(high, chunk / m);
+        check_mix(s.L, chunk);
         Ext hybrid{};
         for (int i = rows - 1; i >= 0; --i) {
             Ext t{};
@@ -297,6 +319,6 @@ int main() {
         assert(same(hybrid, partial));
         std::cout << "segment=" << segment << " live=" << rows * cols << " target=" << c.c0 << "," << c.c1
                   << " B_rounds=9 pending_evaluations=3 oracle=PASS rejected=" << rejected
-                  << " illustrative_C=PASS full_ranks=8,8,8 hybrid_rounds=3 hybrid_scalar=PASS\n";
+                  << " illustrative_C=PASS full_ranks=8,8,8 hybrid_rounds=3 hybrid_scalar=PASS C3_rank=3 C0_rank=3 mix_collisions=64+512\n";
     }
 }

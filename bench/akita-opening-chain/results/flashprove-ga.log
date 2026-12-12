@@ -1,0 +1,5 @@
+reader=0 reads=65 rounds=16 openings=4 bytes=262117 verified=4 altered_values_rejected=4 altered_coefficients_rejected=32 scalar_fold_collision=true
+reader=1 reads=9 rounds=16 openings=4 bytes=262157 verified=4 altered_values_rejected=4 altered_coefficients_rejected=32 scalar_fold_collision=true
+NVIDIA A40
+reader=0 columns=128 round_coefficients=32 terminal_values=4 match=true
+reader=1 columns=128 round_coefficients=32 terminal_values=4 match=true

@@ -1,0 +1,50 @@
+Mac CPU Rust 1.99.1 FlashProve 9e2bdd8ff5bf9c62f18263d7dac189b0400b260c Akita b2a2506e0f3b4f86321106d253c4a8521c434e99 with akita-opening-chain.patch
+catalog_bytes=47645 rope_bytes=65536
+first_layer T=64 X=(64, 512) W=(768, 512) wide=[-245,252] clamped=0
+vk_bytes=12796010 wall_ms=15.73
+online_ms=1208.16 grouped=false
+mode=prove fault=none statement=1425 proof=270650 scalar_bytes=3360 openings=[65565, 66348, 65605, 69277] wall_ms=1221.38
+online_ms=12.58 grouped=false
+mode=verify fault=none statement=1425 proof=270650 scalar_bytes=3360 openings=[65565, 66348, 65605, 69277] wall_ms=42.27
+online_ms=1218.30 grouped=false
+mode=prove fault=none statement=1425 proof=270650 scalar_bytes=3360 openings=[65565, 66348, 65605, 69277] wall_ms=1232.73
+online_ms=12.73 grouped=false
+mode=verify fault=none statement=1425 proof=270650 scalar_bytes=3360 openings=[65565, 66348, 65605, 69277] wall_ms=42.83
+online_ms=1183.05 grouped=false
+mode=prove fault=none statement=1425 proof=270650 scalar_bytes=3360 openings=[65565, 66348, 65605, 69277] wall_ms=1197.06
+online_ms=12.46 grouped=false
+mode=verify fault=none statement=1425 proof=270650 scalar_bytes=3360 openings=[65565, 66348, 65605, 69277] wall_ms=42.07
+medians_ms prove_online prove_wall verify_online verify_wall 1208.16 1221.38 12.58 42.27
+online_ms=969.45 grouped=true
+mode=prove fault=none statement=1425 proof=73858 scalar_bytes=3360 openings=[70015] wall_ms=984.31
+online_ms=6.08 grouped=true
+mode=verify fault=none statement=1425 proof=73858 scalar_bytes=3360 openings=[70015] wall_ms=36.42
+online_ms=958.90 grouped=true
+mode=prove fault=none statement=1425 proof=73858 scalar_bytes=3360 openings=[70015] wall_ms=973.86
+online_ms=5.85 grouped=true
+mode=verify fault=none statement=1425 proof=73858 scalar_bytes=3360 openings=[70015] wall_ms=35.92
+online_ms=957.63 grouped=true
+mode=prove fault=none statement=1425 proof=73858 scalar_bytes=3360 openings=[70015] wall_ms=973.28
+online_ms=6.01 grouped=true
+mode=verify fault=none statement=1425 proof=73858 scalar_bytes=3360 openings=[70015] wall_ms=36.03
+medians_ms prove_online prove_wall verify_online verify_wall 958.9 973.86 6.01 36.03
+same_statement=true same_bit_commitment_and_sumchecks=False saved=196792
+wire_changes_rejected=6
+online_ms=968.29 grouped=true
+mode=prove fault=round statement=1425 proof=73816 scalar_bytes=3360 openings=[69973] wall_ms=983.20
+recommitted_round_rejected=true
+online_ms=956.35 grouped=true
+mode=prove fault=clamp statement=1425 proof=73815 scalar_bytes=3360 openings=[69972] wall_ms=972.46
+recommitted_clamp_rejected=true
+online_ms=963.30 grouped=true
+mode=prove fault=weight statement=1425 proof=73850 scalar_bytes=3360 openings=[70007] wall_ms=977.90
+recommitted_weight_rejected=true
+online_ms=970.58 grouped=true
+mode=prove fault=bit statement=1425 proof=73860 scalar_bytes=3360 openings=[70017] wall_ms=985.11
+recommitted_bit_rejected=true
+boundary_cases=26 min=-32768 max=32639 saturated=13
+online_ms=935.43 grouped=true
+mode=prove fault=none statement=1425 proof=73846 scalar_bytes=3360 openings=[70003] wall_ms=951.81
+online_ms=6.02 grouped=true
+mode=verify fault=none statement=1425 proof=73846 scalar_bytes=3360 openings=[70003] wall_ms=35.89
+boundary_verified=true

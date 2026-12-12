@@ -119,3 +119,47 @@ coordinate layouts, mask handling and a reduction of the resulting
 linear forms to supported Akita openings. In particular a projection of
 a cubic multilinear evaluation vector need not be a multilinear
 evaluation vector at any quadratic point. These steps remain untested.
+
+## Mixed-field tensor reduction for one base table
+
+[Akita §3.7 and Theorem 5.1](https://eprint.iacr.org/2026/1983)
+use the same extension on both sides of the tensor reduction.
+The following rectangular adaptation is our proposal. It replaces the
+ordinary EOR input stage when that stage is scheduled. It preserves
+the packed evaluation interface algebraically. See the
+[verifier](https://github.com/LayerZero-Labs/akita/blob/5668262bcc0e8ddef005051fa66ad84255431294/crates/akita-verifier/src/stages/opening_claims/extension_claim.rs).
+
+Let F be Akita fp64, K the cubic field and L the quadratic field with
+basis (1,b). Fix a committed F table f(y,w), one head bit y, n tail bits w.
+The claim is f(h,r)=v over K. Send S_y=f(y,r) in K and check
+(1−h)S_0+hS_1=v. Expand S_y and eq(r,w) on the cubic basis, obtaining
+s_uy and A_u(w) in F. For each of the three coordinates,
+
+    s_u0 + b s_u1 = sum_w A_u(w) g(w),    g(w)=f(0,w)+b f(1,w).
+
+After binding both partials, combine rows with (1,λ,μ) for fresh uniform
+λ,μ in L. Run a degree-two L sumcheck on the combined multilinear weight
+times g. At its random point ρ compute the weight without reading f.
+Expand the product over i of
+
+    (1−r_i) ⊗ (1−ρ_i) + r_i ⊗ ρ_i
+
+in K tensor_F L as three L coordinates, then combine with (1,λ,μ).
+This costs O(n) fixed-size tensor operations. Require a nonzero factor
+and bind the remaining g(ρ) to the original commitment in Akita's packed
+layout. This avoids a separate conversion sumcheck before ordinary EOR.
+
+For a fixed false claim that passes recombination, some S_y is wrong.
+The basis of L makes at least one row discrepancy nonzero. Random batching
+misses with probability at most 1/|L|. Conditional on a false combined
+claim, degree-two sumcheck adds at most 2n/|L| assuming independent
+uniform draws and a valid terminal opening. This local interactive
+bound excludes PCS error, Fiat–Shamir, other claims and all masking.
+Clear partials can disclose witness information. A general FlashProve
+linear functional also needs a succinct terminal weight evaluator.
+
+Run python3 research/mixed-eor.py. [40 deterministic cases](results/mixed-eor.log)
+compare direct and tensor evaluations, check quadratic interpolation,
+and detect changed partials preserving v and changed packed terminals.
+The test reads the table to simulate the terminal opening. It exercises
+neither Akita commitments nor a transcript.

@@ -1,0 +1,5 @@
+base_entries=4 rounds=1 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=8 rounds=2 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=32 rounds=4 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=512 rounds=8 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=2048 rounds=10 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8

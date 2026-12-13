@@ -1,0 +1,18 @@
+FlashProve toy views=27 BATT inputs=1,3,13 original_verified=27 w=direct residual_ok=27 modified_target_mask_vector_rejected=81 free_mask_counterexamples=27
+24x3 cyclic convolutions, 288 independent direct Goldilocks dots OK
+n=28 standard sumcheck_grinding_runs=436 nonzero=436 max_bits=3
+n=28 tested sumcheck_grinding_runs=436 nonzero=0 max_bits=0
+n=28 setup_fields=2883584 payload_bytes=256
+n=29 standard sumcheck_grinding_runs=438 nonzero=438 max_bits=3
+n=29 tested sumcheck_grinding_runs=438 nonzero=0 max_bits=0
+n=29 setup_fields=4194304 payload_bytes=256
+n=30 standard sumcheck_grinding_runs=440 nonzero=440 max_bits=3
+n=30 tested sumcheck_grinding_runs=440 nonzero=0 max_bits=0
+n=30 setup_fields=8388608 payload_bytes=256
+Prepared fixture identifiers and probe counts with SHA-256 seals
+c29b24 128 9a6ec80f751337621cb8e95f9253ae2f9dbac683bff53b7d6b261633337d9615
+c29b1 128 1c0c5f9c88e6350e69a31adee52a59474c7d3a4d4a20d94c92584978e8f78a1b
+c28b24 64 5566221d2c5f32b2dd9e9874d717a88cbb187dc362ab8021bd09387cdc629531
+c28b1 64 e7f18d5c7d49c32e7898419dd3436301c2209dee00d9824a69287c715f957cde
+c30b24 256 b60385bf849da4008d4987399ead61096250acd41a469f5587ae27d5ce8e1462
+c30b1 256 2d622b160342e7d91c0ff511fa320f6f0e395e6d7130458416a5b85e05024770

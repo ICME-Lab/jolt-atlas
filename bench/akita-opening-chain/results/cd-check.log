@@ -1,0 +1,16 @@
+C 12 E row and contraction identities, shift linearity OK. Project first coordinate: (0,1) -> (-1,0)
+N Counter({63963136: 12, 28311552: 12, 49283072: 1}) 1156579328 ZZ 2313158656 BZ 1638400
+bits lanes live padded n max_d local_bits union_bits
+3 6 6939475968 10200547328 Counter({29: 13, 28: 12}) 233 120.13581 115.51593
+2 9 10409213952 20401094656 Counter({30: 13, 29: 12}) 181 120.50015 115.87944
+1 18 20818427904 40802189312 Counter({31: 13, 30: 12}) 125 121.03422 116.41269
+D all 2^18 encodings per radix, range roots [-512,512] OK. W=(0,1) at 2: S_MLE=4 vs W_MLE*(W_MLE+1)=6
+global rectangular 3 8 34 17179869184 273 119.90724
+global rectangular 3 7 34 17179869184 238 120.10518
+global rectangular 2 6 35 34359738368 211 120.2789
+global rectangular 1 4 36 68719476736 145 120.82009
+anchor block 1 draws 68 first messages E 170 d 273 bits 119.90724
+anchor block 2 draws 68 first messages E 425 d 256 bits 120.0
+anchor block 3 draws 90 first messages E 1380 d 251 bits 120.02846
+anchor block 4 draws 132 first messages E 5025 d 248 bits 120.0458
+min grid Counter({2: 14, 3: 2}) draws 72 first messages E 600 d 255 bits 120.005646563

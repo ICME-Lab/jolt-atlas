@@ -3,6 +3,8 @@
 #include "iop/laid.h"
 #include "req-slice.h"
 #include <stdexcept>
+#include <fstream>
+#include "fp64.cuh"
 using std::string;
 using u64 = blk::u64;
 using u8 = blk::u8;
@@ -143,6 +145,28 @@ static bool check_segment(const V &msg, Ex target, const V &coins, const V &z,
   };
   if (honest) {
     assert(isZ(residual(claim, true)) == clearMode);
+    // Export one verifier statement and its separate synthetic witness.
+    if (const char *path = std::getenv("PSC_DOOR"); path && clearMode && eq && d == 2) {
+      V coeff(64, eZ());
+      for (const auto &t : claim.terms) {
+        auto j = std::find(owners.begin(), owners.end(), Owner{t.born, t.array}) -
+                 owners.begin();
+        for (size_t c = 0; c < 4; c++)
+          for (size_t i = 0; i < 8; i++)
+            coeff.at(j * 32 + c * 8 + i) +=
+                t.scale * at(t.on_rows, i) * at(t.on_columns, c);
+      }
+      std::ofstream statement(path), witness(string(path) + ".witness");
+      auto emit = [](std::ofstream &out, Ex v) {
+        out << v.c[0].v << ' ' << v.c[1].v << ' ' << v.c[2].v << '\n';
+      };
+      emit(statement, claim.target);
+      for (size_t i = 0; i < 64; i++) {
+        emit(statement, coeff[i]);
+        emit(witness, tables.at(i / 32).at(i % 32));
+      }
+      assert(statement.flush() && witness.flush());
+    }
     auto wrong = claim;
     wrong.terms[0].born ^= 1;
     assert(!isZ(residual(wrong, false)));

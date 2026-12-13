@@ -214,16 +214,21 @@ fn main() -> Result<()> {
     let backend = CpuBackend::new(setup.expanded.clone())?;
     let verifier = scheme.verifier(scheme.setup_verifier(&setup)?)?;
     let mut state = 423u64;
-    let data: Vec<Vec<F>> = (0..GROUP)
-        .map(|_| {
-            (0..R * K)
-                .map(|_| {
-                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-                    F::from_u64(state >> 6)
-                })
-                .collect()
-        })
-        .collect();
+    let door = std::env::args().nth(1).as_deref() == Some("--door");
+    let data: Vec<Vec<F>> = if door {
+        mixed::witness()?
+    } else {
+        (0..GROUP)
+            .map(|_| {
+                (0..R * K)
+                    .map(|_| {
+                        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                        F::from_u64(state >> 6)
+                    })
+                    .collect()
+            })
+            .collect()
+    };
     let polys = data
         .iter()
         .map(|m| DensePoly::from_field_evals(N, m))
@@ -236,8 +241,9 @@ fn main() -> Result<()> {
     let group = output.committed_group;
     let mut bytes = vec![];
     group.serialize_with_mode(&mut bytes, Compress::No)?;
-    if std::env::args().nth(1).as_deref() == Some("--mixed") {
+    if door || std::env::args().nth(1).as_deref() == Some("--mixed") {
         return mixed::run(
+            door,
             &bytes,
             &data,
             |point, values, session| {

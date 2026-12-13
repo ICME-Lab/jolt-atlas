@@ -85,3 +85,45 @@ Account separately for NCm, lookup and other model checks, shared weights,
 additional reductions, PCS binding and Fiat–Shamir. The sample count
 argument needs the real commitment order. An actual G walk, its CUDA
 prover and Akita verification of that same emitted equation remain open.
+
+## Native cubic port and one Direct opening
+
+Use the FlashProve checkout on codex/akita-fp64. The historical
+`--boundary` command still builds the pinned overlay. For the native
+headers and the patched Akita checkout from the README, run
+
+    export PSC_DOOR="$(mktemp -d)/eq2"
+    python3 research/psc-fields.py ../../../FlashProve ../../../akita-cuda --native
+    cargo +1.99.1 run --release --locked --bin flashprove-qa -- --door "$PSC_DOOR"
+
+The C++ harness fixes one zero-mask equality-weighted quadratic example.
+It evaluates each verifier term on the two 8-by-4 tables in owner order.
+The statement file holds the cubic target and 64 cubic coefficients.
+Only the prover reads the separate `.witness` file of 64 cubic values.
+Both files are local test inputs. A deployed verifier must obtain the
+statement from its own authenticated walk.
+
+Write cell i as the sum of its three base coordinates times the basis
+elements 1, X and X². For coefficient c[i], column i of table k has
+weight c[i] times basis element k. Each table has 128 rows and 512
+columns. Row powers at zero select row zero. Unused columns have zero
+weight. This deliberately sparse layout reuses the existing test
+schedule. It gives no information about packing efficiency for a model.
+
+Direct absorbs the commitment, the cubic coefficients and the target
+before sampling projection weights in Akita's quadratic field. The
+sumcheck then ends in a single opening of three base tables at the
+same point. Five negative tests alter a coefficient, the target, a
+sumcheck round, a PCS byte and two compensating endpoint values.
+Reported byte totals exclude the commitment, statement and PSC tape.
+The original synthetic PSC coins are fixed before the Akita commitment.
+The test does not establish the required order of a full G transcript,
+a security level, hiding, or model accuracy.
+
+See the [native run](results/akita-native.log) for the host controls and
+the A40 tests. The first clear token run failed eight checks that
+expected a late write to affect a coefficient multiplied by zero.
+The rerun checks the unchanged equation and zero Y coefficients, then
+changes the kept factor in the terminal equation and requires rejection.
+The random-pad cases retain the original fault injection. GPU tests
+and the CPU Direct opening use different fixtures.

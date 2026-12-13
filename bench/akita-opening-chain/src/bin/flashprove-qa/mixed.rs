@@ -357,7 +357,63 @@ fn replay(q: &Query3, t: T, m: Mode, p: &Proof) -> Result<Checks> {
     }
     Ok(checks)
 }
+// Fixed clear EQ2 fixture from doorH. Only the prover reads .witness.
+// Row powers at x=0 select the first row of each of 64 columns.
+fn fixture(suffix: &str, count: usize) -> Result<Vec<T>> {
+    let path = std::env::args().nth(2).ok_or("missing door fixture")?;
+    let input = std::fs::read_to_string(path + suffix)?;
+    let mut words = input.split_whitespace();
+    let mut out = vec![[F::zero(); 3]; count];
+    for a in out.iter_mut().flatten() {
+        let v = words.next().ok_or("short fixture")?.parse::<u64>()?;
+        if v >= 18446744073709551557 {
+            return Err("noncanonical fixture".into());
+        }
+        *a = F::from_u64(v);
+    }
+    if words.next().is_some() {
+        return Err("long fixture".into());
+    }
+    Ok(out)
+}
+pub(super) fn witness() -> Result<Vec<Vec<F>>> {
+    let mut data = vec![vec![F::zero(); R * K]; GROUP];
+    for (i, a) in fixture(".witness", 64)?.iter().enumerate() {
+        for k in 0..3 {
+            data[k][i * R] = a[k];
+        }
+    }
+    Ok(data)
+}
+fn door_query(commit: &[u8]) -> Result<(Query3, T)> {
+    let a = fixture("", 65)?;
+    let mut hash = Sha3_256::new();
+    hash.update(b"doorH-clear-EQ2-v1/u3=u+1/b2=2");
+    hash.update([ROW_BITS as u8, COL_BITS as u8, GROUP as u8]);
+    hash.update(commit);
+    let mut cols = vec![[F::zero(); 3]; K * GROUP];
+    for (i, &c) in a[1..].iter().enumerate() {
+        for v in c {
+            hash.update(v.to_canonical_u64().to_le_bytes());
+        }
+        for k in 0..3 {
+            let mut basis = [F::zero(); 3];
+            basis[k] = F::one();
+            cols[k * K + i] = mul(c, basis);
+        }
+    }
+    Ok((
+        Query3 {
+            hash,
+            x: [F::zero(); 3],
+            cols,
+            second: None,
+        },
+        a[0],
+    ))
+}
 pub(super) fn run(
+    door: bool,
     commit: &[u8],
     data: &[Vec<F>],
     open: impl Fn(Vec<E>, Vec<E>, &[u8]) -> Result<Vec<u8>>,
@@ -368,8 +424,10 @@ pub(super) fn run(
         commit.len()
     );
     let mut targets = [[F::zero(); 3]; 2];
-    for seg in 0..=2 {
-        let (q, t) = if seg == 2 {
+    for seg in if door { 3..=3 } else { 0..=2 } {
+        let (q, t) = if door {
+            door_query(commit)?
+        } else if seg == 2 {
             joint(commit, targets)
         } else {
             let q = query3(commit, seg);
@@ -389,13 +447,20 @@ pub(super) fn run(
         };
 
         let before = Instant::now();
-        let verifier_query = if seg == 2 {
+        let verifier_query = if door {
+            let (v, u) = door_query(commit)?;
+            assert_eq!(u, t);
+            v
+        } else if seg == 2 {
             joint(commit, targets).0
         } else {
             query3(commit, seg)
         };
         let query_ms = before.elapsed().as_secs_f64() * 1e3;
         for m in [Mode::Rows, Mode::Conj, Mode::Direct] {
+            if door && m != Mode::Direct {
+                continue;
+            }
             let before = Instant::now();
             let p = prove3(&q, data, t, m)?;
             let prove_ms = before.elapsed().as_secs_f64() * 1e3;
@@ -424,7 +489,11 @@ pub(super) fn run(
             let before = Instant::now();
             check(&c, &proofs)?;
             let verify_ms = before.elapsed().as_secs_f64() * 1e3;
-            if seg == 2 {
+            if door {
+                let (mut other, _) = door_query(commit)?;
+                other.cols[0] = add(other.cols[0], one());
+                assert!(replay(&other, t, m, &p).is_err());
+            } else if seg == 2 {
                 let mut bad = targets;
                 bad[1] = add(bad[1], one());
                 let (other, u) = joint(commit, bad);

@@ -7,10 +7,14 @@ import os, shutil, subprocess, sys, tempfile
 fp, cuda = [Path(x).resolve() for x in sys.argv[1:3]]
 here = Path(__file__).resolve().parent
 pin = "9e2bdd8ff5bf9c62f18263d7dac189b0400b260c"
-assert (
-    subprocess.check_output(["git", "-C", fp, "rev-parse", "HEAD"], text=True).strip()
-    == pin
-)
+native = sys.argv[3:] == ["--native"]
+subprocess.run(["git", "-C", fp, "merge-base", "--is-ancestor", pin, "HEAD"], check=True)
+if not native:
+    # Keep the historical overlay comparisons pinned even on the port branch.
+    archive = tempfile.TemporaryDirectory()
+    data = subprocess.check_output(["git", "-C", fp, "archive", pin, "blocks", "prover", "verifier/src"])
+    fp = Path(archive.name)
+    subprocess.run(["tar", "-xf", "-"], input=data, cwd=fp, check=True)
 tests = ["psc_chain_test", "batt_test", "batt_shown_test", "psc-cross"]
 
 
@@ -224,6 +228,7 @@ def build(item):
             "-std=c++20",
             "-O3",
             "-DBLK_FIELD=2",
+            *(["-DBLK_AKITA"] if native else []),
             *(["-DSEGMENT_CHECK"] if root.name == "boundary" else []),
             "-I",
             root,
@@ -268,11 +273,12 @@ def boundary(root):
         subprocess.run([build((root, test))], cwd=root, check=True)
 
 
-if sys.argv[3:] == ["--boundary"]:
+if native or sys.argv[3:] == ["--boundary"]:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "boundary"
         shutil.copytree(fp / "blocks", root)
-        akita3(root)
+        if not native:
+            akita3(root)
         boundary(root)
     sys.exit()
 

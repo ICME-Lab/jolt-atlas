@@ -1,0 +1,87 @@
+FlashProve eb36c2c7826853da895ee297762eb67c6470ffb1
+batt_shown_test-akita.log
+ok: 5 cases
+batt_test-akita.log
+ok: 5 cases
+psc_chain_test-akita.log
+psc_chain_test: ok (proof of 536 bytes accepted; 1072 copies with one bit flipped, a shorter and a longer one refused)
+batt_shown_test-stock.log
+ok: 5 cases
+batt_test-stock.log
+ok: 5 cases
+psc_chain_test-stock.log
+psc_chain_test: ok (proof of 536 bytes accepted; 1072 copies with one bit flipped, a shorter and a longer one refused)
+one_chain_shell_test
+chain: a value that the prover sends is missing or not in canonical form
+chain: a value that the prover sends is missing or not in canonical form
+chain: a nonce does not give the proof of work that its round asks for
+chain: a value that the prover sends is missing or not in canonical form
+chain: a nonce is missing
+ok
+native
+psc_chain_test: ok (proof of 536 bytes accepted; 1072 copies with one bit flipped, a shorter and a longer one refused)
+Akita Ext3 arithmetic checks=10000
+form=0 degree=2 scalars=15 bytes=360 rejected=16
+form=1 degree=2 scalars=15 bytes=360 rejected=16
+form=2 degree=3 scalars=22 bytes=528 rejected=23
+form=3 degree=4 scalars=29 bytes=696 rejected=30
+form=4 degree=4 scalars=29 bytes=696 rejected=30
+form=5 degree=4 scalars=29 bytes=696 rejected=30
+random mask equations passed; dropping nonzero masks rejected
+form=0 degree=2 scalars=15 bytes=360 rejected=16
+form=1 degree=2 scalars=15 bytes=360 rejected=16
+form=2 degree=3 scalars=22 bytes=528 rejected=23
+form=3 degree=4 scalars=29 bytes=696 rejected=30
+form=4 degree=4 scalars=29 bytes=696 rejected=30
+form=5 degree=4 scalars=29 bytes=696 rejected=30
+Direct agrees with cubic residuals; zero masks passed; owner change, dropped term, target change, missing slot and unpaid claim rejected per form
+SHA256 EQ2 statement and witness
+816585cf4d4494a6311719237e03e175f470aba290a4b1134258016ab5c0d2de  door
+aea41955e43e1d898f113161799eecf11cfc5cda854290753418e2f1d4610964  door.witness
+Mac CPU synthetic EQ2 Direct
+row_bits=7 col_bits=9 polynomials=3 D=1024 P=16 blocks=4 live_rings=64
+C low_column_bits=7 remaining_column_bits=2
+mixed qa clear synthetic commitment_bytes=471 rows=128 cols=512 tables=3
+seg=3 mode=Direct rounds=16 points=1 reduction_bytes=560 pcs_bytes=66217 total=66777 query_ms=0.041 reduce_ms=10.200 replay_ms=0.094 open_ms=169.175 verify_ms=4.278 verified=true rejected=5
+Mac CPU existing mixed regression
+row_bits=7 col_bits=9 polynomials=3 D=1024 P=16 blocks=4 live_rings=64
+C low_column_bits=7 remaining_column_bits=2
+mixed qa clear synthetic commitment_bytes=471 rows=128 cols=512 tables=3
+seg=0 mode=Rows rounds=15 points=1 reduction_bytes=624 pcs_bytes=66207 total=66831 query_ms=4.689 reduce_ms=9.518 replay_ms=0.445 open_ms=173.262 verify_ms=3.820 verified=true rejected=6
+seg=0 mode=Conj rounds=15 points=2 reduction_bytes=576 pcs_bytes=132412 total=132988 query_ms=4.689 reduce_ms=11.752 replay_ms=0.026 open_ms=341.637 verify_ms=6.627 verified=true rejected=6
+seg=0 mode=Direct rounds=16 points=1 reduction_bytes=560 pcs_bytes=66198 total=66758 query_ms=4.689 reduce_ms=9.707 replay_ms=0.026 open_ms=171.272 verify_ms=3.377 verified=true rejected=5
+seg=1 mode=Rows rounds=15 points=1 reduction_bytes=624 pcs_bytes=66263 total=66887 query_ms=4.924 reduce_ms=9.333 replay_ms=0.026 open_ms=171.792 verify_ms=3.323 verified=true rejected=6
+seg=1 mode=Conj rounds=15 points=2 reduction_bytes=576 pcs_bytes=132417 total=132993 query_ms=4.924 reduce_ms=11.693 replay_ms=0.032 open_ms=342.216 verify_ms=6.652 verified=true rejected=6
+seg=1 mode=Direct rounds=16 points=1 reduction_bytes=560 pcs_bytes=66204 total=66764 query_ms=4.924 reduce_ms=9.702 replay_ms=0.033 open_ms=168.001 verify_ms=3.412 verified=true rejected=5
+seg=2 mode=Rows rounds=15 points=1 reduction_bytes=624 pcs_bytes=66217 total=66841 query_ms=9.230 reduce_ms=13.127 replay_ms=0.043 open_ms=165.155 verify_ms=3.546 verified=true rejected=6
+seg=2 mode=Conj rounds=15 points=2 reduction_bytes=576 pcs_bytes=132411 total=132987 query_ms=9.230 reduce_ms=15.098 replay_ms=0.041 open_ms=335.987 verify_ms=6.615 verified=true rejected=6
+seg=2 mode=Direct rounds=16 points=1 reduction_bytes=560 pcs_bytes=66248 total=66808 query_ms=9.230 reduce_ms=13.386 replay_ms=0.040 open_ms=167.897 verify_ms=3.513 verified=true rejected=5
+CUDA 13.3 sm_86 initial run
+name, driver_version
+NVIDIA A40, 595.112.13
+running akita_field
+akita64 CUDA field, prepared MAC, inverse, reduction, shifts and signed limbs: 16384 passed
+running clear_token_sumcheck_psc_test
+ok: 184 of 184 checks hold, at field 2
+AKITA_CLEAR=1
+FAILS: three products, the second factors kept, lt 1: a false kept factor in the round in Y is refused
+FAILS: three products, the second factors kept, lt 3: a false kept factor in the round in Y is refused
+FAILS: three products, the second factors kept, lt 6: a false kept factor in the round in Y is refused
+FAILS: three products, the second factors kept, lt 10: a false kept factor in the round in Y is refused
+FAILS: three products, the second factors kept, lt 12: a false kept factor in the round in Y is refused
+FAILS: five products of the three kinds, lt 2: a false kept factor in the round in Y is refused
+FAILS: five products of the three kinds, lt 7: a false kept factor in the round in Y is refused
+FAILS: five products of the three kinds, lt 11: a false kept factor in the round in Y is refused
+FAILED: 176 of 184 checks hold, at field 2
+failure=1
+running clear_attention_sumchecks_test
+ok: 137 of 137 checks hold, at field 2
+AKITA_CLEAR=1
+ok: 137 of 137 checks hold, at field 2
+CUDA 13.3 sm_86 token rerun with explicit zero-mask checks
+name, driver_version
+NVIDIA A40, 595.112.07
+running clear_token_sumcheck_psc_test
+ok: 184 of 184 checks hold, at field 2
+AKITA_CLEAR=1
+ok: 203 of 203 checks hold, at field 2

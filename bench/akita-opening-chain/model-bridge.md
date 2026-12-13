@@ -287,3 +287,36 @@ arrays. The prover leaves the target unset and may keep factors on the
 device. Require rejection of wrong ownership, wrong target and a
 changed commitment before scaling to the complete walk. A replay with
 published intermediate products cannot substitute for this gate.
+
+## Native integration boundary
+
+Start with the existing [layout reader](../../../FlashProve/blocks/frame/req_frame.h)
+and [row construction](../../../FlashProve/blocks/iop/req_rows.h).
+Both ChainRun::close and ChainCheck::close call ReqRows::row. It resolves
+the original owner, placement and factors. Preserve that mapping wherever
+the commitment uses those coordinates. A different Akita packing would
+need a checked mapping. The prover can hold factors on device and release
+them after close. Its optional CHAIN_ROW_VALUE computes the target for
+testing. The verifier independently derives the target in doorH.
+Do not add a separate model traversal to compute this value.
+
+The [full layout](../../../FlashProve/examples/full-size/config/layout.txt)
+has 75 commit moments but 99 message groups. Summing each block's
+2^(height bits + width bits) cells, counting W three times, yields
+10,077,809,101 base words with life 0, 402,665,472 with life 1 and
+104,860,800 with life 2. Counting a group from its owner through owner
+plus life gives at most 4.577 GiB of dense logical data per segment,
+including at most 0.3152 GiB from earlier owners. This counts model
+reads only. Prior openings, re-encoding, padding and physical allocation
+have separate lifetimes. Use CardTables::table_bytes and arena peak
+accounting for physical comparisons.
+
+Keep first/later/close/finish as scheduling boundaries. In the original
+[frame](../../../FlashProve/blocks/iop/req.h), first of the next segment
+opens the previous group and re-sends kept messages. BAT, FOLD and the
+final proximity test depend on that protocol. Before changing retention,
+check that Akita authenticates every claim on a shared source against
+its original commitment through its last reader. A per-segment opening
+can retain the shared source for another opening, subject to backend
+support and transcript checks. Neither a single final opening nor a
+new folding protocol is a prerequisite for testing this boundary.

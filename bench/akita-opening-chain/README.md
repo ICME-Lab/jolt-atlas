@@ -1,5 +1,7 @@
 # Akita opening chain experiment
 
+[Akita Omega](omega/README.md) integrates a standard Akita opening into both online FlashProve LIN checks. It keeps the original model computation and one-time commitment. See [the cross-field argument](../../specs/akita-omega.md) for its assumptions.
+
 [Public-weight H100 results and replay](sampled-weights.md) cover the FlashProve request boundary, the two Akita openings and the limits of the speed comparison. The [mathematical analysis](../../specs/akita-sampled-weights.md) gives the assumptions and error bounds.
 
 The CPU prover folds stages A, B and C over fp64 and closes the opening

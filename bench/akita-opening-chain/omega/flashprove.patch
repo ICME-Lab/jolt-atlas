@@ -1,0 +1,364 @@
+--- a/blocks/numbers/blocks.h
++++ b/blocks/numbers/blocks.h
+@@ -1128,7 +1128,8 @@
+   r.draw_positions = nu, r.log_n = T.code.log_n, r.table = priced(T, x.one_time ? TableTest::ONE_TIME : TableTest::LATER);
+   MayLay::close(p, R_LOC, where + ", columns", RoundKind::POSITIONS, ErrorKind::QUERY, Bound::pow(agree, nu), Priced::ON_THE_CALLERS_WORD, r);  // the table's distances
+   plan_open(p, where, tree, nu);
+-  plan_send(p, where + ", Omega", with_riders(x.omega, x.beside_omega), x.roots_omega);
++  if (x.one_time) plan_send(p, where + ", Omega", with_riders(x.omega, x.beside_omega), x.roots_omega);
++  else plan_scalars(p, "Akita Omega commitment", where, 3);
+   MayLay::close(p, R_LIN_ZETA, where, RoundKind::ALGEBRAIC, ErrorKind::FIELD, field_error(s, x.rows_log), Priced::THE_ROUND_ITSELF, draws(x.rows_log));
+   return nu;
+ }
+--- a/blocks/frame/lin_frame.h
++++ b/blocks/frame/lin_frame.h
+@@ -136,7 +136,8 @@
+   const GroupSize folded_shape = [&] { GroupSize g = shape_of(line_name("folded"), L.folded, k, true); return g.h = h, g; }();
+   lin_group_bits({&S.omega, &S.shared_split}, k, h);
+   const GroupSize omega_shape = [&] { GroupSize g = shape_of(line_name("omega"), L.omega, k, true); return g.h = h, g; }();
+-  lin_group_bits({&x.input.shape, &S.w, &S.omega}, k, h);
++  if (L.one_time) lin_group_bits({&x.input.shape, &S.w, &S.omega}, k, h);
++  else lin_group_bits({&x.input.shape, &S.w}, k, h);
+   const GroupSize own_shape = [&] { GroupSize g = shape_of(line_name("own"), L.own, k, true); return g.h = h, g; }();
+
+   // ---- positions and random coordinates, all groups together ----
+@@ -167,9 +168,9 @@
+   for (int turn = 0;; ++turn) {
+     const u64 a = x.folded.t, b = x.omega.t, c = x.own.t;
+     const u64 omega_draws = (split ? b : a) + L.requests * c;
+-    if (!size(folded_shape, shared, split ? a : omega_draws, split ? a + b : a, I.answers + S.fold.columns + 1 + 2 * s.samples, x.folded, folded_serves)) return x;
++    if (!size(folded_shape, shared, split ? a : omega_draws, split ? a + b : a, I.answers + S.fold.columns + 1 + (L.one_time ? 2 : 1) * s.samples, x.folded, folded_serves)) return x;
+     if (split && !size(omega_shape, shared, omega_draws, a + b, 1 + 2 * s.samples, x.omega, omega_serves)) return x;
+-    if (!size(own_shape, request, omega_draws, c, 2 + 3 * s.samples, x.own, own_serves)) return x;
++    if (!size(own_shape, request, omega_draws, c, 2 + (L.one_time ? 3 : 2) * s.samples, x.own, own_serves)) return x;
+     if (x.folded.t == a && x.omega.t == b && x.own.t == c) break;
+     if (turn == 32) return why = "positions and random coordinates do not settle", x;
+   }
+@@ -229,6 +230,13 @@
+   const u64 nu = plan_lin_shared(p, "table", x.table, lin_size_of(codes, x), table_tree);
+   if (!p.refused()) BLK_REQUIRE(nu == S.fold.columns, "lin_frame: the plan draws another number of columns");
+   std::vector<TreeSize> trees = tree_sizes(codes, lin_message_u(S));
++  if (!x.lines.one_time) {
++    lin_require_sized(codes, S.test_u, x.folded.stages);
++    plan_split(p, "Akita folded evaluation");
++    plan_iopp(p, "folded row", x.folded.stages, trees, S.fold.index.answers + nu + 1 + p.set.samples,
++              S.masks_ahead ? 0 : 1, S.choice.masks_ride);
++    return;
++  }
+   const std::vector<TreeSize> with_omega = tree_sizes(codes, lin_message_omega(S));
+   const u64 samples = p.set.samples;
+   if (S.shared_split_needed()) {
+@@ -248,6 +256,14 @@
+   const LinShape &S = x.S;
+   std::vector<TreeSize> trees = input_trees;
+   for (const TreeSize &t : tree_sizes(codes, lin_message_w(S))) trees.push_back(t);
++  if (!x.lines.one_time) {
++    lin_require_sized(codes, S.test_own, x.own.stages);
++    plan_file_item(p, "Akita opening and linked inner products", "Akita", MessageKind::HEAD, AKITA_MAX_PACKET + 8, AKITA_MAX_PACKET + 8, 0);
++    plan_split(p, "Akita request evaluation");
++    plan_iopp(p, "a request's own test", x.own.stages, trees, 2 + 2 * (u64)p.set.samples,
++              S.masks_ahead ? 0 : 1, S.choice.masks_ride);
++    return;
++  }
+   TreeSize omega = tree_sizes(codes, lin_message_omega(S))[0];
+   omega.from_another_chain = true;  // from the shared chain, opened by every request: `plan_open` (blocks/numbers/blocks.h) rejects the plan if `TreeSize::one_list` marks the tree as having a mask for one list of positions only
+   trees.push_back(omega);
+--- a/blocks/iop/lin.h
++++ b/blocks/iop/lin.h
+@@ -338,7 +338,12 @@
+ // W_c, the oracle messages of the claim's masks and, where (Dot) is split, `own_split`.
+
+ // What the first part leaves for the second.
++constexpr size_t AKITA_MAX_PACKET = 262144;
+ struct LinFirst {
++  u64 akita_place = 0;
++  Digest akita_seal{};
++  E akita_dot = E::zero();
++  std::vector<u8> akita_proof;
+   OracleId w = NONE_ID, split = NONE_ID;
+   GroupId own = NONE_ID;  // the request's own group
+   FoldMask mask;          // of the first fold of the test on that group, if sent with W_c
+@@ -416,6 +421,10 @@
+
+ // What the shared part leaves for its tests and for the requests' second parts; `psi` is psi*.
+ struct LinShared {
++  bool akita = false;
++  Digest akita_root{};
++  E akita_fold = E::zero();
++  std::vector<LinFirst *> akita_members;
+   std::vector<E> psi, zeta;
+   FoldedRow u;
+   OracleId omega = NONE_ID, split = NONE_ID;
+@@ -430,9 +439,27 @@
+   for (E &e : x) e = from.draw();
+   return x;
+ }
++// Only the later, online LIN uses Akita. The one-time key and LINK are unchanged.
++void akita_commit_omega(const LinShape &, LinShared &, const std::vector<E> &);
++void akita_prove_omega(const LinShape &, LinShared &, const std::vector<E> &);
++bool akita_verify_omega(const LinShape &, const LinShared &, const LinFirst &, const E &, const u8 *, size_t);
++void akita_lender(void *owner, void *(*get)(void *,size_t), void (*give)(void *,void *));
++inline Row akita_fold_constraint(const LinShape &s, const LinShared &x, const Codes &codes) {
++  Row row = lin_fold_row(s, x.psi, x.zeta, x.u, NONE_ID, vector_lay(codes, s.omega, s.omega_rows_high));
++  row.terms.erase(std::remove_if(row.terms.begin(), row.terms.end(), [](const Term &t){return t.oracle == NONE_ID;}), row.terms.end());
++  row.target = -x.akita_fold;
++  return row;
++}
++inline void akita_dot_constraint(Statement &st, const LinShape &s, const LinFirst &first, const LinShared &x, E target) {
++  Row row;
++  row.name = "LIN: W at the common point";
++  row.add(first.w, Part::MAIN, vector_lay(st.codes(), s.w, s.w_rows_high).on_table(Tensor::eq(x.psi.data(), s.k_col())));
++  row.target = target;
++  st.add_row(first.own, std::move(row));
++}
+ inline void lin_shared_groups(Statement &st, const LinShape &S, LinShared &out) {
+   out.group_u = st.new_group("LIN: the folded row", S.fold.u.code, S.shared_mask_code);
+-  out.group_omega = S.shared_split_needed() ? st.new_group("LIN: Omega", S.omega.code, S.shared_mask_code) : out.group_u;
++  out.group_omega = !out.akita && S.shared_split_needed() ? st.new_group("LIN: Omega", S.omega.code, S.shared_mask_code) : out.group_u;
+ }
+ // What shares a leaf is read at exactly the same lists: an opening that leaves out an oracle
+ // message of a tree ends the process (TreeBook::whole_trees(), context.h). Omega's leaves are
+@@ -490,6 +517,7 @@
+   BLK_REQUIRE(begun != nullptr, "LIN: the batch has not been counted against the table's copy");
+   out.psi = lin_draw(P.ch, R_LIN_POINT, S.k_col());
+   P.ch.require_table(priced_table(S.fold.index, test)), P.ch.require_sharing(places);
++  out.akita = test == TableTest::LATER;
+   lin_shared_groups(P.st, S, out);
+   BlockSums blocks{out.psi.data(), S.k_lo, S.matrix_rows, {}};
+   std::vector<OracleDraft> with;
+@@ -504,6 +532,23 @@
+
+   std::vector<E> omega = std::move(blocks.sums);
+   BLK_REQUIRE(omega.size() == S.matrix_rows, "LIN: the keeper has not summed the blocks");
++  if (out.akita) {
++    akita_commit_omega(S, out, omega);
++    for (unsigned i = 0; i < 3; ++i) {
++      E part{};
++      for (unsigned j = 0; j < 3; ++j) {
++        const unsigned k = 3*i+j;
++        part.c[j] = from_u64(k == 8 ? 0x414b4f31u : out.akita_root.w[k]);
++      }
++      P.ch.send(part);
++    }
++    out.zeta = lin_draw(P.ch, R_LIN_ZETA, S.k_row());
++    akita_prove_omega(S, out, omega);
++    P.ch.send(out.akita_fold);
++    P.ch.close_empty(R_SPLIT);
++    P.st.add_row(out.group_u, akita_fold_constraint(S, out, P.st.codes()));
++    return;
++  }
+   std::vector<OracleDraft> drafts;
+   drafts.push_back(lin_draft(P, S.omega, S.omega_rows_high, S.omega_leaf_class, omega));
+   if (S.shared_split_needed()) drafts.push_back(lin_draft(P, S.shared_split, false, S.shared_split_leaf_class, {}));
+@@ -526,6 +571,7 @@
+   out.psi = lin_draw(V.ch, R_LIN_POINT, S.k_col());
+   V.ch.require_table(priced_table(S.fold.index, test));  // see `lin_shared_prove_on_shape`
+   V.ch.require_sharing(places);                          // see there
++  out.akita = test == TableTest::LATER;
+   lin_shared_groups(V.st, S, out);
+   std::vector<OracleNotice> with = lin_message_u(S);
+   with.erase(with.begin());
+@@ -534,6 +580,23 @@
+   if (S.masks_ahead) out.mask.sent_as(with_ids[0]);
+
+   std::vector<OracleId> ids;
++  if (out.akita) {
++    for (unsigned i = 0; i < 3; ++i) {
++      E part;
++      if (!V.ch.recv(part)) return false;
++      for (unsigned j = 0; j < 3; ++j) {
++        const unsigned k = 3*i+j;
++        if (part.c[j].v >> 32 || (k == 8 && part.c[j].v != 0x414b4f31u))
++          return V.ch.refuse("Akita Omega: commitment encoding"), false;
++        if (k < 8) out.akita_root.w[k] = u32(part.c[j].v);
++      }
++    }
++    out.zeta = lin_draw(V.ch, R_LIN_ZETA, S.k_row());
++    if (!V.ch.recv(out.akita_fold)) return false;
++    V.ch.close_empty(R_SPLIT);
++    V.st.add_row(out.group_u, akita_fold_constraint(S, out, V.st.codes()));
++    return V.ch.ok();
++  }
+   if (!send_verify(V, lin_message_omega(S), ids)) return false;
+   lin_shared_join(V.st, V.book, S, ids, out);
+
+@@ -554,18 +617,19 @@
+   if (x.mask.sent()) done.push_back(x.mask.id());
+   iopp_prove(P, x.group_u, S.test_u, S.choice, std::move(x.mask));
+   release_oracles(P, done);  // the folded row is the largest object that a batch creates
+-  if (!S.shared_split_needed()) return;
++  if (x.akita || !S.shared_split_needed()) return;
+   iopp_prove(P, x.group_omega, S.test_omega, S.choice);
+   release_oracles(P, {x.split});
+ }
+ // Releases Omega; call it after the last request's second part and its tests.
+ inline void lin_release(ProverContext &shared_P, const LinShared &x) {
++  if (x.akita) return;
+   shared_P.behind[x.omega].held = false;
+   release_oracles(shared_P, {x.omega});
+ }
+ inline bool lin_shared_tests_verify_on_shape(VerifierContext &V, const LinShape &S, LinShared &x) {
+   if (!iopp_verify(V, x.group_u, S.test_u, S.choice, std::move(x.mask))) return false;
+-  return !S.shared_split_needed() || iopp_verify(V, x.group_omega, S.test_omega, S.choice);
++  return x.akita || !S.shared_split_needed() || iopp_verify(V, x.group_omega, S.test_omega, S.choice);
+ }
+
+ // ---------------------------------------------------------------------------------------------------------------------
+@@ -608,6 +672,15 @@
+ inline LinSecond lin_second_prove_on_shape(ProverContext &P, const LinShape &S, const LinFirst &first, const ProverContext &shared_P,
+                                   const LinShared &shared) {
+   LinSecond out;
++  if (shared.akita) {
++    BLK_REQUIRE(!first.akita_proof.empty() && first.akita_proof.size() <= AKITA_MAX_PACKET, "Akita packet missing or too long");
++    P.ch.file_only().put_u64(first.akita_proof.size());
++    P.ch.file_only().put_bytes(first.akita_proof.data(), first.akita_proof.size());
++    P.ch.send(first.akita_dot);
++    P.ch.close_empty(R_SPLIT);
++    akita_dot_constraint(P.st, S, first, shared, first.akita_dot);
++    return out;
++  }
+   out.omega = lin_adopt(P.st, P.book, shared_P.st, shared_P.book, shared.omega, S.omega_leaf_class);
+   P.behind.push_back(shared_P.behind[shared.omega]);
+   // The draws' numbers are those of shared_P's generator, which need not be P.coins.
+@@ -622,6 +695,19 @@
+ }
+ inline bool lin_second_verify_on_shape(VerifierContext &V, const LinShape &S, const LinFirst &first, const VerifierContext &shared_V,
+                               const LinShared &shared, LinSecond &out) {
++  if (shared.akita) {
++    u64 size;
++    if (!V.ch.file_only().get_u64(size) || !size || size > AKITA_MAX_PACKET)
++      return V.ch.refuse("Akita Omega: packet length"), false;
++    const u8 *wire = V.ch.file_only().take(size);
++    E dot;
++    if (!wire || !V.ch.recv(dot)) return V.ch.refuse("Akita Omega: truncated packet"), false;
++    V.ch.close_empty(R_SPLIT);
++    if (!V.ch.ok() || !akita_verify_omega(S, shared, first, dot, wire, size))
++      return V.ch.refuse("Akita Omega: opening or inner product"), false;
++    akita_dot_constraint(V.st, S, first, shared, dot);
++    return V.ch.ok();
++  }
+   out.omega = lin_adopt(V.st, V.book, shared_V.st, shared_V.book, shared.omega, S.omega_leaf_class);
+   Row row = lin_second_rows(V.st, S, first, first.claim.g, shared, out);
+   if (V.notes) {
+--- a/blocks/frame/check.h
++++ b/blocks/frame/check.h
+@@ -189,6 +189,8 @@
+   }
+   if (!lin_binding_root(file, first_ch.get(x.binding), first_ch.configuration(), seal.digest(), binding_root)) return why = "the request's place in its batch", ProofVerdict::NO;
+
++  first.akita_place = place;
++  first.akita_seal = seal.digest();
+   Binder shared_b(LABEL_PROOF_SHARED_CHAIN, plans.chains[1].plan);
+   const LinPublic shared_x = bind_shared_chain(shared_b, c, name, binding_root);
+   VerifierRounds shared_ch(shared_b, file, session);
+--- a/prover/prover/batch_opening.h
++++ b/prover/prover/batch_opening.h
+@@ -66,6 +66,9 @@
+     r.place = free_.back();
+     free_.pop_back();
+     binding_.put(r.place, r.seal.digest());
++    r.lin_first.akita_place = r.place;
++    r.lin_first.akita_seal = r.seal.digest();
++    opened_.shared.akita_members.push_back(&r.lin_first);
+   }
+   // Closes the binding tree and runs the shared chain. In cp_prove, calls of `keeper` inside it
+   // block until the thread that called Prover::fold_begin() (prover/prover/fold_walk.cuh) makes a
+--- a/prover/hash_commitment/hf_keeper_unit.h
++++ b/prover/hash_commitment/hf_keeper_unit.h
+@@ -102,6 +102,8 @@
+   // process if the opening still has a buffer in lent memory
+   // (prover/weights_commitment/lent_memory.h).
+   virtual void lend(void *gpu_memory, size_t bytes) = 0;
++  virtual void *omega_take(size_t bytes) = 0;
++  virtual void omega_give(void *) = 0;
+   virtual void take_back() = 0;
+   virtual size_t slab_bytes() const = 0;
+   virtual size_t walk_room_bytes() const = 0;
+--- a/prover/hash_commitment/hf_keeper.cu
++++ b/prover/hash_commitment/hf_keeper.cu
+@@ -134,6 +134,11 @@
+   }
+
+   void lend(void *gpu_memory, size_t bytes) override { lent::lend(gpu_memory, bytes); }
++  void *omega_take(size_t bytes) override {
++    std::lock_guard<std::mutex> lock(lent::guard);
++    return lent::best_fit(lent::borrowed, bytes);
++  }
++  void omega_give(void *p) override { lent::give(p); }
+   void take_back() override {
+     leave_the_walk_room(true);
+     lent::take_back();
+--- a/prover/prover/fold_walk.cuh
++++ b/prover/prover/fold_walk.cuh
+@@ -76,6 +76,9 @@
+     o.engine->take_over();
+     coins_take_over(o.coins); // the batch's generator is this thread's from here to its end: the service's thread draws nothing from it meanwhile
+     try {
++      blk::akita_lender(o.unit.get(),
++        [](void *p, size_t n) { return static_cast<hf::HfKeeperUnit *>(p)->omega_take(n); },
++        [](void *p, void *v) { static_cast<hf::HfKeeperUnit *>(p)->omega_give(v); });
+       o.order->open();
+     } catch (...) { // a call that is blocked in a walk throws after `abandon`
+       o.abandoned = true;
+--- a/prover/prover/arguments.h
++++ b/prover/prover/arguments.h
+@@ -302,6 +302,7 @@
+         most_batches = whole(v) > 0 ? whole(v) : -1;
+     }
+     if (overlap_two) overlap = true;
++    if (overlap) return fault("Akita Omega requires non-overlapping batches");
+     if (isk.empty()) return fault("-isk is required");
+     if (spool.empty() ? in.empty() || out.empty() : !in.empty() || !out.empty())
+       return fault("give either -in and -out (one batch) or -spool (a service)");
+--- a/blocks/frame/hiding_conditions.h
++++ b/blocks/frame/hiding_conditions.h
+@@ -231,7 +231,7 @@
+     if (x.lines.requests != requests)
+       return hiding_missed("batch", once ? "requests in the one-time test" : "requests that the test on the table is sized for", x.lines.requests, requests);
+     const std::vector<u64> shared = lists_of(file.chains[0].plan), own = lists_of(file.chains[1].plan);
+-    const bool split = S.shared_split_needed();
++    const bool split = once && S.shared_split_needed();
+     if (shared.size() != 1 + S.test_u.size() + (split ? S.test_omega.size() : 0) || own.size() != S.test_own.size() || own.empty())
+       return "main-rows: the chains of the test on the table have other lists than the columns and one for each stage";
+     {
+@@ -266,9 +266,9 @@
+     /* Omega is read by the batch's test and by every request's own. The mask-only message by which
+        SPLIT parts a claim between two groups is read at both groups' lists. */
+     const std::string where = once ? "one-time test" : "batch";
+-    std::string why = hiding_missed_in_test(where + ", folded table", codes, S.test_u, shared, 1, split ? 0 : requests * t_own, split ? t_omega : 0);
++    std::string why = hiding_missed_in_test(where + ", folded table", codes, S.test_u, shared, 1, !once || split ? 0 : requests * t_own, split ? t_omega : 0);
+     if (why.empty() && split) why = hiding_missed_in_test(where + ", second oracle", codes, S.test_omega, shared, 1 + S.test_u.size(), requests * t_own, t_u);
+-    if (why.empty()) why = hiding_missed_in_test(where + ", own test", codes, S.test_own, own, 0, t_omega + (requests - 1) * t_own, 0);
++    if (why.empty()) why = hiding_missed_in_test(where + ", own test", codes, S.test_own, own, 0, once ? t_omega + (requests - 1) * t_own : 0, 0);
+     if (!why.empty()) return why;
+   }
+   const std::vector<u64> link = lists_of(entry.chains[0].plan);
+--- a/prover/prover/cp_prove.cu
++++ b/prover/prover/cp_prove.cu
+@@ -86,6 +86,7 @@
+ #error "never build the prover's own main with LR_TEST_KEYS"
+ #endif
+ int main(int argc, char **argv) {
++  fprintf(stderr, "AKITA-OMEGA v1: public weights and public requests only. No hiding guarantee.\n");
+   if (argc == 2 && !strcmp(argv[1], "--setting")) { // print only the compiled setting, then exit
+     print_setting(-1);
+     return 0;
+--- a/verifier/src/cp_verify.cpp
++++ b/verifier/src/cp_verify.cpp
+@@ -2919,7 +2919,7 @@
+   // to be hex digits. Of the request: what "covered:" shows, no token or digest of tokens.
+   auto resultLine = [&](int status) {
+     if (!covered) return;
+-    printf(RESULTWORD " status=%d claim=%s id=%s bits=%.0f work=%u work-rounds=%llu least-round=%.2f least-round-without-work=%.2f commitment-assumed-rounds=%llu record=1 %s "
++    printf(RESULTWORD " status=%d claim=%s id=%s protocol=akita-omega-v1 overall-bits=unassessed native-bits=%.0f work=%u work-rounds=%llu least-round=%.2f least-round-without-work=%.2f commitment-assumed-rounds=%llu record=1 %s "
+                       "stages=key,leaf,request dw=%u build=%s\n",
+            status, about.claim, hideId ? IDHIDDEN : idHex.c_str(), asked, call.needs_work ? mostWork : 0u, (unsigned long long)(call.needs_work ? call.by_work : 0),
+            blk::cut2(call.groups[0].all()), blk::cut2(call.lists.bits), (unsigned long long)oneTimeAssumed, about.fields.c_str(), DW, VF_SOURCE_DIGEST);
+@@ -3415,6 +3415,7 @@
+   return !ferror(stdout) && !fflush(stdout) ? status : cpNotWritten(errno);
+ }
+ int main(int argc, char **argv) {
++  fprintf(stderr, "AKITA-OMEGA v1: native accounting excludes the Akita bridge and PCS. No hiding guarantee.\n");
+   // With descriptor 1 closed, the first file or pipe that the program opens would get that number.
+   if (fcntl(STDOUT_FILENO, F_GETFD) < 0) return cpNotWritten(errno);
+ #ifdef __linux__

@@ -1,0 +1,8 @@
+36 deterministic honest cases, Goldilocks coordinate checks / quadratic rounds 648 180
+36 terminal two-factor identities and 36 packed-table opening values matched
+width, live blocks, uint64 max, headroom, T bytes, byte MAC, mix coefficient 11 1 13477123071197815800 4969621002511735757 884736 1356229509120 51
+width, live blocks, uint64 max, headroom, T bytes, byte MAC, mix coefficient 13 3 18444492269601423360 2251804108128197 2211840 1130191257600 53
+width, live blocks, uint64 max, headroom, T bytes, byte MAC, mix coefficient 16 24 18446462594437939200 281479271612357 14155776 904153006080 56
+k, minimum N, bytes (excluding auxiliary images), seconds at 1 GB/s 64 1010560 9984470753280 9984.471
+k, minimum N, bytes (excluding auxiliary images), seconds at 1 GB/s 128 514688 3903413903360 3903.414
+k, minimum N, bytes (excluding auxiliary images), seconds at 1 GB/s 256 367360 2096677601280 2096.678

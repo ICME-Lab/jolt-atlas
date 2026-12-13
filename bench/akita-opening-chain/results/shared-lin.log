@@ -1,0 +1,3 @@
+shared checks=48, request checks= 192 opposite errors cancel in unweighted sum only
+rows 59392 cols 2048 cells 121634816 row bits 16 U bytes 147456 w bytes 49152 omega bytes 950272 tiles at 28 bits 1
+rows 3076096 cols 262144 cells 806380109824 row bits 22 U bytes 81788928 w bytes 6291456 omega bytes 49217536 tiles at 28 bits 3004

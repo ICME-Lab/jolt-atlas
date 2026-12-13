@@ -9,7 +9,8 @@ t=$(cd "$2" && pwd)
 src="$PWD/omega"
 rev=9e2bdd8ff5bf9c62f18263d7dac189b0400b260c
 mkdir -p "$t"/{upstream,modified,builds,obj,source/gpu}
-git -C "$f" archive "$rev" blocks prover verifier examples tools guide docs scales weight_sums | tar -xf - -C "$t/upstream"
+git -C "$f" archive "$rev" blocks prover verifier examples tools guide docs scales weight_sums \
+    integrations/spool.py integrations/vllm/integer_model/{integer_model,LICENSE,NOTICE,licenses,OPERATING.md} | tar -xf - -C "$t/upstream"
 cp -R "$t"/upstream/{blocks,prover,verifier} "$t/modified/"
 (cd "$t/modified" && patch -p1 < "$src/flashprove.patch")
 make -C ../../cuda/qwen prepare-akita

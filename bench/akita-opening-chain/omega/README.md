@@ -134,6 +134,43 @@ akita/cp_verify model/config model/ivk one/in/query.req one/out/query.y one/out/
 uv run --no-project --with tokenizers==0.22.2 python omega/check-ja.py "$OUT/calib/second.json"
 ```
 
+## 短い質問に対する回答全体を証明する
+
+単一の次トークンに加えて、質問から回答を生成し、その回答の先頭から終了記号までを証明できる。入力と回答は公開である。[FlashProve の整数モデル](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/integrations/vllm/integer_model/README.md#python-api)と [whole_reply](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/integrations/spool.py#L142-L169) を使う。元の整数モデルの greedy 選択で生成する。確率的なサンプリングは行わない。
+
+### 質問を作る
+
+手元の `bench/akita-opening-chain` で、較正用に取得した `second.json` を使う。質問は標準入力から受け取り、末尾の改行を 1 個取り除いてから、この例で使うチャット用の開始記号、話者、区切りを付ける。出力は 1 トークンあたり 4 バイトのリトルエンディアン。例の質問ではパッケージ内の `question.tokens` と一致する。別の文章を使う場合も、検証者がこのトークン列を保管しておく。
+
+```sh
+uv run --no-project --with tokenizers==0.22.2 python omega/check-ja.py "$OUT/calib/second.json" encode \
+    < results/omega/reply/prompt.txt > question.tokens
+cmp question.tokens results/omega/reply/prompt.bin
+```
+
+### GPU で生成と証明を行う
+
+パッケージを展開した Linux の作業ディレクトリで実行する。上の比較と同じ依存関係が要る。新規の環境では `python3 maverick.py download fit` の後に `python3 compare.py model --only commit --tag prepare` を 1 回実行すると、比較を行わずに鍵を作り公開値と照合できる。すでにその環境で `model/ID` と対応する鍵を用意した場合は不要。出力先 `answer` は新しいディレクトリ名にする。
+
+```sh
+bash prove-one.sh question.tokens answer reply
+```
+
+[decode.py](decode.py) は [公式のローダー](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/integrations/vllm/integer_model/OPERATING.md#the-files-of-a-model) で公開重みの全テンソルを `wsums.txt` と照合する。このコマンドでは 1 件ごとにデコーダーを読み込む。生成後にプロセスを終了してから、同じ公開モデルの Akita 証明を作る。`answer/generation.json` には読み込み時間、生成時間、トークン数、終了記号を記録する。証明の生成は `answer/prove.log`、その場での検証は `answer/verify.log` を参照する。
+
+生成の上限は `min(96, 1024 − 質問のトークン数)` とした。[公開設定の終了記号](https://huggingface.co/unsloth/Llama-4-Maverick-17B-128E-Instruct/blob/86c5ecb6f2fbddf604c60120125fb202e09f2556/generation_config.json) 200001、200007、200008 のいずれかが出たら、それを回答に含めて打ち切る。`end` が `null` なら長さの上限で止まった範囲のみを証明する。上限とチャット書式はこの実験での選択である。
+
+### 回答と証明だけを手元に戻す
+
+手元の検証者は GPU から `answer/reply.bin` と `answer/out/query.proof` を受け取る。以下ではそれぞれ `reply.bin` と `query.proof` とする。`OUT` は手元で用意した検証器のディレクトリ。`question.tokens` は最初に手元で作成したものを指定する。`second.json` は表示用に使う。
+
+```sh
+bash omega/check-maverick.sh "$OUT" reply question.tokens reply.bin query.proof &&
+uv run --no-project --with tokenizers==0.22.2 python omega/check-ja.py "$OUT/calib/second.json" decode < reply.bin
+```
+
+検証器は [FlashProve の範囲指定](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/verifying.md#the-request-and-the-token-file) に従って依頼を再構成する。質問が `P` トークン、回答が `R` トークンなら、`r=P−1`、`e=P+R−1`。質問と回答の後ろは 0 で埋める。`e<1024` なので、別ファイルの `y` は検証側で 0 を指定する。`YES` に加えて `claim=exact-match`、`tokens=P..e`、`y=no`、`policy=exact-match`、モデル ID と全 3 段の受理を確かめる。`y=no` は検査対象の全トークンが依頼内にあることを示す。回答の内容が事実として正しいかどうかはこの検査の対象外である。
+
 ## 一件を切り出して手元で検証する
 
 `compare.py` の完了後、GPU 側の同じ作業ディレクトリで `python3 bundle.py model/service 1 wikitext.tgz` を実行する。番号は初回バッチの依頼を 0 から数える。0 が公開例、1 が検証用文章の先頭である。`bundle.py` は検証用の公開情報とこの依頼だけを取り出す。作成済みのファイルは上書きしない。

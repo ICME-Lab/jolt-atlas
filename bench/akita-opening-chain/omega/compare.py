@@ -24,7 +24,7 @@ parser.add_argument("--batch", type=int, default=24)
 parser.add_argument("--step", type=int, default=6)
 parser.add_argument("--tag", default="service")
 parser.add_argument("--verify-only", action="store_true")
-parser.add_argument("--only", choices=["native", "akita"])
+parser.add_argument("--only", choices=["native", "akita", "commit"])
 parser.add_argument("--unseen", action="store_true", help="Use distinct held-out Maverick prompts, Akita first")
 parser.add_argument("--serial-control", action="store_true", help="Also measure the original serial Akita build in serial/")
 parser.add_argument("--workers", type=int, default=6)
@@ -471,6 +471,8 @@ if not args.verify_only:
         }
         save("anchors", evidence)
         assert evidence == expected
+    if args.only == "commit":
+        raise SystemExit(0)
     for side in programs:
         serve(side)
 ident = (work / "ID").read_text().strip()

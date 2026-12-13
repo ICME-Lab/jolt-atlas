@@ -1,0 +1,4 @@
+family	row_digest	final_group	precommitted_groups	sis_policy	modulus_profile	min_attack_cost_bits	weakest_instance	norm_bound	d	rank	width
+fp64_dense	3e173efa012d4ee9c07b4acc7c292c6bb36eb41840d256ff1dee4b7692ea8ba6	26x1	-	Quantum169BitADPS16	Q64Offset59	169.070000	root fold final group A	linf:16642998148	2048	1	512
+fp64_dense	debc6c2771e3bb02d5b110d82786e4096f7a837cf92167ee7611aa2443c5ec7b	28x1	-	Quantum169BitADPS16	Q64Offset59	169.070000	root fold final group A	linf:27380416308	2048	1	1024
+fp64_dense	d5ad731caa7e47e887ec3b34ba6da0ada38c63fdd05bd34182cdb92767f9fe20	29x1	-	Quantum169BitADPS16	Q64Offset59	169.070000	root fold final group A	linf:16642998148	2048	1	2048

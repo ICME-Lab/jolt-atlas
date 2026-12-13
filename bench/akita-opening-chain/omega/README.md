@@ -43,3 +43,23 @@ python3 compare.py model --batch 24 --step 6 --batches 5 --tag service
 実モデルの先頭は元の `make_request.py` の例で、残る 23 件は検証用分割の連続する 1,024 トークンずつから作る。各入力は開始記号と 1,023 トークンで、答え合わせに使う次の 1 トークンを除く。各依頼について `r=1023, e=1024` の次トークンを検査する。後続バッチも同じ入力で別の証明を作る。モデル評価の標本数として重複分を数えない。
 
 `-spool` と `-most-batches` を使い、初回の証明が出るまでの時間、以降のバッチ完了の間隔、起動と終了を含む壁時計時間を分ける。比較時には同じマシンで二方式を順に走らせる。重みを読む二回の走査は元のまま残る。Akita の呼び出しはバッチ単位で直列に行い、同時に複数バッチを開示する `-overlap` は使わない。ピーク GPU 使用量は NVML のデバイス全体の使用量、ホストはプロセス群の RSS を外部から標本化する。短いピークを逃す可能性がある。検証時間は検証器の同時起動数に依存する。
+
+## 一件を切り出して手元で検証する
+
+`compare.py` の完了後、GPU 側の同じ作業ディレクトリで `python3 bundle.py model/service 1 wikitext.tgz` を実行する。番号は初回バッチの依頼を 0 から数える。0 が公開例、1 が検証用文章の先頭である。`bundle.py` は検証用の公開情報とこの依頼だけを取り出す。作成済みのファイルは上書きしない。
+
+検証機に転送するのは `wikitext.tgz` だけでよい。信頼する検証器は手元でビルドした `OUT` のものを使う。受け取った証明と独立に [公開されたモデル ID](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/examples/maverick/expected.txt) を指定する。手元では `bench/akita-opening-chain` で次を実行する。
+
+```sh
+ID=c7982f8a090b5e47c2f04e3b10bda65600d53322480cdd8f3ded328529271f46
+CASE=$(mktemp -d)
+tar -xzf wikitext.tgz -C "$CASE"
+for side in native akita; do
+    cp "$OUT/package/$side/cp_verify" "$CASE/$side/cp_verify"
+done
+bash omega/replay.sh "$CASE" "$ID"
+```
+
+各検証器は別々のコンテナで動く。ネットワークは無効で、検証に使うファイルはすべて読み取り専用。GPU、重み、証明鍵、別の依頼、もう一方の証明はマウントしない。検証器はモデル鍵、エントリー、依頼を調べる。`r=1023, e=1024` では `claim=next-token` と `policy=exact-match` が正しい組み合わせになる。両方が `YES` を返した後に、ホストで出力ファイルを比較する。
+
+この実験の手元の検証用ファイルはリポジトリの `target/akita-omega/` に置く。Git には証明、鍵、実行ファイルの SHA-256 と検証結果を記録する。検証の再実行にはそのファイル一式が必要となる。

@@ -1,0 +1,9 @@
+INFO:integer_model.model:Loading the weights (blocks) of the model in /home/omegauser/run/reply/decoder.
+INFO:integer_model.block_weights:Loading and decoding the weights of 48 layers.
+INFO:integer_model.block_weights:Loaded 8 of 48 layers (182 s).
+INFO:integer_model.block_weights:Loaded 16 of 48 layers (376 s).
+INFO:integer_model.block_weights:Loaded 24 of 48 layers (611 s).
+INFO:integer_model.block_weights:Loaded 32 of 48 layers (841 s).
+INFO:integer_model.block_weights:Loaded 40 of 48 layers (1128 s).
+INFO:integer_model.block_weights:Loaded all weights (1408 s).
+INFO:integer_model.model:The model is loaded (1411 s).

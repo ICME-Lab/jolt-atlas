@@ -1,0 +1,308 @@
+{
+  "akita": {
+    "batch_count_first_and_last_ctime_ns": [
+      [
+        24,
+        1797171300907056044,
+        1797171300910056017
+      ],
+      [
+        24,
+        1797171474886498285,
+        1797171474889498259
+      ],
+      [
+        24,
+        1797171648634942595,
+        1797171648637942568
+      ],
+      [
+        24,
+        1797171822408386681,
+        1797171822411386654
+      ],
+      [
+        24,
+        1797171997254821159,
+        1797171997256821142
+      ]
+    ],
+    "counted": 4,
+    "elapsed_s": 976.219063,
+    "exit": 0,
+    "first_release_s": 264.8812741879956,
+    "gpu_peak_bytes": 77586628608,
+    "gpu_start_bytes": 501219328,
+    "host_peak_rss_bytes": 257882578944,
+    "intervals_ns": [
+      173979442242,
+      173748444309,
+      173773444086,
+      174845434488
+    ],
+    "largest_process_hwm_bytes": 257882578944,
+    "mean_bytes": 18549184.533333335,
+    "mean_interval_s": 174.08669128125,
+    "mean_verification_s": 21.78062613333333,
+    "poll_minus_ctime_relative_ms": [
+      0.0,
+      4.622205,
+      -4.307928,
+      -5.18178,
+      1.584884
+    ],
+    "poll_qualification": "Poll timestamp sampled before NVML and /proc reads. Serial release 3 has unexplained 2.994 s relative skew. Rate uses file timestamps.",
+    "polled_intervals_s": [
+      173.984064,
+      173.739514,
+      173.77257,
+      174.852201
+    ],
+    "polled_rate": 141.17072316057147,
+    "rate_uncut": 141.17104426033146,
+    "relative_poll_discrepancies_over_2s": [],
+    "release_s": [
+      264.8812741879956,
+      438.8653386349906,
+      612.6048528109968,
+      786.3774230449926,
+      961.2296241970034
+    ],
+    "samples": 92649,
+    "sd_interval_s": 0.5163101231422852,
+    "seconds_a_request": "7.253",
+    "sum_ns": 696346765125,
+    "tokens_a_second": "141.17",
+    "yes": 120
+  },
+  "change_percent": {
+    "akita_vs_native": {
+      "elapsed_s": 0.0507524,
+      "first_release_s": -1.9709466,
+      "gpu_peak_bytes": 0.8306611,
+      "host_peak_rss_bytes": 0.2752202,
+      "mean_bytes": -1.2004332,
+      "mean_interval_s": 0.9338895,
+      "mean_verification_s": -0.2164345,
+      "rate_uncut": -0.9252487
+    },
+    "akita_vs_serial": {
+      "elapsed_s": -2.9471451,
+      "first_release_s": -0.6532582,
+      "gpu_peak_bytes": 1.0675506,
+      "host_peak_rss_bytes": 0.2038531,
+      "mean_bytes": 0.0088152,
+      "mean_interval_s": -3.7645475,
+      "mean_verification_s": 1.8394542,
+      "rate_uncut": 3.9118094
+    },
+    "serial_vs_native": {
+      "elapsed_s": 3.0889328,
+      "first_release_s": -1.3263529,
+      "gpu_peak_bytes": -0.2343873,
+      "host_peak_rss_bytes": 0.071222,
+      "mean_bytes": -1.2091418,
+      "mean_interval_s": 4.8822309,
+      "mean_verification_s": -2.0187546,
+      "rate_uncut": -4.6549648
+    }
+  },
+  "commit": {
+    "elapsed_s": 2072.005147,
+    "exit": 0,
+    "gpu_peak_bytes": 79248031744,
+    "gpu_start_bytes": 501219328,
+    "host_peak_rss_bytes": 297753088000,
+    "largest_process_hwm_bytes": 297753088000,
+    "release_s": [],
+    "samples": 197978,
+    "steady_s": []
+  },
+  "comparison": {
+    "answers_identical": true,
+    "batch": 24,
+    "batches": 5,
+    "first_y": 7283,
+    "ident": "c7982f8a090b5e47c2f04e3b10bda65600d53322480cdd8f3ded328529271f46",
+    "model": "model",
+    "paired": 120,
+    "request_sha256": "55ebe89b50eb942babb376b0f3c63930e3381ec6e84d3abf0cba69e7b329eafb",
+    "step": 6,
+    "tokens": 1024
+  },
+  "heldout_unique": 120,
+  "hits": 73,
+  "input_sha256": "04bd1fdcc738e3cd574f0bbef1518e3f655469b046b5120c4e873d5efb96e16d",
+  "machine": {
+    "cpu": 208,
+    "cpu_max": "2890000 100000",
+    "disk": 322105933824,
+    "driver_sha256": "f5d7fc502e9af25a5d67d5fd81803fbd51ab23fd81fd13890b98d51403c48c23",
+    "gpu": "NVIDIA H100 80GB HBM3, 81559 MiB, 595.112.13",
+    "price": 4.39,
+    "ram": 334999998464,
+    "rate_source": "https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/driver/measure_rate.py#L99-L115",
+    "runtime": "runtime 3.12.3 2.15.0+cu132 2.5.4 True"
+  },
+  "native": {
+    "batch_count_first_and_last_ctime_ns": [
+      [
+        24,
+        1797172282478268268,
+        1797172282481268241
+      ],
+      [
+        24,
+        1797172456106714326,
+        1797172456109714299
+      ],
+      [
+        24,
+        1797172628406172277,
+        1797172628408172259
+      ],
+      [
+        24,
+        1797172800174634981,
+        1797172800176634963
+      ],
+      [
+        24,
+        1797172972382093755,
+        1797172972385093728
+      ]
+    ],
+    "counted": 4,
+    "elapsed_s": 975.72386,
+    "exit": 0,
+    "first_release_s": 270.2069080770016,
+    "gpu_peak_bytes": 76947456000,
+    "gpu_start_bytes": 501219328,
+    "host_peak_rss_bytes": 257174781952,
+    "intervals_ns": [
+      173628446058,
+      172298457960,
+      171768462704,
+      172208458765
+    ],
+    "largest_process_hwm_bytes": 257174781952,
+    "mean_bytes": 18774560.6,
+    "mean_interval_s": 172.47595637175,
+    "mean_verification_s": 21.82786916666667,
+    "poll_minus_ctime_relative_ms": [
+      0.0,
+      5.167697,
+      4.071717,
+      -0.357454,
+      -1.490293
+    ],
+    "poll_qualification": "Poll timestamp sampled before NVML and /proc reads. Serial release 3 has unexplained 2.994 s relative skew. Rate uses file timestamps.",
+    "polled_intervals_s": [
+      173.633614,
+      172.297362,
+      171.764034,
+      172.207326
+    ],
+    "polled_rate": 142.489733503381,
+    "rate_uncut": 142.48942587121857,
+    "relative_poll_discrepancies_over_2s": [],
+    "release_s": [
+      270.2069080770016,
+      443.84052183199674,
+      616.1378838119854,
+      787.9019173449778,
+      960.1092432709993
+    ],
+    "samples": 91562,
+    "sd_interval_s": 0.8024629633425916,
+    "seconds_a_request": "7.186",
+    "sum_ns": 689903825487,
+    "tokens_a_second": "142.48",
+    "yes": 120
+  },
+  "program_order": [
+    "akita",
+    "native",
+    "serial"
+  ],
+  "serial": {
+    "batch_count_first_and_last_ctime_ns": [
+      [
+        24,
+        1797173254635567490,
+        1797173254637567472
+      ],
+      [
+        24,
+        1797173438087925474,
+        1797173438090925446
+      ],
+      [
+        24,
+        1797173621308285533,
+        1797173621310285516
+      ],
+      [
+        24,
+        1797173799825687688,
+        1797173799828687661
+      ],
+      [
+        24,
+        1797173978222090926,
+        1797173978224090908
+      ]
+    ],
+    "counted": 4,
+    "elapsed_s": 1005.863314,
+    "exit": 0,
+    "first_release_s": 266.623010987998,
+    "gpu_peak_bytes": 76767100928,
+    "gpu_start_bytes": 501219328,
+    "host_peak_rss_bytes": 257357946880,
+    "intervals_ns": [
+      183453357974,
+      183219360070,
+      178518402145,
+      178395403247
+    ],
+    "largest_process_hwm_bytes": 257357946880,
+    "mean_bytes": 18547549.533333335,
+    "mean_interval_s": 180.896630859,
+    "mean_verification_s": 21.38721805,
+    "poll_minus_ctime_relative_ms": [
+      0.0,
+      -1.836363,
+      -2994.045042,
+      1.915614,
+      -1.420658
+    ],
+    "poll_qualification": "Poll timestamp sampled before NVML and /proc reads. Serial release 3 has unexplained 2.994 s relative skew. Rate uses file timestamps.",
+    "polled_intervals_s": [
+      183.451522,
+      180.227151,
+      181.514363,
+      178.392067
+    ],
+    "polled_rate": 135.85685994975495,
+    "rate_uncut": 135.85659325604456,
+    "relative_poll_discrepancies_over_2s": [
+      3
+    ],
+    "release_s": [
+      266.623010987998,
+      450.07453259901376,
+      630.3016839899938,
+      811.8160467910056,
+      990.2081137660134
+    ],
+    "samples": 94736,
+    "sd_interval_s": 2.819221873220471,
+    "seconds_a_request": "7.537",
+    "sum_ns": 723586523436,
+    "tokens_a_second": "135.85",
+    "yes": 120
+  },
+  "threads_per_verifier": 2,
+  "verification_workers": 12
+}

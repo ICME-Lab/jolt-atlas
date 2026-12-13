@@ -1,0 +1,70 @@
+{
+  "answer": "図書館には、12-7+3=8冊の本があります。<|eot|>",
+  "answer_sha256": "803331c743ad3e454f0affee2025b1c11567757b185b81aa09e04cd098e7ef05",
+  "claim": "exact-match",
+  "coverage": "r=60 e=78 T=1024 tokens=61..78 y=no",
+  "generation": {
+    "end": 200008,
+    "generate_s": 14.986957532004453,
+    "load_s": 1412.0138108920073,
+    "prompt_tokens": 61,
+    "reply_tokens": 18,
+    "verify_sums": true
+  },
+  "latency": {
+    "elapsed_s": 1586.480477412988,
+    "exit": 0,
+    "stages": {
+      "input": {
+        "elapsed_s": 1449.99444,
+        "gpu_peak_bytes": 32265535488,
+        "host_peak_rss_bytes": 228302622720,
+        "samples": 135024,
+        "start_s": 0.00104
+      },
+      "prove": {
+        "elapsed_s": 112.95215,
+        "gpu_peak_bytes": 67267002368,
+        "host_peak_rss_bytes": 252218359808,
+        "samples": 9289,
+        "start_s": 1449.99548
+      },
+      "verify": {
+        "elapsed_s": 23.53285,
+        "gpu_peak_bytes": 501219328,
+        "host_peak_rss_bytes": 3569643520,
+        "samples": 1754,
+        "start_s": 1562.94763
+      }
+    }
+  },
+  "model": "c7982f8a090b5e47c2f04e3b10bda65600d53322480cdd8f3ded328529271f46",
+  "prompt_sha256": "3bdd43ace79f95f9dbbe64e82aef75f643dca76a3ca08a1dc78659f5b306c692",
+  "prompt_tokens": 61,
+  "proof_bytes": 18542671,
+  "proof_sha256": "64bfc3f51115a264dc6a04be73c6ca4fe60896376474b677dc9db716035db721",
+  "reply_tokens": [
+    42339,
+    15488,
+    50697,
+    16917,
+    942,
+    738,
+    25,
+    35,
+    23,
+    31,
+    41,
+    36,
+    87960,
+    1169,
+    2939,
+    38075,
+    693,
+    200008
+  ],
+  "request_sha256": "70a4328bf95c50ce5783c87d93abffa84e35b328cbd6a696edd33a9282600314",
+  "stop_included": true,
+  "tokenizer_sha256": "172c9eb4beafc72601690da3ccfcede5c2e6806a8d5ec1fca33e22acea8023a4",
+  "verified": true
+}

@@ -1,0 +1,15 @@
+{
+  "commitment_sha256": "47c66242a2f5d7008aeecd8ed7e941d50313ea7b22676ae4881bd01ed9ff6a0e",
+  "modified": "38c062df46f13dc604a884f95f07889bf56a0b5c9c358015b354fed3c94d9f46",
+  "offset_zero_based": 18290902,
+  "opening_bytes": 72803,
+  "opening_sha256": "bf9ec860937540a2ce4dede1cbfaf65e0a259f1b8c61940d34ac6ee992de8476",
+  "original": "64bfc3f51115a264dc6a04be73c6ca4fe60896376474b677dc9db716035db721",
+  "packet_bytes": 94211,
+  "status": 1,
+  "verdict": [
+    "refused by the stage request: Akita Omega: opening or inner product",
+    "NO: proof-refused"
+  ],
+  "xor_value": 1
+}

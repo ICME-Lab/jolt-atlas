@@ -1,0 +1,55 @@
+cp_commit: W has 2^18 columns, 3076096 rows, 386 units; M = 1 leaves
+cp_commit: each model file has the SHA-256 that was declared public: 181.6 s
+cp_commit: the weights are in host memory: 16.8 s
+cp_commit: phase weights: 217.2 s
+cp_commit: the worst-case check: at layer 0 of 48, 0 s in the bounds so far
+cp_commit: the worst-case check: at layer 8 of 48, 41 s in the bounds so far
+cp_commit: the worst-case check: at layer 16 of 48, 86 s in the bounds so far
+cp_commit: the worst-case check: at layer 24 of 48, 130 s in the bounds so far
+cp_commit: the worst-case check: at layer 32 of 48, 174 s in the bounds so far
+cp_commit: the worst-case check: at layer 40 of 48, 219 s in the bounds so far
+cp_commit: the worst-case check: every bounded site fits: at none of the sites that the check bounds can a prompt drive the value out of its range
+cp_commit: phase check: 311.2 s
+cp_commit: parts 1 to 2 of 32 (2^27 positions each): 124.84 s
+cp_commit: parts 3 to 4 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 5 to 6 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 7 to 8 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 9 to 10 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 11 to 12 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 13 to 14 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 15 to 16 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 17 to 18 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 19 to 20 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 21 to 22 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 23 to 24 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 25 to 26 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 27 to 28 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 29 to 30 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 31 to 32 of 32 (2^27 positions each): 31.46 s
+cp_commit: phase anchor-table: 605.6 s
+cp_commit: phase key-file: 242.7 s
+PART PASSED: key
+cp_commit: phase anchor-judge: 1.7 s
+cp_commit: phase anchor-files: 0.6 s
+commitment ID: c7982f8a090b5e47c2f04e3b10bda65600d53322480cdd8f3ded328529271f46
+cp_commit: parts 1 to 2 of 32 (2^27 positions each): 127.37 s
+cp_commit: parts 3 to 4 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 5 to 6 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 7 to 8 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 9 to 10 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 11 to 12 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 13 to 14 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 15 to 16 of 32 (2^27 positions each): 31.46 s
+cp_commit: parts 17 to 18 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 19 to 20 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 21 to 22 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 23 to 24 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 25 to 26 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 27 to 28 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 29 to 30 of 32 (2^27 positions each): 31.47 s
+cp_commit: parts 31 to 32 of 32 (2^27 positions each): 31.46 s
+cp_commit: phase leaf-0-table: 608.9 s
+cp_commit: phase leaf-0-entry: 61.3 s
+PART PASSED: leaf
+cp_commit: phase leaf-0-judge: 1.7 s
+cp_commit: phase leaf-0-files: 0.6 s

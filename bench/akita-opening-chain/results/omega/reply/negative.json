@@ -1,0 +1,42 @@
+{
+  "proof_sha256": "64bfc3f51115a264dc6a04be73c6ca4fe60896376474b677dc9db716035db721",
+  "tests": [
+    {
+      "after": 42340,
+      "before": 42339,
+      "change": "first-reply-token",
+      "request_sha256": "8111894bc2f0c31cf79b52044a61f64af5c06887cc551fbfacfce407d7d5b6ee",
+      "status": 1,
+      "verdict": [
+        "refused by the stage request: a nonce does not give the proof of work that its round asks for",
+        "NO: proof-refused"
+      ],
+      "word": 61
+    },
+    {
+      "after": 200001,
+      "before": 200008,
+      "change": "last-reply-token",
+      "request_sha256": "2d771ac96f636dec9b35b290ac5c0a414f8027ec791f306b710b4620a3e5bca9",
+      "status": 1,
+      "verdict": [
+        "refused by the stage request: a nonce does not give the proof of work that its round asks for",
+        "NO: proof-refused"
+      ],
+      "word": 78
+    },
+    {
+      "after": 61,
+      "before": 60,
+      "change": "exclude-first-token",
+      "request_sha256": "7e82ba0fb4ed06a0fdf98773b76ebc3ee6a51eabf15fd8addc6ef6c8fa7be357",
+      "status": 1,
+      "verdict": [
+        "refused by the stage request: a nonce does not give the proof of work that its round asks for",
+        "NO: proof-refused"
+      ],
+      "word": 1024
+    }
+  ],
+  "verifier": "7ed46aa34875ddb2010d5deed5c4860123e6262b43528a482b48b5a89958c4fc"
+}

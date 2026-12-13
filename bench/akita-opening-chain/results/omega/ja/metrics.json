@@ -1,0 +1,47 @@
+{
+  "answer": "東京",
+  "answer_sha256": "894ca4f70cd7026cbad22e37806df0482e9f0947af7a5486e60ff77cae731afc",
+  "claim": "next-token",
+  "coverage": "r=1023 e=1024 T=1024 tokens=none y=yes",
+  "expected": "東京",
+  "expected_match": true,
+  "expected_token": 76577,
+  "latency": {
+    "elapsed_s": 143.95082075099344,
+    "exit": 0,
+    "stages": {
+      "input": {
+        "elapsed_s": 0.05275,
+        "gpu_peak_bytes": 501219328,
+        "host_peak_rss_bytes": 2461696,
+        "samples": 5,
+        "start_s": 0.00104
+      },
+      "prove": {
+        "elapsed_s": 124.40591,
+        "gpu_peak_bytes": 67267002368,
+        "host_peak_rss_bytes": 252232990720,
+        "samples": 10251,
+        "start_s": 0.05379
+      },
+      "verify": {
+        "elapsed_s": 19.49112,
+        "gpu_peak_bytes": 501219328,
+        "host_peak_rss_bytes": 3570049024,
+        "samples": 1829,
+        "start_s": 124.4597
+      }
+    }
+  },
+  "model": "c7982f8a090b5e47c2f04e3b10bda65600d53322480cdd8f3ded328529271f46",
+  "prompt_sha256": "a86564ddb0d67c4b43c2d3046e65c480689d30565a3f3df2e7ab66e7965d6141",
+  "prompt_tokens": 1024,
+  "proof_bytes": 18551099,
+  "proof_sha256": "b7803cda6562dd15e430de0b142ed60cc460e567f71e0faeeb97f8fc9046ec90",
+  "reply_tokens": [
+    76577
+  ],
+  "request_sha256": "5e261801afa605aaf45a8621d676248588a939462818832003367a7996aac77b",
+  "tokenizer_sha256": "172c9eb4beafc72601690da3ccfcede5c2e6806a8d5ec1fca33e22acea8023a4",
+  "verified": true
+}

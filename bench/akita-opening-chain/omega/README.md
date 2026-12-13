@@ -8,7 +8,70 @@
 - `native-bits` は元の検査に与えた目標。`overall-bits=unassessed` は複合プロトコル全体のビット安全性が未評価であることを示す。`YES` はそのモデル ID の整数推論について指定された位置で検査を通ったことを示す。浮動小数点の原モデルと全出力が同じかどうかは別の評価になる。
 - FlashProve の本来の [運用上の前提](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/operators-duties.md)を参照する。この変更版は研究用で、FlashProve の形式証明の対象外である。
 
+## 手元の Mac で試す
+
+この作業環境では `bench/akita-opening-chain` から次のコマンドを実行できる。手元で用意した検証器と Docker の `ubuntu:24.04` を使う。Pod の起動や重みの取得は不要。別の環境では下記の[検証器だけをビルドする](#検証器だけをビルドする)手順で `OUT` を用意する。
+
+```sh
+OUT=../../target/akita-omega
+bash omega/check-maverick.sh "$OUT" reply
+bash omega/check-maverick.sh "$OUT" ja
+bash omega/check-maverick.sh "$OUT"
+bash omega/check-opening.sh "$OUT"
+```
+
+上から順に日本語の回答全体、配送先の次トークン、公開例の次トークン、公開例の Akita 開示だけを検査する。推論を検査する最初の 3 通りでは、検証器の終了コード、`YES`、モデル ID、トークン範囲、判定方針、鍵と依頼の全段階を確認する。回答のテキスト表示にはトークナイザーを別途使う。
+
+```sh
+uv run --no-project --with tokenizers==0.22.2 python omega/check-ja.py "$OUT/calib/second.json" decode \
+    < results/omega/reply/answer.bin
+```
+
+## 日本語の実証例
+
+[質問](../results/omega/reply/prompt.txt)では「図書館に本が12冊あります。7冊を貸し出し、その後3冊が返却されました。今、図書館には何冊ありますか。計算式と答えを日本語で一文で書いてください」と尋ねた。整数モデルが生成した[回答](../results/omega/reply/answer.bin)は「図書館には、12-7+3=8冊の本があります。」だった。61 トークンの入力に続く 17 トークンと終了記号 200008 を[一つの証明](../results/omega/reply/output.proof)に含めた。`claim=exact-match`、`r=60 e=78`、`tokens=61..78`、`y=no` がこの検査の範囲である。別の[1,024 トークンの配送先一覧](../results/omega/ja/prompt.txt) では伝票番号 306 の配送先を尋ね、モデルが出力した「東京」（76577）を[次トークンとして証明](../results/omega/ja/output.proof)した。
+
+| 一件ずつ実行した結果 | 配送先の検索 | 図書館の回答 |
+|---|---:|---:|
+| 証明対象 | 次の 1 トークン | 終了記号を含む 18 トークン |
+| 証明作成 | 124.41 秒 | 112.95 秒 |
+| 検証 | 19.49 秒 | 23.53 秒 |
+| 証明ファイル | 18,551,099 B | 18,542,671 B |
+| 証明作成時のピーク GPU 使用量 | 67.27 GB | 67.27 GB |
+
+[配送先](../results/omega/ja/metrics.json)と[図書館](../results/omega/reply/metrics.json)はそれぞれ新しく証明器を起動している。図書館の質問では証明より先に FlashProve の整数デコーダーで回答を生成した。全テンソルの照合を含む重みの読み込みに 1,412.01 秒、回答生成に 14.99 秒かかった。これらと起動・終了処理を含む単独コマンド全体で 1,586.48 秒。モデルの較正と鍵の準備は共通で、ここには含めていない。
+
+[配送先の独立検証](../results/omega/ja/standalone.log)と[回答全体の独立検証](../results/omega/reply/standalone.log)は、両方とも手元の Mac で合格した。質問と回答から検査範囲と依頼を計算し直した。回答の[先頭の変更、終了記号の変更、先頭を除外した範囲への変更](../results/omega/reply/negative.json)はいずれも拒否された。さらに、正しい質問と回答を保ったまま証明内の [Akita 開示の最後の 1 ビット](../results/omega/reply/opening-check.json)だけを変更した場合も、Akita の開示と内積の検査が拒否した。
+
 ## Llama 4 Maverick の結果
+
+### 追加比較で初めて使う 120 件
+
+H100 80 GB HBM3 を 1 台使い、[公開の 4 ビット版 Maverick](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/examples/maverick/README.md)で実測した。WikiText-2 の [検証用分割](https://huggingface.co/datasets/Salesforce/wikitext/tree/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1) から、初回比較と重ならない 120 入力を作った。入力 1,024 トークンの直後の 1 トークンを証明する。同じモデル鍵、同じ入力、24 件を 5 バッチ、`-in-step 6 -memory lean,tensor-rooms=8` とした。実行順は並列版、元の FlashProve、直列版。それぞれのプログラムを 1 回ずつ起動した。
+
+| 指標 | FlashProve | Akita 並列版 | Akita 直列版 |
+|---|---:|---:|---:|
+| 独立検証の合格数 | 120 / 120 | 120 / 120 | 120 / 120 |
+| 初回の 24 件が出るまで | 270.21 秒 | 264.88 秒 | 266.62 秒 |
+| 以降の 24 件の平均間隔 | 172.48 秒 | 174.09 秒 | 180.90 秒 |
+| 定常時の処理量（入力トークン / 秒） | 142.48 | 141.17 | 135.85 |
+| 起動から終了まで | 975.72 秒 | 976.22 秒 | 1,005.86 秒 |
+| GPU メモリのピーク | 73,382.81 MiB | 73,992.38 MiB | 73,210.81 MiB |
+| ホスト RSS のピーク | 257.17 GB | 257.88 GB | 257.36 GB |
+| 1 件の平均証明サイズ | 18,774,561 B | 18,549,185 B | 18,547,550 B |
+| 1 件の平均検証時間（12 並列） | 21.83 秒 | 21.78 秒 | 21.39 秒 |
+
+並列版の総時間は元の FlashProve に比べて 0.50 秒長く、定常時の処理量は 0.93% 低かった。GPU は 609.56 MiB（0.83%）、ホストは 0.708 GB（0.28%）増えた。証明は平均 1.20% 小さかった。同じ装置での直列版に比べると並列版の定常時の処理量は 3.91% 増えた。毎秒の値は証明した入力窓の合計トークン数で計算した。文章を生成する速さは表していない。
+
+- [計測環境と集計](../results/omega/unseen/metrics.json)、[並列版の証明](../results/omega/unseen/akita.csv)、[直列版](../results/omega/unseen/serial.csv)、[元の FlashProve](../results/omega/unseen/native.csv) を参照。共通の [モデル鍵の準備](../results/omega/unseen/commit.log) は約 2,072 秒で、比較の時間には含めていない。全件でプロセスごとに検証鍵、エントリー、依頼を確認した。検証時間はプロセスの起動から終了まで。2 スレッドの検証器を 12 個同時に動かした。
+- [120 件の出力](../results/omega/unseen/targets.csv) はすべて 3 方式で一致し、原文の次トークンとも一致したのは 73 件。初回比較と合わせると異なる文章は 143 件で、原文との一致は 87 件だった。推論の方式間の一致と、原文に対する正解率は区別する。[開示の改変、欠落、別の依頼の証明部分への差し替え](../results/omega/unseen/negative.json) はすべて Akita 関連の検査で拒否された。
+- [先頭の入力の再検証](../results/omega/unseen/replay.log)では、Mac 上の別々のコンテナで 3 方式とも 7283 を採用した。直列版の検証器で並列版の証明を検査し、逆の組み合わせでも確認した。[検証に使ったファイル一覧](../results/omega/unseen/replay.sha256)を参照。
+- [360 件のファイル時刻](../results/omega/unseen/proof-timestamps.csv) を再取得し、[FlashProve のバッチ分け](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/driver/measure_rate.py#L140-L161)で集計した。各 24 件のうち最も遅い `st_ctime_ns` を使って [定常時の処理量](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/driver/measure_rate.py#L99-L115) を求め、小数第 2 位まで切り捨てた。全 15 バッチで収集時の最大値、最小値と一致した。
+- 直列版の第 3 バッチだけ、初回からの経過時間が外部の観測とファイル時刻で 2.994 秒ずれた。原因は未確定。表では外部観測を初回の時間にのみ使った。初回から最終回までの差は各方式で 1.6 ミリ秒未満だった。[時刻を取得する順序の試験](../results/omega/unseen/poll-check.log)に基づき、配布用の集計プログラムではファイルの出現を確認した直後に時刻を読み、メモリの計測にかかった最長時間も保存する。[計測した実行ファイル](../results/omega/unseen/executed.sha256)に変更はない。
+- それぞれの定常区間は 4 本。起動順や共用マシンの負荷の影響は残る。ここで確認できたのはこの条件での時間とメモリの近さであり、すべての構成で同等の性能になることや統計的な同等性は未確認である。
+- 手元の `target/akita-omega/measurements/unseen.tgz` に追加比較と日本語 2 件の回収データを置いた。SHA-256 は `951fe8446de6bf51ad7cf0ace55ecb31761a3c696b8446a69925bd1fc9f05097`。比較では全件の検証記録と各方式の先頭 1 件の証明を保存した。日本語 2 件の証明は両方とも保存した。
+
+### 初回比較で同じ 24 件を 5 回処理した場合
 
 初回比較（コミット `6719ac063`）では H100 80 GB HBM3 を 1 台使い、[公開の 4 ビット設定](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/examples/maverick/README.md)で FlashProve と Akita 版を順に実行した。両方とも同じモデル鍵、同じ 24 件を 5 バッチで使い、毎回新しい依頼として証明した。各依頼は入力 1,024 トークンの直後の 1 トークンを対象とする。元の推論と量子化は変えていない。
 
@@ -32,7 +95,7 @@
 - 先頭 2 件を手元に移し、[公開例](../results/omega/model/replay.log)でトークン 197、[検証用の文章](../results/omega/wikitext/replay.log)で 651 を独立に確認した。[2 件の比較](../results/omega/model/same-batch.json)では 94,199 B の追加部分のうち、72,791 B の Akita 開示を含む 82,583 B が共通だった。依頼固有の部分和、経路、22 回の内積検査のメッセージはそれぞれ異なった。共有した開示は各ファイルに入っている。
 - 実モデルの[開示の欠落、1 バイトの変更、別の依頼の証明部分への差し替え](../results/omega/model/negative.json)はすべて Akita の検査で拒否された。Mac でも [回答、質問、同一バッチの認証経路だけを個別に交換した 3 通り](../results/omega/model/offline-checks.log)がすべて拒否された。小規模例では [10 通りの変更](../results/omega/small/negative.json)に加えて、[モデル ID、検査範囲と検証器の違い](../results/omega/small/statement-checks.log)も確認した。
 
-この比較では各方式を 1 回ずつ実行した。[元の測定上の注意](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/limits-further.md#p1)にもある通り、実行順、共有ホストの負荷、作業証明のばらつきがある。実測した差のうちどれだけが PCS 自体に由来するかや、他の機材での同等性は未確定である。
+初回比較でも各方式を 1 回ずつ実行した。[元の測定上の注意](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/limits-further.md#p1)にもある通り、実行順、共有ホストの負荷、作業証明のばらつきがある。実測した差のうちどれだけが PCS 自体に由来するかや、他の機材での同等性は未確定である。
 
 ### モデルと鍵の保存容量
 
@@ -158,7 +221,7 @@ cmp question.tokens results/omega/reply/prompt.bin
 
 ### GPU で生成と証明を行う
 
-パッケージを展開した Linux の作業ディレクトリで実行する。上の比較と同じ依存関係が要る。新規の環境では `python3 maverick.py download fit` の後に `python3 compare.py model --only commit --tag prepare` を 1 回実行すると、比較を行わずに鍵を作り公開値と照合できる。すでにその環境で `model/ID` と対応する鍵を用意した場合は不要。出力先 `answer` は新しいディレクトリ名にする。
+パッケージを展開した Linux の作業ディレクトリで実行する。上の GPU 比較と同じ依存関係が要る。新規の環境では `python3 maverick.py download fit` の後に `python3 compare.py model --only commit --tag prepare` を 1 回実行すると、比較を行わずに鍵を作り公開値と照合できる。すでにその環境で `model/ID` と対応する鍵を用意した場合は不要。出力先 `answer` は新しいディレクトリ名にする。
 
 ```sh
 bash prove-one.sh question.tokens answer reply
@@ -197,4 +260,4 @@ bash omega/replay.sh "$CASE" "$ID"
 
 各検証器は別々のコンテナで動く。ネットワークは無効で、検証に使うファイルはすべて読み取り専用。GPU、重み、証明鍵、別の依頼、もう一方の証明はマウントしない。検証器はモデル鍵、エントリー、依頼を調べる。`r=1023, e=1024` では `claim=next-token` と `policy=exact-match` が正しい組み合わせになる。両方が `YES` を返した後に、ホストで出力ファイルを比較する。
 
-この実験の手元の検証用ファイルはリポジトリの `target/akita-omega/` に置いた。`model/` が公開例、`wikitext/` が検証用文章の先頭、`small/` が小規模な合成例。各ディレクトリを上の `CASE` に指定できる。小規模例のモデル ID は [small/metrics.json](../results/omega/small/metrics.json) の `comparison.ident`。手元の `package.tar.gz` は新しい GPU 環境に展開する比較用の実行ファイルと公開データをまとめたもので、[SHA-256](../results/omega/package.sha256) を記録した。
+この実験の手元の検証用ファイルはリポジトリの `target/akita-omega/` に置いた。`model/` が公開例、`wikitext/` が検証用文章の先頭、`unseen/` が追加比較の先頭、`small/` が小規模な合成例。各ディレクトリを上の `CASE` に指定できる。小規模例のモデル ID は [small/metrics.json](../results/omega/small/metrics.json) の `comparison.ident`。手元の GPU 用ファイルは、[並列版](../results/omega/unseen/package.sha256) が `parallel.tar.gz`、[初回の直列版](../results/omega/package.sha256) が `package.tar.gz`。日本語の質問と回答全体を扱うコマンドは並列版に含まれる。上の展開手順のファイル名を `parallel.tar.gz` に読み替える。

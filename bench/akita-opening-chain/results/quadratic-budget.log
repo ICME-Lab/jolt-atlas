@@ -1,0 +1,15 @@
+integer d allowed for d/q [(120, 255), (124, 15), (125, 7), (128, 0)]
+kind mz v h TIE_degree shared_draws work120 work124 : count
+G0 499712 27 15 7 80 19 23 : 1
+A 221184 26 15 7 80 18 22 : 12
+G 499712 27 15 7 80 19 23 : 11
+H 385024 27 15 7 80 19 23 : 1
+digit lookup only, expected ideal nonce trials {120: 9961472, 124: 159383552}
+U3 words in extension 5676472 cubic-to-quadratic saving MiB 43.30804443359375
+Q-only degree scale G0 bits 103.0682
+digit comparison v27 bits 101.0
+v27 product levels, degree-two round sum 702
+two independent digit pairs v27 bits 202.0
+TIE degree 7 bits 125.1926
+all 25 TIE at 7 plus 24 carry and 56 Direct, units 255 bits 120.0056
+two independent pairs general v<=31 dL<=31, bits at least 192.0

@@ -188,7 +188,7 @@ original proof only.
 ## Reproduction
 
 Use the pinned dependencies and Akita patch from the [README](README.md).
-Run from this directory with the local FlashProve port at eb36c2c7.
+Run from this directory with the local FlashProve port at d2442073.
 Use an ordinary account and a fresh directory for the local test data.
 
     d=$(mktemp -d)
@@ -320,3 +320,22 @@ its original commitment through its last reader. A per-segment opening
 can retain the shared source for another opening, subject to backend
 support and transcript checks. Neither a single final opening nor a
 new folding protocol is a prerequisite for testing this boundary.
+
+### Identifying a retained commitment
+
+Within one request, index a commitment by the original segment and message.
+The [frame](../../../FlashProve/blocks/iop/req.h) already tracks both in
+its switch plan. Its source_of operation maps a live main form to that
+pair while the segment is open. Different arrays inside one message still
+need their own placement in the form. Oracle numbers alone are transient.
+
+The [trace](research/trace-doors.sh) checks each actual verifier form
+against its term's original array and the bound layout, then checks the
+forward lookup. It passes that same row to the original verifier because
+building it again would take mask entries twice. The [checks](results/native-sources.log)
+exercise distinct paths. The accepted proof uses the original field and
+PCS. The shell test includes iop/req.h under BLK_AKITA. The existing
+flashprove-ga CPU test commits qa once outside its reader loop and opens
+it with the same private handle in both iterations. These checks do not
+authenticate a native FlashProve row with Akita. That requires the actual
+source commitment and a reduction using the row's physical coordinates.

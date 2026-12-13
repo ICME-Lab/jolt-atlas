@@ -1,0 +1,22 @@
+FlashProve d2442073 accepted-proof original PCS, trace-doors.sh
+resolved link=0 forms=17 shared=0
+source reader=1 owner=0 message=1 array=M6 oracle=8
+resolved link=1 forms=13 shared=1
+source reader=2 owner=0 message=2 array=M7 oracle=15
+resolved link=2 forms=17 shared=1
+source reader=3 owner=2 message=1 array=M6 oracle=23
+resolved link=3 forms=13 shared=1
+source reader=4 owner=2 message=2 array=M7 oracle=30
+resolved link=4 forms=13 shared=1
+result-v1 status=0 claim=exact-match id=79a5a2bc7a469b40df73dedf40abeb740671e8ae8077738bd3743897aeb22183 bits=128 work=32 work-rounds=38 least-round=128.00 least-round-without-work=96.23 commitment-assumed-rounds=49 record=1 r=60 e=64 T=64 tokens=61..63 y=yes policy=exact-match C=256 theta=256 cap=0 s=16 sh=8 sT=4 F=24 above-clip=0 leaf=0 stages=key,leaf,request dw=8 build=48c49c6d2c17ec28f67ae62d2cbe7771f639333a16efbe4f73622de80579d195
+YES
+BLK_AKITA one_chain_shell_test.cpp with -include iop/req.h, exit 0
+chain: a value that the prover sends is missing or not in canonical form
+chain: a value that the prover sends is missing or not in canonical form
+chain: a nonce does not give the proof of work that its round asks for
+chain: a value that the prover sends is missing or not in canonical form
+chain: a nonce is missing
+ok
+Existing flashprove-ga CPU fixture with one shared qa commitment, exit 0
+reader=0 reads=65 rounds=16 openings=4 bytes=262117 verified=4 altered_values_rejected=4 altered_coefficients_rejected=32 scalar_fold_collision=true
+reader=1 reads=9 rounds=16 openings=4 bytes=262157 verified=4 altered_values_rejected=4 altered_coefficients_rejected=32 scalar_fold_collision=true

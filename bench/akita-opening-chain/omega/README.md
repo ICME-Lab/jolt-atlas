@@ -51,6 +51,16 @@ bash omega/check-maverick.sh "$OUT"
 
 手元で確認した [検証器のみのビルド](../results/omega/verifier-only.sha256) は [計測時のバイナリ](../results/omega/executed.sha256) と両方式ともバイト単位で一致した。ビルド環境が違うとハッシュが変わる可能性がある。検証には `OUT/package/akita/cp_verify` を用いる。元の `native/cp_verify` は [Akita 版の証明を受理しない](../results/omega/small/statement-checks.log)。
 
+### 取り出した Akita 開示だけを検査する
+
+同じ `OUT` で以下も実行できる。検証器のみのビルドでは最初に手元の Rust 用の `fixture` をビルドする。この検査に Docker や GPU は使わない。
+
+```sh
+bash omega/check-opening.sh "$OUT"
+```
+
+[開示の検査](check-opening.sh)は、公開例の証明からコミットメントと 72,791 B の開示を取り出す。[記録済みのコンテキスト、点と評価値](../results/omega/model/akita-statement.bin)を使い、[単体の Rust プログラム](../research/sampled-fixture.rs)で `batched_verify` を呼ぶ。[検査結果](../results/omega/model/pcs-only.log)では正しい組が通り、評価値、コンテキスト、コミットメント、開示の 1 バイト、開示の長さを個別に変えた 5 通りを拒否した。ここで点と値は固定したテスト入力である。推論との結び付きを検証するには上の `check-maverick.sh` を使う。
+
 ## 証明器もビルドする
 
 `bench/akita-opening-chain` から実行する。Linux x86-64 向けのビルドには Docker、Rust の 1.99.1 と `x86_64-unknown-linux-gnu` ターゲット、Clang と llvm-ar、依存クレートのローカルキャッシュを使う。較正には uv と Python 3.13 を使う。`OUT` には新しいディレクトリ名を指定する。コンテナ内で CUDA のアセンブルは一つずつ行う。

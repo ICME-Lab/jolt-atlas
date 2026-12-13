@@ -1,0 +1,38 @@
+{
+  "formula": {
+    "catalog_sha256": "44e2a3f5a587a4ea298cea3f74bd7e6568fc8f86d498a3a0c9706fafc0d4cee3",
+    "commitment_sha256": "06f50d88689844db434b374dde176561620413c58daea6f87e6e995e58211887",
+    "context": "0f0e344e5e3ce12803d484fe66000fa2b22b5dd999882017af9e035e3908d157",
+    "dimension": 29,
+    "left_sha256": [
+      "ee2e38403076d9cebffbb54ef8fe6ef48cd82cf67c68f43caa0b23cb615a26a2",
+      "5f053ef066d3d9cb134664664cb10c0f6c5473720aa28d5d32d550ef13d8c94c"
+    ],
+    "opening_sha256": "5f029c66c14aa508093409ac768134a0e6fcecbd4cb44f49b968f4dc0d54f903",
+    "point_and_value_sha256": "d3cc1f3dae9430f86d000ea9c72bb0872649c3a0bde640648a9dca4cb0d92b3b",
+    "proof_sha256": "007f456095802dfa7a1d75bffb107976c8ab44317d88f6cdfad0d016a5c08b48",
+    "rounds_per_inner_product": 22,
+    "rounds_range": 29,
+    "rows": 3076096,
+    "slot": 30,
+    "standalone": "n=29 verified bytes=72791 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected"
+  },
+  "wikitext": {
+    "catalog_sha256": "44e2a3f5a587a4ea298cea3f74bd7e6568fc8f86d498a3a0c9706fafc0d4cee3",
+    "commitment_sha256": "06f50d88689844db434b374dde176561620413c58daea6f87e6e995e58211887",
+    "context": "0f0e344e5e3ce12803d484fe66000fa2b22b5dd999882017af9e035e3908d157",
+    "dimension": 29,
+    "left_sha256": [
+      "ee2e38403076d9cebffbb54ef8fe6ef48cd82cf67c68f43caa0b23cb615a26a2",
+      "cca8bbb08df37ee1ab575ebfde43d9c26afd101bfdf277abc4f3102665c49889"
+    ],
+    "opening_sha256": "5f029c66c14aa508093409ac768134a0e6fcecbd4cb44f49b968f4dc0d54f903",
+    "point_and_value_sha256": "d3cc1f3dae9430f86d000ea9c72bb0872649c3a0bde640648a9dca4cb0d92b3b",
+    "proof_sha256": "e59fc02dfc2c21de65fe9a7774763b1df1d36be1a46dc432d336cecf22166cc5",
+    "rounds_per_inner_product": 22,
+    "rounds_range": 29,
+    "rows": 3076096,
+    "slot": 5,
+    "standalone": "n=29 verified bytes=72791 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected"
+  }
+}

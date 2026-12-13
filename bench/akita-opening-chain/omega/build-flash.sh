@@ -8,7 +8,7 @@ nvcc_flags=(-O3 -std=c++17 -gencode=arch=compute_90a,code=sm_90a --extended-lamb
  -DSERVING_BUILD=1 -cudart shared)
 src=$(cd "$(dirname "$0")" && pwd)
 cd prover
-./check_nvcc_version.sh
+if [[ $target != verifier ]]; then ./check_nvcc_version.sh; fi
 if [[ $target == all || $target == verifier ]]; then
   date -u
   stamp=$(cd ../verifier/src && export LC_ALL=C && { sha256sum * ../../prover/*/plan_rounds.h ../../prover/hiding/token_plan.h; cd ../../blocks && find . -type f -name '*.h' ! -path '*/tests/*' | sort | xargs sha256sum; } | sha256sum | cut -c1-64)

@@ -15,12 +15,14 @@ printf '\n[lib]\nname="omega_pcs"\ncrate-type=["staticlib"]\n' >>"$r/Cargo.toml"
 cd "$r"
 export CARGO_TARGET_DIR="$r/target"
 flags=(+1.99.1 build --locked --offline -j 2 --release)
-cargo "${flags[@]}" --bin layout --bin fixture
-for n in 26 28 29; do
+if [[ ${3:-all} == all ]]; then
+  cargo "${flags[@]}" --bin layout --bin fixture
+  for n in 26 28 29; do
     dir="$out/setup/$n"
     target/release/fixture src/fp64_dense.aks "$dir" "$n" export
     target/release/layout "$a/reference/upstream" "$dir/layout-0" "$n" matched-dense
-done
+  done
+fi
 if [[ $(uname) == Darwin ]]; then
     export CC_x86_64_unknown_linux_gnu=clang AR_x86_64_unknown_linux_gnu=llvm-ar
 fi

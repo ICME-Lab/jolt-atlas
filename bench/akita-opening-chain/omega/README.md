@@ -8,7 +8,21 @@
 - `native-bits` は元の検査に与えた目標。`overall-bits=unassessed` は複合プロトコル全体のビット安全性が未評価であることを示す。`YES` はそのモデル ID の整数推論について指定された位置で検査を通ったことを示す。浮動小数点の原モデルと全出力が同じかどうかは別の評価になる。
 - FlashProve の本来の [運用上の前提](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/operators-duties.md)を参照する。この変更版は研究用で、FlashProve の形式証明の対象外である。
 
-## ビルド
+## 検証器だけをビルドする
+
+共通の前提は Docker、Rust 1.99.1 と x86_64-unknown-linux-gnu ターゲット、Clang、llvm-ar、依存クレートのローカルキャッシュ。
+
+手元の `FLASH_PROVE_CHECKOUT` に [固定したコミット](https://github.com/anthropics/FlashProve/tree/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c) があれば、作業ツリーを変更せずに二つの検証器をビルドできる。下記は `bench/akita-opening-chain` から実行する。GPU、重み、較正データ、証明用のセットアップは使わない。ビルド用コンテナは通常のビルドと同じで、検証器だけの場合は `nvcc` を探索先から外す。検証は `ubuntu:24.04` の amd64 イメージ上で実行する。
+
+```sh
+OUT="$PWD/target/omega-verifier"
+mkdir -p target
+bash omega/build.sh "$FLASH_PROVE_CHECKOUT" "$OUT" verifier
+```
+
+手元で確認した [検証器のみのビルド](../results/omega/verifier-only.sha256) は [計測時のバイナリ](../results/omega/executed.sha256) と両方式ともバイト単位で一致した。ビルド環境が違うとハッシュが変わる可能性がある。検証には `OUT/package/akita/cp_verify` を用いる。元の `native/cp_verify` は [Akita 版の証明を受理しない](../results/omega/small/statement-checks.log)。
+
+## 証明器もビルドする
 
 `bench/akita-opening-chain` から実行する。Linux x86-64 向けのビルドには Docker、Rust の 1.99.1 と `x86_64-unknown-linux-gnu` ターゲット、Clang と llvm-ar、依存クレートのローカルキャッシュを使う。較正には uv と Python 3.13 を使う。`OUT` には新しいディレクトリ名を指定する。コンテナ内で CUDA のアセンブルは一つずつ行う。
 
@@ -48,7 +62,7 @@ python3 compare.py model --batch 24 --step 6 --batches 5 --tag service
 
 比較をせずに Akita 版だけで 24 件を処理するには、較正後の GPU 上で `python3 compare.py model --only akita --batch 24 --step 6 --batches 1 --tag akita-only` を実行する。`cp_commit` は同じ作業ディレクトリに `model/ID` があれば省く。`--tag` は新しいものにする。既にある証明の検証だけを繰り返すときは、元と同じ引数に `--verify-only` を足す。
 
-独自の一件には [FlashProve の単一バッチ用インターフェイス](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/examples/maverick/run.sh)を使える。比較が終わった GPU 上で `model/isk` と重みを残し、`tokens.bin` に公開可能な 1,024 個のトークン ID をリトルエンディアンの unsigned 32 ビットで保存した場合のコマンドを示す。最後のトークンの次の一語を証明する。性能表の対象は `-spool` での処理である。
+独自の一件には [FlashProve の単一バッチ用インターフェイス](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/examples/maverick/run.sh)を使える。比較が終わった GPU 上で `model/isk` と重みを残し、`tokens.bin` に公開可能な 1,024 個のトークン ID をリトルエンディアンの unsigned 32 ビットで保存した場合のコマンドを示す。次に選ばれるトークンを一つ証明する。性能表の対象は `-spool` での処理である。
 
 ```sh
 set -eu

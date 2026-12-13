@@ -8,7 +8,7 @@ for side in native akita; do
     docker run --rm -i --network none --platform linux/amd64 --user "$(id -u):$(id -g)" \
       --entrypoint bash -v "$d/config:/case/config:ro" -v "$d/ivk:/case/ivk:ro" \
       -v "$d/example.req:/case/example.req:ro" -v "$d/$side:/case/response:ro" \
-      -w /case -e RAYON_NUM_THREADS=1 nvidia/cuda:13.3.0-devel-ubuntu24.04 -s "$id" "$side" <<'IN'
+      -w /case -e RAYON_NUM_THREADS=1 ubuntu:24.04 -s "$id" "$side" <<'IN'
 set -euo pipefail
 tokens=$(( $(wc -c < example.req) / 4 - 2 ))
 read -r first end < <(tail -c 8 example.req | od -An -tu4)

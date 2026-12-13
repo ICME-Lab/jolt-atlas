@@ -1,0 +1,20 @@
+different-id
+AKITA-OMEGA v1: native accounting excludes the Akita bridge and PCS. No hiding guarantee.
+id: these are not the files of the commitment that you named; nothing in them was checked
+id: take the commitment ID from your own record of where it was published, never from these files
+NO: model-statement
+wrong-range
+stage request: work: 100.25 + 28 (one round's error without its work, in bits, + its bits of work; request: BASE (folded row, last stage))
+commitment: 49 closeness rounds of the one-time files rest on another source than the bound within a third of the distance; the table has a record: the binding of the weights rests on the theorem on codes (ePrint 2025/2055, Theorem 4.6), taken as given
+proof of work: up to 32 bits counted in 35 rounds; with it the least round has 128.00 bits, without it 96.23 bits
+result-v1 status=14 claim=exact-match id=41ac8e7543481ddc41c8e7d151473561821c7d126aca6973ef65489bfa8d5fe3 protocol=akita-omega-v1 overall-bits=unassessed native-bits=128 work=32 work-rounds=35 least-round=128.00 least-round-without-work=96.23 commitment-assumed-rounds=49 record=1 r=15 e=64 T=64 tokens=16..63 y=yes policy=exact-match C=256 theta=256 cap=0 s=16 sh=8 sT=4 F=24 above-clip=0 leaf=0 stages=key,leaf,request dw=8 build=143421fe4b23aa711afeb20a5261859ba31522235926f4e0115d5405d1bb115d
+NOT-A-VERIFICATION
+native-as-akita
+AKITA-OMEGA v1: native accounting excludes the Akita bridge and PCS. No hiding guarantee.
+---- the call ----
+refused by the stage request: a nonce does not give the proof of work that its round asks for
+NO: proof-refused
+akita-as-native
+---- the call ----
+refused by the stage request: a nonce does not give the proof of work that its round asks for
+NO: proof-refused

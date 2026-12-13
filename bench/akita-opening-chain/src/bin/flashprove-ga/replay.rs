@@ -1,6 +1,8 @@
 // Only called on locally generated replay records. X and W come from
 // the verifier's integer program. Y is the public intermediate message.
 use super::*;
+#[path = "cubic.rs"]
+mod cubic;
 const BITS: usize = 22;
 
 struct Product {
@@ -169,9 +171,14 @@ fn check_calls(calls: &[Call], h: &mut Sha3_256) {
 }
 
 pub fn run(dir: &str) -> Result<()> {
+    let cubic = std::env::var_os("MODEL_CUBIC").is_some();
+    let grouped = std::env::var_os("MODEL_GROUPED").is_some();
+    assert!(!grouped || cubic);
+    let bits = if grouped { 19 } else { BITS };
+    let groups = if grouped { 13 } else { 1 };
     let chunks = ChunkedWitnessCfg::default_non_chunked();
     let policy = policy_of::<Cfg>(chunks);
-    let key = ScheduleLookupKey::single(PolynomialGroupLayout::new(BITS, 1));
+    let mut key = ScheduleLookupKey::single(PolynomialGroupLayout::new(bits, 1));
     let plan = akita_planner::find_schedule(
         &key,
         Cfg::committed_source_contract()?,
@@ -197,15 +204,68 @@ pub fn run(dir: &str) -> Result<()> {
         )?,
         chunks,
     )?;
+    let catalog = if grouped {
+        use akita_planner::emit::{GroupedGenerationRequest, PrecommittedProducer};
+        let base = catalog.resolve_key(&key)?;
+        let contract = Cfg::committed_source_contract()?;
+        let request = GroupedGenerationRequest::new(
+            key.final_group,
+            (1..groups)
+                .map(|_| PrecommittedProducer::try_new(profile, contract))
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+        );
+        let mut adapted = policy.clone();
+        adapted.opening_basis_range.0 = adapted
+            .opening_basis_range
+            .0
+            .max(profile.outer.digits.log_basis);
+        let schedule = akita_planner::find_adapted_schedule(
+            base,
+            &request,
+            contract,
+            &adapted,
+            Cfg::ring_challenge_config,
+        )?
+        .schedule;
+        let final_group =
+            GroupCommitPhaseParams::try_from_params(key.final_group, &schedule.root.params)?;
+        key = request.key();
+        let mut rows: Vec<_> = catalog
+            .rows()
+            .map(|r| (r.profiles().clone(), r.schedule().clone()))
+            .collect();
+        rows.push((
+            CommittedGroupBatchProfile {
+                final_group,
+                precommitteds: key.precommitteds.clone(),
+            },
+            schedule,
+        ));
+        TrustedScheduleCatalog::<Cfg>::new(
+            ValidatedScheduleCatalog::try_new(
+                Cfg::schedule_family_name(),
+                rows,
+                &policy,
+                Cfg::ring_challenge_config,
+            )?,
+            chunks,
+        )?
+    } else {
+        catalog
+    };
     let selection = catalog.resolve_key(&key)?.selection();
+    let catalog_profile = catalog.resolve_key(&key)?.profiles().final_group;
     let scheme = AkitaCommitmentScheme::new(catalog);
-    let setup = scheme.setup_prover(BITS, 1)?;
+    let setup = scheme.setup_prover(bits, groups)?;
     let backend = CpuBackend::new(setup.expanded.clone())?;
     let verifier = scheme.verifier(scheme.setup_verifier(&setup)?)?;
     for file in ["trace.bin", "changed.bin"] {
         let bytes = std::fs::read(std::path::Path::new(dir).join(file))?;
         let mut h = Sha3_256::new();
         h.update(b"atlas-public-integer-replay-v1");
+        if cubic {
+            h.update(b"native-psc-direct-v1");
+        }
         h.update(&bytes);
         let mut data = bytes.as_slice();
         let mut products = vec![];
@@ -257,44 +317,132 @@ pub fn run(dir: &str) -> Result<()> {
         )?;
         println!("count_slots={}", y.len() - end);
         assert!(y.len() <= 1 << BITS);
-        y.resize(1 << BITS, F::zero());
-        let src = backend.import_source(vec![DensePoly::from_field_evals(BITS, &y)?])?;
-        let g = backend.commit(
-            scheme.schedules(),
-            &src,
-            GroupContext::scheduler_without_precommitted_groups(),
-        )?;
+        let end = if grouped {
+            let owners =
+                std::fs::read(std::path::Path::new(dir).join(file.replace(".bin", ".owners")))?;
+            assert_eq!(owners.len(), products.len());
+            h.update(b"13-owners-v1");
+            h.update(&owners);
+            let mut packed = vec![F::zero(); 1 << 23];
+            let offsets: [usize; 6] = [0, 3, 4, 7, 8, 9];
+            let mut cursors = offsets.map(|x| x << bits);
+            for (p, &owner) in products.iter_mut().zip(&owners) {
+                let g = owner as usize;
+                let pos = cursors[g].next_multiple_of(p.cols);
+                let n = p.rows * p.cols;
+                assert!(pos + n <= offsets[g + 1] << bits);
+                packed[pos..pos + n].copy_from_slice(&y[p.start..p.start + n]);
+                p.start = pos;
+                cursors[g] = pos + n;
+            }
+            for (j, range) in [(0..8), (16..20), (8..16), (20..24)]
+                .into_iter()
+                .enumerate()
+            {
+                let mut pos = (9 + j) << bits;
+                for call in &calls[range] {
+                    for &v in &call.counts {
+                        packed[pos] = F::from_u64(v);
+                        pos += 1
+                    }
+                }
+                assert!(pos <= (10 + j) << bits);
+            }
+            y = packed;
+            9 << bits
+        } else {
+            y.resize(1 << BITS, F::zero());
+            end
+        };
+        let timer = std::time::Instant::now();
+        let mut gs = vec![];
         let mut binding = vec![];
-        AkitaSerialize::serialize_with_mode(&g.committed_group, &mut binding, Compress::No)?;
+        for (i, chunk) in y.chunks_exact(1 << bits).take(groups).enumerate() {
+            let src = backend.import_source(vec![DensePoly::from_field_evals(bits, chunk)?])?;
+            let p = if i + 1 == groups {
+                &catalog_profile
+            } else {
+                &profile
+            };
+            let g = backend.commit(scheme.schedules(), &src, GroupContext::explicit(p))?;
+            AkitaSerialize::serialize_with_mode(&g.committed_group, &mut binding, Compress::No)?;
+            gs.push(g)
+        }
         h.update(&binding);
+        let commit_ms = timer.elapsed().as_millis();
         check_calls(&calls, &mut h);
-        let point: Vec<_> = (0..BITS).map(|_| draw(&mut h)).collect();
-        let eq = lagrange_weights(&point)?;
-        let counts = eq[end..]
-            .iter()
-            .zip(&y[end..])
-            .fold(e(0), |s, (&a, &b)| s + a * lift(b));
-        let value = eq.iter().zip(y).fold(e(0), |s, (&a, b)| s + a * lift(b));
-        absorb(&mut h, value);
-        let session = h.clone().finalize().to_vec();
-        let claims = OpeningClaims::from_groups(vec![PolynomialGroupClaims::new(
-            point.clone(),
-            vec![value],
-            g.committed_group.clone(),
-        )?])?;
+        let (point, value, session, counts) = if cubic {
+            match cubic::bridge(dir, &products, &y, end, &mut h)? {
+                Some((z, v, s)) => {
+                    assert_eq!(file, "trace.bin");
+                    (z, v, s, e(0))
+                }
+                None => {
+                    assert_eq!(file, "changed.bin");
+                    println!("recommitted_bad_product_rejected=1 stage=cubic_identity");
+                    continue;
+                }
+            }
+        } else {
+            let point: Vec<_> = (0..BITS).map(|_| draw(&mut h)).collect();
+            let eq = lagrange_weights(&point)?;
+            let counts = eq[end..]
+                .iter()
+                .zip(&y[end..])
+                .fold(e(0), |s, (&a, &b)| s + a * lift(b));
+            let value = eq.iter().zip(&y).fold(e(0), |s, (&a, &b)| s + a * lift(b));
+            absorb(&mut h, value);
+            let session = h.clone().finalize().to_vec();
+            (point, value, session, counts)
+        };
+        let timer = std::time::Instant::now();
+        let head = point[..bits].to_vec();
+        let weights = lagrange_weights(&head)?;
+        let tail = lagrange_weights(&point[bits..])?;
+        let values: Vec<_> = y
+            .chunks_exact(1 << bits)
+            .take(groups)
+            .map(|c| {
+                weights
+                    .iter()
+                    .zip(c)
+                    .fold(e(0), |s, (&a, &b)| s + a * lift(b))
+            })
+            .collect();
+        assert_eq!(dot(&tail[..groups], &values), value);
+        let claims = OpeningClaims::from_groups(
+            gs.iter()
+                .zip(&values)
+                .map(|(g, &v)| {
+                    PolynomialGroupClaims::new(head.clone(), vec![v], g.committed_group.clone())
+                })
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+        )?;
         let opening = SelectedProverOpeningData::from_committed_claims::<Cfg>(
             claims,
-            vec![g.private_handle.clone()],
+            gs.iter().map(|g| g.private_handle.clone()).collect(),
             scheme.schedules(),
         )?;
         let proof =
             scheme.batched_prove(&setup, opening, &backend, &session, BasisMode::Lagrange)?;
-        let check = |v: E| -> Result<()> {
-            let claims = OpeningClaims::from_groups(vec![PolynomialGroupClaims::new(
-                point.clone(),
-                vec![v],
-                &g.committed_group,
-            )?])?;
+        let open_ms = timer.elapsed().as_millis();
+        let verify_claims = |vs: &[E], swap: bool| -> Result<()> {
+            let claims = OpeningClaims::from_groups(
+                gs.iter()
+                    .enumerate()
+                    .map(|(i, g)| {
+                        PolynomialGroupClaims::new(
+                            head.clone(),
+                            vec![vs[i]],
+                            if swap && i < 2 {
+                                &gs[1 - i].committed_group
+                            } else {
+                                &g.committed_group
+                            },
+                        )
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?,
+            )?;
             verifier.batched_verify(
                 &proof,
                 &session,
@@ -304,7 +452,28 @@ pub fn run(dir: &str) -> Result<()> {
             )?;
             Ok(())
         };
+        let timer = std::time::Instant::now();
+        let check = |x: E| {
+            let mut v = values.clone();
+            v[0] += x - value;
+            verify_claims(&v, false)
+        };
         check(value)?;
+        let verify_ms = timer.elapsed().as_millis();
+        if grouped {
+            let mut v = values.clone();
+            v[0] += tail[1];
+            v[1] -= tail[0];
+            assert_eq!(dot(&tail[..groups], &v), value);
+            assert!(verify_claims(&v, false).is_err());
+            assert!(verify_claims(&values, true).is_err());
+            println!("groups={groups} joint_opening=1 compensating_changes_rejected=1 owner_swap_rejected=1 endpoint_bytes={}",groups*16);
+        }
+        if cubic {
+            assert!(check(value + e(1)).is_err());
+            println!("products={} cells={cells} commit_ms={commit_ms} open_ms={open_ms} verify_ms={verify_ms} commitment_bytes={} pcs_bytes={} verified=1 altered_opening_rejected=1",products.len(),binding.len(),proof.len());
+            continue;
+        }
         let value = value - counts;
         assert!(check(value + counts + e(1)).is_err());
         let (l, r) = reduce(&products, &point)?;

@@ -1,0 +1,110 @@
+FlashProve eb36c2c7, Akita b2a2506e with akita-opening-chain.patch
+Original field, instrumented verifier, accepted-proof (zero-based link ids)
+later 0 1
+later 0 2
+close 0 moments=3 claims=1549 terms=17 masks=3204 columns=700859 cuts=0
+later 1 1
+later 1 2
+close 1 moments=3 claims=1191 terms=13 masks=3076 columns=287332 cuts=0
+reuse 1 0 M6
+later 2 1
+later 2 2
+close 2 moments=3 claims=1516 terms=17 masks=3203 columns=700219 cuts=0
+reuse 2 0 M7
+later 3 1
+later 3 2
+close 3 moments=3 claims=1191 terms=13 masks=3076 columns=287332 cuts=0
+reuse 3 2 M6
+later 4 1
+later 4 2
+close 4 moments=3 claims=897 terms=13 masks=2879 columns=346682 cuts=0
+reuse 4 2 M7
+result-v1 status=0 claim=exact-match id=79a5a2bc7a469b40df73dedf40abeb740671e8ae8077738bd3743897aeb22183 bits=128 work=32 work-rounds=38 least-round=128.00 least-round-without-work=96.23 commitment-assumed-rounds=49 record=1 r=60 e=64 T=64 tokens=61..63 y=yes policy=exact-match C=256 theta=256 cap=0 s=16 sh=8 sT=4 F=24 above-clip=0 leaf=0 stages=key,leaf,request dw=8 build=627fbe36f688ca41270bbc6542efe15074c5d563fb47e5872a190c5f00e72fd4
+YES
+Cubic port terminal geometry control, cold pass then three repetitions
+cached_states=10384 cached_s=0.216208 terms=73 arrays=44 reused_terms=4 columns=2322424 term_cells=267774006 column_crossings=49 dense_s=8.500002 carry_s=5.420457 matched=1
+cached_states=10384 cached_s=0.217014 terms=73 arrays=44 reused_terms=4 columns=2322424 term_cells=267774006 column_crossings=49 dense_s=8.689089 carry_s=5.425979 matched=1
+cached_states=10384 cached_s=0.235577 terms=73 arrays=44 reused_terms=4 columns=2322424 term_cells=267774006 column_crossings=49 dense_s=8.602269 carry_s=5.476894 matched=1
+cached_states=10384 cached_s=0.227313 terms=73 arrays=44 reused_terms=4 columns=2322424 term_cells=267774006 column_crossings=49 dense_s=8.722858 carry_s=5.449157 matched=1
+median dense_s=8.689089 carry_s=5.449157 cached_s=0.227313 speedup=38.23
+CPU public integer replay with synthetic weights
+layers=8 tokens=64 checked=[336, 473, 346, 199] products=141
+identical_tensors=191
+public_product_bytes=21241856 replay_products=141
+changed_first_q_product=0 logits_sha256=61b9bb729108f2518e881d70d102bbbf2b6cd3fbe6d9d7f7b47d51a9cfe7e78c
+identical_tensors=191
+public_product_bytes=21241856 replay_products=141
+changed_first_q_product=1 logits_sha256=61b9bb729108f2518e881d70d102bbbf2b6cd3fbe6d9d7f7b47d51a9cfe7e78c
+Original quadratic replay regression
+count_slots=1442304
+ga_calls=24 active_keys=9613568 count_transfers_rejected=24
+file=trace.bin products=141 cells=2655232 commitment_bytes=471 pcs_bytes=69302 pcs_ok=1 changed_opening_rejected=1 direct_ok=true
+inner_rounds=10 changed_coefficients_rejected=20
+count_slots=1442304
+ga_calls=24 active_keys=9613568 count_transfers_rejected=24
+file=changed.bin products=141 cells=2655232 commitment_bytes=471 pcs_bytes=69280 pcs_ok=1 changed_opening_rejected=1 direct_ok=false
+recommitted_bad_product_rejected=1
+Single cubic replay
+count_slots=1442304
+ga_calls=24 active_keys=9613568 count_transfers_rejected=24
+projection_ms=442 native_psc_with_controls_ms=469 inner_width=65536 psc_bytes=920 direct_rounds=22 direct_ms=136 direct_bytes=720 changed_rounds_rejected=44 changed_end_rejected=1
+products=141 cells=2655232 commit_ms=60 open_ms=481 verify_ms=10 commitment_bytes=471 pcs_bytes=69281 verified=1 altered_opening_rejected=1
+count_slots=1442304
+ga_calls=24 active_keys=9613568 count_transfers_rejected=24
+recommitted_bad_product_rejected=1 stage=cubic_identity
+Grouped attempt with single-polynomial capacity
+count_slots=1442304
+ga_calls=24 active_keys=9613568 count_transfers_rejected=24
+projection_ms=619 native_psc_with_controls_ms=381 inner_width=65536 psc_bytes=920 direct_rounds=23 direct_ms=290 direct_bytes=752 changed_rounds_rejected=46 changed_end_rejected=1
+Error: InvalidSetup("assigned fold exceeds backend setup capacity")
+Grouped cubic replay with capacity 13
+count_slots=1442304
+ga_calls=24 active_keys=9613568 count_transfers_rejected=24
+projection_ms=461 native_psc_with_controls_ms=286 inner_width=65536 psc_bytes=920 direct_rounds=23 direct_ms=192 direct_bytes=752 changed_rounds_rejected=46 changed_end_rejected=1
+groups=13 joint_opening=1 compensating_changes_rejected=1 owner_swap_rejected=1 endpoint_bytes=208
+products=141 cells=2655232 commit_ms=71 open_ms=612 verify_ms=9 commitment_bytes=6123 pcs_bytes=122723 verified=1 altered_opening_rejected=1
+count_slots=1442304
+ga_calls=24 active_keys=9613568 count_transfers_rejected=24
+recommitted_bad_product_rejected=1 stage=cubic_identity
+Guided planner 24
+bits=24 links=3 moments=9 shared_reads=2 cells=1451684468 chunks=92 padded=1543503872 endpoint_bytes=1472
+root_output_len=917667840 recursive_folds=5
+links=3 catalog_validated=true opening_executed=false
+bits=24 links=25 moments=75 shared_reads=24 cells=10585335373 chunks=681 padded=11425284096 endpoint_bytes=10896
+root_output_len=6792551424 recursive_folds=5
+links=25 catalog_validated=true opening_executed=false
+Guided planner 26
+bits=26 links=3 moments=9 shared_reads=2 cells=1451684468 chunks=27 padded=1811939328 endpoint_bytes=432
+root_output_len=609101824 recursive_folds=5
+links=3 catalog_validated=true opening_executed=false
+bits=26 links=25 moments=75 shared_reads=24 cells=10585335373 chunks=202 padded=13555990528 endpoint_bytes=3232
+root_output_len=4556800000 recursive_folds=5
+links=25 catalog_validated=true opening_executed=false
+Initial A40 reduction only
+name, driver_version
+NVIDIA A40, 595.112.13
+running first
+fused=0 warmups=3 n=31 min_ms=0.374368 median_ms=0.375520 max_ms=0.377344 coefficient_scratch=67108864 checked=1
+fused=1 warmups=3 n=31 min_ms=0.248448 median_ms=0.249760 max_ms=0.252256 coefficient_scratch=0 checked=1
+A40 with folding control
+name, driver_version
+NVIDIA A40, 595.112.07
+running first2
+with_fold=0 fused=0 warmups=3 n=31 min_ms=0.393504 median_ms=0.394496 max_ms=0.395392 coefficient_scratch=67108864 checked=1
+with_fold=0 fused=1 warmups=3 n=31 min_ms=0.250240 median_ms=0.251584 max_ms=0.252448 coefficient_scratch=0 checked=1
+with_fold=1 fused=0 warmups=3 n=31 min_ms=0.720384 median_ms=0.724032 max_ms=0.730496 coefficient_scratch=67108864 checked=1
+with_fold=1 fused=1 warmups=3 n=31 min_ms=0.487200 median_ms=0.489760 max_ms=0.498112 coefficient_scratch=0 checked=1
+Projection algebra and annihilator test
+base_entries=4 rounds=1 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=8 rounds=2 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=32 rounds=4 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=512 rounds=8 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+base_entries=2048 rounds=10 cases=8 rectangular_factor=ok partial_changes=8 terminal_changes=8
+bits=4 distinct_sites_tested=1 minimum_original_table_sites=2 cases=16 passed
+bits=5 distinct_sites_tested=1 minimum_original_table_sites=2 cases=16 passed
+bits=16 distinct_sites_tested=7 minimum_original_table_sites=8 cases=16 passed
+bits=22 distinct_sites_tested=10 minimum_original_table_sites=11 cases=16 passed
+bits=23 distinct_sites_tested=10 minimum_original_table_sites=11 cases=16 passed
+bits=24 distinct_sites_tested=11 minimum_original_table_sites=12 cases=16 passed
+bits=26 distinct_sites_tested=12 minimum_original_table_sites=13 cases=16 passed
+bits=28 distinct_sites_tested=13 minimum_original_table_sites=14 cases=16 passed

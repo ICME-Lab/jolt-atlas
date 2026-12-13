@@ -55,7 +55,13 @@ product = net._product
 
 
 def named(x, name, outputs, layer=None, expert=None):
-    y = product(x, name, outputs, layer, expert)
+    global owner, layer_index
+    layer_index = layer
+    owner = 4 if layer is None else 2 * (layer // 4)
+    try:
+        y = product(x, name, outputs, layer, expert)
+    finally:
+        owner = None
     products[name, layer, expert] = y.clone()
     return y
 
@@ -75,6 +81,7 @@ if reference_run:
 
 for bad, name in enumerate(["trace", "changed"]):
     pairs = []
+    owners = []
     public = np.fromfile(out / (name + ".y"), "<i8")
     cursor = 0
     products.clear()
@@ -83,6 +90,7 @@ for bad, name in enumerate(["trace", "changed"]):
 
         def replay(x, w):
             global count, cursor
+            owners.append(owner if owner is not None else 2 * (layer_index // 4) + 1)
             size = len(x) * len(w)
             y = torch.from_numpy(public[cursor : cursor + size].copy()).reshape(
                 len(x), len(w)
@@ -98,6 +106,7 @@ for bad, name in enumerate(["trace", "changed"]):
             return y
 
         observed = run(replay)
+    (out / (name + ".owners")).write_bytes(bytes(owners))
     assert cursor == public.size and count == 141
     if reference_run:
         assert observed.keys() == reference.keys()

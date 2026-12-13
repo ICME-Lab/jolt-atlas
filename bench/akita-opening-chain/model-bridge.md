@@ -1,0 +1,251 @@
+# FlashProve and Akita integration experiments
+
+[Results](results/model-bridge.log) • [Earlier integer replay](integer-replay.md) •
+[Field boundary](segment-check.md)
+
+## What the experiments establish
+
+There are two statements. The original verifier checks the published
+eight-layer example with its original Goldilocks commitments. A separate
+experiment on the same synthetic model binds integer product outputs
+and lookup counts with Akita. The latter runs FlashProve's cubic PSC on
+projected operands. The verifier still reads public intermediates, executes
+nonlinear operations and reconstructs both operands. The weights come
+from the local integer program. No original proof is converted across
+fields. Only the original verifier makes the exact-match decision.
+
+## Order and sharing
+
+The original [frame](../../../FlashProve/blocks/iop/req.h) sends the first
+commitments before running each segment. The [later moments](../../../FlashProve/prover/prover/chain_moments.cuh)
+bind U3 and then ZZ and BZ. The [verifier](../../../FlashProve/verifier/src/vf_subproof_segment.h)
+batches the claims and hands one equation to close. That operation
+performs BAT and FOLD and affects the next segment's challenges. Delaying
+all of close would change the transcript. A replacement must bind the
+same public statement, owner, moment, array order and dimensions and
+keep the order of all dependent draws. It must also account for the
+weight rows carried separately and the output word.
+
+The control observes 6,344 claims reduced to 73 terms over 5 segments.
+Each of G0, A0, G1, A1 and H has three commitment moments. A0 and G1
+read different arrays of G0 (M6 and M7). A1 and H read those of G1.
+A reader needs the owner's original commitment. Giving it a fresh copy
+would permit inconsistent values.
+
+A possible joint reduction fixes each segment equation in its original
+order and accumulates its public description. After all claims and
+commitments are fixed, draw a fresh cubic mixing scalar, combine readers
+of each identical source, expand cubic cells in the base basis and project
+to the quadratic field. For chunks of equal size, one sumcheck can sum
+over the chunk-local index while the summand sums the terms from all
+chunks. The terminal check still needs every chunk evaluation authenticated.
+The high-bit recombination used in the public replay tests a different
+layout with a single padded vector. Neither construction establishes
+equivalence to the original frame's challenge schedule.
+
+The [planner](src/bin/segment-plan.rs) counts each owned array once and
+uses three base words for U3. ZZ and BZ use one word each. It packs each
+moment independently. The 48-layer inventory gives 75 moments,
+24 cross-segment reads and 10,585,335,373 base words before padding.
+At 24 index bits per chunk this requires 681 chunks (85.125 GiB at
+8 bytes per cell). At 26 bits it needs 202 (101 GiB). These are array
+sizes, excluding weights and opening workspace. Even the source data
+would exceed an A40 if stored expanded and resident. Retain packed
+sources, process tiles, and measure the cost of rereading after each
+challenge. A successful planner run validates a catalog only.
+
+## Terminal coefficient evaluation
+
+The original terms have an explicit column vector and product-form
+row factors. For an unpadded column starting at offset x within a
+chunk, the weight for row j uses the bits of x+j. The
+[carry calculation](research/door-terminal.cpp) processes low bits
+first. Its four states track the carry in x+j and borrow in R−1−j.
+Multiplication by a row factor and a quadratic equality factor takes
+place in the tensor product of the two extensions. Final borrow
+excludes inactive rows, and final carry assigns the next chunk.
+Contraction costs O(columns × index bits) instead of visiting every
+cell. The explicit columns still matter. This does not remove the
+original verifier's work to construct or check these factors.
+
+The local dump reads only the published fixture. Its coefficient
+words are used as numerical test inputs under the Akita modulus.
+This tests the indexing and tensor identities. Field multiplication
+changes with the modulus, so these words do not authenticate an Akita
+model equation.
+
+## Public replay protocol
+
+The [driver](research/integer-replay.py) regenerates the original integer
+inputs, synthetic weights, 141 products and 24 lookup records. The
+[replay](src/bin/flashprove-ga/replay.rs) binds the local records and
+commitments before deriving the cubic point. Each output row is aligned
+to its power-of-two width. The low address bits select an output column.
+Remaining bits select the row, including the assigned offset. For each
+product contract X and W against the corresponding row and column
+weights and concatenate the inner dimensions. Their dot product equals
+the claimed evaluation of all output cells. Public counts supply the
+remaining contribution. A preliminary cubic identity check catches the
+recommitted altered trace even though its final logits do not change.
+
+[Native PSC](research/model-psc.cpp) binds the transcript digest, target
+and both projected vectors as public inputs. It runs the original
+FlashProve CPU prover and verifier with zero masks on 65,536 entries,
+then checks a wrong target and mutations at 24-byte intervals. The
+[Direct bridge](src/bin/flashprove-ga/cubic.rs) absorbs that tape and
+uses one projected quadratic sumcheck. Its terminal coefficient uses
+two cubic coordinates with the relation b² = 2 and no dense table on
+the verifier side. Only the terminal witness evaluation needs an Akita
+opening. This remains a local test with trusted files and no production
+decoder. In particular, listing just the PSC, reduction and PCS bytes
+omits 21,241,856 bytes of public product outputs, other replay inputs,
+commitments and transcript framing.
+
+The grouped variant allocates three chunks to each G group, one to each
+attention group and one to the head, then four for lookup counts. These
+are replay groups, separate from the 15 commitments of the original model
+walk. Each chunk has 19 index bits. Three unused chunks in the 23-bit
+cube are defined as zero. The low 19 challenge coordinates open each
+committed polynomial. Four high coordinates combine the 13 values.
+Changing two values to preserve the combination must fail PCS verification.
+
+## Cost and limitations
+
+For a column with R live rows, use stride S equal to the next power
+of two above or equal to R. The low address repeats every S/gcd(R,S)
+columns. Cache both carry results for each distinct low address in a
+term. Track the two consecutive upper addresses independently and
+update only the suffix below their highest changed bit. This handles
+non-power-of-two lengths and chunk crossings without division. The
+dense reference allocates an equality table for comparison only.
+Measurements include the row preparations of each method and exclude
+file parsing, challenge generation and the original verifier. One
+warmup precedes three repetitions.
+
+[CUDA first round](research/direct-first.cu) uses the single-vector
+layout and a fixed test point. GPU-resident inputs are the output cells,
+lookup counts and two small cubic factor tables. Compare materializing
+a 64 MiB quadratic coefficient buffer with projecting inside the
+reduction kernel. The second comparison includes recomputing coefficients
+after a fixed challenge and writing both folded tables. It checks both
+round scalars and every folded entry against the host. The executable
+allocates both variants' buffers. The 64 MiB difference is the eliminated
+coefficient array, not a measured change in process peak allocation.
+Transfer, transcript, commitments and other rounds are excluded.
+
+The unmodified scalar openings do not prove a general cubic linear
+functional without reduction. A possible C optimization must expose
+the appropriate linear forms at an authenticated stage of the Akita
+root. The carry calculation speeds up the verifier's public factor
+evaluation only. It does not authenticate the witness. Do not remove
+the Direct check on the strength of a fast coefficient evaluation.
+
+Remaining obligations include a replacement for SEND, BAT, FOLD and
+the cross-link state in the live Akita transcript, honest array capture
+from the CUDA model path, zero padding constraints, original weight
+obligations, and end-to-end timing. No hiding or composed 120-bit claim
+is made. The exact-match control's work and assumptions belong to the
+original proof only.
+
+## Reproduction
+
+Use the pinned dependencies and Akita patch from the [README](README.md).
+Run from this directory with the local FlashProve port at eb36c2c7.
+Use an ordinary account and a fresh directory for the local test data.
+
+    d=$(mktemp -d)
+    fp=../../../FlashProve
+    bash research/trace-doors.sh "$fp" "$d"
+    clang++ -std=c++20 -O3 -DBLK_FIELD=2 -DBLK_AKITA -I"$fp/blocks" -I../../../akita-cuda research/door-terminal.cpp -o "$d/terminal"
+    "$d/terminal" "$d/terms"
+    uv run --no-project --python 3.13 --with torch==2.8.0 --with numpy python research/integer-replay.py "$fp" "$d"
+    clang++ -std=c++20 -O3 -DBLK_FIELD=2 -DBLK_AKITA -I"$fp/blocks" research/model-psc.cpp -o "$d/model-psc"
+    cargo +1.99.1 build --release --locked --bin flashprove-ga --bin segment-plan
+    target/release/flashprove-ga --integer-replay "$d"
+    MODEL_CUBIC=1 target/release/flashprove-ga --integer-replay "$d"
+    MODEL_CUBIC=1 MODEL_GROUPED=1 target/release/flashprove-ga --integer-replay "$d"
+    target/release/segment-plan 24
+    target/release/segment-plan 26
+    python3 research/direct-input.py "$d"
+    nvcc -O3 -std=c++17 -arch=sm_86 -DBLK_FIELD=2 -DBLK_AKITA -I../../../akita-cuda -I"$fp/blocks" research/direct-first.cu -o "$d/first"
+    (cd "$d" && gzip -dc vector.gz >vector && ./first)
+
+Use Linux CUDA 13.3 for the final two commands. CPU observations were
+made on a Mac with concurrent jobs. They are single-run diagnostics
+except where repetitions are indicated. Planner search and setup are
+excluded from the reported opening measurements.
+
+## A restriction on replacing Direct by ordinary openings
+
+Consider a fixed cubic MLE point r with n coordinates outside the
+base field F. Write K and L for its cubic and quadratic extensions.
+Let π be any nonzero F-linear projection from K to L. Suppose the
+only data-dependent information available to the decoder consists of
+q ordinary L-point evaluations of the original arbitrary F-valued
+multilinear table. The sites are fixed independently of the data.
+Exact recovery of π(f(r)) for every such table requires
+q ≥ floor(n/2). In particular, 22 coordinates require at least 11
+ordinary sites in this restricted model.
+
+Proof. Include the conjugate of each site, yielding a list z of 2q
+sites. If 2q ≤ n−2, form the multilinear polynomial over L
+
+    P(X) = ∏_{i=1}^{2q} (X_i − z_i[i]).
+
+It vanishes on every listed site. The extensions have coprime degrees,
+so K tensor_F L is a field of degree three over L. Every factor at r
+is nonzero because K and L meet only in F. Multiplication by P(r)
+is therefore invertible. For two unused coordinates u and v of r,
+1, u, v, uv span the compositum over L. Indeed, if v lies in the
+span of 1 and u, its u coefficient is nonzero, so uv supplies the
+missing u² direction. The L-linear extension of π to the tensor
+product is nonzero. At least one of P, P X_u, P X_v and P X_u X_v
+(using the corresponding variable indices) therefore has nonzero
+projected value. Split that polynomial into A + b B over F, with b
+the quadratic generator. Since the polynomial vanishes on each site
+and its conjugate, A and B both vanish on each original site. At
+least one of π(A(r)), π(B(r)) is nonzero. The corresponding base
+table and the zero table are indistinguishable from the q answers.
+
+[Identity checks](research/opening-rank.py) exercise 128 cases including
+repeated point coordinates. The argument is for exact recovery from
+evaluations alone. Extra messages, restricted witnesses, transformed
+commitments, an interactive reduction and authenticated inner linear
+forms are outside its scope. In particular it gives no lower bound
+on the number of Akita proof objects. C research should examine the
+inner linear forms or a different representation. Direct uses extra
+round messages and a challenge-dependent terminal point.
+
+## Measured outcomes and integration gate
+
+The [run log](results/model-bridge.log) records the controls and the
+first failed grouped setup. Sizing setup for one batched polynomial
+excluded the grouped row from the capacity scan. Sizing it for all 13
+let the grouped prover and verifier complete. Swapping two commitments
+and changing two endpoint values with zero net change both failed.
+The single and grouped PCS payloads were 69,281 and 122,723 bytes.
+The grouped layout also has 13 endpoint values, 6,123 commitment bytes,
+a 920-byte native PSC and a 23-round Direct reduction. These layouts
+have different padding and do not isolate the cost of batching.
+
+Both guided plans passed catalog validation for three and 25 links.
+Unconstrained search was stopped after about eight minutes. The larger
+chunks save endpoint bytes but add 15.875 GiB of source padding. Both
+full root output lengths exceed 2³². Verify index widths in CUDA and
+the actual setup matrix size before allocating them.
+
+Across the 73 terms the cached calculation matched dense evaluation
+including 49 column crossings. Median dense, uncached carry and cached
+times were 8.689089, 5.449157 and 0.227313 seconds. On the second A40
+the medians for reduction plus folding were 0.724032 and 0.489760 ms
+for materialized and fused versions. No full-model speedup follows
+from these isolated measurements.
+
+The next integration gate is a single clear transcript that runs the
+actual model claim generators on both sides. At each first or later
+commit point bind the real arrays in owner order. At close compare the
+prover functional against the verifier-derived target on those exact
+arrays. The prover leaves the target unset and may keep factors on the
+device. Require rejection of wrong ownership, wrong target and a
+changed commitment before scaling to the complete walk. A replay with
+published intermediate products cannot substitute for this gate.

@@ -1,6 +1,6 @@
 # Akita opening chain experiment
 
-[Akita Omega](omega/README.md) integrates a standard Akita opening into both online FlashProve LIN checks. It keeps the original model computation and one-time commitment. See [the cross-field argument](../../specs/akita-omega.md) for its assumptions.
+[Akita Omega](omega/README.md) integrates a standard Akita opening into both online FlashProve LIN checks. It keeps the original model computation and one-time commitment. See [the cross-field argument](../../specs/akita-omega.md) for its assumptions. The [paired Maverick results](omega/README.md) cover 120 requests per implementation on one H100. A [single real Akita proof](results/omega/maverick.tar.xz) can be [checked offline](omega/check-maverick.sh) with the verifier-only build.
 
 [Public-weight H100 results and replay](sampled-weights.md) cover the FlashProve request boundary, the two Akita openings and the limits of the speed comparison. The [mathematical analysis](../../specs/akita-sampled-weights.md) gives the assumptions and error bounds.
 

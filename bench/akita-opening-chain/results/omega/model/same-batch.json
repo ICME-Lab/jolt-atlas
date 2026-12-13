@@ -1,0 +1,42 @@
+{
+  "batch": 0,
+  "different_bytes": {
+    "initial": 192,
+    "mine": 1056,
+    "own": 6144,
+    "paths": 4224
+  },
+  "n": 29,
+  "packet_bytes_excluding_length": 94199,
+  "packet_offsets": [
+    18202412,
+    18201684
+  ],
+  "private_rounds_differing": 22,
+  "request_proof_sha256": [
+    "007f456095802dfa7a1d75bffb107976c8ab44317d88f6cdfad0d016a5c08b48",
+    "e59fc02dfc2c21de65fe9a7774763b1df1d36be1a46dc432d336cecf22166cc5"
+  ],
+  "requests": [
+    0,
+    1
+  ],
+  "rows": 3076096,
+  "shared_bytes": {
+    "cm": 256,
+    "common": 1056,
+    "opening": 72791,
+    "r": 2320,
+    "shared": 6144,
+    "value": 16
+  },
+  "shared_sha256": {
+    "cm": "06f50d88689844db434b374dde176561620413c58daea6f87e6e995e58211887",
+    "common": "825c09849a314b2adb29e47c48bba6473b4fdd3d96be7248923da468a82ce552",
+    "opening": "5f029c66c14aa508093409ac768134a0e6fcecbd4cb44f49b968f4dc0d54f903",
+    "r": "e4f6a52a2b63ab0cdc0032159082b30953a2c4813f2e46a28aad7add3b0c451d",
+    "shared": "b585e9598842bd6297f09355cbb83e1eb81c896148afdd91f9da5f5edce403fa",
+    "value": "064c8f9acafbbaf766f14e821ceb97095742b231e463ca8b2f024450f86fd5c6"
+  },
+  "verified": true
+}

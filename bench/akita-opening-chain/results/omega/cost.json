@@ -1,0 +1,22 @@
+{
+  "currency": "USD",
+  "cumulative_limit": 30,
+  "previous_usage": 4.642294609162491,
+  "disk_gb": 300,
+  "volume_gb": 0,
+  "gpu_hourly": 4.39,
+  "guard_hourly": 4.494,
+  "guard_buffer_s": 20,
+  "start": "2026-12-13T11:13:23.150166+00:00",
+  "removed": true,
+  "end": "2026-12-13T13:02:03.187809+00:00",
+  "elapsed_s": 6519.986102542025,
+  "guarded_current": 8.16408265,
+  "guarded_cumulative": 12.80637726,
+  "posted_from": "2026-12-11T15:00:00Z",
+  "posted_at_check": 8.45753279,
+  "checked": "2026-12-13T13:02:13.177852+00:00",
+  "live_pods": 0,
+  "remaining_guarded": 17.19362274,
+  "source": "runpodctl billing pods and pod list. Posting may lag. The time estimate adds disk allowance and 20 seconds."
+}

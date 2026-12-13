@@ -1,0 +1,8 @@
+---- stage key ---- 1 thread(s), 2.940 s
+STAGE PASSED WITH WORK: key
+---- stage leaf ---- 1 thread(s), 2.203 s
+STAGE PASSED WITH WORK: leaf
+---- stage request ---- 2 thread(s), 26.010 s
+STAGE PASSED WITH WORK: request
+result-v1 status=0 claim=next-token id=c7982f8a090b5e47c2f04e3b10bda65600d53322480cdd8f3ded328529271f46 bits=128 work=32 work-rounds=71 least-round=128.00 least-round-without-work=96.23 commitment-assumed-rounds=86 record=1 r=1023 e=1024 T=1024 tokens=none y=yes policy=exact-match C=256 theta=256 cap=0 s=15 sh=8 sT=4 F=24 above-clip=0 leaf=0 stages=key,leaf,request dw=8 build=93afdaf592393a54ebd17b681d1c03295eb883f0161ff0e6ab872a3b39939595
+YES

@@ -1,0 +1,12 @@
+AKITA-OMEGA v1: public weights and public requests only. No hiding guarantee.
+AKITA-OMEGA v1: public weights and public requests only. No hiding guarantee.
+setting: field degree 3; requests: fold width 128, 5 repetitions mod q; opening: fold width 168, 5 repetitions mod q; identities up to 2^28 keys; folds inside 2^17; version word 825374792; hb 128; a serving build
+start-up: arguments and parameter file read
+start-up: the weight table's keepers set up
+p258 setting 3 128 5 168 5 128
+batch 0 leaf 0 n 24
+batch 1 leaf 0 n 24
+batch 2 leaf 0 n 24
+batch 3 leaf 0 n 24
+batch 4 leaf 0 n 24
+p258 end 0

@@ -1,0 +1,99 @@
+{
+  "rule": "https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/driver/measure_rate.py#L99-L115",
+  "sha256": "f5d7fc502e9af25a5d67d5fd81803fbd51ab23fd81fd13890b98d51403c48c23",
+  "batch": 24,
+  "tokens": 1024,
+  "native": {
+    "intervals_ns": [
+      172718454012,
+      173914441970,
+      176397419504,
+      171522463183
+    ],
+    "counted": 4,
+    "sum_ns": 694552778669,
+    "tokens_a_second": "141.53",
+    "seconds_a_request": "7.234",
+    "rate_uncut": 141.53568025223942,
+    "mean_interval_s": 173.63819466725,
+    "releases": [
+      {
+        "batch": 0,
+        "count": 24,
+        "first_ctime_ns": 1797164611560028775,
+        "last_ctime_ns": 1797164611563028748
+      },
+      {
+        "batch": 1,
+        "count": 24,
+        "first_ctime_ns": 1797164784278482787,
+        "last_ctime_ns": 1797164784281482760
+      },
+      {
+        "batch": 2,
+        "count": 24,
+        "first_ctime_ns": 1797164958192924757,
+        "last_ctime_ns": 1797164958195924730
+      },
+      {
+        "batch": 3,
+        "count": 24,
+        "first_ctime_ns": 1797165134590344261,
+        "last_ctime_ns": 1797165134593344234
+      },
+      {
+        "batch": 4,
+        "count": 24,
+        "first_ctime_ns": 1797165306112807444,
+        "last_ctime_ns": 1797165306115807417
+      }
+    ]
+  },
+  "akita": {
+    "intervals_ns": [
+      180592381919,
+      181947369759,
+      180027386950,
+      178882397209
+    ],
+    "counted": 4,
+    "sum_ns": 721449535837,
+    "tokens_a_second": "136.25",
+    "seconds_a_request": "7.515",
+    "rate_uncut": 136.2590106679481,
+    "mean_interval_s": 180.36238395925,
+    "releases": [
+      {
+        "batch": 0,
+        "count": 24,
+        "first_ctime_ns": 1797165591233252805,
+        "last_ctime_ns": 1797165591236252778
+      },
+      {
+        "batch": 1,
+        "count": 24,
+        "first_ctime_ns": 1797165771825634723,
+        "last_ctime_ns": 1797165771828634697
+      },
+      {
+        "batch": 2,
+        "count": 24,
+        "first_ctime_ns": 1797165953773004483,
+        "last_ctime_ns": 1797165953776004456
+      },
+      {
+        "batch": 3,
+        "count": 24,
+        "first_ctime_ns": 1797166133800391433,
+        "last_ctime_ns": 1797166133803391406
+      },
+      {
+        "batch": 4,
+        "count": 24,
+        "first_ctime_ns": 1797166312682788642,
+        "last_ctime_ns": 1797166312685788615
+      }
+    ]
+  },
+  "rate_change_percent": -3.728155031217173
+}

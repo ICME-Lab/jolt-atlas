@@ -8,6 +8,32 @@
 - `native-bits` は元の検査に与えた目標。`overall-bits=unassessed` は複合プロトコル全体のビット安全性が未評価であることを示す。`YES` はそのモデル ID の整数推論について指定された位置で検査を通ったことを示す。浮動小数点の原モデルと全出力が同じかどうかは別の評価になる。
 - FlashProve の本来の [運用上の前提](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/operators-duties.md)を参照する。この変更版は研究用で、FlashProve の形式証明の対象外である。
 
+## Llama 4 Maverick の結果
+
+H100 80 GB HBM3 を 1 台使い、[公開の 4 ビット設定](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/examples/maverick/README.md)で FlashProve と Akita 版を順に実行した。両方とも同じモデル鍵、同じ 24 件を 5 バッチで使い、毎回新しい依頼として証明した。各依頼は入力 1,024 トークンの直後の 1 トークンを対象とする。元の推論と量子化は変えていない。
+
+| 指標 | FlashProve | Akita 版 |
+|---|---:|---:|
+| 独立検証の合格数 | 120 / 120 | 120 / 120 |
+| 初回の 24 件が出るまで | 263.61 秒 | 269.36 秒 |
+| 以降の 24 件の平均間隔 | 173.64 秒 | 180.36 秒 |
+| 定常時の処理量（入力トークン / 秒） | 141.53 | 136.25 |
+| 起動から終了まで | 973.90 秒 | 1,007.03 秒 |
+| GPU メモリのピーク | 73,716.44 MiB | 73,800.44 MiB |
+| ホスト RSS のピーク | 257.17 GB | 257.36 GB |
+| 1 件の平均証明サイズ | 18,775,238 B | 18,547,690 B |
+| 1 件の平均検証時間（12 並列） | 22.26 秒 | 21.87 秒 |
+
+[生成と検証の集計](../results/omega/model/metrics.json)と[計測環境](../results/omega/machine.json)を参照。定常時は同じマシンで Akita 版の処理量が 3.73% 低く、GPU は 84 MiB、ホストは約 193 MB 多く使った。両方式で共有した一度だけの [鍵生成](../results/omega/model/commit.log)は 2,059.37 秒、ピークは GPU 79.25 GB、ホスト 297.75 GB だった。
+
+- [公開時刻による計算](../results/omega/model/releases.json)では、証明ファイルの変更時刻 `st_mtime_ns` でまとめた 24 件ごとに、最も遅い `st_ctime_ns` を取った。4 区間の平均で 24,576 を割り、[FlashProve の集計関数](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/driver/measure_rate.py#L99-L115)で小数第 2 位まで切り捨てた。1 バッチの出力は 24 トークン。`metrics.json` は外部から約 10 ms ごとにファイルの出現と GPU 使用量を、約 40 ms ごとにホスト使用量を調べた値を残している。
+- 検証は 1 件ずつプロセスを立ち上げ、各 2 スレッドで鍵、エントリー、依頼を毎回検査した。プロセスの起動から終了までの平均が表の検証時間である。[元の 120 件](../results/omega/model/native.csv)と [Akita の 120 件](../results/omega/model/akita.csv)に個々の出力、証明サイズ、SHA-256、検証時間を記録した。
+- 全 120 組で出力が一致した。異なる 24 入力のうち 1 件は公開例で、残りは [WikiText-2 の検証用分割](../results/omega/model/targets.csv)。両方とも次トークンが正解と一致したのは 23 件中 14 件。5 回の繰り返しで精度評価の標本数は増えない。浮動小数点モデルとの一致率や一般的な精度は測っていない。
+- 先頭 2 件を手元に移し、[公開例](../results/omega/model/replay.log)でトークン 197、[検証用の文章](../results/omega/wikitext/replay.log)で 651 を独立に確認した。[2 件の比較](../results/omega/model/same-batch.json)では 94,199 B の追加部分のうち、72,791 B の Akita 開示を含む 82,583 B が共通だった。依頼固有の部分和、経路、22 回の内積検査のメッセージはそれぞれ異なった。共有した開示は各ファイルに入っている。
+- 実モデルの[開示の欠落、1 バイトの変更、別の依頼の証明部分への差し替え](../results/omega/model/negative.json)はすべて Akita の検査で拒否された。Mac でも [回答、質問、同一バッチの認証経路だけを個別に交換した 3 通り](../results/omega/model/offline-checks.log)がすべて拒否された。小規模例では [10 通りの変更](../results/omega/small/negative.json)に加えて、[モデル ID、検査範囲と検証器の違い](../results/omega/small/statement-checks.log)も確認した。
+
+この比較では各方式を 1 回ずつ実行した。[元の測定上の注意](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/limits-further.md#p1)にもある通り、実行順、共有ホストの負荷、作業証明のばらつきがある。実測した差のうちどれだけが PCS 自体に由来するかや、他の機材での同等性は未確定である。
+
 ## 検証器だけをビルドする
 
 共通の前提は Docker、Rust 1.99.1 と x86_64-unknown-linux-gnu ターゲット、Clang、llvm-ar、依存クレートのローカルキャッシュ。
@@ -18,7 +44,10 @@
 OUT="$PWD/target/omega-verifier"
 mkdir -p target
 bash omega/build.sh "$FLASH_PROVE_CHECKOUT" "$OUT" verifier
+bash omega/check-maverick.sh "$OUT"
 ```
+
+[公開例の一件](../results/omega/maverick.tar.xz)には入力、応答、証明、公開の設定と鍵を収めた。実行ファイルや証明鍵は含まない。[検証スクリプト](check-maverick.sh)はアーカイブのハッシュのほかに、公開のモデル ID、鍵、エントリー、量子化設定、再構成した入力のハッシュと応答 197 のハッシュを固定している。確認した[実行結果](../results/omega/model/standalone.log)は終了状態 0、`YES`、`claim=next-token`、`protocol=akita-omega-v1`、`r=1023 e=1024 T=1024`、`y=yes policy=exact-match`。
 
 手元で確認した [検証器のみのビルド](../results/omega/verifier-only.sha256) は [計測時のバイナリ](../results/omega/executed.sha256) と両方式ともバイト単位で一致した。ビルド環境が違うとハッシュが変わる可能性がある。検証には `OUT/package/akita/cp_verify` を用いる。元の `native/cp_verify` は [Akita 版の証明を受理しない](../results/omega/small/statement-checks.log)。
 
@@ -45,9 +74,9 @@ umask 077
 tar -xzf package.tar.gz
 sha256sum -c --quiet SHA256SUMS
 ./compiler_sample
-python3 compare.py small --batch 2 --step 1 --batches 1 --tag smoke
+python3 compare.py small --batch 2 --step 1 --batches 1 --workers 3 --tag smoke
 python3 maverick.py download fit
-python3 compare.py model --batch 24 --step 6 --batches 5 --tag service
+python3 compare.py model --batch 24 --step 6 --batches 5 --workers 12 --tag service
 ```
 
 実モデルの準備では PyTorch、NumPy、`gguf==0.19.0` を使う。ダウンロード対象は [Unsloth の公開モデル](https://huggingface.co/unsloth/Llama-4-Maverick-17B-128E-Instruct-GGUF/tree/41032e5471dd6ea5b349062d978626215d6c5bba/UD-Q4_K_XL) の指定した 5 ファイルに固定し、各ファイルの SHA-256 を確認する。公開シードを使う。独自の重みや私的な入力を渡さないこと。
@@ -99,4 +128,4 @@ bash omega/replay.sh "$CASE" "$ID"
 
 各検証器は別々のコンテナで動く。ネットワークは無効で、検証に使うファイルはすべて読み取り専用。GPU、重み、証明鍵、別の依頼、もう一方の証明はマウントしない。検証器はモデル鍵、エントリー、依頼を調べる。`r=1023, e=1024` では `claim=next-token` と `policy=exact-match` が正しい組み合わせになる。両方が `YES` を返した後に、ホストで出力ファイルを比較する。
 
-この実験の手元の検証用ファイルはリポジトリの `target/akita-omega/` に置く。Git には証明、鍵、実行ファイルの SHA-256 と検証結果を記録する。検証の再実行にはそのファイル一式が必要となる。
+この実験の手元の検証用ファイルはリポジトリの `target/akita-omega/` に置いた。`model/` が公開例、`wikitext/` が検証用文章の先頭、`small/` が小規模な合成例。各ディレクトリを上の `CASE` に指定できる。小規模例のモデル ID は [small/metrics.json](../results/omega/small/metrics.json) の `comparison.ident`。手元の `package.tar.gz` は新しい GPU 環境に展開する比較用の実行ファイルと公開データをまとめたもので、[SHA-256](../results/omega/package.sha256) を記録した。

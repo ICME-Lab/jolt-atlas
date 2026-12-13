@@ -1,0 +1,99 @@
+{
+  "akita": {
+    "elapsed_s": 1007.029726,
+    "exit": 0,
+    "gpu_peak_bytes": 77385367552,
+    "gpu_start_bytes": 501219328,
+    "host_peak_rss_bytes": 257361321984,
+    "largest_process_hwm_bytes": 257361321984,
+    "mean_bytes": 18547690.333333332,
+    "mean_verification_s": 21.865711533333336,
+    "release_s": [
+      269.36081028700573,
+      449.9521732630092,
+      631.9073765320063,
+      811.932757853996,
+      990.8131981049955
+    ],
+    "samples": 95291,
+    "steady_mean_s": 180.36309675,
+    "steady_s": [
+      180.591363,
+      181.955203,
+      180.025381,
+      178.88044
+    ],
+    "steady_sd_s": 1.2779189799953152,
+    "steady_tokens_per_second": 136.25847217551723,
+    "to_last_window_tokens_per_second": 124.01934111800004,
+    "yes": 120
+  },
+  "change_percent": {
+    "elapsed_s": 3.40218,
+    "gpu_peak_bytes": 0.11395,
+    "host_peak_rss_bytes": 0.07489,
+    "mean_bytes": -1.21196,
+    "mean_verification_s": -1.78985,
+    "steady_mean_s": 3.87305,
+    "steady_tokens_per_second": -3.72864,
+    "to_last_window_tokens_per_second": -3.29541
+  },
+  "commit": {
+    "elapsed_s": 2059.37079,
+    "exit": 0,
+    "gpu_peak_bytes": 79248031744,
+    "gpu_start_bytes": 501219328,
+    "host_peak_rss_bytes": 297753096192,
+    "largest_process_hwm_bytes": 297753096192,
+    "release_s": [],
+    "samples": 196251,
+    "steady_s": []
+  },
+  "comparison": {
+    "answers_identical": true,
+    "batch": 24,
+    "batches": 5,
+    "first_y": 197,
+    "ident": "c7982f8a090b5e47c2f04e3b10bda65600d53322480cdd8f3ded328529271f46",
+    "model": "model",
+    "paired": 120,
+    "request_sha256": "47ca8d71e4e564fafd918dc1113a0f0f16648e21d4e8e1fcb9b546037ad6556c",
+    "step": 6,
+    "tokens": 1024
+  },
+  "distinct_wikitext": {
+    "hits": 14,
+    "prompt_count": 23
+  },
+  "native": {
+    "elapsed_s": 973.896004,
+    "exit": 0,
+    "gpu_peak_bytes": 77297287168,
+    "gpu_start_bytes": 501219328,
+    "host_peak_rss_bytes": 257168728064,
+    "largest_process_hwm_bytes": 257168728064,
+    "mean_bytes": 18775238.333333332,
+    "mean_verification_s": 22.264208358333335,
+    "release_s": [
+      263.60973705298966,
+      436.33212418699986,
+      610.2405449659855,
+      786.6415020109853,
+      958.1617933110101
+    ],
+    "samples": 91659,
+    "steady_mean_s": 173.638014,
+    "steady_s": [
+      172.722387,
+      173.908421,
+      176.400957,
+      171.520291
+    ],
+    "steady_sd_s": 2.0840743328678797,
+    "steady_tokens_per_second": 141.53582751758495,
+    "to_last_window_tokens_per_second": 128.245564431637,
+    "yes": 120
+  },
+  "threads_per_verifier": 2,
+  "verification_workers": 12
+}

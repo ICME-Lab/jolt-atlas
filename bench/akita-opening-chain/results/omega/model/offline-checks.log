@@ -1,0 +1,9 @@
+other-answer status 1 47ca8d71e4e564fafd918dc1113a0f0f16648e21d4e8e1fcb9b546037ad6556c 51ab016e9fe5c5c3729a13bffa7fa61f64373b0fc62538c4adc6a2d2d4787b20 007f456095802dfa7a1d75bffb107976c8ab44317d88f6cdfad0d016a5c08b48
+refused by the stage request: the proof is about another reply
+NO: reply-differs
+other-prompt status 1 bb61adb3d2b12b8ce0dc589320fbb37522043e524e00ffa4d663b3bd13a99e09 07dd57edb8ef184746f22a86c95ec63c3fe27f0ba7b28bc07b82244710dce234 007f456095802dfa7a1d75bffb107976c8ab44317d88f6cdfad0d016a5c08b48
+refused by the stage request: a nonce does not give the proof of work that its round asks for
+NO: proof-refused
+other-membership-path status 1 47ca8d71e4e564fafd918dc1113a0f0f16648e21d4e8e1fcb9b546037ad6556c 07dd57edb8ef184746f22a86c95ec63c3fe27f0ba7b28bc07b82244710dce234 a3f4c820cdd1ea68c1078829e29f1e0b57356cba48f3a7d3d3cf27b596326e15
+refused by the stage request: Akita Omega: opening or inner product
+NO: proof-refused

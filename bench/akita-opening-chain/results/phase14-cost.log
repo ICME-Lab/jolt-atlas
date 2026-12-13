@@ -1,0 +1,98 @@
+1 | Published service, https://github.com/anthropics/FlashProve/blob/main/guide/performance.md
+B 1 tokens/s 17.41 batch seconds from reciprocal mean rate 58.817
+B 8 tokens/s 76.34 batch seconds from reciprocal mean rate 107.309
+B 24 tokens/s 111.23 batch seconds from reciprocal mean rate 220.948
+B 64 tokens/s 123.31 batch seconds from reciprocal mean rate 531.474
+fit T=F+B*A+ceil(B/6)*P (negative P rejects exact fit) [60.16, 8.312, -9.676]
+sensitivity within +/-1 reported SD (not CI) fixed 45.416 52.188
+sensitivity within +/-1 reported SD (not CI) 64 extrapolation 497.276 510.82
+B 1 net seconds to save per batch at 1.05x/1.1x/1.25x/2x 2.8 5.345 11.759 29.398
+B 8 net seconds to save per batch at 1.05x/1.1x/1.25x/2x 5.11 9.755 21.461 53.652
+B 24 net seconds to save per batch at 1.05x/1.1x/1.25x/2x 10.521 20.086 44.189 110.472
+2 | Full-size request
+owned arrays 227 counts {'M': 8253508901, 'ZZ': 2313158656, 'BZ': 1638400, 'U3': 5676472}
+af0 first G packed cells, logical base GiB, read taps, U3 entries 130857540 0.97496 5 29950
+af and as fraction of M 0.79946
+rows by type {'N': 2421, 'B': 144, 'W': 25} by life {0: 2446, 1: 108, 2: 36} base equivalents 2640 live GiB 78.86689
+link main first send capacity words 11072962560 capacity GiB 82.5 code symbols equivalent 22145925120
+first encode base-equivalent butterfly model 254678138880 leaf G equivalents 132875550720
+transit main row repeats 180 capacity GiB at F/E 5.625 16.875
+key leaves ordinary/digit 21474836480 2550136832 plain product internal nodes 24024973262 key tree equality coordinates 19020
+digit and ordinary E3 leaf logical GiB (if materialized) 537.0
+M reads incl borrowed 8761035173
+QKV removed panel share 0.010024262214239849 routed selector panels 6291456
+Direct unpadded native E2 words 10579658901 M only d=4, two auxiliary primes, D=2048 transforms 363154391644
+Full request 2^29 tables, ideal occupancy lower count 20
+3 | Shared weights
+digit rows live, padded, recomposed 3076080 3076096 1532920 digit positions 806380109824 recomposed positions 401845780480
+HfFold u live E3 payload GB 9.449766912 HfColumns logical signed byte MACs 64x8 412866616229888
+old code TB, not materialized every batch 70.368744177664 2^29-table ideal weight count 1502
+routed weights, minimum file-block bytes in a walk (144/256), two walks 386547056640 217432719360 434865438720
+B 1 inference weight waves 1 shared walks 2, full walk count ratio if removed 3.0
+B 24 inference weight waves 4 shared walks 2, full walk count ratio if removed 1.5
+4 | Public sampled-column replacement
+exact dot max, p_A 13477123071197815800 18446744073709551557
+rate inverse 1.25 simple random queries 398 full TB 4.018 systematic TB incl signed digits 1.61 query GB 4.881 Akita padded GiB 12.4375
+rate inverse 1.5 simple random queries 219 full TB 4.822 systematic TB incl signed digits 2.414 query GB 2.686 Akita padded GiB 6.84375
+rate inverse 2 simple random queries 128 full TB 6.43 systematic TB incl signed digits 4.021 query GB 1.57 Akita padded GiB 4.0
+rate inverse 4 simple random queries 64 full TB 12.859 systematic TB incl signed digits 10.451 query GB 0.785 Akita padded GiB 2.0
+one-time NTT butterflies (coeff form) 7635069829120 precommit 2^22 slots 2199023255552
+separate groups k B 112 1 partial interactive bits 111.9996 t payload/request 32256 logical MACs 2x4 byte products 49445867520 limb sumcheck input rows 2097152
+separate groups k B 112 24 partial interactive bits 107.4147 t payload/request 32256 logical MACs 2x4 byte products 1186700820480 limb sumcheck input rows 50331648
+separate groups k B 128 1 partial interactive bits 122.4765 t payload/request 36864 logical MACs 2x4 byte products 56509562880 limb sumcheck input rows 2097152
+separate groups k B 128 24 partial interactive bits 117.8915 t payload/request 36864 logical MACs 2x4 byte products 1356229509120 limb sumcheck input rows 50331648
+separate groups k B 144 1 partial interactive bits 122.5081 t payload/request 41472 logical MACs 2x4 byte products 63573258240 limb sumcheck input rows 2097152
+separate groups k B 144 24 partial interactive bits 117.9232 t payload/request 41472 logical MACs 2x4 byte products 1525758197760 limb sumcheck input rows 50331648
+MAC ratio for t=128 B=24 vs original column-formation model 304.422
+unchanged-slot reuse, maximum public column payloads, no caching of prior queries
+GB/s 0.5 seconds for 128 probes 3.1394
+GB/s 1 seconds for 128 probes 1.5697
+GB/s 3 seconds for 128 probes 0.5232
+GB/s 7 seconds for 128 probes 0.2242
+5 | Stratified, recomposed raw B contributions, standard one-polynomial Akita
+k N bucketsize partial interactive bits for code, B1, B24, B24 two E repetitions 64 1048576 16384 128.0004 122.3276 117.7426 123.4154
+systematic bytes, offline raw B, optional inner images, mean probe bytes, dense input GiB 10450674647040 1073741824 137438953472 637858560 2.0
+shared raw B bytes + sibling hashes + PCS bound 65536 28672 75617 subtotal 169825
+per-request w, T, 21 degree-2 full messages, sibling paths at B24 (T + 21) 6291456 18432 1008 3520
+shared FY E products padded, per request FG E products live, recursive output GiB, total T int products B24 268435456 27592560 0.37122 84764344320
+k 64 partial target 100 repetitions 1 minimum N, systematic TB, mean GB 813760 7.571 0.5954
+k 64 partial target 120 repetitions 1 no N from this bound
+k 64 partial target 120 repetitions 2 minimum N, systematic TB, mean GB 1010560 9.9845 0.6323
+k N bucketsize partial interactive bits for code, B1, B24, B24 two E repetitions 128 524288 4096 128.0007 122.2996 117.7146 123.4157
+systematic bytes, offline raw B, optional inner images, mean probe bytes, dense input GiB 4021142159360 536870912 34359738368 981724160 4.0
+shared raw B bytes + sibling hashes + PCS bound 131072 49152 75733 subtotal 255957
+per-request w, T, 21 degree-2 full messages, sibling paths at B24 (T + 21) 6291456 36864 1008 3520
+shared FY E products padded, per request FG E products live, recursive output GiB, total T int products B24 536870912 27592560 0.53403 169528688640
+k 128 partial target 100 repetitions 1 minimum N, systematic TB, mean GB 461952 3.2567 0.9024
+k 128 partial target 120 repetitions 1 no N from this bound
+k 128 partial target 120 repetitions 2 minimum N, systematic TB, mean GB 514688 3.9034 0.9708
+k N bucketsize partial interactive bits for code, B1, B24, B24 two E repetitions 256 393216 1536 149.7518 122.2996 117.7146 145.1668
+systematic bytes, offline raw B, optional inner images, mean probe bytes, dense input GiB 2413759037440 805306368 12884901888 1571457707 8.0
+shared raw B bytes + sibling hashes + PCS bound 524288 90112 75849 subtotal 690249
+per-request w, T, 21 degree-2 full messages, sibling paths at B24 (T + 21) 6291456 73728 1008 3520
+shared FY E products padded, per request FG E products live, recursive output GiB, total T int products B24 1073741824 27592560 0.82587 339057377280
+k 256 partial target 100 repetitions 1 minimum N, systematic TB, mean GB 348160 1.8612 1.3685
+k 256 partial target 120 repetitions 1 no N from this bound
+k 256 partial target 120 repetitions 2 minimum N, systematic TB, mean GB 367360 2.0967 1.4611
+systematic N=2C, radix-2 butterflies for inverse + odd coset forward 7233224048640
+minimum root outputs of 9 independent-group geometries, ratio to packed root, root GiB 631902208 9.89463 4.70804 0.47582
+four natural shared-column buffers (live packed Y, padded A, folded factor E, 24 simultaneous folded g factors E) 1569710080 4294967296 33554432 805306368
+HfColumns MAC ratio assumes 64 full fibres. No hardware time implied.
+6 | Break-even per batch excluding setup and unchanged service
+S_old 5 B 1 S_new allowed (seconds) at 1.1x/1.25x -0.345 -6.759
+S_old 5 B 24 S_new allowed (seconds) at 1.1x/1.25x -15.086 -39.189
+S_old 15 B 1 S_new allowed (seconds) at 1.1x/1.25x 9.655 3.241
+S_old 15 B 24 S_new allowed (seconds) at 1.1x/1.25x -5.086 -29.189
+S_old 30 B 1 S_new allowed (seconds) at 1.1x/1.25x 24.655 18.241
+S_old 30 B 24 S_new allowed (seconds) at 1.1x/1.25x 9.914 -14.189
+S_old 34.6 B 1 S_new allowed (seconds) at 1.1x/1.25x 29.255 22.841
+conditional only. A one-off source observation, unknown batch size. B 1 speedup for new=0,5,10,15,30 s 2.43 2.0138 1.7194 1.5001 1.0849
+S_old 34.6 B 24 S_new allowed (seconds) at 1.1x/1.25x 14.514 -9.589
+conditional only. A one-off source observation, unknown batch size. B 24 speedup for new=0,5,10,15,30 s 1.1857 1.1547 1.1253 1.0973 1.0213
+S_old 45 B 1 S_new allowed (seconds) at 1.1x/1.25x 39.655 33.241
+S_old 45 B 24 S_new allowed (seconds) at 1.1x/1.25x 24.914 0.811
+B24 conditional at 1 GB/s systematic read with 64+64 columns. Remaining s, necessary GMAC/s and million E-by-base/s for FY + FG 13.5325 100.2205 88.6086
+extra setup seconds 3600 minimum batches for strict improvement at 5,15,25 s net saving 721 241 145
+extra setup seconds 21600 minimum batches for strict improvement at 5,15,25 s net saving 4321 1441 865
+extra setup seconds 86400 minimum batches for strict improvement at 5,15,25 s net saving 17281 5761 3457
+all counts logical. No benchmark, no FS or end-to-end security claim.

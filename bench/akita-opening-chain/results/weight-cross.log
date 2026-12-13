@@ -1,0 +1,6 @@
+Fields, 42 byte-sign boundary cases, and full-size integer caps OK
+Distance tight case for unstratified sampling, bad subsets 35 out of 1820
+Stratified adversarial root sets 11440 maximum accepting choices 8 out of 256
+Late-seal counterexample OK
+6 monomial + 6 systematic codebooks, 36 independent requests, 144 quadratic rounds and 180 perturbation checks OK
+Direct reinterpretation counterexample OK. No FS, GPU, PCS execution or timing.

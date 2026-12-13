@@ -1,0 +1,1 @@
+Checked fp64_dense n=20, 8 slots, 32 blocks, 4 slices, 4096 raw bytes, 256 compressed bytes. Raw sum and full commitment agree. Rejected compressed sum, wrong slot and altered image.

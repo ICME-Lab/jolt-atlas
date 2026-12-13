@@ -1,0 +1,29 @@
+d limit 268435455
+segments Counter({'G': 12, 'A': 12, 'H': 1}) sum Q 578705664 max Q 32005120
+G None trees 1 max bits 98.0 alpha work 2
+A None trees 1 max bits 99.0 alpha work 1
+H None trees 1 max bits 97.0 alpha work 3
+ordinary cap None keys 21474836480 32-plane cells 318767104 trees 25 unbatched key coordinates 10557 sum of segment maxima 21474836455
+G 27 trees 9 max bits 101.0 alpha work 2
+A 27 trees 4 max bits 101.0 alpha work 1
+H 27 trees 9 max bits 101.0 alpha work 3
+ordinary cap 27 keys 18522046464 32-plane cells 291717120 trees 165 unbatched key coordinates 56367 sum of segment maxima 3355443175
+ordinary cap 26 keys 18522046464 32-plane cells 482770944 trees 282 unbatched key coordinates 91350 sum of segment maxima 1677721575
+ordinary cap 22 keys 18522046464 32-plane cells 7523008512 trees 4416 unbatched key coordinates 1020096 sum of segment maxima 104857575
+digits Counter({27: 13, 26: 12}) sum degrees 2550136807
+alpha expected trials ordinary 80
+tau 128 live ZZ 2313158656 25 union bits 123.3561 padded v Counter({27: 13, 26: 12})
+tau 112 live ZZ 2024013824 25 union bits 107.3561 padded v Counter({27: 13, 26: 12})
+tau 108 live ZZ 1951727616 25 union bits 103.3561 padded v Counter({27: 13, 26: 12})
+tau 105 live ZZ 1897512960 25 union bits 100.3561 padded v Counter({27: 13, 26: 12})
+tau 104 live ZZ 1879441408 25 union bits 99.3561 padded v Counter({27: 13, 26: 12})
+tau 100 live ZZ 1807155200 25 union bits 95.3561 padded v Counter({27: 13, 26: 12})
+tau 96 live ZZ 1734868992 25 union bits 91.3561 padded v Counter({27: 13, 26: 12})
+ordinary + digit separate maxima 27 268437502 99.999989 remaining units -2047
+ordinary + digit separate maxima 26 201328638 100.415023 remaining units 67106817
+shared first failure max with digit shift 100.999978
+Q 25 sum bits 98.891745
+separate low/high, ordinary cap 27 201326590 100.415038 remaining units 67108865
+digit 32-plane cells before/after 1638400 1024000
+example partial union with tau=112 100.40334434654153
+ordinary key reduction 0.13749999999999996 plane reduction 0.08485814144736847

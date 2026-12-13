@@ -156,20 +156,23 @@ def rss(pid):
 def run(name, cmd, releases=None):
     before = peak = gpu_bytes()
     high = samples = host = 0
+    max_probe_s = 0.0
     edges = []
     started = time.monotonic()
     log = job / (name + ".log")
     with log.open("xb") as logf:
         proc = sp.Popen(cmd, env=env, stdout=logf, stderr=sp.STDOUT)
         while proc.poll() is None:
-            now = time.monotonic() - started
+            before_probe = time.monotonic()
             peak = max(peak, gpu_bytes())
             if samples % 4 == 0:
                 cur, hi = rss(proc.pid)
                 host = max(host, cur)
                 high = max(high, hi)
+            max_probe_s = max(max_probe_s, time.monotonic() - before_probe)
             if releases:
                 while len(edges) < len(releases) and releases[len(edges)].is_file():
+                    now = time.monotonic() - started
                     edges.append(now)
                     print(name, "batch", len(edges), round(now, 3), flush=True)
             time.sleep(0.01)
@@ -186,6 +189,7 @@ def run(name, cmd, releases=None):
         "host_peak_rss_bytes": host,
         "largest_process_hwm_bytes": high,
         "samples": samples,
+        "maximum_memory_probe_s": max_probe_s,
         "release_s": edges,
         "steady_s": intervals,
     }

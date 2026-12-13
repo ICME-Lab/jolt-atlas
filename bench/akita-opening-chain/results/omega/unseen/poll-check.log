@@ -1,0 +1,4 @@
+Synthetic clock. File appears at 1 s during a memory probe that ends at 3 s.
+one batch 1 0
+one batch 1 3
+Earlier observation 0 corrected observation 3 measured probe 3

@@ -1,0 +1,154 @@
+Current sampled-weight experiment on Mac. Snapshot before any H100 execution.
+c28b1 selected 64 indices_sha256 ee1bfe804309cb04790b0162c3599348644048aec90bc8c4a880a340e9ccaa69 seal_present yes rounds absent opening absent
+c28b24 selected 64 indices_sha256 2f68e4c3c29a4090d0d94d64940cc75679619197800b1c44f0e3254aaa4cae1d seal_present yes rounds absent opening absent
+c29b1 selected 128 indices_sha256 5c5c94b10ba950e17526d57329baad2b7b9367d4723c6d223cf5fc7588861f28 seal_present yes rounds absent opening absent
+c29b24 selected 128 indices_sha256 cc700908bd9c100d245776898b3715c164c38ff050d262c973722ec71a5224fd seal_present yes rounds absent opening absent
+c30b1 selected 256 indices_sha256 859df98d27560f02b2072f6d746e95e27690136efa1fbbfaeebad97e240f1b84 seal_present yes rounds absent opening absent
+c30b24 selected 256 indices_sha256 6216a1b206a7419b716588223142b3d79a59fb383b196fc3f2b354b7f8afecff seal_present yes rounds absent opening absent
+All four local preflight outputs matched sampled-preflight.log.
+gpu/build/sm_90/libakita_cuda.a local build only 0feb2de4d678f10567f5799972ae546523491677906548f770df74e8d3f967be
+data/bridge local build only dbcee9da0c87dd9c49b93643fee6686532d989b1e5a7aee45fbcb2e55fa83d50
+data/pcs local build only b732f97508c50eabcc4149afadf7aca1ed662101b16029814d1dd2747b0d5db8
+data/activation local build only 547a79d3b79111ae81688cbeccc1aa01899fedba17c6d1ce2b1efcb3e30e20b4
+data/walk local build only edf58dfc34a492b046ed5ca98b076cd66152b029897b7dc470a7634a784d67b4
+The 64/128/256-column entries are synthetic test inputs. No GPU proof, full-size composition check, storage timing or speedup was observed for these cases.
+
+Runpod billing snapshot from 11:00 to 15:24 JST, hourly buckets, GPU charges only, USD.
+Four GPU-bearing rows in the first hour. No later GPU charge in the returned data. Billing does not identify the experimental inputs.
+0.00278349 0.01077750 0.00753381 0.00789453 combined 0.02898932. Excludes disk-only rows. Pod list empty.
+
+Four retained A40 captures matched tracked logs after stripping outer whitespace.
+akita-cp-out/gpu-first.log aeb5a9963ef48e7b7156c00640da4cfce2dd4e3322e966096af78cffb2793651 akita-native.log line 60
+akita-cp-out/gpu.log 04125f99ea4e8e86956e2d489dc32860fc0878dec65e45042e362f9a3cb3d567 akita-native.log line 82
+ph5/gpu1.log 4f0bcec0a844d0cb4f68e46cae7e31094e20bd2a65d169587d5b4f2348ef1cfc model-bridge.log line 84
+ph5/gpu.log b62a34c57bd74cac32f016571ff40ac6adbf3885038454edcab897e121eb51af model-bridge.log line 90
+Arithmetic checks passed 16384. Attention 137/137 per mode. Initial token checks 184/184 random and 176/184 clear. Rerun 184/184 random and 203/203 clear with explicit zero-mask checks.
+A40 fold control, medians of 31 measured runs after 3 warmups, per configuration
+fold=initial unfused_ms 0.37552 fused_ms 0.24976 ratio 1.50352 scratch_saved_bytes 67108864
+fold=0 unfused_ms 0.394496 fused_ms 0.251584 ratio 1.56805 scratch_saved_bytes 67108864
+fold=1 unfused_ms 0.724032 fused_ms 0.48976 ratio 1.47834 scratch_saved_bytes 67108864
+The figures compare a local reduction with and without fusion. No PCS timing is inferred.
+
+Supplementary host diagnostics from the same research window. Keep separate from device speed and later revised trials.
+ph5/native.log e60c178c3d24448ab1ac67128510fba9ababaa4e6181c1834936fc931d0394bf
+ga_calls=24 active_keys=9613568 count_transfers_rejected=24
+projection_ms=274 native_psc_with_controls_ms=296 inner_width=65536 psc_bytes=920 direct_rounds=22 direct_ms=101 direct_bytes=720 changed_rounds_rejected=44 changed_end_rejected=1
+products=141 cells=2655232 commit_ms=36 open_ms=211 verify_ms=4 commitment_bytes=471 pcs_bytes=69281 verified=1 altered_opening_rejected=1
+ga_calls=24 active_keys=9613568 count_transfers_rejected=24
+recommitted_bad_product_rejected=1 stage=cubic_identity
+ph5/term.log 5d970be6b971cfb90562f6d8fc81541c9ad26babaf4ae650cdde489a67e8be9c
+terms=73 arrays=44 reused_terms=4 columns=2322424 term_cells=267774006 column_crossings=49 dense_s=11.360566 carry_s=7.474652 matched=1
+ph5/term1.log 5d970be6b971cfb90562f6d8fc81541c9ad26babaf4ae650cdde489a67e8be9c
+duplicate of ph5/term.log
+ph5/trace 437faaf2ed39fb7270b240dd12adefab051cdc6761f8f2ce0d8418b6d90e5ad1
+layers=8 tokens=64 checked=[336, 473, 346, 199] products=141
+identical_tensors=191
+public_product_bytes=21241856 replay_products=141
+changed_first_q_product=0 logits_sha256=61b9bb729108f2518e881d70d102bbbf2b6cd3fbe6d9d7f7b47d51a9cfe7e78c
+G=0 call=R16a keys=524288 occupied=32755
+G=0 call=R16b keys=851968 occupied=63779
+G=0 call=R16c keys=460288 occupied=56993
+G=0 call=R8 keys=1166336 occupied=256
+G=0 call=FC keys=524800 occupied=2475
+G=0 call=FS keys=262272 occupied=788
+G=0 call=FL keys=262144 occupied=52818
+G=0 call=R16d keys=262144 occupied=1463
+G=1 call=R16a keys=524288 occupied=32758
+G=1 call=R16b keys=851968 occupied=63717
+G=1 call=R16c keys=460288 occupied=56996
+G=1 call=R8 keys=1166336 occupied=256
+G=1 call=FC keys=524800 occupied=2438
+G=1 call=FS keys=262272 occupied=795
+G=1 call=FL keys=262144 occupied=52871
+G=1 call=R16d keys=262144 occupied=1420
+A=0 call=KR keys=49152 occupied=11331
+A=0 call=KFD keys=49152 occupied=33
+A=0 call=R16 keys=263168 occupied=64015
+A=0 call=WH keys=131072 occupied=36
+A=1 call=KR keys=49152 occupied=11317
+A=1 call=KFD keys=49152 occupied=39
+A=1 call=R16 keys=263168 occupied=63972
+A=1 call=WH keys=131072 occupied=36
+identical_tensors=191
+public_product_bytes=21241856 replay_products=141
+changed_first_q_product=1 logits_sha256=61b9bb729108f2518e881d70d102bbbf2b6cd3fbe6d9d7f7b47d51a9cfe7e78c
+G=0 call=R16a keys=524288 occupied=32755
+G=0 call=R16b keys=851968 occupied=63779
+G=0 call=R16c keys=460288 occupied=56993
+G=0 call=R8 keys=1166336 occupied=256
+G=0 call=FC keys=524800 occupied=2475
+G=0 call=FS keys=262272 occupied=788
+G=0 call=FL keys=262144 occupied=52818
+G=0 call=R16d keys=262144 occupied=1463
+G=1 call=R16a keys=524288 occupied=32758
+G=1 call=R16b keys=851968 occupied=63717
+G=1 call=R16c keys=460288 occupied=56996
+G=1 call=R8 keys=1166336 occupied=256
+G=1 call=FC keys=524800 occupied=2438
+G=1 call=FS keys=262272 occupied=795
+G=1 call=FL keys=262144 occupied=52871
+G=1 call=R16d keys=262144 occupied=1420
+A=0 call=KR keys=49152 occupied=11331
+A=0 call=KFD keys=49152 occupied=33
+A=0 call=R16 keys=263168 occupied=64015
+A=0 call=WH keys=131072 occupied=36
+A=1 call=KR keys=49152 occupied=11317
+A=1 call=KFD keys=49152 occupied=39
+A=1 call=R16 keys=263168 occupied=63972
+A=1 call=WH keys=131072 occupied=36
+ph5/trace2 437faaf2ed39fb7270b240dd12adefab051cdc6761f8f2ce0d8418b6d90e5ad1
+duplicate of ph5/trace
+ph5/control 45d6d062f751113cd4bdd0de614d665a798665e7990382e549f274583a6f521c
+proof of work: up to 32 bits counted in 38 rounds; with it the least round has 128.00 bits, without it 96.23 bits
+YES
+ph5/control2 e3b476a7acbae1b9778fc827cac41a4892e061f93214420024489a62cb3629b6
+proof of work: up to 32 bits counted in 38 rounds; with it the least round has 128.00 bits, without it 96.23 bits
+YES
+ph5/guide24 3e83b485b18224e0664511517511118449937baab2abebd99034aa68a0aed185
+bits=24 links=3 moments=9 shared_reads=2 cells=1451684468 chunks=92 padded=1543503872 endpoint_bytes=1472
+root_output_len=917667840 recursive_folds=5
+links=3 catalog_validated=true opening_executed=false
+bits=24 links=25 moments=75 shared_reads=24 cells=10585335373 chunks=681 padded=11425284096 endpoint_bytes=10896
+root_output_len=6792551424 recursive_folds=5
+links=25 catalog_validated=true opening_executed=false
+ph5/guide26 e3616de03b2ba54d468e316ebb66e74a4f25158a4479c5a44feea4d37d4e1361
+bits=26 links=3 moments=9 shared_reads=2 cells=1451684468 chunks=27 padded=1811939328 endpoint_bytes=432
+root_output_len=609101824 recursive_folds=5
+links=3 catalog_validated=true opening_executed=false
+bits=26 links=25 moments=75 shared_reads=24 cells=10585335373 chunks=202 padded=13555990528 endpoint_bytes=3232
+root_output_len=4556800000 recursive_folds=5
+links=25 catalog_validated=true opening_executed=false
+akita-cp-out/shell.log a1af2008bc94cec06221a91affc8c4bf4f28a263e7b680ed6895e7cf1458886e
+chain: a value that the prover sends is missing or not in canonical form
+chain: a value that the prover sends is missing or not in canonical form
+chain: a nonce does not give the proof of work that its round asks for
+chain: a value that the prover sends is missing or not in canonical form
+chain: a nonce is missing
+ok
+The earlier single terminal run predates the cache comparison in model-bridge.log. The two verifier controls refer to the original FlashProve statement. The setup-capacity refusal is recorded separately in model-bridge.log.
+
+Tracked results changed in this research window before this snapshot. SHA-256 over each file.
+akita-native.log 7712738217397bca1b1be1045edf2a8a309b395cbaeaf3b42667d9ff905b5ba8
+cd-check.log 6832913ad4074c2b50f6156000ea2651ce9e35b8fbc9dbcfdda7d99a94f163d5
+expiry.log 8dfe702dc14900329f5f0ed64b6027b91d5c65efe98499d11bd26a67fcc3f58b
+hundred.log 33c97f7ee60477df5c068e40ee2c77a99e82fa5fe71f3a9ac70ac9ac5a38cbc5
+model-bridge.log c4fd80b9981acd4003ef7018f8e145d26f8fc56f9416c987331d47e01275560c
+native-linear.log febbdef14bf45d9086ddb0579acd6ce745d4613b155252160aca102d5549c720
+native-pcs.log 97d77a83e7f9d330c2e3e9f307f60c2a5e4398a8e3653cab378496202c7d6bd6
+native-sources.log 1db9deaf50e1ce58c2677064dc5398c4693d82b18a9421dcb94c3a520aec7fc5
+phase14-cost.log c39516314150726616a2272f61b083be9a8841d75b814882aca1337093a4c242
+quadratic-budget.log 17c73395cb8c36db7757997dbb6d7ec450faf443a1acd64f7040771eba9a4f02
+retained-axis.log 69f0e860af70d789e1710b2feaee4b13ae380ea51affaef958b29e0f8dc1587a
+sampled-preflight.log ca0c84f5b1614f809e105828090ec68c301ff373e8c5e314e795406245ea6987
+shared-lin.log f3ee6553d82968ddb54ac9e8859dfc242ebee412e6931fc51d0c762fb3c2c355
+source-footprint.log b2c9979f28604d4aeb2a791a4830ab7b005aed0e418fcdabe5ab303227b65565
+weight-cross.log 34495b12835c28b053f7722e09e8e70b312504e895bbab41bd4b717172da677b
+weight-geometry.csv 576878c6480abe157418e8ba52014127c405bf509b94eaead793a021ea3cbc6c
+weight-outer.log d12b2d6ee0dd2c1eaccd9d659a32743061dae971838e22b806526c9ba95edc51
+weight-plan-exclusions.log efb05ae858d5061abe0775d4484d85aae1a88cdadb099aa6676845c6e0014f2f
+weight-plan.csv 03f0c3378ae4394ae3b0e7238b0143b21e1a8890ca75174a631a03178c2359c4
+weight-slots.csv 4235247fb9f5068097df16dda323c3f302eb5fd8a7793608799e1a722e55ffc8
+
+Provisional row blocking study. Snapshot of weight-row-blocks.log, SHA-256 64aac00c141308a6bfc5789488847d5a87b00ffd3dea2de0737512105079266e
+The complete source output is tracked in weight-row-blocks.log at 53808808b.
+Checked headroom against the Akita modulus and recomputed the byte counts and MAC counts for B=24, k=128. Honest cases are reported by the source. No independent rerun of the identities or hardware throughput measurement. Storage times are conditional on the stated bandwidth.

@@ -1,0 +1,7 @@
+D P retained contracted 2048 128 64 4096
+qa 1 live 33555456 full-slab cells 31457280 fraction 0.937471 ceil-slab cells 37748736 power2-row cells 50331648
+af+as 48 live 6598365840 full-slab cells 6185779200 fraction 0.937471 ceil-slab cells 7422935040 power2-row cells 9897246720
+all M 152 live 8253508901 full-slab cells 7629996032 fraction 0.924455 ceil-slab cells 9307222016 power2-row cells 12379877376
+25 bijections and identities passed. Opposite mutations preserve only the unweighted sum.
+All 25 coefficient-kernel mutations preserve the target. Source consistency is mandatory.
+TIE degree 14, fixed-residual bound bits 124.1926450779424

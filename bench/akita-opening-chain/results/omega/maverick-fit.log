@@ -1,0 +1,502 @@
+physical or cgroup minimum 334999998464
+13.46 download GB 10.74 MB/s 797.4
+19.04 download GB 20.4 MB/s 1071.2
+26.44 download GB 30.06 MB/s 1137.1
+36.19 download GB 40.8 MB/s 1127.4
+42.01 download GB 50.88 MB/s 1211.2
+45.61 download GB 60.55 MB/s 1327.3
+52.6 download GB 70.21 MB/s 1334.7
+59.92 download GB 80.95 MB/s 1351.0
+67.89 download GB 90.61 MB/s 1334.7
+77.64 download GB 100.71 MB/s 1297.2
+82.78 download GB 110.38 MB/s 1333.3
+92.6 download GB 120.04 MB/s 1296.4
+100.57 download GB 130.78 MB/s 1300.3
+108.39 download GB 140.44 MB/s 1295.6
+119.01 download GB 150.54 MB/s 1265.0
+127.45 download GB 160.21 MB/s 1257.0
+134.37 download GB 170.95 MB/s 1272.2
+142.24 download GB 180.61 MB/s 1269.7
+151.57 download GB 190.39 MB/s 1256.1
+160.16 download GB 200.05 MB/s 1249.1
+170.46 download GB 210.79 MB/s 1236.6
+180.98 download GB 220.45 MB/s 1218.1
+187.72 download GB 231.06 MB/s 1230.9
+216.64 Llama-4-Maverick-17B-128E-Instruct-UD-Q4_K_XL-00005-of-00005.gguf a7dc3e15efbd08d0c6fedbf7be73cecabeb4b8120cde5af1b8abc46c9852cb72 match
+226.97 Llama-4-Maverick-17B-128E-Instruct-UD-Q4_K_XL-00004-of-00005.gguf 5dbe3bdc6c29830655f7c71e9b05766cc161307eff405dc9875d8becaff21aa0 match
+227.52 Llama-4-Maverick-17B-128E-Instruct-UD-Q4_K_XL-00003-of-00005.gguf 2f74972e1b1ea1fc28f370e87533a8e509a34febab7fa6afb0923118d50930df match
+227.9 Llama-4-Maverick-17B-128E-Instruct-UD-Q4_K_XL-00002-of-00005.gguf d8e9f010b88c8cea88753d90467431da241f997ff3cf2cc7d958cfd9e0c9f8ca match
+229.57 Llama-4-Maverick-17B-128E-Instruct-UD-Q4_K_XL-00001-of-00005.gguf 6e2b84934ae72ce77611e0612f7b3cccaf75b363c630f45a8faafccea999562a match
+2.15.0+cu132 2.5.4 NVIDIA H100 80GB HBM3
+231.6 start ./weight_sums --eres
+weight_sums: shards: 5
+weight_sums: tensors: 531, committed tensors: 434, threads: 64
+weight_sums: 1 of 434: blk.1.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 2 of 434: blk.11.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 3 of 434: blk.13.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 4 of 434: blk.0.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 5 of 434: blk.10.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 6 of 434: blk.11.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 7 of 434: blk.1.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 8 of 434: blk.13.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 9 of 434: blk.1.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 10 of 434: blk.15.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 11 of 434: blk.13.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 12 of 434: blk.12.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 13 of 434: blk.11.attn_v.weight, 5242880 elements, 0.5 s
+weight_sums: 14 of 434: blk.0.attn_k.weight, 5242880 elements, 0.5 s
+weight_sums: 15 of 434: blk.12.attn_k.weight, 5242880 elements, 0.5 s
+weight_sums: 16 of 434: blk.10.attn_v.weight, 5242880 elements, 0.5 s
+weight_sums: 17 of 434: blk.14.attn_v.weight, 5242880 elements, 0.5 s
+weight_sums: 18 of 434: blk.14.attn_k.weight, 5242880 elements, 0.5 s
+weight_sums: 19 of 434: blk.15.attn_k.weight, 5242880 elements, 0.5 s
+weight_sums: 20 of 434: blk.15.attn_v.weight, 5242880 elements, 0.5 s
+weight_sums: 21 of 434: blk.16.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 22 of 434: blk.16.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 23 of 434: blk.17.attn_k.weight, 5242880 elements, 0.5 s
+weight_sums: 24 of 434: blk.17.attn_v.weight, 5242880 elements, 0.5 s
+weight_sums: 25 of 434: blk.17.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 26 of 434: blk.1.attn_q.weight, 26214400 elements, 1.2 s
+weight_sums: 27 of 434: blk.10.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 28 of 434: blk.0.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 29 of 434: blk.11.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 30 of 434: blk.13.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 31 of 434: blk.1.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 32 of 434: blk.1.ffn_down_shexp.weight, 41943040 elements, 1.7 s
+weight_sums: 33 of 434: blk.11.attn_q.weight, 26214400 elements, 1.7 s
+weight_sums: 34 of 434: blk.0.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 35 of 434: blk.13.attn_q.weight, 26214400 elements, 1.7 s
+weight_sums: 36 of 434: blk.12.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 37 of 434: blk.10.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 38 of 434: blk.18.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 39 of 434: blk.18.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 40 of 434: blk.16.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 41 of 434: blk.14.attn_output.weight, 26214400 elements, 1.9 s
+weight_sums: 42 of 434: blk.19.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 43 of 434: blk.19.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 44 of 434: blk.14.attn_q.weight, 26214400 elements, 2.1 s
+weight_sums: 45 of 434: blk.15.attn_q.weight, 26214400 elements, 2.1 s
+weight_sums: 46 of 434: blk.16.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 47 of 434: blk.12.attn_output.weight, 26214400 elements, 2.2 s
+weight_sums: 48 of 434: blk.19.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 49 of 434: blk.17.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 50 of 434: blk.15.attn_output.weight, 26214400 elements, 2.3 s
+weight_sums: 51 of 434: blk.11.ffn_down_shexp.weight, 41943040 elements, 2.5 s
+weight_sums: 52 of 434: blk.2.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 53 of 434: blk.2.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 54 of 434: blk.13.ffn_up_shexp.weight, 41943040 elements, 2.6 s
+weight_sums: 55 of 434: blk.17.attn_q.weight, 26214400 elements, 2.3 s
+weight_sums: 56 of 434: blk.1.ffn_gate_shexp.weight, 41943040 elements, 2.8 s
+weight_sums: 57 of 434: blk.11.ffn_up_shexp.weight, 41943040 elements, 2.8 s
+weight_sums: 58 of 434: blk.15.ffn_down_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 59 of 434: blk.20.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 60 of 434: blk.13.ffn_down_shexp.weight, 41943040 elements, 3.1 s
+weight_sums: 61 of 434: blk.18.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 62 of 434: blk.17.ffn_up_shexp.weight, 41943040 elements, 1.9 s
+weight_sums: 63 of 434: blk.20.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 64 of 434: blk.1.ffn_up_shexp.weight, 41943040 elements, 3.2 s
+weight_sums: 65 of 434: blk.15.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 66 of 434: blk.15.ffn_gate_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 67 of 434: blk.0.ffn_down.weight, 83886080 elements, 3.3 s
+weight_sums: 68 of 434: blk.17.ffn_down_shexp.weight, 41943040 elements, 2.5 s
+weight_sums: 69 of 434: blk.21.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 70 of 434: blk.21.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 71 of 434: blk.19.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 72 of 434: blk.18.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 73 of 434: blk.21.attn_v.weight, 5242880 elements, 0.2 s
+weight_sums: 74 of 434: blk.11.ffn_gate_shexp.weight, 41943040 elements, 3.4 s
+weight_sums: 75 of 434: blk.13.ffn_gate_shexp.weight, 41943040 elements, 3.5 s
+weight_sums: 76 of 434: blk.22.attn_v.weight, 5242880 elements, 0.2 s
+weight_sums: 77 of 434: blk.19.attn_q.weight, 26214400 elements, 1.9 s
+weight_sums: 78 of 434: blk.22.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 79 of 434: blk.20.attn_q.weight, 26214400 elements, 1.2 s
+weight_sums: 80 of 434: blk.0.ffn_up.weight, 83886080 elements, 3.8 s
+weight_sums: 81 of 434: blk.12.ffn_down.weight, 83886080 elements, 3.8 s
+weight_sums: 82 of 434: blk.10.ffn_down.weight, 83886080 elements, 3.9 s
+weight_sums: 83 of 434: blk.2.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 84 of 434: blk.23.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 85 of 434: blk.17.ffn_gate_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 86 of 434: blk.23.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 87 of 434: blk.23.attn_v.weight, 5242880 elements, 0.2 s
+weight_sums: 88 of 434: blk.2.attn_q.weight, 26214400 elements, 1.9 s
+weight_sums: 89 of 434: blk.20.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 90 of 434: blk.19.ffn_down_shexp.weight, 41943040 elements, 2.5 s
+weight_sums: 91 of 434: blk.24.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 92 of 434: blk.21.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 93 of 434: blk.24.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 94 of 434: blk.21.attn_q.weight, 26214400 elements, 1.9 s
+weight_sums: 95 of 434: blk.22.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 96 of 434: blk.19.ffn_gate_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 97 of 434: blk.19.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 98 of 434: blk.23.attn_q.weight, 26214400 elements, 1.2 s
+weight_sums: 99 of 434: blk.22.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 100 of 434: blk.21.ffn_gate_shexp.weight, 41943040 elements, 1.9 s
+weight_sums: 101 of 434: blk.23.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 102 of 434: blk.25.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 103 of 434: blk.25.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 104 of 434: blk.25.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 105 of 434: blk.23.ffn_down_shexp.weight, 41943040 elements, 1.7 s
+weight_sums: 106 of 434: blk.18.ffn_gate.weight, 83886080 elements, 3.8 s
+weight_sums: 107 of 434: blk.14.ffn_down.weight, 83886080 elements, 5.7 s
+weight_sums: 108 of 434: blk.21.ffn_down_shexp.weight, 41943040 elements, 2.6 s
+weight_sums: 109 of 434: blk.12.ffn_up.weight, 83886080 elements, 5.7 s
+weight_sums: 110 of 434: blk.24.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 111 of 434: blk.10.ffn_gate.weight, 83886080 elements, 5.7 s
+weight_sums: 112 of 434: blk.0.ffn_gate.weight, 83886080 elements, 5.8 s
+weight_sums: 113 of 434: blk.12.ffn_gate.weight, 83886080 elements, 5.8 s
+weight_sums: 114 of 434: blk.26.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 115 of 434: blk.23.ffn_up_shexp.weight, 41943040 elements, 2.0 s
+weight_sums: 116 of 434: blk.14.ffn_gate.weight, 83886080 elements, 6.0 s
+weight_sums: 117 of 434: blk.10.ffn_up.weight, 83886080 elements, 6.0 s
+weight_sums: 118 of 434: blk.26.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 119 of 434: blk.14.ffn_up.weight, 83886080 elements, 6.1 s
+weight_sums: 120 of 434: blk.27.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 121 of 434: blk.27.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 122 of 434: blk.16.ffn_down.weight, 83886080 elements, 5.7 s
+weight_sums: 123 of 434: blk.21.ffn_up_shexp.weight, 41943040 elements, 3.0 s
+weight_sums: 124 of 434: blk.24.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 125 of 434: blk.27.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 126 of 434: blk.25.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 127 of 434: blk.28.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 128 of 434: blk.16.ffn_gate.weight, 83886080 elements, 6.2 s
+weight_sums: 129 of 434: blk.16.ffn_up.weight, 83886080 elements, 6.2 s
+weight_sums: 130 of 434: blk.25.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 131 of 434: blk.25.ffn_down_shexp.weight, 41943040 elements, 1.7 s
+weight_sums: 132 of 434: blk.27.attn_output.weight, 26214400 elements, 1.0 s
+weight_sums: 133 of 434: blk.28.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 134 of 434: blk.23.ffn_gate_shexp.weight, 41943040 elements, 3.0 s
+weight_sums: 135 of 434: blk.18.ffn_down.weight, 83886080 elements, 5.3 s
+weight_sums: 136 of 434: blk.29.attn_k.weight, 5242880 elements, 0.2 s
+weight_sums: 137 of 434: blk.25.ffn_gate_shexp.weight, 41943040 elements, 1.9 s
+weight_sums: 138 of 434: blk.27.attn_q.weight, 26214400 elements, 1.2 s
+weight_sums: 139 of 434: blk.29.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 140 of 434: blk.26.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 141 of 434: blk.25.ffn_up_shexp.weight, 41943040 elements, 1.7 s
+weight_sums: 142 of 434: blk.29.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 143 of 434: blk.22.ffn_up.weight, 83886080 elements, 3.9 s
+weight_sums: 144 of 434: blk.26.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 145 of 434: blk.2.ffn_down.weight, 83886080 elements, 5.4 s
+weight_sums: 146 of 434: blk.18.ffn_up.weight, 83886080 elements, 5.9 s
+weight_sums: 147 of 434: blk.3.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 148 of 434: blk.22.ffn_gate.weight, 83886080 elements, 4.4 s
+weight_sums: 149 of 434: blk.28.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 150 of 434: blk.29.attn_output.weight, 26214400 elements, 1.1 s
+weight_sums: 151 of 434: blk.3.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 152 of 434: blk.3.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 153 of 434: blk.20.ffn_down.weight, 83886080 elements, 5.3 s
+weight_sums: 154 of 434: blk.2.ffn_gate.weight, 83886080 elements, 5.9 s
+weight_sums: 155 of 434: blk.2.ffn_up.weight, 83886080 elements, 5.8 s
+weight_sums: 156 of 434: blk.28.attn_q.weight, 26214400 elements, 1.9 s
+weight_sums: 157 of 434: blk.30.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 158 of 434: blk.27.ffn_down_shexp.weight, 41943040 elements, 2.6 s
+weight_sums: 159 of 434: blk.3.attn_output.weight, 26214400 elements, 1.2 s
+weight_sums: 160 of 434: blk.20.ffn_gate.weight, 83886080 elements, 5.8 s
+weight_sums: 161 of 434: blk.20.ffn_up.weight, 83886080 elements, 5.7 s
+weight_sums: 162 of 434: blk.30.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 163 of 434: blk.22.ffn_down.weight, 83886080 elements, 5.4 s
+weight_sums: 164 of 434: blk.29.ffn_down_shexp.weight, 41943040 elements, 1.7 s
+weight_sums: 165 of 434: blk.29.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 166 of 434: blk.31.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 167 of 434: blk.27.ffn_up_shexp.weight, 41943040 elements, 2.8 s
+weight_sums: 168 of 434: blk.31.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 169 of 434: blk.29.ffn_up_shexp.weight, 41943040 elements, 1.9 s
+weight_sums: 170 of 434: blk.31.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 171 of 434: blk.29.ffn_gate_shexp.weight, 41943040 elements, 1.9 s
+weight_sums: 172 of 434: blk.27.ffn_gate_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 173 of 434: blk.32.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 174 of 434: blk.3.attn_q.weight, 26214400 elements, 1.9 s
+weight_sums: 175 of 434: blk.30.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 176 of 434: blk.32.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 177 of 434: blk.3.ffn_gate_shexp.weight, 41943040 elements, 1.9 s
+weight_sums: 178 of 434: blk.24.ffn_down.weight, 83886080 elements, 5.4 s
+weight_sums: 179 of 434: blk.30.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 180 of 434: blk.31.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 181 of 434: blk.33.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 182 of 434: blk.31.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 183 of 434: blk.3.ffn_down_shexp.weight, 41943040 elements, 2.7 s
+weight_sums: 184 of 434: blk.32.attn_q.weight, 26214400 elements, 1.1 s
+weight_sums: 185 of 434: blk.24.ffn_up.weight, 83886080 elements, 5.7 s
+weight_sums: 186 of 434: blk.24.ffn_gate.weight, 83886080 elements, 5.8 s
+weight_sums: 187 of 434: blk.33.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 188 of 434: blk.33.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 189 of 434: blk.32.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 190 of 434: blk.3.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 191 of 434: blk.26.ffn_down.weight, 83886080 elements, 5.4 s
+weight_sums: 192 of 434: blk.34.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 193 of 434: blk.31.ffn_down_shexp.weight, 41943040 elements, 2.5 s
+weight_sums: 194 of 434: blk.26.ffn_gate.weight, 83886080 elements, 5.7 s
+weight_sums: 195 of 434: blk.34.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 196 of 434: blk.26.ffn_up.weight, 83886080 elements, 5.8 s
+weight_sums: 197 of 434: blk.33.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 198 of 434: blk.35.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 199 of 434: blk.31.ffn_gate_shexp.weight, 41943040 elements, 2.8 s
+weight_sums: 200 of 434: blk.31.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 201 of 434: blk.28.ffn_down.weight, 83886080 elements, 5.3 s
+weight_sums: 202 of 434: blk.33.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 203 of 434: blk.35.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 204 of 434: blk.30.ffn_up.weight, 83886080 elements, 3.7 s
+weight_sums: 205 of 434: blk.35.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 206 of 434: blk.28.ffn_gate.weight, 83886080 elements, 5.7 s
+weight_sums: 207 of 434: blk.34.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 208 of 434: blk.28.ffn_up.weight, 83886080 elements, 5.8 s
+weight_sums: 209 of 434: blk.34.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 210 of 434: blk.36.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 211 of 434: blk.33.ffn_down_shexp.weight, 41943040 elements, 2.6 s
+weight_sums: 212 of 434: blk.35.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 213 of 434: blk.36.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 214 of 434: blk.33.ffn_gate_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 215 of 434: blk.33.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 216 of 434: blk.32.ffn_up.weight, 83886080 elements, 3.8 s
+weight_sums: 217 of 434: blk.35.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 218 of 434: blk.37.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 219 of 434: blk.30.ffn_down.weight, 83886080 elements, 5.4 s
+weight_sums: 220 of 434: blk.37.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 221 of 434: blk.36.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 222 of 434: blk.35.ffn_gate_shexp.weight, 41943040 elements, 1.9 s
+weight_sums: 223 of 434: blk.37.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 224 of 434: blk.30.ffn_gate.weight, 83886080 elements, 5.7 s
+weight_sums: 225 of 434: blk.35.ffn_down_shexp.weight, 41943040 elements, 2.7 s
+weight_sums: 226 of 434: blk.36.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 227 of 434: blk.37.attn_q.weight, 26214400 elements, 1.2 s
+weight_sums: 228 of 434: blk.38.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 229 of 434: blk.32.ffn_down.weight, 83886080 elements, 5.4 s
+weight_sums: 230 of 434: blk.37.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 231 of 434: blk.35.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 232 of 434: blk.38.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 233 of 434: blk.32.ffn_gate.weight, 83886080 elements, 5.8 s
+weight_sums: 234 of 434: blk.39.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 235 of 434: blk.34.ffn_up.weight, 83886080 elements, 4.4 s
+weight_sums: 236 of 434: blk.38.attn_q.weight, 26214400 elements, 1.2 s
+weight_sums: 237 of 434: blk.39.attn_v.weight, 5242880 elements, 0.2 s
+weight_sums: 238 of 434: blk.37.ffn_gate_shexp.weight, 41943040 elements, 1.9 s
+weight_sums: 239 of 434: blk.38.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 240 of 434: blk.39.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 241 of 434: blk.37.ffn_down_shexp.weight, 41943040 elements, 2.6 s
+weight_sums: 242 of 434: blk.34.ffn_down.weight, 83886080 elements, 5.3 s
+weight_sums: 243 of 434: blk.37.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 244 of 434: blk.34.ffn_gate.weight, 83886080 elements, 5.8 s
+weight_sums: 245 of 434: blk.39.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 246 of 434: blk.39.attn_q.weight, 26214400 elements, 1.7 s
+weight_sums: 247 of 434: blk.4.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 248 of 434: blk.39.ffn_down_shexp.weight, 41943040 elements, 1.7 s
+weight_sums: 249 of 434: blk.4.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 250 of 434: blk.36.ffn_down.weight, 83886080 elements, 5.4 s
+weight_sums: 251 of 434: blk.40.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 252 of 434: blk.4.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 253 of 434: blk.36.ffn_gate.weight, 83886080 elements, 5.8 s
+weight_sums: 254 of 434: blk.36.ffn_up.weight, 83886080 elements, 5.8 s
+weight_sums: 255 of 434: blk.4.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 256 of 434: blk.39.ffn_gate_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 257 of 434: blk.40.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 258 of 434: blk.39.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 259 of 434: blk.41.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 260 of 434: blk.38.ffn_down.weight, 83886080 elements, 5.3 s
+weight_sums: 261 of 434: blk.40.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 262 of 434: blk.40.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 263 of 434: blk.41.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 264 of 434: blk.38.ffn_gate.weight, 83886080 elements, 5.8 s
+weight_sums: 265 of 434: blk.41.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 266 of 434: blk.41.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 267 of 434: blk.38.ffn_up.weight, 83886080 elements, 5.8 s
+weight_sums: 268 of 434: blk.4.ffn_gate.weight, 83886080 elements, 3.7 s
+weight_sums: 269 of 434: blk.41.attn_q.weight, 26214400 elements, 1.9 s
+weight_sums: 270 of 434: blk.42.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 271 of 434: blk.4.ffn_down.weight, 83886080 elements, 5.0 s
+weight_sums: 272 of 434: blk.42.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 273 of 434: blk.42.attn_q.weight, 26214400 elements, 1.2 s
+weight_sums: 274 of 434: blk.42.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 275 of 434: blk.41.ffn_down_shexp.weight, 41943040 elements, 2.6 s
+weight_sums: 276 of 434: blk.43.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 277 of 434: blk.4.ffn_up.weight, 83886080 elements, 5.8 s
+weight_sums: 278 of 434: blk.41.ffn_gate_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 279 of 434: blk.41.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 280 of 434: blk.40.ffn_down.weight, 83886080 elements, 5.1 s
+weight_sums: 281 of 434: blk.43.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 282 of 434: blk.40.ffn_gate.weight, 83886080 elements, 5.8 s
+weight_sums: 283 of 434: blk.43.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 284 of 434: blk.40.ffn_up.weight, 83886080 elements, 5.8 s
+weight_sums: 285 of 434: blk.43.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 286 of 434: blk.43.attn_q.weight, 26214400 elements, 1.9 s
+weight_sums: 287 of 434: blk.44.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 288 of 434: blk.42.ffn_gate.weight, 83886080 elements, 3.7 s
+weight_sums: 289 of 434: blk.43.ffn_down_shexp.weight, 41943040 elements, 2.6 s
+weight_sums: 290 of 434: blk.44.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 291 of 434: blk.44.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 292 of 434: blk.44.attn_q.weight, 26214400 elements, 1.1 s
+weight_sums: 293 of 434: blk.43.ffn_gate_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 294 of 434: blk.42.ffn_down.weight, 83886080 elements, 5.0 s
+weight_sums: 295 of 434: blk.43.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 296 of 434: blk.45.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 297 of 434: blk.45.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 298 of 434: blk.42.ffn_up.weight, 83886080 elements, 5.8 s
+weight_sums: 299 of 434: blk.45.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 300 of 434: blk.45.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 301 of 434: blk.45.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 302 of 434: blk.44.ffn_up.weight, 83886080 elements, 3.7 s
+weight_sums: 303 of 434: blk.45.ffn_down_shexp.weight, 41943040 elements, 2.7 s
+weight_sums: 304 of 434: blk.44.ffn_down.weight, 83886080 elements, 4.9 s
+weight_sums: 305 of 434: blk.46.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 306 of 434: blk.45.ffn_gate_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 307 of 434: blk.44.ffn_gate.weight, 83886080 elements, 5.8 s
+weight_sums: 308 of 434: blk.46.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 309 of 434: blk.46.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 310 of 434: blk.45.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 311 of 434: blk.46.attn_q.weight, 26214400 elements, 1.9 s
+weight_sums: 312 of 434: blk.47.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 313 of 434: blk.47.attn_output.weight, 26214400 elements, 1.7 s
+weight_sums: 314 of 434: blk.47.attn_q.weight, 26214400 elements, 1.9 s
+weight_sums: 315 of 434: blk.46.ffn_down.weight, 83886080 elements, 5.0 s
+weight_sums: 316 of 434: blk.47.attn_v.weight, 5242880 elements, 0.4 s
+weight_sums: 317 of 434: blk.46.ffn_gate.weight, 83886080 elements, 5.8 s
+weight_sums: 318 of 434: blk.46.ffn_up.weight, 83886080 elements, 5.8 s
+weight_sums: 319 of 434: blk.47.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 320 of 434: blk.47.ffn_down_shexp.weight, 41943040 elements, 2.6 s
+weight_sums: 321 of 434: blk.47.ffn_gate_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 322 of 434: blk.47.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 323 of 434: blk.5.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 324 of 434: blk.5.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 325 of 434: blk.5.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 326 of 434: blk.5.attn_v.weight, 5242880 elements, 0.3 s
+weight_sums: 327 of 434: blk.11.ffn_up_exps.weight, 5368709120 elements, 241.1 s
+weight_sums: 328 of 434: blk.5.ffn_down_shexp.weight, 41943040 elements, 1.8 s
+weight_sums: 329 of 434: blk.31.ffn_down_exps.weight, 5368709120 elements, 239.9 s
+weight_sums: 330 of 434: blk.5.ffn_gate_inp.weight, 655360 elements, 0.0 s
+weight_sums: 331 of 434: blk.5.ffn_gate_shexp.weight, 41943040 elements, 3.0 s
+weight_sums: 332 of 434: blk.39.ffn_down_exps.weight, 5368709120 elements, 237.7 s
+weight_sums: 333 of 434: blk.5.ffn_up_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 334 of 434: blk.6.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 335 of 434: blk.6.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 336 of 434: blk.11.ffn_down_exps.weight, 5368709120 elements, 260.3 s
+weight_sums: 337 of 434: blk.6.attn_q.weight, 26214400 elements, 1.8 s
+weight_sums: 338 of 434: blk.6.attn_v.weight, 5242880 elements, 0.2 s
+weight_sums: 339 of 434: blk.6.ffn_gate.weight, 83886080 elements, 3.8 s
+weight_sums: 340 of 434: blk.6.ffn_down.weight, 83886080 elements, 5.0 s
+weight_sums: 341 of 434: blk.7.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 342 of 434: blk.7.attn_output.weight, 26214400 elements, 1.5 s
+weight_sums: 343 of 434: blk.6.ffn_up.weight, 83886080 elements, 3.7 s
+weight_sums: 344 of 434: blk.7.attn_v.weight, 5242880 elements, 0.2 s
+weight_sums: 345 of 434: blk.7.attn_q.weight, 26214400 elements, 1.9 s
+weight_sums: 346 of 434: blk.7.ffn_down_shexp.weight, 41943040 elements, 2.5 s
+weight_sums: 347 of 434: blk.15.ffn_down_exps.weight, 5368709120 elements, 272.9 s
+weight_sums: 348 of 434: blk.7.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 349 of 434: blk.7.ffn_gate_shexp.weight, 41943040 elements, 2.9 s
+weight_sums: 350 of 434: blk.33.ffn_down_exps.weight, 5368709120 elements, 274.6 s
+weight_sums: 351 of 434: blk.31.ffn_up_exps.weight, 5368709120 elements, 276.4 s
+weight_sums: 352 of 434: blk.8.attn_k.weight, 5242880 elements, 0.4 s
+weight_sums: 353 of 434: blk.7.ffn_up_shexp.weight, 41943040 elements, 2.1 s
+weight_sums: 354 of 434: blk.41.ffn_down_exps.weight, 5368709120 elements, 266.8 s
+weight_sums: 355 of 434: blk.25.ffn_gate_exps.weight, 5368709120 elements, 282.1 s
+weight_sums: 356 of 434: blk.17.ffn_up_exps.weight, 5368709120 elements, 286.3 s
+weight_sums: 357 of 434: blk.8.attn_output.weight, 26214400 elements, 1.6 s
+weight_sums: 358 of 434: blk.8.attn_v.weight, 5242880 elements, 0.2 s
+weight_sums: 359 of 434: blk.9.attn_k.weight, 5242880 elements, 0.3 s
+weight_sums: 360 of 434: blk.3.ffn_down_exps.weight, 5368709120 elements, 280.3 s
+weight_sums: 361 of 434: blk.9.attn_output.weight, 26214400 elements, 1.0 s
+weight_sums: 362 of 434: blk.8.attn_q.weight, 26214400 elements, 1.7 s
+weight_sums: 363 of 434: blk.9.attn_v.weight, 5242880 elements, 0.2 s
+weight_sums: 364 of 434: blk.9.attn_q.weight, 26214400 elements, 1.1 s
+weight_sums: 365 of 434: blk.45.ffn_up_exps.weight, 5368709120 elements, 257.8 s
+weight_sums: 366 of 434: blk.9.ffn_gate_inp.weight, 655360 elements, 0.1 s
+weight_sums: 367 of 434: blk.9.ffn_down_shexp.weight, 41943040 elements, 1.6 s
+weight_sums: 368 of 434: blk.8.ffn_down.weight, 83886080 elements, 3.4 s
+weight_sums: 369 of 434: blk.8.ffn_gate.weight, 83886080 elements, 3.7 s
+weight_sums: 370 of 434: blk.9.ffn_gate_shexp.weight, 41943040 elements, 1.8 s
+weight_sums: 371 of 434: blk.17.ffn_down_exps.weight, 5368709120 elements, 291.8 s
+weight_sums: 372 of 434: blk.9.ffn_up_shexp.weight, 41943040 elements, 1.8 s
+weight_sums: 373 of 434: blk.8.ffn_up.weight, 83886080 elements, 5.8 s
+weight_sums: 374 of 434: blk.45.ffn_down_exps.weight, 5368709120 elements, 265.3 s
+weight_sums: 375 of 434: blk.29.ffn_up_exps.weight, 5368709120 elements, 288.5 s
+weight_sums: 376 of 434: blk.13.ffn_gate_exps.weight, 5368709120 elements, 296.7 s
+weight_sums: 377 of 434: blk.21.ffn_down_exps.weight, 5368709120 elements, 294.1 s
+weight_sums: 378 of 434: blk.39.ffn_gate_exps.weight, 5368709120 elements, 282.6 s
+weight_sums: 379 of 434: blk.19.ffn_down_exps.weight, 5368709120 elements, 301.8 s
+weight_sums: 380 of 434: blk.19.ffn_gate_exps.weight, 5368709120 elements, 305.2 s
+weight_sums: 381 of 434: blk.23.ffn_down_exps.weight, 5368709120 elements, 307.7 s
+weight_sums: 382 of 434: blk.23.ffn_up_exps.weight, 5368709120 elements, 308.2 s
+weight_sums: 383 of 434: blk.47.ffn_gate_exps.weight, 5368709120 elements, 274.2 s
+weight_sums: 384 of 434: blk.1.ffn_up_exps.weight, 5368709120 elements, 314.4 s
+weight_sums: 385 of 434: blk.43.ffn_down_exps.weight, 5368709120 elements, 290.5 s
+weight_sums: 386 of 434: blk.39.ffn_up_exps.weight, 5368709120 elements, 298.1 s
+weight_sums: 387 of 434: blk.27.ffn_down_exps.weight, 5368709120 elements, 308.7 s
+weight_sums: 388 of 434: blk.25.ffn_down_exps.weight, 5368709120 elements, 309.7 s
+weight_sums: 389 of 434: blk.23.ffn_gate_exps.weight, 5368709120 elements, 313.2 s
+weight_sums: 390 of 434: blk.11.ffn_gate_exps.weight, 5368709120 elements, 317.1 s
+weight_sums: 391 of 434: blk.21.ffn_gate_exps.weight, 5368709120 elements, 314.1 s
+weight_sums: 392 of 434: blk.13.ffn_down_exps.weight, 5368709120 elements, 317.9 s
+weight_sums: 393 of 434: blk.35.ffn_down_exps.weight, 5368709120 elements, 306.0 s
+weight_sums: 394 of 434: blk.3.ffn_gate_exps.weight, 5368709120 elements, 311.6 s
+weight_sums: 395 of 434: blk.21.ffn_up_exps.weight, 5368709120 elements, 316.8 s
+weight_sums: 396 of 434: blk.29.ffn_down_exps.weight, 5368709120 elements, 314.9 s
+weight_sums: 397 of 434: blk.27.ffn_up_exps.weight, 5368709120 elements, 316.3 s
+weight_sums: 398 of 434: blk.15.ffn_gate_exps.weight, 5368709120 elements, 322.9 s
+weight_sums: 399 of 434: blk.3.ffn_up_exps.weight, 5368709120 elements, 316.5 s
+weight_sums: 400 of 434: blk.37.ffn_down_exps.weight, 5368709120 elements, 311.3 s
+weight_sums: 401 of 434: output.weight, 1034485760 elements, 35.0 s
+weight_sums: 402 of 434: blk.35.ffn_gate_exps.weight, 5368709120 elements, 315.0 s
+weight_sums: 403 of 434: blk.29.ffn_gate_exps.weight, 5368709120 elements, 319.8 s
+weight_sums: 404 of 434: blk.43.ffn_gate_exps.weight, 5368709120 elements, 303.2 s
+weight_sums: 405 of 434: blk.1.ffn_down_exps.weight, 5368709120 elements, 329.0 s
+weight_sums: 406 of 434: token_embd.weight, 1034485760 elements, 38.0 s
+weight_sums: 407 of 434: blk.25.ffn_up_exps.weight, 5368709120 elements, 324.2 s
+weight_sums: 408 of 434: blk.15.ffn_up_exps.weight, 5368709120 elements, 329.6 s
+weight_sums: 409 of 434: blk.19.ffn_up_exps.weight, 5368709120 elements, 328.2 s
+weight_sums: 410 of 434: blk.45.ffn_gate_exps.weight, 5368709120 elements, 302.3 s
+weight_sums: 411 of 434: blk.5.ffn_down_exps.weight, 5368709120 elements, 282.9 s
+weight_sums: 412 of 434: blk.17.ffn_gate_exps.weight, 5368709120 elements, 332.3 s
+weight_sums: 413 of 434: blk.37.ffn_up_exps.weight, 5368709120 elements, 318.9 s
+weight_sums: 414 of 434: blk.33.ffn_gate_exps.weight, 5368709120 elements, 323.0 s
+weight_sums: 415 of 434: blk.1.ffn_gate_exps.weight, 5368709120 elements, 335.3 s
+weight_sums: 416 of 434: blk.27.ffn_gate_exps.weight, 5368709120 elements, 329.8 s
+weight_sums: 417 of 434: blk.13.ffn_up_exps.weight, 5368709120 elements, 336.2 s
+weight_sums: 418 of 434: blk.47.ffn_down_exps.weight, 5368709120 elements, 298.0 s
+weight_sums: 419 of 434: blk.31.ffn_gate_exps.weight, 5368709120 elements, 327.9 s
+weight_sums: 420 of 434: blk.41.ffn_up_exps.weight, 5368709120 elements, 315.8 s
+weight_sums: 421 of 434: blk.43.ffn_up_exps.weight, 5368709120 elements, 312.7 s
+weight_sums: 422 of 434: blk.35.ffn_up_exps.weight, 5368709120 elements, 325.8 s
+weight_sums: 423 of 434: blk.33.ffn_up_exps.weight, 5368709120 elements, 327.5 s
+weight_sums: 424 of 434: blk.41.ffn_gate_exps.weight, 5368709120 elements, 317.7 s
+weight_sums: 425 of 434: blk.37.ffn_gate_exps.weight, 5368709120 elements, 325.1 s
+weight_sums: 426 of 434: blk.47.ffn_up_exps.weight, 5368709120 elements, 300.4 s
+weight_sums: 427 of 434: blk.7.ffn_down_exps.weight, 5368709120 elements, 107.8 s
+weight_sums: 428 of 434: blk.5.ffn_gate_exps.weight, 5368709120 elements, 134.9 s
+weight_sums: 429 of 434: blk.9.ffn_down_exps.weight, 5368709120 elements, 103.3 s
+weight_sums: 430 of 434: blk.5.ffn_up_exps.weight, 5368709120 elements, 141.9 s
+weight_sums: 431 of 434: blk.9.ffn_gate_exps.weight, 5368709120 elements, 106.0 s
+weight_sums: 432 of 434: blk.7.ffn_up_exps.weight, 5368709120 elements, 120.1 s
+weight_sums: 433 of 434: blk.7.ffn_gate_exps.weight, 5368709120 elements, 126.1 s
+weight_sums: 434 of 434: blk.9.ffn_up_exps.weight, 5368709120 elements, 109.1 s
+weight_sums: wrote ./gguf/wsums.txt, 399.8 s
+631.4 complete ./weight_sums --eres
+631.4 wsums.txt 689cd1d0e84e6c6059cd1c4056c8532a436d88f7fa3803d835d2964be33eb519 match
+631.4 calibration_set.npy a2ce04bd55b1b6fa2b9148744e087f5a2a484c1b3d525ea9fb2fc1ab8c6c2c02 match
+631.4 start /usr/local/bin/python3 -B
+shards: 5, layers: 48, layers with experts: 24, width: 5120, windows: 32, tokens per window: 1024, device: cuda
+wrote 313 maxima to ./fit/maxima.json and the scales of 48 layers to ./fit/words.json
+layer 1: the shared expert's down projection is made 2 bits coarser, to share one shift with the routed expert's
+layer 5: the shared expert's down projection is made 3 bits coarser, to share one shift with the routed expert's
+layer 7: the shared expert's down projection is made 1 bit coarser, to share one shift with the routed expert's
+layer 13: the shared expert's down projection is made 1 bit coarser, to share one shift with the routed expert's
+layer 17: the shared expert's down projection is made 3 bits coarser, to share one shift with the routed expert's
+layer 21: the shared expert's down projection is made 1 bit coarser, to share one shift with the routed expert's
+layer 23: the shared expert's down projection is made 1 bit coarser, to share one shift with the routed expert's
+layer 27: the routed expert's down projection is made 1 bit coarser, to share one shift with the shared expert's
+layer 31: the shared expert's down projection is made 2 bits coarser, to share one shift with the routed expert's
+layer 33: the routed expert's down projection is made 1 bit coarser, to share one shift with the shared expert's
+layer 37: the routed expert's down projection is made 1 bit coarser, to share one shift with the shared expert's
+layer 39: the shared expert's down projection is made 1 bit coarser, to share one shift with the routed expert's
+layer 41: the routed expert's down projection is made 2 bits coarser, to share one shift with the shared expert's
+layer 45: the shared expert's down projection is made 3 bits coarser, to share one shift with the routed expert's
+layer 47: the shared expert's down projection is made 1 bit coarser, to share one shift with the routed expert's
+777.6 complete /usr/local/bin/python3 -B
+777.6 start /usr/local/bin/python3 -B
+w2p ew 433 of 433 absent 0 wide 0 tensors 434
+w2p layers 48 moe 24 klwords 696
+w2p moved 2
+w2p policy 91803480b032dc993722b50d552703024f2e78a991c7a239852855177772ee0d
+w2p kl df29bd823d62431945c3124138ed52e1f677db9224c4196505a91663ac48ab1a
+w2p end 0
+778.98 complete /usr/local/bin/python3 -B
+778.98 KL.bin df29bd823d62431945c3124138ed52e1f677db9224c4196505a91663ac48ab1a match
+778.98 start /usr/local/bin/python3 -B
+779.0 complete /usr/local/bin/python3 -B
+779.0 public model ready

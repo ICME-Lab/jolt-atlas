@@ -44,6 +44,29 @@ python3 compare.py model --batch 24 --step 6 --batches 5 --tag service
 
 `-spool` と `-most-batches` を使い、初回の証明が出るまでの時間、以降のバッチ完了の間隔、起動と終了を含む壁時計時間を分ける。比較時には同じマシンで二方式を順に走らせる。重みを読む二回の走査は元のまま残る。Akita の呼び出しはバッチ単位で直列に行い、同時に複数バッチを開示する `-overlap` は使わない。ピーク GPU 使用量は NVML のデバイス全体の使用量、ホストはプロセス群の RSS を外部から標本化する。短いピークを逃す可能性がある。検証時間は検証器の同時起動数に依存する。
 
+## Akita 版だけで依頼を処理する
+
+比較をせずに Akita 版だけで 24 件を処理するには、較正後の GPU 上で `python3 compare.py model --only akita --batch 24 --step 6 --batches 1 --tag akita-only` を実行する。`cp_commit` は同じ作業ディレクトリに `model/ID` があれば省く。`--tag` は新しいものにする。既にある証明の検証だけを繰り返すときは、元と同じ引数に `--verify-only` を足す。
+
+独自の一件には [FlashProve の単一バッチ用インターフェイス](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/examples/maverick/run.sh)を使える。比較が終わった GPU 上で `model/isk` と重みを残し、`tokens.bin` に公開可能な 1,024 個のトークン ID をリトルエンディアンの unsigned 32 ビットで保存した場合のコマンドを示す。最後のトークンの次の一語を証明する。性能表の対象は `-spool` での処理である。
+
+```sh
+set -eu
+umask 077
+mkdir -p one/in
+python3 make_request.py model/config/policy.txt one/in/query.req tokens.bin
+akita/cp_prove -isk model/isk -public-weights public-seed.bin \
+    -in one/in -out one/out -in-step 1 -memory lean
+```
+
+検証者は自分の入力と公開情報に加え、`query.y` と `query.proof` を受け取る。手元でビルドした `akita/cp_verify` だけで検証できる。ここで `model/config` と `model/ivk` は公開の設定、検証鍵とエントリーのディレクトリである。終了状態 0、`YES`、`protocol=akita-omega-v1`、照合したモデル ID と検査した位置を確認する。
+
+```sh
+akita/cp_verify model/config model/ivk one/in/query.req one/out/query.y one/out/query.proof \
+    -id c7982f8a090b5e47c2f04e3b10bda65600d53322480cdd8f3ded328529271f46 \
+    -next-token -j 2
+```
+
 ## 一件を切り出して手元で検証する
 
 `compare.py` の完了後、GPU 側の同じ作業ディレクトリで `python3 bundle.py model/service 1 wikitext.tgz` を実行する。番号は初回バッチの依頼を 0 から数える。0 が公開例、1 が検証用文章の先頭である。`bundle.py` は検証用の公開情報とこの依頼だけを取り出す。作成済みのファイルは上書きしない。

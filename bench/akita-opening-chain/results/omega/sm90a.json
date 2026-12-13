@@ -1,0 +1,16 @@
+{
+  "base": {
+    "bytes": 84076485,
+    "sha256": "f2f6fd6d529ad6fec40ca3768d154025c9055adee4964143f0c3d138ddc00fb9",
+    "module_id": "_5b8963db_11_cp_prove_cu__Znwm",
+    "occurrences": 536
+  },
+  "hyb": {
+    "bytes": 84076485,
+    "sha256": "7d8223e3b9d69da158c1a7d306a1f6ec6cfa8f7149e2fa141227d309f43142a0",
+    "module_id": "_80ae5474_11_cp_prove_cu__Znwm",
+    "occurrences": 536
+  },
+  "normalized_sha256": "09973de802fdaa2649880e783045173ec8618f79fdc95bc9d16c12b7941bf921",
+  "substitution": "__CP_PROVE__"
+}

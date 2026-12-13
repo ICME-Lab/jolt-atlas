@@ -1,0 +1,5 @@
+make_calibration_set: parquet file: train.parquet, 6357543 bytes, SHA-256 e83889baabc497075506f91975be5fac0d45c5290b6b20582c8cd1e853d0c9f7
+make_calibration_set: first tokenizer file: first.json, 1842764 bytes, SHA-256 f7b50bcf6d6672eade5e43514d48e9c1e4e63a56aef7b14acdaca94ce93436f7
+make_calibration_set: second tokenizer file: second.json, 27948578 bytes, SHA-256 172c9eb4beafc72601690da3ccfcede5c2e6806a8d5ec1fca33e22acea8023a4
+make_calibration_set: drew 128 rows of 2048 ids from the 2874559 ids that the first tokenizer gives for the 36718 rows of text. They are not written. As a .npy file they have 1048704 bytes and SHA-256 8cd63f617d474124a50ee052eae2fd0be603ea45f191ec8ccb4f443f676fb58c
+make_calibration_set: wrote calibration_set.npy: shape (32, 1024), 131200 bytes, SHA-256 a2ce04bd55b1b6fa2b9148744e087f5a2a484c1b3d525ea9fb2fc1ab8c6c2c02. The prose has 370151 characters, and the second tokenizer gives 83095 ids for it. 2 pairs of the first 48 drawn rows overlap.

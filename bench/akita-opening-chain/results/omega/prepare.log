@@ -1,0 +1,9 @@
+physical or cgroup minimum 334999998464
+name, driver_version, memory.total [MiB], memory.used [MiB], pci.bus_id
+vCPUs 4
+2890000 100000
+Filesystem      Size  Used Avail Use% Mounted on
+overlay         300G  378M  300G   1% /
+compiler_sample: 324 values are the same on the GPU and on the CPU; the kernel has 80 bytes of local memory per thread
+runtime 3.12.3 2.15.0+cu132 2.5.4 True
+prepared

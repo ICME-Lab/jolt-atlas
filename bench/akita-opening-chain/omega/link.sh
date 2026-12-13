@@ -18,5 +18,5 @@ if [[ $target == device || $target == all ]]; then
 fi
 if [[ $target == prover || $target == all ]]; then
   nvcc -std=c++17 -arch=sm_90a -cudart shared "$o/prove.o" "$o"/keeper{,2,3}.o \
-    "$o"/{bridge.o,device.o,akita.a} -Xlinker -l:libcrypto.so.3 -lcublas -lcuda -ldl -o "$out/prove_akita"
+    "$o"/{bridge.o,device.o,akita.a} -Xlinker -l:libcrypto.so.3 -lcublasLt -lcublas -lcuda -ldl -o "$out/prove_akita"
 fi

@@ -1,0 +1,13 @@
+cp_commit: phase weights: 0.0 s
+cp_commit: phase check: 0.2 s
+cp_commit: phase anchor-table: 0.5 s
+cp_commit: phase key-file: 6.4 s
+PART PASSED: key
+cp_commit: phase anchor-judge: 0.8 s
+cp_commit: phase anchor-files: 0.0 s
+commitment ID: 41ac8e7543481ddc41c8e7d151473561821c7d126aca6973ef65489bfa8d5fe3
+cp_commit: phase leaf-0-table: 0.5 s
+cp_commit: phase leaf-0-entry: 1.5 s
+PART PASSED: leaf
+cp_commit: phase leaf-0-judge: 0.8 s
+cp_commit: phase leaf-0-files: 0.0 s

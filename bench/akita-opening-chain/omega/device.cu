@@ -1,6 +1,7 @@
 #include <cuda_runtime.h>
 #include "device.hpp"
 #include "dense_opening.cuh"
+#include "workspace.cuh"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -416,6 +417,16 @@ std::vector<uint8_t> open(const H &context, const X *statement) {
     fprintf(stderr,"AKITA-OMEGA work_rounds=%u peak_borrowed_bytes=%zu peak_extra_bytes=%zu\n",
             active->work.n,pool.peak_borrowed,pool.peak_extra);
     active.reset();
+    // Akita normally caches up to 64 MiB of released graph buffers. The
+    // FlashProve loan ends here, including all buffers held in that cache.
+    {
+        auto &cache=scratch_pool();
+        std::lock_guard guard(cache.lock);
+        require(cache.live.empty(),"scratch still in use");
+        for (auto &b : cache.free) check(omega_free(b.pointer),"return cached scratch");
+        cache.free.clear();
+        cache.free_bytes=0;
+    }
     require(pool.live.empty(),"buffers outstanding");
     return proof;
 }

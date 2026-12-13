@@ -1,0 +1,12 @@
+{
+  "changed-request": "refused by the stage request: a nonce does not give the proof of work that its round asks for",
+  "changed-y": "refused by the stage request: the proof is about another reply",
+  "missing": "refused by the stage request: Akita Omega: packet length",
+  "opening": "refused by the stage request: Akita Omega: opening or inner product",
+  "path": "refused by the stage request: Akita Omega: opening or inner product",
+  "payload": "refused by the stage request: Akita Omega: opening or inner product",
+  "private-table": "refused by the stage request: Akita Omega: opening or inner product",
+  "range": "refused by the stage request: Akita Omega: opening or inner product",
+  "shared-table": "refused by the stage request: Akita Omega: opening or inner product",
+  "substituted": "refused by the stage request: Akita Omega: opening or inner product"
+}

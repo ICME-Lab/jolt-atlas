@@ -1,0 +1,14 @@
+{
+  "akita": "b2a2506e0f3b4f86321106d253c4a8521c434e99",
+  "builder": "nvidia/cuda:13.3.0-devel-ubuntu24.04",
+  "cpu": 208,
+  "cpu_max": "2890000 100000",
+  "disk": 322105933824,
+  "environment": "runtime 3.12.3 2.15.0+cu132 2.5.4 True",
+  "flashprove": "9e2bdd8ff5bf9c62f18263d7dac189b0400b260c",
+  "gpu": "NVIDIA H100 80GB HBM3, 81559 MiB, 595.112.13",
+  "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+  "model_id_source": "FlashProve examples/maverick/expected.txt",
+  "price": 4.39,
+  "ram": 334999998464
+}

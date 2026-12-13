@@ -1,0 +1,69 @@
+{
+  "akita": {
+    "elapsed_s": 4.224422,
+    "exit": 0,
+    "gpu_peak_bytes": 6183256064,
+    "gpu_start_bytes": 501219328,
+    "host_peak_rss_bytes": 1079894016,
+    "largest_process_hwm_bytes": 1079894016,
+    "mean_bytes": 3914873.0,
+    "mean_verification_s": 1.4060519999999999,
+    "release_s": [
+      3.9880045270256232
+    ],
+    "samples": 385,
+    "steady_s": [],
+    "to_last_window_tokens_per_second": 32.09625243215718,
+    "yes": 2
+  },
+  "change_percent": {
+    "elapsed_s": 19.79921,
+    "gpu_peak_bytes": 2.1834,
+    "host_peak_rss_bytes": 5.97854,
+    "mean_bytes": -5.72196,
+    "mean_verification_s": -14.08979,
+    "to_last_window_tokens_per_second": -16.54509
+  },
+  "commit": {
+    "elapsed_s": 13.750549,
+    "exit": 0,
+    "gpu_peak_bytes": 78224621568,
+    "gpu_start_bytes": 501219328,
+    "host_peak_rss_bytes": 1171693568,
+    "largest_process_hwm_bytes": 964763648,
+    "release_s": [],
+    "samples": 1299,
+    "steady_s": []
+  },
+  "comparison": {
+    "answers_identical": true,
+    "batch": 2,
+    "batches": 1,
+    "first_y": 284,
+    "ident": "41ac8e7543481ddc41c8e7d151473561821c7d126aca6973ef65489bfa8d5fe3",
+    "model": "small",
+    "paired": 2,
+    "request_sha256": "55655047a089095c99fac8cd13c30481c011c13c1816f27874705098220fbbe5",
+    "step": 1,
+    "tokens": 64
+  },
+  "native": {
+    "elapsed_s": 3.526252,
+    "exit": 0,
+    "gpu_peak_bytes": 6051135488,
+    "gpu_start_bytes": 501219328,
+    "host_peak_rss_bytes": 1018974208,
+    "largest_process_hwm_bytes": 1018974208,
+    "mean_bytes": 4152476.0,
+    "mean_verification_s": 1.636653,
+    "release_s": [
+      3.328185418009525
+    ],
+    "samples": 324,
+    "steady_s": [],
+    "to_last_window_tokens_per_second": 38.459395713761786,
+    "yes": 2
+  },
+  "threads_per_verifier": 2,
+  "verification_workers": 3
+}

@@ -257,6 +257,9 @@ def serve(side):
 
 
 def verify(side, key, request, y, proof, negative=False):
+    first, end = struct.unpack_from("<II", request.read_bytes(), 4 * tokens)
+    assert 0 <= first < end == tokens
+    claim = "next-token" if first + 1 == end else "exact-match"
     cmd = [
         root / side / "cp_verify",
         config,
@@ -282,7 +285,9 @@ def verify(side, key, request, y, proof, negative=False):
     elif (
         r.returncode
         or not re.search(r"(?m)^YES$", log)
-        or "claim=exact-match" not in log
+        or f"status=0 claim={claim} id={ident} " not in log
+        or f" r={first} e={end} T={tokens} " not in log
+        or " y=yes policy=exact-match " not in log
     ):
         raise RuntimeError(f"{key}: verify status {r.returncode}, {log[-620:]}")
     if (

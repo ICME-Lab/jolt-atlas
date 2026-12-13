@@ -1,0 +1,8 @@
+---- stage key ---- 1 thread(s), 0.622 s
+STAGE PASSED WITH WORK: key
+---- stage leaf ---- 1 thread(s), 0.614 s
+STAGE PASSED WITH WORK: leaf
+---- stage request ---- 2 thread(s), 1.539 s
+STAGE PASSED WITH WORK: request
+result-v1 status=0 claim=exact-match id=41ac8e7543481ddc41c8e7d151473561821c7d126aca6973ef65489bfa8d5fe3 bits=128 work=32 work-rounds=38 least-round=128.00 least-round-without-work=96.23 commitment-assumed-rounds=49 record=1 r=15 e=64 T=64 tokens=16..63 y=yes policy=exact-match C=256 theta=256 cap=0 s=16 sh=8 sT=4 F=24 above-clip=0 leaf=0 stages=key,leaf,request dw=8 build=93afdaf592393a54ebd17b681d1c03295eb883f0161ff0e6ab872a3b39939595
+YES

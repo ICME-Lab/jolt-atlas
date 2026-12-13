@@ -47,12 +47,50 @@ The [planner](src/bin/segment-plan.rs) counts each owned array once and
 uses three base words for U3. ZZ and BZ use one word each. It packs each
 moment independently. The 48-layer inventory gives 75 moments,
 24 cross-segment reads and 10,585,335,373 base words before padding.
-At 24 index bits per chunk this requires 681 chunks (85.125 GiB at
-8 bytes per cell). At 26 bits it needs 202 (101 GiB). These are array
-sizes, excluding weights and opening workspace. Even the source data
-would exceed an A40 if stored expanded and resident. Retain packed
-sources, process tiles, and measure the cost of rereading after each
-challenge. A successful planner run validates a catalog only.
+## Source volume and residency
+
+The [byte count](research/source-footprint.py) on the full layout for
+one request gives the following [logical totals](results/source-footprint.log)
+in GiB. Shared reads are excluded. Each narrow M symbol represents up
+to three signed bytes. The narrow estimate charges three even for a
+short last symbol.
+
+| Source | Narrow representation | Dense base words |
+| --- | ---: | ---: |
+| M | 23.060 | 61.493 |
+| ZZ and BZ | 4.312 | 17.247 |
+| U3 | 0.127 | 0.127 |
+| Before padding | 27.499 | 78.867 |
+
+Rounding each moment to 128 MiB chunks (24 index bits) adds 6.258 GiB
+for 681 chunks totaling 85.125 GiB. At 26 bits the total rises to 101 GiB.
+The largest individual segment totals 1.603 GiB narrow or 4.750 GiB
+dense with 24-bit chunk padding. These sums exclude weights, commitment
+state and scratch space. None measure peak allocation. FlashProve's
+[table layout](../../../FlashProve/prover/engine/lay.cuh) may widen rows
+for marks, padding or mixed types. Its [chain](../../../FlashProve/prover/prover/chain_run.cuh)
+returns previous tables during the next segment.
+
+The [CPU replay](src/bin/flashprove-ga/replay.rs) keeps a packed field
+vector and passes borrowed chunks to dense constructors, retaining all
+commitment handles for the opening. Scaling this directly risks extra
+copies. A joint opening must retain access to earlier values. Keep
+commitments on schedule and test expanding tiles from compact backing
+storage on demand. Measure host and device peaks separately, including
+overlapping segments, opening state, transfers and rereads, against the
+same FlashProve workload.
+
+## Scope of the adapter
+
+Keep the 141-product replay, regenerated lookup counts, 13 groups and
+custom dot-product PSC as test fixtures only. The replay uses FlashProve
+integer inference and PSC primitives but defines a separate statement.
+Reuse native G, A, H, lookup, weight and verifier reductions through
+doorH and close_by_frame. Port field arithmetic for the new prime.
+Replace the commitment and opening operations with their transcript
+dependencies, ownership and authenticated terminal checks. Direct is a
+candidate reduction of the resulting equation. It does not require a
+second proof of the individual model products.
 
 ## Terminal coefficient evaluation
 

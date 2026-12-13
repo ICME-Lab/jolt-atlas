@@ -1,0 +1,9 @@
+Full layout, one request, logical source sizes only
+M cells=8253508901 words=8253508901 dense_GiB=61.493433 narrow_GiB=23.060037
+ZZ cells=2313158656 words=2313158656 dense_GiB=17.234375 narrow_GiB=4.308594
+BZ cells=1638400 words=1638400 dense_GiB=0.012207 narrow_GiB=0.003052
+U3 cells=5676472 words=17029416 dense_GiB=0.126879 narrow_GiB=0.126879
+dense_GiB=78.866894 padding_GiB=6.258106
+narrow_unpadded total_GiB=27.498562 largest_link_GiB=1.602689
+dense_padded total_GiB=85.125000 largest_link_GiB=4.750000
+one_chunk_MiB=128

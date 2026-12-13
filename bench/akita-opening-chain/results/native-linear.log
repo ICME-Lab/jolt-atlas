@@ -1,0 +1,11 @@
+16 ring tests, 512 strided subring products, 16 valid and 16 mutated fork identities passed
+algebraic challenges only, not a sampler or a SIS security test
+independent X/Y, nonlinear square, reused block challenge counterexamples OK
+QK P 512 unused features 5120 response lanes 1048576 live X+Y 11534336 linear map outputs 393216
+V P 256 unused features 2048 response lanes 524288 live X+Y 6291456 linear map outputs 65536
+QKV P 512 unused features 4096 response lanes 1048576 live X+Y 12582912 linear map outputs 458752
+O P 512 unused features 6144 response lanes 1048576 live X+Y 10485760 linear map outputs 327680
+QKV 48 layers field projection + degree-2 inner sumcheck units 2160 bits 116.92318440294918
+16 coordinates support 128 local extraction bits 124.0
+qa rank two coefficient identity OK 4096 64
+ZZ rank two coefficient identity OK 128 2048

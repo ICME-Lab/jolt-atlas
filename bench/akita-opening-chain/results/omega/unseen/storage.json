@@ -1,0 +1,68 @@
+{
+  "buffer_sizes_bytes": {
+    "digits": 4294967296,
+    "first_fold_reusing_digit_buffer": 4294967296,
+    "mixed_left": 1677721600,
+    "omega": 73826304,
+    "public_limbs": 1845657600
+  },
+  "client_public_files_bytes": 6471604,
+  "common_model_and_keys_bytes": 234295147527,
+  "difference_in_prover_binary_bytes": -16697816,
+  "difference_in_verifier_binary_bytes": 23508288,
+  "files": {
+    "akita/cp_prove": {
+      "bytes": 51122144,
+      "files": 1
+    },
+    "akita/cp_verify": {
+      "bytes": 26258880,
+      "files": 1
+    },
+    "akita/setup/29": {
+      "bytes": 33561252,
+      "files": 3
+    },
+    "gguf": {
+      "bytes": 232134720243,
+      "files": 12
+    },
+    "model shards": {
+      "bytes": 232134674688,
+      "files": 5
+    },
+    "model/config": {
+      "bytes": 230388,
+      "files": 3
+    },
+    "model/isk": {
+      "bytes": 2153955648,
+      "files": 12
+    },
+    "model/ivk": {
+      "bytes": 6241216,
+      "files": 2
+    },
+    "native/cp_prove": {
+      "bytes": 67819960,
+      "files": 1
+    },
+    "native/cp_verify": {
+      "bytes": 2750592,
+      "files": 1
+    },
+    "settings": {
+      "bytes": 32,
+      "files": 1
+    }
+  },
+  "online_prover_extra_bytes": 16863436,
+  "pcs_prover_setup_bytes": 33561252,
+  "qualifications": [
+    "Same model key, public seed, weights and config. Shards are a subset of gguf.",
+    "Only setup/29 is used by this model. Executables are from the locally checked deployment package. The client does not use setup/29.",
+    "Excludes software dependencies, compiler files, calibration intermediates, optional decoder and proof outputs.",
+    "Buffers are derived from omega/device.cu for 24 requests. The two 4 GiB buffers alias. Do not add the sizes to infer peak device memory."
+  ],
+  "unit": "bytes, logical file size"
+}

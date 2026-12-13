@@ -10,7 +10,7 @@
 
 ## Llama 4 Maverick の結果
 
-H100 80 GB HBM3 を 1 台使い、[公開の 4 ビット設定](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/examples/maverick/README.md)で FlashProve と Akita 版を順に実行した。両方とも同じモデル鍵、同じ 24 件を 5 バッチで使い、毎回新しい依頼として証明した。各依頼は入力 1,024 トークンの直後の 1 トークンを対象とする。元の推論と量子化は変えていない。
+初回比較（コミット `6719ac063`）では H100 80 GB HBM3 を 1 台使い、[公開の 4 ビット設定](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/examples/maverick/README.md)で FlashProve と Akita 版を順に実行した。両方とも同じモデル鍵、同じ 24 件を 5 バッチで使い、毎回新しい依頼として証明した。各依頼は入力 1,024 トークンの直後の 1 トークンを対象とする。元の推論と量子化は変えていない。
 
 | 指標 | FlashProve | Akita 版 |
 |---|---:|---:|
@@ -86,6 +86,19 @@ python3 compare.py model --batch 24 --step 6 --batches 5 --workers 12 --tag serv
 実モデルの先頭は元の `make_request.py` の例で、残る 23 件は検証用分割の連続する 1,024 トークンずつから作る。各入力は開始記号と 1,023 トークンで、答え合わせに使う次の 1 トークンを除く。各依頼について `r=1023, e=1024` の次トークンを検査する。後続バッチも同じ入力で別の証明を作る。モデル評価の標本数として重複分を数えない。
 
 `-spool` と `-most-batches` を使い、初回の証明が出るまでの時間、以降のバッチ完了の間隔、起動と終了を含む壁時計時間を分ける。比較時には同じマシンで二方式を順に走らせる。重みを読む二回の走査は元のまま残る。Akita の呼び出しはバッチ単位で直列に行い、同時に複数バッチを開示する `-overlap` は使わない。ピーク GPU 使用量は NVML のデバイス全体の使用量、ホストはプロセス群の RSS を外部から標本化する。短いピークを逃す可能性がある。検証時間は検証器の同時起動数に依存する。
+
+## 別の 120 入力を使う比較
+
+`--unseen` は上の実験で使わなかった WikiText-2 検証用分割の 1,024 トークン単位の区間を 23 番から 142 番まで順番に使う。各区間の最後の 1 トークンを除いた入力の先頭に開始記号を置く。5 バッチにまたがって入力を繰り返さず、同じ 120 件を各方式に渡す。各証明は独立に鍵から検査する。比較する前に `cp_commit` は一度しか行わない。
+
+新しい Akita 版は [FlashProve が係数を作り終える位置](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/prover/prover/request_member.cuh#L191-L215)の後で、最大 4 件分の左ベクトルを並行して計算する。各依頼で [Tensor::add_to](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/blocks/iop/tensor.h#L320-L350) の作業領域を使い回す。GPU に渡す順序とチャレンジの生成順は従来通りである。`--unseen` を指定すると Akita 版を先に、元の FlashProve を次に計測する。追加比較の `--serial-control` に限り、直列処理版を最後に計測する。
+
+`serial/` には コミット `6719ac063` の `akita/` と同じ構造で `cp_prove`、`cp_verify` と `setup/29/` を置く。古い実行ファイルの SHA-256 は [初回の一覧](../results/omega/executed.sha256) から確認できる。新しい版と FlashProve だけを比べる場合は `--serial-control` を外す。
+
+```sh
+python3 compare.py model --batch 24 --step 6 --batches 5 --workers 12 --tag service \
+    --unseen --serial-control
+```
 
 ## Akita 版だけで依頼を処理する
 

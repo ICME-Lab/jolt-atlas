@@ -7,6 +7,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#ifdef OMEGA_PROVER
+#include <future>
+#endif
 #include <type_traits>
 
 extern "C" unsigned char *SHA256(const unsigned char *, size_t, unsigned char *);
@@ -72,8 +75,10 @@ void derive(const H &state, Alpha &a, std::vector<X> &s) {
 // FlashProve has already derived the tensors, including the native mask relations.
 Words left(const LinShape &s, const LinShared &x, const LinFirst *f) {
     Words g(size_t(1) << s.k_row(), E::zero());
-    if (f) for (auto &t : f->claim.g) t.add_to(g.data());
-    else blk::eq_table(x.zeta.data(), s.k_row(), g.data());
+    if (f) {
+        Words room;
+        for (const auto &t : f->claim.g) t.add_to(g.data(), room);
+    } else blk::eq_table(x.zeta.data(), s.k_row(), g.data());
     return g;
 }
 E reconstruct(const T &t) {
@@ -125,9 +130,19 @@ void prove(const LinShape &shape, LinShared &x) {
         put(f->akita_proof, payload);
     }
     std::vector<T> sums(ms.size()+1);
+    // The first chains have joined all g writers. Read at most four requests
+    // ahead. Only the original thread touches CUDA or the transcript.
+    constexpr size_t ahead=4;
+    std::array<std::future<Words>,ahead> queue;
+    auto prepare=[&](size_t i) {
+        if (i<ms.size()) queue[i%ahead]=std::async(std::launch::async,
+            [&,i]{ return left(shape, x, ms[i]); });
+    };
+    for (size_t i=0; i<ahead; ++i) prepare(i);
     for (unsigned j=0; j<sums.size(); ++j) {
-        Words a=left(shape, x, j ? ms[j-1] : nullptr);
+        Words a=j ? queue[(j-1)%ahead].get() : left(shape, x, nullptr);
         partial(j, a.data(), sums[j]);
+        if (j) prepare(j-1+ahead);
         (j ? ms[j-1]->akita_dot : x.akita_fold)=reconstruct(sums[j]);
     }
     H state=hash(6, initial(x), sums[0], distribute(ms, sums));

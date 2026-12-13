@@ -1,0 +1,6 @@
+batch=1 serial_vectors=2 exact=yes upload_order=yes caller_thread=yes
+batch=2 serial_vectors=3 exact=yes upload_order=yes caller_thread=yes
+batch=4 serial_vectors=5 exact=yes upload_order=yes caller_thread=yes
+batch=5 serial_vectors=6 exact=yes upload_order=yes caller_thread=yes
+batch=24 serial_vectors=25 exact=yes upload_order=yes caller_thread=yes
+batch=64 serial_vectors=65 exact=yes upload_order=yes caller_thread=yes

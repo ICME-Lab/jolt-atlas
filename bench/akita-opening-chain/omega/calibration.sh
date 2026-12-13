@@ -25,9 +25,11 @@ import struct
 from tokenizers import Tokenizer
 text = "\n\n".join(pq.read_table("validation.parquet",columns=["text"])["text"].to_pylist())
 ids = Tokenizer.from_file("second.json").encode(text,add_special_tokens=False).ids
-with open("validation.bin","wb") as out:
-    for i in range(63):
-        # BOS plus 1,023 tokens. Store the held-out target separately from the request.
-        out.write(struct.pack("<1025I",200000,*ids[i*1024:(i+1)*1024]))
+# The original Maverick experiment used blocks [0,23). Each fresh request
+# takes a distinct, subsequent block. The last word is held out in both sets.
+for name,blocks in [("validation.bin",range(63)),("unseen.bin",range(23,143))]:
+    with open(name,"wb") as out:
+        for i in blocks:
+            out.write(struct.pack("<1025I",200000,*ids[i*1024:(i+1)*1024]))
 PY
-shasum -a 256 validation.bin
+shasum -a 256 validation.bin unseen.bin

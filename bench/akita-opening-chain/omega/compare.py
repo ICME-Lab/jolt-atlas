@@ -25,10 +25,16 @@ parser.add_argument("--step", type=int, default=6)
 parser.add_argument("--tag", default="service")
 parser.add_argument("--verify-only", action="store_true")
 parser.add_argument("--only", choices=["native", "akita"])
+parser.add_argument("--unseen", action="store_true", help="Use distinct held-out Maverick prompts, Akita first")
+parser.add_argument("--serial-control", action="store_true", help="Also measure the original serial Akita build in serial/")
 parser.add_argument("--workers", type=int, default=6)
 args = parser.parse_args()
 assert os.geteuid() and 1 <= args.batch <= 64 and 1 <= args.batches <= 16
 assert 1 <= args.step <= min(16, args.batch)
+if args.unseen:
+    assert args.kind == "model" and args.batch * args.batches <= 120
+if args.serial_control:
+    assert args.unseen and not args.only and (root / "serial/cp_prove").is_file()
 small = args.kind == "small"
 work = root / args.kind
 work.mkdir(exist_ok=True)
@@ -48,20 +54,33 @@ env = dict(
     RAYON_NUM_THREADS="1",
     OMP_NUM_THREADS="1",
 )
-programs = [args.only] if args.only else ["native", "akita"]
+programs = ["akita", "native"] if args.unseen else ["native", "akita"]
+if args.only:
+    programs = [args.only]
+if args.serial_control:
+    programs.append("serial")
 req = (kit / "own_choices.req").read_bytes()
 tokens = len(req) // 4 - 2
 assert tokens == (64 if small else 1024)
 next_only = struct.pack("<II", tokens - 1, tokens)
-validation = (root / "validation.bin").read_bytes() if args.kind == "model" else None
+datafile = "unseen.bin" if args.unseen else "validation.bin"
+validation = (root / datafile).read_bytes() if args.kind == "model" else None
 if validation is not None:
-    assert (
-        hashlib.sha256(validation).hexdigest()
-        == "1ce1c8f4a9fe120ad8ecc4afb147208ce3bc7b65679d04af5289dab2a7d27e15"
+    expected_hash = (
+        "83d4194a1cc7e20661b6bc0860e052dba5a92e18f05f1ba331b6f174beccf5bf"
+        if args.unseen else
+        "1ce1c8f4a9fe120ad8ecc4afb147208ce3bc7b65679d04af5289dab2a7d27e15"
     )
+    assert hashlib.sha256(validation).hexdigest() == expected_hash
+
+
+def index(batch, request):
+    return batch * args.batch + request if args.unseen else request
 
 
 def prompt(i):
+    if args.unseen:
+        return validation[4100 * i : 4100 * i + 4096] + next_only
     if not i:
         return req
     if validation is not None:
@@ -227,7 +246,7 @@ def serve(side):
     for b in range(args.batches):
         batch = []
         for i in range(args.batch):
-            slot = put_request(inputs, prompt(i), b, args.batches)
+            slot = put_request(inputs, prompt(index(b, i)), b, args.batches)
             batch.append(slot)
             names.append([slot, b, i])
         releases.append(spool / "out" / (max(batch) + ".proof"))
@@ -254,6 +273,22 @@ def serve(side):
         if "AKITA-OMEGA" in line:
             print(line, flush=True)
     assert len(list((spool / "out").glob("*.proof"))) == len(names)
+    # The service marks a batch with one mtime. Its last ctime is the release
+    # used by the upstream driver/measure_rate.py.
+    if args.unseen:
+        groups = {}
+        for name, b, _ in names:
+            st = (spool / "out" / (name + ".proof")).stat()
+            groups.setdefault(st.st_mtime_ns, []).append([b, st.st_ctime_ns])
+        ordered = sorted(groups.values(), key=lambda g: min(t for _, t in g))
+        assert len(ordered) == args.batches
+        release = []
+        for b, group in enumerate(ordered):
+            assert len(group) == args.batch and {j for j, _ in group} == {b}
+            times = [t for _, t in group]
+            assert not release or min(times) > release[-1][2]
+            release.append([len(times), min(times), max(times)])
+        save(side + "-releases", release)
 
 
 def verify(side, key, request, y, proof, negative=False):
@@ -292,7 +327,7 @@ def verify(side, key, request, y, proof, negative=False):
         raise RuntimeError(f"{key}: verify status {r.returncode}, {log[-620:]}")
     if (
         not negative
-        and side == "akita"
+        and side in ("akita", "serial")
         and "protocol=akita-omega-v1 overall-bits=unassessed" not in log
     ):
         raise RuntimeError("wrong verifier build")
@@ -306,8 +341,9 @@ def validate(side):
         name, b, i = row
         fp = job / side / "out" / name
         key = f"{side}-{b}-{i}"
-        q = job / "verify" / f"req-{i}.req"
-        assert q.read_bytes() == prompt(i)
+        which = index(b, i)
+        q = job / "verify" / f"req-{which}.req"
+        assert q.read_bytes() == prompt(which)
         y = fp.with_suffix(".y")
         proof = fp.with_suffix(".proof")
         passed, _log = verify(side, key, q, y, proof)
@@ -440,12 +476,21 @@ if not args.verify_only:
 ident = (work / "ID").read_text().strip()
 assert re.fullmatch(r"[a-f0-9]{64}", ident)
 (job / "verify").mkdir(exist_ok=True)
-for i in range(args.batch):
+for i in range(args.batch * args.batches if args.unseen else args.batch):
     (job / "verify" / f"req-{i}.req").write_bytes(prompt(i))
 records = {side: validate(side) for side in programs}
-if len(records) == 2:
-    assert [x["y"] for x in records["native"]] == [x["y"] for x in records["akita"]]
-    if validation is not None:
+if len(records) >= 2:
+    for side in programs:
+        assert [x["y"] for x in records["native"]] == [x["y"] for x in records[side]]
+    if args.unseen:
+        n = args.batches * args.batch
+        assert len(set(prompt(i) for i in range(n))) == n
+        hits = sum(
+            row["y"] == struct.unpack_from("<I", validation, 4100 * i + 4096)[0]
+            for i, row in enumerate(records["akita"])
+        )
+        save("heldout", {"prompt_count": n, "hits": hits, "data_sha256": expected_hash})
+    elif validation is not None:
         hits = sum(
             int(
                 row["y"]
@@ -467,7 +512,7 @@ if len(records) == 2:
             "step": args.step,
             "batches": args.batches,
             "model": args.kind,
-            "request_sha256": hashlib.sha256(req).hexdigest(),
+            "request_sha256": hashlib.sha256(prompt(0)).hexdigest(),
         },
     )
 if "akita" in records:

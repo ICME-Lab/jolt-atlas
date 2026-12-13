@@ -104,23 +104,24 @@ python3 compare.py model --batch 24 --step 6 --batches 5 --workers 12 --tag serv
 
 比較をせずに Akita 版だけで 24 件を処理するには、較正後の GPU 上で `python3 compare.py model --only akita --batch 24 --step 6 --batches 1 --tag akita-only` を実行する。`cp_commit` は同じ作業ディレクトリに `model/ID` があれば省く。`--tag` は新しいものにする。既にある証明の検証だけを繰り返すときは、元と同じ引数に `--verify-only` を足す。
 
-独自の一件には [FlashProve の単一バッチ用インターフェイス](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/examples/maverick/run.sh)を使える。比較が終わった GPU 上で `model/isk` と重みを残し、`tokens.bin` に公開可能な 1,024 個のトークン ID をリトルエンディアンの unsigned 32 ビットで保存した場合のコマンドを示す。次に選ばれるトークンを一つ証明する。性能表の対象は `-spool` での処理である。
+パッケージを展開した GPU 環境で `model/isk` と重みを保持している間は、[単一バッチ用の処理](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/service.md#one-batch-without-a-spool-directory)で一件を独立に処理できる。[prove-one.sh](prove-one.sh) は入力、出力、鍵、公開シードを絶対パスで渡す。第 1 引数にリトルエンディアンの unsigned 32 ビットの ID を 1,024 個格納したファイル、第 2 引数に未作成の出力ディレクトリを指定する。非公開の内容には使用しないこと。計測表の対象は `-spool` での処理である。
 
 ```sh
-set -eu
-umask 077
-mkdir -p one/in
-python3 make_request.py model/config/policy.txt one/in/query.req tokens.bin
-akita/cp_prove -isk model/isk -public-weights public-seed.bin \
-    -in one/in -out one/out -in-step 1 -memory lean
+bash prove-one.sh ja.tokens one
 ```
 
-検証者は自分の入力と公開情報に加え、`query.y` と `query.proof` を受け取る。手元でビルドした `akita/cp_verify` だけで検証できる。ここで `model/config` と `model/ivk` は公開の設定、検証鍵とエントリーのディレクトリである。終了状態 0、`YES`、`protocol=akita-omega-v1`、照合したモデル ID と検査した位置を確認する。
+`ja.tokens` は日本語の[架空の配送先一覧](../results/omega/ja/prompt.txt)と「伝票番号 306 の配送先はどこですか」という質問の入力。自分で用意した `tokens.bin` にも同じコマンドを使える。出力は `one/out/query.y` と `one/out/query.proof` で、検証者は自分の `one/in/query.req`、公開の設定と検証鍵、別に入手したモデル ID を使う。以下は同じ Linux 環境で検証だけを行う例。公開の `config` と `ivk` を移せば検証は別の機械でもよい。
 
 ```sh
 akita/cp_verify model/config model/ivk one/in/query.req one/out/query.y one/out/query.proof \
     -id c7982f8a090b5e47c2f04e3b10bda65600d53322480cdd8f3ded328529271f46 \
     -next-token -j 2
+```
+
+日本語のテキストから同じ 1,024 個のトークンが得られるかは、手元の `bench/akita-opening-chain` で以下のコマンドを使って確認する。`second.json` は較正時に固定した Llama 4 のトークナイザー。末尾に整数を指定すると、そのトークンをデコードする。
+
+```sh
+uv run --no-project --with tokenizers==0.22.2 python omega/check-ja.py "$OUT/calib/second.json"
 ```
 
 ## 一件を切り出して手元で検証する

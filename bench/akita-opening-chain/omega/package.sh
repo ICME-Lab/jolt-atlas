@@ -14,7 +14,8 @@ cp "$up"/prover/examples/target_full_f2/{KL.bin,policy.txt,layout.txt,own_choice
 cp "$up"/examples/maverick/{weights.sha256,expected.txt,public-seed.bin} "$p/"
 cp "$up"/scales/*.py "$p/scales/"
 cp "$up"/prover/tools/make_request.py "$p/"
-cp "$t"/{compiler_sample,weight_sums} omega/{bundle,compare,maverick}.py "$p/"
+cp "$t"/{compiler_sample,weight_sums} omega/{bundle,compare,maverick}.py omega/prove-one.sh "$p/"
+cp results/omega/ja/tokens.bin "$p/ja.tokens"
 cp "$t"/calib/{calibration_set.npy,validation.bin,unseen.bin} "$p/"
 cd "$p"
 find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS

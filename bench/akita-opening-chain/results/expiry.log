@@ -1,0 +1,9 @@
+accepted-proof segments 5 groups 19 transitions 6 words 88005726 transit words 742832 ratio 0.00844
+honest accepted, single bad equations rejected 5
+full-size segments 25 groups 99 transitions 36 words 10585335373 transit words 612387072 ratio 0.05785
+honest accepted, single bad equations rejected 25
+conditional interactive bits for 25 projections + 56 sumcheck units 121.66014999711537
+tile rows 1024 logical MiB at one byte/digit 256 tiles 3004
+tile rows 4096 logical MiB at one byte/digit 1024 tiles 751
+tile rows 16384 logical MiB at one byte/digit 4096 tiles 188
+tile rows 65536 logical MiB at one byte/digit 16384 tiles 47

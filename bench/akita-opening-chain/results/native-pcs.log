@@ -1,0 +1,40 @@
+FlashProve 0f6275d6, CPU Akita fp64, test fixtures only
+Native model plans in order of accepted-proof and full-size
+akita links=5 moments=15 messages=19 weight_claims=3 rounds=7933
+PLAN ONLY: no proof was checked
+akita links=25 moments=75 messages=99 weight_claims=13 rounds=47947
+PLAN ONLY: no proof was checked
+legacy file mode disabled under BLK_AKITA
+accepted-proof arrays=44 base_words=88005726 life0=87372134 life1=524352 life2=109240 max_logical_GiB=0.190516
+full-size arrays=227 base_words=10585335373 life0=10077809101 life1=402665472 life2=104860800 max_logical_GiB=4.576523
+Two-message table fixture, targets supplied separately
+prove reader=0 tables=1 bytes=68656 rejected=0
+prove reader=1 tables=2 bytes=135587 rejected=0
+native_channel=true bytes=224
+verify reader=0 tables=1 bytes=68656 rejected=10
+verify reader=1 tables=2 bytes=135587 rejected=10
+native_channel=true bytes=224
+altered commitment rejected before reading the first equation (exit 1)
+Separate weight equation fixture
+weight_claims=3 active_rows=96 padded_rows=128 columns=512 proof_bytes=66061 rejected=4
+Original verifier control, Goldilocks PCS
+resolved link=0 forms=17 shared=0
+resolved link=1 forms=13 shared=1
+resolved link=2 forms=17 shared=1
+resolved link=3 forms=13 shared=1
+resolved link=4 forms=13 shared=1
+result-v1 status=0 claim=exact-match id=79a5a2bc7a469b40df73dedf40abeb740671e8ae8077738bd3743897aeb22183 bits=128 work=32 work-rounds=38 least-round=128.00 least-round-without-work=96.23 commitment-assumed-rounds=49 record=1 r=60 e=64 T=64 tokens=61..63 y=yes policy=exact-match C=256 theta=256 cap=0 s=16 sh=8 sT=4 F=24 above-clip=0 leaf=0 stages=key,leaf,request dw=8 build=1d182343aecbe673686a5ddeb978b00858209f5e857de4340ddff4b675e8211a
+YES
+req_arrays_test: ok
+Existing one_chain_shell_test and weights_twin_test with BLK_AKITA
+chain: a value that the prover sends is missing or not in canonical form
+chain: a value that the prover sends is missing or not in canonical form
+chain: a nonce does not give the proof of work that its round asks for
+chain: a value that the prover sends is missing or not in canonical form
+chain: a nonce is missing
+ok
+0 - 1 = 0xffffffffffffffc4 in the verifier's field
+weights_twin_test: ok (36 worlds, 588 units, 680940 cells, 4360560 places without a cell; 4152 checks)
+CUDA 13.3 Linux x86-64 on the Mac
+nvcc -c -std=c++17 -arch=sm_86 -Ofc=max -O1 with BLK_AKITA, ReqEquation close and Engine table moment call sites compiled to object, exit 0
+No GPU execution or Rust/CUDA link. Separate translation probe for the disabled cp_prove entry stopped during device compilation after 12 minutes.

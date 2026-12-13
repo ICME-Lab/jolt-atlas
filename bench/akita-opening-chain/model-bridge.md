@@ -339,3 +339,61 @@ flashprove-ga CPU test commits qa once outside its reader loop and opens
 it with the same private handle in both iterations. These checks do not
 authenticate a native FlashProve row with Akita. That requires the actual
 source commitment and a reduction using the row's physical coordinates.
+
+## Native table openings
+
+The [adapter](../../../FlashProve/blocks/iop/akita.h) links FlashProve
+to the [Rust backend](src/native_pcs.rs). [Build and test](../../../FlashProve/prover/tests/akita.md#native-pcs-boundary)
+on a Mac with the same patched Akita checkout as above. The
+[checks](results/native-pcs.log) separate the model plan from the PCS tests.
+
+### What is checked
+
+- The verifier's own G, A and H planners run under the Akita modulus.
+  The first model plan has 19 messages at 15 commit moments and three
+  pending weight claims. The second has 99 messages at 75 moments and
+  thirteen pending claims. Counts exclude weight openings and Direct.
+- The two-message test uses the actual qa and U3 block layouts. It uses
+  req_tables_host for signed bytes packed three at a time and for cubic
+  cells. It releases the original engine tables immediately. The second
+  equation reads the retained qa source and U3. Separate processes use
+  the native channel, layout and main-form construction. The verifier
+  receives public reference targets from the fixture. No evaluation
+  vector or witness table is an input to that verification.
+- The weight test uses member_weights_on_rows, batt_draw, batt_claim
+  and tensor_below. Appending the column equality factors to each row
+  tensor gives a form in exactly the low-row-bit ordering of Table::entry.
+  The synthetic matrix commitment is fixed before the batch challenge.
+  This does not check the identity or range of the model's weights.
+
+### Reduction
+
+For each source the prover sends a cubic partial target. Their sum must
+equal the verifier's independently computed target. In clear mode there
+are no mask runs. Each source's form, scope, commitment and partial target
+are fixed before drawing three quadratic projection coefficients. For
+limb l the projected weight at address j is the projection of the cubic
+form value multiplied by X^l. A degree-two sumcheck over addresses sums
+the products of these weights and committed base limbs. One point serves
+all limbs of a source. The verifier contracts the native tensors in the
+tensor product of the two extensions and checks one Akita opening for
+that point. Only the prover expands full coefficient arrays. Each
+variable-length packet enters the native channel via a domain-separated
+digest. Partial targets are public and there is no hiding claim.
+
+### Remaining model work
+
+The native cp_prove driver still needs a clear request path. Its existing
+setup_opening initializes the legacy weight keeper, chain_make configures
+the old codes and set_up_the_shared_chain depends on LIN. A fresh model
+binding must cover the same weight representation and ranges. The model
+must fix the public request and output, feed all real GPU tables through
+the scheduled moments, use zero mask semantics on both sides and pass
+the actual doorH targets to the new verifier. The host-only Direct path
+can use the existing CHAIN_L_ON_HOST factor path. Dropping nonzero mask
+terms or treating the fixture targets as model outputs would be incorrect.
+
+The CPU bridge retains host tables plus Akita sources and currently
+plans setup for each binding. EngineGpu::get also stages dense words.
+Measure those costs before drawing memory or throughput conclusions.
+Neither plan-only exit 4 nor a passing fixture is an accepted model proof.

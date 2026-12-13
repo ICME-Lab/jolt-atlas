@@ -1,0 +1,38 @@
+batch=1 repeat=0 views=1 edits_rejected=6 transcript=eca6369d0bd6c1a04c560eeb237873698ffa0adadb5b61b847987a292a08de77
+width=11 k=128 B=1 recomputed 2 terminal factors OK
+n=29 verified bytes=72813 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+batch=1 repeat=1 views=1 edits_rejected=6 transcript=7352a8fea8d5dd94dcb0c5af271c6280d5f3c9896ed1f800498a9089005bd007
+width=11 k=128 B=1 recomputed 2 terminal factors OK
+n=29 verified bytes=72852 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+member=0 verified pending=13 first=1344 second=58824 edits_rejected=5
+batch=24 repeat=0 views=24 edits_rejected=7 transcript=99ca7442f0b086b0da4204c3ab97e8b0d88d533b8bb7c915d3f7ed7797df6715
+width=11 k=128 B=24 recomputed 25 terminal factors OK
+n=29 selected=128 slice_width=128 raw_sum=matched compressed=matched omitted_slot=rejected
+n=29 verified bytes=72805 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+batch=24 repeat=1 views=24 edits_rejected=7 transcript=4ec152f899d64b2a8abf12ea081a36b8d49475597d4f2a6c87074882a40a329f
+width=11 k=128 B=24 recomputed 25 terminal factors OK
+n=29 verified bytes=72804 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+member=0 verified pending=13 first=1344 second=58824 edits_rejected=5
+member=1 verified pending=13 first=1344 second=58952 edits_rejected=0
+member=2 verified pending=13 first=1344 second=59112 edits_rejected=0
+member=3 verified pending=13 first=1344 second=58792 edits_rejected=0
+member=4 verified pending=13 first=1344 second=58952 edits_rejected=0
+member=5 verified pending=13 first=1344 second=58856 edits_rejected=0
+member=6 verified pending=13 first=1344 second=59144 edits_rejected=0
+member=7 verified pending=13 first=1344 second=58792 edits_rejected=0
+member=8 verified pending=13 first=1344 second=58888 edits_rejected=0
+member=9 verified pending=13 first=1344 second=58888 edits_rejected=0
+member=10 verified pending=13 first=1344 second=59080 edits_rejected=0
+member=11 verified pending=13 first=1344 second=58920 edits_rejected=0
+member=12 verified pending=13 first=1344 second=58888 edits_rejected=0
+member=13 verified pending=13 first=1344 second=58792 edits_rejected=0
+member=14 verified pending=13 first=1344 second=58664 edits_rejected=0
+member=15 verified pending=13 first=1344 second=59048 edits_rejected=0
+member=16 verified pending=13 first=1344 second=58888 edits_rejected=0
+member=17 verified pending=13 first=1344 second=58792 edits_rejected=0
+member=18 verified pending=13 first=1344 second=58920 edits_rejected=0
+member=19 verified pending=13 first=1344 second=58824 edits_rejected=0
+member=20 verified pending=13 first=1344 second=58952 edits_rejected=0
+member=21 verified pending=13 first=1344 second=58952 edits_rejected=0
+member=22 verified pending=13 first=1344 second=59016 edits_rejected=0
+member=23 verified pending=13 first=1344 second=58984 edits_rejected=0

@@ -1,0 +1,7 @@
+same Eval, distinct T-derived values at every one of 147364 parity positions
+carry identities=1000 [144185599736135670, 162208798629410805] 37767179 33570826 signed magnitude bits 26 worst residual 450439174848231413
+challenge bits, repetitions, equality bits, H, honest acceptance 8 16 128 1307688692308650 0.995472679
+challenge bits, repetitions, equality bits, H, honest acceptance 10 13 130 5246139342085290 0.985312041
+challenge bits, repetitions, equality bits, H, honest acceptance 12 11 132 20999941941191850 0.951035018
+toy maximum false matches 4 of 16, conditional honest distributions equal
+pad reuse leaks the difference

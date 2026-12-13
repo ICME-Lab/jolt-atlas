@@ -92,8 +92,11 @@ fn main() -> Result<()> {
                 .runs()
                 .iter()
                 .filter(|x| matches!(x.site(), GrindingSite::SumcheckRound { .. }))
-                .map(|x| x.grind_bits())
+                .flat_map(|x| std::iter::repeat_n(x.grind_bits(), x.multiplicity() as usize))
                 .collect();
+            if label == "tested" {
+                fs::write(dir.join("work"), &runs)?;
+            }
             println!(
                 "n={n} {label} sumcheck_grinding_runs={} nonzero={} max_bits={}",
                 runs.len(),
@@ -123,7 +126,17 @@ fn main() -> Result<()> {
     }
     assert_eq!(args[4], "verify");
     let proof = fs::read(dir.join("proof"))?;
-    let mut payload = &fs::read(dir.join("payload"))?[..];
+    let trusted = Path::new(&args[5]);
+    let public = fs::read(trusted.join("trusted"))?;
+    assert_eq!(fs::read(dir.join("payload"))?, public);
+    assert_eq!(
+        fs::read(dir.join("indices"))?,
+        fs::read(trusted.join("indices"))?
+    );
+    if args.get(6).is_some_and(|s| s == "require-parts") {
+        assert!(dir.join("parts").is_file());
+    }
+    let mut payload = &public[..];
     assert_eq!(word(&mut payload)? as usize, len);
     let fields = (0..len)
         .map(|_| word(&mut payload).map(F::from_u64))
@@ -131,11 +144,13 @@ fn main() -> Result<()> {
     assert!(payload.is_empty());
     if dir.join("parts").exists() {
         let backend = akita_cpu_backend::CpuBackend::<F, F>::new(setup.expanded.clone())?;
-        let slots = 1usize << (n - 22);
+        let planes = trusted.join("planar").exists();
+        let slots = 1usize << (n - if planes { 21 } else { 22 });
         let slices = if n == 30 { 4 } else { 8 };
         let width = 1024 / slices;
         let count = slots / slices;
         let buf = fs::read(dir.join("parts"))?;
+        assert_eq!(fs::read(trusted.join("trusted-outer"))?, &buf[..8192]);
         assert_eq!(buf.len(), 8192 * (count + 3));
         let mut data = &buf[..];
         let mut v = Vec::new();
@@ -189,14 +204,14 @@ fn main() -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
     assert!(s.is_empty());
     let verifier = scheme.verifier(scheme.setup_verifier(&setup)?)?;
-    let check = |v: E, domain: &[u8]| -> Result<bool> {
-        let public = handle(fields.clone())?;
+    let check = |v: E, domain: &[u8], proof: &[u8], fields: Vec<F>| -> Result<bool> {
+        let public = handle(fields)?;
         let claim = PolynomialGroupClaims::new(&pts[..n], vec![v], &public)?;
         let st =
             GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(vec![claim])?)?;
         Ok(verifier
             .batched_verify(
-                &proof,
+                proof,
                 domain,
                 st,
                 BasisMode::Lagrange,
@@ -204,12 +219,29 @@ fn main() -> Result<()> {
             )
             .is_ok())
     };
-    assert!(check(pts[n], &domain)?);
-    assert!(!check(pts[n] + E::new(F::from_u64(1), F::zero()), &domain)?);
+    assert!(check(pts[n], &domain, &proof, fields.clone())?);
+    assert!(!check(
+        pts[n] + E::new(F::from_u64(1), F::zero()),
+        &domain,
+        &proof,
+        fields.clone()
+    )?);
+    let mut other = fields.clone();
+    other[0] += F::from_u64(1);
+    assert!(!check(pts[n], &domain, &proof, other)?);
+    let mut damaged = proof.clone();
+    damaged[proof.len() / 2] ^= 1;
+    assert!(!check(pts[n], &domain, &damaged, fields.clone())?);
+    assert!(!check(
+        pts[n],
+        &domain,
+        &proof[..proof.len() - 1],
+        fields.clone()
+    )?);
     domain[0] ^= 1;
-    assert!(!check(pts[n], &domain)?);
+    assert!(!check(pts[n], &domain, &proof, fields.clone())?);
     println!(
-        "n={n} verified bytes={} modified_value=rejected modified_context=rejected",
+        "n={n} verified bytes={} modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected",
         proof.len()
     );
     Ok(())

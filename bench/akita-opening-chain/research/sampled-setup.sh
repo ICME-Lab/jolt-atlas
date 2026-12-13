@@ -10,9 +10,16 @@ cp research/sampled-fixture.rs "$work/rust/src/bin/fixture.rs"
 cp Cargo.lock "$work/rust"
 sed "s#akita/crates/#$up/crates/#g; /default-run/d" Cargo.toml > "$work/rust/Cargo.toml"
 cd "$work/rust"
-cargo +1.99.1 build --locked --offline --jobs 2 --release --features akita-pcs/cuda-sumcheck-no-pow --bin fixture --bin layout
+flags=
+case "${3:-standard}" in
+    standard) destination=std ;;
+    reduced) destination=data; flags="--features akita-pcs/cuda-sumcheck-no-pow" ;;
+    *) exit 1 ;;
+esac
+cargo +1.99.1 build --locked --offline --jobs 2 --release $flags --bin fixture --bin layout
+cp target/release/fixture "$work/fixture-$destination"
 for n in 28 29 30; do
-    case_dir="$work/data/dense$n"
+    case_dir="$work/$destination/dense$n"
     target/release/fixture "$up/artifacts/schedules/fp64_dense.aks" "$case_dir" "$n" export
     target/release/layout "$up" "$case_dir/layout-0" "$n" matched-dense
 done

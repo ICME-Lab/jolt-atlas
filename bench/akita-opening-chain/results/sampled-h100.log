@@ -1,0 +1,224 @@
+start nvidia-smi --query-gpu=name,memory.total,driver_version,pcie.link.gen.current,pcie.link.width.current,power.limit --format=csv,noheader
+NVIDIA H100 80GB HBM3, 81559 MiB, 595.112.07, 5, 16, 700.00 W
+end nvidia-smi status=0 wall_s=0.065
+start python3 sampled-check.py materialize
+end python3 status=0 wall_s=0.466
+start ./bridge11 c29b24/d11 29 24 5
+io n=29 B=24 bytes=981724160 selected_read_ms=489.805 cached_pages=0 total_pages=239680 advise=0
+bridge width=11 n=29 B=24 trial=0 transfer_ms=20.706 int8_ms=12.647 mix_ms=5.364 rounds_ms=4.312 total_ms=43.029
+bridge width=11 n=29 B=24 trial=1 transfer_ms=20.133 int8_ms=5.352 mix_ms=3.787 rounds_ms=3.937 total_ms=33.208
+bridge width=11 n=29 B=24 trial=2 transfer_ms=20.080 int8_ms=5.584 mix_ms=3.775 rounds_ms=3.882 total_ms=33.321
+bridge width=11 n=29 B=24 trial=3 transfer_ms=20.074 int8_ms=5.556 mix_ms=3.772 rounds_ms=3.869 total_ms=33.271
+bridge width=11 n=29 B=24 trial=4 transfer_ms=20.053 int8_ms=5.554 mix_ms=3.790 rounds_ms=3.913 total_ms=33.309
+bridge width=11 n=29 B=24 trial=5 transfer_ms=20.066 int8_ms=5.671 mix_ms=3.995 rounds_ms=4.079 total_ms=33.811
+end ./bridge11 status=0 wall_s=2.572
+start python3 sampled-check.py attach c29b24/d11 29 std
+end python3 status=0 wall_s=0.216
+start ./stdpcs c29b24/d11 5 isolated
+pow_rounds=438 nonce_bytes=438 pack_ms=0.138521 stage=0 groups=1 dense_bytes=4294967296 onehot_index_bytes=0 commit_ms=228.86 opening_ms=140.129 commitment_scratch_bytes=268566528 carry_input_bytes=0 sampled_peak_vram_bytes=7714177024 proof_bytes=72857
+end ./stdpcs status=0 wall_s=6.984
+start python3 sampled-check.py attach c29b24/d11/reduced 29 .
+end python3 status=0 wall_s=0.215
+start ./pcs c29b24/d11/reduced 5
+stage=0 groups=1 dense_bytes=4294967296 onehot_index_bytes=0 commit_ms=228.944 opening_ms=104.119 commitment_scratch_bytes=268566528 carry_input_bytes=0 sampled_peak_vram_bytes=7714177024 proof_bytes=72314
+end ./pcs status=0 wall_s=2.622
+start ./walk 3
+FlashProve part=HfFold streamed=0 trial=0 bytes=250953596928 routed_bytes=217432719360 ms=1826.847 words_checked=4096
+FlashProve part=HfColumns streamed=0 trial=0 bytes=250953596928 routed_bytes=217432719360 ms=2511.687 words_checked=4096
+FlashProve part=HfFold streamed=1 trial=1 bytes=250953596928 routed_bytes=217432719360 ms=5629.739 words_checked=4096
+FlashProve part=HfColumns streamed=1 trial=1 bytes=250953596928 routed_bytes=217432719360 ms=6043.632 words_checked=4096
+FlashProve part=HfFold streamed=1 trial=2 bytes=250953596928 routed_bytes=217432719360 ms=5630.314 words_checked=4096
+FlashProve part=HfColumns streamed=1 trial=2 bytes=250953596928 routed_bytes=217432719360 ms=6051.157 words_checked=4096
+FlashProve part=HfFold streamed=1 trial=3 bytes=250953596928 routed_bytes=217432719360 ms=5626.459 words_checked=4096
+FlashProve part=HfColumns streamed=1 trial=3 bytes=250953596928 routed_bytes=217432719360 ms=6047.298 words_checked=4096
+end ./walk status=0 wall_s=42.961
+start ./activation
+activation rows=106 trial=0 ms=178.625
+activation rows=106 trial=1 ms=31.360
+activation rows=106 trial=2 ms=31.347
+activation rows=106 trial=3 ms=31.365
+activation rows=104 trial=0 ms=29.806
+activation rows=104 trial=1 ms=29.778
+activation rows=104 trial=2 ms=29.805
+activation rows=104 trial=3 ms=29.822
+activation rows=42 trial=0 ms=15.580
+activation rows=42 trial=1 ms=15.571
+activation rows=42 trial=2 ms=15.552
+activation rows=42 trial=3 ms=15.530
+activation rows=12 trial=0 ms=7.792
+activation rows=12 trial=1 ms=7.793
+activation rows=12 trial=2 ms=7.782
+activation rows=12 trial=3 ms=7.774
+activation rows=10 trial=0 ms=7.421
+activation rows=10 trial=1 ms=7.427
+activation rows=10 trial=2 ms=7.449
+activation rows=10 trial=3 ms=7.422
+activation rows=4 trial=0 ms=5.322
+activation rows=4 trial=1 ms=5.314
+activation rows=4 trial=2 ms=5.315
+activation rows=4 trial=3 ms=5.320
+end ./activation status=0 wall_s=1.167
+start ./bridge11 c29b1/d11 29 1 5
+io n=29 B=1 bytes=981724160 selected_read_ms=506.879 cached_pages=0 total_pages=239680 advise=0
+bridge width=11 n=29 B=1 trial=0 transfer_ms=22.041 int8_ms=14.919 mix_ms=2.801 rounds_ms=0.738 total_ms=40.499
+bridge width=11 n=29 B=1 trial=1 transfer_ms=20.206 int8_ms=2.590 mix_ms=1.280 rounds_ms=0.652 total_ms=24.729
+bridge width=11 n=29 B=1 trial=2 transfer_ms=20.110 int8_ms=2.765 mix_ms=1.280 rounds_ms=0.661 total_ms=24.816
+bridge width=11 n=29 B=1 trial=3 transfer_ms=20.119 int8_ms=2.580 mix_ms=1.282 rounds_ms=0.669 total_ms=24.652
+bridge width=11 n=29 B=1 trial=4 transfer_ms=20.145 int8_ms=2.592 mix_ms=1.281 rounds_ms=0.662 total_ms=24.681
+bridge width=11 n=29 B=1 trial=5 transfer_ms=20.152 int8_ms=2.786 mix_ms=1.277 rounds_ms=0.664 total_ms=24.878
+end ./bridge11 status=0 wall_s=2.672
+start python3 sampled-check.py attach c29b1/d11 29 std
+end python3 status=0 wall_s=0.216
+start ./stdpcs c29b1/d11 5
+pow_rounds=438 nonce_bytes=438 pack_ms=0.20619 stage=0 groups=1 dense_bytes=4294967296 onehot_index_bytes=0 commit_ms=230.398 opening_ms=139.933 commitment_scratch_bytes=268566528 carry_input_bytes=0 sampled_peak_vram_bytes=7714177024 proof_bytes=72792
+end ./stdpcs status=0 wall_s=2.923
+start ./bridge13 c29b1/d13 29 1 5
+io n=29 B=1 bytes=981724160 selected_read_ms=561.373 cached_pages=0 total_pages=239680 advise=0
+bridge width=13 n=29 B=1 trial=0 transfer_ms=21.019 int8_ms=20.865 mix_ms=3.511 rounds_ms=0.857 total_ms=46.252
+bridge width=13 n=29 B=1 trial=1 transfer_ms=20.302 int8_ms=2.652 mix_ms=1.413 rounds_ms=0.733 total_ms=25.100
+bridge width=13 n=29 B=1 trial=2 transfer_ms=20.221 int8_ms=2.570 mix_ms=1.406 rounds_ms=0.723 total_ms=24.921
+bridge width=13 n=29 B=1 trial=3 transfer_ms=20.198 int8_ms=2.570 mix_ms=1.406 rounds_ms=0.752 total_ms=24.927
+bridge width=13 n=29 B=1 trial=4 transfer_ms=20.215 int8_ms=2.693 mix_ms=1.404 rounds_ms=0.724 total_ms=25.037
+bridge width=13 n=29 B=1 trial=5 transfer_ms=20.234 int8_ms=2.744 mix_ms=1.408 rounds_ms=0.702 total_ms=25.088
+end ./bridge13 status=0 wall_s=2.873
+start python3 sampled-check.py attach c29b1/d13 29 std
+end python3 status=0 wall_s=0.216
+start ./stdpcs c29b1/d13 5
+pow_rounds=438 nonce_bytes=438 pack_ms=0.209068 stage=0 groups=1 dense_bytes=4294967296 onehot_index_bytes=0 commit_ms=230.403 opening_ms=143.98 commitment_scratch_bytes=268566528 carry_input_bytes=0 sampled_peak_vram_bytes=7714177024 proof_bytes=72770
+end ./stdpcs status=0 wall_s=2.922
+start ./bridge13 c29b24/d13 29 24 5
+io n=29 B=24 bytes=981724160 selected_read_ms=915.231 cached_pages=0 total_pages=239680 advise=0
+bridge width=13 n=29 B=24 trial=0 transfer_ms=48.161 int8_ms=21.108 mix_ms=14.064 rounds_ms=6.805 total_ms=90.138
+bridge width=13 n=29 B=24 trial=1 transfer_ms=45.514 int8_ms=6.035 mix_ms=10.564 rounds_ms=6.043 total_ms=68.156
+bridge width=13 n=29 B=24 trial=2 transfer_ms=34.517 int8_ms=5.620 mix_ms=8.991 rounds_ms=4.545 total_ms=53.672
+bridge width=13 n=29 B=24 trial=3 transfer_ms=20.246 int8_ms=5.472 mix_ms=8.966 rounds_ms=4.556 total_ms=39.240
+bridge width=13 n=29 B=24 trial=4 transfer_ms=20.263 int8_ms=6.257 mix_ms=8.979 rounds_ms=4.526 total_ms=40.024
+bridge width=13 n=29 B=24 trial=5 transfer_ms=20.327 int8_ms=5.743 mix_ms=8.941 rounds_ms=4.542 total_ms=39.554
+end ./bridge13 status=0 wall_s=3.577
+start python3 sampled-check.py attach c29b24/d13 29 std
+end python3 status=0 wall_s=0.267
+start ./stdpcs c29b24/d13 5
+pow_rounds=438 nonce_bytes=438 pack_ms=0.260657 stage=0 groups=1 dense_bytes=4294967296 onehot_index_bytes=0 commit_ms=230.397 opening_ms=143.093 commitment_scratch_bytes=268566528 carry_input_bytes=0 sampled_peak_vram_bytes=7714177024 proof_bytes=72796
+end ./stdpcs status=0 wall_s=3.126
+start ./bridge11 c28b1/d11 28 1 5
+io n=28 B=1 bytes=637858560 selected_read_ms=314.192 cached_pages=0 total_pages=155728 advise=0
+bridge width=11 n=28 B=1 trial=0 transfer_ms=14.083 int8_ms=20.790 mix_ms=2.886 rounds_ms=0.782 total_ms=38.541
+bridge width=11 n=28 B=1 trial=1 transfer_ms=13.286 int8_ms=1.466 mix_ms=0.735 rounds_ms=0.707 total_ms=16.194
+bridge width=11 n=28 B=1 trial=2 transfer_ms=13.325 int8_ms=1.464 mix_ms=0.728 rounds_ms=0.687 total_ms=16.204
+bridge width=11 n=28 B=1 trial=3 transfer_ms=13.195 int8_ms=1.461 mix_ms=0.726 rounds_ms=0.673 total_ms=16.055
+bridge width=11 n=28 B=1 trial=4 transfer_ms=13.256 int8_ms=1.467 mix_ms=0.730 rounds_ms=0.672 total_ms=16.126
+bridge width=11 n=28 B=1 trial=5 transfer_ms=13.177 int8_ms=1.465 mix_ms=0.728 rounds_ms=0.681 total_ms=16.051
+end ./bridge11 status=0 wall_s=2.472
+start python3 sampled-check.py attach c28b1/d11 28 std
+end python3 status=0 wall_s=0.165
+start ./stdpcs c28b1/d11 5
+pow_rounds=436 nonce_bytes=436 pack_ms=0.164731 stage=0 groups=1 dense_bytes=2147483648 onehot_index_bytes=0 commit_ms=115.054 opening_ms=124.008 commitment_scratch_bytes=268697600 carry_input_bytes=0 sampled_peak_vram_bytes=5185011712 proof_bytes=72713
+end ./stdpcs status=0 wall_s=2.121
+start ./bridge13 c28b1/d13 28 1 5
+io n=28 B=1 bytes=637858560 selected_read_ms=320.408 cached_pages=0 total_pages=155728 advise=0
+bridge width=13 n=28 B=1 trial=0 transfer_ms=13.728 int8_ms=20.919 mix_ms=2.986 rounds_ms=0.802 total_ms=38.436
+bridge width=13 n=28 B=1 trial=1 transfer_ms=12.987 int8_ms=1.446 mix_ms=0.794 rounds_ms=0.713 total_ms=15.940
+bridge width=13 n=28 B=1 trial=2 transfer_ms=12.888 int8_ms=1.442 mix_ms=0.792 rounds_ms=0.689 total_ms=15.810
+bridge width=13 n=28 B=1 trial=3 transfer_ms=12.914 int8_ms=1.448 mix_ms=0.785 rounds_ms=0.690 total_ms=15.837
+bridge width=13 n=28 B=1 trial=4 transfer_ms=12.806 int8_ms=1.443 mix_ms=0.787 rounds_ms=0.711 total_ms=15.747
+bridge width=13 n=28 B=1 trial=5 transfer_ms=12.846 int8_ms=1.440 mix_ms=0.784 rounds_ms=0.685 total_ms=15.755
+end ./bridge13 status=0 wall_s=1.971
+start python3 sampled-check.py attach c28b1/d13 28 std
+end python3 status=0 wall_s=0.215
+start ./stdpcs c28b1/d13 5
+pow_rounds=436 nonce_bytes=436 pack_ms=0.162024 stage=0 groups=1 dense_bytes=2147483648 onehot_index_bytes=0 commit_ms=115.058 opening_ms=121.991 commitment_scratch_bytes=268697600 carry_input_bytes=0 sampled_peak_vram_bytes=5185011712 proof_bytes=72692
+end ./stdpcs status=0 wall_s=2.172
+start ./bridge11 c28b24/d11 28 24 5
+io n=28 B=24 bytes=637858560 selected_read_ms=262.122 cached_pages=0 total_pages=155728 advise=0
+bridge width=11 n=28 B=24 trial=0 transfer_ms=13.321 int8_ms=11.113 mix_ms=4.335 rounds_ms=4.208 total_ms=32.977
+bridge width=11 n=28 B=24 trial=1 transfer_ms=12.799 int8_ms=3.537 mix_ms=2.931 rounds_ms=4.038 total_ms=23.305
+bridge width=11 n=28 B=24 trial=2 transfer_ms=12.816 int8_ms=3.453 mix_ms=2.923 rounds_ms=3.884 total_ms=23.075
+bridge width=11 n=28 B=24 trial=3 transfer_ms=12.761 int8_ms=3.455 mix_ms=2.920 rounds_ms=3.860 total_ms=22.996
+bridge width=11 n=28 B=24 trial=4 transfer_ms=12.760 int8_ms=3.455 mix_ms=2.921 rounds_ms=3.869 total_ms=23.005
+bridge width=11 n=28 B=24 trial=5 transfer_ms=12.793 int8_ms=3.458 mix_ms=2.918 rounds_ms=3.849 total_ms=23.018
+end ./bridge11 status=0 wall_s=1.870
+start python3 sampled-check.py attach c28b24/d11 28 std
+end python3 status=0 wall_s=0.165
+start ./stdpcs c28b24/d11 5 isolated
+pow_rounds=436 nonce_bytes=436 pack_ms=0.112334 stage=0 groups=1 dense_bytes=2147483648 onehot_index_bytes=0 commit_ms=114.284 opening_ms=125.192 commitment_scratch_bytes=268697600 carry_input_bytes=0 sampled_peak_vram_bytes=5185011712 proof_bytes=72690
+end ./stdpcs status=0 wall_s=3.224
+start ./bridge13 c28b24/d13 28 24 5
+io n=28 B=24 bytes=637858560 selected_read_ms=308.619 cached_pages=0 total_pages=155728 advise=0
+bridge width=13 n=28 B=24 trial=0 transfer_ms=13.603 int8_ms=15.847 mix_ms=7.184 rounds_ms=5.157 total_ms=41.791
+bridge width=13 n=28 B=24 trial=1 transfer_ms=12.936 int8_ms=3.183 mix_ms=5.152 rounds_ms=5.035 total_ms=26.306
+bridge width=13 n=28 B=24 trial=2 transfer_ms=12.905 int8_ms=3.056 mix_ms=4.586 rounds_ms=4.418 total_ms=24.964
+bridge width=13 n=28 B=24 trial=3 transfer_ms=12.897 int8_ms=3.167 mix_ms=4.828 rounds_ms=4.439 total_ms=25.331
+bridge width=13 n=28 B=24 trial=4 transfer_ms=12.921 int8_ms=3.060 mix_ms=4.584 rounds_ms=4.409 total_ms=24.975
+bridge width=13 n=28 B=24 trial=5 transfer_ms=12.846 int8_ms=3.199 mix_ms=4.579 rounds_ms=4.420 total_ms=25.044
+end ./bridge13 status=0 wall_s=2.021
+start python3 sampled-check.py attach c28b24/d13 28 std
+end python3 status=0 wall_s=0.165
+start ./stdpcs c28b24/d13 5
+pow_rounds=436 nonce_bytes=436 pack_ms=0.161287 stage=0 groups=1 dense_bytes=2147483648 onehot_index_bytes=0 commit_ms=114.293 opening_ms=121.778 commitment_scratch_bytes=268697600 carry_input_bytes=0 sampled_peak_vram_bytes=5185011712 proof_bytes=72696
+end ./stdpcs status=0 wall_s=2.071
+start python3 sampled-check.py attach c28b24/d11/reduced 28 .
+end python3 status=0 wall_s=0.215
+start ./pcs c28b24/d11/reduced 5
+stage=0 groups=1 dense_bytes=2147483648 onehot_index_bytes=0 commit_ms=114.306 opening_ms=85.4757 commitment_scratch_bytes=268697600 carry_input_bytes=0 sampled_peak_vram_bytes=5182914560 proof_bytes=72290
+end ./pcs status=0 wall_s=2.022
+start ./bridge11 c30b1/d11 30 1 5
+io n=30 B=1 bytes=1568395280 selected_read_ms=808.385 cached_pages=0 total_pages=382911 advise=0
+bridge width=11 n=30 B=1 trial=0 transfer_ms=37.345 int8_ms=16.773 mix_ms=4.522 rounds_ms=0.876 total_ms=59.517
+bridge width=11 n=30 B=1 trial=1 transfer_ms=35.410 int8_ms=4.894 mix_ms=2.503 rounds_ms=0.764 total_ms=43.571
+bridge width=11 n=30 B=1 trial=2 transfer_ms=35.330 int8_ms=4.721 mix_ms=2.492 rounds_ms=0.743 total_ms=43.286
+bridge width=11 n=30 B=1 trial=3 transfer_ms=35.322 int8_ms=5.114 mix_ms=2.488 rounds_ms=0.764 total_ms=43.688
+bridge width=11 n=30 B=1 trial=4 transfer_ms=35.275 int8_ms=5.194 mix_ms=2.487 rounds_ms=0.736 total_ms=43.692
+bridge width=11 n=30 B=1 trial=5 transfer_ms=35.272 int8_ms=5.230 mix_ms=2.502 rounds_ms=0.743 total_ms=43.746
+end ./bridge11 status=0 wall_s=4.780
+start python3 sampled-check.py attach c30b1/d11 30 std
+end python3 status=0 wall_s=0.316
+start ./stdpcs c30b1/d11 5
+pow_rounds=440 nonce_bytes=440 pack_ms=0.168541 stage=0 groups=1 dense_bytes=8589934592 onehot_index_bytes=0 commit_ms=495.912 opening_ms=196.498 commitment_scratch_bytes=268500992 carry_input_bytes=0 sampled_peak_vram_bytes=13091274752 proof_bytes=72906
+end ./stdpcs status=0 wall_s=4.878
+start ./bridge13 c30b1/d13 30 1 5
+io n=30 B=1 bytes=1568395280 selected_read_ms=796.431 cached_pages=0 total_pages=382911 advise=0
+bridge width=13 n=30 B=1 trial=0 transfer_ms=33.481 int8_ms=12.374 mix_ms=3.948 rounds_ms=0.795 total_ms=50.598
+bridge width=13 n=30 B=1 trial=1 transfer_ms=32.714 int8_ms=4.704 mix_ms=2.517 rounds_ms=0.680 total_ms=40.615
+bridge width=13 n=30 B=1 trial=2 transfer_ms=32.717 int8_ms=5.180 mix_ms=2.516 rounds_ms=0.670 total_ms=41.084
+bridge width=13 n=30 B=1 trial=3 transfer_ms=32.690 int8_ms=5.200 mix_ms=2.543 rounds_ms=0.691 total_ms=41.124
+bridge width=13 n=30 B=1 trial=4 transfer_ms=32.674 int8_ms=4.739 mix_ms=2.509 rounds_ms=0.670 total_ms=40.591
+bridge width=13 n=30 B=1 trial=5 transfer_ms=32.688 int8_ms=4.862 mix_ms=2.541 rounds_ms=0.695 total_ms=40.786
+end ./bridge13 status=0 wall_s=3.776
+start python3 sampled-check.py attach c30b1/d13 30 std
+end python3 status=0 wall_s=0.316
+start ./stdpcs c30b1/d13 5
+pow_rounds=440 nonce_bytes=440 pack_ms=0.11164 stage=0 groups=1 dense_bytes=8589934592 onehot_index_bytes=0 commit_ms=495.92 opening_ms=192.708 commitment_scratch_bytes=268500992 carry_input_bytes=0 sampled_peak_vram_bytes=13091274752 proof_bytes=72900
+end ./stdpcs status=0 wall_s=4.828
+start ./bridge11 c30b24/d11 30 24 5
+io n=30 B=24 bytes=1577582560 selected_read_ms=724.916 cached_pages=0 total_pages=385154 advise=0
+bridge width=11 n=30 B=24 trial=0 transfer_ms=33.730 int8_ms=17.639 mix_ms=7.519 rounds_ms=4.978 total_ms=63.865
+bridge width=11 n=30 B=24 trial=1 transfer_ms=33.280 int8_ms=10.301 mix_ms=5.579 rounds_ms=4.564 total_ms=53.724
+bridge width=11 n=30 B=24 trial=2 transfer_ms=33.265 int8_ms=10.211 mix_ms=5.556 rounds_ms=3.964 total_ms=52.996
+bridge width=11 n=30 B=24 trial=3 transfer_ms=33.191 int8_ms=10.408 mix_ms=5.767 rounds_ms=4.093 total_ms=53.459
+bridge width=11 n=30 B=24 trial=4 transfer_ms=33.213 int8_ms=10.377 mix_ms=5.529 rounds_ms=3.955 total_ms=53.074
+bridge width=11 n=30 B=24 trial=5 transfer_ms=33.197 int8_ms=10.283 mix_ms=5.534 rounds_ms=4.050 total_ms=53.063
+end ./bridge11 status=0 wall_s=3.474
+start python3 sampled-check.py attach c30b24/d11 30 std
+end python3 status=0 wall_s=0.316
+start ./stdpcs c30b24/d11 5 isolated
+pow_rounds=440 nonce_bytes=440 pack_ms=0.123632 stage=0 groups=1 dense_bytes=8589934592 onehot_index_bytes=0 commit_ms=495.934 opening_ms=194.329 commitment_scratch_bytes=268500992 carry_input_bytes=0 sampled_peak_vram_bytes=13091274752 proof_bytes=72940
+end ./stdpcs status=0 wall_s=37.766
+start ./bridge13 c30b24/d13 30 24 5
+io n=30 B=24 bytes=1577582560 selected_read_ms=725.853 cached_pages=0 total_pages=385154 advise=0
+bridge width=13 n=30 B=24 trial=0 transfer_ms=33.684 int8_ms=17.618 mix_ms=14.026 rounds_ms=6.569 total_ms=71.897
+bridge width=13 n=30 B=24 trial=1 transfer_ms=33.072 int8_ms=8.988 mix_ms=13.157 rounds_ms=5.888 total_ms=61.105
+bridge width=13 n=30 B=24 trial=2 transfer_ms=32.963 int8_ms=8.710 mix_ms=10.036 rounds_ms=4.172 total_ms=55.881
+bridge width=13 n=30 B=24 trial=3 transfer_ms=32.846 int8_ms=9.293 mix_ms=11.233 rounds_ms=4.255 total_ms=57.627
+bridge width=13 n=30 B=24 trial=4 transfer_ms=32.875 int8_ms=9.464 mix_ms=11.606 rounds_ms=4.284 total_ms=58.230
+bridge width=13 n=30 B=24 trial=5 transfer_ms=32.900 int8_ms=9.125 mix_ms=11.545 rounds_ms=4.256 total_ms=57.826
+end ./bridge13 status=0 wall_s=3.525
+start python3 sampled-check.py attach c30b24/d13 30 std
+end python3 status=0 wall_s=0.265
+start ./stdpcs c30b24/d13 5
+pow_rounds=440 nonce_bytes=440 pack_ms=0.114227 stage=0 groups=1 dense_bytes=8589934592 onehot_index_bytes=0 commit_ms=495.924 opening_ms=185.313 commitment_scratch_bytes=268500992 carry_input_bytes=0 sampled_peak_vram_bytes=13091274752 proof_bytes=72956
+end ./stdpcs status=0 wall_s=4.778
+start python3 sampled-check.py attach c30b24/d11/reduced 30 .
+end python3 status=0 wall_s=0.316
+start ./pcs c30b24/d11/reduced 5
+stage=0 groups=1 dense_bytes=8589934592 onehot_index_bytes=0 commit_ms=495.86 opening_ms=153.602 commitment_scratch_bytes=268500992 carry_input_bytes=0 sampled_peak_vram_bytes=13091274752 proof_bytes=72509
+end ./pcs status=0 wall_s=4.628

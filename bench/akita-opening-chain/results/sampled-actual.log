@@ -1,0 +1,10 @@
+input digest 39ab59727553ce4266ccd01c941869f6fa95267d74eaeef11a35c91ce20ceb87 probe seed 8eaef3a65225cfa5823180eb6aa46b3e5324350d9c2acbbdbee817b21f3fc862
+published forms checked 199 x 3 coordinates against full cyclic interpolation
+stages=5 masked_terms=50 first=168 own=237984 own_cap=244832 positions/work 55/20 55/20 55/20 46/20 37/20
+verified detached W, rejected first, own, mask, Eval point, projection and target edits
+970b78f07884753e0717071658abd9cbf4170023add4e9afa71c237c3eab92bb  weights
+a115c38fd9a52d3b0ca695760645b759dec88e07d5bce18ce83547753af98499  first
+a4fbf4f011ef396b59e4eedc2207d5d8f741ade6913d151890aeff9fa3c16fd9  digest
+0fb1eef76052caa4a52876e942e2228e1cb7614cc956806814b85129b5978528  columns
+2de2992cda645f6688804b8df10e3a5dd3a3bb9efdee75d2fb415eab89fc4b2e  second
+a1cb54188953c9f4f418f2eabd2399d1bdc32db0b812781308453da18302db8f  parameters

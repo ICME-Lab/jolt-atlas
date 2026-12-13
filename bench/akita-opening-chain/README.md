@@ -1,5 +1,7 @@
 # Akita opening chain experiment
 
+[Public-weight H100 results and replay](sampled-weights.md) cover the FlashProve request boundary, the two Akita openings and the limits of the speed comparison. The [mathematical analysis](../../specs/akita-sampled-weights.md) gives the assumptions and error bounds.
+
 The CPU prover folds stages A, B and C over fp64 and closes the opening
 after C. Stages B and C are prepared after the preceding fold has run.
 The prover hands the packed witness and commitment material to the next

@@ -1,0 +1,6 @@
+all 4608 partial sums matched the untimed integer oracle in both repetitions
+n=29 selected=256 slice_width=128 raw_sum=matched compressed=matched omitted_slot=rejected
+n=29 verified bytes=72840 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+n=29 verified bytes=72863 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+verified detached W, rejected first, own, mask, Eval point, projection and target edits
+public g joined packet bytes=422859 first=168 second=237984 view=38944 openings=145703 digest+lengths=60 sha256=f115b12e9a54b79d2a80c7cde419b2f6e49b18ac99db96ba4416f6acfc03d853

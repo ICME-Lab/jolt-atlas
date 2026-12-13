@@ -1,10 +1,14 @@
 """Point the existing CUDA runner at the selected public matrix. Output a temporary translation unit."""
-from pathlib import Path
+
 import sys
-p=Path(sys.argv[1]).read_text()
-start=p.index('__global__ void fill_dense(')
-end=p.index('struct Source', start)
-p=p[:start]+'''#include "sampled.h"
+from pathlib import Path
+
+p = Path(sys.argv[1]).read_text()
+start = p.index("__global__ void fill_dense(")
+end = p.index("struct Source", start)
+p = (
+    p[:start]
+    + """#include "sampled.h"
 static uint64_t* d_cycles;
 static uint32_t* d_probes;
 __global__ void fill_dense(uint64_t* data, size_t count, uint64_t seed, const uint64_t* a, const uint32_t* j){
@@ -12,9 +16,13 @@ __global__ void fill_dense(uint64_t* data, size_t count, uint64_t seed, const ui
         data[i]=sample::cell(a,j,i);
 }
 
-'''+p[end:]
-p=p.replace('logical, seed);','logical, seed, d_cycles, d_probes);')
-p=p.replace('    Peak peak;', '''    std::ifstream chosen(dir+"/indices", std::ios::binary|std::ios::ate);
+"""
+    + p[end:]
+)
+p = p.replace("logical, seed);", "logical, seed, d_cycles, d_probes);")
+p = p.replace(
+    "    Peak peak;",
+    """    std::ifstream chosen(dir+"/indices", std::ios::binary|std::ios::ate);
     size_t len=chosen.tellg();
     if(len!=256 && len!=512 && len!=1024) throw std::runtime_error("indices");
     chosen.seekg(0);
@@ -26,10 +34,16 @@ p=p.replace('    Peak peak;', '''    std::ifstream chosen(dir+"/indices", std::i
     Buffer<uint32_t> j(q.size());
     check(cudaMemcpy(d_cycles=a.pointer,v.data(),v.size()*8,cudaMemcpyHostToDevice),"cycles");
     check(cudaMemcpy(d_probes=j.pointer,q.data(),len,cudaMemcpyHostToDevice),"indices");
-    Peak peak;''')
-p=p.replace('data[i]=sample::cell(a,j,i);','data[i]=(!seed || (i>>22)%(seed>>32)==uint32_t(seed))?sample::cell(a,j,i):0;')
-p=p.replace('logical, seed, d_cycles','logical, 0, d_cycles')
-p=p.replace('            cudaGraphExecDestroy(commit);',r'''
+    Peak peak;""",
+)
+p = p.replace(
+    "data[i]=sample::cell(a,j,i);",
+    "data[i]=(!seed || (i>>22)%(seed>>32)==uint32_t(seed))?sample::cell(a,j,i):0;",
+)
+p = p.replace("logical, seed, d_cycles", "logical, 0, d_cycles")
+p = p.replace(
+    "            cudaGraphExecDestroy(commit);",
+    r"""
             // Each run isolates one slot in each disjoint B slice, cutting down offline test work.
             if(std::getenv("CHECK_SLOTS")){
                 auto& src=*sources[0];
@@ -54,5 +68,10 @@ p=p.replace('            cudaGraphExecDestroy(commit);',r'''
                 check(cudaGraphLaunch(commit,stream),"restore commitment");write_raw();
                 if(!raw)throw std::runtime_error("write isolated slots");
             }
-            cudaGraphExecDestroy(commit);''')
+            cudaGraphExecDestroy(commit);""",
+)
+if "--planar" in sys.argv:
+    p = p.replace("(i>>22)%", "(i>>21)%").replace(
+        "slots=q.size(), slices=slots==256?4:8", "slots=2*q.size(), slices=8"
+    )
 print(p)

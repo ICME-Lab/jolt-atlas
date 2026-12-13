@@ -14,7 +14,7 @@ int main(){
     assert(cudaMalloc(&data,106*3*n)==cudaSuccess);
     assert(cudaMemset(data,0x29,106*3*n)==cudaSuccess);
     EngineGpu engine;
-    for(size_t rows:{106,104,42,12,10,4}){
+    for(size_t rows:{106,104,42,12,10,5,4}){
         std::vector<OraclePart> part(1);
         part[0].main=engine.adopt(data,Cell::S24,1,rows,n);
         part[0].code=code;

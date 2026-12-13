@@ -1,0 +1,53 @@
+start nvidia-smi --query-gpu=name,memory.total,driver_version,pcie.link.gen.current,pcie.link.width.current,power.limit --format=csv,noheader
+NVIDIA H100 80GB HBM3, 81559 MiB, 595.112.07, 5, 16, 700.00 W
+end nvidia-smi status=0 wall_s=0.065
+start python3 sampled-check.py materialize
+end python3 status=0 wall_s=0.466
+start python3 sampled-check.py attach c29b24/r0 29 std
+end python3 status=0 wall_s=0.214
+start ./stdpcs c29b24/r0 5
+pow_rounds=438 nonce_bytes=438 pack_ms=0.106526 stage=0 groups=1 dense_bytes=4294967296 onehot_index_bytes=0 commit_ms=230.221 opening_ms=144.162 commitment_scratch_bytes=268566528 carry_input_bytes=0 sampled_peak_vram_bytes=7714177024 proof_bytes=72805
+end ./stdpcs status=0 wall_s=10.843
+start python3 sampled-check.py attach c29b24/r1 29 std
+end python3 status=0 wall_s=0.215
+start ./stdpcs c29b24/r1 5
+pow_rounds=438 nonce_bytes=438 pack_ms=0.126583 stage=0 groups=1 dense_bytes=4294967296 onehot_index_bytes=0 commit_ms=230.228 opening_ms=139.339 commitment_scratch_bytes=268566528 carry_input_bytes=0 sampled_peak_vram_bytes=7714177024 proof_bytes=72805
+end ./stdpcs status=0 wall_s=2.822
+start python3 sampled-check.py attach c29b1/r0 29 std
+end python3 status=0 wall_s=0.215
+start ./stdpcs c29b1/r0 5
+pow_rounds=438 nonce_bytes=438 pack_ms=0.100155 stage=0 groups=1 dense_bytes=4294967296 onehot_index_bytes=0 commit_ms=230.201 opening_ms=143.758 commitment_scratch_bytes=268566528 carry_input_bytes=0 sampled_peak_vram_bytes=7714177024 proof_bytes=72794
+end ./stdpcs status=0 wall_s=10.739
+start python3 sampled-check.py attach c29b1/r1 29 std
+end python3 status=0 wall_s=0.215
+start ./stdpcs c29b1/r1 5
+pow_rounds=438 nonce_bytes=438 pack_ms=0.133082 stage=0 groups=1 dense_bytes=4294967296 onehot_index_bytes=0 commit_ms=230.229 opening_ms=142.754 commitment_scratch_bytes=268566528 carry_input_bytes=0 sampled_peak_vram_bytes=7714177024 proof_bytes=72831
+end ./stdpcs status=0 wall_s=2.872
+activation rows=106 trial=0 ms=172.103
+activation rows=106 trial=1 ms=31.338
+activation rows=106 trial=2 ms=31.351
+activation rows=106 trial=3 ms=31.341
+activation rows=104 trial=0 ms=29.809
+activation rows=104 trial=1 ms=29.885
+activation rows=104 trial=2 ms=29.795
+activation rows=104 trial=3 ms=29.778
+activation rows=42 trial=0 ms=15.539
+activation rows=42 trial=1 ms=15.520
+activation rows=42 trial=2 ms=15.517
+activation rows=42 trial=3 ms=15.523
+activation rows=12 trial=0 ms=7.794
+activation rows=12 trial=1 ms=7.779
+activation rows=12 trial=2 ms=7.798
+activation rows=12 trial=3 ms=7.790
+activation rows=10 trial=0 ms=7.431
+activation rows=10 trial=1 ms=7.435
+activation rows=10 trial=2 ms=7.435
+activation rows=10 trial=3 ms=7.441
+activation rows=5 trial=0 ms=5.496
+activation rows=5 trial=1 ms=5.490
+activation rows=5 trial=2 ms=5.479
+activation rows=5 trial=3 ms=5.472
+activation rows=4 trial=0 ms=5.313
+activation rows=4 trial=1 ms=5.320
+activation rows=4 trial=2 ms=5.305
+activation rows=4 trial=3 ms=5.301

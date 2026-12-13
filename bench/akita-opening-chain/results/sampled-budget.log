@@ -1,0 +1,50 @@
+FlashProve two walks, no-copy single pair / streaming median, range 4338.534 11673.757 11673.371 11681.471
+64 1 11 subtotal / with read / streamed slack / slack per request 255.353 569.545 11104.212 11104.212
+64 1 13 subtotal / with read / streamed slack / slack per request 253.021 573.429 11100.328 11100.328
+64 24 11 subtotal / with read / streamed slack / slack per request 262.606 524.728 11149.029 464.543
+64 24 13 subtotal / with read / streamed slack / slack per request 261.276 569.895 11103.862 462.661
+128 1 11 subtotal / with read / streamed slack / slack per request 395.266 902.145 10771.612 10771.612
+128 1 13 subtotal / with read / streamed slack / slack per request 399.629 961.002 10712.755 10712.755
+128 24 11 subtotal / with read / streamed slack / slack per request 402.437 892.242 10781.515 449.23
+128 24 13 subtotal / with read / streamed slack / slack per request 413.775 1329.006 10344.751 431.031
+256 1 11 subtotal / with read / streamed slack / slack per request 736.267 1544.652 10129.105 10129.105
+256 1 13 subtotal / with read / streamed slack / slack per request 729.526 1525.957 10147.8 10147.8
+256 24 11 subtotal / with read / streamed slack / slack per request 743.461 1468.377 10205.38 425.224
+256 24 13 subtotal / with read / streamed slack / slack per request 739.177 1465.03 10208.727 425.364
+Direct bytes / (one opening + view), excluding common W and public authentication
+64 1 637858560 72713 19472 6919.3
+64 24 637858560 72690 23152 6655.3
+128 1 981724160 72792 37904 8868.7
+128 24 981724160 72857 41584 8578.4
+256 1 1568395280 72906 74768 10620.7
+256 24 1577582560 72940 78448 10420.8
+Compact 199-column trials, read/bridge from joint host. PCS from annotated host.
+B=1 joint r=0 read=438.032 bridge=26.175 commit=228.870 open=142.790 pack=0.2218 no_read=398.057 with_read=836.089
+B=1 joint r=1 read=501.625 bridge=26.102 commit=228.849 open=137.394 pack=0.2332 no_read=392.578 with_read=894.203
+full twice subtotal=1730.292
+B=1 planes r=0 read=438.032 bridge=26.175 commit=230.201 open=143.758 pack=0.1002 no_read=400.234 with_read=838.266
+B=1 planes r=1 read=501.625 bridge=26.102 commit=230.229 open=142.754 pack=0.1331 no_read=399.218 with_read=900.843
+full twice subtotal=1739.109
+B=1 retained scenario=983.190 fraction_stream=0.08422 fraction_no_copy=0.22662
+repeat if 100% of the isolated streamed time is visible and no other costs change, net=9934.648 ratio=1.2033 extra room at 1.10x=4589.557
+retained if 100% of the isolated streamed time is visible and no other costs change, net=10690.567 ratio=1.2222 extra room at 1.10x=5345.476
+net needed for 1.10x 5345.091
+B=24 joint r=0 read=499.290 bridge=37.213 commit=230.355 open=141.956 pack=0.1875 no_read=409.711 with_read=909.001
+B=24 joint r=1 read=441.459 bridge=34.925 commit=228.850 open=141.257 pack=0.1428 no_read=405.175 with_read=846.634
+full twice subtotal=1755.635
+B=24 planes r=0 read=499.290 bridge=37.213 commit=230.221 open=144.162 pack=0.1065 no_read=411.703 with_read=910.993
+B=24 planes r=1 read=441.459 bridge=34.925 commit=230.228 open=139.339 pack=0.1266 no_read=404.619 with_read=846.078
+full twice subtotal=1757.070
+B=24 retained scenario=1058.337 fraction_stream=0.09066 fraction_no_copy=0.24394
+repeat if 100% of the isolated streamed time is visible and no other costs change, net=9916.687 ratio=1.0470 extra room at 1.10x=-10169.131
+retained if 100% of the isolated streamed time is visible and no other costs change, net=10615.420 ratio=1.0505 extra room at 1.10x=-9470.398
+net needed for 1.10x 20085.818
+EngineGpu main-only medians on planes host {106: 31.341, 104: 29.795, 42: 15.52, 12: 7.79, 10: 7.435, 5: 5.479, 4: 5.305}
+Per-request initial send subtotal=545.326 row-count sensitivity=390.003 separate dense commits proxy=4117.728 proxy/sensitivity=10.56
+Published g on the same device as one additional pair of synthetic upstream walks
+public g r=0 read=492.228 transfer=23.369 int8=2.817 mix=1.304 rounds=0.702 bridge=28.178 commit=228.721 open=145.046 pack=0.1095 with_read=894.283
+public g r=1 read=427.118 transfer=23.031 int8=2.601 mix=1.278 rounds=0.714 bridge=27.654 commit=228.713 open=142.618 pack=0.1334 with_read=826.236
+two full subtotals=1720.519 retained scenario=1039.026 no-copy=4321.869 streamed=12505.011
+Illustrative B=24 packet with first chain held fixed. Additional framing and changed first proofs excluded.
+attachment=0 bytes=16985894 fraction_saved=0.09551
+attachment=324768 bytes=17310662 fraction_saved=0.07822

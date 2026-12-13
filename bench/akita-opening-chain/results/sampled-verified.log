@@ -1,0 +1,42 @@
+c29b24/d11 views=24 dots=9216 checked_rounds=504 edits_rejected=11 view_bytes=41584 trace_bytes=909328 sha256=b7822314042143dbc7fed69aef694f95760e00ab80276c8c6405cff4c64416aa
+c29b24/d13 views=24 dots=9216 checked_rounds=504 edits_rejected=11 view_bytes=96880 trace_bytes=2236432 sha256=fa45dcd878966dadf5431760b479822273cc80eba2100a50baccdcc7579f45e6
+c29b1/d11 views=1 dots=384 checked_rounds=21 edits_rejected=7 view_bytes=37904 trace_bytes=37904 sha256=b9a611d550ad636c797d64af8bf881462ffd91fb3b772e03843b92a62bf22f91
+c29b1/d13 views=1 dots=384 checked_rounds=21 edits_rejected=7 view_bytes=93200 trace_bytes=93200 sha256=9592ccc7d252cfb3ae5605514aadb2a693cdc6148ecf2966ade0a5778b8d049f
+c28b24/d11 views=24 dots=4608 checked_rounds=504 edits_rejected=11 view_bytes=23152 trace_bytes=466960 sha256=98954d963ccbb803b2070c0a9d93d51d29cf3f94c909b2968e54ea054293d116
+c28b24/d13 views=24 dots=4608 checked_rounds=504 edits_rejected=11 view_bytes=50800 trace_bytes=1130512 sha256=78c46286f070558f70f8f36daf26efd475dae14bce3c6c8b5401ac6a70d7baf0
+c28b1/d11 views=1 dots=192 checked_rounds=21 edits_rejected=7 view_bytes=19472 trace_bytes=19472 sha256=a820c6d49e57a341f1461845de24bc6301928a361a573845f8e29df04df865f7
+c28b1/d13 views=1 dots=192 checked_rounds=21 edits_rejected=7 view_bytes=47120 trace_bytes=47120 sha256=e3168878f1c69c6f75234f54e5a046c51ec039ce4a05ef2ad10a921dcbd2237a
+c30b24/d11 views=24 dots=18432 checked_rounds=504 edits_rejected=11 view_bytes=78448 trace_bytes=1794064 sha256=26b8410f898bdb3b49a469703b3eb982e0330cfd2a9cb250848855b639d46a1b
+c30b24/d13 views=24 dots=18432 checked_rounds=504 edits_rejected=11 view_bytes=189040 trace_bytes=4448272 sha256=215acf6ea25d1897b40c6391a5a1835ec4a9a4566bd863caab4951a543c7f9be
+c30b1/d11 views=1 dots=768 checked_rounds=21 edits_rejected=7 view_bytes=74768 trace_bytes=74768 sha256=cb5aa69907ac5f8590b2e14277457f4745348817b24671c57b2681d965baafdd
+c30b1/d13 views=1 dots=768 checked_rounds=21 edits_rejected=7 view_bytes=185360 trace_bytes=185360 sha256=2ba5aafe4dd001748f3f1f353cac053145d15f00c8d385a42fac185f924e6eb7
+width=11 k=128 B=24 recomputed 25 terminal factors OK
+n=29 selected=128 slice_width=128 raw_sum=matched compressed=matched omitted_slot=rejected
+n=29 verified bytes=72857 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+n=29 verified bytes=72314 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+width=13 k=128 B=24 recomputed 25 terminal factors OK
+n=29 verified bytes=72796 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+width=11 k=128 B=1 recomputed 2 terminal factors OK
+n=29 verified bytes=72792 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+width=13 k=128 B=1 recomputed 2 terminal factors OK
+n=29 verified bytes=72770 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+width=11 k=64 B=24 recomputed 25 terminal factors OK
+n=28 selected=64 slice_width=128 raw_sum=matched compressed=matched omitted_slot=rejected
+n=28 verified bytes=72690 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+n=28 verified bytes=72290 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+width=13 k=64 B=24 recomputed 25 terminal factors OK
+n=28 verified bytes=72696 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+width=11 k=64 B=1 recomputed 2 terminal factors OK
+n=28 verified bytes=72713 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+width=13 k=64 B=1 recomputed 2 terminal factors OK
+n=28 verified bytes=72692 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+width=11 k=256 B=24 recomputed 25 terminal factors OK
+n=30 selected=256 slice_width=256 raw_sum=matched compressed=matched omitted_slot=rejected
+n=30 verified bytes=72940 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+n=30 verified bytes=72509 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+width=13 k=256 B=24 recomputed 25 terminal factors OK
+n=30 verified bytes=72956 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+width=11 k=256 B=1 recomputed 2 terminal factors OK
+n=30 verified bytes=72906 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected
+width=13 k=256 B=1 recomputed 2 terminal factors OK
+n=30 verified bytes=72900 modified_value=rejected modified_context=rejected substituted_group=rejected damaged=rejected truncated=rejected

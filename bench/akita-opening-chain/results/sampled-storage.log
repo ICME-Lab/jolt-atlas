@@ -1,0 +1,29 @@
+integer allocation checked for 594 small partitions
+n=28 target=100 reps=1 systematic=50 parity=39 address=128 extra=351902 probe_bits=104.585024 raw_bytes=5121876826240 compact_bytes=4971687975040 delta_at_most=628783104 packed_read=603428790 plain_read=632075040 T_bytes=442368
+n=28 target=120 reps=2 systematic=44 parity=42 address=128 extra=495827 probe_bits=124.584967 raw_bytes=6886880914240 compact_bytes=6736692063040 delta_at_most=776162304 packed_read=625199940 plain_read=650408640 T_bytes=442368
+n=29 target=100 reps=1 systematic=154 parity=51 address=256 extra=113903 probe_bits=104.585495 raw_bytes=2203209409600 compact_bytes=2053020558400 delta_at_most=385072128 packed_read=1010917230 plain_read=1099147680 T_bytes=884736
+n=29 target=120 reps=2 systematic=142 parity=57 address=256 extra=147364 probe_bits=124.584989 raw_bytes=2613553698560 compact_bytes=2463364847360 delta_at_most=419336192 packed_read=1054459530 plain_read=1135814880 T_bytes=884736
+n=30 target=100 reps=1 systematic=392 parity=60 address=512 extra=45937 probe_bits=104.585720 raw_bytes=1369717883840 compact_bytes=1219529032640 delta_at_most=630949888 packed_read=1717038360 plain_read=1941624960 T_bytes=1769472
+n=30 target=120 reps=2 systematic=374 parity=69 address=512 extra=57009 probe_bits=124.585246 raw_bytes=1505497805760 compact_bytes=1355308954560 delta_at_most=653625344 packed_read=1782351810 plain_read=1996625760 T_bytes=1769472
+fixed sizes before optimization, one systematic word per entry
+64 raw disk 10450674647040 13-bit disk 10300485795840
+128 raw disk 4021142159360 13-bit disk 3870953308160
+256 raw disk 2413759037440 13-bit disk 2263570186240
+original 64 sampling 128.00035 fixed, any24, any24 twice 122.32758 117.74262 123.41539
+original 128 sampling 128.0007 fixed, any24, any24 twice 122.29957 117.71461 123.41574
+original 256 sampling 149.75181 fixed, any24, any24 twice 122.29956 117.7146 145.16685
+mask-independent systematic decoding checks
+conditional added errors only, ignoring hash/PCS and upstream errors
+B=1 interactive repetitions=1 bits=122.0535856
+B=1 interactive repetitions=2 bits=124.5849889
+B=1 ideal total fresh prefixes=2^0 one-check union bits=124.5849889
+B=1 ideal total fresh prefixes=2^20 one-check union bits=104.5849889
+B=1 ideal total fresh prefixes=2^32 one-check union bits=92.5849889
+B=24 interactive repetitions=1 bits=117.4686231
+B=24 interactive repetitions=2 bits=120.0000264
+B=24 ideal total fresh prefixes=2^0 one-check union bits=120.0000264
+B=24 ideal total fresh prefixes=2^20 one-check union bits=100.0000264
+B=24 ideal total fresh prefixes=2^32 one-check union bits=88.0000264
+one padded column per plane, 256 planes, and a single 19-level Merkle tree of column deltas
+model columns 409508 planes across codebook 556872 padded bytes processed once 9342761828352 RS two radix-2 transform butterfly count 7233224048640
+raw delta storage 419336192 all padded tree node hashes 33554400 independent paths max 120992 delta payload for 199 columns 203776

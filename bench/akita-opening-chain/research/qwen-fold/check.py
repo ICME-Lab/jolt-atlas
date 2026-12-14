@@ -25,9 +25,11 @@ with TemporaryDirectory() as d:
     for key, b in files.items():
         (d / key).write_bytes(b)
 
+    kind = "chat" if len(files["bits"]) > 256 else "response"
+
     def run():
         return subprocess.run(
-            [exe, "verify", "response", "request"], cwd=d, check=False, capture_output=True, text=True
+            [exe, "verify", kind, "request"], cwd=d, check=False, capture_output=True, text=True
         )
 
     original = run()
@@ -36,13 +38,15 @@ with TemporaryDirectory() as d:
     print(original.stdout.strip())
     count = 0
 
-    def reject(name, file, b):
+    def reject(name, file, b, reason=None):
         global count
         assert b != files[file]
         (d / file).write_bytes(b)
         r = run()
         if r.returncode != 1 or not r.stderr.startswith("Error: "):
             raise RuntimeError(f"unexpected outcome {name} {r.returncode} {r.stdout} {r.stderr}")
+        if reason and reason not in r.stderr:
+            raise RuntimeError((name, r.stderr))
         (d / file).write_bytes(files[file])
         print("rejected", name)
         count += 1
@@ -56,6 +60,19 @@ with TemporaryDirectory() as d:
     for i in range(p + r):
         flip(f"prompt {i + 1}" if i < p else f"label {i - p + 1}", "request", 8 + i * 4)
     reject("boundary", "request", struct.pack("<II", p + 1, r - 1) + files["request"][8:])
+    if kind == "chat":
+        early = bytearray(files["request"])
+        struct.pack_into("<I", early, 8 + 4 * p, 151645)
+        reject("early end in response", "request", early, "first generated stop")
+        reject(
+            "absent end in response",
+            "request",
+            files["request"][:-4] + bytes(4),
+            "first generated stop",
+        )
+        for j in range(1, 4):
+            flip(f"additional commitment {j}", "bits", j * 256)
+            flip(f"additional terminal {j}", "reduction", -16 * (j + 1))
     reject("negative ID", "request", files["request"][:-4] + b"\xff" * 4)
     for name, key, k in [
         ("schedule", "joint.akita", 0),
@@ -68,7 +85,7 @@ with TemporaryDirectory() as d:
         ("last down", "hints", -4 * r - 2),
         ("digits", "bits", 0),
         ("sumcheck", "reduction", 0),
-        ("active opening value", "reduction", -32),
+        ("active opening value", "reduction", -80 if kind == "chat" else -32),
         ("digit opening value", "reduction", -16),
         ("opening", "opening", 0),
     ]:
@@ -76,7 +93,7 @@ with TemporaryDirectory() as d:
     for i in range(r):
         flip(f"winner {i + 1}", "hints", -4 * (r - i))
     reject("noncanonical digit commitment", "bits", b"\xff" * 8 + files["bits"][8:])
-    for key in ["request", "hints", "reduction", "opening"]:
+    for key in ["request", "hints", "bits", "reduction", "opening"]:
         reject("appended " + key, key, files[key] + b"\0")
         reject("truncated " + key, key, files[key][:-1])
     print("rejected", count, "changed statements or packets")

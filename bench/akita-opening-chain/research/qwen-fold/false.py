@@ -20,6 +20,7 @@ ids = np.frombuffer(req[8:], "<u4")
 rows = p + r - 1
 h = (root / "hints").read_bytes()
 d = (root / "digits.i8").read_bytes()
+kind = "chat" if len(d) == 4 << 24 else "response"
 n = 151936
 with TemporaryDirectory(dir=root) as tmp:
     out = Path(tmp)
@@ -28,12 +29,15 @@ with TemporaryDirectory(dir=root) as tmp:
     ]:
         os.link(root / name, out / name)
 
+    if kind == "chat":
+        os.link(root / "digit.akita", out / "digit.akita")
+
     def reject(label, request, hints, digits):
         (out / "request").write_bytes(request)
         (out / "hints").write_bytes(hints)
         (out / "digits.i8").write_bytes(digits)
         res = subprocess.run(
-            [exe, "prove", "response", "request"], cwd=out, check=False, capture_output=True, text=True
+            [exe, "prove", kind, "request"], cwd=out, check=False, capture_output=True, text=True
         )
         if (
             res.returncode != 1
@@ -52,7 +56,7 @@ with TemporaryDirectory(dir=root) as tmp:
     # Raise the claimed top score by one Q10 unit. Increment every true gap
     # accordingly. Every candidate relation and nonnegativity still holds.
     # Only the extra read of the selected gap enforces the real winner.
-    at = 28 * 54 * rows * 1024
+    at = (3 << 24) if kind == "chat" else 28 * 54 * rows * 1024
     stop = at + 149 * r * 9 * 1024
     a = np.frombuffer(d[at:stop], np.int8).reshape(149, r, 9, 1024).copy()
     wins = np.frombuffer(h[-4 * r :], "<i4").copy()
@@ -66,3 +70,13 @@ with TemporaryDirectory(dir=root) as tmp:
     for j in range(9):
         a[:, -1, j, :] = ((gaps.reshape(149, 1024) >> (3 * j)) & 7) - 4
     reject("inflated maximum", req, h[: -4 * r] + wins.tobytes(), d[:at] + a.tobytes() + d[stop:])
+
+    if kind == "chat":
+        # These cells are in range and do not enter any linear relation.
+        # Opposite errors would cancel under a plain sum of the tails.
+        pair = bytearray(d)
+        for j, v in ((1, 1), (2, 255)):
+            end = (j << 24) - 1
+            assert pair[end] == 0
+            pair[end] = v
+        reject("opposite nonzero padding cells", req, h, pair)

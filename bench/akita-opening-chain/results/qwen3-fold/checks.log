@@ -30,9 +30,55 @@ japanese live 14782464 padding 1994752
 japanese digits.i8 16777216 3d58dd1e6bcd039f53e64dda4d7f3a6749bff50f94325fb6ff69b42554cd35f6
 japanese hints 4156396 fdba21bda12dca996065eae7d178310a50aeb605b28f3e967b91b0441a86e9d7
 japanese post-generation replay matched request digits.i8 hints model
-changed-statement and packet rejections 201
-rejected 36 changed statements or packets
-rejected 35 changed statements or packets
+chatjp verified first generated stop 151645 accepted 11 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 42 openings
+chatjp file and streamed sha256(hints + bits + reduction + opening) 73362c7a3877afc3191ca7adc362bb04b40d86edf04da7e15f54dbc6a3731d8c
+chatjp cached vs prefill 28 26 raw products 8945664 hidden coordinates 745472 head products 1671296
+chatjp max gap 51517603 winning gaps 398 1000 291 153 16 230 380 352 643 402 826 head hash b9780680491b91a7b628fa3d471c6f24faa22a5f608ce7b2dc23d6a4a18ab2c3
+chatjp live 55360512 padding 11748352
+chatjp digits.i8 67108864 f86af6c49f670eaa87ba524b19ca09ce90364fc54c828f6fb51acc88964ca315
+chatjp hints 18005372 0d1359247360320e1f8b08db1dff1d1f89c1320e01265ba0238bf632f5c2841c
+chatjp layer 9 hidden -196947 8316780 76cf4eec3508e861f0b5d63027271b8a7aa67b6d19c1b49de8a084fa317e3b39
+chatjp emitted table 1 padding 2400256
+chatjp committed table 1
+chatjp layer 10 hidden -197508 8315205 cef87afe2e5e798117c338cc7555bc7e48fee373e71a572533530df4c50545e6
+chatjp layer 19 hidden -197423 8316035 97c097d6b4807ec9290aa5be189aa95f0559f8c1195ba385aa553a03c640e337
+chatjp emitted table 2 padding 2400256
+chatjp committed table 2
+chatjp layer 20 hidden -195728 8322229 2c5f5042a75433c3873d34affeee10990cca37a902a5fc40f67d44f722d4f357
+chatjp layer 27 hidden -270379 2523564 488a0116cd318d5f08bf0df6d5175ec7618e85499ab4baf33f9f966818988b0b
+chatjp emitted table 3 padding 5275648
+chatjp committed table 3
+chatjp emitted table 4 padding 1672192
+chatjp committed table 4
+chatjp joint reduction passed, opening 42 groups
+chatjp commitment 1024 reduction 4128 opening 76393 core 81545 bridges 18005372 proof bytes 18086917
+chaten verified first generated stop 151645 accepted 9 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 42 openings
+chaten file and streamed sha256(hints + bits + reduction + opening) ea4b557ae3724acb4278ae440c7dec9c69538b2452a18211138eb01ccdcef4d6
+chaten cached vs prefill 28 27 raw products 9289728 hidden coordinates 774144 head products 1367424
+chaten max gap 50209121 winning gaps 407 170 83 236 750 922 450 663 695 head hash 13156f95f7475a58565325fd3ea2dc1558d9388afcd2a33237739df224aab888
+chaten live 54162432 padding 12946432
+chaten digits.i8 67108864 467d9ee08a3ddfaa6ba193666b45081575f48e1ee9b796f180b7fb85328c2ae3
+chaten hints 18701428 a0feefd7a190009426410ed437e25848da70aebe4dfad6d11f1c8897e8f2e9e0
+chaten layer 9 hidden -196947 8316780 feee0413f210de290d0e1ccfa309e5b11f4cfed59ebfac685038d9200a2e975c
+chaten emitted table 1 padding 1847296
+chaten committed table 1
+chaten layer 10 hidden -197508 8315205 5bfb158243920251c3a7c8d65e543205627116108ebf6135f89563836d1082b9
+chaten layer 19 hidden -197423 8316035 769f2d5c6443e97abe1a0e44b527ebc75696da5078921a7e856f8b00574631b9
+chaten emitted table 2 padding 1847296
+chaten committed table 2
+chaten layer 20 hidden -195728 8322229 4ea71122a916c5afbd90c31301f3e4172d4aa05d912ca05026d3256a0e10946b
+chaten layer 27 hidden -270379 2523564 a5b1bc49f5668429098a3c79e7bbfbb51ce8fcd234136ebe44e2442b2fa0b32e
+chaten emitted table 3 padding 4833280
+chaten committed table 3
+chaten emitted table 4 padding 4418560
+chaten committed table 4
+chaten joint reduction passed, opening 42 groups
+chaten commitment 1024 reduction 4128 opening 76387 core 81539 bridges 18701428 proof bytes 18782967
+changed-statement and packet rejections 348
+rejected 38 changed statements or packets
+rejected 37 changed statements or packets
+rejected 72 changed statements or packets
+rejected 71 changed statements or packets
 matched all 4194304 ordered outputs and independent extension evaluation 17668858070731793044 11023244205477980272
 fresh Q rejected at terminal, same downstream inputs true
 fresh K rejected at terminal, same downstream inputs true
@@ -43,8 +89,16 @@ fresh up rejected at terminal, same downstream inputs true
 fresh down rejected at terminal, same downstream inputs true
 fresh rejection at the terminal identity prompt selection
 fresh rejection at the terminal identity inflated maximum
+fresh rejection at the terminal identity prompt selection
+fresh rejection at the terminal identity inflated maximum
+fresh rejection at the terminal identity opposite nonzero padding cells
 device Device(gpu, 0)
 input [785, 6722, 315, 9625] expected [374, 12095, 13, 576] cached [374, 12095, 13, 576] joint [374, 12095, 13, 576] different 0 0 total 607744 rounded_SHA256 01ada7c080957bb703ed92476b1f092b390fbc8995aef00847c87699f68ed326
 input [131888, 106114, 15322] expected [5373, 57326, 101478, 15767] cached [5373, 57326, 101478, 15767] joint [5373, 57326, 101478, 15767] different 0 0 total 607744 rounded_SHA256 de482834c41b8cd89b7372e049498281f82663bedce24da485dcb23fe0d154cd
 BF16 [785, 6722, 315, 9625] given same prefixes [374, 12095, 13, 576] generated [374, 12095, 13, 576] same winners 4 4
 BF16 [131888, 106114, 15322] given same prefixes [5373, 57326, 101478, 15767] generated [5373, 57326, 101478, 15767] same winners 4 4
+device Device(gpu, 0)
+input [151644, 872, 198, 131888, 106114, 15322, 11319, 151645, 198, 151644, 77091, 198, 151667, 271, 151668, 271] expected [131888, 106114, 15322, 5373, 334, 118983, 22697, 334, 37541, 1773, 151645] cached [131888, 106114, 15322, 5373, 334, 118983, 22697, 334, 37541, 1773, 151645] joint [131888, 106114, 15322, 5373, 334, 118983, 22697, 334, 37541, 1773, 151645] different 0 0 total 1671296 rounded_SHA256 9ceaff7ef5fd408114d7449727896e7c6d39e12f33c8e2dd8b8ce2fe48aad489
+input [151644, 872, 198, 3838, 374, 220, 17, 10, 18, 30, 151645, 198, 151644, 77091, 198, 151667, 271, 151668, 271] expected [17, 488, 220, 18, 284, 220, 20, 13, 151645] cached [17, 488, 220, 18, 284, 220, 20, 13, 151645] joint [17, 488, 220, 18, 284, 220, 20, 13, 151645] different 0 0 total 1367424 rounded_SHA256 0a1a7265ba34c6097ba6ee4801811dcb6091c444495d3aed11a9ecb2dd90ded2
+BF16 [151644, 872, 198, 131888, 106114, 15322, 11319, 151645, 198, 151644, 77091, 198, 151667, 271, 151668, 271] given same prefixes [131888, 106114, 15322, 5373, 334, 118983, 22697, 334, 37541, 1773, 151645] generated [131888, 106114, 15322, 5373, 334, 118983, 22697, 334, 37541, 1773, 151645] same winners 11 11
+BF16 [151644, 872, 198, 3838, 374, 220, 17, 10, 18, 30, 151645, 198, 151644, 77091, 198, 151667, 271, 151668, 271] given same prefixes [17, 488, 220, 18, 284, 220, 20, 13, 151645] generated [17, 488, 220, 18, 284, 220, 20, 13, 151645] same winners 9 9

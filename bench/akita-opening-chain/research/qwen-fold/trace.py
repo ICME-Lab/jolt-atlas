@@ -3,6 +3,7 @@ The 28 block exports are produced by bench/qwen3_segment_input.py.
 """
 
 import hashlib
+import io
 import json
 import math
 import struct
@@ -13,29 +14,44 @@ from pathlib import Path
 import numpy as np
 from tokenizers import Tokenizer
 
-checkpoint, work, exporter = map(Path, sys.argv[1:4])
-work.mkdir(exist_ok=True)
 L, WIDTH, V = 28, 1024, 151936
-# A known request requires only the causal pass. With a text prompt the
-# incremental reference is kept separately to check every internal cut.
-known = sys.argv[4:5] == ["--request"]
+stream = sys.argv[1:2] == ["--stream"]
+chat = stream or "--chat" in sys.argv[6:]
+limit = 32 if chat else 8
+if stream:
+    work, request_path = map(Path, sys.argv[2:])
+    output = sys.stdout.buffer
+    sys.stdout = sys.stderr
+else:
+    checkpoint, work, exporter = map(Path, sys.argv[1:4])
+    work.mkdir(exist_ok=True)
+    cfg = json.loads((checkpoint / "config.json").read_text())
+    assert (
+        cfg["tie_word_embeddings"] and cfg["num_hidden_layers"] == L and cfg["eos_token_id"] == 151645
+    )
+    tok = Tokenizer.from_file(str(checkpoint / "tokenizer.json"))
+known = stream or sys.argv[4:5] == ["--request"]
 if known:
-    request = Path(sys.argv[5]).read_bytes()
+    request = (request_path if stream else Path(sys.argv[5])).read_bytes()
     P, R = struct.unpack("<II", request[:8])
     ids = np.frombuffer(request[8:], "<u4").tolist()
     assert len(ids) == P + R and max(ids) < V
     prompt = ids[:P]
 else:
-    tok = Tokenizer.from_file(str(checkpoint / "tokenizer.json"))
     text = sys.argv[4] if len(sys.argv) > 4 else "The capital of France"
     prompt = tok.encode(text, add_special_tokens=False).ids
     P, R = len(prompt), 4
     ids = list(prompt)
 T = P + R - 1
-if P < 1 or R < 1 or T > 8 or L * T * 54 + R * 149 * 9 > 2**14:
+if chat:
+    if ids[-1] != 151645 or 151645 in ids[P:-1]:
+        raise ValueError("expected the first generated stop at the end")
+    fits = T <= 30 and R <= 12
+else:
+    fits = T <= 8 and L * T * 54 + R * 149 * 9 <= 2**14
+if P < 1 or R < 1 or not fits:
     raise ValueError("request exceeds the selected catalog")
-cfg = json.loads((checkpoint / "config.json").read_text())
-assert cfg["tie_word_embeddings"] and cfg["num_hidden_layers"] == L
+control = not known or "--check" in sys.argv[6:]
 
 
 def pack(a, t):
@@ -104,88 +120,122 @@ def read_tables():
     return get("embed_tokens"), get("norm").astype(np.int64)
 
 
-vocab, final_gain = read_tables()
-assert vocab.shape == (V, WIDTH)
+if stream:
+    # The registered Q10 tiles are the only offline model used here.
+    # Do not open a previously stored trace, gap, bridge or digit file.
+    params = []
+    with (work / "model").open("rb") as f:
 
+        def read(fmt, *shape):
+            return np.fromfile(f, "<" + fmt, math.prod(shape)).reshape(shape).astype(np.int64)
 
-def emit_weights(l, a):
-    assert len(a) <= 16
-    w = np.zeros((16, 1024, 1024), np.int16)
-    for i, b in enumerate(a):
-        w[i, : len(b)] = b
-        assert np.array_equal(w[i, : len(b)], b)
-    assert -2048 <= w.min() <= w.max() < 2048
-    save(f"w{l:02}.i16", pack(w, "i2"))
+        for l in range(L):
+            tiles = np.memmap(work / f"w{l:02}.i16", mode="r", dtype="<i2", shape=(16, 1024, 1024))
 
+            def horizontal(a):
+                return np.concatenate(list(a), axis=1)
 
-copy = work / "parameters.bin"
-if copy.exists():
-    raise ValueError("use a fresh directory")
-subprocess.run(
-    [
-        sys.executable,
-        exporter,
-        checkpoint,
-        copy,
-        *map(str, prompt + [0] * (8 - P)),
-        "--layers",
-        "28",
-        "--compact-nonlinear",
-    ],
-    check=True,
-)
-params = []
-constants = []
-with copy.open("rb") as f:
-
-    def get(*shape):
-        return np.fromfile(f, "<i8", math.prod(shape)).reshape(shape)
-
-    for l in range(L):
-        assert f.read(8) == b"QWEN3S13"
-        meta = get(13)
-        assert (
-            tuple(meta[:7]) == (8, 1024, 16, 8, 128, 3072, 24)
-            and tuple(meta[8:10]) == (4295, 20)
-            and meta[12] == 30
-        )
-        tables = get(8, 64), get(8, 64), get(4096), get(513)
-        if l == 0:
-            co, si, exp, silu = tables
-            assert np.array_equal(get(8, 1024)[:P], vocab[prompt])
-        else:
-            assert all(np.array_equal(x, y) for x, y in zip(tables, (co, si, exp, silu)))
-        weights = [
-            get(a, b)
-            for a, b in [
-                (2048, 1024),
-                (1024, 1024),
-                (1024, 1024),
-                (1024, 2048),
-                (3072, 1024),
-                (3072, 1024),
-                (1024, 3072),
+            m = [
+                tiles[:2].reshape(2048, 1024),
+                tiles[2],
+                tiles[3],
+                horizontal(tiles[4:6]),
+                tiles[6:9].reshape(3072, 1024),
+                tiles[9:12].reshape(3072, 1024),
+                horizontal(tiles[12:15]),
             ]
+            params.append((m, [read("i4", n) for n in [1024, 128, 128, 1024]]))
+        final_gain = read("i4", 1024)
+        co, si = read("i1", limit, 64), read("i1", limit, 64)
+        exp, silu = read("u1", 4096), read("i2", 513)
+        assert not f.read(1)
+    vocab = np.vstack(
+        [
+            np.memmap(work / f"w{l:02}.i16", mode="r", dtype="<i2", shape=(16384, 1024))
+            for l in range(28, 38)
         ]
-        gains = get(1024), get(128), get(128), get(1024)
-        constants.extend(pack(a, "i4") for a in gains)
-        tiles = [
-            m[r : r + 1024, c : c + 1024]
-            for m in weights
-            for r in range(0, len(m), 1024)
-            for c in range(0, m.shape[1], 1024)
-        ]
-        assert len(tiles) == 15
-        emit_weights(l, tiles)
-        params.append(([m.astype(np.int16) for m in weights], gains))
-copy.unlink()
-for q in range(10):
-    a = q * 16384
-    emit_weights(L + q, [vocab[i : i + 1024] for i in range(a, min(a + 16384, V), 1024)])
-constants.extend(
-    [pack(final_gain, "i4"), pack(co, "i1"), pack(si, "i1"), pack(exp, "u1"), pack(silu, "i2")]
-)
-save("model", b"".join(constants))
+    )[:V]
+else:
+    vocab, final_gain = read_tables()
+    assert vocab.shape == (V, WIDTH)
+
+    def emit_weights(l, a):
+        assert len(a) <= 16
+        w = np.zeros((16, 1024, 1024), np.int16)
+        for i, b in enumerate(a):
+            w[i, : len(b)] = b
+            assert np.array_equal(w[i, : len(b)], b)
+        assert -2048 <= w.min() <= w.max() < 2048
+        save(f"w{l:02}.i16", pack(w, "i2"))
+
+    copy = work / "parameters.bin"
+    if copy.exists():
+        raise ValueError("use a fresh directory")
+    subprocess.run(
+        [
+            sys.executable,
+            exporter,
+            checkpoint,
+            copy,
+            *map(str, prompt + [0] * (limit - P)),
+            "--layers",
+            "28",
+            "--compact-nonlinear",
+        ],
+        check=True,
+    )
+    params = []
+    constants = []
+    with copy.open("rb") as f:
+
+        def get(*shape):
+            return np.fromfile(f, "<i8", math.prod(shape)).reshape(shape)
+
+        for l in range(L):
+            assert f.read(8) == b"QWEN3S13"
+            meta = get(13)
+            assert (
+                tuple(meta[:7]) == (limit, 1024, 16, 8, 128, 3072, 24)
+                and tuple(meta[8:10]) == (4295, 20)
+                and meta[12] == 30
+            )
+            tables = get(limit, 64), get(limit, 64), get(4096), get(513)
+            if l == 0:
+                co, si, exp, silu = tables
+                assert np.array_equal(get(limit, 1024)[:P], vocab[prompt])
+            else:
+                assert all(np.array_equal(x, y) for x, y in zip(tables, (co, si, exp, silu)))
+            weights = [
+                get(a, b)
+                for a, b in [
+                    (2048, 1024),
+                    (1024, 1024),
+                    (1024, 1024),
+                    (1024, 2048),
+                    (3072, 1024),
+                    (3072, 1024),
+                    (1024, 3072),
+                ]
+            ]
+            gains = get(1024), get(128), get(128), get(1024)
+            constants.extend(pack(a, "i4") for a in gains)
+            tiles = [
+                m[r : r + 1024, c : c + 1024]
+                for m in weights
+                for r in range(0, len(m), 1024)
+                for c in range(0, m.shape[1], 1024)
+            ]
+            assert len(tiles) == 15
+            emit_weights(l, tiles)
+            params.append(([m.astype(np.int16) for m in weights], gains))
+    copy.unlink()
+    for q in range(10):
+        a = q * 16384
+        emit_weights(L + q, [vocab[i : i + 1024] for i in range(a, min(a + 16384, V), 1024)])
+    constants.extend(
+        [pack(final_gain, "i4"), pack(co, "i1"), pack(si, "i1"), pack(exp, "u1"), pack(silu, "i2")]
+    )
+    save("model", b"".join(constants))
 
 
 def forward(ids, consume, cache=None, offset=0):
@@ -268,8 +318,10 @@ def encode(a):
 
 reference = [[] for _ in range(L)]
 outputs = []
-if not known:
+if control:
     # Ordinary autoregressive decoding. No response tokens are supplied here.
+    expected = ids[:] if known else None
+    ids = prompt[:]
     cache = [None] * L
     for r in range(R):
         off = 0 if not r else len(ids) - 1
@@ -293,14 +345,35 @@ if not known:
         )
         outputs.append(head)
         ids.append(best)
+    assert expected is None or ids == expected
     print("prompt", ids[:P], "response", ids[P:], repr(tok.decode(ids[P:])), flush=True)
-save("request", struct.pack("<II", P, R) + pack(np.array(ids), "u4"))
+if not stream:
+    save("request", struct.pack("<II", P, R) + pack(np.array(ids), "u4"))
 
-with (work / "hints").open("wb") as hints, (work / "digits.i8").open("wb") as witness:
+total = 4 if chat else 1
+with (
+    io.BytesIO() if stream else (work / "hints").open("wb") as hints,
+    io.BytesIO() if stream else (work / "digits.i8").open("wb") as witness,
+):
+    base = 0
+
+    def send_chunk(index):
+        global base
+        padding = (1 << 24) - (witness.tell() - base)
+        assert padding >= 0
+        witness.write(bytes(padding))
+        if stream:
+            output.write(witness.getbuffer())
+            output.flush()
+            witness.seek(0)
+            witness.truncate()
+        base = witness.tell()
+        print("emitted table", index, "padding", padding, flush=True)
+
     hints.write(pack(vocab[ids[:-1]], "i2"))
 
     def emit(l, a, hidden):
-        if not known:
+        if control:
             left, right = zip(*reference[l])
             assert np.array_equal(a, np.vstack(left)) and np.array_equal(hidden, np.vstack(right))
             reference[l].clear()
@@ -308,14 +381,16 @@ with (work / "hints").open("wb") as hints, (work / "digits.i8").open("wb") as wi
             shift = 16 if 5 <= c <= 7 else 10
             hints.write(encode(rounded(row, shift)))
             witness.write(digits(row, shift))
-        print("layer", l, "hidden", hidden.min(), hidden.max(), sha(pack(hidden, "i4")))
+        print("layer", l, "hidden", hidden.min(), hidden.max(), sha(pack(hidden, "i4")), flush=True)
+        if chat and l in (9, 19, 27):
+            send_chunk(l // 10 + 1)
 
     # Write the proof's exact signed cells during the masked pass. Discard
     # a layer's unrounded products as soon as its bridges are encoded.
     logits = scores(forward(ids[:-1], emit)[P - 1 :])
     if not np.array_equal(rounded(logits, 10).argmax(axis=1), ids[P:]):
         raise ValueError("the supplied continuation is not the greedy output")
-    if not known:
+    if control:
         assert np.array_equal(logits, np.array(outputs))
         print(
             "cached vs prefill",
@@ -350,10 +425,15 @@ with (work / "hints").open("wb") as hints, (work / "digits.i8").open("wb") as wi
     pad = np.pad(gap, ((0, 0), (0, 149 * 1024 - V)), constant_values=4 * ((1 << 27) - 1) // 7)
     for tile in np.split(pad, 149, axis=1):
         witness.write(digits(tile, 0))
-    live = witness.tell()
-    assert live == (L * T * 54 + R * 149 * 9) * WIDTH and live <= 2**24
-    print("live", live, "padding", 2**24 - live)
-    witness.truncate(2**24)
+    live = (L * T * 54 + R * 149 * 9) * WIDTH
+    assert witness.tell() - base == (149 * R * 9 * WIDTH if chat else live)
+    send_chunk(total)
+    if stream:
+        output.write(hints.getbuffer())
+        output.flush()
+    print("live", live, "padding", (total << 24) - live)
+if stream:
+    sys.exit(0)
 for name in ["digits.i8", "hints"]:
     path = work / name
     h = hashlib.sha256()

@@ -33,3 +33,4 @@ import Akita.Tiled
 import Akita.Causal
 import Akita.RoundedRows
 import Akita.WordFold
+import Akita.Stopped

@@ -101,6 +101,38 @@ python3 "$here/ordered.py" "$tmp/first/packed" "$tmp/first/packed/verify.log"
 
 他の比較は配布した `repeated`、`readme`、`distinct` の `ids` をリトルエンディアン u32 として読み、空白区切りで渡す。`block` だけを使う。
 
+## 最初の終了記号までのチャット
+
+`chatjp` は「日本の首都は？」の16入力と11出力、`chaten` は「What is 2+3?」の19入力と9出力。両方とも出力数に最後の EOS を含む。プロンプト中の 151645 は入力の一部であり、応答部分で最初に現れる 151645 が末尾にあることを検証する。複数の停止条件や強制打切りは扱わない。日本語の応答では元の BF16 モデルも Q10 も同じ誤答を選んだ。全20個の出力 ID の一致は2例での観察である。
+
+`chat.py` は任意の再生成手順で、ローカルの MLX と transformers を使ってテンプレートを適用する。推論を先に終えた環境では同じ形式の `request` を用意すればよい。検証器はテキストから ID への変換自体には関与しない。
+
+```sh
+PYTHONPATH="$here/../../.." python3 "$here/chat.py" "$Q" "$tmp/input" 'What is 2+3?'
+chat="$tmp/dialog"
+python3 "$here/trace.py" "$Q" "$chat" "$exporter" --request "$tmp/input" --chat --check
+(cd "$chat" && "$exe" plan chat && "$exe" register chat &&
+ "$exe" prove chat request && "$exe" verify chat "$tmp/input")
+python3 "$here/check.py" "$exe" "$chat"
+python3 "$here/false.py" "$exe" "$chat"
+```
+
+`--check` は入力の後を KV キャッシュで貪欲生成して全ての計算結果を検算する。既知の応答を一度だけ再計算する場合は省く。入力は T≤30 行、応答は EOS 込みで R≤12 とする。モデルの公開定数は回転表32位置分を含む。重みの登録は固定長試験と一致する。スケジュールと定数を含むダイジェストは異なる。
+
+登録済みの環境では次の手順だけで既知の列の再計算から証明までを実行できる。新しい作業場所には重みのハードリンク、表と登録情報だけを用意する。同じファイルシステムで実行する。
+
+```sh
+pipe="$tmp/pipeline"
+mkdir "$pipe"
+ln "$chat"/w*.i16 "$pipe/"
+cp "$chat"/matrix.akita "$chat"/digit.akita "$chat"/joint.akita "$chat"/model "$chat"/registered "$pipe/"
+(cd "$pipe" && python3 "$here/trace.py" --stream . "$tmp/input" | "$exe" stream chat "$tmp/input")
+(cd "$pipe" && "$exe" verify chat "$tmp/input")
+for f in hints bits reduction opening; do cmp "$chat/$f" "$pipe/$f"; done
+```
+
+各16 MiBの4表を10層、10層、8層、語彙射影ごとに渡す。表を受け取り次第 Akita がコミットし、最後に補助値を受け取ってから乱数を引く。保存済みの Trace とオンライン桁ファイルは不要。Fold のためにプロセス内の桁は保持する。隠せる時間やピークメモリは計測していない。詳しくは[停止の条件](../../../../research/intents/I090-stop.md)と[桁の分割](../../../../research/intents/I091-stream.md)を参照。
+
 ## 数式と未確定の点
 
 [位置と因果性](../../../../research/intents/I084-causal.md)、[同点と差](../../../../research/intents/I085-greedy.md)、[全層の帰着](../../../../research/intents/I086-joint.md)、[短い桁の Fold](../../../../research/intents/I088-word-fold.md)、[全体費用](../../../../research/intents/I089-whole-cost.md)。[対話型算術の評価](../../../../research/intents/I081-tagged.md)は、先に誤差表が固定され、最終開示が正しいという条件付きである。Fiat–Shamir、Akita の仮定、登録の真正性、実装全体まで含めた安全性を Lean で証明したわけではない。

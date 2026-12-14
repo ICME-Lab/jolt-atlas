@@ -16,7 +16,7 @@ from qwen_nonlinear_search import SearchModel, Setting, qwen
 checkpoint, *fixtures = map(Path, sys.argv[1:])
 assert mx.metal.is_available()
 print("device", mx.default_device(), flush=True)
-model = SearchModel(checkpoint, 8)
+model = SearchModel(checkpoint, 32)
 model.configure(Setting(norm=14, exp=7, exp_stride=4, rope=4, gate=4, peak127=True))
 
 
@@ -32,6 +32,8 @@ for f in fixtures:
     # Recover all rounded scores for the comparison. The verifier never does this.
     wins = np.frombuffer((f / "hints").read_bytes()[-4 * r :], "<i4").astype(np.int64)
     start = 28 * 54 * (p + r - 1) * 1024
+    if (f / "digits.i8").stat().st_size == 4 << 24:
+        start = 3 << 24
     ds = np.fromfile(f / "digits.i8", np.int8, offset=start, count=149 * r * 9 * 1024)
     digits = ds.reshape(149, r, 9, 1024).astype(np.int64) + 4
     gaps = (digits * (8 ** np.arange(9))[None, None, :, None]).sum(axis=2)

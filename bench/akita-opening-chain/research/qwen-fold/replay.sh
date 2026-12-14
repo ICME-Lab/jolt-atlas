@@ -22,3 +22,9 @@ for mode in response japanese single1 single2 single3 single4; do
 done
 python3 "$here/check.py" "$exe" "$dir/response"
 python3 "$here/check.py" "$exe" "$dir/japanese"
+shasum -a 256 -c chats.sha256
+tar -xf chats.tar.xz -C "$dir"
+for mode in chatjp chaten; do
+  echo "$mode"
+  python3 "$here/check.py" "$exe" "$dir/$mode"
+done

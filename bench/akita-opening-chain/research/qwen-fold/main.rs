@@ -868,10 +868,11 @@ fn run<const B: u32>(block_mode: bool) -> Result<()> {
 }
 fn main() -> Result<()> {
     match std::env::args().nth(2).as_deref() {
-        Some("response") => response::run(),
+        Some("response") => response::run(false),
+        Some("chat") => response::run(true),
         Some("block") => run::<3>(true),
         Some("packed") => run::<3>(false),
         Some("public") | None => run::<1>(false),
-        _ => Err("expected block, packed or public".into()),
+        _ => Err("expected chat, response, block, packed or public".into()),
     }
 }

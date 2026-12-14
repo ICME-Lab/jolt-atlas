@@ -143,19 +143,24 @@ fn map_planes(mut src: &[u8], state: bool, mode: &str, t: usize, mut step: impl 
     } else {
         2
     };
-    let mut out = take(&mut src, tables * 65536 * 4).to_vec();
+    let header = match mode {
+        "count-state" => 0,
+        "counts" => 8192,
+        _ => tables * 65536 * 4,
+    };
+    let mut out = take(&mut src, header).to_vec();
     for _ in 0..if state { 57 } else { 28 } {
         if state {
             out.extend_from_slice(take(&mut src, 8 * t));
         } else {
-            for _ in 0..if matches!(mode,"rows"|"selected") { 0 } else { 24 * t } {
+            for _ in 0..if matches!(mode,"rows"|"selected"|"counts") { 0 } else { 24 * t } {
                 let label = take(&mut src, 3);
                 out.extend_from_slice(label);
                 if label == [255; 3] {
                     out.extend_from_slice(take(&mut src, 5));
                 }
             }
-            if mode != "selected" {
+            if !matches!(mode, "selected" | "counts") {
                 out.extend_from_slice(take(&mut src, 32 * t));
             }
         }
@@ -198,7 +203,7 @@ fn main() {
     let args = env::args().collect::<Vec<_>>();
     let t: usize = args[1].parse().unwrap();
     assert!(matches!(t, 64 | 256 | 1024));
-    let state = args[2] == "state";
+    let state = matches!(args[2].as_str(), "state" | "count-state");
     let mode = &args[2];
     let width = if state { 1024 } else { 128 };
     let bytes = fs::read(&args[3]).unwrap();

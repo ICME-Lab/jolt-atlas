@@ -100,3 +100,5 @@ import Akita.ProductLeaves
 import Akita.NormRows
 import Akita.SelectedKeys
 import Akita.Multiplicities
+import Akita.CountRows
+import Akita.ChannelSlots

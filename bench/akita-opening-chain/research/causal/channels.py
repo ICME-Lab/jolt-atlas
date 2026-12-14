@@ -15,8 +15,8 @@ from traffic import trial
 codec, root, out = (Path(arg).resolve() for arg in sys.argv[1:4])
 blosc.set_nthreads(4)
 source = Path(__file__).resolve().parents[2] / "results"
-variant_name = sys.argv[4] if sys.argv[4:5] in (["rows"], ["selected"]) else "grouped"
-results_dir = {"rows": "norm-rows", "selected": "selected-keys", "grouped": "grouped"}[variant_name]
+variant_name = sys.argv[4] if sys.argv[4:5] in (["rows"], ["selected"], ["counts"]) else "grouped"
+results_dir = {"rows": "norm-rows", "selected": "selected-keys", "counts": "multiplicities", "grouped": "grouped"}[variant_name]
 with (source / results_dir / "compare.csv").open() as f:
     packets = {r["case"]: r for r in csv.DictReader(f)}
 names = sys.argv[4+int(variant_name != "grouped"):] or list(packets)
@@ -25,6 +25,8 @@ out.mkdir(parents=True, exist_ok=True)
 
 def probe(file, op, alt):
     mode = variant_name if variant_name != "grouped" and part == "qa" else part
+    if variant_name == "counts" and part == "state":
+        mode = "count-state"
     return subprocess.check_output([codec, str(t), mode, file, op, alt], text=True).strip()
 
 
@@ -54,7 +56,7 @@ with tempfile.TemporaryDirectory() as tmp, (out/"planes.csv").open("x") as pf, (
                       -127 if i < t//2 else 127, int(i < t//16), -int(i <= t//16), 0]
             high.extend(((1024*i+c) << 8) + 128+v for c, v in enumerate(values) if v)
         raw = struct.pack(f"<{len(high)+1}I", len(high), *high)
-        test.write_bytes(bytes(4*65536) + (bytes(8*t) + raw + bytes(4))*57 + b"tail")
+        test.write_bytes(bytes(0 if variant_name=="counts" else 4*65536) + (bytes(8*t) + raw + bytes(4))*57 + b"tail")
         for variant in ("zero", "majority"):
             sizes = list(map(int, probe(test, variant, packed).split(",")))
             assert sizes[2] == 5*57 and sizes[3] == (114 if variant == "majority" else 0)

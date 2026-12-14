@@ -1,6 +1,7 @@
 //! I0150. One extra signed Akita group for 28 layers. All reader
 //! challenges follow the outer commitments. The selected format omits the
-//! index list. All formats still disclose sparse signed corrections.
+//! index list. Counts commits the multiplicities too. Sparse signed
+//! corrections remain public.
 use super::*;
 include!("fraction.inc");
 #[path = "qa_interval.rs"]
@@ -69,6 +70,7 @@ pub(super) enum Format {
     Grouped,
     Rows,
     Selected,
+    Counts,
 }
 
 struct Data {
@@ -77,6 +79,7 @@ struct Data {
     grouped: bool,
     norm: bool,
     selected: bool,
+    counted: bool,
     trig: Vec<i64>,
     exp: Vec<i64>,
     t: usize,
@@ -377,11 +380,15 @@ impl Capture {
             bands,
             weighted: matches!(
                 format,
-                Format::Weighted | Format::Grouped | Format::Rows | Format::Selected
+                Format::Weighted | Format::Grouped | Format::Rows | Format::Selected | Format::Counts
             ),
-            grouped: matches!(format, Format::Grouped | Format::Rows | Format::Selected),
-            norm: matches!(format, Format::Rows | Format::Selected),
-            selected: format == Format::Selected,
+            grouped: matches!(
+                format,
+                Format::Grouped | Format::Rows | Format::Selected | Format::Counts
+            ),
+            norm: matches!(format, Format::Rows | Format::Selected | Format::Counts),
+            selected: matches!(format, Format::Selected | Format::Counts),
+            counted: format == Format::Counts,
             t,
             rows,
             trig: take(&mut bytes, 1, t * D),
@@ -420,7 +427,9 @@ impl Capture {
             model,
             rows,
             t,
-            if std::env::var("AKITA_QA").as_deref() == Ok("selected") {
+            if std::env::var("AKITA_QA").as_deref() == Ok("counts") {
+                Format::Counts
+            } else if std::env::var("AKITA_QA").as_deref() == Ok("selected") {
                 Format::Selected
             } else if norm {
                 Format::Rows
@@ -493,11 +502,21 @@ pub(super) struct Context {
     output: Vec<E>,
 }
 impl Context {
+    pub(super) fn count_bits(&self, state: &[u32]) -> Arc<Vec<i16>> {
+        count_words(
+            self.hist
+                .iter()
+                .map(|v| (v.as_slice(), false))
+                .chain([(self.m.as_slice(), true), (state, false)]),
+        )
+    }
     pub(super) fn weighted(&self) -> bool {
         self.d.weighted
     }
     pub(super) fn tag(&self) -> &'static [u8] {
-        if self.d.selected {
+        if self.d.counted {
+            b"atlas/qwen3-q10/qa-winner/counts/v1"
+        } else if self.d.selected {
             b"atlas/qwen3-q10/qa-winner/selected/v1"
         } else if self.d.norm {
             b"atlas/qwen3-q10/qa-winner/rows/v1"
@@ -540,9 +559,13 @@ impl Context {
             Some(c)
                 if prove
                     && c.d.grouped
-                    && matches!(format, Format::Grouped | Format::Rows | Format::Selected)
-                    && c.d.norm == matches!(format, Format::Rows | Format::Selected)
-                    && c.d.selected == (format == Format::Selected)
+                    && matches!(
+                        format,
+                        Format::Grouped | Format::Rows | Format::Selected | Format::Counts
+                    )
+                    && c.d.norm == matches!(format, Format::Rows | Format::Selected | Format::Counts)
+                    && c.d.selected == matches!(format, Format::Selected | Format::Counts)
+                    && c.d.counted == (format == Format::Counts)
                     && c.d.t == t
                     && c.d.rows == rows =>
             {
@@ -579,8 +602,12 @@ impl Context {
             let rest = src.to_vec();
             hints.truncate(2 * rows * K);
             hints.extend(rest);
-            for &count in hist.iter().flatten().chain(&m) {
-                side.extend_from_slice(&count.to_le_bytes())
+            if d.counted {
+                side.extend(occupied_bitmap(&m));
+            } else {
+                for &count in hist.iter().flatten().chain(&m) {
+                    side.extend_from_slice(&count.to_le_bytes())
+                }
             }
             for a in &layers {
                 a.write(&mut side, &d)
@@ -611,8 +638,16 @@ impl Context {
             (bytes, Some(Secret { backend, group }))
         } else {
             let mut src = &side[..];
-            for x in hist.iter_mut().flatten().chain(&mut m) {
-                *x = u32::from_le_bytes(pop(&mut src)?)
+            if d.counted {
+                let (bitmap, rest) = src.split_at_checked(B / 8).ok_or("missing quotient support")?;
+                src = rest;
+                for (i, x) in m.iter_mut().enumerate() {
+                    *x = u32::from((bitmap[i / 8] >> (i % 8)) & 1);
+                }
+            } else {
+                for x in hist.iter_mut().flatten().chain(&mut m) {
+                    *x = u32::from_le_bytes(pop(&mut src)?)
+                }
             }
             for a in &mut layers {
                 a.read(&mut src, &d)?;
@@ -626,13 +661,14 @@ impl Context {
             0
         };
         let count = |v: &[u32]| v.iter().map(|&x| x as usize).sum::<usize>();
-        if count(&m) != BODY * 8 * t * t
-            || hist.iter().enumerate().any(|(j, v)| {
-                count(v)
-                    != (BODY / blocks) * (200 * t * D + 8 * t * t)
-                        + extra
-                        + if d.norm && j == 0 { 12 * K * t } else { 0 }
-            })
+        if (prove || !d.counted)
+            && (count(&m) != BODY * 8 * t * t
+                || hist.iter().enumerate().any(|(j, v)| {
+                    count(v)
+                        != (BODY / blocks) * (200 * t * D + 8 * t * t)
+                            + extra
+                            + if d.norm && j == 0 { 12 * K * t } else { 0 }
+                }))
         {
             return Err("bad qa multiplicities".into());
         }
@@ -898,7 +934,20 @@ impl Context {
             None
         };
         for i in 0..blocks {
-            if acc[i] != eval_hist(&self.hist[i], roots[i]) {
+            if self.d.counted {
+                let n = (BODY / blocks) * (200 * t * D + 8 * t * t) + if i == 0 { 12 * K * t } else { 0 };
+                let check = CountRead::reduce(
+                    ch,
+                    9700 + 32 * i as u32,
+                    &self.hist[i],
+                    false,
+                    n,
+                    roots[i],
+                    acc[i],
+                    prover,
+                )?;
+                pending.as_mut().ok_or("counted range needs state")?.counts.push(check);
+            } else if acc[i] != eval_hist(&self.hist[i], roots[i]) {
                 return Err("qa scalar range product".into());
             }
         }
@@ -943,7 +992,17 @@ impl Context {
                 tables[j].authenticate(&self.layers[j], &mut books[j], &x, leaf, z, [coins[0], coins[1]]);
             }
         }
-        if product.1 != eval_hist(&self.m, z) || product.1 == E::zero() || product.0 != product.1 * want {
+        if self.d.counted {
+            let check = CountRead::reduce(ch, 9900, &self.m, true, BODY * 8 * t * t, z, product.1, prover)?;
+            pending
+                .as_mut()
+                .ok_or("counted fractions need state")?
+                .counts
+                .push(check);
+        } else if product.1 != eval_hist(&self.m, z) {
+            return Err("qa weighted lookup".into());
+        }
+        if product.1 == E::zero() || product.0 != product.1 * want {
             return Err("qa weighted lookup".into());
         }
         columns::footprint("qa_fractions", 0);
@@ -1104,7 +1163,7 @@ fn inconsistent_reads() -> Result<()> {
 
 #[cfg(test)]
 #[test]
-#[ignore = "run alone with p54 raw hints and the matching rows or selected catalog"]
+#[ignore = "run alone with p54 raw hints and the matching rows, selected or counts catalog"]
 fn row_coupling() -> Result<()> {
     columns::pick(false, "")?;
     let mut hints = fs::read("hints")?;
@@ -1144,6 +1203,60 @@ fn row_coupling() -> Result<()> {
         Ok(())
     };
     check(&q, "control")?;
+    if s.counted {
+        // The claims from the table trees are unchanged. Mutate signed
+        // coefficients to test their tie to the state reduction.
+        let reject = |s: &mut State, offsets: &[(usize, i16)], what: &str| -> Result<()> {
+            let w = Arc::make_mut(s.count_words.as_mut().unwrap());
+            for &(i, d) in offsets {
+                w[i] += d;
+            }
+            let anchor = digest(&[what.as_bytes(), &s.side, &q.side]);
+            let mut a = new_prover_channel(q.tag());
+            let (_, _, rows) = q.check(&mut a, &anchor, s)?;
+            let bound = digest(&[q.tag(), &anchor, a.narg_string()]);
+            let err = s
+                .check(&mut new_prover_channel(s.tag()), &bound, rows)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(err, "residual terminal equation");
+            let w = Arc::make_mut(s.count_words.as_mut().unwrap());
+            for &(i, d) in offsets {
+                w[i] -= d;
+            }
+            eprintln!("{what} rejected by {err}");
+            Ok(())
+        };
+        // At row zero every product weight vanishes. The first case
+        // needs the total, the second preserves the total and needs bitness.
+        let old = s.count_words.as_ref().unwrap()[0];
+        reject(&mut s, &[(0, 1 - 2 * old)], "zero row total")?;
+        reject(&mut s, &[(0, 2), (B, -1)], "zero row nonbinary carry")?;
+        // Change the quotient bitmap used for the off-support test
+        // while leaving the original weighted claims in place.
+        let anchor = digest(&[b"test/hidden-count-support", &s.side, &q.side]);
+        let mut a = new_prover_channel(q.tag());
+        let (_, _, mut rows) = q.check(&mut a, &anchor, &s)?;
+        let bound = digest(&[q.tag(), &anchor, a.narg_string()]);
+        let support = &mut rows.as_mut().unwrap().counts.last_mut().unwrap().support;
+        let i = q.m.iter().position(|&x| x > 1).unwrap();
+        let j = q.m.iter().position(|&x| x == 0).unwrap();
+        for b in [i, j] {
+            support[b / 8] ^= 1 << (b % 8);
+        }
+        let err = s
+            .check(&mut new_prover_channel(s.tag()), &bound, rows)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "residual terminal equation");
+        eprintln!("swapped bin support rejected by {err}");
+        let w = s.count_words.as_ref().unwrap();
+        let base = 2 * PANEL;
+        let i = 1 + w[base + 1..base + B].iter().position(|&x| x == 1).unwrap();
+        let j = 1 + w[base + 1..base + B].iter().position(|&x| x == 0).unwrap();
+        reject(&mut s, &[(base + i, -1), (base + j, 1)], "state count permutation")?;
+        return Ok(());
+    }
     if s.selected {
         // The scatter follows the actual keys. Supply inconsistent
         // address witnesses under independent, fresh challenges.

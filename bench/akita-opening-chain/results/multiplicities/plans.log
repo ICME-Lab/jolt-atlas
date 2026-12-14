@@ -1,0 +1,3 @@
+16 775b0bf3e0730d85991e822733b79bac9955e57e0481de2d287743cf6f395ad6 14012 BlockGeometry { live_ring_elements_per_claim: 64, positions_per_block: 32, live_blocks: 2 }
+18 219552151b792f61fd784a9cbb6c9fbd9a7a067da5990ed2ed8edb8865be2726 14017 BlockGeometry { live_ring_elements_per_claim: 2048, positions_per_block: 512, live_blocks: 4 }
+20 c865eebfd9f480cd08e1833d8edeb153b2f1157c548a048d7fa9ea9ed4730853 14019 BlockGeometry { live_ring_elements_per_claim: 2048, positions_per_block: 1024, live_blocks: 2 }

@@ -32,3 +32,11 @@ All sums of the 32-bit residual counts are nonnegative integers below 2⁴⁸. T
 ## Join to the same state point
 
 At a table terminal use the read Σᵢⱼ eq(y,i) eq(v,j) i bᵢⱼ = z−leaf. This uses the multilinear extension of the pointwise product i·bᵢⱼ. Multiplying two evaluations at a non-Boolean point would generally fail. Add the read, total, off-support sum and a random equality-weighted bit check to the state sumcheck with fresh coefficients. Fold the pointwise public coefficient along with the bit. The maximum individual degree stays three. At the terminal the public row factor Σᵢ i eq(y,i) eq(x,i) can be evaluated by updating its mass and first moment one bit at a time. The bitmap needs just one projection. Include the large first pass, changes in Akita plans, the sumcheck and all opening sizes in the comparison.
+
+## Formal scope
+
+[The table identities](../Akita/Multiplicities.lean) include the zero exponent correction, detection of an out-of-table key, field cancellation and two counterexamples. [The projected reader](../Akita/CountRows.lean) uses F0722 to interpolate the weighted bitness term. A Boolean pair contributes either zero or its weight to first curvature. Later folded pairs are field elements and require their weighted squared difference. The switch to the bit axis recovers the original individual polynomials. See the [table](../../bench/akita-opening-chain/results/multiplicities/axioms.log) and [reader](../../bench/akita-opening-chain/results/multiplicities/projected-axioms.log) axiom checks. These identities alone cannot certify the adaptive protocol or its implementation.
+
+## Result
+
+[O0032](../observations/O0032-multiplicities.md) compares eight original packets and the lossless transport. The support bitmap and the numerator messages remain public. A separate question concerns [the signed high parts](I0168-channel-slots.md).

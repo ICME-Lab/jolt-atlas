@@ -331,7 +331,7 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
     let silu = take(&mut tables, 2, 513);
     let mut hidden = Vec::with_capacity(n * K);
     // Keep the original private bridges when dumping a standalone trace.
-    let norm_rows = matches!(std::env::var("AKITA_QA").as_deref(), Ok("rows" | "selected"));
+    let norm_rows = matches!(std::env::var("AKITA_QA").as_deref(), Ok("rows" | "selected" | "counts"));
     let capture = (norm_rows || std::env::var("AKITA_QA").as_deref() == Ok("grouped"))
         && std::env::var("AKITA_STATE").as_deref() == Ok("1")
         && std::env::var("AKITA_ATTN").as_deref() == Ok("metal")

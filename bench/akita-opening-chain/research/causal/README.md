@@ -2,7 +2,7 @@
 
 [The model contract](../../../../research/intents/I0001-goal.md) fixes deterministic integer inference. This experiment is for the Q10 panel procedure. It uses Akita for the model, digits, residual states and a new group covering the 448 attention heads together. It preserves the Q10 request and the greedy result, including the first stop or the chosen prefix rule. Equivalence to floating-point inference or to the different FlashProve reference model is not implied.
 
-For the proof that omits both Q/K normalization labels and winning key positions, follow the build and extraction steps below, then go directly to [committed winning keys](#check-committed-winning-keys). Use the interval archive and the selected overlay. [Committed normalization rows](#check-committed-normalization-rows) keeps the positions public for comparison. [The grouped trees](#check-the-grouped-trees) provide the earlier control. [Channel grouping](#measure-channel-grouping-on-verified-packets) is a separate lossless transport experiment.
+To omit lookup counts, winning key positions and Q/K normalization labels, use the standalone build and interval archive below, then [check the committed counts](#check-committed-lookup-counts). [Committed winning keys](#check-committed-winning-keys) keeps the histograms public. [Committed normalization rows](#check-committed-normalization-rows) keeps the positions public for comparison. [The grouped trees](#check-the-grouped-trees) provide the earlier control. [Channel grouping](#measure-channel-grouping-on-verified-packets) is a separate lossless transport experiment.
 
 ## Verify public examples without model matrices
 
@@ -437,3 +437,43 @@ python3 "$here/matched.py" "$gpu" "$root" "$qa/grouped" "$qa/rows" "$qa/selected
 ```
 
 [The sizes](../../results/selected-keys/sizes.csv) charge the complete packet, private bit words, new reduction messages and reusable bytes separately. The reader checks that both histograms, high corrections, the QA commitment and signed digit commitment are unchanged. [The rotating comparison](../../results/selected-keys/matched.csv) runs each mode once in each order position on two requests and checks all 16 files of each new public example against the corresponding control. These timings include startup, tracing the fixed sequence, proving, I/O and, in a separate process, verifying. They omit registration, original response generation and [optional transport encoding](../../results/selected-keys/transport.csv). [The four check runs](../../results/selected-keys/checked/compare.csv) also recompute retained contractions and should be used for correctness only.
+
+## Check committed lookup counts
+
+After [the initial extraction and standalone build](#verify-public-examples-without-model-matrices), use a separate set of copies of the interval examples.
+
+```sh
+mkdir "$work/counts"
+for name in p54 p54-jp p1001 wiki00
+do
+  cp -R "$work/interval/$name" "$work/counts/"
+done
+tar xf "$b/results/multiplicities/delta.tar.xz" -C "$work"
+python3 "$here/changes.py" "$exe" "$work" "$b/results/multiplicities" counts
+python3 "$here/check.py" "$exe" "$work/counts" "$work/counts" counts
+cmp "$work/counts/rejections.csv" "$b/results/multiplicities/rejections.csv"
+```
+
+[The lookup reduction](../../../../research/intents/I0167-multiplicities.md) keeps the selected-key proof's scalar and fraction trees. The state commitment gains the binary digits for every histogram, in table order, then digit from least to most significant, then row. The attention range tables come first, followed by residual quotient counts and the state range table. The public QA file starts with 8,192 bytes of quotient support, with the low bit of each byte first. Each private quotient count is the true multiplicity less its public bit. No histogram precedes the state bytes.
+
+Each table reduction sends 32 roots, then the product rounds at depths 5 through 20. A zero digit contributes a known factor of the nonzero comparison point. The verifier checks the weighted product after accounting for these factors and the public copies of occupied quotients. At the state reduction it checks the terminal digit read, bitness, exact totals and a zero subtotal on unsupported rows. The prover combines the first 16 coordinates across the 32 bits using an additional quadratic term for the bitness expression. The verifier computes the row moment in 16 steps, reads the bitmap once for its projection and never reconstructs the private multiplicities.
+
+[The fresh tests](../../results/multiplicities/relations.log) exercise row zero, nonbinary carry, incorrect support and a count permutation with the original total. Use the p54 private replay directory and the counts catalog with the same ordinary test executable as for the [committed row proof](#check-committed-normalization-rows).
+
+```sh
+AKITA_STATE=1 AKITA_QA=counts AKITA_PANELS=54 AKITA_BASIS=shared "$testbin" --ignored row_coupling --nocapture --test-threads 1
+```
+
+After [generating the selected-key control](#check-committed-winning-keys), regenerate the matched data using
+
+```sh
+mkdir -p "$qa/counts/keys" "$work/count-data"
+cp "$qa/keys"/qa-*.akita "$qa/counts/keys/"
+(cd "$qa/counts/keys" && AKITA_QA=counts AKITA_PANELS=54 "$exe" states six)
+AKITA_HOLD=full python3 "$here/compare.py" "$gpu" "$root" "$qa/counts" "$work/count-data" counts p54 p54-jp p216 wiki00 p1001 wiki23 p1024 pmax
+python3 "$here/counts.py" "$qa/selected" "$qa/counts" "$work/count-data"
+python3 "$here/changes.py" "$exe" "$qa" "$work/count-data" counts export
+python3 "$here/channels.py" "$work/channels" "$qa/counts" "$work/count-data" counts
+```
+
+[The accounting check](../../results/multiplicities/sizes.csv) compares every support bit to the reference histogram, recomputes the original block lengths and checks the unchanged attention commitment, high words, request, prediction data and trace digest. The proofs still disclose the support and weighted residues. [The transport comparison](../../results/multiplicities/transport.csv) decodes each public stream exactly.

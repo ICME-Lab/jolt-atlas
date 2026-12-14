@@ -117,6 +117,7 @@ struct RowCheck {
     low: RowRead<4>,
     scales: Vec<ScaleRead>,
     address: Option<AddressClaim>,
+    counts: Vec<CountRead>,
     target: E,
     mix: [E; 3],
     wires: Vec<RowWire>,
@@ -138,6 +139,7 @@ impl RowCheck {
             low,
             scales: Vec::with_capacity(BODY),
             address: None,
+            counts: vec![],
             target: E::zero(),
             mix: [E::zero(); 3],
             wires: vec![],
@@ -216,7 +218,7 @@ impl RowCheck {
             a.add(msg, k);
         }
         // The ordinary state message has no cubic term on columns.
-        // Only this row component needs the extra endpoint at 3.
+        // The caller has already removed any histogram endpoint sum.
         let [a, b, c, d] = self
             .wires
             .par_chunks_exact(2)

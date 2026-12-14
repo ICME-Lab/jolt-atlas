@@ -29,13 +29,23 @@ pub(super) fn plans(attention: bool) -> Result<()> {
             )
         } else {
             let mode = std::env::var("AKITA_QA");
-            let selected = mode.as_deref() == Ok("selected");
+            let counted = mode.as_deref() == Ok("counts");
+            let selected = counted || mode.as_deref() == Ok("selected");
             let rows = selected || mode.as_deref() == Ok("rows");
             (
                 (height * K).ilog2() as usize,
-                GROUP + if rows { ROW_WORDS } else { 0 } + if selected { height.ilog2() as usize / 2 } else { 0 },
+                GROUP
+                    + if rows { ROW_WORDS } else { 0 }
+                    + if selected { height.ilog2() as usize / 2 } else { 0 }
+                    + if counted {
+                        count_polys((height * K).ilog2() as usize)
+                    } else {
+                        0
+                    },
                 "state",
-                if selected {
+                if counted {
+                    COUNTS_TAG
+                } else if selected {
                     SELECTED_TAG
                 } else if rows {
                     ROW_TAG
@@ -290,6 +300,8 @@ enum Embedding {
 pub(super) struct State {
     norm_rows: bool,
     selected: bool,
+    counted: bool,
+    count_words: Option<Arc<Vec<i16>>>,
     bits: usize,
     rows: usize,
     start: usize,
@@ -313,8 +325,15 @@ pub(super) struct State {
     table: Option<qa::Context>,
 }
 
-fn schedule(n: usize, rows: bool, selected: bool) -> Result<AkitaCommitmentScheme<Coef>> {
-    let pin = if selected {
+fn schedule(n: usize, rows: bool, selected: bool, counted: bool) -> Result<AkitaCommitmentScheme<Coef>> {
+    let pin = if counted {
+        match n {
+            16 => "775b0bf3e0730d85991e822733b79bac9955e57e0481de2d287743cf6f395ad6",
+            18 => "219552151b792f61fd784a9cbb6c9fbd9a7a067da5990ed2ed8edb8865be2726",
+            20 => "c865eebfd9f480cd08e1833d8edeb153b2f1157c548a048d7fa9ea9ed4730853",
+            _ => return Err("unsupported counter height".into()),
+        }
+    } else if selected {
         match n {
             16 => "f1b95d9dde068710e906816ac3746968e21742d3ebf429e424b9db4ab376525b",
             18 => "980085af4cc8b11925b36bb81c15c6bca742017c802d54a22c447047e0faf73b",
@@ -338,7 +357,9 @@ fn schedule(n: usize, rows: bool, selected: bool) -> Result<AkitaCommitmentSchem
     };
     let bytes = bounded(Path::new(&format!("state-{n}.akita")), 1 << 18)?;
     if catalog_pin(
-        if selected {
+        if counted {
+            COUNTS_TAG
+        } else if selected {
             SELECTED_TAG
         } else if rows {
             ROW_TAG
@@ -373,7 +394,9 @@ impl State {
     }
 
     fn tag(&self) -> &'static [u8] {
-        if self.selected {
+        if self.counted {
+            COUNTS_TAG
+        } else if self.selected {
             SELECTED_TAG
         } else if self.norm_rows {
             ROW_TAG
@@ -428,7 +451,8 @@ impl State {
         capture: Option<Capture>,
     ) -> Result<Option<Self>> {
         let mode = std::env::var("AKITA_QA");
-        let selected = mode.as_deref() == Ok("selected");
+        let counted = mode.as_deref() == Ok("counts");
+        let selected = counted || mode.as_deref() == Ok("selected");
         let norm_rows = selected || matches!(mode.as_deref(), Ok("rows"));
         let grouped = norm_rows || matches!(mode.as_deref(), Ok("grouped"));
         let mut capture = capture;
@@ -443,9 +467,14 @@ impl State {
             Ok("grouped") => Some(qa::Format::Grouped),
             Ok("rows") => Some(qa::Format::Rows),
             Ok("selected") => Some(qa::Format::Selected),
+            Ok("counts") => Some(qa::Format::Counts),
             Ok("weighted" | "linked") => Some(qa::Format::Weighted),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
-            _ => return Err("AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows or selected".into()),
+            _ => {
+                return Err(
+                    "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected or counts".into(),
+                )
+            }
         };
         match std::env::var("AKITA_STATE").as_deref() {
             Ok("1") => (),
@@ -471,10 +500,13 @@ impl State {
         let start = ids[0] - 1;
         let bits = (height * K).ilog2() as usize;
         let timer = Instant::now();
-        let judge = schedule(bits, norm_rows, selected)?;
+        let judge = schedule(bits, norm_rows, selected, counted)?;
         let setup = judge.setup_prover(
             bits,
-            GROUP + if norm_rows { ROW_WORDS } else { 0 } + if selected { (bits - 10) / 2 } else { 0 },
+            GROUP
+                + if norm_rows { ROW_WORDS } else { 0 }
+                + if selected { (bits - 10) / 2 } else { 0 }
+                + if counted { count_polys(bits) } else { 0 },
         )?;
         let mp = judge
             .schedules()
@@ -489,8 +521,9 @@ impl State {
             .iter()
             .map(|&b| i16::from_le_bytes(b))
             .collect::<Vec<_>>();
+        let mut count_words = None;
         let mut side = if prove {
-            vec![0u8; 4 * B]
+            vec![0u8; if counted { 0 } else { 4 * B }]
         } else {
             bounded(&dir.join("state"), 1 << 25)?
         };
@@ -528,8 +561,10 @@ impl State {
             }
             public.extend_from_slice(src);
             *hints = public;
-            for (v, w) in side.as_chunks_mut::<4>().0.iter_mut().zip(&hist) {
-                *v = w.to_le_bytes()
+            if !counted {
+                for (v, w) in side.as_chunks_mut::<4>().0.iter_mut().zip(&hist) {
+                    *v = w.to_le_bytes()
+                }
             }
             columns::footprint("state_prepare", 0);
             let elapsed = timer.elapsed().as_nanos();
@@ -556,6 +591,12 @@ impl State {
                 if let Some(index) = &q.addresses {
                     polys.extend(shared::chunks(index, bits));
                 }
+                if counted {
+                    count_words = Some(q.count_bits(&hist));
+                }
+            }
+            if let Some(bits_source) = &count_words {
+                polys.extend(shared::chunks(bits_source, bits));
             }
             columns::footprint("state_inputs", 0);
             let group = backend.commit(
@@ -579,11 +620,13 @@ impl State {
             (bytes, Some(Secret { backend, group }))
         } else {
             let mut src = &side[..];
-            for z in &mut hist {
-                *z = u32::from_le_bytes(pop(&mut src)?)
-            }
-            if hist.iter().map(|&x| u64::from(x)).sum::<u64>() != (4 * STAGES * height * K) as u64 {
-                return Err("histogram total".into());
+            if !counted {
+                for z in &mut hist {
+                    *z = u32::from_le_bytes(pop(&mut src)?)
+                }
+                if hist.iter().map(|&x| u64::from(x)).sum::<u64>() != (4 * STAGES * height * K) as u64 {
+                    return Err("histogram total".into());
+                }
             }
             for j in 0..STAGES {
                 let mut s = Step::new(model, j)?;
@@ -624,6 +667,8 @@ impl State {
             grouped,
             norm_rows,
             selected,
+            counted,
+            count_words,
             layers,
             hist,
             side,
@@ -786,6 +831,7 @@ include!("endpoints.inc");
 include!("leaves.inc");
 include!("norm_rows.inc");
 include!("key_bits.inc");
+include!("counts.inc");
 
 struct End {
     claim: E,
@@ -801,6 +847,17 @@ fn product_tree(
     z: E,
     leaves: Option<&[u16]>,
     weighted: bool,
+) -> Result<(Vec<E>, E, E, [E; 2])> {
+    forest(ch, first, n, z, leaves, weighted, false)
+}
+fn forest(
+    ch: &mut impl ProofChannel,
+    first: u32,
+    n: usize,
+    z: E,
+    leaves: Option<&[u16]>,
+    weighted: bool,
+    counted: bool,
 ) -> Result<(Vec<E>, E, E, [E; 2])> {
     let prover = leaves.is_some();
     if n < 2 || leaves.is_some_and(|a| a.len() != 1 << n) {
@@ -822,12 +879,17 @@ fn product_tree(
     } else {
         (vec![], E::zero())
     };
-    let mut r = [root];
-    exchange_extension_group::<F, E, _>(ch, site(first, 0), &mut r)?;
-    let mut claim = r[0];
-    let mut x: Vec<E> = vec![];
-    let mut last = [E::zero(); 2];
-    for depth in 0..n {
+    let (mut x, mut claim, result, mut last) = if counted {
+        if n != 21 || !weighted {
+            return Err("count format".into());
+        }
+        join_roots(ch, first, &mut layers, prover)?
+    } else {
+        let mut r = [root];
+        exchange_extension_group::<F, E, _>(ch, site(first, 0), &mut r)?;
+        (vec![], r[0], r[0], [E::zero(); 2])
+    };
+    for depth in x.len()..n {
         let stage = first + 1 + depth as u32;
         let mut parent = claim;
         let mut v = layers.pop().unwrap_or_default();
@@ -908,7 +970,7 @@ fn product_tree(
         y.insert(0, u);
         x = y;
     }
-    Ok((x, claim, r[0], last))
+    Ok((x, claim, result, last))
 }
 
 fn product(ch: &mut impl ProofChannel, j: usize, n: usize, group: &[Step], z: E, weighted: bool) -> Result<(End, E)> {
@@ -1107,14 +1169,39 @@ impl State {
             acc *= x;
             ends.push(e);
         }
-        if acc != eval_hist(&self.hist, z) {
+        let mut digits = if self.counted {
+            let mut reads = std::mem::take(&mut pending.as_mut().ok_or("missing count claims")?.counts);
+            let prover = self.private.is_some();
+            if prover != self.count_words.is_some() {
+                return Err("missing count witness".into());
+            }
+            reads.push(CountRead::reduce(
+                ch,
+                3100,
+                &self.hist,
+                false,
+                4 * STAGES * (1 << self.bits),
+                z,
+                acc,
+                prover,
+            )?);
+            Some(CountCheck::begin(
+                ch,
+                reads,
+                self.count_words.as_deref().map(Vec::as_slice),
+                self.bits,
+            )?)
+        } else {
+            None
+        };
+        if !self.counted && acc != eval_hist(&self.hist, z) {
             return Err("range histogram mismatch".into());
         }
         columns::footprint("state_tree", 0);
         let tree_ns = start.elapsed().as_nanos();
         let base = 3000;
         let weight = ext_challenge(ch, site(base, 0))?;
-        let mut goal = weight * self.stamp;
+        let mut goal = weight * self.stamp + digits.as_ref().map_or(E::zero(), CountCheck::goal);
         let mut forms = Vec::with_capacity(STAGES);
         let mut common = E::zero();
         for j in 0..STAGES {
@@ -1157,11 +1244,16 @@ impl State {
             } else {
                 [E::zero(); 3]
             };
+            let [a, b, c, d] = digits.as_mut().map_or([E::zero(); 4], CountCheck::message);
             if let Some(row) = &pending {
-                row.add_message(&mut msgs, k, goal);
+                row.add_message(&mut msgs, k, goal - a - b);
             }
+            msgs = plus(msgs, [a, c, d]);
             let n = if k < 10 && pending.is_none() { 2 } else { 3 };
             let p = sc::round(ch, base + 1, k, &mut msgs[..n], &mut goal)?;
+            if let Some(cnt) = &mut digits {
+                cnt.step(p);
+            }
             if let Some(row) = &mut pending {
                 row.step(p);
             }
@@ -1210,9 +1302,16 @@ impl State {
         if let Some(row) = &pending {
             row.append(&mut value, &c, &time);
         }
+        let end = value.len();
+        if let Some(cnt) = &digits {
+            cnt.append(&mut value);
+        }
         exchange_extension_group::<F, E, _>(ch, site(base + 2, 0), &mut value)?;
+        if let Some(cnt) = &digits {
+            goal -= cnt.close(&u, &value[end..]);
+        }
         if let Some(row) = &pending {
-            goal -= row.close(&value[GROUP..], &c, &time);
+            goal -= row.close(&value[GROUP..end], &c, &time);
         }
         match &self.embed {
             Embedding::Public(rows) if value[0] != read_at(rows, &c, &time) => {

@@ -2,6 +2,8 @@
 //! The verifier selects the public request and a model registration.
 #[path = "aligned.rs"]
 mod aligned;
+#[path = "basis.rs"]
+mod basis;
 #[path = "columns.rs"]
 pub(super) mod columns;
 #[path = "low.rs"]
@@ -458,6 +460,7 @@ struct Check<const L: usize, const C: usize> {
     sel: Vec<E>,
     h: Vec<E>,
     xp: Vec<E>,
+    selector: basis::Selector,
     goal: E,
     tables: Vec<Table>,
     gate: Option<mlp::Gate<L, C>>,
@@ -574,18 +577,12 @@ fn inputs<const L: usize, const C: usize>(
     } else {
         dot(&weighted(&hidden, &sel, K), &h)
     };
-    let mut xp = vec![E::zero(); SHARDS * AREA];
+    let (mut selector, mut xp) = basis::Selector::new(kind.paired())?;
     let mut lo = vec![E::zero(); PLANES * count];
     let mut offsets = lo.clone();
     let mut quad = vec![gamma; PLANES * count]; // zero padding, except where overridden below
     let mut sparse = vec![];
     let mut u = 0;
-    let mut tile = |l: usize, t: usize, x: &[E], tag: E| {
-        let start = l * AREA + t * K;
-        for j in 0..K {
-            xp[start + j] = tag * x[j]
-        }
-    };
     for l in 0..BODY {
         if chat && !kind.paired() && (l == 10 || l == 20) {
             u = l / 10 * PLANES;
@@ -636,20 +633,21 @@ fn inputs<const L: usize, const C: usize>(
             y.push(row)
         }
         let x = weighted(&norm(&hidden, &gi)?, &b, K);
-        for t in 0..4 {
-            tile(l, t, &x, tags[12 * l + t])
-        }
+        selector.input(&mut xp, l * TILES, &x, &tags[l * 12..l * 12 + 4]);
         let att = weighted(&attention(&y, &gq, &gk, &trig, &exp)?, &b, 2 * K);
         for t in 0..2 {
-            tile(l, 4 + t, &att[t * K..], tags[12 * l + 4])
+            selector.input(
+                &mut xp,
+                l * TILES + 4 + t,
+                &att[t * K..][..K],
+                &tags[12 * l + 4..12 * l + 5],
+            )
         }
         for (v, &o) in hidden.iter_mut().zip(&y[4]) {
             *v = checked(*v + o, 24)?
         }
         let post = weighted(&norm(&hidden, &go)?, &b, K);
-        for t in 0..6 {
-            tile(l, 6 + t, &post, tags[12 * l + 5 + t])
-        }
+        selector.input(&mut xp, l * TILES + 6, &post, &tags[l * 12 + 5..l * 12 + 11]);
         if !compress {
             let mut gated = vec![0; rows * 3 * K];
             for t in 0..3 {
@@ -661,7 +659,12 @@ fn inputs<const L: usize, const C: usize>(
             }
             let down = weighted(&gated, &b, 3 * K);
             for t in 0..3 {
-                tile(l, 12 + t, &down[t * K..], tags[12 * l + 11])
+                selector.input(
+                    &mut xp,
+                    l * TILES + 12 + t,
+                    &down[t * K..][..K],
+                    &tags[12 * l + 11..12 * l + 12],
+                )
             }
         }
         for (v, &d) in hidden.iter_mut().zip(&y[11]) {
@@ -684,10 +687,10 @@ fn inputs<const L: usize, const C: usize>(
     for i in 0..K {
         pref[i + 1] = pref[i] + a[i]
     }
+    selector.input(&mut xp, BODY * TILES, &output, &tags[N_BODY..N_BODY + HEAD_TILES]);
     for t in 0..HEAD_TILES {
         let col = t * K;
         let n = K.min(VOCAB - col);
-        tile(BODY + t / TILES, t % TILES, &output, tags[N_BODY + t]);
         for s in 0..answer {
             let m = tags[N_BODY + t] * b[prompt - 1 + s];
             let label = ids[prompt + s];
@@ -719,7 +722,7 @@ fn inputs<const L: usize, const C: usize>(
         }) + answer * HEAD_TILES * 9
     );
     let projected = if let Some(f) = first {
-        f.bind(&mut xp, &a, tag);
+        selector.tied(&mut xp, &f, &a, tag);
         f.rows
     } else {
         vec![]
@@ -752,6 +755,7 @@ fn inputs<const L: usize, const C: usize>(
             sel,
             h,
             xp,
+            selector,
             goal,
             tables,
             gate,
@@ -1522,10 +1526,14 @@ fn reduce_layout<const L: usize, const C: usize>(
                 range_check.extend(ds[0].grid);
             }
             clock.step("digits", j);
-            for (v, t) in msg.iter_mut().zip(samples()) {
-                *v += value(&e, &hx, t);
-                if j < 14 {
-                    *v += value(w, &xp, t)
+            if !e.is_empty() {
+                for (v, t) in msg.iter_mut().zip(samples()) {
+                    *v += value(&e, &hx, t)
+                }
+            }
+            if j < 14 {
+                for (v, t) in msg.iter_mut().zip(z.selector.message(j, w, &xp)?) {
+                    *v += t
                 }
             }
         }
@@ -1544,7 +1552,7 @@ fn reduce_layout<const L: usize, const C: usize>(
         let p = high_round(ch, j, &mut msg, &mut goal)?;
         u.push(p);
         if j < 14 {
-            fold(&mut xp, p)
+            z.selector.advance(j, &mut xp, p)?
         }
         fold(&mut hx, p);
         if let Some((_, ds)) = &mut witness {

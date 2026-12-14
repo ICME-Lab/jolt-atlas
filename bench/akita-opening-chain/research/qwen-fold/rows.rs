@@ -153,9 +153,9 @@ fn subsets(a: &[E]) -> Vec<E> {
 pub(super) struct First {
     pub(super) r: Vec<E>,
     pub(super) claim: E,
-    h: Vec<E>,
-    ids: Vec<usize>,
-    tags: Vec<E>,
+    pub(super) h: Vec<E>,
+    pub(super) ids: Vec<usize>,
+    pub(super) tags: Vec<E>,
     pub(super) rows: Vec<E>,
 }
 impl First {

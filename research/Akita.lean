@@ -57,3 +57,6 @@ import Akita.PackedResponse
 import Akita.PairedLimbs
 import Akita.LowProjection
 import Akita.SmallGrid
+import Akita.WeightBasis
+import Akita.OpeningBasis
+import Akita.WideResponse

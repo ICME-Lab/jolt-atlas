@@ -430,3 +430,26 @@ AKITA_PROFILE_GATE=1 python3 "$here/phases.py" "$gpu" "$tmp/keys" "$tmp/profile-
 ```
 
 [比較結果](../../../../research/intents/I118-small-grid.md)では H の3方式とも `AKITA_LOW=metal` を使う。`equivalent.py` は7枚から6枚への変換確認と、第1ラウンドの最高次の項に寄与し得る組数の集計を行う。
+
+## 重み検査での入力の共有
+
+`AKITA_BASIS=quadratic` は重みの検査の2次式から9点を作る。`shared` はさらに列方向の最初の10ラウンドで同じ入力への係数を先に重み側に掛ける。`check` は各メッセージと第10ラウンド後の係数を元の方法に照合する。既定値は `stock`。検証者にも `shared` を指定できる。[モデルと独立の検証者、証明者の比較](../../../../research/intents/I119-weight-basis.md) を再現するには次を使う。
+
+```sh
+AKITA_OPEN_PHASES=1 AKITA_PROFILE_BASIS=1 python3 "$here/phases.py" "$gpu" "$tmp/keys" "$tmp/profile-basis" "$tmp/six-jp" "$tmp/six-en"
+python3 "$here/verifier-peak.py" "$gpu" "$tmp/verifier.csv" "$tmp/six-jp" "$tmp/six-en"
+```
+
+## Akita 内部の観測
+
+上の常駐、短い加算、桁のペア、部分評価の再利用を有効にした状態で実行する。`AKITA_OPEN_PHASES` は元の Akita が記録する区間を標準エラーに出す。計測の負荷を避けるには環境変数を外す。
+
+```sh
+export AKITA_BASIS=shared AKITA_GATE=metal AKITA_LOW=metal AKITA_OPEN_PHASES=1
+(cd "$tmp/six-jp" && "$gpu" prove six request "$tmp/six-en") >"$tmp/single.log" 2>&1
+(cd "$tmp/duo" && "$gpu" prove duo "$tmp/six-jp" "$tmp/six-en") >"$tmp/joint.log" 2>&1
+unset AKITA_OPEN_PHASES AKITA_BASIS AKITA_GATE AKITA_LOW
+python3 "$here/opening.py" "$tmp/single.log" "$tmp/joint.log" > "$tmp/opening.csv"
+```
+
+[記録の読み方](../../../../research/intents/I120-opening.md) に各列の包含関係を示した。親と子を二重に数えない。

@@ -869,6 +869,19 @@ fn run<const B: u32>(block_mode: bool) -> Result<()> {
     Ok(())
 }
 fn main() -> Result<()> {
+    if std::env::var_os("AKITA_OPEN_PHASES").is_some() {
+        use tracing_subscriber::{filter, fmt::format::FmtSpan, layer::SubscriberExt, Layer};
+        let layer = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_timer(tracing_subscriber::fmt::time::uptime())
+            .with_writer(std::io::stderr)
+            .with_target(false)
+            .with_span_events(FmtSpan::CLOSE)
+            .with_filter(filter::filter_fn(|m| {
+                m.is_span() && *m.level() <= tracing::Level::INFO
+            }));
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layer))?;
+    }
     match std::env::args().nth(2).as_deref() {
         Some("response") => response::run(response::Mode::Short),
         Some("chat") => response::run(response::Mode::Chat),

@@ -429,3 +429,7 @@ gate grid 40 H rounds, 360 samples and four direct field vs centered round compa
 gate grid four byte-identical packets accepted by the prior independent verifier, JP depth 2 and 10 also identical
 gate grid 13 fresh invalid witnesses rejected, alternate zero accepted, 18 profiled packets matched
 centered sample recovery passed on extension-field polynomials of degrees 0 through 9
+shared selectors 114 roles, JP 497 edges, EN 489, 14 rounds at 9 points and all 608 restored slots matched the dense method
+shared 4 byte-identical single and joint packets accepted by previous portable verifier, 36 instrumented proofs matched
+isolated verification with eight files and no model weights, 24 accepted cases
+official Akita host spans for two single openings and one joint opening, all four sides verified

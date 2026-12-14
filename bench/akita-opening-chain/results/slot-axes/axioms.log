@@ -1,0 +1,6 @@
+'Akita.SlotAxes.inverse' depends on axioms: [propext, Quot.sound]
+'Akita.SlotAxes.extent' depends on axioms: [propext, Quot.sound]
+'Akita.SlotAxes.address' depends on axioms: [propext, Quot.sound]
+'Akita.SlotAxes.blocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SlotAxes.transpose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SlotAxes.split' depends on axioms: [propext, Classical.choice, Quot.sound]

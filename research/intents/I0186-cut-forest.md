@@ -27,3 +27,5 @@ Bind every pair before a fresh shared fold. Any fixed false endpoint pair then g
 ## Cost test
 
 For c = 5 the upper reduction and its four roots cost 25² elements. Each local depth n costs two endpoint elements plus n²−(n−5)², with n = 27 seven times and 24, 23 and 22 once each. The difference from ten complete proofs is 59,568 bytes before Akita serialization changes. The live upper levels occupy 1,073,741,792 bytes. The lower levels can be scheduled after releasing those levels. Count the extra scan of the original 968,884,224 real words, construction of the cut cells and regeneration of each lower proof. Measure peak physical footprint, wall time, independent verification and changes to proof files with the same inference. Evaluate the case c = 6 if the upper levels create a new peak.
+
+F1137–F1151 derive the local endpoint reads and the test with a common fresh coordinate. F1147 exhibits a nonzero mismatch after a reversal of the message order. F1150 and F1151 count arithmetic messages and upper storage. See [the formal statements](../Akita/CutForest.lean) and [the axiom audit](../../bench/akita-opening-chain/results/cut-forest/axioms.log).

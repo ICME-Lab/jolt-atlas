@@ -116,3 +116,9 @@ import Akita.ChunkedResidues
 import Akita.LinearPlanes
 import Akita.SlackCarries
 import Akita.ScoreBounds
+import Akita.SaturatedGaps
+import Akita.CutForest
+import Akita.CutFractions
+import Akita.SlotAxes
+import Akita.SlotWindows
+import Akita.GateProjection

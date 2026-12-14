@@ -23,3 +23,7 @@ Let a compiled term have coefficients c, index weights w, lane a and stride l. I
 For a common inner width d, regroup the sum by pages of complete rows of M. Keep the global lane offset when a page starts in the middle of a stride. Omit only a certified zero suffix. Generate each touched page once per query. Assess both the working set and extra sampling over all recursive queries. The preceding prefix may be read many times, and large tables of index weights could replace the discarded matrix.
 
 Require ordered equality between all exported obligations and the locally evaluated queries and answers. Enforce the schedule's expected count and the transcript end check. Compare independently sampled pages and all answers to a full direct verifier, including a last partial page, nontrivial lane strides, invalid statements and modified openings. A page-local proof of equality concerns finite sums. Cryptographic binding still rests on Akita and the application transcript.
+
+## Result
+
+[O0044](../observations/O0044-verifier-peaks.md) measures both the repeated public sampling and the footprint in the last opening. [The ordered comparison](../../bench/akita-opening-chain/results/public-pages/claims.csv) covers each level. A fresh stock process also verifies the packets.

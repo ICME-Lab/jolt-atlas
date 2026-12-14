@@ -25,3 +25,7 @@ The destination polynomial is ⌊v/16384⌋ and the plane index is v mod 16384. 
 Set h′ = h − La using the original absolute origin. To sum over i < B, initialize a vector of carry masses with 8ᵏ in state k and borrow zero. At bit j of i choose b in {0,1}. With incoming carry c set t = c + Lb + bit(h′,j). Multiply by the time weight at b and the plane weight at t mod 2. Send the contribution to carry ⌊t/2⌋, keeping the borrow of i−B separately. The carry never exceeds L. After the time bits, use the high bits of h′ plus the final carry to select the remaining plane bits and the correct polynomial. For B = 2^q include the entire domain. Subtract the two prefix results for [a,b). Equal low origins, strides and bounds permit reusing the carry masses. No coordinate division is needed.
 
 Use direct summation as an independent oracle at random, Boolean and zero coordinates, including a split word and a split time interval. On real proofs compare every terminal coefficient before the final scalar equation. Hold all proof bytes, the channel and the original points fixed. Measure on both public-matrix paths. This question does not change inference, introduce new claims or eliminate the prover's need to generate round messages.
+
+## Result
+
+[O0044](../observations/O0044-verifier-peaks.md) compares the digit reader with the dense fold, including the effect on peak memory with two different public matrix readers. [The full rows](../../bench/akita-opening-chain/results/public-pages/reader.csv) retain audit processes and repeated timings separately.

@@ -29,3 +29,7 @@ Here all 448 heads already share the same integer map e(u) with 65,536 possible 
 ## Algebra
 
 [F0949–F0967](../Akita/LateResidues.lean) group the actual folded entries over the union of all key values and the public domain. They require neither correct support metadata nor a digit range proof on the submitted counts. In F0955 both arrays and the underlying key weights are fixed. If some key is missing or the original exponential sum is wrong, the fraction check accepts at most a fraction (number of distinct poles)/|F| of all challenge pairs off the poles. The verifier rejects poles. In the largest example the numerator is bounded by 234,946,560. This is one conditional term in the error analysis. The two early-challenge examples, the linear queries, the public terminal, signed encoding and the length calculation are separate [checked propositions](../../bench/akita-opening-chain/results/late-residues/axioms.log).
+
+## Result
+
+With 9,681 occupied bins, the [p1001 comparison](../../bench/akita-opening-chain/results/lateall/sizes.csv) removed 8,192 support bytes, 16(9,681 + 448 − 350) attention bytes and 32 state product bytes. That saves 164,688 bytes outside the opening, including the added read. Both versions use a single combined opening in the [comparison against the original bin format](../../bench/akita-opening-chain/results/single/sizes.csv). The [conditional arithmetic error](I0179-comparison-risk.md) is separate from the Akita assumption.

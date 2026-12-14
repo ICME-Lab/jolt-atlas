@@ -104,6 +104,9 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [O0042](observations/O0042-qa-terminal.md) motivates [I0182](intents/I0182-linear-planes.md) on projecting the linear attention planes at the existing Akita point.
 - [I0183](intents/I0183-slack-carries.md) checks wider attention rounding slacks through the existing signed correction table.
 - [I0184](intents/I0184-score-bounds.md) tests a layer-specific certificate for all 32-bit score gaps using the registered gains and Q4 rotary coefficients.
+- [I0185](intents/I0185-saturated-gaps.md) asks whether the zero exponential tail can absorb the rare extra bit identified in [O0043](observations/O0043-score-bounds.md).
+- [O0044](observations/O0044-verifier-peaks.md) measures the interaction between setup pages and terminal digit coefficients.
+- [O0045](observations/O0045-combined-opening.md) isolates the bytes saved by combining openings across four matched designs.
 
 ## Following an idea
 

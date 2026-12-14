@@ -157,6 +157,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [ ] [Linear terminal](../research/intents/I0182-linear-planes.md) should replace the individually exposed linear values by a two-round sumcheck. Verify all original scale reads and polynomial positions.
 - [ ] [Upper slack words](../research/intents/I0183-slack-carries.md) should cover wider rounded rows while retaining the original directory length and authenticated remainder planes. Check overflow, capacity and the private trace encoding.
 - [x] [Score bounds](../research/intents/I0184-score-bounds.md) should separate a certificate for arbitrary raw signed inputs from an obstruction to the 32-bit format under the local hypotheses.
+- [ ] [Saturated gaps](../research/intents/I0185-saturated-gaps.md) should authenticate a sparse 33rd bit against the existing exponential lookup, including fresh wrong-shift tests and a full independent replay.
 
 ### Testing Strategy
 

@@ -21,3 +21,7 @@ keywords: [batched GKR, multiple roots, independent shifts, histogram, grand pro
 5. Reuse the same Akita schedules, early commitments and masks of occupied correction slots. Require independent verification on the same requests, a reference using separate folds, malformed root and endpoint tests, and measurements of actual communication, working storage and arithmetic. Which verifier and prover costs survive this change?
 
 At total depth n with 2ᵏ roots for 1 ≤ k < n the predicted message length is 2ᵏ + n² − k² extension elements. The four groups of short products fall from 7,832 to 2,943 elements. Four 32-root tables of 448 elements each become one 128-root table of 608. The expected difference is 97,168 bytes at height 1,024 before changes in the final opening. This says nothing about gains from parallel hardware or the security of the full noninteractive composition.
+
+## Result
+
+On [the 1,024-row requests](../../bench/akita-opening-chain/results/joined/sizes.csv) the shared roots removed 97,168 bytes from the attention transcript in addition to the late table. The effect is zero at heights 64 and 256 where the small tree layout is unchanged. [O0045](../observations/O0045-combined-opening.md) checks the transition from two openings to one independently of the tree layout.

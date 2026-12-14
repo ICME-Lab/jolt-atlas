@@ -21,3 +21,7 @@ Retain the inputs to the three existing arithmetic reductions. The state reducti
 - One opening on weights, digits, attention, high and state. The registered weight commitment, model constants and digit encoding should stay unchanged. Preserve all early absorptions and the independent late high read.
 - Use one setup with public capacity sufficient for every claim in a batch. Compare approved profiles and actual wire costs, including the catalog. Do not count a dropped file as zero if its contents are merely repeated in another proof.
 - Check whether the retained model digit columns or the attention group produce a larger live peak during the other reductions. Inspect witness lifetimes in addition to measuring process maxima. Test the public verifier on altered local claims, misordered groups, mismatched plans and corrupted openings. Compare the full requested inference with the original registration at each panel size.
+
+## Result
+
+[O0045](../observations/O0045-combined-opening.md) compares both layouts on eight real requests. In the five-group case the 1,001 predictions have [76,148 bytes of openings](../../bench/akita-opening-chain/results/single/sizes.csv). The original three calls used 225,254 bytes. The [six-group case](I0172-late-residues.md) uses 76,108 bytes. The [planner condition](../observations/O0040-aligned-openings.md) matters for the model reader.

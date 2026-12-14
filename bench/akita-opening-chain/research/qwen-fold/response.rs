@@ -2,6 +2,8 @@
 //! The verifier selects the public request and a model registration.
 #[path = "aligned.rs"]
 mod aligned;
+#[path = "columns.rs"]
+pub(super) mod columns;
 #[path = "mlp.rs"]
 mod mlp;
 #[path = "pair.rs"]
@@ -62,6 +64,8 @@ pub(super) enum Mode {
     Rows,
     Aligned,
     Pair,
+    Bundle,
+    Columns,
 }
 fn plan(count: usize, path: &str) -> Result<()> {
     let m = catalog::<W>(vec![], "matrix.akita", VARS)?;
@@ -82,8 +86,9 @@ fn parse_groups(
     reg: &[u8],
     bits: &[u8],
     profiles: &CommittedGroupBatchProfile,
+    anchors: usize,
 ) -> Result<Vec<CommittedGroup<F>>> {
-    if reg.len() != SHARDS * 256 {
+    if reg.len() != anchors * 256 || anchors > profiles.precommitteds.len() {
         return Err("anchor count".into());
     }
     let mut groups = Vec::new();
@@ -91,7 +96,7 @@ fn parse_groups(
         groups.push(parse(p, a)?)
     }
     let mut online = bits;
-    for p in profiles.precommitteds[SHARDS..]
+    for p in profiles.precommitteds[anchors..]
         .iter()
         .chain([&profiles.final_group])
     {
@@ -109,7 +114,8 @@ fn parse_groups(
 pub(super) fn run(kind: Mode) -> Result<()> {
     let chat = kind != Mode::Short;
     let domain: &[u8] = match kind {
-        Mode::Pair => return pair::run(),
+        Mode::Pair | Mode::Bundle => return pair::run(kind),
+        Mode::Columns => return columns::run(),
         Mode::Short => DOMAIN,
         Mode::Chat => CHAT,
         Mode::Aligned => b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/aligned/v1",
@@ -119,8 +125,8 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     let count = match kind {
         Mode::Short => 1,
         Mode::Chat => 4,
-        Mode::Pair => 14,
-        Mode::Mlp | Mode::Rows | Mode::Aligned => 7,
+        Mode::Pair | Mode::Bundle => 14,
+        Mode::Mlp | Mode::Rows | Mode::Aligned | Mode::Columns => 7,
     };
     let mode = std::env::args().nth(1).ok_or("missing action")?;
     if mode == "plan" {
@@ -334,7 +340,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     let ends = reduce_all(&mut ch, &bind, &model, &req, &hints, kind, None)?;
     ch.check_eof()?;
     let domain = digest(&[domain, &bind, &red]);
-    let groups = parse_groups(&reg, &bits, profiles)?;
+    let groups = parse_groups(&reg, &bits, profiles, SHARDS)?;
     let mut claims = Vec::new();
     for ((p, y), g) in ends.into_iter().zip(&groups) {
         claims.push(PolynomialGroupClaims::new(p, vec![y], g)?)
@@ -459,7 +465,10 @@ fn inputs(
     witness: Option<&mut Raw<'_>>,
 ) -> Result<(Check, Vec<E>)> {
     let chat = kind != Mode::Short;
-    let compress = matches!(kind, Mode::Mlp | Mode::Rows | Mode::Aligned | Mode::Pair);
+    let compress = matches!(
+        kind,
+        Mode::Mlp | Mode::Rows | Mode::Aligned | Mode::Pair | Mode::Bundle | Mode::Columns
+    );
     let count = if chat { 4 } else { 1 };
     let row_bits = if chat { 5 } else { 3 };
     let capacity = 1 << row_bits;
@@ -500,7 +509,10 @@ fn inputs(
     let exp = take(&mut tables, 1, 4096);
     let silu = take(&mut tables, 2, 513);
     let mut hidden = take(&mut data, 2, rows * K);
-    let first = if matches!(kind, Mode::Rows | Mode::Aligned | Mode::Pair) {
+    let first = if matches!(
+        kind,
+        Mode::Rows | Mode::Aligned | Mode::Pair | Mode::Bundle | Mode::Columns
+    ) {
         Some(rows::first(ch, &ids[..rows], &hidden, witness)?)
     } else {
         None
@@ -1287,14 +1299,22 @@ fn reduce_all(
         .iter()
         .map(|id| BODY + *id / AREA)
         .collect::<BTreeSet<_>>();
-    let ordinary = (0..SHARDS).filter(|l| !active.contains(l)).collect::<Vec<_>>();
+    let compact = matches!(kind, Mode::Columns | Mode::Bundle);
+    let nw = if compact { columns::NW } else { SHARDS };
+    if compact && !active.is_empty() {
+        return Err("separate embedding not allowed".into());
+    }
+    let ordinary = (0..nw).filter(|l| !active.contains(l)).collect::<Vec<_>>();
     let mut reader = Reader::new(digits.is_some())?;
     let offset = digits.as_ref().map_or(0, |d| d.offset);
     let cache = digits.as_ref().and_then(|d| d.cache);
     let aux = digits.as_ref().map(|d| &d.cells[count..]);
     let shared = digits.as_ref().and_then(|d| d.shared);
     let (mut private_w, mut e, mut witness) = if let Some(mut src) = digits {
-        let (w, e) = if matches!(kind, Mode::Rows | Mode::Aligned | Mode::Pair) {
+        let (w, e) = if matches!(
+            kind,
+            Mode::Rows | Mode::Aligned | Mode::Pair | Mode::Bundle | Mode::Columns
+        ) {
             (std::mem::take(&mut z.projected), vec![])
         } else {
             contract(&z.ids, &z.sel, &z.a, &mut src)?
@@ -1340,7 +1360,7 @@ fn reduce_all(
     };
     let mut common = shared.map(|s| s.at(&[])).transpose()?;
     let mut u = Vec::with_capacity(VARS);
-    let mut ends = vec![(vec![], E::zero()); SHARDS + count];
+    let mut ends = vec![(vec![], E::zero()); nw + count];
     let probe = std::env::var_os("AKITA_PROBE_DIR").filter(|_| witness.is_some());
     let mut range_check = z.tables[0].tau.clone();
     for j in 0..VARS {
@@ -1396,13 +1416,21 @@ fn reduce_all(
                 d.advance(table, &u, &reader)
             }
         }
+        // The ten within-tile coordinates are fixed. The same
+        // injection now acts on the weights and all 84 down tags.
+        if compact && j == 9 {
+            columns::prune(&mut xp, 1);
+            if witness.is_some() && shared.is_none() {
+                columns::prune(&mut private_w, 1);
+            }
+        }
         let w = common.as_deref().unwrap_or(&private_w);
         if let Some(gate) = &mut z.gate {
             if j < 18 {
                 gate.advance(j, p, aux, &reader)
             }
             if j == 9 {
-                gate.columns(ch, w, &mut xp, &mut goal)?
+                gate.columns(ch, w, &mut xp, &mut goal, compact)?
             }
             if j == 17 {
                 gate.retire(ch, &mut goal)?
@@ -1410,29 +1438,45 @@ fn reduce_all(
         }
         if let Some((_, ds)) = &witness {
             if let Some(cache) = cache {
-                match j + 1 {
-                    1 if offset == 0 => {
-                        let prefix = [&u[..1], &r[7..], &r[..7]].concat();
-                        for (l, v) in w.as_chunks::<{ AREA / 2 }>().0.iter().enumerate() {
-                            cache.save(l, &prefix, v)?;
-                        }
+                if compact {
+                    if j == 3 && offset == 0 {
+                        columns::save_weights(cache, w, &u, &r)?;
                     }
-                    12 => {
-                        for (l, d) in ds.iter().enumerate() {
-                            cache.save(SHARDS + offset + l, &u, &d.data)?;
+                    if j + 1 == cache.digit_depth(offset) {
+                        let k = nw + offset;
+                        for (i, d) in ds.iter().enumerate() {
+                            cache.save(k + i, &u, &d.data)?;
                         }
                         let gate = z.gate.as_ref().ok_or("missing gate")?;
-                        let last = if kind == Mode::Pair && offset == 0 { 3 } else { 2 };
-                        for tile in 0..last {
-                            cache.save(SHARDS + offset + 4 + tile, &u, &gate.partial(tile, 12))?;
+                        for i in 0..3 {
+                            cache.save(k + 4 + i, &u, &gate.partial(i, j + 1))?;
                         }
                     }
-                    13 if kind != Mode::Pair || offset != 0 => cache.save(
-                        SHARDS + offset + 6,
-                        &u,
-                        &z.gate.as_ref().ok_or("missing gate")?.partial(2, 13),
-                    )?,
-                    _ => (),
+                } else {
+                    match j + 1 {
+                        1 if offset == 0 => {
+                            let prefix = [&u[..1], &r[7..], &r[..7]].concat();
+                            for (l, v) in w.as_chunks::<{ AREA / 2 }>().0.iter().enumerate() {
+                                cache.save(l, &prefix, v)?;
+                            }
+                        }
+                        12 => {
+                            for (l, d) in ds.iter().enumerate() {
+                                cache.save(SHARDS + offset + l, &u, &d.data)?;
+                            }
+                            let gate = z.gate.as_ref().ok_or("missing gate")?;
+                            let last = if kind == Mode::Pair && offset == 0 { 3 } else { 2 };
+                            for tile in 0..last {
+                                cache.save(SHARDS + offset + 4 + tile, &u, &gate.partial(tile, 12))?;
+                            }
+                        }
+                        13 if kind != Mode::Pair || offset != 0 => cache.save(
+                            SHARDS + offset + 6,
+                            &u,
+                            &z.gate.as_ref().ok_or("missing gate")?.partial(2, 13),
+                        )?,
+                        _ => (),
+                    }
                 }
             }
             if j + 1 == reader.depth {
@@ -1479,6 +1523,7 @@ fn reduce_all(
             }
         }
         if j == 13 {
+            let w = common.as_deref().unwrap_or(&private_w);
             let mut claim = ordinary
                 .iter()
                 .map(|&l| w.get(l).copied().unwrap_or(E::zero()))
@@ -1533,7 +1578,7 @@ fn reduce_all(
             table.beta * sc::product_point(&table.tau, &u),
             true,
         );
-        ends[SHARDS + i] = (u.clone(), y);
+        ends[nw + i] = (u.clone(), y);
     }
     if goal != E::zero() {
         return Err("terminal identity".into());
@@ -1541,9 +1586,9 @@ fn reduce_all(
     if let Some(gate) = z.gate {
         gate.bind(&u, &mut ends)
     }
-    if kind == Mode::Aligned {
+    if kind == Mode::Aligned || kind == Mode::Columns {
         for (i, (point, _)) in ends.iter_mut().enumerate() {
-            *point = aligned::permute(i, point, SHARDS + 7);
+            *point = aligned::permute(i, point, nw + 7);
         }
     }
     Ok(ends)

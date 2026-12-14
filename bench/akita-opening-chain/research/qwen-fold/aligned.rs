@@ -1,6 +1,6 @@
 //! Share intermediate application values with Akita's root partials.
-//! Keep the stock commitment, actual sparse fold, recursive proof and verifier.
-use super::{CpuBackend, Slab, E, F, K, SHARDS, VARS};
+//! Optionally perform the weight response on the same resident GPU arrays.
+use super::{columns, CpuBackend, Slab, E, F, K, SHARDS, VARS};
 use akita_cpu_backend::SourceHandle;
 use akita_error::AkitaError;
 use akita_params::BasisMode;
@@ -11,12 +11,28 @@ use std::sync::{
     Arc, Mutex,
 };
 
+#[cfg(feature = "metal")]
+#[path = "sparse.rs"]
+mod sparse;
+
 type R<T> = Result<T, AkitaError>;
 type Part = SubringCoefficientPackingPartials<F>;
-const TAIL: usize = 6;
+fn tail(i: usize, groups: usize) -> usize {
+    if groups == columns::TWO || (groups == columns::SINGLE && i < columns::NW) {
+        7
+    } else {
+        6
+    }
+}
 
 // (packing bits, position bits). The last geometry depends on the catalog.
 fn split(i: usize, groups: usize) -> (usize, usize) {
+    if columns::compact(groups) {
+        if groups == columns::SINGLE || i < columns::NW {
+            return (4, 10);
+        }
+        return if i < columns::SINGLE { (3, 10) } else { (1, 12) };
+    }
     if i < SHARDS {
         (4, 7)
     } else if i + 1 == groups {
@@ -31,12 +47,16 @@ fn split(i: usize, groups: usize) -> (usize, usize) {
 }
 
 pub(super) fn permute(i: usize, x: &[E], groups: usize) -> Vec<E> {
-    if i < SHARDS {
+    if columns::compact(groups) && i < columns::NW {
+        return [&x[..10], &x[20..21], &x[10..20], &x[21..]].concat();
+    }
+    if !columns::compact(groups) && i < SHARDS {
         // Natural axes [column 10, row 10, tile 4].
         return [&x[..1], &x[17..20], &x[1..7], &x[10..17], &x[7..10], &x[20..]].concat();
     }
     let (a, p) = split(i, groups);
-    [&x[..a], &x[a + p..a + p + TAIL], &x[a..a + p], &x[a + p + TAIL..]].concat()
+    let t = tail(i, groups);
+    [&x[..a], &x[a + p..a + p + t], &x[a..a + p], &x[a + p + t..]].concat()
 }
 
 pub(super) fn weights(mut src: Vec<i16>) -> Vec<i16> {
@@ -59,7 +79,12 @@ pub(super) fn weights(mut src: Vec<i16>) -> Vec<i16> {
 // Keep a single packed backing store. The decoder presents the permuted
 // order to the signed Akita source and supports arbitrary slice boundaries.
 pub(super) fn digit(i: usize, groups: usize, slab: Arc<Slab>) -> super::Result<SignedBlockPoly> {
-    if (i - SHARDS) % 7 >= 4 && slab[57 * (1 << 15)..].iter().any(|p| p.words() != [4 * 585; 2]) {
+    let nw = if columns::compact(groups) {
+        columns::NW
+    } else {
+        SHARDS
+    };
+    if (i - nw) % 7 >= 4 && slab[57 * (1 << 15)..].iter().any(|p| p.words() != [4 * 585; 2]) {
         return Err("unused gate lanes".into());
     }
     Ok(SignedBlockPoly::decoded_i8(
@@ -75,10 +100,11 @@ impl SignedBlockDecoder for Digits {
         let mut done = 0;
         while done < out.len() {
             let x = start + done;
-            let bits = a + p + TAIL;
+            let width = tail(self.0, self.2);
+            let bits = a + p + width;
             let lo = x % (1 << a);
-            let t = (x >> a) % 64;
-            let i = (x >> (a + TAIL)) % (1 << p);
+            let t = (x >> a) % (1 << width);
+            let i = (x >> (a + width)) % (1 << p);
             let y = (x >> bits << bits) + (t << (a + p)) + (i << a) + lo;
             let n = (out.len() - done).min((1 << a) - lo);
             self.1.decode_i8(y, &mut out[done..done + n]);
@@ -94,6 +120,8 @@ struct Saved {
     coordinates: Vec<F>,
 }
 pub(super) struct Cache {
+    #[cfg(feature = "metal")]
+    sparse: sparse::State,
     slots: Vec<Mutex<Option<Saved>>>,
     pub(super) resident: Option<super::resident::Store>,
     check: bool,
@@ -107,7 +135,13 @@ impl Cache {
         if !active {
             return Ok(None);
         }
-        let resident = super::resident::Store::new()?;
+        let resident = super::resident::Store::new(columns::compact(groups))?;
+        #[cfg(feature = "metal")]
+        let sparse = sparse::State::new(resident.is_some() && columns::compact(groups))?;
+        #[cfg(not(feature = "metal"))]
+        if std::env::var_os("AKITA_WEIGHT_FOLD").is_some_and(|s| s != "stock") {
+            return Err("GPU weight Fold requires Metal".into());
+        }
         let check = match std::env::var("AKITA_PARTIALS").as_deref() {
             Ok("direct") if resident.is_none() => return Ok(None),
             Ok("direct") => return Err("resident source requires reuse or check".into()),
@@ -116,11 +150,17 @@ impl Cache {
             _ => return Err("expected direct, check or reuse".into()),
         };
         Ok(Some(Arc::new(Self {
+            #[cfg(feature = "metal")]
+            sparse,
             slots: (0..groups).map(|_| Mutex::new(None)).collect(),
             resident,
             check,
             consumed: AtomicUsize::new(0),
         })))
+    }
+    pub(super) fn digit_depth(&self, offset: usize) -> usize {
+        let (a, p) = split(columns::NW + offset, self.slots.len());
+        a + p
     }
     pub(super) fn save(&self, i: usize, prefix: &[E], v: &[E]) -> R<()> {
         let (a, p) = split(i, self.slots.len());
@@ -128,7 +168,7 @@ impl Cache {
             return Err(bad("partial shape"));
         }
         let mut coordinates = Vec::with_capacity(2 * v.len());
-        for block in v.as_chunks::<64>().0 {
+        for block in v.chunks(1 << tail(i, self.slots.len())) {
             for j in 0..2 {
                 coordinates.extend(block.iter().map(|x| x.coeffs[j]));
             }
@@ -155,6 +195,8 @@ impl Cache {
         Ok(())
     }
     pub(super) fn finish(&self) -> R<()> {
+        #[cfg(feature = "metal")]
+        self.sparse.finish()?;
         if self.consumed.swap(0, Ordering::Relaxed) != self.slots.len()
             || self.slots.iter().any(|s| s.lock().unwrap().is_some())
         {
@@ -163,7 +205,12 @@ impl Cache {
         eprintln!(
             "consumed {} aligned partials, {} extension elements, stock comparison {}",
             self.slots.len(),
-            SHARDS * 8192 + (self.slots.len() - SHARDS - 1) * 4096 + 2048,
+            (0..self.slots.len())
+                .map(|i| {
+                    let (a, p) = split(i, self.slots.len());
+                    1usize << (VARS - a - p)
+                })
+                .sum::<usize>(),
             self.check
         );
         Ok(())
@@ -202,6 +249,32 @@ pub(super) fn import_weight(
         }
     }
     Ok(import(backend, SignedBlockPoly::i16(w, VARS)?, i, cache)?)
+}
+pub(super) fn many(
+    backend: &CpuBackend<F, E>,
+    polys: Vec<Option<SignedBlockPoly>>,
+    start: usize,
+    cache: Option<&Arc<Cache>>,
+) -> super::Result<SourceHandle<F, E>> {
+    if let Some(c) = cache {
+        let group = polys
+            .into_iter()
+            .enumerate()
+            .map(|(j, base)| Source {
+                base,
+                i: start + j,
+                cache: c.clone(),
+            })
+            .collect::<Vec<_>>();
+        Ok(backend.import_source(group)?)
+    } else {
+        Ok(backend.import_source(
+            polys
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .ok_or("missing columns")?,
+        )?)
+    }
 }
 struct Source {
     // None selects the immutable buffer already registered in the cache.
@@ -317,12 +390,24 @@ impl<const D: usize> OpeningBatchKernel<Batch<'_>, F, D> for CpuBackend<F, E> {
         src: Batch<'_>,
         plan: DecomposeFoldBatchPlan<'_>,
     ) -> R<CpuFoldResponses> {
-        <Self as OpeningBatchKernel<_, F, D>>::decompose_fold_batch(self, setup, src.blocks(), plan)
+        let stock =
+            || <Self as OpeningBatchKernel<_, F, D>>::decompose_fold_batch(self, setup, src.blocks(), plan);
+        #[cfg(feature = "metal")]
+        if let Some(first) = src.0.first() {
+            let state = &first.cache.sparse;
+            if state.enabled() && first.i < columns::NW {
+                let gpu = sparse::run::<D>(&src, plan)?;
+                if state.compare() && gpu != stock()? {
+                    return Err(bad("stock sparse weight Fold mismatch"));
+                }
+                return Ok(gpu);
+            }
+        }
+        stock()
     }
 }
 
-// This is the only arithmetic kernel that differs. Akita still checks
-// the scalar opening, the root relation and every downstream fold.
+// Akita checks the scalar opening, the root relation and every downstream fold.
 impl<const D: usize> SubringCoefficientPackingBatchKernel<Batch<'_>, F, E, D> for CpuBackend<F, E> {
     fn coefficient_packing_partials_batch(
         &self,
@@ -341,7 +426,7 @@ impl<const D: usize> SubringCoefficientPackingBatchKernel<Batch<'_>, F, E, D> fo
                 .take()
                 .ok_or_else(|| bad("missing partial"))?;
             if pt.basis() != BasisMode::Lagrange
-                || pt.tail_point().len() != TAIL
+                || pt.tail_point().len() != tail(s.i, s.cache.slots.len())
                 || pt.num_positions_per_block() != 1 << p
                 || pt.packing_point() != &v.prefix[..a]
                 || pt.position_point() != &v.prefix[a..]

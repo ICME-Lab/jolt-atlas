@@ -410,15 +410,17 @@ impl Gate {
         w: &[E],
         xp: &mut [E],
         goal: &mut E,
+        compact: bool,
     ) -> Result<()> {
+        let index = |i: usize| down(i / 3, i % 3) - if compact { i / 3 } else { 0 };
         let mut claimed = (0..3 * BODY)
-            .map(|i| w.get(down(i / 3, i % 3)).copied().unwrap_or(E::zero()))
+            .map(|i| w.get(index(i)).copied().unwrap_or(E::zero()))
             .collect::<Vec<_>>();
         exchange_extension_group::<F, E, _>(ch, site(3, 0), &mut claimed)?;
         let rho = ext_challenges::<E, _>(ch, site(3, 1), claimed.len())?;
         *goal += dot(&claimed, &rho);
         for (i, x) in rho.into_iter().enumerate() {
-            xp[down(i / 3, i % 3)] = x
+            xp[index(i)] = x
         }
         for piece in &mut self.pieces {
             for (i, [g, u, d, h]) in piece.coeff.iter_mut().enumerate() {

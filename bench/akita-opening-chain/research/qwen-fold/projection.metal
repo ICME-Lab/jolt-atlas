@@ -195,3 +195,41 @@ kernel void resident_project(device const short *w, constant Limbs *d, device E 
         return;
     bands<true>(w, d, out, i);
 }
+
+// I111. Two tiles share each ring. Keep the registered layout in
+// place and return the application's original padded tile order.
+kernel void column_project(device const short *w, constant Limbs *d, device E *out,
+                           constant ushort *skip, constant uint &start,
+                           uint block [[threadgroup_position_in_grid]],
+                           uint tid [[thread_index_in_threadgroup]]) {
+    uint localTile = block / 32, t = start + localTile;
+    uint id = t < 420 ? t + t / 15 : t + 28;
+    if ((skip[id >> 4] >> (id & 15)) & 1)
+        return;
+    uint c = (block & 31) * 32 + (tid & 31);
+    uint base = (localTile / 2) * 2097152 + (localTile & 1) * 1024 + c;
+    uint band = tid / 32;
+    int4 x = int4(0), y = int4(0);
+    // The last live tile holds 384 rows. Its partner is implicit zero.
+    uint end = t == 568 ? min(384u, (band + 1) * 128) : (band + 1) * 128;
+    for (uint r = band * 128; r < end; ++r) {
+        int v = w[base + 2048 * r];
+        x += int4(d[r].a) * v;
+        y += int4(d[r].b) * v;
+    }
+    threadgroup int4 a[256], b[256];
+    a[tid] = x;
+    b[tid] = y;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 64) {
+        uint i = (tid & 31) + (tid / 32) * 128;
+        a[i] += a[i + 32] + a[i + 64] + a[i + 96];
+        b[i] += b[i + 32] + b[i + 64] + b[i + 96];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 32) {
+        long4 lo = long4(a[tid]) + long4(a[tid + 128]);
+        long4 hi = long4(b[tid]) + long4(b[tid + 128]);
+        out[id * N + c] = E(merge4(lo), merge4(hi));
+    }
+}

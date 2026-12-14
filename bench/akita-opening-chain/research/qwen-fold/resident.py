@@ -7,7 +7,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-exe, keys, jp, en = (Path(s).resolve() for s in sys.argv[1:])
+exe, keys, jp, en = (Path(s).resolve() for s in sys.argv[1:5])
+kind = sys.argv[5] if len(sys.argv) > 5 else "aligned"
+assert kind in ("columns", "aligned")
 with tempfile.TemporaryDirectory(dir=keys.parent) as d:
     root = Path(d)
     path = root / "weights"
@@ -26,9 +28,10 @@ with tempfile.TemporaryDirectory(dir=keys.parent) as d:
             "registered",
             "hints",
         ):
-            shutil.copyfile(ref / f, dest / f)
+            if kind != "columns" or f != "digit.akita":
+                shutil.copyfile(ref / f, dest / f)
         os.link(ref / "digits.i8", dest / "digits.i8")
-    args = [exe, "prove", "aligned", "request", dirs[1]]
+    args = [exe, "prove", kind, "request", dirs[1]]
     env = dict(
         os.environ,
         AKITA_RESIDENT="1",
@@ -47,7 +50,7 @@ with tempfile.TemporaryDirectory(dir=keys.parent) as d:
                 path.rename(root / "detached")
                 print("detached all 38 mask files before the first projection", flush=True)
             warm += line.startswith("resident load bytes 0 new weight commitments 0")
-        if p.wait() or warm != 1 or path.exists():
+        if p.wait() or warm != (2 if kind == "columns" else 1) or path.exists():
             raise RuntimeError("warm proof did not complete without weight files")
     for dest, ref in zip(dirs, [jp, en]):
         for f in ("hints", "bits", "reduction", "opening"):
@@ -61,6 +64,8 @@ with tempfile.TemporaryDirectory(dir=keys.parent) as d:
         for i in range(512):
             w.seek(2 * i * 1024)
             w.write((2047).to_bytes(2, "little"))
+    if kind == "columns":
+        os.link(jp / "w01.i16", dirs[0] / "w01.i16")
     del env["AKITA_KEYS"]
     res = subprocess.run(args[:4], cwd=dirs[0], env=env, capture_output=True, text=True, check=False)
     if res.returncode != 1 or "unsafe projected weight half" not in res.stderr:

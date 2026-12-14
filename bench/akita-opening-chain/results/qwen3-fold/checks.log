@@ -393,3 +393,18 @@ pair slot 1 rejected 193 changed statements or packets
 portable verifier, 22 cases across six archives passed, 1320 packet mutations rejected
 rotation jp groups 3 vars 24 table_bytes 18874368 commitments 768 opening 74525 verified rejected 6 sha3_256 a1a0ede5aec3f5da606607daf71b82d4959d136c07602b235e0c1b5c76169570
 rotation en groups 3 vars 24 table_bytes 18874368 commitments 768 opening 74356 verified rejected 6 sha3_256 1f3664450b388dbb1bc83768a22885a2b0d75bc9ed9ff72286f00f5f724ccb1a
+columns registered 256 bytes sha3_256 8ca46bb4becbfc8f6c2acf6171857db4d47e4008f5dabd6ee77e995600446336
+columns jp accepted 11 and en accepted 9 greedy predictions, first EOS 151645, 28 layers, 151936 candidates, 2 Akita groups
+columns jp rejected 131 and en rejected 130 changed statements or packets
+columns both swaps and both inconsistent points rejected in each request
+columns raw direct split 5 depth 9 and resident masks split 7 depth 7 identical per request, 44032 Fp2 partials matched stock
+columns both packets identical at depth 4 after detaching input masks, unsafe projected half rejected
+columns fresh false embedding shifts 0/7/10 and gate distance/carry rejected before opening, alternate zero accepted
+sparse Fold shape guard rejected duplicate, misaligned, excessive, wrong sign magnitude, zero and short supports
+weight Fold jp and en bound 26752 inner basis bits 12 shifts 8928 coefficients 2097152
+weight Fold all 42 GPU responses identical within each request and equal to stock, unchanged proofs accepted
+bundle 3 Akita groups, 50 partials 65536 Fp2 matched stock, one shared projection, 14 shared folds and one GPU weight response matched stock
+bundle slot 0 accepted 11 predictions, rejected 180 changed views
+bundle slot 1 accepted 9 predictions, rejected 179 changed views
+bundle stock replay identical at split 5 depth 9, reversed and duplicate accepted, six sibling swaps rejected
+bundle wrong input row and short peer rejected before opening

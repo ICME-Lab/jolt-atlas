@@ -51,3 +51,5 @@ import Akita.Attempts
 import Akita.AffineBatch
 import Akita.ScoreBridge
 import Akita.Rotated
+import Akita.Columns
+import Akita.Lanes

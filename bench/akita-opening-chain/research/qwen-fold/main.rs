@@ -872,6 +872,8 @@ fn main() -> Result<()> {
     match std::env::args().nth(2).as_deref() {
         Some("response") => response::run(response::Mode::Short),
         Some("chat") => response::run(response::Mode::Chat),
+        Some("columns") => response::columns::run(),
+        Some("bundle") => response::run(response::Mode::Bundle),
         Some("pair") => response::run(response::Mode::Pair),
         Some("aligned") => response::run(response::Mode::Aligned),
         Some("rows") => response::run(response::Mode::Rows),
@@ -879,6 +881,9 @@ fn main() -> Result<()> {
         Some("block") => run::<3>(true),
         Some("packed") => run::<3>(false),
         Some("public") | None => run::<1>(false),
-        _ => Err("expected pair, aligned, rows, mlp, chat, response, block, packed or public".into()),
+        _ => Err(
+            "expected columns, bundle, pair, aligned, rows, mlp, chat, response, block, packed or public"
+                .into(),
+        ),
     }
 }

@@ -179,10 +179,7 @@ pub(super) fn load(retain: &mut dyn FnMut(usize, Vec<i16>) -> Result<()>) -> Res
         }
         retain(l, w)?
     }
-    eprintln!(
-        "resident load bytes {} new weight commitments {SHARDS}",
-        src.bytes
-    );
+    eprintln!("resident load bytes {} input shards {SHARDS}", src.bytes);
     Ok(())
 }
 
@@ -195,12 +192,14 @@ struct Running {
 }
 type Joint = (Vec<E>, Mutex<Running>);
 pub(super) struct Shared {
+    compact: bool,
     selected: Vec<OnceLock<Projected>>,
     rows: OnceLock<std::result::Result<Joint, String>>,
 }
 impl Shared {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(compact: bool) -> Self {
         Self {
+            compact,
             selected: (0..HEAD_TILES).map(|_| OnceLock::new()).collect(),
             rows: OnceLock::new(),
         }
@@ -217,10 +216,11 @@ impl Shared {
         let mut w = state.lock().unwrap();
         if w.prefix.len() + 1 == u.len() && u.starts_with(&w.prefix) {
             let p = u[u.len() - 1];
-            fold(
-                Arc::get_mut(&mut w.values).ok_or("row projection still in use")?,
-                p,
-            );
+            let v = Arc::get_mut(&mut w.values).ok_or("row projection still in use")?;
+            fold(v, p);
+            if self.compact && u.len() == 10 {
+                columns::prune(v, 1);
+            }
             w.prefix.push(p);
             if u.len() == 14 {
                 eprintln!(

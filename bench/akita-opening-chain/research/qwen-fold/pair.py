@@ -7,7 +7,11 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-exe, ref, keys, jp, en = (Path(p).resolve() for p in sys.argv[1:])
+exe, ref, keys, jp, en = (Path(p).resolve() for p in sys.argv[1:6])
+kind = sys.argv[6] if len(sys.argv) > 6 else "pair"
+assert kind in ("pair", "bundle")
+schedule = kind + ".akita"
+count = 50 if kind == "bundle" else 52
 sides = ["left", "right"]
 
 with TemporaryDirectory(dir=keys.parent) as tmp:
@@ -16,7 +20,7 @@ with TemporaryDirectory(dir=keys.parent) as tmp:
     def prove(label, left, right, split, depth, dense=False, failure=None):
         path = tmp / label
         path.mkdir()
-        for name in ["matrix.akita", "digit.akita", "pair.akita", "registered", "model"]:
+        for name in ["matrix.akita", "digit.akita", schedule, "registered", "model"]:
             shutil.copyfile(ref / name, path / name)
         env = dict(
             os.environ,
@@ -25,6 +29,8 @@ with TemporaryDirectory(dir=keys.parent) as tmp:
             AKITA_DIGIT_DEPTH=str(depth),
             AKITA_ROW_SPLIT=str(split),
         )
+        if kind == "bundle":
+            env["AKITA_WEIGHT_FOLD"] = "stock" if label == "replay" else "short"
         if dense:
             env.pop("AKITA_KEYS", None)
             for j in range(38):
@@ -33,7 +39,7 @@ with TemporaryDirectory(dir=keys.parent) as tmp:
         else:
             env["AKITA_KEYS"] = str(keys)
         run = subprocess.run(
-            [exe, "prove", "pair", left, right],
+            [exe, "prove", kind, left, right],
             check=False,
             env=env,
             cwd=path,
@@ -52,7 +58,7 @@ with TemporaryDirectory(dir=keys.parent) as tmp:
             run.returncode
             or run.stderr.count("shared Metal row projection") != 1
             or run.stderr.count("pair shared 14 in-place weight folds") != 1
-            or run.stderr.count("consumed 52 aligned partials") != 1
+            or run.stderr.count(f"consumed {count} aligned partials") != 1
         ):
             raise RuntimeError((label, run.returncode))
         for name in ["bits", "opening"]:
@@ -60,7 +66,7 @@ with TemporaryDirectory(dir=keys.parent) as tmp:
         saved = [(path / s / "branch").read_bytes() for s in sides]
         for slot, doc in enumerate([left, right]):
             reader = path / sides[slot]
-            subprocess.run([exe, "verify", "pair", doc / "request", str(slot)], cwd=reader, check=True)
+            subprocess.run([exe, "verify", kind, doc / "request", str(slot)], cwd=reader, check=True)
             if label == "replay":
                 for name in (
                     "bits",
@@ -70,7 +76,7 @@ with TemporaryDirectory(dir=keys.parent) as tmp:
                     "hints",
                     "model",
                     "registered",
-                    "pair.akita",
+                    schedule,
                     "request",
                 ):
                     assert (ref / reader.name / name).read_bytes() == (reader / name).read_bytes(), name
@@ -79,7 +85,7 @@ with TemporaryDirectory(dir=keys.parent) as tmp:
             other = (path / sides[1 - slot] / "branch").read_bytes()
             (reader / "branch").write_bytes(other)
             bad = subprocess.run(
-                [exe, "verify", "pair", doc / "request", str(slot)],
+                [exe, "verify", kind, doc / "request", str(slot)],
                 check=False,
                 cwd=reader,
                 capture_output=True,

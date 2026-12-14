@@ -63,3 +63,25 @@ for n in jp en; do
   echo "pair-$n"
   python3 "$here/check.py" "$exe" "$dir/pair-$n" pair "$slot"
 done
+# Equal-point grouped commitments. Only the model, public input and
+# intermediate hints are shared with the earlier per-column archive.
+shasum -a 256 -c columns.sha256
+tar -xf columns.tar.xz -C "$dir"
+for n in jp en; do
+  for f in request hints model; do cp "$dir/mlp-$n/$f" "$dir/columns-$n/"; done
+  echo "columns-$n"
+  (cd "$dir/columns-$n" && AKITA_CHECK_ORDER=1 "$exe" verify columns request)
+  python3 "$here/check.py" "$exe" "$dir/columns-$n" columns
+done
+# Only three commitments. Each verifier sees one local transcript and
+# one sibling branch. Shared material is stored once in the archive.
+shasum -a 256 -c bundle.sha256
+tar -xf bundle.tar.xz -C "$dir"
+for n in jp en; do
+  slot=0
+  if [ "$n" = en ]; then slot=1; fi
+  for f in request hints model registered; do cp "$dir/columns-$n/$f" "$dir/bundle-$n/"; done
+  for f in bundle.akita bits opening; do cp "$dir/bundle-common/$f" "$dir/bundle-$n/"; done
+  echo "bundle-$n"
+  python3 "$here/check.py" "$exe" "$dir/bundle-$n" bundle "$slot"
+done

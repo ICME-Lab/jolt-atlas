@@ -9,7 +9,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 const SESSION: &[u8] = b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/aligned-pair/v1";
 const PIN: &str = "bd2faec61cfc3e74dd72ba76e2954f0266489c5d9fd2ed91ae9abb3adad832fc";
-const GROUPS: usize = SHARDS + 14;
+const BUNDLE: &[u8] = b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/bundle/v1";
+const BUNDLE_PIN: &str = "1e2ec9507c6b0e5f2e9a518ae671a3e1597f6848440dd91b8026cb8560a9c8f9";
 const PATH_BYTES: usize = 25 * 32;
 const SIDE_BYTES: usize = PATH_BYTES + 17 * 16;
 type Hash = [u8; 32];
@@ -26,6 +27,7 @@ fn invalid() -> AkitaError {
 // local evaluation, a supplied prefix, or a supplied challenge.
 struct Linked<C> {
     local: C,
+    session: &'static [u8],
     slot: usize,
     site: Hash,
     last: Hash,
@@ -34,9 +36,10 @@ struct Linked<C> {
     path: Vec<u8>,
 }
 impl<C: ProofChannel> Linked<C> {
-    fn new(local: C, slot: usize, wire: Option<Wire>, path: Vec<u8>) -> Self {
+    fn new(session: &'static [u8], local: C, slot: usize, wire: Option<Wire>, path: Vec<u8>) -> Self {
         Self {
             local,
+            session,
             slot,
             site: [0; 32],
             last: [0; 32],
@@ -58,7 +61,7 @@ impl<C: ProofChannel> Linked<C> {
         let seal: Hash = self
             .local
             .challenge_message(32, |s| s.try_into().map_err(|_| invalid()))?;
-        let mine = digest(&[SESSION, b"leaf", &[self.slot as u8], &self.site, &seal]);
+        let mine = digest(&[self.session, b"leaf", &[self.slot as u8], &self.site, &seal]);
         let peer: Hash = if let Some((tx, rx)) = &self.wire {
             tx.send(mine).map_err(|_| invalid())?;
             let sibling = rx.recv().map_err(|_| invalid())?;
@@ -76,7 +79,7 @@ impl<C: ProofChannel> Linked<C> {
         } else {
             (peer, mine)
         };
-        self.last = digest(&[SESSION, b"node", &self.last, &self.site, &l, &r]);
+        self.last = digest(&[self.session, b"node", &self.last, &self.site, &l, &r]);
         self.local.public(&self.last);
         self.i += 1;
         Ok(self.last)
@@ -127,21 +130,15 @@ impl<C: ProofChannel> ProofChannel for Linked<C> {
     }
 }
 
-fn bind(slot: usize, req: &[u8], hints: &[u8], bits: &[u8]) -> Hash {
-    digest(&[SESSION, PIN.as_bytes(), &[slot as u8], req, hints, bits])
-}
-fn append_peer(branch: &mut Vec<u8>, other: &Evaluations) {
-    for x in other[SHARDS].0[14..]
-        .iter()
-        .chain(other[SHARDS..].iter().map(|(_, y)| y))
-    {
+fn append_peer(nw: usize, branch: &mut Vec<u8>, other: &Evaluations) {
+    for x in other[nw].0[14..].iter().chain(other[nw..].iter().map(|(_, y)| y)) {
         for c in &x.coeffs {
             branch.extend(c.to_canonical_u64().to_le_bytes())
         }
     }
 }
-fn statement(slot: usize, mut local: Evaluations, branch: &[u8]) -> Result<Evaluations> {
-    if branch.len() != SIDE_BYTES || local.len() != SHARDS + 7 {
+fn statement(nw: usize, slot: usize, mut local: Evaluations, branch: &[u8]) -> Result<Evaluations> {
+    if branch.len() != SIDE_BYTES || local.len() != nw + 7 {
         return Err("pair shape".into());
     }
     let tail = branch[PATH_BYTES..].as_chunks::<8>().0;
@@ -155,18 +152,34 @@ fn statement(slot: usize, mut local: Evaluations, branch: &[u8]) -> Result<Evalu
         .iter()
         .map(|&[a, b]| E::new(F::from_u64(a), F::from_u64(b)))
         .collect();
-    let u = &local[SHARDS].0;
-    if local[SHARDS..].iter().any(|(x, _)| x != u) {
+    let u = &local[nw].0;
+    if local[nw..].iter().any(|(x, _)| x != u) {
         return Err("inconsistent local points".into());
     }
     let peer = [&u[..14], &values[..10]].concat();
     let peer_claims = values[10..].iter().map(|v| (peer.clone(), *v));
-    let start = if slot == 0 { SHARDS + 7 } else { SHARDS };
+    let start = if slot == 0 { nw + 7 } else { nw };
     local.splice(start..start, peer_claims);
     for (i, (p, _)) in local.iter_mut().enumerate() {
-        *p = aligned::permute(i, p, GROUPS);
+        *p = aligned::permute(i, p, nw + 14);
     }
     Ok(local)
+}
+
+// Each evaluation vector uses the public order of its committed columns.
+fn group_points(v: Evaluations, nw: usize) -> Result<Vec<(Vec<E>, Vec<E>)>> {
+    if v.len() != nw + 14 {
+        return Err("paired evaluations".into());
+    }
+    if nw == columns::NW {
+        Ok(vec![
+            columns::claims(&v[..nw])?,
+            columns::claims(&v[nw..nw + 7])?,
+            columns::claims(&v[nw + 7..])?,
+        ])
+    } else {
+        Ok(v.into_iter().map(|(p, y)| (p, vec![y])).collect())
+    }
 }
 
 struct View {
@@ -181,22 +194,36 @@ struct Client {
     cells: Vec<Arc<Slab>>,
 }
 
-pub(super) fn run() -> Result<()> {
+pub(super) fn run(kind: Mode) -> Result<()> {
+    let compact = kind == Mode::Bundle;
+    let (session, pin, catalog_file, nw, anchors) = if compact {
+        (BUNDLE, BUNDLE_PIN, "bundle.akita", columns::NW, 1)
+    } else {
+        (SESSION, PIN, "pair.akita", SHARDS, SHARDS)
+    };
+    let total = nw + 14;
+    let bind = |slot: usize, req: &[u8], hints: &[u8], bits: &[u8]| {
+        digest(&[session, pin.as_bytes(), &[slot as u8], req, hints, bits])
+    };
     let args: Vec<_> = std::env::args().collect();
     if args[1] == "plan" {
-        return plan(14, "pair.akita");
+        return if compact {
+            columns::make(true)
+        } else {
+            plan(14, catalog_file)
+        };
     }
-    let cat = fs::read("pair.akita")?;
+    let cat = fs::read(catalog_file)?;
     let model = fs::read("model")?;
     let reg = fs::read("registered")?;
-    if fingerprint(SESSION, &cat, &model, &reg) != PIN {
+    if fingerprint(session, &cat, &model, &reg) != pin {
         return Err("wrong pair registration".into());
     }
     let scheme =
         AkitaCommitmentScheme::<Cfg>::new(TrustedScheduleCatalog::<Cfg>::from_artifact_bytes(&cat, CHUNKS)?);
     let row = scheme.schedules().rows().next().ok_or("schedule")?;
     let profiles = row.profiles();
-    let setup = scheme.setup_prover(VARS, GROUPS)?;
+    let setup = scheme.setup_prover(VARS, total)?;
     if args.len() != 5 {
         return Err("expected prove pair DIR0 DIR1 or verify pair REQUEST SLOT".into());
     }
@@ -208,7 +235,7 @@ pub(super) fn run() -> Result<()> {
         };
         let req = fs::read(&args[3])?;
         let bits = fs::read("bits")?;
-        let groups = parse_groups(&reg, &bits, profiles)?;
+        let groups = parse_groups(&reg, &bits, profiles, anchors)?;
         let hints = fs::read("hints")?;
         let red = fs::read("reduction")?;
         let branch = fs::read("branch")?;
@@ -216,7 +243,8 @@ pub(super) fn run() -> Result<()> {
             return Err("branch length".into());
         }
         let mut ch = Linked::new(
-            new_verifier_channel(SESSION, &red),
+            session,
+            new_verifier_channel(session, &red),
             slot,
             None,
             branch[..PATH_BYTES].to_vec(),
@@ -227,15 +255,15 @@ pub(super) fn run() -> Result<()> {
             &model,
             &req,
             &hints,
-            Mode::Pair,
+            kind,
             None,
         )?;
         let root = ch.finish()?;
         ch.local.check_eof()?;
-        let claims = statement(slot, local, &branch)?
+        let claims = group_points(statement(nw, slot, local, &branch)?, nw)?
             .into_iter()
             .zip(&groups)
-            .map(|((p, y), g)| PolynomialGroupClaims::new(p, vec![y], g))
+            .map(|((p, y), g)| PolynomialGroupClaims::new(p, y, g))
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let st = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(claims)?)?;
         let v = scheme.verifier(scheme.setup_verifier(&setup)?)?;
@@ -247,7 +275,10 @@ pub(super) fn run() -> Result<()> {
             SetupPolicy::Check(None),
         )?;
         let n = u32::from_le_bytes(req[4..8].try_into()?);
-        println!("slot {slot} verified {n} predictions through first EOS, 28 layers, 52 Akita groups");
+        println!(
+            "slot {slot} verified {n} predictions through first EOS, 28 layers, {} Akita groups",
+            groups.len()
+        );
         return Ok(());
     }
     if args[1] != "prove" {
@@ -256,9 +287,9 @@ pub(super) fn run() -> Result<()> {
     if std::env::var_os("AKITA_PROBE_DIR").is_some() {
         return Err("pair does not export single-request snapshots".into());
     }
-    let cache = aligned::Cache::new(true, GROUPS)?.ok_or("expected aligned cache")?;
+    let cache = aligned::Cache::new(true, total)?.ok_or("expected aligned cache")?;
     if cache.resident.is_none() {
-        return Err("pair proving uses AKITA_RESIDENT=1".into());
+        return Err("two-client proving uses AKITA_RESIDENT=1".into());
     }
     let backend = CpuBackend::<F, E>::new(setup.expanded.clone())?;
     let wc = TrustedScheduleCatalog::<W>::from_artifact_bytes(&fs::read("matrix.akita")?, CHUNKS)?;
@@ -266,14 +297,22 @@ pub(super) fn run() -> Result<()> {
     let mut groups = vec![];
     let mut handles = vec![];
     let mut registered = vec![];
-    rows::load(&mut |i, w| {
-        let src = aligned::import_weight(&backend, aligned::weights(w), i, Some(&cache))?;
-        let com = backend.commit(&wc, &src, GroupContext::explicit(&profiles.precommitteds[i]))?;
+    if compact {
+        let src = columns::weights(&backend, Some(&cache))?;
+        let com = backend.commit(&wc, &src, GroupContext::explicit(&profiles.precommitteds[0]))?;
         registered.extend(coeff(&com.committed_group));
         groups.push(com.committed_group);
         handles.push(com.private_handle);
-        Ok(())
-    })?;
+    } else {
+        rows::load(&mut |i, w| {
+            let src = aligned::import_weight(&backend, aligned::weights(w), i, Some(&cache))?;
+            let com = backend.commit(&wc, &src, GroupContext::explicit(&profiles.precommitteds[i]))?;
+            registered.extend(coeff(&com.committed_group));
+            groups.push(com.committed_group);
+            handles.push(com.private_handle);
+            Ok(())
+        })?;
+    }
     if registered != reg {
         return Err("weights differ from registration".into());
     }
@@ -282,20 +321,25 @@ pub(super) fn run() -> Result<()> {
     for (slot, dir) in args[3..].iter().enumerate() {
         let dir = Path::new(dir);
         let mut input = fs::File::open(dir.join("digits.i8"))?;
-        let mut cells = vec![];
-        for j in 0..7 {
-            let i = SHARDS + 7 * slot + j;
-            let slab = Slab::load(&mut input, false)?;
-            let (catalog, profile) = if i + 1 == GROUPS {
+        let cells = (0..7)
+            .map(|_| Slab::load(&mut input, false))
+            .collect::<Result<Vec<_>>>()?;
+        let count = if compact { 1 } else { 7 };
+        for (j, cell) in cells.iter().enumerate().take(count) {
+            let k = anchors + slot * count + j;
+            let (catalog, profile) = if k == profiles.precommitteds.len() {
                 (scheme.schedules(), &profiles.final_group)
             } else {
-                (&dc, &profiles.precommitteds[i])
+                (&dc, &profiles.precommitteds[k])
             };
-            let poly = aligned::digit(i, GROUPS, slab.clone())?;
-            let src = aligned::import(&backend, poly, i, Some(&cache))?;
+            let src = if compact {
+                columns::digits(&backend, Some(&cache), &cells, 7 * slot, total)?
+            } else {
+                let poly = aligned::digit(k, total, cell.clone())?;
+                aligned::import(&backend, poly, k, Some(&cache))?
+            };
             let com = backend.commit(catalog, &src, GroupContext::explicit(profile))?;
             bits.extend(coeff(&com.committed_group));
-            cells.push(slab);
             groups.push(com.committed_group);
             handles.push(com.private_handle);
         }
@@ -308,10 +352,10 @@ pub(super) fn run() -> Result<()> {
             cells,
         });
     }
-    let shared = rows::Shared::new();
+    let shared = rows::Shared::new(compact);
     let reduce = |slot: usize, wire: Wire| -> Result<View> {
         let c = &clients[slot];
-        let mut ch = Linked::new(new_prover_channel(SESSION), slot, Some(wire), vec![]);
+        let mut ch = Linked::new(session, new_prover_channel(session), slot, Some(wire), vec![]);
         let raw = Raw {
             ready: true,
             cells: &c.cells,
@@ -326,7 +370,7 @@ pub(super) fn run() -> Result<()> {
             &model,
             &c.req,
             &c.hints,
-            Mode::Pair,
+            kind,
             Some(raw),
         )?;
         let root = ch.finish()?;
@@ -347,19 +391,19 @@ pub(super) fn run() -> Result<()> {
     });
     drop(shared);
     let (mut x, mut y) = (x?, y.map_err(|_| "peer failed")??);
-    if x.root != y.root || x.ends[..SHARDS] != y.ends[..SHARDS] {
+    if x.root != y.root || x.ends[..nw] != y.ends[..nw] {
         return Err("shared weights or root disagree".into());
     }
-    append_peer(&mut x.path, &y.ends);
-    append_peer(&mut y.path, &x.ends);
-    let evals = statement(0, x.ends, &x.path)?;
-    if evals != statement(1, y.ends, &y.path)? {
+    append_peer(nw, &mut x.path, &y.ends);
+    append_peer(nw, &mut y.path, &x.ends);
+    let evals = statement(nw, 0, x.ends, &x.path)?;
+    if evals != statement(nw, 1, y.ends, &y.path)? {
         return Err("pair views disagree".into());
     }
-    let claims = evals
+    let claims = group_points(evals, nw)?
         .into_iter()
         .zip(groups)
-        .map(|((p, y), g)| PolynomialGroupClaims::new(p, vec![y], g))
+        .map(|((p, y), g)| PolynomialGroupClaims::new(p, y, g))
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let sel = SelectedProverOpeningData::from_committed_claims::<Cfg>(
         OpeningClaims::from_groups(claims)?,
@@ -375,7 +419,7 @@ pub(super) fn run() -> Result<()> {
         for (k, s) in [
             ("model", &model),
             ("registered", &reg),
-            ("pair.akita", &cat),
+            (catalog_file, &cat),
             ("request", &client.req),
             ("hints", &client.hints),
             ("bits", &bits),

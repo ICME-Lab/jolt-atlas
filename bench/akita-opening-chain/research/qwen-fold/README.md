@@ -276,3 +276,71 @@ cmp "$here/../../results/qwen3-fold/rotation.csv" "$tmp/rotation.csv"
 [比較表](../../results/qwen3-fold/rotation.csv)では `bytes` は二乗和で幅を変えた場合、`static_bytes` は3枚を固定した場合。`static_capacity` は27行の割当量で、末尾の59,160桁を含まない。`static_layout_sha256` は桁幅と回転の余りの位置を照合する。各表の中身には別に `static_packed_sha256` がある。環境変数 `AKITA_ROTATION_DIR` を省くと Python は表を保存せず、比較表だけを出力する。
 
 Rust の試験は公開のコミットメントと評価値から Akita の一括開示を検査する。[検査記録](../../results/qwen3-fold/checks.log)の `rotation` 行は開示だけの長さとハッシュを含む。現在の推論証明の形式は変わらず、公開の Q と K を省く検証器はまだない。
+
+## 重み36列と桁7列を2群で開く
+
+[同じ点での開示](../../../../research/intents/I111-columns.md)では重みの登録を作り直す。既にある `align-jp`、`align-en` の重み、入力、桁、補助値を変更しない。上記のビルドと Trace 生成の変数を使い、同一ファイルシステムに新規ディレクトリを用意する。検証だけなら上の `replay.sh` が [差分](../../results/qwen3-fold/columns.tar.xz) と `mlp.tar.xz` から復元する。
+
+```sh
+for n in jp en; do
+  d="$tmp/col-$n"
+  mkdir "$d"
+  for f in "$tmp/align-$n"/w*.i16 "$tmp/align-$n/digits.i8"; do ln "$f" "$d"; done
+  for f in model request hints; do cp "$tmp/align-$n/$f" "$d"; done
+done
+(cd "$tmp/col-jp" && "$exe" plan columns && "$exe" register columns)
+for f in registered matrix.akita joint.akita; do cp "$tmp/col-jp/$f" "$tmp/col-en"; done
+(cd "$tmp/col-jp" && AKITA_PARTIALS=direct AKITA_ROW_SPLIT=5 AKITA_DIGIT_DEPTH=9 \
+  "$exe" prove columns request "$tmp/col-en")
+for n in jp en; do
+  (cd "$tmp/col-$n" && AKITA_CHECK_ORDER=1 "$exe" verify columns request)
+  python3 "$here/check.py" "$exe" "$tmp/col-$n" columns
+done
+python3 "$here/false.py" "$exe" "$tmp/col-jp" columns
+```
+
+`prove` は依頼ごとに独立した開示を作る。1回目のハンドルをそのまま2件目に使用する。`stream columns` は1件の3ビット入力を同じ順で受け付ける。モデルの身元は検証器に固定したカタログ、定数、登録とそのドメインのハッシュで検査する。登録した行列そのものの監査はモデルの準備時に行う。
+
+### Metal での行縮約と重みの Fold
+
+[重みの上限](../../../../research/intents/I112-lanes.md)を独立に数え、2件について同じ入力と Akita の乱数で GPU と標準の計算を比較する。前節の `gpu`、`keys` と同じ設定を使用する。測定前の証明を参照用に保存する。
+
+```sh
+python3 "$here/lanes.py" "$tmp/col-jp" > "$tmp/lanes.csv"
+cmp "$here/../../results/qwen3-fold/lanes.csv" "$tmp/lanes.csv"
+for n in jp en; do
+  for f in bits reduction opening; do cp "$tmp/col-$n/$f" "$tmp/ref-$n-$f"; done
+done
+(cd "$tmp/col-jp" && AKITA_RESIDENT=1 AKITA_KEYS="$tmp/keys" AKITA_ROW_SPLIT=7 \
+  AKITA_DIGIT_DEPTH=7 AKITA_PARTIALS=check AKITA_WEIGHT_FOLD=bench \
+  "$gpu" prove columns request "$tmp/col-en" 2> "$tmp/weight-fold.log")
+for n in jp en; do
+  for f in bits reduction opening; do cmp "$tmp/col-$n/$f" "$tmp/ref-$n-$f"; done
+done
+python3 "$here/resident.py" "$gpu" "$tmp/keys" "$tmp/col-jp" "$tmp/col-en" columns
+python3 "$here/peaks.py" "$gpu" "$tmp/keys" "$tmp/align-jp" "$tmp/align-en" \
+  "$tmp/col-jp" "$tmp/col-en" > "$tmp/column-peaks.csv"
+```
+
+- `AKITA_WEIGHT_FOLD` の既定は `stock`。Metal 対応の常駐版で `direct` は32ビットの直接計算、`window` は符号を読み出し位置で処理、`short` は列ごとに検査済みの16ビット加算を行う。`check` は `short` の全係数を標準 Akita と照合する。`AKITA_PARTIALS` の比較とは独立である。
+- `bench` は各方式を1回予熱して全6順列で測る。全応答の一致と標準計算との一致を検査する。標準エラーの `sparse,` 行はデバイス、試行、順序、方式、GPU 時間のミリ秒。[記録](../../results/qwen3-fold/weight-fold.csv)では先の21行が日本語、次の21行が英語。試行−1を除外して集計した。再試行が生じた場合は開示ごとに各試行を区別する。
+- [ピーク](../../results/qwen3-fold/column-peaks.csv)は macOS の `/usr/bin/time -l` によるプロセスの値。標準の疎な Fold を使用し、各方式の参照ファイルとの一致も確認する。GPU 時間の欄は行縮約だけである。サイズは[実データのバイト数](../../results/qwen3-fold/column-size.csv)と照合できる。
+
+## 同じ重みを2件で開く
+
+[3群での単独検証](../../../../research/intents/I113-bundle.md)は上で作った `col-jp` と `col-en` の入力を使う。重みの登録は同じだが、カタログとドメインを固定し直す。2件をまとめるにはスロットの順を先に決める。開示後に入力を入れ替えることはできない。
+
+```sh
+mkdir "$tmp/bundle"
+cp "$tmp/col-jp/model" "$tmp/col-jp/registered" "$tmp/bundle"
+(cd "$tmp/bundle" && "$exe" plan bundle &&
+  AKITA_KEYS="$tmp/keys" AKITA_RESIDENT=1 AKITA_PARTIALS=check AKITA_WEIGHT_FOLD=check \
+  AKITA_ROW_SPLIT=7 AKITA_DIGIT_DEPTH=7 "$gpu" prove bundle "$tmp/col-jp" "$tmp/col-en")
+(cd "$tmp/bundle/left" && "$exe" verify bundle "$tmp/col-jp/request" 0)
+(cd "$tmp/bundle/right" && "$exe" verify bundle "$tmp/col-en/request" 1)
+python3 "$here/check.py" "$exe" "$tmp/bundle/left" bundle 0
+python3 "$here/check.py" "$exe" "$tmp/bundle/right" bundle 1
+python3 "$here/pair.py" "$gpu" "$tmp/bundle" "$tmp/keys" "$tmp/col-jp" "$tmp/col-en" bundle
+```
+
+検証用の[差分](../../results/qwen3-fold/bundle.tar.xz)はカタログ、両方の桁のコミットメントと開示を一度だけ含む。左右それぞれの帰着と検証経路を加える。入力、補助値、モデルと登録は `columns` の例から復元する。[集計](../../results/qwen3-fold/bundle.csv)は個別の検証、保存時に共通部分を1回数える場合、両者にそれぞれ配る場合を分けた。

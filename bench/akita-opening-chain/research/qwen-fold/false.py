@@ -22,17 +22,15 @@ h = (root / "hints").read_bytes()
 d = (root / "digits.i8").read_bytes()
 kind = {1: "response", 4: "chat", 7: "mlp"}[len(d) >> 24]
 if len(sys.argv) == 4:
-    assert sys.argv[3] in ("rows", "aligned") and kind == "mlp"
+    assert sys.argv[3] in ("rows", "aligned", "columns") and kind == "mlp"
     kind = sys.argv[3]
 n = 151936
 with TemporaryDirectory(dir=root) as tmp:
     out = Path(tmp)
-    for name in ["matrix.akita", "joint.akita", "registered", "model"] + [
-        f"w{i:02}.i16" for i in range(38)
-    ]:
+    for name in ["matrix.akita", "joint.akita", "registered", "model"] + [f"w{i:02}.i16" for i in range(38)]:
         os.link(root / name, out / name)
 
-    if kind != "response":
+    if kind not in ("response", "columns"):
         os.link(root / "digit.akita", out / "digit.akita")
 
     def reject(label, request, hints, digits):
@@ -50,7 +48,7 @@ with TemporaryDirectory(dir=root) as tmp:
             raise RuntimeError((label, res.returncode, res.stdout, res.stderr))
         print("fresh rejection at the terminal identity", label, flush=True)
 
-    if kind in ("rows", "aligned"):
+    if kind in ("rows", "aligned", "columns"):
         # Change only an input ID. The rest of the trace is the honest
         # execution for the original embedding. Test both block boundaries.
         for shift in [0, 7, 10]:
@@ -61,7 +59,7 @@ with TemporaryDirectory(dir=root) as tmp:
             struct.pack_into("<I", alt, index, old ^ (1 << shift))
             reject(f"input selection bit {shift}", alt, h, d)
         (out / "request").write_bytes(req)
-    if kind in ("mlp", "rows", "aligned"):
+    if kind in ("mlp", "rows", "aligned", "columns"):
         cells = np.frombuffer(d, np.int8, offset=4 << 24).reshape(3, 64, 256, 1024)
         # Perturb one redundant distance without changing G, A or J.
         g = cells[0, :19, 0].astype(np.int64) + 4

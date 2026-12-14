@@ -238,7 +238,9 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
         (n, columns::NW, 1024, 2048) if columns::long() && matches!(n - columns::NW, 12 | 48) => {
             (6, 16, n - columns::NW)
         }
-        (n, columns::NW, 1024, 4096) if columns::long() && n - columns::NW == 198 => (7, 16, 198),
+        (n, columns::NW, 1024, 4096) if columns::long() && matches!(n - columns::NW, 198 | 270) => {
+            (7, 16, n - columns::NW)
+        }
         (columns::SINGLE, columns::NW, 1024, 1024) => (0, 16, 7),
         (columns::TWO, columns::NW, 1024, 1024) => (1, 8, 7),
         (columns::TWO, columns::SINGLE, 256, 4096) => (2, 2, 7),

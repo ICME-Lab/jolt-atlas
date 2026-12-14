@@ -118,12 +118,17 @@ fn panels() -> Result<()> {
     let w = plan::<W>(NW, vec![])?;
     let fixed = PrecommittedProducer::try_new(w.profile, W::committed_source_contract()?)?;
     println!("positions,responses,d,h,groups,z,e,t,overhead,root,recursive_steps,recursive_outputs,partial_ext,setup_est,all_commitment_bytes,proof_est,catalog_bytes,shapes");
-    for (t, r) in [(27usize, 12usize), (54, 24), (216, 96), (1024, 128)] {
+    for (t, r) in [(27usize, 12usize), (54, 24), (216, 96), (1024, 128), (1024, 1001)] {
         let d = (28 * 42 * t + 149 * 9 * r).div_ceil(16384);
         let h = 3 * t.div_ceil(27);
         match plan::<Cfg>(d + h, vec![fixed]) {
             Ok(q) => {
-                fs::write(format!("panels-{t}.akita"), q.bytes)?;
+                let key = if r == 1001 {
+                    "prefix".to_owned()
+                } else {
+                    t.to_string()
+                };
+                fs::write(format!("panels-{key}.akita"), q.bytes)?;
                 println!("{t},{r},{d},{h},{}", q.costs);
             }
             Err(e) => eprintln!("unavailable {t} {e}"),
@@ -296,6 +301,7 @@ pub(super) const SINGLE: usize = NW + 7;
 pub(super) const TWO: usize = NW + 14;
 pub(super) const SIX: usize = NW + 6;
 pub(super) const DUO: usize = NW + 12;
+const PREFIX_TAG: &[u8] = b"atlas/research/qwen3-s13/causal-28/prefix-24-plus-1001/swiglu/six/v1";
 const SIX_TAG: &[u8] = b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/six/v1";
 const SIX_PIN: &str = "5189f4406c0e8e089d1a72cfbebeae90942072d3080314181be6a102f0b2415f";
 const TAG: &[u8] = b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/columns/v1";
@@ -330,6 +336,9 @@ pub(super) fn layout() -> Layout {
         panels: 1,
     })
 }
+pub(super) fn prefix() -> bool {
+    layout().replies == 1001
+}
 pub(super) fn long() -> bool {
     layout().long()
 }
@@ -345,6 +354,11 @@ fn select_panel(cap: &str) -> Result<&'static str> {
             216usize,
             96usize,
             "cca897a879aed8d890525923b8d23de5789f395458925a964a5dd5d64ceda68d",
+        ),
+        "prefix" => (
+            1024usize,
+            1001usize,
+            "3224195ae2397fb459a89dd317ecb9f2910ed26532b9dc0cefd06ae0f721736c",
         ),
         "1024" => (
             1024usize,
@@ -549,7 +563,8 @@ impl Clock {
 pub(crate) fn run(kind: Mode) -> Result<()> {
     let mut clock = Clock::start();
     let (tag, pin) = if kind.paired() {
-        (SIX_TAG, pick(false, SIX_PIN)?)
+        let pin = pick(false, SIX_PIN)?;
+        (if prefix() { PREFIX_TAG } else { SIX_TAG }, pin)
     } else {
         (TAG, PIN)
     };
@@ -594,9 +609,15 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         let wg = parse(*mp, &anchor)?;
         let dg = parse(*dp, &bits)?;
         let bind = digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]);
+        #[cfg(feature = "audit")]
+        akita_transcript::clear_thread_events();
         let mut ch = new_verifier_channel(tag, &red);
         let ends = reduce_all(&mut ch, &bind, &model, &req, &hints, kind, None)?;
         ch.check_eof()?;
+        #[cfg(feature = "audit")]
+        if prefix() {
+            audit_prefix(red.len())?;
+        }
         let domain = digest(&[tag, &bind, &red]);
         let verifier = scheme.verifier(scheme.setup_verifier(&setup)?)?;
         let verify = |v: &Evaluations| -> Result<()> {
@@ -626,11 +647,19 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             }
             eprintln!("rejected both column swaps and both inconsistent points");
         }
-        println!("verified first generated stop 151645");
+        if prefix() {
+            println!("verified fixed prefix of 1001 greedy tokens after 24 prompt tokens");
+        } else {
+            println!("verified first generated stop 151645");
+        }
         println!("accepted {} greedy prediction(s), {BODY} layers, {VOCAB} candidates each, {total} evaluations in two Akita groups",u32::from_le_bytes(req[4..8].try_into()?));
         return Ok(());
     }
-    if !matches!(action.as_str(), "register" | "prove" | "stream") {
+    let infer = action == "infer";
+    if infer && (!cfg!(feature = "metal") || kind != Mode::Six) {
+        return Err("infer requires six and Metal".into());
+    }
+    if !matches!(action.as_str(), "register" | "prove" | "stream" | "infer") {
         return Err("columns action".into());
     }
     let wc = TrustedScheduleCatalog::<W>::from_artifact_bytes(&fs::read("matrix.akita")?, CHUNKS)?;
@@ -668,35 +697,49 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         jobs.push((dir, req));
     }
     for (job, (dir, req)) in jobs.into_iter().enumerate() {
-        let mut input: Box<dyn Read> = if stream {
-            Box::new(std::io::stdin().lock())
+        let (cells, hints) = if infer {
+            #[cfg(feature = "metal")]
+            {
+                let store = cache
+                    .as_ref()
+                    .and_then(|c| c.resident.as_ref())
+                    .ok_or("infer needs resident weights")?;
+                trace::generate(store, &model, &req)?
+            }
+            #[cfg(not(feature = "metal"))]
+            return Err("infer requires Metal".into());
         } else {
-            Box::new(fs::File::open(dir.join("digits.i8"))?)
-        };
-        let cells = (0..width)
-            .map(|_| Slab::load(&mut input, stream))
-            .collect::<Result<Vec<_>>>()?;
-        let hints = if stream {
-            let mut v = vec![];
-            // Two bytes per embedding coordinate, up to six per bridge
-            // coordinate (including the escape), and one i32 per label.
-            let cap = if long() {
-                layout().positions * K * (2 + 6 * 6 * BODY) + 4 * layout().replies
+            let mut input: Box<dyn Read> = if stream {
+                Box::new(std::io::stdin().lock())
             } else {
-                64 << 20
+                Box::new(fs::File::open(dir.join("digits.i8"))?)
             };
-            input.take((cap + 1) as u64).read_to_end(&mut v)?;
-            if v.len() > cap {
-                return Err("oversized bridge input".into());
-            }
-            v
-        } else {
-            if input.read(&mut [0])? != 0 {
-                return Err("trailing digit source".into());
-            }
-            fs::read(dir.join("hints"))?
+            let cells = (0..width)
+                .map(|_| Slab::load(&mut input, stream))
+                .collect::<Result<Vec<_>>>()?;
+            let hints = if stream {
+                let mut v = vec![];
+                // Two bytes per embedding coordinate, up to six per bridge
+                // coordinate (including the escape), and one i32 per label.
+                let cap = if long() {
+                    layout().positions * K * (2 + 6 * 6 * BODY) + 4 * layout().replies
+                } else {
+                    64 << 20
+                };
+                input.take((cap + 1) as u64).read_to_end(&mut v)?;
+                if v.len() > cap {
+                    return Err("oversized bridge input".into());
+                }
+                v
+            } else {
+                if input.read(&mut [0])? != 0 {
+                    return Err("trailing digit source".into());
+                }
+                fs::read(dir.join("hints"))?
+            };
+            (cells, hints)
         };
-        clock.step("load_digits", job);
+        clock.step(if infer { "trace" } else { "load_digits" }, job);
         let d = digits(&backend, cache.as_ref(), &cells, 0, total)?;
         let dg = backend.commit(scheme.schedules(), &d, GroupContext::explicit(dp))?;
         drop(d);
@@ -741,7 +784,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             c.finish()?;
         }
         clock.step("opening", job);
-        if stream {
+        if stream || infer {
             fs::write(dir.join("hints"), &hints)?;
         }
         fs::write(dir.join("bits"), &bits)?;
@@ -758,5 +801,50 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         );
         clock.step("write", job);
     }
+    Ok(())
+}
+
+// Upstream diagnostic contexts are not messages in the proof.
+// Compare the intended 24 + 1001 schedule to the verifier's actual calls.
+#[cfg(feature = "audit")]
+fn audit_prefix(bytes: usize) -> Result<()> {
+    use akita_transcript::{thread_events, ChallengeCodec, ProtocolMessageKind as Kind, TranscriptEvent};
+    let mut total = 0;
+    let mut challenges = 0;
+    let mut elements = 0;
+    let mut log = String::from("stage,round,kind,atoms,encoded_bytes,squeezed_bytes,extension_challenges\n");
+    for TranscriptEvent::Context(e) in thread_events() {
+        let stage = u32::from_le_bytes(e.site_id[12..16].try_into()?);
+        let j = u32::from_le_bytes(e.site_id[16..20].try_into()?);
+        let mut count = 0;
+        if e.kind == Kind::Challenge as u32 {
+            count = match (stage, j) {
+                (4, 0) | (0, 2) => 10,
+                (4, 1) => 1024,
+                (4, 2..=11) | (1, 0..=23) => 1,
+                (0, 3) => 24,
+                (0, 4) => 9510,
+                (3, 1) => 84,
+                _ => return Err("unexpected application challenge".into()),
+            };
+            if Some(e.challenge_bytes as usize) != E::challenge_bytes(count) {
+                return Err("application challenge extent".into());
+            }
+            challenges += 1;
+            elements += count;
+        } else if e.kind == Kind::ProofAtoms as u32 {
+            total += e.encoded_bytes as usize;
+        }
+        use std::fmt::Write;
+        writeln!(
+            log,
+            "{stage},{j},{},{},{},{},{count}",
+            e.kind, e.atom_count, e.encoded_bytes, e.challenge_bytes
+        )?;
+    }
+    if (challenges, elements, total) != (40, 10696, 123104) || bytes != total {
+        return Err(format!("application totals {challenges} {elements} {total} {bytes}").into());
+    }
+    eprint!("{log}");
     Ok(())
 }

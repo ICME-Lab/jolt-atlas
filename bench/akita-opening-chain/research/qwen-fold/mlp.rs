@@ -204,9 +204,21 @@ impl Hist {
 }
 
 impl<const L: usize, const C: usize> Gate<L, C> {
-    pub(super) fn prepare(&mut self, raw: &[Arc<Slab>], tau: &[E], octal: &mut [E]) -> Result<()> {
+    pub(super) fn prepare(
+        &mut self,
+        raw: &[Arc<Slab>],
+        tau: &[E],
+        octal: &mut [E],
+        shared: Option<&[E]>,
+    ) -> Result<()> {
         self.mode = gates::Mode::read(L == 21 && C == 8)?;
-        let weights = sc::equality(&tau[2..18]);
+        let owned;
+        let weights = if let Some(w) = shared {
+            w
+        } else {
+            owned = sc::equality(&tau[2..18]);
+            &owned
+        };
         self.hist = Hist {
             tau: [tau[0], tau[1], tau[2]],
             mass: [2usize, 4, 5].map(|n| vec![E::zero(); n.pow(4) / 2]),

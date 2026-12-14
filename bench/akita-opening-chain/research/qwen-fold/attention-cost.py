@@ -44,7 +44,11 @@ names = [
 
 
 def run(exe, directory, action, mode, t, source=None):
-    job = dict(env, AKITA_PANELS=str(t), AKITA_ATTN=mode)
+    job = dict(env, AKITA_PANELS=("prefix" if t == 1001 else str(t)), AKITA_ATTN=mode)
+    if algebra:
+        job.update(AKITA_ATTN="metal", AKITA_ALGEBRA=mode)
+    if bins:
+        job.update(AKITA_ALGEBRA="both", AKITA_BINS=mode)
     if source:
         job.update(fast)
     result = subprocess.run(
@@ -63,6 +67,9 @@ def run(exe, directory, action, mode, t, source=None):
     clock = Counter()
     for phase, ns in re.findall(r"^phase,([^,]+),\d+,(\d+)$", report, re.M):
         clock[phase] += int(ns)
+    if algebra:
+        for phase, index, ns in re.findall(r"^phase,(digits|gate),(\d+),(\d+)$", report, re.M):
+            clock[phase + str(int(index) + 1)] += int(ns)
     assert clock["inputs"] >= clock["attention"] > 0
     real = re.search(r"([.\d]+) real", report)[1]
     peak = re.search(r"(\d+)  peak memory footprint", report)[1]
@@ -78,12 +85,20 @@ def match(x, y):
                 return
 
 
-methods = ["stock", "host", "metal"]
+bins = sys.argv[6] == "bins"
+algebra = bins or sys.argv[6] == "algebra"
+methods = ["stock", "square", "chart", "both"] if algebra else ["stock", "host", "metal"]
+if bins:
+    methods = ["stock", "parallel", "split", "wide"]
+if algebra:
+    names.extend(["gate1", "gate2", "gate3", "digits3"])
+
 with outfile.open("w") as out, TemporaryDirectory() as temp:
     w = csv.writer(out, lineterminator="\n")
     w.writerow(
         [
             "positions",
+            *(["predictions"] if algebra else []),
             "trial",
             "slot",
             "implementation",
@@ -93,20 +108,23 @@ with outfile.open("w") as out, TemporaryDirectory() as temp:
             *[s + "_ns" for s in names],
         ]
     )
-    for t in map(int, sys.argv[6:]):
+    for t in map(int, sys.argv[7 if algebra else 6 :]):
         source = root / f"p{t}"
         public = Path(temp) / f"val{t}"
         public.mkdir()
         for f in ("bits", "reduction", "opening", "hints", "request", "model", "registered", "joint.akita"):
             shutil.copyfile(source / f, public / f)
-        for trial in range(3):
+        for trial in range(len(methods)):
             for slot, mode in enumerate(methods[trial:] + methods[:trial]):
                 with (source / "input.bin").open("rb") as packed:
                     proof = run(metal, source, "stream", mode, t, packed)
                 for f in ("bits", "reduction", "opening", "hints"):
                     match(source / f, public / f)
-                verified = run(metal if mode == "metal" else portable, public, "verify", mode, t)
+                verified = run(metal if algebra or mode == "metal" else portable, public, "verify", mode, t)
                 for action, stats in (("prove", proof), ("verify", verified)):
-                    w.writerow([t, trial, slot, mode, action, *stats])
+                    case = [1024 if t == 1001 else t]
+                    if algebra:
+                        case.append(int.from_bytes((public / "request").read_bytes()[4:8], "little"))
+                    w.writerow([*case, trial, slot, mode, action, *stats])
                 out.flush()
                 print(t, trial, slot, mode, proof[:2], verified[:2], flush=True)

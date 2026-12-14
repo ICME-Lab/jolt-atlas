@@ -471,7 +471,7 @@ python3 "$here/compare.py" "$gpu" "$tmp/keys" "$tmp/cases" "$tmp/comparison.csv"
 
 ## 54、216、1,024位置
 
-[公開データと計測結果](../../results/qwen3-fold/panels.csv)。54位置の証明は重みなしで再生できる。第2引数に登録済みの重みの絶対パスを渡すと他の2件の大きな公開中間値も再生成し、元のハッシュを確認する。検証器に渡すディレクトリから重みへのリンクを消してから検証する。実行ファイルも絶対パスを使う。
+[公開データと計測結果](../../results/qwen3-fold/panels.csv)。54位置の証明は重みなしで再生できる。第2引数に登録済みの重みの絶対パスを渡すと他の3件の大きな公開中間値も再生成し、元のハッシュを確認する。検証器に渡すディレクトリから重みへのリンクを消してから検証する。実行ファイルも絶対パスを使う。
 
 ```sh
 "$here/panels.sh" "$exe"
@@ -511,3 +511,60 @@ python3 "$here/attention-cost.py" "$gpu" "$exe" "$tmp/keys" "$tmp" "$tmp/attenti
 ```
 
 各 p ディレクトリには先の入力ファイルと証明の基準値が必要。各実行で証明を作り直す。基準の公開ファイルを一時ディレクトリに複写し、再計算した証明のバイト列を照合する。検証はそのディレクトリで別プロセスとして行う。Attention は inputs の内数。inputs、2個の prefix、digits、gate、advance は application の内数。CPU の準備、検証専用処理など全てを区間に分けた表ではない。各層の整数上限を調べるには trace.py の引数に --attention-counts を加え、標準エラーの attention 行を用いる。
+
+## 24個の入力に続く1,001個の予測
+
+[I127](../../../../research/intents/I127-long-reply.md) の固定長の接頭辞を検証する。AKITA_PANELS=prefix は最後の予測での終了を要件に含めない。従来の AKITA_PANELS=1024 は最初の終了までを検査する。既存の panels.sh に重みのディレクトリを渡すと、新しい例も公開ファイルの再生成と検証の対象になる。
+
+上の54位置から1,024位置までの実験と同じ環境変数を使う。先に panels six で計画を出力しておく。既知の列を使うときは prefix.py の代わりに prefix.tar.xz の pprefix/request と pprefix/mlx-tiles.sha256 を p1001 に置ける。実際の検証器は MLX のハッシュを使わない。
+
+```sh
+mkdir "$tmp/p1001"
+"$py" "$here/prefix.py" "$ck" "$tmp/p1001"
+cp "$tmp/p1001/request" "$tmp/p1001/request.seed"
+"$py" "$here/panels.py" "$ck" "$tmp/six-jp" "$tmp/p1001" 1024 "$tmp/p1001/request.seed"
+export AKITA_PANELS=prefix AKITA_ATTN=metal AKITA_ALGEBRA=both
+(cd "$tmp/p1001" && cp "$tmp/panel-plans/panels-prefix.akita" joint.akita &&
+  "$py" "$here/trace.py" --stream . request --six --panels 1024 --prefix --mlx >input.bin &&
+  /usr/bin/time -l "$gpu" stream six request <input.bin)
+python3 "$here/test-prefix.py" "$exe" "$tmp/p1001"
+python3 "$here/attention-cost.py" "$gpu" "$exe" "$tmp/keys" "$tmp" "$tmp/charts-times.csv" algebra 1001 1024 54
+```
+
+[I126](../../../../research/intents/I126-square-charts.md) の AKITA_ALGEBRA は stock、square、chart、both。square は範囲多項式の平方、chart は第2ラウンドの表、both は併用。省略時は stock。比較用スクリプトはこの4通りを順番を変えて4巡する。1001 は p1001 の固定長接頭辞、1024 は p1024 の終了までの実例を指す。positions と predictions は記録で区別している。
+
+## 推論から直接証明を作る
+
+[I128](../../../../research/intents/I128-shared-bins.md) の AKITA_BINS は stock、parallel、split、wide。parallel は D の表と H の区画ごとのホスト並列化、split はさらに16座標の共通集計、wide はさらに数値項の遅延還元を使う。省略時は stock。
+
+[I129](../../../../research/intents/I129-trace.md) の infer は Metal 対応ビルドを使い、Q10 の重みを AKITA_KEYS から復元して、トークン列から最初の層、最後の層、全語彙、Akita 開示までを処理する。受け取る request は応答 ID を含む。重みや計画の初回登録と応答の通常生成は別工程。次の基本例には p1001 から複写した5ファイルと keys だけを使う。AKITA_PANELS を 54、216、1024 にし、対応する登録を選べば最初の終了までの例も処理できる。
+
+```sh
+mkdir "$tmp/direct" "$tmp/public"
+for f in request model registered matrix.akita joint.akita; do cp "$tmp/p1001/$f" "$tmp/direct/"; done
+export AKITA_PANELS=prefix AKITA_BASIS=shared AKITA_ATTN=metal AKITA_ALGEBRA=both AKITA_BINS=wide
+export AKITA_KEYS="$tmp/keys" AKITA_RESIDENT=1 AKITA_WEIGHT_FOLD=short AKITA_DIGIT_FOLD=packed
+export AKITA_ROW_SPLIT=7 AKITA_DIGIT_DEPTH=7 AKITA_PARTIALS=reuse AKITA_LOW=metal AKITA_GATE=metal
+(cd "$tmp/direct" && "$gpu" infer six request)
+for f in request model registered joint.akita hints bits reduction opening; do
+  cmp "$tmp/direct/$f" "$tmp/p1001/$f" && cp "$tmp/direct/$f" "$tmp/public/"
+done
+(cd "$tmp/public" && unset AKITA_KEYS AKITA_RESIDENT && AKITA_ATTN=host AKITA_CHECK_ORDER=1 "$exe" verify six request)
+```
+
+照合専用に AKITA_TRACE=check を付けると Accelerate の倍精度計算で生の出力を全件照合する。AKITA_TRACE_DUMP に存在しないファイル名を指定すれば入力ストリームと同じ全バイトを保存し、cmp で元の input.bin と照合できる。AKITA_PHASES=1 で各行列の内訳を出す。これらの照合とダンプは時間の比較時には使わない。集計用の head-cover.py は元の桁を復号するため、4個の p ディレクトリに input.bin が必要。
+
+```sh
+python3 "$here/attention-cost.py" "$gpu" "$exe" "$tmp/keys" "$tmp" "$tmp/bins-times.csv" bins 1001 54
+"$py" "$here/trace-cost.py" "$gpu" "$py" "$tmp/keys" "$tmp" "$tmp/trace-times.csv" wide 1001 54
+"$py" "$here/head-cover.py" "$tmp" "$tmp/head-cover.csv" 54 216 1024 1001
+"$py" "$here/head-metric.py" "$tmp" "$tmp/head-metric.csv"
+```
+
+[I130](../../../../research/intents/I130-suffix.md) では通常の検証器に加えて、Akita の対話の型と長さを出力する照合用ビルドを使った。記録した乱数の個数はアプリケーションでの帰着だけを対象とする。
+
+```sh
+AKITA_METAL=0 AKITA_AUDIT=1 "$here/build.sh" "$tmp/akita" "$tmp/audit"
+(cd "$tmp/public" && unset AKITA_PHASES AKITA_CHECK_ORDER && AKITA_ATTN=host AKITA_PANELS=prefix \
+  "$tmp/audit/target/release/akita-fold-check" verify six request 2>"$tmp/prefix-events.csv")
+```

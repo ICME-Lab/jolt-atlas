@@ -33,27 +33,115 @@ impl Mode {
     }
 }
 
+// Tau[2..18] is the entire weight inside a gate lane. A digit slab
+// has 64 such blocks with different tau[18..24] weights.
+pub(super) struct Bins {
+    pub(super) inner: Vec<E>,
+    outer: Vec<E>,
+    wide: bool,
+}
+
+pub(super) fn bins(tau: &[E], paired: bool) -> Result<(bool, Option<Bins>)> {
+    if !paired {
+        return Ok((false, None));
+    }
+    match std::env::var("AKITA_BINS").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("stock") => Ok((false, None)),
+        Ok("parallel") => Ok((true, None)),
+        Ok(v @ ("split" | "wide")) => Ok((
+            true,
+            Some(Bins {
+                inner: sc::equality(&tau[2..18]),
+                outer: sc::equality(&tau[18..]),
+                wide: v == "wide",
+            }),
+        )),
+        _ => Err("invalid AKITA_BINS".into()),
+    }
+}
+
+fn multiples(a: E) -> [E; 8] {
+    let b = a + a;
+    let c = b + a;
+    [-(b + b), -c, -b, -a, E::zero(), a, b, c]
+}
+
+fn reduce(n: u128) -> F {
+    // A full column has at most 2^14 canonical summands.
+    debug_assert!(n < 1u128 << 80);
+    let p = (1u128 << 64) - 59;
+    let x = u128::from(n as u64) + 59 * (n >> 64);
+    F::from_u64(if x < p { x as u64 } else { (x - p) as u64 })
+}
+
+fn split<const WIDE: bool>(raw: &[Pack], z: &Table, bins: &Bins, mass: &mut [E], s: &mut [E]) -> Option<()> {
+    let mut wide = if WIDE { vec![[0u128; 2]; K] } else { vec![] };
+    let mut local = vec![E::zero(); 2048];
+    for (b, block) in raw.as_chunks::<{ 1 << 15 }>().0.iter().enumerate() {
+        local.fill(E::zero());
+        for (u, row) in block.as_chunks::<{ K / 8 }>().0.iter().enumerate() {
+            let plane = 256 * b + u;
+            if z.quad[plane] != E::zero() && row.iter().any(|p| p.words() != [4 * 585; 2]) {
+                return None;
+            }
+            let digits = multiples(z.lo[plane]);
+            let wide_digits = if WIDE {
+                digits.map(|v| v.coeffs.map(|f| f.to_canonical_u64()))
+            } else {
+                [[0; 2]; 8]
+            };
+            for (i, key) in row.iter().flat_map(|p| p.words()).enumerate() {
+                local[key.min(4095 - key)] += bins.inner[256 * u + i];
+                for j in 0..4 {
+                    let code = (key >> (3 * j)) & 7;
+                    if WIDE {
+                        let x = wide_digits[code];
+                        wide[4 * i + j][0] += u128::from(x[0]);
+                        wide[4 * i + j][1] += u128::from(x[1]);
+                    } else {
+                        s[4 * i + j] += digits[code];
+                    }
+                }
+            }
+        }
+        for (m, &h) in mass.iter_mut().zip(&local) {
+            *m += bins.outer[b] * h;
+        }
+    }
+    if WIDE {
+        for (y, [a, b]) in s.iter_mut().zip(wide) {
+            *y = E::new(reduce(a), reduce(b));
+        }
+    }
+    Some(())
+}
+
 // The linear and histogram terms use the same original three-bit words.
 // Keep the actual signed column sum. Only the range term admits reflection.
-pub(super) fn prefix(raw: &[Pack], z: &Table, planes: &[E]) -> Option<(Prefix, Vec<E>)> {
+pub(super) fn prefix(raw: &[Pack], z: &Table, planes: &[E], bins: Option<&Bins>) -> Option<(Prefix, Vec<E>)> {
     if z.offsets.iter().any(|&x| x != E::zero()) {
         return None;
     }
     let mut s = vec![E::zero(); K];
     let mut mass = vec![E::zero(); 2048];
-    let suffix = sc::equality(&z.tau[2..10]);
-    for (u, row) in raw.as_chunks::<{ K / 8 }>().0.iter().enumerate() {
-        if z.quad[u] != E::zero() && row.iter().any(|p| p.words() != [4 * 585; 2]) {
-            return None;
+    if let Some(bins) = bins {
+        if bins.wide {
+            split::<true>(raw, z, bins, &mut mass, &mut s)?
+        } else {
+            split::<false>(raw, z, bins, &mut mass, &mut s)?
         }
-        let a = z.lo[u];
-        let b = a + a;
-        let c = b + a;
-        let digits = [-(b + b), -c, -b, -a, E::zero(), a, b, c];
-        for (i, key) in row.iter().flat_map(|p| p.words()).enumerate() {
-            mass[key.min(4095 - key)] += planes[u] * suffix[i];
-            for j in 0..4 {
-                s[4 * i + j] += digits[(key >> (3 * j)) & 7];
+    } else {
+        let suffix = sc::equality(&z.tau[2..10]);
+        for (u, row) in raw.as_chunks::<{ K / 8 }>().0.iter().enumerate() {
+            if z.quad[u] != E::zero() && row.iter().any(|p| p.words() != [4 * 585; 2]) {
+                return None;
+            }
+            let digits = multiples(z.lo[u]);
+            for (i, key) in row.iter().flat_map(|p| p.words()).enumerate() {
+                mass[key.min(4095 - key)] += planes[u] * suffix[i];
+                for j in 0..4 {
+                    s[4 * i + j] += digits[(key >> (3 * j)) & 7];
+                }
             }
         }
     }
@@ -147,4 +235,45 @@ pub(super) fn range(d: &DigitFold<'_>, z: &Table, reader: &Reader, j: usize, gro
         return Err("Metal digit grid".into());
     }
     Ok(out.map(|[a, b]| E::new(F::from_u64(a), F::from_u64(b))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_sum() {
+        let p = (1u128 << 64) - 59;
+        for n in [
+            0,
+            1,
+            p - 1,
+            p,
+            2 * p,
+            (1u128 << 64) - 1,
+            1u128 << 64,
+            (p - 1) * 16384,
+            (1u128 << 80) - 1,
+        ] {
+            assert_eq!(reduce(n).to_canonical_u64(), (n % p) as u64);
+        }
+    }
+
+    #[test]
+    fn suffix_order() {
+        for salt in [0i64, 1, 197] {
+            let tau: Vec<E> = (0..24)
+                .map(|i| E::new(scalar(salt + i), scalar(i * salt)))
+                .collect();
+            let plane = sc::equality(&tau[10..]);
+            let low = sc::equality(&tau[2..10]);
+            let inner = sc::equality(&tau[2..18]);
+            let outer = sc::equality(&tau[18..]);
+            for (b, &x) in outer.iter().enumerate() {
+                for (i, &y) in inner.iter().enumerate() {
+                    assert_eq!(plane[256 * b + i / 256] * low[i % 256], x * y);
+                }
+            }
+        }
+    }
 }

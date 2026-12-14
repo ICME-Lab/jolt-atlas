@@ -187,7 +187,7 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
     @autoreleasepool {
         try {
             const bool small=shape==0 || shape>=6;
-            const bool validWidth=shape==7 ? width==198 :
+            const bool validWidth=shape==7 ? (width==198 || width==270) :
                 (shape==6 ? (width==12 || width==48) : (width==6 || (shape<4 && width==7)));
             if (mode>3 || shape>7 || !validWidth || (small ? (terms!=41 && terms!=42) : terms!=31))
                 throw runtime_error("invalid digit geometry");
@@ -288,6 +288,21 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
 // buffers are valid only until the command returns to the Rust caller.
 #include <mutex>
 #include "range-coeff.h"
+// Change arithmetic and table preparation locally. Neither selector
+// changes the proof parameters or the point order.
+static MTLCompileOptions *algebraOptions() {
+    const char *v=getenv("AKITA_ALGEBRA");
+    const string mode=v ? v : "stock";
+    if (mode!="stock" && mode!="square" && mode!="chart" && mode!="both")
+        throw runtime_error("expected stock/square/chart/both for AKITA_ALGEBRA");
+    auto opts=[MTLCompileOptions new];
+    auto defs=[NSMutableDictionary dictionary];
+    if (mode=="square" || mode=="both") defs[@"ATLAS_SQUARE"]=@1;
+    if (mode=="chart" || mode=="both") defs[@"ATLAS_CHART"]=@1;
+    opts.preprocessorMacros=defs;
+    return opts;
+}
+
 extern "C" int digit_grid(const uint8_t *source, size_t len, const uint8_t *raw,
                           const uint64_t *values, size_t words, const uint64_t *eq,
                           const uint64_t *tau, uint64_t *out, unsigned j, unsigned depth,
@@ -307,7 +322,8 @@ extern "C" int digit_grid(const uint8_t *source, size_t len, const uint8_t *raw,
             if (!lib) {
                 NSError *err = nil;
                 auto text = [[NSString alloc] initWithBytes:source length:len encoding:NSUTF8StringEncoding];
-                auto library = [dev newLibraryWithSource:text options:nil error:&err];
+                auto options=algebraOptions();
+                auto library = [dev newLibraryWithSource:text options:options error:&err];
                 if (!library)
                     throw runtime_error(err.localizedDescription.UTF8String);
                 auto kernel = [&](NSString *name) {
@@ -399,7 +415,9 @@ extern "C" int gate_grid(const uint8_t *source, size_t len, const uint8_t *const
     static mutex serial;
     lock_guard<mutex> hold(serial);
     static id<MTLCommandQueue> queue;
-    static Pipeline read, sum, last;
+    static Pipeline read, sum, last, buildCharts;
+    static Buffer sharedCharts;
+    static array<Ext,67> cached;
     @autoreleasepool {
         try {
             if (!dev || !dev.hasUnifiedMemory || j >= 10 || depth < 2 || depth > 10 ||
@@ -412,7 +430,8 @@ extern "C" int gate_grid(const uint8_t *source, size_t len, const uint8_t *const
             if (!queue) {
                 NSError *err = nil;
                 auto text = [[NSString alloc] initWithBytes:source length:len encoding:NSUTF8StringEncoding];
-                auto library = [dev newLibraryWithSource:text options:nil error:&err];
+                auto options=algebraOptions();
+                auto library = [dev newLibraryWithSource:text options:options error:&err];
                 if (!library)
                     throw runtime_error(err.localizedDescription.UTF8String);
                 auto kernel = [&](NSString *name) {
@@ -424,6 +443,8 @@ extern "C" int gate_grid(const uint8_t *source, size_t len, const uint8_t *const
                     return k;
                 };
                 read = kernel(@"gate_message");
+                if (options.preprocessorMacros[@"ATLAS_CHART"])
+                    buildCharts=kernel(@"prepare_charts");
                 sum = kernel(@"reduce_sum");
                 last = kernel(@"finish_sum");
                 queue = [dev newCommandQueue];
@@ -445,8 +466,23 @@ extern "C" int gate_grid(const uint8_t *source, size_t len, const uint8_t *const
             auto a=buffer(groups*(n/32)*16), b=buffer(groups*max(n/1024,1u)*16);
             auto result=buffer(groups*16);
             auto cmd=[queue commandBuffer];
-            launch(cmd,read,@[slab(0),slab(1),slab(2),copy(values,words),copy(coeff,9*256*8),
-                   copy(tags,9*23),copy(weights,84*width),copy(columns,width*2+3),a],
+            auto lookup=copy(values,words), cols=copy(columns,width*2+3);
+            // Reuse only on an exact match of all 64 pair values and
+            // the three inverses. No per-layer or per-panel coefficients
+            // enter the chart table. Clear it before the third round.
+            if (j!=1) sharedCharts=nil;
+            if (buildCharts && j==1) {
+                array<Ext,67> key;
+                memcpy(key.data(),values,64*sizeof(Ext));
+                memcpy(key.data()+64,columns+4*width,3*sizeof(Ext));
+                if (!sharedCharts || memcmp(key.data(),cached.data(),sizeof(key))) {
+                    sharedCharts=buffer(9*54352*sizeof(Ext));
+                    cached=key;
+                    launch(cmd,buildCharts,@[lookup,cols,sharedCharts],90000);
+                }
+            }
+            launch(cmd,read,@[slab(0),slab(1),slab(2),lookup,copy(coeff,9*256*8),
+                   copy(tags,9*23),copy(weights,84*width),cols,a,sharedCharts ? sharedCharts : lookup],
                    n*groups,{j,depth,rows+256*small,n});
             for (n/=32;n>32;n/=32) {
                 launch(cmd,sum,@[a,b],n*groups,{2,depth,0,n});
@@ -516,3 +552,5 @@ extern "C" int integer_attention(const uint8_t *src, size_t len, const int32_t *
         }
     }
 }
+
+#include "trace.mm"

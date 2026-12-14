@@ -46,3 +46,9 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [整数の指数表が0になる位置と正確な Attention](intents/I125-exact-attention.md)を、同じ入力の証明側と検証側で比較する。
 - [桁の範囲検査を平方に変える条件と、最初の乱数に依存するゲート表の共有](intents/I126-square-charts.md)を24ラウンドの証明を保って試す。
 - [長い出力を全語彙で逐次照合する費用](intents/I127-long-reply.md)を処理位置数が同じ短い出力と比較する。
+- [4桁ごとの集計で共有できる係数](intents/I128-shared-bins.md)と、鏡像を使えない数値項を分ける。
+- [1回の因果推論から Akita の入力を直接作る方法](intents/I129-trace.md)を、既存のトレースを読み込む場合と比較する。
+- [最後の6座標でどの誤差を数えるか](intents/I130-suffix.md)を、長い応答と現在の開示形状に合わせて調べる。
+- [既知の入力行で語彙の比較をまとめる条件](intents/I131-head-cover.md)を出力が次の入力になる性質から検討する。
+- [重みと入力で異なる座標単位を選ぶ条件](intents/I132-head-metric.md)と、予測位置を前後にまたいで使う効果を調べる。
+- [上限を申告しない語彙の検査](intents/I133-certified-head.md)で、全語彙の元の規則と Akita の2群の開示を保てるか調べる。

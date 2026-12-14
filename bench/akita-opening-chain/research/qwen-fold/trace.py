@@ -23,9 +23,13 @@ chat = stream or compressed or "--chat" in sys.argv[6:]
 bound = int(sys.argv[sys.argv.index("--panels")+1]) if "--panels" in sys.argv[4:] else 0
 if bound and (not paired or not stream or bound not in (54, 216, 1024)):
     raise ValueError("panels require --stream, --six and a registered row capacity")
+prefix = "--prefix" in sys.argv[4:]
+tiled = prefix or "--tiled" in sys.argv[4:]
+if (prefix and bound!=1024) or (tiled and not bound):
+    raise ValueError("tiled vocabulary requires panels, prefix requires 1024 positions")
 limit = (bound-1).bit_length() if bound else 0
 limit = (1 << limit) if bound else (32 if chat else 8)
-reply_cap = {54: 24, 216: 96, 1024:128}.get(bound,12)
+reply_cap = 1001 if prefix else {54: 24, 216: 96, 1024:128}.get(bound,12)
 panels = (bound+26)//27 if bound else 1
 lower = (28*42*bound + 149*9*reply_cap + 16383)//16384 if bound else 3
 if stream:
@@ -54,7 +58,9 @@ else:
     ids = list(prompt)
 T = P + R - 1
 if chat:
-    if ids[-1] != 151645 or 151645 in ids[P:-1]:
+    if prefix and (P,R)!=(24,1001):
+        raise ValueError("expected a 24-token prompt and 1001 predictions")
+    if (not prefix and ids[-1]!=151645) or 151645 in ids[P:-1]:
         raise ValueError("expected the first generated stop at the end")
     fits = T <= (bound or (27 if compressed else 30)) and R <= reply_cap
 else:
@@ -363,6 +369,11 @@ def compare(l, a, h):
 
 
 
+mlx = []
+if tiled and "--mlx" in sys.argv[4:]:
+    mlx = (work/"mlx-tiles.sha256").read_text().splitlines()
+    assert len(mlx)==149
+reference_scores = [hashlib.sha256() for _ in range(149)] if control and tiled else []
 outputs = []
 if control:
     # Ordinary autoregressive decoding. No response tokens are supplied here.
@@ -389,7 +400,11 @@ if control:
             int((y == y[best]).sum()),
             flush=True,
         )
-        outputs.append(head)
+        if tiled:
+            for index,h in enumerate(reference_scores):
+                h.update(pack(head[1024*index:1024*(index+1)],"i8"))
+        else:
+            outputs.append(head)
         ids.append(best)
     assert expected is None or ids == expected
     print("prompt", ids[:P], "response", ids[P:], "" if stream else repr(tok.decode(ids[P:])), flush=True)
@@ -475,44 +490,87 @@ with (
 
     # Write the proof's exact signed cells during the masked pass. Discard
     # a layer's unrounded products as soon as its bridges are encoded.
-    logits = scores(forward(ids[:-1], emit)[P - 1 :])
-    if not np.array_equal(rounded(logits, 10).argmax(axis=1), ids[P:]):
-        raise ValueError("the supplied continuation is not the greedy output")
-    if control:
-        assert np.array_equal(logits, np.array(outputs))
+    if tiled:
+        hidden = forward(ids[:-1], emit)[P-1:]
+        x = norm(hidden, final_gain)
+        labels = np.array(ids[P:], np.int64)
+        # Compute just the claimed entries. Every score including each
+        # claimed entry is recomputed and checked in the ordered tile pass.
+        wins = (x * vocab[labels].astype(np.int64)).sum(axis=1)
+        hints.write(pack(wins, "i4"))
+        threshold = (1024 * rounded(wins,10) + 511)[:,None]
+        worst = 0
+        best = np.full(R, -2**62, dtype=np.int64)
+        first = np.zeros(R, dtype=np.int64)
+        raw_digest = hashlib.sha256()
+        for index in range(149):
+            start = 1024*index
+            end = min(start+1024,V)
+            tile = matrix(x,vocab[start:end])
+            raw = hashlib.sha256(pack(tile,"i8")).digest()
+            raw_digest.update(raw)
+            if control:
+                assert raw == reference_scores[index].digest()
+            logits = rounded(tile,10)
+            if mlx:
+                assert hashlib.sha256(pack(logits,"i4")).hexdigest() == mlx[index]
+            i = logits.argmax(axis=1)
+            top = logits[np.arange(R),i]
+            first = np.where(top>best,start+i,first)
+            best = np.maximum(best,top)
+            ok = np.where((labels>=start)&(labels<end))[0]
+            assert np.array_equal(tile[ok,labels[ok]-start],wins[ok])
+            gap = threshold - 1024*(np.arange(start,end)[None,:]<labels[:,None]) - tile
+            if gap.min()<0 or gap.max()>=1<<27:
+                raise ValueError("invalid winner or gap does not fit in 27 bits")
+            worst = max(worst,int(gap.max()))
+            if end-start<1024:
+                gap = np.pad(gap, ((0,0),(0,1024-end+start)),constant_values=4*((1<<27)-1)//7)
+            send_low(digits(gap,0))
+        if not np.array_equal(first,labels):
+            raise ValueError("incorrect first maximum")
+        print("tiled",T,"raw products",T*12288*L,"hidden coordinates",T*WIDTH*L,
+              "head products",R*V,"max gap",worst,"cached",control,"mlx",bool(mlx),
+              "tile digest",raw_digest.hexdigest(),flush=True)
+    else:
+        logits = scores(forward(ids[:-1], emit)[P - 1 :])
+        if not np.array_equal(rounded(logits, 10).argmax(axis=1), ids[P:]):
+            raise ValueError("the supplied continuation is not the greedy output")
+        if control:
+            assert np.array_equal(logits, np.array(outputs))
+            print(
+                "cached vs prefill",
+                L,
+                T,
+                "raw products",
+                T * 12288 * L,
+                "hidden coordinates",
+                T * WIDTH * L,
+                "head products",
+                R * V,
+                flush=True,
+            )
+        wins = logits[np.arange(R), ids[P:]]
+        hints.write(pack(wins, "i4"))
+        gap = (
+            1024 * rounded(wins, 10)[:, None]
+            + 511
+            - 1024 * (np.arange(V)[None, :] < np.array(ids[P:])[:, None])
+            - logits
+        )
         print(
-            "cached vs prefill",
-            L,
-            T,
-            "raw products",
-            T * 12288 * L,
-            "hidden coordinates",
-            T * WIDTH * L,
-            "head products",
-            R * V,
+            "max gap",
+            int(gap.max()),
+            "winning gaps",
+            *gap[np.arange(R), ids[P:]],
+            "head hash",
+            sha(pack(logits, "i8")),
             flush=True,
         )
-    wins = logits[np.arange(R), ids[P:]]
-    hints.write(pack(wins, "i4"))
-    gap = (
-        1024 * rounded(wins, 10)[:, None]
-        + 511
-        - 1024 * (np.arange(V)[None, :] < np.array(ids[P:])[:, None])
-        - logits
-    )
-    print(
-        "max gap",
-        int(gap.max()),
-        "winning gaps",
-        *gap[np.arange(R), ids[P:]],
-        "head hash",
-        sha(pack(logits, "i8")),
-        flush=True,
-    )
-    assert gap.min() >= 0 and gap.max() < 1 << 27
-    pad = np.pad(gap, ((0, 0), (0, 149 * 1024 - V)), constant_values=4 * ((1 << 27) - 1) // 7)
-    for tile in np.split(pad, 149, axis=1):
-        send_low(digits(tile, 0))
+        assert gap.min() >= 0 and gap.max() < 1 << 27
+        pad = np.pad(gap, ((0, 0), (0, 149 * 1024 - V)), constant_values=4 * ((1 << 27) - 1) // 7)
+        for tile in np.split(pad, 149, axis=1):
+            send_low(digits(tile, 0))
     live = (L * T * 54 + R * 149 * 9) * WIDTH
     if paired:
         live = (L * T * 42 + R * 149 * 9) * WIDTH

@@ -22,12 +22,24 @@ inline E octE(thread const E *v, int size) {
 }
 inline int chI(int x, int y, int j) { return x + j*(y-x); }
 inline E rangeH(uint lane, E v) {
+#ifdef ATLAS_SQUARE
+    if (lane == 0 || lane == 2 || lane == 15)
+        return subE(squareE(subE(v,E(halfp,0))),E(quarterp,0));
+    if (lane == 1) {
+        E t=plusI(v,-2);
+        return mulE(t,subE(squareE(subE(squareE(t),E(halfp+2,0))),E(quarterp+2,0)));
+    }
+    if (lane == 13 || lane >= 19)
+        return plusI(squareE(subE(squareE(subE(v,E(halfp+1,0))),E(quarterp+1,0))),-1);
+#else
+
     if (lane == 0 || lane == 2 || lane == 15)
         return mulE(v, plusI(v,-1));
     if (lane == 1 || lane == 13 || lane >= 19) {
         E q = mulE(mulE(v,plusI(v,-1)),mulE(plusI(v,-2),plusI(v,-3)));
         return lane == 1 ? mulE(q,plusI(v,-4)) : q;
     }
+#endif
     return root(plusI(v,-4), 2);
 }
 
@@ -80,9 +92,8 @@ inline E firstH(device const uchar *src, device const E *c, device const E *tags
     return z;
 }
 
-inline E fieldH(thread const E *v, device const E *c, device const E *tags, device const E *w,
-                device const E *a, device const E *eq, device const E *inv, int r, bool ranges) {
-    E s=v[0], k=v[1], j=v[2], a0=octE(v+3,2), b=octE(v+5,2);
+struct Charts { E base, low, delta, width, t; };
+inline Charts charts(E k,E j,device const E *inv) {
     E k2=mulE(k,plusI(k,-1)), k3=mulE(k2,plusI(k,-2));
     E x=mulE(k2,inv[0]), y=mulE(k3,inv[1]), t=mulE(mulE(k3,plusI(k,-3)),inv[2]);
     E k4=scI(k,4), k5=plusI(scI(k,5),2), k2a=scI(k,2), k2b=plusI(k2a,1);
@@ -90,6 +101,51 @@ inline E fieldH(thread const E *v, device const E *c, device const E *tags, devi
     E low=blend(mac(mac(mac(k4,x,3),y,-7),t,-4),mac(mac(mac(k5,x,-8),y,18),t,-46),j);
     E delta=blend(mac(mac(k2a,y,-4),t,8),mac(mac(k2b,x,-2),t,3),j);
     E width=blend(mac(mac(mac(plusI(k,1),x,21),y,-55),t,89),mac(mac(mac(k2b,x,4),y,3),t,-45),j);
+    return Charts{base,low,delta,width,t};
+}
+
+// The input words have passed the alphabet checks in Gate::prepare.
+// An index is formed before the first challenge. Each entry applies
+// the polynomial to the two interpolated values, including at r=0.
+#ifdef ATLAS_CHART
+constant uint strideH=54352; // 4096 + 256 + 5*10000
+inline E wordH(device const E *v, uint word, int r) {
+    E x=v[word&63];
+    return plusI(mac(x,subE(v[word>>6],x),r),4);
+}
+inline uint denseH(uint x, uint radix) {
+    return (x&7) + radix*(((x>>3)&7) + radix*(((x>>6)&7) + radix*(x>>9)));
+}
+kernel void prepare_charts(device const E *pairs, device const E *columns, device E *out,
+                           uint tid [[thread_position_in_grid]]) {
+    uint sample=tid/10000, addr=tid%10000;
+    int r=sample ? int(sample+1) : 0;
+    device E *dst=out+sample*strideH;
+    if (addr<4096) dst[addr]=wordH(pairs,addr,r);
+    device const E *inv=columns+1024;
+    if (addr<256) {
+        uint word=(addr&3) | ((addr&12)<<1) | ((addr&48)<<2) | ((addr&192)<<3);
+        E q=wordH(pairs,word,r);
+        dst[4096+addr]=plusI(mulE(mulE(mulE(q,plusI(q,-1)),mac(E(7,0),q,-2)),inv[1]),-1);
+    }
+    uint kw=0,jw=0,z=addr;
+    for (uint i=0;i<4;++i) {
+        kw |= (z%5)<<(3*i);
+        jw |= ((z%10)/5)<<(3*i);
+        z/=10;
+    }
+    Charts f=charts(wordH(pairs,kw,r),wordH(pairs,jw,r),inv);
+    device E *e=dst+4352+5*addr;
+    e[0]=f.base; e[1]=f.low; e[2]=f.delta; e[3]=f.width; e[4]=f.t;
+}
+#endif
+
+template <bool table>
+inline E fieldH(thread const E *v, device const E *c, device const E *tags, device const E *w,
+                device const E *a, device const E *eq, device const E *inv, int r, bool ranges, Charts prepared, thread const E *high) {
+    E s=v[0], k=v[1], j=v[2], a0=octE(v+3,2), b=octE(v+5,2);
+    Charts f=table ? prepared : charts(k,j,inv);
+    E base=f.base, low=f.low, delta=f.delta, width=f.width, t=f.t;
     E m=addE(addE(base,a0),mulE(t,mac(mulE(j,s),b,64)));
     E os=subE(E(1,0),s);
     E gate=mulE(subE(os,s),m), act=subE(mulE(os,m),delta);
@@ -104,7 +160,7 @@ inline E fieldH(thread const E *v, device const E *c, device const E *tags, devi
     E z=addE(mulE(c[0],gate),mulE(c[1],up));
     for (uint b=0;b<2;++b) {
         E q=v[19+b];
-        E h=plusI(mulE(mulE(mulE(q,plusI(q,-1)),mac(E(7,0),q,-2)),inv[1]),-1);
+        E h=table ? high[b] : plusI(mulE(mulE(mulE(q,plusI(q,-1)),mac(E(7,0),q,-2)),inv[1]),-1);
         z=addE(z,addE(mulE(c[4+2*b],plusI(q,-3)),mulE(c[5+2*b],h)));
     }
     z=addE(mulE(z,linI(a,r)),mulE(mulE(c[3],linI(eq,r)),checks));
@@ -139,7 +195,7 @@ inline E pairH(device const uchar *src, device const E *values, uint piece, uint
 
 kernel void gate_message(device const uchar *s0, device const uchar *s1, device const uchar *s2,
                          device const E *values, device const E *coeff, device const E *tags,
-                         device const E *down, device const E *columns, device E *out,
+                         device const E *down, device const E *columns, device E *out, device const E *cache,
                          constant Params &p [[buffer(10)]], uint tid [[thread_position_in_grid]]) {
     uint i=(tid%p.n)*2, piece=(tid/p.n)%9, sample=tid/(9*p.n), tile=piece/3;
     uint width=1024>>p.j, line=i/width, col=i%width;
@@ -155,9 +211,29 @@ kernel void gate_message(device const uchar *s0, device const uchar *s1, device 
     } else {
         int r=sample ? int(sample+1) : 0;
         E v[21];
-        for (uint l=0;l<21;++l)
-            v[l]=pairH(src,values,piece,i,l,r,p.j,p.k);
-        term=fieldH(v,c,tag,w,a,a+width,columns+width*2,r,p.j>=2);
+#ifdef ATLAS_CHART
+        if (p.j==1) {
+            device const E *tab=cache + sample*strideH;
+            uint start=(piece%3*21)<<16;
+            uint words[21];
+            for (uint l=0;l<21;++l) {
+                words[l]=key(src,start+(l<<16)+(i>>1));
+                v[l]=tab[words[l]];
+            }
+            // k + 5*j is a decimal digit at each of four consecutive columns.
+            uint addr=denseH(words[1],10)+5*denseH(words[2],10);
+            device const E *z=tab+4352+5*addr;
+            Charts f={z[0],z[1],z[2],z[3],z[4]};
+            E h[2]={tab[4096+denseH(words[19],4)],tab[4096+denseH(words[20],4)]};
+            term=fieldH<true>(v,c,tag,w,a,a+width,columns+width*2,r,false,f,h);
+        } else
+#endif
+        {
+            for (uint l=0;l<21;++l)
+                v[l]=pairH(src,values,piece,i,l,r,p.j,p.k);
+            E unused[2]={E(0),E(0)};
+            term=fieldH<false>(v,c,tag,w,a,a+width,columns+width*2,r,p.j>=2,Charts{},unused);
+        }
     }
     E z=groupSum(term);
     if (!(tid&31)) out[tid>>5]=z;

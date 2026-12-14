@@ -21,6 +21,9 @@ mod resident;
 mod rotation;
 #[path = "rows.rs"]
 mod rows;
+#[cfg(feature = "metal")]
+#[path = "trace.rs"]
+mod trace;
 use super::*;
 use akita_pcs::custom_source::{SignedBlockDecoder, SignedBlockPoly};
 use std::io::Read;
@@ -477,6 +480,34 @@ struct Table {
     tau: Vec<E>,
 }
 
+fn statement(model: &[u8], req: &[u8], capacity: usize, chat: bool) -> Result<Vec<usize>> {
+    if model.len() != 267266 + capacity * 128
+        || req.len() < 16
+        || req.len() > 12 + capacity * 4
+        || !req.len().is_multiple_of(4)
+    {
+        return Err("instance length".into());
+    }
+    let ids = req
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b) as usize)
+        .collect::<Vec<_>>();
+    let (prompt, answer) = (ids[0], ids[1]);
+    if prompt == 0 || answer == 0 || prompt + answer + 2 != ids.len() || ids[2..].iter().any(|i| *i >= VOCAB) {
+        return Err("prompt boundary or ID".into());
+    }
+    if columns::prefix() {
+        if (prompt, answer) != (24, 1001) || ids[2 + prompt..ids.len() - 1].contains(&151645) {
+            return Err("wrong fixed prefix or early stop".into());
+        }
+    } else if chat && (ids.last() != Some(&151645) || ids[2 + prompt..ids.len() - 1].contains(&151645)) {
+        return Err("first generated stop".into());
+    }
+    Ok(ids)
+}
+
 fn inputs<const L: usize, const C: usize>(
     ch: &mut impl ProofChannel,
     model: &[u8],
@@ -513,27 +544,9 @@ fn inputs<const L: usize, const C: usize>(
         3
     };
     let capacity = 1 << row_bits;
-    if model.len() != 267266 + capacity * 128
-        || req.len() < 16
-        || req.len() > 12 + capacity * 4
-        || !req.len().is_multiple_of(4)
-    {
-        return Err("instance length".into());
-    }
-    let ids = req
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|b| u32::from_le_bytes(*b) as usize)
-        .collect::<Vec<_>>();
+    let ids = statement(model, req, capacity, chat)?;
     let (prompt, answer) = (ids[0], ids[1]);
-    if prompt == 0 || answer == 0 || prompt + answer + 2 != ids.len() || ids[2..].iter().any(|i| *i >= VOCAB) {
-        return Err("prompt boundary or ID".into());
-    }
     let rows = prompt + answer - 1;
-    if chat && (ids.last() != Some(&151645) || ids[2 + prompt..ids.len() - 1].contains(&151645)) {
-        return Err("first generated stop".into());
-    }
     let fits = if kind.paired() {
         rows <= layout.positions && answer <= layout.replies
     } else if chat {
@@ -1475,34 +1488,38 @@ fn reduce_layout<const L: usize, const C: usize>(
             .zip(&z.tables)
             .map(|(cells, table)| DigitFold::new(cells, table, mode))
             .collect::<Vec<_>>();
-        let mut prefix = folds
-            .iter_mut()
-            .zip(&z.tables)
-            .map(|(fold, table)| {
-                let candidate = if mode == low::Mode::Stock {
-                    None
-                } else {
-                    low::prefix(fold.raw, table, &fold.planes)
-                };
-                let mut q = if let Some((q, s)) = candidate {
-                    if mode == low::Mode::Check {
-                        let reference = Prefix::new(fold.raw, table, &fold.planes);
-                        if reference.matrix != q.matrix || reference.mass != q.mass {
-                            return Err("low prefix disagreement".into());
-                        }
+        use rayon::prelude::*;
+        let (parallel, bins) = low::bins(&z.tables[0].tau, kind.paired())?;
+        let build = |(fold, table): (&mut DigitFold<'_>, &Table)| -> std::result::Result<Prefix, &'static str> {
+            let candidate = if mode == low::Mode::Stock {
+                None
+            } else {
+                low::prefix(fold.raw, table, &fold.planes, bins.as_ref())
+            };
+            let mut q = if let Some((q, s)) = candidate {
+                if mode == low::Mode::Check {
+                    let reference = Prefix::new(fold.raw, table, &fold.planes);
+                    if reference.matrix != q.matrix || reference.mass != q.mass {
+                        return Err("low prefix disagreement");
                     }
-                    fold.projected = s;
-                    q
-                } else {
-                    Prefix::new(fold.raw, table, &fold.planes)
-                };
-                fold.classes = q.mass.clone();
-                for m in &mut q.mass {
-                    *m *= table.beta
                 }
-                Ok(q)
-            })
-            .collect::<Result<Vec<_>>>()?
+                fold.projected = s;
+                q
+            } else {
+                Prefix::new(fold.raw, table, &fold.planes)
+            };
+            fold.classes = q.mass.clone();
+            for m in &mut q.mass {
+                *m *= table.beta
+            }
+            Ok(q)
+        };
+        let partials: std::result::Result<Vec<_>, _> = if parallel {
+            folds.par_iter_mut().zip(&z.tables).map(build).collect()
+        } else {
+            folds.iter_mut().zip(&z.tables).map(build).collect()
+        };
+        let mut prefix = partials?
             .into_iter()
             .reduce(|mut sum, piece| {
                 sum.merge(piece);
@@ -1522,8 +1539,28 @@ fn reduce_layout<const L: usize, const C: usize>(
             if raw.len() != z.gates.len() * 3 {
                 return Err("panel input count".into());
             }
-            for (gate, cells) in z.gates.iter_mut().zip(raw.as_chunks::<3>().0) {
-                gate.prepare(cells, &z.tables[0].tau, &mut prefix.mass)?
+            let tau = &z.tables[0].tau;
+            if parallel {
+                let pieces = z
+                    .gates
+                    .par_iter_mut()
+                    .zip(raw.as_chunks::<3>().0)
+                    .map(|(gate, cells)| {
+                        let mut mass = vec![E::zero(); 2048];
+                        gate.prepare(cells, tau, &mut mass, bins.as_ref().map(|b| b.inner.as_slice()))
+                            .map_err(|e| e.to_string())?;
+                        Ok(mass)
+                    })
+                    .collect::<std::result::Result<Vec<_>, String>>()?;
+                for piece in pieces {
+                    for (x, y) in prefix.mass.iter_mut().zip(piece) {
+                        *x += y;
+                    }
+                }
+            } else {
+                for (gate, cells) in z.gates.iter_mut().zip(raw.as_chunks::<3>().0) {
+                    gate.prepare(cells, tau, &mut prefix.mass, None)?
+                }
             }
         }
         if let Some(dir) = std::env::var_os("AKITA_PROBE_DIR") {

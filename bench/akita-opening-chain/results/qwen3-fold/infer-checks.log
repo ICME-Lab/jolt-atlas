@@ -1,0 +1,30 @@
+fixture p54
+trace matrices 150 raw 21162368 terms 26426605568 sliced 62649008128 audit true
+low projections 6 tables 6 check true
+commitment 256 reduction 11840 opening 75039 core 87135 bridges 18824780 proof bytes 18911915
+rejected both column swaps and both inconsistent points
+verified first generated stop 151645
+accepted 17 greedy prediction(s), 28 layers, 151936 candidates each, 48 evaluations in two Akita groups
+fixture p216
+trace matrices 150 raw 75533312 terms 96371474432 sliced 230793674752 audit true
+low projections 24 tables 24 check false
+commitment 256 reduction 30272 opening 75047 core 105575 bridges 75295500 proof bytes 75401075
+rejected both column swaps and both inconsistent points
+verified first generated stop 151645
+accepted 8 greedy prediction(s), 28 layers, 151936 candidates each, 84 evaluations in two Akita groups
+fixture p1024
+trace matrices 150 raw 353537024 terms 452216225792 sliced 1089116045312 audit true
+low projections 84 tables 84 check false
+commitment 256 reduction 121952 opening 75193 core 197401 bridges 356882372 proof bytes 357079773
+rejected both column swaps and both inconsistent points
+verified first generated stop 151645
+accepted 8 greedy prediction(s), 28 layers, 151936 candidates each, 234 evaluations in two Akita groups
+fixture p1001
+trace matrices 150 raw 504409472 terms 606709612544 sliced 1515853709312 audit true
+low projections 156 tables 156 check false
+commitment 256 reduction 123104 opening 75216 core 198576 bridges 356594416 proof bytes 356792992
+rejected both column swaps and both inconsistent points
+verified fixed prefix of 1001 greedy tokens after 24 prompt tokens
+accepted 1001 greedy prediction(s), 28 layers, 151936 candidates each, 306 evaluations in two Akita groups
+p54 altered first prediction
+Error: "trace label or gap bound"

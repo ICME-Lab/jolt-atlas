@@ -9,8 +9,8 @@ mkdir "$dir"
 mkdir "$dir/src"
 sed "s|path = \"akita/|path = \"$akita/|" "$base/Cargo.toml" > "$dir/Cargo.toml"
 cp "$base/Cargo.lock" "$dir/"
-cp "$here"/main.rs "$here"/attention.rs "$here"/attention.metal "$here"/block.rs "$here"/response.rs "$here"/basis.rs "$here"/pair.rs "$here"/columns.rs "$here"/rotation.rs "$here"/mlp.rs "$here"/gates.rs "$here"/gate.metal "$here"/low.rs "$here"/range.metal "$here"/moments.metal "$here"/rows.rs "$here"/aligned.rs "$here"/resident.rs "$here"/sparse.rs "$here"/sparse.metal "$here"/projection.metal "$dir/src"
-printf '\n[features]\nmetal = []\n' >> "$dir/Cargo.toml"
+cp "$here"/main.rs "$here"/attention.rs "$here"/attention.metal "$here"/block.rs "$here"/trace.rs "$here"/response.rs "$here"/basis.rs "$here"/pair.rs "$here"/columns.rs "$here"/rotation.rs "$here"/mlp.rs "$here"/gates.rs "$here"/gate.metal "$here"/low.rs "$here"/range.metal "$here"/moments.metal "$here"/rows.rs "$here"/aligned.rs "$here"/resident.rs "$here"/sparse.rs "$here"/sparse.metal "$here"/projection.metal "$dir/src"
+printf '\n[features]\nmetal = []\naudit = ["akita-transcript/logging-transcript"]\n' >> "$dir/Cargo.toml"
 # Keep the existing equality, interpolation and protocol-channel implementation.
 sed '/^pub(super) enum Column/,$d;s/{Field, One,/{One,/' "$base/src/segment/sumcheck.rs" > "$dir/src/round.rs"
 cd "$dir"
@@ -20,6 +20,8 @@ if [ "${AKITA_METAL:-0}" = 1 ]; then
   CARGO_TARGET_DIR="$PWD/target" cargo +1.99.1 rustc --bin akita-fold-check --features metal --jobs 4 --locked --release -- \
     -L "native=$PWD" -l static=resident -l framework=Foundation -l framework=Metal -l dylib=c++ -l dylib=objc
 else
-  CARGO_TARGET_DIR="$PWD/target" cargo +1.99.1 build --jobs 4 --locked --release
+  set --
+  if [ "${AKITA_AUDIT:-0}" = 1 ]; then set -- --features audit; fi
+  CARGO_TARGET_DIR="$PWD/target" cargo +1.99.1 build "$@" --jobs 4 --locked --release
 fi
 echo "$PWD/target/release/akita-fold-check"

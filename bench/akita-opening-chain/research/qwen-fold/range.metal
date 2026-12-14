@@ -15,7 +15,26 @@ inline E mulE(E x, E y) {
     return subE(both, E(0, addp(u, v)));
 }
 inline E mixE(E x, E y, E p) { return addE(x, mulE(subE(y, x), p)); }
+// The constants are 1/2 and 1/4 modulo 2^64-59.
+// For u^2=2, the real coefficient is (a+b)(a+2b)-3ab.
+#ifdef ATLAS_SQUARE
+constant ulong halfp = 9223372036854775779ul;
+constant ulong quarterp = 13835058055282163668ul;
+inline E squareE(E x) {
+    ulong ab=mulp(x.x,x.y), twice=addp(ab,ab);
+    ulong s=addp(x.x,x.y), product=mulp(s,addp(s,x.y));
+    return E(addp(product,negp(addp(twice,ab))),twice);
+}
+inline E root8(E x) {
+    E t=squareE(addE(x,E(halfp,0)));
+    E p=subE(squareE(subE(t,E(quarterp+5,0))),E(21,0));
+    return subE(squareE(p),E(times(t.x,64),times(t.y,64)));
+}
+#endif
 inline E root(E x, uint mode) {
+#ifdef ATLAS_SQUARE
+    if (mode == 2) return root8(x);
+#endif
     E s = mulE(x, addE(x, E(1, 0)));
     if (mode == 0)
         return mulE(mulE(mulE(s, subE(s, E(2, 0))), subE(s, E(6, 0))), subE(s, E(12, 0)));

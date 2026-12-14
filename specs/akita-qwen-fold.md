@@ -75,9 +75,21 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 
 - [x] [整数 Attention](../research/intents/I125-exact-attention.md)で、丸めを変えずに省ける項と GPU 上での費用、独立した検証器での費用を調べる。
 
-- [ ] [2次拡大体で平方を使う範囲検査と4桁のゲート表](../research/intents/I126-square-charts.md)を同一証明上で比較し、時間と追加領域の両方を測る。
+- [x] [2次拡大体で平方を使う範囲検査と4桁のゲート表](../research/intents/I126-square-charts.md)を同一証明上で比較し、時間と追加領域の両方を測る。
 
-- [ ] [1,001個の連続予測](../research/intents/I127-long-reply.md)を全語彙で検証する。固定長の主張と終了を含む主張を分けて拘束し、実際の表、計算量とメモリを照合する。
+- [x] [1,001個の連続予測](../research/intents/I127-long-reply.md)を全語彙で検証する。固定長の主張と終了を含む主張を分けて拘束し、実際の表、計算量とメモリを照合する。
+
+- [ ] [桁とゲートで係数を共有する集計](../research/intents/I128-shared-bins.md)を、並列化と分割に分けて比較し、元の証明と全バイト照合する。
+
+- [ ] [推論から3ビットの証人を直接作る経路](../research/intents/I129-trace.md)で公開トークンから独立検証までを測り、元の全ての桁と証明に照合する。
+
+- [x] [共通の末尾6座標の誤差](../research/intents/I130-suffix.md)を場合分けして評価し、固定した表に対する1回の上界と、非対話化を含む全体の保証を区別する。
+
+- [x] [既知の埋め込み行と語彙の上界](../research/intents/I131-head-cover.md)を実際の長い出力で評価し、検証側の追加積数と代表位置の選定費を分ける。
+
+- [x] [語彙の検査の代表と座標変換](../research/intents/I132-head-metric.md)を同じ整数の上界で比較し、実際に省ける桁と追加の登録を区別する。
+
+- [ ] [同点処理を含む語彙の上界を直接検証する方式](../research/intents/I133-certified-head.md)を登録から独立検証まで試す。割当と上界を信用しない。既存方式も残す。
 
 ### Testing Strategy
 

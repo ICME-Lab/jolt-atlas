@@ -1,4 +1,5 @@
 import Akita.PairedLimbs
+import Akita.WordFold
 
 /-! Fubini and linearity for the numerical part of the low-limb tables. -/
 namespace Akita.LowProjection
@@ -66,15 +67,17 @@ theorem numeric (s : Finset I) (l q x y : I → F) (a b t : F)
 
 /--
 id: F410
-from: [I117, F409]
+from: [I117, F409, F202]
 
 Three bilinear statistics suffice for all requested samples.
 -/
 theorem samples (x y a b t : F) :
     mix t x y * mix t a b =
     x*a + (y*b-x*a)*t + (y-x)*(b-a)*t*(t-1) := by
+  have q := WordFold.quadratic t x y a b
+  unfold WordFold.mix at q
   unfold mix
-  ring
+  linear_combination q
 
 /--
 id: F411
@@ -94,7 +97,7 @@ theorem four (s : Finset I) (t : Finset K) (l : I → F)
 
 /--
 id: F412
-from: [I117, F409]
+from: [I117, F409, F202]
 
 An independently selected winner term is still required.
 -/

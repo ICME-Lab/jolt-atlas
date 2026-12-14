@@ -404,3 +404,13 @@ python3 "$here/phases.py" "$gpu" "$tmp/keys" "$tmp/profile" \
 ```
 
 [段階別の記録](../../results/qwen3-fold/phases.csv)は同一プロセスの2件でピークを共有する。重みの費用は最初の1件にだけ記録する。両者とも登録後の合計 `request_ms` から固定費を除く。[ラウンドの記録](../../results/qwen3-fold/rounds.csv)は第1ラウンドを1とした。比較の条件と解釈は [I116](../../../../research/intents/I116-profile.md) に記載した。
+
+## 下位桁の先行縮約
+
+`six` と `duo` の証明で `AKITA_LOW` を指定する。既定の `stock`、数値項だけ先に縮約する `project`、さらに GPU で範囲を調べる `direct`、第3ラウンドで [I102 の方法](../../../../research/intents/I102-moments.md)も使う `metal` がある。`check` は元のラウンドを再計算し、度数表と係数から照合する。GPU では上記と同じ常駐設定を使う。
+
+```sh
+python3 "$here/phases.py" "$gpu" "$tmp/keys" "$tmp/profile-low" "$tmp/six-jp" "$tmp/six-en"
+```
+
+[4方式の比較](../../../../research/intents/I117-low-projection.md)は全ての検証材料を照合する。GPU 列は該当するホスト区間に含まれる。単独の開示も2件をまとめた開示も、検証器の指定は元と同じである。

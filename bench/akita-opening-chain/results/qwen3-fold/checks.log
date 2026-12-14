@@ -421,3 +421,7 @@ six 42 aligned partials, duo 48, all stock and Metal responses equal, both order
 six fresh invalid proofs stopped at terminal identity for 11 changed witnesses and at input for 2, alternate zero accepted
 duo stock replay identical at split 5 depth 9, reversed and duplicate inputs verified, sibling swaps rejected, wrong row and short peer failed before opening
 portable verifier, 30 accepted cases, 2626 changed statements rejected in 20 mutation suites
+low projection 12 prefix matrices and histograms, 288 numeric coefficients and 768 range samples compared across six and duo
+low projection 108 live GPU calls including direct vs grouped third rounds, four packets identical under the prior verifier
+low projection depth 2 and 10 JP replay identical, 13 invalid witnesses rejected and a distinct zero encoding accepted
+low projection 32 profiled proofs at depth 7 include the full digit load, opening and disk write, all matched the reference

@@ -63,7 +63,8 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [3ビットのまま保持した桁](../research/intents/I114-packed-response.md)から GPU で根の応答を計算する。単独と2件の全配置で標準の開示と一致するかを確認する。
 - [x] [2組の上位桁とゲート](../research/intents/I115-paired-limbs.md)を同じ表で検査する。元の丸めと同一か、表1枚の削減と引き換えに何が増えるかを単独と2件で調べる。
 - [x] [証明の段階とラウンド別の費用](../research/intents/I116-profile.md)を同じ条件で比較し、常駐メモリと転送用の配列、GPU とプロセスの計測を区別する。
-- [ ] [下位桁の線形項を先に縮約](../research/intents/I117-low-projection.md)する条件と限界を示す。範囲検査を含む実際の証明で、元の各ラウンドとの一致と時間、メモリを検査する。
+- [x] [下位桁の線形項を先に縮約](../research/intents/I117-low-projection.md)する条件と限界を示す。範囲検査を含む実際の証明で、元の各ラウンドとの一致と時間、メモリを検査する。
+- [ ] [ゲートの第1ラウンドの整数格子](../research/intents/I118-small-grid.md)と無限遠での係数を検証する。乱数を引いた後と処理を分け、証明と独立検証で照合する。
 
 ### Testing Strategy
 

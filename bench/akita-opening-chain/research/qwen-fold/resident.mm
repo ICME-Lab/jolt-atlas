@@ -267,3 +267,108 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
         }
     }
 }
+
+// Online counterpart to the standalone D range experiment. All input
+// buffers are valid only until the command returns to the Rust caller.
+#include <mutex>
+#include "range-coeff.h"
+extern "C" int digit_grid(const uint8_t *source, size_t len, const uint8_t *raw,
+                          const uint64_t *values, size_t words, const uint64_t *eq,
+                          const uint64_t *tau, uint64_t *out, unsigned j, unsigned depth,
+                          unsigned grouped) {
+    static mutex serial;
+    lock_guard<mutex> hold(serial);
+    static id<MTLCommandQueue> queue;
+    static id<MTLLibrary> lib;
+    static Pipeline read, sum, last, clear, count, starts, scatter, power, right, cross, combine;
+    @autoreleasepool {
+        try {
+            if (!dev || !dev.hasUnifiedMemory || (uintptr_t(raw) % getpagesize()) ||
+                j < 2 || j >= 10 || depth < 2 || depth > 10 ||
+                words != (j < depth ? size_t(4096) << (j - 2) : size_t(1) << (24 - j)) ||
+                (grouped && (j != 2 || depth <= 2)))
+                throw runtime_error("invalid online range inputs");
+            if (!lib) {
+                NSError *err = nil;
+                auto text = [[NSString alloc] initWithBytes:source length:len encoding:NSUTF8StringEncoding];
+                auto library = [dev newLibraryWithSource:text options:nil error:&err];
+                if (!library)
+                    throw runtime_error(err.localizedDescription.UTF8String);
+                auto kernel = [&](NSString *name) {
+                    NSError *error = nil;
+                    auto k = [dev newComputePipelineStateWithFunction:[library newFunctionWithName:name]
+                                                                error:&error];
+                    if (!k || k.threadExecutionWidth != 32 || k.maxTotalThreadsPerThreadgroup < 128)
+                        throw runtime_error("invalid digit range pipeline");
+                    return k;
+                };
+                read = kernel(@"observe");
+                sum = kernel(@"reduce_sum");
+                last = kernel(@"finish_sum");
+                clear = kernel(@"clear_counts");
+                count = kernel(@"count_words");
+                starts = kernel(@"starts");
+                scatter = kernel(@"scatter_words");
+                power = kernel(@"powers");
+                right = kernel(@"right_moments");
+                cross = kernel(@"cross_moments");
+                combine = kernel(@"combine");
+                queue = [dev newCommandQueue];
+                if (!queue) throw runtime_error("range queue");
+                lib = library;
+            }
+            auto digits = [dev newBufferWithBytesNoCopy:const_cast<uint8_t *>(raw) length:(6u<<20)
+                                                options:MTLResourceStorageModeShared deallocator:nil];
+            if (!digits || digits.contents != raw)
+                throw runtime_error("unshared range digits");
+            auto data = buffer(words*16), weights = buffer((16384+256)*16), params = buffer(24*16);
+            memcpy(data.contents, values, data.length);
+            memcpy(weights.contents, eq, weights.length);
+            memcpy(params.contents, tau, params.length);
+            auto result = buffer(8*9*16);
+            auto cmd = [queue commandBuffer];
+            if (grouped) {
+                auto freq = buffer(8192*4), off = buffer(8193*4), keys = buffer(8<<20);
+                auto table = buffer(4096*9*16), mom = buffer(8192*9*16), coeff = buffer(9*25*8);
+                auto partial = buffer(25*256*16), second = buffer(25*8*16);
+                for (uint t=0;t<9;t++)
+                    for (uint r=0;r<=4;r++)
+                        for (uint i=0;i<=2*r;i++)
+                            ((uint64_t *)coeff.contents)[25*t+r*r+i] =
+                                coefficient(r,i,t ? int(t+1) : int(!(tau[4] | tau[5])));
+                launch(cmd, clear, @[freq], 8192);
+                launch(cmd, count, @[digits, freq], 1<<21);
+                launch(cmd, starts, @[freq, off], 1);
+                launch(cmd, scatter, @[digits, freq, keys], 1<<21);
+                launch(cmd, power, @[data, table], 4096);
+                launch(cmd, right, @[off, keys, table, weights, mom], 8192*128);
+                launch(cmd, cross, @[table, mom, partial], 25*8192);
+                launch(cmd, sum, @[partial, second], 25*256, {2,3,0,256});
+                launch(cmd, last, @[second, partial], 25*32, {2,3,0,8});
+                launch(cmd, combine, @[partial, coeff, result], 9*32);
+            } else {
+                uint n=1u << (23-j);
+                auto a=buffer(8*(n/32)*16), b=buffer(8*(n/1024)*16);
+                // readCell selects the small lookup table or the already
+                // folded array without materializing the other one.
+                launch(cmd, read, @[digits,data,data,weights,a,params], n, {j,depth,2,n});
+                for (n/=32;n>32;n/=32) {
+                    launch(cmd, sum, @[a,b], n*8, {j,depth,2,n});
+                    swap(a,b);
+                }
+                launch(cmd, last, @[a,result], 32*8, {j,depth,2,n});
+            }
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            if (cmd.status != MTLCommandBufferStatusCompleted)
+                throw runtime_error("digit grid command");
+            memcpy(out, (Ext *)result.contents + (j-2)*9, 8*16);
+            fprintf(stderr,"grid,%s,%u,%u,%u,%.6f\n",dev.name.UTF8String,j+1,depth,grouped,
+                    (cmd.GPUEndTime-cmd.GPUStartTime)*1000);
+            return 0;
+        } catch (const exception &e) {
+            fprintf(stderr,"digit grid: %s\n",e.what());
+            return -1;
+        }
+    }
+}

@@ -8,12 +8,22 @@ import sys
 import tempfile
 from pathlib import Path
 
-gpu, keys, dest, jp, en, jp6, en6 = [Path(x).resolve() for x in sys.argv[1:]]
-modes = {"columns": (jp, en), "six": (jp6, en6)}
+gpu, keys, dest, *paths = [Path(x).resolve() for x in sys.argv[1:]]
+if len(paths) == 4:
+    modes = {"columns": paths[:2], "six": paths[2:]}
+    sequence = [("columns","six"), ("six","columns"), ("columns","six")]
+elif len(paths) == 2:
+    variants = ["stock", "project", "direct", "metal"]
+    modes = dict.fromkeys(variants, paths)
+    sequence = [[variants[(i+j) % 4] for j in (0, 1, 3, 2)] for i in range(4)]
+else:
+    raise SystemExit("expected two input directories or two reference pairs")
 dest.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=keys.parent) as tmp, (dest / "phases.csv").open("w") as f, (
     dest / "rounds.csv"
-).open("w") as g:
+).open("w") as g, (dest / "grids.csv").open("w") as h:
+    grids = csv.writer(h, lineterminator="\n")
+    grids.writerow(["layout", "trial", "input", "round", "slab", "depth", "grouped", "gpu_ms"])
     summary = csv.writer(f, lineterminator="\n")
     rounds = csv.writer(g, lineterminator="\n")
     names = ["load_digits", "commit_digits", "bind", "application", "claims", "opening", "write"]
@@ -22,8 +32,10 @@ with tempfile.TemporaryDirectory(dir=keys.parent) as tmp, (dest / "phases.csv").
                       "load_weights_ms", "commit_weights_ms"] + [s+"_ms" for s in names + nested] +
                      ["request_ms", "projection_gpu_ms", "weight_gpu_ms", "digit_gpu_ms"])
     rounds.writerow(["layout", "trial", "input", "round", "digits_ns", "weights_ns", "gate_ns", "advance_ns"])
-    for trial in range(3):
-        for order, name in enumerate(list(modes)[::(-1)**trial]):
+    for trial, plan in enumerate(sequence):
+        for order, name in enumerate(plan):
+            layout = "six" if len(paths)==2 else name
+            low = name if len(paths)==2 else "stock"
             work = []
             for i, ref in enumerate(modes[name]):
                 d = Path(tmp) / f"{name}-{trial}-{i}"
@@ -32,10 +44,10 @@ with tempfile.TemporaryDirectory(dir=keys.parent) as tmp, (dest / "phases.csv").
                 for file in ["request", "model", "registered", "matrix.akita", "joint.akita", "hints"]:
                     shutil.copyfile(ref / file, d / file)
                 os.link(ref / "digits.i8", d / "digits.i8")
-            env = dict(os.environ, AKITA_KEYS=str(keys), AKITA_RESIDENT="1", AKITA_PARTIALS="reuse",
+            env = dict(os.environ, AKITA_LOW=low, AKITA_KEYS=str(keys), AKITA_RESIDENT="1", AKITA_PARTIALS="reuse",
                        AKITA_WEIGHT_FOLD="short", AKITA_DIGIT_FOLD="packed", AKITA_ROW_SPLIT="7",
                        AKITA_DIGIT_DEPTH="7", RAYON_NUM_THREADS="4", RUST_MIN_STACK="67108864", AKITA_PHASES="1")
-            run = subprocess.run(["/usr/bin/time", "-l", gpu, "prove", name, "request", work[1]],
+            run = subprocess.run(["/usr/bin/time", "-l", gpu, "prove", layout, "request", work[1]],
                                  cwd=work[0], env=env, check=False, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True)
             if run.returncode:
@@ -49,6 +61,13 @@ with tempfile.TemporaryDirectory(dir=keys.parent) as tmp, (dest / "phases.csv").
             projection = re.findall(r"shared Metal row projection (.+?) active .+? GPU ms ([\d.]+)", txt)
             w = re.findall(r"^sparse,[^,]+,[^,]+,[^,]+,short,([\d.]+)$", txt, re.M)
             d = re.findall(r"^digit-fold,.+?,packed,([\d.]+)$", txt, re.M)
+            grid = re.findall(r"^grid,[^,]+,(\d+),(\d+),(\d+),([\d.]+)$",txt,re.M)
+            assert len(grid) == (48 if low in ("direct","metal") else 0)
+            if low != "stock":
+                assert txt.count("low projections 3 tables 3 check false")==2
+            for ix,(r,depth,grouped,ms) in enumerate(grid):
+                assert int(r)==3+ix%24//3 and int(grouped)==int(low=="metal" and r=="3")
+                grids.writerow([name, trial, "jp" if ix<24 else "en", r, ix%3, depth, grouped, ms])
             times = {}
             for event, idx, ns in re.findall(r"^phase,(\w+),(\d+),(\d+)$", txt, re.M):
                 times.setdefault(event, []).append((int(idx), int(ns)))

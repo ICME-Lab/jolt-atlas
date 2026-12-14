@@ -4,6 +4,8 @@
 mod aligned;
 #[path = "columns.rs"]
 pub(super) mod columns;
+#[path = "low.rs"]
+mod low;
 #[path = "mlp.rs"]
 mod mlp;
 #[path = "pair.rs"]
@@ -1150,6 +1152,8 @@ impl Moments {
 // every first challenge. Four consecutive cells have 4,096 keys. The
 // actual row weights remain in full precision and can differ at every cell.
 struct DigitFold<'a> {
+    low: low::Mode,
+    projected: Vec<E>,
     raw: &'a [Pack],
     classes: Vec<E>,
     prior: E,
@@ -1167,9 +1171,11 @@ fn factor(y: E, x: E) -> E {
     E::one() - y + x * (y + y - E::one())
 }
 impl<'a> DigitFold<'a> {
-    fn new(raw: &'a [Pack], z: &Table) -> Self {
+    fn new(raw: &'a [Pack], z: &Table, low: low::Mode) -> Self {
         let planes = sc::equality(&z.tau[10..]);
         Self {
+            low,
+            projected: vec![],
             raw,
             classes: vec![],
             prior: E::zero(),
@@ -1188,7 +1194,7 @@ impl<'a> DigitFold<'a> {
             self.data[i]
         }
     }
-    fn message(&mut self, z: &Table, point: &[E], reader: &Reader) -> [E; 9] {
+    fn message(&mut self, z: &Table, point: &[E], reader: &Reader) -> Result<[E; 9]> {
         let j = point.len();
         debug_assert!(j >= 2);
         let mut msg = [E::zero(); 9];
@@ -1205,45 +1211,37 @@ impl<'a> DigitFold<'a> {
                     )
                 }
             }
-            return msg;
+            return Ok(msg);
         }
-        let width = 1 << (9 - j);
-        let suffix = sc::equality(&z.tau[j + 1..10]);
         let weight = z.beta * sc::product_point(&z.tau[..j], point);
-        let mut moments = (j == 2 && reader.depth > 2).then(|| Moments::new(reader));
-        let [mut f0, mut f1, mut f2] = [E::zero(); 3];
-        for u in 0..PLANES {
-            let (lo, b, q) = (z.lo[u], z.offsets[u], self.quad[u]);
-            for (i, &c) in suffix.iter().enumerate() {
-                let idx = 2 * (u * width + i);
-                let scale = c * self.planes[u];
-                let (x, y) = (self.read(reader, idx), self.read(reader, idx + 1));
-                if let Some(m) = &mut moments {
-                    m.add(self.raw[idx / 2], scale);
-                } else {
-                    // Evaluate eight samples of the octal term only.
-                    msg[0] += scale * range_test(if z.tau[j] == E::zero() { y } else { x });
-                    let delta = y - x;
-                    let mut at = y;
-                    for dst in &mut msg[1..8] {
-                        at += delta;
-                        *dst += scale * range_test(at);
-                    }
+        let (mut msg, mut numbers) = if !self.projected.is_empty() && self.low.gpu() {
+            #[cfg(feature = "metal")]
+            {
+                let m = low::range(self, z, reader, j, self.low != low::Mode::Direct)?;
+                if self.low == low::Mode::Check
+                    && j == 2
+                    && reader.depth > 2
+                    && m[..8] != low::range(self, z, reader, j, false)?[..8]
+                {
+                    return Err("third-round grid disagreement".into());
                 }
-                let left = self.column[2 * i] * lo + b + q * x;
-                let right = self.column[2 * i + 1] * lo + b + q * y;
-                f0 += x * left;
-                f1 += y * right;
-                f2 += (y - x) * (right - left)
+                (m, [E::zero(); 3])
+            }
+            #[cfg(not(feature = "metal"))]
+            return Err("low range grid unavailable".into());
+        } else {
+            self.statistics(z, j, reader, self.projected.is_empty())
+        };
+        if !self.projected.is_empty() {
+            numbers = low::numeric(&self.projected, &self.column);
+            if self.low == low::Mode::Check {
+                let (reference, expected) = self.statistics(z, j, reader, true);
+                if numbers != expected || msg[..8] != reference[..8] {
+                    return Err(format!("low range or numeric mismatch at round {}", j + 1).into());
+                }
             }
         }
-        if let Some(m) = moments {
-            let mut grid = pts;
-            if z.tau[j] == E::zero() {
-                grid[0] = E::one();
-            }
-            msg = m.samples(grid);
-        }
+        let [f0, f1, f2] = numbers;
         let g = &mut self.grid;
         let t = z.tau[j];
         if t == E::zero() {
@@ -1272,7 +1270,52 @@ impl<'a> DigitFold<'a> {
                 *dst += c * cell_weight(point, k) * select * (x + (y - x) * t)
             }
         }
-        msg
+        Ok(msg)
+    }
+
+    fn statistics(&self, z: &Table, j: usize, reader: &Reader, numeric: bool) -> ([E; 9], [E; 3]) {
+        let mut msg = [E::zero(); 9];
+        let pts = samples();
+        let width = 1 << (9 - j);
+        let suffix = sc::equality(&z.tau[j + 1..10]);
+        let mut moments = (j == 2 && reader.depth > 2).then(|| Moments::new(reader));
+        let [mut f0, mut f1, mut f2] = [E::zero(); 3];
+        for u in 0..PLANES {
+            let (lo, b, q) = (z.lo[u], z.offsets[u], self.quad[u]);
+            for (i, &c) in suffix.iter().enumerate() {
+                let idx = 2 * (u * width + i);
+                let scale = c * self.planes[u];
+                let (x, y) = (self.read(reader, idx), self.read(reader, idx + 1));
+                if let Some(m) = &mut moments {
+                    m.add(self.raw[idx / 2], scale);
+                } else {
+                    // Evaluate eight samples of the octal term only.
+                    msg[0] += scale * range_test(if z.tau[j] == E::zero() { y } else { x });
+                    let delta = y - x;
+                    let mut at = y;
+                    for dst in &mut msg[1..8] {
+                        at += delta;
+                        *dst += scale * range_test(at);
+                    }
+                }
+                if !numeric {
+                    continue;
+                }
+                let left = self.column[2 * i] * lo + b + q * x;
+                let right = self.column[2 * i + 1] * lo + b + q * y;
+                f0 += x * left;
+                f1 += y * right;
+                f2 += (y - x) * (right - left)
+            }
+        }
+        if let Some(m) = moments {
+            let mut grid = pts;
+            if z.tau[j] == E::zero() {
+                grid[0] = E::one();
+            }
+            msg = m.samples(grid);
+        }
+        (msg, [f0, f1, f2])
     }
     fn advance(&mut self, z: &Table, point: &[E], reader: &Reader) {
         let j = point.len() - 1;
@@ -1307,7 +1350,10 @@ impl<'a> DigitFold<'a> {
             fold(&mut self.data, t)
         }
         if j < 10 {
-            fold(&mut self.column, t)
+            fold(&mut self.column, t);
+            if !self.projected.is_empty() {
+                fold(&mut self.projected, t);
+            }
         }
         if j == 9 {
             let scale = z.beta * sc::product_point(&z.tau[..10], point);
@@ -1385,28 +1431,55 @@ fn reduce_layout<const L: usize, const C: usize>(
         } else {
             contract(&z.ids, &z.sel, &z.a, &mut src)?
         };
+        let mode = low::Mode::read(kind.paired())?;
         let mut folds = src
             .cells
             .iter()
             .zip(&z.tables)
-            .map(|(cells, table)| DigitFold::new(cells, table))
+            .map(|(cells, table)| DigitFold::new(cells, table, mode))
             .collect::<Vec<_>>();
         let mut prefix = folds
             .iter_mut()
             .zip(&z.tables)
             .map(|(fold, table)| {
-                let mut q = Prefix::new(fold.raw, table, &fold.planes);
+                let candidate = if mode == low::Mode::Stock {
+                    None
+                } else {
+                    low::prefix(fold.raw, table, &fold.planes)
+                };
+                let mut q = if let Some((q, s)) = candidate {
+                    if mode == low::Mode::Check {
+                        let reference = Prefix::new(fold.raw, table, &fold.planes);
+                        if reference.matrix != q.matrix || reference.mass != q.mass {
+                            return Err("low prefix disagreement".into());
+                        }
+                    }
+                    fold.projected = s;
+                    q
+                } else {
+                    Prefix::new(fold.raw, table, &fold.planes)
+                };
                 fold.classes = q.mass.clone();
                 for m in &mut q.mass {
                     *m *= table.beta
                 }
-                q
+                Ok(q)
             })
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
             .reduce(|mut sum, piece| {
                 sum.merge(piece);
                 sum
             })
             .ok_or("empty digit tables")?;
+        if mode != low::Mode::Stock {
+            eprintln!(
+                "low projections {} tables {} check {}",
+                folds.iter().filter(|d| !d.projected.is_empty()).count(),
+                folds.len(),
+                mode == low::Mode::Check
+            );
+        }
         clock.step("prefix_d", 0);
         if let (Some(gate), Some(raw)) = (&mut z.gate, aux) {
             gate.prepare(raw, &z.tables[0].tau, &mut prefix.mass)?
@@ -1439,7 +1512,7 @@ fn reduce_layout<const L: usize, const C: usize>(
                 msg = prefix.message(&z.tables[0], &u);
             } else {
                 for (d, table) in ds.iter_mut().zip(&z.tables) {
-                    for (x, y) in msg.iter_mut().zip(d.message(table, &u, &reader)) {
+                    for (x, y) in msg.iter_mut().zip(d.message(table, &u, &reader)?) {
                         *x += y
                     }
                 }

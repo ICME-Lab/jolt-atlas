@@ -140,3 +140,39 @@ python3 "$here/changes.py" "$exe" "$qa" "$work/tree-data" weighted export
 ```
 
 [trees.py](trees.py) predicts the savings from the number of variables of each product and fraction tree. For the [transport comparison](../../results/weighted/trees.csv) it checks the hashes of all three compressed files before using the earlier frame lengths. The other files count in full. Each case includes all ten packet files and excludes the fixed public inputs. The standard verifier checks the uncompressed files. Separate tests exercise the new endpoint encoding at coordinates zero and one and compare the old cubic evaluations with a dense reference. The [earlier isolated test](#check-the-algebra-with-fresh-messages) also selects the new messages when run with `AKITA_TEST_WEIGHTED=1`.
+
+## Check the linked input projection
+
+In [I0155](../../../../research/intents/I0155-embedding-link.md) the caller still provides the token request and pinned catalogs. With `AKITA_QA=linked` the verifier receives only the winner scores in the hints file. The row-first reduction carries a new 16-byte evaluation before the initial challenge, also bound to the first committed residual. The representative cover still requires individual input rows. Use weighted mode for that control.
+
+The following uses the interval files extracted above. [changes.py](changes.py) checks the uncompressed packet lengths, the hashes of each file, the exact score suffix of the public-embedding control and the verifier output. The [four-case archive](../../results/linked/delta.tar.xz) only replaces changed files. Leave the original examples in place.
+
+```sh
+mkdir "$work/linked"
+for name in p54 p54-jp p1001 wiki00
+do
+  cp -R "$work/interval/$name" "$work/linked/"
+done
+tar xf "$b/results/linked/delta.tar.xz" -C "$work"
+python3 "$here/changes.py" "$exe" "$work" "$b/results/linked" linked
+python3 "$here/check.py" "$exe" "$work/linked" "$work/linked" linked
+cmp "$work/linked/rejections.csv" "$b/results/linked/rejections.csv"
+```
+
+For fresh [input consistency tests](../../results/linked/relations.log) use the full original raw p54 hints from the prover input directory. The residual-only archive above omits the intermediate residual rows this test needs.
+
+```sh
+mkdir "$work/input"
+cp "$root/p54/request" "$root/p54/model" "$root/p54/hints" "$qa/keys/state-16.akita" "$qa/keys/qa-15.akita" "$work/input/"
+(cd "$work/input" && AKITA_STATE=1 AKITA_QA=linked AKITA_PANELS=54 AKITA_BASIS=shared "$testbin" --ignored input_binding --nocapture)
+```
+
+To regenerate [the comparison](../../results/linked/projection.csv), use the same original model inputs and Python with NumPy and python-blosc. The reference sizes come from the weighted run. The lossless transport accounting reuses the earlier state and attention frame lengths only after comparing hashes. It recompresses and restores the new score file. The verifier sees the original bytes in all modes.
+
+```sh
+mkdir "$qa/linked"
+cp -R "$qa/keys" "$qa/linked/"
+AKITA_HOLD=full python3 "$here/compare.py" "$gpu" "$root" "$qa/linked" "$work/link-data" linked p54 p54-jp p216 wiki00 p1001 wiki23 p1024
+python3 "$here/projection.py" "$qa/linked" "$work/link-data"
+python3 "$here/changes.py" "$exe" "$qa" "$work/link-data" linked export
+```

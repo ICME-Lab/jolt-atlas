@@ -33,3 +33,7 @@ For ordinary greedy checks this should remove 2TK bytes, add 16 bytes and remove
 ## Conditional theorem
 
 [EmbeddingLink.lean](../Akita/EmbeddingLink.lean) composes the tagged read and the existing adaptive transcript. F0746 gives 51 units after a false scalar. F0749 splits the two branches pointwise. F0751 applies the 249-unit result to any two unequal fixed input tables with the same transmitted scalar. The two terminal equations in the hypothesis are against the true committed evaluations. They include the contribution of the scalar in each initial claim. The state-side discrepancy is measured against both live and padded rows. The result does not add a security claim for the other arithmetic checks, commitments, opening protocol or Fiat–Shamir transform.
+
+## Result
+
+[O0019](../observations/O0019-embedding-transport.md) compares seven complete requests and the previous public input path. The linked scalar removed the dense input without adding a terminal opening. Net transport savings depend on the codec and the new lengths of the existing openings. The exact-score representative cover still uses the public input.

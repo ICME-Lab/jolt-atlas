@@ -14,7 +14,7 @@ import sys
 import hashlib
 
 exe, root, work, out = (Path(p).resolve() for p in sys.argv[1:5])
-variant = sys.argv[5] if sys.argv[5:6] in (["interval"], ["weighted"]) else "1"
+variant = sys.argv[5] if sys.argv[5:6] in (["interval"], ["weighted"], ["linked"]) else "1"
 names = sys.argv[6:] if variant != "1" else sys.argv[5:]
 env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
 env.update(RAYON_NUM_THREADS="4", RUST_MIN_STACK="67108864", AKITA_PHASES="1",
@@ -52,6 +52,8 @@ def trial(name, folder):
     t, r = int(row["T"]), int(row["R"])
     h = {"54": 64, "216": 256}.get(panel, 1024)
     n = (h*1024).bit_length()-1
+    if variant == "linked" and panel == "cover":
+        raise ValueError("the representative cover uses individual embedding rows")
     base = root / ("pnext" if panel == "next" else name)
     src = base / name if panel == "next" else base
     a, b = folder / "prover", folder / "public"
@@ -93,7 +95,7 @@ def trial(name, folder):
     count = 2*t*1024
     tail = (2 if panel == "cover" else 4)*r
     with (src / "hints").open("rb") as original:
-        data = original.read(count)
+        data = b"" if variant == "linked" else original.read(count)
         original.seek(-tail, 2)
         assert data + original.read() == (b / "hints").read_bytes()
     timing = {k: int(ns) for k, ns in re.findall(r"^phase,(\w+),0,(\d+)$", s, re.M)}

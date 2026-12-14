@@ -261,10 +261,15 @@ pub(super) fn first(
     ids: &[usize],
     hidden: &[i64],
     mut witness: Option<&mut Raw<'_>>,
+    link: Option<&mut residual::State>,
 ) -> Result<First> {
     let h = sc::equality(&ext_challenges::<E, _>(ch, site(4, 0), 10)?);
     let tags = ext_challenges::<E, _>(ch, site(4, 1), ids.len())?;
-    let mut claim = dot(&weighted(hidden, &tags, K), &h);
+    let mut claim = if let Some(input) = link {
+        input.input_claim(ch, &h, &tags)?
+    } else {
+        dot(&weighted(hidden, &tags, K), &h)
+    };
     let mut r = vec![];
     let mut rows = vec![];
     let mut s = vec![];

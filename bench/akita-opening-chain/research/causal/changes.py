@@ -8,8 +8,10 @@ from portable import FILES, sha, verify
 
 exe, root, out = (Path(arg).resolve() for arg in sys.argv[1:4])
 scheme = sys.argv[4]
-assert scheme == "weighted"
+assert scheme in ("weighted", "linked")
 cases = {"p54", "p54-jp", "p1001"}
+if scheme == "linked":
+    cases.add("wiki00")
 export = sys.argv[5:] == ["export"]
 with (out / "compare.csv").open() as src:
     rows = {r["case"]: r for r in csv.DictReader(src)}
@@ -21,7 +23,12 @@ for name in sorted(rows if export else cases):
     base = root / "short-label" / name / "public" if export else root / "interval" / name / "public"
     records.append(verify(exe, here, rows[name], scheme))
     changed = {p.name for p in here.iterdir() if p.read_bytes() != (base / p.name).read_bytes()}
-    assert changed == set(FILES) - {"state", "qa", "bits", "hints"}, (name, changed)
+    common = {"state", "qa", "bits"}
+    if scheme == "linked":
+        assert (base / "hints").read_bytes()[int(rows[name]["T"]) * 2048:] == (here / "hints").read_bytes()
+    else:
+        common.add("hints")
+    assert changed == set(FILES) - common, (name, changed)
     if name in cases:
         for f in sorted(changed):
             replace[f"{scheme}/{name}/public/{f}"] = here / f

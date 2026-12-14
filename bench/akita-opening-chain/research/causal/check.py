@@ -10,7 +10,7 @@ import tempfile
 
 exe, root, out = map(lambda v: Path(v).resolve(), sys.argv[1:4])
 mode = sys.argv[4]
-assert mode in ("1", "interval", "weighted")
+assert mode in ("1", "interval", "weighted", "linked")
 first, other = (root / name / "public" for name in ("p54","p54-jp"))
 env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
 env.update(AKITA_STATE="1", AKITA_PANELS="54", AKITA_BASIS="shared", AKITA_ATTN="host",
@@ -55,6 +55,15 @@ for start,role in ((0,"range"), (4*65536,"quotient")):
         struct.pack_into("<I",buf,off,struct.unpack_from("<I",buf,off)[0]+delta)
     add("qa",role+"_count_unchanged",buf)
 
+if mode == "linked":
+    # The first 16 bytes are the shared scalar, followed by row-first samples.
+    assert len(files["hints"]) == 17*4
+    for off in [7, 15, 16]:
+        flip("reduction", "input_link_" + str(off), off)
+    add("reduction", "missing_input", files["reduction"][16:])
+    add("reduction", "swapped_input", (other/"reduction").read_bytes()[:16] + files["reduction"][16:])
+    add("hints", "extra_embedding", bytes(54*2048)+files["hints"])
+    add("hints", "short_scores", files["hints"][:-4])
 src = files["qa"]
 pos = 8*65536
 if mode == "1":
@@ -115,8 +124,10 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
     tbl.writerow(check(d,"encoding","no_qa","0"))
     tbl.writerow(check(d,"encoding","no_state",mode,state="0"))
     tbl.writerow(check(d,"encoding","different_qa","interval" if mode=="1" else "1"))
-    if mode == "weighted":
+    if mode in ("weighted", "linked"):
         tbl.writerow(check(d,"encoding","cubic","interval"))
+    if mode == "linked":
+        tbl.writerow(check(d,"encoding","public_input","weighted"))
     for name,label,alt in tests:
         if alt is None:
             (d/name).unlink()
@@ -125,4 +136,4 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
         tbl.writerow(check(d,name,label,mode))
         (d/name).write_bytes(files[name])
     tbl.writerow(check(d,"restored","control",mode,True))
-    print(mode,"two accepted and",len(tests)+3+int(mode=="weighted"),"rejected")
+    print(mode,"two accepted and",len(tests)+3+int(mode in ("weighted","linked"))+int(mode=="linked"),"rejected")

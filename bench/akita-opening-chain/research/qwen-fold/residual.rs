@@ -231,11 +231,23 @@ struct Secret {
     backend: CpuBackend<F, E>,
     group: akita_cpu_backend::CommitOutput<F, E>,
 }
+// I0155. Draw the input projection after both commitments, then use
+// exactly the same scalar in the row-first and residual reductions.
+struct InputRead {
+    h: Vec<E>,
+    tags: Vec<E>,
+    value: E,
+}
+enum Embedding {
+    Public(Vec<i16>),
+    Pending,
+    Linked(InputRead),
+}
 pub(super) struct State {
     bits: usize,
     rows: usize,
     start: usize,
-    embed: Vec<i16>,
+    embed: Embedding,
     layers: Vec<Step>,
     hist: Vec<u32>,
     side: Vec<u8>,
@@ -284,15 +296,45 @@ pub(super) fn bind(orig: [u8; 32], s: &Option<State>) -> [u8; 32] {
 
 impl State {
     fn weighted(&self) -> bool {
-        self.table.as_ref().is_some_and(qa::Context::weighted)
+        self.linked() || self.table.as_ref().is_some_and(qa::Context::weighted)
     }
 
     fn tag(&self) -> &'static [u8] {
-        if self.weighted() {
+        if self.linked() {
+            b"atlas/qwen3-q10/57-norm-product-residual/s16/linked/v1"
+        } else if self.weighted() {
             b"atlas/qwen3-q10/57-norm-product-residual/s16/weighted/v1"
         } else {
             TAG
         }
+    }
+
+    pub(super) fn linked(&self) -> bool {
+        !matches!(self.embed, Embedding::Public(_))
+    }
+
+    pub(super) fn input_claim(&mut self, ch: &mut impl ProofChannel, h: &[E], live: &[E]) -> Result<E> {
+        if !matches!(self.embed, Embedding::Pending) || h.len() != K || live.len() != self.rows {
+            return Err("unexpected input read".into());
+        }
+        let mut tags = live.to_vec();
+        // The model selector need only visit real IDs. The first state
+        // must additionally be zero at every other row.
+        let pad = (1usize << (self.bits - 10)) - live.len();
+        if pad != 0 {
+            tags.extend(ext_challenges::<E, _>(ch, site(4, 12), pad)?);
+        }
+        let mut value = [E::zero()];
+        if self.private.is_some() {
+            value[0] = dot(&self.layers[0].projection(0, &tags), h);
+        }
+        exchange_extension_group::<F, E, _>(ch, site(4, 13), &mut value)?;
+        self.embed = Embedding::Linked(InputRead {
+            h: h.to_vec(),
+            tags,
+            value: value[0],
+        });
+        Ok(value[0])
     }
 
     // The public state file ends at the outer commitment. It precedes
@@ -305,12 +347,17 @@ impl State {
         dir: &Path,
         prove: bool,
     ) -> Result<Option<Self>> {
-        let format = match std::env::var("AKITA_QA").as_deref() {
+        let mode = std::env::var("AKITA_QA");
+        let linked = matches!(mode.as_deref(), Ok("linked"));
+        if linked && columns::certified() {
+            return Err("cover needs the public input rows".into());
+        }
+        let format = match mode.as_deref() {
             Ok("1") => Some(qa::Format::Raw),
             Ok("interval") => Some(qa::Format::Interval),
-            Ok("weighted") => Some(qa::Format::Weighted),
+            Ok("weighted" | "linked") => Some(qa::Format::Weighted),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
-            _ => return Err("AKITA_QA expects 0, 1, interval or weighted".into()),
+            _ => return Err("AKITA_QA expects 0, 1, interval, weighted or linked".into()),
         };
         match std::env::var("AKITA_STATE").as_deref() {
             Ok("1") => (),
@@ -329,7 +376,8 @@ impl State {
         let height = columns::layout().positions.next_power_of_two();
         let ids = statement(model, req, height, true)?;
         let rows = ids[0] + ids[1] - 1;
-        if rows > height || hints.len() < 2 * rows * K {
+        let prefix = if linked && !prove { 0 } else { 2 * rows * K };
+        if rows > height || hints.len() < prefix || (linked && !prove && hints.len() != 4 * ids[1]) {
             return Err("residual size".into());
         }
         let start = ids[0] - 1;
@@ -344,7 +392,7 @@ impl State {
             .ok_or("state plan")?
             .profiles()
             .final_group;
-        let embed = hints[..2 * rows * K]
+        let embed = hints[..prefix]
             .as_chunks::<2>()
             .0
             .iter()
@@ -447,6 +495,14 @@ impl State {
         let table = format
             .map(|q| qa::Context::begin(model, hints, rows, height, dir, prove, q))
             .transpose()?;
+        let embed = if linked {
+            if prove {
+                *hints = hints.split_off(prefix);
+            }
+            Embedding::Pending
+        } else {
+            Embedding::Public(embed)
+        };
         Ok(Some(Self {
             table,
             bits,
@@ -737,27 +793,30 @@ fn product(ch: &mut impl ProofChannel, j: usize, n: usize, step: &Step, z: E, we
     ))
 }
 
-// Five linear terms, one scaled input and one squared input. Each
-// coefficient separates into a function on time and one on channels.
-type Axis = [E; 7];
+// The three range terms share one time vector. Their plane factors
+// live on the channel axis, leaving a slot for the input projection.
+type Channel = [E; 7];
+type Time = [E; 6];
 fn line<const M: usize>(a: [E; M], b: [E; M], x: E) -> [E; M] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * x)
 }
 fn sample<const M: usize>(a: [E; M], b: [E; M]) -> [E; M] {
     std::array::from_fn(|i| b[i] + b[i] - a[i])
 }
-fn instance(x: Wires, c: &Axis, r: &Axis) -> E {
-    let f = |k: usize| c[k] * r[k];
-    x[0] * (f(0) + f(2) + f(5) + r[6] * x[0]) + x[1] * (f(1) + f(3)) + x[2] * f(4)
+fn instance(x: Wires, c: &Channel, r: &Time) -> E {
+    let input = if r[4] == E::zero() { E::zero() } else { c[6] * r[4] };
+    x[0] * (c[0] * r[0] + c[2] * r[2] + c[5] * r[3] + input + r[5] * x[0])
+        + x[1] * (c[1] * r[1] + c[3] * r[2])
+        + x[2] * (c[4] * r[2])
 }
 
 struct Forms {
-    c: Vec<Axis>,
-    t: Vec<Axis>,
+    c: Vec<Channel>,
+    t: Vec<Time>,
     wires: Vec<Wires>,
 }
 impl Forms {
-    fn from(s: &State, j: usize, end: End, z: E, coins: &[E]) -> (Self, E) {
+    fn from(s: &State, j: usize, end: End, z: E, weight: E, coins: &[E]) -> (Self, E) {
         let a = &s.layers[j];
         let [x, y, h, r] = end.plane;
         let [mix, output, omega] = [coins[0], coins[1], coins[2]];
@@ -765,11 +824,30 @@ impl Forms {
         let public =
             el(H) * (x + y + h) - x * a.corrections(0, &end.col, &end.time) - y * a.corrections(1, &end.col, &end.time);
         let mut target = mix * (z - base - public) + output * s.ys[j];
-        let d = s.delta[j] * coins[3];
+        let d = s.delta[j] * weight;
+        // coins[3] is independent of the common stamp weight. It was
+        // drawn and discarded in the public-embedding protocol.
+        let input = match &s.embed {
+            Embedding::Linked(v) if j == 0 => {
+                target += coins[3] * v.value;
+                Some(v)
+            }
+            _ => None,
+        };
+        let ry = y - el(1 << 32) * r;
+        let rh = h - el(1 << 16) * r;
         let c = (0..K)
             .map(|k| {
                 let b = end.col[k];
-                [s.channel[k], s.column[k], b, b, b, b * el(a.g[k]), E::one()]
+                [
+                    s.channel[k],
+                    s.column[k],
+                    b * x,
+                    b * ry,
+                    b * rh,
+                    b * el(a.g[k]),
+                    input.map_or(E::zero(), |v| v.h[k]),
+                ]
             })
             .collect();
         let mut t = Vec::with_capacity(s.time.len());
@@ -786,10 +864,9 @@ impl Forms {
             t.push([
                 d * b,
                 output * proj,
-                w * x,
-                w * (y - el(1 << 32) * r),
-                w * (h - el(1 << 16) * r),
+                w,
                 w * r * el(a.q[i] << 8),
+                input.map_or(E::zero(), |v| coins[3] * v.tags[i]),
                 k,
             ]);
         }
@@ -842,12 +919,18 @@ impl Forms {
             }
             self.wires.truncate(n);
         }
-        let axis = if self.c.len() > 1 { &mut self.c } else { &mut self.t };
-        let n = axis.len() / 2;
-        for j in 0..n {
-            axis[j] = line(axis[2 * j], axis[2 * j + 1], p)
+        fn contract<const M: usize>(axis: &mut Vec<[E; M]>, p: E) {
+            let n = axis.len() / 2;
+            for j in 0..n {
+                axis[j] = line(axis[2 * j], axis[2 * j + 1], p);
+            }
+            axis.truncate(n);
         }
-        axis.truncate(n);
+        if self.c.len() > 1 {
+            contract(&mut self.c, p)
+        } else {
+            contract(&mut self.t, p)
+        }
     }
 }
 
@@ -878,11 +961,10 @@ impl State {
         let mut forms = Vec::with_capacity(STAGES);
         for (j, e) in ends.into_iter().enumerate() {
             let mut coins = ext_challenges::<E, _>(ch, site(base, j + 1), 4 + self.bits - 10)?;
-            coins[3] = weight;
             let eq = sc::equality(&coins[4..]);
             coins.truncate(4);
             coins.extend(eq);
-            let (a, s) = Forms::from(self, j, e, z, &coins);
+            let (a, s) = Forms::from(self, j, e, z, weight, &coins);
             goal += s;
             forms.push(a)
         }
@@ -922,8 +1004,12 @@ impl State {
             }
         }
         exchange_extension_group::<F, E, _>(ch, site(base + 2, 0), &mut value)?;
-        if value[0] != read_at(&self.embed, &c, &time) {
-            return Err("residual input not tied to embedding".into());
+        match &self.embed {
+            Embedding::Public(rows) if value[0] != read_at(rows, &c, &time) => {
+                return Err("residual input not tied to embedding".into());
+            }
+            Embedding::Pending => return Err("missing input projection".into()),
+            _ => (),
         }
         if !self.head.is_empty() && value[GROUP - 2] + corrections[STAGES - 1][1] != read_at(&self.head, &c, &time) {
             return Err("residual output not tied to cover".into());
@@ -1030,5 +1116,69 @@ fn verify_group(
     let statement = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(vec![st])?)?;
     let verifier = judge.verifier(judge.setup_verifier(setup)?)?;
     verifier.batched_verify(proof, domain, statement, BasisMode::Lagrange, SetupPolicy::Check(None))?;
+    Ok(())
+}
+
+// Rebuild state messages from the p54 trace. There is no old opening
+// whose failure could explain rejection of the inconsistent projection.
+#[cfg(test)]
+#[test]
+#[ignore = "run alone with the p54 raw hints and both catalogs"]
+fn input_binding() -> Result<()> {
+    columns::pick(false, "")?;
+    let mut hints = fs::read("hints")?;
+    let dense = hints[..54 * K * 2]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b))
+        .collect::<Vec<_>>();
+    let mut s = State::begin(
+        Mode::Six,
+        &fs::read("model")?,
+        &fs::read("request")?,
+        &mut hints,
+        Path::new("."),
+        true,
+    )?
+    .ok_or("need AKITA_STATE=1")?;
+    assert!(s.linked() && s.rows == 54 && hints.len() == 17 * 4);
+    // Discard the other group in this isolated residual check.
+    s.table = None;
+    let mut ch = new_prover_channel(b"test/first-residual");
+    let a = ext_challenges::<E, _>(&mut ch, site(2, 0), 36 + N_OPS)?;
+    let h = sc::equality(&a[..10]);
+    let live = ext_challenges::<E, _>(&mut ch, site(2, 1), s.rows)?;
+    let expected = read_at(&dense, &h, &live);
+    assert_eq!(s.input_claim(&mut ch, &h, &live)?, expected);
+    assert!(s.input_claim(&mut ch, &h, &live).is_err());
+    let mut retained = hold::Retained::default();
+    s.initial(&mut ch, &sc::equality(&a[10..20]), &sc::equality(&a[20..26]), &a[36..])?;
+    for j in 0..STAGES {
+        s.projected(j, &mut retained)?;
+    }
+    s.lift(&mut ch, &a[26..36], &mut [])?;
+    let check = |ctx: &State, role: &[u8]| ctx.check(&mut new_prover_channel(ctx.tag()), role);
+    check(&s, b"control")?;
+    let Embedding::Linked(p) = &s.embed else { unreachable!() };
+    assert_eq!(p.tags.len(), 64);
+    for (name, delta) in [
+        ("wrong value", E::one()),
+        ("selected channel", p.tags[1] * p.h[2]),
+        ("padded row", p.tags[63] * p.h[7]),
+    ] {
+        assert_ne!(delta, E::zero());
+        if let Embedding::Linked(v) = &mut s.embed {
+            v.value = expected + delta;
+        }
+        let error = check(&s, name.as_bytes()).unwrap_err().to_string();
+        eprintln!("{name} rejected by {error}");
+        assert_eq!(error, "residual terminal equation");
+    }
+    s.embed = Embedding::Pending;
+    assert_eq!(
+        check(&s, b"pending").unwrap_err().to_string(),
+        "missing input projection"
+    );
     Ok(())
 }

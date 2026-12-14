@@ -573,7 +573,9 @@ fn inputs<const L: usize, const C: usize>(
     } else {
         BODY * rows * 54 + answer * HEAD_TILES * 9 <= PLANES
     };
-    if !fits || (compress && rows > layout.positions) || data.len() < rows * K * 2 {
+    let linked = state.as_deref().is_some_and(residual::State::linked);
+    let input_size = if linked { 0 } else { rows * K };
+    if !fits || (compress && rows > layout.positions) || data.len() < input_size * 2 {
         return Err("witness capacity".into());
     }
     let ids = ids[2..].to_vec();
@@ -583,7 +585,7 @@ fn inputs<const L: usize, const C: usize>(
     let trig = take(&mut tables, 1, 2 * capacity * 64);
     let exp = take(&mut tables, 1, 4096);
     let silu = take(&mut tables, 2, 513);
-    let mut hidden = take(&mut data, 2, rows * K);
+    let mut hidden = take(&mut data, 2, input_size);
     let input_rows = if columns::certified() {
         hidden.clone()
     } else {
@@ -593,7 +595,13 @@ fn inputs<const L: usize, const C: usize>(
         kind,
         Mode::Rows | Mode::Aligned | Mode::Pair | Mode::Bundle | Mode::Columns | Mode::Six | Mode::Duo
     ) {
-        Some(rows::first(ch, &ids[..rows], &hidden, witness)?)
+        Some(rows::first(
+            ch,
+            &ids[..rows],
+            &hidden,
+            witness,
+            state.as_deref_mut().filter(|s| s.linked()),
+        )?)
     } else {
         None
     };

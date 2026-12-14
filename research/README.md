@@ -31,3 +31,5 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [生成後の一括検証](intents/I084-causal.md)、[貪欲生成の条件](intents/I085-greedy.md)、[全層と語彙表](intents/I086-joint.md)、[低ビットの Fold](intents/I088-word-fold.md)、[費用と限界](intents/I089-whole-cost.md)は同じ実験を異なる角度から扱う。
 - [最初の終了記号](intents/I090-stop.md)と[逐次コミット](intents/I091-stream.md)を境界条件に、[ゲートの整数条件](intents/I093-product.md)、[補助値を省く帰着](intents/I094-mlp.md)、[異なる値域を含む Fold](intents/I095-reflection.md)を調べる。
 - [独立検証の手順とデータ](../bench/akita-opening-chain/research/qwen-fold/README.md)は Lean の外で実行できる。実装による検査は Fact に数えない。
+- [先行研究と残る問い](intents/I104-prior-work.md)から[表の寿命](intents/I096-residency.md)、[固定アドレス](intents/I097-fixed-keys.md)、[長さに伴う費用](intents/I098-scaling.md)に進む。候補を選ぶときは既存の論文、実装と適用条件を調べ、残った差を具体的に書く。
+- [埋め込みを先に扱う帰着](intents/I099-row-first.md)と[行縮約の積和](intents/I100-limbs.md)、[範囲の検査](intents/I101-range-cost.md)と[4桁ごとの集計](intents/I102-moments.md)を組み合わせ、[開示の部分評価](intents/I103-aligned.md)と[同じ重み表](intents/I105-shared-source.md)を共有する。

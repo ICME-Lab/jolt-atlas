@@ -8,6 +8,8 @@ const LINES: usize = 256;
 const EACH: usize = K * LINES;
 const NT: usize = LANES + 2;
 pub(super) const TAGS: usize = 9 * NT;
+const ALL: [usize; LANES] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+const NARROW: [usize; 5] = [0, 1, 2, 13, 15];
 type Values = [E; LANES];
 type Coeff = [E; 4]; // gate, up, down/16, local equation selector
 
@@ -28,7 +30,7 @@ fn range(j: usize, x: E) -> E {
     }
 }
 
-fn evaluate(v: &Values, [g, u, d, h]: Coeff, tag: &[E; NT], inv: &[E; 3], direct: bool) -> E {
+fn evaluate(v: &Values, [g, u, d, h]: Coeff, tag: &[E; NT], inv: &[E; 3], ranges: &[usize]) -> E {
     // Keys (k,j) select one of ten rows. Evaluate all charts in the
     // common Newton basis at a possibly non-Boolean sumcheck point.
     let [s, k, j] = [v[0], v[1], v[2]];
@@ -66,10 +68,8 @@ fn evaluate(v: &Values, [g, u, d, h]: Coeff, tag: &[E; NT], inv: &[E; 3], direct
     let span = (E::one() - t) * (a + b) - width;
     let congruence = short * (v[7] + e(8) * v[8]) - rem - e(16) * carry;
     let mut checks = tag[LANES] * span + tag[LANES + 1] * congruence;
-    if direct {
-        for (i, &q) in v.iter().enumerate() {
-            checks += tag[i] * range(i, q);
-        }
+    for &i in ranges {
+        checks += tag[i] * range(i, v[i])
     }
     g * gate + u * up + d * (act * up - rem) + h * checks
 }
@@ -148,7 +148,7 @@ fn collect(m: &mut [E], n: usize, key: usize, w: E) {
 #[derive(Default)]
 struct Hist {
     mass: [Vec<E>; 3],
-    tau: [E; 2],
+    tau: [E; 3],
 }
 impl Hist {
     fn message(&self, point: &[E]) -> [E; 9] {
@@ -189,7 +189,7 @@ impl Gate {
     pub(super) fn prepare(&mut self, raw: &[Arc<Slab>], tau: &[E], octal: &mut [E]) -> Result<()> {
         let weights = sc::equality(&tau[2..18]);
         self.hist = Hist {
-            tau: [tau[0], tau[1]],
+            tau: [tau[0], tau[1], tau[2]],
             mass: [2usize, 4, 5].map(|n| vec![E::zero(); n.pow(4) / 2]),
         };
         for p in &self.pieces {
@@ -230,6 +230,18 @@ impl Gate {
             }
         }
         Ok(())
+    }
+    // Signed partials of each of the 57 planes, in lane-major order.
+    // The seven unused planes are zero in the registered layout.
+    pub(super) fn partial(&self, tile: usize, depth: usize) -> Vec<E> {
+        let mut v = Vec::with_capacity(1 << (VARS - depth));
+        for piece in &self.pieces[tile * 3..tile * 3 + 3] {
+            for j in 0..LANES {
+                v.extend(piece.data.iter().map(|x| x[j] - e(4)));
+            }
+        }
+        v.resize(1 << (VARS - depth), E::zero());
+        v
     }
     pub(super) fn capacity(&self) -> usize {
         self.pieces.iter().map(|p| p.data.capacity() * LANES).sum()
@@ -299,6 +311,14 @@ impl Gate {
 
     pub(super) fn message(&self, point: &[E], w: &[E], raw: &[Arc<Slab>], reader: &Reader) -> [E; 9] {
         let round = point.len();
+        let grouped = round == 2 && reader.depth > 2;
+        let ranges: &[usize] = if round < 2 {
+            &[]
+        } else if grouped {
+            &NARROW
+        } else {
+            &ALL
+        };
         let mut msg = self
             .pieces
             .par_iter()
@@ -312,7 +332,7 @@ impl Gate {
                     let right = self.coefficients(piece, round, 2 * i + 1, w);
                     let dc: Coeff = std::array::from_fn(|k| right[k] - c[k]);
                     // Only 0 and 2..9 are sent. The sum fixes the sample at one.
-                    result[0] += evaluate(&v, c, &piece.tag, &self.inv, round >= 2);
+                    result[0] += evaluate(&v, c, &piece.tag, &self.inv, ranges);
                     v = next;
                     c = right;
                     for slot in &mut result[1..] {
@@ -322,7 +342,7 @@ impl Gate {
                         for (x, y) in c.iter_mut().zip(&dc) {
                             *x += *y
                         }
-                        *slot += evaluate(&v, c, &piece.tag, &self.inv, round >= 2);
+                        *slot += evaluate(&v, c, &piece.tag, &self.inv, ranges);
                     }
                 }
                 result
@@ -331,6 +351,36 @@ impl Gate {
         if round < 2 {
             for (v, h) in msg.iter_mut().zip(self.hist.message(point)) {
                 *v += h
+            }
+        }
+        if grouped {
+            // The sum of adjacent column selectors removes tau[2].
+            // Keep the two previous equality factors and each lane tag.
+            let mut m = Moments::new(reader);
+            let weights = self
+                .eq
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[a, b]| *a + *b)
+                .collect::<Vec<_>>();
+            for piece in &self.pieces {
+                for lane in ALL {
+                    if NARROW.contains(&lane) {
+                        continue;
+                    }
+                    let start = (piece.block * LANES + lane) * (EACH / 8);
+                    let cells = &raw[piece.tile][start..start + EACH / 8];
+                    for (line, coeff) in cells.as_chunks::<{ K / 8 }>().0.iter().zip(&piece.coeff) {
+                        let scale = coeff[3] * piece.tag[lane];
+                        for (&p, &x) in line.iter().zip(&weights) {
+                            m.add(p, scale * x)
+                        }
+                    }
+                }
+            }
+            for ((v, t), x) in msg.iter_mut().zip(samples()).zip(m.samples(samples())) {
+                *v += x * factor(self.hist.tau[2], t)
             }
         }
         msg
@@ -393,7 +443,7 @@ impl Gate {
             .collect();
         exchange_extension_group::<F, E, _>(ch, site(3, 2), &mut self.claims)?;
         for (piece, values) in self.pieces.drain(..).zip(self.claims.as_chunks::<LANES>().0) {
-            *goal -= evaluate(values, piece.coeff[0], &piece.tag, &self.inv, true);
+            *goal -= evaluate(values, piece.coeff[0], &piece.tag, &self.inv, &ALL);
         }
         Ok(())
     }

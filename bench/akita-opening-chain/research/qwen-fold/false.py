@@ -21,6 +21,9 @@ rows = p + r - 1
 h = (root / "hints").read_bytes()
 d = (root / "digits.i8").read_bytes()
 kind = {1: "response", 4: "chat", 7: "mlp"}[len(d) >> 24]
+if len(sys.argv) == 4:
+    assert sys.argv[3] in ("rows", "aligned") and kind == "mlp"
+    kind = sys.argv[3]
 n = 151936
 with TemporaryDirectory(dir=root) as tmp:
     out = Path(tmp)
@@ -47,7 +50,18 @@ with TemporaryDirectory(dir=root) as tmp:
             raise RuntimeError((label, res.returncode, res.stdout, res.stderr))
         print("fresh rejection at the terminal identity", label, flush=True)
 
-    if kind == "mlp":
+    if kind in ("rows", "aligned"):
+        # Change only an input ID. The rest of the trace is the honest
+        # execution for the original embedding. Test both block boundaries.
+        for shift in [0, 7, 10]:
+            alt = bytearray(req)
+            index = 8 + 4
+            old = struct.unpack_from("<I", req, index)[0]
+            assert (old ^ (1 << shift)) < n
+            struct.pack_into("<I", alt, index, old ^ (1 << shift))
+            reject(f"input selection bit {shift}", alt, h, d)
+        (out / "request").write_bytes(req)
+    if kind in ("mlp", "rows", "aligned"):
         cells = np.frombuffer(d, np.int8, offset=4 << 24).reshape(3, 64, 256, 1024)
         # Perturb one redundant distance without changing G, A or J.
         g = cells[0, :19, 0].astype(np.int64) + 4

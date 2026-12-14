@@ -1,7 +1,13 @@
 //! A short greedy continuation, with tied embeddings.
 //! The verifier selects the public request and a model registration.
+#[path = "aligned.rs"]
+mod aligned;
 #[path = "mlp.rs"]
 mod mlp;
+#[path = "resident.rs"]
+mod resident;
+#[path = "rows.rs"]
+mod rows;
 use super::*;
 use akita_pcs::custom_source::{SignedBlockDecoder, SignedBlockPoly};
 use std::io::Read;
@@ -48,18 +54,22 @@ pub(super) enum Mode {
     Short,
     Chat,
     Mlp,
+    Rows,
+    Aligned,
 }
 pub(super) fn run(kind: Mode) -> Result<()> {
     let chat = kind != Mode::Short;
     let domain: &[u8] = match kind {
         Mode::Short => DOMAIN,
         Mode::Chat => CHAT,
+        Mode::Aligned => b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/aligned/v1",
+        Mode::Rows => b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/rows/v1",
         Mode::Mlp => b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/v1",
     };
     let count = match kind {
         Mode::Short => 1,
         Mode::Chat => 4,
-        Mode::Mlp => 7,
+        Mode::Mlp | Mode::Rows | Mode::Aligned => 7,
     };
     let mode = std::env::args().nth(1).ok_or("missing action")?;
     if mode == "plan" {
@@ -89,7 +99,11 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     };
     let streaming = chat && mode == "stream";
     let reg = if register { vec![] } else { fs::read("registered")? };
-    let pin = if kind == Mode::Mlp {
+    let pin = if kind == Mode::Aligned {
+        "57eef24203e2836c4c7c6d71041161a9e723590ee93a3b1cad54d7b6df4277a3"
+    } else if kind == Mode::Rows {
+        "0523795f8a88fe422be47f0f4435ee088d4e3c2b6c3be96f58650d772af19924"
+    } else if kind == Mode::Mlp {
         "9a28d16a667c2cc555541f0a93236e77174b41cadc699e5b36d83d7acb37a528"
     } else if chat {
         "001035f9bd7f9724c8013a423c8709fa087bcb8570c3dcaa9356d2cb1dc49619"
@@ -110,132 +124,163 @@ pub(super) fn run(kind: Mode) -> Result<()> {
         let mut anchors = vec![];
         let mut groups = vec![];
         let mut handles = vec![];
-        // A trusted anchor already exists. Prepare each handle while consuming
-        // that shard for the row contraction, after the online commitment.
-        let mut retain = |l: usize, w: Vec<i16>| -> Result<()> {
-            let p = &profiles.precommitteds[l];
-            // The checked padding is canonical zero. Akita zero-extends
-            // short signed polynomials to the full Boolean domain.
-            let mut w = w;
-            w.truncate(live(l));
-            w.shrink_to_fit();
-            let source = backend.import_source(vec![SignedBlockPoly::i16(w, VARS)?])?;
-            let c = backend.commit(&wc, &source, GroupContext::explicit(p))?;
-            anchors.extend(coeff(&c.committed_group));
-            if !register {
-                groups.push(c.committed_group);
-                handles.push(c.private_handle)
+        let cache = aligned::Cache::new(kind == Mode::Aligned && !register)?;
+        let mut jobs = vec![(std::path::PathBuf::from("."), req)];
+        if matches!(kind, Mode::Rows | Mode::Aligned) && mode == "prove" {
+            for dir in std::env::args().skip(4).map(std::path::PathBuf::from) {
+                let q = fs::read(dir.join("request"))?;
+                jobs.push((dir, q));
             }
-            Ok(())
-        };
-        if register {
-            for l in 0..SHARDS {
-                retain(l, weights(l)?)?
-            }
-            fs::write("registered", &anchors)?;
-            println!(
-                "shards {} registered {} bytes, model {}",
-                SHARDS,
-                anchors.len(),
-                fingerprint(domain, &cat, &model, &anchors)
-            );
-            return Ok(());
         }
-        let early = if chat {
-            Some(TrustedScheduleCatalog::<Cfg>::from_artifact_bytes(
-                &fs::read("digit.akita")?,
-                CHUNKS,
-            )?)
-        } else {
-            None
-        };
-        let mut input: Box<dyn Read> = if streaming {
-            Box::new(std::io::stdin().lock())
-        } else {
-            Box::new(fs::File::open("digits.i8")?)
-        };
-        let mut bits = Vec::new();
-        let mut digits = Vec::new();
-        let mut online = Vec::new();
-        // Only the registered schedule is needed before each slab is complete.
-        // Delay all verifier randomness until the last bridge has arrived.
-        for i in 0..count {
-            let slab = Slab::load(&mut input, streaming)?;
-            let (family, profile) = if i + 1 == count {
-                (scheme.schedules(), &profiles.final_group)
-            } else {
-                (
-                    early.as_ref().ok_or("early schedule")?,
-                    &profiles.precommitteds[SHARDS + i],
-                )
+        for (dir, req) in jobs {
+            let ready = handles.len() == SHARDS;
+            // A trusted anchor already exists. Prepare each handle while consuming
+            // that shard for the row contraction, after the online commitment.
+            let mut retain = |l: usize, w: Vec<i16>| -> Result<()> {
+                let p = &profiles.precommitteds[l];
+                // The checked padding is canonical zero. Akita zero-extends
+                // short signed polynomials to the full Boolean domain.
+                let mut w = w;
+                w.truncate(live(l));
+                w.shrink_to_fit();
+                if kind == Mode::Aligned {
+                    w = aligned::weights(w);
+                }
+                let source = aligned::import_weight(&backend, w, l, cache.as_ref())?;
+                let c = backend.commit(&wc, &source, GroupContext::explicit(p))?;
+                anchors.extend(coeff(&c.committed_group));
+                if !register {
+                    groups.push(c.committed_group);
+                    handles.push(c.private_handle)
+                }
+                Ok(())
             };
-            digits.push(slab.clone());
-            let source = backend.import_source(vec![SignedBlockPoly::decoded_i8(slab, 1 << VARS, VARS)?])?;
-            let c = backend.commit(family, &source, GroupContext::explicit(profile))?;
-            bits.extend(coeff(&c.committed_group));
-            online.push(c);
-            eprintln!("committed table {}", i + 1);
-        }
-        let hints = if streaming {
-            let mut h = Vec::new();
-            input.take(64 << 20).read_to_end(&mut h)?;
-            h
-        } else {
-            if input.read(&mut [0])? != 0 {
-                return Err("trailing digit source".into());
+            if register {
+                for l in 0..SHARDS {
+                    retain(l, weights(l)?)?
+                }
+                fs::write("registered", &anchors)?;
+                println!(
+                    "shards {} registered {} bytes, model {}",
+                    SHARDS,
+                    anchors.len(),
+                    fingerprint(domain, &cat, &model, &anchors)
+                );
+                return Ok(());
             }
-            fs::read("hints")?
-        };
-        let bind = digest(&[domain, &cat, &model, &reg, &req, &hints, &bits]);
-        let mut ch = new_prover_channel(domain);
-        let ends = reduce_all(
-            &mut ch,
-            &bind,
-            &model,
-            &req,
-            &hints,
-            kind,
-            Some(Raw {
-                cells: &digits,
-                retain: &mut retain,
-            }),
-        )?;
-        drop(digits);
-        if anchors != reg {
-            return Err("weights differ from registration".into());
+            let early = if chat {
+                Some(TrustedScheduleCatalog::<Cfg>::from_artifact_bytes(
+                    &fs::read("digit.akita")?,
+                    CHUNKS,
+                )?)
+            } else {
+                None
+            };
+            let mut input: Box<dyn Read> = if streaming {
+                Box::new(std::io::stdin().lock())
+            } else {
+                Box::new(fs::File::open(dir.join("digits.i8"))?)
+            };
+            let mut bits = Vec::new();
+            let mut digits = Vec::new();
+            let mut online = Vec::new();
+            // Only the registered schedule is needed before each slab is complete.
+            // Delay all verifier randomness until the last bridge has arrived.
+            for i in 0..count {
+                let slab = Slab::load(&mut input, streaming)?;
+                let (family, profile) = if i + 1 == count {
+                    (scheme.schedules(), &profiles.final_group)
+                } else {
+                    (
+                        early.as_ref().ok_or("early schedule")?,
+                        &profiles.precommitteds[SHARDS + i],
+                    )
+                };
+                digits.push(slab.clone());
+                let decoder: Arc<dyn SignedBlockDecoder> = if kind == Mode::Aligned {
+                    if i >= 4 && slab[57 * (1 << 15)..].iter().any(|p| p.words() != [4 * 585; 2]) {
+                        return Err("unused gate lanes".into());
+                    }
+                    Arc::new(aligned::Digits(SHARDS + i, slab))
+                } else {
+                    slab
+                };
+                let poly = SignedBlockPoly::decoded_i8(decoder, 1 << VARS, VARS)?;
+                let source = aligned::import(&backend, poly, SHARDS + i, cache.as_ref())?;
+                let c = backend.commit(family, &source, GroupContext::explicit(profile))?;
+                bits.extend(coeff(&c.committed_group));
+                online.push(c);
+                eprintln!("committed table {}", i + 1);
+            }
+            let hints = if streaming {
+                let mut h = Vec::new();
+                input.take(64 << 20).read_to_end(&mut h)?;
+                h
+            } else {
+                if input.read(&mut [0])? != 0 {
+                    return Err("trailing digit source".into());
+                }
+                fs::read(dir.join("hints"))?
+            };
+            let bind = digest(&[domain, &cat, &model, &reg, &req, &hints, &bits]);
+            let mut ch = new_prover_channel(domain);
+            let ends = reduce_all(
+                &mut ch,
+                &bind,
+                &model,
+                &req,
+                &hints,
+                kind,
+                Some(Raw {
+                    ready,
+                    cells: &digits,
+                    cache: cache.as_deref(),
+                    retain: &mut retain,
+                }),
+            )?;
+            drop(digits);
+            if anchors != reg {
+                return Err("weights differ from registration".into());
+            }
+            // Fresh online groups and Fiat-Shamir state on each request.
+            // Weight handles are immutable and share their underlying storage.
+            let (mut groups, mut handles) = (groups.clone(), handles.clone());
+            for c in online {
+                groups.push(c.committed_group);
+                handles.push(c.private_handle);
+            }
+            let red = ch.narg_string().to_vec();
+            let domain = digest(&[domain, &bind, &red]);
+            let mut claims = Vec::new();
+            for ((p, y), g) in ends.into_iter().zip(groups) {
+                claims.push(PolynomialGroupClaims::new(p, vec![y], g)?)
+            }
+            let sel = SelectedProverOpeningData::from_committed_claims::<Cfg>(
+                OpeningClaims::from_groups(claims)?,
+                handles,
+                scheme.schedules(),
+            )?;
+            eprintln!("joint reduction passed, opening {} groups", SHARDS + count);
+            let pcs = scheme.batched_prove(&setup, sel, &backend, &domain, BasisMode::Lagrange)?;
+            if let Some(cache) = &cache {
+                cache.finish()?;
+            }
+            if streaming {
+                fs::write(dir.join("hints"), &hints)?;
+            }
+            fs::write(dir.join("bits"), &bits)?;
+            fs::write(dir.join("reduction"), &red)?;
+            fs::write(dir.join("opening"), &pcs)?;
+            let body = bits.len() + red.len() + pcs.len();
+            println!(
+                "commitment {} reduction {} opening {} core {body} bridges {} proof bytes {}",
+                bits.len(),
+                red.len(),
+                pcs.len(),
+                hints.len(),
+                body + hints.len()
+            );
         }
-        for c in online {
-            groups.push(c.committed_group);
-            handles.push(c.private_handle);
-        }
-        let red = ch.narg_string().to_vec();
-        let domain = digest(&[domain, &bind, &red]);
-        let mut claims = Vec::new();
-        for ((p, y), g) in ends.into_iter().zip(groups) {
-            claims.push(PolynomialGroupClaims::new(p, vec![y], g)?)
-        }
-        let sel = SelectedProverOpeningData::from_committed_claims::<Cfg>(
-            OpeningClaims::from_groups(claims)?,
-            handles,
-            scheme.schedules(),
-        )?;
-        eprintln!("joint reduction passed, opening {} groups", SHARDS + count);
-        let pcs = scheme.batched_prove(&setup, sel, &backend, &domain, BasisMode::Lagrange)?;
-        if streaming {
-            fs::write("hints", &hints)?;
-        }
-        fs::write("bits", &bits)?;
-        fs::write("reduction", &red)?;
-        fs::write("opening", &pcs)?;
-        let body = bits.len() + red.len() + pcs.len();
-        println!(
-            "commitment {} reduction {} opening {} core {body} bridges {} proof bytes {}",
-            bits.len(),
-            red.len(),
-            pcs.len(),
-            hints.len(),
-            body + hints.len()
-        );
         return Ok(());
     }
     if mode != "verify" {
@@ -366,6 +411,7 @@ const AREA: usize = TILES * K;
 const PLANES: usize = 1 << (VARS - 10);
 
 struct Check {
+    projected: Vec<E>,
     ids: Vec<usize>,
     a: Vec<E>,
     sel: Vec<E>,
@@ -391,9 +437,10 @@ fn inputs(
     req: &[u8],
     mut data: &[u8],
     kind: Mode,
+    witness: Option<&mut Raw<'_>>,
 ) -> Result<(Check, Vec<E>)> {
     let chat = kind != Mode::Short;
-    let compress = kind == Mode::Mlp;
+    let compress = matches!(kind, Mode::Mlp | Mode::Rows | Mode::Aligned);
     let count = if chat { 4 } else { 1 };
     let row_bits = if chat { 5 } else { 3 };
     let capacity = 1 << row_bits;
@@ -433,20 +480,40 @@ fn inputs(
     let trig = take(&mut tables, 1, 2 * capacity * 64);
     let exp = take(&mut tables, 1, 4096);
     let silu = take(&mut tables, 2, 513);
-    let r = ext_challenges::<E, _>(ch, site(0, 1), 10)?;
+    let mut hidden = take(&mut data, 2, rows * K);
+    let first = if matches!(kind, Mode::Rows | Mode::Aligned) {
+        Some(rows::first(ch, &ids[..rows], &hidden, witness)?)
+    } else {
+        None
+    };
+    let r = if let Some(f) = &first {
+        f.r.clone()
+    } else {
+        ext_challenges::<E, _>(ch, site(0, 1), 10)?
+    };
     let b = sc::equality(&ext_challenges::<E, _>(ch, site(0, 2), row_bits)?);
     let tau = ext_challenges::<E, _>(ch, site(0, 3), VARS)?;
-    let key_count = N_OPS + answer + rows + count + 1;
+    let key_count = N_OPS + answer + (if first.is_some() { 1 } else { rows }) + count + 1;
     let all = ext_challenges::<E, _>(ch, site(0, 4), key_count + if compress { mlp::TAGS } else { 0 })?;
     let (tags, more) = all.split_at(key_count);
     let a = sc::equality(&r);
-    let h = sc::equality(&ext_challenges::<E, _>(ch, site(0, 5), 10)?);
-    let sel = tags[N_OPS + answer..N_OPS + answer + rows].to_vec();
+    let (sel, h) = if first.is_some() {
+        (vec![], vec![])
+    } else {
+        (
+            tags[N_OPS + answer..N_OPS + answer + rows].to_vec(),
+            sc::equality(&ext_challenges::<E, _>(ch, site(0, 5), 10)?),
+        )
+    };
     let beta = &tags[tags.len() - count - 1..tags.len() - 1];
     let gamma = tags[tags.len() - 1];
     let gate = compress.then(|| mlp::Gate::new(rows, &a, &b, &tau, tags, more));
-    let mut hidden = take(&mut data, 2, rows * K);
-    let mut goal = dot(&weighted(&hidden, &sel, K), &h);
+    let tag = tags[N_OPS + answer];
+    let mut goal = if let Some(f) = &first {
+        tag * f.claim
+    } else {
+        dot(&weighted(&hidden, &sel, K), &h)
+    };
     let mut xp = vec![E::zero(); SHARDS * AREA];
     let mut lo = vec![E::zero(); PLANES * count];
     let mut offsets = lo.clone();
@@ -583,6 +650,12 @@ fn inputs(
         u,
         (if chat { 3 * PLANES } else { BODY * rows * 54 }) + answer * HEAD_TILES * 9
     );
+    let projected = if let Some(f) = first {
+        f.bind(&mut xp, &a, tag);
+        f.rows
+    } else {
+        vec![]
+    };
     let tables = beta
         .iter()
         .enumerate()
@@ -605,6 +678,7 @@ fn inputs(
         .collect();
     Ok((
         Check {
+            projected,
             ids,
             a,
             sel,
@@ -621,7 +695,9 @@ fn inputs(
 // First eliminate the shared input index j. The initial term for a tied
 // embedding read can use just the rows selected by the public IDs.
 struct Raw<'a> {
+    ready: bool,
     cells: &'a [Arc<Slab>],
+    cache: Option<&'a aligned::Cache>,
     retain: &'a mut dyn FnMut(usize, Vec<i16>) -> Result<()>,
 }
 fn contract(ids: &[usize], sel: &[E], a: &[E], source: &mut Raw<'_>) -> Result<(Vec<E>, Vec<E>)> {
@@ -861,9 +937,6 @@ impl Prefix {
                 )))
             }
         }
-        for m in &mut mass {
-            *m *= z.beta;
-        }
         Self { matrix, mass }
     }
     fn merge(&mut self, next: Self) {
@@ -924,11 +997,82 @@ impl Prefix {
     }
 }
 
+// Akita.Moments. One row per four-cell key. The 25 mixed moments
+// replace the range polynomial only, never the signed numerical read.
+struct Moments {
+    powers: Vec<[E; 9]>,
+    rows: Vec<[E; 9]>,
+}
+impl Moments {
+    fn new(reader: &Reader) -> Self {
+        debug_assert_eq!(reader.lut.len(), 4096);
+        let powers = reader
+            .lut
+            .iter()
+            .map(|&x| {
+                let mut values = [E::one(); 9];
+                values[1] = x + x + E::one();
+                for i in 2..9 {
+                    values[i] = values[i - 1] * values[1]
+                }
+                values
+            })
+            .collect();
+        Self {
+            powers,
+            rows: vec![[E::zero(); 9]; 4096],
+        }
+    }
+    #[inline]
+    fn add(&mut self, p: Pack, w: E) {
+        let [x, y] = p.words();
+        if x == y && x.is_multiple_of(585) {
+            return;
+        }
+        let row = &mut self.rows[x];
+        row[0] += w;
+        for (v, &q) in row[1..].iter_mut().zip(&self.powers[y][1..]) {
+            *v += w * q;
+        }
+    }
+    fn samples(self, pts: [E; 9]) -> [E; 9] {
+        let mut sums = [E::zero(); 25];
+        for (p, row) in self.powers.iter().zip(self.rows) {
+            for r in 0..=4 {
+                for j in 0..=2 * r {
+                    sums[r * r + j] += p[j] * row[2 * r - j];
+                }
+            }
+        }
+        let div = ext(scalar(256)).inverse().unwrap();
+        pts.map(|t| {
+            let mut z = E::zero();
+            let mut u = [E::one(); 9];
+            let mut v = u;
+            for j in 1..=8 {
+                u[j] = u[j - 1] * (E::one() - t);
+                v[j] = v[j - 1] * t;
+            }
+            for (r, c) in [11025, -12916, 1974, -84, 1].into_iter().enumerate() {
+                let mut choose = 1;
+                for j in 0..=2 * r {
+                    z += sums[r * r + j] * u[j] * v[2 * r - j] * ext(scalar(c * choose));
+                    choose = choose * (2 * r - j) as i64 / (j + 1) as i64;
+                }
+            }
+            z * div
+        })
+    }
+}
+
 // A pair of three-bit cells has only 64 possible folded values, for
 // every first challenge. Four consecutive cells have 4,096 keys. The
 // actual row weights remain in full precision and can differ at every cell.
 struct DigitFold<'a> {
     raw: &'a [Pack],
+    classes: Vec<E>,
+    prior: E,
+    grid: [E; 10],
     data: Vec<E>,
     column: Vec<E>,
     planes: Vec<E>,
@@ -946,6 +1090,9 @@ impl<'a> DigitFold<'a> {
         let planes = sc::equality(&z.tau[10..]);
         Self {
             raw,
+            classes: vec![],
+            prior: E::zero(),
+            grid: [E::zero(); 10],
             data: Vec::new(),
             column: z.a.clone(),
             planes,
@@ -960,7 +1107,7 @@ impl<'a> DigitFold<'a> {
             self.data[i]
         }
     }
-    fn message(&self, z: &Table, point: &[E], reader: &Reader) -> [E; 9] {
+    fn message(&mut self, z: &Table, point: &[E], reader: &Reader) -> [E; 9] {
         let j = point.len();
         debug_assert!(j >= 2);
         let mut msg = [E::zero(); 9];
@@ -982,6 +1129,7 @@ impl<'a> DigitFold<'a> {
         let width = 1 << (9 - j);
         let suffix = sc::equality(&z.tau[j + 1..10]);
         let weight = z.beta * sc::product_point(&z.tau[..j], point);
+        let mut moments = (j == 2 && reader.depth > 2).then(|| Moments::new(reader));
         let [mut f0, mut f1, mut f2] = [E::zero(); 3];
         for u in 0..PLANES {
             let (lo, b, q) = (z.lo[u], z.offsets[u], self.quad[u]);
@@ -989,8 +1137,17 @@ impl<'a> DigitFold<'a> {
                 let idx = 2 * (u * width + i);
                 let scale = c * self.planes[u];
                 let (x, y) = (self.read(reader, idx), self.read(reader, idx + 1));
-                for (dst, t) in msg.iter_mut().zip(pts) {
-                    *dst += scale * range_test(x + (y - x) * t)
+                if let Some(m) = &mut moments {
+                    m.add(self.raw[idx / 2], scale);
+                } else {
+                    // Evaluate eight samples of the octal term only.
+                    msg[0] += scale * range_test(if z.tau[j] == E::zero() { y } else { x });
+                    let delta = y - x;
+                    let mut at = y;
+                    for dst in &mut msg[1..8] {
+                        at += delta;
+                        *dst += scale * range_test(at);
+                    }
                 }
                 let left = self.column[2 * i] * lo + b + q * x;
                 let right = self.column[2 * i + 1] * lo + b + q * y;
@@ -999,6 +1156,31 @@ impl<'a> DigitFold<'a> {
                 f2 += (y - x) * (right - left)
             }
         }
+        if let Some(m) = moments {
+            let mut grid = pts;
+            if z.tau[j] == E::zero() {
+                grid[0] = E::one();
+            }
+            msg = m.samples(grid);
+        }
+        let g = &mut self.grid;
+        let t = z.tau[j];
+        if t == E::zero() {
+            g[0] = self.prior;
+            g[1] = msg[0];
+            msg[0] = self.prior;
+        } else {
+            g[0] = msg[0];
+            g[1] = (self.prior - (E::one() - t) * g[0]) * t.inverse().unwrap()
+        }
+        g[2..9].copy_from_slice(&msg[1..8]);
+        // Vanishing ninth difference before multiplying by eq(tau_j,t).
+        g[9] = g[0]
+            + ext(scalar(9)) * (g[8] - g[1])
+            + ext(scalar(36)) * (g[2] - g[7])
+            + ext(scalar(84)) * (g[6] - g[3])
+            + ext(scalar(126)) * (g[4] - g[5]);
+        msg[8] = g[9];
         for (dst, t) in msg.iter_mut().zip(pts) {
             *dst = (*dst) * weight * factor(z.tau[j], t) + f0 + (f1 - f0) * t + f2 * t * (t - E::one());
             for &(k, c) in &z.sparse {
@@ -1014,6 +1196,25 @@ impl<'a> DigitFold<'a> {
     fn advance(&mut self, z: &Table, point: &[E], reader: &Reader) {
         let j = point.len() - 1;
         let t = point[j];
+        if j == 1 {
+            // The per-slab four-cell histogram predates merging with H.
+            let pairs = pair_table(point[0]);
+            for (k, m) in std::mem::take(&mut self.classes).into_iter().enumerate() {
+                let x = pairs[k % 64];
+                self.prior += m * range_test(x + (pairs[k / 64] - x) * t);
+            }
+        } else if (2..9).contains(&j) {
+            let mut v = self.grid;
+            self.prior = v[0];
+            let mut coeff = E::one();
+            for d in 1..=8 {
+                for i in 0..9 - d {
+                    v[i] = v[i + 1] - v[i]
+                }
+                coeff *= (t - ext(scalar(d as i64 - 1))) * ext(scalar(d as i64)).inverse().unwrap();
+                self.prior += coeff * v[0]
+            }
+        }
         if j + 1 == reader.depth {
             self.data = (0..(1 << (VARS - reader.depth)))
                 .map(|i| {
@@ -1053,10 +1254,10 @@ fn reduce_all(
     req: &[u8],
     hints: &[u8],
     kind: Mode,
-    digits: Option<Raw<'_>>,
+    mut digits: Option<Raw<'_>>,
 ) -> Result<Evaluations> {
     public_bytes(ch, site(0, 0), bind)?;
-    let (mut z, r) = inputs(ch, model, req, hints, kind)?;
+    let (mut z, r) = inputs(ch, model, req, hints, kind, digits.as_mut())?;
     let count = z.tables.len();
     let mut goal = z.goal;
     let mut xp = std::mem::take(&mut z.xp);
@@ -1067,19 +1268,31 @@ fn reduce_all(
         .collect::<BTreeSet<_>>();
     let ordinary = (0..SHARDS).filter(|l| !active.contains(l)).collect::<Vec<_>>();
     let mut reader = Reader::new(digits.is_some())?;
+    let cache = digits.as_ref().and_then(|d| d.cache);
     let aux = digits.as_ref().map(|d| &d.cells[count..]);
     let (mut w, mut e, mut witness) = if let Some(mut src) = digits {
-        let (w, e) = contract(&z.ids, &z.sel, &z.a, &mut src)?;
-        let folds = src
+        let (w, e) = if matches!(kind, Mode::Rows | Mode::Aligned) {
+            (std::mem::take(&mut z.projected), vec![])
+        } else {
+            contract(&z.ids, &z.sel, &z.a, &mut src)?
+        };
+        let mut folds = src
             .cells
             .iter()
             .zip(&z.tables)
             .map(|(cells, table)| DigitFold::new(cells, table))
             .collect::<Vec<_>>();
         let mut prefix = folds
-            .iter()
+            .iter_mut()
             .zip(&z.tables)
-            .map(|(fold, table)| Prefix::new(fold.raw, table, &fold.planes))
+            .map(|(fold, table)| {
+                let mut q = Prefix::new(fold.raw, table, &fold.planes);
+                fold.classes = q.mass.clone();
+                for m in &mut q.mass {
+                    *m *= table.beta
+                }
+                q
+            })
             .reduce(|mut sum, piece| {
                 sum.merge(piece);
                 sum
@@ -1088,23 +1301,39 @@ fn reduce_all(
         if let (Some(gate), Some(raw)) = (&mut z.gate, aux) {
             gate.prepare(raw, &z.tables[0].tau, &mut prefix.mass)?
         }
+        if let Some(dir) = std::env::var_os("AKITA_PROBE_DIR") {
+            // Offline GPU differential test only, never passed to the verifier.
+            let bytes =
+                z.a.iter()
+                    .chain(&w)
+                    .flat_map(|x| x.coeffs)
+                    .flat_map(|x| x.to_canonical_u64().to_le_bytes())
+                    .collect::<Vec<_>>();
+            fs::write(std::path::PathBuf::from(dir).join("projection.bin"), bytes)?;
+        }
         (w, e, Some((prefix, folds)))
     } else {
         Default::default()
     };
     let mut u = Vec::with_capacity(VARS);
     let mut ends = vec![(vec![], E::zero()); SHARDS + count];
+    let probe = std::env::var_os("AKITA_PROBE_DIR").filter(|_| witness.is_some());
+    let mut range_check = z.tables[0].tau.clone();
     for j in 0..VARS {
         let mut msg = [E::zero(); 9];
-        if let Some((prefix, ds)) = &witness {
+        if let Some((prefix, ds)) = &mut witness {
             if j < 2 {
                 msg = prefix.message(&z.tables[0], &u);
             } else {
-                for (d, table) in ds.iter().zip(&z.tables) {
+                for (d, table) in ds.iter_mut().zip(&z.tables) {
                     for (x, y) in msg.iter_mut().zip(d.message(table, &u, &reader)) {
                         *x += y
                     }
                 }
+            }
+            if probe.is_some() && (2..10).contains(&j) {
+                range_check.push(ds[0].prior);
+                range_check.extend(ds[0].grid);
             }
             for (v, t) in msg.iter_mut().zip(samples()) {
                 *v += value(&e, &hx, t);
@@ -1147,6 +1376,31 @@ fn reduce_all(
             }
         }
         if let Some((_, ds)) = &witness {
+            if let Some(cache) = cache {
+                match j + 1 {
+                    1 => {
+                        let prefix = [&u[..1], &r[7..], &r[..7]].concat();
+                        for (l, v) in w.as_chunks::<{ AREA / 2 }>().0.iter().enumerate() {
+                            cache.save(l, &prefix, v)?;
+                        }
+                    }
+                    12 => {
+                        for (l, d) in ds.iter().enumerate() {
+                            cache.save(SHARDS + l, &u, &d.data)?;
+                        }
+                        let gate = z.gate.as_ref().ok_or("missing gate")?;
+                        for tile in 0..2 {
+                            cache.save(SHARDS + 4 + tile, &u, &gate.partial(tile, 12))?;
+                        }
+                    }
+                    13 => cache.save(
+                        SHARDS + 6,
+                        &u,
+                        &z.gate.as_ref().ok_or("missing gate")?.partial(2, 13),
+                    )?,
+                    _ => (),
+                }
+            }
             if j + 1 == reader.depth {
                 let folds = ds.iter().map(|d| d.data.capacity()).sum::<usize>()
                     + z.gate.as_ref().map_or(0, mlp::Gate::capacity);
@@ -1161,7 +1415,7 @@ fn reduce_all(
             }
             reader.advance(p)
         }
-        if j == 9 {
+        if j == 9 && !active.is_empty() {
             // At the new column point a dense row check and the selected
             // row check become two linear forms on the same 16,384 values.
             let hv = hx[0];
@@ -1203,6 +1457,20 @@ fn reduce_all(
             }
         }
     }
+    if let Some(dir) = probe {
+        let dest = std::path::PathBuf::from(dir);
+        if let Some(cache) = cache {
+            cache.export(&dest)?;
+        }
+        for (name, values) in [("point.bin", &u), ("range.bin", &range_check)] {
+            let bytes = values
+                .iter()
+                .flat_map(|x| x.coeffs)
+                .flat_map(|x| x.to_canonical_u64().to_le_bytes())
+                .collect::<Vec<_>>();
+            fs::write(dest.join(name), bytes)?;
+        }
+    }
     let mut claim = vec![E::zero(); active.len() + count];
     if let Some((_, ds)) = witness {
         claim[..active.len()].copy_from_slice(&e);
@@ -1238,6 +1506,11 @@ fn reduce_all(
     }
     if let Some(gate) = z.gate {
         gate.bind(&u, &mut ends)
+    }
+    if kind == Mode::Aligned {
+        for (i, (point, _)) in ends.iter_mut().enumerate() {
+            *point = aligned::permute(i, point);
+        }
     }
     Ok(ends)
 }

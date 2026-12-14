@@ -34,3 +34,20 @@ for mode in mlp-jp mlp-en; do
   echo "$mode"
   python3 "$here/check.py" "$exe" "$dir/$mode"
 done
+# Same input, registration, hints and commitments. Only these two files differ.
+shasum -a 256 -c rows.sha256
+for n in jp en; do cp -R "$dir/mlp-$n" "$dir/rows-$n"; done
+tar -xf rows.tar.xz -C "$dir"
+for mode in rows-jp rows-en; do
+  echo "$mode"
+  python3 "$here/check.py" "$exe" "$dir/$mode" rows
+done
+# Same model, schedule, public request and hints. The aligned layout
+# has its own weight registration and fresh digit commitments.
+shasum -a 256 -c aligned.sha256
+for n in jp en; do cp -R "$dir/mlp-$n" "$dir/aligned-$n"; done
+tar -xf aligned.tar.xz -C "$dir"
+for mode in aligned-jp aligned-en; do
+  echo "$mode"
+  python3 "$here/check.py" "$exe" "$dir/$mode" aligned
+done

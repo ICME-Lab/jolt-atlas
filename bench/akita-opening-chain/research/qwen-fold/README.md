@@ -52,7 +52,7 @@ PY
 |separate_output|第1層の独立した最終出力|
 |verifier_total|proof、setup、public_data、separate_output の合計|
 
-MAC は形状から数えた積和の個数。CUDA 時間や最大メモリの比較を含まない。証明器は Akita の CPU バックエンド。GPU の照合は推論の意味だけを検査する。
+MAC は形状から数えた積和の個数。CUDA 時間や最大メモリの比較を含まない。証明器は Akita の CPU バックエンド。Apple GPU での行縮約と各処理の分離計測については末尾を参照。
 
 ## 証人と証明の再生成
 
@@ -176,3 +176,55 @@ python3 "$here/trace.py" --stream . "$tmp/input" --mlp | "$exe" stream mlp "$tmp
 ```
 
 [計数の範囲](../../../../research/intents/I096-residency.md)と[配列容量と走査の比較](../../results/qwen3-fold/residency.csv)を参照。
+
+## 埋め込みを先に検査して重みの開示を共有する
+
+[rows](../../../../research/intents/I099-row-first.md) と [aligned](../../../../research/intents/I103-aligned.md) は同じ桁と補助値を使う。後者は Akita の部分評価が行と列の帰着の途中で現れるように重みの登録順と桁の読出しを変える。どちらも全28層で T=P+R−1≤27、R≤12。検証器の配布用には `mlp.tar.xz` を基に、各方式で異なるファイルだけを保存した。`replay.sh` は両方を復元する。
+
+以下の例は `here`、`tmp`、`exe`、`exporter`、`Q` が上記の設定で、証人を再生成する場合。中間の出力は外部に公開しない。直接指定する依頼の代わりに配布した入力を使う。
+
+```sh
+tar -xf "$here/../../results/qwen3-fold/mlp.tar.xz" -C "$tmp"
+for n in jp en; do
+  d="$tmp/align-$n"
+  python3 "$here/trace.py" "$Q" "$d" "$exporter" --request "$tmp/mlp-$n/request" --mlp
+  (cd "$d" && "$exe" plan aligned && "$exe" register aligned &&
+    AKITA_PROBE_DIR="$d" AKITA_PARTIALS=check "$exe" prove aligned request &&
+    "$exe" verify aligned "$tmp/mlp-$n/request")
+done
+python3 "$here/keys.py" "$tmp/align-jp" "$tmp/keys"
+(cd "$tmp/align-jp" && AKITA_KEYS="$tmp/keys" AKITA_ROW_SPLIT=7 "$exe" prove aligned request "$tmp/align-en")
+python3 "$here/check.py" "$exe" "$tmp/align-jp" aligned
+python3 "$here/false.py" "$exe" "$tmp/align-jp" aligned
+```
+
+`rows` も `plan`、`register`、`prove`、`verify` で同様に生成できる。各方式の登録を混ぜない。`AKITA_PARTIALS` は aligned に対して `direct` で標準カーネル、`check` で標準計算との全座標比較、既定の `reuse` で中間値を採用する。`AKITA_KEYS` は低い8ビットのマスク表と疎な補正の格納先。`AKITA_ROW_SPLIT` は埋め込みの検査で行を分ける下位ビット数で0から10を取る。マスクを指定しても秘匿しない。ここでのマスクはビット配列を表す。
+
+### Apple GPU の使用
+
+通常のビルドには Metal は不要。以下は Apple シリコン上でホストと GPU が1枚の重み表を[共有する検査](../../../../research/intents/I105-shared-source.md)。共有ビルドで `AKITA_RESIDENT=1` を指定した aligned 証明に限り、実際の行縮約を Metal に送る。2件目は同一プロセスでハンドルを保持する。別プロセスで検証するときは通常ビルドを使える。ファイルを切り離す検査では同じファイルシステム上の一時的なハードリンクを使う。
+
+```sh
+AKITA_METAL=1 "$here/build.sh" "$tmp/akita" "$tmp/device"
+gpu="$tmp/device/target/release/akita-fold-check"
+(cd "$tmp/align-jp" && AKITA_RESIDENT=1 AKITA_PARTIALS=check AKITA_KEYS="$tmp/keys" \
+  "$gpu" prove aligned request "$tmp/align-en")
+python3 "$here/resident.py" "$gpu" "$tmp/keys" "$tmp/align-jp" "$tmp/align-en"
+```
+
+分離計測用の入力は証明者の `AKITA_PROBE_DIR` に生成する。以下の比較は既に確定した乱数を使い、同期と転送、全体のピークは測らない。行縮約と範囲検査には `rows` の入力、部分評価には `aligned` の入力を使用した。下の例は全て同じ aligned の入力で実行する。`range` は D の先頭1枚、`partials` は全群。`projection` と `partials` は複数の配置を測るため、証明器より多くの重みの領域を使う。計測ファイルの `gpu_ms` は各コマンドバッファの GPU 時間で、ウォームアップを含めない。
+
+```sh
+for test in projection range partials; do
+  xcrun clang++ -std=c++17 -O3 -fobjc-arc -Wall -Wextra -Werror -framework Foundation \
+    -framework Metal "$here/$test.mm" -o "$tmp/$test"
+done
+for n in jp en; do
+  d="$tmp/align-$n"
+  "$tmp/projection" "$here/projection.metal" "$d" "$tmp/keys" "$tmp/projection-$n.csv"
+  "$tmp/range" "$here" "$d" "$tmp/combined-$n.csv" "$tmp/moments-$n.csv"
+  "$tmp/partials" "$here" "$d" "$tmp/balanced-$n.csv"
+done
+```
+
+[桁の値域](../../../../research/intents/I101-range-cost.md)、[モーメント](../../../../research/intents/I102-moments.md)、[共有時の費用](../../../../research/intents/I105-shared-source.md)と[先行研究との関係](../../../../research/intents/I104-prior-work.md)を参照。

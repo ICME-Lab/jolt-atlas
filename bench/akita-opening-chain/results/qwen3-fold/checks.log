@@ -151,3 +151,175 @@ mlp-en packed stream verified with same bytes
 response shared packed source verified with same bytes digit depth 7 packed 6291456 expanded 2097152 lookup 1048576 bytes
 chatjp shared packed source verified with same bytes digit depth 7 packed 25165824 expanded 8388608 lookup 1048576 bytes
 chatjp packed stream verified with same bytes
+all signed weights restored, mask and correction bytes 598329536 sha256 4a725374d5a357dfeb6fdbbbeaee73bb294654871191076667ae566f54e5ca83
+jp cold independent verify passed
+row split 7 blocks 14 tiles 12 selected bytes 25165824 partial bytes 1572864
+weight input bytes 1191968768 mask entries 0 new weight commitments 38
+digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes
+joint reduction passed, opening 45 groups
+commitment 1792 reduction 8528 opening 76414 core 86734 bridges 9059096 proof bytes 9145830
+verified first generated stop 151645
+accepted 11 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
+en cold independent verify passed
+row split 7 blocks 8 tiles 4 selected bytes 8388608 partial bytes 524288
+weight input bytes 1191968768 mask entries 0 new weight commitments 38
+digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes
+joint reduction passed, opening 45 groups
+commitment 1792 reduction 8528 opening 76400 core 86720 bridges 9411176 proof bytes 9497896
+verified first generated stop 151645
+accepted 9 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
+rows-jp split 7 keys vs direct matched 5ffb586d4adae34827d184db2faefe910ab9b61e4f729faf5f173257dcdbacba
+rows-en split 7 keys vs direct matched dab01060684a4f421dbba0dd8929a01f9d2e099f89f8b48c1a5903332464d004
+row split 7 blocks 14 tiles 12 selected bytes 25165824 partial bytes 1572864
+weight input bytes 598329536 mask entries 32768 new weight commitments 38
+row split 7 blocks 8 tiles 4 selected bytes 8388608 partial bytes 524288
+weight input bytes 598329536 mask entries 32768 new weight commitments 0
+rows-jp split 5 keys vs direct matched 5ffb586d4adae34827d184db2faefe910ab9b61e4f729faf5f173257dcdbacba
+rows-en split 5 keys vs direct matched dab01060684a4f421dbba0dd8929a01f9d2e099f89f8b48c1a5903332464d004
+row split 5 blocks 16 tiles 12 selected bytes 25165824 partial bytes 6291456
+weight input bytes 598329536 mask entries 32768 new weight commitments 38
+row split 5 blocks 10 tiles 4 selected bytes 8388608 partial bytes 2097152
+weight input bytes 598329536 mask entries 32768 new weight commitments 0
+rows-jp split 10 keys vs direct matched 5ffb586d4adae34827d184db2faefe910ab9b61e4f729faf5f173257dcdbacba
+rows-en split 10 keys vs direct matched dab01060684a4f421dbba0dd8929a01f9d2e099f89f8b48c1a5903332464d004
+row split 10 blocks 12 tiles 12 selected bytes 25165824 partial bytes 196608
+weight input bytes 598329536 mask entries 32768 new weight commitments 38
+row split 10 blocks 4 tiles 4 selected bytes 8388608 partial bytes 65536
+weight input bytes 598329536 mask entries 32768 new weight commitments 0
+rejected 139 changed statements or packets
+rows-jp packed stream matched direct separate proof
+rejected 138 changed statements or packets
+rows-en packed stream matched direct separate proof
+fresh rejection at the terminal identity input selection bit 0
+fresh rejection at the terminal identity input selection bit 7
+fresh rejection at the terminal identity input selection bit 10
+fresh rejection at the terminal identity gate complementary distance
+fresh rejection at the terminal identity gate integer carry
+accepted a different witness for the same zero gate
+rows-jp 86734 9145830 9492909
+rows-en 86720 9497896 9844979
+rows.tar.xz 172328 678fd5696359be350fef0aa079b41a323e290f1d98c77bd495979483f900bb85
+rows-jp Metal inputs
+65a7707d0ed852cd00a661f0854b55f6adbe6f393904772902552f6ab60bfb92  projection.bin
+e097e87af813b614e6c95834be6916d3caaa677e7260e75f33e0a62c013d1faf  point.bin
+Apple M3 Pro columns 582656 high 586288 unsplit exceptions 209 half L1 50029 low half L1 49373
+52 exact projections, including four warm-ups
+rows-en Metal inputs
+03e926c4735e369b39d431907744718c020baeac85f7d238da38927050816ecf  projection.bin
+066ddbf8b167fc12d0b212eae1d584da41753c498f1d90b441370d719d347637  point.bin
+Apple M3 Pro columns 582656 high 586288 unsplit exceptions 209 half L1 50029 low half L1 49373
+52 exact projections, including four warm-ups
+rows-jp range sample reference
+8049a1a91e46093ffb338ca2ef23232b01a737f09eea72f7f00ef4e828c59496  range.bin
+160 exact runs, 8 rounds each, all 16384 endpoints identical
+rows-en range sample reference
+39596ac0af758b9e1a690e37a27a33f37c9ced25e2ada0306d938d3f008531ae  range.bin
+160 exact runs, 8 rounds each, all 16384 endpoints identical
+rows-jp wide accumulators
+Apple M3 Pro columns 582656 high 586288 unsplit exceptions 209 half L1 50029 low half L1 49373
+78 exact projections, including six warm-ups
+rows-en wide accumulators
+Apple M3 Pro columns 582656 high 586288 unsplit exceptions 209 half L1 50029 low half L1 49373
+78 exact projections, including six warm-ups
+rows-jp third round and joint eight-round replay
+retained 1793939 pairs of 2097152
+68 exact third-round messages including four warm-ups
+retained 1793939 pairs of 2097152
+68 exact third-round messages including four warm-ups
+224 exact runs, 8 rounds each, all 16384 endpoints identical
+rows-en third round and joint eight-round replay
+retained 1862871 pairs of 2097152
+68 exact third-round messages including four warm-ups
+retained 1862871 pairs of 2097152
+68 exact third-round messages including four warm-ups
+224 exact runs, 8 rounds each, all 16384 endpoints identical
+rows-jp and rows-en grouped D and 14 octal gate lanes at depth 7
+hints, bits, reduction, opening, projection.bin, range.bin, point.bin all identical to direct
+aligned-jp stock partial comparison and inputs
+weight input bytes 1191968768 mask entries 0 new weight commitments 38
+digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes
+joint reduction passed, opening 45 groups
+consumed 45 aligned partials, 337920 extension elements, stock comparison true
+commitment 1792 reduction 8528 opening 76421 core 86741 bridges 9059096 proof bytes 9145837
+verified first generated stop 151645
+accepted 11 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
+80fe64e12f382f034d9174e74830de6f630483afe7b3d093476f051d881a3b9b  projection.bin
+31dd5e28eac9efe9d152ac083c1097cf94389eb0a58b3cc36a2ddb6fb1dd3f5b  point.bin
+5f1c089e7579ce252edd554c44cdbe3d324fef2d2b5c2aa06a8eb010743e9acf  range.bin
+a8de879c6bbe588a642a8a8d074f14230d98234fda8b3cc109bcb7428ca41604  partials.bin
+13 full comparisons, 337920 partials, both decoders identical on 117440512 cells
+aligned-en stock partial comparison and inputs
+weight input bytes 1191968768 mask entries 0 new weight commitments 38
+digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes
+joint reduction passed, opening 45 groups
+consumed 45 aligned partials, 337920 extension elements, stock comparison true
+commitment 1792 reduction 8528 opening 76403 core 86723 bridges 9411176 proof bytes 9497899
+verified first generated stop 151645
+accepted 9 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
+62196c4cab3cab0a043dd413532274d09d713923347e44535c9ab8c4087d13ae  projection.bin
+0ebdddfc2ee1ee56f7d287168fe0db4f96cb068451c256370b15d6b1a04ff288  point.bin
+4ceb2e31ffea135003cd565891506104f237cd27242fd9ed2f5c6cb5d01b3bfc  range.bin
+cc3815b46a1d7b2a15841f3f5c8ffd3d5d80e8271c2089f2aca73b5403e54470  partials.bin
+13 full comparisons, 337920 partials, both decoders identical on 117440512 cells
+aligned jp then en direct, matched both stock-comparison packets
+row split 7 blocks 14 tiles 12 selected bytes 25165824 partial bytes 1572864
+weight input bytes 598329536 mask entries 32768 new weight commitments 38
+digit depth 2 packed 44040192 expanded 447741952 lookup 1024 bytes
+row split 7 blocks 8 tiles 4 selected bytes 8388608 partial bytes 524288
+weight input bytes 598329536 mask entries 32768 new weight commitments 0
+digit depth 2 packed 44040192 expanded 447741952 lookup 1024 bytes
+aligned jp then en reuse, matched both stock-comparison packets
+row split 5 blocks 16 tiles 12 selected bytes 25165824 partial bytes 6291456
+weight input bytes 598329536 mask entries 32768 new weight commitments 38
+digit depth 9 packed 44040192 expanded 3497984 lookup 4194304 bytes
+consumed 45 aligned partials, 337920 extension elements, stock comparison false
+row split 5 blocks 10 tiles 4 selected bytes 8388608 partial bytes 2097152
+weight input bytes 598329536 mask entries 32768 new weight commitments 0
+digit depth 9 packed 44040192 expanded 3497984 lookup 4194304 bytes
+consumed 45 aligned partials, 337920 extension elements, stock comparison false
+aligned stream, packet mutation and rebuilt witnesses
+rejected 139 changed statements or packets
+aligned-jp packed stream matched direct separate proof
+rejected 138 changed statements or packets
+aligned-en packed stream matched direct separate proof
+fresh rejection at the terminal identity input selection bit 0
+fresh rejection at the terminal identity input selection bit 7
+fresh rejection at the terminal identity input selection bit 10
+fresh rejection at the terminal identity gate complementary distance
+fresh rejection at the terminal identity gate integer carry
+accepted a different witness for the same zero gate
+shared resident check, both aligned verifier packets reproduced
+resident load bytes 598329536 new weight commitments 38
+row split 7 blocks 14 tiles 12 selected bytes 0 partial bytes 1572864
+shared Metal row projection Apple M3 Pro active 557 cached 12 identical buffers 38
+consumed 45 aligned partials, 337920 extension elements, stock comparison true
+resident load bytes 0 new weight commitments 0
+row split 7 blocks 8 tiles 4 selected bytes 0 partial bytes 524288
+shared Metal row projection Apple M3 Pro active 565 cached 4 identical buffers 38
+consumed 45 aligned partials, 337920 extension elements, stock comparison true
+accepted 11 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
+accepted 9 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
+shared resident reuse, both aligned verifier packets reproduced
+resident load bytes 1191968768 new weight commitments 38
+row split 5 blocks 10 tiles 4 selected bytes 0 partial bytes 2097152
+shared Metal row projection Apple M3 Pro active 565 cached 4 identical buffers 38
+consumed 45 aligned partials, 337920 extension elements, stock comparison false
+resident load bytes 0 new weight commitments 0
+row split 5 blocks 16 tiles 12 selected bytes 0 partial bytes 6291456
+shared Metal row projection Apple M3 Pro active 557 cached 12 identical buffers 38
+consumed 45 aligned partials, 337920 extension elements, stock comparison false
+accepted 11 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
+accepted 9 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
+resident load bytes 598329536 new weight commitments 38
+detached all 38 mask files before the first projection
+row split 7 blocks 14 tiles 12 selected bytes 0 partial bytes 1572864
+shared Metal row projection Apple M3 Pro active 557 cached 12 identical buffers 38
+consumed 45 aligned partials, 337920 extension elements, stock comparison false
+resident load bytes 0 new weight commitments 0
+row split 7 blocks 8 tiles 4 selected bytes 0 partial bytes 524288
+shared Metal row projection Apple M3 Pro active 565 cached 4 identical buffers 38
+consumed 45 aligned partials, 337920 extension elements, stock comparison false
+identical jp packet without weight files
+identical en packet without weight files
+rejected unsafe signed accumulator before GPU dispatch
+fresh build, 20 verifier cases across five archives passed, 933 packet mutations rejected

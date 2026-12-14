@@ -268,7 +268,9 @@ struct Ends {
 }
 fn range_test(d: E) -> E {
     let s = d * (d + E::one());
-    s * (s - ext(scalar(2))) * (s - ext(scalar(6))) * (s - ext(scalar(12)))
+    let q = s * (s - ext(scalar(12)));
+    let twice = s + s;
+    q * (q + twice + twice + ext(scalar(12)))
 }
 fn polynomial(d: E, linear: E, quad: E, weight: E, packed: bool) -> E {
     if packed {
@@ -870,10 +872,12 @@ fn main() -> Result<()> {
     match std::env::args().nth(2).as_deref() {
         Some("response") => response::run(response::Mode::Short),
         Some("chat") => response::run(response::Mode::Chat),
+        Some("aligned") => response::run(response::Mode::Aligned),
+        Some("rows") => response::run(response::Mode::Rows),
         Some("mlp") => response::run(response::Mode::Mlp),
         Some("block") => run::<3>(true),
         Some("packed") => run::<3>(false),
         Some("public") | None => run::<1>(false),
-        _ => Err("expected mlp, chat, response, block, packed or public".into()),
+        _ => Err("expected aligned, rows, mlp, chat, response, block, packed or public".into()),
     }
 }

@@ -40,3 +40,9 @@ import Akita.Alphabet
 import Akita.Residency
 import Akita.SharedRows
 import Akita.FixedKeys
+import Akita.Limbs
+import Akita.RangeCost
+import Akita.Moments
+import Akita.Scaling
+import Akita.Aligned
+import Akita.Resident

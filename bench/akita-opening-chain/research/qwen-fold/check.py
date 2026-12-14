@@ -27,6 +27,10 @@ with TemporaryDirectory() as d:
 
     kind = {256: "response", 1024: "chat", 1792: "mlp"}[len(files["bits"])]
 
+    if len(sys.argv) == 4:
+        assert sys.argv[3] in ("rows", "aligned") and kind == "mlp"
+        kind = sys.argv[3]
+
     def run():
         return subprocess.run(
             [exe, "verify", kind, "request"], cwd=d, check=False, capture_output=True, text=True
@@ -70,18 +74,26 @@ with TemporaryDirectory() as d:
             files["request"][:-4] + bytes(4),
             "first generated stop",
         )
-        if kind == "mlp":
+        if kind in ("mlp", "rows", "aligned"):
             ids = struct.unpack("<" + "I" * (p + r), files["request"][8:])
             active = len({i // 16384 for i in ids[:-1]})
+            prefix = 0
+            if kind in ("rows", "aligned"):
+                prefix = 20
+                active = 0
+                for j in range(20):
+                    flip(f"input row sample {j}", "reduction", 16 * j)
+                for j in range(38):
+                    flip(f"common point {j}", "reduction", 16 * (prefix + 14 * 9 + 84 + j))
             # Ten rounds, then 84 provisional W_down values. The ordinary
             # matrix values occur after the fourteenth round.
-            offset = 16 * (18 * 9 + 84 + 38 - active)
-            assert len(files["reduction"]) == 16 * (24 * 9 + 84 + 171 + 38 + 4)
+            offset = 16 * (prefix + 18 * 9 + 84 + 38 - active)
+            assert len(files["reduction"]) == 16 * (prefix + 24 * 9 + 84 + 171 + 38 + 4)
             for k in range(3):
                 flip(f"gate table {k}", "bits", (4 + k) * 256)
                 flip(f"gate value {k}", "reduction", offset + 16 * 57 * k)
             for j in [0, 40, 83]:
-                flip(f"down partial {j}", "reduction", 16 * (10 * 9 + j))
+                flip(f"down partial {j}", "reduction", 16 * (prefix + 10 * 9 + j))
         for j in range(1, 4):
             flip(f"additional commitment {j}", "bits", j * 256)
             flip(f"additional terminal {j}", "reduction", -16 * (j + 1))
@@ -97,7 +109,11 @@ with TemporaryDirectory() as d:
         ("last down", "hints", -4 * r - 2),
         ("digits", "bits", 0),
         ("sumcheck", "reduction", 0),
-        ("active opening value", "reduction", -32 if kind == "response" else -80),
+        (
+            "main reduction",
+            "reduction",
+            320 if kind in ("rows", "aligned") else (-32 if kind == "response" else -80),
+        ),
         ("digit opening value", "reduction", -16),
         ("opening", "opening", 0),
     ]:

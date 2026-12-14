@@ -9,9 +9,17 @@ mkdir "$dir"
 mkdir "$dir/src"
 sed "s|path = \"akita/|path = \"$akita/|" "$base/Cargo.toml" > "$dir/Cargo.toml"
 cp "$base/Cargo.lock" "$dir/"
-cp "$here"/main.rs "$here"/block.rs "$here"/response.rs "$here"/mlp.rs "$dir/src"
+cp "$here"/main.rs "$here"/block.rs "$here"/response.rs "$here"/mlp.rs "$here"/rows.rs "$here"/aligned.rs "$here"/resident.rs "$here"/projection.metal "$dir/src"
+printf '\n[features]\nmetal = []\n' >> "$dir/Cargo.toml"
 # Keep the existing equality, interpolation and protocol-channel implementation.
 sed '/^pub(super) enum Column/,$d;s/{Field, One,/{One,/' "$base/src/segment/sumcheck.rs" > "$dir/src/round.rs"
 cd "$dir"
-CARGO_TARGET_DIR="$PWD/target" cargo +1.99.1 build --jobs 4 --locked --release
+if [ "${AKITA_METAL:-0}" = 1 ]; then
+  xcrun clang++ -std=c++17 -O3 -fobjc-arc -Wall -Wextra -Werror -c "$here/resident.mm" -o resident.o
+  ar rcs libresident.a resident.o
+  CARGO_TARGET_DIR="$PWD/target" cargo +1.99.1 rustc --bin akita-fold-check --features metal --jobs 4 --locked --release -- \
+    -L "native=$PWD" -l static=resident -l framework=Foundation -l framework=Metal -l dylib=c++ -l dylib=objc
+else
+  CARGO_TARGET_DIR="$PWD/target" cargo +1.99.1 build --jobs 4 --locked --release
+fi
 echo "$PWD/target/release/akita-fold-check"

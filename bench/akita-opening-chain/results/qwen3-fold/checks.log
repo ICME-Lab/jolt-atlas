@@ -127,3 +127,27 @@ verified first generated stop 151645
 accepted 11 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
 accepted a different witness for the same zero gate
 packets, chats and mlp archives, 16 cases passed, rejected 379 changed statements or packets
+mlp-jp digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes proof matches 7bf7d4da241990ee48d9cc74e9a0604814b3eb576b7e9a726c201f3b0ca7f4c7
+mlp-en digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes proof matches b7f58b4415a56013d31c397df6ada1d6fd239521b9191daa9f3d18359f6bb5b4
+mlp-jp digit depth 4 packed 44040192 expanded 111935488 lookup 131072 bytes proof matches 7bf7d4da241990ee48d9cc74e9a0604814b3eb576b7e9a726c201f3b0ca7f4c7
+mlp-jp digit depth 10 packed 44040192 expanded 1748992 lookup 8388608 bytes proof matches 7bf7d4da241990ee48d9cc74e9a0604814b3eb576b7e9a726c201f3b0ca7f4c7
+mlp-jp digit depth 2 packed 44040192 expanded 447741952 lookup 1024 bytes proof matches 7bf7d4da241990ee48d9cc74e9a0604814b3eb576b7e9a726c201f3b0ca7f4c7
+response digit depth 7 packed 6291456 expanded 2097152 lookup 1048576 bytes proof matches c5ccd0d55b66c7fb2dee5af0f3af7ae3463dd0a43638a1b1c1850c9c9ddb1abe
+chatjp digit depth 7 packed 25165824 expanded 8388608 lookup 1048576 bytes proof matches 73362c7a3877afc3191ca7adc362bb04b40d86edf04da7e15f54dbc6a3731d8c
+mlp-jp digit depth 3 packed 44040192 expanded 223870976 lookup 65536 bytes proof matches 7bf7d4da241990ee48d9cc74e9a0604814b3eb576b7e9a726c201f3b0ca7f4c7
+mlp-jp digit depth 6 packed 44040192 expanded 27983872 lookup 524288 bytes proof matches 7bf7d4da241990ee48d9cc74e9a0604814b3eb576b7e9a726c201f3b0ca7f4c7
+mlp-jp digit depth 8 packed 44040192 expanded 6995968 lookup 2097152 bytes proof matches 7bf7d4da241990ee48d9cc74e9a0604814b3eb576b7e9a726c201f3b0ca7f4c7
+mlp-jp digit depth 5 packed 44040192 expanded 55967744 lookup 262144 bytes proof matches 7bf7d4da241990ee48d9cc74e9a0604814b3eb576b7e9a726c201f3b0ca7f4c7
+mlp-jp digit depth 9 packed 44040192 expanded 3497984 lookup 4194304 bytes proof matches 7bf7d4da241990ee48d9cc74e9a0604814b3eb576b7e9a726c201f3b0ca7f4c7
+mlp-jp stream with 7 tables verified and byte-identical
+mlp-en stream with 7 tables verified and byte-identical
+fresh rejection at the terminal identity gate complementary distance
+fresh rejection at the terminal identity gate integer carry
+accepted a different witness for the same zero gate
+mlp-jp shared packed source verified with same bytes digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes
+mlp-jp packed stream verified with same bytes
+mlp-en shared packed source verified with same bytes digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes
+mlp-en packed stream verified with same bytes
+response shared packed source verified with same bytes digit depth 7 packed 6291456 expanded 2097152 lookup 1048576 bytes
+chatjp shared packed source verified with same bytes digit depth 7 packed 25165824 expanded 8388608 lookup 1048576 bytes
+chatjp packed stream verified with same bytes

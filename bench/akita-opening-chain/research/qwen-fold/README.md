@@ -154,3 +154,25 @@ python3 "$here/false.py" "$exe" "$work"
 ## 数式と未確定の点
 
 [位置と因果性](../../../../research/intents/I084-causal.md)、[同点と差](../../../../research/intents/I085-greedy.md)、[全層の帰着](../../../../research/intents/I086-joint.md)、[短い桁の Fold](../../../../research/intents/I088-word-fold.md)、[全体費用](../../../../research/intents/I089-whole-cost.md)。[対話型算術の評価](../../../../research/intents/I081-tagged.md)は、先に誤差表が固定され、最終開示が正しいという条件付きである。Fiat–Shamir、Akita の仮定、登録の真正性、実装全体まで含めた安全性を Lean で証明したわけではない。
+
+## 桁の保持とラウンドの検査
+
+`prove` 用の `digits.i8` は従来どおり符号付き1バイトの列。`trace.py --stream` と `stream` は対で使う。パイプでは d+4 を下位ビットから3ビットずつ詰めた6 MiBの表を渡す。格納順は4表、`--mlp` の場合はさらにゲートの3表、その後に補助値。元の桁は Akita の署名付き整数の復号器と帰着で同じ配列を参照する。拡大体の配列を初めて作るラウンドを証明者だけで指定できる。既定は7で、速度の実測で決めた値ではない。
+
+```sh
+tar -xf "$here/../../results/qwen3-fold/mlp.tar.xz" -C "$tmp"
+for k in 2 3 4 5 6 7 8 9 10; do
+  (cd "$work" && AKITA_DIGIT_DEPTH=$k "$exe" prove mlp request &&
+   "$exe" verify mlp "$tmp/input")
+  for f in hints bits reduction opening; do cmp "$work/$f" "$tmp/mlp-en/$f"; done
+done
+```
+
+上は配布した英語の依頼を使う場合。日本語の例では比較先を `mlp-jp` に変える。逐次実行ではチャットの例と同じように `$work` から重みと登録ファイルだけを別の作業ディレクトリに用意し、その中で次を実行する。
+
+```sh
+python3 "$here/trace.py" --stream . "$tmp/input" --mlp | "$exe" stream mlp "$tmp/input"
+"$exe" verify mlp "$tmp/input"
+```
+
+[計数の範囲](../../../../research/intents/I096-residency.md)と[配列容量と走査の比較](../../results/qwen3-fold/residency.csv)を参照。

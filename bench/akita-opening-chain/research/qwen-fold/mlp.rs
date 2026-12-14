@@ -28,7 +28,7 @@ fn range(j: usize, x: E) -> E {
     }
 }
 
-fn evaluate(v: &Values, [g, u, d, h]: Coeff, tag: &[E; NT], inv: &[E; 3]) -> E {
+fn evaluate(v: &Values, [g, u, d, h]: Coeff, tag: &[E; NT], inv: &[E; 3], direct: bool) -> E {
     // Keys (k,j) select one of ten rows. Evaluate all charts in the
     // common Newton basis at a possibly non-Boolean sumcheck point.
     let [s, k, j] = [v[0], v[1], v[2]];
@@ -66,8 +66,10 @@ fn evaluate(v: &Values, [g, u, d, h]: Coeff, tag: &[E; NT], inv: &[E; 3]) -> E {
     let span = (E::one() - t) * (a + b) - width;
     let congruence = short * (v[7] + e(8) * v[8]) - rem - e(16) * carry;
     let mut checks = tag[LANES] * span + tag[LANES + 1] * congruence;
-    for (i, &q) in v.iter().enumerate() {
-        checks += tag[i] * range(i, q);
+    if direct {
+        for (i, &q) in v.iter().enumerate() {
+            checks += tag[i] * range(i, q);
+        }
     }
     g * gate + u * up + d * (act * up - rem) + h * checks
 }
@@ -80,21 +82,24 @@ struct Piece {
     data: Vec<Values>,
 }
 impl Piece {
-    fn read(&self, raw: &[Vec<i8>], idx: usize) -> Values {
+    fn read(&self, raw: &[Arc<Slab>], idx: usize, reader: &Reader) -> Values {
         if self.data.is_empty() {
             let bytes = &raw[self.tile];
-            std::array::from_fn(|k| e(i64::from(bytes[(self.block * LANES + k) * EACH + idx]) + 4))
+            std::array::from_fn(|k| reader.read(&bytes[(self.block * LANES + k) * (EACH / 8)..], idx) + e(4))
         } else {
             self.data[idx]
         }
     }
 
-    fn advance(&mut self, raw: &[Vec<i8>], p: E) {
+    fn advance(&mut self, raw: &[Arc<Slab>], p: E, reader: &Reader) {
+        if reader.level + 1 < reader.depth {
+            return;
+        }
         if self.data.is_empty() {
-            self.data = (0..EACH / 2)
+            self.data = (0..EACH >> reader.depth)
                 .map(|i| {
-                    let x = self.read(raw, 2 * i);
-                    let y = self.read(raw, 2 * i + 1);
+                    let x = self.read(raw, 2 * i, reader);
+                    let y = self.read(raw, 2 * i + 1, reader);
                     std::array::from_fn(|k| x[k] + p * (y[k] - x[k]))
                 })
                 .collect();
@@ -123,8 +128,112 @@ pub(super) struct Gate {
     pieces: Vec<Piece>,
     inv: [E; 3],
     claims: Vec<E>,
+    hist: Hist,
 }
+// Reflection is signed for the five-way key. Central all-two words
+// remain at a root for every affine prefix and need no bin.
+fn collect(m: &mut [E], n: usize, key: usize, w: E) {
+    let other = 2 * m.len() + n % 2 - 1 - key;
+    if key < other {
+        m[key] += w
+    } else if key > other {
+        if n == 5 {
+            m[other] -= w
+        } else {
+            m[other] += w
+        }
+    }
+}
+
+#[derive(Default)]
+struct Hist {
+    mass: [Vec<E>; 3],
+    tau: [E; 2],
+}
+impl Hist {
+    fn message(&self, point: &[E]) -> [E; 9] {
+        let mut result = [E::zero(); 9];
+        for (&(n, lane), m) in [(2usize, 0), (4, 13), (5, 1)].iter().zip(&self.mass) {
+            let mut pairs = vec![E::zero(); n * n / 2];
+            if point.is_empty() {
+                for (k, &w) in m.iter().enumerate() {
+                    collect(&mut pairs, n, k % (n * n), w * (E::one() - self.tau[1]));
+                    collect(&mut pairs, n, k / (n * n), w * self.tau[1])
+                }
+            }
+            for (v, t) in result.iter_mut().zip(samples()) {
+                let pair = |k: usize, r: E| {
+                    let x = e((k % n) as i64);
+                    x + r * (e((k / n) as i64) - x)
+                };
+                if let Some(&r) = point.first() {
+                    let h = m.iter().enumerate().fold(E::zero(), |s, (k, &w)| {
+                        let x = pair(k % (n * n), r);
+                        s + w * range(lane, x + t * (pair(k / (n * n), r) - x))
+                    });
+                    *v += factor(self.tau[0], r) * factor(self.tau[1], t) * h;
+                } else {
+                    let h = pairs
+                        .iter()
+                        .enumerate()
+                        .fold(E::zero(), |s, (k, &w)| s + w * range(lane, pair(k, t)));
+                    *v += factor(self.tau[0], t) * h;
+                }
+            }
+        }
+        result
+    }
+}
+
 impl Gate {
+    pub(super) fn prepare(&mut self, raw: &[Arc<Slab>], tau: &[E], octal: &mut [E]) -> Result<()> {
+        let weights = sc::equality(&tau[2..18]);
+        self.hist = Hist {
+            tau: [tau[0], tau[1]],
+            mass: [2usize, 4, 5].map(|n| vec![E::zero(); n.pow(4) / 2]),
+        };
+        for p in &self.pieces {
+            for j in 0..LANES {
+                let (n, which) = match j {
+                    0 | 2 | 15 => (2usize, 0),
+                    13 => (4, 1),
+                    1 => (5, 2),
+                    _ => (8, 3),
+                };
+                let mut local = vec![E::zero(); n.pow(4) / 2];
+                let start = (p.block * LANES + j) * (EACH / 8);
+                let lane = &raw[p.tile][start..start + EACH / 8];
+                for (i, k) in lane.iter().flat_map(|p| p.words()).enumerate() {
+                    let key = if n == 8 {
+                        k
+                    } else {
+                        let mut code = 0;
+                        for x in Pack::digits(k).into_iter().rev() {
+                            let u = (x + 4) as usize;
+                            if u >= n {
+                                return Err("gate alphabet".into());
+                            }
+                            code = n * code + u;
+                        }
+                        code
+                    };
+                    collect(&mut local, n, key, weights[i])
+                }
+                let bins = if n == 8 {
+                    &mut *octal
+                } else {
+                    &mut self.hist.mass[which]
+                };
+                for (m, h) in bins.iter_mut().zip(local) {
+                    *m += p.tag[j] * h
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn capacity(&self) -> usize {
+        self.pieces.iter().map(|p| p.data.capacity() * LANES).sum()
+    }
     pub(super) fn new(rows: usize, a: &[E], b: &[E], tau: &[E], matrix: &[E], tags: &[E]) -> Self {
         let factors = sc::equality(&tau[10..18]);
         let scale = e(16).inverse().unwrap();
@@ -164,6 +273,7 @@ impl Gate {
             pieces,
             inv: [2, 6, 24].map(|n| e(n).inverse().unwrap()),
             claims: vec![],
+            hist: Hist::default(),
         }
     }
 
@@ -187,20 +297,22 @@ impl Gate {
         ]
     }
 
-    pub(super) fn message(&self, round: usize, w: &[E], raw: &[Vec<i8>]) -> [E; 9] {
-        self.pieces
+    pub(super) fn message(&self, point: &[E], w: &[E], raw: &[Arc<Slab>], reader: &Reader) -> [E; 9] {
+        let round = point.len();
+        let mut msg = self
+            .pieces
             .par_iter()
             .map(|piece| {
                 let mut result = [E::zero(); 9];
                 for i in 0..(EACH >> (round + 1)) {
-                    let mut v = piece.read(raw, 2 * i);
-                    let next = piece.read(raw, 2 * i + 1);
+                    let mut v = piece.read(raw, 2 * i, reader);
+                    let next = piece.read(raw, 2 * i + 1, reader);
                     let dv: Values = std::array::from_fn(|k| next[k] - v[k]);
                     let mut c = self.coefficients(piece, round, 2 * i, w);
                     let right = self.coefficients(piece, round, 2 * i + 1, w);
                     let dc: Coeff = std::array::from_fn(|k| right[k] - c[k]);
                     // Only 0 and 2..9 are sent. The sum fixes the sample at one.
-                    result[0] += evaluate(&v, c, &piece.tag, &self.inv);
+                    result[0] += evaluate(&v, c, &piece.tag, &self.inv, round >= 2);
                     v = next;
                     c = right;
                     for slot in &mut result[1..] {
@@ -210,17 +322,25 @@ impl Gate {
                         for (x, y) in c.iter_mut().zip(&dc) {
                             *x += *y
                         }
-                        *slot += evaluate(&v, c, &piece.tag, &self.inv);
+                        *slot += evaluate(&v, c, &piece.tag, &self.inv, round >= 2);
                     }
                 }
                 result
             })
-            .reduce(|| [E::zero(); 9], |x, y| std::array::from_fn(|i| x[i] + y[i]))
+            .reduce(|| [E::zero(); 9], |x, y| std::array::from_fn(|i| x[i] + y[i]));
+        if round < 2 {
+            for (v, h) in msg.iter_mut().zip(self.hist.message(point)) {
+                *v += h
+            }
+        }
+        msg
     }
 
-    pub(super) fn advance(&mut self, round: usize, p: E, raw: Option<&[Vec<i8>]>) {
+    pub(super) fn advance(&mut self, round: usize, p: E, raw: Option<&[Arc<Slab>]>, reader: &Reader) {
         if let Some(src) = raw {
-            self.pieces.par_iter_mut().for_each(|piece| piece.advance(src, p));
+            self.pieces
+                .par_iter_mut()
+                .for_each(|piece| piece.advance(src, p, reader));
         }
         if round < 10 {
             fold(&mut self.a, p);
@@ -273,7 +393,7 @@ impl Gate {
             .collect();
         exchange_extension_group::<F, E, _>(ch, site(3, 2), &mut self.claims)?;
         for (piece, values) in self.pieces.drain(..).zip(self.claims.as_chunks::<LANES>().0) {
-            *goal -= evaluate(values, piece.coeff[0], &piece.tag, &self.inv);
+            *goal -= evaluate(values, piece.coeff[0], &piece.tag, &self.inv, true);
         }
         Ok(())
     }

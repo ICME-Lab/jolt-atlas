@@ -37,3 +37,6 @@ import Akita.Stopped
 import Akita.Gate
 import Akita.GateFold
 import Akita.Alphabet
+import Akita.Residency
+import Akita.SharedRows
+import Akita.FixedKeys

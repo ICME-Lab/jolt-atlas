@@ -3,8 +3,9 @@
 #[path = "mlp.rs"]
 mod mlp;
 use super::*;
-use akita_pcs::custom_source::SignedBlockPoly;
+use akita_pcs::custom_source::{SignedBlockDecoder, SignedBlockPoly};
 use std::io::Read;
+use std::sync::Arc;
 const CHAT: &[u8] = b"atlas/research/qwen3-s13/causal-28/first-eos-151645/v1";
 const DOMAIN: &[u8] = b"atlas/research/qwen3-s13/causal-28/greedy-4/v1";
 const BODY: usize = 28;
@@ -14,6 +15,13 @@ const VARS: usize = 24;
 const TILES: usize = 16;
 type Cfg = Signed<3>;
 
+fn live(l: usize) -> usize {
+    if l < BODY {
+        15 * K * K
+    } else {
+        (VOCAB - (l - BODY) * AREA).min(AREA) * K
+    }
+}
 fn weights(l: usize) -> Result<Vec<i16>> {
     let bytes = fs::read(format!("w{l:02}.i16"))?;
     if bytes.len() != 2 << VARS {
@@ -25,11 +33,7 @@ fn weights(l: usize) -> Result<Vec<i16>> {
         .iter()
         .map(|b| i16::from_le_bytes(*b))
         .collect();
-    let real = if l < BODY {
-        15 * K * K
-    } else {
-        (VOCAB - (l - BODY) * TILES * K).min(TILES * K) * K
-    };
+    let real = live(l);
     if w.iter().any(|x| !(-2048..2048).contains(x)) || w[real..].iter().any(|x| *x != 0) {
         return Err("registered range or padding".into());
     }
@@ -110,6 +114,11 @@ pub(super) fn run(kind: Mode) -> Result<()> {
         // that shard for the row contraction, after the online commitment.
         let mut retain = |l: usize, w: Vec<i16>| -> Result<()> {
             let p = &profiles.precommitteds[l];
+            // The checked padding is canonical zero. Akita zero-extends
+            // short signed polynomials to the full Boolean domain.
+            let mut w = w;
+            w.truncate(live(l));
+            w.shrink_to_fit();
             let source = backend.import_source(vec![SignedBlockPoly::i16(w, VARS)?])?;
             let c = backend.commit(&wc, &source, GroupContext::explicit(p))?;
             anchors.extend(coeff(&c.committed_group));
@@ -151,12 +160,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
         // Only the registered schedule is needed before each slab is complete.
         // Delay all verifier randomness until the last bridge has arrived.
         for i in 0..count {
-            let mut buf = vec![0; 1 << VARS];
-            input.read_exact(&mut buf)?;
-            let signed = buf.into_iter().map(|x| x as i8).collect::<Vec<_>>();
-            if signed.iter().any(|x| !(-4..4).contains(x)) {
-                return Err("digit source".into());
-            }
+            let slab = Slab::load(&mut input, streaming)?;
             let (family, profile) = if i + 1 == count {
                 (scheme.schedules(), &profiles.final_group)
             } else {
@@ -165,11 +169,11 @@ pub(super) fn run(kind: Mode) -> Result<()> {
                     &profiles.precommitteds[SHARDS + i],
                 )
             };
-            let source = backend.import_source(vec![SignedBlockPoly::i8(signed.clone(), VARS)?])?;
+            digits.push(slab.clone());
+            let source = backend.import_source(vec![SignedBlockPoly::decoded_i8(slab, 1 << VARS, VARS)?])?;
             let c = backend.commit(family, &source, GroupContext::explicit(profile))?;
             bits.extend(coeff(&c.committed_group));
             online.push(c);
-            digits.push(signed);
             eprintln!("committed table {}", i + 1);
         }
         let hints = if streaming {
@@ -196,6 +200,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
                 retain: &mut retain,
             }),
         )?;
+        drop(digits);
         if anchors != reg {
             return Err("weights differ from registration".into());
         }
@@ -616,7 +621,7 @@ fn inputs(
 // First eliminate the shared input index j. The initial term for a tied
 // embedding read can use just the rows selected by the public IDs.
 struct Raw<'a> {
-    cells: &'a [Vec<i8>],
+    cells: &'a [Arc<Slab>],
     retain: &'a mut dyn FnMut(usize, Vec<i16>) -> Result<()>,
 }
 fn contract(ids: &[usize], sel: &[E], a: &[E], source: &mut Raw<'_>) -> Result<(Vec<E>, Vec<E>)> {
@@ -663,9 +668,139 @@ struct Prefix {
     matrix: [[E; 4]; 4],
     mass: Vec<E>,
 }
-fn word(v: &[i8]) -> usize {
-    pair(v) + 64 * pair(&v[2..])
+// One immutable three-bit source serves both the reduction and Akita.
+struct Slab(Vec<Pack>);
+impl std::ops::Deref for Slab {
+    type Target = [Pack];
+    fn deref(&self) -> &[Pack] {
+        &self.0
+    }
 }
+impl SignedBlockDecoder for Slab {
+    fn decode_i8(&self, start: usize, out: &mut [i8]) {
+        let mut offset = 0;
+        while offset < out.len() {
+            let i = start + offset;
+            let [x, y] = self[i / 8].words();
+            let mut d = [0; 8];
+            d[..4].copy_from_slice(&Pack::digits(x));
+            d[4..].copy_from_slice(&Pack::digits(y));
+            let n = (out.len() - offset).min(8 - i % 8);
+            out[offset..offset + n].copy_from_slice(&d[i % 8..i % 8 + n]);
+            offset += n;
+        }
+    }
+}
+impl Slab {
+    fn load(input: &mut dyn Read, packed: bool) -> Result<Arc<Self>> {
+        let mut words = Vec::with_capacity(1 << (VARS - 3));
+        let mut buf = [0u8; 8192];
+        for _ in 0..(1 << (VARS - 13)) {
+            if packed {
+                let dst = &mut buf[..3072];
+                input.read_exact(dst)?;
+                words.extend(dst.as_chunks::<3>().0.iter().copied().map(Pack))
+            } else {
+                input.read_exact(&mut buf)?;
+                for v in buf.as_chunks::<8>().0 {
+                    let d = v.map(|b| b as i8);
+                    if d.iter().any(|x| !(-4..4).contains(x)) {
+                        return Err("digit source".into());
+                    }
+                    words.push(Pack::new(&d))
+                }
+            }
+        }
+        Ok(Arc::new(Self(words)))
+    }
+}
+#[derive(Clone, Copy)]
+struct Pack([u8; 3]);
+impl Pack {
+    fn new(v: &[i8; 8]) -> Self {
+        let word = |x: &[i8]| x.iter().rev().fold(0u16, |s, &x| 8 * s + (x + 4) as u16);
+        let (x, y) = (word(&v[..4]), word(&v[4..]));
+        Self([x as u8, ((x >> 8) | (y << 4)) as u8, (y >> 4) as u8])
+    }
+    fn words(self) -> [usize; 2] {
+        let [a, b, c] = self.0.map(usize::from);
+        [a + 256 * (b & 15), (b >> 4) + 16 * c]
+    }
+    fn digits(key: usize) -> [i8; 4] {
+        std::array::from_fn(|i| ((key >> (3 * i)) & 7) as i8 - 4)
+    }
+}
+
+// At depth j >= 2 the h-th piece of the address table contains
+// eq(r[2..j],h) times all possible four-cell reads at r[0..2].
+// Only the prover uses this table. No future challenge is assumed.
+struct Reader {
+    level: usize,
+    depth: usize,
+    lut: Vec<E>,
+}
+impl Reader {
+    fn new(prover: bool) -> Result<Self> {
+        let mut depth = 7;
+        if prover {
+            if let Ok(v) = std::env::var("AKITA_DIGIT_DEPTH") {
+                depth = v.parse()?;
+            }
+            if !(2..=10).contains(&depth) {
+                return Err("digit depth must be 2..10".into());
+            }
+        }
+        Ok(Self {
+            level: 0,
+            depth,
+            lut: vec![],
+        })
+    }
+    fn advance(&mut self, r: E) {
+        self.level += 1;
+        match self.level {
+            j if j >= self.depth => self.lut = vec![],
+            1 => self.lut = pair_table(r).to_vec(),
+            2 => {
+                self.lut = (0..4096)
+                    .map(|k| {
+                        let x = self.lut[k % 64];
+                        x + (self.lut[k / 64] - x) * r
+                    })
+                    .collect()
+            }
+            _ => {
+                let n = self.lut.len();
+                self.lut.resize(2 * n, E::zero());
+                for i in 0..n {
+                    let high = self.lut[i] * r;
+                    self.lut[n + i] = high;
+                    self.lut[i] -= high;
+                }
+            }
+        }
+    }
+    #[inline]
+    fn read(&self, src: &[Pack], idx: usize) -> E {
+        let j = self.level;
+        if j < 3 {
+            let i = idx << j;
+            let w = src[i / 8].words()[(i / 4) & 1];
+            return match j {
+                0 => ext(scalar(((w >> (3 * (i % 4))) & 7) as i64 - 4)),
+                1 => self.lut[(w >> (3 * (i % 4))) & 63],
+                _ => self.lut[w],
+            };
+        }
+        let size = 1 << (j - 3);
+        let data = &src[idx * size..(idx + 1) * size];
+        data.iter().enumerate().fold(E::zero(), |s, (i, p)| {
+            let [x, y] = p.words();
+            s + self.lut[8192 * i + x] + self.lut[8192 * i + 4096 + y]
+        })
+    }
+}
+
 fn pair_table(r: E) -> [E; 64] {
     std::array::from_fn(|i| {
         let a = ext(scalar((i % 8) as i64 - 4));
@@ -673,7 +808,7 @@ fn pair_table(r: E) -> [E; 64] {
     })
 }
 impl Prefix {
-    fn new(raw: &[i8], z: &Table, planes: &[E]) -> Self {
+    fn new(raw: &[Pack], z: &Table, planes: &[E]) -> Self {
         let suffix = sc::equality(&z.tau[2..10]);
         // Marginalize the shared row selector on both sides of the
         // four-cell boundary. No division by a challenge is required.
@@ -693,12 +828,12 @@ impl Prefix {
                 .collect::<Vec<_>>();
         let mut matrix = [[E::zero(); 4]; 4];
         let mut mass = vec![E::zero(); 2048];
-        for (u, plane) in raw.as_chunks::<K>().0.iter().enumerate() {
+        for (u, plane) in raw.as_chunks::<{ K / 8 }>().0.iter().enumerate() {
             let mut sums = [0i64; 4];
             let mut gram = [[0i64; 4]; 4];
             let mut reads = [E::zero(); 4];
-            for (i, d) in plane.as_chunks::<4>().0.iter().enumerate() {
-                let key = word(d);
+            for (i, key) in plane.iter().flat_map(|p| p.words()).enumerate() {
+                let d = Pack::digits(key);
                 mass[key.min(4095 - key)] += planes[u] * suffix[i];
                 for (a, &x) in d.iter().enumerate() {
                     let x = i64::from(x);
@@ -721,7 +856,9 @@ impl Prefix {
         }
         for &(k, c) in &z.sparse {
             for (a, row) in matrix.iter_mut().enumerate() {
-                row[k % 4] += c * ext(scalar(i64::from(raw[(k & !3) + a])))
+                row[k % 4] += c * ext(scalar(i64::from(
+                    Pack::digits(raw[k / 8].words()[(k / 4) & 1])[a],
+                )))
             }
         }
         for m in &mut mass {
@@ -791,7 +928,7 @@ impl Prefix {
 // every first challenge. Four consecutive cells have 4,096 keys. The
 // actual row weights remain in full precision and can differ at every cell.
 struct DigitFold<'a> {
-    raw: &'a [i8],
+    raw: &'a [Pack],
     data: Vec<E>,
     column: Vec<E>,
     planes: Vec<E>,
@@ -801,14 +938,11 @@ struct DigitFold<'a> {
 fn samples() -> [E; 9] {
     [0, 2, 3, 4, 5, 6, 7, 8, 9].map(|i| ext(scalar(i)))
 }
-fn pair(v: &[i8]) -> usize {
-    (v[0] + 4) as usize + 8 * (v[1] + 4) as usize
-}
 fn factor(y: E, x: E) -> E {
     E::one() - y + x * (y + y - E::one())
 }
 impl<'a> DigitFold<'a> {
-    fn new(raw: &'a [i8], z: &Table) -> Self {
+    fn new(raw: &'a [Pack], z: &Table) -> Self {
         let planes = sc::equality(&z.tau[10..]);
         Self {
             raw,
@@ -819,7 +953,14 @@ impl<'a> DigitFold<'a> {
             quad: z.quad.clone(),
         }
     }
-    fn message(&self, z: &Table, point: &[E]) -> [E; 9] {
+    fn read(&self, reader: &Reader, i: usize) -> E {
+        if self.data.is_empty() {
+            reader.read(self.raw, i)
+        } else {
+            self.data[i]
+        }
+    }
+    fn message(&self, z: &Table, point: &[E], reader: &Reader) -> [E; 9] {
         let j = point.len();
         debug_assert!(j >= 2);
         let mut msg = [E::zero(); 9];
@@ -847,7 +988,7 @@ impl<'a> DigitFold<'a> {
             for (i, &c) in suffix.iter().enumerate() {
                 let idx = 2 * (u * width + i);
                 let scale = c * self.planes[u];
-                let (x, y) = (self.data[idx], self.data[idx + 1]);
+                let (x, y) = (self.read(reader, idx), self.read(reader, idx + 1));
                 for (dst, t) in msg.iter_mut().zip(pts) {
                     *dst += scale * range_test(x + (y - x) * t)
                 }
@@ -862,30 +1003,25 @@ impl<'a> DigitFold<'a> {
             *dst = (*dst) * weight * factor(z.tau[j], t) + f0 + (f1 - f0) * t + f2 * t * (t - E::one());
             for &(k, c) in &z.sparse {
                 let ii = (k >> j) & !1;
-                let x = self.data[ii];
-                let y = self.data[ii + 1];
+                let x = self.read(reader, ii);
+                let y = self.read(reader, ii + 1);
                 let select = if k >> j & 1 == 1 { t } else { E::one() - t };
                 *dst += c * cell_weight(point, k) * select * (x + (y - x) * t)
             }
         }
         msg
     }
-    fn advance(&mut self, z: &Table, point: &[E]) {
+    fn advance(&mut self, z: &Table, point: &[E], reader: &Reader) {
         let j = point.len() - 1;
         let t = point[j];
-        if j == 1 {
-            let lut = pair_table(point[0]);
-            let words = (0..4096)
-                .map(|k| lut[k % 64] + (lut[k / 64] - lut[k % 64]) * t)
-                .collect::<Vec<_>>();
-            self.data = self
-                .raw
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|v| words[word(v)])
+        if j + 1 == reader.depth {
+            self.data = (0..(1 << (VARS - reader.depth)))
+                .map(|i| {
+                    let x = reader.read(self.raw, 2 * i);
+                    x + t * (reader.read(self.raw, 2 * i + 1) - x)
+                })
                 .collect();
-        } else if j > 1 {
+        } else if j >= reader.depth {
             fold(&mut self.data, t)
         }
         if j < 10 {
@@ -930,6 +1066,7 @@ fn reduce_all(
         .map(|id| BODY + *id / AREA)
         .collect::<BTreeSet<_>>();
     let ordinary = (0..SHARDS).filter(|l| !active.contains(l)).collect::<Vec<_>>();
+    let mut reader = Reader::new(digits.is_some())?;
     let aux = digits.as_ref().map(|d| &d.cells[count..]);
     let (mut w, mut e, mut witness) = if let Some(mut src) = digits {
         let (w, e) = contract(&z.ids, &z.sel, &z.a, &mut src)?;
@@ -939,7 +1076,7 @@ fn reduce_all(
             .zip(&z.tables)
             .map(|(cells, table)| DigitFold::new(cells, table))
             .collect::<Vec<_>>();
-        let prefix = folds
+        let mut prefix = folds
             .iter()
             .zip(&z.tables)
             .map(|(fold, table)| Prefix::new(fold.raw, table, &fold.planes))
@@ -948,6 +1085,9 @@ fn reduce_all(
                 sum
             })
             .ok_or("empty digit tables")?;
+        if let (Some(gate), Some(raw)) = (&mut z.gate, aux) {
+            gate.prepare(raw, &z.tables[0].tau, &mut prefix.mass)?
+        }
         (w, e, Some((prefix, folds)))
     } else {
         Default::default()
@@ -961,7 +1101,7 @@ fn reduce_all(
                 msg = prefix.message(&z.tables[0], &u);
             } else {
                 for (d, table) in ds.iter().zip(&z.tables) {
-                    for (x, y) in msg.iter_mut().zip(d.message(table, &u)) {
+                    for (x, y) in msg.iter_mut().zip(d.message(table, &u, &reader)) {
                         *x += y
                     }
                 }
@@ -975,7 +1115,7 @@ fn reduce_all(
         }
         if j < 18 {
             if let (Some(gate), Some(raw)) = (&z.gate, aux) {
-                for (a, x) in msg.iter_mut().zip(gate.message(j, &w, raw)) {
+                for (a, x) in msg.iter_mut().zip(gate.message(&u, &w, raw, &reader)) {
                     *a += x
                 }
             }
@@ -992,12 +1132,12 @@ fn reduce_all(
             }
             fold(&mut e, p);
             for (d, table) in ds.iter_mut().zip(&z.tables) {
-                d.advance(table, &u)
+                d.advance(table, &u, &reader)
             }
         }
         if let Some(gate) = &mut z.gate {
             if j < 18 {
-                gate.advance(j, p, aux)
+                gate.advance(j, p, aux, &reader)
             }
             if j == 9 {
                 gate.columns(ch, &w, &mut xp, &mut goal)?
@@ -1005,6 +1145,21 @@ fn reduce_all(
             if j == 17 {
                 gate.retire(ch, &mut goal)?
             }
+        }
+        if let Some((_, ds)) = &witness {
+            if j + 1 == reader.depth {
+                let folds = ds.iter().map(|d| d.data.capacity()).sum::<usize>()
+                    + z.gate.as_ref().map_or(0, mlp::Gate::capacity);
+                let keys = (count + aux.map_or(0, |a| a.len())) * (1 << (VARS - 3)) * size_of::<Pack>();
+                eprintln!(
+                    "digit depth {} packed {} expanded {} lookup {} bytes",
+                    reader.depth,
+                    keys,
+                    folds * size_of::<E>(),
+                    reader.lut.capacity() * size_of::<E>()
+                );
+            }
+            reader.advance(p)
         }
         if j == 9 {
             // At the new column point a dense row check and the selected

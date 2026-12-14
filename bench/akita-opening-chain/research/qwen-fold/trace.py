@@ -12,9 +12,8 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from tokenizers import Tokenizer
-
 from gate import GateTables
+from tokenizers import Tokenizer
 
 L, WIDTH, V = 28, 1024, 151936
 stream = sys.argv[1:2] == ["--stream"]
@@ -367,7 +366,24 @@ with (
         assert padding >= 0
         witness.write(bytes(padding))
         if stream:
-            output.write(witness.getbuffer())
+            # Two little-endian four-digit keys per three bytes, with
+            # the same signed offset used by the Akita block decoder.
+            raw = np.frombuffer(witness.getbuffer(), np.int8).reshape(-1, 8)
+            for offset in range(0, len(raw), 1 << 15):
+                x = (raw[offset : offset + (1 << 15)] + 4).astype(np.uint8)
+                assert x.max() < 8
+                x = x.T
+                output.write(
+                    np.stack(
+                        [
+                            x[0] | (x[1] << 3) | (x[2] << 6),
+                            (x[2] >> 2) | (x[3] << 1) | (x[4] << 4) | (x[5] << 7),
+                            (x[5] >> 1) | (x[6] << 2) | (x[7] << 5),
+                        ],
+                        axis=1,
+                    ).tobytes()
+                )
+            del raw
             output.flush()
             witness.seek(0)
             witness.truncate()

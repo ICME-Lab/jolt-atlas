@@ -1,0 +1,8 @@
+'Akita.StateWords.unique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateWords.address' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateWords.product' depends on axioms: [propext, Quot.sound]
+'Akita.StateWords.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateWords.energy' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateWords.counterexample' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateWords.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateWords.bytes' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -580,7 +580,24 @@ impl Clock {
                 "phase,{phase},{index},{}",
                 now.duration_since(previous).as_nanos()
             );
+            footprint(phase, index);
             self.0 = Some(now);
+        }
+    }
+}
+
+// Apple reports both the live footprint and a process high-water mark.
+// A new high locates an interval, even if the allocation was transient.
+pub(super) fn footprint(_phase: &str, _index: usize) {
+    #[cfg(all(feature = "metal", target_os = "macos"))]
+    if std::env::var_os("AKITA_PHASES").is_some() {
+        unsafe extern "C" {
+            fn atlas_footprint(now: *mut u64, peak: *mut u64) -> i32;
+        }
+        let (mut now, mut peak) = (0, 0);
+        // SAFETY: The synchronous bridge writes one u64 to each distinct local.
+        if unsafe { atlas_footprint(&mut now, &mut peak) } == 0 {
+            eprintln!("footprint,{_phase},{_index},{now},{peak}");
         }
     }
 }

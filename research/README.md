@@ -79,6 +79,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0158](intents/I0158-key-fold.md) moves the first fraction fold onto projected values and contracts differences of short words in the original rectangle.
 - [I0159](intents/I0159-quotient-reads.md) projects linear quotient contributions into two tables and returns to the signed source at the common opening point.
 - [I0160](intents/I0160-channel-cut.md) contracts time for separable terms and heads for the rotary term before seven channel bindings.
+- [I0161](intents/I0161-state-words.md) tests which residual reads can use the same signed planes as the Akita opening.
 
 ## Following an idea
 

@@ -274,6 +274,7 @@ impl Weighted {
 
 include!("qa_pairs.inc");
 include!("qa_planes.inc");
+include!("qa_channels.inc");
 
 struct Term {
     time: Vec<E>,
@@ -309,6 +310,7 @@ pub(super) struct Book {
     trig: Vec<E>,
     packed: Vec<Packed>,
     projected: bool,
+    head_mix: Vec<E>,
 }
 impl Book {
     pub(super) fn new(t: usize) -> Self {
@@ -318,6 +320,7 @@ impl Book {
             trig: vec![],
             packed: vec![],
             projected: false,
+            head_mix: vec![],
         }
     }
     fn add(&mut self, j: usize, k: E, time: &[E], col: &[E]) {
@@ -444,7 +447,17 @@ impl Book {
     fn message(&self, l: &Layer, t: usize, k: usize, eq: &[E]) -> [E; 3] {
         let cols = (D >> k).max(1);
         let mut msg = [E::zero(); 3];
+        if !self.head_mix.is_empty() {
+            channel_product(&mut msg, &self.head_mix, &self.trig);
+        }
         for (j, f) in self.forms[..self.active_planes()].iter().enumerate() {
+            if !self.head_mix.is_empty() && (Y..U).contains(&j) {
+                debug_assert_eq!(f.folded.len(), cols * f.lin.len());
+                for (x, w) in f.folded.chunks_exact(cols).zip(&f.lin) {
+                    channel_product(&mut msg, x, &w.col);
+                }
+                continue;
+            }
             let temp;
             let v = if !f.folded.is_empty() {
                 &f.folded
@@ -526,6 +539,9 @@ impl Book {
             f.base.advance(p)
         }
         fold(&mut self.trig, p);
+        if !self.head_mix.is_empty() {
+            fold(&mut self.head_mix, p);
+        }
     }
     fn close(&self, l: &Layer, time: &[E], col: &[E], val: &mut [E], prover: bool) -> E {
         let mut check = E::zero();
@@ -570,6 +586,19 @@ pub(super) fn finish(ch: &mut impl ProofChannel, q: &Context, mut books: Vec<Boo
             .try_for_each(|(b, l)| b.project_planes(l, t))?;
     }
     let project_ns = project.elapsed().as_nanos();
+    let channels = Instant::now();
+    if prover && q.d.grouped {
+        books
+            .par_iter_mut()
+            .zip(&q.layers)
+            .try_for_each(|(b, l)| b.project_channels(l, t))?;
+    }
+    let channel_ns = channels.elapsed().as_nanos();
+    if prover && q.d.grouped && std::env::var_os("AKITA_PHASES").is_some() {
+        let terms: usize = books.iter().flat_map(|b| &b.forms[Y..U]).map(|f| f.lin.len()).sum();
+        eprintln!("qa terms {terms}");
+        columns::footprint("qa_project", 0);
+    }
     let mut claim = books.iter().fold(E::zero(), |s, b| s + b.goal);
     let mut pt = vec![];
     let mut eq = vec![E::one()];
@@ -597,6 +626,18 @@ pub(super) fn finish(ch: &mut impl ProofChannel, q: &Context, mut books: Vec<Boo
             .par_iter_mut()
             .zip(&q.layers)
             .for_each(|(b, l)| b.advance(l, t, k, &eq, p));
+        if prover && k < 8 {
+            columns::footprint("qa_round", k);
+        }
+        if prover && q.d.grouped && k == 6 {
+            let reload = Instant::now();
+            let weights = sc::equality(&pt).into_iter().map(coordinates).collect::<Vec<_>>();
+            books
+                .par_iter_mut()
+                .zip(&q.layers)
+                .for_each(|(b, l)| b.time_rows(l, t, &weights));
+            eprintln!("qa channels {} reload {}", channel_ns, reload.elapsed().as_nanos());
+        }
     }
     let col = sc::equality(&pt[..7]);
     let time = sc::equality(&pt[7..]);

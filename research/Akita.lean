@@ -93,3 +93,4 @@ import Akita.ChannelDefaults
 import Akita.KeyFold
 import Akita.QuotientReads
 import Akita.ChannelCut
+import Akita.StateWords

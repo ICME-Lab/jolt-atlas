@@ -441,14 +441,17 @@ impl Context {
             for a in &layers {
                 a.write(&mut side)
             }
+            columns::footprint("qa_prepare", 0);
             let prepared = start.elapsed().as_nanos();
             let backend = CpuBackend::new(setup.expanded.clone())?;
             let polys = layers.iter().flat_map(|a| shared::chunks(&a.words, n)).collect();
+            columns::footprint("qa_inputs", 0);
             let group = backend.commit(
                 judge.schedules(),
                 &backend.import_source(polys)?,
                 GroupContext::explicit(&profile),
             )?;
+            columns::footprint("qa_commit", 0);
             let bytes = coeff(&group.committed_group);
             side.extend_from_slice(&bytes);
             if side.len() > 1 << 26 {
@@ -708,6 +711,7 @@ impl Context {
                 return Err("qa scalar range product".into());
             }
         }
+        columns::footprint("qa_ranges", 0);
         let ranges = timer.elapsed().as_nanos();
         let occupied: Vec<usize> = (0..B).filter(|&i| self.m[i] != 0).collect();
         let mut send: Vec<_> = occupied.iter().map(|&u| weighted[u]).collect();
@@ -751,6 +755,7 @@ impl Context {
         if product.1 != eval_hist(&self.m, z) || product.1 == E::zero() || product.0 != product.1 * want {
             return Err("qa weighted lookup".into());
         }
+        columns::footprint("qa_fractions", 0);
         let lookup = timer.elapsed().as_nanos();
         let k = ext_challenge(ch, site(8100, 0))?;
         books[0].goal += k * self.raw;
@@ -762,6 +767,7 @@ impl Context {
             )?;
             b.model(l, j, s, self, k, &coins);
         }
+        columns::footprint("qa_forms", 0);
         let out = reads::finish(ch, self, books)?;
         eprintln!(
             "qa ranges {} gap {} fractions {} reads {} bins {}",
@@ -776,6 +782,7 @@ impl Context {
     pub(super) fn prove(mut self, dir: &Path, anchor: &[u8], s: &State) -> Result<usize> {
         let mut ch = new_prover_channel(self.tag());
         let (u, values) = self.check(&mut ch, anchor, s)?;
+        columns::footprint("qa_reads", 0);
         self.layers.clear();
         let timer = Instant::now();
         let private = self.private.take().ok_or("missing qa witness")?;
@@ -788,6 +795,7 @@ impl Context {
             values,
             &digest(&[self.tag(), anchor, &red]),
         )?;
+        columns::footprint("qa_open", 0);
         fs::write(dir.join("qa"), &self.side)?;
         fs::write(dir.join("qa-products"), &red)?;
         fs::write(dir.join("qa-opening"), &proof)?;

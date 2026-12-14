@@ -31,3 +31,7 @@ In the normalized planes, a further term multiplies each xₕ(i,c) by a coeffici
 After the seven choices r, compute v(i)=Σ꜀ eq(r,c)x(i,c) from the original signed planes. Return to the individual coefficient vectors and v for the remaining rounds. The earlier L vectors would generally lose information at this point. Require the same terminal claim, the same evaluation order and identical public files. The original 24 energy planes and the two quotient projections still run through the same round transcript.
 
 Account for reading the original low words and corrections twice, projecting each independent term, storing Y, recovering v and updating coefficients. At T=1,024 the 96 affected planes contain 352,321,536 low words. Their channel rounds originally visited 349,569,024 adjacent pairs across 28 layers. Projection would reduce that to 4,665,472, with 2,994,733,056 signed coordinate products before and after these rounds. Count phase times including those extra operations. The maximum live bytes from the changed arrays need not determine the peak of the complete prover.
+
+## What the experiment changed
+
+[F0792–F0800](../Akita/ChannelCut.lean) cover the two kinds of contraction, their cutoff, signed bounds and operation counts. [The new prover](../../bench/akita-opening-chain/research/qwen-fold/qa_channels.inc) restores one time vector per plane only after the seventh binding. [O0024](../observations/O0024-channel-cut.md) compares the read, full run and footprint intervals. [I0161](I0161-state-words.md) targets arrays retained through an earlier peak.

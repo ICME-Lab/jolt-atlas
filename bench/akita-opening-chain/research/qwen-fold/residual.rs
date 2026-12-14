@@ -445,6 +445,7 @@ impl State {
             for (v, w) in side.as_chunks_mut::<4>().0.iter_mut().zip(&hist) {
                 *v = w.to_le_bytes()
             }
+            columns::footprint("state_prepare", 0);
             let elapsed = timer.elapsed().as_nanos();
             let backend = CpuBackend::new(setup.expanded.clone())?;
             let mut polys = Vec::with_capacity(GROUP);
@@ -456,11 +457,13 @@ impl State {
                     )?)
                 }
             }
+            columns::footprint("state_inputs", 0);
             let group = backend.commit(
                 judge.schedules(),
                 &backend.import_source(polys)?,
                 GroupContext::explicit(&mp),
             )?;
+            columns::footprint("state_commit", 0);
             let bytes = coeff(&group.committed_group);
             side.extend_from_slice(&bytes);
             if side.len() > 1 << 25 {
@@ -970,6 +973,7 @@ impl State {
         if acc != eval_hist(&self.hist, z) {
             return Err("range histogram mismatch".into());
         }
+        columns::footprint("state_tree", 0);
         let tree_ns = start.elapsed().as_nanos();
         let base = 3000;
         let weight = ext_challenge(ch, site(base, 0))?;
@@ -1056,6 +1060,7 @@ impl State {
         let mut ch = new_prover_channel(self.tag());
         let (u, values) = self.check(&mut ch, anchor)?;
         let time = Instant::now();
+        columns::footprint("state_forms", 0);
         let private = self.private.take().ok_or("missing state witness")?;
         let red = ch.narg_string().to_vec();
         let proof = open_group(
@@ -1066,6 +1071,7 @@ impl State {
             values,
             &digest(&[self.tag(), anchor, &red]),
         )?;
+        columns::footprint("state_open", 0);
         fs::write(dir.join("state"), &self.side)?;
         fs::write(dir.join("products"), &red)?;
         fs::write(dir.join("state-opening"), &proof)?;

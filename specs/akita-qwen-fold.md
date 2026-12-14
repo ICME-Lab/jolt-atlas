@@ -134,7 +134,8 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Signed high corrections](../research/intents/I0157-channel-defaults.md) should compare the original sparse lists, channel grouping and a majority default under identical integer bounds and reversible transport.
 - [x] [First lookup fold](../research/intents/I0158-key-fold.md) should reuse the projected keys and small quotient differences at the same challenges while preserving every transmitted field, including the selected-key cases.
 - [x] [Quotient reads](../research/intents/I0159-quotient-reads.md) should use both early linear projections during sumcheck, return to all ordered Akita evaluations at the final point and count both complete passes.
-- [ ] [Early channel reduction](../research/intents/I0160-channel-cut.md) should keep energy squares separate, contract linear terms over time and rotary terms over heads, and restore every individual time vector at the same channel point.
+- [x] [Early channel reduction](../research/intents/I0160-channel-cut.md) should keep energy squares separate, contract linear terms over time and rotary terms over heads, and restore every individual time vector at the same channel point.
+- [ ] [Residual storage](../research/intents/I0161-state-words.md) should share all signed planes with Akita, preserve the corrected nonlinear reads and compare peak intervals and public files.
 
 ### Testing Strategy
 

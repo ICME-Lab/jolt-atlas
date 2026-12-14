@@ -2,6 +2,17 @@
 // immutable signed-block source retained by the Rust prover.
 #include "gpu.h"
 #include <unistd.h>
+#include <libproc.h>
+#include <sys/resource.h>
+
+extern "C" int atlas_footprint(uint64_t *now, uint64_t *peak) {
+    struct rusage_info_v4 info = {};
+    int err = proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&info);
+    *now = info.ri_phys_footprint;
+    *peak = info.ri_lifetime_max_phys_footprint;
+    return err;
+}
+
 extern "C" int project_shards(const uint8_t *code, size_t len, const int16_t *const *matrices,
                               const uint16_t *skip, const uint64_t *row, uint64_t *out, uint32_t compact) {
     static id<MTLCommandQueue> queue;

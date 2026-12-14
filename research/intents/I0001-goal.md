@@ -26,4 +26,6 @@ The [selected-key reduction](I0166-selected-keys.md) moves the maximizing positi
 
 [The multiplicity proof](I0167-multiplicities.md) puts the counts into the same state commitment. [O0032](../observations/O0032-multiplicities.md) gives 6,223,190 packet bytes or 2,276,295 after reversible transport for the same 1,001 predictions. [Channel occupancy](../observations/O0031-channel-slots.md) motivates testing [one more commitment for the high words](I0168-channel-slots.md) in the same state opening.
 
+[The channel table](../observations/O0033-channel-slots.md) removes the two high-word lists. The same proof now uses 2,139,298 packet bytes, or 1,903,608 with lossless transport. The high and state groups share an Akita opening. The public residue still includes a directory, energy vectors, the quotient support and weighted bins.
+
 The remaining comparison requires a matched model, arithmetic, security assumptions, workload and hardware. The Q10 checks rely on the [gap, slack and high-word bounds](I0150-shared-attention.md). Current measurements do not settle completeness on arbitrary inputs, the security of the full noninteractive composition, secrecy, floating-point model equivalence or parity with FlashProve. The prover still builds a quadratic number of short quotient words.

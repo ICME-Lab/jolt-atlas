@@ -2,7 +2,7 @@
 
 [The model contract](../../../../research/intents/I0001-goal.md) fixes deterministic integer inference. This experiment is for the Q10 panel procedure. It uses Akita for the model, digits, residual states and a new group covering the 448 attention heads together. It preserves the Q10 request and the greedy result, including the first stop or the chosen prefix rule. Equivalence to floating-point inference or to the different FlashProve reference model is not implied.
 
-To omit lookup counts, winning key positions and Q/K normalization labels, use the standalone build and interval archive below, then [check the committed counts](#check-committed-lookup-counts). [Committed winning keys](#check-committed-winning-keys) keeps the histograms public. [Committed normalization rows](#check-committed-normalization-rows) keeps the positions public for comparison. [The grouped trees](#check-the-grouped-trees) provide the earlier control. [Channel grouping](#measure-channel-grouping-on-verified-packets) is a separate lossless transport experiment.
+To omit the high corrections, lookup counts, winning keys and Q/K normalization labels, use the standalone build and interval archive below, then [check the committed high words](#check-committed-high-words). [Committed counts](#check-committed-lookup-counts) keeps the high corrections public. [Committed winning keys](#check-committed-winning-keys) keeps the histograms public. [Committed normalization rows](#check-committed-normalization-rows) keeps the positions public for comparison. [The grouped trees](#check-the-grouped-trees) provide the earlier control. [Channel grouping](#measure-channel-grouping-on-verified-packets) is a separate lossless transport experiment.
 
 ## Verify public examples without model matrices
 
@@ -477,3 +477,48 @@ python3 "$here/channels.py" "$work/channels" "$qa/counts" "$work/count-data" cou
 ```
 
 [The accounting check](../../results/multiplicities/sizes.csv) compares every support bit to the reference histogram, recomputes the original block lengths and checks the unchanged attention commitment, high words, request, prediction data and trace digest. The proofs still disclose the support and weighted residues. [The transport comparison](../../results/multiplicities/transport.csv) decodes each public stream exactly.
+
+## Check committed high words
+
+Use the [plain build and interval examples](#verify-public-examples-without-model-matrices) and make a new copy for this format. The four archived runs use neither the original Q10 weights nor private state for verification.
+
+```sh
+mkdir "$work/slots"
+for name in p54 p54-jp p1001 wiki00
+do
+  cp -R "$work/interval/$name" "$work/slots/"
+done
+tar xf "$b/results/channel-slots/delta.tar.xz" -C "$work"
+python3 "$here/changes.py" "$exe" "$work" "$b/results/channel-slots" slots
+python3 "$here/check.py" "$exe" "$work/slots" "$work/slots" slots
+cmp "$work/slots/rejections.csv" "$b/results/channel-slots/rejections.csv"
+```
+
+[The signed high table](../qwen-fold/slots.inc) has its own Signed<8> commitment and shares the Signed<16> state opening through Akita's grouped interface. Its point is independent of the state's point. The QA commitment still covers the same signed words, now with an 8,192-byte bitmap followed by the commitment in the QA file. The state file carries the original 57 energy vectors and any extra public rows, then this suffix.
+
+- 68,352 directory bytes, starting with two 1,024-bit entries per residual step, then 120 entries of 128 bits per attention layer. Low bits come first in each byte. The first residual input and the 24 attention remainder planes cannot have high words.
+- 255 little-endian u32 counts. Count every signed slot shifted by 127, each difference between adjacent allocated inputs at the same channel with the same shift and padding at row 127. A change with just one allocated side follows from its absolute bound.
+- Two commitments of 256 bytes each, for the high table and state.
+
+The padded heights 64, 256 and 1,024 use 8, 12 and 20 polynomials of 1,024 slots each. The padded range trees cover 16,384, 16,384 and 32,768 slots including differences. Both capacities must suffice. Exceeding a cap returns an error. A caller can choose [the counts format](#check-committed-lookup-counts) when the directory is too dense. The directory, histogram, energies, lookup support and weighted sums remain visible. See [I0168](../../../../research/intents/I0168-channel-slots.md) for the two mixed targets, individual terminal corrections and the time-first projection.
+
+For the [fresh substitutions](../../results/channel-slots/relations.log), run the ordinary test binary with the p54 raw data and state catalog for this mode. Each swap preserves the support and absolute value histogram.
+
+```sh
+AKITA_STATE=1 AKITA_QA=slots AKITA_PANELS=54 AKITA_BASIS=shared "$testbin" --ignored row_coupling --nocapture --test-threads 1
+```
+
+After generating the [counts control](#check-committed-lookup-counts), use the same Q10 input directories and Python with NumPy and Blosc. Use a new working directory under `$qa` for each mode. The slots catalog needs no changes to the pinned library.
+
+```sh
+mkdir -p "$qa/slots/keys" "$work/slot-data"
+cp "$qa/keys"/qa-*.akita "$qa/slots/keys/"
+(cd "$qa/slots/keys" && AKITA_QA=slots AKITA_PANELS=54 "$exe" states six)
+AKITA_HOLD=full python3 "$here/compare.py" "$gpu" "$root" "$qa/slots" "$work/slot-data" slots p54 p54-jp p216 wiki00 p1001 wiki23 p1024 pmax
+python3 "$here/slot_cost.py" "$qa/counts" "$qa/slots" "$work/slot-data"
+python3 "$here/changes.py" "$exe" "$qa" "$work/slot-data" slots export
+```
+
+[The accounting check](../../results/channel-slots/sizes.csv) derives every directory bit and signed histogram entry from the older public lists. It checks the unchanged input and commitments, predicts the reduction length and records the other size changes separately. Transport uses the reversible shuffle on hints, state and QA, always decoding and checking exact bytes. Restore each of those files before verifying. [The additional runs](../../results/channel-slots/checked/compare.csv) use `AKITA_HOLD=check` and check every retained contraction.
+
+[The timing breakdown](../../results/channel-slots/times.csv) includes the common state opening once. Use `python3 "$here/slot_times.py" "$qa/slots" "$work/slot-data"` after computing the sizes. The pair count refers to the projected high-table buffer and excludes other working storage.

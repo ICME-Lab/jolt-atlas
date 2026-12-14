@@ -142,7 +142,8 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Committed norm rows](../research/intents/I0165-norm-rows.md) should prove the four integer comparisons, bind the two reductions in order and charge the altered catalog, packets and witness lifetime.
 - [x] [Winning key addresses](../research/intents/I0166-selected-keys.md) should use the same index for all three reads, prove causal eligibility and charge the additional reductions and state planes.
 - [x] [Lookup multiplicities](../research/intents/I0167-multiplicities.md) should bind each count and the weighted support before their respective draws, preserve distinct block challenges and compare raw and compressed cost.
-- [ ] [High-word channels](../research/intents/I0168-channel-slots.md) should enforce the signed bounds on values and residual changes, tie the earlier and terminal projections together and account for the extra commitment.
+- [x] [High-word channels](../research/intents/I0168-channel-slots.md) should enforce the signed bounds on values and residual changes, tie the earlier and terminal projections together and account for the extra commitment.
+- [ ] [Packed product trees](../research/intents/I0169-packed-forest.md) should preserve histogram boundaries and the signed quotient checks while reducing messages. Check both claim binding and peak memory.
 
 ### Testing Strategy
 

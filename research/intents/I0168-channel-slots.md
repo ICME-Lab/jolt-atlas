@@ -38,3 +38,7 @@ Compare independent schedules with using the high group as a precommitted produc
 Each of the two existing range goals is linear in its own corrections. Send only their two mixed contributions, one before each main sumcheck. After that sumcheck the terminal equations need one value per occupied plane. Include both mixed contributions and all these individual reads in the final random combination. Their target is a linear functional of the high witness fixed before the draws. The range and terminal claims are authenticated even when the same plane was used with different weights.
 
 [ChannelSlots.lean](../Akita/ChannelSlots.lean) proves the signed bound, the difference transpose and the projection and batching identities. Its [axiom report](../../bench/akita-opening-chain/results/channel-slots/axioms.log) covers F0903–F0917. The conditional error argument for a fresh scalar uses F0617. It assumes fixed discrepancies and does not supply an end-to-end noninteractive bound.
+
+## Result
+
+[O0033](../observations/O0033-channel-slots.md) checks the two projections against the public lists, counts the actual on-wire costs and measures the reduction. [The public replay](../../bench/akita-opening-chain/research/causal/README.md#check-committed-high-words) uses the high group as a precommitted producer in the state opening. It retains the separate attention opening.

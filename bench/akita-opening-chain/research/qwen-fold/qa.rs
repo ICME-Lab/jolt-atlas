@@ -1,7 +1,7 @@
 //! I0150. One extra signed Akita group for 28 layers. All reader
 //! challenges follow the outer commitments. The selected format omits the
-//! index list. Counts commits the multiplicities too. Sparse signed
-//! corrections remain public.
+//! index list. Counts commits the multiplicities too. Slots commits the signed
+//! corrections, leaving their channel directory public.
 use super::*;
 include!("fraction.inc");
 #[path = "qa_interval.rs"]
@@ -71,6 +71,7 @@ pub(super) enum Format {
     Rows,
     Selected,
     Counts,
+    Slots,
 }
 
 struct Data {
@@ -80,6 +81,7 @@ struct Data {
     norm: bool,
     selected: bool,
     counted: bool,
+    slots: bool,
     trig: Vec<i64>,
     exp: Vec<i64>,
     t: usize,
@@ -151,6 +153,9 @@ impl Layer {
                 wire.extend_from_slice(&(p as u16).to_le_bytes())
             }
         }
+        if d.slots {
+            return;
+        }
         for hi in &self.high {
             wire.extend_from_slice(&(hi.len() as u32).to_le_bytes());
             for &w in hi {
@@ -177,6 +182,9 @@ impl Layer {
                 }
                 self.peak.push(p);
             }
+        }
+        if d.slots {
+            return Ok(());
         }
         for (j, row) in self.high.iter_mut().enumerate() {
             let n = u32::from_le_bytes(pop(src)?) as usize;
@@ -380,15 +388,16 @@ impl Capture {
             bands,
             weighted: matches!(
                 format,
-                Format::Weighted | Format::Grouped | Format::Rows | Format::Selected | Format::Counts
+                Format::Weighted | Format::Grouped | Format::Rows | Format::Selected | Format::Counts | Format::Slots
             ),
             grouped: matches!(
                 format,
-                Format::Grouped | Format::Rows | Format::Selected | Format::Counts
+                Format::Grouped | Format::Rows | Format::Selected | Format::Counts | Format::Slots
             ),
-            norm: matches!(format, Format::Rows | Format::Selected | Format::Counts),
-            selected: matches!(format, Format::Selected | Format::Counts),
-            counted: format == Format::Counts,
+            norm: matches!(format, Format::Rows | Format::Selected | Format::Counts | Format::Slots),
+            selected: matches!(format, Format::Selected | Format::Counts | Format::Slots),
+            counted: matches!(format, Format::Counts | Format::Slots),
+            slots: format == Format::Slots,
             t,
             rows,
             trig: take(&mut bytes, 1, t * D),
@@ -427,7 +436,9 @@ impl Capture {
             model,
             rows,
             t,
-            if std::env::var("AKITA_QA").as_deref() == Ok("counts") {
+            if std::env::var("AKITA_QA").as_deref() == Ok("slots") {
+                Format::Slots
+            } else if std::env::var("AKITA_QA").as_deref() == Ok("counts") {
                 Format::Counts
             } else if std::env::var("AKITA_QA").as_deref() == Ok("selected") {
                 Format::Selected
@@ -502,6 +513,9 @@ pub(super) struct Context {
     output: Vec<E>,
 }
 impl Context {
+    pub(super) fn high_words(&self) -> impl Iterator<Item = &[u32]> {
+        self.layers.iter().flat_map(|l| l.high.iter().map(Vec::as_slice))
+    }
     pub(super) fn count_bits(&self, state: &[u32]) -> Arc<Vec<i16>> {
         count_words(
             self.hist
@@ -514,7 +528,9 @@ impl Context {
         self.d.weighted
     }
     pub(super) fn tag(&self) -> &'static [u8] {
-        if self.d.counted {
+        if self.d.slots {
+            b"atlas/qwen3-q10/qa-winner/slots/v1"
+        } else if self.d.counted {
             b"atlas/qwen3-q10/qa-winner/counts/v1"
         } else if self.d.selected {
             b"atlas/qwen3-q10/qa-winner/selected/v1"
@@ -561,11 +577,13 @@ impl Context {
                     && c.d.grouped
                     && matches!(
                         format,
-                        Format::Grouped | Format::Rows | Format::Selected | Format::Counts
+                        Format::Grouped | Format::Rows | Format::Selected | Format::Counts | Format::Slots
                     )
-                    && c.d.norm == matches!(format, Format::Rows | Format::Selected | Format::Counts)
-                    && c.d.selected == matches!(format, Format::Selected | Format::Counts)
-                    && c.d.counted == (format == Format::Counts)
+                    && c.d.norm
+                        == matches!(format, Format::Rows | Format::Selected | Format::Counts | Format::Slots)
+                    && c.d.selected == matches!(format, Format::Selected | Format::Counts | Format::Slots)
+                    && c.d.counted == matches!(format, Format::Counts | Format::Slots)
+                    && c.d.slots == (format == Format::Slots)
                     && c.d.t == t
                     && c.d.rows == rows =>
             {
@@ -635,7 +653,14 @@ impl Context {
                 side.len(),
                 hints.len()
             );
-            (bytes, Some(Secret { backend, group }))
+            (
+                bytes,
+                Some(Secret {
+                    backend,
+                    group,
+                    high: None,
+                }),
+            )
         } else {
             let mut src = &side[..];
             if d.counted {
@@ -1024,7 +1049,7 @@ impl Context {
             b.model(l, j, s, self, k, &coins);
         }
         columns::footprint("qa_forms", 0);
-        let (point, values) = reads::finish(ch, self, books, pending.as_mut())?;
+        let (point, values) = reads::finish(ch, self, books, pending.as_mut(), s.slots.as_ref())?;
         eprintln!(
             "qa ranges {} gap {} fractions {} reads {} bins {}",
             ranges - gap_ns,
@@ -1047,6 +1072,7 @@ impl Context {
             &self.judge,
             &self.setup,
             private,
+            None,
             u,
             values,
             &digest(&[self.tag(), anchor, &red]),
@@ -1078,6 +1104,7 @@ impl Context {
             &self.judge,
             &self.setup,
             &self.com,
+            None,
             u,
             values,
             &digest(&[self.tag(), anchor, &red]),
@@ -1163,7 +1190,7 @@ fn inconsistent_reads() -> Result<()> {
 
 #[cfg(test)]
 #[test]
-#[ignore = "run alone with p54 raw hints and the matching rows, selected or counts catalog"]
+#[ignore = "run alone with p54 raw hints and the matching rows, selected, counts or slots catalog"]
 fn row_coupling() -> Result<()> {
     columns::pick(false, "")?;
     let mut hints = fs::read("hints")?;
@@ -1203,6 +1230,33 @@ fn row_coupling() -> Result<()> {
         Ok(())
     };
     check(&q, "control")?;
+    if let Some(table) = &s.slots {
+        let state = table.planes[..BASE_QA].iter().position(|v| !v.is_empty()).unwrap();
+        let qa = BASE_QA + table.planes[BASE_QA..].iter().position(|v| !v.is_empty()).unwrap();
+        // Rebuild both reductions after changing the packed witness.
+        // Swap a pair inside one slot so that its absolute histogram
+        // and the public directory both stay fixed.
+        for (j, case) in [(qa, "wrong attention highs"), (state, "wrong residual highs")] {
+            let table = s.slots.as_mut().unwrap();
+            let t = table.height();
+            let i = table.planes[j][0].1 * t;
+            let w = Arc::make_mut(table.words.as_mut().unwrap());
+            let z = (i + 1..i + t).find(|&p| w[p] != w[i]).unwrap();
+            w.swap(i, z);
+            let anchor = digest(&[case.as_bytes(), &s.side, &q.side]);
+            let mut a = new_prover_channel(q.tag());
+            let (_, _, rows) = q.check(&mut a, &anchor, &s)?;
+            let bound = digest(&[q.tag(), &anchor, a.narg_string()]);
+            let err = s
+                .check(&mut new_prover_channel(s.tag()), &bound, rows)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(err, "residual terminal equation");
+            Arc::make_mut(s.slots.as_mut().unwrap().words.as_mut().unwrap()).swap(i, z);
+            eprintln!("{case} rejected by {err}");
+        }
+        return Ok(());
+    }
     if s.counted {
         // The claims from the table trees are unchanged. Mutate signed
         // coefficients to test their tie to the state reduction.

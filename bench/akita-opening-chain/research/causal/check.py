@@ -10,7 +10,7 @@ import tempfile
 
 exe, root, out = map(lambda v: Path(v).resolve(), sys.argv[1:4])
 mode = sys.argv[4]
-assert mode in ("1", "interval", "weighted", "linked", "grouped", "rows", "selected", "counts")
+assert mode in ("1", "interval", "weighted", "linked", "grouped", "rows", "selected", "counts", "slots")
 first, other = (root / name / "public" for name in ("p54","p54-jp"))
 env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
 env.update(AKITA_STATE="1", AKITA_PANELS="54", AKITA_BASIS="shared", AKITA_ATTN="host",
@@ -47,7 +47,50 @@ for name in ("qa", "qa-products", "qa-opening", "state", "products", "state-open
     add(name,"absent",None)
 for name in ("model","hints","registered","request","bits","joint.akita","state-16.akita","qa-15.akita"):
     flip(name,"bit",-1)
-counts = mode == "counts"
+slots = mode == "slots"
+counts = mode in ("counts", "slots")
+
+
+def active(data,t):
+    pos = 57*8*t
+    p = data[pos:pos+68352]
+    assert len(p) == 68352
+    n = 114*128
+    count = lambda m,d: sum(any(m[i:i+d]) for i in range(0,len(m),d))
+    return count(p[:n],128),count(p[n:],16)
+
+
+suffix = 0
+if slots:
+    s = files["state"]
+    start = 57*8*64
+    a,b = active(s,64)
+    suffix = 20*20+2 + 2*16+8
+    hi = start+68352
+    assert len(files["qa"]) == 8192+256
+    assert len(s) == hi+255*4+2*256
+    for offset,label in [(start,"input_channel"),(start+114*128+48*16,"remainder"),
+                         (hi,"histogram_total"),(hi+255*4,"high_commitment")]:
+        flip("state",label,offset)
+    add("state","missing_directory",s[:start]+s[hi:])
+    z = bytearray(s)
+    z[start+128:start+10*128]=b"\xff"*(9*128)
+    add("state","high_capacity",z)
+    z=bytearray(s)
+    p=hi+4*127
+    for k,delta in ((p,-1),(p+4,1)):
+        struct.pack_into("<I",z,k,struct.unpack_from("<I",z,k)[0]+delta)
+    add("state","changed_signed_histogram",z)
+    for j in range(8):
+        flip("products",f"high_plane_{j}",-16*(8-j))
+    # Offsets below refer to the earlier state and QA terminals.
+    for k,label in [(0,"high_product"),(402,"first_time"),(414,"first_slot")]:
+        flip("products",label,16*(k-suffix))
+    for k,label in [(1,"last_state_high"),(a,"first_state_high"),(a+3*16+1,"state_high_sum")]:
+        flip("products",label,-16*(suffix+278+k))
+    for k,label in [(1,"last_qa_high"),(b,"first_qa_high"),(b+2*7+3*6+1,"qa_high_sum")]:
+        flip("qa-products",label,-16*(868*4+k))
+    add("products","missing_slot_reduction",files["products"][:-16*suffix])
 if counts:
     bitmap = files["qa"][:8192]
     raw = int.from_bytes(bitmap,"little")
@@ -60,8 +103,8 @@ if counts:
     add("qa","missing_support",files["qa"][8192:])
     add("state","extra_histogram",bytes(65536*4)+files["state"])
     for i in (0,1,31,32,63,64,95):
-        flip("products","count_plane_"+str(i),-16*(96-i))
-    add("products","missing_count",files["products"][:-96*16])
+        flip("products","count_plane_"+str(i),-16*(suffix+96-i))
+    add("products","missing_count",files["products"][:-(suffix+96)*16]+(files["products"][-16*suffix:] if suffix else b""))
 for start,role in (() if counts else ((0,"range"), (4*65536,"quotient"))):
     buf = bytearray(files["qa"])
     idx = next(k for k in range(65536) if struct.unpack_from("<I",buf,start+4*k)[0]>0)
@@ -70,7 +113,7 @@ for start,role in (() if counts else ((0,"range"), (4*65536,"quotient"))):
         struct.pack_into("<I",buf,off,struct.unpack_from("<I",buf,off)[0]+delta)
     add("qa",role+"_count_unchanged",buf)
 
-if mode in ("linked", "grouped", "rows", "selected", "counts"):
+if mode in ("linked", "grouped", "rows", "selected", "counts", "slots"):
     # The first 16 bytes are the shared scalar, followed by row-first samples.
     assert len(files["hints"]) == 17*4
     for off in [7, 15, 16]:
@@ -83,7 +126,7 @@ src = files["qa"]
 pos = 8192 if counts else 8*65536
 if mode == "1":
     replace("energy_cap",pos,(2**53+1).to_bytes(8,"little"))
-elif mode not in ("rows", "selected", "counts"):
+elif mode not in ("rows", "selected", "counts", "slots"):
     replace("label_too_small",pos,b"\0"*3)
     replace("sentinel_wrong",pos,b"\xff"*3+bytes([65,0,0,0,0]))
     replace("label_overflow",pos,b"\xff"*8)
@@ -97,23 +140,23 @@ elif mode not in ("rows", "selected", "counts"):
     assert ha < hb
     replace("empty_interval",pos,(ha+k).to_bytes(3,"little"))
 start = pos
-if mode not in ("rows", "selected", "counts"):
+if mode not in ("rows", "selected", "counts", "slots"):
     flip("qa","root_or_energy",pos)
     start += 24*64*(8 if mode=="1" else 3)
 else:
-    extra = 3 if mode in ("selected", "counts") else 0
-    extra += 96 if counts else 0
+    extra = 3 if mode in ("selected", "counts", "slots") else 0
+    extra += (96+suffix) if counts else 0
     for i in range(8):
         flip("products", "row_plane_" + str(i), -16*(8-i+extra))
-    flip("products", "first_cubic", -16*(179+extra+3*16-2))
+    flip("products", "first_cubic", -16*(179+extra+3*16-2+(a if slots else 0)))
     stop = len(files["products"]) - extra*16
     add("products", "missing_rows", files["products"][:stop-8*16] + files["products"][stop:])
     add("qa", "unexpected_label", src[:pos] + bytes([65, 0, 0]) + src[pos:])
-if mode in ("selected", "counts"):
+if mode in ("selected", "counts", "slots"):
     pos = start
     for j in range(3):
         flip("products", "address_pair_" + str(j), -16*(extra-j))
-    stop = len(files["products"]) - (96*16 if counts else 0)
+    stop = len(files["products"]) - ((suffix+96)*16 if counts else 0)
     add("products", "missing_addresses", files["products"][:stop-3*16] + files["products"][stop:])
     add("qa", "unexpected_keys", src[:pos]+bytes(16*64*2)+src[pos:])
 else:
@@ -121,19 +164,20 @@ else:
     replace("nonzero_padding_index",start+54*2,bytes([1,0]))
     flip("qa","other_causal_key",start+2)
     pos = start + 16*64*2
-orig = []
-for j in range(120):
-    n, = struct.unpack_from("<I",src,pos)
-    if n>=2:
-        orig.append(pos+4)
-    if j==48:
-        replace("remainder_high",pos,struct.pack("<I",1))
-    pos += 4+4*n
-change = orig[0]
-replace("zero_correction", change,bytes([128]))
-replace("correction_limit", change,bytes([0]))
-replace("outside",change,struct.pack("<I",(8192<<8)+129))
-replace("duplicate",change+4,src[change:change+4])
+if not slots:
+    orig = []
+    for j in range(120):
+        n, = struct.unpack_from("<I",src,pos)
+        if n>=2:
+            orig.append(pos+4)
+        if j==48:
+            replace("remainder_high",pos,struct.pack("<I",1))
+        pos += 4+4*n
+    change = orig[0]
+    replace("zero_correction", change,bytes([128]))
+    replace("correction_limit", change,bytes([0]))
+    replace("outside",change,struct.pack("<I",(8192<<8)+129))
+    replace("duplicate",change+4,src[change:change+4])
 flip("qa","commitment",-256)
 flip("qa-products","first_packed_plane",-16*868*4)
 flip("qa-products","last_packed_plane",-16)
@@ -159,18 +203,20 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
     tbl.writerow(check(d,"encoding","no_qa","0"))
     tbl.writerow(check(d,"encoding","no_state",mode,state="0"))
     tbl.writerow(check(d,"encoding","different_qa","interval" if mode=="1" else "1"))
-    if mode in ("weighted", "linked", "grouped", "rows", "selected", "counts"):
+    if mode in ("weighted", "linked", "grouped", "rows", "selected", "counts", "slots"):
         tbl.writerow(check(d,"encoding","cubic","interval"))
-    if mode in ("linked", "grouped", "rows", "selected", "counts"):
+    if mode in ("linked", "grouped", "rows", "selected", "counts", "slots"):
         tbl.writerow(check(d,"encoding","public_input","weighted"))
-    if mode in ("grouped", "rows", "selected", "counts"):
+    if mode in ("grouped", "rows", "selected", "counts", "slots"):
         tbl.writerow(check(d,"encoding","ungrouped","linked"))
-    if mode in ("rows", "selected", "counts"):
+    if mode in ("rows", "selected", "counts", "slots"):
         tbl.writerow(check(d,"encoding","public_labels","grouped"))
-    if mode in ("selected", "counts"):
+    if mode in ("selected", "counts", "slots"):
         tbl.writerow(check(d,"encoding","public_keys","rows"))
     if counts:
         tbl.writerow(check(d,"encoding","public_counts","selected"))
+    if slots:
+        tbl.writerow(check(d,"encoding","public_lists","counts"))
     for name,label,alt in tests:
         if alt is None:
             (d/name).unlink()
@@ -179,7 +225,7 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
         tbl.writerow(check(d,name,label,mode))
         (d/name).write_bytes(files[name])
     tbl.writerow(check(d,"restored","control",mode,True))
-    if mode in ("grouped", "rows", "selected", "counts"):
+    if mode in ("grouped", "rows", "selected", "counts", "slots"):
         # Swapping the children preserves the immediate product or
         # fraction merge. Later transcript and reader checks still apply.
         d = shutil.copytree(root/"p1001"/"public",Path(tmp)/"large")
@@ -196,12 +242,17 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
         tail = 28*stride
         block = sum(map(scalar, [22,21,20]))
         head = tail+4*block
-        fractions = head+(scalar(23)+scalar(22)+1 if mode in ("rows","selected","counts") else 4*scalar(19))+occupied
+        fractions = head+(scalar(23)+scalar(22)+1 if mode in ("rows","selected","counts","slots") else 4*scalar(19))+occupied
         forest = 32+21*21-5*5 if counts else 0
         fractions += 4*forest
         select = fractions+14*frac+forest
-        extra = 300 if mode in ("selected", "counts") else 0
-        assert (d/"qa-products").stat().st_size == 16*(select+extra+2*7+3*10+28*184)
+        extra = 300 if mode in ("selected", "counts", "slots") else 0
+        state_high = qa_high = tail_fields = 0
+        if slots:
+            a,b = active((d/"state").read_bytes(),1024)
+            state_high,qa_high = a+1,b+1
+            tail_fields = scalar(25)+2*20+20
+        assert (d/"qa-products").stat().st_size == 16*(select+extra+2*7+3*10+28*184+qa_high)
 
         def swap(file, label, end, width):
             raw = (d/file).read_bytes()
@@ -215,7 +266,12 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
         if counts:
             # The state root follows 14 complete groups and the final single stage.
             s0 = 14*scalar(24) + scalar(22)
-            assert (d/"products").stat().st_size == 16*(s0+forest+3*20+184+12)
+            assert (d/"products").stat().st_size == 16*(s0+forest+3*20+184+12+state_high+tail_fields)
+            if slots:
+                top=(d/"products").stat().st_size//16
+                swap("products","high_range_children",top-60,1)
+                swap("products","high_time_round",top-58,1)
+                swap("products","high_slot_round",top-38,1)
             tab = fractions-occupied-4*forest
             for j,w in enumerate([("products",s0),*(("qa-products",tab+i*forest) for i in range(4)),
                                   ("qa-products",select-forest)]):
@@ -224,11 +280,11 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
                 swap(file, "count_children_"+str(j),offset+forest,1)
             raw = (d/"products").read_bytes()
             for j in range(12):
-                pos = len(raw) - 16*(12-j)
+                pos = len(raw) - 16*(tail_fields+12-j)
                 (d/"products").write_bytes(raw[:pos] + bytes([raw[pos]^1]) + raw[pos+1:])
                 tbl.writerow(check(d,"products","packed_count_"+str(j),mode))
             (d/"products").write_bytes(raw)
-        if mode in ("rows", "selected", "counts"):
+        if mode in ("rows", "selected", "counts", "slots"):
             swap("qa-products", "eight_word_children", head+scalar(23), 1)
             swap("qa-products", "four_low_children", head+scalar(23)+scalar(22), 1)
             offset = 16*(head+scalar(23)+scalar(22))
@@ -237,7 +293,7 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
             file.write_bytes(raw[:offset] + bytes([raw[offset] ^ 1]) + raw[offset+1:])
             tbl.writerow(check(d, "qa-products", "split_energy", mode))
             file.write_bytes(raw)
-        if mode in ("selected", "counts"):
+        if mode in ("selected", "counts", "slots"):
             file = d/"qa-products"
             raw = file.read_bytes()
             fields = [("claimed_selection",0), ("key_round",1), ("key_projection",58),

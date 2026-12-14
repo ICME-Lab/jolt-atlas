@@ -1,0 +1,59 @@
+slots p1001 1024 1001 accepted
+slots p1024 1024 8 accepted
+slots p216 216 8 accepted
+slots p54 54 17 accepted
+slots p54-jp 26 11 accepted
+slots pmax 1024 1001 accepted
+slots wiki00 1024 1 accepted
+slots wiki23 1024 1 accepted
+slots delta.tar.xz 5828868 d62638a0188a96181e498130433d666964515262971b60be19dc926151b2a91b
+causal p54 54 17 accepted
+causal p54-jp 26 11 accepted
+interval p1001 1024 1001 accepted
+interval p54 54 17 accepted
+interval p54-jp 26 11 accepted
+interval wiki00 1024 1 accepted
+interval wiki23 1024 1 accepted
+weighted p1001 1024 1001 accepted
+weighted p54 54 17 accepted
+weighted p54-jp 26 11 accepted
+weighted delta.tar.xz 4998924 8da65c6917bb779f73ba086a59593bd8ffb107af9bebc687de13bf3cc1c1551a
+linked p1001 1024 1001 accepted
+linked p54 54 17 accepted
+linked p54-jp 26 11 accepted
+linked wiki00 1024 1 accepted
+linked delta.tar.xz 7244004 030c1b36b8018f8e8aa076add5e46ec42642469ed9e2c7c4e61280a4e62c6a50
+grouped p1001 1024 1001 accepted
+grouped p54 54 17 accepted
+grouped p54-jp 26 11 accepted
+grouped wiki00 1024 1 accepted
+grouped delta.tar.xz 5069200 02e75df9e03150134ed482162434c534b0863f81122bd7ce92557b8025afe285
+rows p1001 1024 1001 accepted
+rows p54 54 17 accepted
+rows p54-jp 26 11 accepted
+rows wiki00 1024 1 accepted
+rows delta.tar.xz 9239392 eb3024073d3304248ccba8d7027d8933ed05e1739c2c5015e84a9e79693649c8
+selected p1001 1024 1001 accepted
+selected p54 54 17 accepted
+selected p54-jp 26 11 accepted
+selected wiki00 1024 1 accepted
+selected delta.tar.xz 8982312 c713a1afddd54097babb6f3b85505bf576d4ed3218a4164880a33ff908c8a5a2
+counts p1001 1024 1001 accepted
+counts p54 54 17 accepted
+counts p54-jp 26 11 accepted
+counts wiki00 1024 1 accepted
+counts delta.tar.xz 8020080 6e9b2f59ada09f5536be7a07bc8de2fb81c13d87f0aef15deb26d51b622293bd
+slots p1001 1024 1001 accepted
+slots p54 54 17 accepted
+slots p54-jp 26 11 accepted
+slots wiki00 1024 1 accepted
+slots delta.tar.xz 5828868 d62638a0188a96181e498130433d666964515262971b60be19dc926151b2a91b
+1 2 accepted and 82 rejected
+interval 2 accepted and 85 rejected
+weighted 2 accepted and 86 rejected
+linked 2 accepted and 94 rejected
+grouped 4 accepted and 103 rejected
+rows 4 accepted and 113 rejected
+selected 4 accepted and 124 rejected
+counts 4 accepted and 160 rejected
+slots 4 accepted and 184 rejected

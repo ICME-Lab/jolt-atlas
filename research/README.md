@@ -87,6 +87,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0166](intents/I0166-selected-keys.md) joins three uses of a maximizing key in one hidden-address read and checks causal order.
 - [I0167](intents/I0167-multiplicities.md) uses binary multiplicities and a support bitmap to replace public counts in the same four commitment groups.
 - [I0168](intents/I0168-channel-slots.md) uses a public directory of channels to bind signed high corrections at an independent point in the state batch.
+- [I0169](intents/I0169-packed-forest.md) aligns heterogeneous range calls within the existing histograms and uses both gap endpoints to avoid a separate quotient evaluation.
 
 ## Following an idea
 

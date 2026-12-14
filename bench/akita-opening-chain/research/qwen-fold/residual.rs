@@ -19,6 +19,7 @@ fn catalog_pin(tag: &[u8], cat: &[u8]) -> String {
     digest(&[tag, cat]).iter().map(|b| format!("{b:02x}")).collect()
 }
 pub(super) fn plans(attention: bool) -> Result<()> {
+    let slots = !attention && std::env::var("AKITA_QA").as_deref() == Ok("slots");
     for height in [64usize, 256, 1024] {
         let (n, width, label, tag) = if attention {
             (
@@ -29,7 +30,7 @@ pub(super) fn plans(attention: bool) -> Result<()> {
             )
         } else {
             let mode = std::env::var("AKITA_QA");
-            let counted = mode.as_deref() == Ok("counts");
+            let counted = matches!(mode.as_deref(), Ok("counts" | "slots"));
             let selected = counted || mode.as_deref() == Ok("selected");
             let rows = selected || mode.as_deref() == Ok("rows");
             (
@@ -43,7 +44,9 @@ pub(super) fn plans(attention: bool) -> Result<()> {
                         0
                     },
                 "state",
-                if counted {
+                if slots {
+                    SLOTS_TAG
+                } else if counted {
                     COUNTS_TAG
                 } else if selected {
                     SELECTED_TAG
@@ -54,7 +57,8 @@ pub(super) fn plans(attention: bool) -> Result<()> {
                 },
             )
         };
-        let request = GroupedGenerationRequest::new(PolynomialGroupLayout::new(n, width), vec![]);
+        let prev = if slots { vec![slot_profile(n)?] } else { vec![] };
+        let request = GroupedGenerationRequest::new(PolynomialGroupLayout::new(n, width), prev);
         let key = request.key();
         let def = policy_of::<Coef>(CHUNKS);
         let mut policy = def;
@@ -181,7 +185,7 @@ impl Step {
             words: Arc::default(),
         })
     }
-    fn generate(&mut self, x: &[i64], m: &mut [u32], wire: &mut Vec<u8>) -> Result<()> {
+    fn generate(&mut self, x: &[i64], m: &mut [u32], wire: &mut Vec<u8>, slots: bool) -> Result<()> {
         let n = x.len();
         let mut words = vec![0_i16; 3 * n];
         let mut pos = 0;
@@ -211,6 +215,9 @@ impl Step {
             }
         }
         self.words = Arc::new(words);
+        if slots {
+            return Ok(());
+        }
         for h in &self.high {
             wire.extend_from_slice(&(h.len() as u32).to_le_bytes());
             for p in h {
@@ -219,11 +226,14 @@ impl Step {
         }
         Ok(())
     }
-    fn read(&mut self, v: &mut &[u8], height: usize) -> Result<()> {
+    fn read(&mut self, v: &mut &[u8], height: usize, slots: bool) -> Result<()> {
         for _ in 0..height {
             let s = i64::from_le_bytes(pop(v)?);
             self.q.push(Self::scale(s)?);
             self.s.push(s)
+        }
+        if slots {
+            return Ok(());
         }
         for h in &mut self.high {
             let n = u32::from_le_bytes(pop(v)?) as usize;
@@ -284,6 +294,7 @@ impl Step {
 struct Secret {
     backend: CpuBackend<F, E>,
     group: akita_cpu_backend::CommitOutput<F, E>,
+    high: Option<akita_cpu_backend::CommitOutput<F, E>>,
 }
 // I0155. Draw the input projection after both commitments, then use
 // exactly the same scalar in the row-first and residual reductions.
@@ -301,6 +312,7 @@ pub(super) struct State {
     norm_rows: bool,
     selected: bool,
     counted: bool,
+    slots: Option<SlotTable>,
     count_words: Option<Arc<Vec<i16>>>,
     bits: usize,
     rows: usize,
@@ -325,8 +337,15 @@ pub(super) struct State {
     table: Option<qa::Context>,
 }
 
-fn schedule(n: usize, rows: bool, selected: bool, counted: bool) -> Result<AkitaCommitmentScheme<Coef>> {
-    let pin = if counted {
+fn schedule(n: usize, rows: bool, selected: bool, counted: bool, slots: bool) -> Result<AkitaCommitmentScheme<Coef>> {
+    let pin = if slots {
+        match n {
+            16 => "30e91e41bb6b45f3b77346a746721c6fc61c2108c8db47db3df36af28c247a44",
+            18 => "1a9449fa46ce9b07798904f0fa4e118552fb2de7e4dc7c549a7fb3df64240222",
+            20 => "4f489ac6bb7c5d94c49096568fb6b815114ab2f4ba0bf47cd2119179fd7a8912",
+            _ => return Err("unsupported slot height".into()),
+        }
+    } else if counted {
         match n {
             16 => "775b0bf3e0730d85991e822733b79bac9955e57e0481de2d287743cf6f395ad6",
             18 => "219552151b792f61fd784a9cbb6c9fbd9a7a067da5990ed2ed8edb8865be2726",
@@ -357,7 +376,9 @@ fn schedule(n: usize, rows: bool, selected: bool, counted: bool) -> Result<Akita
     };
     let bytes = bounded(Path::new(&format!("state-{n}.akita")), 1 << 18)?;
     if catalog_pin(
-        if counted {
+        if slots {
+            SLOTS_TAG
+        } else if counted {
             COUNTS_TAG
         } else if selected {
             SELECTED_TAG
@@ -394,7 +415,9 @@ impl State {
     }
 
     fn tag(&self) -> &'static [u8] {
-        if self.counted {
+        if self.slots.is_some() {
+            SLOTS_TAG
+        } else if self.counted {
             COUNTS_TAG
         } else if self.selected {
             SELECTED_TAG
@@ -451,9 +474,10 @@ impl State {
         capture: Option<Capture>,
     ) -> Result<Option<Self>> {
         let mode = std::env::var("AKITA_QA");
-        let counted = mode.as_deref() == Ok("counts");
+        let counted = matches!(mode.as_deref(), Ok("counts" | "slots"));
         let selected = counted || mode.as_deref() == Ok("selected");
         let norm_rows = selected || matches!(mode.as_deref(), Ok("rows"));
+        let slots = mode.as_deref() == Ok("slots");
         let grouped = norm_rows || matches!(mode.as_deref(), Ok("grouped"));
         let mut capture = capture;
         let mut early = None;
@@ -468,11 +492,13 @@ impl State {
             Ok("rows") => Some(qa::Format::Rows),
             Ok("selected") => Some(qa::Format::Selected),
             Ok("counts") => Some(qa::Format::Counts),
+            Ok("slots") => Some(qa::Format::Slots),
             Ok("weighted" | "linked") => Some(qa::Format::Weighted),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
             _ => {
                 return Err(
-                    "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected or counts".into(),
+                    "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected, counts or slots"
+                        .into(),
                 )
             }
         };
@@ -500,13 +526,14 @@ impl State {
         let start = ids[0] - 1;
         let bits = (height * K).ilog2() as usize;
         let timer = Instant::now();
-        let judge = schedule(bits, norm_rows, selected, counted)?;
+        let judge = schedule(bits, norm_rows, selected, counted, slots)?;
         let setup = judge.setup_prover(
             bits,
             GROUP
                 + if norm_rows { ROW_WORDS } else { 0 }
                 + if selected { (bits - 10) / 2 } else { 0 }
-                + if counted { count_polys(bits) } else { 0 },
+                + if counted { count_polys(bits) } else { 0 }
+                + if slots { slot_width(bits) } else { 0 },
         )?;
         let mp = judge
             .schedules()
@@ -521,6 +548,20 @@ impl State {
             .iter()
             .map(|&b| i16::from_le_bytes(b))
             .collect::<Vec<_>>();
+        let hp = if slots {
+            Some(
+                judge
+                    .schedules()
+                    .rows()
+                    .next()
+                    .ok_or("high schedule")?
+                    .profiles()
+                    .precommitteds[0],
+            )
+        } else {
+            None
+        };
+        let mut slot_table = None;
         let mut count_words = None;
         let mut side = if prove {
             vec![0u8; if counted { 0 } else { 4 * B }]
@@ -537,7 +578,7 @@ impl State {
             let mut src = &hints[2 * rows * K..];
             for j in 0..STAGES {
                 let mut s = Step::new(model, j)?;
-                s.generate(&x, &mut hist, &mut side)?;
+                s.generate(&x, &mut hist, &mut side, slots)?;
                 s.check_change(layers.last())?;
                 if j + 1 < STAGES {
                     if j % 2 == 0 && capture.is_none() {
@@ -598,6 +639,28 @@ impl State {
             if let Some(bits_source) = &count_words {
                 polys.extend(shared::chunks(bits_source, bits));
             }
+            let high = if let Some(p) = hp {
+                let start = Instant::now();
+                let mut table =
+                    SlotTable::make(&layers, early.as_ref().ok_or("missing QA high words")?, bits, &mut side)?;
+                let src = shared::chunks(table.words.as_ref().unwrap(), bits).collect();
+                let g = backend.commit(
+                    judge.schedules(),
+                    &backend.import_source(src)?,
+                    GroupContext::explicit(&p),
+                )?;
+                table.com = coeff(&g.committed_group);
+                side.extend(&table.com);
+                eprintln!(
+                    "high prepare_commit {} bytes {}",
+                    start.elapsed().as_nanos(),
+                    table.com.len()
+                );
+                slot_table = Some(table);
+                Some(g)
+            } else {
+                None
+            };
             columns::footprint("state_inputs", 0);
             let group = backend.commit(
                 judge.schedules(),
@@ -617,7 +680,7 @@ impl State {
                 side.len(),
                 hints.len()
             );
-            (bytes, Some(Secret { backend, group }))
+            (bytes, Some(Secret { backend, group, high }))
         } else {
             let mut src = &side[..];
             if !counted {
@@ -630,8 +693,10 @@ impl State {
             }
             for j in 0..STAGES {
                 let mut s = Step::new(model, j)?;
-                s.read(&mut src, height)?;
-                s.check_change(layers.last())?;
+                s.read(&mut src, height, slots)?;
+                if !slots {
+                    s.check_change(layers.last())?;
+                }
                 layers.push(s);
             }
             if columns::certified() {
@@ -639,6 +704,9 @@ impl State {
                     let val = i64::from(i32::from_le_bytes(pop(&mut src)?));
                     head.push(checked(val, 24)?);
                 }
+            }
+            if let Some(p) = hp {
+                slot_table = Some(SlotTable::read(&mut src, bits, p)?);
             }
             parse(mp, src)?;
             (src.to_vec(), None)
@@ -668,6 +736,7 @@ impl State {
             norm_rows,
             selected,
             counted,
+            slots: slot_table,
             count_words,
             layers,
             hist,
@@ -832,6 +901,7 @@ include!("leaves.inc");
 include!("norm_rows.inc");
 include!("key_bits.inc");
 include!("counts.inc");
+include!("slots.inc");
 
 struct End {
     claim: E,
@@ -1030,8 +1100,10 @@ impl Forms {
         let a = &s.layers[j];
         let [x, y, h, r] = end.plane;
         let [output, omega] = [coins[1], coins[2]];
-        let public =
-            el(H) * (x + y + h) - x * a.corrections(0, &end.col, &end.time) - y * a.corrections(1, &end.col, &end.time);
+        let mut public = el(H) * (x + y + h);
+        if s.slots.is_none() {
+            public -= x * a.corrections(0, &end.col, &end.time) + y * a.corrections(1, &end.col, &end.time);
+        }
         let mut target = output * s.ys[j] - mix * public;
         let d = s.delta[j] * weight;
         // coins[3] is independent of the common stamp weight. It was
@@ -1153,7 +1225,7 @@ impl State {
         ch: &mut impl ProofChannel,
         anchor: &[u8],
         mut pending: Option<RowCheck>,
-    ) -> Result<(Vec<E>, Vec<E>)> {
+    ) -> Result<(Vec<E>, Vec<E>, Option<SlotPoint>)> {
         if self.norm_rows != pending.is_some() || self.selected != pending.as_ref().is_some_and(|r| r.address.is_some())
         {
             return Err("missing or unexpected row claims".into());
@@ -1203,6 +1275,12 @@ impl State {
         let weight = ext_challenge(ch, site(base, 0))?;
         let mut goal = weight * self.stamp + digits.as_ref().map_or(E::zero(), CountCheck::goal);
         let mut forms = Vec::with_capacity(STAGES);
+        let mut high = if self.slots.is_some() {
+            std::mem::take(&mut pending.as_mut().ok_or("missing high reads")?.high)
+        } else {
+            SlotReads::default()
+        };
+        let mut terms = vec![];
         let mut common = E::zero();
         for j in 0..STAGES {
             let (e, i) = (&ends[j / width], j % width);
@@ -1216,12 +1294,27 @@ impl State {
                 common = coins[0];
                 goal += common * (z - e.claim);
             }
-            let (a, s) = Forms::from(self, j, e, common * e.stages[i], weight, &coins);
+            let k = common * e.stages[i];
+            if let Some(table) = &self.slots {
+                if i == 0 {
+                    terms.push(SlotTerm::new(&e.time));
+                }
+                for p in 0..2 {
+                    terms
+                        .last_mut()
+                        .unwrap()
+                        .add(table, 2 * j + p, 0, k * e.plane[p], &e.col);
+                }
+            }
+            let (a, s) = Forms::from(self, j, e, k, weight, &coins);
             goal += s;
             forms.push(a)
         }
         let prover = self.private.is_some();
         let mut u = vec![];
+        if let Some(table) = &self.slots {
+            goal += high.early(ch, table, terms)?;
+        }
         if let Some(row) = &mut pending {
             goal += row.start(ch)?;
         }
@@ -1287,11 +1380,17 @@ impl State {
         let c = sc::equality(&u[..10]);
         let time = sc::equality(&u[10..]);
         let mut value = vec![E::zero(); GROUP];
-        let corrections = self
-            .layers
-            .iter()
-            .map(|s| [s.corrections(0, &c, &time), s.corrections(1, &c, &time), E::zero()])
-            .collect::<Vec<_>>();
+        let corrections = if let Some(table) = &self.slots {
+            high.terminal(ch, table, 0..BASE_QA, &c, &time)?
+                .chunks_exact(2)
+                .map(|v| [v[0], v[1], E::zero()])
+                .collect()
+        } else {
+            self.layers
+                .iter()
+                .map(|s| [s.corrections(0, &c, &time), s.corrections(1, &c, &time), E::zero()])
+                .collect::<Vec<_>>()
+        };
         if prover {
             for ((v, f), corr) in value.chunks_exact_mut(3).zip(&forms).zip(&corrections) {
                 for i in 0..3 {
@@ -1335,7 +1434,8 @@ impl State {
             tree_ns,
             start.elapsed().as_nanos() - tree_ns
         );
-        Ok((u, value))
+        let extra = self.slots.as_ref().map(|t| high.reduce(ch, t)).transpose()?;
+        Ok((u, value, extra))
     }
     pub(super) fn prove(&mut self, dir: &Path, anchor: &[u8]) -> Result<usize> {
         let prior = if self.norm_rows {
@@ -1347,7 +1447,7 @@ impl State {
         let (earlier, key, pending) = prior.unwrap_or((0, [0; 32], None));
         let anchor = if self.norm_rows { &key[..] } else { anchor };
         let mut ch = new_prover_channel(self.tag());
-        let (u, values) = self.check(&mut ch, anchor, pending)?;
+        let (u, values, extra) = self.check(&mut ch, anchor, pending)?;
         let time = Instant::now();
         columns::footprint("state_forms", 0);
         let private = self.private.take().ok_or("missing state witness")?;
@@ -1356,6 +1456,7 @@ impl State {
             &self.judge,
             &self.setup,
             private,
+            extra,
             u,
             values,
             &digest(&[self.tag(), anchor, &red]),
@@ -1391,12 +1492,13 @@ impl State {
         };
         let anchor = if self.norm_rows { &key[..] } else { anchor };
         let mut ch = new_verifier_channel(self.tag(), &red);
-        let (u, values) = self.check(&mut ch, anchor, pending)?;
+        let (u, values, extra) = self.check(&mut ch, anchor, pending)?;
         ch.check_eof()?;
         verify_group(
             &self.judge,
             &self.setup,
             &self.com,
+            self.slots.as_ref().zip(extra).map(|(s, x)| (s.com.as_slice(), x)),
             u,
             values,
             &digest(&[self.tag(), anchor, &red]),
@@ -1416,16 +1518,27 @@ fn open_group(
     judge: &AkitaCommitmentScheme<Coef>,
     setup: &akita_cpu_backend::AkitaProverSetup<F>,
     private: Secret,
+    extra: Option<SlotPoint>,
     u: Vec<E>,
     values: Vec<E>,
     domain: &[u8; 32],
 ) -> Result<Vec<u8>> {
-    let Secret { backend, group } = private;
-
-    let st = PolynomialGroupClaims::new(u, values, group.committed_group)?;
+    let Secret { backend, group, high } = private;
+    let mut claims = vec![];
+    let mut private = vec![];
+    match (high, extra) {
+        (Some(g), Some((x, y))) => {
+            claims.push(PolynomialGroupClaims::new(x, y, g.committed_group)?);
+            private.push(g.private_handle);
+        }
+        (None, None) => (),
+        _ => return Err("missing high opening".into()),
+    }
+    claims.push(PolynomialGroupClaims::new(u, values, group.committed_group)?);
+    private.push(group.private_handle);
     let selected = SelectedProverOpeningData::from_committed_claims::<Coef>(
-        OpeningClaims::from_groups(vec![st])?,
-        vec![group.private_handle],
+        OpeningClaims::from_groups(claims)?,
+        private,
         judge.schedules(),
     )?;
     let proof = judge.batched_prove(setup, selected, &backend, domain, BasisMode::Lagrange)?;
@@ -1435,6 +1548,7 @@ fn verify_group(
     judge: &AkitaCommitmentScheme<Coef>,
     setup: &akita_cpu_backend::AkitaProverSetup<F>,
     com: &[u8],
+    extra: Option<(&[u8], SlotPoint)>,
     u: Vec<E>,
     values: Vec<E>,
     domain: &[u8; 32],
@@ -1442,8 +1556,14 @@ fn verify_group(
 ) -> Result<()> {
     let row = judge.schedules().rows().next().ok_or("state plan")?;
     let group = parse(row.profiles().final_group, com)?;
-    let st = PolynomialGroupClaims::new(u, values, &group)?;
-    let statement = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(vec![st])?)?;
+    let mut claims = vec![];
+    let high;
+    if let Some((bytes, (x, y))) = extra {
+        high = parse(row.profiles().precommitteds[0], bytes)?;
+        claims.push(PolynomialGroupClaims::new(x, y, &high)?);
+    }
+    claims.push(PolynomialGroupClaims::new(u, values, &group)?);
+    let statement = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(claims)?)?;
     let verifier = judge.verifier(judge.setup_verifier(setup)?)?;
     verifier.batched_verify(proof, domain, statement, BasisMode::Lagrange, SetupPolicy::Check(None))?;
     Ok(())
@@ -1465,7 +1585,7 @@ fn residual_views() -> Result<()> {
         })
         .collect::<Vec<i64>>();
     let mut hist = vec![0; B];
-    a.generate(&x, &mut hist, &mut Vec::new())?;
+    a.generate(&x, &mut hist, &mut Vec::new(), false)?;
     let mut leaves = vec![0; 4 * x.len()];
     fill_words(&a, &mut leaves);
     let mut expected = vec![];

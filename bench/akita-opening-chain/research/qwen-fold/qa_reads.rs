@@ -327,9 +327,16 @@ struct Packed {
     base: Term,
 }
 
+struct HighRange {
+    time: Vec<E>,
+    col: Vec<E>,
+    planes: Vec<(usize, E)>,
+}
+
 pub(super) struct Book {
     pub(super) goal: E,
     address: Option<Pick>,
+    high: Vec<HighRange>,
     scale_time: [Vec<E>; 2],
     forms: Vec<Form>,
     trig: Vec<E>,
@@ -343,6 +350,7 @@ impl Book {
         Self {
             goal: E::zero(),
             address: None,
+            high: vec![],
             scale_time: Default::default(),
             forms: (0..U + t / 16).map(|_| Form::default()).collect(),
             trig: vec![],
@@ -376,15 +384,21 @@ impl Book {
         let c = sc::equality(&x[..7]);
         let a = sc::equality(&x[7..n]);
         self.goal += mix * target;
+        let mut planes = vec![];
         for (j, v) in sc::equality(&x[n..]).into_iter().enumerate() {
             let weight = v * mix;
             let j = j + offset;
             match j {
                 0..96 | 176..200 => {
                     let h = if j < 96 { j } else { j - 80 };
-                    let corr = l.high[h]
-                        .iter()
-                        .fold(E::zero(), |s, &e| s + el(val(e) << 16) * a[idx(e) / D] * c[idx(e) % D]);
+                    let corr = if d.slots {
+                        planes.push((h, weight));
+                        E::zero()
+                    } else {
+                        l.high[h]
+                            .iter()
+                            .fold(E::zero(), |s, &e| s + el(val(e) << 16) * a[idx(e) / D] * c[idx(e) % D])
+                    };
                     self.goal -= weight * (el(H) - corr);
                     self.add(h, weight, &a, &c);
                 }
@@ -446,6 +460,13 @@ impl Book {
                     }
                 }
             }
+        }
+        if !planes.is_empty() {
+            self.high.push(HighRange {
+                time: a,
+                col: c,
+                planes,
+            });
         }
     }
     pub(super) fn energy(&mut self, h: usize, w: E, target: E) {
@@ -598,12 +619,23 @@ impl Book {
             fold(&mut self.head_mix, p);
         }
     }
-    fn close(&self, l: &Layer, time: &[E], col: &[E], val: &mut [E], prover: bool, row: Option<&mut RowCheck>) -> E {
+    fn close(
+        &self,
+        l: &Layer,
+        time: &[E],
+        col: &[E],
+        val: &mut [E],
+        prover: bool,
+        row: Option<&mut RowCheck>,
+        high: Option<&[E]>,
+    ) -> E {
         let mut check = E::zero();
         let mut scaled = [E::zero(); 24];
         for (j, (f, v)) in self.forms.iter().zip(val).enumerate() {
             let corr = if j >= U {
                 E::zero()
+            } else if let Some(v) = high {
+                v[j]
             } else {
                 l.high[j].iter().fold(E::zero(), |s, &e| {
                     s + el(self::val(e) << 16) * time[idx(e) / D] * col[idx(e) % D]
@@ -651,6 +683,7 @@ pub(super) fn finish(
     q: &Context,
     mut books: Vec<Book>,
     mut row: Option<&mut RowCheck>,
+    slots: Option<&SlotTable>,
 ) -> Result<(Vec<E>, Vec<E>)> {
     let t = q.d.t;
     let prover = q.private.is_some();
@@ -686,6 +719,23 @@ pub(super) fn finish(
         columns::footprint("qa_project", 0);
     }
     let mut claim = books.iter().fold(E::zero(), |s, b| s + b.goal);
+    if let Some(table) = slots {
+        let mut terms = vec![];
+        for (i, b) in books.iter_mut().enumerate() {
+            for h in b.high.drain(..) {
+                let mut term = SlotTerm::new(&h.time);
+                for (j, k) in h.planes {
+                    term.add(table, BASE_QA + i * U + j, 0, k, &h.col);
+                }
+                terms.push(term);
+            }
+        }
+        claim += row
+            .as_deref_mut()
+            .ok_or("missing QA range reads")?
+            .high
+            .early(ch, table, terms)?;
+    }
     let mut pt = vec![];
     let mut eq = vec![E::one()];
     for k in 0..bits(t * D) {
@@ -741,14 +791,34 @@ pub(super) fn finish(
             .for_each(|(b, l)| b.ordered_values(l, t, &weights));
         eprintln!("qa planes {} revisit {}", project_ns, revisit.elapsed().as_nanos());
     }
+    let high = if let Some(table) = slots {
+        Some(row.as_deref_mut().ok_or("missing QA terminal reads")?.high.terminal(
+            ch,
+            table,
+            BASE_QA..BASE_QA + BODY * U,
+            &col,
+            &time,
+        )?)
+    } else {
+        None
+    };
     let mut val = vec![E::zero(); width * BODY];
     let mut close = |v: &mut [E]| {
         books
             .iter()
             .zip(&q.layers)
             .zip(v.chunks_exact_mut(width))
-            .fold(E::zero(), |s, ((b, l), w)| {
-                s + b.close(l, &time, &col, w, prover, row.as_deref_mut())
+            .enumerate()
+            .fold(E::zero(), |s, (i, ((b, l), w))| {
+                s + b.close(
+                    l,
+                    &time,
+                    &col,
+                    w,
+                    prover,
+                    row.as_deref_mut(),
+                    high.as_ref().map(|v| &v[i * U..][..U]),
+                )
             })
     };
     if prover {

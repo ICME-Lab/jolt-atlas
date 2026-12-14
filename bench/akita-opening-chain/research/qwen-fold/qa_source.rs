@@ -1,4 +1,5 @@
-//! I0153. One immutable layer allocation, one view per four planes.
+//! I0153 and I0161. One allocation per attention layer or residual stage.
+//! Each view covers four attention planes or one residual plane.
 //! Akita supplies the signed commitment, packing and opening kernels.
 use super::{scalar, F};
 use akita_error::AkitaError;
@@ -13,7 +14,7 @@ pub(super) struct Planes {
 }
 
 pub(super) fn chunks(words: &Arc<Vec<i16>>, n: usize) -> impl Iterator<Item = Planes> + '_ {
-    assert!(matches!(n, 15 | 17 | 19) && words.len().is_multiple_of(1 << n));
+    assert!((15..=20).contains(&n) && words.len().is_multiple_of(1 << n));
     (0..words.len()).step_by(1 << n).map(move |start| Planes {
         words: Arc::clone(words),
         start,
@@ -41,7 +42,7 @@ impl CommitmentSource<F> for Planes {
         let (lo, hi) = self.data().iter().fold((0i16, 0i16), |(a, b), &x| (a.min(x), b.max(x)));
         let reach = (u128::from(lo.unsigned_abs()), hi as u128);
         if t >= m || reach.1 > t || reach.0 >= m - t {
-            return Err(AkitaError::InvalidInput("qa centering outside signed plan".into()));
+            return Err(AkitaError::InvalidInput("centering outside signed plan".into()));
         }
         Ok(reach)
     }
@@ -85,7 +86,7 @@ impl<const N: usize> RootOpeningSource<F, N> for Planes {
 #[cfg(test)]
 #[test]
 fn signed_slices_match_owned() {
-    for n in [15, 17, 19] {
+    for n in 15..=20 {
         let mut v = vec![1i16; 3 << n];
         v[1 << n..2 << n].fill(-19);
         v[2 << n] = i16::MIN;

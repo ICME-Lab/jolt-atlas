@@ -1,0 +1,24 @@
+running 22 tests
+test response::attention::tests::large_and_tied ... ok
+test response::cover::tests::tied_candidates_and_budgets ... ok
+test response::hold::tests::signed_extremes ... ok
+test response::low::tests::late_sum ... ok
+test response::low::tests::suffix_order ... ok
+test response::mlp::gates::tests::centered_degrees ... ok
+test response::rational::tests::grid_basis ... ok
+test response::residual::grouped_product_reads ... ok
+test response::residual::input_binding ... ignored, run alone with the p54 raw hints and both catalogs
+test response::residual::qa::endpoint_tests::endpoints_and_singular_coordinates ... ok
+test response::residual::qa::endpoint_tests::paired_fraction_reads ... ok
+test response::residual::qa::inconsistent_reads ... ignored, run alone in the p54 residual example with qa-15.akita
+test response::residual::qa::interval::tests::edges_and_gaps ... ok
+test response::residual::qa::reads::channel_tests::full_channel_switch ... ok
+test response::residual::qa::reads::key_tests::mirrored_pairs ... ok
+test response::residual::qa::reads::key_tests::signed_limit ... ok
+test response::residual::qa::reads::plane_tests::maximum_dot ... ok
+test response::residual::qa::reads::plane_tests::messages_and_order ... ok
+test response::residual::qa::reads::tests::mirrors_and_pulls ... ok
+test response::residual::residual_views ... ok
+test response::residual::shared::signed_slices_match_owned ... ok
+test response::rotation::three_openings ... ignored, requires both packed sources from rotation.py
+test result: ok. 19 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 10.71s

@@ -17,3 +17,7 @@ In every one of 57 stages write three consecutive planes in the order of the ori
 - The final Akita read subtracts the high correction at the derived point. The representative cover still consumes individual corrected Y entries. The held and direct projection modes need to agree even if a given table has no high entries.
 
 At T=1,024 the [old state preparation](../../bench/akita-opening-chain/research/qwen-fold/residual.rs) held 57·3·TK full i32 values in addition to the identical low words sent to the backend. Sharing the 358,612,992 low bytes would remove 717,225,984 bytes of live payload. This count excludes correction lists, trace inputs, later folded tables and allocator slack. Compare process peaks in the same phases and verify the control files byte for byte, including both covers, padding, and a tied attention maximum.
+
+## Evidence
+
+[F0801–F0808](../Akita/StateWords.lean) cover the split, product leaves, correction of the quadratic and the ordered low read. [O0025](../observations/O0025-residual-views.md) compares all eight runs with [the procedure and verifier](../../bench/akita-opening-chain/research/causal/README.md#repeat-the-single-residual-source). The [later folded table](I0162-energy-window.md) still expands three full words per pair of channels.

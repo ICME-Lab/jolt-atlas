@@ -80,6 +80,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0159](intents/I0159-quotient-reads.md) projects linear quotient contributions into two tables and returns to the signed source at the common opening point.
 - [I0160](intents/I0160-channel-cut.md) contracts time for separable terms and heads for the rotary term before seven channel bindings.
 - [I0161](intents/I0161-state-words.md) tests which residual reads can use the same signed planes as the Akita opening.
+- [I0162](intents/I0162-energy-window.md) uses a weighted matrix of products to delay binding both Q/K and residual channel variables.
 
 ## Following an idea
 

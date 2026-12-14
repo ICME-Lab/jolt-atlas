@@ -1,0 +1,12 @@
+'Akita.EnergyWindow.both' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyWindow.many' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyWindow.trace' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyWindow.samples' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyWindow.triangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyWindow.linear' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyWindow.restore' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyWindow.row' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyWindow.lane' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyWindow.wide' depends on axioms: [propext, Quot.sound]
+'Akita.EnergyWindow.signed' depends on axioms: [propext, Quot.sound]
+'Akita.EnergyWindow.numbers' does not depend on any axioms

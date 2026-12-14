@@ -1,5 +1,7 @@
 #[path = "qa.rs"]
 mod qa;
+#[path = "qa_source.rs"]
+mod shared;
 use super::*;
 use rayon::prelude::*;
 use std::path::Path;
@@ -65,7 +67,6 @@ pub(super) fn plans(attention: bool) -> Result<()> {
 
 // Low signed columns at the same point. The high part is public only at
 // exceptions, indexed in time-major order. A = (raw mod 2^24)/256 - 32768.
-type Row = [i32; 3];
 type Wires = [E; 3];
 
 fn el(i: i64) -> E {
@@ -106,7 +107,7 @@ struct Step {
     s: Vec<i64>,
     q: Vec<i64>,
     high: [Vec<u32>; 2],
-    rows: Vec<Row>,
+    words: Arc<Vec<i16>>,
 }
 impl Step {
     fn corrections(&self, axis: usize, c: &[E], t: &[E]) -> E {
@@ -151,11 +152,13 @@ impl Step {
             s: vec![],
             q: vec![],
             high: Default::default(),
-            rows: vec![],
+            words: Arc::default(),
         })
     }
     fn generate(&mut self, x: &[i64], m: &mut [u32], wire: &mut Vec<u8>) -> Result<()> {
-        self.rows.reserve_exact(x.len());
+        let n = x.len();
+        let mut words = vec![0_i16; 3 * n];
+        let mut pos = 0;
         for line in x.chunks_exact(K) {
             let s = line.iter().map(|v| v * v).sum();
             let q = Self::scale(s)?;
@@ -172,14 +175,16 @@ impl Step {
                         return Err("high state outside interval".into());
                     }
                     if hi(val) != 0 {
-                        self.high[k].push(((self.rows.len() as u32) << 8) | (hi(val) + 128) as u32)
+                        self.high[k].push(((pos as u32) << 8) | (hi(val) + 128) as u32)
                     }
+                    words[k * n + pos] = val as i16;
                     m[word(val)] += 1;
                 }
                 m[((raw & 255) << 8) as usize] += 1;
-                self.rows.push(triple);
+                pos += 1;
             }
         }
+        self.words = Arc::new(words);
         for h in &self.high {
             wire.extend_from_slice(&(h.len() as u32).to_le_bytes());
             for p in h {
@@ -213,15 +218,38 @@ impl Step {
         }
         Ok(())
     }
+    // I0161. Akita keeps the signed words. The first residual message
+    // and fold read the two sparse correction streams in row order.
+    fn plane(&self, axis: usize) -> &[i16] {
+        let n = self.words.len() / 3;
+        &self.words[axis * n..][..n]
+    }
+    fn full(&self, axis: usize) -> impl Iterator<Item = i32> + '_ {
+        let mut entries = self.high[axis].iter().copied().peekable();
+        self.plane(axis).iter().enumerate().map(move |(i, &v)| {
+            let h = entries.next_if(|&e| idx(e) == i).map_or(0, val);
+            i32::from(v) + ((h as i32) << 16)
+        })
+    }
+    fn triples(&self) -> impl Iterator<Item = Wires> + '_ {
+        self.full(0)
+            .zip(self.full(1))
+            .zip(self.plane(2))
+            .map(|((x, y), &a)| [el(i64::from(x)), el(i64::from(y)), el(i64::from(a))])
+    }
     fn projection(&self, axis: usize, b: &[E]) -> Vec<E> {
         let mut r = vec![E::zero(); K];
-        for (line, &w) in self.rows.chunks_exact(K).zip(b) {
+        for (line, &w) in self.plane(axis).chunks_exact(K).zip(b) {
             if w == E::zero() {
                 continue;
             }
-            for (z, a) in r.iter_mut().zip(line) {
-                *z += el(i64::from(a[axis])) * w
+            for (z, &a) in r.iter_mut().zip(line) {
+                *z += el(i64::from(a)) * w
             }
+        }
+        for &e in &self.high[axis] {
+            let i = idx(e);
+            r[i % K] += el(val(e) << 16) * b[i / K];
         }
         r
     }
@@ -433,9 +461,9 @@ impl State {
                         *a = checked(*a + v, 24)?
                     }
                 } else if columns::certified() {
-                    for v in &s.rows {
-                        head.push(i64::from(v[1]));
-                        side.extend_from_slice(&v[1].to_le_bytes())
+                    for y in s.full(1) {
+                        head.push(i64::from(y));
+                        side.extend_from_slice(&y.to_le_bytes())
                     }
                 }
                 layers.push(s);
@@ -448,15 +476,7 @@ impl State {
             columns::footprint("state_prepare", 0);
             let elapsed = timer.elapsed().as_nanos();
             let backend = CpuBackend::new(setup.expanded.clone())?;
-            let mut polys = Vec::with_capacity(GROUP);
-            for s in &layers {
-                for j in 0..3 {
-                    polys.push(SignedBlockPoly::i16(
-                        s.rows.iter().map(|v| v[j] as i16).collect(),
-                        bits,
-                    )?)
-                }
-            }
+            let polys = layers.iter().flat_map(|s| shared::chunks(&s.words, bits)).collect();
             columns::footprint("state_inputs", 0);
             let group = backend.commit(
                 judge.schedules(),
@@ -583,10 +603,7 @@ impl State {
             self.layers[j].projection(1, &mask)
         } else {
             retained.project(&self.time, self.rows, K, || {
-                Ok(self.layers[j].rows[..self.rows * K]
-                    .iter()
-                    .map(|v| i64::from(v[1]))
-                    .collect())
+                Ok(self.layers[j].full(1).take(self.rows * K).map(i64::from).collect())
             })?
         };
         if self.private.is_some() {
@@ -635,14 +652,16 @@ impl State {
 // Work on a single 4 x height x width extent. The product tree holds
 // only denominators. The verifier never allocates its rows or leaves.
 fn fill_words(step: &Step, out: &mut [u16]) {
-    debug_assert_eq!(out.len(), 4 * step.rows.len());
+    // F0803. A high correction vanishes in all four range leaves.
+    let planes: [&[i16]; 3] = std::array::from_fn(|j| step.plane(j));
+    debug_assert_eq!(out.len(), 4 * planes[0].len());
     out.par_chunks_exact_mut(4 * K).enumerate().for_each(|(t, dst)| {
         for (c, a) in dst.chunks_exact_mut(4).enumerate() {
-            let v = step.rows[t * K + c];
+            let i = t * K + c;
             for j in 0..3 {
-                a[j] = word(v[j]) as u16
+                a[j] = word(i32::from(planes[j][i])) as u16
             }
-            a[3] = low_byte(v[0], step.q[t], step.g[c]) as u16;
+            a[3] = low_byte(i32::from(planes[0][i]), step.q[t], step.g[c]) as u16;
         }
     });
 }
@@ -785,7 +804,7 @@ fn product_tree(
 fn product(ch: &mut impl ProofChannel, j: usize, n: usize, group: &[Step], z: E, weighted: bool) -> Result<(End, E)> {
     let len = group.len();
     debug_assert!(len.is_power_of_two());
-    let leaves = (!group[0].rows.is_empty()).then(|| {
+    let leaves = (!group[0].words.is_empty()).then(|| {
         let mut buf = vec![0u16; len << (n + 2)];
         for (s, dst) in group.iter().zip(buf.chunks_exact_mut(1 << (n + 2))) {
             fill_words(s, dst);
@@ -890,22 +909,19 @@ impl Forms {
         }
         (Self { c, t, wires: vec![] }, target)
     }
-    fn at(&self, a: &Step, i: usize) -> Wires {
-        if self.wires.is_empty() {
-            a.rows[i].map(|v| el(i64::from(v)))
-        } else {
-            self.wires[i]
-        }
-    }
     fn message(&self, a: &Step) -> [E; 3] {
         let mut out = [E::zero(); 3];
         if self.c.len() > 1 {
+            let mut source = a.triples();
             for (k, t) in self.t.iter().enumerate() {
                 for (i, c) in self.c.chunks_exact(2).enumerate() {
                     let third = sample(c[0], c[1]);
                     let off = k * self.c.len() + 2 * i;
-                    let p = self.at(a, off);
-                    let q = self.at(a, off + 1);
+                    let (p, q) = if self.wires.is_empty() {
+                        (source.next().unwrap(), source.next().unwrap())
+                    } else {
+                        (self.wires[off], self.wires[off + 1])
+                    };
                     out[0] += instance(p, &c[0], t);
                     out[1] += instance(sample(p, q), &third, t);
                 }
@@ -923,11 +939,10 @@ impl Forms {
     }
     fn advance(&mut self, a: &Step, p: E) {
         if self.wires.is_empty() {
-            if !a.rows.is_empty() {
-                self.wires = a
-                    .rows
-                    .chunks_exact(2)
-                    .map(|w| line(w[0].map(|x| el(i64::from(x))), w[1].map(|x| el(i64::from(x))), p))
+            if !a.words.is_empty() {
+                let mut source = a.triples();
+                self.wires = (0..a.plane(0).len() / 2)
+                    .map(|_| line(source.next().unwrap(), source.next().unwrap(), p))
                     .collect();
             }
         } else {
@@ -1149,8 +1164,65 @@ fn verify_group(
     Ok(())
 }
 
-// Rebuild state messages from the p54 trace. There is no old opening
-// whose failure could explain rejection of the inconsistent projection.
+#[cfg(test)]
+#[test]
+fn residual_views() -> Result<()> {
+    // The centered low word may change sign even when the corrected
+    // value does not. Include both extreme high parts and an empty row.
+    let mut a = Step::new(&vec![0; K * 4], 0)?;
+    a.g = (0..K).map(|k| if k % 2 == 0 { 211_057 } else { -193_913 }).collect();
+    let x = (0..3 * K)
+        .map(|i| {
+            if i / K == 1 {
+                return 0;
+            }
+            [-8355840, 8355839, -32769, 32768, -32768, 32767, 1, 0, -1][i % 9]
+        })
+        .collect::<Vec<i64>>();
+    let mut hist = vec![0; B];
+    a.generate(&x, &mut hist, &mut Vec::new())?;
+    let mut leaves = vec![0; 4 * x.len()];
+    fill_words(&a, &mut leaves);
+    let mut expected = vec![];
+    for (i, &v) in x.iter().enumerate() {
+        let raw = v * a.q[i / K] * a.g[i % K] + (1 << 23);
+        let row = [v, raw >> 24, ((raw >> 8) & 65535) - H];
+        for j in 0..3 {
+            assert_eq!(a.plane(j)[i], row[j] as i16);
+            assert_eq!(leaves[4 * i + j], (row[j] + H).rem_euclid(65536) as u16);
+        }
+        assert_eq!(leaves[4 * i + 3], (raw.rem_euclid(256) * 256) as u16);
+        expected.push(row.map(el));
+    }
+    assert!(a.triples().eq(expected.iter().copied()));
+    assert!(a.high.iter().all(|h| !h.is_empty()));
+    let r = E::new(scalar(181), scalar(-233));
+    let t = [r, E::zero(), E::one() - r];
+    for j in 0..2 {
+        assert_eq!(
+            a.projection(j, &t),
+            (0..K)
+                .map(|c| { (0..t.len()).fold(E::zero(), |s, i| s + t[i] * expected[i * K + c][j]) })
+                .collect::<Vec<_>>()
+        );
+    }
+    let mut direct = Forms {
+        c: vec![[r; 7]; K],
+        t: t.iter().map(|&w| [w; 6]).collect(),
+        wires: expected,
+    };
+    let mut from_words = Forms {
+        c: direct.c.clone(),
+        t: direct.t.clone(),
+        wires: vec![],
+    };
+    assert_eq!(direct.message(&a), from_words.message(&a));
+    direct.advance(&a, r);
+    from_words.advance(&a, r);
+    assert_eq!(direct.wires, from_words.wires);
+    Ok(())
+}
+
 #[cfg(test)]
 #[test]
 fn grouped_product_reads() -> Result<()> {
@@ -1189,6 +1261,8 @@ fn grouped_product_reads() -> Result<()> {
     Ok(())
 }
 
+// Rebuild state messages from the p54 trace. There is no old opening
+// whose failure could explain rejection of the inconsistent projection.
 #[cfg(test)]
 #[test]
 #[ignore = "run alone with the p54 raw hints and both catalogs"]

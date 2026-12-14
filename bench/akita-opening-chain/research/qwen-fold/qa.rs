@@ -7,8 +7,6 @@ include!("fraction.inc");
 mod interval;
 #[path = "qa_reads.rs"]
 mod reads;
-#[path = "qa_source.rs"]
-mod shared;
 use reads::{Book, Rect, Weighted};
 
 pub(super) const TAG: &[u8] = b"atlas/qwen3-q10/qa-winner/v1";

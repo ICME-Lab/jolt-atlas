@@ -425,3 +425,7 @@ low projection 12 prefix matrices and histograms, 288 numeric coefficients and 7
 low projection 108 live GPU calls including direct vs grouped third rounds, four packets identical under the prior verifier
 low projection depth 2 and 10 JP replay identical, 13 invalid witnesses rejected and a distinct zero encoding accepted
 low projection 32 profiled proofs at depth 7 include the full digit load, opening and disk write, all matched the reference
+gate grid 40 H rounds, 360 samples and four direct field vs centered round comparisons under six and duo, all equal
+gate grid four byte-identical packets accepted by the prior independent verifier, JP depth 2 and 10 also identical
+gate grid 13 fresh invalid witnesses rejected, alternate zero accepted, 18 profiled packets matched
+centered sample recovery passed on extension-field polynomials of degrees 0 through 9

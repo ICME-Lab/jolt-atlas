@@ -2,6 +2,8 @@
 //! Gate.lean gives the integer semantics. GateFold.lean gives degree and binding bounds.
 use super::*;
 use rayon::prelude::*;
+#[path = "gates.rs"]
+mod gates;
 
 // The original layout keeps 19 lanes and four coefficients. The dense
 // layout pairs signed top limbs in lanes 19 and 20 with four more weights.
@@ -144,6 +146,7 @@ pub(super) struct Gate<const L: usize, const C: usize> {
     inv: [E; 3],
     claims: Vec<E>,
     hist: Hist,
+    mode: gates::Mode,
 }
 // Reflection is signed for the five-way key. Central all-two words
 // remain at a root for every affine prefix and need no bin.
@@ -202,6 +205,7 @@ impl Hist {
 
 impl<const L: usize, const C: usize> Gate<L, C> {
     pub(super) fn prepare(&mut self, raw: &[Arc<Slab>], tau: &[E], octal: &mut [E]) -> Result<()> {
+        self.mode = gates::Mode::read(L == 21 && C == 8)?;
         let weights = sc::equality(&tau[2..18]);
         self.hist = Hist {
             tau: [tau[0], tau[1], tau[2]],
@@ -308,6 +312,7 @@ impl<const L: usize, const C: usize> Gate<L, C> {
             inv: [2, 6, 24].map(|n| e(n).inverse().unwrap()),
             claims: vec![],
             hist: Hist::default(),
+            mode: gates::Mode::Stock,
         }
     }
 
@@ -330,7 +335,10 @@ impl<const L: usize, const C: usize> Gate<L, C> {
         c
     }
 
-    pub(super) fn message(&self, point: &[E], w: &[E], raw: &[Arc<Slab>], reader: &Reader) -> [E; 9] {
+    pub(super) fn message(&self, point: &[E], w: &[E], raw: &[Arc<Slab>], reader: &Reader) -> Result<[E; 9]> {
+        gates::message(self, point, w, raw, reader)
+    }
+    fn stock_message(&self, point: &[E], w: &[E], raw: &[Arc<Slab>], reader: &Reader) -> [E; 9] {
         let round = point.len();
         let grouped = round == 2 && reader.depth > 2;
         let ranges: &[usize] = if round < 2 {

@@ -372,3 +372,82 @@ extern "C" int digit_grid(const uint8_t *source, size_t len, const uint8_t *raw,
         }
     }
 }
+
+
+// H uses the three existing slabs. For j >= depth only the shifted,
+// already folded suffix crosses the bridge. The output is sample-major.
+extern "C" int gate_grid(const uint8_t *source, size_t len, const uint8_t *const *raw,
+                         const uint64_t *values, size_t words, const uint64_t *coeff,
+                         const uint64_t *tags, const uint64_t *weights, const uint64_t *columns,
+                         uint64_t *out, unsigned j, unsigned depth, unsigned rows, unsigned small) {
+    static mutex serial;
+    lock_guard<mutex> hold(serial);
+    static id<MTLCommandQueue> queue;
+    static Pipeline read, sum, last;
+    @autoreleasepool {
+        try {
+            if (!dev || !dev.hasUnifiedMemory || j >= 10 || depth < 2 || depth > 10 ||
+                !rows || rows > 27 || (small && j))
+                throw runtime_error("invalid online gate inputs");
+            size_t count = j >= depth ? size_t(9*21) << (18-j) :
+                           j >= 2 ? size_t(4096) << (j-2) : j ? 64 : 1;
+            if (words != count)
+                throw runtime_error("gate lookup length");
+            if (!queue) {
+                NSError *err = nil;
+                auto text = [[NSString alloc] initWithBytes:source length:len encoding:NSUTF8StringEncoding];
+                auto library = [dev newLibraryWithSource:text options:nil error:&err];
+                if (!library)
+                    throw runtime_error(err.localizedDescription.UTF8String);
+                auto kernel = [&](NSString *name) {
+                    NSError *error = nil;
+                    auto k = [dev newComputePipelineStateWithFunction:[library newFunctionWithName:name]
+                                                                error:&error];
+                    if (!k || k.threadExecutionWidth != 32 || k.maxTotalThreadsPerThreadgroup < 128)
+                        throw runtime_error("invalid gate pipeline");
+                    return k;
+                };
+                read = kernel(@"gate_message");
+                sum = kernel(@"reduce_sum");
+                last = kernel(@"finish_sum");
+                queue = [dev newCommandQueue];
+                if (!queue) throw runtime_error("gate queue");
+            }
+            auto slab = [&](int i) {
+                auto b = [dev newBufferWithBytesNoCopy:const_cast<uint8_t *>(raw[i]) length:(6u<<20)
+                                               options:MTLResourceStorageModeShared deallocator:nil];
+                if (!b || b.contents != raw[i])
+                    throw runtime_error("unshared gate digits");
+                return b;
+            };
+            auto copy = [&](const uint64_t *v, size_t elements) {
+                auto b = buffer(elements*sizeof(Ext));
+                memcpy(b.contents,v,b.length);
+                return b;
+            };
+            uint n=1u << (17-j), width=1024>>j, groups=9*(small ? 10 : 9);
+            auto a=buffer(groups*(n/32)*16), b=buffer(groups*max(n/1024,1u)*16);
+            auto result=buffer(groups*16);
+            auto cmd=[queue commandBuffer];
+            launch(cmd,read,@[slab(0),slab(1),slab(2),copy(values,words),copy(coeff,9*256*8),
+                   copy(tags,9*23),copy(weights,84*width),copy(columns,width*2+3),a],
+                   n*groups,{j,depth,rows+256*small,n});
+            for (n/=32;n>32;n/=32) {
+                launch(cmd,sum,@[a,b],n*groups,{2,depth,0,n});
+                swap(a,b);
+            }
+            launch(cmd,last,@[a,result],32*groups,{2,depth,0,n});
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            if (cmd.status != MTLCommandBufferStatusCompleted)
+                throw runtime_error("gate grid command");
+            memcpy(out,result.contents,result.length);
+            fprintf(stderr,"gategrid,%s,%u,%u,%u,%.6f\n",dev.name.UTF8String,j+1,depth,small,
+                    (cmd.GPUEndTime-cmd.GPUStartTime)*1000);
+            return 0;
+        } catch (const exception &e) {
+            fprintf(stderr,"gate grid: %s\n",e.what());
+            return -1;
+        }
+    }
+}

@@ -1532,7 +1532,7 @@ fn reduce_layout<const L: usize, const C: usize>(
         clock.step("weights", j);
         if j < 18 {
             if let (Some(gate), Some(raw)) = (&z.gate, aux) {
-                for (a, x) in msg.iter_mut().zip(gate.message(&u, w, raw, &reader)) {
+                for (a, x) in msg.iter_mut().zip(gate.message(&u, w, raw, &reader)?) {
                     *a += x
                 }
             }

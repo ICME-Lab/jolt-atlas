@@ -414,3 +414,19 @@ python3 "$here/phases.py" "$gpu" "$tmp/keys" "$tmp/profile-low" "$tmp/six-jp" "$
 ```
 
 [4方式の比較](../../../../research/intents/I117-low-projection.md)は全ての検証材料を照合する。GPU 列は該当するホスト区間に含まれる。単独の開示も2件をまとめた開示も、検証器の指定は元と同じである。
+
+## ゲートの評価
+
+`six` と `duo` の証明で `AKITA_GATE=metal` を使うと、最初の10ラウンドのゲートのメッセージを同じ3枚の3ビット配列から作る。初回の整数格子を元の拡大体での評価にするには `field`、元の手順とも全ラウンドで照合するには `check` を使う。既定値は `stock`。深さは2〜10であり、展開した後はその値を使う。GPU の指定には常駐設定が必要。
+
+```sh
+export AKITA_KEYS="$tmp/keys" AKITA_RESIDENT=1 AKITA_PARTIALS=reuse AKITA_ROW_SPLIT=7 AKITA_DIGIT_DEPTH=7
+export AKITA_WEIGHT_FOLD=short AKITA_DIGIT_FOLD=packed AKITA_LOW=metal AKITA_GATE=check
+(cd "$tmp/six-jp" && "$gpu" prove six request "$tmp/six-en")
+(cd "$tmp/six-jp" && "$exe" verify six request)
+(cd "$tmp/six-en" && "$exe" verify six request)
+unset AKITA_LOW AKITA_GATE AKITA_KEYS AKITA_RESIDENT AKITA_PARTIALS AKITA_ROW_SPLIT AKITA_DIGIT_DEPTH AKITA_WEIGHT_FOLD AKITA_DIGIT_FOLD
+AKITA_PROFILE_GATE=1 python3 "$here/phases.py" "$gpu" "$tmp/keys" "$tmp/profile-gate" "$tmp/six-jp" "$tmp/six-en"
+```
+
+[比較結果](../../../../research/intents/I118-small-grid.md)では H の3方式とも `AKITA_LOW=metal` を使う。`equivalent.py` は7枚から6枚への変換確認と、第1ラウンドの最高次の項に寄与し得る組数の集計を行う。

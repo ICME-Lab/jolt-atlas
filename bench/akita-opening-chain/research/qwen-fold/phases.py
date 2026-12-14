@@ -9,7 +9,12 @@ import tempfile
 from pathlib import Path
 
 gpu, keys, dest, *paths = [Path(x).resolve() for x in sys.argv[1:]]
-if len(paths) == 4:
+profile_gate = os.environ.get("AKITA_PROFILE_GATE") == "1" and len(paths) == 2
+if profile_gate:
+    variants = ["stock", "field", "metal"]
+    modes = dict.fromkeys(variants, paths)
+    sequence = [variants[i:] + variants[:i] for i in range(3)]
+elif len(paths) == 4:
     modes = {"columns": paths[:2], "six": paths[2:]}
     sequence = [("columns","six"), ("six","columns"), ("columns","six")]
 elif len(paths) == 2:
@@ -23,7 +28,8 @@ with tempfile.TemporaryDirectory(dir=keys.parent) as tmp, (dest / "phases.csv").
     dest / "rounds.csv"
 ).open("w") as g, (dest / "grids.csv").open("w") as h:
     grids = csv.writer(h, lineterminator="\n")
-    grids.writerow(["layout", "trial", "input", "round", "slab", "depth", "grouped", "gpu_ms"])
+    grids.writerow(["layout", "trial", "input", "round"] +
+                   (["depth", "centered"] if profile_gate else ["slab", "depth", "grouped"]) + ["gpu_ms"])
     summary = csv.writer(f, lineterminator="\n")
     rounds = csv.writer(g, lineterminator="\n")
     names = ["load_digits", "commit_digits", "bind", "application", "claims", "opening", "write"]
@@ -35,7 +41,8 @@ with tempfile.TemporaryDirectory(dir=keys.parent) as tmp, (dest / "phases.csv").
     for trial, plan in enumerate(sequence):
         for order, name in enumerate(plan):
             layout = "six" if len(paths)==2 else name
-            low = name if len(paths)==2 else "stock"
+            low = "metal" if profile_gate else (name if len(paths)==2 else "stock")
+            gate = name if profile_gate else "stock"
             work = []
             for i, ref in enumerate(modes[name]):
                 d = Path(tmp) / f"{name}-{trial}-{i}"
@@ -44,7 +51,7 @@ with tempfile.TemporaryDirectory(dir=keys.parent) as tmp, (dest / "phases.csv").
                 for file in ["request", "model", "registered", "matrix.akita", "joint.akita", "hints"]:
                     shutil.copyfile(ref / file, d / file)
                 os.link(ref / "digits.i8", d / "digits.i8")
-            env = dict(os.environ, AKITA_LOW=low, AKITA_KEYS=str(keys), AKITA_RESIDENT="1", AKITA_PARTIALS="reuse",
+            env = dict(os.environ, AKITA_LOW=low, AKITA_GATE=gate, AKITA_KEYS=str(keys), AKITA_RESIDENT="1", AKITA_PARTIALS="reuse",
                        AKITA_WEIGHT_FOLD="short", AKITA_DIGIT_FOLD="packed", AKITA_ROW_SPLIT="7",
                        AKITA_DIGIT_DEPTH="7", RAYON_NUM_THREADS="4", RUST_MIN_STACK="67108864", AKITA_PHASES="1")
             run = subprocess.run(["/usr/bin/time", "-l", gpu, "prove", layout, "request", work[1]],
@@ -67,7 +74,13 @@ with tempfile.TemporaryDirectory(dir=keys.parent) as tmp, (dest / "phases.csv").
                 assert txt.count("low projections 3 tables 3 check false")==2
             for ix,(r,depth,grouped,ms) in enumerate(grid):
                 assert int(r)==3+ix%24//3 and int(grouped)==int(low=="metal" and r=="3")
-                grids.writerow([name, trial, "jp" if ix<24 else "en", r, ix%3, depth, grouped, ms])
+                if not profile_gate:
+                    grids.writerow([name, trial, "jp" if ix<24 else "en", r, ix%3, depth, grouped, ms])
+            hg = re.findall(r"^gategrid,[^,]+,(\d+),(\d+),(\d+),([\d.]+)$",txt,re.M)
+            assert len(hg) == (0 if gate == "stock" else 20)
+            for ix,(r,depth,small,ms) in enumerate(hg):
+                assert int(r)==1+ix%10 and int(small)==int(gate=="metal" and r=="1")
+                grids.writerow([name, trial, "jp" if ix<10 else "en", r, depth, small, ms])
             times = {}
             for event, idx, ns in re.findall(r"^phase,(\w+),(\d+),(\d+)$", txt, re.M):
                 times.setdefault(event, []).append((int(idx), int(ns)))

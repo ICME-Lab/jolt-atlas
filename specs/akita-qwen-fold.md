@@ -132,7 +132,8 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Shared embedding projection](../research/intents/I0155-embedding-link.md) should replace the public input rows with one value attached to both the existing row-first and residual checks, cover padding and repeat verification without the model matrices.
 - [x] [Grouped lookup trees](../research/intents/I0156-paired-trees.md) should preserve all three terminal readers, prove the scalar and fraction identities, compare predicted and measured savings and test whether the largest allocations suffice.
 - [x] [Signed high corrections](../research/intents/I0157-channel-defaults.md) should compare the original sparse lists, channel grouping and a majority default under identical integer bounds and reversible transport.
-- [ ] [First lookup fold](../research/intents/I0158-key-fold.md) should reuse the projected keys and small quotient differences at the same challenges while preserving every transmitted field, including the selected-key cases.
+- [x] [First lookup fold](../research/intents/I0158-key-fold.md) should reuse the projected keys and small quotient differences at the same challenges while preserving every transmitted field, including the selected-key cases.
+- [ ] [Quotient reads](../research/intents/I0159-quotient-reads.md) should use both early linear projections during sumcheck, return to all ordered Akita evaluations at the final point and count both complete passes.
 
 ### Testing Strategy
 

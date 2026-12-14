@@ -29,3 +29,7 @@ After receiving the fold challenge α, precompute V₀+αΔV in both orders per 
 ## What to check
 
 Compare the projected coefficient and every first-fold output with the actual materialized expressions, including singleton halves, different winners, signed extreme words and non-base challenges. A valid prover change should reproduce every packet byte and use only linear extra lookup tables. Time the fraction phase and the full prover separately. Count extra products, data movement and the cost of building the factors. A faster inner loop alone cannot establish end-to-end parity.
+
+## Result
+
+[The eleven lemmas](../Akita/KeyFold.lean) establish the common-row formulas, layout cases, cardinality bound and signed reductions. [The implementation](../../bench/akita-opening-chain/research/qwen-fold/qa_pairs.inc) uses the original per-key expression at every exceptional pair. [The dense tests](../../bench/akita-opening-chain/results/pushed/tests.log) cover both extrema, distinct maxima, zero and unit challenges and a genuine extension challenge. [O0022](../observations/O0022-key-fold.md) reports the counts and the eight full-request comparisons. The fraction stage improved in isolation. The full processes varied in both directions.

@@ -84,8 +84,7 @@ fn tree_message<T: Sync>(
     })
 }
 
-// The first layer of a paired fraction tree regenerates its two
-// leaves per lane. The same suffix factorization applies as for slices.
+// Split the remaining equality factors into short inner products.
 fn tree_coeffs(
     x: &[E],
     prefix: E,

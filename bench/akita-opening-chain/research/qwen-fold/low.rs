@@ -66,7 +66,7 @@ fn multiples(a: E) -> [E; 8] {
     [-(b + b), -c, -b, -a, E::zero(), a, b, c]
 }
 
-fn reduce(n: u128) -> F {
+pub(super) fn reduce(n: u128) -> F {
     // A full column has at most 2^14 canonical summands.
     debug_assert!(n < 1u128 << 80);
     let p = (1u128 << 64) - 59;

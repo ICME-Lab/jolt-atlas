@@ -1,5 +1,7 @@
 # Qwen3 の因果的な応答を Akita で検証する実験
 
+For the latest full-request experiment see [the grouped Akita proof](../causal/README.md#check-the-grouped-trees). Its verifier uses the same integer model without public QKV or a replay of the causal score matrix. The original public replay experiments below provide controls.
+
 モデルは [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B/tree/c1899de289a04d12100db370d81485cdf75e47ca)。[既存の整数推論](../../../qwen3_segment_input.py)と同じ Q10 変換、Q14 正規化、Q4 の位置回転とゲートを使う。重みとオンラインの桁の PCS は全て [Akita](https://github.com/LayerZero-Labs/akita/tree/b2a2506e0f3b4f86321106d253c4a8521c434e99)。FlashProve はリンクしない。検証の対象はトークン ID であり、文章の真偽や BF16 での推論ではない。
 
 ## 検証だけを行う

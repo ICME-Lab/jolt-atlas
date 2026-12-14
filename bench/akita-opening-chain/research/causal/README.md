@@ -2,6 +2,8 @@
 
 [The model contract](../../../../research/intents/I0001-goal.md) fixes deterministic integer inference. This experiment is for the Q10 panel procedure. It uses Akita for the model, digits, residual states and a new group covering the 448 attention heads together. It preserves the Q10 request and the greedy result, including the first stop or the chosen prefix rule. Equivalence to floating-point inference or to the different FlashProve reference model is not implied.
 
+For the latest packet, follow the build and extraction steps below, then go directly to [the grouped trees](#check-the-grouped-trees). Only the interval archive and the grouped delta are needed. The [projected key fold](#repeat-the-projected-key-fold) changes the prover while preserving this packet. [Channel grouping](#measure-channel-grouping-on-verified-packets) is a separate lossless transport experiment.
+
 ## Verify public examples without model matrices
 
 Use an unmodified [Akita checkout](https://github.com/LayerZero-Labs/akita/tree/b2a2506e0f3b4f86321106d253c4a8521c434e99) at the absolute path `akita`, Rust 1.99.1 and Python 3.11 or newer. Start at the repository root. Use a fresh directory. Leave Python assertions enabled.
@@ -223,3 +225,41 @@ python3 "$here/channels.py" "$work/channels" "$work/grouped" "$work/channel-data
 [The full-packet comparison](../../results/channels/transport.csv) reports the sum of all ten files before and after the same shuffle codec. Only hints, state and qa are compressed. The [per-stream counters](../../results/channels/planes.csv) include encoding, restoration and both sets of probes in nanoseconds. Probe construction and file I/O are excluded. Each nominal projection multiplies once per active channel, once per exception class and once per nonzero default for a known total row weight. It still sums the weights at every exceptional position. The control multiplies twice per nonzero entry. The counts do not price different field operand widths or guarantee an end-to-end gain.
 
 Each high list begins with a little-endian 16-bit count of active channels. Each channel carries a 16-bit index, a default byte and a one-byte number of other values. An upper word h is represented by h+128. For each exception value send its byte and a 16-bit count n, then n sorted 16-bit row indices if 2n ≤ T/8, or a T-bit mask otherwise. Bit zero is the first row in each byte. Omitted channels are all zero. The majority variant explicitly lists zeros that supersede a nonzero default. All original channel indices and values are recovered before hashing.
+
+## Repeat the projected key fold
+
+The current grouped prover applies [I0158](../../../../research/intents/I0158-key-fold.md). Keep the grouped verifier and the [public examples](#check-the-grouped-trees). To reproduce the before/after comparison from the repository root, use the unmodified Akita source and full prover inputs from above. Generate the reference in a fresh directory from the original grouped code. Use `gpu` for the current Metal build. Only the original executable needs the older tree.
+
+```sh
+mkdir "$work/prior"
+git archive 1c0a8dc67:bench/akita-opening-chain Cargo.toml Cargo.lock src/segment/sumcheck.rs \
+  research/qwen-fold research/attention/endpoints.inc research/attention/fraction.inc | tar xf - -C "$work/prior"
+old="$work/prior/research/qwen-fold"
+AKITA_METAL=1 "$old/build.sh" "$akita" "$work/old-metal"
+before="$work/old-metal/target/release/akita-fold-check"
+mkdir "$work/before" "$work/after"
+cp -R "$qa/keys" "$work/before/"
+set -- p54 p54-jp p216 wiki00 p1001 wiki23 p1024 pmax
+AKITA_HOLD=full python3 "$here/compare.py" "$before" "$root" "$work/before" "$work/before-data" grouped "$@"
+AKITA_HOLD=full python3 "$here/repeat.py" "$gpu" "$root" "$work/after" "$work/after-data" "$work/before" grouped "$@"
+python3 "$here/key-cost.py" "$work/after" "$work/cost.csv"
+cmp "$work/cost.csv" "$b/results/pushed/cost.csv"
+```
+
+[repeat.py](repeat.py) matches the actual bytes of all 16 files including the ten packet files, the request and all pinned material. It also checks lengths and hashes from [the earlier measurements](../../results/grouped/compare.csv). To reproduce the operation counts for just the four archived requests, use the following after [extracting the grouped examples](#check-the-grouped-trees). This needs neither a GPU nor the weights.
+
+```sh
+python3 "$here/key-cost.py" "$work/grouped" "$work/four.csv" p54 p54-jp wiki00 p1001
+grep -E '^(case|p54|p54-jp|wiki00|p1001),' "$b/results/pushed/cost.csv" > "$work/expected.csv"
+cmp "$work/expected.csv" "$work/four.csv"
+```
+
+### Accounting for both passes
+
+[The counter](key-cost.py) reads only pinned files with short normalization labels. For padded height T let m=T/2. One of the 14 layer pairs has 16m rows and m key pairs per row. A query boundary and at most two moved maxima need individual treatment. The columns `rows_0` through `rows_3` give the distribution over all layer pairs. All counts include padding.
+
+- In [the endpoint reduction](../../../../research/intents/I0154-weighted-rounds.md) the leading term determines the remaining message once both endpoints are given. In the I0156 implementation, the two passes together used 8 numerator multiplications, 3 for the projected product, 1 for the inner equality factor and 4 for interpolation per pair of columns across the two layers. Add the generation of the inner and outer equality weights and one outer multiplication for each block's leading term. Exclude the endpoint and prefix bookkeeping in both versions.
+- [The new prover](../qwen-fold/qa_pairs.inc) uses 2 extension products per regular pair for the two folded numerators. The denominators use 4 base products. The coefficient uses 6 wide signed products and one product of short differences. A fallback uses 17 extension products because merging the two fractions and then projecting takes 4 products instead of 3. On every row include 7 extension products for both orientations and the final weight, plus 12 signed coordinate reductions. Each layer pair builds two tables of 16T extension products, at different times. Its equality vectors cost (m−1)+(16m−1) products.
+- `word_read_B` counts only the four signed 16-bit quotients on each pass. `projection_B` counts a single table. `leading_tables_B` includes that table, both equality vectors and the packed key weights. It excludes capacity slack, stack space and the output. Both provers still produce the same first folded table, and the projected implementation initializes its output to zero. These are expression counts and logical array lengths. They do not model cache misses, compiler optimizations or relative cycle costs.
+
+See [the corresponding Lean properties](../../../../research/Akita/KeyFold.lean), [full runs](../../results/pushed/compare.csv), [matching files and phase times](../../results/pushed/paired.csv) and [the cost breakdown](../../results/pushed/cost.csv).

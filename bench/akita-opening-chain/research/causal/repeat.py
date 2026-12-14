@@ -1,4 +1,4 @@
-"""Replay the interval cases and require matching public files, including all proofs."""
+"""Replay interval or grouped cases and require matching public files, including all proofs."""
 import csv
 from pathlib import Path
 import re
@@ -7,13 +7,14 @@ import subprocess
 import sys
 
 exe, root, work, out, old = (Path(t).resolve() for t in sys.argv[1:6])
-cases = sys.argv[6:] or ["p54", "p216", "wiki00", "p1001"]
+scheme = "grouped" if sys.argv[6:7] == ["grouped"] else "interval"
+cases = sys.argv[7 if scheme == "grouped" else 6:] or ["p54", "p216", "wiki00", "p1001"]
 here = Path(__file__).resolve().parent
-source = here.parents[1] / "results" / "interval" / "compare.csv"
+source = here.parents[1] / "results" / scheme / "compare.csv"
 with source.open() as f:
     archived = {r["case"]: r for r in csv.DictReader(f)}
 shutil.copytree(old / "keys", work / "keys")
-subprocess.run([sys.executable, here / "compare.py", exe, root, work, out, "interval", *cases], check=True)
+subprocess.run([sys.executable, here / "compare.py", exe, root, work, out, scheme, *cases], check=True)
 
 
 def clocks(log):

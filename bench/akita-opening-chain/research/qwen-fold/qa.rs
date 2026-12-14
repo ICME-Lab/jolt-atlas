@@ -724,17 +724,8 @@ impl Context {
         for j in (0..BODY).step_by(stride) {
             let st = 6100 + 64 * j as u32;
             if self.d.grouped {
-                let at = |i| {
-                    [
-                        tables[j].fraction(&self.layers[j], z, i),
-                        tables[j + 1].fraction(&self.layers[j + 1], z, i),
-                    ]
-                };
-                let source = if prover {
-                    Some(&at as &(dyn Fn(usize) -> [Frac; 2] + Sync))
-                } else {
-                    None
-                };
+                let pair = reads::KeyPair::new(t, z, &self.layers[j..j + 2], &tables[j..j + 2]);
+                let source = prover.then_some(&pair as &dyn FractionPairs);
                 let (x, _, root, children) = fraction_tree(ch, None, source, st, bits + 1, false, true)?;
                 product = product.merge(root);
                 let coins = ext_challenges::<E, _>(ch, site(st + 32, 0), 4)?;

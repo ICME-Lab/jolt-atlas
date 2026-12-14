@@ -12,12 +12,47 @@ impl Frac {
         self.0 + r * self.1
     }
 }
+// The final layer can use key projections directly. Supply the same
+// curvature and the same interleaved fold as the literal fraction leaves.
+trait FractionPairs: Sync {
+    fn at(&self, k: usize) -> [Frac; 2];
+    fn leading(&self, suffix: &[E], rho: E) -> E;
+    fn folded(&self, pairs: usize, alpha: E) -> Vec<Frac>;
+}
+
+#[cfg(test)]
+impl<T: Fn(usize) -> [Frac; 2] + Sync> FractionPairs for T {
+    fn at(&self, k: usize) -> [Frac; 2] {
+        self(k)
+    }
+    fn leading(&self, suffix: &[E], rho: E) -> E {
+        let delta = |a: Frac, b: Frac| Frac(b.0 - a.0, b.1 - a.1);
+        sc::equality(suffix)
+            .into_iter()
+            .enumerate()
+            .fold(E::zero(), |s, (i, w)| {
+                let [a, b] = self(2 * i);
+                let [c, d] = self(2 * i + 1);
+                s + w * delta(a, c).merge(delta(b, d)).mix(rho)
+            })
+    }
+    fn folded(&self, pairs: usize, alpha: E) -> Vec<Frac> {
+        (0..pairs)
+            .flat_map(|i| {
+                let [a, b] = self(2 * i);
+                let [c, d] = self(2 * i + 1);
+                [a.line(c, alpha), b.line(d, alpha)]
+            })
+            .collect()
+    }
+}
+
 // A single head can fix the root numerator to zero. A collection of
 // partial sums must bind both components before any reduction challenge.
 fn fraction_tree(
     ch: &mut impl ProofChannel,
     leaf: Option<Vec<Frac>>,
-    source: Option<&(dyn Fn(usize) -> [Frac; 2] + Sync)>,
+    source: Option<&dyn FractionPairs>,
     first: u32,
     depth_bits: usize,
     zero: bool,
@@ -36,7 +71,7 @@ fn fraction_tree(
             .into_par_iter()
             .with_min_len(1024)
             .map(|i| {
-                let [a, b] = at(i);
+                let [a, b] = at.at(i);
                 a.merge(b)
             })
             .collect::<Vec<_>>()
@@ -76,11 +111,12 @@ fn fraction_tree(
             let prior = (round == 0).then(|| previous.map(|p| p.mix(rho)));
             let implicit = source.filter(|_| round == 0 && depth + 1 == depth_bits);
             let msg = if let Some(at) = implicit {
-                tree_coeffs(&x, prefix, sum, prior, |i| {
-                    let [a, b] = at(2 * i);
-                    let [c, d] = at(2 * i + 1);
-                    [E::zero(), project(delta(a, c), delta(b, d))]
-                })
+                let [a, b] = previous.map(|v| v.mix(rho));
+                Quadratic {
+                    a,
+                    d: b - a,
+                    k: at.leading(&x[1..], rho),
+                }
             } else if prover {
                 tree_message(
                     &v,
@@ -97,16 +133,7 @@ fn fraction_tree(
             let a = msg.round(ch, stage, round + 1, weighted, x[round], prior, &mut sum)?;
             if prover {
                 if let Some(at) = implicit {
-                    v = (0..1usize << (depth_bits - 2))
-                        .into_par_iter()
-                        .with_min_len(1024)
-                        .map(|i| {
-                            let [l, r] = at(2 * i);
-                            let [u, w] = at(2 * i + 1);
-                            [l.line(u, a), r.line(w, a)]
-                        })
-                        .collect::<Vec<_>>()
-                        .into_flattened();
+                    v = at.folded(1 << (depth_bits - 2), a);
                 } else {
                     fold_tree(&mut v, |l, r| l.line(r, a));
                 }

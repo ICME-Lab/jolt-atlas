@@ -272,6 +272,8 @@ impl Weighted {
     }
 }
 
+include!("qa_pairs.inc");
+
 struct Term {
     time: Vec<E>,
     col: Vec<E>,

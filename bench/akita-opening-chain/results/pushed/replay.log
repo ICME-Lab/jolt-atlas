@@ -1,0 +1,35 @@
+grouped p1001 1024 1001 accepted
+grouped p1024 1024 8 accepted
+grouped p216 216 8 accepted
+grouped p54 54 17 accepted
+grouped p54-jp 26 11 accepted
+grouped pmax 1024 1001 accepted
+grouped wiki00 1024 1 accepted
+grouped wiki23 1024 1 accepted
+grouped delta.tar.xz 5069200 02e75df9e03150134ed482162434c534b0863f81122bd7ce92557b8025afe285
+causal p54 54 17 accepted
+causal p54-jp 26 11 accepted
+interval p1001 1024 1001 accepted
+interval p54 54 17 accepted
+interval p54-jp 26 11 accepted
+interval wiki00 1024 1 accepted
+interval wiki23 1024 1 accepted
+weighted p1001 1024 1001 accepted
+weighted p54 54 17 accepted
+weighted p54-jp 26 11 accepted
+weighted delta.tar.xz 4998924 8da65c6917bb779f73ba086a59593bd8ffb107af9bebc687de13bf3cc1c1551a
+linked p1001 1024 1001 accepted
+linked p54 54 17 accepted
+linked p54-jp 26 11 accepted
+linked wiki00 1024 1 accepted
+linked delta.tar.xz 7244004 030c1b36b8018f8e8aa076add5e46ec42642469ed9e2c7c4e61280a4e62c6a50
+grouped p1001 1024 1001 accepted
+grouped p54 54 17 accepted
+grouped p54-jp 26 11 accepted
+grouped wiki00 1024 1 accepted
+grouped delta.tar.xz 5069200 02e75df9e03150134ed482162434c534b0863f81122bd7ce92557b8025afe285
+1 2 accepted and 82 rejected
+interval 2 accepted and 85 rejected
+weighted 2 accepted and 86 rejected
+linked 2 accepted and 94 rejected
+grouped 4 accepted and 103 rejected

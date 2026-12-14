@@ -1,0 +1,8 @@
+'Akita.QuotientReads.dense' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuotientReads.early' depends on axioms: [propext, Quot.sound]
+'Akita.QuotientReads.two' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuotientReads.close' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuotientReads.lost' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuotientReads.small' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuotientReads.canonical' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuotientReads.costs' does not depend on any axioms

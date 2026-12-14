@@ -8,9 +8,9 @@ from portable import FILES, sha, verify
 
 exe, root, out = (Path(arg).resolve() for arg in sys.argv[1:4])
 scheme = sys.argv[4]
-assert scheme in ("weighted", "linked", "grouped", "rows")
+assert scheme in ("weighted", "linked", "grouped", "rows", "selected")
 cases = {"p54", "p54-jp", "p1001"}
-if scheme in ("linked", "grouped", "rows"):
+if scheme in ("linked", "grouped", "rows", "selected"):
     cases.add("wiki00")
 export = sys.argv[5:] == ["export"]
 with (out / "compare.csv").open() as src:
@@ -23,13 +23,13 @@ for name in sorted(rows if export else cases):
     base = root / "short-label" / name / "public" if export else root / "interval" / name / "public"
     records.append(verify(exe, here, rows[name], scheme))
     changed = {p.name for p in here.iterdir() if p.read_bytes() != (base / p.name).read_bytes()}
-    common = {"bits"} if scheme == "rows" else {"state", "qa", "bits"}
-    if scheme in ("linked", "grouped", "rows") and rows[name]["panel"] != "cover":
+    common = {"bits"} if scheme in ("rows", "selected") else {"state", "qa", "bits"}
+    if scheme in ("linked", "grouped", "rows", "selected") and rows[name]["panel"] != "cover":
         assert (base / "hints").read_bytes()[int(rows[name]["T"]) * 2048:] == (here / "hints").read_bytes()
     else:
         common.add("hints")
     expected = set(FILES) - common
-    if scheme == "rows":
+    if scheme in ("rows", "selected"):
         n = {"54": 16, "216": 18}.get(rows[name]["panel"], 20)
         expected.add(f"state-{n}.akita")
     assert changed == expected, (name, changed ^ expected)

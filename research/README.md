@@ -85,6 +85,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0164](intents/I0164-product-leaves.md) delays the shift of the 16-bit leaves through two weighted product rounds.
 - [I0165](intents/I0165-norm-rows.md) asks whether committed state rows can replace the public query and key normalization labels.
 - [I0166](intents/I0166-selected-keys.md) joins three uses of a maximizing key in one hidden-address read and checks causal order.
+- [I0167](intents/I0167-multiplicities.md) uses binary multiplicities and a support bitmap to replace public counts in the same four commitment groups.
 
 ## Following an idea
 

@@ -10,7 +10,7 @@ import tempfile
 
 exe, root, out = map(lambda v: Path(v).resolve(), sys.argv[1:4])
 mode = sys.argv[4]
-assert mode in ("1", "interval", "weighted", "linked", "grouped", "rows")
+assert mode in ("1", "interval", "weighted", "linked", "grouped", "rows", "selected")
 first, other = (root / name / "public" for name in ("p54","p54-jp"))
 env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
 env.update(AKITA_STATE="1", AKITA_PANELS="54", AKITA_BASIS="shared", AKITA_ATTN="host",
@@ -55,7 +55,7 @@ for start,role in ((0,"range"), (4*65536,"quotient")):
         struct.pack_into("<I",buf,off,struct.unpack_from("<I",buf,off)[0]+delta)
     add("qa",role+"_count_unchanged",buf)
 
-if mode in ("linked", "grouped", "rows"):
+if mode in ("linked", "grouped", "rows", "selected"):
     # The first 16 bytes are the shared scalar, followed by row-first samples.
     assert len(files["hints"]) == 17*4
     for off in [7, 15, 16]:
@@ -68,7 +68,7 @@ src = files["qa"]
 pos = 8*65536
 if mode == "1":
     replace("energy_cap",pos,(2**53+1).to_bytes(8,"little"))
-elif mode != "rows":
+elif mode not in ("rows", "selected"):
     replace("label_too_small",pos,b"\0"*3)
     replace("sentinel_wrong",pos,b"\xff"*3+bytes([65,0,0,0,0]))
     replace("label_overflow",pos,b"\xff"*8)
@@ -82,19 +82,28 @@ elif mode != "rows":
     assert ha < hb
     replace("empty_interval",pos,(ha+k).to_bytes(3,"little"))
 start = pos
-if mode != "rows":
+if mode not in ("rows", "selected"):
     flip("qa","root_or_energy",pos)
     start += 24*64*(8 if mode=="1" else 3)
 else:
+    extra = 3 if mode == "selected" else 0
     for i in range(8):
-        flip("products", "row_plane_" + str(i), -16*(8-i))
-    flip("products", "first_cubic", -16*(179+3*16-2))
-    add("products", "missing_rows", files["products"][:-8*16])
+        flip("products", "row_plane_" + str(i), -16*(8-i+extra))
+    flip("products", "first_cubic", -16*(179+extra+3*16-2))
+    stop = len(files["products"]) - extra*16
+    add("products", "missing_rows", files["products"][:stop-8*16] + files["products"][stop:])
     add("qa", "unexpected_label", src[:pos] + bytes([65, 0, 0]) + src[pos:])
-replace("future_key",start,bytes([1,0]))
-replace("nonzero_padding_index",start+54*2,bytes([1,0]))
-flip("qa","other_causal_key",start+2)
-pos = start + 16*64*2
+if mode == "selected":
+    pos = start
+    for j in range(3):
+        flip("products", "address_pair_" + str(j), -16*(3-j))
+    add("products", "missing_addresses", files["products"][:-3*16])
+    add("qa", "unexpected_keys", src[:pos]+bytes(16*64*2)+src[pos:])
+else:
+    replace("future_key",start,bytes([1,0]))
+    replace("nonzero_padding_index",start+54*2,bytes([1,0]))
+    flip("qa","other_causal_key",start+2)
+    pos = start + 16*64*2
 orig = []
 for j in range(120):
     n, = struct.unpack_from("<I",src,pos)
@@ -133,14 +142,16 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
     tbl.writerow(check(d,"encoding","no_qa","0"))
     tbl.writerow(check(d,"encoding","no_state",mode,state="0"))
     tbl.writerow(check(d,"encoding","different_qa","interval" if mode=="1" else "1"))
-    if mode in ("weighted", "linked", "grouped", "rows"):
+    if mode in ("weighted", "linked", "grouped", "rows", "selected"):
         tbl.writerow(check(d,"encoding","cubic","interval"))
-    if mode in ("linked", "grouped", "rows"):
+    if mode in ("linked", "grouped", "rows", "selected"):
         tbl.writerow(check(d,"encoding","public_input","weighted"))
-    if mode in ("grouped", "rows"):
+    if mode in ("grouped", "rows", "selected"):
         tbl.writerow(check(d,"encoding","ungrouped","linked"))
-    if mode == "rows":
+    if mode in ("rows", "selected"):
         tbl.writerow(check(d,"encoding","public_labels","grouped"))
+    if mode == "selected":
+        tbl.writerow(check(d,"encoding","public_keys","rows"))
     for name,label,alt in tests:
         if alt is None:
             (d/name).unlink()
@@ -149,7 +160,7 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
         tbl.writerow(check(d,name,label,mode))
         (d/name).write_bytes(files[name])
     tbl.writerow(check(d,"restored","control",mode,True))
-    if mode in ("grouped", "rows"):
+    if mode in ("grouped", "rows", "selected"):
         # Swapping the children preserves the immediate product or
         # fraction merge. Later transcript and reader checks still apply.
         d = shutil.copytree(root/"p1001"/"public",Path(tmp)/"large")
@@ -163,8 +174,10 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
         tail = 28*stride
         block = sum(map(scalar, [22,21,20]))
         head = tail+4*block
-        fractions = head+(scalar(23)+scalar(22)+1 if mode=="rows" else 4*scalar(19))+occupied
-        assert (d/"qa-products").stat().st_size == 16*(fractions+14*frac+2*7+3*10+28*184)
+        fractions = head+(scalar(23)+scalar(22)+1 if mode in ("rows","selected") else 4*scalar(19))+occupied
+        select = fractions+14*frac
+        extra = 300 if mode == "selected" else 0
+        assert (d/"qa-products").stat().st_size == 16*(select+extra+2*7+3*10+28*184)
 
         def swap(file, label, end, width):
             raw = (d/file).read_bytes()
@@ -175,7 +188,7 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
             tbl.writerow(check(d, file, label, mode))
             (d/file).write_bytes(raw)
 
-        if mode == "rows":
+        if mode in ("rows", "selected"):
             swap("qa-products", "eight_word_children", head+scalar(23), 1)
             swap("qa-products", "four_low_children", head+scalar(23)+scalar(22), 1)
             offset = 16*(head+scalar(23)+scalar(22))
@@ -184,6 +197,18 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
             file.write_bytes(raw[:offset] + bytes([raw[offset] ^ 1]) + raw[offset+1:])
             tbl.writerow(check(d, "qa-products", "split_energy", mode))
             file.write_bytes(raw)
+        if mode == "selected":
+            file = d/"qa-products"
+            raw = file.read_bytes()
+            fields = [("claimed_selection",0), ("key_round",1), ("key_projection",58),
+                      ("query_round",60), ("query_projection",288), ("first_bit",290),
+                      ("last_bit",299)]
+            for label,k in fields:
+                offset = (select+k)*16
+                file.write_bytes(raw[:offset]+bytes([raw[offset]^1])+raw[offset+1:])
+                tbl.writerow(check(d,"qa-products",label,mode))
+            file.write_bytes(raw)
+            swap("qa-products","exchange_address_bits",select+extra,1)
         for i in (0,13):
             swap("products", f"state_children_{i}", (i+1)*scalar(24), 1)
             swap("qa-products", f"fraction_children_{i}", fractions+(i+1)*frac, 2)

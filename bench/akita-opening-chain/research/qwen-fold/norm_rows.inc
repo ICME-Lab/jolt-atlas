@@ -116,6 +116,7 @@ struct RowCheck {
     short: RowRead<8>,
     low: RowRead<4>,
     scales: Vec<ScaleRead>,
+    address: Option<AddressClaim>,
     target: E,
     mix: [E; 3],
     wires: Vec<RowWire>,
@@ -136,6 +137,7 @@ impl RowCheck {
             short,
             low,
             scales: Vec::with_capacity(BODY),
+            address: None,
             target: E::zero(),
             mix: [E::zero(); 3],
             wires: vec![],
@@ -199,12 +201,19 @@ impl RowCheck {
                 })
                 .collect();
         }
-        Ok(u * self.short.target + v * self.low.target + p * self.target)
+        let keys = match &mut self.address {
+            Some(a) => a.start(ch)?,
+            None => E::zero(),
+        };
+        Ok(u * self.short.target + v * self.low.target + p * self.target + keys)
     }
 
     fn add_message(&self, msg: &mut [E; 3], k: usize, goal: E) {
         if self.wires.is_empty() {
             return;
+        }
+        if let Some(a) = &self.address {
+            a.add(msg, k);
         }
         // The ordinary state message has no cubic term on columns.
         // Only this row component needs the extra endpoint at 3.
@@ -231,6 +240,9 @@ impl RowCheck {
     }
 
     fn step(&mut self, p: E) {
+        if let Some(a) = &mut self.address {
+            a.step(p);
+        }
         if self.wires.len() >= 16384 {
             self.wires = self
                 .wires
@@ -257,14 +269,23 @@ impl RowCheck {
         } else {
             values.resize(values.len() + ROW_WORDS, E::zero());
         }
+        if let Some(a) = &self.address {
+            a.append(values, c, time);
+        }
     }
     fn close(&self, value: &[E], c: &[E], time: &[E]) -> E {
         let [u, v, p] = self.mix;
         let [l, m, h, q] = self.linear(std::array::from_fn(|j| value[j] + el(H)));
-        let scale = self.scales.iter().enumerate().fold(E::zero(), |s, (i, a)| {
-            s + a.project(&c[24 * i..][..24], time)
-        });
-        self.eval([
+        let scale = self
+            .scales
+            .iter()
+            .enumerate()
+            .fold(E::zero(), |s, (i, a)| s + a.project(&c[24 * i..][..24], time));
+        let keys = self
+            .address
+            .as_ref()
+            .map_or(E::zero(), |a| a.close(&value[ROW_WORDS..], c, time));
+        keys + self.eval([
             l,
             m,
             h,

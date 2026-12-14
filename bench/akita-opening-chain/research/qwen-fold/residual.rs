@@ -28,12 +28,20 @@ pub(super) fn plans(attention: bool) -> Result<()> {
                 qa::TAG,
             )
         } else {
-            let rows = std::env::var("AKITA_QA").as_deref() == Ok("rows");
+            let mode = std::env::var("AKITA_QA");
+            let selected = mode.as_deref() == Ok("selected");
+            let rows = selected || mode.as_deref() == Ok("rows");
             (
                 (height * K).ilog2() as usize,
-                GROUP + if rows { ROW_WORDS } else { 0 },
+                GROUP + if rows { ROW_WORDS } else { 0 } + if selected { height.ilog2() as usize / 2 } else { 0 },
                 "state",
-                if rows { ROW_TAG } else { TAG },
+                if selected {
+                    SELECTED_TAG
+                } else if rows {
+                    ROW_TAG
+                } else {
+                    TAG
+                },
             )
         };
         let request = GroupedGenerationRequest::new(PolynomialGroupLayout::new(n, width), vec![]);
@@ -281,6 +289,7 @@ enum Embedding {
 }
 pub(super) struct State {
     norm_rows: bool,
+    selected: bool,
     bits: usize,
     rows: usize,
     start: usize,
@@ -304,8 +313,15 @@ pub(super) struct State {
     table: Option<qa::Context>,
 }
 
-fn schedule(n: usize, rows: bool) -> Result<AkitaCommitmentScheme<Coef>> {
-    let pin = if rows {
+fn schedule(n: usize, rows: bool, selected: bool) -> Result<AkitaCommitmentScheme<Coef>> {
+    let pin = if selected {
+        match n {
+            16 => "f1b95d9dde068710e906816ac3746968e21742d3ebf429e424b9db4ab376525b",
+            18 => "980085af4cc8b11925b36bb81c15c6bca742017c802d54a22c447047e0faf73b",
+            20 => "33cf5bbecea937cb71b822a7c8ad993674ea65adf50ab5c6ffa8c317f5e9c8cd",
+            _ => return Err("unsupported key height".into()),
+        }
+    } else if rows {
         match n {
             16 => "937e2e496ffce4dfb3a462724a4adde6679514d17788ed6863971d6c5354acd3",
             18 => "05049c8150d6ebe90d9a392adad28f75addf679f1b09306091fdc15ced3c3f7f",
@@ -321,7 +337,17 @@ fn schedule(n: usize, rows: bool) -> Result<AkitaCommitmentScheme<Coef>> {
         }
     };
     let bytes = bounded(Path::new(&format!("state-{n}.akita")), 1 << 18)?;
-    if catalog_pin(if rows { ROW_TAG } else { TAG }, &bytes) != pin {
+    if catalog_pin(
+        if selected {
+            SELECTED_TAG
+        } else if rows {
+            ROW_TAG
+        } else {
+            TAG
+        },
+        &bytes,
+    ) != pin
+    {
         return Err("residual catalog pin".into());
     }
     Ok(AkitaCommitmentScheme::<Coef>::new(
@@ -347,7 +373,9 @@ impl State {
     }
 
     fn tag(&self) -> &'static [u8] {
-        if self.norm_rows {
+        if self.selected {
+            SELECTED_TAG
+        } else if self.norm_rows {
             ROW_TAG
         } else if self.grouped {
             b"atlas/qwen3-q10/57-norm-product-residual/s16/grouped/v1"
@@ -400,7 +428,8 @@ impl State {
         capture: Option<Capture>,
     ) -> Result<Option<Self>> {
         let mode = std::env::var("AKITA_QA");
-        let norm_rows = matches!(mode.as_deref(), Ok("rows"));
+        let selected = mode.as_deref() == Ok("selected");
+        let norm_rows = selected || matches!(mode.as_deref(), Ok("rows"));
         let grouped = norm_rows || matches!(mode.as_deref(), Ok("grouped"));
         let mut capture = capture;
         let mut early = None;
@@ -413,9 +442,10 @@ impl State {
             Ok("interval") => Some(qa::Format::Interval),
             Ok("grouped") => Some(qa::Format::Grouped),
             Ok("rows") => Some(qa::Format::Rows),
+            Ok("selected") => Some(qa::Format::Selected),
             Ok("weighted" | "linked") => Some(qa::Format::Weighted),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
-            _ => return Err("AKITA_QA expects 0, 1, interval, weighted, linked, grouped or rows".into()),
+            _ => return Err("AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows or selected".into()),
         };
         match std::env::var("AKITA_STATE").as_deref() {
             Ok("1") => (),
@@ -441,8 +471,11 @@ impl State {
         let start = ids[0] - 1;
         let bits = (height * K).ilog2() as usize;
         let timer = Instant::now();
-        let judge = schedule(bits, norm_rows)?;
-        let setup = judge.setup_prover(bits, GROUP + if norm_rows { ROW_WORDS } else { 0 })?;
+        let judge = schedule(bits, norm_rows, selected)?;
+        let setup = judge.setup_prover(
+            bits,
+            GROUP + if norm_rows { ROW_WORDS } else { 0 } + if selected { (bits - 10) / 2 } else { 0 },
+        )?;
         let mp = judge
             .schedules()
             .rows()
@@ -510,7 +543,7 @@ impl State {
                     height,
                     dir,
                     true,
-                    qa::Format::Rows,
+                    format.ok_or("missing QK format")?,
                     capture.take(),
                 )?);
             }
@@ -520,6 +553,9 @@ impl State {
             if let Some(q) = &early {
                 let row = q.norm.as_ref().ok_or("missing QK row words")?;
                 polys.extend(shared::chunks(&row.words, bits));
+                if let Some(index) = &q.addresses {
+                    polys.extend(shared::chunks(index, bits));
+                }
             }
             columns::footprint("state_inputs", 0);
             let group = backend.commit(
@@ -587,6 +623,7 @@ impl State {
             embed,
             grouped,
             norm_rows,
+            selected,
             layers,
             hist,
             side,
@@ -748,6 +785,7 @@ fn plus<const M: usize>(a: [E; M], b: [E; M]) -> [E; M] {
 include!("endpoints.inc");
 include!("leaves.inc");
 include!("norm_rows.inc");
+include!("key_bits.inc");
 
 struct End {
     claim: E,
@@ -1054,7 +1092,8 @@ impl State {
         anchor: &[u8],
         mut pending: Option<RowCheck>,
     ) -> Result<(Vec<E>, Vec<E>)> {
-        if self.norm_rows != pending.is_some() {
+        if self.norm_rows != pending.is_some() || self.selected != pending.as_ref().is_some_and(|r| r.address.is_some())
+        {
             return Err("missing or unexpected row claims".into());
         }
         let start = Instant::now();

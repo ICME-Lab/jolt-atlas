@@ -1,6 +1,6 @@
 //! I0150. One extra signed Akita group for 28 layers. All reader
-//! challenges follow the outer commitments. The only attention indices
-//! disclosed are the selected keys and sparse signed corrections.
+//! challenges follow the outer commitments. The selected format omits the
+//! index list. All formats still disclose sparse signed corrections.
 use super::*;
 include!("fraction.inc");
 #[path = "qa_interval.rs"]
@@ -68,6 +68,7 @@ pub(super) enum Format {
     Weighted,
     Grouped,
     Rows,
+    Selected,
 }
 
 struct Data {
@@ -75,6 +76,7 @@ struct Data {
     weighted: bool,
     grouped: bool,
     norm: bool,
+    selected: bool,
     trig: Vec<i64>,
     exp: Vec<i64>,
     t: usize,
@@ -133,16 +135,18 @@ impl Layer {
         }
         Ok(())
     }
-    fn write(&self, wire: &mut Vec<u8>, norm: bool) {
-        if !norm && self.bounds.is_empty() {
+    fn write(&self, wire: &mut Vec<u8>, d: &Data) {
+        if !d.norm && self.bounds.is_empty() {
             for s in &self.energy {
                 wire.extend_from_slice(&s.to_le_bytes())
             }
-        } else if !norm {
+        } else if !d.norm {
             interval::encode(self, wire)
         }
-        for &p in &self.peak {
-            wire.extend_from_slice(&(p as u16).to_le_bytes())
+        if !d.selected {
+            for &p in &self.peak {
+                wire.extend_from_slice(&(p as u16).to_le_bytes())
+            }
         }
         for hi in &self.high {
             wire.extend_from_slice(&(hi.len() as u32).to_le_bytes());
@@ -162,12 +166,14 @@ impl Layer {
                 self.energy.push(s);
             }
         }
-        for i in 0..16 * t {
-            let p = u16::from_le_bytes(pop(src)?) as usize;
-            if p > i % t || (i % t >= d.rows && p != 0) {
-                return Err("noncausal qa key".into());
+        if !d.selected {
+            for i in 0..16 * t {
+                let p = u16::from_le_bytes(pop(src)?) as usize;
+                if p > i % t || (i % t >= d.rows && p != 0) {
+                    return Err("noncausal qa key".into());
+                }
+                self.peak.push(p);
             }
-            self.peak.push(p);
         }
         for (j, row) in self.high.iter_mut().enumerate() {
             let n = u32::from_le_bytes(pop(src)?) as usize;
@@ -369,9 +375,13 @@ impl Capture {
         let mut bytes = &model[BODY * 9216 + 4096..];
         let d = Data {
             bands,
-            weighted: matches!(format, Format::Weighted | Format::Grouped | Format::Rows),
-            grouped: matches!(format, Format::Grouped | Format::Rows),
-            norm: format == Format::Rows,
+            weighted: matches!(
+                format,
+                Format::Weighted | Format::Grouped | Format::Rows | Format::Selected
+            ),
+            grouped: matches!(format, Format::Grouped | Format::Rows | Format::Selected),
+            norm: matches!(format, Format::Rows | Format::Selected),
+            selected: format == Format::Selected,
             t,
             rows,
             trig: take(&mut bytes, 1, t * D),
@@ -406,7 +416,18 @@ impl Capture {
 
     #[cfg(feature = "metal")]
     pub(in crate::response) fn grouped(model: &[u8], rows: usize, t: usize, norm: bool) -> Result<Self> {
-        Self::new(model, rows, t, if norm { Format::Rows } else { Format::Grouped })
+        Self::new(
+            model,
+            rows,
+            t,
+            if std::env::var("AKITA_QA").as_deref() == Ok("selected") {
+                Format::Selected
+            } else if norm {
+                Format::Rows
+            } else {
+                Format::Grouped
+            },
+        )
     }
 
     #[cfg(feature = "metal")]
@@ -458,6 +479,7 @@ impl Capture {
 
 pub(super) struct Context {
     pub(super) norm: Option<NormRows>,
+    pub(super) addresses: Option<Arc<Vec<i16>>>,
     d: Data,
     layers: Vec<Layer>,
     hist: Vec<Vec<u32>>,
@@ -475,7 +497,9 @@ impl Context {
         self.d.weighted
     }
     pub(super) fn tag(&self) -> &'static [u8] {
-        if self.d.norm {
+        if self.d.selected {
+            b"atlas/qwen3-q10/qa-winner/selected/v1"
+        } else if self.d.norm {
             b"atlas/qwen3-q10/qa-winner/rows/v1"
         } else if self.d.grouped {
             b"atlas/qwen3-q10/qa-winner/interval/grouped/v1"
@@ -516,8 +540,9 @@ impl Context {
             Some(c)
                 if prove
                     && c.d.grouped
-                    && matches!(format, Format::Grouped | Format::Rows)
-                    && c.d.norm == (format == Format::Rows)
+                    && matches!(format, Format::Grouped | Format::Rows | Format::Selected)
+                    && c.d.norm == matches!(format, Format::Rows | Format::Selected)
+                    && c.d.selected == (format == Format::Selected)
                     && c.d.t == t
                     && c.d.rows == rows =>
             {
@@ -558,7 +583,7 @@ impl Context {
                 side.extend_from_slice(&count.to_le_bytes())
             }
             for a in &layers {
-                a.write(&mut side, d.norm)
+                a.write(&mut side, &d)
             }
             columns::footprint("qa_prepare", 0);
             let prepared = start.elapsed().as_nanos();
@@ -611,12 +636,18 @@ impl Context {
         {
             return Err("bad qa multiplicities".into());
         }
+        let addresses = if prove && d.selected {
+            Some(reads::address_bits(t, &layers)?)
+        } else {
+            None
+        };
         Ok(Self {
             d,
             layers,
             hist,
             m,
             norm,
+            addresses,
             side,
             com,
             private,
@@ -823,7 +854,7 @@ impl Context {
                 (x, z - claim)
             };
             let clock = Instant::now();
-            Rect::new(t, &x).gap(ch, st + 128, l, &mut book, &x, target)?;
+            Rect::new(t, &x).gap(ch, st + 128, l, &mut book, &x, target, self.d.selected)?;
             gap_ns += clock.elapsed().as_nanos();
             if prover {
                 w.bins(l, &mut weighted)
@@ -917,6 +948,12 @@ impl Context {
         }
         columns::footprint("qa_fractions", 0);
         let lookup = timer.elapsed().as_nanos();
+        if self.d.selected {
+            let start = Instant::now();
+            let address = reads::select(ch, self, &mut books, &tables)?;
+            pending.as_mut().ok_or("selected index needs state")?.address = Some(address);
+            eprintln!("qa selection {}", start.elapsed().as_nanos());
+        }
         let k = ext_challenge(ch, site(8100, 0))?;
         books[0].goal += k * self.raw;
         for (j, (b, l)) in books.iter_mut().zip(&self.layers).enumerate() {
@@ -1067,7 +1104,7 @@ fn inconsistent_reads() -> Result<()> {
 
 #[cfg(test)]
 #[test]
-#[ignore = "run alone with p54 raw hints and the 179-polynomial catalog"]
+#[ignore = "run alone with p54 raw hints and the matching rows or selected catalog"]
 fn row_coupling() -> Result<()> {
     columns::pick(false, "")?;
     let mut hints = fs::read("hints")?;
@@ -1107,6 +1144,26 @@ fn row_coupling() -> Result<()> {
         Ok(())
     };
     check(&q, "control")?;
+    if s.selected {
+        // The scatter follows the actual keys. Supply inconsistent
+        // address witnesses under independent, fresh challenges.
+        for (j, value, what) in [
+            (0, 1, "first future key"),
+            (1, 2, "nonbinary key"),
+            (54 * K, 1, "nonzero padded key"),
+            (16 * BODY, 1, "unused head key"),
+        ] {
+            let words = Arc::make_mut(q.addresses.as_mut().unwrap());
+            let old = words[j];
+            assert_ne!(old, value);
+            words[j] = value;
+            let err = check(&q, what).unwrap_err().to_string();
+            assert_eq!(err, "selected key terminal");
+            eprintln!("{what} rejected by {err}");
+            Arc::make_mut(q.addresses.as_mut().unwrap())[j] = old;
+        }
+        return Ok(());
+    }
     let reject = |q: &Context, name: &str| {
         let why = check(q, name).unwrap_err().to_string();
         assert_eq!(why, "residual terminal equation");

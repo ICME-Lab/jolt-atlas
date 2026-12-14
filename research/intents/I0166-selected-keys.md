@@ -35,3 +35,9 @@ Return all four K,V terminal evaluations to the original attention proof with fr
 ## Decision test
 
 Include scatter formation, the query product, both projections, witness retention, catalog sizes and the new opening payload. Count raw and compressed traffic. Preserve a single QA opening, the original score and lookup semantics, distinct weights for each read, causal eligibility, empty slots and ties. Omitting the public index list has no implication for hiding under an unmasked PCS. The address and query domains both have O(heads·T) cells. The existing quotient arrays still require quadratic work.
+
+## Result
+
+[The 18 propositions](../Akita/SelectedKeys.lean) include the scatter identity, index validity, degree of the joint query, paired bit slots and the conditional risk of that batching. [The full Q10 experiment](../../bench/akita-opening-chain/research/causal/README.md#check-committed-winning-keys) keeps the four Akita commitment groups. The state group has 182, 183 or 184 polynomials according to height. The [eight replays](../../bench/akita-opening-chain/results/selected-keys/portable.csv) accept every predicted position in their requests. [O0030](../observations/O0030-selected-keys.md) compares the proof and verifier costs.
+
+The [rejection summary](../../bench/akita-opening-chain/results/selected-keys/replay.log) includes 124 changes in this format and 563 changes in earlier formats. Four separate tests build fresh messages from inconsistent bits. Neither check is a proof of the complete noninteractive protocol. The selected proof still sends high-word lists and all the range histograms. The latter motivate [I0167](I0167-multiplicities.md).

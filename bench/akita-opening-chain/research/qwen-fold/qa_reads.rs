@@ -7,6 +7,7 @@ fn twice(x: E) -> E {
 fn bits(t: usize) -> usize {
     t.ilog2() as usize
 }
+#[derive(Clone)]
 pub(super) struct Rect {
     b: Vec<E>,
     a: Vec<E>,
@@ -39,16 +40,19 @@ impl Rect {
     // F0692, F0702 and F0703. The inclusive and exclusive suffixes
     // need different update orders. A scatter can hit a key many times.
     fn pull(&self, p: &[usize], u: &[E]) -> Vec<E> {
-        let t = p.len();
+        let t = u.len();
         let mut v = vec![E::zero(); t];
         let (mut lo, mut hi) = (E::zero(), E::zero());
         for i in (0..t).rev() {
             if i < t / 2 {
                 lo += self.a[i] * u[i]
             }
-            let correction = u[i] * self.delta(i, p[i]);
-            v[i] += self.b[i] * lo + self.b[t - 1 - i] * hi + correction;
-            v[p[i]] -= correction;
+            v[i] += self.b[i] * lo + self.b[t - 1 - i] * hi;
+            if !p.is_empty() {
+                let correction = u[i] * self.delta(i, p[i]);
+                v[i] += correction;
+                v[p[i]] -= correction;
+            }
             if i >= t / 2 {
                 hi += self.a[t - 1 - i] * u[i]
             }
@@ -102,6 +106,7 @@ impl Rect {
         book: &mut Book,
         x: &[E],
         r: E,
+        selected: bool,
     ) -> Result<()> {
         let t = self.b.len();
         let prover = !l.words.is_empty();
@@ -164,9 +169,18 @@ impl Rect {
         let w = sc::equality(&pt[7..]);
         book.goal += dot(&mix[..32], &end) + mix[32] * z[0];
         book.quotient(t, x, mix[32]);
+        if selected {
+            book.address = Some(Pick {
+                score: self.clone(),
+                gain: std::array::from_fn(|h| mix[2 * h + 1]),
+                col: c.clone(),
+                time: w.clone(),
+                frac: None,
+            });
+        }
         for h in 0..16 {
             book.add(ROT + h, mix[2 * h], &w, &c);
-            let key = self.centered(l.keys(t, h), &w);
+            let key = self.centered(if selected { &[] } else { l.keys(t, h) }, &w);
             book.add(ROT + 16 + h / 2, mix[2 * h + 1], &key, &c);
         }
         Ok(())
@@ -246,11 +260,15 @@ impl Weighted {
             let mut v = vec![E::zero(); t];
             let mut o = v.clone();
             for i in t / 2..t {
-                v[l.keys(t, h)[i]] += s[i];
+                if book.address.is_none() {
+                    v[l.keys(t, h)[i]] += s[i];
+                }
                 o[i] = s[i];
                 book.goal -= peak * r[i];
             }
-            book.add(V + h / 2, peak, &v, &self.x);
+            if book.address.is_none() {
+                book.add(V + h / 2, peak, &v, &self.x);
+            }
             book.add(OUT + h, -peak, &o, &self.x);
         }
     }
@@ -263,16 +281,20 @@ impl Weighted {
         for h in 0..16 {
             let (s, r) = self.rows(h);
             let k = a * f.g[h];
-            let val = f.pull(l.keys(t, h), s);
+            let val = f.pull(if book.address.is_some() { &[] } else { l.keys(t, h) }, s);
             let out = s.iter().zip(&f.mass).map(|(&v, &u)| v * u).collect::<Vec<_>>();
             book.goal -= k * dot(r, &f.mass);
             book.add(V + h / 2, k, &val, &self.x);
             book.add(OUT + h, -k, &out, &self.x);
         }
+        if let Some(pick) = &mut book.address {
+            pick.frac = Some((f, a));
+        }
     }
 }
 
 include!("qa_pairs.inc");
+include!("qa_selected.inc");
 include!("qa_planes.inc");
 include!("qa_channels.inc");
 
@@ -307,6 +329,7 @@ struct Packed {
 
 pub(super) struct Book {
     pub(super) goal: E,
+    address: Option<Pick>,
     scale_time: [Vec<E>; 2],
     forms: Vec<Form>,
     trig: Vec<E>,
@@ -319,6 +342,7 @@ impl Book {
     pub(super) fn new(t: usize) -> Self {
         Self {
             goal: E::zero(),
+            address: None,
             scale_time: Default::default(),
             forms: (0..U + t / 16).map(|_| Form::default()).collect(),
             trig: vec![],

@@ -1,0 +1,40 @@
+"""Three proof formats in rotating order on a single executable."""
+import csv
+from pathlib import Path
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+exe, root, grouped, rows, selected, out = (Path(arg).resolve() for arg in sys.argv[1:])
+sources={"grouped":grouped,"rows":rows,"selected":selected}
+cols="T R packet_B prover_s prover_peak_B verifier_s verifier_peak_B trace_ns bind_ns application_ns write_ns qa_prepare_ns qa_commit_ns qa_ranges_ns qa_gap_ns qa_fractions_ns qa_reads_ns qa_open_ns".split()
+here=Path(__file__).resolve().parent
+work=selected/"matched"
+work.mkdir()
+with (out/"matched.csv").open("x") as f:
+    writer=csv.writer(f, lineterminator="\n")
+    writer.writerow(["block","order","variant","case","identical_files",*cols,"select_ns","check_select_ns","state_tree_ns","state_forms_ns","state_open_ns"])
+    for block,order in enumerate([("grouped","rows","selected"),("rows","selected","grouped"),("selected","grouped","rows")],1):
+        for k,variant in enumerate(order,1):
+            p=work/f"{block}-{variant}"
+            src=sources[variant]
+            shutil.copytree(src/"keys",p/"keys")
+            (p/"result").mkdir()
+            subprocess.run([sys.executable,here/"compare.py",exe,root,p,p/"result",variant,"wiki00","p1001"],
+                           env=dict(os.environ, AKITA_HOLD="full"),check=True)
+            with (p/"result/compare.csv").open() as m:
+                for r in csv.DictReader(m):
+                    c=r["case"]
+                    d=p/c/"public"
+                    files=list(d.iterdir())
+                    assert len(files)==16
+                    for v in files:
+                        assert v.read_bytes()==(src/c/"public"/v.name).read_bytes(),(block,variant,c,v.name)
+                    s,v=((p/c/(name+".log")).read_text() for name in ("infer","verify"))
+                    extra=[re.search(r"^qa selection (\d+)",text,re.M)[1] for text in (s,v)] if variant=="selected" else [0,0]
+                    tree=re.search(r"^state trees (\d+) sumcheck (\d+)",s,re.M)
+                    opening=re.search(r"^state opening (\d+)",s,re.M)
+                    writer.writerow([block,k,variant,c,len(files),*(r[a] for a in cols),*extra,*tree.groups(),opening[1]])
+                    f.flush()

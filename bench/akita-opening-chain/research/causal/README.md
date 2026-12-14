@@ -2,7 +2,7 @@
 
 [The model contract](../../../../research/intents/I0001-goal.md) fixes deterministic integer inference. This experiment is for the Q10 panel procedure. It uses Akita for the model, digits, residual states and a new group covering the 448 attention heads together. It preserves the Q10 request and the greedy result, including the first stop or the chosen prefix rule. Equivalence to floating-point inference or to the different FlashProve reference model is not implied.
 
-For the packet with no public Q/K normalization labels, follow the build and extraction steps below, then go directly to [committed normalization rows](#check-committed-normalization-rows). Use the interval archive and the rows overlay. [The grouped trees](#check-the-grouped-trees) provide the earlier control. [Channel grouping](#measure-channel-grouping-on-verified-packets) is a separate lossless transport experiment.
+For the proof that omits both Q/K normalization labels and winning key positions, follow the build and extraction steps below, then go directly to [committed winning keys](#check-committed-winning-keys). Use the interval archive and the selected overlay. [Committed normalization rows](#check-committed-normalization-rows) keeps the positions public for comparison. [The grouped trees](#check-the-grouped-trees) provide the earlier control. [Channel grouping](#measure-channel-grouping-on-verified-packets) is a separate lossless transport experiment.
 
 ## Verify public examples without model matrices
 
@@ -398,3 +398,42 @@ python3 "$here/channels.py" "$work/channels" "$qa/rows" "$work/rows-data" rows
 ```
 
 [Sizes](../../results/norm-rows/sizes.csv) include the additional words, range entries, actual serialized proofs, token files and reusable material. The comparison strips the old variable-length labels, checks each histogram total and requires the exact same quotient histogram, keys, high words and attention commitment. [Transport](../../results/norm-rows/transport.csv) is measured on verified packets using [the original reversible codec](#measure-channel-grouping-on-verified-packets). The verifier consumes restored bytes. No hiding property follows from omission of the labels.
+
+## Check committed winning keys
+
+After extracting the interval archive and building the standalone verifier in [the first section](#verify-public-examples-without-model-matrices), apply the selected overlay directly to four copies of the interval examples.
+
+```sh
+mkdir "$work/selected"
+for name in p54 p54-jp p1001 wiki00
+do
+  cp -R "$work/interval/$name" "$work/selected/"
+done
+tar xf "$b/results/selected-keys/delta.tar.xz" -C "$work"
+python3 "$here/changes.py" "$exe" "$work" "$b/results/selected-keys" selected
+python3 "$here/check.py" "$exe" "$work/selected" "$work/selected" selected
+cmp "$work/selected/rejections.csv" "$b/results/selected-keys/rejections.csv"
+```
+
+[The two sumchecks](../../../../research/intents/I0166-selected-keys.md) replace the index list for all heads with one scatter over keys followed by a query over the committed address bits. The same selected key must enter the reference score, correction at the diagonal and omitted winner. The order check allows ties and equality to the current position. All padded slots carry the zero address. Two bit planes fit in the 1,024 channels of each new state polynomial. The four original commitment groups and the QA catalog are unchanged in number. The state catalog and both transcript domains change.
+
+The [fresh p54 checks](../../results/selected-keys/relations.log) include a future key, a nonbinary entry, a nonzero padded address and a nonzero unused head bit. From the private replay directory with the selected state catalog, use the same test executable as for [the row check](#check-committed-normalization-rows).
+
+```sh
+AKITA_STATE=1 AKITA_QA=selected AKITA_PANELS=54 AKITA_BASIS=shared "$testbin" --ignored row_coupling --nocapture --test-threads 1
+```
+
+To generate proofs after preparing [the inputs](#generate-and-check-the-comparison), [the grouped control](#check-the-grouped-trees), [the normalization row control](#check-committed-normalization-rows) and [the reversible codec](#measure-channel-grouping-on-verified-packets), use
+
+```sh
+mkdir -p "$qa/selected/keys" "$work/selected-data"
+cp "$qa/keys"/qa-*.akita "$qa/selected/keys/"
+(cd "$qa/selected/keys" && AKITA_QA=selected AKITA_PANELS=54 "$exe" states six)
+AKITA_HOLD=full python3 "$here/compare.py" "$gpu" "$root" "$qa/selected" "$work/selected-data" selected p54 p54-jp p216 wiki00 p1001 wiki23 p1024 pmax
+python3 "$here/selected.py" "$qa/rows" "$qa/selected" "$work/selected-data"
+python3 "$here/changes.py" "$exe" "$qa" "$work/selected-data" selected export
+python3 "$here/channels.py" "$work/channels" "$qa/selected" "$work/selected-data" selected
+python3 "$here/matched.py" "$gpu" "$root" "$qa/grouped" "$qa/rows" "$qa/selected" "$work/selected-data"
+```
+
+[The sizes](../../results/selected-keys/sizes.csv) charge the complete packet, private bit words, new reduction messages and reusable bytes separately. The reader checks that both histograms, high corrections, the QA commitment and signed digit commitment are unchanged. [The rotating comparison](../../results/selected-keys/matched.csv) runs each mode once in each order position on two requests and checks all 16 files of each new public example against the corresponding control. These timings include startup, tracing the fixed sequence, proving, I/O and, in a separate process, verifying. They omit registration, original response generation and [optional transport encoding](../../results/selected-keys/transport.csv). [The four check runs](../../results/selected-keys/checked/compare.csv) also recompute retained contractions and should be used for correctness only.

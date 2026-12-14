@@ -248,3 +248,11 @@ python3 "$here/pair.py" "$gpu" "$tmp/pair" "$tmp/keys" "$tmp/align-jp" "$tmp/ali
 - 片方の検証に使うファイルは `pair.akita`、`model`、`registered`、本人の `request`、`hints`、`reduction`、`branch`、共通の `bits` と `opening`。相手の入力や検証結果を確認する機能はない。両方の桁コミットメントと相手の17個の拡大体要素を配るため秘匿性はない。
 - `replay.sh` は[配布物](../../results/qwen3-fold/pair.tar.xz)と既存の配布例からこの9ファイルを組み立て、片側ずつ別の作業ディレクトリで検査する。`check.py` では順序、各ラウンドの要約、相手の点や値、本人の全トークンなどを変更する。`pair.py` は証明を作り直し、順番の逆転、同じ依頼の重複、片側の誤りを調べる。重みと桁は一時的なハードリンクを使うため同じファイルシステムに置く。
 - [サイズ](../../results/qwen3-fold/pair.csv)の `unique` は両者が共有するファイルを1回だけ数えた量で、`sent` は両者へ別々に全ファイルを配る量。いずれも無圧縮。重複しない形で保存する場合も通信量や証明者のピークメモリは別に評価する。
+
+## 補助値だけを置き換えた場合の比較
+
+Python 3 と NumPy で次を実行すると、配布物のモデル定数と補助値から[スコア差の実験](../../../../research/intents/I109-scores.md)を再計算できる。出力は[比較表](../../results/qwen3-fold/bridges.csv)。圧縮サイズは zlib の版にも依存する。各層への入力を固定した整数計算の比較で、証明ファイルと検証器の動作は変えない。
+
+```sh
+python3 "$here/bridges.py"
+```

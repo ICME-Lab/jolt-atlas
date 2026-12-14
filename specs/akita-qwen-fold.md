@@ -115,6 +115,10 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 
 - [x] [1ヘッドの出力評価](../research/intents/I145-head-check.md)の証明と独立検証で、実際の1,024位置と不正な証人、転送量と作業量を調べる。
 
+- [ ] For [the H100 comparison](../research/intents/I142-roomy.md), pair eight batches of two exact 49-response statements on the public model, cross-check the GPU output and independently verify both sides. Count all per-request files and separate cold start from throughput.
+
+- [ ] [残差更新と正規化](../research/intents/I146-residual.md)の整数への復元条件を証明し、公開値と追加の証人、検証の演算数を既存モデルで調べる。
+
 ### Testing Strategy
 
 独立した作業ディレクトリで Rust の検証器を実行し、参照計算は Python の整数と全ての部分和が正確に表現できる積を使う。Lean はビルドと公理検査を行う。研究用の単独パッケージは既存の ONNX ワークスペースのテストやモデル CI から実行されない。専用の再現手順と入力に対するテストで検査する。

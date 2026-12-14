@@ -64,3 +64,4 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [公開値の転送量と検証の費用](intents/I143-traffic.md)を切り分け、長い入力と応答の両方で測る。
 - [最大値との差の商と仮想的な余り](intents/I144-quotient.md)で検証者から二次の負担を取り除く条件を調べる。
 - [全スコアを検証者が作らない1ヘッドの証明](intents/I145-head-check.md)を、実際の整数入力と丸めを含めて調べる。
+- [I146](intents/I146-residual.md) は残差更新の差と正規化を同じ短い状態から検証する。

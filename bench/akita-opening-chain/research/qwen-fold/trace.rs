@@ -333,7 +333,7 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
     // Keep the original private bridges when dumping a standalone trace.
     let norm_rows = matches!(
         std::env::var("AKITA_QA").as_deref(),
-        Ok("rows" | "selected" | "counts" | "slots" | "packed")
+        Ok("rows" | "selected" | "counts" | "slots" | "packed" | "reciprocals")
     );
     let capture = (norm_rows || std::env::var("AKITA_QA").as_deref() == Ok("grouped"))
         && std::env::var("AKITA_STATE").as_deref() == Ok("1")

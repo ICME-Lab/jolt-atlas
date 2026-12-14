@@ -144,7 +144,12 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Lookup multiplicities](../research/intents/I0167-multiplicities.md) should bind each count and the weighted support before their respective draws, preserve distinct block challenges and compare raw and compressed cost.
 - [x] [High-word channels](../research/intents/I0168-channel-slots.md) should enforce the signed bounds on values and residual changes, tie the earlier and terminal projections together and account for the extra commitment.
 - [x] [Packed product trees](../research/intents/I0169-packed-forest.md) should preserve histogram boundaries and the signed quotient checks while reducing messages. Check both claim binding and peak memory.
-- [ ] [Residual normalization](../research/intents/I0170-reciprocals.md) should bind the exact root and scale in the spare row and high capacities, account for the later query and check that public energies disappear.
+- [x] [Residual normalization](../research/intents/I0170-reciprocals.md) should bind the exact root and scale in the spare row and high capacities, account for the later query and check that public energies disappear.
+- [ ] [The grouped opening](../research/intents/I0171-one-root.md) should retain the ordering, profiles and distinct points of every local group. Check separate, three-group and full-batch cost including the lifetimes of private witnesses.
+- [ ] [The late table](../research/intents/I0172-late-residues.md) should bind the unshifted exponential query before the pole, retain membership even for zero weights, and price the net cost including its final group.
+- [ ] [Verifier setup](../research/intents/I0173-verifier-setup.md) should compare every setup element with the upstream schedule-specific object and measure actual verifier memory with unchanged proof files.
+- [ ] [Terminal coefficients](../research/intents/I0174-terminal-weights.md) should preserve both coefficient axes and the paired rotation, check reference folds, and measure the change in verifier time and footprint.
+- [ ] [Joining histogram roots](../research/intents/I0175-multiple-roots.md) should preserve all per-block shifts and products while sharing the smaller trees and count panels. Check the predicted lengths, reference coefficients, terminal weights and an independently verified full request.
 
 ### Testing Strategy
 

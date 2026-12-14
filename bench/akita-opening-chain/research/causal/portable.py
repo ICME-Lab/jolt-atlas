@@ -19,7 +19,7 @@ def sha(file):
 
 def verify(exe, directory, row, name):
     env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
-    env.update(AKITA_QA=name if name in ("interval","weighted","linked","grouped","rows","selected","counts","slots","packed") else "1",
+    env.update(AKITA_QA=name if name in ("interval","weighted","linked","grouped","rows","selected","counts","slots","packed","reciprocals") else "1",
                AKITA_STATE="1", AKITA_ATTN="host", AKITA_BASIS="shared",
                AKITA_PANELS=row["panel"], RAYON_NUM_THREADS="4", RUST_MIN_STACK="67108864")
     n = {"54": 16, "216": 18}.get(row["panel"], 20)

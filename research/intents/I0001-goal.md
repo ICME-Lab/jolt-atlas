@@ -30,4 +30,6 @@ The [selected-key reduction](I0166-selected-keys.md) moves the maximizing positi
 
 The [packed forest](../observations/O0034-packed-forest.md) cuts 498,992 bytes of product messages from the full height and skips one expansion of the short quotients. The same proof uses 1,640,203 packet bytes or 1,404,513 after reversible transport.
 
+The [two scale encodings](../observations/O0036-reciprocals.md) remove the remaining public norm energies. On the same prefix the proof uses 1,173,286 bytes or 1,100,874 after reversible transport. [Verifier samples](../observations/O0037-setup.md) motivate examining the public matrix and the memory for linear forms separately.
+
 The remaining comparison requires a matched model, arithmetic, security assumptions, workload and hardware. The Q10 checks rely on the [gap, slack and high-word bounds](I0150-shared-attention.md). Current measurements do not settle completeness on arbitrary inputs, the security of the full noninteractive composition, secrecy, floating-point model equivalence or parity with FlashProve. The prover still builds a quadratic number of short quotient words.

@@ -74,6 +74,7 @@ pub(super) enum Format {
     Counts,
     Slots,
     Packed,
+    Reciprocals,
 }
 
 struct Data {
@@ -439,7 +440,9 @@ impl Capture {
             model,
             rows,
             t,
-            if std::env::var("AKITA_QA").as_deref() == Ok("packed") {
+            if std::env::var("AKITA_QA").as_deref() == Ok("reciprocals") {
+                Format::Reciprocals
+            } else if std::env::var("AKITA_QA").as_deref() == Ok("packed") {
                 Format::Packed
             } else if std::env::var("AKITA_QA").as_deref() == Ok("slots") {
                 Format::Slots
@@ -533,7 +536,9 @@ impl Context {
         self.d.weighted
     }
     pub(super) fn tag(&self) -> &'static [u8] {
-        if self.d.format == Format::Packed {
+        if self.d.format == Format::Reciprocals {
+            b"atlas/qwen3-q10/qa-winner/reciprocals/v1"
+        } else if self.d.format == Format::Packed {
             b"atlas/qwen3-q10/qa-winner/packed/v1"
         } else if self.d.slots {
             b"atlas/qwen3-q10/qa-winner/slots/v1"
@@ -562,6 +567,7 @@ impl Context {
         prove: bool,
         format: Format,
         capture: Option<Capture>,
+        steps: &[Step],
     ) -> Result<Self> {
         let bands = format != Format::Raw;
         let start = Instant::now();
@@ -600,9 +606,13 @@ impl Context {
                 }
             }
             if d.norm {
+                if steps.len() != if format == Format::Reciprocals { STAGES } else { 0 } {
+                    return Err("residual certificate count".into());
+                }
                 norm = Some(NormRows::make(
                     t,
                     |j, i| layers[j / 24].energy[(j % 24) * t + i],
+                    steps,
                     &mut hist[0],
                 )?);
             } else if bands {
@@ -851,7 +861,7 @@ impl Context {
         let mut tables = vec![];
         let mut weighted = vec![E::zero(); B];
         let mut gap_ns = 0;
-        let packed = self.d.format == Format::Packed;
+        let packed = self.d.format >= Format::Packed;
         if packed {
             books.resize_with(BODY, || Book::new(t));
             tables.resize_with(BODY, || Weighted::new(t));
@@ -1163,7 +1173,7 @@ fn inconsistent_reads() -> Result<()> {
     } else {
         Format::Interval
     };
-    let mut q = Context::begin(&model, &mut hints, s.rows, 64, dir, true, format, None)?;
+    let mut q = Context::begin(&model, &mut hints, s.rows, 64, dir, true, format, None, &[])?;
     let mut ch = new_prover_channel(b"p54/test/qa-reads");
     public_bytes(&mut ch, site(0, 0), &q.side)?;
     let v = ext_challenges::<E, _>(&mut ch, site(0, 1), N_OPS + 26)?;
@@ -1218,7 +1228,7 @@ fn inconsistent_reads() -> Result<()> {
 
 #[cfg(test)]
 #[test]
-#[ignore = "run alone with p54 raw hints and the matching rows, selected, counts, slots or packed catalog"]
+#[ignore = "run alone with p54 raw hints and the matching rows, selected, counts, slots, packed or reciprocals catalog"]
 fn row_coupling() -> Result<()> {
     columns::pick(false, "")?;
     let mut hints = fs::read("hints")?;
@@ -1249,15 +1259,45 @@ fn row_coupling() -> Result<()> {
     let mut q = s.table.take().unwrap();
     // Fresh products, reductions and challenges for each check. Fail
     // at the arithmetic relation before either PCS verifier can run.
-    let check = |q: &Context, name: &str| -> Result<()> {
+    let check = |s: &State, q: &Context, name: &str| -> Result<()> {
         let anchor = digest(&[name.as_bytes(), &s.side, &q.side]);
         let mut a = new_prover_channel(q.tag());
-        let (_, _, rows) = q.check(&mut a, &anchor, &s)?;
+        let (_, _, rows) = q.check(&mut a, &anchor, s)?;
         let bound = digest(&[q.tag(), &anchor, a.narg_string()]);
         s.check(&mut new_prover_channel(s.tag()), &bound, rows)?;
         Ok(())
     };
-    check(&q, "control")?;
+    check(&s, &q, "control")?;
+    if s.reciprocals {
+        // The correction histogram and all earlier range products are
+        // identical after this change to the auxiliary scale alone.
+        let table = s.slots.as_mut().unwrap();
+        let pos = table.active * table.height();
+        let w = Arc::make_mut(table.words.as_mut().unwrap());
+        w[pos] = if w[pos] > 0 { w[pos] - 1 } else { w[pos] + 1 };
+        let why = check(&s, &q, "wrong radix digit").unwrap_err().to_string();
+        assert_eq!(why, "high terminal equation");
+        eprintln!("wrong radix digit rejected by {why}");
+        let w = Arc::make_mut(s.slots.as_mut().unwrap().words.as_mut().unwrap());
+        w[pos] = scale_digits(s.layers[0].q[0])?[0];
+
+        // Reorder complete certificate columns. Every lookup keeps its
+        // multiplicity. The labels are now attached to the wrong state.
+        let norm = q.norm.as_mut().unwrap();
+        let n = K * 64;
+        let w = Arc::make_mut(&mut norm.words);
+        assert!((0..ROW_WORDS).any(|j| w[j * n + NORM_START] != w[j * n + NORM_START + 1]));
+        for p in w.chunks_exact_mut(n) {
+            p.swap(NORM_START, NORM_START + 1);
+        }
+        for p in norm.low.chunks_exact_mut(n) {
+            p.swap(NORM_START, NORM_START + 1);
+        }
+        let why = check(&s, &q, "wrong residual certificate").unwrap_err().to_string();
+        assert_eq!(why, "high terminal equation");
+        eprintln!("wrong residual certificate rejected by {why}");
+        return Ok(());
+    }
     if s.packed {
         // Preserve the histogram and all its tree products. Only the
         // mixed read attached to the committed inputs can notice.
@@ -1265,7 +1305,7 @@ fn row_coupling() -> Result<()> {
         let a = &mut q.layers[0].rem;
         let j = a.iter().position(|&v| v != a[0]).unwrap();
         a.swap(0, j);
-        let why = check(&q, "reordered gap").unwrap_err().to_string();
+        let why = check(&s, &q, "reordered gap").unwrap_err().to_string();
         assert_eq!(why, "residual terminal equation");
         eprintln!("reordered gap rejected by {why}");
         q.layers[0].rem.swap(0, j);
@@ -1273,7 +1313,7 @@ fn row_coupling() -> Result<()> {
         let (a, b) = q.layers.split_at_mut(1);
         assert_ne!(a[0].rem, b[0].rem);
         std::mem::swap(&mut a[0].rem, &mut b[0].rem);
-        let why = check(&q, "wrong layer").unwrap_err().to_string();
+        let why = check(&s, &q, "wrong layer").unwrap_err().to_string();
         assert_eq!(why, "residual terminal equation");
         eprintln!("wrong gap layer rejected by {why}");
         return Ok(());
@@ -1372,7 +1412,7 @@ fn row_coupling() -> Result<()> {
             let old = words[j];
             assert_ne!(old, value);
             words[j] = value;
-            let err = check(&q, what).unwrap_err().to_string();
+            let err = check(&s, &q, what).unwrap_err().to_string();
             assert_eq!(err, "selected key terminal");
             eprintln!("{what} rejected by {err}");
             Arc::make_mut(q.addresses.as_mut().unwrap())[j] = old;
@@ -1380,7 +1420,7 @@ fn row_coupling() -> Result<()> {
         return Ok(());
     }
     let reject = |q: &Context, name: &str| {
-        let why = check(q, name).unwrap_err().to_string();
+        let why = check(&s, q, name).unwrap_err().to_string();
         assert_eq!(why, "residual terminal equation");
         eprintln!("{name} rejected by {why}");
     };

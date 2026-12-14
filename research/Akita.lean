@@ -104,3 +104,5 @@ import Akita.CountRows
 import Akita.ChannelSlots
 import Akita.PackedForest
 import Akita.Reciprocals
+import Akita.LateResidues
+import Akita.TerminalWeights

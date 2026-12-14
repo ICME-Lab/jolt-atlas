@@ -569,3 +569,41 @@ python3 "$here/changes.py" "$exe" "$qa" "$work/packed-data" packed export
 ```
 
 [Phase times](../../results/packed/phases.csv) charge gap work separately from the scalar ranges. The peak stage is the first footprint sample recording the process maximum. The earlier build had no individual range-level samples. Blank live sizes mean unavailable. The end-to-end maximum is the one in [the full comparison](../../results/packed/compare.csv). Directory names provide the variant labels. In a different working directory run `compare.py` with `AKITA_HOLD=check` and p54, p216, p1001 and pmax to repeat the [retained contraction check](../../results/packed/checked/compare.csv).
+
+## Check all residual scales
+
+Use the [plain build and interval examples](#verify-public-examples-without-model-matrices) and make a new copy for this format. The four archived runs use neither the original Q10 weights nor private state for verification.
+
+```sh
+mkdir "$work/reciprocals"
+for name in p54 p54-jp p1001 wiki00
+do
+  cp -R "$work/interval/$name" "$work/reciprocals/"
+done
+tar xf "$b/results/reciprocals/delta.tar.xz" -C "$work"
+python3 "$here/changes.py" "$exe" "$work" "$b/results/reciprocals" reciprocals
+python3 "$here/check.py" "$exe" "$work/reciprocals" "$work/reciprocals" reciprocals
+cmp "$work/reciprocals/rejections.csv" "$b/results/reciprocals/rejections.csv"
+```
+
+[The dual representation](../qwen-fold/reciprocals.inc) uses 57 spare columns in the norm table and reserves 171 time vectors in the existing high group. The second encoding supplies the late, weighted scale read. The copy test uses independent stage and time challenges. Only the field value decoded from this auxiliary representation is used. The checked norm distances establish rounding. The available high-channel budgets are 8,021, 12,117 and 20,309 before the adjacent-difference cap. Inputs exceeding a cap are rejected.
+
+After [the packed runs](#check-packed-range-and-fraction-calls), use the same input and commitments to the model. Use a fresh directory for every command that writes a report.
+
+```sh
+mkdir -p "$qa/reciprocals" "$work/scale-data"
+cp -R "$qa/packed/keys" "$qa/reciprocals/"
+AKITA_HOLD=full python3 "$here/compare.py" "$gpu" "$root" "$qa/reciprocals" "$work/scale-data" reciprocals p54 p54-jp p216 wiki00 p1001 wiki23 p1024 pmax
+python3 "$here/reciprocals.py" "$qa/packed" "$qa/reciprocals" "$work/scale-data"
+python3 "$here/tree_times.py" "$qa/packed" "$qa/reciprocals" "$work/scale-data"
+python3 "$here/changes.py" "$exe" "$qa" "$work/scale-data" reciprocals export
+```
+
+[The size check](../../results/reciprocals/sizes.csv) counts the omitted energies and independently reconstructs the root, quotient and two encodings from the prior packet. `wrong_if_floor` counts differing roots if S is divided by eight before the Q/K rule. `wrong_q_if_floor` counts differing scales. The verifier of the new packet never needs the earlier packet. Run the ordinary p54 test with `AKITA_QA=reciprocals` and the other settings as in [the high-word test](#check-committed-high-words) for [the two fresh failures](../../results/reciprocals/relations.log). The additional [retained checks](../../results/reciprocals/checked/compare.csv) use the same four cases as before.
+
+The [rotation](../../results/reciprocals/matched.csv) requires the three completed cases under the indicated directories, including their keys. It uses one executable for the three variants, two requests and three cyclic orders. All 16 public files must match their ordinary counterparts. Record the physical footprint from the corresponding ordinary verification logs with the same executable.
+
+```sh
+python3 "$here/matched.py" "$gpu" "$root" "$qa/channel-slots" "$qa/packed" "$qa/reciprocals" "$work/scale-data" reciprocals
+python3 "$here/verify_samples.py" "$qa/reciprocals" "$work/scale-data" "$work/scale-data"
+```

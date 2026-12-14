@@ -19,7 +19,11 @@ fn catalog_pin(tag: &[u8], cat: &[u8]) -> String {
     digest(&[tag, cat]).iter().map(|b| format!("{b:02x}")).collect()
 }
 pub(super) fn plans(attention: bool) -> Result<()> {
-    let slots = !attention && matches!(std::env::var("AKITA_QA").as_deref(), Ok("slots" | "packed"));
+    let slots = !attention
+        && matches!(
+            std::env::var("AKITA_QA").as_deref(),
+            Ok("slots" | "packed" | "reciprocals")
+        );
     for height in [64usize, 256, 1024] {
         let (n, width, label, tag) = if attention {
             (
@@ -30,7 +34,7 @@ pub(super) fn plans(attention: bool) -> Result<()> {
             )
         } else {
             let mode = std::env::var("AKITA_QA");
-            let counted = matches!(mode.as_deref(), Ok("counts" | "slots" | "packed"));
+            let counted = matches!(mode.as_deref(), Ok("counts" | "slots" | "packed" | "reciprocals"));
             let selected = counted || mode.as_deref() == Ok("selected");
             let rows = selected || mode.as_deref() == Ok("rows");
             (
@@ -185,7 +189,7 @@ impl Step {
             words: Arc::default(),
         })
     }
-    fn generate(&mut self, x: &[i64], m: &mut [u32], wire: &mut Vec<u8>, slots: bool) -> Result<()> {
+    fn generate(&mut self, x: &[i64], m: &mut [u32], wire: &mut Vec<u8>, slots: bool, reciprocals: bool) -> Result<()> {
         let n = x.len();
         let mut words = vec![0_i16; 3 * n];
         let mut pos = 0;
@@ -194,7 +198,9 @@ impl Step {
             let q = Self::scale(s)?;
             self.s.push(s);
             self.q.push(q);
-            wire.extend_from_slice(&s.to_le_bytes());
+            if !reciprocals {
+                wire.extend_from_slice(&s.to_le_bytes());
+            }
             for (&v, &g) in line.iter().zip(&self.g) {
                 let raw = v * q * g + (1 << 23);
                 let y = checked(raw >> 24, 24)?;
@@ -314,6 +320,7 @@ pub(super) struct State {
     counted: bool,
     slots: Option<SlotTable>,
     packed: bool,
+    reciprocals: bool,
     count_words: Option<Arc<Vec<i16>>>,
     bits: usize,
     rows: usize,
@@ -416,7 +423,9 @@ impl State {
     }
 
     fn tag(&self) -> &'static [u8] {
-        if self.packed {
+        if self.reciprocals {
+            b"atlas/qwen3-q10/57-norm-product-residual/s16/reciprocals/v1"
+        } else if self.packed {
             b"atlas/qwen3-q10/57-norm-product-residual/s16/packed/v1"
         } else if self.slots.is_some() {
             SLOTS_TAG
@@ -477,10 +486,11 @@ impl State {
         capture: Option<Capture>,
     ) -> Result<Option<Self>> {
         let mode = std::env::var("AKITA_QA");
-        let counted = matches!(mode.as_deref(), Ok("counts" | "slots" | "packed"));
+        let counted = matches!(mode.as_deref(), Ok("counts" | "slots" | "packed" | "reciprocals"));
         let selected = counted || mode.as_deref() == Ok("selected");
         let norm_rows = selected || matches!(mode.as_deref(), Ok("rows"));
-        let packed = mode.as_deref() == Ok("packed");
+        let reciprocals = mode.as_deref() == Ok("reciprocals");
+        let packed = reciprocals || mode.as_deref() == Ok("packed");
         let slots = packed || mode.as_deref() == Ok("slots");
         let grouped = norm_rows || matches!(mode.as_deref(), Ok("grouped"));
         let mut capture = capture;
@@ -498,10 +508,11 @@ impl State {
             Ok("counts") => Some(qa::Format::Counts),
             Ok("slots") => Some(qa::Format::Slots),
             Ok("packed") => Some(qa::Format::Packed),
+            Ok("reciprocals") => Some(qa::Format::Reciprocals),
             Ok("weighted" | "linked") => Some(qa::Format::Weighted),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
             _ => return Err(
-                "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected, counts, slots or packed"
+                "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected, counts, slots, packed or reciprocals"
                     .into(),
             ),
         };
@@ -581,7 +592,7 @@ impl State {
             let mut src = &hints[2 * rows * K..];
             for j in 0..STAGES {
                 let mut s = Step::new(model, j)?;
-                s.generate(&x, &mut hist, &mut side, slots)?;
+                s.generate(&x, &mut hist, &mut side, slots, reciprocals)?;
                 s.check_change(layers.last())?;
                 if j + 1 < STAGES {
                     if j % 2 == 0 && capture.is_none() {
@@ -624,6 +635,7 @@ impl State {
                     true,
                     format.ok_or("missing QK format")?,
                     capture.take(),
+                    if reciprocals { &layers } else { &[] },
                 )?);
             }
             let committing = Instant::now();
@@ -646,6 +658,9 @@ impl State {
                 let start = Instant::now();
                 let mut table =
                     SlotTable::make(&layers, early.as_ref().ok_or("missing QA high words")?, bits, &mut side)?;
+                if reciprocals {
+                    table.store_scales(&layers)?;
+                }
                 let src = shared::chunks(table.words.as_ref().unwrap(), bits).collect();
                 let g = backend.commit(
                     judge.schedules(),
@@ -696,7 +711,9 @@ impl State {
             }
             for j in 0..STAGES {
                 let mut s = Step::new(model, j)?;
-                s.read(&mut src, height, slots)?;
+                if !reciprocals {
+                    s.read(&mut src, height, slots)?;
+                }
                 if !slots {
                     s.check_change(layers.last())?;
                 }
@@ -709,7 +726,11 @@ impl State {
                 }
             }
             if let Some(p) = hp {
-                slot_table = Some(SlotTable::read(&mut src, bits, p)?);
+                let table = SlotTable::read(&mut src, bits, p)?;
+                if reciprocals {
+                    table.reserve_scales()?;
+                }
+                slot_table = Some(table);
             }
             parse(mp, src)?;
             (src.to_vec(), None)
@@ -718,7 +739,7 @@ impl State {
             early
         } else {
             format
-                .map(|q| qa::Context::begin(model, hints, rows, height, dir, prove, q, capture))
+                .map(|q| qa::Context::begin(model, hints, rows, height, dir, prove, q, capture, &[]))
                 .transpose()?
         };
         let embed = if linked {
@@ -741,6 +762,7 @@ impl State {
             counted,
             slots: slot_table,
             packed,
+            reciprocals,
             count_words,
             layers,
             hist,
@@ -906,6 +928,7 @@ include!("norm_rows.inc");
 include!("key_bits.inc");
 include!("counts.inc");
 include!("slots.inc");
+include!("reciprocals.inc");
 
 struct End {
     claim: E,
@@ -1146,14 +1169,23 @@ impl Forms {
             } else {
                 b
             };
-            let k = omega * coins[4 + i];
-            target += k * el(a.s[i]);
+            let k = if s.reciprocals {
+                E::zero()
+            } else {
+                let k = omega * coins[4 + i];
+                target += k * el(a.s[i]);
+                k
+            };
             // The bias 2^23 cancels 256*32768 from the signed A code.
             t.push([
                 d * b,
                 output * proj,
                 w,
-                w * r * el(a.q[i] << 8),
+                if a.q.is_empty() {
+                    E::zero()
+                } else {
+                    w * r * el(a.q[i] << 8)
+                },
                 input.map_or(E::zero(), |v| coins[3] * v.tags[i]),
                 k,
             ]);
@@ -1300,13 +1332,22 @@ impl State {
         };
         let mut terms = vec![];
         let mut common = E::zero();
+        let mut copy_rows = vec![];
+        let mut scale_weight = vec![];
         for j in 0..STAGES {
             let (group, i) = routes[j];
             let e = &ends[group];
-            let mut coins = ext_challenges::<E, _>(ch, site(base, j + 1), 4 + self.bits - 10)?;
-            let eq = sc::equality(&coins[4..]);
-            coins.truncate(4);
-            coins.extend(eq);
+            let n = if self.reciprocals { 4 } else { 4 + self.bits - 10 };
+            let mut coins = ext_challenges::<E, _>(ch, site(base, j + 1), n)?;
+            if self.reciprocals {
+                // The former energy coin is independent of the range
+                // weight. Use it as the stage side of the copy test.
+                copy_rows.push(coins[2]);
+            } else {
+                let eq = sc::equality(&coins[4..]);
+                coins.truncate(4);
+                coins.extend(eq);
+            }
             // One shifted read per tree. Only the stage coefficients
             // depend on the new high coordinates (F0758).
             if i == 0 {
@@ -1314,6 +1355,9 @@ impl State {
                 goal += common * (z - e.claim);
             }
             let k = common * e.stages[i];
+            if self.reciprocals {
+                scale_weight.push(k * e.plane[3] * el(256));
+            }
             if let Some(table) = &self.slots {
                 if i == 0 {
                     terms.push(SlotTerm::new(&e.time));
@@ -1332,10 +1376,17 @@ impl State {
         let prover = self.private.is_some();
         let mut u = vec![];
         if let Some(table) = &self.slots {
+            if self.reciprocals {
+                let row = pending.as_mut().ok_or("missing reciprocal rows")?;
+                goal += row.copy_scales(ch, table, copy_rows, &mut terms)?;
+            }
             goal += high.early(ch, table, terms)?;
         }
         if let Some(row) = &mut pending {
             goal += row.start(ch)?;
+            if self.reciprocals {
+                row.squares(&mut forms);
+            }
         }
         let start_window = Instant::now();
         let mut windows: Vec<_> = if prover && self.grouped {
@@ -1441,11 +1492,19 @@ impl State {
         if !self.head.is_empty() && value[GROUP - 2] + corrections[STAGES - 1][1] != read_at(&self.head, &c, &time) {
             return Err("residual output not tied to cover".into());
         }
-        for ((v, f), corr) in value[..GROUP].chunks_exact(3).zip(&forms).zip(&corrections) {
+        for (j, ((v, f), corr)) in value[..GROUP].chunks_exact(3).zip(&forms).zip(&corrections).enumerate() {
             let x = std::array::from_fn(|i| v[i] + corr[i]);
-            goal -= instance(x, &f.c[0], &f.t[0]);
+            let mut t = f.t[0];
+            if self.reciprocals {
+                t[3] = E::zero();
+                scale_weight[j] *= f.c[0][5] * x[0];
+            }
+            goal -= instance(x, &f.c[0], &t);
         }
-        if goal != E::zero() {
+        if self.reciprocals {
+            let table = self.slots.as_ref().ok_or("missing reciprocal slots")?;
+            high.residual_scales(table, goal, &time, &ends, &scale_weight);
+        } else if goal != E::zero() {
             return Err("residual terminal equation".into());
         }
         eprintln!(
@@ -1604,7 +1663,7 @@ fn residual_views() -> Result<()> {
         })
         .collect::<Vec<i64>>();
     let mut hist = vec![0; B];
-    a.generate(&x, &mut hist, &mut Vec::new(), false)?;
+    a.generate(&x, &mut hist, &mut Vec::new(), false, false)?;
     let mut leaves = vec![0; 4 * x.len()];
     fill_words(&a, &mut leaves);
     let mut expected = vec![];

@@ -89,6 +89,10 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0168](intents/I0168-channel-slots.md) uses a public directory of channels to bind signed high corrections at an independent point in the state batch.
 - [I0169](intents/I0169-packed-forest.md) aligns heterogeneous range calls within the existing histograms and uses both gap endpoints to avoid a separate quotient evaluation.
 - [I0170](intents/I0170-reciprocals.md) uses two separately bound representations of the reciprocal to remove the remaining public residual energies.
+- [I0171](intents/I0171-one-root.md) tests whether each local point can be kept while sharing one Akita opening and measures retained memory.
+- [I0172](intents/I0172-late-residues.md) tests a single late table for all weighted quotients and memberships, with no quotient support or bit panel.
+- [I0173](intents/I0173-verifier-setup.md) tests the exact public setup required at each independent verification step.
+- [I0174](intents/I0174-terminal-weights.md) evaluates separable and rotary verifier coefficients only at the terminal.
 
 ## Following an idea
 

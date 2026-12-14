@@ -11,12 +11,16 @@ struct NormRows {
 
 impl NormRows {
     fn digits(s: i64) -> Result<[u16; 12]> {
-        if !(0..=1 << 53).contains(&s) {
-            return Err("QK row energy".into());
+        Self::encode(s, false)
+    }
+    fn encode(s: i64, residual: bool) -> Result<[u16; 12]> {
+        let (factor, bits) = if residual { (4, 56) } else { (32, 53) };
+        if !(0..=1 << bits).contains(&s) {
+            return Err("norm row energy".into());
         }
-        let h = (32 * s + 4295).isqrt();
+        let h = (factor * s + 4295).isqrt();
         let q = ((1 << 31) + h) / (2 * h);
-        let a = 32 * s + 4295 - h * h;
+        let a = factor * s + 4295 - h * h;
         let c = (1 << 31) + h - 2 * q * h;
         let mut w = [0u16; 12];
         w[..4].copy_from_slice(&[
@@ -33,7 +37,7 @@ impl NormRows {
         Ok(w)
     }
 
-    fn make(t: usize, energy: impl Fn(usize, usize) -> i64, hist: &mut [u32]) -> Result<Self> {
+    fn make(t: usize, energy: impl Fn(usize, usize) -> i64, steps: &[Step], hist: &mut [u32]) -> Result<Self> {
         let n = t * K;
         let mut words = vec![0_i16; ROW_WORDS * n];
         let mut low = vec![0u16; 4 * n];
@@ -42,6 +46,8 @@ impl NormRows {
             for j in 0..K {
                 let w = if j < 24 * BODY {
                     Self::digits(energy(j, i))?
+                } else if let Some(step) = steps.get(j - NORM_START) {
+                    Self::encode(step.s[i], true)?
                 } else {
                     dummy
                 };
@@ -119,6 +125,7 @@ struct RowCheck {
     address: Option<AddressClaim>,
     counts: Vec<CountRead>,
     high: SlotReads,
+    copy: Option<ScaleCopy>,
     target: E,
     mix: [E; 3],
     wires: Vec<RowWire>,
@@ -142,6 +149,7 @@ impl RowCheck {
             address: None,
             counts: vec![],
             high: SlotReads::default(),
+            copy: None,
             target: E::zero(),
             mix: [E::zero(); 3],
             wires: vec![],
@@ -190,6 +198,8 @@ impl RowCheck {
                     let s = if j < 24 * BODY {
                         let a = &self.scales[j / 24];
                         p * a.at(j % 24, r)
+                    } else if let Some(copy) = self.copy.as_ref().filter(|_| j < NORM_START + STAGES) {
+                        copy.rows[j - NORM_START] * copy.time[r]
                     } else {
                         E::zero()
                     };
@@ -289,6 +299,9 @@ impl RowCheck {
             .address
             .as_ref()
             .map_or(E::zero(), |a| a.close(&value[ROW_WORDS..], c, time));
+        let residual = self.copy.as_ref().map_or(E::zero(), |copy| {
+            dot(&copy.rows, &c[NORM_START..][..STAGES]) * dot(&copy.time, time)
+        });
         keys + self.eval([
             l,
             m,
@@ -296,7 +309,7 @@ impl RowCheck {
             q,
             u * self.short.at(c, time),
             v * self.low.at(c, time),
-            p * scale,
+            p * scale + residual,
         ])
     }
 }

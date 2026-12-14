@@ -1,0 +1,8 @@
+'Akita.TerminalWeights.linear' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TerminalWeights.reuse' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TerminalWeights.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TerminalWeights.rotary' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TerminalWeights.noSplit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TerminalWeights.wide' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TerminalWeights.shared' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TerminalWeights.cost' does not depend on any axioms
